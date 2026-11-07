@@ -501,3 +501,39 @@ User: '把现在这个版本pull上去吧版本号顺延', confirmed '正式发�
 ### Next Steps
 
 - User installs 1.0.3 over 1.0.2 to confirm settings are kept
+
+
+## Session 16: Launch at startup toggle + replaced 1.0.3 release
+<!-- trellis-session: v=2 fp=b015fa68731bed36 -->
+
+**Date**: 2026-11-08
+**Task**: Launch at startup toggle + replaced 1.0.3 release
+**Branch**: `rename/orielfolder`
+
+### Summary
+
+User: '增加一个开机启动开关，做完直接放进trellis然后替换GitHub中1.0.3的程序'. Settings > General 'Launch at startup' via MSIX windows.startupTask (off by default); state from Windows (DisabledByUser/policy shown as locked with a note); startup-task launch sends the first main window to tray/minimized. Dev package 1.0.1.1 to re-register in place (data backed up first). Release rebuilt as package 1.0.3.1, main 196943c pushed, GitHub v1.0.3 assets + notes replaced. Tag v1.0.3 still at b227b72 (force move blocked by safety check).
+
+### Main Changes
+
+- StartupLaunchRules/StartupLaunchService, SettingsModeView.StartupLaunch, MainWindow.StartupLaunch, App activation kind, manifest uap5 startupTask, 6 localized keys
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9a16b9c` | feat(settings): 新增“开机启动”开关 |
+| `196943c` | release: OrielFolder 1.0.3 更新安装包（加入开机启动，包版本 1.0.3.1） |
+
+### Testing
+
+- [OK] [OK] unit 1265 pass (Dev and release identity); Dev UI on/off -> Windows State 2/0; release package 1.0.3.1 signed Valid; GitHub digests match
+- [OK] [NOT RUN] real sign-in launch (minimized/tray)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User decides whether to force-move tag v1.0.3 to 196943c
