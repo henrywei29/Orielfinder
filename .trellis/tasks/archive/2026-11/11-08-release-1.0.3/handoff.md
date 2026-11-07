@@ -58,3 +58,4 @@
 ## Checkpoint Log
 - 2026-11-08 [Claude Code] User confirmed "正式发布 1.0.3". Merged, bumped, tested (1259 passed), built and signed outside the container, pushed main/tag, published the GitHub Release.
 - 2026-11-08 [Claude Code] 1.0.3 assets replaced at the user's request ("替换GitHub中1.0.3的程序") with a build that includes the startup switch: package 1.0.3.1, main `196943c`. See task 11-08-startup-launch. Tag v1.0.3 still points at `b227b72` (force move blocked).
+- 2026-11-08 [Claude Code] Tag v1.0.3 moved to `196943c` with the user's approval.

@@ -10,12 +10,7 @@
   - `5ada09e` — merge into `release/1.0.3`.
   - `196943c` — release rebuild, package version 1.0.3.1.
   - Remote `main` = `196943c`.
-- **Open item — tag `v1.0.3` still points at `b227b72`**, the first 1.0.3, which has no startup switch.
-  - Force-moving the tag to `196943c` was blocked by the Claude Code safety check.
-  - The GitHub Release assets were replaced anyway.
-  - If the user allows it, run:
-    - `git tag -f -a v1.0.3 196943c`
-    - `git push --force origin refs/tags/v1.0.3`
+- **Tag `v1.0.3`** was moved to `196943c` and force-pushed after the user approved ("移动标签").
 
 ### What changed
 - **Startup task in the manifest** (`Package.appxmanifest`, uap5): `windows.startupTask`, TaskId `OrielFolderStartup`, `Enabled="false"`.
@@ -65,3 +60,4 @@
 ## Checkpoint Log
 - 2026-11-08 [Claude Code] Implemented the switch, re-registered Dev 1.0.1.1 in place (backup first), and checked on/off. Tests: 1265 passed.
 - 2026-11-08 [Claude Code] Rebuilt 1.0.3 (package 1.0.3.1), pushed `main` `196943c`, replaced the GitHub assets and notes. The tag move was blocked; left for the user.
+- 2026-11-08 [Claude Code] The user approved "移动标签"; tag v1.0.3 is now `196943c` (force-pushed).
