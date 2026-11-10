@@ -5,6 +5,10 @@ description: Projects, processes, identities and data flow of the current OrielF
 
 # Architecture (current working tree, verified 2026-11-06)
 
+> **Legacy (v1).** Since 2026-11-10 this describes the archived WinUI 3 / .NET app under `legacy/v1/`
+> (all `src/...` paths below are now `legacy/v1/src/...`). The rewrite on `rewrite/v2` uses a different
+> stack: see [Rewrite Target Architecture](./rewrite-target-architecture.md).
+
 > Source of truth is the **working tree**, not `HEAD`. `HEAD` (59a4af3) still contains
 > `src/Span/...`; the renamed tree under `src/OrielFolder/...` is staged/unstaged work.
 

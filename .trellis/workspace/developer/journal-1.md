@@ -537,3 +537,69 @@ User: '增加一个开机启动开关，做完直接放进trellis然后替换Git
 ### Next Steps
 
 - User decides whether to force-move tag v1.0.3 to 196943c
+
+
+## Session 17: Rewrite framework decision + Rust prototype benchmarks
+<!-- trellis-session: v=2 fp=96160d62abb22f67 -->
+
+**Date**: 2026-11-10
+**Task**: Rewrite framework decision + Rust prototype benchmarks
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Chose Rust + Win32 + D3D11/Direct2D/DirectWrite for the rewrite after a prototype outside the repo: cold start 67-80 ms vs WinUI 2.2-2.9 s, 240 fps scrolling, hybrid WIC thumbnails (cold 94 ms vs 467 ms). Recorded in docs/spec/16 and .trellis/spec/project/rewrite-target-architecture.md.
+
+### Details
+
+#### Context
+
+User (rewrite/v2): '先帮我想一下用什么框架能让他文件加载速度最快，界面拖动最快，一切都最快…暂时先不考虑开发困难程度', then '先做原型实测', '补系统图标和缩略图', '缩略图改 WIC 直接解码', '把框架决定和原型结论写进 docs/spec', '写入trellis'.
+
+#### Decision
+
+Rewrite stack: Rust + windows-rs + Win32 HWND + D3D11/DXGI flip + Direct2D + DirectWrite, hand-written UI layer (GPUI kept as fallback). Rules: `.trellis/spec/project/rewrite-target-architecture.md`; data: `docs/spec/16-target-architecture.md`.
+
+#### Prototype
+
+`D:\project\Orielfolder\prototypes\rust-fastlist` (outside the repo; build output `D:\codex\fastlist-target`, bench data `D:\codex\fastlist-bench`, test images `D:\codex\thumbtest`). Toolchain installed this session: rustup via winget, default `stable-x86_64-pc-windows-gnu` (no Visual Studio on this machine).
+
+Key measurements (RTX 4060 laptop, 240 Hz, 150 %):
+- Cold start to file list 67–80 ms (WinUI 1.0.3.1 logs: 2.2–2.9 s); keyboard at 122–171 ms.
+- Startup findings: D3D11 device ~230 ms (create after a software-D2D first frame; concurrent creation blocks the UI thread via the loader lock); activation ~50 ms (SW_SHOWNOACTIVATE first); iGPU on a dGPU-driven display delays the first GPU frame to 362–1098 ms.
+- Sort via LCMapStringEx keys: 24,611 items 101–107 ms → 12–14 ms, 0 mismatches vs StrCmpLogicalW.
+- Scrolling 240 fps, CPU/frame p99 1.4 ms.
+- Thumbnails (visible ~48, tile 96): hybrid (Windows cache → WIC DCT-scaled decode + EXIF → shell) cold 94 ms / warm ~50 ms vs shell-only cold 467 ms; 12 MP cold 191 ms vs 696 ms; EXIF orientations 1–8 match the shell.
+
+#### Incident
+
+One verification screenshot taken with CopyFromScreen captured another (private) window because the prototype was not in front; it was deleted unshared. Screenshots now use PrintWindow on the target window only (`D:\codex\fastlist-bench\capture.ps1`).
+
+#### Write path note
+
+This Claude session runs in an isolated worktree; its write hook blocks the main checkout, so docs/spec and .trellis changes were staged under D:\codex and copied in by the user with hash-checked scripts (`D:\codex\fastlist-bench\install-spec-16.ps1`, `D:\codex\trellis-staging\install-trellis.ps1`).
+
+### Main Changes
+
+- docs/spec/16-target-architecture.md (new) + cross-references in docs/spec/00, 13, 15 (git-ignored docs)
+- .trellis/spec/project/rewrite-target-architecture.md (new); project/index.md and project/architecture.md point to it and mark architecture.md as legacy
+- Prototype D:\project\Orielfolder\prototypes\rust-fastlist (outside repo): soft first frame, deferred GPU, system icons, hybrid WIC thumbnails, JSON benchmarks
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] [OK] prototype benchmarks: startup x8 per mode, nav x3 over 7 folders, scroll 6-8 s runs, thumbnail cold/warm per mode (data in D:\codex\fastlist-bench\*.jsonl)
+- [OK] [OK] sort order vs StrCmpLogicalW: 0 mismatches; EXIF orientation 1-8 WIC vs shell screenshots identical
+- [OK] [NOT RUN] own title bar / drag rate, HDD or network shares, other machines
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User confirms the proposed performance budgets (docs/spec/16)
+- Prototype own title bar + snap layouts and Miller columns, or start the real rewrite skeleton

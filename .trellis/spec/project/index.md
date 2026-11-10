@@ -7,6 +7,10 @@
 > describes the **legacy** code and now lives under `legacy/v1/`. Treat `legacy/v1/` as read-only
 > reference. Never run `legacy/v1/start-dev.ps1` (re-registering Dev from a new path wipes Dev data).
 > Workflow and safety rules (git safety, handoff, Dev-only boundary) still apply to the rewrite.
+>
+> **Rewrite stack (decided 2026-11-10):** Rust + windows-rs + Win32 HWND + D3D11/DXGI flip + Direct2D +
+> DirectWrite, hand-written UI layer. Read [Rewrite Target Architecture](./rewrite-target-architecture.md)
+> before writing new code; `frontend/` and `backend/` describe the legacy WinUI 3 / C# code only.
 
 > Applies to the whole repository: architecture, folder layout, rename/migration
 > state, build & verification, Git workspace safety, and multi-agent handoff.
@@ -23,7 +27,8 @@ file manager. `Span` is a **legacy name**, never the current application name.
 
 | Guide | Description |
 |-------|-------------|
-| [Architecture](./architecture.md) | Projects, processes, identities, data flow (current working tree) |
+| [Rewrite Target Architecture](./rewrite-target-architecture.md) | **Rewrite (`rewrite/v2`)**: chosen stack and prototype-verified rules — startup order, GPU, enumeration/sort, rendering, icons, thumbnails, budgets |
+| [Architecture](./architecture.md) | Projects, processes, identities, data flow of the **legacy** WinUI app (`legacy/v1/`) |
 | [Directory Structure](./directory-structure.md) | Current repository and source layout |
 | [Rename & Migration Status](./rename-migration-status.md) | Span → OrielFolder rename: done / in progress / intentionally kept |
 | [Build, Test & Verification](./build-test-verification.md) | Real build commands, test suites, what counts as verified |
