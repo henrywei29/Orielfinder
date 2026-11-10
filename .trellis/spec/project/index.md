@@ -11,6 +11,8 @@
 > **Rewrite stack (decided 2026-11-10):** Rust + windows-rs + Win32 HWND + D3D11/DXGI flip + Direct2D +
 > DirectWrite, hand-written UI layer. Read [Rewrite Target Architecture](./rewrite-target-architecture.md)
 > before writing new code; `frontend/` and `backend/` describe the legacy WinUI 3 / C# code only.
+> Module layout, process/thread model, decision log (decided / proposed / undecided), open user
+> decisions and the milestone roadmap: `docs/rewrite-architecture.md` (Chinese, git-ignored like `docs/spec/`).
 
 > Applies to the whole repository: architecture, folder layout, rename/migration
 > state, build & verification, Git workspace safety, and multi-agent handoff.
