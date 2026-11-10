@@ -1,5 +1,13 @@
 # Project Layer — OrielFolder (repository-wide rules)
 
+> **Rewrite in progress (2026-11-10, branch `rewrite/v2`).** The previous implementation was moved,
+> unchanged, into `legacy/v1/` (see `legacy/v1/ARCHIVE.md`). The new app is rebuilt at the repo root
+> from `docs/spec/` (start at `docs/spec/00-index.md`). In this layer and in `frontend/` / `backend/`,
+> every code or script path (`src/...`, `tests/...`, `build-dev.ps1`, `start-dev.ps1`, `dist/`, ...)
+> describes the **legacy** code and now lives under `legacy/v1/`. Treat `legacy/v1/` as read-only
+> reference. Never run `legacy/v1/start-dev.ps1` (re-registering Dev from a new path wipes Dev data).
+> Workflow and safety rules (git safety, handoff, Dev-only boundary) still apply to the rewrite.
+
 > Applies to the whole repository: architecture, folder layout, rename/migration
 > state, build & verification, Git workspace safety, and multi-agent handoff.
 > Read this layer **before any work**, then the `frontend/` (WinUI UI) or

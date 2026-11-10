@@ -2,10 +2,10 @@
 name: Backend directory structure
 description: Services, file-system providers, file operations and worker processes in OrielFolder
 paths:
-  - "src/OrielFolder/OrielFolder/Services/**"
-  - "src/OrielFolder/OrielFolder.Thumbs/**"
-  - "src/OrielFolder/OrielFolder.DocumentPreview.Worker/**"
-  - "src/OrielFolder/Listary.FileAppPlugin.OrielFolder/**"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Services/**"
+  - "legacy/v1/src/OrielFolder/OrielFolder.Thumbs/**"
+  - "legacy/v1/src/OrielFolder/OrielFolder.DocumentPreview.Worker/**"
+  - "legacy/v1/src/OrielFolder/Listary.FileAppPlugin.OrielFolder/**"
 ---
 
 # Backend Directory Structure

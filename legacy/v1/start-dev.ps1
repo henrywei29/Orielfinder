@@ -1,6 +1,15 @@
 $ErrorActionPreference = 'Stop'
 
-$layout = Join-Path $PSScriptRoot 'src\OrielFolder\OrielFolder\bin\x64\Debug\net8.0-windows10.0.19041.0\win-x64'
+# ARCHIVED (2026-11-10): this script now lives in legacy/v1. The Dev package
+# LocalDevelopment.OrielFolderDev is still registered from the OLD path
+# (src\... at the repo root). Running this from here would Remove-AppxPackage
+# and re-register from legacy\v1, which WIPES all Dev app data (settings,
+# sessions, favorites). Back up Dev data first, then set the env var below.
+if ($env:ORIEL_LEGACY_ALLOW_REREGISTER -ne '1') {
+    throw 'Archived legacy script. See legacy/v1/ARCHIVE.md before running (re-registering wipes Dev data).'
+}
+
+$layout =Join-Path $PSScriptRoot 'src\OrielFolder\OrielFolder\bin\x64\Debug\net8.0-windows10.0.19041.0\win-x64'
 if (-not (Test-Path -LiteralPath (Join-Path $layout 'AppxManifest.xml'))) {
     $layout = Join-Path $PSScriptRoot 'src\OrielFolder\OrielFolder\bin\x64\Debug\net8.0-windows10.0.19041.0'
 }

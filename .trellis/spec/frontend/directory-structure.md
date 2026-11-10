@@ -2,8 +2,8 @@
 name: WinUI UI directory structure
 description: Where OrielFolder UI code lives and how MainWindow / ViewModels are split into partials
 paths:
-  - "src/OrielFolder/OrielFolder/ViewModels/**"
-  - "src/OrielFolder/OrielFolder/Controls/**"
+  - "legacy/v1/src/OrielFolder/OrielFolder/ViewModels/**"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Controls/**"
 ---
 
 # UI Directory Structure

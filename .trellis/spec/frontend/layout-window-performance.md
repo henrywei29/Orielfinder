@@ -2,18 +2,18 @@
 name: Layout, window dragging and UI performance
 description: Grid sizing, title bar regions, window/pane drag, virtualization and perf invariants locked by tests
 paths:
-  - "src/OrielFolder/OrielFolder/MainWindow*"
-  - "src/OrielFolder/OrielFolder/Views/DetailsModeView*"
-  - "src/OrielFolder/OrielFolder/Views/ListModeView*"
-  - "src/OrielFolder/OrielFolder/Views/IconModeView*"
-  - "src/OrielFolder/OrielFolder/Views/HomeModeView*"
-  - "src/OrielFolder/OrielFolder/Views/QuickLookWindow*"
-  - "src/OrielFolder/OrielFolder/Views/Controls/CaptionButtons*"
-  - "src/OrielFolder/OrielFolder/Helpers/CustomWindowFrame.cs"
-  - "src/OrielFolder/OrielFolder/Helpers/WindowFrameGeometry.cs"
-  - "src/OrielFolder/OrielFolder/Helpers/InlineTreeViewHelper.cs"
-  - "src/OrielFolder/OrielFolder/Helpers/HoverShadow.cs"
-  - "src/OrielFolder/OrielFolder/Models/PaneLayoutGeometry.cs"
+  - "legacy/v1/src/OrielFolder/OrielFolder/MainWindow*"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Views/DetailsModeView*"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Views/ListModeView*"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Views/IconModeView*"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Views/HomeModeView*"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Views/QuickLookWindow*"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Views/Controls/CaptionButtons*"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Helpers/CustomWindowFrame.cs"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Helpers/WindowFrameGeometry.cs"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Helpers/InlineTreeViewHelper.cs"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Helpers/HoverShadow.cs"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Models/PaneLayoutGeometry.cs"
 ---
 
 # Layout, Window Dragging & Performance
