@@ -6,7 +6,7 @@
   (Codex) + planner-reviewed + check/build/perf verified 2026-11-11, user manual checks passed 2026-11-11, committed `0243d49`;
   M1.4 implemented (Codex) + planner-reviewed + check/build/perf/process tests verified 2026-11-11 (session
   `m1-4-identity-crash-settings`), committed `be3515d` at the user's request before the manual checks (user away);
-  user manual checks still pending; then M1 acceptance (hub).
+  user manual checks passed 2026-11-12 (Listary deferred); next: M1 acceptance (hub).
 - Roles: Claude Code plans and reviews; Codex writes all code (`/codex:rescue`); user does manual UI checks.
 - Worktree: `D:\project\Orielfolder\oriel-v2` (branch `rewrite/v2`, HEAD fb78d5b at task start, clean).
   `AGENTS.md` / `CLAUDE.md` are hard links to the main checkout's copies (git-ignored).
@@ -309,11 +309,33 @@
 | M1.1 workspace skeleton | Codex | done, planner-reviewed, committed in f84d236 |
 | M1.2 window shell + render | Codex | done: check/build/perf verified, planner-reviewed, user manual baseline 1–4, 8, 9 passed (2026-11-11) |
 | M1.3 minimal UI layer | Codex | done: check/build/perf verified, planner-reviewed, user manual checks passed (2026-11-11); committed in 0243d49 |
-| M1.4 identity, crash, settings | Codex | done: check/build/perf/process tests verified, planner-reviewed (2026-11-11); committed in be3515d; user manual checks pending |
+| M1.4 identity, crash, settings | Codex | done: verified, planner-reviewed, committed in be3515d; user manual checks passed 2026-11-12 (Listary deferred) |
 | M1.5 Rust spec layer | Claude Code | done (session `m1-5-rust-spec`), hub-reviewed, not committed |
 | Acceptance | user + Claude Code | pending |
 
 ## Checkpoint Log
+
+- 2026-11-12 User (via m1-4-identity-crash-settings): second interactive round, user confirmed "all normal". Log
+  evidence in the real Dev data dir: PID 11132 Ctrl+Shift+F11 -> `panic thread=Some("main") ... crash.rs` +
+  `minidump written`, `dumps\20261111-162447-11132.dmp` (272 KB). PID 103024 -> `unhandled exception` + `minidump
+  written`, `dumps\20261111-162624-103024.dmp` (220 KB). PID 43480 was started with `D:\` *after* 11132 had already
+  crashed, so it started normally and showed `D:\` from its own argument (`NavigatePath("D:\\")` at 169 ms). The
+  forward into an already running window was therefore not exercised by hand; it is covered by the planner's process
+  test and `tests/single_instance.rs`. Placement restore was confirmed by the user. Listary deferred. M1.4 manual
+  checks: accepted.
+- 2026-11-12 User (via m1-4-identity-crash-settings): ran Dev interactively (PID 185680, `2cee93e`, real Dev data
+  dir, launched by the planner with tools/run-dev.ps1) and reported that the manual checks pass, except Listary, which
+  was deferred to later (not verifiable now). Not opening folders is expected: M1 has no file listing (Enter only logs
+  `NavigatePath`). The session log shows typed paths + Enter/Back/Refresh and a clean `shutdown`, and settings.json
+  was saved (placement 680,356 1120x740, not maximized). That log has no `forwarded_path_applied`, there is no second
+  forwarding log file and there is no `dumps\` dir, so the second-instance forward and Ctrl+Shift+F11/F12 were not
+  exercised in this run (both are covered by the planner's process tests).
+- 2026-11-11 Claude Code (hub): M1 automated acceptance at be3515d — check.ps1 exit 0 (all tests, 0
+  warnings, release-feature check), build-dev exit 0 (exe 514560 B), startup.ps1 ×5: first_frame median
+  75.4 ms, close→exit median 44.5 ms, all exit 0; real Dev data dir still holds all 20 legacy
+  `Span_Debug_*.log`. Open: user manual checks for M1.4; commit of M1.5 spec docs (needs approval).
+  User decided D3 / ADR-009 = both (system icons default, legacy icon packs as a setting) — recorded in
+  rewrite-target-architecture.md (uncommitted); docs/ copies still to update via a staging script.
 
 - 2026-11-11 Claude Code (session m1-4-identity-crash-settings): user approved the commit before doing the manual
   checks ("我在外面，先提交吧"); M1.4 committed as `be3515d` (explicit paths only; `.trellis/spec/**` left
