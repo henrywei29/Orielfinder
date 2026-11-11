@@ -13,6 +13,9 @@
 > before writing new code; `frontend/` and `backend/` describe the legacy WinUI 3 / C# code only.
 > Module layout, process/thread model, decision log (decided / proposed / undecided), open user
 > decisions and the milestone roadmap: `docs/rewrite-architecture.md` (Chinese, git-ignored like `docs/spec/`).
+> **Development order, per-milestone deliverables, test plan and progress (follow this):**
+> `docs/development-plan.md` (Chinese, 2026-11-11; M0 done, M1 next). Open each milestone as a Trellis task and accept
+> it with the plan's exit criteria, manual test list and regression baseline.
 
 > Applies to the whole repository: architecture, folder layout, rename/migration
 > state, build & verification, Git workspace safety, and multi-agent handoff.
