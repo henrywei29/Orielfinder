@@ -19,6 +19,9 @@ description: Technology stack chosen for the rewrite/v2 rebuild and the prototyp
 | Rendering | D3D11 device + DXGI flip-model swap chain (`FLIP_DISCARD`, max frame latency 1, `Present(1, 0)`) + Direct2D 1.1 device context + DirectWrite |
 | UI layer | Hand-written, immediate redraw; only visible items are touched; text layouts cached per row |
 | Filesystem / Shell | Direct Win32 + Shell COM (`FindFirstFileExW`, `SHGetFileInfoW`, `IShellItemImageFactory`, WIC). No WinRT `StorageFile` |
+| Toolchain (decided 2026-11-11) | **MSVC**: `x86_64-pc-windows-msvc` pinned in `rust-toolchain.toml`; Visual Studio Build Tools 2026 with the C++ desktop workload (incl. Windows SDK). GNU was used for prototypes only |
+| Distribution (decided 2026-11-11) | **Plain installer + unpackaged exe, no MSIX**: settings/data as plain files under `%LOCALAPPDATA%\OrielFolderDev` (Dev) / `OrielFolder` (release); autostart via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; registry written directly under HKCU |
+| Development directory (decided 2026-11-11) | `D:\project\Orielfolder\oriel-v2` = git worktree of `rewrite/v2`; its `docs\` is a directory junction to `D:\project\Orielfolder\Orielfolder\docs` (git-ignored, one shared copy). The main checkout stays on whatever branch other agents use — do not switch it |
 
 **Why**: user requirement "everything fastest, ignore development cost". Measured: cold start to file list
 67–80 ms vs WinUI 2.2–2.9 s; 240 fps scrolling with p99 CPU 1.4 ms/frame. Alternatives rejected: WinUI 3 (XAML
@@ -356,17 +359,22 @@ Folder content cache, file-system watcher, cloud/Git badges, cancellation semant
 
 ---
 
-## Proposed performance budgets (pending user confirmation)
+## Performance budgets (adopted by the user 2026-11-11 — acceptance thresholds for every milestone)
 
 | Metric | Budget |
 |---|---|
 | Cold start → file list visible | ≤ 150 ms |
 | Window accepts keyboard | ≤ 250 ms |
+| WM_CLOSE → process exit | ≤ 200 ms, exit code 0 |
 | Open folder with 5k items → on screen | ≤ 16 ms; 25k items ≤ 80 ms |
 | Scrolling | CPU p99 ≤ 4 ms/frame; no missed frames in normal scrolling |
 | Visible thumbnails (1080p, tile 96) | cold ≤ 150 ms, warm ≤ 60 ms |
-| Window drag | app does no work per move; rate comparable to Explorer |
+| Window drag | app does no work per move; rate not below Explorer in the same session |
 | Memory without thumbnails | ≤ 150 MB working set |
+| Shell context menu | UI never blocks while it opens; warm open ≤ 300 ms |
+| Search, first results | ≤ 200 ms |
+
+Milestone order, per-milestone test lists and the regression baseline: `docs/development-plan.md`.
 
 ---
 
@@ -401,6 +409,6 @@ M0 is complete (2026-11-11, see Scenario: Custom frame and Scenario: M0 platform
 monitor move (needs monitors on two GPUs; the spacedesk display here is rendered by the same RTX 4060) and a real
 kernel TDR (`dxcap -forcetdr`, needs Graphics Tools). UI Automation beyond the window name (Narrator reads only the
 window title; list items are M8 work); high contrast; Miller columns, tabs, multi-pane; preview (WebView2 or not); OtterZip via FFI;
-FTP/SFTP/WSL libraries; distribution (MSIX vs plain installer); crash reporting with `panic = "abort"`;
+FTP/SFTP/WSL libraries; installer tool (Inno Setup or other, M10); crash reporting with `panic = "abort"`;
 new test system (the ~78 legacy PowerShell tests extract C# source and cannot be reused);
 DirectWrite first-use cost (~18–23 ms on the first frame; background warm-up did not help).

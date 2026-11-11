@@ -16,6 +16,9 @@
 > **Development order, per-milestone deliverables, test plan and progress (follow this):**
 > `docs/development-plan.md` (Chinese, 2026-11-11; M0 done, M1 next). Open each milestone as a Trellis task and accept
 > it with the plan's exit criteria, manual test list and regression baseline.
+> **Where to develop (decided 2026-11-11):** `D:\project\Orielfolder\oriel-v2` — a git worktree of `rewrite/v2`
+> (its `docs\` is a junction to the main checkout's `docs\`). Toolchain MSVC, plain installer (no MSIX), budgets
+> adopted — see Rewrite Target Architecture § Decision. Do not switch the main checkout's branch.
 
 > Applies to the whole repository: architecture, folder layout, rename/migration
 > state, build & verification, Git workspace safety, and multi-agent handoff.
