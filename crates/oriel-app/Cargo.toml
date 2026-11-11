@@ -19,5 +19,9 @@ oriel-core.workspace = true
 oriel-ui.workspace = true
 oriel-render.workspace = true
 
+[dev-dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"]
+
 [lints]
 workspace = true

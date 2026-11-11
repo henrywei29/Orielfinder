@@ -4,6 +4,7 @@ use std::{env, fs, io, path::PathBuf};
 
 use crate::identity;
 
+#[derive(Clone)]
 pub struct AppPaths {
     pub data: PathBuf,
 }
@@ -29,6 +30,10 @@ impl AppPaths {
 
     pub fn dumps(&self) -> PathBuf {
         self.data.join("dumps")
+    }
+
+    pub fn settings(&self) -> PathBuf {
+        self.data.join("settings.json")
     }
 
     pub fn ensure_logs(&self) -> io::Result<PathBuf> {

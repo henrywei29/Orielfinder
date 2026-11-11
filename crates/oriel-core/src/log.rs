@@ -4,6 +4,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -65,8 +66,9 @@ pub fn log_filename(unix_seconds: u64, pid: u32) -> String {
     )
 }
 
+#[derive(Clone)]
 pub struct Logger {
-    writer: BufWriter<File>,
+    writer: Arc<Mutex<BufWriter<File>>>,
     path: PathBuf,
     clock: ProcessClock,
 }
@@ -87,7 +89,7 @@ impl Logger {
                 .open(&path)?,
         );
         Ok(Self {
-            writer,
+            writer: Arc::new(Mutex::new(writer)),
             path,
             clock,
         })
@@ -114,14 +116,54 @@ impl Logger {
 
     fn write(&mut self, level: &str, message: &str) -> io::Result<()> {
         writeln!(
-            self.writer,
+            self.writer
+                .lock()
+                .map_err(|_| io::Error::other("logger poisoned"))?,
             "[{:.3} ms] {level} {message}",
             self.clock.elapsed().as_secs_f64() * 1000.0
         )
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush()
+        self.writer
+            .lock()
+            .map_err(|_| io::Error::other("logger poisoned"))?
+            .flush()
+    }
+}
+
+static GLOBAL: OnceLock<Logger> = OnceLock::new();
+
+/// One shared buffered file, including crash paths. No second file or writer.
+pub fn install_global(logger: &Logger) {
+    // A process has one launch logger; a subsequent install keeps that logger.
+    let _ = GLOBAL.set(logger.clone());
+}
+
+/// Crash reporting never blocks on a mutex held by the faulting thread.
+pub fn fatal(message: &str) {
+    if let Some(log) = GLOBAL.get() {
+        fatal_to(log, message);
+    }
+}
+
+fn fatal_to(log: &Logger, message: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_millis(50);
+    loop {
+        if let Ok(mut writer) = log.writer.try_lock() {
+            // Best effort only: a failing disk must not cause a recursive panic.
+            let _ = writeln!(
+                writer,
+                "[{:.3} ms] ERROR {message}",
+                log.clock.elapsed().as_secs_f64() * 1000.0
+            );
+            let _ = writer.flush();
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -165,4 +207,53 @@ fn is_log_filename(name: &str) -> bool {
         && parts
             .iter()
             .all(|part| part.bytes().all(|c| c.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    fn logger() -> Logger {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/logger-tests")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        Logger::open(
+            &AppPaths::from_local_app_data(base),
+            ProcessClock::new().unwrap(),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn fatal_retries_brief_contention_and_flushes_the_message() {
+        let log = logger();
+        let guard = log.writer.lock().unwrap();
+        let worker_log = log.clone();
+        let (tx, rx) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            tx.send(()).unwrap();
+            fatal_to(&worker_log, "panic survives contention");
+        });
+        rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        drop(guard);
+        thread.join().unwrap();
+        assert!(fs::read_to_string(log.path())
+            .unwrap()
+            .contains("panic survives contention"));
+    }
+    #[test]
+    fn fatal_does_not_deadlock_when_the_faulting_thread_holds_the_lock() {
+        let log = logger();
+        let _guard = log.writer.lock().unwrap();
+        let start = std::time::Instant::now();
+        fatal_to(&log, "held by faulting thread");
+        assert!(start.elapsed() < Duration::from_millis(500));
+    }
 }

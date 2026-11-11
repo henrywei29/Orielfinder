@@ -60,6 +60,7 @@ fn cli_parses_optional_folder_and_all_options() {
             exit_after_ms: Some(0),
             exit_after_first_frame: true,
             mica: false,
+            ..Cli::default()
         }
     );
     assert_eq!(
@@ -105,6 +106,7 @@ fn paths_are_identity_scoped_and_lazy() {
     assert_eq!(paths.data, base.join(identity::CURRENT.data_dir_name));
     assert_eq!(paths.logs(), paths.data.join("logs"));
     assert_eq!(paths.dumps(), paths.data.join("dumps"));
+    assert_eq!(paths.settings(), paths.data.join("settings.json"));
     assert!(!paths.data.exists());
 }
 

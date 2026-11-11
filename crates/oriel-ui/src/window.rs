@@ -1,7 +1,11 @@
 //! Win32 shell; WM_APP+2 = GPU ready, WM_APP+3 = retention done,
 //! WM_APP+4 = deferred monitor/topology re-evaluation, +5 = deferred EDIT creation.
 
+mod crash;
+pub use crash::install as install_crash_hooks;
 mod edit;
+pub mod instance;
+mod placement;
 use crate::{
     command::{Command, KeyChord},
     demo::Demo,
@@ -12,8 +16,11 @@ use crate::geometry::{caption_geometry, hit_test, CaptionGeometry, Hit, Rect};
 use oriel_core::{
     cli::Cli,
     identity::CURRENT,
+    ipc,
     log::{retain_logs, Logger},
+    paths::AppPaths,
     perf::{PerfWriter, ProcessClock},
+    settings::Settings,
 };
 use oriel_render::{adapter_luid, spawn_gpu_init, DrawError, Frame, Gfx, GpuReceiver, WM_APP_GPU};
 use std::{
@@ -44,6 +51,10 @@ use windows::{
 const WM_RETENTION: u32 = WM_APP + 3;
 const WM_MONITOR: u32 = WM_APP + 4;
 const WM_CREATE_EDIT: u32 = WM_APP + 5;
+// +6 = owned forwarding queue; +7 = explicit Dev crash trigger.
+const WM_FORWARD: u32 = WM_APP + 6;
+#[cfg(not(feature = "release"))]
+const WM_CRASH: u32 = WM_APP + 7;
 const TIMER_EXIT: usize = 1;
 
 pub fn debug_error(message: &str) {
@@ -134,6 +145,12 @@ struct App {
     ui: Demo,
     edit: Option<edit::EditHost>,
     initial_path: Vec<u16>,
+    pending_path: Option<Vec<u16>>,
+    pending_activate: bool,
+    listary_text: HWND,
+    listary_messages: Vec<u32>,
+    settings: Settings,
+    paths: AppPaths,
     tracking_client: bool,
     suppressed_char: input::CharSuppression,
     hover: Option<Hit>,
@@ -157,6 +174,7 @@ struct App {
     inject_loss: bool,
 }
 thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
+thread_local! { static FORWARDED: RefCell<std::collections::VecDeque<Vec<u16>>> = const { RefCell::new(std::collections::VecDeque::new()) }; }
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
         cell.try_borrow_mut()
@@ -483,6 +501,19 @@ fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
         }
     };
     #[cfg(not(feature = "release"))]
+    if chord.ctrl && chord.shift && matches!(chord.vk, 0x7a | 0x7b) {
+        // SAFETY: defer intentional crash until outside the input callback/EDIT subclass.
+        unsafe {
+            let _ = PostMessageW(
+                crash_target(hwnd),
+                WM_CRASH,
+                WPARAM(usize::from(chord.vk == 0x7b)),
+                LPARAM(0),
+            );
+        }
+        return true;
+    }
+    #[cfg(not(feature = "release"))]
     if chord.ctrl && chord.vk == VK_F9.0 {
         with_app(|a| {
             if a.g.is_gpu() {
@@ -523,6 +554,13 @@ fn suppress_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     })
     .unwrap_or(false)
 }
+
+#[cfg(not(feature = "release"))]
+fn crash_target(hwnd: HWND) -> HWND {
+    // SAFETY: key dispatch provides our live main or EDIT HWND; query only,
+    // so both paths post the intentional crash to the main wndproc.
+    unsafe { GetAncestor(hwnd, GA_ROOT) }
+}
 fn create_edit() {
     let snapshot = with_app(|a| {
         if a.edit.is_some() || a.closing {
@@ -544,6 +582,16 @@ fn create_edit() {
         Ok(edit) => {
             with_app(|a| a.edit = Some(edit));
             record(&diag, "edit_ready", &[]);
+            let initial = with_app(|a| {
+                a.pending_path
+                    .take()
+                    .map(|p| (p, std::mem::take(&mut a.pending_activate)))
+            })
+            .flatten();
+            if let Some((path, activate)) = initial {
+                apply_path(path, activate);
+            }
+            setup_listary(hwnd, &diag);
             // Do not activate a background/automated window just because its child is ready.
             // SAFETY: query only, on this window's UI thread.
             if unsafe { GetFocus() } == hwnd {
@@ -551,6 +599,137 @@ fn create_edit() {
             }
         }
         Err(e) => error(&diag, &format!("create EDIT: {e}")),
+    }
+}
+
+fn apply_path(path: Vec<u16>, activate: bool) {
+    let edit = with_app(|a| {
+        if let Some(edit) = &a.edit {
+            Some(edit.hwnd)
+        } else {
+            a.pending_path = Some(path.clone());
+            a.pending_activate = activate;
+            None
+        }
+    })
+    .flatten();
+    if let Some(edit) = edit {
+        let text: Vec<_> = path.iter().copied().chain(Some(0)).collect();
+        // SAFETY: our own EDIT on its thread, terminated owned string; APP released.
+        let result = unsafe { SetWindowTextW(edit, PCWSTR(text.as_ptr())) };
+        if let Err(e) = result {
+            with_app(|a| error(&a.diag, &format!("set forwarded path: {e}")));
+            return;
+        }
+        let path = String::from_utf16_lossy(&path);
+        execute(Command::NavigatePath(path.clone()));
+        with_app(|a| record(&a.diag, "forwarded_path_applied", &[("path", &path)]));
+        if activate {
+            execute(Command::FocusPath);
+        }
+    }
+}
+
+fn drain_forwarded(hwnd: HWND) {
+    let paths = FORWARDED
+        .with(|q| q.try_borrow_mut().ok().map(|mut q| std::mem::take(&mut *q)))
+        .unwrap_or_default();
+    for path in paths {
+        // SAFETY: activation is deferred out of SendMessage and no APP borrow is held.
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+        if !path.is_empty() {
+            apply_path(path, true);
+        } else {
+            sync_focus(false);
+        }
+    }
+}
+
+fn setup_listary(hwnd: HWND, diag: &SharedDiagnostics) {
+    let mut messages = Vec::new();
+    for name in CURRENT.registered_messages {
+        let name = HSTRING::from(*name);
+        // SAFETY: identity string lives through synchronous registration.
+        let message = unsafe { RegisterWindowMessageW(&name) };
+        if message == 0 {
+            error(diag, &format!("register Listary: {}", Error::from_win32()));
+            return;
+        }
+        messages.push(message);
+    }
+    // SAFETY: hidden zero-size child has no WS_VISIBLE/WS_TABSTOP, ID or focus;
+    // parent owns its destruction. Created only after first_frame.
+    match unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!(""),
+            WS_CHILD,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            HMENU::default(),
+            GetModuleHandleW(None).unwrap_or_default(),
+            None,
+        )
+    } {
+        Ok(text) => {
+            with_app(|a| {
+                a.listary_text = text;
+                a.listary_messages = messages;
+            });
+        }
+        Err(e) => error(diag, &format!("Listary text child: {e}")),
+    }
+}
+
+fn listary_reply(msg: u32) -> Option<LRESULT> {
+    let snapshot = with_app(|a| {
+        a.listary_messages
+            .contains(&msg)
+            .then(|| (a.listary_text, a.edit.as_ref().map(|e| e.hwnd)))
+    })
+    .flatten()?;
+    let (child, edit) = snapshot;
+    let path = edit.map(edit::text).unwrap_or_default();
+    let text: Vec<_> = ipc::normalize(&path)
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: same-thread own hidden child; no OLE/COM, no state borrow, no focus/layout.
+    Some(unsafe {
+        if SetWindowTextW(child, PCWSTR(text.as_ptr())).is_ok() {
+            LRESULT(child.0 as isize)
+        } else {
+            LRESULT(0)
+        }
+    })
+}
+
+fn save_placement(hwnd: HWND) {
+    if !with_app(|a| a.settings.can_save()).unwrap_or(false) {
+        return;
+    }
+    match placement::capture(hwnd) {
+        Ok(p) => {
+            with_app(|a| {
+                a.settings.set_placement(p);
+                match a.settings.save(&a.paths.settings()) {
+                    Ok(()) => record(&a.diag, "settings_saved", &[]),
+                    Err(e) => error(&a.diag, &format!("settings save: {e}")),
+                }
+            });
+        }
+        Err(e) => {
+            with_app(|a| error(&a.diag, &format!("capture placement: {e}")));
+        }
     }
 }
 
@@ -742,7 +921,62 @@ fn system_menu(hwnd: HWND, point: POINT) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg >= 0xc000 {
+        if let Some(reply) = listary_reply(msg) {
+            return reply;
+        }
+    }
     match msg {
+        WM_COPYDATA => {
+            if lp.0 == 0 {
+                return LRESULT(0);
+            }
+            // SAFETY: WM_COPYDATA supplies OS-marshalled storage for this call;
+            // copy it before returning; never retain sender-owned pointers.
+            let data = unsafe {
+                (lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT)
+                    .read_unaligned()
+            };
+            if data.dwData != ipc::COPYDATA_MAGIC
+                || data.cbData as usize > ipc::MAX_PAYLOAD
+                || data.cbData < 4
+                || data.lpData.is_null()
+            {
+                return LRESULT(0);
+            }
+            // SAFETY: validated bounded non-null WM_COPYDATA buffer valid during callback.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize)
+            };
+            let Ok(path) = ipc::decode(bytes) else {
+                return LRESULT(0);
+            };
+            let queued = FORWARDED.with(|q| {
+                let Ok(mut q) = q.try_borrow_mut() else {
+                    return false;
+                };
+                if q.len() >= 32 {
+                    return false;
+                }
+                q.push_back(path);
+                // SAFETY: payload-free deferred dispatch; only owned data is queued.
+                if unsafe { PostMessageW(hwnd, WM_FORWARD, WPARAM(0), LPARAM(0)) }.is_err() {
+                    q.pop_back();
+                    return false;
+                }
+                true
+            });
+            return LRESULT(isize::from(queued));
+        }
+        WM_FORWARD => {
+            drain_forwarded(hwnd);
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
+        WM_CRASH => {
+            crash::trigger(if wp.0 == 0 { "panic" } else { "av" });
+            return LRESULT(0);
+        }
         WM_NCCALCSIZE if wp.0 != 0 => {
             // SAFETY: Win32 supplies a live NCCALCSIZE_PARAMS pointer for wParam!=0.
             unsafe {
@@ -1048,6 +1282,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     a.closing = true;
                 }
             });
+            save_placement(hwnd);
             // SAFETY: no state borrow held across destruction/re-entrant messages.
             unsafe {
                 let _ = DestroyWindow(hwnd);
@@ -1061,6 +1296,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
             // SAFETY: our timer and thread message queue. No OLE registrations in M1.2.
             unsafe {
+                let _ = RemovePropW(hwnd, &HSTRING::from(CURRENT.mutex_name));
                 let _ = KillTimer(hwnd, TIMER_EXIT);
                 PostQuitMessage(0);
             }
@@ -1086,7 +1322,12 @@ fn toggle_maximize(hwnd: HWND) {
 }
 
 /// Owns the Win32/OLE lifetime so app code requires no unsafe blocks.
-pub fn run(cli: &Cli, diag: SharedDiagnostics) -> io::Result<()> {
+pub fn run(
+    cli: &Cli,
+    diag: SharedDiagnostics,
+    settings: Settings,
+    paths: AppPaths,
+) -> io::Result<()> {
     // SAFETY: main UI thread, exactly one matching uninitialize on success.
     let ole = unsafe { OleInitialize(None) };
     if let Err(e) = &ole {
@@ -1107,7 +1348,7 @@ pub fn run(cli: &Cli, diag: SharedDiagnostics) -> io::Result<()> {
             d.error(&format!("DPI diagnostic: {e}"));
         }
     }
-    let result = run_window(cli, diag.clone()).map_err(io::Error::other);
+    let result = run_window(cli, diag.clone(), settings, paths).map_err(io::Error::other);
     // SAFETY: run_window destroyed HWND and explicitly dropped graphics/state
     // on this same UI thread. No worker owns an STA object or is joined here.
     if ole.is_ok() {
@@ -1123,8 +1364,14 @@ pub fn run(cli: &Cli, diag: SharedDiagnostics) -> io::Result<()> {
     result
 }
 
-fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
+fn run_window(
+    cli: &Cli,
+    diag: SharedDiagnostics,
+    settings: Settings,
+    paths: AppPaths,
+) -> Result<()> {
     let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
+    let restored = placement::restore(settings.placement());
     // SAFETY: module is borrowed for process lifetime; class buffer remains live
     // until registration/window cleanup. Callback has the correct ABI.
     let (hwnd, hinst) = unsafe {
@@ -1147,10 +1394,10 @@ fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
             PCWSTR(class.as_ptr()),
             w!("OrielFolder Dev"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            (1120.0 * scale) as i32,
-            (740.0 * scale) as i32,
+            restored.map_or(CW_USEDEFAULT, |p| p.0.left),
+            restored.map_or(CW_USEDEFAULT, |p| p.0.top),
+            restored.map_or((1120.0 * scale) as i32, |p| p.0.right - p.0.left),
+            restored.map_or((740.0 * scale) as i32, |p| p.0.bottom - p.0.top),
             HWND::default(),
             HMENU::default(),
             hinst,
@@ -1166,6 +1413,13 @@ fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
     };
     record(&diag, "window_created", &[]);
     let result = (|| -> Result<()> {
+        if !cli.new_instance {
+            // SAFETY: non-owning marker on our HWND distinguishes the mutex owner
+            // from --new-instance windows with the same class. Removed on destroy.
+            unsafe {
+                SetPropW(hwnd, &HSTRING::from(CURRENT.mutex_name), HANDLE(hwnd.0))?;
+            }
+        }
         // SAFETY: immediate frame recalculation on the newly created HWND. No
         // application-state borrow is held while Windows re-enters NCCALCSIZE.
         unsafe {
@@ -1222,6 +1476,15 @@ fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
                 .into_iter()
                 .chain(Some(0))
                 .collect(),
+            pending_path: cli
+                .folder
+                .as_ref()
+                .map(|p| p.as_os_str().encode_wide().collect()),
+            pending_activate: false,
+            listary_text: HWND::default(),
+            listary_messages: Vec::new(),
+            settings,
+            paths,
             tracking_client: false,
             suppressed_char: input::CharSuppression::default(),
             hover: None,
@@ -1252,12 +1515,29 @@ fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
         // SAFETY: show without activation first; software EndDraw completes before
         // any GPU worker is spawned or window activation loads input services.
         unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(
+                hwnd,
+                if restored.is_some_and(|p| p.1) {
+                    SW_SHOWMAXIMIZED
+                } else {
+                    SW_SHOWNOACTIVATE
+                },
+            );
         }
         record(&diag, "window_shown", &[]);
         with_app(|a| a.paint());
         if !with_app(|a| a.first_frame).unwrap_or(false) {
             return Err(Error::new(E_FAIL, "software first frame failed"));
+        }
+        if let Err(e) = crash::start_worker() {
+            error(&diag, &format!("crash dump worker: {e}"));
+        }
+        #[cfg(not(feature = "release"))]
+        if let Some(kind) = &cli.crash_test {
+            // SAFETY: explicit Dev CLI trigger, posted after reporter initialization.
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_CRASH, WPARAM(usize::from(kind == "av")), LPARAM(0));
+            }
         }
         with_app(|a| {
             match spawn_gpu_init(a.monitor.0 as isize, a.window_slot.clone()) {
@@ -1348,6 +1628,7 @@ fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
 }
 
 fn start_retention(app: &mut App) {
+    let paths = app.paths.clone();
     let path = app
         .diag
         .try_borrow()
@@ -1361,7 +1642,8 @@ fn start_retention(app: &mut App) {
     match std::thread::Builder::new()
         .name("log-retention".into())
         .spawn(move || {
-            let result = retain_logs(&path);
+            let result = retain_logs(&path)
+                .and_then(|()| oriel_core::crash_files::retain_dumps(&paths.dumps()));
             if tx.send(result).is_ok() {
                 let raw = window.load(Ordering::Acquire);
                 if raw != 0 {
@@ -1375,5 +1657,50 @@ fn start_retention(app: &mut App) {
         }) {
         Ok(_) => app.retention_rx = Some(rx),
         Err(e) => error(&app.diag, &format!("retention worker: {e}")),
+    }
+}
+
+#[cfg(all(test, not(feature = "release")))]
+mod tests {
+    use super::*;
+    #[test]
+    fn crash_hotkey_targets_the_root_when_the_edit_has_focus() {
+        // SAFETY: test-owned hidden parent and child, no activation or input injection;
+        // destroying the parent also destroys the child.
+        unsafe {
+            let parent = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!(""),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                HWND::default(),
+                HMENU::default(),
+                GetModuleHandleW(None).unwrap(),
+                None,
+            )
+            .unwrap();
+            let child = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("EDIT"),
+                w!(""),
+                WS_CHILD,
+                0,
+                0,
+                0,
+                0,
+                parent,
+                HMENU::default(),
+                GetModuleHandleW(None).unwrap(),
+                None,
+            )
+            .unwrap();
+            let target = crash_target(child);
+            DestroyWindow(parent).unwrap();
+            assert_eq!(target, parent);
+        }
     }
 }

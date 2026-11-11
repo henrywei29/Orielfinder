@@ -6,6 +6,13 @@ use std::{
 };
 
 fn run(extra: &[&str]) -> (Output, PathBuf, Duration) {
+    run_prepared(extra, |_| ())
+}
+
+fn run_prepared<T>(
+    extra: &[&str],
+    prepare: impl FnOnce(&PathBuf) -> T,
+) -> (Output, PathBuf, Duration) {
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "app-{}-{}",
         std::process::id(),
@@ -15,15 +22,95 @@ fn run(extra: &[&str]) -> (Output, PathBuf, Duration) {
             .as_nanos()
     ));
     fs::create_dir_all(&base).unwrap();
+    let _fixture = prepare(&base);
     let started = Instant::now();
     let output = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
         .env("LOCALAPPDATA", &base)
+        .arg("--new-instance")
         .args(["--out"])
         .arg(base.join("startup.jsonl"))
         .args(extra)
         .output()
         .unwrap();
     (output, base, started.elapsed())
+}
+
+#[test]
+fn unreadable_settings_and_failed_corrupt_backup_do_not_stop_startup_or_save() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for corrupt in [false, true] {
+        let (output, base, _) = run_prepared(&["--exit-after-ms", "0"], |base| {
+            let data = base.join("OrielFolderDev");
+            fs::create_dir_all(&data).unwrap();
+            let path = data.join("settings.json");
+            if corrupt {
+                fs::write(&path, "corrupt settings must survive").unwrap();
+                Some(
+                    fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(3)
+                        .open(path)
+                        .unwrap(),
+                )
+            } else {
+                fs::create_dir(&path).unwrap();
+                fs::write(path.join("keep"), "preserve").unwrap();
+                None
+            }
+        });
+        assert!(output.status.success(), "{corrupt}: {:?}", output.stderr);
+        let data = base.join("OrielFolderDev");
+        let perf = fs::read_to_string(base.join("startup.jsonl")).unwrap();
+        assert!(perf.contains("first_frame"));
+        assert!(!perf.contains("settings_saved"));
+        assert!(!data.join("settings.json.tmp").exists());
+        if corrupt {
+            assert_eq!(
+                fs::read_to_string(data.join("settings.json")).unwrap(),
+                "corrupt settings must survive"
+            );
+        } else {
+            assert_eq!(
+                fs::read_to_string(data.join("settings.json/keep")).unwrap(),
+                "preserve"
+            );
+        }
+        let logs = fs::read_dir(data.join("logs"))
+            .unwrap()
+            .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(
+            logs.contains("WARN") && logs.contains("saving disabled"),
+            "{logs}"
+        );
+    }
+}
+
+#[test]
+fn dev_panic_and_access_violation_flush_log_and_write_one_dump() {
+    for kind in ["panic", "av"] {
+        let (output, base, _) = run(&["--crash-test", kind, "--exit-after-ms", "150"]);
+        assert!(!output.status.success(), "{kind} did not crash");
+        let dumps: Vec<_> = fs::read_dir(base.join("OrielFolderDev/dumps"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(dumps.len(), 1, "{kind}: {dumps:?}");
+        let data = fs::read(&dumps[0]).unwrap();
+        assert!(data.starts_with(b"MDMP"), "not a minidump");
+        let logs = fs::read_dir(base.join("OrielFolderDev/logs"))
+            .unwrap()
+            .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(
+            logs.contains(if kind == "panic" {
+                "panic"
+            } else {
+                "unhandled exception"
+            }),
+            "{logs}"
+        );
+    }
 }
 
 #[test]

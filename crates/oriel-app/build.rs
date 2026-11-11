@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     // The native EDIT is created after first_frame. Keep its subclass DLL there too.
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:comctl32.dll");
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:dbghelp.dll");
     println!("cargo:rustc-link-lib=delayimp");
     println!(
         "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",

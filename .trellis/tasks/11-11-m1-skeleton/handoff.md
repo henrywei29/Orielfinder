@@ -3,8 +3,9 @@
 ## Current State
 
 - Status: M1.1 accepted; M1.2 done (user manual baseline 1–4, 8, 9 passed 2026-11-11); M1.3 implemented
-  (Codex) + planner-reviewed + check/build/perf verified 2026-11-11, user manual checks passed 2026-11-11, uncommitted;
-  M1.4 next (started from the hub session after M1.3 is accepted).
+  (Codex) + planner-reviewed + check/build/perf verified 2026-11-11, user manual checks passed 2026-11-11, committed `0243d49`;
+  M1.4 implemented (Codex) + planner-reviewed + check/build/perf/process tests verified 2026-11-11 (session
+  `m1-4-identity-crash-settings`), user manual checks pending, uncommitted; then M1 acceptance (hub).
 - Roles: Claude Code plans and reviews; Codex writes all code (`/codex:rescue`); user does manual UI checks.
 - Worktree: `D:\project\Orielfolder\oriel-v2` (branch `rewrite/v2`, HEAD fb78d5b at task start, clean).
   `AGENTS.md` / `CLAUDE.md` are hard links to the main checkout's copies (git-ignored).
@@ -12,8 +13,8 @@
   since M1.2; see prd.md decision table).
 - Toolchain: `stable-x86_64-pc-windows-msvc` (rustfmt + clippy installed). Machine default is still GNU, so
   the repo pins MSVC via `rust-toolchain.toml`.
-- Committed: `f84d236` (M1.1 + M1.2, user-approved, not pushed). Uncommitted: M1.5 spec layer
-  (`.trellis/spec/rust/**` + 3 index files), `m1.3-brief.md`, M1.3 code (files in the M1.3 section).
+- Committed: `f84d236` (M1.1 + M1.2) and `0243d49` (M1.3), both user-approved, not pushed. Uncommitted:
+  M1.5 spec layer (`.trellis/spec/rust/**` + 3 index files), `m1.4-brief.md`, M1.4 code (files in the M1.4 section).
   Commits need the user's explicit approval.
 
 ### M1.1 implementation and verification (Codex, 2026-11-11)
@@ -211,19 +212,118 @@
   Alt+D (also with Caps Lock) / Esc / F6 / Shift+F6; button hover, press, drag-off release; EDIT font after a
   150%<->200% DPI move; regression baseline 1-4, 8, 9 unchanged.
 
+### M1.4 single instance, Listary, crash reporting, settings (Codex code, Claude Code review/verification, 2026-11-11)
+
+- How it ran: one Codex thread (`01a1ca34-8f42-7ba1-9b1f-aa04bda23205`), three background jobs. Job 1
+  (`task-mwbzqkti-dgcy39`, prompt `build\m14-codex-prompt.md`) wrote everything and then hit the Codex usage limit
+  during verification (job "failed"). The planner reviewed and ran check/build/perf/process tests on that tree, then
+  resumed: job 2 (`task-mwc2e6qt-ep9pj4`, `build\m14-codex-followup.md`, review items 1-7) and job 3
+  (`task-mwc2sv1v-ukirvc`, bounded dump wait + non-fatal hook install). Job 3's companion record still says
+  "running" with a dead PID (stale, same as M1.3); it has finished. Before Codex the planner fetched serde 1.0.229 /
+  serde_json 1.0.154 (+ itoa, memchr, zmij) online into `%USERPROFILE%\.cargo\registry` from a scratch project.
+- Files: new `crates/oriel-core/src/{ipc,settings,crash_files}.rs`, `crates/oriel-core/tests/m14.rs`,
+  `crates/oriel-ui/src/window/{instance,crash,placement}.rs`, `crates/oriel-app/tests/single_instance.rs`; modified
+  `Cargo.toml` (+`serde_json = "=1.0.154"`), `Cargo.lock`, `crates/oriel-core/{Cargo.toml,src/{cli,lib,log,paths}.rs,
+  tests/core.rs}`, `crates/oriel-ui/{Cargo.toml,src/window.rs}`, `crates/oriel-app/{Cargo.toml (windows dev-dep for
+  tests),build.rs (/DELAYLOAD:dbghelp.dll),src/main.rs,tests/startup.rs}`, `tools/perf/startup.ps1` (`--new-instance`).
+- Dependency: `serde_json` only, used through `Value`/`Map`, no serde derive (derive 1.0.229 pulls `syn 3`).
+  Unknown keys are preserved for free. Exe 371712 -> 514560 B.
+- Single instance: `Instance::acquire` = `CreateMutexW(identity::CURRENT.mutex_name)` at the top of `main`, before the
+  logger (`mutex_checked` perf event); handle held for the process lifetime. `ERROR_ACCESS_DENIED` (elevated owner) is
+  treated as "exists"; other errors -> warn, run without the mutex. `--new-instance` skips the mutex entirely. A
+  second instance looks up windows of class `CURRENT.window_class` that carry the window property named
+  `CURRENT.mutex_name` (set only by the mutex owner, so `--new-instance` windows of the same class never receive
+  forwards), calls `AllowSetForegroundWindow(pid)` and sends `WM_COPYDATA` with `SendMessageTimeoutW`
+  (ABORTIFHUNG|BLOCK, <=250 ms per try, retries every 20 ms for 2 s; then starts normally). Payload
+  (`oriel_core::ipc`): dwData `0x4f524c31`, LE u16 version 1 + UTF-16 path + NUL, <=64 KiB, no embedded NUL. The
+  receiver validates, copies into a thread-local queue (<=32), `PostMessageW(WM_APP+6)` and replies 1. Later: restore
+  if minimized, `SetForegroundWindow`, set the path EDIT text, `NavigatePath` (log + `navigate_requested`),
+  `forwarded_path_applied`, focus the path. A forward before `edit_ready` is kept pending. The first instance's own
+  folder argument is also put into the path box at `edit_ready`. The sender logs and records `forwarded_to_existing`
+  and exits 0.
+- Listary: the plugin binds windows whose process name is `OrielFolderDev` and that answer the registered message with
+  a direct child window, so it works unchanged with the new exe. After `edit_ready`, `RegisterWindowMessageW` for each
+  `CURRENT.registered_messages` + a hidden 0x0 `STATIC` child (WS_CHILD only). In the main wndproc (msg >= 0xC000):
+  `SetWindowTextW(child, ipc::normalize(path box text))`, return the child HWND (0 on failure). No COM/OLE in that
+  cross-process handler. `normalize` ports `ListaryFolderPath.Normalize` (unit-tested vs. the legacy rules).
+- Crash: global logger = `Logger` is now `Clone` (`Arc<Mutex<BufWriter>>`), and `log::install_global` keeps one clone.
+  `log::fatal` retries `try_lock` for <=50 ms, writes ERROR and flushes. Hooks are installed right after the logger
+  (`window::install_crash_hooks`; no thread, event, disk I/O or dbghelp load there; failure -> warn). `set_hook`:
+  `fatal("panic thread=...: msg + location")`, then writes the dump before returning (panic=abort -> `__fastfail`).
+  `SetUnhandledExceptionFilter`: `fatal("unhandled exception")` + dump, returns EXCEPTION_EXECUTE_HANDLER. After the
+  first frame `start_worker` creates the `crash-dump` thread + two events. The faulting thread signals it and waits
+  <=10 s (then `fatal("minidump timed out")` and terminates, so a loader-lock deadlock cannot hang the process). Before
+  the worker exists, the faulting thread writes the dump itself. `MiniDumpWriteDump` (Normal | WithThreadInfo |
+  WithUnloadedModules) -> `AppPaths::ensure_dumps()\YYYYMMDD-HHMMSS-<pid>.dmp`. dbghelp is delay-loaded. Retention
+  (newest 10, exact name pattern) runs on the existing post-first-frame retention thread. Dev-only triggers (not
+  compiled with `release`): Ctrl+Shift+F11 = panic, Ctrl+Shift+F12 = access violation (`PAGE_NOACCESS` write). Both are
+  posted to the top-level window, so they also work while the EDIT has focus. CLI `--crash-test panic|av`.
+- Settings (`oriel_core::settings`, `AppPaths::settings()` = `<data>\settings.json`): `{"version":1,...}` as a
+  `serde_json::Map`. Missing or older version -> 1. Newer versions are kept as is. Corrupt -> renamed to
+  `settings.json.corrupt-<unix-nanos>`, defaults, warn. Any read/rename failure -> defaults + warn + **no save this
+  session**. Save = `settings.json.tmp` (share_mode 0) + `FlushFileBuffers` + `ReplaceFileW`, or
+  `MoveFileExW(REPLACE_EXISTING|WRITE_THROUGH)` when there is no target yet. Placement `{x,y,width,height,maximized}`:
+  origin = the monitor's physical work-area origin + DIP offset, size in DIPs. Restored at `CreateWindowExW` time,
+  clamped to the nearest monitor's work area (min 320x200 DIP), `SW_SHOWMAXIMIZED` if maximized. Saved on WM_CLOSE
+  from `GetWindowPlacement` (normal rect; maximized also when minimized-from-maximized).
+- Frozen caption path: `paint_caption`, `nc_hit`, `system_menu`, `toggle_maximize`, `native_hit`, `hit_from_native`
+  byte-identical to `0243d49` (planner compared each function). `geometry.rs`, `window/edit.rs`, `legacy/**`
+  unchanged. No `DwmExtendFrameIntoClientArea` / `DwmDefWindowProc`.
+- Verification (Claude Code, own runs, MSVC, final tree):
+  - Baseline at `0243d49` before Codex: startup.ps1 x5 first_frame median 85.4 ms, close->exit 29.6 ms, exit 0
+    (`build\perf\startup-20261111-184123-615-187964`).
+  - `tools\check.ps1` -> exit 0, `All workspace checks passed.`, 0 warnings, **51 tests**. The single-instance test
+    skips itself (prints SKIP) if the identity mutex already exists (user's Dev running).
+  - `tools\build-dev.ps1` -> exit 0, exe 514560 B.
+  - `tools\perf\startup.ps1 -Count 5` -> exit 0 (`build\perf\startup-20261111-201302-927-194012`): first_frame
+    91.9 / 80.0 / 84.2 / 76.5 / 78.9 ms, **median 80.0 ms**; edit_ready 95.6 ms; close->exit **median 45.3 ms**
+    (+~14 ms vs. baseline = the settings save incl. FlushFileBuffers, `close_requested -> settings_saved` ~13 ms);
+    all exit 0. With `--new-instance`: main_entered -> mutex_checked ~0.02 ms, -> settings_loaded ~1 ms.
+  - Release-profile exe process tests (overridden LOCALAPPDATA under `build\`): `--new-instance --crash-test panic`
+    -> 0xC0000409, one `.dmp` (101 KB, MDMP), log `panic thread=Some("main"): panicked at ...` + `minidump written`.
+    `--crash-test av` -> 0xC0000005, one `.dmp` (108 KB), log `unhandled exception` + `minidump written` (the dump
+    takes ~550 ms, mostly the dbghelp load). Second instance (no user Dev running): B with `D:\codex` exits 0 in 30 ms
+    (`forwarded_to_existing`), A records `forwarded_path_applied` `D:\codex` and logs `NavigatePath`.
+    Placement: hand-written settings with an unknown key round-trip unchanged (key kept). Off-screen/oversize
+    (-50000, 90000, 99999x50) is clamped onto the nearest monitor's work area. `{not json` -> corrupt backup + WARN +
+    defaults.
+- Deviations: (1) Listary reply child and message registration are created at `edit_ready`, not at window creation
+  (keeps the first frame clean). (2) Corrupt backup suffix = unix nanoseconds, not YYYYMMDD-HHMMSS. (3) The dump worker
+  starts after the first frame; before that the faulting thread writes the dump. (4) Codex did not update this file
+  (the planner did, as instructed).
+- Review notes (non-blocking): a window straddling two monitors with different DPI may be restored onto the neighbour
+  monitor (still clamped to a visible work area). A restored maximized window is shown with `SW_SHOWMAXIMIZED`, which
+  activates it even in automated runs (perf runs never save maximized). An elevated instance would need
+  `ChangeWindowMessageFilterEx` for WM_COPYDATA / the Listary message from non-elevated senders (not done; Dev never
+  runs elevated). Each forwarding launch writes its own small log file (counts toward the 50-file retention).
+- Not verified (needs the user, by hand): Dev running -> `tools\run-dev.ps1 D:\` again -> the first window activates
+  and the path box shows `D:\`. Ctrl+Shift+F12 (and F11) in the interactive window -> dump + log, process gone.
+  Move/resize/maximize, close, reopen -> placement restored. Listary still reads the folder. Regression baseline
+  1-6, 8, 9 unchanged.
+
 ## Step status
 
 | Step | Owner | Status |
 |---|---|---|
 | M1.1 workspace skeleton | Codex | done, planner-reviewed, committed in f84d236 |
 | M1.2 window shell + render | Codex | done: check/build/perf verified, planner-reviewed, user manual baseline 1–4, 8, 9 passed (2026-11-11) |
-| M1.3 minimal UI layer | Codex | done: check/build/perf verified, planner-reviewed, user manual checks passed (2026-11-11); uncommitted |
-| M1.4 identity, crash, settings | Codex | pending (after M1.3) |
+| M1.3 minimal UI layer | Codex | done: check/build/perf verified, planner-reviewed, user manual checks passed (2026-11-11); committed in 0243d49 |
+| M1.4 identity, crash, settings | Codex | done: check/build/perf/process tests verified, planner-reviewed (2026-11-11); user manual checks pending; uncommitted |
 | M1.5 Rust spec layer | Claude Code | done (session `m1-5-rust-spec`), hub-reviewed, not committed |
 | Acceptance | user + Claude Code | pending |
 
 ## Checkpoint Log
 
+- 2026-11-11 Claude Code (session m1-4-identity-crash-settings): M1.4 done by Codex (thread 01a1ca34..., 3 jobs; job 1
+  hit the Codex usage limit, resumed after the reset with planner review items). Planner review: frozen caption
+  functions byte-identical, review fixes applied (crash hotkeys posted to the top-level window, settings/mutex
+  failures never stop startup, AppPaths for dumps/settings, hooks installed before the first frame, bounded fatal
+  lock + bounded dump wait). Own runs: check.ps1 exit 0 (51 tests, 0 warnings), build-dev exit 0 (exe 514560 B),
+  startup.ps1 x5 first_frame median 80.0 ms, close->exit 45.3 ms, all exit 0 (baseline 85.4 / 29.6 ms). Release-exe
+  crash tests (panic/av -> dump + log + non-zero exit) and second-instance forwarding pass. User manual checks
+  pending. Nothing committed.
+- 2026-11-11 Claude Code (session m1-3-ui-layer): user approved the commit; M1.3 committed as `0243d49`
+  (explicit paths only; `.trellis/spec/**` left uncommitted). Not pushed.
 - 2026-11-11 User (via m1-3-ui-layer): ran the Dev exe interactively (PID 141888, launched by the planner with
   tools/run-dev.ps1, real Dev data dir) and confirmed all M1.3 manual checks pass: Pinyin in the path box
   (baseline 5), Tab/Shift+Tab focus ring, Ctrl+L / Alt+D / Esc / F6, button hover/press, EDIT font across the

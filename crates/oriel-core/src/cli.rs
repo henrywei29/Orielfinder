@@ -9,6 +9,9 @@ pub struct Cli {
     pub exit_after_ms: Option<u64>,
     pub exit_after_first_frame: bool,
     pub mica: bool,
+    pub new_instance: bool,
+    #[cfg(not(feature = "release"))]
+    pub crash_test: Option<String>,
 }
 
 impl Cli {
@@ -40,6 +43,15 @@ impl Cli {
                 }
                 Some("--exit-after-first-frame") => cli.exit_after_first_frame = true,
                 Some("--mica") => cli.mica = true,
+                Some("--new-instance") => cli.new_instance = true,
+                #[cfg(not(feature = "release"))]
+                Some("--crash-test") => {
+                    let kind = args.next().ok_or("--crash-test requires panic or av")?;
+                    match kind.to_str() {
+                        Some("panic" | "av") => cli.crash_test = kind.into_string().ok(),
+                        _ => return Err("--crash-test requires panic or av".into()),
+                    }
+                }
                 _ if arg.to_string_lossy().starts_with('-') => {
                     return Err(format!("unknown flag: {}", arg.to_string_lossy()));
                 }

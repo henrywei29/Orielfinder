@@ -22,7 +22,7 @@ try {
         $start.CreateNoWindow = $true
         $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
         $start.EnvironmentVariables['LOCALAPPDATA'] = Join-Path $workspace 'build/m1-localappdata'
-        $start.Arguments = '--out "{0}" --exit-after-first-frame' -f $out
+        $start.Arguments = '--new-instance --out "{0}" --exit-after-first-frame' -f $out
         $process = [System.Diagnostics.Process]::Start($start)
         try {
             $created = $process.StartTime.ToUniversalTime()

@@ -1,0 +1,144 @@
+use oriel_core::{identity::CURRENT, ipc};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Child, Command},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use windows::{
+    core::*,
+    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+};
+
+fn temp(label: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "{label}-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+fn launch(base: &std::path::Path, extra: &[&str]) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+        .env("LOCALAPPDATA", base)
+        .arg("--out")
+        .arg(base.join("perf.jsonl"))
+        .args(extra)
+        .spawn()
+        .unwrap()
+}
+fn window_for(pid: u32) -> Option<HWND> {
+    let class = HSTRING::from(CURRENT.window_class);
+    let mut after = HWND::default();
+    // SAFETY: query only, enumerating matching top-level windows with valid strings.
+    unsafe {
+        while let Ok(hwnd) = FindWindowExW(HWND::default(), after, &class, PCWSTR::null()) {
+            let mut owner = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut owner));
+            if owner == pid {
+                return Some(hwnd);
+            }
+            after = hwnd;
+        }
+    }
+    None
+}
+fn wait_event(base: &std::path::Path, event: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        if fs::read_to_string(base.join("perf.jsonl"))
+            .unwrap_or_default()
+            .contains(event)
+        {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
+    if oriel_ui::window::instance::already_exists().expect("cannot safely probe identity mutex") {
+        println!("SKIP: identity mutex already exists; never forward a test folder to the user's Dev window");
+        return;
+    }
+    let a = temp("primary");
+    let b = temp("secondary");
+    let decoy = temp("bypass");
+    let mut first = launch(&a, &["--exit-after-ms", "7000"]);
+    if !wait_event(&a, "edit_ready") {
+        let status = first.wait().unwrap();
+        let perf = fs::read_to_string(a.join("perf.jsonl")).unwrap_or_default();
+        if status.success() && perf.contains("forwarded_to_existing") {
+            println!("SKIP: another primary appeared during test setup");
+            return;
+        }
+        panic!("primary did not start: {status}: {perf}");
+    }
+    // A newer bypass window must never receive the single-instance request.
+    let mut other = launch(&decoy, &["--new-instance", "--exit-after-ms", "4500"]);
+    assert!(wait_event(&decoy, "edit_ready"));
+    let start = Instant::now();
+    let status = launch(&b, &["D:\\中文 转发", "--exit-after-ms", "500"])
+        .wait()
+        .unwrap();
+    assert!(status.success());
+    assert!(start.elapsed() < Duration::from_secs(3));
+    let sent = fs::read_to_string(b.join("perf.jsonl")).unwrap();
+    assert!(sent.contains("forwarded_to_existing"), "{sent}");
+    assert!(wait_event(&a, "forwarded_path_applied"));
+    let perf = fs::read_to_string(a.join("perf.jsonl")).unwrap();
+    assert!(perf.contains("中文 转发"), "{perf}");
+    let hwnd = window_for(first.id()).unwrap();
+    let name = HSTRING::from(CURRENT.registered_messages[0]);
+    // SAFETY: bounded queries to this test's own child process; output buffers live
+    // through synchronous SendMessageTimeout, and WM_GETTEXT is OS-marshalled.
+    unsafe {
+        let query = RegisterWindowMessageW(&name);
+        let mut reply = 0;
+        assert_ne!(
+            SendMessageTimeoutW(
+                hwnd,
+                query,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                250,
+                Some(&mut reply)
+            )
+            .0,
+            0
+        );
+        let child = HWND(reply as *mut _);
+        assert_eq!(GetParent(child).unwrap(), hwnd);
+        let mut text = [0u16; 256];
+        assert_ne!(
+            SendMessageTimeoutW(
+                child,
+                WM_GETTEXT,
+                WPARAM(text.len()),
+                LPARAM(text.as_mut_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                250,
+                Some(&mut reply)
+            )
+            .0,
+            0
+        );
+        assert_eq!(
+            String::from_utf16_lossy(&text[..reply]),
+            ipc::normalize("D:\\中文 转发")
+        );
+        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        if let Some(hwnd) = window_for(other.id()) {
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+    assert!(first.wait().unwrap().success());
+    assert!(other.wait().unwrap().success());
+}
