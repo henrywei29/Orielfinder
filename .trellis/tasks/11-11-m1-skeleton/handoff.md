@@ -6,7 +6,8 @@
   (Codex) + planner-reviewed + check/build/perf verified 2026-11-11, user manual checks passed 2026-11-11, committed `0243d49`;
   M1.4 implemented (Codex) + planner-reviewed + check/build/perf/process tests verified 2026-11-11 (session
   `m1-4-identity-crash-settings`), committed `be3515d` at the user's request before the manual checks (user away);
-  user manual checks passed 2026-11-12 (Listary deferred); next: M1 acceptance (hub).
+  user manual checks passed 2026-11-12 (Listary deferred); **M1 accepted 2026-11-12** (hub: automated
+  acceptance at be3515d + all manual checks). Next milestone: M2 (single-window browsing core), new task.
 - Roles: Claude Code plans and reviews; Codex writes all code (`/codex:rescue`); user does manual UI checks.
 - Worktree: `D:\project\Orielfolder\oriel-v2` (branch `rewrite/v2`, HEAD fb78d5b at task start, clean).
   `AGENTS.md` / `CLAUDE.md` are hard links to the main checkout's copies (git-ignored).
@@ -15,8 +16,8 @@
 - Toolchain: `stable-x86_64-pc-windows-msvc` (rustfmt + clippy installed). Machine default is still GNU, so
   the repo pins MSVC via `rust-toolchain.toml`.
 - Committed: `f84d236` (M1.1 + M1.2), `0243d49` (M1.3) and `be3515d` (M1.4), all user-approved, not pushed.
-  Uncommitted: M1.5 spec layer (`.trellis/spec/rust/**` + 3 index files), this file's `be3515d` notes.
-  Commits need the user's explicit approval.
+  M1.5 spec layer, the D3 decision and the acceptance record committed together by the hub (2026-11-12,
+  user-approved). Commits need the user's explicit approval.
 
 ### M1.1 implementation and verification (Codex, 2026-11-11)
 
@@ -310,8 +311,8 @@
 | M1.2 window shell + render | Codex | done: check/build/perf verified, planner-reviewed, user manual baseline 1–4, 8, 9 passed (2026-11-11) |
 | M1.3 minimal UI layer | Codex | done: check/build/perf verified, planner-reviewed, user manual checks passed (2026-11-11); committed in 0243d49 |
 | M1.4 identity, crash, settings | Codex | done: verified, planner-reviewed, committed in be3515d; user manual checks passed 2026-11-12 (Listary deferred) |
-| M1.5 Rust spec layer | Claude Code | done (session `m1-5-rust-spec`), hub-reviewed, not committed |
-| Acceptance | user + Claude Code | pending |
+| M1.5 Rust spec layer | Claude Code | done (session `m1-5-rust-spec`), hub-reviewed, committed 2026-11-12 |
+| Acceptance | user + Claude Code | done 2026-11-12: first_frame 75.4 ms, close→exit 44.5 ms, exit 0, 0 warnings, all tests; manual checks passed (Listary deferred) |
 
 ## Checkpoint Log
 

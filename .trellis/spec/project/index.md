@@ -36,6 +36,7 @@ file manager. `Span` is a **legacy name**, never the current application name.
 | Guide | Description |
 |-------|-------------|
 | [Rewrite Target Architecture](./rewrite-target-architecture.md) | **Rewrite (`rewrite/v2`)**: chosen stack and prototype-verified rules — startup order, GPU, enumeration/sort, rendering, icons, thumbnails, budgets |
+| [Rust Layer](../rust/index.md) | **Rewrite (`rewrite/v2`)**: coding spec for all new Rust code — crate boundaries, unsafe/COM, threading, errors, logging/perf, identity/data, testing (replaces `frontend/` + `backend/` for new code) |
 | [Architecture](./architecture.md) | Projects, processes, identities, data flow of the **legacy** WinUI app (`legacy/v1/`) |
 | [Directory Structure](./directory-structure.md) | Current repository and source layout |
 | [Rename & Migration Status](./rename-migration-status.md) | Span → OrielFolder rename: done / in progress / intentionally kept |

@@ -1,5 +1,7 @@
 # Backend Layer — C# Services, File Operations, Workers, Integrations
 
+> **Legacy only:** this layer describes the legacy C# code in `legacy/v1/`. New Rust code on `rewrite/v2` follows [`../rust/`](../rust/index.md).
+
 > In OrielFolder "backend" means the **non-UI C# code inside the desktop app and its helper
 > processes**: `Services/**`, `Helpers/**` (non-converter), `Models/**`, `Program.cs`,
 > `OrielFolder.Thumbs`, `OrielFolder.DocumentPreview.Worker`, `Listary.FileAppPlugin.OrielFolder`,

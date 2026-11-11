@@ -1,0 +1,83 @@
+# Identity & Data
+
+> Dev and release must be able to run side by side without sharing anything. The identity is chosen at **compile
+> time**; Dev is the default. Decisions: ADR-014 (`docs/rewrite-architecture.md`), M1 PRD identity table, user rule
+> [Dev-only by default](../project/dev-release-boundary.md).
+
+## Identity table (`crates/oriel-core/src/identity.rs`)
+
+| Item | `DEV` (default) | `RELEASE` (`--features release`) |
+|---|---|---|
+| `exe_name` | `OrielFolderDev.exe` | `OrielFolder.exe` |
+| `data_dir_name` (under `%LOCALAPPDATA%`) | `OrielFolderDev` | `OrielFolder` |
+| `mutex_name` (single instance, M1.4) | `Local\OrielFolderDev.SingleInstance.v1` | `Local\OrielFolder.SingleInstance.v1` |
+| `window_class` | `OrielFolderDev.Main` | `OrielFolder.Main` |
+| `registered_messages` | `OrielFolderDev.Listary.GetCurrentFolder.v1` | `OrielFolder.Listary.GetCurrentFolder.v1` |
+
+```rust
+#[cfg(not(feature = "release"))]
+pub const CURRENT: &Identity = &DEV;
+#[cfg(feature = "release")]
+pub const CURRENT: &Identity = &RELEASE;
+```
+
+- Code reads identity strings **only** through `oriel_core::identity::CURRENT`. Never write `"OrielFolder…"` /
+  `"OrielFolderDev…"` literals elsewhere (window class, mutex, registry key, AppUserModelID, message names, file
+  names under the data dir).
+- Adding an identity-scoped item (AppUserModelID, HKCU registry key, autostart `Run` value name, …) = add a field
+  to `Identity`, fill it in **both** `DEV` and `RELEASE`, add a unit test asserting the Dev value and that Dev and
+  release differ.
+- The Listary message name is a compatibility contract with the Listary plugin — do not change its text.
+
+## The `release` feature
+
+- `oriel-core` declares `release = []`; `oriel-app` declares `release = ["oriel-core/release"]`. Both have
+  `default = []` → **Dev unless explicitly requested**.
+- Do not add `release` to any `default` list, workspace-level feature set, `.cargo/config.toml` or script.
+- The bin target is named `OrielFolderDev`; producing `OrielFolder.exe` is part of release packaging (M10), not now.
+- `cargo check -p oriel-app --features release` is the **only** allowed use in M1 — it proves the feature compiles
+  (it is in `tools/check.ps1`). `cargo build --features release`, release exes, installers, signing: only when the
+  user's current message says "放进正式版本" or "输出exe".
+- `tools/build-dev.ps1` accepts **no arguments** and refuses anything else ("release features are forbidden"); keep
+  it that way.
+
+## Data directories (`crates/oriel-core/src/paths.rs`)
+
+```rust
+pub struct AppPaths { pub data: PathBuf }
+impl AppPaths {
+    pub fn new() -> io::Result<Self>;                         // %LOCALAPPDATA%\<data_dir_name>; error if unset/empty
+    pub fn from_local_app_data(base: impl Into<PathBuf>) -> Self; // tests: explicit root, no env mutation
+    pub fn logs(&self) -> PathBuf;   // <data>\logs
+    pub fn dumps(&self) -> PathBuf;  // <data>\dumps (M1.4)
+    pub fn ensure_logs(&self) -> io::Result<PathBuf>;
+    pub fn ensure_dumps(&self) -> io::Result<PathBuf>;
+}
+```
+
+- Construction creates nothing; directories are created lazily by `ensure_*`.
+- Dev data: `%LOCALAPPDATA%\OrielFolderDev`; release: `%LOCALAPPDATA%\OrielFolder`. Plain files (no MSIX, no
+  package identity APIs, no `ApplicationData`): settings JSON (M1.4, atomic temp + `ReplaceFileW`, versioned,
+  unknown keys preserved), `logs\`, `dumps\`, later caches.
+- `%LOCALAPPDATA%\OrielFolderDev` already exists on the user's machine with legacy content (e.g. `ThumbCache`,
+  legacy log files). New code must never delete or rewrite files it did not create there — see log retention in
+  [Logging & Perf](./logging-and-perf.md#retention--only-touches-its-own-files).
+- Tests and scripts that launch the exe set `LOCALAPPDATA` to a temp directory (as
+  `crates/oriel-app/tests/startup.rs` does with `CARGO_TARGET_TMPDIR`) so they never write into the user's real Dev
+  data. Manual test folders go under `D:\codex\`, never drive C.
+- Registry: only under HKCU, only identity-scoped keys, and never the release identity's keys from a Dev build. Dev
+  must not take over system file associations (spec 14).
+
+## Wrong vs Correct
+
+```rust
+// Wrong — hard-coded name; a release build would share Dev's mutex and data
+let mutex = CreateMutexW(None, true, w!("Local\\OrielFolderDev.SingleInstance.v1"))?;
+let dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("OrielFolderDev");
+```
+
+```rust
+// Correct — everything derived from the compile-time identity
+let name = HSTRING::from(oriel_core::identity::CURRENT.mutex_name);
+let paths = oriel_core::paths::AppPaths::new()?;
+```

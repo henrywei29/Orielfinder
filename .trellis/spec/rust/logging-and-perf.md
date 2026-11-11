@@ -1,0 +1,110 @@
+# Logging & Perf Instrumentation
+
+> Both live in `oriel-core` (`log.rs`, `perf.rs`) with no third-party crates. Decided in the M1 PRD
+> ("no `log`/`tracing` crate unless justified") and ADR-013 (7 days / 50 files, inherited from the legacy
+> `DebugLogger`).
+
+## Logger (`oriel_core::log`)
+
+```rust
+pub struct Logger { /* BufWriter<File>, path, ProcessClock */ }
+impl Logger {
+    pub fn open(paths: &AppPaths, clock: ProcessClock) -> io::Result<Self>;
+    pub fn path(&self) -> &Path;
+    pub fn info(&mut self, message: &str) -> io::Result<()>;
+    pub fn warn(&mut self, message: &str) -> io::Result<()>;
+    pub fn error(&mut self, message: &str) -> io::Result<()>;
+    pub fn flush(&mut self) -> io::Result<()>;
+}
+pub fn log_filename(unix_seconds: u64, pid: u32) -> String;           // pure, unit-tested
+pub fn files_to_delete(files: &[LogFile], now: SystemTime) -> Vec<PathBuf>; // pure, unit-tested
+```
+
+- **One file per launch**: `<data>\logs\YYYYMMDD-HHMMSS-<pid>.log`, timestamp in **UTC**, opened with
+  `create_new(true)` (never appends to or overwrites another launch's file).
+- Line format: `[<ms since process creation, 3 decimals> ms] <LEVEL> <message>` — the same clock as perf events, so
+  log lines and perf lines can be correlated.
+- Buffered (`BufWriter`); flushed explicitly at shutdown and on the error path in `run()`. With `panic = "abort"`
+  nothing flushes automatically — the M1.4 panic hook must flush.
+- The logger is owned by the UI thread (`&mut self` methods). Workers do not write to it directly; they send
+  errors back in their results and the UI thread logs them. (If a shared logger is ever needed, add it in
+  `oriel-core` deliberately; do not wrap this one in a global `Mutex` ad hoc.)
+- Do not log file contents, clipboard contents, full user paths in bulk listings, or anything secret. Paths of the
+  folder being opened and HRESULTs are fine.
+
+### Retention — only touches its own files
+
+- Rule: delete the union of files **older than 7 days** and files **outside the newest 50** (ties broken by path).
+- `Logger::open` keeps **49** older files, reserving one slot for the live launch even if the wall clock went
+  backwards.
+- The logs directory is shared with other files: the real Dev data folder already contains a `Logs` directory, and
+  the legacy logger's `Span_Debug_*.log` files (and anything a user drops there) can live next to ours.
+  Retention therefore only considers entries that are **regular files** (no symlinks, no directories), are not the
+  live file, and match `is_log_filename`: exactly `DDDDDDDD-DDDDDD-D+.log` (8 digits, 6 digits, ≥ 1 digit).
+  `Span_Debug_20261101.log` and every other name are never deleted.
+- A failed delete is logged with `warn` and does not fail start-up.
+
+## ProcessClock (`oriel_core::perf`)
+
+- `ProcessClock::new()` samples `GetProcessTimes` (creation time) and `GetSystemTimePreciseAsFileTime` once, then
+  adds `Instant` deltas: `elapsed()` = time since **OS process creation** (includes loader/runtime start), monotonic.
+- Create it on the first line of `run()`; pass it (it is `Copy`) to the logger and perf writer. Never mix
+  `Instant::now()`-based origins into perf output.
+
+## PerfWriter — JSON lines to `--out`
+
+```rust
+impl PerfWriter {
+    pub fn create(path: &Path) -> io::Result<Self>;
+    pub fn event_at(&mut self, event: &str, elapsed: Duration, fields: &[(&str, &str)]) -> io::Result<()>;
+    pub fn flush(&mut self) -> io::Result<()>;
+}
+pub fn event_line(event: &str, elapsed: Duration, fields: &[(&str, &str)]) -> String; // pure, unit-tested
+```
+
+- Only created when `--out <file>` is given; otherwise perf calls are skipped (no cost in normal runs).
+- One JSON object per line: `{"event":"<name>","t_ms":<ms, 3 decimals>,"<key>":"<value>",...}\n`.
+  Extra fields are always JSON strings; `event` and `t_ms` are reserved keys and silently dropped if passed as
+  fields. Escaping covers `"` `\` `\n` `\r` `\t` `\b` `\f` and other control chars as `\u00XX`.
+- Buffered; flush at shutdown (and right after start-up events in M1.1 so a crash still leaves them).
+
+### Event names
+
+Lower `snake_case`, past tense or noun phrase, one name per milestone moment. Existing and planned:
+
+| Event | Emitted | Since |
+|---|---|---|
+| `process_start` | `t_ms = 0` reference line | M1.1 |
+| `main_entered` | First line of `run()` | M1.1 |
+| `first_frame` | Software first frame presented | M1.2 |
+| `gpu_ready` | D3D11 device + swap chain upgrade done | M1.2 |
+| `close_requested` | `WM_CLOSE` received | M1.2 |
+| `process_exit` | Just before `main` returns | M1.2 |
+| `device_lost` / `device_recovery` | Device-loss handler entry / success | M1.2 |
+| `gfx_*_start` / `gfx_*` (e.g. `gfx_d3d_device_drop_start`, `gfx_d3d_device_dropped`) | Shutdown steps, as in m0-shell `Gfx::shutdown(record)` | M1.2 |
+
+Add new names to this table when you add them. Do not rename existing events — perf scripts and baselines key on
+them.
+
+### CLI flags for measurement (`oriel_core::cli::Cli`)
+
+`<folder>` (at most one), `--out <file>`, `--exit-after-ms <u64>`, `--exit-after-first-frame`. Unknown flags and
+missing/flag-like values are errors. Add new benchmark flags here (with tests in `cli.rs`), mirroring the
+prototype's names (`--nav`, `--bench-scroll`, `--gpu`, …) when they are ported.
+
+## Budgets
+
+Adopted by the user 2026-11-11 (`docs/development-plan.md` §4.2); a milestone is not accepted if it misses one.
+
+| Metric | Budget | Measured by | From |
+|---|---|---|---|
+| Cold start → file list (M1: empty window) visible | ≤ 150 ms, median of 5 | `first_frame.t_ms` | M1 |
+| Window accepts keyboard | ≤ 250 ms | activation event (M1.2) | M1 |
+| `WM_CLOSE` → process exit | ≤ 200 ms, exit code 0 | `process_exit − close_requested` + exit code | M1 |
+| Window drag | no work per move; rate ≥ Explorer, same session | drag sampler | M1 |
+| Open 5k / 25k items | ≤ 16 / ≤ 80 ms | nav events | M2 |
+| Scrolling CPU p99 | ≤ 4 ms/frame, no missed frames | scroll bench | M2–M3 |
+| Visible thumbnails 1080p tile 96 | cold ≤ 150 / warm ≤ 60 ms | visuals events | M3 |
+| Working set without thumbnails | ≤ 150 MB | | M2 |
+| Context menu | UI never blocks; warm ≤ 300 ms | | M4 |
+| Search first results | ≤ 200 ms | | M7 |

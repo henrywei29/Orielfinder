@@ -1,5 +1,7 @@
 # Frontend Layer — WinUI 3 UI (Views, ViewModels, MainWindow, XAML)
 
+> **Legacy only:** this layer describes the legacy C# / WinUI 3 code in `legacy/v1/`. New Rust code on `rewrite/v2` follows [`../rust/`](../rust/index.md).
+
 > In OrielFolder "frontend" means the **WinUI 3 desktop UI**: `MainWindow*.cs`, `*.xaml`,
 > `Views/`, `Controls/`, `ViewModels/`, converters, and WebView2 assets. There is no web
 > frontend, no React, no TypeScript. Template topics are mapped to their WinUI equivalents.

@@ -21,6 +21,7 @@ description: Technology stack chosen for the rewrite/v2 rebuild and the prototyp
 | Filesystem / Shell | Direct Win32 + Shell COM (`FindFirstFileExW`, `SHGetFileInfoW`, `IShellItemImageFactory`, WIC). No WinRT `StorageFile` |
 | Toolchain (decided 2026-11-11) | **MSVC**: `x86_64-pc-windows-msvc` pinned in `rust-toolchain.toml`; Visual Studio Build Tools 2026 with the C++ desktop workload (incl. Windows SDK). GNU was used for prototypes only |
 | Distribution (decided 2026-11-11) | **Plain installer + unpackaged exe, no MSIX**: settings/data as plain files under `%LOCALAPPDATA%\OrielFolderDev` (Dev) / `OrielFolder` (release); autostart via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; registry written directly under HKCU |
+| Icons (D3 / ADR-009, decided 2026-11-11) | **Both**: system icons (Shell image list, as verified in the prototype) are the default; the legacy font icon packs (Remix / Phosphor / Tabler) stay available as a setting. M2 ships system icons; icon packs come with the settings milestone |
 | Development directory (decided 2026-11-11) | `D:\project\Orielfolder\oriel-v2` = git worktree of `rewrite/v2`; its `docs\` is a directory junction to `D:\project\Orielfolder\Orielfolder\docs` (git-ignored, one shared copy). The main checkout stays on whatever branch other agents use — do not switch it |
 
 **Why**: user requirement "everything fastest, ignore development cost". Measured: cold start to file list

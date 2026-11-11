@@ -1,0 +1,85 @@
+# Threading
+
+> Process/thread model: `docs/rewrite-architecture.md` §3 (verified rows are from the prototypes). This file states
+> the coding rules. Apartment setup per thread: [Unsafe & COM](./unsafe-and-com.md#com-apartments--one-decision-per-thread).
+
+## The UI thread
+
+- The UI thread runs the message loop, owns **all** app state (element tree, layout, selection, caches of text
+  layouts and bitmaps, `Gfx`) and is the only thread that touches the HWND and the D2D device context.
+- It does **no blocking I/O**: no file reads/writes beyond the buffered log (see below), no directory enumeration,
+  no `GetFileAttributes` on network paths, no Shell item creation for unknown paths, no thumbnail/icon extraction,
+  no `join()`, no waiting on a channel with `recv()`.
+- Allowed on the UI thread: drawing, layout, hit-testing, `try_recv()` on result channels, posting messages,
+  appending to the in-memory `BufWriter` of the log/perf writers (flushed at shutdown or on error).
+- Draw only when dirty / animating; otherwise block in `GetMessageW`.
+- Window drag: no work per move — `WM_WINDOWPOSCHANGED` only checks whether the monitor changed.
+
+## Worker threads
+
+| Thread | Started | Notes |
+|---|---|---|
+| Folder loader | First line of `main` (before the window) | Request = `(generation, path)`; drains its queue and serves only the newest |
+| gpu-init (one-shot) | **After** the first frame | Creates the D3D11 device on the monitor's adapter, WARP fallback |
+| Icons (1 STA) | After the first frame | |
+| Thumbnails (4 STA, `THREAD_PRIORITY_BELOW_NORMAL`) | After the first frame | Queue replaced via `set(key_gen, px, items)` |
+| Shell STA (with pump), file ops, watcher, folder size / search | Later milestones | Bounded concurrency |
+
+- Name every thread (`std::thread::Builder::new().name("gpu-init".into())`) so dumps and logs are readable.
+- Nothing heavy starts before the first frame (GPU driver load holds the loader lock and delays `d2d1.dll`).
+- Workers receive **read-only, owned** input (paths as `PathBuf` / `Vec<u16>`, sizes, generation numbers) and send
+  owned results back. No shared mutable state with the UI thread except atomics listed below.
+- A worker must not panic on bad input; it reports the error in its result (see [Error Handling](./error-handling.md)).
+  With `panic = "abort"` a worker panic kills the whole process.
+
+## Channels and wake-ups
+
+The verified pattern (prototypes `list.rs`, `gfx.rs`, `media.rs`):
+
+1. `std::sync::mpsc` channel per worker kind; results carry the request's **generation** (`u64`).
+2. After `send`, the worker wakes the UI thread with `PostMessageW(hwnd, WM_APP_<KIND>, …)`.
+   The HWND is published to workers through an `AtomicIsize` slot (`HWND_SLOT`, stored with `Release`, loaded with
+   `Acquire`; 0 = no window yet → skip the post, the UI drains on creation).
+3. Coalesce wake-ups with an `AtomicBool` "posted" flag: set it before posting, clear it on the UI thread before
+   draining, so a burst of results produces one message.
+4. On `WM_APP_<KIND>` the UI thread drains with `try_recv()` in a loop and **discards results whose generation is
+   stale** (folder changed, tile size changed, …).
+5. Never `SendMessageW` from a worker to the UI thread (deadlock risk while the UI thread waits on anything).
+
+- `WM_APP + n` constants are defined once per crate next to the code that posts them (`WM_APP_GPU` in render,
+  `WM_APP_LOADED` in the loader, …); keep a table in the owning module comment so numbers never collide.
+- Registered (cross-process) message names are identity-scoped and come from `oriel_core::identity::CURRENT`
+  — see [Identity & Data](./identity-and-data.md).
+
+## Shutdown of workers
+
+- Disconnect by dropping the request `Sender`; a worker exits when `recv()` returns `Err`.
+- **Never `join()` a worker on exit** — it may be blocked in `FindFirstFileExW` on a dead network share or in a
+  third-party thumbnail handler. Process exit reclaims it. The exit budget is ≤ 200 ms.
+- Threads that own COM objects drop them and `CoUninitialize` when their loop ends normally; on process exit they
+  are simply abandoned.
+
+## Wrong vs Correct
+
+```rust
+// Wrong — enumeration on the UI thread, blocking the message loop
+WM_APP_NAV_ADDR => {
+    let entries = std::fs::read_dir(&path)?.collect::<Vec<_>>(); // network share: seconds of frozen UI
+    app.set_entries(entries);
+}
+```
+
+```rust
+// Correct — post a request, keep pumping; apply only the newest generation
+WM_APP_NAV_ADDR => {
+    app.generation += 1;
+    let _ = app.loader_tx.send((app.generation, path));
+}
+WM_APP_LOADED => {
+    while let Ok(listing) = app.loader_rx.try_recv() {
+        if listing.generation == app.generation {
+            app.apply(listing);
+        }
+    }
+}
+```
