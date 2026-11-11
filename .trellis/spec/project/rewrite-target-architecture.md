@@ -132,6 +132,11 @@ Aero snap, and the Win11 Snap Layouts flyout when hovering the maximize button. 
   (its hover tracking drives the flyout). No own `TrackMouseEvent` for non-client.
 - `WM_NCLBUTTONDOWN` / `WM_NCLBUTTONUP` on caption buttons: handle pressed state / min / max-restore / close and
   return 0 (so DefWindowProc never paints classic buttons).
+- Title-bar right-click (system menu): because the client area starts at y = 0, `DefWindowProcW(WM_CONTEXTMENU)`
+  treats the point as client area and shows nothing. On `WM_NCRBUTTONUP` / mouse `WM_CONTEXTMENU` over `HTCAPTION`,
+  show `GetSystemMenu(hwnd, FALSE)` yourself (`EnableMenuItem` for the current zoom state) with
+  `TrackPopupMenu(TPM_RETURNCMD | TPM_RIGHTBUTTON)` and `PostMessageW(WM_SYSCOMMAND, cmd)`. `Alt+Space` keeps working
+  through DefWindowProc.
 - **Never call `DwmExtendFrameIntoClientArea` on this window** (not even `cyTopHeight = 1`). Win11 still draws the
   border, rounded corners and shadow without it (user-verified). Consequence: no Mica showing through — fine, the
   legacy UI was opaque anyway (`docs/spec/12` § Mica 背景).
@@ -157,7 +162,9 @@ Aero snap, and the Win11 Snap Layouts flyout when hovering the maximize button. 
 - Regression ladder: prototype `src/bin/snaptest.rs` + `snap-tools\run-variants.ps1 [-IncludeExtraRungs]
   [-Variants …]` / `close-variants.ps1` (one process per variant, each adds one feature). A variant only counts if its
   close button does NOT turn red on hover (red = native caption still active).
-- Still pending: interactive drag-rate measurement (target: comparable to Explorer, no work per move).
+- Drag rate (measured 2026-11-11 with `D:\codex\Orielfolder-dev\window-drag-stutter-20261106\drag-sampler.ps1` +
+  `rate.py`): prototype 417 moves/s, interval p50 2.1 / p99 5.6 ms, 0 freezes, lag p50 1 px; Explorer 244 moves/s in
+  the same session. The app must do no work per move (`WM_WINDOWPOSCHANGED` only checks for a monitor change).
 
 ### 7. Wrong vs Correct
 #### Wrong
@@ -174,6 +181,64 @@ SetWindowPos(hwnd, .., SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
 
 Evidence: task `11-10-m0-risk-validation` (`handoff.md` checkpoint 2026-11-10 21:45,
 `research/m0-snap-layouts-fix.md`) and prototype `snap-tools\notes.md` / `results.jsonl`.
+
+---
+
+## Scenario: M0 platform rules (text input, Shell, OLE, device loss, shutdown)
+
+All verified by the user by hand on 2026-11-11 in `prototypes\m0-shell` (task `11-10-m0-risk-validation`), unless
+marked otherwise. The round-1 automated probes alone were **not** reliable (they reported Snap Layouts and Shift+F10
+as working while both were broken) — every UI-facing rule here needs a human check.
+
+### Text input (IME)
+- Native `EDIT` child windows (`WS_CHILD | WS_BORDER | ES_AUTOHSCROLL`) over the flip swap chain, parent has
+  `WS_CLIPCHILDREN`; font from `CreateFontIndirectW` at window DPI, recreated on `WM_DPICHANGED`. Microsoft Pinyin
+  composes inline, candidate window sits next to the box, Enter commits, Esc clears the composition (F2 rename box
+  and Ctrl+L address bar). No own TSF needed for M1.
+
+### Shell context menu
+- `SHParseDisplayName` → `SHBindToParent` → `GetUIObjectOf(IContextMenu)`, prefer `IContextMenu3`; `TrackPopupMenuEx`
+  on the UI thread (STA via `OleInitialize`) and forward `WM_INITMENUPOPUP` / `WM_DRAWITEM` / `WM_MEASUREITEM` /
+  `WM_MENUCHAR` to `HandleMenuMsg2` so submenus get their icons. `DestroyMenu` on every path, including a failed
+  `QueryContextMenu`.
+- Keyboard: handle **`WM_CONTEXTMENU` with `lParam == -1`** (selected item, menu next to it). F10 arrives as
+  `WM_SYSKEYDOWN`, so a `WM_KEYDOWN` check for Shift+F10 is dead code; forward `VK_APPS` `WM_KEYDOWN` to
+  `DefWindowProcW`, which then sends `WM_CONTEXTMENU`. Mouse right-click on items is handled on `WM_RBUTTONUP`
+  (return 0) so one action never opens two menus. Shift+F10 currently shows the extended menu (Shift is held) —
+  undecided whether to match Explorer.
+- Latency: cold open 1224–1673 ms (third-party extensions load), warm 215–735 ms → pre-warm on a background STA and
+  never block input while the menu is being built.
+- Never call `OleSetClipboard` / `QueryContextMenu` while handling an incoming cross-process `SendMessage`
+  (`RPC_E_CANTCALLOUT_ININPUTSYNCCALL`); `PostMessageW` the work to the message loop instead.
+
+### OLE drag-drop and clipboard
+- Drop target (`RegisterDragDrop`, Rust `#[implement(IDropTarget)]`, `CF_HDROP`): report **`DROPEFFECT_COPY` only**
+  unless the app really performs the move. Returning `DROPEFFECT_MOVE` without moving lets a Shell source delete the
+  originals (unoptimized move) → data loss.
+- Drag source: `GetUIObjectOf(IDataObject)` + `SHDoDragDrop` (drag image comes for free; Explorer performs the copy).
+- Clipboard: Ctrl+C → `OleSetClipboard(shell IDataObject)`, `OleFlushClipboard` on `WM_DESTROY`; Ctrl+V →
+  `OleGetClipboard` → `CF_HDROP`. Both directions with Explorer verified.
+
+### Device loss and swap-chain recreation
+- One swap chain per HWND: before `CreateSwapChainForHwnd` on the same window, release **every** reference to the
+  old D2D device context, brushes, target bitmap and swap chain (also clones held by the render function), else
+  `DXGI_ERROR_INVALID_CALL`.
+- Any `EndDraw` / `Present` / `ResizeBuffers` failure goes through one handler: log HRESULT +
+  `GetDeviceRemovedReason`, rebuild device + swap chain (WARP fallback), mark dirty and `InvalidateRect`; on failure
+  log and stop retrying (no redraw loop).
+- Testing: `Win+Ctrl+Shift+B` did **not** remove the app's device on this machine. Use a debug-only injection hook
+  (prototype: Ctrl+F9 makes the next Present report `DXGI_ERROR_DEVICE_REMOVED`) — verified: `device_lost` →
+  `device_recovery`, window keeps drawing. A real kernel TDR (`dxcap -forcetdr`) and a physical cross-GPU monitor move
+  are **not verified** (need Graphics Tools / a two-GPU machine).
+
+### Shutdown order
+- After the message loop ends, take the app state out of the thread-local and drop it **explicitly on the UI thread**:
+  `ClearState` + `Flush` on the D3D context → unbind D2D target → brushes / DC → swap chain → D2D device → D3D device
+  → factories; disconnect worker channels (drop the loader's request sender, never join a possibly blocked thread);
+  `RevokeDragDrop` + `OleFlushClipboard` in `WM_DESTROY`; `OleUninitialize` last (only if `OleInitialize` succeeded).
+- Leaving graphics objects to thread-local / process teardown made exit take 3.5–4.5 s with exit code `0xC000000D`;
+  with the explicit order WM_CLOSE → process exit is 40–108 ms, exit code 0 (D3D device release ≈ 11–19 ms is the
+  largest step). Measure with `--exit-after-ms N` + `--out` (shutdown JSONL per step).
 
 ---
 
@@ -332,10 +397,10 @@ HDD / network-share latency is not measured yet.
 
 ## Not yet verified / undecided
 
-Window drag rate with the own title bar (own title bar + Win11 Snap Layouts verified 2026-11-10, see
-Scenario: Custom frame; the other M0 items — IME, UIA, context menu, OLE, GPU recovery, DPI — are reported by
-automated probes in task `11-10-m0-risk-validation` `research/m0-round1-results.md`, not yet re-reviewed); IME text input; UI Automation; high contrast; context menu host;
-OLE drag-drop / clipboard; Miller columns, tabs, multi-pane; preview (WebView2 or not); OtterZip via FFI;
+M0 is complete (2026-11-11, see Scenario: Custom frame and Scenario: M0 platform rules) except: physical cross-GPU
+monitor move (needs monitors on two GPUs; the spacedesk display here is rendered by the same RTX 4060) and a real
+kernel TDR (`dxcap -forcetdr`, needs Graphics Tools). UI Automation beyond the window name (Narrator reads only the
+window title; list items are M8 work); high contrast; Miller columns, tabs, multi-pane; preview (WebView2 or not); OtterZip via FFI;
 FTP/SFTP/WSL libraries; distribution (MSIX vs plain installer); crash reporting with `panic = "abort"`;
 new test system (the ~78 legacy PowerShell tests extract C# source and cannot be reused);
 DirectWrite first-use cost (~18–23 ms on the first frame; background warm-up did not help).
