@@ -106,6 +106,77 @@ SetForegroundWindow(hwnd); SetFocus(hwnd);
 
 ---
 
+## Scenario: Custom frame (own title bar) and Win11 Snap Layouts
+
+### 1. Scope / Trigger
+The main window draws its own title bar (tabs in the caption) but must keep native behaviour: resize borders,
+Aero snap, and the Win11 Snap Layouts flyout when hovering the maximize button. Verified 2026-11-10 in
+`D:\project\Orielfolder\prototypes\m0-shell` (fix by Codex, reviewed by Claude, flyout confirmed by the user by hand).
+
+### 2. Signatures (prototype `src/main.rs`)
+- `CreateWindowExW(.., WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, ..)` then
+  `SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)`.
+- `wndproc`: `WM_NCCALCSIZE`, `WM_NCHITTEST`, `WM_NCMOUSEMOVE`, `WM_NCMOUSELEAVE`, `WM_NCLBUTTONDOWN`, `WM_NCLBUTTONUP`.
+
+### 3. Contracts
+- `WM_NCCALCSIZE` (wParam ≠ 0): save the proposed top, call `DefWindowProcW` (it computes left/right/bottom
+  borders), restore the top (when maximized, inset the top by the side-border thickness). Client area therefore
+  starts at the window's top edge.
+- `SWP_FRAMECHANGED` right after creation is **required**: the custom `WM_NCCALCSIZE` only acts when wParam ≠ 0,
+  so without it the window keeps the native caption.
+- `WM_NCHITTEST`: keep `DefWindowProcW`'s left/right/bottom resize answers; then pure geometry from
+  `GetClientRect` + `GetDpiForWindow` (no app-state borrow, the message is re-entrant): top resize band when not
+  maximized, `HTMINBUTTON` / **`HTMAXBUTTON`** / `HTCLOSE` over the drawn buttons, `HTCLIENT` over tabs,
+  `HTCAPTION` over the rest of the title bar.
+- `WM_NCMOUSEMOVE` / `WM_NCMOUSELEAVE`: update hover state, mark dirty, then **forward to `DefWindowProcW`**
+  (its hover tracking drives the flyout). No own `TrackMouseEvent` for non-client.
+- `WM_NCLBUTTONDOWN` / `WM_NCLBUTTONUP` on caption buttons: handle pressed state / min / max-restore / close and
+  return 0 (so DefWindowProc never paints classic buttons).
+- **Never call `DwmExtendFrameIntoClientArea` on this window** (not even `cyTopHeight = 1`). Win11 still draws the
+  border, rounded corners and shadow without it (user-verified). Consequence: no Mica showing through — fine, the
+  legacy UI was opaque anyway (`docs/spec/12` § Mica 背景).
+
+### 4. Validation & Error Matrix
+| Condition | Result |
+|---|---|
+| `DwmExtendFrameIntoClientArea` called on the custom frame | Snap Layouts flyout never appears (V2–V11, V17) |
+| … plus `DwmDefWindowProc` first in the wndproc | Still no flyout (V17) — not a fix |
+| No `SWP_FRAMECHANGED` after creation | Native caption stays visible; a test window "passes" but proves nothing |
+| `WM_NCHITTEST` borrows app state | Re-entrant hit tests may fall back to `HTCLIENT` and break hover |
+
+### 5. Good / Base / Bad
+- Good: custom frame as above, no frame extension → flyout appears; close hover red, min/max hover light; border
+  and shadow normal (prototype after fix, exe 2026-11-10 21:34).
+- Base: system caption (`snaptest` V0) — flyout works but no tabs in the caption.
+- Bad: custom frame + `DwmExtendFrameIntoClientArea(top=1)` (prototype before fix).
+
+### 6. Tests Required
+- Manual: hover the maximize button 1–2 s → flyout; hover close → red. Automated detection did **not** work: the
+  flyout is not a new top-level window (EnumWindows diff saw nothing even for Notepad), Codex's sandbox cannot
+  call `GetCursorPos`, and moving the user's real cursor is intrusive.
+- Regression ladder: prototype `src/bin/snaptest.rs` + `snap-tools\run-variants.ps1 [-IncludeExtraRungs]
+  [-Variants …]` / `close-variants.ps1` (one process per variant, each adds one feature). A variant only counts if its
+  close button does NOT turn red on hover (red = native caption still active).
+- Still pending: interactive drag-rate measurement (target: comparable to Explorer, no work per move).
+
+### 7. Wrong vs Correct
+#### Wrong
+```rust
+let margins = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
+let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);   // "for a nicer border" — kills Snap Layouts
+SetWindowPos(hwnd, .., SWP_FRAMECHANGED | ..);
+```
+#### Correct
+```rust
+// No DWM frame extension on the custom-frame window (suppresses the Win11 Snap Layouts flyout).
+SetWindowPos(hwnd, .., SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+```
+
+Evidence: task `11-10-m0-risk-validation` (`handoff.md` checkpoint 2026-11-10 21:45,
+`research/m0-snap-layouts-fix.md`) and prototype `snap-tools\notes.md` / `results.jsonl`.
+
+---
+
 ## Scenario: Folder enumeration and sort
 
 ### Contracts
@@ -247,6 +318,12 @@ The release OrielFolder is usually running and is single-instance; launching it 
 user's session. Read its `[Perf]` lines from
 `%LOCALAPPDATA%\Packages\OrielFolder.Desktop_zd9dpwnktq3x8\LocalState\Logs\Span_Debug_*.log` instead.
 
+### Common Mistake: Extending the DWM frame on the custom title bar
+**Symptom**: Win11 Snap Layouts flyout never appears on the drawn maximize button although `WM_NCHITTEST` returns
+`HTMAXBUTTON`. **Cause**: `DwmExtendFrameIntoClientArea` (even 1 px) on the custom-frame window. **Fix**: remove it
+(see Scenario: Custom frame). **Prevention**: do not add workarounds (layered child buttons over the max button,
+MSAA/UIA hit-test tricks, `DwmDefWindowProc`) — they were tried in m0-shell and did not help.
+
 ### Gotcha: "cold" in the prototype numbers
 Generated test files sit in the OS file cache; "cold" means only "not in the Windows thumbnail cache".
 HDD / network-share latency is not measured yet.
@@ -255,7 +332,9 @@ HDD / network-share latency is not measured yet.
 
 ## Not yet verified / undecided
 
-Own title bar + Win11 snap layouts + drag rate; IME text input; UI Automation; high contrast; context menu host;
+Window drag rate with the own title bar (own title bar + Win11 Snap Layouts verified 2026-11-10, see
+Scenario: Custom frame; the other M0 items — IME, UIA, context menu, OLE, GPU recovery, DPI — are reported by
+automated probes in task `11-10-m0-risk-validation` `research/m0-round1-results.md`, not yet re-reviewed); IME text input; UI Automation; high contrast; context menu host;
 OLE drag-drop / clipboard; Miller columns, tabs, multi-pane; preview (WebView2 or not); OtterZip via FFI;
 FTP/SFTP/WSL libraries; distribution (MSIX vs plain installer); crash reporting with `panic = "abort"`;
 new test system (the ~78 legacy PowerShell tests extract C# source and cannot be reused);
