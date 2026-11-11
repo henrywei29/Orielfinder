@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 18
+- **Total Sessions**: 19
 - **Last Active**: 2026-11-11
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~638 | Active |
+| `journal-1.md` | ~660 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 19 | 2026-11-11 | M1.4 单实例、Listary、崩溃报告、设置 | `be3515d` | `rewrite/v2` |
 | 18 | 2026-11-11 | [Codex] M1.1 workspace skeleton | - | `rewrite/v2` |
 | 17 | 2026-11-10 | Rewrite framework decision + Rust prototype benchmarks | - | `rewrite/v2` |
 | 16 | 2026-11-08 | Launch at startup toggle + replaced 1.0.3 release | `9a16b9c`, `196943c` | `rename/orielfolder` |

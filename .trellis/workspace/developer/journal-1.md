@@ -636,3 +636,25 @@ Implemented M1.1 only: nine-crate MSVC workspace, core diagnostics/CLI, Dev star
 ### Next Steps
 
 - Claude Code review of M1.1 before M1.2 dispatch.
+
+
+## Session 19: M1.4 单实例、Listary、崩溃报告、设置
+<!-- trellis-session: v=2 fp=a09514d4f8baedb9 -->
+
+**Date**: 2026-11-11
+**Task**: M1.4 单实例、Listary、崩溃报告、设置
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Codex 实现 M1.4（3 个后台任务，首个因用量上限中断后续做）；规划者审查并让其修复 7 项（崩溃热键投递目标、设置/互斥量失败不阻止启动、AppPaths、首帧前安装崩溃钩子、日志锁有限重试、dump 等待上限 10 秒）。自测：check.ps1 51 测试 0 警告；首帧中位数 80.0 ms，关闭→退出 45.3 ms；release 配置崩溃与第二实例测试通过。用户提前批准提交 be3515d，手动检查待做；M1 验收待 hub。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `be3515d` | feat(m1): 单实例、Listary 消息、崩溃报告、设置（M1.4） |
+
+### Status
+
+[OK] **Completed**
