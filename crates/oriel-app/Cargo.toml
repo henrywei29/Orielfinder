@@ -1,0 +1,20 @@
+[package]
+name = "oriel-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "OrielFolderDev"
+path = "src/main.rs"
+
+[features]
+default = []
+release = ["oriel-core/release", "oriel-ui/release", "oriel-render/release"]
+
+[dependencies]
+oriel-core.workspace = true
+oriel-ui.workspace = true
+oriel-render.workspace = true
+
+[lints]
+workspace = true

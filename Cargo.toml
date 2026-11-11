@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/oriel-app",
+    "crates/oriel-ui",
+    "crates/oriel-render",
+    "crates/oriel-fs",
+    "crates/oriel-shell",
+    "crates/oriel-ops",
+    "crates/oriel-preview",
+    "crates/oriel-core",
+    "crates/oriel-thumbhost",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+windows = "=0.58.0"
+windows-core = "=0.58.0"
+oriel-core = { path = "crates/oriel-core" }
+oriel-ui = { path = "crates/oriel-ui" }
+oriel-render = { path = "crates/oriel-render" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+strip = "none"

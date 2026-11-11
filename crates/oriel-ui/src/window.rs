@@ -1,0 +1,1055 @@
+//! Win32 shell; WM_APP+2 = GPU ready, WM_APP+3 = retention done,
+//! WM_APP+4 = deferred monitor/topology re-evaluation. No element tree in M1.2.
+
+use crate::geometry::{caption_geometry, hit_test, CaptionGeometry, Hit, Rect};
+use oriel_core::{
+    cli::Cli,
+    identity::CURRENT,
+    log::{retain_logs, Logger},
+    perf::{PerfWriter, ProcessClock},
+};
+use oriel_render::{adapter_luid, spawn_gpu_init, DrawError, Frame, Gfx, GpuReceiver, WM_APP_GPU};
+use std::{
+    cell::RefCell,
+    io,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicIsize, Ordering},
+        mpsc, Arc,
+    },
+    time::Duration,
+};
+#[cfg(not(feature = "release"))]
+use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*},
+        System::{LibraryLoader::GetModuleHandleW, Ole::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+};
+
+const WM_RETENTION: u32 = WM_APP + 3;
+const WM_MONITOR: u32 = WM_APP + 4;
+const TIMER_EXIT: usize = 1;
+
+pub fn debug_error(message: &str) {
+    #[cfg(not(feature = "release"))]
+    {
+        let text: Vec<u16> = format!("OrielFolder: {message}\n")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        // SAFETY: NUL-terminated buffer lives until the synchronous debug call returns.
+        unsafe {
+            OutputDebugStringW(PCWSTR(text.as_ptr()));
+        }
+    }
+    #[cfg(feature = "release")]
+    let _ = message;
+}
+
+/// Shared only on the UI thread; the app retains it through final OLE teardown.
+pub struct Diagnostics {
+    pub log: Logger,
+    pub perf: Option<PerfWriter>,
+    pub clock: ProcessClock,
+    failure: Option<String>,
+}
+impl Diagnostics {
+    pub fn new(log: Logger, perf: Option<PerfWriter>, clock: ProcessClock) -> Self {
+        Self {
+            log,
+            perf,
+            clock,
+            failure: None,
+        }
+    }
+    pub fn event(&mut self, event: &str, fields: &[(&str, &str)]) {
+        self.event_at(event, self.clock.elapsed(), fields);
+    }
+    pub fn event_at(&mut self, event: &str, time: Duration, fields: &[(&str, &str)]) {
+        let result = if let Some(perf) = &mut self.perf {
+            perf.event_at(event, time, fields)
+                .and_then(|()| perf.flush())
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            self.error(&format!("perf output: {error}"));
+            self.failure = Some(error.to_string());
+        }
+    }
+    pub fn error(&mut self, message: &str) {
+        debug_error(message);
+        if let Err(error) = self.log.error(message).and_then(|()| self.log.flush()) {
+            debug_error(&format!("log output: {error}"));
+            self.failure = Some(error.to_string());
+        }
+    }
+    pub fn finish(&mut self) -> io::Result<()> {
+        self.log.flush()?;
+        if let Some(perf) = &mut self.perf {
+            perf.flush()?;
+        }
+        if let Some(error) = self.failure.take() {
+            Err(io::Error::other(error))
+        } else {
+            Ok(())
+        }
+    }
+}
+type SharedDiagnostics = Rc<RefCell<Diagnostics>>;
+fn record(diag: &SharedDiagnostics, event: &str, fields: &[(&str, &str)]) {
+    if let Ok(mut d) = diag.try_borrow_mut() {
+        d.event(event, fields);
+    }
+}
+fn error(diag: &SharedDiagnostics, message: &str) {
+    if let Ok(mut d) = diag.try_borrow_mut() {
+        d.error(message);
+    } else {
+        debug_error(message);
+    }
+}
+
+struct App {
+    hwnd: HWND,
+    g: Gfx,
+    diag: SharedDiagnostics,
+    geometry: CaptionGeometry,
+    hover: Option<Hit>,
+    pressed: Option<Hit>,
+    dirty: bool,
+    closing: bool,
+    first_frame: bool,
+    first_gpu_frame: bool,
+    exit_after_first_frame: bool,
+    monitor: HMONITOR,
+    monitor_posted: bool,
+    monitor_dirty: bool,
+    topology_changed: bool,
+    in_size_move: bool,
+    window_slot: Arc<AtomicIsize>,
+    gpu_rx: Option<GpuReceiver>,
+    retention_rx: Option<mpsc::Receiver<io::Result<()>>>,
+    recovery_pending: bool,
+    render_suspended: bool,
+    #[cfg(not(feature = "release"))]
+    inject_loss: bool,
+}
+thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|cell| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut a| a.as_mut().map(f))
+    })
+}
+
+impl App {
+    fn paint(&mut self) {
+        if self.closing || self.render_suspended {
+            self.dirty = false;
+            return;
+        }
+        self.dirty = false;
+        let geometry = &self.geometry;
+        let hover = self.hover;
+        let pressed = self.pressed;
+        // SAFETY: live UI-owned HWND; IsZoomed does not retain or mutate app state.
+        let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
+        #[cfg(not(feature = "release"))]
+        let inject = std::mem::take(&mut self.inject_loss);
+        #[cfg(feature = "release")]
+        let inject = false;
+        let dpi = self.g.dpi();
+        match self.g.draw(
+            |frame| paint_caption(frame, geometry, hover, pressed, zoomed, dpi),
+            inject,
+        ) {
+            Ok(()) => {
+                if self.g.is_gpu() {
+                    self.recovery_pending = false;
+                }
+                if !self.first_frame {
+                    self.first_frame = true;
+                    record(&self.diag, "first_frame", &[]);
+                }
+                if self.g.is_gpu() && !self.first_gpu_frame {
+                    self.first_gpu_frame = true;
+                    record(&self.diag, "first_gpu_frame", &[]);
+                    if self.exit_after_first_frame {
+                        post_close(self.hwnd);
+                    }
+                }
+            }
+            Err(failure) => {
+                if self.first_frame {
+                    self.handle_device_error(failure);
+                } else {
+                    self.render_suspended = true;
+                    error(
+                        &self.diag,
+                        &format!("software first frame {}: {}", failure.source, failure.error),
+                    );
+                }
+            }
+        }
+    }
+    fn handle_device_error(&mut self, failure: DrawError) {
+        let hr = format!("0x{:08X}", failure.error.code().0 as u32);
+        let removed = self.g.removed_reason();
+        record(
+            &self.diag,
+            "device_lost",
+            &[
+                ("source", failure.source),
+                ("hresult", &hr),
+                ("removed_reason", &removed),
+            ],
+        );
+        error(
+            &self.diag,
+            &format!("{} failed: {hr}; removed_reason={removed}", failure.source),
+        );
+        self.dirty = false;
+        if self.recovery_pending {
+            self.render_suspended = true;
+            error(
+                &self.diag,
+                "device recovery frame failed; automatic redraw/recovery stopped",
+            );
+            if self.exit_after_first_frame {
+                post_close(self.hwnd);
+            }
+            return;
+        }
+        self.rebuild_gpu();
+    }
+    fn rebuild_gpu(&mut self) {
+        // SAFETY: monitor lookup only, no graphics work during WM_WINDOWPOSCHANGED.
+        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        self.monitor = monitor;
+        match self.g.recover(monitor) {
+            Ok(()) => {
+                self.recovery_pending = true;
+                self.render_suspended = false;
+                self.dirty = true;
+                record(
+                    &self.diag,
+                    "device_recovery",
+                    &[("adapter", &self.g.adapter_name)],
+                );
+                invalidate(self.hwnd);
+            }
+            Err(e) => {
+                error(
+                    &self.diag,
+                    &format!(
+                        "device recovery failed: {e}; staying on software, no automatic retry"
+                    ),
+                );
+                record(&self.diag, "device_recovery_failed", &[]);
+                self.render_suspended = true;
+                // Draw the software fallback once. Failed fallback remains suspended.
+                let dpi = self.g.dpi();
+                let fallback = self
+                    .g
+                    .draw(
+                        |f| paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi),
+                        false,
+                    )
+                    .map_err(|e| error(&self.diag, &format!("software fallback: {}", e.error)));
+                // A working software target may redraw on demand; only hardware
+                // recovery is latched until an explicit topology change.
+                self.render_suspended = fallback.is_err();
+                self.recovery_pending = true;
+                if self.exit_after_first_frame {
+                    post_close(self.hwnd);
+                }
+            }
+        }
+    }
+    fn poll_gpu(&mut self) {
+        let result = self.gpu_rx.as_ref().map(|rx| rx.try_recv());
+        let Some(Ok(result)) = result else {
+            return;
+        };
+        self.gpu_rx = None;
+        let result = result.and_then(|gpu| self.g.upgrade(gpu));
+        match result {
+            Ok(()) => {
+                record(
+                    &self.diag,
+                    "gpu_ready",
+                    &[("adapter", &self.g.adapter_name)],
+                );
+                self.dirty = true;
+                // A monitor move while the device worker ran must not leave an old adapter active.
+                self.monitor_dirty = true;
+                self.schedule_monitor(false);
+            }
+            Err(e) => {
+                error(
+                    &self.diag,
+                    &format!("GPU unavailable, keeping software: {e}"),
+                );
+                record(&self.diag, "gpu_unavailable", &[]);
+                self.dirty = true;
+                if self.exit_after_first_frame {
+                    post_close(self.hwnd);
+                }
+            }
+        }
+    }
+    fn schedule_monitor(&mut self, topology: bool) {
+        // SAFETY: borrowed live window; compare handles only on the hot move path.
+        let current = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        if !topology && current == self.monitor && !self.monitor_dirty {
+            return;
+        }
+        self.monitor = current;
+        self.monitor_dirty = true;
+        self.topology_changed |= topology;
+        if self.in_size_move || self.monitor_posted {
+            return;
+        }
+        self.monitor_posted = true;
+        // SAFETY: payload-free work deferred until after the move handler returns.
+        unsafe {
+            let _ = PostMessageW(self.hwnd, WM_MONITOR, WPARAM(0), LPARAM(0));
+        }
+    }
+    fn check_monitor(&mut self) {
+        self.monitor_posted = false;
+        if self.in_size_move {
+            return;
+        }
+        let force = std::mem::take(&mut self.topology_changed);
+        if self.gpu_rx.is_some() {
+            self.topology_changed |= force;
+            return;
+        }
+        self.monitor_dirty = false;
+        let desired = adapter_luid(self.monitor).unwrap_or([0, 0]);
+        if force || desired != self.g.adapter_luid {
+            self.rebuild_gpu();
+        }
+    }
+    fn poll_retention(&mut self) {
+        if let Some(Ok(result)) = self.retention_rx.as_ref().map(|rx| rx.try_recv()) {
+            self.retention_rx = None;
+            if let Err(e) = result {
+                if let Ok(mut d) = self.diag.try_borrow_mut() {
+                    let _ = d.log.warn(&format!("log retention: {e}"));
+                }
+            }
+        }
+    }
+}
+
+fn paint_caption(
+    frame: &Frame<'_>,
+    g: &CaptionGeometry,
+    hover: Option<Hit>,
+    pressed: Option<Hit>,
+    zoomed: bool,
+    dpi: f32,
+) {
+    let scale = 96.0 / dpi;
+    let r = |r: Rect| {
+        [
+            r.left as f32 * scale,
+            r.top as f32 * scale,
+            r.right as f32 * scale,
+            r.bottom as f32 * scale,
+        ]
+    };
+    frame.fill(r(g.caption), 0xEEF1F6);
+    frame.placeholder([16.0, 52.0], 0x1F2937);
+    for (rect, hit) in g
+        .buttons
+        .iter()
+        .zip([Hit::Minimize, Hit::Maximize, Hit::Close])
+    {
+        let hot = hover == Some(hit);
+        let down = pressed == Some(hit);
+        let bg = if hit == Hit::Close {
+            if down {
+                0xB02014
+            } else {
+                0xC42B1C
+            }
+        } else if down {
+            0xD0D7E2
+        } else {
+            0xE0E5EE
+        };
+        if hot || down {
+            frame.fill(r(*rect), bg);
+        }
+        let color = if hit == Hit::Close && (hot || down) {
+            0xFFFFFF
+        } else {
+            0x1F2937
+        };
+        let cx = (rect.left as f32 + rect.right as f32) * 0.5 * scale;
+        let cy = (rect.top as f32 + rect.bottom as f32) * 0.5 * scale;
+        match hit {
+            Hit::Minimize => frame.line([cx - 5.0, cy], [cx + 5.0, cy], color),
+            Hit::Maximize => {
+                if zoomed {
+                    frame.outline([cx - 3.0, cy - 5.0, cx + 5.0, cy + 3.0], color);
+                    frame.fill(
+                        [cx - 5.0, cy - 3.0, cx + 3.0, cy + 5.0],
+                        if hot || down { bg } else { 0xEEF1F6 },
+                    );
+                    frame.outline([cx - 5.0, cy - 3.0, cx + 3.0, cy + 5.0], color);
+                } else {
+                    frame.outline([cx - 5.0, cy - 5.0, cx + 5.0, cy + 5.0], color);
+                }
+            }
+            Hit::Close => {
+                frame.line([cx - 5.0, cy - 5.0], [cx + 5.0, cy + 5.0], color);
+                frame.line([cx + 5.0, cy - 5.0], [cx - 5.0, cy + 5.0], color);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn geometry(hwnd: HWND) -> CaptionGeometry {
+    let mut rc = RECT::default();
+    // SAFETY: called only for our UI-owned window, output points to a stack RECT.
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut rc);
+        caption_geometry(rc.right, rc.bottom, GetDpiForWindow(hwnd))
+    }
+}
+fn invalidate(hwnd: HWND) {
+    // SAFETY: only schedules painting for our window; no retained pointers.
+    unsafe {
+        let _ = InvalidateRect(hwnd, None, false);
+    }
+}
+fn post_close(hwnd: HWND) {
+    // SAFETY: asynchronous normal shutdown, no borrowed app state is re-entered.
+    unsafe {
+        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+fn default_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: unchanged arguments from our window callback on the owning UI thread.
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+fn native_hit(hit: Hit) -> u32 {
+    match hit {
+        Hit::Outside => HTNOWHERE,
+        Hit::Client => HTCLIENT,
+        Hit::Caption => HTCAPTION,
+        Hit::Minimize => HTMINBUTTON,
+        Hit::Maximize => HTMAXBUTTON,
+        Hit::Close => HTCLOSE,
+        Hit::Left => HTLEFT,
+        Hit::Right => HTRIGHT,
+        Hit::Top => HTTOP,
+        Hit::Bottom => HTBOTTOM,
+        Hit::TopLeft => HTTOPLEFT,
+        Hit::TopRight => HTTOPRIGHT,
+        Hit::BottomLeft => HTBOTTOMLEFT,
+        Hit::BottomRight => HTBOTTOMRIGHT,
+    }
+}
+fn hit_from_native(hit: usize) -> Option<Hit> {
+    match hit as u32 {
+        HTMINBUTTON => Some(Hit::Minimize),
+        HTMAXBUTTON => Some(Hit::Maximize),
+        HTCLOSE => Some(Hit::Close),
+        _ => None,
+    }
+}
+fn screen_point(lp: LPARAM) -> POINT {
+    POINT {
+        x: (lp.0 & 0xFFFF) as i16 as i32,
+        y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+    }
+}
+
+fn nc_hit(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let def = default_proc(hwnd, WM_NCHITTEST, wp, lp);
+    if matches!(
+        def.0 as u32,
+        HTLEFT | HTRIGHT | HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT
+    ) {
+        return def;
+    }
+    let mut pt = screen_point(lp);
+    // SAFETY: coordinate conversion for this window, stack point. No state borrow.
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut pt);
+        LRESULT(native_hit(hit_test(
+            &geometry(hwnd),
+            pt.x,
+            pt.y,
+            IsZoomed(hwnd).as_bool(),
+        )) as isize)
+    }
+}
+
+fn system_menu(hwnd: HWND, point: POINT) {
+    // SAFETY: Windows owns GetSystemMenu's borrowed menu; we do not DestroyMenu it.
+    // No RefCell borrow is held while TrackPopupMenu pumps nested messages.
+    unsafe {
+        let menu = GetSystemMenu(hwnd, false);
+        if menu.is_invalid() {
+            return;
+        }
+        let zoomed = IsZoomed(hwnd).as_bool();
+        let iconic = IsIconic(hwnd).as_bool();
+        for (command, enabled) in [
+            (SC_RESTORE, zoomed || iconic),
+            (SC_MAXIMIZE, !zoomed),
+            (SC_MOVE, !zoomed && !iconic),
+            (SC_SIZE, !zoomed && !iconic),
+            (SC_MINIMIZE, !iconic),
+            (SC_CLOSE, true),
+        ] {
+            let _ = EnableMenuItem(
+                menu,
+                command,
+                MF_BYCOMMAND | if enabled { MF_ENABLED } else { MF_GRAYED },
+            );
+        }
+        let command = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            point.x,
+            point.y,
+            0,
+            hwnd,
+            None,
+        );
+        if command.0 != 0 {
+            let _ = PostMessageW(hwnd, WM_SYSCOMMAND, WPARAM(command.0 as usize), LPARAM(0));
+        }
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_NCCALCSIZE if wp.0 != 0 => {
+            // SAFETY: Win32 supplies a live NCCALCSIZE_PARAMS pointer for wParam!=0.
+            unsafe {
+                let params = lp.0 as *mut NCCALCSIZE_PARAMS;
+                let original = (*params).rgrc[0];
+                let result = default_proc(hwnd, msg, wp, lp);
+                (*params).rgrc[0].top = if IsZoomed(hwnd).as_bool() {
+                    original.top + ((*params).rgrc[0].left - original.left).max(0)
+                } else {
+                    original.top
+                };
+                return result;
+            }
+        }
+        WM_NCHITTEST => return nc_hit(hwnd, wp, lp),
+        WM_NCRBUTTONDOWN if wp.0 as u32 == HTCAPTION => return LRESULT(0),
+        WM_NCRBUTTONUP if wp.0 as u32 == HTCAPTION => {
+            system_menu(hwnd, screen_point(lp));
+            return LRESULT(0);
+        }
+        WM_CONTEXTMENU if lp.0 != -1 && nc_hit(hwnd, WPARAM(0), lp).0 as u32 == HTCAPTION => {
+            system_menu(hwnd, screen_point(lp));
+            return LRESULT(0);
+        }
+        WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTCAPTION => {
+            toggle_maximize(hwnd);
+            return LRESULT(0);
+        }
+        WM_NCMOUSEMOVE | WM_NCMOUSELEAVE => {
+            let hover = if msg == WM_NCMOUSEMOVE {
+                hit_from_native(wp.0)
+            } else {
+                None
+            };
+            with_app(|a| {
+                if a.hover != hover || (msg == WM_NCMOUSELEAVE && a.pressed.is_some()) {
+                    a.hover = hover;
+                    if msg == WM_NCMOUSELEAVE {
+                        a.pressed = None;
+                    }
+                    a.dirty = true;
+                    invalidate(hwnd);
+                }
+            });
+            return default_proc(hwnd, msg, wp, lp);
+        }
+        WM_NCLBUTTONDOWN if hit_from_native(wp.0).is_some() => {
+            with_app(|a| {
+                a.pressed = hit_from_native(wp.0);
+                a.hover = a.pressed;
+                a.dirty = true;
+                a.paint();
+            });
+            return LRESULT(0);
+        }
+        WM_NCLBUTTONUP if hit_from_native(wp.0).is_some() => {
+            let hit = hit_from_native(wp.0);
+            let pressed = with_app(|a| {
+                let old = a.pressed.take();
+                a.dirty = true;
+                invalidate(hwnd);
+                old
+            })
+            .flatten();
+            if pressed == hit || hit == Some(Hit::Maximize) {
+                match hit {
+                    Some(Hit::Minimize) => {
+                        // SAFETY: own window; borrow was released before re-entrant ShowWindow.
+                        unsafe {
+                            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+                        }
+                    }
+                    Some(Hit::Maximize) => toggle_maximize(hwnd),
+                    Some(Hit::Close) => post_close(hwnd),
+                    _ => {}
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_CANCELMODE => {
+            with_app(|a| {
+                a.pressed = None;
+                a.hover = None;
+                a.dirty = true;
+                invalidate(hwnd);
+            });
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            // SAFETY: balanced paint validation on our UI thread; Gfx manages its own DC.
+            unsafe {
+                let _ = BeginPaint(hwnd, &mut ps);
+                let _ = EndPaint(hwnd, &ps);
+            }
+            with_app(|a| a.paint());
+            return LRESULT(0);
+        }
+        WM_SIZE => {
+            if wp.0 as u32 != SIZE_MINIMIZED {
+                with_app(|a| {
+                    a.geometry = geometry(hwnd);
+                    if a.geometry.width > 0 && a.geometry.height > 0 && !a.render_suspended {
+                        if let Err(e) =
+                            a.g.resize(a.geometry.width as u32, a.geometry.height as u32)
+                        {
+                            a.handle_device_error(DrawError {
+                                source: "resize_buffers",
+                                error: e,
+                            });
+                        } else {
+                            a.dirty = true;
+                            a.paint();
+                        }
+                    }
+                });
+            }
+            return LRESULT(0);
+        }
+        WM_DPICHANGED => {
+            // SAFETY: Win32 supplies a suggested RECT valid for this callback; copy
+            // before SetWindowPos can re-enter. State borrow is released first.
+            let suggested = unsafe { *(lp.0 as *const RECT) };
+            with_app(|a| {
+                a.g.set_dpi((wp.0 & 0xFFFF) as u32);
+                a.dirty = true;
+            });
+            // SAFETY: suggested bounds supplied by Windows for our live window.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND::default(),
+                    suggested.left,
+                    suggested.top,
+                    suggested.right - suggested.left,
+                    suggested.bottom - suggested.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            with_app(|a| {
+                a.geometry = geometry(hwnd);
+                a.schedule_monitor(false);
+            });
+            invalidate(hwnd);
+            return LRESULT(0);
+        }
+        WM_ENTERSIZEMOVE => {
+            with_app(|a| a.in_size_move = true);
+        }
+        WM_EXITSIZEMOVE => {
+            with_app(|a| {
+                a.in_size_move = false;
+                a.schedule_monitor(false);
+            });
+        }
+        WM_WINDOWPOSCHANGED => {
+            with_app(|a| a.schedule_monitor(false));
+        }
+        WM_DISPLAYCHANGE => {
+            with_app(|a| a.schedule_monitor(true));
+        }
+        WM_MONITOR => {
+            with_app(|a| a.check_monitor());
+            return LRESULT(0);
+        }
+        WM_APP_GPU => {
+            with_app(|a| a.poll_gpu());
+            return LRESULT(0);
+        }
+        WM_RETENTION => {
+            with_app(|a| a.poll_retention());
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
+        WM_KEYDOWN if wp.0 == VK_F9.0 as usize => {
+            // SAFETY: read keyboard modifier state only, never the real cursor.
+            if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 {
+                with_app(|a| {
+                    if a.g.is_gpu() {
+                        a.inject_loss = true;
+                        a.dirty = true;
+                        invalidate(hwnd);
+                        record(&a.diag, "inject_device_removed", &[]);
+                    }
+                });
+                return LRESULT(0);
+            }
+        }
+        WM_TIMER if wp.0 == TIMER_EXIT => {
+            // SAFETY: only our opt-in exit timer; normal close is always posted.
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_EXIT);
+            }
+            post_close(hwnd);
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            with_app(|a| {
+                if !a.closing {
+                    record(&a.diag, "close_requested", &[]);
+                    a.closing = true;
+                }
+            });
+            // SAFETY: no state borrow held across destruction/re-entrant messages.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            return LRESULT(0);
+        }
+        WM_DESTROY => {
+            with_app(|a| {
+                a.closing = true;
+                a.window_slot.store(0, Ordering::Release);
+            });
+            // SAFETY: our timer and thread message queue. No OLE registrations in M1.2.
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_EXIT);
+                PostQuitMessage(0);
+            }
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    default_proc(hwnd, msg, wp, lp)
+}
+
+fn toggle_maximize(hwnd: HWND) {
+    // SAFETY: no state borrow held across the re-entrant visibility/state change.
+    unsafe {
+        let _ = ShowWindow(
+            hwnd,
+            if IsZoomed(hwnd).as_bool() {
+                SW_RESTORE
+            } else {
+                SW_MAXIMIZE
+            },
+        );
+    }
+}
+
+/// Owns the Win32/OLE lifetime so app code requires no unsafe blocks.
+pub fn run(cli: &Cli, diag: SharedDiagnostics) -> io::Result<()> {
+    // SAFETY: main UI thread, exactly one matching uninitialize on success.
+    let ole = unsafe { OleInitialize(None) };
+    if let Err(e) = &ole {
+        error(&diag, &format!("OleInitialize: {e}"));
+    }
+    // SAFETY: query effective manifest-selected DPI awareness; never override it.
+    let awareness = unsafe {
+        let context = GetThreadDpiAwarenessContext();
+        format!(
+            "{:?}; per_monitor_v2={}",
+            GetAwarenessFromDpiAwarenessContext(context),
+            AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+                .as_bool()
+        )
+    };
+    if let Ok(mut d) = diag.try_borrow_mut() {
+        if let Err(e) = d.log.info(&format!("effective DPI awareness: {awareness}")) {
+            d.error(&format!("DPI diagnostic: {e}"));
+        }
+    }
+    let result = run_window(cli, diag.clone()).map_err(io::Error::other);
+    // SAFETY: run_window destroyed HWND and explicitly dropped graphics/state
+    // on this same UI thread. No worker owns an STA object or is joined here.
+    if ole.is_ok() {
+        unsafe {
+            OleUninitialize();
+        }
+    }
+    record(&diag, "shutdown_done", &[]);
+    if let Ok(mut d) = diag.try_borrow_mut() {
+        d.log.info("shutdown")?;
+        d.finish()?;
+    }
+    result
+}
+
+fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
+    let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: module is borrowed for process lifetime; class buffer remains live
+    // until registration/window cleanup. Callback has the correct ABI.
+    let (hwnd, hinst) = unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst,
+            hCursor: LoadCursorW(HINSTANCE::default(), IDC_ARROW)?,
+            lpszClassName: PCWSTR(class.as_ptr()),
+            ..Default::default()
+        };
+        if RegisterClassExW(&wc) == 0 {
+            return Err(Error::from_win32());
+        }
+        let scale = GetDpiForSystem().max(96) as f32 / 96.0;
+        let created = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            PCWSTR(class.as_ptr()),
+            w!("OrielFolder Dev"),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            (1120.0 * scale) as i32,
+            (740.0 * scale) as i32,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        );
+        match created {
+            Ok(hwnd) => (hwnd, hinst),
+            Err(e) => {
+                let _ = UnregisterClassW(PCWSTR(class.as_ptr()), hinst);
+                return Err(e);
+            }
+        }
+    };
+    record(&diag, "window_created", &[]);
+    let result = (|| -> Result<()> {
+        // SAFETY: immediate frame recalculation on the newly created HWND. No
+        // application-state borrow is held while Windows re-enters NCCALCSIZE.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND::default(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )?;
+        }
+        if cli.mica {
+            let backdrop = 2i32;
+            // SAFETY: attribute reads a stack i32 of the specified size synchronously.
+            if let Err(e) = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    &backdrop as *const _ as *const _,
+                    std::mem::size_of::<i32>() as u32,
+                )
+            } {
+                error(&diag, &format!("optional Mica unavailable: {e}"));
+            }
+        }
+        // SAFETY: HWND is live and UI-owned through explicit shutdown below.
+        let (g, monitor) = unsafe {
+            (
+                Gfx::new_soft(hwnd, GetDpiForWindow(hwnd).max(96), |phase| {
+                    record(&diag, phase, &[])
+                })?,
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+            )
+        };
+        record(&diag, "software_ready", &[]);
+        let window_slot = Arc::new(AtomicIsize::new(hwnd.0 as isize));
+        let app = App {
+            hwnd,
+            g,
+            diag: diag.clone(),
+            geometry: geometry(hwnd),
+            hover: None,
+            pressed: None,
+            dirty: true,
+            closing: false,
+            first_frame: false,
+            first_gpu_frame: false,
+            exit_after_first_frame: cli.exit_after_first_frame,
+            monitor,
+            monitor_posted: false,
+            monitor_dirty: false,
+            topology_changed: false,
+            in_size_move: false,
+            window_slot,
+            gpu_rx: None,
+            retention_rx: None,
+            recovery_pending: false,
+            render_suspended: false,
+            #[cfg(not(feature = "release"))]
+            inject_loss: false,
+        };
+        APP.with(|cell| {
+            if let Ok(mut state) = cell.try_borrow_mut() {
+                *state = Some(app);
+            }
+        });
+        // SAFETY: show without activation first; software EndDraw completes before
+        // any GPU worker is spawned or window activation loads input services.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        record(&diag, "window_shown", &[]);
+        with_app(|a| a.paint());
+        if !with_app(|a| a.first_frame).unwrap_or(false) {
+            return Err(Error::new(E_FAIL, "software first frame failed"));
+        }
+        with_app(|a| {
+            match spawn_gpu_init(a.monitor.0 as isize, a.window_slot.clone()) {
+                Ok(rx) => a.gpu_rx = Some(rx),
+                Err(e) => {
+                    error(&diag, &format!("gpu worker: {e}"));
+                    if a.exit_after_first_frame {
+                        post_close(hwnd);
+                    }
+                }
+            }
+            start_retention(a);
+        });
+        // SAFETY: no state borrow is held across activation and focus re-entrancy.
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(hwnd);
+        }
+        if let Some(delay) = cli.exit_after_ms {
+            if delay == 0 {
+                post_close(hwnd);
+            } else {
+                // SAFETY: own UI window and unique timer ID; no callback pointer.
+                if unsafe {
+                    SetTimer(
+                        hwnd,
+                        TIMER_EXIT,
+                        delay.min(USER_TIMER_MAXIMUM as u64) as u32,
+                        None,
+                    )
+                } == 0
+                {
+                    return Err(Error::from_win32());
+                }
+            }
+        }
+        let mut msg = MSG::default();
+        loop {
+            // SAFETY: valid stack MSG, blocking idle loop on our UI thread.
+            let got = unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) }.0;
+            if got == -1 {
+                return Err(Error::from_win32());
+            }
+            if got == 0 {
+                break;
+            }
+            // SAFETY: MSG was filled by GetMessageW and remains live through dispatch.
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            with_app(|a| {
+                a.poll_retention();
+                if a.dirty {
+                    a.paint();
+                }
+            });
+        }
+        Ok(())
+    })();
+    // SAFETY: clean up even on a startup error; destruction precedes resource drop.
+    unsafe {
+        if IsWindow(hwnd).as_bool() {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+    // Take state out before COM releases can pump window messages.
+    let app = APP.with(|cell| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut state| state.take())
+    });
+    if let Some(mut app) = app {
+        app.window_slot.store(0, Ordering::Release);
+        drop(app.gpu_rx.take());
+        drop(app.retention_rx.take());
+        app.g.shutdown();
+    }
+    // SAFETY: all windows of the registered class have been destroyed.
+    unsafe {
+        let _ = UnregisterClassW(PCWSTR(class.as_ptr()), hinst);
+    }
+    result
+}
+
+fn start_retention(app: &mut App) {
+    let path = app
+        .diag
+        .try_borrow()
+        .ok()
+        .map(|d| d.log.path().to_path_buf());
+    let Some(path) = path else {
+        return;
+    };
+    let (tx, rx) = mpsc::channel();
+    let window = app.window_slot.clone();
+    match std::thread::Builder::new()
+        .name("log-retention".into())
+        .spawn(move || {
+            let result = retain_logs(&path);
+            if tx.send(result).is_ok() {
+                let raw = window.load(Ordering::Acquire);
+                if raw != 0 {
+                    // SAFETY: payload-free posted wake-up; no worker owns the window.
+                    unsafe {
+                        let _ =
+                            PostMessageW(HWND(raw as *mut _), WM_RETENTION, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        }) {
+        Ok(_) => app.retention_rx = Some(rx),
+        Err(e) => error(&app.diag, &format!("retention worker: {e}")),
+    }
+}

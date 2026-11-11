@@ -1,0 +1,799 @@
+//! UI-thread graphics resources. WM_APP + 2 wakes the shell after deferred GPU creation.
+
+use std::sync::{
+    atomic::{AtomicIsize, Ordering},
+    mpsc, Arc,
+};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            Direct3D::*,
+            Direct3D11::*,
+            DirectWrite::*,
+            Dxgi::{Common::*, *},
+            Gdi::*,
+        },
+        UI::WindowsAndMessaging::{GetClientRect, PostMessageW, WM_APP},
+    },
+};
+
+pub const WM_APP_GPU: u32 = WM_APP + 2;
+
+pub struct GpuDevice {
+    device: ID3D11Device,
+    luid: [u32; 2],
+}
+// SAFETY: ID3D11Device is free-threaded (not SINGLETHREADED); only this concrete
+// device crosses the channel. D2D factories/contexts never leave the UI thread.
+unsafe impl Send for GpuDevice {}
+
+pub type GpuReceiver = mpsc::Receiver<Result<GpuDevice>>;
+
+/// The slot is cleared by WM_DESTROY. No worker is joined on exit.
+pub fn spawn_gpu_init(monitor: isize, window: Arc<AtomicIsize>) -> std::io::Result<GpuReceiver> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("gpu-init".into())
+        .spawn(move || {
+            let result = create_device(HMONITOR(monitor as *mut _), false);
+            if tx.send(result).is_ok() {
+                let raw = window.load(Ordering::Acquire);
+                if raw != 0 {
+                    // SAFETY: PostMessage only queues the payload-free wake-up. The UI
+                    // clears the live handle slot on destruction; no pointer is sent.
+                    unsafe {
+                        let _ = PostMessageW(HWND(raw as *mut _), WM_APP_GPU, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        })?;
+    Ok(rx)
+}
+
+pub fn adapter_luid(monitor: HMONITOR) -> Option<[u32; 2]> {
+    adapter_for_monitor(monitor).and_then(|a| {
+        // SAFETY: live DXGI adapter, output description returned by value.
+        unsafe {
+            a.GetDesc1()
+                .ok()
+                .map(|d| [d.AdapterLuid.LowPart, d.AdapterLuid.HighPart as u32])
+        }
+    })
+}
+
+fn adapter_for_monitor(monitor: HMONITOR) -> Option<IDXGIAdapter1> {
+    // SAFETY: factory/enumeration use owned COM references; monitor is only compared.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        let mut index = 0;
+        while let Ok(adapter) = factory.EnumAdapters1(index) {
+            index += 1;
+            let mut output_index = 0;
+            while let Ok(output) = adapter.EnumOutputs(output_index) {
+                output_index += 1;
+                if output.GetDesc().is_ok_and(|d| d.Monitor == monitor) {
+                    return Some(adapter);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn create_device(monitor: HMONITOR, warp: bool) -> Result<GpuDevice> {
+    let mut device = None;
+    if !warp {
+        if let Some(adapter) = adapter_for_monitor(monitor) {
+            // SAFETY: D3D creates a free-threaded device; output lives through the call.
+            unsafe {
+                let desc = adapter.GetDesc1()?;
+                if D3D11CreateDevice(
+                    &adapter,
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    None,
+                )
+                .is_ok()
+                {
+                    if let Some(device) = device.take() {
+                        return Ok(GpuDevice {
+                            device,
+                            luid: [desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart as u32],
+                        });
+                    }
+                }
+            }
+        }
+    }
+    // Never ask for a default hardware adapter: it can select the iGPU on a
+    // dGPU-driven display. Missing monitor ownership degrades directly to WARP.
+    // SAFETY: no adapter for WARP; valid output pointer, normal multithreaded device.
+    unsafe {
+        D3D11CreateDevice(
+            None::<&IDXGIAdapter>,
+            D3D_DRIVER_TYPE_WARP,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+    }
+    Ok(GpuDevice {
+        device: device.ok_or_else(Error::from_win32)?,
+        luid: [0, 0],
+    })
+}
+
+#[derive(Default)]
+struct Resources {
+    dc: Option<ID2D1DeviceContext>,
+    brush: Option<ID2D1SolidColorBrush>,
+    soft: Option<ID2D1DCRenderTarget>,
+    swap: Option<IDXGISwapChain1>,
+    d2d: Option<ID2D1Device>,
+    d3d: Option<ID3D11Device>,
+}
+impl Resources {
+    fn release(&mut self) {
+        // SAFETY: all resources are owned and used on the UI thread. Unbind before
+        // dropping every back-buffer reference; no render-time clones are retained.
+        unsafe {
+            if let Some(d3d) = &self.d3d {
+                if let Ok(context) = d3d.GetImmediateContext() {
+                    context.ClearState();
+                    context.Flush();
+                }
+            }
+            if let Some(dc) = &self.dc {
+                dc.SetTarget(None::<&ID2D1Image>);
+            }
+        }
+        drop(self.brush.take());
+        drop(self.dc.take());
+        drop(self.soft.take());
+        drop(self.swap.take());
+        drop(self.d2d.take());
+        drop(self.d3d.take());
+    }
+}
+impl Drop for Resources {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+pub struct Gfx {
+    hwnd: HWND,
+    dpi: f32,
+    resources: Resources,
+    factory: Option<ID2D1Factory1>,
+    write: Option<IDWriteFactory>,
+    format: Option<IDWriteTextFormat>,
+    placeholder: Option<Placeholder>,
+    pub adapter_name: String,
+    pub adapter_luid: [u32; 2],
+}
+
+#[derive(Debug)]
+pub struct DrawError {
+    pub source: &'static str,
+    pub error: Error,
+}
+
+fn placeholder_fonts(write: &IDWriteFactory) -> Result<IDWriteFontCollection> {
+    // This English-only M1.2 placeholder needs one Windows-shipped face. Avoid
+    // enumerating the entire system collection on the first-frame path.
+    let mut directory = [0u16; 260];
+    // SAFETY: bounded stack output; reject truncation before constructing a path.
+    let length = unsafe {
+        windows::Win32::System::SystemInformation::GetWindowsDirectoryW(Some(&mut directory))
+    } as usize;
+    if length == 0 || length >= directory.len() {
+        return Err(Error::from_win32());
+    }
+    let mut path = directory[..length].to_vec();
+    path.extend("\\Fonts\\segoeui.ttf".encode_utf16());
+    path.push(0);
+    let factory: IDWriteFactory3 = write.cast()?;
+    // SAFETY: NUL path stays alive through the call; DirectWrite owns its file
+    // reference. Local builders/collections are released on this same UI thread.
+    unsafe {
+        let face = factory.CreateFontFaceReference2(
+            PCWSTR(path.as_ptr()),
+            None,
+            0,
+            DWRITE_FONT_SIMULATIONS_NONE,
+        )?;
+        let builder = factory.CreateFontSetBuilder()?;
+        builder.AddFontFaceReference2(&face)?;
+        let set = builder.CreateFontSet()?;
+        factory.CreateFontCollectionFromFontSet(&set)?.cast()
+    }
+}
+
+// The fixed ASCII placeholder needs no fallback/shaping engine. Keep glyph data
+// device-independent so a GPU rebuild does not retain old target references.
+struct Placeholder {
+    face: IDWriteFontFace,
+    glyphs: Vec<u16>,
+    advances: Vec<f32>,
+    em: f32,
+    baseline: f32,
+}
+fn placeholder_glyphs(format: &IDWriteTextFormat) -> Result<Placeholder> {
+    let text: Vec<u32> = "OrielFolder Dev".chars().map(u32::from).collect();
+    let mut glyphs = vec![0u16; text.len()];
+    let mut metrics = vec![DWRITE_GLYPH_METRICS::default(); text.len()];
+    let mut font_metrics = DWRITE_FONT_METRICS::default();
+    // SAFETY: all input/output arrays have text.len() elements and are used only
+    // synchronously. Face comes from the one-format font collection on this thread.
+    unsafe {
+        let collection = format.GetFontCollection()?;
+        let mut family = 0;
+        let mut exists = BOOL(0);
+        collection.FindFamilyName(w!("Segoe UI"), &mut family, &mut exists)?;
+        if !exists.as_bool() {
+            return Err(Error::new(E_FAIL, "Segoe UI is unavailable"));
+        }
+        let face = collection
+            .GetFontFamily(family)?
+            .GetFirstMatchingFont(
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+            )?
+            .CreateFontFace()?;
+        face.GetGlyphIndices(text.as_ptr(), text.len() as u32, glyphs.as_mut_ptr())?;
+        face.GetDesignGlyphMetrics(
+            glyphs.as_ptr(),
+            glyphs.len() as u32,
+            metrics.as_mut_ptr(),
+            false,
+        )?;
+        face.GetMetrics(&mut font_metrics);
+        let em = format.GetFontSize();
+        let scale = em / f32::from(font_metrics.designUnitsPerEm.max(1));
+        let baseline = (44.0
+            - (f32::from(font_metrics.ascent) + f32::from(font_metrics.descent)) * scale)
+            * 0.5
+            + f32::from(font_metrics.ascent) * scale;
+        Ok(Placeholder {
+            face,
+            glyphs,
+            advances: metrics
+                .iter()
+                .map(|m| m.advanceWidth as f32 * scale)
+                .collect(),
+            em,
+            baseline,
+        })
+    }
+}
+
+impl Gfx {
+    /// # Safety
+    /// `hwnd` must be a live window owned by the calling UI thread. All methods
+    /// and destruction must stay on that thread, before OLE is uninitialized.
+    pub unsafe fn new_soft(hwnd: HWND, dpi: u32, mut record: impl FnMut(&str)) -> Result<Self> {
+        // SAFETY: caller guarantees UI ownership. Returned COM objects stay here.
+        let factory = unsafe {
+            let factory: ID2D1Factory1 =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            factory
+        };
+        record("d2d_factory_ready");
+        let resources = soft_resources(&factory, dpi as f32)?;
+        record("software_target_ready");
+        // SAFETY: DirectWrite factory/format stay on the UI thread with this Gfx.
+        let (write, format) = unsafe {
+            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            record("dwrite_factory_ready");
+            // Missing/unusable Windows font file keeps the ordinary system path.
+            let fonts = placeholder_fonts(&write).ok();
+            let format = write.CreateTextFormat(
+                w!("Segoe UI"),
+                fonts.as_ref(),
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                13.0,
+                w!("zh-CN"),
+            )?;
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            (write, format)
+        };
+        let placeholder = placeholder_glyphs(&format)?;
+        Ok(Self {
+            hwnd,
+            dpi: dpi as f32,
+            resources,
+            factory: Some(factory),
+            write: Some(write),
+            format: Some(format),
+            placeholder: Some(placeholder),
+            adapter_name: "software".into(),
+            adapter_luid: [0, 0],
+        })
+    }
+
+    pub fn is_gpu(&self) -> bool {
+        self.resources.swap.is_some()
+    }
+    pub fn dpi(&self) -> f32 {
+        self.dpi
+    }
+    pub fn set_dpi(&mut self, dpi: u32) {
+        self.dpi = dpi.max(96) as f32;
+        if let Some(dc) = &self.resources.dc {
+            // SAFETY: live UI-owned D2D context; coordinates remain in DIP.
+            unsafe {
+                dc.SetDpi(self.dpi, self.dpi);
+            }
+        }
+    }
+
+    pub fn upgrade(&mut self, gpu: GpuDevice) -> Result<()> {
+        self.resources.release();
+        let result = self.build_gpu(gpu);
+        if result.is_err() {
+            self.restore_soft();
+        }
+        result
+    }
+
+    fn build_gpu(&mut self, gpu: GpuDevice) -> Result<()> {
+        let factory = self.factory.as_ref().ok_or_else(Error::from_win32)?;
+        self.resources.d3d = Some(gpu.device);
+        let d3d = self.resources.d3d.as_ref().ok_or_else(Error::from_win32)?;
+        // SAFETY: all COM objects are UI-owned. Old resources were completely
+        // released before creating another flip chain on this same live HWND.
+        unsafe {
+            let dxgi: IDXGIDevice1 = d3d.cast()?;
+            dxgi.SetMaximumFrameLatency(1)?;
+            let adapter = dxgi.GetAdapter()?;
+            let description = adapter.GetDesc()?;
+            let end = description
+                .Description
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(description.Description.len());
+            self.adapter_name = String::from_utf16_lossy(&description.Description[..end]);
+            self.adapter_luid = gpu.luid;
+            let d2d = factory.CreateDevice(&dxgi)?;
+            let dc = d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            self.resources.brush = Some(dc.CreateSolidColorBrush(&rgb(0), None)?);
+            self.resources.dc = Some(dc);
+            self.resources.d2d = Some(d2d);
+            let parent: IDXGIFactory2 = adapter.GetParent()?;
+            let mut rc = RECT::default();
+            GetClientRect(self.hwnd, &mut rc)?;
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: rc.right.max(1) as u32,
+                Height: rc.bottom.max(1) as u32,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_NONE,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                ..Default::default()
+            };
+            self.resources.swap = Some(parent.CreateSwapChainForHwnd(
+                d3d,
+                self.hwnd,
+                &desc,
+                None,
+                None::<&IDXGIOutput>,
+            )?);
+        }
+        self.create_target()
+    }
+
+    fn create_target(&self) -> Result<()> {
+        let Some(swap) = &self.resources.swap else {
+            return Ok(());
+        };
+        let dc = self.resources.dc.as_ref().ok_or_else(Error::from_win32)?;
+        // SAFETY: surface and bitmap stay local; only SetTarget retains the bitmap.
+        unsafe {
+            let surface: IDXGISurface = swap.GetBuffer(0)?;
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: self.dpi,
+                dpiY: self.dpi,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                colorContext: std::mem::ManuallyDrop::new(None),
+            };
+            let bitmap = dc.CreateBitmapFromDxgiSurface(&surface, Some(&props))?;
+            dc.SetTarget(&bitmap);
+            dc.SetDpi(self.dpi, self.dpi);
+        }
+        Ok(())
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        if let (Some(swap), Some(dc)) = (&self.resources.swap, &self.resources.dc) {
+            // SAFETY: no borrowed frame or retained bitmap; release target before resize.
+            unsafe {
+                dc.SetTarget(None::<&ID2D1Image>);
+                swap.ResizeBuffers(
+                    0,
+                    width.max(1),
+                    height.max(1),
+                    DXGI_FORMAT_UNKNOWN,
+                    DXGI_SWAP_CHAIN_FLAG(0),
+                )?;
+            }
+            self.create_target()?;
+        }
+        Ok(())
+    }
+
+    pub fn removed_reason(&self) -> String {
+        // SAFETY: querying a live device; HRESULT is returned without retaining pointers.
+        let hr = unsafe {
+            self.resources
+                .d3d
+                .as_ref()
+                .and_then(|d| d.GetDeviceRemovedReason().err())
+                .map(|e| e.code())
+                .unwrap_or(HRESULT(0))
+        };
+        format!("0x{:08X}", hr.0 as u32)
+    }
+
+    /// A single bounded rebuild attempt, then WARP; failure restores software.
+    pub fn recover(&mut self, monitor: HMONITOR) -> Result<()> {
+        self.resources.release();
+        let result = create_device(monitor, false).and_then(|gpu| self.build_gpu(gpu));
+        if result.is_ok() {
+            return result;
+        }
+        self.resources.release();
+        let result = create_device(monitor, true).and_then(|gpu| self.build_gpu(gpu));
+        if result.is_err() {
+            self.restore_soft();
+        }
+        result
+    }
+
+    fn restore_soft(&mut self) {
+        self.resources.release();
+        if let Some(factory) = &self.factory {
+            if let Ok(resources) = soft_resources(factory, self.dpi) {
+                self.resources = resources;
+            }
+        }
+        self.adapter_name = "software".into();
+        self.adapter_luid = [0, 0];
+    }
+
+    pub fn draw(
+        &mut self,
+        paint: impl FnOnce(&Frame<'_>),
+        _inject_loss: bool,
+    ) -> std::result::Result<(), DrawError> {
+        let fail = |source, error| DrawError { source, error };
+        let dc = self
+            .resources
+            .dc
+            .as_ref()
+            .ok_or_else(|| fail("target", Error::from_win32()))?;
+        let brush = self
+            .resources
+            .brush
+            .as_ref()
+            .ok_or_else(|| fail("brush", Error::from_win32()))?;
+        let placeholder = self
+            .placeholder
+            .as_ref()
+            .ok_or_else(|| fail("format", Error::from_win32()))?;
+        let mut hdc = None;
+        if let Some(soft) = &self.resources.soft {
+            // SAFETY: acquire a DC for this live HWND, bind its client rect, release
+            // on every failure and after EndDraw. No DC escapes this method.
+            unsafe {
+                let h = GetDC(self.hwnd);
+                if h.is_invalid() {
+                    return Err(fail("get_dc", Error::from_win32()));
+                }
+                let mut rc = RECT::default();
+                if let Err(error) =
+                    GetClientRect(self.hwnd, &mut rc).and_then(|()| soft.BindDC(h, &rc))
+                {
+                    ReleaseDC(self.hwnd, h);
+                    return Err(fail("bind_dc", error));
+                }
+                soft.SetDpi(self.dpi, self.dpi);
+                hdc = Some(h);
+            }
+        }
+        // SAFETY: UI-thread context; Frame borrows resources only for this draw.
+        unsafe {
+            dc.BeginDraw();
+            dc.Clear(Some(&rgb(0xFFFFFF)));
+        }
+        paint(&Frame {
+            dc,
+            brush,
+            placeholder,
+        });
+        // SAFETY: balanced BeginDraw/EndDraw; release acquired DC even on failure.
+        let end = unsafe {
+            let result = dc.EndDraw(None, None);
+            if let Some(h) = hdc {
+                ReleaseDC(self.hwnd, h);
+            }
+            result
+        };
+        end.map_err(|e| fail("end_draw", e))?;
+        if let Some(swap) = &self.resources.swap {
+            #[cfg(not(feature = "release"))]
+            if _inject_loss {
+                return Err(fail("present", Error::from(DXGI_ERROR_DEVICE_REMOVED)));
+            }
+            // SAFETY: flip swap chain and all back-buffer operations are UI-owned.
+            unsafe {
+                swap.Present(1, DXGI_PRESENT(0))
+                    .ok()
+                    .map_err(|e| fail("present", e))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn shutdown(mut self) {
+        self.release();
+    }
+    fn release(&mut self) {
+        self.resources.release();
+        drop(self.placeholder.take());
+        drop(self.format.take());
+        drop(self.write.take());
+        drop(self.factory.take());
+    }
+}
+impl Drop for Gfx {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn soft_resources(factory: &ID2D1Factory1, dpi: f32) -> Result<Resources> {
+    // SAFETY: single-threaded factory is called on its owning UI thread.
+    unsafe {
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            dpiX: dpi,
+            dpiY: dpi,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let soft = factory.CreateDCRenderTarget(&props)?;
+        let dc: ID2D1DeviceContext = soft.cast()?;
+        let brush = dc.CreateSolidColorBrush(&rgb(0), None)?;
+        Ok(Resources {
+            dc: Some(dc),
+            brush: Some(brush),
+            soft: Some(soft),
+            swap: None,
+            d2d: None,
+            d3d: None,
+        })
+    }
+}
+
+fn rgb(c: u32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((c >> 16) & 255) as f32 / 255.0,
+        g: ((c >> 8) & 255) as f32 / 255.0,
+        b: (c & 255) as f32 / 255.0,
+        a: 1.0,
+    }
+}
+fn rect(r: [f32; 4]) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r[0],
+        top: r[1],
+        right: r[2],
+        bottom: r[3],
+    }
+}
+
+/// Borrowed immediate drawing API; cannot retain device/back-buffer references.
+pub struct Frame<'a> {
+    dc: &'a ID2D1DeviceContext,
+    brush: &'a ID2D1SolidColorBrush,
+    placeholder: &'a Placeholder,
+}
+impl Frame<'_> {
+    pub fn fill(&self, r: [f32; 4], color: u32) {
+        // SAFETY: frame only exists between BeginDraw and EndDraw on the UI thread.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            self.dc.FillRectangle(&rect(r), self.brush);
+        }
+    }
+    pub fn outline(&self, r: [f32; 4], color: u32) {
+        // SAFETY: frame borrows live UI-thread drawing resources.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            self.dc
+                .DrawRectangle(&rect(r), self.brush, 1.2, None::<&ID2D1StrokeStyle>);
+        }
+    }
+    pub fn line(&self, a: [f32; 2], b: [f32; 2], color: u32) {
+        // SAFETY: frame borrows live resources; points are copied into the call.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            self.dc.DrawLine(
+                D2D_POINT_2F { x: a[0], y: a[1] },
+                D2D_POINT_2F { x: b[0], y: b[1] },
+                self.brush,
+                1.2,
+                None::<&ID2D1StrokeStyle>,
+            );
+        }
+    }
+    pub fn placeholder(&self, origin: [f32; 2], color: u32) {
+        // SAFETY: device-independent glyphs and device resources are borrowed
+        // until EndDraw, all used on their owning UI thread.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            let text = self.placeholder;
+            let mut run = DWRITE_GLYPH_RUN {
+                fontFace: std::mem::ManuallyDrop::new(Some(text.face.clone())),
+                fontEmSize: text.em,
+                glyphCount: text.glyphs.len() as u32,
+                glyphIndices: text.glyphs.as_ptr(),
+                glyphAdvances: text.advances.as_ptr(),
+                glyphOffsets: std::ptr::null(),
+                isSideways: BOOL(0),
+                bidiLevel: 0,
+            };
+            // Select the base render-target method (no glyph description needed).
+            windows::Win32::Graphics::Direct2D::ID2D1RenderTarget::DrawGlyphRun(
+                self.dc,
+                D2D_POINT_2F {
+                    x: origin[0],
+                    y: origin[1] + text.baseline,
+                },
+                &run,
+                self.brush,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            std::mem::ManuallyDrop::drop(&mut run.fontFace);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, ShowWindow, HMENU, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE,
+        WS_OVERLAPPEDWINDOW,
+    };
+    struct TestWindow(HWND);
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            // SAFETY: test window destroyed on the creating test thread,
+            // after the graphics object (declared later) has been shut down.
+            unsafe {
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn software_warp_resize_and_injected_loss_recover_on_the_same_hwnd() {
+        // SAFETY: built-in STATIC class, owned window; no real mouse/input,
+        // activation or shared application state is used by this test.
+        let window = TestWindow(unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("Oriel render lifecycle test"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                320,
+                200,
+                HWND::default(),
+                HMENU::default(),
+                HINSTANCE::default(),
+                None,
+            )
+            .unwrap()
+        });
+        // SAFETY: test owns HWND and graphics on this thread, drops graphics first.
+        let mut gfx = unsafe { Gfx::new_soft(window.0, 96, |_| {}).unwrap() };
+        // SAFETY: D2D DC presentation needs a visible client DC; show without
+        // activation, just as the real first-frame path does.
+        unsafe {
+            let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+        }
+        let draw = |gfx: &mut Gfx, inject| {
+            gfx.draw(
+                |f| {
+                    f.fill([0.0, 0.0, 320.0, 200.0], 0xFFFFFF);
+                    f.placeholder([16.0, 52.0], 0x1F2937);
+                },
+                inject,
+            )
+        };
+        assert!(!gfx.is_gpu());
+        draw(&mut gfx, false).unwrap(); // software first frame precedes D3D
+                                        // SAFETY: monitor lookup for our live HWND.
+        let monitor = unsafe { MonitorFromWindow(window.0, MONITOR_DEFAULTTONEAREST) };
+        gfx.upgrade(create_device(monitor, true).unwrap()).unwrap();
+        assert!(gfx.is_gpu());
+        assert!(draw(&mut gfx, false).is_ok());
+        gfx.resize(400, 300).unwrap();
+        assert!(draw(&mut gfx, false).is_ok());
+        let failure = draw(&mut gfx, true).expect_err("injected Present must fail");
+        assert_eq!(failure.source, "present");
+        assert_eq!(failure.error.code(), DXGI_ERROR_DEVICE_REMOVED);
+        gfx.recover(monitor).unwrap();
+        assert!(draw(&mut gfx, false).is_ok());
+        // An external back-buffer owner prevents a second flip chain. Verify the
+        // bounded failure leaves software drawable, then succeeds once released.
+        let held_swap = gfx.resources.swap.clone();
+        assert!(gfx.recover(monitor).is_err());
+        assert!(!gfx.is_gpu());
+        assert!(draw(&mut gfx, false).is_ok());
+        drop(held_swap);
+        gfx.recover(monitor).unwrap();
+        assert!(draw(&mut gfx, false).is_ok());
+        gfx.shutdown();
+    }
+    #[test]
+    fn windows_segoe_ui_shapes_placeholder_without_the_system_collection() {
+        // SAFETY: independent DirectWrite factory used and dropped on this test thread;
+        // UTF-16 text and output metrics live through the synchronous calls.
+        unsafe {
+            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
+            let fonts = placeholder_fonts(&write).unwrap();
+            assert_eq!(fonts.GetFontFamilyCount(), 1);
+            let format = write
+                .CreateTextFormat(
+                    w!("Segoe UI"),
+                    &fonts,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    13.0,
+                    w!("zh-CN"),
+                )
+                .unwrap();
+            let text = placeholder_glyphs(&format).unwrap();
+            assert_eq!(text.glyphs.len(), "OrielFolder Dev".len());
+            assert!(text.glyphs.iter().all(|g| *g != 0));
+            let width: f32 = text.advances.iter().sum();
+            assert!(width > 0.0 && width < 200.0 && text.baseline > 0.0);
+        }
+    }
+}

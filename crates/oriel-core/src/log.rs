@@ -1,0 +1,168 @@
+//! Buffered per-launch logging and age/count retention.
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, BufWriter, Write},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use crate::{paths::AppPaths, perf::ProcessClock};
+
+pub struct LogFile {
+    pub path: PathBuf,
+    pub modified: SystemTime,
+}
+
+/// Delete the union of files older than seven days and files outside the newest 50.
+pub fn files_to_delete(files: &[LogFile], now: SystemTime) -> Vec<PathBuf> {
+    retention_deletions(files, now, 50)
+}
+
+fn retention_deletions(files: &[LogFile], now: SystemTime, keep: usize) -> Vec<PathBuf> {
+    let mut newest: Vec<_> = files.iter().collect();
+    newest.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    newest
+        .into_iter()
+        .enumerate()
+        .filter(|(i, file)| {
+            *i >= keep
+                || now
+                    .duration_since(file.modified)
+                    .is_ok_and(|age| age > Duration::from_secs(7 * 86400))
+        })
+        .map(|(_, file)| file.path.clone())
+        .collect()
+}
+
+/// UTC filename; Gregorian conversion uses March-based 400-year eras.
+pub fn log_filename(unix_seconds: u64, pid: u32) -> String {
+    let days = unix_seconds / 86400 + 719468;
+    let era = days / 146097;
+    let day_of_era = days % 146097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
+    let month = if march_month < 10 {
+        march_month + 3
+    } else {
+        march_month - 9
+    };
+    year += u64::from(month <= 2);
+    let seconds = unix_seconds % 86400;
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}-{pid}.log",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+pub struct Logger {
+    writer: BufWriter<File>,
+    path: PathBuf,
+    clock: ProcessClock,
+}
+
+impl Logger {
+    pub fn open(paths: &AppPaths, clock: ProcessClock) -> io::Result<Self> {
+        let dir = paths.ensure_logs()?;
+        let now = SystemTime::now();
+        let seconds = now
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_secs();
+        let path = dir.join(log_filename(seconds, std::process::id()));
+        let writer = BufWriter::new(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)?,
+        );
+        Ok(Self {
+            writer,
+            path,
+            clock,
+        })
+    }
+
+    /// Explicitly called by the post-first-frame worker, never by `open`.
+    pub fn run_retention(&self) -> io::Result<()> {
+        retain_logs(&self.path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn info(&mut self, message: &str) -> io::Result<()> {
+        self.write("INFO", message)
+    }
+    pub fn warn(&mut self, message: &str) -> io::Result<()> {
+        self.write("WARN", message)
+    }
+    pub fn error(&mut self, message: &str) -> io::Result<()> {
+        self.write("ERROR", message)
+    }
+
+    fn write(&mut self, level: &str, message: &str) -> io::Result<()> {
+        writeln!(
+            self.writer,
+            "[{:.3} ms] {level} {message}",
+            self.clock.elapsed().as_secs_f64() * 1000.0
+        )
+    }
+
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+/// Retain only this rewrite's timestamp/PID logs; reserve a slot for the active log.
+pub fn retain_logs(active: &Path) -> io::Result<()> {
+    let dir = active
+        .parent()
+        .ok_or_else(|| io::Error::other("log has no directory"))?;
+    let now = SystemTime::now();
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        // Never follow symlinks or touch unrelated files in the log directory.
+        if entry.path() != active
+            && entry.file_type()?.is_file()
+            && is_log_filename(&entry.file_name().to_string_lossy())
+        {
+            files.push(LogFile {
+                path: entry.path(),
+                modified: entry.metadata()?.modified()?,
+            });
+        }
+    }
+    // Reserve one of the 50 slots for this live launch even if the wall clock
+    // moved backwards and older launch files have future modification times.
+    for path in retention_deletions(&files, now, 49) {
+        fs::remove_file(&path)?;
+    }
+    Ok(())
+}
+
+fn is_log_filename(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".log") else {
+        return false;
+    };
+    let parts: Vec<_> = stem.split('-').collect();
+    parts.len() == 3
+        && parts[0].len() == 8
+        && parts[1].len() == 6
+        && !parts[2].is_empty()
+        && parts
+            .iter()
+            .all(|part| part.bytes().all(|c| c.is_ascii_digit()))
+}

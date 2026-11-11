@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 17
-- **Last Active**: 2026-11-10
+- **Total Sessions**: 18
+- **Last Active**: 2026-11-11
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~576 | Active |
+| `journal-1.md` | ~638 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 18 | 2026-11-11 | [Codex] M1.1 workspace skeleton | - | `rewrite/v2` |
 | 17 | 2026-11-10 | Rewrite framework decision + Rust prototype benchmarks | - | `rewrite/v2` |
 | 16 | 2026-11-08 | Launch at startup toggle + replaced 1.0.3 release | `9a16b9c`, `196943c` | `rename/orielfolder` |
 | 15 | 2026-11-08 | Release OrielFolder 1.0.3 (user-requested) | `b227b72` | `release/1.0.3` |

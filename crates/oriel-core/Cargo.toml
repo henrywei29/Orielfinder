@@ -1,0 +1,15 @@
+[package]
+name = "oriel-core"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+release = []
+
+[dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemInformation"]
+
+[lints]
+workspace = true

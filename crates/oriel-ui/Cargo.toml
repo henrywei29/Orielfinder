@@ -1,0 +1,19 @@
+[package]
+name = "oriel-ui"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+release = ["oriel-core/release", "oriel-render/release"]
+
+[dependencies]
+oriel-core.workspace = true
+oriel-render.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Diagnostics_Debug", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"]
+
+[lints]
+workspace = true

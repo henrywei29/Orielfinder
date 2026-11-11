@@ -603,3 +603,36 @@ This Claude session runs in an isolated worktree; its write hook blocks the main
 
 - User confirms the proposed performance budgets (docs/spec/16)
 - Prototype own title bar + snap layouts and Miller columns, or start the real rewrite skeleton
+
+
+## Session 18: [Codex] M1.1 workspace skeleton
+<!-- trellis-session: v=2 fp=6b982c052c78f53f -->
+
+**Date**: 2026-11-11
+**Task**: [Codex] M1.1 workspace skeleton
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Implemented M1.1 only: nine-crate MSVC workspace, core diagnostics/CLI, Dev startup and PowerShell 5.1 scripts. No commits.
+
+### Main Changes
+
+- Created Cargo workspace/config/lock, core modules, app, 15 tests and three Dev scripts; appended ignores.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] check.ps1 passes fmt/clippy/tests/release-feature check with zero Rust warnings. Dev optimized exe: 223744 bytes. Direct and script smoke exit 0 with valid JSONL.
+- [OK] Sandbox denies external target directory; verification uses worktree build overrides. Real C-drive LOCALAPPDATA untouched; D-drive override verified.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Claude Code review of M1.1 before M1.2 dispatch.
