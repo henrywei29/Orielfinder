@@ -6,6 +6,9 @@ edition.workspace = true
 [[bin]]
 name = "OrielFolderDev"
 path = "src/main.rs"
+# Startup integration tests exercise the actual GUI binary. An empty unit-test
+# harness eliminates its GUI imports and triggers LNK4199 for /DELAYLOAD.
+test = false
 
 [features]
 default = []

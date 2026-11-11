@@ -51,6 +51,7 @@ try {
             $records = @([System.IO.File]::ReadAllLines($out) | ForEach-Object { $_ | ConvertFrom-Json })
             $first = $records | Where-Object event -eq 'first_frame' | Select-Object -First 1
             $gpu = $records | Where-Object event -eq 'gpu_ready' | Select-Object -First 1
+            $edit = $records | Where-Object event -eq 'edit_ready' | Select-Object -First 1
             $shutdown = $records | Where-Object event -eq 'shutdown_done' | Select-Object -Last 1
             $close = $records | Where-Object event -eq 'close_requested' | Select-Object -First 1
             if (-not $first -or -not $shutdown -or -not $close) { throw "Run $run missing lifecycle events. Exit=$($process.ExitCode); evidence: $out" }
@@ -58,6 +59,7 @@ try {
             $rows += [pscustomobject]@{
                 Run = $run
                 FirstFrameMs = $first.t_ms
+                EditReadyMs = $(if ($edit) { $edit.t_ms } else { $null })
                 GpuReadyMs = $(if ($gpu) { $gpu.t_ms } else { $null })
                 ShutdownDoneMs = $shutdown.t_ms
                 CloseToExitMs = [math]::Round($lifetime - $close.t_ms, 3)
@@ -75,7 +77,7 @@ try {
         if (($sorted.Count % 2) -eq 1) { return $sorted[$middle] }
         return ($sorted[$middle - 1] + $sorted[$middle]) / 2
     }
-    foreach ($name in 'FirstFrameMs', 'GpuReadyMs', 'ShutdownDoneMs', 'CloseToExitMs') {
+    foreach ($name in 'FirstFrameMs', 'EditReadyMs', 'GpuReadyMs', 'ShutdownDoneMs', 'CloseToExitMs') {
         $values = @($rows | ForEach-Object { $_.$name } | Where-Object { $null -ne $_ })
         [pscustomobject]@{
             Metric = $name

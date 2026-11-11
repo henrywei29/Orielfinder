@@ -1,0 +1,110 @@
+//! Chords contain virtual keys, independent of Win32; focused scope wins.
+use crate::tree::ElementId;
+use std::{collections::HashMap, fmt, str::FromStr};
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    FocusPath,
+    FocusContent,
+    Tab(bool),
+    CycleRegion(bool),
+    Back,
+    Refresh,
+    SubmitPath,
+    NavigatePath(String),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct KeyChord {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub vk: u16,
+}
+impl FromStr for KeyChord {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut chord = Self {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            vk: 0,
+        };
+        let mut parts = s.split('+').peekable();
+        while let Some(part) = parts.next() {
+            if parts.peek().is_some() {
+                let flag = match part {
+                    "Ctrl" => &mut chord.ctrl,
+                    "Alt" => &mut chord.alt,
+                    "Shift" => &mut chord.shift,
+                    _ => return Err(format!("Invalid modifier: {part}")),
+                };
+                if *flag {
+                    return Err(format!("Duplicate modifier: {part}"));
+                }
+                *flag = true;
+            } else {
+                chord.vk = match part {
+                    "Tab" => 9,
+                    "Enter" => 13,
+                    "Esc" => 27,
+                    "Space" => 32,
+                    p if p.len() == 1
+                        && p.as_bytes().first().is_some_and(u8::is_ascii_uppercase) =>
+                    {
+                        u16::from(p.as_bytes().first().copied().unwrap_or(0))
+                    }
+                    p if p.starts_with('F') => p
+                        .get(1..)
+                        .and_then(|v| v.parse::<u16>().ok())
+                        .filter(|v| (1..=24).contains(v))
+                        .map(|v| 111 + v)
+                        .ok_or_else(|| format!("Invalid key: {p}"))?,
+                    _ => return Err(format!("Invalid key: {part}")),
+                };
+            }
+        }
+        if chord.vk == 0 {
+            return Err("Missing key".into());
+        }
+        Ok(chord)
+    }
+}
+impl fmt::Display for KeyChord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (on, name) in [
+            (self.ctrl, "Ctrl+"),
+            (self.alt, "Alt+"),
+            (self.shift, "Shift+"),
+        ] {
+            if on {
+                f.write_str(name)?;
+            }
+        }
+        match self.vk {
+            9 => f.write_str("Tab"),
+            13 => f.write_str("Enter"),
+            27 => f.write_str("Esc"),
+            32 => f.write_str("Space"),
+            112..=135 => write!(f, "F{}", self.vk - 111),
+            65..=90 => write!(f, "{}", char::from_u32(u32::from(self.vk)).unwrap_or('?')),
+            _ => write!(f, "VK{}", self.vk),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Scope {
+    Global,
+    Element(ElementId),
+}
+#[derive(Default)]
+pub struct Keymap(HashMap<(Scope, KeyChord), Command>);
+impl Keymap {
+    pub fn bind(&mut self, scope: Scope, chord: KeyChord, command: Command) {
+        self.0.insert((scope, chord), command);
+    }
+    pub fn dispatch(&self, focused: Option<ElementId>, chord: KeyChord) -> Option<Command> {
+        focused
+            .and_then(|id| self.0.get(&(Scope::Element(id), chord)))
+            .or_else(|| self.0.get(&(Scope::Global, chord)))
+            .cloned()
+    }
+}

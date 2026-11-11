@@ -1,0 +1,261 @@
+//! M1.3 surface: native path box, two command buttons and focusable content.
+use crate::{
+    command::{Command, KeyChord, Keymap, Scope},
+    input::Input,
+    layout::{self, Axis, Layout, Rects, Size},
+    theme,
+    tree::{Element, ElementId, Kind, Tree},
+};
+use oriel_render::{DisplayList, DrawCmd};
+
+pub const EDIT_FONT_DIP: f32 = 13.0;
+pub struct Demo {
+    pub tree: Tree,
+    pub rects: Rects,
+    pub input: Input,
+    pub path: ElementId,
+    pub back: ElementId,
+    pub refresh: ElementId,
+    pub content: ElementId,
+    keymap: Keymap,
+    dpi: u32,
+}
+impl Demo {
+    pub fn new(size: (i32, i32), dpi: u32) -> Self {
+        fn insert(
+            tree: &mut Tree,
+            parent: ElementId,
+            kind: Kind,
+            layout: Layout,
+            text: &str,
+        ) -> ElementId {
+            let mut e = Element::new(kind);
+            e.layout = layout;
+            e.text = text.into();
+            // Allocation exhaustion degrades to the valid root, never panics in a callback.
+            tree.insert(Some(parent), e).unwrap_or(tree.root())
+        }
+        let mut tree = Tree::new(Element::new(Kind::Container));
+        let root = tree.root();
+        insert(
+            &mut tree,
+            root,
+            Kind::Container,
+            Layout {
+                height: Size::Fixed(40.0),
+                ..Layout::default()
+            },
+            "",
+        );
+        let toolbar = insert(
+            &mut tree,
+            root,
+            Kind::Container,
+            Layout {
+                height: Size::Fixed(52.0),
+                axis: Axis::Horizontal,
+                padding: 8.0,
+                spacing: 8.0,
+                ..Layout::default()
+            },
+            "",
+        );
+        let path = insert(
+            &mut tree,
+            toolbar,
+            Kind::EditHost,
+            Layout {
+                min_width: 40.0,
+                ..Layout::default()
+            },
+            "",
+        );
+        let back = insert(
+            &mut tree,
+            toolbar,
+            Kind::Button,
+            Layout {
+                width: Size::Fixed(64.0),
+                ..Layout::default()
+            },
+            "Back",
+        );
+        let refresh = insert(
+            &mut tree,
+            toolbar,
+            Kind::Button,
+            Layout {
+                width: Size::Fixed(80.0),
+                ..Layout::default()
+            },
+            "Refresh",
+        );
+        let content = insert(
+            &mut tree,
+            root,
+            Kind::Placeholder,
+            Layout::default(),
+            "OrielFolder Dev",
+        );
+        let mut keymap = Keymap::default();
+        for (key, command) in [
+            ("Ctrl+L", Command::FocusPath),
+            ("Alt+D", Command::FocusPath),
+            ("Tab", Command::Tab(false)),
+            ("Shift+Tab", Command::Tab(true)),
+            ("F6", Command::CycleRegion(false)),
+            ("Shift+F6", Command::CycleRegion(true)),
+        ] {
+            if let Ok(chord) = key.parse() {
+                keymap.bind(Scope::Global, chord, command);
+            }
+        }
+        for (id, key, command) in [
+            (path, "Esc", Command::FocusContent),
+            (path, "Enter", Command::SubmitPath),
+            (back, "Enter", Command::Back),
+            (back, "Space", Command::Back),
+            (refresh, "Enter", Command::Refresh),
+            (refresh, "Space", Command::Refresh),
+        ] {
+            if let Ok(chord) = key.parse() {
+                keymap.bind(Scope::Element(id), chord, command);
+            }
+        }
+        let mut demo = Self {
+            rects: layout::layout(&tree, size, dpi),
+            tree,
+            input: Input::default(),
+            path,
+            back,
+            refresh,
+            content,
+            keymap,
+            dpi,
+        };
+        demo.input.focus(&demo.tree, Some(content), false);
+        demo
+    }
+    pub fn resize(&mut self, size: (i32, i32), dpi: u32) {
+        self.dpi = dpi;
+        self.rects = layout::layout(&self.tree, size, dpi);
+    }
+    pub fn command(&self, chord: KeyChord) -> Option<Command> {
+        self.keymap.dispatch(self.input.focused, chord)
+    }
+    pub fn button_command(&self, id: ElementId) -> Option<Command> {
+        if id == self.back {
+            Some(Command::Back)
+        } else if id == self.refresh {
+            Some(Command::Refresh)
+        } else {
+            None
+        }
+    }
+    pub fn execute_focus(&mut self, command: &Command) -> bool {
+        match command {
+            Command::Tab(reverse) => self.input.tab(&self.tree, *reverse),
+            Command::FocusPath => self.input.focus(&self.tree, Some(self.path), true),
+            Command::FocusContent => self.input.focus(&self.tree, Some(self.content), true),
+            // There are two regions, so forward and reverse have the same target.
+            Command::CycleRegion(_) => self.input.focus(
+                &self.tree,
+                Some(if self.input.focused == Some(self.path) {
+                    self.content
+                } else {
+                    self.path
+                }),
+                true,
+            ),
+            _ => false,
+        }
+    }
+    pub fn display_list(&self) -> DisplayList {
+        let mut out = DisplayList::default();
+        let scale = 96.0 / self.dpi.max(96) as f32;
+        for (id, _) in self.tree.visible_order() {
+            let Some(e) = self.tree.get(id) else {
+                continue;
+            };
+            let Some(r) = self.rects.get(id) else {
+                continue;
+            };
+            // The first 40 DIPs belong exclusively to the frozen caption painter.
+            if r.top as f32 * scale < 39.5 {
+                continue;
+            }
+            let rect = [
+                r.left as f32 * scale,
+                r.top as f32 * scale,
+                r.right as f32 * scale,
+                r.bottom as f32 * scale,
+            ];
+            match e.kind {
+                Kind::Container => out.0.push(DrawCmd::FillRect {
+                    rect,
+                    color: theme::TOOLBAR,
+                }),
+                Kind::Button => {
+                    let color = if self.input.pressed == Some(id) {
+                        theme::PRESSED
+                    } else if self.input.hovered == Some(id) {
+                        theme::HOVER
+                    } else {
+                        theme::BUTTON
+                    };
+                    out.0.push(DrawCmd::FillRoundedRect {
+                        rect,
+                        radius: 4.0,
+                        color,
+                    });
+                    out.0.push(DrawCmd::Text {
+                        origin: [rect[0] + 12.0, rect[1] + 9.0],
+                        text: e.text.clone(),
+                        size: 13.0,
+                        color: theme::TEXT,
+                    });
+                }
+                Kind::EditHost => {
+                    out.0.push(DrawCmd::FillRect {
+                        rect,
+                        color: theme::SURFACE,
+                    });
+                    out.0.push(DrawCmd::StrokeRect {
+                        rect,
+                        color: theme::BORDER,
+                    });
+                }
+                Kind::Placeholder => {
+                    out.0.push(DrawCmd::FillRect {
+                        rect,
+                        color: theme::SURFACE,
+                    });
+                    out.0.push(DrawCmd::Text {
+                        origin: [rect[0] + 16.0, rect[1] + 16.0],
+                        text: e.text.clone(),
+                        size: 13.0,
+                        color: theme::TEXT,
+                    });
+                }
+                Kind::Text => out.0.push(DrawCmd::Text {
+                    origin: [rect[0], rect[1]],
+                    text: e.text.clone(),
+                    size: 13.0,
+                    color: theme::TEXT,
+                }),
+            }
+            if self.input.focused == Some(id) && self.input.active && self.input.keyboard_cues {
+                let rect = if e.kind == Kind::EditHost {
+                    [rect[0] - 2.0, rect[1] - 2.0, rect[2] + 2.0, rect[3] + 2.0]
+                } else {
+                    [rect[0] + 2.0, rect[1] + 2.0, rect[2] - 2.0, rect[3] - 2.0]
+                };
+                out.0.push(DrawCmd::StrokeRect {
+                    rect,
+                    color: theme::FOCUS,
+                });
+            }
+        }
+        out
+    }
+}

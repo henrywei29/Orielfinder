@@ -4,6 +4,7 @@ use std::sync::{
     atomic::{AtomicIsize, Ordering},
     mpsc, Arc,
 };
+use std::{cell::RefCell, collections::HashMap};
 use windows::{
     core::*,
     Win32::{
@@ -21,6 +22,33 @@ use windows::{
 };
 
 pub const WM_APP_GPU: u32 = WM_APP + 2;
+
+/// Coordinates, corner radii and font sizes are DIPs. Targets use SetDpi;
+/// UI layout converts its rounded physical-pixel edges back to DIPs once.
+#[derive(Clone, Debug)]
+pub enum DrawCmd {
+    FillRect {
+        rect: [f32; 4],
+        color: u32,
+    },
+    FillRoundedRect {
+        rect: [f32; 4],
+        radius: f32,
+        color: u32,
+    },
+    StrokeRect {
+        rect: [f32; 4],
+        color: u32,
+    },
+    Text {
+        origin: [f32; 2],
+        text: String,
+        size: f32,
+        color: u32,
+    },
+}
+#[derive(Default)]
+pub struct DisplayList(pub Vec<DrawCmd>);
 
 pub struct GpuDevice {
     device: ID3D11Device,
@@ -181,6 +209,7 @@ pub struct Gfx {
     write: Option<IDWriteFactory>,
     format: Option<IDWriteTextFormat>,
     placeholder: Option<Placeholder>,
+    text_cache: RefCell<HashMap<(String, u32), Placeholder>>,
     pub adapter_name: String,
     pub adapter_luid: [u32; 2],
 }
@@ -232,7 +261,15 @@ struct Placeholder {
     baseline: f32,
 }
 fn placeholder_glyphs(format: &IDWriteTextFormat) -> Result<Placeholder> {
-    let text: Vec<u32> = "OrielFolder Dev".chars().map(u32::from).collect();
+    text_glyphs(format, "OrielFolder Dev", 13.0, Some(44.0))
+}
+fn text_glyphs(
+    format: &IDWriteTextFormat,
+    label: &str,
+    em: f32,
+    line_height: Option<f32>,
+) -> Result<Placeholder> {
+    let text: Vec<u32> = label.chars().map(u32::from).collect();
     let mut glyphs = vec![0u16; text.len()];
     let mut metrics = vec![DWRITE_GLYPH_METRICS::default(); text.len()];
     let mut font_metrics = DWRITE_FONT_METRICS::default();
@@ -262,12 +299,15 @@ fn placeholder_glyphs(format: &IDWriteTextFormat) -> Result<Placeholder> {
             false,
         )?;
         face.GetMetrics(&mut font_metrics);
-        let em = format.GetFontSize();
         let scale = em / f32::from(font_metrics.designUnitsPerEm.max(1));
-        let baseline = (44.0
-            - (f32::from(font_metrics.ascent) + f32::from(font_metrics.descent)) * scale)
-            * 0.5
-            + f32::from(font_metrics.ascent) * scale;
+        let baseline = line_height
+            .map(|height| {
+                (height
+                    - (f32::from(font_metrics.ascent) + f32::from(font_metrics.descent)) * scale)
+                    * 0.5
+                    + f32::from(font_metrics.ascent) * scale
+            })
+            .unwrap_or(f32::from(font_metrics.ascent) * scale);
         Ok(Placeholder {
             face,
             glyphs,
@@ -323,6 +363,7 @@ impl Gfx {
             write: Some(write),
             format: Some(format),
             placeholder: Some(placeholder),
+            text_cache: RefCell::new(HashMap::new()),
             adapter_name: "software".into(),
             adapter_luid: [0, 0],
         })
@@ -536,6 +577,8 @@ impl Gfx {
             dc,
             brush,
             placeholder,
+            format: self.format.as_ref(),
+            text_cache: &self.text_cache,
         });
         // SAFETY: balanced BeginDraw/EndDraw; release acquired DC even on failure.
         let end = unsafe {
@@ -567,6 +610,7 @@ impl Gfx {
     fn release(&mut self) {
         self.resources.release();
         drop(self.placeholder.take());
+        self.text_cache.get_mut().clear();
         drop(self.format.take());
         drop(self.write.take());
         drop(self.factory.take());
@@ -628,8 +672,58 @@ pub struct Frame<'a> {
     dc: &'a ID2D1DeviceContext,
     brush: &'a ID2D1SolidColorBrush,
     placeholder: &'a Placeholder,
+    format: Option<&'a IDWriteTextFormat>,
+    text_cache: &'a RefCell<HashMap<(String, u32), Placeholder>>,
 }
 impl Frame<'_> {
+    pub fn display_list(&self, list: &DisplayList) {
+        for command in &list.0 {
+            match command {
+                DrawCmd::FillRect { rect, color } => self.fill(*rect, *color),
+                DrawCmd::StrokeRect { rect, color } => self.outline(*rect, *color),
+                DrawCmd::FillRoundedRect {
+                    rect: r,
+                    radius,
+                    color,
+                } => {
+                    // SAFETY: shared software/GPU Frame resources live through EndDraw.
+                    unsafe {
+                        self.brush.SetColor(&rgb(*color));
+                        self.dc.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: rect(*r),
+                                radiusX: *radius,
+                                radiusY: *radius,
+                            },
+                            self.brush,
+                        );
+                    }
+                }
+                DrawCmd::Text {
+                    origin,
+                    text,
+                    size,
+                    color,
+                } => {
+                    let Some(format) = self.format else {
+                        continue;
+                    };
+                    let Ok(mut cache) = self.text_cache.try_borrow_mut() else {
+                        continue;
+                    };
+                    let key = (text.clone(), size.to_bits());
+                    if !cache.contains_key(&key) {
+                        if let Ok(glyphs) = text_glyphs(format, text, *size, None) {
+                            cache.insert(key.clone(), glyphs);
+                        }
+                    }
+                    if let Some(glyphs) = cache.get(&key) {
+                        self.glyph_run(glyphs, *origin, *color);
+                    }
+                }
+            }
+        }
+    }
     pub fn fill(&self, r: [f32; 4], color: u32) {
         // SAFETY: frame only exists between BeginDraw and EndDraw on the UI thread.
         unsafe {
@@ -659,11 +753,13 @@ impl Frame<'_> {
         }
     }
     pub fn placeholder(&self, origin: [f32; 2], color: u32) {
+        self.glyph_run(self.placeholder, origin, color);
+    }
+    fn glyph_run(&self, text: &Placeholder, origin: [f32; 2], color: u32) {
         // SAFETY: device-independent glyphs and device resources are borrowed
         // until EndDraw, all used on their owning UI thread.
         unsafe {
             self.brush.SetColor(&rgb(color));
-            let text = self.placeholder;
             let mut run = DWRITE_GLYPH_RUN {
                 fontFace: std::mem::ManuallyDrop::new(Some(text.face.clone())),
                 fontEmSize: text.em,

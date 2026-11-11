@@ -1,5 +1,12 @@
 //! Win32 shell; WM_APP+2 = GPU ready, WM_APP+3 = retention done,
-//! WM_APP+4 = deferred monitor/topology re-evaluation. No element tree in M1.2.
+//! WM_APP+4 = deferred monitor/topology re-evaluation, +5 = deferred EDIT creation.
+
+mod edit;
+use crate::{
+    command::{Command, KeyChord},
+    demo::Demo,
+    input,
+};
 
 use crate::geometry::{caption_geometry, hit_test, CaptionGeometry, Hit, Rect};
 use oriel_core::{
@@ -12,6 +19,7 @@ use oriel_render::{adapter_luid, spawn_gpu_init, DrawError, Frame, Gfx, GpuRecei
 use std::{
     cell::RefCell,
     io,
+    os::windows::ffi::OsStrExt,
     rc::Rc,
     sync::{
         atomic::{AtomicIsize, Ordering},
@@ -27,12 +35,15 @@ use windows::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         System::{LibraryLoader::GetModuleHandleW, Ole::*},
-        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{
+            Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*,
+        },
     },
 };
 
 const WM_RETENTION: u32 = WM_APP + 3;
 const WM_MONITOR: u32 = WM_APP + 4;
+const WM_CREATE_EDIT: u32 = WM_APP + 5;
 const TIMER_EXIT: usize = 1;
 
 pub fn debug_error(message: &str) {
@@ -120,6 +131,11 @@ struct App {
     g: Gfx,
     diag: SharedDiagnostics,
     geometry: CaptionGeometry,
+    ui: Demo,
+    edit: Option<edit::EditHost>,
+    initial_path: Vec<u16>,
+    tracking_client: bool,
+    suppressed_char: input::CharSuppression,
     hover: Option<Hit>,
     pressed: Option<Hit>,
     dirty: bool,
@@ -166,8 +182,12 @@ impl App {
         #[cfg(feature = "release")]
         let inject = false;
         let dpi = self.g.dpi();
+        let display_list = self.ui.display_list();
         match self.g.draw(
-            |frame| paint_caption(frame, geometry, hover, pressed, zoomed, dpi),
+            |frame| {
+                paint_caption(frame, geometry, hover, pressed, zoomed, dpi);
+                frame.display_list(&display_list);
+            },
             inject,
         ) {
             Ok(()) => {
@@ -177,6 +197,10 @@ impl App {
                 if !self.first_frame {
                     self.first_frame = true;
                     record(&self.diag, "first_frame", &[]);
+                    // SAFETY: deferred creation keeps EDIT/IME/font DLLs off first_frame.
+                    unsafe {
+                        let _ = PostMessageW(self.hwnd, WM_CREATE_EDIT, WPARAM(0), LPARAM(0));
+                    }
                 }
                 if self.g.is_gpu() && !self.first_gpu_frame {
                     self.first_gpu_frame = true;
@@ -256,10 +280,14 @@ impl App {
                 self.render_suspended = true;
                 // Draw the software fallback once. Failed fallback remains suspended.
                 let dpi = self.g.dpi();
+                let display_list = self.ui.display_list();
                 let fallback = self
                     .g
                     .draw(
-                        |f| paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi),
+                        |f| {
+                            paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
+                            f.display_list(&display_list);
+                        },
                         false,
                     )
                     .map_err(|e| error(&self.diag, &format!("software fallback: {}", e.error)));
@@ -348,6 +376,181 @@ impl App {
                 }
             }
         }
+    }
+}
+
+fn changed(app: &mut App, dirty: bool) {
+    if dirty {
+        app.dirty = true;
+        invalidate(app.hwnd);
+    }
+}
+fn relayout(app: &mut App) {
+    app.ui.resize(
+        (app.geometry.width, app.geometry.height),
+        app.g.dpi() as u32,
+    );
+}
+fn update_edit_layout() {
+    let snapshot = with_app(|a| {
+        (
+            a.edit.take(),
+            a.ui.rects.get(a.ui.path),
+            a.g.dpi() as u32,
+            a.diag.clone(),
+        )
+    });
+    if let Some((Some(mut edit), rect, dpi, diag)) = snapshot {
+        if let Some(rect) = rect {
+            if let Err(e) = edit.update(rect, dpi) {
+                error(&diag, &format!("EDIT layout/font: {e}"));
+            }
+        }
+        with_app(|a| a.edit = Some(edit));
+    }
+}
+fn sync_focus(select_all: bool) {
+    let target = with_app(|a| {
+        if a.ui.input.focused == Some(a.ui.path) {
+            a.edit.as_ref().map(|e| e.hwnd)
+        } else {
+            Some(a.hwnd)
+        }
+    })
+    .flatten();
+    if let Some(target) = target {
+        edit::focus(target, select_all);
+    }
+}
+fn set_active(active: bool) {
+    with_app(|a| {
+        let dirty = a.ui.input.active != active && a.ui.input.keyboard_cues;
+        a.ui.input.active = active;
+        changed(a, dirty);
+    });
+}
+fn edit_focus(mouse: bool) {
+    with_app(|a| {
+        let keyboard = !mouse && a.ui.input.keyboard_cues;
+        let dirty = a.ui.input.focus(&a.ui.tree, Some(a.ui.path), keyboard)
+            || (!a.ui.input.active && keyboard);
+        a.ui.input.active = true;
+        changed(a, dirty);
+    });
+}
+fn execute(command: Command) {
+    if command == Command::SubmitPath {
+        let edit = with_app(|a| a.edit.as_ref().map(|e| e.hwnd)).flatten();
+        if let Some(edit) = edit {
+            execute(Command::NavigatePath(edit::text(edit)));
+        }
+        return;
+    }
+    let focus = matches!(
+        command,
+        Command::FocusPath | Command::FocusContent | Command::Tab(_) | Command::CycleRegion(_)
+    );
+    with_app(|a| {
+        if focus {
+            let dirty = a.ui.execute_focus(&command);
+            changed(a, dirty);
+        } else {
+            if let Ok(mut d) = a.diag.try_borrow_mut() {
+                if let Err(e) = d.log.info(&format!("command: {command:?}")) {
+                    d.error(&format!("command log: {e}"));
+                }
+            }
+            if matches!(command, Command::NavigatePath(_)) {
+                record(&a.diag, "navigate_requested", &[]);
+            }
+        }
+    });
+    if focus {
+        sync_focus(command == Command::FocusPath);
+    }
+}
+fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    if wp.0 == VK_PROCESSKEY.0 as usize {
+        return false;
+    }
+    // SAFETY: only reads the current thread's modifier state, never injects input.
+    let chord = unsafe {
+        KeyChord {
+            vk: wp.0 as u16,
+            ctrl: GetKeyState(VK_CONTROL.0 as i32) < 0,
+            alt: GetKeyState(VK_MENU.0 as i32) < 0,
+            shift: GetKeyState(VK_SHIFT.0 as i32) < 0,
+        }
+    };
+    #[cfg(not(feature = "release"))]
+    if chord.ctrl && chord.vk == VK_F9.0 {
+        with_app(|a| {
+            if a.g.is_gpu() {
+                a.inject_loss = true;
+                changed(a, true);
+                record(&a.diag, "inject_device_removed", &[]);
+            }
+        });
+        return true;
+    }
+    let command = with_app(|a| {
+        let command = a.ui.command(chord);
+        a.suppressed_char.key_down(
+            hwnd.0 as usize,
+            msg == WM_SYSKEYDOWN,
+            (lp.0 as u32) & 0x01FF0000,
+            chord,
+            command.is_some(),
+        );
+        command
+    })
+    .flatten();
+    if let Some(command) = command {
+        execute(command);
+        true
+    } else {
+        false
+    }
+}
+fn suppress_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    with_app(|a| {
+        a.suppressed_char.take_char(
+            hwnd.0 as usize,
+            msg == WM_SYSCHAR,
+            (lp.0 as u32) & 0x01FF0000,
+            wp.0,
+        )
+    })
+    .unwrap_or(false)
+}
+fn create_edit() {
+    let snapshot = with_app(|a| {
+        if a.edit.is_some() || a.closing {
+            return None;
+        }
+        Some((
+            a.hwnd,
+            a.ui.rects.get(a.ui.path)?,
+            a.g.dpi() as u32,
+            a.initial_path.clone(),
+            a.diag.clone(),
+        ))
+    })
+    .flatten();
+    let Some((hwnd, rect, dpi, text, diag)) = snapshot else {
+        return;
+    };
+    match edit::EditHost::create(hwnd, rect, dpi, &text) {
+        Ok(edit) => {
+            with_app(|a| a.edit = Some(edit));
+            record(&diag, "edit_ready", &[]);
+            // Do not activate a background/automated window just because its child is ready.
+            // SAFETY: query only, on this window's UI thread.
+            if unsafe { GetFocus() } == hwnd {
+                sync_focus(false);
+            }
+        }
+        Err(e) => error(&diag, &format!("create EDIT: {e}")),
     }
 }
 
@@ -621,6 +824,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CANCELMODE => {
             with_app(|a| {
+                a.ui.input.cancel_press();
                 a.pressed = None;
                 a.hover = None;
                 a.dirty = true;
@@ -628,6 +832,102 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
         }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_CREATE_EDIT => {
+            create_edit();
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let point = screen_point(lp);
+            let track = with_app(|a| {
+                let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
+                let dirty = a.ui.input.hover(hit);
+                changed(a, dirty);
+                !std::mem::replace(&mut a.tracking_client, true)
+            })
+            .unwrap_or(false);
+            if track {
+                // SAFETY: client-only leave tracking, independent of DefWindowProc's NC tracking.
+                let tracked = unsafe {
+                    TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    })
+                };
+                if let Err(e) = tracked {
+                    with_app(|a| {
+                        a.tracking_client = false;
+                        error(&a.diag, &format!("TrackMouseEvent: {e}"));
+                    });
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            with_app(|a| {
+                a.tracking_client = false;
+                let dirty = a.ui.input.hover(None);
+                changed(a, dirty);
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let point = screen_point(lp);
+            let capture = with_app(|a| {
+                let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
+                let dirty = a.ui.input.press(&a.ui.tree, hit);
+                changed(a, dirty);
+                a.ui.input.pressed.is_some()
+            })
+            .unwrap_or(false);
+            sync_focus(false);
+            if capture {
+                // SAFETY: capture can synchronously re-enter; APP is no longer borrowed.
+                unsafe {
+                    let _ = SetCapture(hwnd);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let point = screen_point(lp);
+            let command = with_app(|a| {
+                let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
+                let dirty = a.ui.input.pressed.is_some();
+                let activated = a.ui.input.release(hit);
+                changed(a, dirty);
+                activated.and_then(|id| a.ui.button_command(id))
+            })
+            .flatten();
+            // SAFETY: release only our capture, outside APP to permit CAPTURECHANGED.
+            unsafe {
+                if GetCapture() == hwnd {
+                    let _ = ReleaseCapture();
+                }
+            }
+            if let Some(command) = command {
+                execute(command);
+            }
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => {
+            with_app(|a| {
+                let dirty = a.ui.input.cancel_press();
+                changed(a, dirty);
+            });
+            return LRESULT(0);
+        }
+        WM_SETFOCUS => {
+            set_active(true);
+            sync_focus(false);
+            return LRESULT(0);
+        }
+        WM_KILLFOCUS => {
+            set_active(false);
+            return LRESULT(0);
+        }
+        WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             // SAFETY: balanced paint validation on our UI thread; Gfx manages its own DC.
@@ -642,6 +942,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if wp.0 as u32 != SIZE_MINIMIZED {
                 with_app(|a| {
                     a.geometry = geometry(hwnd);
+                    relayout(a);
                     if a.geometry.width > 0 && a.geometry.height > 0 && !a.render_suspended {
                         if let Err(e) =
                             a.g.resize(a.geometry.width as u32, a.geometry.height as u32)
@@ -656,6 +957,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         }
                     }
                 });
+                update_edit_layout();
             }
             return LRESULT(0);
         }
@@ -681,8 +983,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             with_app(|a| {
                 a.geometry = geometry(hwnd);
+                relayout(a);
                 a.schedule_monitor(false);
             });
+            update_edit_layout();
             invalidate(hwnd);
             return LRESULT(0);
         }
@@ -728,6 +1032,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(0);
             }
         }
+        WM_KEYDOWN | WM_SYSKEYDOWN if handle_key(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_TIMER if wp.0 == TIMER_EXIT => {
             // SAFETY: only our opt-in exit timer; normal close is always posted.
             unsafe {
@@ -899,11 +1204,26 @@ fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
         };
         record(&diag, "software_ready", &[]);
         let window_slot = Arc::new(AtomicIsize::new(hwnd.0 as isize));
+        let geometry = geometry(hwnd);
+        let ui = Demo::new((geometry.width, geometry.height), g.dpi() as u32);
+        record(&diag, "ui_ready", &[]);
         let app = App {
             hwnd,
             g,
             diag: diag.clone(),
-            geometry: geometry(hwnd),
+            geometry,
+            ui,
+            edit: None,
+            initial_path: cli
+                .folder
+                .as_ref()
+                .map(|p| p.as_os_str().encode_wide().collect::<Vec<_>>())
+                .unwrap_or_default()
+                .into_iter()
+                .chain(Some(0))
+                .collect(),
+            tracking_client: false,
+            suppressed_char: input::CharSuppression::default(),
             hover: None,
             pressed: None,
             dirty: true,
@@ -952,9 +1272,13 @@ fn run_window(cli: &Cli, diag: SharedDiagnostics) -> Result<()> {
             start_retention(a);
         });
         // SAFETY: no state borrow is held across activation and focus re-entrancy.
-        unsafe {
-            let _ = SetForegroundWindow(hwnd);
-            let _ = SetFocus(hwnd);
+        if !cli.exit_after_first_frame && cli.exit_after_ms.is_none() {
+            // SAFETY: normal interactive launch only; automated startup/exit runs
+            // remain unactivated and inject no input.
+            unsafe {
+                let _ = SetForegroundWindow(hwnd);
+                let _ = SetFocus(hwnd);
+            }
         }
         if let Some(delay) = cli.exit_after_ms {
             if delay == 0 {

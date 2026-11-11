@@ -2,8 +2,9 @@
 
 ## Current State
 
-- Status: M1.1 accepted; M1.2 done (automated checks + perf verified, user manual baseline 1–4, 8, 9
-  passed 2026-11-11); M1 remains in progress (M1.3/M1.4 next, started from the hub session).
+- Status: M1.1 accepted; M1.2 done (user manual baseline 1–4, 8, 9 passed 2026-11-11); M1.3 implemented
+  (Codex) + planner-reviewed + check/build/perf verified 2026-11-11, user manual checks passed 2026-11-11, uncommitted;
+  M1.4 next (started from the hub session after M1.3 is accepted).
 - Roles: Claude Code plans and reviews; Codex writes all code (`/codex:rescue`); user does manual UI checks.
 - Worktree: `D:\project\Orielfolder\oriel-v2` (branch `rewrite/v2`, HEAD fb78d5b at task start, clean).
   `AGENTS.md` / `CLAUDE.md` are hard links to the main checkout's copies (git-ignored).
@@ -11,7 +12,9 @@
   since M1.2; see prd.md decision table).
 - Toolchain: `stable-x86_64-pc-windows-msvc` (rustfmt + clippy installed). Machine default is still GNU, so
   the repo pins MSVC via `rust-toolchain.toml`.
-- Nothing committed for this task. Commits need the user's explicit approval.
+- Committed: `f84d236` (M1.1 + M1.2, user-approved, not pushed). Uncommitted: M1.5 spec layer
+  (`.trellis/spec/rust/**` + 3 index files), `m1.3-brief.md`, M1.3 code (files in the M1.3 section).
+  Commits need the user's explicit approval.
 
 ### M1.1 implementation and verification (Codex, 2026-11-11)
 
@@ -142,19 +145,105 @@
   swap-chain creation) are dropped by `try_borrow_mut`, same as m0; WM_NCLBUTTONUP on the max button
   toggles even without a matching press (m0 behaviour, needed when the Snap flyout ate the down).
 
+### M1.3 minimal UI layer (Codex code, Claude Code review/verification, 2026-11-11)
+
+- How it ran: one Codex thread (`01a1c9c6-8414-7ad0-835a-8d8ccc7dde7f`), background jobs via the companion. Job 1
+  stopped to ask for single-writer confirmation (planner confirmed: all linked sessions idle). Job 2 was killed by
+  the planner on the user's request (PC shutdown) during verification; its stale "running" record had to be
+  marked cancelled by hand in the companion state (`codex-companion cancel` fails under Git Bash: `taskkill /PID`
+  gets path-mangled, and it aborts when the PID is already gone). Job 3 (`task-mwbywpbb-7x9cqy`,
+  `--resume-last`) re-inspected the tree, finished, and reported. Prompt: `build\m13-codex-prompt.md`.
+- Files: new `crates/oriel-ui/src/{tree,layout,input,command,theme,demo}.rs` (pure, no `unsafe`),
+  `crates/oriel-ui/src/window/edit.rs`, `crates/oriel-ui/tests/ui.rs` (10 tests); modified
+  `crates/oriel-ui/{Cargo.toml (+Win32_UI_Input_Ime, Controls, Shell),src/lib.rs,src/window.rs}`,
+  `crates/oriel-render/src/lib.rs`, `crates/oriel-app/{Cargo.toml,build.rs,tests/startup.rs}`,
+  `tools/perf/startup.ps1` (EditReadyMs column).
+- Design: arena `Tree` with generational `ElementId {index,gen}` (slot reused with gen+1; exhausted slots retired);
+  kinds Container/Button/Text/EditHost/Placeholder; visible/enabled/focusable + `Layout` (Fixed/Fill, min sizes,
+  axis, padding, spacing). `layout()` is pure: DIP props -> physical-pixel rects rounded once (re-run on WM_SIZE /
+  WM_DPICHANGED only). Display list `oriel_render::{DrawCmd, DisplayList}` (FillRect, FillRoundedRect,
+  StrokeRect, Text) in DIPs (targets use `SetDpi`), drawn by `Frame::display_list` on both software and GPU
+  targets; render does not depend on ui. Text = glyph runs from the existing one-face Segoe UI collection, cached
+  per (string, size): no system font enumeration on the first frame (ASCII labels only; CJK needs a real text
+  layout later). Demo: 40-DIP caption spacer (caption painter untouched), toolbar row (path EDIT fill + "Back"
+  + "Refresh"), focusable content placeholder. Theme colours in `theme.rs` (light only).
+- Input: client hit-test/hover/press, `SetCapture` on press and `ReleaseCapture` on up (both outside the APP
+  borrow), cancel on WM_CAPTURECHANGED / WM_CANCELMODE, TME_LEAVE client tracking; activation only when released
+  over the pressed button. Focus: Tab/Shift+Tab in tree order with wrap/skip; ring only with keyboard cues and an
+  active window; a click clears cues. `Keymap` scopes: focused element, then global. Bindings: Ctrl+L/Alt+D focus
+  path (select all), Esc in path -> content, F6/Shift+F6 cycle path <-> content, Enter in path ->
+  `NavigatePath(text)` (log + perf `navigate_requested`), Enter/Space on buttons -> `Back`/`Refresh` (logged).
+  Unhandled keys -> DefWindowProcW. Handled keydowns queue (hwnd, sys, scan code) so the matching
+  WM_CHAR/WM_SYSCHAR is swallowed (no beep / mnemonic; robust to Caps Lock and layout).
+- EDIT host: created via posted `WM_APP+5` right after `first_frame` (perf `edit_ready`); m0 style, Segoe UI
+  `CreateFontIndirectW` at 13 DIP x dpi, new font set before the old one is deleted; `SetWindowSubclass` routes
+  Tab/Esc/Enter/F6/Ctrl+L/Alt+D, never VK_PROCESSKEY / WM_IME_* (Enter/Esc also skipped while
+  `ImmGetCompositionStringW(GCS_COMPSTR) > 0`), removed on WM_NCDESTROY. Focus sync: element focus on the path ->
+  `SetFocus(edit)`; EDIT WM_SETFOCUS / click -> path element focused; top WM_SETFOCUS restores the EDIT if it owns
+  focus. comctl32 is delay-loaded (`/DELAYLOAD:comctl32.dll` + `delayimp`; Codex checked the PE import tables).
+- Frozen caption path: `paint_caption`, `nc_hit`, `system_menu`, `toggle_maximize`, `native_hit`,
+  `hit_from_native` byte-identical to f84d236 (planner compared each function); `geometry.rs` unchanged; no
+  DwmExtendFrameIntoClientArea / DwmDefWindowProc. WM_DPICHANGED still uses the suggested rect (only re-layout +
+  EDIT update added after it).
+- Verification (Claude Code, own runs, MSVC, after Codex finished):
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\check.ps1` -> exit 0, `All workspace checks
+    passed.`, 0 warnings, 31 tests (core 13, app startup 3 incl. `ui_ready -> first_frame -> edit_ready`,
+    render 2, ui geometry 3, ui 10).
+  - `tools\build-dev.ps1` -> exit 0; `OrielFolderDev.exe` 371712 bytes (M1.2: 319488).
+  - `tools\perf\startup.ps1 -Count 5` -> exit 0 (evidence `build\perf\startup-20261111-183006-500-6684`):
+    first_frame 123.9 / 73.5 / 76.8 / 76.0 / 81.3 ms, **median 76.8 ms** (budget <=150); edit_ready median
+    95.6 ms; gpu_ready median 366.8 ms; close->process exit **median 28.7 ms** (budget <=200); exit 0 on all 5.
+  - Baseline before Codex (f84d236, planner, before the reboot): first_frame median 95.6 ms, close->exit 38.1 ms
+    (`build\perf\startup-20261111-164059-246-83076`). Codex same-session numbers: 73.5 ms before, 73.1 ms after.
+    Machine state differs between the two planner runs, so read it as "no regression", not a 19 ms gain.
+- Deviations: (1) with `--exit-after-first-frame` / `--exit-after-ms` the window is no longer activated
+  (no SetForegroundWindow/SetFocus) so automated runs do not steal focus; interactive launches unchanged.
+  (2) `[[bin]] test = false` for OrielFolderDev (the empty unit-test harness has no comctl32 import -> LNK4199
+  with /DELAYLOAD); startup integration tests still run. (3) `Command::SubmitPath` is an internal step that reads
+  the EDIT text and emits `NavigatePath(text)`. (4) Codex did not update this file (planner did, per instructions).
+- Review notes (non-blocking): the frozen `paint_caption` still draws the M1.2 placeholder at (16, 52) DIP, which
+  the toolbar fill now overdraws (wasted glyph run; leave until the caption code may change). The M1.2 Ctrl+F9
+  handler stays; `handle_key` has a second Ctrl+F9 branch so injection also works while the EDIT has focus.
+  Button labels use a fixed +9 DIP offset, not metric-based centring. The text cache is never evicted (fine for
+  fixed labels).
+- Not verified (needs the user, by hand): baseline 5 (Microsoft Pinyin in the path box: inline composition,
+  candidate window at the caret, Enter commits, Esc clears composition); Tab/Shift+Tab focus ring; Ctrl+L /
+  Alt+D (also with Caps Lock) / Esc / F6 / Shift+F6; button hover, press, drag-off release; EDIT font after a
+  150%<->200% DPI move; regression baseline 1-4, 8, 9 unchanged.
+
 ## Step status
 
 | Step | Owner | Status |
 |---|---|---|
-| M1.1 workspace skeleton | Codex | implemented + verified; awaiting planner review |
+| M1.1 workspace skeleton | Codex | done, planner-reviewed, committed in f84d236 |
 | M1.2 window shell + render | Codex | done: check/build/perf verified, planner-reviewed, user manual baseline 1–4, 8, 9 passed (2026-11-11) |
-| M1.3 minimal UI layer | Codex | pending |
-| M1.4 identity, crash, settings | Codex | pending |
-| M1.5 Rust spec layer | Claude Code | pending |
+| M1.3 minimal UI layer | Codex | done: check/build/perf verified, planner-reviewed, user manual checks passed (2026-11-11); uncommitted |
+| M1.4 identity, crash, settings | Codex | pending (after M1.3) |
+| M1.5 Rust spec layer | Claude Code | done (session `m1-5-rust-spec`), hub-reviewed, not committed |
 | Acceptance | user + Claude Code | pending |
 
 ## Checkpoint Log
 
+- 2026-11-11 User (via m1-3-ui-layer): ran the Dev exe interactively (PID 141888, launched by the planner with
+  tools/run-dev.ps1, real Dev data dir) and confirmed all M1.3 manual checks pass: Pinyin in the path box
+  (baseline 5), Tab/Shift+Tab focus ring, Ctrl+L / Alt+D / Esc / F6, button hover/press, EDIT font across the
+  150%/200% DPI move, and regression baseline 1-4, 8, 9 unchanged. M1.3 accepted pending commit approval.
+- 2026-11-11 Claude Code (session m1-3-ui-layer): M1.3 resumed after the reboot (stale companion job record
+  cancelled by hand, `--resume-last` on thread 01a1c9c6...). Codex finished and reported. Planner review:
+  frozen caption functions byte-identical, `unsafe` only in window.rs / window/edit.rs with SAFETY comments,
+  no blocking issues. Own runs: check.ps1 exit 0 (31 tests, 0 warnings), build-dev exit 0 (exe 371712 B),
+  startup.ps1 x5: first_frame median 76.8 ms, edit_ready 95.6 ms, close->exit 28.7 ms, all exit 0.
+  User manual checks pending. Nothing committed.
+- 2026-11-11 Claude Code (session m1-3-ui-layer): M1.3 PAUSED at the user's request (PC shutdown). Baseline at
+  f84d236 before Codex: startup.ps1 ×5 first_frame median 95.6 ms (95.3–131.6), close→exit median 38.1 ms, all
+  exit 0 (`build\perf\startup-20261111-164059-246-83076`). Codex prompt: `build\m13-codex-prompt.md`. Codex
+  thread `01a1c9c6-8414-7ad0-835a-8d8ccc7dde7f` (jobs task-mwbvfzw2-qq5gj8 → resumed task-mwbvjw0d-ftv693) was in
+  its verification phase (startup integration tests passed per its log) when its worker + app-server were killed;
+  the companion job record still says "running" (stale). Partial uncommitted code: crates/oriel-app/{Cargo.toml,
+  build.rs,tests/startup.rs}, crates/oriel-render/src/lib.rs, crates/oriel-ui/{Cargo.toml,src/lib.rs,src/window.rs,
+  src/{command,demo,input,layout,theme,tree}.rs,src/window/,tests/ui.rs}, tools/perf/startup.ps1. NOT reviewed, check/
+  build/perf NOT run by the planner. Resume: continue the same Codex thread (`task --background --write --resume`)
+  asking it to finish verification + report, then planner review/check/build/perf.
 - 2026-11-11 Claude Code (session m1-2-window-render): M1.2 done by Codex (third dispatch, background
   job; turn interrupted at ~29 min during verification). Reviewed render/window/app/geometry/perf
   script — no blocking issues. Own runs: check.ps1 exit 0 (21 tests, 0 warnings), build-dev exit 0
