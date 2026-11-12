@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Folder,
     [ValidateRange(1, 100)][int]$Count = 5,
-    [ValidateRange(1, 1000000000)][double]$Speed = 6000
+    [ValidateRange(1, 1000000000)][double]$Speed = 6000,
+    [ValidateSet('details', 'list')][string]$View = 'details'
 )
 $ErrorActionPreference = 'Stop'
 $workspace = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -31,6 +32,7 @@ try {
         $start.EnvironmentVariables['LOCALAPPDATA'] = Join-Path $workspace 'build/m23-localappdata'
         $start.Arguments = '--new-instance --scroll-bench "{0}" --out "{1}"' -f $folderArgument, $out
         $start.Arguments += ' --scroll-speed {0}' -f $Speed.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        $start.Arguments += ' --view {0}' -f $View
         $process = [System.Diagnostics.Process]::Start($start)
         try {
             if (-not $process.WaitForExit(60000)) {
@@ -45,6 +47,7 @@ try {
             if ($process.ExitCode -ne 0 -or $bench.Count -ne 1) { throw "Run $run failed or lacks exactly one scroll_bench event. Exit=$($process.ExitCode); evidence: $out" }
             $rows += [pscustomobject]@{
                 Run = $run
+                View = [int]$bench[0].view
                 Frames = [int]$bench[0].frames
                 P50Ms = [double]$bench[0].p50_ms
                 P99Ms = [double]$bench[0].p99_ms
@@ -63,7 +66,7 @@ try {
         }
         finally { $process.Dispose() }
     }
-    $rows | Format-Table Run, Frames, P50Ms, P99Ms, MaxMs, Missed, Mode, ExitCode -AutoSize | Out-Host
+    $rows | Format-Table Run, View, Frames, P50Ms, P99Ms, MaxMs, Missed, Mode, ExitCode -AutoSize | Out-Host
     $rows | Format-Table Run, Speed, RefreshMs, PrepareP99Ms, DrawP99Ms, MaxLayouts, TinyCpuMissed, PriorOverRefresh -AutoSize | Out-Host
     function Get-Median($values) {
         $sorted = @($values | Sort-Object)

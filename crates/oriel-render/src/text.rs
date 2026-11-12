@@ -94,6 +94,19 @@ impl TextEngine {
         style: TextStyle,
         trailing: bool,
     ) -> Result<TextLayout> {
+        self.layout_sized(text, width, height, style, trailing, None)
+    }
+    /// Like `layout`, with an optional font size (DIP) overriding the style's size
+    /// for the whole text (zoom levels); `None` keeps the format's size.
+    pub fn layout_sized(
+        &self,
+        text: &[u16],
+        width: f32,
+        height: f32,
+        style: TextStyle,
+        trailing: bool,
+        size: Option<f32>,
+    ) -> Result<TextLayout> {
         let format = if matches!(
             style,
             TextStyle::Icon | TextStyle::EmptyIcon | TextStyle::ErrorIcon
@@ -118,6 +131,15 @@ impl TextEngine {
             )?;
             if trailing {
                 layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
+            }
+            if let Some(size) = size.filter(|s| s.is_finite() && *s > 0.0) {
+                layout.SetFontSize(
+                    size,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: text.len() as u32,
+                    },
+                )?;
             }
             // Force shaping at cache creation, so failures and cost are outside Draw.
             let mut metrics = DWRITE_TEXT_METRICS::default();

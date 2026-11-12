@@ -1,9 +1,6 @@
 use oriel_fs::{Entry, ErrorKind, FolderListing};
 use oriel_ui::{
-    details::{
-        state::{error_icon, page, Delay, Page},
-        Details,
-    },
+    details::state::{error_icon, page, Delay, Page},
     strings::{EN, ZH},
 };
 use std::{path::Path, sync::Arc};
@@ -79,15 +76,15 @@ fn loading_delay_fast_slow_superseded_and_completed() {
 }
 #[test]
 fn diff_sync_preserves_renamed_selection_anchor_focus_scroll_and_typeahead() {
-    let mut d = Details::new(&EN);
+    let mut d = oriel_ui::views::testing::Harness::details(&EN);
     d.layout([0., 0., 1000., 150.], 96);
     let old = listing(&[
         "a.exe", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt",
     ]);
     d.set_listing(old);
-    d.selection.click(&d.indices, 0, false, false);
-    d.y.jump(70., d.max_y());
-    d.typeahead.input('a', 1, |a, b| a == b);
+    d.m.selection.click(&d.m.indices, 0, false, false);
+    d.v.y.jump(70., d.max_y());
+    d.m.typeahead.input('a', 1, |a, b| a == b);
     let p = Path::new("C:\\test");
     let report = d.sync_listing(
         listing(&[
@@ -103,11 +100,11 @@ fn diff_sync_preserves_renamed_selection_anchor_focus_scroll_and_typeahead() {
         p,
     );
     assert_eq!(report.renamed, 1);
-    assert_eq!(d.selection.focus, Some(0));
-    assert_eq!(d.selection.anchor, Some(0));
-    assert!(d.selection.selected.contains(&0));
-    assert_eq!(d.y.position, 70.);
-    assert_eq!(d.typeahead.buffer(), "a");
+    assert_eq!(d.m.selection.focus, Some(0));
+    assert_eq!(d.m.selection.anchor, Some(0));
+    assert!(d.m.selection.selected.contains(&0));
+    assert_eq!(d.v.y.position, 70.);
+    assert_eq!(d.m.typeahead.buffer(), "a");
     let report = d.sync_listing(
         listing(&[
             "new.txt",
@@ -121,14 +118,14 @@ fn diff_sync_preserves_renamed_selection_anchor_focus_scroll_and_typeahead() {
         p,
         p,
     );
-    assert_eq!(d.selection.focus, Some(1));
-    assert!(d.selection.selected.contains(&1));
+    assert_eq!(d.m.selection.focus, Some(1));
+    assert!(d.m.selection.selected.contains(&1));
     assert_eq!(report.entries, 7);
     d.sync_listing(listing(&["renamed.exe", "only.txt"]), p, p);
-    assert_eq!(d.selection.focus, Some(0));
-    assert_eq!(d.selection.selected.len(), 1);
+    assert_eq!(d.m.selection.focus, Some(0));
+    assert_eq!(d.m.selection.selected.len(), 1);
     d.sync_listing(listing(&["only.txt"]), p, p);
-    assert!(d.selection.selected.is_empty());
+    assert!(d.m.selection.selected.is_empty());
 }
 #[test]
 fn remap_keeps_ready_per_file_icons_and_requests_only_new_rows() {
@@ -164,25 +161,25 @@ fn remap_keeps_ready_per_file_icons_and_requests_only_new_rows() {
 
 #[test]
 fn type_name_completion_after_sync_does_not_clear_typeahead_or_move_scroll() {
-    let mut d = Details::new(&EN);
+    let mut d = oriel_ui::views::testing::Harness::details(&EN);
     d.layout([0., 0., 1000., 150.], 96);
     d.set_listing(listing(&[
         "a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt",
     ]));
-    d.order.column = oriel_fs::SortColumn::Type;
-    d.typeahead.input('a', 1, |a, b| a == b);
-    d.y.jump(70., d.max_y());
+    d.m.order.column = oriel_fs::SortColumn::Type;
+    d.m.typeahead.input('a', 1, |a, b| a == b);
+    d.v.y.jump(70., d.max_y());
     d.type_names_changed();
-    assert_eq!(d.typeahead.buffer(), "a");
-    assert_eq!(d.y.position, 70.);
+    assert_eq!(d.m.typeahead.buffer(), "a");
+    assert_eq!(d.v.y.position, 70.);
 }
 #[test]
 fn sync_replacement_reapplies_sort_hidden_filter_and_name_selection() {
-    let mut d = Details::new(&EN);
+    let mut d = oriel_ui::views::testing::Harness::details(&EN);
     d.layout([0., 0., 900., 300.], 96);
     d.set_listing(listing(&["a.txt", "b.txt", "c.txt"]));
-    d.selection.click(&d.indices, 1, false, false);
-    d.order.direction = oriel_fs::SortDirection::Descending;
+    d.m.selection.click(&d.m.indices, 1, false, false);
+    d.m.order.direction = oriel_fs::SortDirection::Descending;
     let mut next = FolderListing {
         entries: vec![
             Entry::new("B.TXT".encode_utf16().collect(), 0, 1, 0).unwrap(),
@@ -201,9 +198,9 @@ fn sync_replacement_reapplies_sort_hidden_filter_and_name_selection() {
         Path::new("C:\\old"),
         Path::new("C:\\other"),
     );
-    assert_eq!(d.indices, [2, 0]);
-    assert_eq!(d.selection.focus, Some(0));
-    assert!(d.selection.selected.contains(&0));
+    assert_eq!(d.m.indices, [2, 0]);
+    assert_eq!(d.m.selection.focus, Some(0));
+    assert!(d.m.selection.selected.contains(&0));
     d.set_show_hidden(true);
     next.entries
         .push(Entry::new("e.txt".encode_utf16().collect(), 0, 1, 0).unwrap());
@@ -212,7 +209,7 @@ fn sync_replacement_reapplies_sort_hidden_filter_and_name_selection() {
         Path::new("C:\\other"),
         Path::new("C:\\other"),
     );
-    assert_eq!(d.indices, [1, 3, 2, 0]);
+    assert_eq!(d.m.indices, [1, 3, 2, 0]);
 }
 
 #[test]

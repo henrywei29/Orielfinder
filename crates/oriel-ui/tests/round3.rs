@@ -8,7 +8,6 @@ use oriel_ui::{
         permutation,
         status::{segments, Disk, Info},
         types::{TypeNames, FOLDER_TYPE_KEY},
-        Details,
     },
     strings::{EN, ZH},
 };
@@ -236,30 +235,30 @@ fn type_sort_uses_resolved_names_with_folders_first() {
 
 #[test]
 fn hidden_toggle_refilters_without_reload_and_keeps_selection() {
-    let mut d = Details::new(&EN);
+    let mut d = oriel_ui::views::testing::Harness::details(&EN);
     d.layout([0.0, 0.0, 800.0, 600.0], 96);
     d.set_listing(Arc::new(listing(vec![
         entry("visible.txt", 0, 1),
         entry(".hidden", HIDDEN, 1),
         entry("other.txt", 0, 1),
     ])));
-    assert_eq!(d.indices, [2, 0]);
-    d.selection.click(&d.indices.clone(), 0, false, false);
+    assert_eq!(d.m.indices, [2, 0]);
+    d.m.selection.click(&d.m.indices.clone(), 0, false, false);
     d.set_show_hidden(true);
-    assert_eq!(d.indices, [1, 2, 0]);
-    assert!(d.selection.selected.contains(&0));
-    d.selection.click(&d.indices.clone(), 1, true, false);
+    assert_eq!(d.m.indices, [1, 2, 0]);
+    assert!(d.m.selection.selected.contains(&0));
+    d.m.selection.click(&d.m.indices.clone(), 1, true, false);
     d.set_show_hidden(false);
     // The hidden row left the view and drops out of the selection.
-    assert_eq!(d.indices, [2, 0]);
+    assert_eq!(d.m.indices, [2, 0]);
     assert_eq!(
-        d.selection.selected.iter().copied().collect::<Vec<_>>(),
+        d.m.selection.selected.iter().copied().collect::<Vec<_>>(),
         [0]
     );
     d.set_order(SortOrder {
         column: SortColumn::Name,
         direction: SortDirection::Descending,
     });
-    assert_eq!(d.indices, [0, 2]);
-    assert!(d.selection.selected.contains(&0));
+    assert_eq!(d.m.indices, [0, 2]);
+    assert!(d.m.selection.selected.contains(&0));
 }

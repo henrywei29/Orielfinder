@@ -21,6 +21,8 @@ pub struct Info {
     pub disk: Option<Disk>,
     /// Transient error (open / navigation); drawn after the left segments.
     pub message: Option<String>,
+    /// Current view's display name; None = Details (M2 default).
+    pub view: Option<&'static str>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Segments {
@@ -45,7 +47,7 @@ pub fn segments(strings: &Strings, info: &Info, thousands: &str, decimal: &str) 
             &format::short_size(disk.total, decimal),
         ));
     }
-    right.push(strings.view_details.into());
+    right.push(info.view.unwrap_or(strings.view_details).into());
     Segments {
         left,
         message: info.message.clone().filter(|m| !m.is_empty()),

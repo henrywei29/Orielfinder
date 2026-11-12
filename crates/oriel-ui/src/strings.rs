@@ -115,6 +115,63 @@ impl Strings {
             format!("Couldn't open \"{name}\": {error}")
         }
     }
+    /// View display names (03 §1.1); ActionLog / RecycleBin return the enum name.
+    pub fn view_name(&self, mode: oriel_core::view_mode::ViewMode) -> &'static str {
+        use oriel_core::view_mode::ViewMode::*;
+        match (self.zh, mode) {
+            (false, MillerColumns) => "Miller columns",
+            (false, Details) => "Details",
+            (false, IconSmall) => "Small icons",
+            (false, IconMedium) => "Medium icons",
+            (false, IconLarge) => "Large icons",
+            (false, IconExtraLarge) => "Extra large icons",
+            (false, Home) => "Home",
+            (false, Settings) => "Settings",
+            (false, List) => "List",
+            (true, MillerColumns) => "Miller 列",
+            (true, Details) => "详细信息",
+            (true, IconSmall) => "小图标",
+            (true, IconMedium) => "中图标",
+            (true, IconLarge) => "大图标",
+            (true, IconExtraLarge) => "超大图标",
+            (true, Home) => "主页",
+            (true, Settings) => "设置",
+            (true, List) => "列表",
+            (_, ActionLog) => "ActionLog",
+            (_, RecycleBin) => "RecycleBin",
+        }
+    }
+    /// Placeholder text for views that arrive in later M3 steps.
+    pub fn view_coming(&self, mode: oriel_core::view_mode::ViewMode) -> String {
+        if self.zh {
+            format!("{}视图将在后续步骤提供", self.view_name(mode))
+        } else {
+            format!("{} view — coming in a later step", self.view_name(mode))
+        }
+    }
+    /// View menu labels: (density title, compact, comfortable, spacious, text size, smaller, larger).
+    pub fn menu(&self) -> [&'static str; 7] {
+        if self.zh {
+            ["布局密度", "紧凑", "舒适", "宽松", "字号", "缩小", "放大"]
+        } else {
+            [
+                "Density",
+                "Compact",
+                "Comfortable",
+                "Spacious",
+                "Text size",
+                "Smaller",
+                "Larger",
+            ]
+        }
+    }
+    pub fn view_button(&self) -> &'static str {
+        if self.zh {
+            "视图 (Ctrl+1…4 / Ctrl+滚轮)"
+        } else {
+            "View (Ctrl+1…4 / Ctrl+wheel)"
+        }
+    }
     pub fn folder_failed(&self, path: &str, error: &str) -> String {
         if self.zh {
             format!("无法打开文件夹“{path}”：{error}")

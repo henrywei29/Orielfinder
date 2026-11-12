@@ -8,6 +8,8 @@ pub struct TestHook {
     pub select: Option<String>,
     pub refresh_after_ms: Option<u64>,
     pub no_watch: bool,
+    /// Opens the nav bar view menu after the first listing (screenshots).
+    pub open_menu: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -24,6 +26,8 @@ pub struct Cli {
     pub scroll_bench: bool,
     pub scroll_frames: Option<usize>,
     pub scroll_speed: Option<f64>,
+    /// `--view <details|list|miller|0..10>`: view for this run only (benchmarks); never persisted.
+    pub view: Option<crate::view_mode::ViewMode>,
     #[cfg(not(feature = "release"))]
     pub crash_test: Option<String>,
 }
@@ -69,6 +73,8 @@ impl Cli {
                                 Some(ms.parse().map_err(|_| "invalid test refresh delay")?);
                         } else if action == "no_watch" {
                             hook.no_watch = true;
+                        } else if action == "open_menu" {
+                            hook.open_menu = true;
                         } else {
                             return Err("unknown test hook action".into());
                         }
@@ -77,7 +83,7 @@ impl Cli {
                 }
                 Some(
                     "--out" | "--exit-after-ms" | "--scroll-bench" | "--scroll-frames"
-                    | "--scroll-speed",
+                    | "--scroll-speed" | "--view",
                 ) => {
                     let flag = arg.to_str().unwrap();
                     let value = args
@@ -99,6 +105,16 @@ impl Cli {
                                 .and_then(|s| s.parse::<usize>().ok())
                                 .filter(|n| *n >= 2)
                                 .ok_or("--scroll-frames requires an integer >= 2")?,
+                        );
+                    } else if flag == "--view" {
+                        if cli.view.is_some() {
+                            return Err("--view specified twice".into());
+                        }
+                        cli.view = Some(
+                            value
+                                .to_str()
+                                .and_then(parse_view)
+                                .ok_or("--view requires details, list, miller, icon or 0..10")?,
                         );
                     } else if flag == "--scroll-speed" {
                         cli.scroll_speed = Some(
@@ -163,6 +179,19 @@ impl Cli {
         if cli.scroll_speed.is_some() && !cli.scroll_bench {
             return Err("--scroll-speed requires --scroll-bench".into());
         }
+        if cli.view.is_some_and(|v| !v.is_folder_view()) {
+            return Err("--view requires a folder view".into());
+        }
         Ok(cli)
+    }
+}
+fn parse_view(value: &str) -> Option<crate::view_mode::ViewMode> {
+    use crate::view_mode::ViewMode;
+    match value.to_ascii_lowercase().as_str() {
+        "details" => Some(ViewMode::Details),
+        "list" => Some(ViewMode::List),
+        "miller" => Some(ViewMode::MillerColumns),
+        "icon" => Some(ViewMode::IconMedium),
+        v => v.parse::<i64>().ok().and_then(ViewMode::from_i64),
     }
 }

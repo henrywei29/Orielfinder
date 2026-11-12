@@ -1,0 +1,222 @@
+//! Client input decisions for one pane; native focus/capture stays in window.
+use super::*;
+use crate::input;
+impl Pane {
+    pub(crate) fn mouse_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
+        if self.menu.is_open() {
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            let dirty = self
+                .menu
+                .hover(point.x as f32 / scale, point.y as f32 / scale);
+            ctx.changed(dirty);
+            return !std::mem::replace(&mut self.tracking_client, true);
+        }
+        let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+        self.navigation_hover(ctx, hit, point);
+        let model = &mut self.model;
+        let dirty = ctx.ui.input.hover(hit)
+            | self
+                .views
+                .active_mut()
+                .pointer_move(model, point.x as f32, point.y as f32);
+        ctx.changed(dirty);
+        !std::mem::replace(&mut self.tracking_client, true)
+    }
+    pub(crate) fn tracking_failed(&mut self) {
+        self.tracking_client = false;
+    }
+    pub(crate) fn mouse_leave(&mut self, ctx: &mut PaneContext<'_>) {
+        self.tracking_client = false;
+        self.hide_tooltip(ctx);
+        self.address.hovered = None;
+        self.model.panel.hovered = false;
+        let dirty = ctx.ui.input.hover(None)
+            | self.views.active_mut().clear_hover()
+            | self.menu.hover(-1.0, -1.0);
+        ctx.changed(dirty);
+    }
+    pub(crate) fn pointer_down(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        point: POINT,
+        keys: usize,
+        double: bool,
+    ) -> Option<bool> {
+        if double && (self.menu.is_open() || !self.view().in_body(point.x as f32, point.y as f32)) {
+            return None;
+        }
+        Some(self.press(ctx, point, keys))
+    }
+    fn press(&mut self, ctx: &mut PaneContext<'_>, point: POINT, keys: usize) -> bool {
+        self.hide_tooltip(ctx);
+        if self.menu.is_open() {
+            // An open view menu takes the press: an item activates, outside closes.
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            let action = self
+                .menu
+                .press(point.x as f32 / scale, point.y as f32 / scale);
+            match action {
+                Some(action) => self.menu_action(ctx, action),
+                None => self.menu.close(),
+            }
+            ctx.changed(true);
+            return false;
+        }
+        let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+        if hit == Some(ctx.ui.path) {
+            let scale = ctx.g.dpi() / 96.0;
+            match self
+                .address
+                .hit(point.x as f32 / scale, point.y as f32 / scale)
+            {
+                crate::pane::address::Hit::Segment(i) => {
+                    self.address.pressed = Some(i);
+                    ctx.ui
+                        .input
+                        .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                    ctx.changed(true);
+                    return true;
+                }
+                crate::pane::address::Hit::Inert => return false,
+                crate::pane::address::Hit::Empty => {}
+            }
+        }
+        let dirty = ctx.ui.input.press(&ctx.ui.tree, hit);
+        let model = &mut self.model;
+        let down = self
+            .views
+            .active_mut()
+            .pointer_down(model, point.x as f32, point.y as f32);
+        if let Some(column) = down.sort {
+            self.sort_by(ctx, column);
+        }
+        self.list_press(ctx, point, keys);
+        ctx.changed(dirty || hit == Some(ctx.ui.content));
+        down.capture || ctx.ui.input.pressed.is_some()
+    }
+    pub(crate) fn pointer_up(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        point: POINT,
+    ) -> Option<Command> {
+        if let Some(pressed) = self.address.pressed.take() {
+            let scale = ctx.g.dpi() / 96.0;
+            if self
+                .address
+                .hit(point.x as f32 / scale, point.y as f32 / scale)
+                == crate::pane::address::Hit::Segment(pressed)
+            {
+                if let Some(path) = self.address.target(pressed) {
+                    self.request_folder(ctx, path, None);
+                }
+            }
+            ctx.changed(true);
+            return None;
+        }
+        let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+        let dirty = ctx.ui.input.pressed.is_some();
+        let retry = {
+            let pressed = std::mem::take(&mut self.model.panel.pressed);
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            pressed
+                && self
+                    .model
+                    .panel
+                    .hit_retry(point.x as f32 / scale, point.y as f32 / scale)
+        };
+        self.views.active_mut().release();
+        let activated = ctx.ui.input.release(hit);
+        ctx.changed(dirty);
+        if retry {
+            Some(Command::Refresh)
+        } else {
+            activated.and_then(|id| ctx.ui.button_command(id))
+        }
+    }
+    pub(crate) fn capture_changed(&mut self, ctx: &mut PaneContext<'_>) {
+        let dirty = ctx.ui.input.cancel_press();
+        let crumb = self.address.pressed.take().is_some();
+        self.model.panel.pressed = false;
+        self.views.active_mut().release();
+        ctx.changed(dirty || crumb);
+    }
+    pub(crate) fn set_active(&mut self, ctx: &mut PaneContext<'_>, active: bool) {
+        if !active && self.menu.is_open() {
+            self.menu.close();
+            *ctx.dirty = true;
+        }
+        let dirty = ctx.ui.input.active != active
+            && (ctx.ui.input.keyboard_cues || !self.model.selection.selected.is_empty());
+        ctx.ui.input.active = active;
+        ctx.changed(dirty);
+    }
+    pub(crate) fn edit_blur(&mut self, ctx: &mut PaneContext<'_>, focused: HWND) {
+        ctx.ui.input.active = focused == ctx.hwnd;
+        // Preserve deliberate toolbar focus; clear only stale address focus.
+        if ctx.ui.input.focused == Some(ctx.ui.path) {
+            ctx.ui
+                .input
+                .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+        }
+        ctx.changed(true);
+    }
+    pub(crate) fn tooltip_tick(&mut self, ctx: &mut PaneContext<'_>) {
+        platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);
+        self.address.tooltip_visible = true;
+        ctx.changed(true);
+    }
+    pub(crate) fn execute(&mut self, ctx: &mut PaneContext<'_>, command: &Command, focus: bool) {
+        if focus {
+            let dirty = ctx.ui.execute_focus(command);
+            if ctx.ui.input.focused != Some(ctx.ui.content) {
+                self.model.typeahead.clear();
+                self.list_utf16 = Default::default();
+            }
+            ctx.changed(dirty);
+        } else {
+            if let Ok(mut d) = ctx.diag.try_borrow_mut() {
+                if let Err(e) = d.log.info(&format!("command: {command:?}")) {
+                    d.error(&format!("command log: {e}"));
+                }
+            }
+            match command {
+                Command::NavigatePath(input) => {
+                    record(ctx.diag, "navigate_requested", &[]);
+                    let _ = self.navigate_input(ctx, input);
+                }
+                Command::Back => {
+                    self.history_step(ctx, crate::pane::navigation::NavigationKind::Back)
+                }
+                Command::Forward => {
+                    self.history_step(ctx, crate::pane::navigation::NavigationKind::Forward)
+                }
+                Command::Up => self.navigate_parent(ctx),
+                Command::Refresh => self.refresh(ctx),
+                Command::ToggleHidden => self.toggle_hidden(ctx),
+                Command::ToggleExtensions => self.toggle_extensions(ctx),
+                Command::SwitchView(digit) => {
+                    if let Some(mode) = self.prefs.shortcut(*digit) {
+                        self.switch_view(ctx, mode, "key");
+                    }
+                }
+                Command::ViewMenu => self.toggle_menu(ctx),
+                _ => {}
+            }
+        }
+    }
+    pub(crate) fn xbutton_command(wp: WPARAM) -> Option<Command> {
+        match (wp.0 >> 16) & 0xffff {
+            1 => Some(Command::Back),
+            2 => Some(Command::Forward),
+            _ => None,
+        }
+    }
+    pub(crate) fn app_command(lp: LPARAM) -> Option<Command> {
+        match ((lp.0 as usize >> 16) & 0xffff) & !0xf000 {
+            1 => Some(Command::Back),
+            2 => Some(Command::Forward),
+            3 => Some(Command::Refresh),
+            _ => None,
+        }
+    }
+}

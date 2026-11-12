@@ -8,3 +8,4 @@ pub mod log;
 pub mod paths;
 pub mod perf;
 pub mod settings;
+pub mod view_mode;

@@ -203,23 +203,23 @@ fn listing(names: &[String]) -> std::sync::Arc<oriel_fs::FolderListing> {
 
 #[test]
 fn history_restores_file_focus_and_dip_scroll_clamped_across_dpi() {
-    use oriel_ui::{details::Details, strings};
+    use oriel_ui::strings;
     let names: Vec<_> = (0..100).map(|i| format!("item{i:03}.txt")).collect();
-    let mut d = Details::new(&strings::EN);
+    let mut d = oriel_ui::views::testing::Harness::details(&strings::EN);
     d.layout([0.0, 0.0, 1000.0, 300.0], 96);
     d.set_listing(listing(&names));
-    d.selection.click(&d.indices, 40, false, false);
-    d.y.jump(560.0, d.max_y());
+    d.m.selection.click(&d.m.indices, 40, false, false);
+    d.v.y.jump(560.0, d.max_y());
     let state = d.view_state();
     d.set_listing(listing(&names));
     d.layout([0.0, 0.0, 1500.0, 450.0], 144);
     d.restore_view(&state);
-    assert_eq!(d.selection.focus, Some(40));
+    assert_eq!(d.m.selection.focus, Some(40));
     assert_eq!(
-        d.selection.selected.iter().copied().collect::<Vec<_>>(),
+        d.m.selection.selected.iter().copied().collect::<Vec<_>>(),
         [40]
     );
-    assert_eq!(d.y.position, 840.0);
+    assert_eq!(d.v.y.position, 840.0);
     // Restoring the rows must also update the cached thumb used for drawing
     // and pointer capture (144 DPI: 21px bar, 42px header, 36px minimum thumb).
     let bar = oriel_ui::details::scroll::Bar::new(
@@ -236,37 +236,37 @@ fn history_restores_file_focus_and_dip_scroll_clamped_across_dpi() {
         scroll_y: 1e6,
         ..state
     });
-    assert_eq!(d.y.position, d.max_y());
+    assert_eq!(d.v.y.position, d.max_y());
     d.restore_view(&ViewState {
         scroll_y: 100.0,
         focus: Some("gone".encode_utf16().collect()),
     });
-    assert_eq!(d.selection.focus, d.indices.first().copied());
-    assert_eq!(d.y.position, 0.0);
-    assert!(d.selection.selected.is_empty());
+    assert_eq!(d.m.selection.focus, d.m.indices.first().copied());
+    assert_eq!(d.v.y.position, 0.0);
+    assert!(d.m.selection.selected.is_empty());
 }
 
 #[test]
 fn refresh_preserves_names_even_when_entry_ids_change_and_drops_deleted_names() {
-    use oriel_ui::{details::Details, strings};
+    use oriel_ui::strings;
     let names: Vec<_> = (0..100).map(|i| format!("item{i:03}.txt")).collect();
-    let mut d = Details::new(&strings::EN);
+    let mut d = oriel_ui::views::testing::Harness::details(&strings::EN);
     d.layout([0.0, 0.0, 1000.0, 300.0], 96);
     d.set_listing(listing(&names));
-    d.selection.click(&d.indices, 40, false, false);
-    d.selection.click(&d.indices, 70, true, false);
-    d.y.jump(560.0, d.max_y());
+    d.m.selection.click(&d.m.indices, 40, false, false);
+    d.m.selection.click(&d.m.indices, 70, true, false);
+    d.v.y.jump(560.0, d.max_y());
     let mut changed = names.clone();
     changed.reverse();
     changed.retain(|n| n != "item040.txt");
     d.refresh_listing(listing(&changed));
-    let focused = d.selection.focus.unwrap();
+    let focused = d.m.selection.focus.unwrap();
     assert_eq!(
-        d.listing.as_ref().unwrap().entries[focused as usize].name_string(),
+        d.m.listing.as_ref().unwrap().entries[focused as usize].name_string(),
         "item070.txt"
     );
-    assert_eq!(d.selection.selected.len(), 1);
-    assert_eq!(d.y.position, 560.0);
+    assert_eq!(d.m.selection.selected.len(), 1);
+    assert_eq!(d.v.y.position, 560.0);
     let bar = oriel_ui::details::scroll::Bar::new(
         [986.0, 28.0, 1000.0, 300.0],
         false,
@@ -283,9 +283,13 @@ fn toolbar_buttons_and_bindings_skip_disabled_and_keep_the_list_origin() {
     use oriel_ui::{command::Command, demo::Demo, input::focus_order};
     let mut d = Demo::new((900, 600), 96);
     d.set_navigation(false, false, true, true);
-    assert_eq!(focus_order(&d.tree), [d.up, d.refresh, d.path, d.content]);
+    // M3.1: the view drop-down button follows the address bar.
+    assert_eq!(
+        focus_order(&d.tree),
+        [d.up, d.refresh, d.path, d.view, d.content]
+    );
     assert_eq!(d.rects.get(d.content).unwrap().top, 92);
-    for id in [d.back, d.forward, d.up, d.refresh] {
+    for id in [d.back, d.forward, d.up, d.refresh, d.view] {
         let r = d.rects.get(id).unwrap();
         assert_eq!((r.right - r.left, r.bottom - r.top), (28, 28));
     }
@@ -294,6 +298,8 @@ fn toolbar_buttons_and_bindings_skip_disabled_and_keep_the_list_origin() {
         ("Alt+Right", Command::Forward),
         ("F5", Command::Refresh),
         ("F4", Command::FocusPath),
+        ("Ctrl+1", Command::SwitchView(1)),
+        ("Ctrl+4", Command::SwitchView(4)),
     ] {
         assert_eq!(d.command(key.parse().unwrap()), Some(command));
     }

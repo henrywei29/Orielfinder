@@ -1,0 +1,112 @@
+use super::*;
+pub(super) fn wheel(msg: u32, wp: WPARAM) -> LRESULT {
+    let delta = ((wp.0 >> 16) as u16) as i16;
+    let horizontal = msg == WM_MOUSEHWHEEL || wp.0 & 0x0004 != 0;
+    with_app(|a| {
+        a.with_pane(|p, ctx| {
+            p.hide_tooltip(ctx);
+            p.wheel(
+                ctx,
+                if msg == WM_MOUSEHWHEEL {
+                    delta.saturating_neg()
+                } else {
+                    delta
+                },
+                horizontal,
+                // MK_CONTROL is bit 3 of the low-word key-state flags.
+                wp.0 & 0x0008 != 0,
+            );
+        })
+    });
+    LRESULT(0)
+}
+pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
+    let point = screen_point(lp);
+    let track = with_app(|a| a.with_pane(|p, ctx| p.mouse_move(ctx, point))).unwrap_or(false);
+    if track {
+        // SAFETY: client-only tracking, independent of default NC tracking.
+        let tracked = unsafe {
+            TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            })
+        };
+        if let Err(e) = tracked {
+            with_app(|a| {
+                a.pane.tracking_failed();
+                error(&a.diag, &format!("TrackMouseEvent: {e}"));
+            });
+        }
+    }
+    LRESULT(0)
+}
+pub(super) fn mouse_leave() -> LRESULT {
+    with_app(|a| a.with_pane(|p, ctx| p.mouse_leave(ctx)));
+    LRESULT(0)
+}
+pub(super) fn pointer_down(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let point = screen_point(lp);
+    // A second-press notification outside the list keeps default processing.
+    let decision = with_app(|a| {
+        a.with_pane(|p, ctx| p.pointer_down(ctx, point, wp.0, msg == WM_LBUTTONDBLCLK))
+    });
+    if msg == WM_LBUTTONDBLCLK && !decision.is_some_and(|v| v.is_some()) {
+        return default_proc(hwnd, msg, wp, lp);
+    }
+    let capture = decision.flatten().unwrap_or(false);
+    sync_focus(false);
+    if capture {
+        // SAFETY: capture may re-enter; APP borrow has been released.
+        unsafe {
+            let _ = SetCapture(hwnd);
+        }
+    }
+    LRESULT(0)
+}
+pub(super) fn pointer_up(hwnd: HWND, lp: LPARAM) -> LRESULT {
+    let point = screen_point(lp);
+    let command = with_app(|a| a.with_pane(|p, ctx| p.pointer_up(ctx, point))).flatten();
+    // SAFETY: release only our capture, outside APP to permit CAPTURECHANGED.
+    unsafe {
+        if GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+    }
+    if let Some(command) = command {
+        execute(command);
+    }
+    LRESULT(0)
+}
+pub(super) fn capture_changed() -> LRESULT {
+    with_app(|a| a.with_pane(|p, ctx| p.capture_changed(ctx)));
+    LRESULT(0)
+}
+pub(super) fn content_focused() -> bool {
+    with_app(|a| a.ui.input.focused == Some(a.ui.content)).unwrap_or(false)
+}
+pub(super) fn edit_blur() -> LRESULT {
+    let edit = with_app(|a| a.edit.as_ref().map(|e| e.hwnd)).flatten();
+    // SAFETY: same-thread query after the subclass's posted blur.
+    let focused = unsafe { GetFocus() };
+    if edit.is_some_and(|edit| focused != edit) {
+        with_app(|a| a.with_pane(|p, ctx| p.edit_blur(ctx, focused)));
+        sync_focus(false);
+    }
+    LRESULT(0)
+}
+pub(super) fn xbutton(wp: WPARAM) -> LRESULT {
+    if let Some(command) = Pane::xbutton_command(wp) {
+        execute(command);
+    }
+    LRESULT(1)
+}
+pub(super) fn app_command(lp: LPARAM) -> bool {
+    if let Some(command) = Pane::app_command(lp) {
+        execute(command);
+        true
+    } else {
+        false
+    }
+}

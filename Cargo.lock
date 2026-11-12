@@ -59,12 +59,19 @@ dependencies = [
 name = "oriel-shell"
 version = "0.1.0"
 dependencies = [
+ "oriel-core",
+ "serde_json",
  "windows",
 ]
 
 [[package]]
 name = "oriel-thumbhost"
 version = "0.1.0"
+dependencies = [
+ "oriel-core",
+ "oriel-shell",
+ "windows",
+]
 
 [[package]]
 name = "oriel-ui"

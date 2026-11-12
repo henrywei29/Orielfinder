@@ -1,0 +1,213 @@
+use super::*;
+pub(super) fn update_edit_layout() {
+    let snapshot = with_app(|a| {
+        (
+            a.edit.take(),
+            a.ui.rects.get(a.ui.path),
+            a.g.dpi() as u32,
+            a.diag.clone(),
+        )
+    });
+    if let Some((Some(mut edit), rect, dpi, diag)) = snapshot {
+        if let Some(rect) = rect {
+            if let Err(e) = edit.update(rect, dpi) {
+                error(&diag, &format!("EDIT layout/font: {e}"));
+            }
+        }
+        with_app(|a| a.edit = Some(edit));
+    }
+}
+
+pub(super) fn sync_focus(select_all: bool) {
+    let snapshot = with_app(|a| {
+        (
+            a.hwnd,
+            a.edit.as_ref().map(|e| e.hwnd),
+            a.ui.input.focused == Some(a.ui.path),
+            a.pane.edit_path(),
+            a.diag.clone(),
+        )
+    });
+    if let Some((main, edit, path_focus, text, diag)) = snapshot {
+        // SAFETY: all native visibility/text/focus calls are outside APP; they may
+        // synchronously send focus and paint messages to these own live HWNDs.
+        unsafe {
+            if let Some(edit) = edit.filter(|_| path_focus) {
+                let entering = !IsWindowVisible(edit).as_bool();
+                if entering || select_all {
+                    if let Err(e) = SetWindowTextW(edit, PCWSTR(text.as_ptr())) {
+                        error(&diag, &format!("edit path: {e}"));
+                    }
+                }
+                let _ = ShowWindow(edit, SW_SHOW);
+                edit::focus(edit, entering || select_all);
+            } else {
+                let focused = GetFocus();
+                if focused == main || edit == Some(focused) {
+                    edit::focus(main, false);
+                }
+                if let Some(edit) = edit {
+                    let _ = ShowWindow(edit, SW_HIDE);
+                    if let Err(e) = SetWindowTextW(edit, PCWSTR(text.as_ptr())) {
+                        error(&diag, &format!("restore edit path: {e}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn set_active(active: bool) {
+    with_app(|a| a.with_pane(|p, ctx| p.set_active(ctx, active)));
+}
+
+pub(super) fn edit_focus(mouse: bool) {
+    with_app(|a| {
+        let keyboard = !mouse && a.ui.input.keyboard_cues;
+        let dirty = a.ui.input.focus(&a.ui.tree, Some(a.ui.path), keyboard)
+            || (!a.ui.input.active && keyboard);
+        a.ui.input.active = true;
+        changed(a, dirty);
+    });
+}
+
+pub(super) fn execute(command: Command) {
+    if command == Command::SubmitPath {
+        let edit = with_app(|a| a.edit.as_ref().map(|e| e.hwnd)).flatten();
+        if let Some(edit) = edit {
+            let text = edit::text(edit);
+            if with_app(|a| a.with_pane(|p, ctx| p.navigate_input(ctx, &text))).unwrap_or(false) {
+                execute(Command::FocusContent);
+            }
+        }
+        return;
+    }
+    let focus = matches!(
+        command,
+        Command::FocusPath | Command::FocusContent | Command::Tab(_) | Command::CycleRegion(_)
+    );
+    with_app(|a| a.with_pane(|p, ctx| p.execute(ctx, &command, focus)));
+    if focus {
+        sync_focus(command == Command::FocusPath);
+    }
+}
+
+pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    if wp.0 == VK_PROCESSKEY.0 as usize {
+        return false;
+    }
+    // SAFETY: only reads the current thread's modifier state, never injects input.
+    let chord = unsafe {
+        KeyChord {
+            vk: wp.0 as u16,
+            ctrl: GetKeyState(VK_CONTROL.0 as i32) < 0,
+            alt: GetKeyState(VK_MENU.0 as i32) < 0,
+            shift: GetKeyState(VK_SHIFT.0 as i32) < 0,
+        }
+    };
+    #[cfg(not(feature = "release"))]
+    if chord.ctrl && chord.shift && matches!(chord.vk, 0x7a | 0x7b) {
+        // SAFETY: defer intentional crash until outside the input callback/EDIT subclass.
+        unsafe {
+            let _ = PostMessageW(
+                crash_target(hwnd),
+                WM_CRASH,
+                WPARAM(usize::from(chord.vk == 0x7b)),
+                LPARAM(0),
+            );
+        }
+        return true;
+    }
+    #[cfg(not(feature = "release"))]
+    if chord.ctrl && chord.vk == VK_F9.0 {
+        with_app(|a| {
+            if a.g.is_gpu() {
+                a.inject_loss = true;
+                changed(a, true);
+                record(&a.diag, "inject_device_removed", &[]);
+            }
+        });
+        return true;
+    }
+    let decision = with_app(|a| {
+        let handled = a.with_pane(|p, ctx| p.browse_key(ctx, chord));
+        let command = if handled { None } else { a.ui.command(chord) };
+        a.suppressed_char.key_down(
+            hwnd.0 as usize,
+            msg == WM_SYSKEYDOWN,
+            (lp.0 as u32) & 0x01FF0000,
+            chord,
+            handled || command.is_some(),
+        );
+        (handled, command)
+    });
+    let Some((handled, command)) = decision else {
+        return false;
+    };
+    if let Some(command) = command {
+        execute(command);
+        true
+    } else {
+        handled
+    }
+}
+
+pub(super) fn suppress_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    with_app(|a| {
+        a.suppressed_char.take_char(
+            hwnd.0 as usize,
+            msg == WM_SYSCHAR,
+            (lp.0 as u32) & 0x01FF0000,
+            wp.0,
+        )
+    })
+    .unwrap_or(false)
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn crash_target(hwnd: HWND) -> HWND {
+    // SAFETY: key dispatch provides our live main or EDIT HWND; query only,
+    // so both paths post the intentional crash to the main wndproc.
+    unsafe { GetAncestor(hwnd, GA_ROOT) }
+}
+
+pub(super) fn create_edit() {
+    let snapshot = with_app(|a| {
+        if a.edit.is_some() || a.closing {
+            return None;
+        }
+        Some((
+            a.hwnd,
+            a.ui.rects.get(a.ui.path)?,
+            a.g.dpi() as u32,
+            a.initial_path.clone(),
+            a.diag.clone(),
+        ))
+    })
+    .flatten();
+    let Some((hwnd, rect, dpi, text, diag)) = snapshot else {
+        return;
+    };
+    match edit::EditHost::create(hwnd, rect, dpi, &text) {
+        Ok(edit) => {
+            with_app(|a| a.edit = Some(edit));
+            record(&diag, "edit_ready", &[]);
+            let initial = with_app(|a| {
+                a.pending_path
+                    .take()
+                    .map(|p| (p, std::mem::take(&mut a.pending_activate)))
+            })
+            .flatten();
+            if let Some((path, activate)) = initial {
+                apply_path(path, activate);
+            }
+            setup_listary(hwnd, &diag);
+            // Do not activate a background/automated window just because its child is ready.
+            // SAFETY: query only, on this window's UI thread.
+            if unsafe { GetFocus() } == hwnd {
+                sync_focus(false);
+            }
+        }
+        Err(e) => error(&diag, &format!("create EDIT: {e}")),
+    }
+}

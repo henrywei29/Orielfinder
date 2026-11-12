@@ -1,0 +1,768 @@
+//! List view (spec 03 §6): items flow top-to-bottom, then wrap into the next
+//! column; only horizontal scrolling. Item width `ListColumnWidth` (250 DIP), item
+//! height = density row height, size on the right. A `..` pseudo item (parent)
+//! comes first except at drive / share roots; it can take keyboard focus and be
+//! highlighted, but it never enters the shared selection, never matches
+//! type-ahead and is never handed to commands.
+use crate::pane::{model::FolderModel, selection::Move, state::Page};
+use crate::views::{
+    details::format,
+    scroll::{self, Axis, Bar},
+    Item, Metrics, PointerDown, View,
+};
+use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
+use std::{collections::HashMap, ops::Range};
+
+/// Column-major list geometry in physical pixels (pure; unit-tested).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geometry {
+    /// Items including `..`.
+    pub count: usize,
+    /// Rows per column (≥ 1).
+    pub rows: usize,
+    pub item_width: f32,
+    pub row_height: f32,
+}
+impl Geometry {
+    pub fn new(count: usize, body_height: f32, item_width: f32, row_height: f32) -> Self {
+        let rows = if row_height > 0.0 {
+            ((body_height / row_height).floor() as usize).max(1)
+        } else {
+            1
+        };
+        Self {
+            count,
+            rows,
+            item_width,
+            row_height,
+        }
+    }
+    pub fn columns(&self) -> usize {
+        self.count.div_ceil(self.rows)
+    }
+    /// Horizontal content extent.
+    pub fn extent(&self) -> f32 {
+        self.columns() as f32 * self.item_width
+    }
+    /// (column, row) of a position.
+    pub fn cell(&self, position: usize) -> (usize, usize) {
+        (position / self.rows, position % self.rows)
+    }
+    /// Content-space origin (x, y) of a position.
+    pub fn origin(&self, position: usize) -> (f32, f32) {
+        let (column, row) = self.cell(position);
+        (
+            column as f32 * self.item_width,
+            row as f32 * self.row_height,
+        )
+    }
+    /// Position under a content-space point; blank area (below the last row,
+    /// right of the last column, the empty tail of the last column) is None.
+    pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        if x < 0.0 || y < 0.0 || self.item_width <= 0.0 || self.row_height <= 0.0 {
+            return None;
+        }
+        let column = (x / self.item_width).floor() as usize;
+        let row = (y / self.row_height).floor() as usize;
+        if row >= self.rows {
+            return None;
+        }
+        let position = column * self.rows + row;
+        (position < self.count).then_some(position)
+    }
+    /// Positions whose column intersects [offset, offset + width).
+    pub fn visible(&self, offset: f32, width: f32) -> Range<usize> {
+        if self.item_width <= 0.0 || width <= 0.0 || self.count == 0 {
+            return 0..0;
+        }
+        let first = (offset.max(0.0) / self.item_width).floor() as usize;
+        let last = ((offset.max(0.0) + width) / self.item_width).ceil() as usize;
+        let start = (first * self.rows).min(self.count);
+        let end = (last * self.rows).min(self.count);
+        start..end.max(start)
+    }
+    /// Whole columns that fit the viewport (≥ 1), for PageUp / PageDown.
+    pub fn page_columns(&self, width: f32) -> usize {
+        if self.item_width <= 0.0 {
+            return 1;
+        }
+        ((width / self.item_width).floor() as usize).max(1)
+    }
+    /// Offset that brings `position`'s column fully into [offset, offset + width).
+    pub fn keep_visible(&self, offset: f32, width: f32, position: usize) -> f32 {
+        let max = (self.extent() - width).max(0.0);
+        if self.count == 0 {
+            return 0.0;
+        }
+        let left = self.cell(position.min(self.count - 1)).0 as f32 * self.item_width;
+        let value = if left < offset || width < self.item_width {
+            left
+        } else if left + self.item_width > offset + width {
+            left + self.item_width - width
+        } else {
+            offset
+        };
+        value.clamp(0.0, max)
+    }
+    /// Keyboard target in column-major order (03 §11.5: ↑↓ within the flow, ←→
+    /// across columns). Left in the first column and Right in the last column stay;
+    /// Right into a shorter last column lands on its last item. Pages move by the
+    /// whole columns that fit the viewport.
+    pub fn target(
+        &self,
+        current: Option<usize>,
+        movement: Move,
+        page_columns: usize,
+    ) -> Option<usize> {
+        if self.count == 0 {
+            return None;
+        }
+        let last = self.count - 1;
+        let page = page_columns.max(1) * self.rows;
+        Some(match (movement, current) {
+            (Move::Home, _) => 0,
+            (Move::End, _) => last,
+            (_, None) => 0,
+            (Move::Up, Some(i)) => i.saturating_sub(1),
+            (Move::Down, Some(i)) => (i + 1).min(last),
+            (Move::Left, Some(i)) => {
+                if i >= self.rows {
+                    i - self.rows
+                } else {
+                    i
+                }
+            }
+            (Move::Right, Some(i)) => {
+                if i + self.rows <= last {
+                    i + self.rows
+                } else if self.cell(i).0 < self.cell(last).0 {
+                    last
+                } else {
+                    i
+                }
+            }
+            (Move::PageUp, Some(i)) => i.saturating_sub(page),
+            (Move::PageDown, Some(i)) => i.saturating_add(page).min(last),
+        })
+    }
+}
+
+struct Cached {
+    position: usize,
+    name: TextLayout,
+    size: Option<TextLayout>,
+    size_width: f32,
+}
+#[derive(Clone, Copy)]
+struct Drag {
+    grab: f32,
+}
+
+pub struct List {
+    pub x: Axis,
+    rect: [f32; 4],
+    body: [f32; 4],
+    dpi: u32,
+    metrics: Metrics,
+    /// Item width in DIP (`listColumnWidth`).
+    pub column_width: f32,
+    pub geometry: Geometry,
+    /// `..` is shown (not at drive / share roots).
+    pub up: bool,
+    /// Keyboard focus is on `..` (the model focus is left untouched).
+    pub up_focus: bool,
+    hover: Option<usize>,
+    drag: Option<Drag>,
+    pub bar: Option<Bar>,
+    cache: HashMap<u32, Cached>,
+    up_text: Option<TextLayout>,
+    layouts_created: usize,
+    seen: [u64; 2],
+    count: usize,
+}
+impl Default for List {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl List {
+    pub fn new() -> Self {
+        Self {
+            x: Axis::default(),
+            rect: [0.0; 4],
+            body: [0.0; 4],
+            dpi: 96,
+            metrics: Metrics::default(),
+            column_width: 250.0,
+            geometry: Geometry::new(0, 0.0, 250.0, 28.0),
+            up: false,
+            up_focus: false,
+            hover: None,
+            drag: None,
+            bar: None,
+            cache: HashMap::new(),
+            up_text: None,
+            layouts_created: 0,
+            seen: [0; 2],
+            count: 0,
+        }
+    }
+    fn scale(&self) -> f32 {
+        self.dpi.max(96) as f32 / 96.0
+    }
+    fn offset(&self) -> usize {
+        usize::from(self.up)
+    }
+    /// Shows / hides `..` (navigation commit: hidden at drive and share roots).
+    pub fn set_up(&mut self, model: &FolderModel, up: bool) {
+        if self.up != up {
+            self.up = up;
+            self.up_focus &= up;
+            self.hover = None;
+            self.relayout(model);
+        }
+    }
+    /// Item width from settings (DIP); read-only in M3.1.
+    pub fn set_column_width(&mut self, dip: f32) {
+        if self.column_width != dip {
+            self.column_width = dip;
+            self.cache.clear();
+        }
+    }
+    pub fn invalidate_text(&mut self) {
+        self.cache.clear();
+        self.up_text = None;
+    }
+    fn catch_up(&mut self, model: &FolderModel) {
+        let seen = [model.listing_generation, model.text_generation];
+        if seen == self.seen && self.count == model.indices.len() {
+            return;
+        }
+        if seen[0] != self.seen[0] {
+            self.x.jump(0.0, 0.0);
+            self.hover = None;
+            self.drag = None;
+            self.up_focus = false;
+        }
+        if seen[1] != self.seen[1] {
+            self.invalidate_text();
+            self.hover = None;
+        }
+        self.seen = seen;
+        self.count = model.indices.len();
+        self.relayout(model);
+    }
+    fn total(&self, model: &FolderModel) -> usize {
+        if model.listing.is_some() && !model.indices.is_empty() {
+            model.indices.len() + self.offset()
+        } else {
+            0
+        }
+    }
+    fn relayout(&mut self, model: &FolderModel) {
+        let scale = self.scale();
+        let rect = self.rect;
+        let w = (rect[2] - rect[0]).max(0.0);
+        let h = (rect[3] - rect[1]).max(0.0);
+        let bar = (14.0 * scale).round();
+        let row = (self.metrics.row * scale).round();
+        let item = (self.column_width * scale).round();
+        let total = self.total(model);
+        let mut geometry = Geometry::new(total, h, item, row);
+        let horizontal = geometry.extent() > w;
+        if horizontal {
+            geometry = Geometry::new(total, (h - bar).max(0.0), item, row);
+        }
+        if geometry.rows != self.geometry.rows || geometry.item_width != self.geometry.item_width {
+            self.hover = None;
+        }
+        self.geometry = geometry;
+        self.body = [
+            rect[0],
+            rect[1],
+            rect[2],
+            (rect[3] - if horizontal { bar } else { 0.0 }).max(rect[1]),
+        ];
+        self.x.clamp(self.max_x());
+        self.update_bar();
+    }
+    pub fn max_x(&self) -> f32 {
+        (self.geometry.extent() - self.width()).max(0.0)
+    }
+    fn width(&self) -> f32 {
+        (self.body[2] - self.body[0]).max(0.0)
+    }
+    fn update_bar(&mut self) {
+        self.bar = (self.max_x() > 0.0).then(|| {
+            Bar::new(
+                [self.body[0], self.body[3], self.body[2], self.rect[3]],
+                true,
+                self.width(),
+                self.geometry.extent(),
+                self.x.position,
+                24.0 * self.dpi as f32 / 96.0,
+            )
+        });
+    }
+    /// List position (including `..`) under a client point.
+    fn position_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !scroll::contains(self.body, x, y) {
+            return None;
+        }
+        self.geometry
+            .hit(x - self.body[0] + self.x.position, y - self.body[1])
+    }
+    fn item(&self, model: &FolderModel, position: usize) -> Option<Item> {
+        if self.up && position == 0 {
+            return Some(Item::Up);
+        }
+        model
+            .indices
+            .get(position - self.offset())
+            .copied()
+            .map(Item::Entry)
+    }
+    fn focus_list_position(&self, model: &FolderModel) -> Option<usize> {
+        if self.up_focus {
+            Some(0)
+        } else {
+            model.focus_position().map(|p| p + self.offset())
+        }
+    }
+    fn keep_visible(&mut self, position: usize) {
+        let target = self
+            .geometry
+            .keep_visible(self.x.position, self.width(), position);
+        self.x.jump(target, self.max_x());
+        self.update_bar();
+    }
+    /// Selects `..` alone (plain) or just moves the focus onto it (Ctrl / Shift).
+    fn focus_up(&mut self, model: &mut FolderModel, ctrl: bool, shift: bool) {
+        self.up_focus = true;
+        if !ctrl && !shift {
+            model.selection.selected.clear();
+            model.selection.anchor = None;
+        }
+    }
+    fn item_rect(&self, position: usize) -> [f32; 4] {
+        let (x, y) = self.geometry.origin(position);
+        let left = (self.body[0] + x - self.x.position).round();
+        let top = (self.body[1] + y).round();
+        [
+            left,
+            top,
+            left + self.geometry.item_width,
+            top + self.geometry.row_height,
+        ]
+    }
+}
+
+impl View for List {
+    fn layout(&mut self, model: &FolderModel, rect: [f32; 4], dpi: u32, metrics: Metrics) {
+        if self.dpi != dpi || self.metrics != metrics {
+            self.invalidate_text();
+        }
+        self.rect = rect;
+        self.dpi = dpi;
+        self.metrics = metrics;
+        self.catch_up(model);
+        self.relayout(model);
+    }
+    fn refresh(&mut self, model: &FolderModel) {
+        self.catch_up(model);
+        self.relayout(model);
+    }
+    fn body(&self) -> [f32; 4] {
+        self.body
+    }
+    fn visible_range(&self, model: &FolderModel) -> Range<usize> {
+        let range = self.geometry.visible(self.x.position, self.width());
+        let offset = self.offset();
+        let n = model.indices.len();
+        range.start.saturating_sub(offset).min(n)..range.end.saturating_sub(offset).min(n)
+    }
+    fn wheel(&mut self, model: &FolderModel, delta: i16, _horizontal: bool, lines: u32, now: f64) {
+        self.catch_up(model);
+        // Vertical and horizontal wheels both scroll the only (horizontal) axis;
+        // three wheel lines move one column.
+        let step = self.geometry.item_width / 3.0;
+        let target = scroll::wheel_target(
+            self.x.target,
+            delta,
+            lines,
+            step,
+            self.width(),
+            self.max_x(),
+        );
+        self.x.retarget(target, now);
+    }
+    fn animating(&self) -> bool {
+        self.x.position != self.x.target
+    }
+    fn tick(&mut self, now: f64) -> bool {
+        let active = self.x.tick(now);
+        self.update_bar();
+        active
+    }
+    fn bench_scroll(&mut self, model: &FolderModel, step_dip: f32) {
+        self.catch_up(model);
+        let max = self.max_x();
+        self.x.jump(self.x.position + step_dip * self.scale(), max);
+        self.update_bar();
+    }
+    fn scroll(&self) -> f32 {
+        self.x.position / self.scale()
+    }
+    fn set_scroll(&mut self, model: &FolderModel, dip: f32) {
+        self.catch_up(model);
+        self.x.jump(dip * self.scale(), self.max_x());
+        self.update_bar();
+    }
+    fn ensure_focus_visible(&mut self, model: &FolderModel) {
+        self.catch_up(model);
+        if let Some(position) = self.focus_list_position(model) {
+            self.keep_visible(position);
+        }
+    }
+    fn key_move(
+        &mut self,
+        model: &mut FolderModel,
+        movement: Move,
+        ctrl: bool,
+        shift: bool,
+    ) -> bool {
+        self.catch_up(model);
+        let total = self.total(model);
+        if total == 0 {
+            model.selection = Default::default();
+            return true;
+        }
+        let current = self.focus_list_position(model);
+        let page = self.geometry.page_columns(self.width());
+        let Some(target) = self.geometry.target(current, movement, page) else {
+            return true;
+        };
+        model.typeahead.clear();
+        if self.up && target == 0 {
+            self.focus_up(model, ctrl, shift);
+        } else {
+            self.up_focus = false;
+            model
+                .selection
+                .move_to(&model.indices, target - self.offset(), ctrl, shift);
+        }
+        self.keep_visible(target);
+        true
+    }
+    fn focused_item(&self, model: &FolderModel) -> Option<Item> {
+        if self.up_focus {
+            Some(Item::Up)
+        } else {
+            model.selection.focus.map(Item::Entry)
+        }
+    }
+    fn select_all(&mut self, model: &mut FolderModel) {
+        self.up_focus = false;
+        model.selection.select_all(&model.indices);
+        self.ensure_focus_visible(model);
+    }
+    fn selection_changed(&mut self) {
+        self.up_focus = false;
+    }
+    fn in_body(&self, x: f32, y: f32) -> bool {
+        scroll::contains(self.body, x, y)
+    }
+    fn item_at(&self, model: &FolderModel, x: f32, y: f32) -> Option<Item> {
+        self.position_at(x, y).and_then(|p| self.item(model, p))
+    }
+    fn select_pointer(
+        &mut self,
+        model: &mut FolderModel,
+        x: f32,
+        y: f32,
+        ctrl: bool,
+        shift: bool,
+    ) -> Option<Item> {
+        self.catch_up(model);
+        model.typeahead.clear();
+        let item = self.item_at(model, x, y);
+        match item {
+            Some(Item::Up) => self.focus_up(model, ctrl, shift),
+            Some(Item::Entry(id)) => {
+                self.up_focus = false;
+                model.selection.click(&model.indices, id, ctrl, shift);
+            }
+            None if self.in_body(x, y) => model.selection.empty_click(ctrl),
+            None => {}
+        }
+        item
+    }
+    fn pointer_move(&mut self, model: &mut FolderModel, x: f32, y: f32) -> bool {
+        self.catch_up(model);
+        let scale = self.scale();
+        let hover = model.panel.hit_retry(x / scale, y / scale);
+        let changed = std::mem::replace(&mut model.panel.hovered, hover) != hover;
+        if model.panel.page(model.indices.len()) != Page::Rows {
+            return changed;
+        }
+        if let (Some(drag), Some(bar)) = (self.drag, self.bar) {
+            let max = self.max_x();
+            let target = bar.drag_offset(x, drag.grab, max);
+            self.x.jump(target, max);
+            self.update_bar();
+            return true;
+        }
+        let hover = self.position_at(x, y);
+        std::mem::replace(&mut self.hover, hover) != hover
+    }
+    fn pointer_down(&mut self, model: &mut FolderModel, x: f32, y: f32) -> PointerDown {
+        self.catch_up(model);
+        let scale = self.scale();
+        if model.panel.page(model.indices.len()) != Page::Rows {
+            model.panel.pressed = model.panel.hit_retry(x / scale, y / scale);
+            return PointerDown {
+                capture: model.panel.pressed,
+                sort: None,
+            };
+        }
+        if let Some(bar) = self.bar.filter(|b| scroll::contains(b.track, x, y)) {
+            if scroll::contains(bar.thumb, x, y) {
+                self.drag = Some(Drag {
+                    grab: x - bar.thumb[0],
+                });
+                return PointerDown {
+                    capture: true,
+                    sort: None,
+                };
+            }
+            let direction = if x < bar.thumb[0] { -1.0 } else { 1.0 };
+            let max = self.max_x();
+            self.x.jump(self.x.position + direction * self.width(), max);
+            self.update_bar();
+        }
+        PointerDown::default()
+    }
+    fn release(&mut self) {
+        self.drag = None;
+    }
+    fn clear_hover(&mut self) -> bool {
+        self.hover.take().is_some()
+    }
+    fn prepare(
+        &mut self,
+        model: &FolderModel,
+        engine: &TextEngine,
+        _date: &dyn Fn(u64) -> String,
+        separator: &str,
+    ) -> windows::core::Result<()> {
+        self.catch_up(model);
+        self.layouts_created = 0;
+        let scale = self.scale();
+        let row = self.geometry.row_height / scale;
+        let zoomed = self.metrics.zoom != 0.0;
+        let name_size = zoomed.then_some(self.metrics.item_font);
+        let size_size = zoomed.then_some(self.metrics.secondary_font);
+        // Item template (DIP): padding 4 | tree 20 | icon 30 | name (padding 4) … size (≥ 40) | padding 4.
+        let inner = self.column_width - 8.0;
+        let name_left = 20.0 + 30.0 + 4.0;
+        if self.up && self.up_text.is_none() {
+            let text: Vec<u16> = "..".encode_utf16().collect();
+            self.up_text = Some(engine.layout_sized(
+                &text,
+                (inner - name_left).max(1.0),
+                row,
+                TextStyle::Name,
+                false,
+                name_size,
+            )?);
+            self.layouts_created += 1;
+        }
+        let range = self.visible_range(model);
+        let keep = range.start.saturating_sub(400)..range.end.saturating_add(400);
+        self.cache.retain(|_, c| keep.contains(&c.position));
+        let Some(listing) = &model.listing else {
+            return Ok(());
+        };
+        let show_extensions = model.show_file_extensions();
+        for position in range {
+            let id = model.indices[position];
+            if self.cache.contains_key(&id) {
+                continue;
+            }
+            let entry = &listing.entries[id as usize];
+            let (size, size_width) = if entry.is_dir() {
+                (None, 0.0)
+            } else {
+                let text: Vec<u16> = format::size(entry.size, false, separator)
+                    .encode_utf16()
+                    .collect();
+                let layout = engine.layout_sized(
+                    &text,
+                    (inner - name_left) * 0.5,
+                    row,
+                    TextStyle::Secondary,
+                    // Leading alignment: the draw rect is right-aligned by the
+                    // measured width, so the text ends exactly at the item edge.
+                    false,
+                    size_size,
+                )?;
+                self.layouts_created += 1;
+                let width = layout.width().max(40.0);
+                (Some(layout), width)
+            };
+            let name_width = (inner
+                - name_left
+                - 4.0
+                - if size.is_some() {
+                    size_width + 8.0
+                } else {
+                    0.0
+                })
+            .max(1.0);
+            let name = engine.layout_sized(
+                entry.display_name(show_extensions),
+                name_width,
+                row,
+                TextStyle::Name,
+                false,
+                name_size,
+            )?;
+            self.layouts_created += 1;
+            self.cache.insert(
+                id,
+                Cached {
+                    position,
+                    name,
+                    size,
+                    size_width,
+                },
+            );
+        }
+        Ok(())
+    }
+    fn layouts_created(&self) -> usize {
+        self.layouts_created
+    }
+    fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+        let scale = self.scale();
+        let dip = |r: [f32; 4]| r.map(|v| v / scale);
+        let rows = model.panel.page(model.indices.len()) == Page::Rows;
+        let zebra = crate::theme::zebra_enabled();
+        frame.fill(dip(self.rect), 0xFFFFFF);
+        frame.clip(dip(self.body));
+        if let Some(listing) = model.listing.as_ref().filter(|_| rows) {
+            let range = self.geometry.visible(self.x.position, self.width());
+            let offset = self.offset();
+            for position in range {
+                let item = if self.up && position == 0 {
+                    Item::Up
+                } else {
+                    Item::Entry(model.indices[position - offset])
+                };
+                let r = self.item_rect(position);
+                let selected = match item {
+                    Item::Up => self.up_focus && model.selection.selected.is_empty(),
+                    Item::Entry(id) => model.selection.selected.contains(&id),
+                };
+                let base = if zebra && position % 2 == 1 {
+                    crate::theme::ZEBRA
+                } else {
+                    0xFFFFFF
+                };
+                let bg = crate::pane::selection::row_background(
+                    base,
+                    self.hover == Some(position),
+                    selected,
+                    active,
+                );
+                frame.fill(dip(r), bg);
+                let left = r[0] / scale + 4.0;
+                let right = r[2] / scale - 4.0;
+                let (top, bottom) = (r[1] / scale, r[3] / scale);
+                let icon_cell = left + 20.0;
+                let icon = match item {
+                    Item::Up => model.icons.folder_icon(),
+                    Item::Entry(id) => listing
+                        .entries
+                        .get(id as usize)
+                        .and_then(|e| model.icons.icon(id, e)),
+                };
+                let opacity = match item {
+                    Item::Up => 1.0,
+                    Item::Entry(id) => listing
+                        .entries
+                        .get(id as usize)
+                        .map_or(1.0, |e| e.opacity()),
+                };
+                if let Some(icon) = icon {
+                    let px = model.icons.size().pixels() as f32;
+                    let x = ((icon_cell * scale) + (30.0 * scale - px) * 0.5).round();
+                    let y = (r[1] + (self.geometry.row_height - px) * 0.5).round();
+                    frame.bitmap(
+                        dip([x, y, x + px, y + px]),
+                        icon.width,
+                        icon.height,
+                        icon.stride,
+                        &icon.pixels,
+                        opacity,
+                    );
+                }
+                let name_left = icon_cell + 30.0 + 4.0;
+                match item {
+                    Item::Up => {
+                        if let Some(text) = &self.up_text {
+                            frame.text_layout(text, [name_left, top, right, bottom], 0x242428, 1.0);
+                        }
+                    }
+                    Item::Entry(id) => {
+                        if let Some(cached) = self.cache.get(&id) {
+                            let name_right = if cached.size.is_some() {
+                                right - cached.size_width - 8.0
+                            } else {
+                                right
+                            };
+                            frame.text_layout(
+                                &cached.name,
+                                [name_left, top, name_right.max(name_left), bottom],
+                                0x242428,
+                                opacity,
+                            );
+                            if let Some(size) = &cached.size {
+                                frame.text_layout(
+                                    size,
+                                    [right - cached.size_width, top, right, bottom],
+                                    0x8A8A92,
+                                    opacity,
+                                );
+                            }
+                        }
+                    }
+                }
+                let focused = match item {
+                    Item::Up => self.up_focus,
+                    Item::Entry(id) => !self.up_focus && model.selection.focus == Some(id),
+                };
+                if focus && focused {
+                    frame.outline(
+                        dip([r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0]),
+                        crate::pane::selection::focus_color(bg),
+                    );
+                }
+            }
+        }
+        model.panel.draw(frame, focus);
+        frame.unclip();
+        if let Some(bar) = self.bar.as_ref().filter(|_| rows) {
+            frame.fill(dip(bar.track), 0xF4F6F9);
+            frame.fill(dip(bar.thumb), 0xA4A4AA);
+        }
+        if focus && model.selection.focus.is_none() && !self.up_focus {
+            let mut r = dip(self.rect);
+            r[0] += 2.0;
+            r[1] += 2.0;
+            r[2] -= 2.0;
+            r[3] -= 2.0;
+            frame.outline(r, 0x1769D2);
+        }
+    }
+}

@@ -9,6 +9,10 @@ pub struct Columns {
 }
 impl Columns {
     pub fn new(viewport: f32, dpi: u32, secondary: [f32; 3]) -> Self {
+        Self::with_row(viewport, dpi, secondary, 28.0)
+    }
+    /// `row_dip` = the density / zoom row height in DIP (03 §15.1).
+    pub fn with_row(viewport: f32, dpi: u32, secondary: [f32; 3], row_dip: f32) -> Self {
         let scale = dpi.max(96) as f32 / 96.0;
         let gap = (2.0 * scale).round();
         let mut widths = [0.0; 4];
@@ -25,7 +29,7 @@ impl Columns {
             total: starts[3] + widths[3],
             starts,
             widths,
-            row_height: (28.0 * scale).round(),
+            row_height: (row_dip * scale).round(),
             gap,
         }
     }

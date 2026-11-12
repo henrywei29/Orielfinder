@@ -1,0 +1,182 @@
+//! Safe native operations used by pane wiring; no browsing state or policy.
+use super::*;
+use crate::pane::double_click::ClickConfig;
+use windows::Win32::{
+    Globalization::*,
+    System::{ProcessStatus::*, Threading::GetCurrentProcess, Time::*},
+};
+pub(crate) fn strings() -> &'static crate::strings::Strings {
+    // SAFETY: reads current user's UI language, no filesystem or Shell work.
+    crate::strings::for_language(unsafe { GetUserDefaultUILanguage() })
+}
+pub(crate) fn separator() -> String {
+    let mut out = [0u16; 16];
+    // SAFETY: bounded output, null locale selects the user default.
+    let count = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_STHOUSAND, Some(&mut out)) };
+    if count > 0 {
+        String::from_utf16_lossy(&out[..count as usize - 1])
+    } else {
+        ",".into()
+    }
+}
+pub(crate) fn decimal() -> String {
+    let mut out = [0u16; 16];
+    // SAFETY: bounded output, null locale selects the user default.
+    let count = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SDECIMAL, Some(&mut out)) };
+    if count > 0 {
+        String::from_utf16_lossy(&out[..count as usize - 1])
+    } else {
+        ".".into()
+    }
+}
+pub(crate) fn date(ticks: u64) -> String {
+    if ticks == 0 {
+        return String::new();
+    }
+    let filetime = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    let mut date = [0u16; 128];
+    let mut time = [0u16; 128];
+    // SAFETY: all initialized outputs are local; convert UTC using the system
+    // time-zone rules, then let the user's locale choose short date/time order.
+    unsafe {
+        if FileTimeToSystemTime(&filetime, &mut utc).is_err()
+            || SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err()
+        {
+            return String::new();
+        }
+        let d = GetDateFormatEx(
+            PCWSTR::null(),
+            DATE_SHORTDATE,
+            Some(&local),
+            PCWSTR::null(),
+            Some(&mut date),
+            PCWSTR::null(),
+        );
+        let t = GetTimeFormatEx(
+            PCWSTR::null(),
+            TIME_NOSECONDS,
+            Some(&local),
+            PCWSTR::null(),
+            Some(&mut time),
+        );
+        crate::pane::format::date_parts(
+            &String::from_utf16_lossy(&date[..(d.max(1) as usize - 1)]),
+            &String::from_utf16_lossy(&time[..(t.max(1) as usize - 1)]),
+        )
+    }
+}
+pub(crate) fn working_set() -> Result<usize> {
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    let mut memory = PROCESS_MEMORY_COUNTERS {
+        cb: size,
+        ..Default::default()
+    };
+    // SAFETY: pseudo-handle borrowed, correctly sized initialized output.
+    unsafe {
+        GetProcessMemoryInfo(GetCurrentProcess(), &mut memory, size)?;
+    }
+    Ok(memory.WorkingSetSize)
+}
+
+pub(crate) fn equal_prefix(a: &[u16], b: &[u16]) -> bool {
+    // SAFETY: counted live UTF-16 slices, default user locale, no retained data.
+    unsafe {
+        CompareStringEx(PCWSTR::null(), NORM_IGNORECASE, a, b, None, None, LPARAM(0)) == CSTR_EQUAL
+    }
+}
+
+pub(crate) fn post(hwnd: HWND, msg: u32) -> Result<()> {
+    // SAFETY: payload-free asynchronous wake, never retains or dereferences a pointer.
+    unsafe { PostMessageW(hwnd, msg, WPARAM(0), LPARAM(0)) }
+}
+pub(crate) fn set_timer(hwnd: HWND, id: usize, ms: u32) -> usize {
+    // SAFETY: pane timers are UI-thread window timers with no callback pointer.
+    unsafe { SetTimer(hwnd, id, ms, None) }
+}
+pub(crate) fn kill_timer(hwnd: HWND, id: usize) {
+    // SAFETY: stops only the specified window timer; no synchronous dispatch.
+    unsafe {
+        let _ = KillTimer(hwnd, id);
+    }
+}
+pub(crate) fn wheel_lines() -> u32 {
+    let mut lines = 3u32;
+    // SAFETY: documented u32 output for this read-only user preference query.
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETWHEELSCROLLLINES,
+            0,
+            Some((&mut lines as *mut u32).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    lines
+}
+pub(crate) fn click_config(dpi: u32) -> (u32, ClickConfig) {
+    // SAFETY: native preferences and message time only; no input/cursor changes.
+    unsafe {
+        (
+            GetMessageTime() as u32,
+            ClickConfig {
+                time_ms: GetDoubleClickTime(),
+                width: GetSystemMetricsForDpi(SM_CXDOUBLECLK, dpi),
+                height: GetSystemMetricsForDpi(SM_CYDOUBLECLK, dpi),
+            },
+        )
+    }
+}
+/// SPI_GETHIGHCONTRAST → HCF_HIGHCONTRASTON (zebra stripes are off in high contrast).
+pub(crate) fn high_contrast() -> bool {
+    #[repr(C)]
+    struct HighContrast {
+        cb_size: u32,
+        flags: u32,
+        scheme: *mut u16,
+    }
+    let mut value = HighContrast {
+        cb_size: std::mem::size_of::<HighContrast>() as u32,
+        flags: 0,
+        scheme: std::ptr::null_mut(),
+    };
+    // SAFETY: HIGHCONTRASTW-layout stack struct with cbSize set; the call only
+    // fills it (the scheme pointer is system-owned and never dereferenced here).
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            value.cb_size,
+            Some(&mut value as *mut HighContrast as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_ok() && value.flags & 1 != 0
+}
+pub(crate) fn search_modifiers() -> bool {
+    // SAFETY: inspect only the current thread's modifier state.
+    unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 || GetKeyState(VK_MENU.0 as i32) < 0 }
+}
+pub(crate) fn invalidate_pane(hwnd: HWND) {
+    super::invalidate(hwnd);
+}
+pub(crate) fn close_pane(hwnd: HWND) {
+    super::post_close(hwnd);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_prefix_comparison_supports_case_and_cjk() {
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        let matched = equal_prefix(&wide("AbC"), &wide("aBc"));
+        // SAFETY: immediate diagnostic for this test thread's native comparison.
+        let code = unsafe { GetLastError() };
+        assert!(matched, "CompareStringEx error {code:?}");
+        assert!(equal_prefix(&wide("中文"), &wide("中文")));
+        assert!(!equal_prefix(&wide("中"), &wide("文")));
+    }
+}

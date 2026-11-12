@@ -213,6 +213,10 @@ impl IconStore {
             _ => None,
         }
     }
+    /// The folder placeholder (List's `..` item).
+    pub fn folder_icon(&self) -> Option<&IconBitmap> {
+        Self::ready(self.folder.as_ref()).or(self.generic[1].as_ref())
+    }
     /// Best icon for a row: its own, else its type placeholder, else the generic one.
     pub fn icon(&self, id: u32, entry: &Entry) -> Option<&IconBitmap> {
         let own = match want(entry) {

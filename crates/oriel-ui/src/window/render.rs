@@ -1,0 +1,243 @@
+use super::*;
+impl App {
+    pub(super) fn paint(&mut self) {
+        if self.closing || self.render_suspended {
+            self.dirty = false;
+            return;
+        }
+        self.dirty = false;
+        let frame_started = std::time::Instant::now();
+        let list_drawable = self.with_pane(|p, ctx| p.prepare_details(ctx));
+        self.with_pane(|p, ctx| p.prepare_navigation(ctx));
+        let prepare_cpu = frame_started.elapsed();
+        let geometry = &self.geometry;
+        let hover = self.hover;
+        let pressed = self.pressed;
+        // SAFETY: live UI-owned HWND; IsZoomed does not retain or mutate app state.
+        let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
+        #[cfg(not(feature = "release"))]
+        let inject = std::mem::take(&mut self.inject_loss);
+        #[cfg(feature = "release")]
+        let inject = false;
+        let dpi = self.g.dpi();
+        let display_list = self.ui.display_list();
+        let prep_cpu = frame_started.elapsed();
+        let pane = &self.pane;
+        let ui = &self.ui;
+        let client = [
+            geometry.width as f32 * 96.0 / dpi,
+            geometry.height as f32 * 96.0 / dpi,
+        ];
+        match self.g.draw(
+            |frame| {
+                paint_caption(frame, geometry, hover, pressed, zoomed, dpi);
+                frame.display_list(&display_list);
+                pane.draw(frame, ui, client);
+            },
+            inject,
+        ) {
+            Ok(()) => {
+                let presented = self
+                    .diag
+                    .try_borrow()
+                    .map_or(Duration::ZERO, |d| d.clock.elapsed());
+                if self.g.is_gpu() {
+                    self.recovery_pending = false;
+                }
+                if self.g.upload_deferred() && !self.pane.frame_driven() {
+                    // Icon uploads are capped per frame; finish them next frame
+                    // (an active animation already schedules that frame).
+                    invalidate(self.hwnd);
+                }
+                if !self.first_frame {
+                    self.first_frame = true;
+                    self.first_frame_at = Some(std::time::Instant::now());
+                    record_at(&self.diag, "first_frame", presented, &[]);
+                    // SAFETY: deferred creation keeps EDIT/IME/font DLLs off first_frame.
+                    unsafe {
+                        let _ = PostMessageW(self.hwnd, WM_CREATE_EDIT, WPARAM(0), LPARAM(0));
+                    }
+                }
+                if self.g.is_gpu() && !self.first_gpu_frame {
+                    self.first_gpu_frame = true;
+                    record(&self.diag, "first_gpu_frame", &[]);
+                }
+                self.list_frame_finished(
+                    list_drawable,
+                    crate::details::bench::Sample {
+                        cpu: prep_cpu + self.g.submission_cpu,
+                        prepare: prepare_cpu,
+                        draw: self.g.submission_cpu,
+                        layouts_created: self.pane.layouts_created(),
+                    },
+                    frame_started,
+                    presented,
+                );
+            }
+            Err(failure) => {
+                if self.first_frame {
+                    self.handle_device_error(failure);
+                } else {
+                    self.render_suspended = true;
+                    error(
+                        &self.diag,
+                        &format!("software first frame {}: {}", failure.source, failure.error),
+                    );
+                }
+            }
+        }
+    }
+    pub(super) fn handle_device_error(&mut self, failure: DrawError) {
+        let hr = format!("0x{:08X}", failure.error.code().0 as u32);
+        let removed = self.g.removed_reason();
+        record(
+            &self.diag,
+            "device_lost",
+            &[
+                ("source", failure.source),
+                ("hresult", &hr),
+                ("removed_reason", &removed),
+            ],
+        );
+        error(
+            &self.diag,
+            &format!("{} failed: {hr}; removed_reason={removed}", failure.source),
+        );
+        self.dirty = false;
+        if self.recovery_pending {
+            self.render_suspended = true;
+            error(
+                &self.diag,
+                "device recovery frame failed; automatic redraw/recovery stopped",
+            );
+            if self.exit_after_first_frame {
+                post_close(self.hwnd);
+            }
+            return;
+        }
+        self.rebuild_gpu();
+    }
+    pub(super) fn rebuild_gpu(&mut self) {
+        // SAFETY: monitor lookup only, no graphics work during WM_WINDOWPOSCHANGED.
+        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        self.monitor = monitor;
+        match self.g.recover(monitor) {
+            Ok(()) => {
+                self.recovery_pending = true;
+                self.render_suspended = false;
+                self.dirty = true;
+                record(
+                    &self.diag,
+                    "device_recovery",
+                    &[("adapter", &self.g.adapter_name)],
+                );
+                invalidate(self.hwnd);
+            }
+            Err(e) => {
+                error(
+                    &self.diag,
+                    &format!(
+                        "device recovery failed: {e}; staying on software, no automatic retry"
+                    ),
+                );
+                record(&self.diag, "device_recovery_failed", &[]);
+                self.render_suspended = true;
+                // Draw the software fallback once. Failed fallback remains suspended.
+                let dpi = self.g.dpi();
+                let display_list = self.ui.display_list();
+                let fallback = self
+                    .g
+                    .draw(
+                        |f| {
+                            paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
+                            f.display_list(&display_list);
+                            self.pane.draw_fallback(f, self.ui.input.active);
+                        },
+                        false,
+                    )
+                    .map_err(|e| error(&self.diag, &format!("software fallback: {}", e.error)));
+                // A working software target may redraw on demand; only hardware
+                // recovery is latched until an explicit topology change.
+                self.render_suspended = fallback.is_err();
+                self.recovery_pending = true;
+                if self.exit_after_first_frame {
+                    post_close(self.hwnd);
+                }
+            }
+        }
+    }
+    pub(super) fn poll_gpu(&mut self) {
+        let result = self.gpu_rx.as_ref().map(|rx| rx.try_recv());
+        let Some(Ok(result)) = result else {
+            return;
+        };
+        self.gpu_rx = None;
+        self.gpu_finished = true;
+        let result = result.and_then(|gpu| self.g.upgrade(gpu));
+        match result {
+            Ok(()) => {
+                record(
+                    &self.diag,
+                    "gpu_ready",
+                    &[("adapter", &self.g.adapter_name)],
+                );
+                self.dirty = true;
+                // A monitor move while the device worker ran must not leave an old adapter active.
+                self.monitor_dirty = true;
+                self.schedule_monitor(false);
+            }
+            Err(e) => {
+                error(
+                    &self.diag,
+                    &format!("GPU unavailable, keeping software: {e}"),
+                );
+                record(&self.diag, "gpu_unavailable", &[]);
+                self.dirty = true;
+            }
+        }
+    }
+    pub(super) fn schedule_monitor(&mut self, topology: bool) {
+        // SAFETY: borrowed live window; compare handles only on the hot move path.
+        let current = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        if !topology && current == self.monitor && !self.monitor_dirty {
+            return;
+        }
+        self.monitor = current;
+        self.monitor_dirty = true;
+        self.topology_changed |= topology;
+        if self.in_size_move || self.monitor_posted {
+            return;
+        }
+        self.monitor_posted = true;
+        // SAFETY: payload-free work deferred until after the move handler returns.
+        unsafe {
+            let _ = PostMessageW(self.hwnd, WM_MONITOR, WPARAM(0), LPARAM(0));
+        }
+    }
+    pub(super) fn check_monitor(&mut self) {
+        self.monitor_posted = false;
+        if self.in_size_move {
+            return;
+        }
+        let force = std::mem::take(&mut self.topology_changed);
+        if self.gpu_rx.is_some() {
+            self.topology_changed |= force;
+            return;
+        }
+        self.monitor_dirty = false;
+        let desired = adapter_luid(self.monitor).unwrap_or([0, 0]);
+        if force || desired != self.g.adapter_luid {
+            self.rebuild_gpu();
+        }
+    }
+    pub(super) fn poll_retention(&mut self) {
+        if let Some(Ok(result)) = self.retention_rx.as_ref().map(|rx| rx.try_recv()) {
+            self.retention_rx = None;
+            if let Err(e) = result {
+                if let Ok(mut d) = self.diag.try_borrow_mut() {
+                    let _ = d.log.warn(&format!("log retention: {e}"));
+                }
+            }
+        }
+    }
+}

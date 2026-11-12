@@ -93,8 +93,8 @@ impl Panel {
     pub fn hit_retry(&self, x: f32, y: f32) -> bool {
         self.error.is_some()
             && !self.loading
-            && super::scroll::contains(self.rect, x, y)
-            && super::scroll::contains(self.retry_rect(), x, y)
+            && crate::views::scroll::contains(self.rect, x, y)
+            && crate::views::scroll::contains(self.retry_rect(), x, y)
     }
     pub fn draw(&self, frame: &Frame<'_>, focus: bool) {
         let Some((page, _, _)) = self.shown else {

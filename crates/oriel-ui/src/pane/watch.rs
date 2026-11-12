@@ -3,13 +3,13 @@ use super::*;
 use oriel_fs::{WatchEvent, Watcher};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-pub(super) const WM_WATCH: u32 = WM_APP + 13;
-pub(super) const WM_START_WATCH: u32 = WM_APP + 14;
+pub(crate) const WM_WATCH: u32 = WM_APP + 13;
+pub(crate) const WM_START_WATCH: u32 = WM_APP + 14;
 struct Reap {
     watcher: Watcher,
     ack: Option<mpsc::Sender<()>>,
 }
-pub(super) struct Watch {
+pub(crate) struct Watch {
     current: Option<Watcher>,
     path: Option<PathBuf>,
     serial: u64,
@@ -19,7 +19,7 @@ pub(super) struct Watch {
     reaper: Option<mpsc::Sender<Reap>>,
     window: Arc<AtomicIsize>,
     pub pending: bool,
-    pub(super) abandoned: Option<PathBuf>,
+    pub(crate) abandoned: Option<PathBuf>,
 }
 impl Watch {
     pub fn new(window: Arc<AtomicIsize>) -> Self {
@@ -91,10 +91,7 @@ impl Watch {
             if tx.send((serial, event)).is_ok() && !posted.swap(true, Ordering::AcqRel) {
                 let raw = window.load(Ordering::Acquire);
                 // SAFETY: payload-free wake to published window; no HWND owner on worker.
-                if raw == 0
-                    || unsafe { PostMessageW(HWND(raw as *mut _), WM_WATCH, WPARAM(0), LPARAM(0)) }
-                        .is_err()
-                {
+                if raw == 0 || platform::post(HWND(raw as *mut _), WM_WATCH).is_err() {
                     posted.store(false, Ordering::Release);
                 }
             }
@@ -108,20 +105,18 @@ impl Drop for Watch {
         self.retire(false);
     }
 }
-impl App {
-    pub(super) fn watch_current(&self) -> Option<&Watcher> {
+impl Pane {
+    pub(crate) fn watch_current(&self) -> Option<&Watcher> {
         self.watch.current.as_ref()
     }
-    pub(super) fn schedule_watch(&self) {
+    pub(crate) fn schedule_watch(&self, ctx: &mut PaneContext<'_>) {
         // SAFETY: defer construction until after first list presentation and APP borrow.
-        unsafe {
-            let _ = PostMessageW(self.hwnd, WM_START_WATCH, WPARAM(0), LPARAM(0));
-        }
+        let _ = platform::post(ctx.hwnd, WM_START_WATCH);
     }
-    pub(super) fn start_watch(&mut self) {
+    pub(crate) fn start_watch(&mut self, ctx: &mut PaneContext<'_>) {
         if !self.first_list_frame
             || self.navigation.loading.is_some()
-            || self.details.listing.is_none()
+            || self.model.listing.is_none()
             || !oriel_fs::is_local_drive_path(&self.navigation.current)
         {
             return;
@@ -132,20 +127,20 @@ impl App {
         }
         match self.watch.start(self.navigation.current.clone()) {
             Ok(true) => record(
-                &self.diag,
+                ctx.diag,
                 "watcher_started",
                 &[("path", &self.navigation.current.to_string_lossy())],
             ),
-            Err(e) => error(&self.diag, &format!("watcher start: {e}")),
+            Err(e) => error(ctx.diag, &format!("watcher start: {e}")),
             _ => {}
         }
     }
-    pub(super) fn stop_watch(&mut self, wait: bool) {
+    pub(crate) fn stop_watch(&mut self, ctx: &mut PaneContext<'_>, wait: bool) {
         if self.watch.retire(wait) {
-            record(&self.diag, "watcher_stopped", &[]);
+            record(ctx.diag, "watcher_stopped", &[]);
         }
     }
-    pub(super) fn poll_watch(&mut self) {
+    pub(crate) fn poll_watch(&mut self, ctx: &mut PaneContext<'_>) {
         self.watch.posted.store(false, Ordering::Release);
         let events: Vec<_> = self.watch.rx.try_iter().collect();
         for (serial, event) in events {
@@ -153,28 +148,28 @@ impl App {
                 continue;
             }
             match event {
-                WatchEvent::Ready => record(&self.diag, "watcher_ready", &[]),
+                WatchEvent::Ready => record(ctx.diag, "watcher_ready", &[]),
                 WatchEvent::Changes(_) | WatchEvent::Reload => {
                     if self
                         .navigation
                         .pending_kind()
-                        .is_some_and(|k| k != crate::details::navigation::NavigationKind::Refresh)
+                        .is_some_and(|k| k != crate::pane::navigation::NavigationKind::Refresh)
                     {
                         continue;
                     }
                     if self.navigation.loading.is_some() {
                         self.watch.pending = true;
                     } else {
-                        self.request_refresh(false);
+                        self.request_refresh(ctx, false);
                     }
                 }
                 WatchEvent::Failed {
                     error: e,
                     abandoned,
                 } => {
-                    error(&self.diag, &format!("watcher: {e}"));
+                    error(ctx.diag, &format!("watcher: {e}"));
                     if abandoned {
-                        self.stop_watch(false);
+                        self.stop_watch(ctx, false);
                         self.watch.abandoned = Some(self.navigation.current.clone());
                     }
                 }

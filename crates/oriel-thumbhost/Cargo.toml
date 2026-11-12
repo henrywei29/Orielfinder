@@ -3,5 +3,32 @@ name = "oriel-thumbhost"
 version.workspace = true
 edition.workspace = true
 
+# Cargo bin names cannot contain '.', so the cargo output is `OrielFolderDev-Thumbs.exe`; the main
+# process also looks for the spec name `OrielFolderDev.Thumbs.exe` next to itself (packaging copy).
+[[bin]]
+name = "OrielFolderDev-Thumbs"
+path = "src/main.rs"
+
+[dependencies]
+oriel-core.workspace = true
+oriel-shell = { path = "../oriel-shell" }
+
+[dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+]
+
+[dev-dependencies.windows]
+workspace = true
+features = ["Win32_System_JobObjects"]
+
 [lints]
 workspace = true

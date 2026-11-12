@@ -165,6 +165,20 @@ impl Settings {
     pub fn set_string(&mut self, key: &str, value: &str) {
         self.values.insert(key.into(), value.into());
     }
+    pub fn number_value(&self, key: &str) -> Option<f64> {
+        self.values.get(key)?.as_f64()
+    }
+    /// Integral values are stored as JSON integers; non-finite values are ignored.
+    pub fn set_number(&mut self, key: &str, value: f64) {
+        let value = if value.fract() == 0.0 && value.abs() < 9.0e15 {
+            Value::from(value as i64)
+        } else if let Some(n) = serde_json::Number::from_f64(value) {
+            Value::Number(n)
+        } else {
+            return;
+        };
+        self.values.insert(key.into(), value);
+    }
     pub fn save(&mut self, path: &Path) -> io::Result<()> {
         if !self.save_allowed {
             return Err(io::Error::new(

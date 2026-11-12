@@ -137,7 +137,7 @@ pub(super) fn text(hwnd: HWND) -> String {
         String::from_utf16_lossy(text.get(..copied).unwrap_or_default())
     }
 }
-pub(super) fn composing(hwnd: HWND) -> bool {
+pub(crate) fn composing(hwnd: HWND) -> bool {
     // SAFETY: borrow/release this EDIT's IME context without altering composition.
     unsafe {
         let context = ImmGetContext(hwnd);

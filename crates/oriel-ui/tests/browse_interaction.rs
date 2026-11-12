@@ -230,7 +230,7 @@ fn navigate_current_or_loading_is_noop_and_parent_remembers_child() {
 
 #[test]
 fn details_resort_retains_identities_and_replacement_resets_scroll_and_focus() {
-    use oriel_ui::{details::Details, strings};
+    use oriel_ui::strings;
     use std::sync::Arc;
     let entries = (0..100)
         .map(|i| {
@@ -242,33 +242,33 @@ fn details_resort_retains_identities_and_replacement_resets_scroll_and_focus() {
         directory_mtime: 0,
         timings: Default::default(),
     });
-    let mut view = Details::new(&strings::EN);
+    let mut view = oriel_ui::views::testing::Harness::details(&strings::EN);
     view.layout([0.0, 0.0, 1000.0, 300.0], 96);
     view.set_listing(listing.clone());
-    view.selection.click(&view.indices, 40, false, false);
-    view.selection.click(&view.indices, 70, true, false);
+    view.m.selection.click(&view.m.indices, 40, false, false);
+    view.m.selection.click(&view.m.indices, 70, true, false);
     view.ensure_focus_visible();
     let before = (
-        view.selection.selected.clone(),
-        view.selection.focus,
-        view.selection.anchor,
+        view.m.selection.selected.clone(),
+        view.m.selection.focus,
+        view.m.selection.anchor,
     );
     view.pointer_down(20.0, 10.0);
     assert_eq!(
         (
-            view.selection.selected.clone(),
-            view.selection.focus,
-            view.selection.anchor
+            view.m.selection.selected.clone(),
+            view.m.selection.focus,
+            view.m.selection.anchor
         ),
         before
     );
     view.key_move(Move::End, true, false);
-    assert!(view.y.position > 0.0);
+    assert!(view.v.y.position > 0.0);
     view.set_listing(listing);
-    assert!(view.selection.selected.is_empty());
-    assert_eq!(view.selection.anchor, None);
-    assert_eq!(view.selection.focus, view.indices.first().copied());
-    assert_eq!(view.y.position, 0.0);
+    assert!(view.m.selection.selected.is_empty());
+    assert_eq!(view.m.selection.anchor, None);
+    assert_eq!(view.m.selection.focus, view.m.indices.first().copied());
+    assert_eq!(view.v.y.position, 0.0);
 }
 #[test]
 fn selection_backgrounds_distinguish_hover_selection_and_inactivity() {

@@ -1,0 +1,137 @@
+//! List Win32 input wiring; policies stay in pure details modules.
+use super::*;
+use crate::pane::selection::Move;
+use crate::window::platform::equal_prefix;
+
+impl Pane {
+    pub(crate) fn browse_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
+        if self.menu.is_open() && self.menu_key(ctx, chord) {
+            return true;
+        }
+        if chord.alt && !chord.ctrl && chord.vk == 0x26 {
+            self.navigate_parent(ctx);
+            return true;
+        }
+        if ctx.ui.input.focused != Some(ctx.ui.content) {
+            return false;
+        }
+        if self.model.panel.loading {
+            return false;
+        }
+        if self.model.load_error && !chord.ctrl && !chord.alt && matches!(chord.vk, 13 | 32) {
+            self.refresh(ctx);
+            return true;
+        }
+        if chord.vk == 0x5d || (chord.vk == 0x79 && chord.shift) {
+            return true;
+        }
+        // Keep navigation/Enter/Space with the IME while composition is active.
+        if !chord.ctrl && !chord.alt && edit::composing(ctx.hwnd) {
+            return false;
+        }
+        if chord.alt {
+            return false;
+        }
+        let movement = match chord.vk {
+            0x26 => Some(Move::Up),
+            0x28 => Some(Move::Down),
+            0x24 => Some(Move::Home),
+            0x23 => Some(Move::End),
+            0x21 => Some(Move::PageUp),
+            0x22 => Some(Move::PageDown),
+            0x25 => Some(Move::Left),
+            0x27 => Some(Move::Right),
+            _ => None,
+        };
+        let model = &mut self.model;
+        let view = self.views.active_mut();
+        if let Some(movement) = movement {
+            if !view.key_move(model, movement, chord.ctrl, chord.shift) {
+                return false;
+            }
+        } else if chord.ctrl && !chord.shift && chord.vk == 0x41 {
+            view.select_all(model);
+        } else if chord.ctrl && chord.vk == 0x20 {
+            model.typeahead.clear();
+            model.selection.space(true);
+            view.selection_changed();
+            view.ensure_focus_visible(model);
+        } else if !chord.ctrl && chord.vk == 0x0d {
+            match view.focused_item(model) {
+                Some(crate::views::Item::Up) => self.navigate_parent(ctx),
+                Some(crate::views::Item::Entry(id)) => self.open_row(ctx, id),
+                None => {}
+            }
+        } else if !chord.ctrl && chord.vk == 0x08 {
+            self.navigate_parent(ctx);
+        } else {
+            return false;
+        }
+        ctx.ui.input.keyboard_cues = true;
+        ctx.changed(true);
+        true
+    }
+    pub(crate) fn list_press(&mut self, ctx: &mut PaneContext<'_>, point: POINT, keys: usize) {
+        if self.model.panel.page(self.model.indices.len()) != crate::pane::state::Page::Rows {
+            return;
+        }
+        let (x, y) = (point.x as f32, point.y as f32);
+        let model = &mut self.model;
+        let view = self.views.active_mut();
+        let item = if view.in_body(x, y) {
+            view.select_pointer(model, x, y, keys & 8 != 0, keys & 4 != 0)
+        } else {
+            None
+        };
+        // SAFETY: query native double-click preferences and current message time;
+        // all positions are physical client pixels, no cursor/input is changed.
+        let (time, config) = platform::click_config(ctx.g.dpi() as u32);
+        if self.model.double_click.press(
+            item.map(|i| i.click_key()),
+            time,
+            [point.x, point.y],
+            config,
+        ) {
+            match item {
+                Some(crate::views::Item::Up) => self.navigate_parent(ctx),
+                Some(crate::views::Item::Entry(id)) => self.open_row(ctx, id),
+                None => {}
+            }
+        }
+    }
+    pub(crate) fn list_character(&mut self, ctx: &mut PaneContext<'_>, unit: usize) -> bool {
+        if ctx.ui.input.focused != Some(ctx.ui.content) {
+            return false;
+        }
+        // SAFETY: inspect only modifiers; Ctrl/Alt chords never become search text.
+        if platform::search_modifiers() {
+            return true;
+        }
+        let Some(c) = u16::try_from(unit)
+            .ok()
+            .and_then(|unit| self.list_utf16.feed(unit))
+        else {
+            return true;
+        };
+        let now = ctx
+            .diag
+            .try_borrow()
+            .map_or(0, |d| d.clock.elapsed().as_millis() as u64);
+        match self.model.character(c, now, equal_prefix) {
+            crate::pane::model::CharResult::Ignored => {}
+            crate::pane::model::CharResult::Consumed => {
+                ctx.ui.input.keyboard_cues = true;
+                ctx.changed(true);
+            }
+            crate::pane::model::CharResult::Moved => {
+                let model = &self.model;
+                let view = self.views.active_mut();
+                view.selection_changed();
+                view.ensure_focus_visible(model);
+                ctx.ui.input.keyboard_cues = true;
+                ctx.changed(true);
+            }
+        }
+        true
+    }
+}

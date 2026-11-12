@@ -6,14 +6,39 @@ pub struct Selection {
     pub focus: Option<u32>,
     pub anchor: Option<u32>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Up,
     Down,
+    Left,
+    Right,
     Home,
     End,
     PageUp,
     PageDown,
+}
+/// Single-column (Details) keyboard geometry: Up/Down step, pages of `page` rows.
+/// Left/Right do not move the focus there (they scroll horizontally) → None.
+pub fn linear_target(
+    count: usize,
+    current: Option<usize>,
+    movement: Move,
+    page: usize,
+) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let last = count - 1;
+    Some(match (movement, current) {
+        (Move::Left | Move::Right, _) => return None,
+        (Move::End, _) => last,
+        (Move::Home, _) => 0,
+        (_, None) => 0,
+        (Move::Up, Some(i)) => i.saturating_sub(1),
+        (Move::Down, Some(i)) => (i + 1).min(last),
+        (Move::PageUp, Some(i)) => i.saturating_sub(page.max(1)),
+        (Move::PageDown, Some(i)) => i.saturating_add(page.max(1)).min(last),
+    })
 }
 pub fn row_background(base: u32, hover: bool, selected: bool, active: bool) -> u32 {
     if selected && !active {
@@ -92,20 +117,20 @@ impl Selection {
         let current = self
             .focus
             .and_then(|id| view.iter().position(|&row| row == id));
-        let last = view.len() - 1;
-        let target = match (movement, current) {
-            (Move::End, _) => last,
-            (Move::Home, _) => 0,
-            (_, None) => 0,
-            (Move::Up, Some(i)) => i.saturating_sub(1),
-            (Move::Down, Some(i)) => (i + 1).min(last),
-            (Move::PageUp, Some(i)) => i.saturating_sub(page.max(1)),
-            (Move::PageDown, Some(i)) => i.saturating_add(page.max(1)).min(last),
+        if let Some(target) = linear_target(view.len(), current, movement, page) {
+            self.move_to(view, target, ctrl, shift);
+        }
+    }
+    /// Applies a keyboard move to view position `target`: Ctrl moves focus only,
+    /// Shift extends from the anchor, plain selects the target.
+    pub fn move_to(&mut self, view: &[u32], target: usize, ctrl: bool, shift: bool) {
+        let Some(&id) = view.get(target) else {
+            return;
         };
         if ctrl && !shift {
-            self.focus = Some(view[target]);
+            self.focus = Some(id);
         } else {
-            self.click(view, view[target], ctrl, shift);
+            self.click(view, id, ctrl, shift);
         }
     }
     pub fn space(&mut self, ctrl: bool) {

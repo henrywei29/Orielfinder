@@ -1,0 +1,171 @@
+//! View framework (spec 03 §1–§2, §10–§12): every browsing view lays out, hit-tests,
+//! scrolls, paints and supplies keyboard geometry for the one shared pane model
+//! (`pane::model::FolderModel`: listing, order, selection, type-ahead). Switching
+//! views swaps only the `View`; model, selection, focus and anchor stay.
+//!
+//! Coordinates are physical client pixels (like the M2 Details view); scroll offsets
+//! exchanged with history are DIP along the view's scroll axis.
+pub mod details;
+pub mod list;
+pub mod placeholder;
+pub mod scroll;
+#[doc(hidden)]
+pub mod testing;
+
+use crate::pane::{model::FolderModel, selection::Move};
+pub use oriel_core::view_mode::{Metrics, ViewMode};
+use oriel_fs::SortColumn;
+use oriel_render::{Frame, TextEngine};
+use std::ops::Range;
+
+/// What a view position holds: a model item, or List's `..` parent pseudo item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Entry(u32),
+    Up,
+}
+impl Item {
+    pub fn entry(self) -> Option<u32> {
+        match self {
+            Item::Entry(id) => Some(id),
+            Item::Up => None,
+        }
+    }
+    /// Key for double-click tracking (never stored in the selection).
+    pub fn click_key(self) -> u32 {
+        match self {
+            Item::Entry(id) => id,
+            Item::Up => u32::MAX,
+        }
+    }
+}
+
+/// Outcome of a primary-button press inside the view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerDown {
+    /// A scrollbar thumb (or the retry link) needs native mouse capture.
+    pub capture: bool,
+    /// A sortable header was clicked (the pane updates the active sort slot).
+    pub sort: Option<SortColumn>,
+}
+
+/// One browsing view over the shared model. Every method that receives the model
+/// first catches up with model changes (generation counters), so callers never
+/// have to notify views explicitly.
+pub trait View {
+    /// Lays out for a client rect (physical px), DPI and density / zoom metrics.
+    fn layout(&mut self, model: &FolderModel, rect: [f32; 4], dpi: u32, metrics: Metrics);
+    /// Catches up with model changes and re-runs layout for the last rect.
+    fn refresh(&mut self, model: &FolderModel);
+    /// Item area (physical px); the state panel (empty / loading / error) uses it.
+    fn body(&self) -> [f32; 4];
+    /// Model positions currently on screen (drives icon requests).
+    fn visible_range(&self, model: &FolderModel) -> Range<usize>;
+    fn wheel(&mut self, model: &FolderModel, delta: i16, horizontal: bool, lines: u32, now: f64);
+    /// A smooth-scroll animation has not reached its target yet.
+    fn animating(&self) -> bool;
+    fn tick(&mut self, now: f64) -> bool;
+    /// Scroll benchmark step along the view's scroll axis (DIP).
+    fn bench_scroll(&mut self, model: &FolderModel, step_dip: f32);
+    /// Offset along the view's scroll axis in DIP (history entries).
+    fn scroll(&self) -> f32;
+    fn set_scroll(&mut self, model: &FolderModel, dip: f32);
+    fn ensure_focus_visible(&mut self, model: &FolderModel);
+    /// Keyboard navigation in this view's geometry; applies the selection rule
+    /// (plain / Ctrl / Shift) through the shared model. Returns false if unused.
+    fn key_move(
+        &mut self,
+        model: &mut FolderModel,
+        movement: Move,
+        ctrl: bool,
+        shift: bool,
+    ) -> bool;
+    /// The item the keyboard focus is on (List may focus `..`).
+    fn focused_item(&self, model: &FolderModel) -> Option<Item> {
+        model.selection.focus.map(Item::Entry)
+    }
+    /// Ctrl+A: every real item (never `..`).
+    fn select_all(&mut self, model: &mut FolderModel) {
+        model.selection.select_all(&model.indices);
+        self.ensure_focus_visible(model);
+    }
+    /// The model's focus / selection moved outside the view (type-ahead, refresh…).
+    fn selection_changed(&mut self) {}
+    fn in_body(&self, x: f32, y: f32) -> bool;
+    fn item_at(&self, model: &FolderModel, x: f32, y: f32) -> Option<Item>;
+    /// Click selection (03 §10.1); blank-area clicks clear unless Ctrl.
+    fn select_pointer(
+        &mut self,
+        model: &mut FolderModel,
+        x: f32,
+        y: f32,
+        ctrl: bool,
+        shift: bool,
+    ) -> Option<Item>;
+    /// Hover / thumb drag; returns true when a repaint is needed.
+    fn pointer_move(&mut self, model: &mut FolderModel, x: f32, y: f32) -> bool;
+    fn pointer_down(&mut self, model: &mut FolderModel, x: f32, y: f32) -> PointerDown;
+    fn release(&mut self);
+    /// Pointer left the window; returns true when a repaint is needed.
+    fn clear_hover(&mut self) -> bool;
+    fn prepare(
+        &mut self,
+        model: &FolderModel,
+        engine: &TextEngine,
+        date: &dyn Fn(u64) -> String,
+        separator: &str,
+    ) -> windows::core::Result<()>;
+    /// Text layouts created by the last `prepare` (scroll benchmark).
+    fn layouts_created(&self) -> usize;
+    fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool);
+}
+
+/// The views of one pane; exactly one is active for the current `ViewMode`.
+pub struct Views {
+    pub mode: ViewMode,
+    pub details: details::Details,
+    pub list: list::List,
+    pub placeholder: placeholder::Placeholder,
+}
+impl Views {
+    pub fn new(mode: ViewMode, strings: &'static crate::strings::Strings) -> Self {
+        Self {
+            mode,
+            details: details::Details::new(),
+            list: list::List::new(),
+            placeholder: placeholder::Placeholder::new(strings, mode),
+        }
+    }
+    pub fn active(&self) -> &dyn View {
+        match self.mode {
+            ViewMode::Details => &self.details,
+            ViewMode::List => &self.list,
+            _ => &self.placeholder,
+        }
+    }
+    pub fn active_mut(&mut self) -> &mut dyn View {
+        match self.mode {
+            ViewMode::Details => &mut self.details,
+            ViewMode::List => &mut self.list,
+            _ => &mut self.placeholder,
+        }
+    }
+    /// Which sort slot the active view uses (03 §7: Details vs Miller / List).
+    pub fn sort_slot(&self) -> crate::pane::model::SortSlot {
+        if self.mode == ViewMode::Details {
+            crate::pane::model::SortSlot::Details
+        } else {
+            crate::pane::model::SortSlot::MillerList
+        }
+    }
+    /// Switches the active view (no-op for the current mode). The caller re-sorts
+    /// the model for the new slot and calls `layout` + `ensure_focus_visible`.
+    pub fn set_mode(&mut self, mode: ViewMode) -> bool {
+        if self.mode == mode {
+            return false;
+        }
+        self.mode = mode;
+        self.placeholder.set_mode(mode);
+        true
+    }
+}

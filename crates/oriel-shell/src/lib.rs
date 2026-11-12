@@ -6,6 +6,11 @@
 //! No Shell calls, COM objects, HWNDs or rendering resources cross the public boundary.
 mod logic;
 mod native;
+pub mod thumbs;
+pub use thumbs::{
+    default_cache_dir, supports_thumbnail, ThumbBitmap, ThumbConfig, ThumbOutcome, ThumbPriority,
+    ThumbRequest, ThumbResult, ThumbSize, ThumbSource, ThumbnailService,
+};
 
 use logic::{Lru, Queue};
 use std::collections::HashMap;

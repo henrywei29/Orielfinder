@@ -18,6 +18,8 @@ pub struct Demo {
     pub forward: ElementId,
     pub up: ElementId,
     pub refresh: ElementId,
+    /// View drop-down button at the right end of the nav bar.
+    pub view: ElementId,
     pub content: ElementId,
     /// 28-DIP status bar region below the list (02 §8.1), drawn by the window.
     pub status: ElementId,
@@ -112,6 +114,17 @@ impl Demo {
             },
             "",
         );
+        let view = insert(
+            &mut tree,
+            toolbar,
+            Kind::Button,
+            Layout {
+                width: Size::Fixed(28.0),
+                height: Size::Fixed(28.0),
+                ..Layout::default()
+            },
+            "",
+        );
         let content = insert(
             &mut tree,
             root,
@@ -143,6 +156,10 @@ impl Demo {
             ("Shift+F6", Command::CycleRegion(true)),
             ("Ctrl+H", Command::ToggleHidden),
             ("Ctrl+Shift+H", Command::ToggleExtensions),
+            ("Ctrl+1", Command::SwitchView(1)),
+            ("Ctrl+2", Command::SwitchView(2)),
+            ("Ctrl+3", Command::SwitchView(3)),
+            ("Ctrl+4", Command::SwitchView(4)),
         ] {
             if let Ok(chord) = key.parse() {
                 keymap.bind(Scope::Global, chord, command);
@@ -159,6 +176,9 @@ impl Demo {
             (up, "Space", Command::Up),
             (refresh, "Enter", Command::Refresh),
             (refresh, "Space", Command::Refresh),
+            (view, "Enter", Command::ViewMenu),
+            (view, "Space", Command::ViewMenu),
+            (view, "Alt+Down", Command::ViewMenu),
         ] {
             if let Ok(chord) = key.parse() {
                 keymap.bind(Scope::Element(id), chord, command);
@@ -173,6 +193,7 @@ impl Demo {
             forward,
             up,
             refresh,
+            view,
             content,
             status,
             keymap,
@@ -203,6 +224,8 @@ impl Demo {
             Some(Command::Up)
         } else if id == self.refresh {
             Some(Command::Refresh)
+        } else if id == self.view {
+            Some(Command::ViewMenu)
         } else {
             None
         }

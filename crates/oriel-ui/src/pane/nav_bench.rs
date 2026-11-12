@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
 };
-pub(super) const WM_NAV: u32 = WM_APP + 15;
+pub(crate) const WM_NAV: u32 = WM_APP + 15;
 struct Step {
     path: PathBuf,
     pass: Option<&'static str>,
@@ -14,7 +14,7 @@ struct Sample {
     started: Duration,
     data: Option<(f64, bool, usize)>,
 }
-pub(super) struct Run {
+pub(crate) struct Run {
     steps: VecDeque<Step>,
     pending: Option<Sample>,
     samples: BTreeMap<(PathBuf, &'static str), Vec<f64>>,
@@ -81,14 +81,12 @@ pub fn stats(values: &[f64]) -> (f64, f64, f64) {
         values[n - 1],
     )
 }
-impl App {
-    fn post_nav(&self) {
+impl Pane {
+    fn post_nav(&self, ctx: &mut PaneContext<'_>) {
         // SAFETY: one owned-window step, payload free, after the previous frame.
-        unsafe {
-            let _ = PostMessageW(self.hwnd, WM_NAV, WPARAM(0), LPARAM(0));
-        }
+        let _ = platform::post(ctx.hwnd, WM_NAV);
     }
-    pub(super) fn nav_step(&mut self) {
+    pub(crate) fn nav_step(&mut self, ctx: &mut PaneContext<'_>) {
         let next = self.nav_bench.as_mut().and_then(|b| {
             if b.pending.is_none() {
                 b.steps.pop_front()
@@ -98,7 +96,7 @@ impl App {
         });
         if let Some(step) = next {
             let path = step.path.clone();
-            let started = self
+            let started = ctx
                 .diag
                 .try_borrow()
                 .map_or(Duration::ZERO, |d| d.clock.elapsed());
@@ -109,13 +107,13 @@ impl App {
                     data: None,
                 });
             }
-            self.request_folder(path, None);
+            self.request_folder(ctx, path, None);
         } else if self.nav_bench.as_ref().is_some_and(|b| b.pending.is_none()) {
             if let Some(b) = self.nav_bench.take() {
                 for ((path, pass), samples) in b.samples {
                     let (median, p95, max) = stats(&samples);
                     record(
-                        &self.diag,
+                        ctx.diag,
                         "nav_bench_summary",
                         &[
                             ("folder", &path.to_string_lossy()),
@@ -128,14 +126,14 @@ impl App {
                     );
                 }
                 if b.failed {
-                    error(&self.diag, "navigation benchmark failed");
+                    error(ctx.diag, "navigation benchmark failed");
                 }
             }
-            post_close(self.hwnd);
+            post_close(ctx.hwnd);
         }
     }
-    pub(super) fn nav_accepted(&mut self, from_cache: bool) {
-        let now = self
+    pub(crate) fn nav_accepted(&mut self, ctx: &mut PaneContext<'_>, from_cache: bool) {
+        let now = ctx
             .diag
             .try_borrow()
             .map_or(Duration::ZERO, |d| d.clock.elapsed());
@@ -144,12 +142,12 @@ impl App {
                 sample.data = Some((
                     (now.saturating_sub(sample.started)).as_secs_f64() * 1000.0,
                     from_cache,
-                    self.details.indices.len(),
+                    self.model.indices.len(),
                 ));
             }
         }
     }
-    pub(super) fn nav_failed(&mut self) {
+    pub(crate) fn nav_failed(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(b) = &mut self.nav_bench {
             // An unmeasured startup parent can be inaccessible while a requested
             // child is readable. Only an actual measured/alternate step fails a run.
@@ -159,14 +157,14 @@ impl App {
             b.failed = true;
             b.pending = None;
             b.steps.clear();
-            if let Ok(mut d) = self.diag.try_borrow_mut() {
+            if let Ok(mut d) = ctx.diag.try_borrow_mut() {
                 d.failure = Some("navigation benchmark folder failed".into());
             }
-            self.post_nav();
+            self.post_nav(ctx);
         }
     }
-    pub(super) fn nav_frame(&mut self, presented: Duration) {
-        if !self.gpu_finished || !self.first_list_frame {
+    pub(crate) fn nav_frame(&mut self, ctx: &mut PaneContext<'_>, presented: Duration) {
+        if !ctx.gpu_finished || !self.first_list_frame {
             return;
         }
         let Some(b) = &mut self.nav_bench else {
@@ -174,7 +172,7 @@ impl App {
         };
         if !b.started {
             b.started = true;
-            self.post_nav();
+            self.post_nav(ctx);
             return;
         }
         let ready = b
@@ -192,7 +190,7 @@ impl App {
                     .or_default()
                     .push(frame);
                 record(
-                    &self.diag,
+                    ctx.diag,
                     "nav_bench",
                     &[
                         ("folder", &sample.step.path.to_string_lossy()),
@@ -201,40 +199,42 @@ impl App {
                         ("from_cache", if cache { "true" } else { "false" }),
                         ("data_ms", &format!("{data:.3}")),
                         ("frame_ms", &format!("{frame:.3}")),
-                        ("mode", if self.g.is_gpu() { "gpu" } else { "software" }),
+                        ("mode", if ctx.g.is_gpu() { "gpu" } else { "software" }),
                     ],
                 );
             }
         }
-        self.post_nav();
+        self.post_nav(ctx);
     }
     #[cfg(not(feature = "release"))]
-    pub(super) fn apply_test_hook(&mut self) {
+    pub(crate) fn apply_test_hook(&mut self, ctx: &mut PaneContext<'_>) {
+        if self
+            .test_hook
+            .as_mut()
+            .is_some_and(|h| std::mem::take(&mut h.open_menu))
+        {
+            self.toggle_menu(ctx);
+        }
         if let Some(hook) = &mut self.test_hook {
             if let Some(name) = hook.select.take() {
                 let wide: Vec<_> = name.encode_utf16().collect();
-                if let Some(listing) = &self.details.listing {
-                    if let Some(id) = crate::details::navigation::focus_name(
-                        listing,
-                        &self.details.indices,
-                        &wide,
-                    ) {
-                        self.details
+                if let Some(listing) = &self.model.listing {
+                    if let Some(id) =
+                        crate::pane::navigation::focus_name(listing, &self.model.indices, &wide)
+                    {
+                        self.model
                             .selection
-                            .click(&self.details.indices, id, false, false);
+                            .click(&self.model.indices, id, false, false);
                     }
                 }
             }
             if let Some(ms) = hook.refresh_after_ms.take() {
                 // SAFETY: opt-in one-shot Dev test timer, same F5 execution path.
-                unsafe {
-                    SetTimer(
-                        self.hwnd,
-                        TIMER_TEST_HOOK,
-                        ms.clamp(1, USER_TIMER_MAXIMUM as u64) as u32,
-                        None,
-                    );
-                }
+                platform::set_timer(
+                    ctx.hwnd,
+                    TIMER_TEST_HOOK,
+                    ms.clamp(1, USER_TIMER_MAXIMUM as u64) as u32,
+                );
             }
         }
     }
