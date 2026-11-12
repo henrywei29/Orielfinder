@@ -3,12 +3,17 @@
 
 mod crash;
 pub use crash::install as install_crash_hooks;
+pub mod browse;
 mod edit;
 pub mod instance;
+mod list_input;
+mod navigation;
 mod placement;
+mod shell;
 use crate::{
     command::{Command, KeyChord},
     demo::Demo,
+    details::{bench::Bench, Details},
     input,
 };
 
@@ -22,7 +27,9 @@ use oriel_core::{
     perf::{PerfWriter, ProcessClock},
     settings::Settings,
 };
-use oriel_render::{adapter_luid, spawn_gpu_init, DrawError, Frame, Gfx, GpuReceiver, WM_APP_GPU};
+use oriel_render::{
+    adapter_luid, spawn_gpu_init, DrawError, Frame, Gfx, GpuReceiver, TextEngine, WM_APP_GPU,
+};
 use std::{
     cell::RefCell,
     io,
@@ -129,6 +136,11 @@ fn record(diag: &SharedDiagnostics, event: &str, fields: &[(&str, &str)]) {
         d.event(event, fields);
     }
 }
+fn record_at(diag: &SharedDiagnostics, event: &str, time: Duration, fields: &[(&str, &str)]) {
+    if let Ok(mut d) = diag.try_borrow_mut() {
+        d.event_at(event, time, fields);
+    }
+}
 fn error(diag: &SharedDiagnostics, message: &str) {
     if let Ok(mut d) = diag.try_borrow_mut() {
         d.error(message);
@@ -143,6 +155,18 @@ struct App {
     diag: SharedDiagnostics,
     geometry: CaptionGeometry,
     ui: Demo,
+    details: Details,
+    navigation: crate::details::navigation::Navigation,
+    list_utf16: crate::details::typeahead::Utf16Input,
+    load: browse::StartupLoad,
+    text: Option<TextEngine>,
+    separator: String,
+    decimal: String,
+    shell: shell::Shell,
+    status: crate::details::status::StatusBar,
+    first_list_frame: bool,
+    bench: Option<Bench>,
+    bench_frame: bool,
     edit: Option<edit::EditHost>,
     initial_path: Vec<u16>,
     pending_path: Option<Vec<u16>>,
@@ -158,6 +182,8 @@ struct App {
     dirty: bool,
     closing: bool,
     first_frame: bool,
+    first_frame_at: Option<std::time::Instant>,
+    gpu_waiting: bool,
     first_gpu_frame: bool,
     exit_after_first_frame: bool,
     monitor: HMONITOR,
@@ -167,6 +193,7 @@ struct App {
     in_size_move: bool,
     window_slot: Arc<AtomicIsize>,
     gpu_rx: Option<GpuReceiver>,
+    gpu_finished: bool,
     retention_rx: Option<mpsc::Receiver<io::Result<()>>>,
     recovery_pending: bool,
     render_suspended: bool,
@@ -190,6 +217,9 @@ impl App {
             return;
         }
         self.dirty = false;
+        let frame_started = std::time::Instant::now();
+        let list_drawable = self.prepare_details();
+        let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
         let hover = self.hover;
         let pressed = self.pressed;
@@ -201,20 +231,39 @@ impl App {
         let inject = false;
         let dpi = self.g.dpi();
         let display_list = self.ui.display_list();
+        let prep_cpu = frame_started.elapsed();
+        let details = &self.details;
+        let status = &self.status;
+        let list_focus = self.ui.input.focused == Some(self.ui.content)
+            && self.ui.input.active
+            && self.ui.input.keyboard_cues;
+        let active = self.ui.input.active;
         match self.g.draw(
             |frame| {
                 paint_caption(frame, geometry, hover, pressed, zoomed, dpi);
                 frame.display_list(&display_list);
+                details.draw(frame, list_focus, active);
+                status.draw(frame);
             },
             inject,
         ) {
             Ok(()) => {
+                let presented = self
+                    .diag
+                    .try_borrow()
+                    .map_or(Duration::ZERO, |d| d.clock.elapsed());
                 if self.g.is_gpu() {
                     self.recovery_pending = false;
                 }
+                if self.g.upload_deferred() && !self.frame_driven() {
+                    // Icon uploads are capped per frame; finish them next frame
+                    // (an active animation already schedules that frame).
+                    invalidate(self.hwnd);
+                }
                 if !self.first_frame {
                     self.first_frame = true;
-                    record(&self.diag, "first_frame", &[]);
+                    self.first_frame_at = Some(std::time::Instant::now());
+                    record_at(&self.diag, "first_frame", presented, &[]);
                     // SAFETY: deferred creation keeps EDIT/IME/font DLLs off first_frame.
                     unsafe {
                         let _ = PostMessageW(self.hwnd, WM_CREATE_EDIT, WPARAM(0), LPARAM(0));
@@ -223,10 +272,18 @@ impl App {
                 if self.g.is_gpu() && !self.first_gpu_frame {
                     self.first_gpu_frame = true;
                     record(&self.diag, "first_gpu_frame", &[]);
-                    if self.exit_after_first_frame {
-                        post_close(self.hwnd);
-                    }
                 }
+                self.list_frame_finished(
+                    list_drawable,
+                    crate::details::bench::Sample {
+                        cpu: prep_cpu + self.g.submission_cpu,
+                        prepare: prepare_cpu,
+                        draw: self.g.submission_cpu,
+                        layouts_created: self.details.layouts_created,
+                    },
+                    frame_started,
+                    presented,
+                );
             }
             Err(failure) => {
                 if self.first_frame {
@@ -305,6 +362,7 @@ impl App {
                         |f| {
                             paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
                             f.display_list(&display_list);
+                            self.details.draw(f, false, self.ui.input.active);
                         },
                         false,
                     )
@@ -325,6 +383,7 @@ impl App {
             return;
         };
         self.gpu_rx = None;
+        self.gpu_finished = true;
         let result = result.and_then(|gpu| self.g.upgrade(gpu));
         match result {
             Ok(()) => {
@@ -345,9 +404,6 @@ impl App {
                 );
                 record(&self.diag, "gpu_unavailable", &[]);
                 self.dirty = true;
-                if self.exit_after_first_frame {
-                    post_close(self.hwnd);
-                }
             }
         }
     }
@@ -408,6 +464,18 @@ fn relayout(app: &mut App) {
         (app.geometry.width, app.geometry.height),
         app.g.dpi() as u32,
     );
+    if let Some(r) = app.ui.rects.get(app.ui.content) {
+        app.details.layout(
+            [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32],
+            app.g.dpi() as u32,
+        );
+    }
+    if let Some(r) = app.ui.rects.get(app.ui.status) {
+        app.status.layout(
+            [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32],
+            app.g.dpi() as u32,
+        );
+    }
 }
 fn update_edit_layout() {
     let snapshot = with_app(|a| {
@@ -442,7 +510,8 @@ fn sync_focus(select_all: bool) {
 }
 fn set_active(active: bool) {
     with_app(|a| {
-        let dirty = a.ui.input.active != active && a.ui.input.keyboard_cues;
+        let dirty = a.ui.input.active != active
+            && (a.ui.input.keyboard_cues || !a.details.selection.selected.is_empty());
         a.ui.input.active = active;
         changed(a, dirty);
     });
@@ -461,6 +530,7 @@ fn execute(command: Command) {
         let edit = with_app(|a| a.edit.as_ref().map(|e| e.hwnd)).flatten();
         if let Some(edit) = edit {
             execute(Command::NavigatePath(edit::text(edit)));
+            execute(Command::FocusContent);
         }
         return;
     }
@@ -471,6 +541,10 @@ fn execute(command: Command) {
     with_app(|a| {
         if focus {
             let dirty = a.ui.execute_focus(&command);
+            if a.ui.input.focused != Some(a.ui.content) {
+                a.details.typeahead.clear();
+                a.list_utf16 = Default::default();
+            }
             changed(a, dirty);
         } else {
             if let Ok(mut d) = a.diag.try_borrow_mut() {
@@ -478,8 +552,14 @@ fn execute(command: Command) {
                     d.error(&format!("command log: {e}"));
                 }
             }
-            if matches!(command, Command::NavigatePath(_)) {
-                record(&a.diag, "navigate_requested", &[]);
+            match &command {
+                Command::NavigatePath(input) => {
+                    record(&a.diag, "navigate_requested", &[]);
+                    a.navigate_input(input);
+                }
+                Command::ToggleHidden => a.toggle_hidden(),
+                Command::ToggleExtensions => a.toggle_extensions(),
+                _ => {}
             }
         }
     });
@@ -524,23 +604,26 @@ fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
         });
         return true;
     }
-    let command = with_app(|a| {
-        let command = a.ui.command(chord);
+    let decision = with_app(|a| {
+        let handled = a.browse_key(chord);
+        let command = if handled { None } else { a.ui.command(chord) };
         a.suppressed_char.key_down(
             hwnd.0 as usize,
             msg == WM_SYSKEYDOWN,
             (lp.0 as u32) & 0x01FF0000,
             chord,
-            command.is_some(),
+            handled || command.is_some(),
         );
-        command
-    })
-    .flatten();
+        (handled, command)
+    });
+    let Some((handled, command)) = decision else {
+        return false;
+    };
     if let Some(command) = command {
         execute(command);
         true
     } else {
-        false
+        handled
     }
 }
 fn suppress_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
@@ -720,6 +803,7 @@ fn save_placement(hwnd: HWND) {
     match placement::capture(hwnd) {
         Ok(p) => {
             with_app(|a| {
+                a.store_browse_settings();
                 a.settings.set_placement(p);
                 match a.settings.save(&a.paths.settings()) {
                     Ok(()) => record(&a.diag, "settings_saved", &[]),
@@ -1070,11 +1154,44 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             create_edit();
             return LRESULT(0);
         }
+        shell::WM_SHELL => {
+            with_app(|a| a.poll_shell());
+            return LRESULT(0);
+        }
+        browse::WM_LOADED => {
+            with_app(|a| a.poll_folder());
+            return LRESULT(0);
+        }
+        browse::WM_BENCH => {
+            with_app(|a| a.bench_tick());
+            return LRESULT(0);
+        }
+        navigation::WM_PATH_DISPLAY => {
+            navigation::sync_path_display();
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let delta = ((wp.0 >> 16) as u16) as i16;
+            // MK_SHIFT is bit 2 in the low-word mouse key-state flags.
+            let horizontal = msg == WM_MOUSEHWHEEL || wp.0 & 0x0004 != 0;
+            with_app(|a| {
+                a.wheel(
+                    if msg == WM_MOUSEHWHEEL {
+                        delta.saturating_neg()
+                    } else {
+                        delta
+                    },
+                    horizontal,
+                )
+            });
+            return LRESULT(0);
+        }
         WM_MOUSEMOVE => {
             let point = screen_point(lp);
             let track = with_app(|a| {
                 let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
-                let dirty = a.ui.input.hover(hit);
+                let dirty =
+                    a.ui.input.hover(hit) | a.details.pointer_move(point.x as f32, point.y as f32);
                 changed(a, dirty);
                 !std::mem::replace(&mut a.tracking_client, true)
             })
@@ -1101,18 +1218,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MOUSELEAVE => {
             with_app(|a| {
                 a.tracking_client = false;
-                let dirty = a.ui.input.hover(None);
+                let dirty = a.ui.input.hover(None) | a.details.hover.take().is_some();
                 changed(a, dirty);
             });
             return LRESULT(0);
         }
-        WM_LBUTTONDOWN => {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let point = screen_point(lp);
+            // The pre-existing class emits a native second-press notification.
+            // Normalize it only in the list body; toolbar/header behavior stays.
+            if msg == WM_LBUTTONDBLCLK
+                && !with_app(|a| a.details.in_body(point.x as f32, point.y as f32)).unwrap_or(false)
+            {
+                return default_proc(hwnd, msg, wp, lp);
+            }
             let capture = with_app(|a| {
                 let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
                 let dirty = a.ui.input.press(&a.ui.tree, hit);
-                changed(a, dirty);
-                a.ui.input.pressed.is_some()
+                let details_capture = a.details.pointer_down(point.x as f32, point.y as f32);
+                a.list_press(point, wp.0);
+                changed(a, dirty || hit == Some(a.ui.content));
+                details_capture || a.ui.input.pressed.is_some()
             })
             .unwrap_or(false);
             sync_focus(false);
@@ -1129,6 +1255,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let command = with_app(|a| {
                 let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
                 let dirty = a.ui.input.pressed.is_some();
+                a.details.release();
                 let activated = a.ui.input.release(hit);
                 changed(a, dirty);
                 activated.and_then(|id| a.ui.button_command(id))
@@ -1148,6 +1275,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_CAPTURECHANGED => {
             with_app(|a| {
                 let dirty = a.ui.input.cancel_press();
+                a.details.release();
                 changed(a, dirty);
             });
             return LRESULT(0);
@@ -1162,6 +1290,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
+        WM_CHAR if with_app(|a| a.list_character(wp.0)).unwrap_or(false) => return LRESULT(0),
+        WM_CONTEXTMENU
+            if lp.0 == -1
+                && with_app(|a| a.ui.input.focused == Some(a.ui.content)).unwrap_or(false) =>
+        {
+            return LRESULT(0)
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             // SAFETY: balanced paint validation on our UI thread; Gfx manages its own DC.
@@ -1275,6 +1410,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             post_close(hwnd);
             return LRESULT(0);
         }
+        WM_TIMER if wp.0 == browse::TIMER_SCROLL => {
+            with_app(|a| a.scroll_tick());
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == browse::TIMER_BENCH => {
+            with_app(|a| a.bench_tick());
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == browse::TIMER_GPU_CAP => {
+            with_app(|a| a.start_gpu_if_ready());
+            return LRESULT(0);
+        }
         WM_CLOSE => {
             with_app(|a| {
                 if !a.closing {
@@ -1327,6 +1474,7 @@ pub fn run(
     diag: SharedDiagnostics,
     settings: Settings,
     paths: AppPaths,
+    load: browse::StartupLoad,
 ) -> io::Result<()> {
     // SAFETY: main UI thread, exactly one matching uninitialize on success.
     let ole = unsafe { OleInitialize(None) };
@@ -1348,7 +1496,7 @@ pub fn run(
             d.error(&format!("DPI diagnostic: {e}"));
         }
     }
-    let result = run_window(cli, diag.clone(), settings, paths).map_err(io::Error::other);
+    let result = run_window(cli, diag.clone(), settings, paths, load).map_err(io::Error::other);
     // SAFETY: run_window destroyed HWND and explicitly dropped graphics/state
     // on this same UI thread. No worker owns an STA object or is joined here.
     if ole.is_ok() {
@@ -1369,6 +1517,7 @@ fn run_window(
     diag: SharedDiagnostics,
     settings: Settings,
     paths: AppPaths,
+    load: browse::StartupLoad,
 ) -> Result<()> {
     let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
     let restored = placement::restore(settings.placement());
@@ -1457,29 +1606,43 @@ fn run_window(
             )
         };
         record(&diag, "software_ready", &[]);
-        let window_slot = Arc::new(AtomicIsize::new(hwnd.0 as isize));
+        let window_slot = load.wake.window.clone();
+        window_slot.store(hwnd.0 as isize, Ordering::Release);
         let geometry = geometry(hwnd);
         let ui = Demo::new((geometry.width, geometry.height), g.dpi() as u32);
         record(&diag, "ui_ready", &[]);
-        let app = App {
+        let initial_path: Vec<u16> = load.path.as_os_str().encode_wide().collect();
+        let mut details = Details::new(browse::strings());
+        details.order = shell::sort_from_settings(&settings);
+        details.show_hidden = settings.bool_value("showHiddenFiles").unwrap_or(false);
+        details.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
+        let shell = shell::Shell::new(window_slot.clone());
+        let mut app = App {
             hwnd,
             g,
             diag: diag.clone(),
             geometry,
             ui,
+            details,
+            navigation: crate::details::navigation::Navigation::new(load.path.clone()),
+            list_utf16: Default::default(),
+            load,
+            text: None,
+            separator: browse::separator(),
+            decimal: browse::decimal(),
+            shell,
+            status: Default::default(),
+            first_list_frame: false,
+            bench: cli.scroll_bench.then(|| {
+                Bench::new(
+                    cli.scroll_frames.unwrap_or(600),
+                    cli.scroll_speed.unwrap_or(6000.0),
+                )
+            }),
+            bench_frame: false,
             edit: None,
-            initial_path: cli
-                .folder
-                .as_ref()
-                .map(|p| p.as_os_str().encode_wide().collect::<Vec<_>>())
-                .unwrap_or_default()
-                .into_iter()
-                .chain(Some(0))
-                .collect(),
-            pending_path: cli
-                .folder
-                .as_ref()
-                .map(|p| p.as_os_str().encode_wide().collect()),
+            initial_path: initial_path.iter().copied().chain(Some(0)).collect(),
+            pending_path: cli.folder.as_ref().map(|_| initial_path),
             pending_activate: false,
             listary_text: HWND::default(),
             listary_messages: Vec::new(),
@@ -1492,6 +1655,8 @@ fn run_window(
             dirty: true,
             closing: false,
             first_frame: false,
+            first_frame_at: None,
+            gpu_waiting: false,
             first_gpu_frame: false,
             exit_after_first_frame: cli.exit_after_first_frame,
             monitor,
@@ -1501,12 +1666,17 @@ fn run_window(
             in_size_move: false,
             window_slot,
             gpu_rx: None,
+            gpu_finished: false,
             retention_rx: None,
             recovery_pending: false,
             render_suspended: false,
             #[cfg(not(feature = "release"))]
             inject_loss: false,
         };
+        relayout(&mut app);
+        // Clear the coalescing flag before draining: this also receives results
+        // sent before HWND publication, when the callback could not post a wake.
+        app.poll_folder();
         APP.with(|cell| {
             if let Ok(mut state) = cell.try_borrow_mut() {
                 *state = Some(app);
@@ -1540,19 +1710,11 @@ fn run_window(
             }
         }
         with_app(|a| {
-            match spawn_gpu_init(a.monitor.0 as isize, a.window_slot.clone()) {
-                Ok(rx) => a.gpu_rx = Some(rx),
-                Err(e) => {
-                    error(&diag, &format!("gpu worker: {e}"));
-                    if a.exit_after_first_frame {
-                        post_close(hwnd);
-                    }
-                }
-            }
+            a.start_gpu_if_ready();
             start_retention(a);
         });
         // SAFETY: no state borrow is held across activation and focus re-entrancy.
-        if !cli.exit_after_first_frame && cli.exit_after_ms.is_none() {
+        if !cli.exit_after_first_frame && cli.exit_after_ms.is_none() && !cli.scroll_bench {
             // SAFETY: normal interactive launch only; automated startup/exit runs
             // remain unactivated and inject no input.
             unsafe {
@@ -1560,7 +1722,17 @@ fn run_window(
                 let _ = SetFocus(hwnd);
             }
         }
-        if let Some(delay) = cli.exit_after_ms {
+        if let Some(delay) = cli
+            .exit_after_ms
+            .or(cli.exit_after_first_frame.then_some(5000))
+            .map(|delay| {
+                if cli.exit_after_first_frame {
+                    delay.min(5000)
+                } else {
+                    delay
+                }
+            })
+        {
             if delay == 0 {
                 post_close(hwnd);
             } else {
@@ -1618,6 +1790,8 @@ fn run_window(
         app.window_slot.store(0, Ordering::Release);
         drop(app.gpu_rx.take());
         drop(app.retention_rx.take());
+        app.load.loader.cancel();
+        app.shell.shutdown();
         app.g.shutdown();
     }
     // SAFETY: all windows of the registered class have been destroyed.

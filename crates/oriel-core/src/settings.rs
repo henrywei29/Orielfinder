@@ -151,6 +151,20 @@ impl Settings {
             }
         }
     }
+    /// Flat typed values; a key holding another JSON type reads as absent and is
+    /// replaced on the next set. Unrelated and unknown keys are never touched.
+    pub fn bool_value(&self, key: &str) -> Option<bool> {
+        self.values.get(key)?.as_bool()
+    }
+    pub fn set_bool(&mut self, key: &str, value: bool) {
+        self.values.insert(key.into(), value.into());
+    }
+    pub fn string_value(&self, key: &str) -> Option<&str> {
+        self.values.get(key)?.as_str()
+    }
+    pub fn set_string(&mut self, key: &str, value: &str) {
+        self.values.insert(key.into(), value.into());
+    }
     pub fn save(&mut self, path: &Path) -> io::Result<()> {
         if !self.save_allowed {
             return Err(io::Error::new(

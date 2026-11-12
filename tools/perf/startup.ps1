@@ -1,6 +1,6 @@
-# Windows PowerShell 5.1. --exit-after-first-frame waits for the first GPU
-# frame (or a reported GPU failure), then posts WM_CLOSE through normal teardown.
-param([ValidateRange(1, 100)][int]$Count = 5)
+# Windows PowerShell 5.1. Waits for list/error presentation AND first GPU frame
+# (or reported software fallback), with a 5 s cap, then normal teardown.
+param([ValidateRange(1, 100)][int]$Count = 5, [string]$Folder)
 $ErrorActionPreference = 'Stop'
 $workspace = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Push-Location $workspace
@@ -23,6 +23,10 @@ try {
         $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
         $start.EnvironmentVariables['LOCALAPPDATA'] = Join-Path $workspace 'build/m1-localappdata'
         $start.Arguments = '--new-instance --out "{0}" --exit-after-first-frame' -f $out
+        if ($Folder) {
+            if ($Folder.Contains('"')) { throw 'Folder cannot contain a quote.' }
+            $start.Arguments += ' "{0}"' -f ($Folder -replace '(\\+)$', '$1$1')
+        }
         $process = [System.Diagnostics.Process]::Start($start)
         try {
             $created = $process.StartTime.ToUniversalTime()
@@ -52,6 +56,9 @@ try {
             $first = $records | Where-Object event -eq 'first_frame' | Select-Object -First 1
             $gpu = $records | Where-Object event -eq 'gpu_ready' | Select-Object -First 1
             $edit = $records | Where-Object event -eq 'edit_ready' | Select-Object -First 1
+            $data = $records | Where-Object event -eq 'list_data_ready' | Select-Object -First 1
+            $list = $records | Where-Object event -eq 'first_list_frame' | Select-Object -First 1
+            $memory = $records | Where-Object event -eq 'working_set' | Select-Object -First 1
             $shutdown = $records | Where-Object event -eq 'shutdown_done' | Select-Object -Last 1
             $close = $records | Where-Object event -eq 'close_requested' | Select-Object -First 1
             if (-not $first -or -not $shutdown -or -not $close) { throw "Run $run missing lifecycle events. Exit=$($process.ExitCode); evidence: $out" }
@@ -61,6 +68,9 @@ try {
                 FirstFrameMs = $first.t_ms
                 EditReadyMs = $(if ($edit) { $edit.t_ms } else { $null })
                 GpuReadyMs = $(if ($gpu) { $gpu.t_ms } else { $null })
+                ListDataReadyMs = $(if ($data) { $data.t_ms } else { $null })
+                FirstListFrameMs = $(if ($list) { $list.t_ms } else { $null })
+                WorkingSetMB = $(if ($memory) { [math]::Round([double]$memory.bytes / 1MB, 3) } else { $null })
                 ShutdownDoneMs = $shutdown.t_ms
                 CloseToExitMs = [math]::Round($lifetime - $close.t_ms, 3)
                 ObservedWaitMs = $(if ($closeObserved) { [math]::Round($closeObserved.Elapsed.TotalMilliseconds, 3) } else { $null })
@@ -77,7 +87,7 @@ try {
         if (($sorted.Count % 2) -eq 1) { return $sorted[$middle] }
         return ($sorted[$middle - 1] + $sorted[$middle]) / 2
     }
-    foreach ($name in 'FirstFrameMs', 'EditReadyMs', 'GpuReadyMs', 'ShutdownDoneMs', 'CloseToExitMs') {
+    foreach ($name in 'FirstFrameMs', 'EditReadyMs', 'GpuReadyMs', 'ListDataReadyMs', 'FirstListFrameMs', 'ShutdownDoneMs', 'CloseToExitMs') {
         $values = @($rows | ForEach-Object { $_.$name } | Where-Object { $null -ne $_ })
         [pscustomobject]@{
             Metric = $name
@@ -86,6 +96,13 @@ try {
             MaxMs = ($values | Measure-Object -Maximum).Maximum
         }
     }
+    $memoryValues = @($rows | ForEach-Object { $_.WorkingSetMB } | Where-Object { $null -ne $_ })
+    [pscustomobject]@{
+        Metric = 'WorkingSetMB'
+        MedianMB = Get-Median $memoryValues
+        MinMB = ($memoryValues | Measure-Object -Minimum).Minimum
+        MaxMB = ($memoryValues | Measure-Object -Maximum).Maximum
+    } | Format-List | Out-Host
     $rows | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'summary.json') -Encoding UTF8
     Write-Output "Evidence: $directory"
     Write-Output 'CloseToExitMs uses OS-observed process lifetime minus close_requested (same process-creation origin).'

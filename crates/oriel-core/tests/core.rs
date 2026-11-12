@@ -100,6 +100,70 @@ fn cli_preserves_non_unicode_windows_paths() {
 }
 
 #[test]
+fn scroll_bench_requires_evidence_and_accepts_bounded_frame_count() {
+    let cli = parse(&[
+        "--scroll-bench",
+        "D:\\folder",
+        "--out",
+        "D:\\perf.jsonl",
+        "--scroll-frames",
+        "10",
+    ])
+    .unwrap();
+    assert!(cli.scroll_bench);
+    assert_eq!(cli.folder, Some(PathBuf::from("D:\\folder")));
+    assert_eq!(cli.scroll_frames, Some(10));
+    for args in [
+        vec!["--scroll-bench"],
+        vec!["--scroll-bench", "D:\\folder"],
+        vec!["--scroll-frames", "10"],
+        vec![
+            "--scroll-bench",
+            "D:\\folder",
+            "--out",
+            "D:\\perf.jsonl",
+            "--exit-after-first-frame",
+        ],
+        vec![
+            "--scroll-bench",
+            "D:\\folder",
+            "--out",
+            "D:\\perf.jsonl",
+            "--scroll-frames",
+            "0",
+        ],
+    ] {
+        assert!(parse(&args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
+fn scroll_speed_is_positive_finite_and_requires_the_benchmark() {
+    let cli = parse(&[
+        "--scroll-bench",
+        "D:\\folder",
+        "--out",
+        "D:\\out.jsonl",
+        "--scroll-speed",
+        "60000",
+    ])
+    .unwrap();
+    assert_eq!(cli.scroll_speed, Some(60000.0));
+    for value in ["0", "-1", "NaN", "inf", "oops"] {
+        assert!(parse(&[
+            "--scroll-bench",
+            "D:\\folder",
+            "--out",
+            "D:\\out.jsonl",
+            "--scroll-speed",
+            value
+        ])
+        .is_err());
+    }
+    assert!(parse(&["--scroll-speed", "6000"]).is_err());
+}
+
+#[test]
 fn paths_are_identity_scoped_and_lazy() {
     let base = PathBuf::from("D:/not-created-by-this-test");
     let paths = AppPaths::from_local_app_data(&base);

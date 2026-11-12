@@ -1,10 +1,16 @@
 //! UI-thread graphics resources. WM_APP + 2 wakes the shell after deferred GPU creation.
 
+mod text;
+pub use text::{spawn_text_warmup, TextEngine, TextLayout, TextStyle};
+
 use std::sync::{
     atomic::{AtomicIsize, Ordering},
     mpsc, Arc,
 };
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 use windows::{
     core::*,
     Win32::{
@@ -22,6 +28,11 @@ use windows::{
 };
 
 pub const WM_APP_GPU: u32 = WM_APP + 2;
+/// Icon uploads per frame; a burst of arriving icons spreads over a few frames.
+pub const UPLOADS_PER_FRAME: u32 = 16;
+const MAX_CACHED_BITMAPS: usize = 1024;
+/// CPU pixel-buffer address -> (buffer kept alive so the address stays unique, bitmap).
+type BitmapCache = RefCell<HashMap<usize, (Arc<[u8]>, ID2D1Bitmap1)>>;
 
 /// Coordinates, corner radii and font sizes are DIPs. Targets use SetDpi;
 /// UI layout converts its rounded physical-pixel edges back to DIPs once.
@@ -210,8 +221,15 @@ pub struct Gfx {
     format: Option<IDWriteTextFormat>,
     placeholder: Option<Placeholder>,
     text_cache: RefCell<HashMap<(String, u32), Placeholder>>,
+    /// Device-bound icon bitmaps keyed by their CPU pixel buffer; the Arc keeps the
+    /// key address alive. Dropped before every target/device change.
+    bitmaps: BitmapCache,
+    uploads_left: Cell<u32>,
+    upload_deferred: Cell<bool>,
     pub adapter_name: String,
     pub adapter_luid: [u32; 2],
+    /// CPU elapsed inside draw through EndDraw, before the vsync wait in Present.
+    pub submission_cpu: std::time::Duration,
 }
 
 #[derive(Debug)]
@@ -364,8 +382,12 @@ impl Gfx {
             format: Some(format),
             placeholder: Some(placeholder),
             text_cache: RefCell::new(HashMap::new()),
+            bitmaps: RefCell::new(HashMap::new()),
+            uploads_left: Cell::new(UPLOADS_PER_FRAME),
+            upload_deferred: Cell::new(false),
             adapter_name: "software".into(),
             adapter_luid: [0, 0],
+            submission_cpu: std::time::Duration::ZERO,
         })
     }
 
@@ -385,7 +407,13 @@ impl Gfx {
         }
     }
 
+    /// True when the last frame skipped an icon upload because of the per-frame
+    /// budget; the caller schedules one more frame instead of rendering continuously.
+    pub fn upload_deferred(&self) -> bool {
+        self.upload_deferred.get()
+    }
     pub fn upgrade(&mut self, gpu: GpuDevice) -> Result<()> {
+        self.bitmaps.get_mut().clear();
         self.resources.release();
         let result = self.build_gpu(gpu);
         if result.is_err() {
@@ -504,6 +532,7 @@ impl Gfx {
 
     /// A single bounded rebuild attempt, then WARP; failure restores software.
     pub fn recover(&mut self, monitor: HMONITOR) -> Result<()> {
+        self.bitmaps.get_mut().clear();
         self.resources.release();
         let result = create_device(monitor, false).and_then(|gpu| self.build_gpu(gpu));
         if result.is_ok() {
@@ -533,6 +562,7 @@ impl Gfx {
         paint: impl FnOnce(&Frame<'_>),
         _inject_loss: bool,
     ) -> std::result::Result<(), DrawError> {
+        let started = std::time::Instant::now();
         let fail = |source, error| DrawError { source, error };
         let dc = self
             .resources
@@ -573,12 +603,24 @@ impl Gfx {
             dc.BeginDraw();
             dc.Clear(Some(&rgb(0xFFFFFF)));
         }
+        self.uploads_left.set(UPLOADS_PER_FRAME);
+        self.upload_deferred.set(false);
+        {
+            let mut bitmaps = self.bitmaps.borrow_mut();
+            if bitmaps.len() > MAX_CACHED_BITMAPS {
+                // Rare: re-upload lazily from CPU pixels instead of tracking LRU order.
+                bitmaps.clear();
+            }
+        }
         paint(&Frame {
             dc,
             brush,
             placeholder,
             format: self.format.as_ref(),
             text_cache: &self.text_cache,
+            bitmaps: &self.bitmaps,
+            uploads_left: &self.uploads_left,
+            upload_deferred: &self.upload_deferred,
         });
         // SAFETY: balanced BeginDraw/EndDraw; release acquired DC even on failure.
         let end = unsafe {
@@ -589,6 +631,7 @@ impl Gfx {
             result
         };
         end.map_err(|e| fail("end_draw", e))?;
+        self.submission_cpu = started.elapsed();
         if let Some(swap) = &self.resources.swap {
             #[cfg(not(feature = "release"))]
             if _inject_loss {
@@ -608,6 +651,7 @@ impl Gfx {
         self.release();
     }
     fn release(&mut self) {
+        self.bitmaps.get_mut().clear();
         self.resources.release();
         drop(self.placeholder.take());
         self.text_cache.get_mut().clear();
@@ -674,8 +718,109 @@ pub struct Frame<'a> {
     placeholder: &'a Placeholder,
     format: Option<&'a IDWriteTextFormat>,
     text_cache: &'a RefCell<HashMap<(String, u32), Placeholder>>,
+    bitmaps: &'a BitmapCache,
+    uploads_left: &'a Cell<u32>,
+    upload_deferred: &'a Cell<bool>,
 }
 impl Frame<'_> {
+    /// Draws a top-down premultiplied BGRA image into `r` (DIP). Returns false
+    /// when it is not on the device yet and this frame's upload budget is spent.
+    pub fn bitmap(
+        &self,
+        r: [f32; 4],
+        width: u32,
+        height: u32,
+        stride: u32,
+        pixels: &Arc<[u8]>,
+        opacity: f32,
+    ) -> bool {
+        let key = Arc::as_ptr(pixels) as *const u8 as usize;
+        let Ok(mut cache) = self.bitmaps.try_borrow_mut() else {
+            return false;
+        };
+        if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(key) {
+            let needed =
+                u64::from(stride) * u64::from(height.saturating_sub(1)) + u64::from(width) * 4;
+            if width == 0 || height == 0 || stride < width * 4 || (pixels.len() as u64) < needed {
+                return false;
+            }
+            if self.uploads_left.get() == 0 {
+                self.upload_deferred.set(true);
+                return false;
+            }
+            self.uploads_left.set(self.uploads_left.get() - 1);
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                colorContext: std::mem::ManuallyDrop::new(None),
+            };
+            // SAFETY: the validated CPU buffer outlives this synchronous copy; the
+            // bitmap belongs to this UI-thread context and is dropped with it.
+            let created = unsafe {
+                self.dc.CreateBitmap(
+                    D2D_SIZE_U { width, height },
+                    Some(pixels.as_ptr().cast()),
+                    stride,
+                    &props,
+                )
+            };
+            match created {
+                Ok(bitmap) => {
+                    slot.insert((pixels.clone(), bitmap));
+                }
+                Err(_) => return false,
+            }
+        }
+        let Some((_, bitmap)) = cache.get(&key) else {
+            return false;
+        };
+        // SAFETY: cached bitmap was created on this same device context.
+        unsafe {
+            self.dc.DrawBitmap(
+                bitmap,
+                Some(&rect(r)),
+                opacity,
+                D2D1_INTERPOLATION_MODE_LINEAR,
+                None,
+                None,
+            );
+        }
+        true
+    }
+    pub fn clip(&self, r: [f32; 4]) {
+        // SAFETY: balanced by unclip within this borrowed UI-thread frame.
+        unsafe {
+            self.dc
+                .PushAxisAlignedClip(&rect(r), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+    }
+    pub fn unclip(&self) {
+        // SAFETY: caller balances each clip in the same synchronous draw.
+        unsafe {
+            self.dc.PopAxisAlignedClip();
+        }
+    }
+    pub fn text_layout(&self, layout: &TextLayout, r: [f32; 4], color: u32, opacity: f32) {
+        // SAFETY: device-independent layout and UI-thread resources live through
+        // the draw. Layout width, no-wrap and ellipsis bound each cell; the view
+        // supplies one body/header clip instead of pushing a clip for every cell.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            self.brush.SetOpacity(opacity);
+            self.dc.DrawTextLayout(
+                D2D_POINT_2F { x: r[0], y: r[1] },
+                &layout.0,
+                self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            );
+            self.brush.SetOpacity(1.0);
+        }
+    }
     pub fn display_list(&self, list: &DisplayList) {
         for command in &list.0 {
             match command {

@@ -133,6 +133,38 @@ fn settings_round_trip_preserves_unknown_keys_and_migrates() {
 }
 
 #[test]
+fn browse_settings_round_trip_with_unknown_keys_and_wrong_types() {
+    let dir = temp();
+    let file = dir.join("settings.json");
+    fs::write(
+        &file,
+        r#"{"future":{"keep":true},"showHiddenFiles":"yes","lastFolder":7}"#,
+    )
+    .unwrap();
+    let (mut settings, _) = Settings::load(&file).unwrap();
+    // Wrong JSON types read as absent instead of failing startup.
+    assert_eq!(settings.bool_value("showHiddenFiles"), None);
+    assert_eq!(settings.string_value("lastFolder"), None);
+    settings.set_bool("showHiddenFiles", true);
+    settings.set_bool("showFileExtensions", false);
+    settings.set_string("lastFolder", "D:\\资料\\子文件夹");
+    settings.set_string("detailsSortColumn", "Size");
+    settings.set_bool("detailsSortAscending", false);
+    settings.save(&file).unwrap();
+    let (loaded, _) = Settings::load(&file).unwrap();
+    assert_eq!(loaded.bool_value("showHiddenFiles"), Some(true));
+    assert_eq!(loaded.bool_value("showFileExtensions"), Some(false));
+    assert_eq!(
+        loaded.string_value("lastFolder"),
+        Some("D:\\资料\\子文件夹")
+    );
+    assert_eq!(loaded.string_value("detailsSortColumn"), Some("Size"));
+    assert_eq!(loaded.bool_value("detailsSortAscending"), Some(false));
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(value["future"]["keep"], true);
+}
+
+#[test]
 fn corrupt_settings_are_preserved_and_missing_settings_are_lazy() {
     let dir = temp();
     let file = dir.join("settings.json");

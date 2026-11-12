@@ -5,6 +5,50 @@ use std::{
     process::{Child, Command},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+struct BoundedChild(Child);
+impl BoundedChild {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+    fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(status) = self.0.try_wait()? {
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                self.0.kill()?; // Only this test's own child, after its normal exit deadline.
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "GUI test child exceeded 20 s",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+impl Drop for BoundedChild {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        if let Some(hwnd) = window_for(self.0.id()) {
+            // SAFETY: normal close of this guard's own subprocess only.
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if self.0.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = self.0.kill(); // Panic/timeout cleanup cannot orphan a hung test child.
+    }
+}
 use windows::{
     core::*,
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
@@ -22,14 +66,16 @@ fn temp(label: &str) -> PathBuf {
     fs::create_dir_all(&dir).unwrap();
     dir
 }
-fn launch(base: &std::path::Path, extra: &[&str]) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
-        .env("LOCALAPPDATA", base)
-        .arg("--out")
-        .arg(base.join("perf.jsonl"))
-        .args(extra)
-        .spawn()
-        .unwrap()
+fn launch(base: &std::path::Path, extra: &[&str]) -> BoundedChild {
+    BoundedChild(
+        Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+            .env("LOCALAPPDATA", base)
+            .arg("--out")
+            .arg(base.join("perf.jsonl"))
+            .args(extra)
+            .spawn()
+            .unwrap(),
+    )
 }
 fn window_for(pid: u32) -> Option<HWND> {
     let class = HSTRING::from(CURRENT.window_class);

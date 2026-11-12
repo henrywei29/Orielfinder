@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::PathBuf,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -13,26 +13,150 @@ fn run_prepared<T>(
     extra: &[&str],
     prepare: impl FnOnce(&PathBuf) -> T,
 ) -> (Output, PathBuf, Duration) {
+    // Parallel tests can read the same 100 ns clock value: add a per-process counter.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "app-{}-{}",
+        "app-{}-{}-{}",
         std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos()
     ));
     fs::create_dir_all(&base).unwrap();
+    let folder = base.join("folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("中文 😀.txt"), b"text").unwrap();
     let _fixture = prepare(&base);
     let started = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"));
+    command
         .env("LOCALAPPDATA", &base)
         .arg("--new-instance")
         .args(["--out"])
-        .arg(base.join("startup.jsonl"))
-        .args(extra)
-        .output()
+        .arg(base.join("startup.jsonl"));
+    if extra.contains(&"--scroll-bench") {
+        command.args(["--scroll-bench"]).arg(&folder);
+        command.args(extra.iter().filter(|&&arg| arg != "--scroll-bench"));
+    } else {
+        command.arg(&folder).args(extra);
+    }
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    // Every GUI subprocess is isolated above and bounded, including crash tests.
+    // A failed/hung test must never leave cargo waiting on output indefinitely.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill(); // Only this test's own explicitly spawned child.
+            panic!(
+                "GUI test exceeded 20 s; PID {}; evidence: {}",
+                child.id(),
+                base.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let output = child.wait_with_output().unwrap();
     (output, base, started.elapsed())
+}
+
+#[test]
+fn startup_path_edit_application_does_not_reload_the_current_folder() {
+    let (output, base, _) = run(&["--exit-after-first-frame"]);
+    assert!(output.status.success());
+    let perf = fs::read_to_string(base.join("startup.jsonl")).unwrap();
+    assert!(
+        perf.contains("\"event\":\"forwarded_path_applied\""),
+        "{perf}"
+    );
+    assert_eq!(
+        perf.matches("\"event\":\"folder_load_requested\"").count(),
+        1,
+        "{perf}"
+    );
+    assert_eq!(
+        perf.matches("\"event\":\"list_data_ready\"").count(),
+        1,
+        "{perf}"
+    );
+}
+
+#[test]
+fn ready_listing_is_presented_in_the_software_first_frame_before_gpu_init() {
+    let (output, base, _) = run(&["--exit-after-first-frame"]);
+    assert!(output.status.success());
+    let perf = fs::read_to_string(base.join("startup.jsonl")).unwrap();
+    let stamp = |event: &str| {
+        let line = perf
+            .lines()
+            .find(|line| line.contains(&format!("\"event\":\"{event}\"")))
+            .unwrap_or_else(|| panic!("missing {event}: {perf}"));
+        line.split("\"t_ms\":")
+            .nth(1)
+            .unwrap()
+            .split([',', '}'])
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    assert!(
+        stamp("list_data_ready") < stamp("first_frame"),
+        "local fixture was not ready: {perf}"
+    );
+    assert_eq!(
+        stamp("first_frame"),
+        stamp("first_list_frame"),
+        "listing missed the first paint: {perf}"
+    );
+    assert!(
+        stamp("first_list_frame") <= stamp("gpu_init_started"),
+        "{perf}"
+    );
+}
+
+#[test]
+fn auto_exit_waits_for_list_and_gpu_frame_or_reported_failure() {
+    let (output, base, _) = run(&["--exit-after-first-frame"]);
+    assert!(output.status.success());
+    let perf = fs::read_to_string(base.join("startup.jsonl")).unwrap();
+    let list = perf.find("\"event\":\"first_list_frame\"").unwrap();
+    let gpu = perf
+        .find("\"event\":\"first_gpu_frame\"")
+        .or_else(|| perf.find("\"event\":\"gpu_unavailable\""))
+        .unwrap_or_else(|| panic!("closed before GPU completion: {perf}"));
+    let close = perf.find("\"event\":\"close_requested\"").unwrap();
+    assert!(list < close && gpu < close, "{perf}");
+}
+
+#[test]
+fn scroll_bench_waits_for_gpu_and_emits_exactly_one_completed_report() {
+    let (output, base, elapsed) = run(&["--scroll-bench", "--scroll-frames", "4"]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(elapsed < Duration::from_secs(20));
+    let perf = fs::read_to_string(base.join("startup.jsonl")).unwrap();
+    assert_eq!(
+        perf.matches("\"event\":\"scroll_bench\"").count(),
+        1,
+        "{perf}"
+    );
+    assert!(perf.contains("\"frames\":\"4\""), "{perf}");
+    let gpu = perf
+        .find("\"event\":\"gpu_ready\"")
+        .or_else(|| perf.find("\"event\":\"gpu_unavailable\""))
+        .unwrap();
+    let started = perf.find("\"event\":\"scroll_bench_started\"").unwrap();
+    let report = perf.find("\"event\":\"scroll_bench\"").unwrap();
+    assert!(gpu < started && started < report, "{perf}");
+    assert!(
+        report < perf.find("\"event\":\"close_requested\"").unwrap(),
+        "{perf}"
+    );
 }
 
 #[test]
@@ -150,19 +274,14 @@ fn exit_after_ms_waits_and_first_frame_option_is_accepted() {
     assert!(output.status.success());
     let perf = fs::read_to_string(base.join("startup.jsonl")).unwrap();
     let mut previous = 0;
-    let gpu_event = if perf.contains("\"event\":\"gpu_unavailable\"") {
-        "gpu_unavailable"
-    } else {
-        "first_gpu_frame"
-    };
     for event in [
         "process_start",
         "main_entered",
         "window_created",
         "ui_ready",
         "first_frame",
-        "edit_ready",
-        gpu_event,
+        "first_list_frame",
+        "working_set",
         "close_requested",
         "shutdown_done",
     ] {
@@ -172,7 +291,16 @@ fn exit_after_ms_waits_and_first_frame_option_is_accepted() {
         assert!(position >= previous, "out-of-order {event}: {perf}");
         previous = position;
     }
-    if gpu_event == "first_gpu_frame" {
+    // Enumeration races window creation and may finish before first_frame/EDIT.
+    assert!(
+        perf.find("\"event\":\"folder_load_requested\"").unwrap()
+            < perf.find("\"event\":\"window_created\"").unwrap()
+    );
+    assert!(
+        perf.find("\"event\":\"list_data_ready\"").unwrap()
+            < perf.find("\"event\":\"first_list_frame\"").unwrap()
+    );
+    if perf.contains("\"event\":\"first_gpu_frame\"") {
         assert!(
             perf.find("\"event\":\"gpu_ready\"").unwrap()
                 < perf.find("\"event\":\"first_gpu_frame\"").unwrap()

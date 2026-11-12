@@ -10,10 +10,12 @@ release = ["oriel-core/release", "oriel-render/release"]
 [dependencies]
 oriel-core.workspace = true
 oriel-render.workspace = true
+oriel-fs = { path = "../oriel-fs" }
+oriel-shell = { path = "../oriel-shell" }
 
 [dependencies.windows]
 workspace = true
-features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_Security", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"]
+features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Time", "Win32_System_ProcessStatus", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_Security", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"]
 
 [lints]
 workspace = true

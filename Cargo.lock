@@ -19,6 +19,7 @@ name = "oriel-app"
 version = "0.1.0"
 dependencies = [
  "oriel-core",
+ "oriel-fs",
  "oriel-render",
  "oriel-ui",
  "windows",
@@ -70,7 +71,9 @@ name = "oriel-ui"
 version = "0.1.0"
 dependencies = [
  "oriel-core",
+ "oriel-fs",
  "oriel-render",
+ "oriel-shell",
  "windows",
 ]
 

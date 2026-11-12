@@ -1,0 +1,222 @@
+//! Icon bookkeeping for the visible rows; pure (no Shell calls). The window sends
+//! the planned batch to `IconService` and feeds results back with `accept`.
+//!
+//! Keys: extension icons use small indices, the folder icon `FOLDER_KEY`, per-file
+//! icons `FILE_KEY | entry index`. Extension/folder icons depend only on the pixel
+//! size, so they survive navigation; per-file icons belong to one listing.
+use oriel_fs::Entry;
+use oriel_shell::{IconBitmap, IconPriority, IconRequest, IconSize, IconSource};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    path::Path,
+};
+
+pub const FILE_KEY: u64 = 1 << 63;
+pub const FOLDER_KEY: u64 = 1 << 62;
+/// Rows above and below the viewport requested at prefetch priority.
+pub const PREFETCH_ROWS: usize = 24;
+
+enum Slot {
+    Ready(IconBitmap),
+    Failed,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Want {
+    Extension(String),
+    Folder,
+    PerFile,
+}
+pub fn want(entry: &Entry) -> Want {
+    let ext = String::from_utf16_lossy(entry.extension()).to_lowercase();
+    if oriel_shell::requires_per_file(&ext, entry.attributes, false) {
+        Want::PerFile
+    } else if entry.is_dir() {
+        Want::Folder
+    } else {
+        Want::Extension(ext)
+    }
+}
+
+pub struct IconStore {
+    pub generation: u64,
+    size: IconSize,
+    /// First generation of the current pixel size; older ext/folder results are stale.
+    size_since: u64,
+    ext_keys: HashMap<String, u64>,
+    ext: HashMap<u64, Slot>,
+    folder: Option<Slot>,
+    files: HashMap<u32, Slot>,
+    generic: [Option<IconBitmap>; 2],
+    last: Vec<u64>,
+}
+impl Default for IconStore {
+    fn default() -> Self {
+        Self {
+            generation: 1,
+            size: IconSize::new(16),
+            size_since: 1,
+            ext_keys: HashMap::new(),
+            ext: HashMap::new(),
+            folder: None,
+            files: HashMap::new(),
+            generic: [None, None],
+            last: Vec::new(),
+        }
+    }
+}
+impl IconStore {
+    pub fn size(&self) -> IconSize {
+        self.size
+    }
+    /// A new listing: per-file icons and the pending batch are dropped.
+    pub fn new_listing(&mut self) {
+        self.generation += 1;
+        self.files.clear();
+        self.last.clear();
+    }
+    /// DPI change: everything is re-requested at the new pixel size.
+    pub fn set_size(&mut self, size: IconSize) -> bool {
+        if size == self.size {
+            return false;
+        }
+        self.size = size;
+        self.generation += 1;
+        self.size_since = self.generation;
+        self.ext.clear();
+        self.folder = None;
+        self.files.clear();
+        self.generic = [None, None];
+        self.last.clear();
+        true
+    }
+    pub fn generic_missing(&self) -> [bool; 2] {
+        [self.generic[0].is_none(), self.generic[1].is_none()]
+    }
+    /// Index 0 = file, 1 = folder.
+    pub fn set_generic(&mut self, folder: bool, bitmap: IconBitmap) {
+        self.generic[usize::from(folder)] = Some(bitmap);
+    }
+    fn ext_key(&mut self, ext: &str) -> u64 {
+        if let Some(&key) = self.ext_keys.get(ext) {
+            return key;
+        }
+        let key = self.ext_keys.len() as u64;
+        self.ext_keys.insert(ext.to_owned(), key);
+        key
+    }
+    /// The batch for `visible` (+ prefetch margin), or None when it equals the last
+    /// one sent (batches replace pending work, so each must list every row still needed).
+    pub fn plan(
+        &mut self,
+        entries: &[Entry],
+        view: &[u32],
+        visible: Range<usize>,
+        folder: &Path,
+    ) -> Option<Vec<IconRequest>> {
+        let end = visible.end.min(view.len());
+        let start = visible.start.min(end);
+        let before = start.saturating_sub(PREFETCH_ROWS)..start;
+        let after = end..end.saturating_add(PREFETCH_ROWS).min(view.len());
+        let positions = (start..end)
+            .map(|p| (p, IconPriority::Visible))
+            .chain(before.rev().map(|p| (p, IconPriority::Prefetch)))
+            .chain(after.map(|p| (p, IconPriority::Prefetch)));
+        let mut keys = Vec::new();
+        let mut seen = HashSet::new();
+        let mut batch = Vec::new();
+        let mut push = |key: u64, source: IconSource, priority: IconPriority| {
+            if seen.insert(key) {
+                keys.push(key);
+                batch.push(IconRequest {
+                    key,
+                    source,
+                    priority,
+                });
+            }
+        };
+        for (position, priority) in positions {
+            let Some(entry) = view.get(position).and_then(|&id| entries.get(id as usize)) else {
+                continue;
+            };
+            let id = view[position];
+            // Type icon: the row's icon, or the placeholder of a per-file row.
+            if entry.is_dir() {
+                if self.folder.is_none() {
+                    push(FOLDER_KEY, IconSource::Folder, priority);
+                }
+            } else {
+                let ext = String::from_utf16_lossy(entry.extension()).to_lowercase();
+                let key = self.ext_key(&ext);
+                if !self.ext.contains_key(&key) {
+                    push(key, IconSource::Extension(ext), priority);
+                }
+            }
+            if want(entry) == Want::PerFile && !self.files.contains_key(&id) {
+                push(
+                    FILE_KEY | u64::from(id),
+                    IconSource::Path {
+                        path: folder.join(String::from_utf16_lossy(entry.name())),
+                        attributes: entry.attributes,
+                    },
+                    priority,
+                );
+            }
+        }
+        if keys == self.last {
+            return None;
+        }
+        self.last = keys;
+        Some(batch)
+    }
+    /// Stores a result; returns true when something drawable changed.
+    pub fn accept(
+        &mut self,
+        generation: u64,
+        key: u64,
+        bitmap: windows::core::Result<IconBitmap>,
+    ) -> bool {
+        let slot = match bitmap {
+            Ok(bitmap) => Slot::Ready(bitmap),
+            Err(_) => Slot::Failed,
+        };
+        if key & FILE_KEY != 0 {
+            if generation != self.generation {
+                return false;
+            }
+            self.files.insert((key & !FILE_KEY) as u32, slot);
+        } else if generation < self.size_since {
+            return false;
+        } else if key == FOLDER_KEY {
+            self.folder = Some(slot);
+        } else {
+            self.ext.insert(key, slot);
+        }
+        true
+    }
+    fn ready(slot: Option<&Slot>) -> Option<&IconBitmap> {
+        match slot {
+            Some(Slot::Ready(bitmap)) => Some(bitmap),
+            _ => None,
+        }
+    }
+    /// Best icon for a row: its own, else its type placeholder, else the generic one.
+    pub fn icon(&self, id: u32, entry: &Entry) -> Option<&IconBitmap> {
+        let own = match want(entry) {
+            Want::PerFile => Self::ready(self.files.get(&id)),
+            _ => None,
+        };
+        let placeholder = || {
+            if entry.is_dir() {
+                Self::ready(self.folder.as_ref())
+            } else {
+                let ext = String::from_utf16_lossy(entry.extension()).to_lowercase();
+                self.ext_keys
+                    .get(&ext)
+                    .and_then(|key| Self::ready(self.ext.get(key)))
+            }
+        };
+        own.or_else(placeholder)
+            .or(self.generic[usize::from(entry.is_dir())].as_ref())
+    }
+}

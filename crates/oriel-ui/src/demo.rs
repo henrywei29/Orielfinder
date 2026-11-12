@@ -1,4 +1,4 @@
-//! M1.3 surface: native path box, two command buttons and focusable content.
+//! Toolbar and focus tree; the content slot is painted by the Details view.
 use crate::{
     command::{Command, KeyChord, Keymap, Scope},
     input::Input,
@@ -17,6 +17,8 @@ pub struct Demo {
     pub back: ElementId,
     pub refresh: ElementId,
     pub content: ElementId,
+    /// 28-DIP status bar region below the list (02 §8.1), drawn by the window.
+    pub status: ElementId,
     keymap: Keymap,
     dpi: u32,
 }
@@ -97,6 +99,16 @@ impl Demo {
             Layout::default(),
             "OrielFolder Dev",
         );
+        let status = insert(
+            &mut tree,
+            root,
+            Kind::Container,
+            Layout {
+                height: Size::Fixed(crate::details::status::HEIGHT_DIP),
+                ..Layout::default()
+            },
+            "",
+        );
         let mut keymap = Keymap::default();
         for (key, command) in [
             ("Ctrl+L", Command::FocusPath),
@@ -105,6 +117,8 @@ impl Demo {
             ("Shift+Tab", Command::Tab(true)),
             ("F6", Command::CycleRegion(false)),
             ("Shift+F6", Command::CycleRegion(true)),
+            ("Ctrl+H", Command::ToggleHidden),
+            ("Ctrl+Shift+H", Command::ToggleExtensions),
         ] {
             if let Ok(chord) = key.parse() {
                 keymap.bind(Scope::Global, chord, command);
@@ -130,6 +144,7 @@ impl Demo {
             back,
             refresh,
             content,
+            status,
             keymap,
             dpi,
         };
@@ -229,12 +244,6 @@ impl Demo {
                     out.0.push(DrawCmd::FillRect {
                         rect,
                         color: theme::SURFACE,
-                    });
-                    out.0.push(DrawCmd::Text {
-                        origin: [rect[0] + 16.0, rect[1] + 16.0],
-                        text: e.text.clone(),
-                        size: 13.0,
-                        color: theme::TEXT,
                     });
                 }
                 Kind::Text => out.0.push(DrawCmd::Text {

@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, path::PathBuf};
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Cli {
     pub folder: Option<PathBuf>,
     pub out: Option<PathBuf>,
@@ -10,6 +10,9 @@ pub struct Cli {
     pub exit_after_first_frame: bool,
     pub mica: bool,
     pub new_instance: bool,
+    pub scroll_bench: bool,
+    pub scroll_frames: Option<usize>,
+    pub scroll_speed: Option<f64>,
     #[cfg(not(feature = "release"))]
     pub crash_test: Option<String>,
 }
@@ -21,7 +24,10 @@ impl Cli {
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.to_str() {
-                Some("--out" | "--exit-after-ms") => {
+                Some(
+                    "--out" | "--exit-after-ms" | "--scroll-bench" | "--scroll-frames"
+                    | "--scroll-speed",
+                ) => {
                     let flag = arg.to_str().unwrap();
                     let value = args
                         .next()
@@ -29,6 +35,28 @@ impl Cli {
                         .ok_or_else(|| format!("{flag} requires a value"))?;
                     if flag == "--out" {
                         cli.out = Some(value.into());
+                    } else if flag == "--scroll-bench" {
+                        if cli.folder.is_some() {
+                            return Err("only one folder is accepted".into());
+                        }
+                        cli.folder = Some(value.into());
+                        cli.scroll_bench = true;
+                    } else if flag == "--scroll-frames" {
+                        cli.scroll_frames = Some(
+                            value
+                                .to_str()
+                                .and_then(|s| s.parse::<usize>().ok())
+                                .filter(|n| *n >= 2)
+                                .ok_or("--scroll-frames requires an integer >= 2")?,
+                        );
+                    } else if flag == "--scroll-speed" {
+                        cli.scroll_speed = Some(
+                            value
+                                .to_str()
+                                .and_then(|s| s.parse::<f64>().ok())
+                                .filter(|v| v.is_finite() && *v > 0.0)
+                                .ok_or("--scroll-speed requires positive finite DIP/s")?,
+                        );
                     } else {
                         cli.exit_after_ms = Some(
                             value
@@ -58,6 +86,19 @@ impl Cli {
                 _ if cli.folder.is_some() => return Err("only one folder is accepted".into()),
                 _ => cli.folder = Some(arg.into()),
             }
+        }
+        if cli.scroll_bench
+            && (cli.out.is_none() || cli.exit_after_first_frame || cli.exit_after_ms.is_some())
+        {
+            return Err(
+                "--scroll-bench requires --out and cannot be combined with exit flags".into(),
+            );
+        }
+        if cli.scroll_frames.is_some() && !cli.scroll_bench {
+            return Err("--scroll-frames requires --scroll-bench".into());
+        }
+        if cli.scroll_speed.is_some() && !cli.scroll_bench {
+            return Err("--scroll-speed requires --scroll-bench".into());
         }
         Ok(cli)
     }

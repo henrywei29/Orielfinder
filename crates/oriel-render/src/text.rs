@@ -1,0 +1,151 @@
+//! Device-independent DirectWrite layouts with the system collection and fallback.
+use windows::{core::*, Win32::Graphics::DirectWrite::*};
+
+pub struct TextLayout(pub(crate) IDWriteTextLayout);
+impl TextLayout {
+    /// Laid-out width in DIP (after trimming), for packing status segments.
+    pub fn width(&self) -> f32 {
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        // SAFETY: owned layout, initialized local output, same thread.
+        match unsafe { self.0.GetMetrics(&mut metrics) } {
+            Ok(()) => metrics.widthIncludingTrailingWhitespace,
+            Err(_) => 0.0,
+        }
+    }
+}
+pub struct TextEngine {
+    factory: IDWriteFactory,
+    formats: [IDWriteTextFormat; 4],
+    ellipsis: IDWriteInlineObject,
+}
+#[derive(Clone, Copy)]
+pub enum TextStyle {
+    Name,
+    Secondary,
+    Header,
+    Status,
+}
+impl TextEngine {
+    pub fn new() -> Result<Self> {
+        Self::new_traced(|_| {})
+    }
+    pub fn new_traced(mut trace: impl FnMut(&str)) -> Result<Self> {
+        // SAFETY: all DirectWrite objects stay on this caller thread. A null
+        // collection selects the system collection including font fallback.
+        unsafe {
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            trace("list_dwrite_factory_ready");
+            let mut make = |size, weight, phase| -> Result<IDWriteTextFormat> {
+                let f = factory.CreateTextFormat(
+                    w!("Segoe UI"),
+                    None::<&IDWriteFontCollection>,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!(""),
+                )?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                trace(phase);
+                Ok(f)
+            };
+            let formats = [
+                make(13.0, DWRITE_FONT_WEIGHT_NORMAL, "list_name_format_ready")?,
+                make(
+                    12.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    "list_secondary_format_ready",
+                )?,
+                make(
+                    11.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    "list_header_format_ready",
+                )?,
+                make(11.0, DWRITE_FONT_WEIGHT_NORMAL, "list_status_format_ready")?,
+            ];
+            let ellipsis = factory.CreateEllipsisTrimmingSign(&formats[0])?;
+            Ok(Self {
+                factory,
+                formats,
+                ellipsis,
+            })
+        }
+    }
+    pub fn layout(
+        &self,
+        text: &[u16],
+        width: f32,
+        height: f32,
+        style: TextStyle,
+        trailing: bool,
+    ) -> Result<TextLayout> {
+        // SAFETY: copied UTF-16 input, immutable factory/format owned here; layout
+        // owns its format and trimming references, never a device or back buffer.
+        unsafe {
+            let layout = self.factory.CreateTextLayout(
+                text,
+                &self.formats[style as usize],
+                width.max(1.0),
+                height.max(1.0),
+            )?;
+            layout.SetTrimming(
+                &DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                },
+                &self.ellipsis,
+            )?;
+            if trailing {
+                layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
+            }
+            // Force shaping at cache creation, so failures and cost are outside Draw.
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok(TextLayout(layout))
+        }
+    }
+}
+
+/// Prototype warm-up: no COM object crosses the thread and no join on shutdown.
+pub fn spawn_text_warmup() -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("text-warmup".into())
+        .spawn(|| {
+            if let Ok(engine) = TextEngine::new() {
+                let sample: Vec<u16> = "Warmup 预热 文件夹 😀 2026-11-12 12 KB"
+                    .encode_utf16()
+                    .collect();
+                let _ = engine.layout(&sample, 400.0, 28.0, TextStyle::Name, false);
+            }
+        })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn system_fallback_shapes_cjk_emoji_and_trims_without_wrapping() {
+        let engine = TextEngine::new().unwrap();
+        let text: Vec<u16> = "中文 😀 emoji العربية long file name.txt"
+            .encode_utf16()
+            .collect();
+        let layout = engine
+            .layout(&text, 80.0, 28.0, TextStyle::Name, false)
+            .unwrap();
+        // SAFETY: live local DirectWrite layout and initialized metrics output.
+        unsafe {
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.0.GetMetrics(&mut metrics).unwrap();
+            assert_eq!(metrics.lineCount, 1);
+            assert!(metrics.width > 0.0);
+            assert_eq!(layout.0.GetWordWrapping(), DWRITE_WORD_WRAPPING_NO_WRAP);
+            let mut trim = DWRITE_TRIMMING::default();
+            let mut sign = None;
+            layout.0.GetTrimming(&mut trim, &mut sign).unwrap();
+            assert_eq!(trim.granularity, DWRITE_TRIMMING_GRANULARITY_CHARACTER);
+            assert!(sign.is_some());
+        }
+    }
+}

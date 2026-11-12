@@ -11,6 +11,9 @@ pub enum Command {
     Refresh,
     SubmitPath,
     NavigatePath(String),
+    /// Ctrl+H / Ctrl+Shift+H (spec 03 §11.2 `span.view.toggleHidden` / `toggleExtensions`).
+    ToggleHidden,
+    ToggleExtensions,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct KeyChord {

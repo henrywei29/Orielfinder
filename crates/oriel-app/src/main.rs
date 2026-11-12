@@ -9,7 +9,9 @@ use oriel_core::{
     settings::Settings,
 };
 use oriel_ui::window::{self, Diagnostics};
-use std::{cell::RefCell, io, path::PathBuf, process::ExitCode, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell, io, path::PathBuf, process::ExitCode, rc::Rc, sync::mpsc, time::Duration,
+};
 
 fn main() -> ExitCode {
     match run() {
@@ -94,8 +96,72 @@ fn run() -> io::Result<ExitCode> {
         diagnostics.log.warn(&warning)?;
     }
     diagnostics.event("settings_loaded", &[]);
+    // Startup folder: CLI path, else the last folder from settings (falling back to
+    // the profile if it no longer loads), else USERPROFILE. Lexical only: no I/O.
+    let current = std::env::current_dir()?;
+    let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let resolve = |p: &std::path::Path| {
+        oriel_fs::resolve_path(&p.to_string_lossy(), &current).map_err(|e| e.to_string())
+    };
+    let last = settings
+        .string_value("lastFolder")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .and_then(|p| resolve(&p).ok());
+    let mut fallback = None;
+    let resolved = match (&cli.folder, last) {
+        (Some(folder), _) => resolve(folder),
+        (None, Some(last)) => {
+            fallback = profile.as_deref().and_then(|p| resolve(p).ok());
+            Ok(last)
+        }
+        (None, None) => profile
+            .as_deref()
+            .ok_or_else(|| "USERPROFILE is unavailable".to_string())
+            .and_then(resolve),
+    };
+    let initial_error = resolved.as_ref().err().cloned();
+    let path = resolved.unwrap_or_default();
+    let wake = window::browse::Wake::default();
+    let callback_wake = wake.clone();
+    let (tx, results) = mpsc::channel();
+    let mut loader = oriel_fs::FolderLoader::new(move |result| {
+        if tx.send(result).is_ok() {
+            callback_wake.post();
+        }
+    })?;
+    let generation = if initial_error.is_none() {
+        // Retain hidden entries for in-memory filtering in Round 3; no UI I/O.
+        loader
+            .request(
+                path.clone(),
+                oriel_fs::LoadOptions {
+                    show_hidden: true,
+                    ..Default::default()
+                },
+                false,
+            )?
+            .generation
+    } else {
+        0
+    };
+    let load = window::browse::StartupLoad {
+        loader,
+        results,
+        wake,
+        generation,
+        path,
+        initial_error,
+        fallback,
+    };
+    diagnostics.event("folder_load_requested", &[]);
+    if let Err(error) = oriel_render::spawn_text_warmup() {
+        diagnostics
+            .log
+            .warn(&format!("text warm-up unavailable: {error}"))?;
+    }
     let diagnostics = Rc::new(RefCell::new(diagnostics));
-    let result = window::run(&cli, diagnostics.clone(), settings, paths);
+    let result = window::run(&cli, diagnostics.clone(), settings, paths, load);
     if let Err(e) = &result {
         diagnostics
             .borrow_mut()

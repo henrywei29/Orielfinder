@@ -18,6 +18,7 @@ release = ["oriel-core/release", "oriel-ui/release", "oriel-render/release"]
 oriel-core.workspace = true
 oriel-ui.workspace = true
 oriel-render.workspace = true
+oriel-fs = { path = "../oriel-fs" }
 
 [dev-dependencies.windows]
 workspace = true

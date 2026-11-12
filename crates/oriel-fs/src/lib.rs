@@ -24,7 +24,8 @@ pub use path::{
     DiskSpace, PathError,
 };
 pub use sort::{
-    natural_sort_key, sort_entries, sort_entries_by_type, SortColumn, SortDirection, SortOrder,
+    compare_entries, compare_entries_by_type_keys, natural_sort_key, sort_entries,
+    sort_entries_by_type, SortColumn, SortDirection, SortOrder,
 };
 pub use watch_policy::{WatchAction, WatchPolicy};
 pub use watcher::{Change, ChangeKind, WatchEvent, Watcher};

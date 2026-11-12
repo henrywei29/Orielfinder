@@ -1,0 +1,150 @@
+//! Status bar (02 §8.1): left = item count | selection, right = disk | view name.
+//! Empty segments are hidden with their separator; the view name always shows.
+use super::format;
+use crate::strings::Strings;
+use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
+
+pub const HEIGHT_DIP: f32 = 28.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Disk {
+    pub available: u64,
+    pub total: u64,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Info {
+    /// None while no listing is shown (loading / load error).
+    pub count: Option<u64>,
+    pub selected: u64,
+    /// Sum of selected files' sizes (folders contribute nothing).
+    pub selected_bytes: u64,
+    pub disk: Option<Disk>,
+    /// Transient error (open / navigation); drawn after the left segments.
+    pub message: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Segments {
+    pub left: Vec<String>,
+    pub message: Option<String>,
+    pub right: Vec<String>,
+}
+pub fn segments(strings: &Strings, info: &Info, thousands: &str, decimal: &str) -> Segments {
+    let mut left = Vec::new();
+    if let Some(count) = info.count {
+        left.push(strings.items(count, &format::grouped(count, thousands)));
+    }
+    if info.selected > 0 {
+        let size =
+            (info.selected_bytes > 0).then(|| format::short_size(info.selected_bytes, decimal));
+        left.push(strings.selected(&format::grouped(info.selected, thousands), size.as_deref()));
+    }
+    let mut right = Vec::new();
+    if let Some(disk) = info.disk.filter(|d| d.total > 0) {
+        right.push(strings.disk(
+            &format::short_size(disk.available, decimal),
+            &format::short_size(disk.total, decimal),
+        ));
+    }
+    right.push(strings.view_details.into());
+    Segments {
+        left,
+        message: info.message.clone().filter(|m| !m.is_empty()),
+        right,
+    }
+}
+
+/// Owns status layouts; rebuilds them only when the assembled text changes.
+#[derive(Default)]
+pub struct StatusBar {
+    pub rect: [f32; 4],
+    dpi: u32,
+    shown: Option<Segments>,
+    left: Vec<TextLayout>,
+    message: Option<TextLayout>,
+    right: Vec<TextLayout>,
+}
+impl StatusBar {
+    pub fn layout(&mut self, rect: [f32; 4], dpi: u32) {
+        if self.dpi != dpi || self.rect != rect {
+            self.shown = None;
+        }
+        self.rect = rect;
+        self.dpi = dpi;
+    }
+    pub fn prepare(
+        &mut self,
+        engine: &TextEngine,
+        segments: Segments,
+    ) -> windows::core::Result<()> {
+        if self.shown.as_ref() == Some(&segments) {
+            return Ok(());
+        }
+        let scale = self.dpi.max(96) as f32 / 96.0;
+        let height = (self.rect[3] - self.rect[1]).max(1.0) / scale;
+        let width = ((self.rect[2] - self.rect[0]) / scale).max(1.0);
+        let make = |text: &str| {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            engine.layout(&units, width, height, TextStyle::Status, false)
+        };
+        self.left = segments
+            .left
+            .iter()
+            .map(|s| make(s))
+            .collect::<Result<_, _>>()?;
+        self.right = segments
+            .right
+            .iter()
+            .map(|s| make(s))
+            .collect::<Result<_, _>>()?;
+        self.message = segments.message.as_deref().map(make).transpose()?;
+        self.shown = Some(segments);
+        Ok(())
+    }
+    pub fn draw(&self, frame: &Frame<'_>) {
+        let scale = self.dpi.max(96) as f32 / 96.0;
+        let r = self.rect.map(|v| v / scale);
+        if r[3] <= r[1] {
+            return;
+        }
+        frame.fill(r, 0xF3F3F3);
+        frame.line([r[0], r[1] + 0.5], [r[2], r[1] + 0.5], 0xE0E0E0);
+        frame.clip(r);
+        let separator = |x: f32| {
+            let middle = (r[1] + r[3]) * 0.5;
+            frame.line([x, middle - 6.0], [x, middle + 6.0], 0xC8C8C8);
+        };
+        // Left: items | selection, then any transient error in the warning colour.
+        let mut x = r[0] + 12.0;
+        for (i, layout) in self.left.iter().enumerate() {
+            if i > 0 {
+                separator(x - 8.0);
+            }
+            frame.text_layout(layout, [x, r[1], r[2], r[3]], 0x5C5C5C, 1.0);
+            x += layout.width() + 16.0;
+        }
+        let mut right_x = r[2] - 12.0;
+        let mut right_edges = Vec::with_capacity(self.right.len());
+        for layout in self.right.iter().rev() {
+            right_x -= layout.width();
+            right_edges.push(right_x);
+            right_x -= 16.0;
+        }
+        if let Some(message) = &self.message {
+            if !self.left.is_empty() {
+                separator(x - 8.0);
+            }
+            // The one variable-length segment: bound it so it never overlaps the
+            // right-hand segments (layouts are trimmed only to the bar width).
+            frame.clip([x, r[1], right_x.max(x), r[3]]);
+            frame.text_layout(message, [x, r[1], right_x, r[3]], 0xC42B1C, 1.0);
+            frame.unclip();
+        }
+        for (i, (layout, left)) in self.right.iter().rev().zip(&right_edges).enumerate() {
+            if i > 0 {
+                separator(left + layout.width() + 8.0);
+            }
+            frame.text_layout(layout, [*left, r[1], r[2], r[3]], 0x5C5C5C, 1.0);
+        }
+        frame.unclip();
+    }
+}

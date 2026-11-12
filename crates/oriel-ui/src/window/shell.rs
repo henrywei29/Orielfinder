@@ -1,0 +1,358 @@
+//! Shell services for the list: system icons, type names and default-app launch
+//! (`oriel_shell::IconService`, created after the first frame), disk space on a
+//! short-lived worker, and the status bar. WM_APP+11 = coalesced shell/disk wake.
+use super::*;
+use crate::details::{
+    status::{self, Disk, Info},
+    types::FOLDER_TYPE_KEY,
+};
+use oriel_shell::{GenericKind, IconService, IconSize, ShellResult};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{atomic::AtomicBool, mpsc},
+};
+
+pub(super) const WM_SHELL: u32 = WM_APP + 11;
+/// Workers are never joined; shutdown only waits this long for exit notices.
+const SHUTDOWN_BUDGET: Duration = Duration::from_millis(50);
+
+/// Coalesced, payload-free wake from worker threads. Clear before draining.
+#[derive(Clone)]
+pub(super) struct Poster {
+    window: Arc<AtomicIsize>,
+    posted: Arc<AtomicBool>,
+}
+impl Poster {
+    fn post(&self) {
+        let hwnd = self.window.load(Ordering::Acquire);
+        if hwnd == 0 || self.posted.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // SAFETY: asynchronous post only (never SendMessage); a failed post resets
+        // the flag so the next completion can try again.
+        if unsafe { PostMessageW(HWND(hwnd as *mut _), WM_SHELL, WPARAM(0), LPARAM(0)) }.is_err() {
+            self.posted.store(false, Ordering::Release);
+        }
+    }
+    fn clear(&self) {
+        self.posted.store(false, Ordering::Release);
+    }
+}
+
+pub(super) struct Shell {
+    service: Option<IconService>,
+    results: mpsc::Receiver<ShellResult>,
+    sender: mpsc::Sender<ShellResult>,
+    disk_results: mpsc::Receiver<(u64, Option<Disk>)>,
+    disk_sender: mpsc::Sender<(u64, Option<Disk>)>,
+    disk_generation: u64,
+    pub disk: Option<Disk>,
+    pub message: Option<String>,
+    poster: Poster,
+    opening: HashMap<u64, String>,
+    next_open: u64,
+    /// Listing whose distinct extensions were already planned for type names.
+    typed_listing: usize,
+    planned: Option<(usize, usize, u64, u64)>,
+    accepted: u64,
+}
+impl Shell {
+    pub(super) fn new(window: Arc<AtomicIsize>) -> Self {
+        let (sender, results) = mpsc::channel();
+        let (disk_sender, disk_results) = mpsc::channel();
+        Self {
+            service: None,
+            results,
+            sender,
+            disk_results,
+            disk_sender,
+            disk_generation: 0,
+            disk: None,
+            message: None,
+            poster: Poster {
+                window,
+                posted: Arc::new(AtomicBool::new(false)),
+            },
+            opening: HashMap::new(),
+            next_open: 0,
+            typed_listing: 0,
+            planned: None,
+            accepted: 0,
+        }
+    }
+    pub(super) fn shutdown(&mut self) {
+        if let Some(service) = self.service.take() {
+            let _ = service.shutdown(SHUTDOWN_BUDGET);
+        }
+    }
+}
+
+impl App {
+    /// After the first frame (with GPU init): two STA workers load Shell/WIC.
+    pub(super) fn start_shell(&mut self) {
+        if self.shell.service.is_some() || self.closing {
+            return;
+        }
+        let poster = self.shell.poster.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || poster.post());
+        match IconService::start(self.shell.sender.clone(), wake) {
+            Ok(service) => {
+                self.shell.service = Some(service);
+                record(&self.diag, "icon_service_started", &[]);
+                self.dirty = true;
+            }
+            Err(e) => error(&self.diag, &format!("icon service: {e}")),
+        }
+    }
+    /// Disk free/total for the current folder's volume, off the UI thread.
+    pub(super) fn request_disk(&mut self, path: PathBuf) {
+        self.shell.disk_generation += 1;
+        let generation = self.shell.disk_generation;
+        let sender = self.shell.disk_sender.clone();
+        let poster = self.shell.poster.clone();
+        let spawned = std::thread::Builder::new()
+            .name("oriel-disk-space".into())
+            .spawn(move || {
+                let disk = oriel_fs::disk_space(&path).ok().map(|d| Disk {
+                    available: d.available,
+                    total: d.total,
+                });
+                if sender.send((generation, disk)).is_ok() {
+                    poster.post();
+                }
+            });
+        if let Err(e) = spawned {
+            error(&self.diag, &format!("disk space worker: {e}"));
+        }
+    }
+    pub(super) fn open_file(&mut self, name: String, path: PathBuf) {
+        let Some(service) = &self.shell.service else {
+            return;
+        };
+        self.shell.next_open += 1;
+        let key = self.shell.next_open;
+        self.shell.opening.insert(key, name);
+        self.shell.message = None;
+        service.open_default(0, key, path);
+        record(&self.diag, "open_requested", &[]);
+    }
+    pub(super) fn poll_shell(&mut self) {
+        self.shell.poster.clear();
+        // A wake can also mean "generic icons are ready" with no channel result.
+        let mut changed = self.details.icons.generic_missing().contains(&true);
+        let mut changed_types = false;
+        let pending_before = self.details.types.pending();
+        while let Ok(result) = self.shell.results.try_recv() {
+            match result {
+                ShellResult::Icon {
+                    generation,
+                    key,
+                    bitmap,
+                    ..
+                } => {
+                    if self.details.icons.accept(generation, key, bitmap) {
+                        self.shell.accepted += 1;
+                        changed = true;
+                    }
+                }
+                ShellResult::TypeName { key, name, .. } => {
+                    changed_types |= self.details.types.accept(key, name);
+                }
+                ShellResult::Opened { key, result, .. } => {
+                    let name = self.shell.opening.remove(&key).unwrap_or_default();
+                    if let Err(e) = result {
+                        let text = e.message();
+                        let text = if text.is_empty() {
+                            format!("0x{:08X}", e.code().0 as u32)
+                        } else {
+                            text.trim().to_owned()
+                        };
+                        error(&self.diag, &format!("open_default: {e}"));
+                        self.shell.message = Some(browse::strings().open_failed(&name, &text));
+                        changed = true;
+                    }
+                }
+                ShellResult::WorkerError { worker, error: e } => {
+                    error(&self.diag, &format!("icon worker {worker}: {e}"));
+                }
+            }
+        }
+        // The last outstanding name (even a failed one) releases a Type re-sort.
+        if changed_types || (pending_before > 0 && self.details.types.pending() == 0) {
+            self.details.type_names_changed();
+            changed = true;
+        }
+        while let Ok((generation, disk)) = self.shell.disk_results.try_recv() {
+            if generation == self.shell.disk_generation {
+                self.shell.disk = disk;
+                changed = true;
+            }
+        }
+        // While scrolling/benchmarking, the next animation frame picks the change
+        // up; painting now would insert an extra present between animation frames.
+        if changed && !self.frame_driven() {
+            self.dirty = true;
+        }
+    }
+    /// Per frame, before drawing: size/generic icons, type names for a new listing,
+    /// and the icon batch when the visible rows or available icons changed.
+    pub(super) fn prepare_shell(&mut self) {
+        let Some(service) = &self.shell.service else {
+            return;
+        };
+        let size = IconSize::from_scale(f64::from(self.g.dpi()) / 96.0);
+        self.details.icons.set_size(size);
+        let missing = self.details.icons.generic_missing();
+        for (folder, kind) in [(false, GenericKind::File), (true, GenericKind::Folder)] {
+            if missing[usize::from(folder)] {
+                if let Some(bitmap) = service.generic_icon(kind, size) {
+                    self.details.icons.set_generic(folder, bitmap);
+                }
+            }
+        }
+        let Some(listing) = self.details.listing.clone() else {
+            return;
+        };
+        let listing_id = Arc::as_ptr(&listing) as usize;
+        if self.shell.typed_listing != listing_id {
+            self.shell.typed_listing = listing_id;
+            let (extensions, folder) = self.details.types.missing(listing.entries.iter());
+            let mut resolved = false;
+            for (key, ext) in extensions {
+                match service.cached_type_name(&ext) {
+                    Some(name) => {
+                        self.details.types.resolved(key, name);
+                        resolved = true;
+                    }
+                    None => service.type_name(0, key, &ext),
+                }
+            }
+            if folder {
+                match service.cached_folder_type_name() {
+                    Some(name) => {
+                        self.details.types.resolved(FOLDER_TYPE_KEY, name);
+                        resolved = true;
+                    }
+                    None => service.folder_type_name(0, FOLDER_TYPE_KEY),
+                }
+            }
+            if resolved {
+                self.details.type_names_changed();
+            }
+        }
+        let range = self.details.visible_range();
+        let plan_key = (
+            range.start,
+            range.end,
+            self.details.icons.generation,
+            self.shell.accepted,
+        );
+        if self.shell.planned != Some(plan_key) {
+            self.shell.planned = Some(plan_key);
+            if let Some(batch) = self.details.icons.plan(
+                &listing.entries,
+                &self.details.indices,
+                range,
+                &self.navigation.current,
+            ) {
+                service.request_batch(self.details.icons.generation, size, batch);
+            }
+        }
+    }
+    pub(super) fn status_info(&self) -> Info {
+        let mut info = Info {
+            count: self
+                .details
+                .listing
+                .as_ref()
+                .map(|_| self.details.indices.len() as u64),
+            disk: self.shell.disk,
+            message: self.shell.message.clone(),
+            ..Info::default()
+        };
+        if let Some(listing) = &self.details.listing {
+            info.selected = self.details.selection.selected.len() as u64;
+            info.selected_bytes = self
+                .details
+                .selection
+                .selected
+                .iter()
+                .filter_map(|&id| listing.entries.get(id as usize))
+                .filter(|e| !e.is_dir())
+                .map(|e| e.size)
+                .sum();
+        }
+        info
+    }
+    pub(super) fn prepare_status(&mut self) {
+        let Some(text) = &self.text else {
+            return;
+        };
+        let segments = status::segments(
+            browse::strings(),
+            &self.status_info(),
+            &self.separator,
+            &self.decimal,
+        );
+        if let Err(e) = self.status.prepare(text, segments) {
+            error(&self.diag, &format!("status text layout: {e}"));
+        }
+    }
+    pub(super) fn toggle_hidden(&mut self) {
+        let show = !self.details.show_hidden;
+        self.details.set_show_hidden(show);
+        self.settings.set_bool("showHiddenFiles", show);
+        record(
+            &self.diag,
+            "show_hidden_toggled",
+            &[("show", &show.to_string())],
+        );
+        changed(self, true);
+    }
+    pub(super) fn toggle_extensions(&mut self) {
+        let show = !self.details.show_file_extensions();
+        self.details.set_show_file_extensions(show);
+        self.settings.set_bool("showFileExtensions", show);
+        changed(self, true);
+    }
+    /// Browse state written into settings.json together with the placement.
+    pub(super) fn store_browse_settings(&mut self) {
+        let order = self.details.order;
+        let column = match order.column {
+            oriel_fs::SortColumn::Name => "Name",
+            oriel_fs::SortColumn::Modified => "Modified",
+            oriel_fs::SortColumn::Type => "Type",
+            oriel_fs::SortColumn::Size => "Size",
+        };
+        self.settings.set_string("detailsSortColumn", column);
+        self.settings.set_bool(
+            "detailsSortAscending",
+            order.direction == oriel_fs::SortDirection::Ascending,
+        );
+        self.settings
+            .set_bool("showHiddenFiles", self.details.show_hidden);
+        self.settings
+            .set_bool("showFileExtensions", self.details.show_file_extensions());
+        if self.details.listing.is_some() {
+            let current = self.navigation.current.to_string_lossy().into_owned();
+            self.settings.set_string("lastFolder", &current);
+        }
+    }
+}
+
+/// Settings → initial view state (unknown/invalid values fall back to defaults).
+pub(super) fn sort_from_settings(settings: &Settings) -> oriel_fs::SortOrder {
+    let column = match settings.string_value("detailsSortColumn") {
+        Some("Modified") => oriel_fs::SortColumn::Modified,
+        Some("Type") => oriel_fs::SortColumn::Type,
+        Some("Size") => oriel_fs::SortColumn::Size,
+        _ => oriel_fs::SortColumn::Name,
+    };
+    let direction = if settings.bool_value("detailsSortAscending") == Some(false) {
+        oriel_fs::SortDirection::Descending
+    } else {
+        oriel_fs::SortDirection::Ascending
+    };
+    oriel_fs::SortOrder { column, direction }
+}

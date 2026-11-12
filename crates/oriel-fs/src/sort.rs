@@ -136,18 +136,35 @@ pub fn sort_entries(entries: &mut [Entry], order: SortOrder) -> Result<(), FsErr
             String::from_utf16_lossy(entry.extension())
         });
     }
-    entries.sort_by(|a, b| {
-        b.is_dir().cmp(&a.is_dir()).then_with(|| {
-            let primary = match order.column {
-                SortColumn::Name => name_order(a, b),
-                SortColumn::Modified => a.modified.cmp(&b.modified),
-                SortColumn::Size => a.size.cmp(&b.size),
-                SortColumn::Type => Ordering::Equal,
-            };
-            directed(primary, order.direction).then_with(|| name_order(a, b))
-        })
-    });
+    entries.sort_by(|a, b| compare_entries(a, b, order));
     Ok(())
+}
+
+/// Allocation-free comparison of keyed entries for Name/Modified/Size. For Type,
+/// use `compare_entries_by_type_keys` with precomputed locale description keys.
+pub fn compare_entries(a: &Entry, b: &Entry, order: SortOrder) -> Ordering {
+    b.is_dir().cmp(&a.is_dir()).then_with(|| {
+        let primary = match order.column {
+            SortColumn::Name => name_order(a, b),
+            SortColumn::Modified => a.modified.cmp(&b.modified),
+            SortColumn::Size => a.size.cmp(&b.size),
+            SortColumn::Type => Ordering::Equal,
+        };
+        directed(primary, order.direction).then_with(|| name_order(a, b))
+    })
+}
+
+pub fn compare_entries_by_type_keys(
+    a: &Entry,
+    b: &Entry,
+    direction: SortDirection,
+    a_key: &[u8],
+    b_key: &[u8],
+) -> Ordering {
+    b.is_dir()
+        .cmp(&a.is_dir())
+        .then_with(|| directed(a_key.cmp(b_key), direction))
+        .then_with(|| name_order(a, b))
 }
 
 /// Called on a worker. Resolve Shell type descriptions outside this crate; each
@@ -163,11 +180,7 @@ pub fn sort_entries_by_type(
         .collect::<Result<Vec<_>, _>>()?;
     let mut indices: Vec<usize> = (0..entries.len()).collect();
     indices.sort_by(|&a, &b| {
-        entries[b]
-            .is_dir()
-            .cmp(&entries[a].is_dir())
-            .then_with(|| directed(keys[a].cmp(&keys[b]), direction))
-            .then_with(|| name_order(&entries[a], &entries[b]))
+        compare_entries_by_type_keys(&entries[a], &entries[b], direction, &keys[a], &keys[b])
     });
     // Apply the permutation in place without cloning entries or their buffers.
     let mut source_at: Vec<usize> = (0..entries.len()).collect();
