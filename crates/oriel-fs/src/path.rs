@@ -235,7 +235,7 @@ pub(crate) fn path_key(path: &Path) -> Vec<u16> {
     }
     key
 }
-pub(crate) fn fold_name(name: &[u16]) -> Vec<u16> {
+pub fn fold_name(name: &[u16]) -> Vec<u16> {
     let mut result = Vec::with_capacity(name.len());
     for decoded in char::decode_utf16(name.iter().copied()) {
         match decoded {

@@ -1,5 +1,7 @@
 //! Details owns a listing snapshot and a permutation of stable entry identities.
+pub mod address;
 pub mod bench;
+pub mod breadcrumb;
 pub mod columns;
 pub mod double_click;
 pub mod format;
@@ -8,6 +10,7 @@ pub mod navigation;
 mod rows;
 pub mod scroll;
 pub mod selection;
+pub mod state;
 pub mod status;
 pub mod typeahead;
 pub mod types;

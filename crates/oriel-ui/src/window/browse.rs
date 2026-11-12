@@ -171,22 +171,20 @@ impl super::App {
         for result in results {
             match result.listing {
                 Ok(listing) => {
-                    self.accept_listing(result.path, listing);
+                    self.accept_listing(result.path, listing, result.from_cache);
                 }
                 Err(error) => {
                     super::error(&self.diag, &format!("folder load: {error}"));
                     super::record(&self.diag, "folder_load_failed", &[]);
-                    self.navigation.fail();
                     if let Some(fallback) = self.load.fallback.take() {
                         // The remembered last folder is gone: open the profile instead.
-                        self.request_folder(fallback, None);
-                    } else if self.details.listing.is_some() {
-                        // Keep the current list; report the failed navigation.
-                        let path = result.path.to_string_lossy();
-                        self.shell.message =
-                            Some(strings().folder_failed(&path, &error.to_string()));
+                        if fallback == result.path {
+                            self.accept_error(result.path, error);
+                        } else {
+                            self.request_folder(fallback, None);
+                        }
                     } else {
-                        self.details.set_error(format!("{error}"));
+                        self.accept_error(result.path, error);
                     }
                 }
             }
@@ -197,7 +195,8 @@ impl super::App {
         // A result can arrive between HWND publication and this paint. Shape
         // ready rows before starting the GPU worker and loading its driver DLLs.
         self.poll_folder();
-        if self.details.listing.is_none() && !self.details.load_error {
+        if self.details.listing.is_none() && !self.details.load_error && !self.details.panel.loading
+        {
             return false;
         }
         if self.text.is_none() {
@@ -219,6 +218,9 @@ impl super::App {
                 super::error(&self.diag, &format!("list text layout: {e}"));
                 return false;
             }
+            if let Err(e) = self.details.prepare_panel(text, self.first_frame) {
+                super::error(&self.diag, &format!("state panel: {e}"));
+            }
         }
         self.prepare_status();
         if !self.first_list_frame {
@@ -235,6 +237,7 @@ impl super::App {
     ) {
         if drawable && !self.first_list_frame {
             self.first_list_frame = true;
+            self.schedule_watch();
             if self.details.listing.is_some() {
                 super::record_at(
                     &self.diag,
@@ -267,6 +270,7 @@ impl super::App {
         {
             super::post_close(self.hwnd);
         }
+        self.nav_frame(presented);
         if !drawable || !self.gpu_finished || self.bench.is_none() {
             return;
         }

@@ -8,6 +8,8 @@ pub enum Command {
     Tab(bool),
     CycleRegion(bool),
     Back,
+    Forward,
+    Up,
     Refresh,
     SubmitPath,
     NavigatePath(String),
@@ -46,10 +48,15 @@ impl FromStr for KeyChord {
                 *flag = true;
             } else {
                 chord.vk = match part {
+                    "Backspace" => 8,
                     "Tab" => 9,
                     "Enter" => 13,
                     "Esc" => 27,
                     "Space" => 32,
+                    "Left" => 37,
+                    "Up" => 38,
+                    "Right" => 39,
+                    "Down" => 40,
                     p if p.len() == 1
                         && p.as_bytes().first().is_some_and(u8::is_ascii_uppercase) =>
                     {
@@ -83,10 +90,15 @@ impl fmt::Display for KeyChord {
             }
         }
         match self.vk {
+            8 => f.write_str("Backspace"),
             9 => f.write_str("Tab"),
             13 => f.write_str("Enter"),
             27 => f.write_str("Esc"),
             32 => f.write_str("Space"),
+            37 => f.write_str("Left"),
+            38 => f.write_str("Up"),
+            39 => f.write_str("Right"),
+            40 => f.write_str("Down"),
             112..=135 => write!(f, "F{}", self.vk - 111),
             65..=90 => write!(f, "{}", char::from_u32(u32::from(self.vk)).unwrap_or('?')),
             _ => write!(f, "VK{}", self.vk),

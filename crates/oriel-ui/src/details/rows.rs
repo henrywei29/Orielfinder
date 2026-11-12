@@ -27,6 +27,7 @@ struct Drag {
 }
 
 pub struct Details {
+    pub panel: super::state::Panel,
     pub selection: Selection,
     pub double_click: DoubleClick,
     pub typeahead: TypeAhead,
@@ -58,6 +59,7 @@ pub struct Details {
 impl Details {
     pub fn new(strings: &'static Strings) -> Self {
         Self {
+            panel: Default::default(),
             selection: Selection::default(),
             double_click: DoubleClick::default(),
             typeahead: TypeAhead::default(),
@@ -87,6 +89,7 @@ impl Details {
         }
     }
     pub fn set_listing(&mut self, listing: Arc<FolderListing>) {
+        self.panel.error = None;
         let (types, strings) = (&self.types, self.strings);
         self.indices = permutation(&listing, self.order, self.show_hidden, &|e| {
             types.name(e, strings)
@@ -110,7 +113,125 @@ impl Details {
         self.invalidate_text();
         self.layout(self.rect, self.dpi);
     }
+    pub fn view_state(&self) -> super::navigation::ViewState {
+        super::navigation::ViewState {
+            scroll_y: self.y.position * 96.0 / self.dpi.max(96) as f32,
+            focus: self
+                .selection
+                .focus
+                .and_then(|id| self.listing.as_ref()?.entries.get(id as usize))
+                .map(|e| e.name().to_vec()),
+        }
+    }
+    pub fn restore_view(&mut self, state: &super::navigation::ViewState) {
+        let focus = state.focus.as_ref().and_then(|name| {
+            super::navigation::focus_name(self.listing.as_ref()?, &self.indices, name)
+        });
+        self.selection = Selection::default();
+        if let Some(id) = focus {
+            self.selection.click(&self.indices, id, false, false);
+            self.y.jump(
+                state.scroll_y * self.dpi.max(96) as f32 / 96.0,
+                self.max_y(),
+            );
+        } else {
+            self.selection.focus = self.indices.first().copied();
+            self.y.jump(0.0, self.max_y());
+        }
+        self.update_bars();
+    }
+    /// Compatibility entry point; every refresh uses the same diff-sync path.
+    pub fn refresh_listing(&mut self, listing: Arc<FolderListing>) {
+        self.sync_listing(
+            listing,
+            std::path::Path::new("C:\\"),
+            std::path::Path::new("C:\\"),
+        );
+    }
+    pub fn sync_listing(
+        &mut self,
+        listing: Arc<FolderListing>,
+        old_parent: &std::path::Path,
+        parent: &std::path::Path,
+    ) -> super::state::SyncReport {
+        let Some(old) = self.listing.clone() else {
+            self.set_listing(listing);
+            return super::state::SyncReport {
+                entries: self.indices.len(),
+                ..Default::default()
+            };
+        };
+        let plan = oriel_fs::diff_listings(old_parent, &old.entries, parent, &listing.entries);
+        let mut map = vec![None; old.entries.len()];
+        let names: HashMap<_, _> = old
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (oriel_fs::fold_name(e.name()), i))
+            .collect();
+        let mut icons = map.clone();
+        let mut added = 0;
+        for (new, row) in plan.rows.iter().enumerate() {
+            let old_id = if plan.replace {
+                names
+                    .get(&oriel_fs::fold_name(listing.entries[new].name()))
+                    .copied()
+            } else {
+                row.old_index
+            };
+            if let Some(id) = old_id {
+                map[id] = Some(new as u32);
+                if old_parent == parent && old.entries[id] == listing.entries[new] {
+                    icons[id] = Some(new as u32);
+                }
+            } else {
+                added += 1;
+            }
+        }
+        let remap = |id: u32| map.get(id as usize).copied().flatten();
+        self.selection.selected = self
+            .selection
+            .selected
+            .iter()
+            .copied()
+            .filter_map(remap)
+            .collect();
+        self.selection.focus = self.selection.focus.and_then(remap);
+        self.selection.anchor = self.selection.anchor.and_then(remap);
+        self.icons.remap(&icons);
+        let report = super::state::SyncReport {
+            entries: 0,
+            added,
+            removed: map.iter().filter(|id| id.is_none()).count(),
+            renamed: usize::from(plan.rename.is_some()),
+        };
+        self.listing = Some(listing);
+        let (types, strings) = (&self.types, self.strings);
+        self.indices = permutation(
+            self.listing.as_ref().map(|l| l.as_ref()).unwrap_or(&old),
+            self.order,
+            self.show_hidden,
+            &|e| types.name(e, strings),
+        );
+        self.selection.retain(&self.indices);
+        if self.selection.focus.is_none() {
+            self.selection.focus = self.indices.first().copied();
+        }
+        self.hover = None;
+        self.drag = None;
+        self.double_click = DoubleClick::default();
+        self.message.clear();
+        self.load_error = false;
+        self.panel.error = None;
+        self.invalidate_text();
+        self.layout(self.rect, self.dpi);
+        super::state::SyncReport {
+            entries: self.indices.len(),
+            ..report
+        }
+    }
     pub fn set_error(&mut self, message: String) {
+        self.panel.error = Some(oriel_fs::ErrorKind::LoadFailed);
         self.listing = None;
         self.indices.clear();
         self.hover = None;
@@ -122,6 +243,10 @@ impl Details {
         self.load_error = true;
         self.invalidate_text();
         self.layout(self.rect, self.dpi);
+    }
+    pub fn set_folder_error(&mut self, kind: oriel_fs::ErrorKind) {
+        self.set_error(self.strings.folder_error(kind).into());
+        self.panel.error = Some(kind);
     }
     /// Call after data, sort, extension-setting, DPI or column width changes.
     pub fn invalidate_text(&mut self) {
@@ -183,7 +308,12 @@ impl Details {
             row.cells[2] = None;
         }
         if self.order.column == SortColumn::Type && self.types.pending() == 0 {
+            let typeahead = std::mem::take(&mut self.typeahead);
+            let y = self.y.position;
             self.resort();
+            self.typeahead = typeahead;
+            self.y.jump(y, self.max_y());
+            self.update_bars();
         }
     }
     pub fn visible_range(&self) -> std::ops::Range<usize> {
@@ -371,6 +501,12 @@ impl Details {
         true
     }
     pub fn pointer_move(&mut self, x: f32, y: f32) -> bool {
+        let scale = self.dpi.max(96) as f32 / 96.0;
+        let hover = self.panel.hit_retry(x / scale, y / scale);
+        let changed = std::mem::replace(&mut self.panel.hovered, hover) != hover;
+        if self.panel.page(self.indices.len()) != super::state::Page::Rows {
+            return changed;
+        }
         if let Some(drag) = self.drag {
             if let Some(bar) = self.bars.iter().find(|b| b.horizontal == drag.horizontal) {
                 let pointer = if drag.horizontal { x } else { y };
@@ -399,6 +535,11 @@ impl Details {
     }
     /// Returns true when a thumb needs native capture (performed outside APP).
     pub fn pointer_down(&mut self, x: f32, y: f32) -> bool {
+        let scale = self.dpi.max(96) as f32 / 96.0;
+        if self.panel.page(self.indices.len()) != super::state::Page::Rows {
+            self.panel.pressed = self.panel.hit_retry(x / scale, y / scale);
+            return self.panel.pressed;
+        }
         for bar in &self.bars {
             if !scroll::contains(bar.track, x, y) {
                 continue;
@@ -445,6 +586,7 @@ impl Details {
         false
     }
     pub fn release(&mut self) {
+        self.panel.pressed = false;
         self.drag = None;
     }
     pub fn bench_scroll(&mut self, step_dip: f32) {
@@ -552,12 +694,35 @@ impl Details {
         }
         Ok(())
     }
+    pub fn prepare_panel(
+        &mut self,
+        engine: &TextEngine,
+        icons_ready: bool,
+    ) -> windows::core::Result<()> {
+        let scale = self.dpi.max(96) as f32 / 96.0;
+        self.panel.prepare(
+            engine,
+            self.body.map(|v| v / scale),
+            self.indices.len(),
+            self.strings,
+            icons_ready,
+        )
+    }
+    pub fn retry_release(&mut self, x: f32, y: f32) -> bool {
+        let pressed = std::mem::take(&mut self.panel.pressed);
+        let scale = self.dpi.max(96) as f32 / 96.0;
+        pressed && self.panel.hit_retry(x / scale, y / scale)
+    }
     pub fn draw(&self, frame: &Frame<'_>, focus: bool, active: bool) {
         let scale = self.dpi as f32 / 96.0;
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
         frame.fill(dip(self.rect), 0xFFFFFF);
         frame.clip(dip(self.body));
-        if let Some(listing) = &self.listing {
+        if let Some(listing) = self
+            .listing
+            .as_ref()
+            .filter(|_| self.panel.page(self.indices.len()) == super::state::Page::Rows)
+        {
             for position in scroll::visible_range(
                 self.y.position,
                 self.height(),
@@ -636,19 +801,7 @@ impl Details {
                 }
             }
         }
-        if let Some(message) = &self.message_layout {
-            frame.text_layout(
-                message,
-                dip([
-                    self.body[0] + 16.0 * scale,
-                    self.body[1] + 12.0 * scale,
-                    self.body[2],
-                    self.body[1] + 12.0 * scale + self.columns.row_height,
-                ]),
-                0x62626A,
-                1.0,
-            );
-        }
+        self.panel.draw(frame, focus);
         frame.unclip();
         let header = [self.rect[0], self.rect[1], self.body[2], self.body[1]];
         frame.fill(dip(header), 0xF4F6F9);
@@ -681,7 +834,11 @@ impl Details {
             }
         }
         frame.unclip();
-        for bar in &self.bars {
+        for bar in self
+            .bars
+            .iter()
+            .filter(|_| self.panel.page(self.indices.len()) == super::state::Page::Rows)
+        {
             frame.fill(dip(bar.track), 0xF4F6F9);
             frame.fill(dip(bar.thumb), 0xA4A4AA);
         }

@@ -13,15 +13,15 @@ mod sort;
 mod watch_policy;
 mod watcher;
 
-pub use cache::FolderCache;
+pub use cache::{FolderCache, RACY_MARGIN};
 pub use diff::{diff_listings, DiffPlan, DiffRow};
 pub use entry::{should_hide, Entry};
 pub use enumerate::{directory_mtime, read_folder, CancellationToken, FolderListing, Timings};
 pub use error::{ErrorKind, FsError};
 pub use loader::{FolderLoader, LoadOptions, LoadResult, LoadTicket};
 pub use path::{
-    disk_space, is_drive_root, is_local_drive_path, parent, resolve_path, resolve_path_with,
-    DiskSpace, PathError,
+    disk_space, fold_name, is_drive_root, is_local_drive_path, parent, resolve_path,
+    resolve_path_with, DiskSpace, PathError,
 };
 pub use sort::{
     compare_entries, compare_entries_by_type_keys, natural_sort_key, sort_entries,

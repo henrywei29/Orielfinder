@@ -2,6 +2,7 @@
 
 #[derive(Debug)]
 pub struct Identity {
+    pub display_name: &'static str,
     pub exe_name: &'static str,
     pub data_dir_name: &'static str,
     pub mutex_name: &'static str,
@@ -10,6 +11,7 @@ pub struct Identity {
 }
 
 pub const DEV: Identity = Identity {
+    display_name: "OrielFolder Dev",
     exe_name: "OrielFolderDev.exe",
     data_dir_name: "OrielFolderDev",
     mutex_name: "Local\\OrielFolderDev.SingleInstance.v1",
@@ -18,6 +20,7 @@ pub const DEV: Identity = Identity {
 };
 
 pub const RELEASE: Identity = Identity {
+    display_name: "OrielFolder",
     exe_name: "OrielFolder.exe",
     data_dir_name: "OrielFolder",
     mutex_name: "Local\\OrielFolder.SingleInstance.v1",

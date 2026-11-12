@@ -161,13 +161,55 @@ fn errors_preserve_codes_and_distinguish_six_ui_states() {
 }
 
 #[test]
+fn cache_rejects_racy_capture_times_at_margin_and_overflow_boundaries() {
+    for (mtime, capture, hit) in [
+        (42, 42, false),
+        (42, 42 + RACY_MARGIN - 1, false),
+        (42, 42 + RACY_MARGIN, true),
+        (42, 42 + RACY_MARGIN + 1, true),
+        (0, RACY_MARGIN - 1, false),
+        (0, RACY_MARGIN, true),
+        (u64::MAX - RACY_MARGIN, u64::MAX, true),
+        (u64::MAX - RACY_MARGIN + 1, u64::MAX, false),
+        (100_000_000, 50_000_000, false), // server clock ahead: conservative miss
+    ] {
+        let mut cache = FolderCache::default();
+        let path = Path::new("D:\\racy");
+        cache.insert(
+            path,
+            false,
+            Arc::new(FolderListing {
+                entries: vec![],
+                directory_mtime: mtime,
+                timings: Default::default(),
+            }),
+            capture,
+        );
+        assert_eq!(
+            cache.get(path, false, mtime).is_some(),
+            hit,
+            "mtime={mtime} capture={capture}"
+        );
+    }
+    let mut cache = FolderCache::default();
+    let path = Path::new("D:\\changed");
+    cache.insert(path, false, listing(), 42 + RACY_MARGIN);
+    assert!(cache.get(path, false, 43).is_none());
+}
+
+#[test]
 fn cache_checks_mtime_settings_case_and_evicts_fifty_lru() {
     let mut cache = FolderCache::default();
     for n in 0..500 {
-        cache.insert(Path::new(&format!("D:\\folder{n}")), false, listing());
+        cache.insert(
+            Path::new(&format!("D:\\folder{n}")),
+            false,
+            listing(),
+            42 + RACY_MARGIN,
+        );
     }
     assert!(cache.get(Path::new("d:\\FOLDER0"), false, 42).is_some());
-    cache.insert(Path::new("D:\\new"), false, listing());
+    cache.insert(Path::new("D:\\new"), false, listing(), 42 + RACY_MARGIN);
     assert_eq!(cache.len(), 451);
     assert!(cache.get(Path::new("D:\\folder0"), false, 42).is_some());
     assert!(cache.get(Path::new("D:\\folder1"), false, 42).is_none());
@@ -373,9 +415,14 @@ fn sort_primary_columns_reverse_and_equal_values_use_name_ascending() {
 fn cache_updates_do_not_evict_and_invalidation_is_explicit() {
     let mut cache = FolderCache::default();
     for i in 0..500 {
-        cache.insert(Path::new(&format!("D:\\{i}")), false, listing());
+        cache.insert(
+            Path::new(&format!("D:\\{i}")),
+            false,
+            listing(),
+            42 + RACY_MARGIN,
+        );
     }
-    cache.insert(Path::new("D:\\0"), true, listing());
+    cache.insert(Path::new("D:\\0"), true, listing(), 42 + RACY_MARGIN);
     assert_eq!(cache.len(), 500);
     assert!(cache.get(Path::new("D:\\0"), true, 42).is_some());
     cache.invalidate(Path::new("d:\\0"));
@@ -441,7 +488,7 @@ fn relative_paths_accept_a_canonical_verbatim_current_directory() {
 #[test]
 fn cache_and_diff_recognize_extended_and_trailing_separator_path_aliases() {
     let mut cache = FolderCache::default();
-    cache.insert(Path::new("D:\\folder"), false, listing());
+    cache.insert(Path::new("D:\\folder"), false, listing(), 42 + RACY_MARGIN);
     assert!(cache
         .get(Path::new("\\\\?\\d:\\FOLDER\\"), false, 42)
         .is_some());

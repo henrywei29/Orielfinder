@@ -1,5 +1,6 @@
 //! Win32 shell; WM_APP+2 = GPU ready, WM_APP+3 = retention done,
 //! WM_APP+4 = deferred monitor/topology re-evaluation, +5 = deferred EDIT creation.
+//! +13 = coalesced watcher events, +14 = deferred watcher start, +15 = nav bench step.
 
 mod crash;
 pub use crash::install as install_crash_hooks;
@@ -7,9 +8,11 @@ pub mod browse;
 mod edit;
 pub mod instance;
 mod list_input;
+mod nav_bench;
 mod navigation;
 mod placement;
 mod shell;
+mod watch;
 use crate::{
     command::{Command, KeyChord},
     demo::Demo,
@@ -58,6 +61,12 @@ use windows::{
 const WM_RETENTION: u32 = WM_APP + 3;
 const WM_MONITOR: u32 = WM_APP + 4;
 const WM_CREATE_EDIT: u32 = WM_APP + 5;
+// +8/+9 = browse, +10 = path display, +11 = Shell, +12 = deferred EDIT blur.
+const WM_EDIT_BLUR: u32 = WM_APP + 12;
+const TIMER_TOOLTIP: usize = 5;
+const TIMER_LOADING: usize = 6;
+#[cfg(not(feature = "release"))]
+const TIMER_TEST_HOOK: usize = 7;
 // +6 = owned forwarding queue; +7 = explicit Dev crash trigger.
 const WM_FORWARD: u32 = WM_APP + 6;
 #[cfg(not(feature = "release"))]
@@ -157,6 +166,12 @@ struct App {
     ui: Demo,
     details: Details,
     navigation: crate::details::navigation::Navigation,
+    address: crate::details::address::AddressBar,
+    watch: watch::Watch,
+    loading: crate::details::state::Delay,
+    nav_bench: Option<nav_bench::Run>,
+    #[cfg(not(feature = "release"))]
+    test_hook: Option<oriel_core::cli::TestHook>,
     list_utf16: crate::details::typeahead::Utf16Input,
     load: browse::StartupLoad,
     text: Option<TextEngine>,
@@ -219,6 +234,7 @@ impl App {
         self.dirty = false;
         let frame_started = std::time::Instant::now();
         let list_drawable = self.prepare_details();
+        self.prepare_navigation();
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
         let hover = self.hover;
@@ -234,6 +250,13 @@ impl App {
         let prep_cpu = frame_started.elapsed();
         let details = &self.details;
         let status = &self.status;
+        let address = &self.address;
+        let ui = &self.ui;
+        let editing = ui.input.focused == Some(ui.path);
+        let client = [
+            geometry.width as f32 * 96.0 / dpi,
+            geometry.height as f32 * 96.0 / dpi,
+        ];
         let list_focus = self.ui.input.focused == Some(self.ui.content)
             && self.ui.input.active
             && self.ui.input.keyboard_cues;
@@ -242,8 +265,10 @@ impl App {
             |frame| {
                 paint_caption(frame, geometry, hover, pressed, zoomed, dpi);
                 frame.display_list(&display_list);
+                address.draw(frame, ui, editing);
                 details.draw(frame, list_focus, active);
                 status.draw(frame);
+                address.draw_tooltip(frame, ui, client);
             },
             inject,
         ) {
@@ -496,16 +521,48 @@ fn update_edit_layout() {
     }
 }
 fn sync_focus(select_all: bool) {
-    let target = with_app(|a| {
-        if a.ui.input.focused == Some(a.ui.path) {
-            a.edit.as_ref().map(|e| e.hwnd)
-        } else {
-            Some(a.hwnd)
+    let snapshot = with_app(|a| {
+        (
+            a.hwnd,
+            a.edit.as_ref().map(|e| e.hwnd),
+            a.ui.input.focused == Some(a.ui.path),
+            a.navigation
+                .loading
+                .as_ref()
+                .unwrap_or(&a.navigation.current)
+                .as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .collect::<Vec<_>>(),
+            a.diag.clone(),
+        )
+    });
+    if let Some((main, edit, path_focus, text, diag)) = snapshot {
+        // SAFETY: all native visibility/text/focus calls are outside APP; they may
+        // synchronously send focus and paint messages to these own live HWNDs.
+        unsafe {
+            if let Some(edit) = edit.filter(|_| path_focus) {
+                let entering = !IsWindowVisible(edit).as_bool();
+                if entering || select_all {
+                    if let Err(e) = SetWindowTextW(edit, PCWSTR(text.as_ptr())) {
+                        error(&diag, &format!("edit path: {e}"));
+                    }
+                }
+                let _ = ShowWindow(edit, SW_SHOW);
+                edit::focus(edit, entering || select_all);
+            } else {
+                let focused = GetFocus();
+                if focused == main || edit == Some(focused) {
+                    edit::focus(main, false);
+                }
+                if let Some(edit) = edit {
+                    let _ = ShowWindow(edit, SW_HIDE);
+                    if let Err(e) = SetWindowTextW(edit, PCWSTR(text.as_ptr())) {
+                        error(&diag, &format!("restore edit path: {e}"));
+                    }
+                }
+            }
         }
-    })
-    .flatten();
-    if let Some(target) = target {
-        edit::focus(target, select_all);
     }
 }
 fn set_active(active: bool) {
@@ -529,8 +586,10 @@ fn execute(command: Command) {
     if command == Command::SubmitPath {
         let edit = with_app(|a| a.edit.as_ref().map(|e| e.hwnd)).flatten();
         if let Some(edit) = edit {
-            execute(Command::NavigatePath(edit::text(edit)));
-            execute(Command::FocusContent);
+            let text = edit::text(edit);
+            if with_app(|a| a.navigate_input(&text)).unwrap_or(false) {
+                execute(Command::FocusContent);
+            }
         }
         return;
     }
@@ -555,8 +614,14 @@ fn execute(command: Command) {
             match &command {
                 Command::NavigatePath(input) => {
                     record(&a.diag, "navigate_requested", &[]);
-                    a.navigate_input(input);
+                    let _ = a.navigate_input(input);
                 }
+                Command::Back => a.history_step(crate::details::navigation::NavigationKind::Back),
+                Command::Forward => {
+                    a.history_step(crate::details::navigation::NavigationKind::Forward)
+                }
+                Command::Up => a.navigate_parent(),
+                Command::Refresh => a.refresh(),
                 Command::ToggleHidden => a.toggle_hidden(),
                 Command::ToggleExtensions => a.toggle_extensions(),
                 _ => {}
@@ -696,14 +761,7 @@ fn apply_path(path: Vec<u16>, activate: bool) {
         }
     })
     .flatten();
-    if let Some(edit) = edit {
-        let text: Vec<_> = path.iter().copied().chain(Some(0)).collect();
-        // SAFETY: our own EDIT on its thread, terminated owned string; APP released.
-        let result = unsafe { SetWindowTextW(edit, PCWSTR(text.as_ptr())) };
-        if let Err(e) = result {
-            with_app(|a| error(&a.diag, &format!("set forwarded path: {e}")));
-            return;
-        }
+    if edit.is_some() {
         let path = String::from_utf16_lossy(&path);
         execute(Command::NavigatePath(path.clone()));
         with_app(|a| record(&a.diag, "forwarded_path_applied", &[("path", &path)]));
@@ -767,6 +825,7 @@ fn setup_listary(hwnd: HWND, diag: &SharedDiagnostics) {
             with_app(|a| {
                 a.listary_text = text;
                 a.listary_messages = messages;
+                a.post_path_display();
             });
         }
         Err(e) => error(diag, &format!("Listary text child: {e}")),
@@ -775,13 +834,15 @@ fn setup_listary(hwnd: HWND, diag: &SharedDiagnostics) {
 
 fn listary_reply(msg: u32) -> Option<LRESULT> {
     let snapshot = with_app(|a| {
-        a.listary_messages
-            .contains(&msg)
-            .then(|| (a.listary_text, a.edit.as_ref().map(|e| e.hwnd)))
+        a.listary_messages.contains(&msg).then(|| {
+            (
+                a.listary_text,
+                a.navigation.current.to_string_lossy().into_owned(),
+            )
+        })
     })
     .flatten()?;
-    let (child, edit) = snapshot;
-    let path = edit.map(edit::text).unwrap_or_default();
+    let (child, path) = snapshot;
     let text: Vec<_> = ipc::normalize(&path)
         .encode_utf16()
         .chain(Some(0))
@@ -1152,6 +1213,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_ERASEBKGND => return LRESULT(1),
         WM_CREATE_EDIT => {
             create_edit();
+            with_app(|a| changed(a, true));
             return LRESULT(0);
         }
         shell::WM_SHELL => {
@@ -1162,6 +1224,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.poll_folder());
             return LRESULT(0);
         }
+        watch::WM_WATCH => {
+            with_app(|a| a.poll_watch());
+            return LRESULT(0);
+        }
+        watch::WM_START_WATCH => {
+            with_app(|a| a.start_watch());
+            return LRESULT(0);
+        }
+        nav_bench::WM_NAV => {
+            with_app(|a| a.nav_step());
+            return LRESULT(0);
+        }
         browse::WM_BENCH => {
             with_app(|a| a.bench_tick());
             return LRESULT(0);
@@ -1170,11 +1244,51 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             navigation::sync_path_display();
             return LRESULT(0);
         }
+        WM_EDIT_BLUR => {
+            let edit = with_app(|a| a.edit.as_ref().map(|e| e.hwnd)).flatten();
+            // SAFETY: same-thread focus query; the subclass only posted this message.
+            let focused = unsafe { GetFocus() };
+            if edit.is_some_and(|edit| focused != edit) {
+                with_app(|a| {
+                    a.ui.input.active = focused == a.hwnd;
+                    // Another deliberate toolbar focus may already have followed
+                    // the blur; only clear a stale path-element focus here.
+                    if a.ui.input.focused == Some(a.ui.path) {
+                        a.ui.input.focus(&a.ui.tree, Some(a.ui.content), false);
+                    }
+                    changed(a, true);
+                });
+                sync_focus(false);
+            }
+            return LRESULT(0);
+        }
+        WM_XBUTTONDOWN => return LRESULT(1),
+        WM_XBUTTONUP => {
+            match (wp.0 >> 16) & 0xffff {
+                1 => execute(Command::Back),
+                2 => execute(Command::Forward),
+                _ => {}
+            }
+            return LRESULT(1);
+        }
+        WM_APPCOMMAND => {
+            let command = match ((lp.0 as usize >> 16) & 0xffff) & !0xf000 {
+                1 => Some(Command::Back),
+                2 => Some(Command::Forward),
+                3 => Some(Command::Refresh),
+                _ => None,
+            };
+            if let Some(command) = command {
+                execute(command);
+                return LRESULT(1);
+            }
+        }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
             let delta = ((wp.0 >> 16) as u16) as i16;
             // MK_SHIFT is bit 2 in the low-word mouse key-state flags.
             let horizontal = msg == WM_MOUSEHWHEEL || wp.0 & 0x0004 != 0;
             with_app(|a| {
+                a.hide_tooltip();
                 a.wheel(
                     if msg == WM_MOUSEHWHEEL {
                         delta.saturating_neg()
@@ -1190,6 +1304,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let point = screen_point(lp);
             let track = with_app(|a| {
                 let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
+                a.navigation_hover(hit, point);
                 let dirty =
                     a.ui.input.hover(hit) | a.details.pointer_move(point.x as f32, point.y as f32);
                 changed(a, dirty);
@@ -1218,6 +1333,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MOUSELEAVE => {
             with_app(|a| {
                 a.tracking_client = false;
+                a.hide_tooltip();
+                a.address.hovered = None;
+                a.details.panel.hovered = false;
                 let dirty = a.ui.input.hover(None) | a.details.hover.take().is_some();
                 changed(a, dirty);
             });
@@ -1233,7 +1351,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return default_proc(hwnd, msg, wp, lp);
             }
             let capture = with_app(|a| {
+                a.hide_tooltip();
                 let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
+                if hit == Some(a.ui.path) {
+                    let scale = a.g.dpi() / 96.0;
+                    match a
+                        .address
+                        .hit(point.x as f32 / scale, point.y as f32 / scale)
+                    {
+                        crate::details::address::Hit::Segment(i) => {
+                            a.address.pressed = Some(i);
+                            a.ui.input.focus(&a.ui.tree, Some(a.ui.content), false);
+                            changed(a, true);
+                            return true;
+                        }
+                        crate::details::address::Hit::Inert => return false,
+                        crate::details::address::Hit::Empty => {}
+                    }
+                }
                 let dirty = a.ui.input.press(&a.ui.tree, hit);
                 let details_capture = a.details.pointer_down(point.x as f32, point.y as f32);
                 a.list_press(point, wp.0);
@@ -1253,12 +1388,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONUP => {
             let point = screen_point(lp);
             let command = with_app(|a| {
+                if let Some(pressed) = a.address.pressed.take() {
+                    let scale = a.g.dpi() / 96.0;
+                    if a.address
+                        .hit(point.x as f32 / scale, point.y as f32 / scale)
+                        == crate::details::address::Hit::Segment(pressed)
+                    {
+                        if let Some(path) = a.address.target(pressed) {
+                            a.request_folder(path, None);
+                        }
+                    }
+                    changed(a, true);
+                    return None;
+                }
                 let hit = input::hit_test(&a.ui.tree, &a.ui.rects, point.x, point.y);
                 let dirty = a.ui.input.pressed.is_some();
+                let retry = a.details.retry_release(point.x as f32, point.y as f32);
                 a.details.release();
                 let activated = a.ui.input.release(hit);
                 changed(a, dirty);
-                activated.and_then(|id| a.ui.button_command(id))
+                if retry {
+                    Some(Command::Refresh)
+                } else {
+                    activated.and_then(|id| a.ui.button_command(id))
+                }
             })
             .flatten();
             // SAFETY: release only our capture, outside APP to permit CAPTURECHANGED.
@@ -1275,8 +1428,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_CAPTURECHANGED => {
             with_app(|a| {
                 let dirty = a.ui.input.cancel_press();
+                let crumb = a.address.pressed.take().is_some();
                 a.details.release();
-                changed(a, dirty);
+                changed(a, dirty || crumb);
             });
             return LRESULT(0);
         }
@@ -1410,6 +1564,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             post_close(hwnd);
             return LRESULT(0);
         }
+        WM_TIMER if wp.0 == TIMER_TOOLTIP => {
+            // SAFETY: one-shot hover timer owned by this window.
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_TOOLTIP);
+            }
+            with_app(|a| {
+                a.address.tooltip_visible = true;
+                changed(a, true);
+            });
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == TIMER_LOADING => {
+            with_app(|a| a.loading_tick());
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
+        WM_TIMER if wp.0 == TIMER_TEST_HOOK => {
+            // SAFETY: opt-in test timer, one shot, never armed by ordinary runs.
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_TEST_HOOK);
+            }
+            with_app(|a| a.refresh());
+            return LRESULT(0);
+        }
         WM_TIMER if wp.0 == browse::TIMER_SCROLL => {
             with_app(|a| a.scroll_tick());
             return LRESULT(0);
@@ -1541,7 +1719,7 @@ fn run_window(
         let created = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             PCWSTR(class.as_ptr()),
-            w!("OrielFolder Dev"),
+            &HSTRING::from(CURRENT.display_name),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             restored.map_or(CW_USEDEFAULT, |p| p.0.left),
             restored.map_or(CW_USEDEFAULT, |p| p.0.top),
@@ -1625,6 +1803,12 @@ fn run_window(
             ui,
             details,
             navigation: crate::details::navigation::Navigation::new(load.path.clone()),
+            address: Default::default(),
+            watch: watch::Watch::new(window_slot.clone()),
+            loading: Default::default(),
+            nav_bench: nav_bench::Run::new(&cli.nav_bench, &load.path),
+            #[cfg(not(feature = "release"))]
+            test_hook: cli.test_hook.clone(),
             list_utf16: Default::default(),
             load,
             text: None,
@@ -1677,6 +1861,7 @@ fn run_window(
         // Clear the coalescing flag before draining: this also receives results
         // sent before HWND publication, when the callback could not post a wake.
         app.poll_folder();
+        app.sync_navigation_buttons();
         APP.with(|cell| {
             if let Ok(mut state) = cell.try_borrow_mut() {
                 *state = Some(app);
@@ -1714,7 +1899,11 @@ fn run_window(
             start_retention(a);
         });
         // SAFETY: no state borrow is held across activation and focus re-entrancy.
-        if !cli.exit_after_first_frame && cli.exit_after_ms.is_none() && !cli.scroll_bench {
+        if !cli.exit_after_first_frame
+            && cli.exit_after_ms.is_none()
+            && !cli.scroll_bench
+            && cli.nav_bench.is_empty()
+        {
             // SAFETY: normal interactive launch only; automated startup/exit runs
             // remain unactivated and inject no input.
             unsafe {
@@ -1791,6 +1980,7 @@ fn run_window(
         drop(app.gpu_rx.take());
         drop(app.retention_rx.take());
         app.load.loader.cancel();
+        app.stop_watch(true);
         app.shell.shutdown();
         app.g.shutdown();
     }

@@ -1,9 +1,20 @@
 //! Command-line options, preserving native Windows paths.
 
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::{ffi::OsString, path::PathBuf};
+#[cfg(not(feature = "release"))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TestHook {
+    pub select: Option<String>,
+    pub refresh_after_ms: Option<u64>,
+    pub no_watch: bool,
+}
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Cli {
+    pub nav_bench: Vec<PathBuf>,
+    #[cfg(not(feature = "release"))]
+    pub test_hook: Option<TestHook>,
     pub folder: Option<PathBuf>,
     pub out: Option<PathBuf>,
     pub exit_after_ms: Option<u64>,
@@ -24,6 +35,46 @@ impl Cli {
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.to_str() {
+                Some("--nav-bench") => {
+                    if !cli.nav_bench.is_empty() {
+                        return Err("--nav-bench specified twice".into());
+                    }
+                    let value = args
+                        .next()
+                        .filter(|s| !s.to_string_lossy().starts_with('-'))
+                        .ok_or("--nav-bench requires folders")?;
+                    let units: Vec<_> = value.encode_wide().collect();
+                    for path in units.split(|u| *u == 59) {
+                        if path.is_empty() {
+                            return Err("--nav-bench contains an empty folder".into());
+                        }
+                        cli.nav_bench.push(OsString::from_wide(path).into());
+                    }
+                }
+                #[cfg(not(feature = "release"))]
+                Some("--test-hook") => {
+                    if cli.test_hook.is_some() {
+                        return Err("--test-hook specified twice".into());
+                    }
+                    let value = args
+                        .next()
+                        .and_then(|v| v.into_string().ok())
+                        .ok_or("--test-hook requires UTF-8 actions")?;
+                    let mut hook = TestHook::default();
+                    for action in value.split(';') {
+                        if let Some(name) = action.strip_prefix("select=") {
+                            hook.select = Some(name.into());
+                        } else if let Some(ms) = action.strip_prefix("refresh_after_ms=") {
+                            hook.refresh_after_ms =
+                                Some(ms.parse().map_err(|_| "invalid test refresh delay")?);
+                        } else if action == "no_watch" {
+                            hook.no_watch = true;
+                        } else {
+                            return Err("unknown test hook action".into());
+                        }
+                    }
+                    cli.test_hook = Some(hook);
+                }
                 Some(
                     "--out" | "--exit-after-ms" | "--scroll-bench" | "--scroll-frames"
                     | "--scroll-speed",
@@ -86,6 +137,18 @@ impl Cli {
                 _ if cli.folder.is_some() => return Err("only one folder is accepted".into()),
                 _ => cli.folder = Some(arg.into()),
             }
+        }
+        if !cli.nav_bench.is_empty()
+            && (cli.out.is_none()
+                || cli.scroll_bench
+                || cli.folder.is_some()
+                || cli.exit_after_ms.is_some()
+                || cli.exit_after_first_frame)
+        {
+            return Err(
+                "--nav-bench requires --out and cannot combine with folder, exit or scroll flags"
+                    .into(),
+            );
         }
         if cli.scroll_bench
             && (cli.out.is_none() || cli.exit_after_first_frame || cli.exit_after_ms.is_some())

@@ -1,6 +1,7 @@
 //! Device-independent DirectWrite layouts with the system collection and fallback.
 use windows::{core::*, Win32::Graphics::DirectWrite::*};
 
+#[derive(Clone)]
 pub struct TextLayout(pub(crate) IDWriteTextLayout);
 impl TextLayout {
     /// Laid-out width in DIP (after trimming), for packing status segments.
@@ -15,8 +16,9 @@ impl TextLayout {
 }
 pub struct TextEngine {
     factory: IDWriteFactory,
-    formats: [IDWriteTextFormat; 4],
+    formats: [IDWriteTextFormat; 5],
     ellipsis: IDWriteInlineObject,
+    icon: [std::cell::OnceCell<IDWriteTextFormat>; 3],
 }
 #[derive(Clone, Copy)]
 pub enum TextStyle {
@@ -24,6 +26,10 @@ pub enum TextStyle {
     Secondary,
     Header,
     Status,
+    Message,
+    Icon,
+    EmptyIcon,
+    ErrorIcon,
 }
 impl TextEngine {
     pub fn new() -> Result<Self> {
@@ -63,12 +69,20 @@ impl TextEngine {
                     "list_header_format_ready",
                 )?,
                 make(11.0, DWRITE_FONT_WEIGHT_NORMAL, "list_status_format_ready")?,
+                make(
+                    12.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    "state_message_format_ready",
+                )?,
             ];
+            formats[4].SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            formats[4].SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             let ellipsis = factory.CreateEllipsisTrimmingSign(&formats[0])?;
             Ok(Self {
                 factory,
                 formats,
                 ellipsis,
+                icon: std::array::from_fn(|_| std::cell::OnceCell::new()),
             })
         }
     }
@@ -80,15 +94,21 @@ impl TextEngine {
         style: TextStyle,
         trailing: bool,
     ) -> Result<TextLayout> {
+        let format = if matches!(
+            style,
+            TextStyle::Icon | TextStyle::EmptyIcon | TextStyle::ErrorIcon
+        ) {
+            self.icon_format(style as usize - TextStyle::Icon as usize)?
+        } else {
+            // Every non-icon style is an index into the fixed ordinary formats.
+            &self.formats[style as usize]
+        };
         // SAFETY: copied UTF-16 input, immutable factory/format owned here; layout
         // owns its format and trimming references, never a device or back buffer.
         unsafe {
-            let layout = self.factory.CreateTextLayout(
-                text,
-                &self.formats[style as usize],
-                width.max(1.0),
-                height.max(1.0),
-            )?;
+            let layout =
+                self.factory
+                    .CreateTextLayout(text, format, width.max(1.0), height.max(1.0))?;
             layout.SetTrimming(
                 &DWRITE_TRIMMING {
                     granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
@@ -104,6 +124,68 @@ impl TextEngine {
             layout.GetMetrics(&mut metrics)?;
             Ok(TextLayout(layout))
         }
+    }
+    /// Invoked only by the navigation glyphs after the software first frame.
+    fn icon_format(&self, slot: usize) -> Result<&IDWriteTextFormat> {
+        if let Some(format) = self.icon[slot].get() {
+            return Ok(format);
+        }
+        if slot != 0 {
+            let base = self.icon_format(0)?;
+            let mut family = [0u16; 64];
+            // SAFETY: owned format and bounded initialized family-name buffer.
+            unsafe {
+                base.GetFontFamilyName(&mut family)?;
+                let format = self.factory.CreateTextFormat(
+                    PCWSTR(family.as_ptr()),
+                    None::<&IDWriteFontCollection>,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    if slot == 1 { 24.0 } else { 28.0 },
+                    w!(""),
+                )?;
+                format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                let _ = self.icon[slot].set(format);
+            }
+            return self.icon[slot]
+                .get()
+                .ok_or_else(|| Error::from_hresult(windows::Win32::Foundation::E_FAIL));
+        }
+        // SAFETY: system collection and format stay on this TextEngine's thread;
+        // the lookup runs once, with no update scan and no per-frame font lookup.
+        unsafe {
+            let mut collection = None;
+            self.factory
+                .GetSystemFontCollection(&mut collection, false)?;
+            let mut index = 0;
+            let mut exists = windows::Win32::Foundation::BOOL(0);
+            if let Some(collection) = &collection {
+                collection.FindFamilyName(w!("Segoe Fluent Icons"), &mut index, &mut exists)?;
+            }
+            let family = if exists.as_bool() {
+                w!("Segoe Fluent Icons")
+            } else {
+                w!("Segoe MDL2 Assets")
+            };
+            let format = self.factory.CreateTextFormat(
+                family,
+                collection.as_ref(),
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                16.0,
+                w!(""),
+            )?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            let _ = self.icon[0].set(format);
+        }
+        self.icon[0]
+            .get()
+            .ok_or_else(|| Error::from_hresult(windows::Win32::Foundation::E_FAIL))
     }
 }
 

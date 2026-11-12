@@ -1,6 +1,6 @@
 use crate::{
-    directory_mtime, path::path_key, read_folder, sort_entries, CancellationToken, FolderCache,
-    FolderListing, FsError, SortOrder,
+    cache::capture_is_fresh, directory_mtime, path::path_key, read_folder, sort_entries,
+    CancellationToken, FolderCache, FolderListing, FsError, SortOrder,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,21 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     mpsc, Arc, Mutex,
 };
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Same epoch/unit as Win32 FILETIME; sampled on the worker before any read.
+fn capture_time() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|now| {
+            now.as_secs()
+                .checked_add(11_644_473_600)?
+                .checked_mul(10_000_000)?
+                .checked_add(u64::from(now.subsec_nanos() / 100))
+        })
+        .unwrap_or(0) // Invalid/out-of-range clock: conservative cache misses.
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LoadOptions {
@@ -44,6 +59,7 @@ struct Loaded {
     key: Vec<u16>,
     options: LoadOptions,
     listing: Arc<FolderListing>,
+    captured_at: u64,
 }
 
 /// Single background loader; callback executes on that worker and should only
@@ -89,7 +105,8 @@ impl FolderLoader {
                     if req.cancel.is_cancelled() {
                         continue;
                     }
-                    let result = load(&req, &mut cache, &read);
+                    let captured_at = capture_time();
+                    let result = load(&req, &mut cache, &read, captured_at);
                     if req.cancel.is_cancelled() || latest.load(Ordering::Acquire) != req.generation
                     {
                         continue;
@@ -102,6 +119,7 @@ impl FolderLoader {
                                     key: path_key(&req.path),
                                     options: req.options,
                                     listing: Arc::clone(listing),
+                                    captured_at,
                                 });
                             }
                         }
@@ -141,12 +159,19 @@ impl FolderLoader {
         let immediate = if force_refresh {
             None
         } else {
-            self.loaded.try_lock().ok().and_then(|slot| {
-                slot.as_ref()
+            self.loaded.try_lock().ok().and_then(|mut slot| {
+                slot.as_mut()
                     .filter(|s| {
-                        s.generation >= self.min_generation && s.key == key && s.options == options
+                        s.generation >= self.min_generation
+                            && s.generation.checked_add(1) == Some(generation)
+                            && s.key == key
+                            && s.options == options
+                            && capture_is_fresh(s.captured_at, s.listing.directory_mtime)
                     })
-                    .map(|s| Arc::clone(&s.listing))
+                    .map(|s| {
+                        s.generation = generation;
+                        Arc::clone(&s.listing)
+                    })
             })
         };
         if immediate.is_none() {
@@ -198,6 +223,7 @@ fn load(
     request: &Request,
     cache: &mut FolderCache,
     read: &impl Fn(&Path, bool, &CancellationToken) -> Result<Option<FolderListing>, FsError>,
+    captured_at: u64,
 ) -> Option<(Result<Arc<FolderListing>, FsError>, bool)> {
     let fresh = match directory_mtime(&request.path) {
         Ok(time) => time,
@@ -220,6 +246,7 @@ fn load(
                     &request.path,
                     request.options.show_hidden,
                     Arc::clone(&listing),
+                    captured_at,
                 );
                 listing
             }
@@ -250,6 +277,54 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn immediate_snapshot_rejects_racy_capture_and_intervening_requests() {
+        for racy in [false, true] {
+            let mut loader = FolderLoader::new(|_| {}).unwrap();
+            let path = PathBuf::from("D:\\snapshot-fixture-not-enumerated-on-ui");
+            *loader.loaded.lock().unwrap() = Some(Loaded {
+                generation: 0,
+                key: path_key(&path),
+                options: LoadOptions::default(),
+                listing: Arc::new(FolderListing {
+                    entries: vec![],
+                    directory_mtime: 42,
+                    timings: Default::default(),
+                }),
+                captured_at: 42 + crate::RACY_MARGIN - u64::from(racy),
+            });
+            assert_eq!(
+                loader
+                    .request(path.clone(), LoadOptions::default(), false)
+                    .unwrap()
+                    .immediate
+                    .is_some(),
+                !racy
+            );
+            if !racy {
+                assert!(loader
+                    .request(path.clone(), LoadOptions::default(), false)
+                    .unwrap()
+                    .immediate
+                    .is_some());
+                // An intervening failed/cancelled navigation cannot revive this
+                // no-I/O snapshot; the worker must check directory freshness.
+                loader
+                    .request(
+                        PathBuf::from("D:\\different-missing-fixture"),
+                        LoadOptions::default(),
+                        false,
+                    )
+                    .unwrap();
+                assert!(loader
+                    .request(path, LoadOptions::default(), false)
+                    .unwrap()
+                    .immediate
+                    .is_none());
+            }
+        }
+    }
+
+    #[test]
     fn invalidation_cannot_return_a_snapshot_while_worker_holds_its_lock() {
         let mut loader = FolderLoader::new(|_| {}).unwrap();
         let path = PathBuf::from("D:\\obsolete");
@@ -265,6 +340,7 @@ mod tests {
             key: path_key(&path),
             options: LoadOptions::default(),
             listing,
+            captured_at: 0,
         });
         loader.invalidate(&path).unwrap();
         drop(guard);

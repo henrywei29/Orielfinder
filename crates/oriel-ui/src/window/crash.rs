@@ -2,13 +2,13 @@
 use oriel_core::{crash_files::dump_filename, log::fatal, paths::AppPaths};
 use std::{
     fs::OpenOptions,
-    io,
+    io::{self, Seek},
     os::windows::io::AsRawHandle,
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
         OnceLock,
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use windows::Win32::{
     Foundation::*,
@@ -115,6 +115,25 @@ pub fn start_worker() -> io::Result<()> {
     worker.map(|_| ()).map_err(io::Error::other)
 }
 
+/// Three total attempts; the caller's existing report() wait caps this entire
+/// worker operation. Injected actions keep the policy test independent of DbgHelp.
+fn retry_dump(
+    mut write: impl FnMut(u32) -> io::Result<()>,
+    mut pause: impl FnMut(),
+) -> io::Result<u32> {
+    let mut attempt = 1;
+    loop {
+        match write(attempt) {
+            Ok(()) => return Ok(attempt),
+            Err(error) if attempt == 3 => return Err(error),
+            Err(_) => {
+                pause();
+                attempt += 1;
+            }
+        }
+    }
+}
+
 fn write_dump(r: &Reporter) {
     let result = (|| -> io::Result<()> {
         let dir = r.paths.ensure_dumps()?;
@@ -122,32 +141,67 @@ fn write_dump(r: &Reporter) {
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_secs();
-        let file = OpenOptions::new()
+        let path = dir.join(dump_filename(seconds, std::process::id()));
+        let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(dir.join(dump_filename(seconds, std::process::id())))?;
+            .open(&path)?;
         let exception = MINIDUMP_EXCEPTION_INFORMATION {
             ThreadId: r.thread.load(Ordering::Acquire),
             ExceptionPointers: r.exception.load(Ordering::Acquire) as *mut _,
             ClientPointers: BOOL(0),
         };
         let exception = (!exception.ExceptionPointers.is_null()).then_some(&exception as *const _);
-        // SAFETY: process pseudo-handle and live owned file handle; the faulting
-        // thread stays parked in report() until completion or its terminal timeout
-        // path. The filter then exits the process; panic pointers are null.
-        unsafe {
-            MiniDumpWriteDump(
-                GetCurrentProcess(),
-                std::process::id(),
-                HANDLE(file.as_raw_handle()),
-                MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules,
-                exception,
-                None,
-                None,
-            )
-            .map_err(io::Error::other)?;
+        let result = retry_dump(
+            |attempt| {
+                if attempt > 1 {
+                    file.set_len(0)?;
+                    file.rewind()?;
+                }
+                // SAFETY: same live owned file handle on every attempt. report() keeps
+                // exception pointers parked and the existing 10-s wait is not reset.
+                let result = unsafe {
+                    MiniDumpWriteDump(
+                        GetCurrentProcess(),
+                        std::process::id(),
+                        HANDLE(file.as_raw_handle()),
+                        MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules,
+                        exception,
+                        None,
+                        None,
+                    )
+                };
+                if let Err(error) = &result {
+                    fatal(&format!(
+                        "minidump attempt {attempt} failed: HRESULT=0x{:08X}: {error}",
+                        error.code().0 as u32
+                    ));
+                }
+                result.map_err(io::Error::other)
+            },
+            || std::thread::sleep(Duration::from_millis(50)),
+        );
+        match result {
+            Ok(attempt) => {
+                file.sync_all()?;
+                if attempt > 1 {
+                    fatal(&format!("minidump succeeded on attempt {attempt}"));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                // Only this create_new-owned failed dump: discard any partial
+                // bytes, close its handle, then remove the empty file.
+                if let Err(cleanup) = file.set_len(0) {
+                    fatal(&format!("minidump truncate failed: {cleanup}"));
+                }
+                drop(file);
+                if let Err(cleanup) = std::fs::remove_file(&path) {
+                    fatal(&format!("minidump cleanup failed: {cleanup}"));
+                }
+                Err(error)
+            }
         }
-        file.sync_all()
     })();
     match result {
         Ok(()) => fatal("minidump written"),
@@ -219,6 +273,33 @@ mod tests {
         perf::ProcessClock,
     };
     use std::{fs, path::PathBuf, process::Command};
+
+    #[test]
+    fn dump_retry_is_bounded_and_waits_only_between_failed_attempts() {
+        use std::cell::Cell;
+        for failures in 0..=3 {
+            let calls = Cell::new(0);
+            let pauses = Cell::new(0);
+            let result = retry_dump(
+                |attempt| {
+                    calls.set(calls.get() + 1);
+                    if attempt <= failures {
+                        Err(io::Error::other(format!("failed {attempt}")))
+                    } else {
+                        Ok(())
+                    }
+                },
+                || pauses.set(pauses.get() + 1),
+            );
+            assert_eq!(calls.get(), (failures + 1).min(3));
+            assert_eq!(pauses.get(), failures.min(2));
+            if failures == 3 {
+                assert_eq!(result.unwrap_err().to_string(), "failed 3");
+            } else {
+                assert_eq!(result.unwrap(), failures + 1);
+            }
+        }
+    }
 
     #[test]
     fn timed_out_dump_child() {

@@ -66,6 +66,19 @@ impl Default for IconStore {
     }
 }
 impl IconStore {
+    pub fn remap(&mut self, map: &[Option<u32>]) {
+        self.generation += 1;
+        self.files = std::mem::take(&mut self.files)
+            .into_iter()
+            .filter_map(|(old, slot)| {
+                map.get(old as usize)
+                    .copied()
+                    .flatten()
+                    .map(|new| (new, slot))
+            })
+            .collect();
+        self.last.clear();
+    }
     pub fn size(&self) -> IconSize {
         self.size
     }

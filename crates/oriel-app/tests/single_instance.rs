@@ -116,6 +116,8 @@ fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
     let a = temp("primary");
     let b = temp("secondary");
     let decoy = temp("bypass");
+    let forwarded = a.join("中文 转发");
+    fs::create_dir(&forwarded).unwrap();
     let mut first = launch(&a, &["--exit-after-ms", "7000"]);
     if !wait_event(&a, "edit_ready") {
         let status = first.wait().unwrap();
@@ -130,7 +132,7 @@ fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
     let mut other = launch(&decoy, &["--new-instance", "--exit-after-ms", "4500"]);
     assert!(wait_event(&decoy, "edit_ready"));
     let start = Instant::now();
-    let status = launch(&b, &["D:\\中文 转发", "--exit-after-ms", "500"])
+    let status = launch(&b, &[forwarded.to_str().unwrap(), "--exit-after-ms", "500"])
         .wait()
         .unwrap();
     assert!(status.success());
@@ -141,10 +143,30 @@ fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
     let perf = fs::read_to_string(a.join("perf.jsonl")).unwrap();
     assert!(perf.contains("中文 转发"), "{perf}");
     let hwnd = window_for(first.id()).unwrap();
+    let expected_title = format!("中文 转发 - {}", CURRENT.display_name);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let mut text = [0u16; 512];
+        // SAFETY: read-only OS-marshalled title query of this test's subprocess.
+        let count = unsafe { GetWindowTextW(hwnd, &mut text) }.max(0) as usize;
+        if String::from_utf16_lossy(&text[..count]) == expected_title {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "committed folder title was not published"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let name = HSTRING::from(CURRENT.registered_messages[0]);
     // SAFETY: bounded queries to this test's own child process; output buffers live
     // through synchronous SendMessageTimeout, and WM_GETTEXT is OS-marshalled.
     unsafe {
+        // Forwarded activation enters edit mode. Mid-edit text must never be
+        // reported as the current folder; no keyboard/mouse input is injected.
+        let edit = FindWindowExW(hwnd, HWND::default(), w!("EDIT"), PCWSTR::null()).unwrap();
+        let draft = HSTRING::from("C:\\an unfinished 中文 path");
+        assert!(SetWindowTextW(edit, &draft).is_ok());
         let query = RegisterWindowMessageW(&name);
         let mut reply = 0;
         assert_ne!(
@@ -178,7 +200,7 @@ fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
         );
         assert_eq!(
             String::from_utf16_lossy(&text[..reply]),
-            ipc::normalize("D:\\中文 转发")
+            ipc::normalize(&forwarded.to_string_lossy().replace('/', "\\"))
         );
         let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
         if let Some(hwnd) = window_for(other.id()) {

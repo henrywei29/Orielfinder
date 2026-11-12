@@ -65,7 +65,7 @@ fn run() -> io::Result<ExitCode> {
     diagnostics.event_at("process_start", Duration::ZERO, &[]);
     diagnostics.event_at("main_entered", main_entered, &[]);
     diagnostics.event_at("mutex_checked", mutex_checked, &[]);
-    let cli = match parsed {
+    let mut cli = match parsed {
         Ok(cli) => cli,
         Err(message) => {
             diagnostics.event("cli_error", &[("message", &message)]);
@@ -103,22 +103,57 @@ fn run() -> io::Result<ExitCode> {
     let resolve = |p: &std::path::Path| {
         oriel_fs::resolve_path(&p.to_string_lossy(), &current).map_err(|e| e.to_string())
     };
+    if !cli.nav_bench.is_empty() {
+        cli.nav_bench = cli
+            .nav_bench
+            .iter()
+            .map(|p| resolve(p).map_err(io::Error::other))
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut seen = std::collections::HashSet::new();
+        cli.nav_bench
+            .retain(|p| seen.insert(p.to_string_lossy().to_lowercase()));
+        if cli.nav_bench.len() == 1 && oriel_fs::parent(&cli.nav_bench[0]).is_none() {
+            return Err(io::Error::other("a single root has no alternate parent for warm navigation; provide a second folder"));
+        }
+    }
     let last = settings
         .string_value("lastFolder")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .and_then(|p| resolve(&p).ok());
     let mut fallback = None;
-    let resolved = match (&cli.folder, last) {
-        (Some(folder), _) => resolve(folder),
-        (None, Some(last)) => {
-            fallback = profile.as_deref().and_then(|p| resolve(p).ok());
-            Ok(last)
+    let resolved = if let Some(first) = cli.nav_bench.first() {
+        let mut start = oriel_fs::parent(first).unwrap_or_else(|| first.clone());
+        if oriel_fs::parent(first).is_some() {
+            while cli.nav_bench.iter().any(|p| {
+                p.to_string_lossy().to_lowercase() == start.to_string_lossy().to_lowercase()
+            }) {
+                if let Some(parent) = oriel_fs::parent(&start) {
+                    start = parent;
+                } else {
+                    start = current.clone();
+                    break;
+                }
+            }
+            if cli.nav_bench.iter().any(|p| {
+                p.to_string_lossy().to_lowercase() == start.to_string_lossy().to_lowercase()
+            }) {
+                return Err(io::Error::other("no distinct benchmark startup folder; omit the current directory or an ancestor from the folder list"));
+            }
         }
-        (None, None) => profile
-            .as_deref()
-            .ok_or_else(|| "USERPROFILE is unavailable".to_string())
-            .and_then(resolve),
+        Ok(start)
+    } else {
+        match (&cli.folder, last) {
+            (Some(folder), _) => resolve(folder),
+            (None, Some(last)) => {
+                fallback = profile.as_deref().and_then(|p| resolve(p).ok());
+                Ok(last)
+            }
+            (None, None) => profile
+                .as_deref()
+                .ok_or_else(|| "USERPROFILE is unavailable".to_string())
+                .and_then(resolve),
+        }
     };
     let initial_error = resolved.as_ref().err().cloned();
     let path = resolved.unwrap_or_default();

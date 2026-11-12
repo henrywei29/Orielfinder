@@ -261,7 +261,14 @@ fn demo_regions_commands_and_keyboard_cues() {
     let mut demo = oriel_ui::demo::Demo::new((800, 600), 144);
     assert_eq!(
         focus_order(&demo.tree),
-        vec![demo.path, demo.back, demo.refresh, demo.content]
+        vec![
+            demo.back,
+            demo.forward,
+            demo.up,
+            demo.refresh,
+            demo.path,
+            demo.content
+        ]
     );
     assert_eq!(demo.input.focused, Some(demo.content));
     assert!(!demo.input.keyboard_cues);

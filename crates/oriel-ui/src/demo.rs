@@ -15,6 +15,8 @@ pub struct Demo {
     pub input: Input,
     pub path: ElementId,
     pub back: ElementId,
+    pub forward: ElementId,
+    pub up: ElementId,
     pub refresh: ElementId,
     pub content: ElementId,
     /// 28-DIP status bar region below the list (02 §8.1), drawn by the window.
@@ -57,7 +59,44 @@ impl Demo {
                 height: Size::Fixed(52.0),
                 axis: Axis::Horizontal,
                 padding: 8.0,
-                spacing: 8.0,
+                spacing: 4.0,
+                ..Layout::default()
+            },
+            "",
+        );
+        let back = insert(
+            &mut tree,
+            toolbar,
+            Kind::Button,
+            Layout {
+                width: Size::Fixed(28.0),
+                height: Size::Fixed(28.0),
+                ..Layout::default()
+            },
+            "",
+        );
+        let mut button = || {
+            insert(
+                &mut tree,
+                toolbar,
+                Kind::Button,
+                Layout {
+                    width: Size::Fixed(28.0),
+                    height: Size::Fixed(28.0),
+                    ..Layout::default()
+                },
+                "",
+            )
+        };
+        let forward = button();
+        let up = button();
+        let refresh = insert(
+            &mut tree,
+            toolbar,
+            Kind::Button,
+            Layout {
+                width: Size::Fixed(28.0),
+                height: Size::Fixed(28.0),
                 ..Layout::default()
             },
             "",
@@ -68,29 +107,10 @@ impl Demo {
             Kind::EditHost,
             Layout {
                 min_width: 40.0,
+                height: Size::Fixed(28.0),
                 ..Layout::default()
             },
             "",
-        );
-        let back = insert(
-            &mut tree,
-            toolbar,
-            Kind::Button,
-            Layout {
-                width: Size::Fixed(64.0),
-                ..Layout::default()
-            },
-            "Back",
-        );
-        let refresh = insert(
-            &mut tree,
-            toolbar,
-            Kind::Button,
-            Layout {
-                width: Size::Fixed(80.0),
-                ..Layout::default()
-            },
-            "Refresh",
         );
         let content = insert(
             &mut tree,
@@ -113,6 +133,10 @@ impl Demo {
         for (key, command) in [
             ("Ctrl+L", Command::FocusPath),
             ("Alt+D", Command::FocusPath),
+            ("F4", Command::FocusPath),
+            ("Alt+Left", Command::Back),
+            ("Alt+Right", Command::Forward),
+            ("F5", Command::Refresh),
             ("Tab", Command::Tab(false)),
             ("Shift+Tab", Command::Tab(true)),
             ("F6", Command::CycleRegion(false)),
@@ -129,6 +153,10 @@ impl Demo {
             (path, "Enter", Command::SubmitPath),
             (back, "Enter", Command::Back),
             (back, "Space", Command::Back),
+            (forward, "Enter", Command::Forward),
+            (forward, "Space", Command::Forward),
+            (up, "Enter", Command::Up),
+            (up, "Space", Command::Up),
             (refresh, "Enter", Command::Refresh),
             (refresh, "Space", Command::Refresh),
         ] {
@@ -142,6 +170,8 @@ impl Demo {
             input: Input::default(),
             path,
             back,
+            forward,
+            up,
             refresh,
             content,
             status,
@@ -155,16 +185,49 @@ impl Demo {
         self.dpi = dpi;
         self.rects = layout::layout(&self.tree, size, dpi);
     }
+    pub fn dpi(&self) -> u32 {
+        self.dpi
+    }
     pub fn command(&self, chord: KeyChord) -> Option<Command> {
         self.keymap.dispatch(self.input.focused, chord)
     }
     pub fn button_command(&self, id: ElementId) -> Option<Command> {
+        if !self.tree.get(id).is_some_and(|e| e.enabled) {
+            return None;
+        }
         if id == self.back {
             Some(Command::Back)
+        } else if id == self.forward {
+            Some(Command::Forward)
+        } else if id == self.up {
+            Some(Command::Up)
         } else if id == self.refresh {
             Some(Command::Refresh)
         } else {
             None
+        }
+    }
+    pub fn set_navigation(&mut self, back: bool, forward: bool, up: bool, refresh: bool) {
+        for (id, enabled) in [
+            (self.back, back),
+            (self.forward, forward),
+            (self.up, up),
+            (self.refresh, refresh),
+        ] {
+            if let Some(e) = self.tree.get_mut(id) {
+                e.enabled = enabled;
+            }
+            if !enabled {
+                if self.input.hovered == Some(id) {
+                    self.input.hovered = None;
+                }
+                if self.input.pressed == Some(id) {
+                    self.input.pressed = None;
+                }
+                if self.input.focused == Some(id) {
+                    self.input.focus(&self.tree, Some(self.content), false);
+                }
+            }
         }
     }
     pub fn execute_focus(&mut self, command: &Command) -> bool {
@@ -211,23 +274,17 @@ impl Demo {
                     color: theme::TOOLBAR,
                 }),
                 Kind::Button => {
-                    let color = if self.input.pressed == Some(id) {
+                    let color = if e.enabled && self.input.pressed == Some(id) {
                         theme::PRESSED
-                    } else if self.input.hovered == Some(id) {
+                    } else if e.enabled && self.input.hovered == Some(id) {
                         theme::HOVER
                     } else {
-                        theme::BUTTON
+                        theme::TOOLBAR
                     };
                     out.0.push(DrawCmd::FillRoundedRect {
                         rect,
-                        radius: 4.0,
+                        radius: 6.0,
                         color,
-                    });
-                    out.0.push(DrawCmd::Text {
-                        origin: [rect[0] + 12.0, rect[1] + 9.0],
-                        text: e.text.clone(),
-                        size: 13.0,
-                        color: theme::TEXT,
                     });
                 }
                 Kind::EditHost => {

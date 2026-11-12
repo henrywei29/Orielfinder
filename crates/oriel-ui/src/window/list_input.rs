@@ -18,6 +18,13 @@ impl App {
         if self.ui.input.focused != Some(self.ui.content) {
             return false;
         }
+        if self.details.panel.loading {
+            return false;
+        }
+        if self.details.load_error && !chord.ctrl && !chord.alt && matches!(chord.vk, 13 | 32) {
+            self.refresh();
+            return true;
+        }
         if chord.vk == 0x5d || (chord.vk == 0x79 && chord.shift) {
             return true;
         }
@@ -62,6 +69,10 @@ impl App {
         true
     }
     pub(super) fn list_press(&mut self, point: POINT, keys: usize) {
+        if self.details.panel.page(self.details.indices.len()) != crate::details::state::Page::Rows
+        {
+            return;
+        }
         let row = if self.details.in_body(point.x as f32, point.y as f32) {
             self.details.select_pointer(
                 point.x as f32,

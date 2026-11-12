@@ -7,24 +7,40 @@ pub struct Strings {
     pub loading: &'static str,
     pub empty: &'static str,
     pub view_details: &'static str,
+    pub navigation: [&'static str; 4],
+    pub retry: &'static str,
     zh: bool,
 }
 pub const EN: Strings = Strings {
+    retry: "Retry",
     headers: ["Name", "Date modified", "Type", "Size"],
     folder: "File folder",
     file: "File",
     loading: "Loading…",
     empty: "This folder is empty",
     view_details: "Details",
+    navigation: [
+        "Back (Alt+Left Arrow)",
+        "Forward (Alt+Right Arrow)",
+        "Up (Alt+Up Arrow)",
+        "Refresh (F5)",
+    ],
     zh: false,
 };
 pub const ZH: Strings = Strings {
+    retry: "重试",
     headers: ["名称", "修改日期", "类型", "大小"],
     folder: "文件夹",
     file: "文件",
     loading: "正在加载…",
     empty: "此文件夹为空",
     view_details: "详细信息",
+    navigation: [
+        "后退 (Alt+向左键)",
+        "前进 (Alt+向右键)",
+        "向上 (Alt+向上键)",
+        "刷新 (F5)",
+    ],
     zh: true,
 };
 pub fn for_language(language: u16) -> &'static Strings {
@@ -36,6 +52,23 @@ pub fn for_language(language: u16) -> &'static Strings {
     }
 }
 impl Strings {
+    pub fn folder_error(&self, kind: oriel_fs::ErrorKind) -> &'static str {
+        use oriel_fs::ErrorKind::*;
+        match (self.zh, kind) {
+            (false, AccessDenied) => "You don't have permission to access this folder.",
+            (false, PathTooLong) => "This folder's path is too long.",
+            (false, FolderNotFound) => "This folder couldn't be found.",
+            (false, NetworkPathNotFound) => "This network path couldn't be found.",
+            (false, NetworkDisconnected) => "The network connection is unavailable.",
+            (false, LoadFailed) => "This folder couldn't be loaded.",
+            (true, AccessDenied) => "你没有访问此文件夹的权限。",
+            (true, PathTooLong) => "此文件夹的路径过长。",
+            (true, FolderNotFound) => "找不到此文件夹。",
+            (true, NetworkPathNotFound) => "找不到此网络路径。",
+            (true, NetworkDisconnected) => "网络连接不可用。",
+            (true, LoadFailed) => "无法加载此文件夹。",
+        }
+    }
     pub fn file_type(&self, extension: &[u16], folder: bool) -> String {
         if folder {
             return self.folder.into();

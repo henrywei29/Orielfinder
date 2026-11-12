@@ -29,7 +29,7 @@ impl EditHost {
                 WINDOW_EX_STYLE::default(),
                 w!("EDIT"),
                 PCWSTR(text.as_ptr()),
-                WS_CHILD | WS_VISIBLE | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                WS_CHILD | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
                 rect.left,
                 rect.top,
                 (rect.right - rect.left).max(0),
@@ -167,7 +167,17 @@ unsafe extern "system" fn subclass(
         WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_LBUTTONDOWN => edit_focus(true),
         WM_SETFOCUS => edit_focus(false),
-        WM_KILLFOCUS => super::set_active(false),
+        WM_KILLFOCUS => {
+            // SAFETY: defer state changes until the outer focus/APP borrow ends.
+            unsafe {
+                let _ = PostMessageW(
+                    GetParent(hwnd).unwrap_or_default(),
+                    super::WM_EDIT_BLUR,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
         WM_NCDESTROY => {
             // SAFETY: remove our exact callback before forwarding final destruction.
             unsafe {

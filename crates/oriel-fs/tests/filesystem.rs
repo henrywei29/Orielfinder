@@ -5,7 +5,23 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     mpsc, Arc,
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+
+fn backdate_directory(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES};
+    let directory = fs::OpenOptions::new()
+        .write(true)
+        .access_mode(FILE_WRITE_ATTRIBUTES.0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(path)
+        .unwrap();
+    // File::set_modified uses SetFileTime; own fixture only, safely outside the
+    // two-second racy margin without sleeps or scheduler/clock-tick assumptions.
+    directory
+        .set_modified(SystemTime::now() - Duration::from_secs(10))
+        .unwrap();
+}
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -130,6 +146,7 @@ fn enumerate_real_metadata_hidden_long_paths_empty_and_cancel() {
 fn loader_cache_immediate_result_refresh_and_generations() {
     let dir = TestDir::new();
     fs::write(dir.0.join("old.txt"), []).unwrap();
+    backdate_directory(&dir.0);
     let (tx, rx) = mpsc::channel();
     let mut loader = FolderLoader::new(move |result| {
         let _ = tx.send(result);
@@ -186,6 +203,7 @@ fn loader_reuses_cache_off_thread_but_rechecks_mtime_and_hidden_setting() {
     let a = TestDir::new();
     let b = TestDir::new();
     fs::write(a.0.join("first"), []).unwrap();
+    backdate_directory(&a.0);
     let (tx, rx) = mpsc::channel();
     let mut loader = FolderLoader::new(move |result| {
         let _ = tx.send(result);

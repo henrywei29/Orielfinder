@@ -1,0 +1,213 @@
+//! Delayed loading and localized content-state policy; times are monotonic ms.
+use oriel_fs::ErrorKind;
+#[derive(Default)]
+pub struct SyncReport {
+    pub entries: usize,
+    pub added: usize,
+    pub removed: usize,
+    pub renamed: usize,
+}
+use crate::{strings::Strings, theme};
+use oriel_render::{DisplayList, DrawCmd, Frame, TextEngine, TextLayout, TextStyle};
+#[derive(Default)]
+pub struct Panel {
+    pub error: Option<ErrorKind>,
+    pub loading: bool,
+    pub phase: f32,
+    shown: Option<(Page, [u32; 4], bool)>,
+    rect: [f32; 4],
+    text: Option<TextLayout>,
+    icon: Option<TextLayout>,
+    retry: Option<TextLayout>,
+    pub hovered: bool,
+    pub pressed: bool,
+}
+impl Panel {
+    pub fn page(&self, count: usize) -> Page {
+        page(self.loading, self.error, count)
+    }
+    pub fn prepare(
+        &mut self,
+        engine: &TextEngine,
+        rect: [f32; 4],
+        count: usize,
+        strings: &Strings,
+        icons_ready: bool,
+    ) -> windows::core::Result<()> {
+        let page = self.page(count);
+        let key = (page, rect.map(f32::to_bits), icons_ready);
+        if self.shown == Some(key) {
+            return Ok(());
+        }
+        self.rect = rect;
+        self.icon = None;
+        self.text = None;
+        self.retry = None;
+        let width = (rect[2] - rect[0] - 24.0).clamp(1.0, 360.0);
+        let text = match page {
+            Page::Rows => None,
+            Page::Empty => Some(strings.empty),
+            Page::Loading => Some(strings.loading),
+            Page::Error(kind) => Some(strings.folder_error(kind)),
+        };
+        if let Some(text) = text {
+            self.text = Some(engine.layout(
+                &text.encode_utf16().collect::<Vec<_>>(),
+                width,
+                60.0,
+                TextStyle::Message,
+                false,
+            )?);
+        }
+        if icons_ready {
+            let icon = match page {
+                Page::Empty => Some((0xE8B7, TextStyle::EmptyIcon)),
+                Page::Error(kind) => Some((error_icon(kind), TextStyle::ErrorIcon)),
+                _ => None,
+            };
+            if let Some((glyph, style)) = icon {
+                self.icon = Some(engine.layout(&[glyph], 32.0, 32.0, style, false)?);
+            }
+        }
+        if matches!(page, Page::Error(_)) {
+            self.retry = Some(engine.layout(
+                &strings.retry.encode_utf16().collect::<Vec<_>>(),
+                80.0,
+                28.0,
+                TextStyle::Message,
+                false,
+            )?);
+        }
+        self.shown = Some(key);
+        Ok(())
+    }
+    pub fn retry_rect(&self) -> [f32; 4] {
+        let x = (self.rect[0] + self.rect[2]) * 0.5;
+        [
+            x - 40.0,
+            self.rect[1] + 110.0,
+            x + 40.0,
+            self.rect[1] + 138.0,
+        ]
+    }
+    pub fn hit_retry(&self, x: f32, y: f32) -> bool {
+        self.error.is_some()
+            && !self.loading
+            && super::scroll::contains(self.rect, x, y)
+            && super::scroll::contains(self.retry_rect(), x, y)
+    }
+    pub fn draw(&self, frame: &Frame<'_>, focus: bool) {
+        let Some((page, _, _)) = self.shown else {
+            return;
+        };
+        if page == Page::Rows {
+            return;
+        }
+        let x = (self.rect[0] + self.rect[2]) * 0.5;
+        let top = self.rect[1] + 20.0;
+        let opacity = if page == Page::Empty { 0.5 } else { 1.0 };
+        if page == Page::Loading {
+            frame.spinner([x, top + 16.0], self.phase, 0x0078D4);
+        }
+        if let Some(icon) = &self.icon {
+            frame.text_layout(
+                icon,
+                [x - 16.0, top, x + 16.0, top + 32.0],
+                if matches!(page, Page::Error(_)) {
+                    0x9D5D00
+                } else {
+                    0x62626A
+                },
+                opacity,
+            );
+        }
+        if let Some(text) = &self.text {
+            let w = (self.rect[2] - self.rect[0] - 24.0).clamp(1.0, 360.0);
+            frame.text_layout(
+                text,
+                [x - w * 0.5, top + 34.0, x + w * 0.5, top + 94.0],
+                0x62626A,
+                opacity,
+            );
+        }
+        if let Some(retry) = &self.retry {
+            let r = self.retry_rect();
+            frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
+                rect: r,
+                radius: 6.0,
+                color: if self.pressed {
+                    theme::PRESSED
+                } else if self.hovered {
+                    theme::HOVER
+                } else {
+                    theme::BUTTON
+                },
+            }]));
+            frame.text_layout(retry, r, theme::TEXT, 1.0);
+            if focus {
+                frame.outline(
+                    [r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0],
+                    theme::FOCUS,
+                );
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub struct Delay {
+    since: Option<u64>,
+}
+impl Delay {
+    /// Refresh keeps a displayed listing usable; Retry has no listing to retain.
+    pub fn request(
+        &mut self,
+        kind: super::navigation::NavigationKind,
+        shown_listing: bool,
+        now: u64,
+    ) {
+        if kind == super::navigation::NavigationKind::Refresh && shown_listing {
+            self.finish();
+        } else {
+            self.begin(now);
+        }
+    }
+    pub fn begin(&mut self, now: u64) {
+        self.since = Some(now);
+    }
+    pub fn finish(&mut self) {
+        self.since = None;
+    }
+    pub fn visible(&self, now: u64) -> bool {
+        self.since
+            .is_some_and(|start| now.saturating_sub(start) >= 150)
+    }
+    pub fn waiting(&self) -> bool {
+        self.since.is_some()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Rows,
+    Empty,
+    Loading,
+    Error(ErrorKind),
+}
+pub fn page(loading: bool, error: Option<ErrorKind>, count: usize) -> Page {
+    if loading {
+        Page::Loading
+    } else if let Some(error) = error {
+        Page::Error(error)
+    } else if count == 0 {
+        Page::Empty
+    } else {
+        Page::Rows
+    }
+}
+pub fn error_icon(kind: ErrorKind) -> u16 {
+    match kind {
+        ErrorKind::AccessDenied => 0xE72E,
+        ErrorKind::NetworkPathNotFound => 0xE701,
+        ErrorKind::NetworkDisconnected => 0xE871,
+        _ => 0xE783,
+    }
+}

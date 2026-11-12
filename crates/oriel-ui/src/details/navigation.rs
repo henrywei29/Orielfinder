@@ -30,45 +30,210 @@ fn key(path: &Path) -> Vec<u16> {
     }
     fold(&units)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavigationKind {
+    New,
+    Up,
+    Back,
+    Forward,
+    Refresh,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewState {
+    pub scroll_y: f32,
+    pub focus: Option<Vec<u16>>,
+}
+pub struct HistoryEntry {
+    pub path: PathBuf,
+    pub view: ViewState,
+}
+pub struct Commit {
+    pub kind: NavigationKind,
+    pub view: ViewState,
+    pub child: Option<Vec<u16>>,
+}
+struct Pending {
+    kind: NavigationKind,
+    index: usize,
+    child: Option<Vec<u16>>,
+}
 pub struct Navigation {
     pub current: PathBuf,
     pub loading: Option<PathBuf>,
-    child: Option<Vec<u16>>,
+    entries: Vec<HistoryEntry>,
+    index: usize,
+    pending: Option<Pending>,
 }
 impl Navigation {
     pub fn new(current: PathBuf) -> Self {
         Self {
+            // Even startup enters history only after its first result arrives.
+            entries: Vec::new(),
+            index: 0,
             current,
             loading: None,
-            child: None,
+            pending: None,
         }
     }
     pub fn begin(&mut self, path: PathBuf, child: Option<Vec<u16>>) -> bool {
-        if key(&path) == key(&self.current)
-            || self
-                .loading
-                .as_ref()
-                .is_some_and(|old| key(&path) == key(old))
+        let kind = if child.is_some() {
+            NavigationKind::Up
+        } else {
+            NavigationKind::New
+        };
+        self.request(path, kind, child)
+    }
+    pub fn entries(&self) -> &[HistoryEntry] {
+        &self.entries
+    }
+    pub fn pending_kind(&self) -> Option<NavigationKind> {
+        self.pending.as_ref().map(|p| p.kind)
+    }
+    pub fn index(&self) -> usize {
+        self.index
+    }
+    pub fn can_back(&self) -> bool {
+        self.index > 0
+    }
+    pub fn can_forward(&self) -> bool {
+        self.index + 1 < self.entries.len()
+    }
+    pub fn can_up(&self) -> bool {
+        self.parent_target().is_some()
+    }
+    pub fn save_view(&mut self, view: ViewState) {
+        if let Some(entry) = self.entries.get_mut(self.index) {
+            entry.view = view;
+        }
+    }
+    pub fn step(&mut self, kind: NavigationKind) -> bool {
+        let target = match kind {
+            NavigationKind::Back => self.index.checked_sub(1),
+            NavigationKind::Forward => self
+                .index
+                .checked_add(1)
+                .filter(|i| *i < self.entries.len()),
+            _ => None,
+        };
+        let Some(path) = target
+            .and_then(|i| self.entries.get(i))
+            .map(|e| e.path.clone())
+        else {
+            return false;
+        };
+        self.request(path, kind, None)
+    }
+    pub fn request(
+        &mut self,
+        path: PathBuf,
+        kind: NavigationKind,
+        child: Option<Vec<u16>>,
+    ) -> bool {
+        if kind != NavigationKind::Refresh
+            && (key(&path) == key(&self.current)
+                || self
+                    .loading
+                    .as_ref()
+                    .is_some_and(|old| key(&path) == key(old)))
+        {
+            return false;
+        }
+        let index = match kind {
+            NavigationKind::Back => self.index.checked_sub(1),
+            NavigationKind::Forward => self
+                .index
+                .checked_add(1)
+                .filter(|i| *i < self.entries.len()),
+            _ => Some(self.index),
+        };
+        let Some(index) = index else {
+            return false;
+        };
+        if matches!(kind, NavigationKind::Back | NavigationKind::Forward)
+            && !self
+                .entries
+                .get(index)
+                .is_some_and(|e| key(&e.path) == key(&path))
         {
             return false;
         }
         self.loading = Some(path);
-        self.child = child;
+        self.pending = Some(Pending { kind, index, child });
         true
     }
     pub fn finish(&mut self, path: PathBuf) -> Option<Vec<u16>> {
+        self.commit(path).and_then(|c| c.child)
+    }
+    /// Commit only the requested target; the loader additionally guards generations.
+    /// With no pending request, only the initial current-folder result is accepted.
+    pub fn commit(&mut self, path: PathBuf) -> Option<Commit> {
+        if key(&path) != key(self.loading.as_deref().unwrap_or(&self.current)) {
+            return None;
+        }
+        let pending = self.pending.take().unwrap_or(Pending {
+            kind: NavigationKind::Refresh,
+            index: self.index,
+            child: None,
+        });
+        match pending.kind {
+            NavigationKind::New | NavigationKind::Up if key(&path) != key(&self.current) => {
+                self.entries.truncate(self.index + 1);
+                self.entries.push(HistoryEntry {
+                    path: path.clone(),
+                    view: ViewState::default(),
+                });
+                if self.entries.len() > 100 {
+                    self.entries.remove(0);
+                }
+                self.index = self.entries.len() - 1;
+            }
+            NavigationKind::Back | NavigationKind::Forward => self.index = pending.index,
+            _ if self.entries.is_empty() => {
+                self.entries.push(HistoryEntry {
+                    path: path.clone(),
+                    view: ViewState::default(),
+                });
+                self.index = 0;
+            }
+            _ => {}
+        }
         self.current = path;
         self.loading = None;
-        self.child.take()
+        Some(Commit {
+            kind: pending.kind,
+            view: self
+                .entries
+                .get(self.index)
+                .map(|e| e.view.clone())
+                .unwrap_or_default(),
+            child: pending.child,
+        })
     }
     pub fn fail(&mut self) {
         self.loading = None;
-        self.child = None;
+        self.pending = None;
     }
     pub fn parent_target(&self) -> Option<(PathBuf, Vec<u16>)> {
         let parent = oriel_fs::parent(&self.current)?;
         Some((parent, self.current.file_name()?.encode_wide().collect()))
     }
+}
+/// M2 handles filesystem folders, including UNC shares, but not server listings.
+pub fn address_input(input: &str, current: &Path) -> Result<PathBuf, oriel_fs::PathError> {
+    let path = oriel_fs::resolve_path(input, current)?;
+    if !path.is_absolute() {
+        return Err(oriel_fs::PathError::UnsupportedPrefix);
+    }
+    Ok(path)
+}
+pub fn focus_name(listing: &FolderListing, view: &[u32], name: &[u16]) -> Option<u32> {
+    let folded = fold(name);
+    view.iter().copied().find(|&id| {
+        listing
+            .entries
+            .get(id as usize)
+            .is_some_and(|e| e.name() == name || fold(e.name()) == folded)
+    })
 }
 pub fn parent_focus_child(listing: &FolderListing, view: &[u32], child: &[u16]) -> Option<u32> {
     let folded = fold(child);

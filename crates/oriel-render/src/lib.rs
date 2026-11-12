@@ -876,6 +876,29 @@ impl Frame<'_> {
             self.dc.FillRectangle(&rect(r), self.brush);
         }
     }
+    /// 20-DIP dotted indeterminate ring; used only by a visible loading panel.
+    pub fn spinner(&self, center: [f32; 2], phase: f32, color: u32) {
+        // SAFETY: UI-thread frame resources live until EndDraw; no retained data.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            for i in 0..12 {
+                let angle = phase + i as f32 * std::f32::consts::TAU / 12.0;
+                self.brush.SetOpacity((i + 1) as f32 / 12.0);
+                self.dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F {
+                            x: center[0] + angle.cos() * 8.0,
+                            y: center[1] + angle.sin() * 8.0,
+                        },
+                        radiusX: 2.0,
+                        radiusY: 2.0,
+                    },
+                    self.brush,
+                );
+            }
+            self.brush.SetOpacity(1.0);
+        }
+    }
     pub fn outline(&self, r: [f32; 4], color: u32) {
         // SAFETY: frame borrows live UI-thread drawing resources.
         unsafe {
