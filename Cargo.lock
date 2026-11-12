@@ -35,6 +35,9 @@ dependencies = [
 [[package]]
 name = "oriel-fs"
 version = "0.1.0"
+dependencies = [
+ "windows",
+]
 
 [[package]]
 name = "oriel-ops"
@@ -54,6 +57,9 @@ dependencies = [
 [[package]]
 name = "oriel-shell"
 version = "0.1.0"
+dependencies = [
+ "windows",
+]
 
 [[package]]
 name = "oriel-thumbhost"

@@ -1,0 +1,294 @@
+use oriel_fs::*;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    mpsc, Arc,
+};
+use std::time::{Duration, Instant};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn system_drive_root_supports_enumeration_mtime_and_disk_space() {
+    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+    let root = PathBuf::from(format!("{}\\", drive.trim_end_matches(['\\', '/'])));
+    assert!(is_drive_root(&root));
+    let mtime = directory_mtime(&root).unwrap();
+    assert!(mtime > 0);
+    let listing = read_folder(&root, false, &CancellationToken::default())
+        .unwrap()
+        .unwrap();
+    assert!(!listing.entries.is_empty());
+    assert!(listing.directory_mtime > 0);
+    let space = disk_space(&root).unwrap();
+    assert!(space.total >= space.free && space.free > 0 && space.total > 0);
+}
+
+struct TestDir(PathBuf);
+impl TestDir {
+    fn new() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/fs-tests");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path.canonicalize().unwrap())
+    }
+}
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        // Only this test's unique directory, verified under the worktree build tree.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build")
+            .canonicalize()
+            .unwrap();
+        assert!(self.0.starts_with(root));
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn enumerate_real_metadata_hidden_long_paths_empty_and_cancel() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
+    };
+    let dir = TestDir::new();
+    assert!(read_folder(&dir.0, false, &CancellationToken::default())
+        .unwrap()
+        .unwrap()
+        .entries
+        .is_empty());
+    fs::create_dir(dir.0.join("folder.ext")).unwrap();
+    fs::write(dir.0.join("file10.txt"), b"1234567890").unwrap();
+    fs::write(dir.0.join("file2.txt"), b"12").unwrap();
+    for (name, attributes) in [
+        ("hidden.txt", FILE_ATTRIBUTE_HIDDEN),
+        ("system.txt", FILE_ATTRIBUTE_SYSTEM),
+    ] {
+        let path = dir.0.join(name);
+        fs::write(&path, []).unwrap();
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: path is a live NUL-terminated string for a file created by this test.
+        unsafe { SetFileAttributesW(PCWSTR(wide.as_ptr()), attributes) }.unwrap();
+    }
+    let listing = read_folder(&dir.0, false, &CancellationToken::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        listing
+            .entries
+            .iter()
+            .map(Entry::name_string)
+            .collect::<Vec<_>>(),
+        ["folder.ext", "file2.txt", "file10.txt", "system.txt"]
+    );
+    assert_eq!(listing.entries[1].size, 2);
+    assert!(listing.entries[1].modified > 0);
+    assert_eq!(listing.directory_mtime, directory_mtime(&dir.0).unwrap());
+    assert_eq!(
+        read_folder(&dir.0, true, &CancellationToken::default())
+            .unwrap()
+            .unwrap()
+            .entries
+            .len(),
+        5
+    );
+    let cancel = CancellationToken::default();
+    cancel.cancel();
+    assert!(read_folder(&dir.0, false, &cancel).unwrap().is_none());
+    let mut long = dir.0.clone();
+    for n in 0..6 {
+        long.push(format!("long-{n}-{}", "x".repeat(48)));
+    }
+    fs::create_dir_all(&long).unwrap();
+    fs::write(long.join("中文10.txt"), []).unwrap();
+    assert_eq!(
+        read_folder(&long, false, &CancellationToken::default())
+            .unwrap()
+            .unwrap()
+            .entries[0]
+            .name_string(),
+        "中文10.txt"
+    );
+    assert_eq!(
+        read_folder(&dir.0.join("missing"), false, &CancellationToken::default())
+            .unwrap_err()
+            .kind,
+        ErrorKind::FolderNotFound
+    );
+    let space = disk_space(&dir.0).unwrap();
+    assert!(space.total >= space.free && space.free >= space.available && space.total > 0);
+}
+
+#[test]
+fn loader_cache_immediate_result_refresh_and_generations() {
+    let dir = TestDir::new();
+    fs::write(dir.0.join("old.txt"), []).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut loader = FolderLoader::new(move |result| {
+        let _ = tx.send(result);
+    })
+    .unwrap();
+    let first = loader
+        .request(dir.0.clone(), LoadOptions::default(), false)
+        .unwrap();
+    assert!(first.immediate.is_none());
+    let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(result.generation, first.generation);
+    let first_listing = result.listing.unwrap();
+    let start = Instant::now();
+    let cached = loader
+        .request(dir.0.clone(), LoadOptions::default(), false)
+        .unwrap();
+    assert!(start.elapsed() < Duration::from_millis(200));
+    assert!(Arc::ptr_eq(
+        cached.immediate.as_ref().unwrap(),
+        &first_listing
+    ));
+    fs::write(dir.0.join("new.txt"), []).unwrap();
+    let refreshed = loader
+        .request(dir.0.clone(), LoadOptions::default(), true)
+        .unwrap();
+    assert!(refreshed.immediate.is_none());
+    let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(result.generation, refreshed.generation);
+    assert_eq!(result.listing.unwrap().entries.len(), 2);
+    for _ in 0..100 {
+        loader
+            .request(dir.0.join("missing"), LoadOptions::default(), true)
+            .unwrap();
+    }
+    let latest = loader
+        .request(dir.0.clone(), LoadOptions::default(), true)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        if result.generation == latest.generation {
+            assert_eq!(result.listing.unwrap().entries.len(), 2);
+            break;
+        }
+        assert!(result.generation < latest.generation);
+    }
+    loader.cancel();
+}
+
+#[test]
+fn loader_reuses_cache_off_thread_but_rechecks_mtime_and_hidden_setting() {
+    let a = TestDir::new();
+    let b = TestDir::new();
+    fs::write(a.0.join("first"), []).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut loader = FolderLoader::new(move |result| {
+        let _ = tx.send(result);
+    })
+    .unwrap();
+    loader
+        .request(a.0.clone(), LoadOptions::default(), false)
+        .unwrap();
+    assert!(!rx.recv_timeout(Duration::from_secs(10)).unwrap().from_cache);
+    loader
+        .request(b.0.clone(), LoadOptions::default(), false)
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .listing
+        .unwrap();
+    loader
+        .request(a.0.clone(), LoadOptions::default(), false)
+        .unwrap();
+    let cached = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(cached.from_cache);
+    assert_eq!(cached.listing.unwrap().entries.len(), 1);
+    loader
+        .request(b.0.clone(), LoadOptions::default(), false)
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .listing
+        .unwrap();
+    fs::write(a.0.join("second"), []).unwrap();
+    loader
+        .request(a.0.clone(), LoadOptions::default(), false)
+        .unwrap();
+    let changed = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(!changed.from_cache);
+    assert_eq!(changed.listing.unwrap().entries.len(), 2);
+    loader
+        .request(
+            a.0.clone(),
+            LoadOptions {
+                show_hidden: true,
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    let hidden = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(!hidden.from_cache);
+    hidden.listing.unwrap();
+}
+
+#[test]
+fn watcher_rejects_unc_and_repeated_immediate_shutdown_is_safe() {
+    assert!(Watcher::start(PathBuf::from("\\\\server\\share"), |_| {}).is_err());
+    let dir = TestDir::new();
+    for _ in 0..8 {
+        Watcher::start(dir.0.clone(), |_| {})
+            .unwrap()
+            .shutdown()
+            .unwrap();
+    }
+}
+
+fn wait_event(rx: &mpsc::Receiver<WatchEvent>, mut predicate: impl FnMut(&WatchEvent) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let event = rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("watcher event before deadline");
+        assert!(!matches!(event, WatchEvent::Failed { .. }), "{event:?}");
+        if predicate(&event) {
+            return;
+        }
+    }
+}
+fn changed(event: &WatchEvent, kind: ChangeKind, name: &str) -> bool {
+    matches!(event, WatchEvent::Changes(changes) if changes.iter().any(|change| change.kind == kind && change.name == Path::new(name)))
+}
+
+#[test]
+fn watcher_observes_create_rename_delete_and_joins_cleanly() {
+    let dir = TestDir::new();
+    let (tx, rx) = mpsc::channel();
+    let watcher = Watcher::start(dir.0.clone(), move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    wait_event(&rx, |event| matches!(event, WatchEvent::Ready));
+    fs::write(dir.0.join("created.txt"), []).unwrap();
+    wait_event(&rx, |event| {
+        changed(event, ChangeKind::Added, "created.txt")
+    });
+    fs::rename(dir.0.join("created.txt"), dir.0.join("renamed.txt")).unwrap();
+    wait_event(&rx, |event| {
+        changed(event, ChangeKind::RenamedOldName, "created.txt")
+            && changed(event, ChangeKind::RenamedNewName, "renamed.txt")
+    });
+    fs::remove_file(dir.0.join("renamed.txt")).unwrap();
+    wait_event(&rx, |event| {
+        changed(event, ChangeKind::Removed, "renamed.txt")
+    });
+    let start = Instant::now();
+    watcher.shutdown().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
+}
