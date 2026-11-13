@@ -41,9 +41,9 @@
 
 | Step | Session | Status |
 |---|---|---|
-| M3.1 view framework + List + switching + density/zoom | `m3-1-view-framework` | dispatched |
-| M3.2 thumbnails backend + thumbhost | `m3-2-thumbnails` | dispatched |
-| M3.3 Icon view + thumbnails wired + marquee | — | pending (after M3.1 + M3.2) |
+| M3.1 view framework + List + switching + density/zoom | `m3-1-view-framework` | done; user checks passed; committed `b2a94d5` |
+| M3.2 thumbnails backend + thumbhost | `m3-2-thumbnails` | done; hub check green; committed `b2a94d5` |
+| M3.3 Icon view + thumbnails wired + marquee | `m3-3-icon-view` | dispatched (brief `m3.3-brief.md`) |
 | M3.4 Miller columns | — | pending |
 | M3.5 Details extras (columns, grouping, tree, filter, sizes) | — | pending |
 | M3.6 F2 rename via oriel-ops + action log view | — | pending |

@@ -28,8 +28,20 @@ use windows::{
 };
 
 pub const WM_APP_GPU: u32 = WM_APP + 2;
-/// Icon uploads per frame; a burst of arriving icons spreads over a few frames.
-pub const UPLOADS_PER_FRAME: u32 = 16;
+/// Bitmap upload bytes per frame, equivalent to sixteen 96 × 96 BGRA tiles.
+pub const UPLOAD_BYTES_PER_FRAME: u64 = 16 * 96 * 96 * 4;
+/// Hard ceiling on bitmap upload calls per frame, even for tiny bitmaps.
+pub const UPLOADS_PER_FRAME_MAX: u32 = 64;
+
+/// Always admit the first nonzero upload so oversized bitmaps can make progress.
+fn upload_allowed(used_bytes: u64, used_count: u32, bytes: u64) -> bool {
+    bytes > 0
+        && used_count < UPLOADS_PER_FRAME_MAX
+        && (used_count == 0
+            || used_bytes
+                .checked_add(bytes)
+                .is_some_and(|total| total <= UPLOAD_BYTES_PER_FRAME))
+}
 const MAX_CACHED_BITMAPS: usize = 1024;
 /// CPU pixel-buffer address -> (buffer kept alive so the address stays unique, bitmap).
 type BitmapCache = RefCell<HashMap<usize, (Arc<[u8]>, ID2D1Bitmap1, u64)>>;
@@ -225,7 +237,8 @@ pub struct Gfx {
     /// key address alive. Dropped before every target/device change.
     bitmaps: BitmapCache,
     bitmap_tick: Cell<u64>,
-    uploads_left: Cell<u32>,
+    upload_bytes: Cell<u64>,
+    upload_count: Cell<u32>,
     upload_deferred: Cell<bool>,
     pub adapter_name: String,
     pub adapter_luid: [u32; 2],
@@ -385,7 +398,8 @@ impl Gfx {
             text_cache: RefCell::new(HashMap::new()),
             bitmaps: RefCell::new(HashMap::new()),
             bitmap_tick: Cell::new(0),
-            uploads_left: Cell::new(UPLOADS_PER_FRAME),
+            upload_bytes: Cell::new(0),
+            upload_count: Cell::new(0),
             upload_deferred: Cell::new(false),
             adapter_name: "software".into(),
             adapter_luid: [0, 0],
@@ -615,7 +629,8 @@ impl Gfx {
             dc.BeginDraw();
             dc.Clear(Some(&rgb(0xFFFFFF)));
         }
-        self.uploads_left.set(UPLOADS_PER_FRAME);
+        self.upload_bytes.set(0);
+        self.upload_count.set(0);
         self.upload_deferred.set(false);
         let bitmap_tick = self.bitmap_tick.get().wrapping_add(1);
         self.bitmap_tick.set(bitmap_tick);
@@ -624,7 +639,7 @@ impl Gfx {
             if bitmaps.len() > MAX_CACHED_BITMAPS {
                 // Preserve last frame's visible images: clearing the whole
                 // cache would turn already-presented thumbnails into icons
-                // while the 16-upload budget catches up. Re-upload older images
+                // while the upload budget catches up. Re-upload older images
                 // lazily if they become visible again.
                 bitmaps.retain(|_, (_, _, tick)| *tick == bitmap_tick.wrapping_sub(1));
             }
@@ -638,7 +653,8 @@ impl Gfx {
             bitmaps: &self.bitmaps,
             bitmap_tick,
             dpi_scale: self.dpi / 96.0,
-            uploads_left: &self.uploads_left,
+            upload_bytes: &self.upload_bytes,
+            upload_count: &self.upload_count,
             upload_deferred: &self.upload_deferred,
         });
         // SAFETY: balanced BeginDraw/EndDraw; release acquired DC even on failure.
@@ -740,7 +756,8 @@ pub struct Frame<'a> {
     bitmaps: &'a BitmapCache,
     bitmap_tick: u64,
     dpi_scale: f32,
-    uploads_left: &'a Cell<u32>,
+    upload_bytes: &'a Cell<u64>,
+    upload_count: &'a Cell<u32>,
     upload_deferred: &'a Cell<bool>,
 }
 impl Frame<'_> {
@@ -800,11 +817,14 @@ impl Frame<'_> {
             if width == 0 || height == 0 || stride < width * 4 || (pixels.len() as u64) < needed {
                 return false;
             }
-            if self.uploads_left.get() == 0 {
+            let bytes = u64::from(stride) * u64::from(height);
+            if !upload_allowed(self.upload_bytes.get(), self.upload_count.get(), bytes) {
                 self.upload_deferred.set(true);
                 return false;
             }
-            self.uploads_left.set(self.uploads_left.get() - 1);
+            self.upload_bytes
+                .set(self.upload_bytes.get().saturating_add(bytes));
+            self.upload_count.set(self.upload_count.get() + 1);
             let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -1030,6 +1050,45 @@ impl Frame<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upload_budget_always_allows_the_first_nonzero_bitmap() {
+        for bytes in [1, 589_824, 512 * 512 * 4, u64::MAX] {
+            assert!(upload_allowed(0, 0, bytes));
+        }
+        assert!(!upload_allowed(0, 0, 0));
+        assert!(!upload_allowed(512 * 512 * 4, 1, 4));
+        assert!(!upload_allowed(u64::MAX, 1, 1));
+    }
+    #[test]
+    fn upload_budget_fits_sixteen_reference_tiles() {
+        let bytes = 96 * 96 * 4;
+        for count in 0..16 {
+            assert!(upload_allowed(u64::from(count) * bytes, count, bytes));
+        }
+        assert!(!upload_allowed(16 * bytes, 16, bytes));
+    }
+    #[test]
+    fn tiny_uploads_obey_the_sixty_four_call_ceiling() {
+        let bytes = 48 * 27 * 4;
+        for count in 0..64 {
+            assert!(upload_allowed(u64::from(count) * bytes, count, bytes));
+        }
+        assert!(!upload_allowed(64 * bytes, 64, bytes));
+    }
+    #[test]
+    fn mixed_uploads_charge_full_stride_and_allow_an_exact_byte_fit() {
+        let reference = 96 * 96 * 4;
+        let small = 48 * 27 * 4;
+        let used = 8 * reference + 8 * small;
+        let remainder = 589_824 - used;
+        assert!(upload_allowed(used, 16, remainder));
+        assert!(!upload_allowed(used, 16, remainder + 1));
+        // A padded 96px row has a 512-byte stride: twelve such uploads fit.
+        let padded = 512 * 96;
+        assert!(upload_allowed(11 * padded, 11, padded));
+        assert!(!upload_allowed(12 * padded, 12, padded));
+        assert!(!upload_allowed(4, 1, 512 * 512 * 4));
+    }
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, ShowWindow, HMENU, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE,
         WS_OVERLAPPEDWINDOW,
@@ -1089,15 +1148,15 @@ mod tests {
         gfx.upgrade(create_device(monitor, true).unwrap()).unwrap();
         assert!(gfx.is_gpu());
         // Device upgrade starts with an empty bitmap cache. Resident generic
-        // icons must remain drawable after a burst spends all 16 uploads.
+        // icons must remain drawable after a burst reaches the upload call ceiling.
         let fallback: Arc<[u8]> = vec![255; 4].into();
-        let thumbnails: Vec<Arc<[u8]>> = (0..20).map(|_| vec![128; 4].into()).collect();
+        let thumbnails: Vec<Arc<[u8]>> = (0..66).map(|_| vec![128; 4].into()).collect();
         gfx.draw(
             |f| {
                 assert!(f.bitmap([0.0, 0.0, 1.0, 1.0], 1, 1, 4, &fallback, 0.0));
                 for (n, pixels) in thumbnails.iter().enumerate() {
                     let uploaded = f.bitmap([10.0, 10.0, 30.0, 30.0], 1, 1, 4, pixels, 1.0);
-                    assert_eq!(uploaded, n < 15);
+                    assert_eq!(uploaded, n < (UPLOADS_PER_FRAME_MAX - 1) as usize);
                     if !uploaded {
                         assert!(f.bitmap([10.0, 10.0, 30.0, 30.0], 1, 1, 4, &fallback, 1.0));
                     }
