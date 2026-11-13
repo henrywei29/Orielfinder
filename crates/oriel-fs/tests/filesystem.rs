@@ -68,6 +68,32 @@ impl Drop for TestDir {
 }
 
 #[test]
+fn child_count_is_direct_filtered_and_cancellable() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
+
+    let fixture = TestDir::new();
+    let folder = fixture.0.join("nested");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("grandchild.txt"), b"").unwrap();
+    let hidden = fixture.0.join("hidden.txt");
+    fs::write(&hidden, b"").unwrap();
+    let wide = hidden
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect::<Vec<_>>();
+    // SAFETY: NUL-terminated path of the test's own file.
+    unsafe { SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_HIDDEN).unwrap() };
+    let cancel = CancellationToken::default();
+    assert_eq!(count_children(&fixture.0, false, &cancel).unwrap(), Some(1));
+    assert_eq!(count_children(&fixture.0, true, &cancel).unwrap(), Some(2));
+    cancel.cancel();
+    assert_eq!(count_children(&fixture.0, true, &cancel).unwrap(), None);
+}
+
+#[test]
 fn enumerate_real_metadata_hidden_long_paths_empty_and_cancel() {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;

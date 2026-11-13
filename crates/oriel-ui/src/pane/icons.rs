@@ -198,6 +198,10 @@ impl IconStore {
         self.last = keys;
         Some(batch)
     }
+    pub(crate) fn replan(&mut self) {
+        self.last.clear();
+    }
+
     /// Stores a result; returns true when something drawable changed.
     pub fn accept(
         &mut self,

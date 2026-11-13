@@ -225,8 +225,8 @@ fn switching_views_keeps_selection_focus_anchor_and_scrolls_focus_into_view() {
     views.active_mut().layout(&m, rect, 96, metrics);
     views.active_mut().ensure_focus_visible(&m);
     assert!(views.active().visible_range(&m).contains(&160));
-    // Placeholder views ignore keys and clicks.
-    views.set_mode(ViewMode::MillerColumns);
+    // Special views scheduled for a later milestone still use the placeholder.
+    views.set_mode(ViewMode::Home);
     assert!(!views
         .active_mut()
         .key_move(&mut m, Move::Down, false, false));

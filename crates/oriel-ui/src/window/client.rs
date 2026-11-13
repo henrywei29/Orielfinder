@@ -1,5 +1,10 @@
 use super::*;
-pub(super) fn wheel(msg: u32, wp: WPARAM) -> LRESULT {
+pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let mut point = screen_point(lp);
+    // SAFETY: the wheel position is a screen point and the HWND is live.
+    let client_point = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point) }
+        .as_bool()
+        .then_some(point);
     let delta = ((wp.0 >> 16) as u16) as i16;
     let horizontal = msg == WM_MOUSEHWHEEL || wp.0 & 0x0004 != 0;
     with_app(|a| {
@@ -15,6 +20,7 @@ pub(super) fn wheel(msg: u32, wp: WPARAM) -> LRESULT {
                 horizontal,
                 // MK_CONTROL is bit 3 of the low-word key-state flags.
                 wp.0 & 0x0008 != 0,
+                client_point,
             );
         })
     });
@@ -22,7 +28,18 @@ pub(super) fn wheel(msg: u32, wp: WPARAM) -> LRESULT {
 }
 pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let point = screen_point(lp);
-    let track = with_app(|a| a.with_pane(|p, ctx| p.mouse_move(ctx, point))).unwrap_or(false);
+    let (track, width) = with_app(|a| {
+        a.with_pane(|p, ctx| {
+            let track = p.mouse_move(ctx, point);
+            (track, p.views.miller.take_outer_resize())
+        })
+    })
+    .unwrap_or_default();
+    if let Some(width) = width {
+        if let Err(e) = placement::resize_miller_window(hwnd, width) {
+            with_app(|a| error(&a.diag, &format!("Miller window resize: {e}")));
+        }
+    }
     if track {
         // SAFETY: client-only tracking, independent of default NC tracking.
         let tracked = unsafe {
@@ -42,6 +59,40 @@ pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
     }
     LRESULT(0)
 }
+pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
+    if lp.0 as u16 != HTCLIENT as u16
+        || !with_app(|a| a.pane.views.mode == crate::views::ViewMode::MillerColumns)
+            .unwrap_or(false)
+    {
+        return false;
+    }
+    let mut p = POINT::default();
+    // SAFETY: read-only cursor position; the point output lives through both calls.
+    if unsafe { GetCursorPos(&mut p) }.is_err()
+        || !unsafe { ScreenToClient(hwnd, &mut p) }.as_bool()
+    {
+        return false;
+    }
+    let grip = with_app(|a| {
+        a.pane
+            .views
+            .miller
+            .grip_at([p.x as f32, p.y as f32])
+            .is_some()
+    })
+    .unwrap_or(false);
+    if grip {
+        // SAFETY: shared system cursor; no ownership transfer or pointer movement.
+        if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_SIZEWE) } {
+            unsafe {
+                SetCursor(cursor);
+            }
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn mouse_leave() -> LRESULT {
     with_app(|a| a.with_pane(|p, ctx| p.mouse_leave(ctx)));
     LRESULT(0)

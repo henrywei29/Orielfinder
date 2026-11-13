@@ -19,7 +19,7 @@ fn fold(units: &[u16]) -> Vec<u16> {
     }
     out
 }
-fn key(path: &Path) -> Vec<u16> {
+pub(crate) fn key(path: &Path) -> Vec<u16> {
     let mut units: Vec<_> = path
         .as_os_str()
         .encode_wide()

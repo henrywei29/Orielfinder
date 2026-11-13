@@ -1,0 +1,755 @@
+//! Miller columns over the shared pane model. Only the current folder borrows
+//! that model; the other columns retain their own listings and scroll position.
+mod assets;
+mod column;
+mod geometry;
+mod input;
+mod requests;
+#[cfg(test)]
+mod tests;
+pub(crate) use requests::{Target, VisibleColumns};
+
+use crate::pane::{model::FolderModel, navigation, selection::Move};
+use crate::views::{
+    marquee::{axis_range, Cells},
+    scroll::{self, Axis, Bar},
+    Item, Metrics, PointerDown, View,
+};
+use column::Column;
+use oriel_core::settings::{MillerWidths, Settings};
+use oriel_render::{Frame, TextEngine};
+use std::{
+    ops::Range,
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+pub fn column_paths(path: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = path.ancestors().take(8).map(Path::to_path_buf).collect();
+    if let Some(root) = path.ancestors().last() {
+        if paths.last().is_some_and(|last| last != root) {
+            paths.push(root.to_path_buf());
+        }
+    }
+    paths.reverse();
+    paths
+}
+
+pub fn column_width(width: f32, autofit: bool) -> f32 {
+    width.clamp(if autofit { 120.0 } else { 150.0 }, 600.0)
+}
+
+pub fn open_offset(widths: &[f32], alignment: u8, current: f32) -> f32 {
+    let trailing = match alignment {
+        1 => 1,
+        2 => 2,
+        _ => return current,
+    };
+    widths[..widths.len().saturating_sub(trailing)].iter().sum()
+}
+
+#[derive(Clone, Copy)]
+enum Drag {
+    Horizontal(f32),
+    Vertical(usize, f32),
+    Resize {
+        index: usize,
+        x: f32,
+        width: f32,
+        all: bool,
+        outer: Option<(i32, i32, i32)>,
+        moved: bool,
+    },
+}
+
+struct ColumnPaint {
+    slide: f32,
+    opacity: f32,
+    focus: bool,
+    active: bool,
+    grip: bool,
+}
+
+pub struct Miller {
+    columns: Vec<Column>,
+    current: usize,
+    active: usize,
+    generation: u64,
+    rect: [f32; 4],
+    bottom: f32,
+    dpi: u32,
+    metrics: Metrics,
+    x: Axis,
+    bar: Option<Bar>,
+    spacer_end: f32,
+    drag: Option<Drag>,
+    grip: Option<usize>,
+    widths: MillerWidths,
+    alignment: u8,
+    auto_fit: bool,
+    animations: bool,
+    entrance: Option<(usize, Instant)>,
+    layouts: usize,
+    watch_paths: Vec<PathBuf>,
+    thumb_plan: Option<assets::AssetPlan>,
+    icon_plan: Option<assets::AssetPlan>,
+    retired_thumbnails: Vec<std::sync::Arc<[u8]>>,
+    outer_resize: Option<i32>,
+    icon_columns: Vec<(u64, u64)>,
+    thumb_columns: Vec<(u64, u64)>,
+}
+
+impl Default for Miller {
+    fn default() -> Self {
+        Self {
+            columns: Vec::new(),
+            current: 0,
+            active: 0,
+            generation: 0,
+            rect: [0.0; 4],
+            bottom: 0.0,
+            dpi: 96,
+            metrics: Metrics::default(),
+            x: Axis::default(),
+            bar: None,
+            spacer_end: 0.0,
+            drag: None,
+            grip: None,
+            widths: MillerWidths::default(),
+            alignment: 2,
+            auto_fit: false,
+            animations: true,
+            entrance: None,
+            layouts: 0,
+            watch_paths: Vec::new(),
+            thumb_plan: None,
+            icon_plan: None,
+            retired_thumbnails: Vec::new(),
+            outer_resize: None,
+            icon_columns: Vec::new(),
+            thumb_columns: Vec::new(),
+        }
+    }
+}
+
+impl Miller {
+    pub(crate) fn configure(&mut self, settings: &Settings) {
+        self.widths = settings.miller_widths();
+        self.alignment = match settings.number_value("millerFolderOpenAlignment") {
+            Some(0.0) => 0,
+            Some(1.0) => 1,
+            _ => 2,
+        };
+        self.auto_fit = settings.bool_value("autoFitColumnWidth").unwrap_or(false);
+        self.animations = settings.bool_value("animationsEnabled").unwrap_or(true);
+    }
+
+    pub(crate) fn store(&self, settings: &mut Settings) {
+        settings.set_miller_widths(&self.widths);
+    }
+
+    pub(crate) fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub(crate) fn current_index(&self) -> usize {
+        self.current
+    }
+
+    pub(crate) fn path(&self, index: usize) -> Option<&Path> {
+        self.columns.get(index).map(|column| column.path.as_path())
+    }
+
+    pub(crate) fn active_model<'a>(&'a self, current: &'a FolderModel) -> &'a FolderModel {
+        self.columns
+            .get(self.active)
+            .and_then(|c| c.model.as_ref())
+            .unwrap_or(current)
+    }
+
+    pub(crate) fn active_model_mut<'a>(
+        &'a mut self,
+        current: &'a mut FolderModel,
+    ) -> &'a mut FolderModel {
+        self.columns
+            .get_mut(self.active)
+            .and_then(|c| c.model.as_mut())
+            .unwrap_or(current)
+    }
+
+    pub(crate) fn take_active(&mut self) -> Option<FolderModel> {
+        self.columns.get_mut(self.active)?.model.take()
+    }
+
+    pub(crate) fn restore_active(&mut self, model: Option<FolderModel>) {
+        if let Some(column) = self.columns.get_mut(self.active) {
+            column.model = model;
+        }
+    }
+
+    pub(crate) fn loaded_listing(
+        &self,
+        path: &Path,
+    ) -> Option<std::sync::Arc<oriel_fs::FolderListing>> {
+        let key = navigation::key(path);
+        self.columns
+            .iter()
+            .find(|c| navigation::key(&c.path) == key)?
+            .model
+            .as_ref()?
+            .listing
+            .clone()
+    }
+
+    pub(crate) fn take_current_model(&mut self, path: &Path, model: &mut FolderModel) {
+        if let Some(column) = self.columns.get_mut(self.current) {
+            if navigation::key(&column.path) == navigation::key(path) && column.model.is_none() {
+                let mut next = FolderModel::new(model.strings);
+                next.order = model.order;
+                next.show_hidden = model.show_hidden;
+                next.set_show_file_extensions(model.show_file_extensions());
+                let mut old = std::mem::replace(model, next);
+                // Keep the live service identity space on the pane. Old cached
+                // rows may keep their listing and selection, but not its requests.
+                std::mem::swap(&mut old.icons, &mut model.icons);
+                std::mem::swap(&mut old.thumbs, &mut model.thumbs);
+                std::mem::swap(&mut old.types, &mut model.types);
+                model.listing_generation = old.listing_generation;
+                model.text_generation = old.text_generation;
+                model.types_generation = old.types_generation;
+                column.model = Some(old);
+            }
+        }
+    }
+
+    /// Reuse the common prefix. A pointer/keyboard child open may keep its
+    /// parent active, whereas address and history navigation focus the target.
+    pub(crate) fn show_path(
+        &mut self,
+        path: &Path,
+        model: &mut FolderModel,
+        parent: Option<&Path>,
+        focus_child: bool,
+        keep_suffix: bool,
+    ) {
+        let target = navigation::key(path);
+        let previous_len = self.columns.len();
+        let preserve = keep_suffix || (parent.is_some() && self.alignment == 0);
+        let existing = self
+            .columns
+            .iter()
+            .position(|c| navigation::key(&c.path) == target);
+        let mut appended = false;
+        if !(keep_suffix && existing.is_some()) {
+            let paths = column_paths(path);
+            let common = self
+                .columns
+                .iter()
+                .zip(&paths)
+                .take_while(|(c, p)| navigation::key(&c.path) == navigation::key(p))
+                .count();
+            appended =
+                common == previous_len && paths.len() == previous_len + 1 && previous_len > 0;
+            for column in &mut self.columns[common..] {
+                if let Some(model) = &mut column.model {
+                    model.thumbs.reset();
+                    self.retired_thumbnails.extend(model.thumbs.take_released());
+                }
+            }
+            self.columns.truncate(common);
+            for path in paths.into_iter().skip(common) {
+                self.generation += 1;
+                let mut column = Column::new(path, self.generation);
+                let mut pending = FolderModel::new(model.strings);
+                pending.order = model.order;
+                pending.show_hidden = model.show_hidden;
+                pending.set_show_file_extensions(model.show_file_extensions());
+                column.model = Some(pending);
+                self.columns.push(column);
+            }
+        }
+        let next = self
+            .columns
+            .iter()
+            .position(|c| navigation::key(&c.path) == target);
+        let Some(next) = next else { return };
+        for (index, column) in self.columns.iter_mut().enumerate() {
+            if index != next && column.model.is_none() {
+                let mut pending = FolderModel::new(model.strings);
+                pending.order = model.order;
+                pending.show_hidden = model.show_hidden;
+                pending.set_show_file_extensions(model.show_file_extensions());
+                column.model = Some(pending);
+                column.loaded = false;
+                column.rows.clear();
+                column.counts.clear();
+            }
+        }
+        self.current = next;
+        let column = &mut self.columns[next];
+        if let Some(old) = column.model.take() {
+            if old
+                .listing
+                .as_ref()
+                .zip(model.listing.as_ref())
+                .is_some_and(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+            {
+                model.selection = old.selection;
+                model.typeahead = old.typeahead;
+            }
+        }
+        column.loaded = model.listing.is_some() || model.load_error;
+        column.rows.clear();
+        column.counts.clear();
+        self.active = if focus_child {
+            next
+        } else {
+            parent
+                .and_then(|p| {
+                    self.columns
+                        .iter()
+                        .position(|c| navigation::key(&c.path) == navigation::key(p))
+                })
+                .unwrap_or(next)
+        };
+        self.drag = None;
+        self.grip = None;
+        if preserve {
+            self.spacer_end = self.spacer_end.max(self.x.position);
+        }
+        self.update_path_highlights(model);
+        self.update_widths();
+        self.relayout(model);
+        if parent.is_some() && !keep_suffix {
+            self.align(model);
+        } else if !keep_suffix {
+            self.spacer_end = 0.0;
+            self.x.jump(self.max_x(), self.max_x());
+            self.relayout(model);
+        }
+        if focus_child && parent.is_none() {
+            self.reveal(model, self.active);
+        }
+        self.entrance = (appended && self.animations).then(|| (next, Instant::now()));
+        if focus_child && parent.is_some() && !keep_suffix {
+            let m = self.active_model_mut(model);
+            if m.selection.selected.is_empty() {
+                if let Some(id) = m.selection.focus {
+                    m.selection.click(&m.indices, id, false, false);
+                }
+            }
+            self.ensure_focus_visible(model);
+        }
+    }
+
+    fn update_widths(&mut self) {
+        for c in &mut self.columns {
+            if !c.fitted {
+                c.width = self
+                    .widths
+                    .get(&c.path)
+                    .unwrap_or(220.0 + self.metrics.zoom * 6.0);
+            }
+        }
+    }
+
+    fn update_path_highlights(&mut self, model: &FolderModel) {
+        for i in 0..self.columns.len() {
+            let child = self
+                .columns
+                .get(i + 1)
+                .and_then(|c| c.path.file_name())
+                .map(|name| name.encode_wide().collect::<Vec<_>>());
+            let c = &mut self.columns[i];
+            let m = c.model.as_ref().unwrap_or(model);
+            c.on_path = child.and_then(|name| {
+                navigation::parent_focus_child(m.listing.as_deref()?, &m.indices, &name)
+            });
+        }
+    }
+
+    pub(crate) fn refresh_path(&mut self, model: &FolderModel) {
+        self.update_path_highlights(model);
+        self.relayout(model);
+    }
+
+    pub(crate) fn activate_column(&mut self, index: usize, model: &mut FolderModel) {
+        if index < self.columns.len() && self.active != index {
+            self.active_model_mut(model).typeahead.clear();
+            self.active = index;
+        }
+    }
+
+    pub(crate) fn focus_column(
+        &mut self,
+        index: usize,
+        model: &mut FolderModel,
+        select_first: bool,
+    ) {
+        if index >= self.columns.len() {
+            return;
+        }
+        self.activate_column(index, model);
+        let on_path = self.columns[index].on_path;
+        let m = self.active_model_mut(model);
+        if select_first && m.selection.selected.is_empty() {
+            if let Some(id) = on_path
+                .or(m.selection.focus)
+                .or_else(|| m.indices.first().copied())
+            {
+                m.selection.click(&m.indices, id, false, false);
+            }
+        }
+        self.ensure_focus_visible(model);
+        self.reveal(model, index);
+    }
+
+    pub(crate) fn adjacent_child(&self, path: &Path) -> Option<usize> {
+        let next = self.active + 1;
+        (navigation::key(self.path(next)?) == navigation::key(path)).then_some(next)
+    }
+
+    pub(crate) fn sync_options(&mut self, model: &FolderModel) {
+        self.invalidate_asset_plans();
+        for c in &mut self.columns {
+            c.counts.clear();
+            if let Some(m) = &mut c.model {
+                m.set_show_hidden(model.show_hidden);
+                m.set_show_file_extensions(model.show_file_extensions());
+                m.set_order(model.order);
+            }
+        }
+        self.update_path_highlights(model);
+    }
+}
+
+fn draw_bar(frame: &Frame<'_>, bar: Bar, scale: f32, slide: f32) {
+    let to_dip = |r: [f32; 4]| {
+        [
+            r[0] / scale + slide,
+            r[1] / scale,
+            r[2] / scale + slide,
+            r[3] / scale,
+        ]
+    };
+    frame.fill(to_dip(bar.track), 0xF7F7F8);
+    let r = to_dip(bar.thumb);
+    frame.rounded_fill(
+        [r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0],
+        3.0,
+        0xB1B1B6,
+    );
+}
+
+impl View for Miller {
+    fn marquee_enabled(&self) -> bool {
+        true
+    }
+
+    fn scroll_offset(&self) -> [f32; 2] {
+        [
+            0.0,
+            self.columns.get(self.active).map_or(0.0, |c| c.y.position),
+        ]
+    }
+
+    fn cell_rect(&self, model: &FolderModel, position: usize) -> Option<[f32; 4]> {
+        if position >= model.indices.len() {
+            return None;
+        }
+        let c = self.columns.get(self.active)?;
+        let column_body = c.body(self.scale());
+        let x = column_body[0] - self.body()[0];
+        let y = position as f32 * self.row();
+        Some([x, y, x + column_body[2] - column_body[0], y + self.row()])
+    }
+
+    fn marquee_cells(&self, model: &FolderModel, rect: [f32; 4]) -> Cells {
+        let mut cells = Cells::default();
+        for position in axis_range(rect[1], rect[3], 0.0, self.row(), model.indices.len()) {
+            if let Some(cell) = self.cell_rect(model, position) {
+                cells.visit(position, cell, rect);
+            }
+        }
+        cells
+    }
+
+    fn content_hit(&self, model: &FolderModel, x: f32, y: f32) -> bool {
+        let Some(c) = self.columns.get(self.active) else {
+            return false;
+        };
+        let s = self.scale();
+        let Some((p, id)) = c.hit(model, [x, y], s, self.row()) else {
+            return false;
+        };
+        let top = c.bounds[1] + p as f32 * self.row() - c.y.position;
+        let icon = crate::views::image::small_icon_dip(self.metrics);
+        let left = c.bounds[0] + 12.0 * s;
+        let iy = top + (self.row() - icon * s) * 0.5;
+        if scroll::contains([left, iy, left + icon * s, iy + icon * s], x, y) {
+            return true;
+        }
+        c.rows.get(&id).is_some_and(|cached| {
+            let text_x = c.bounds[0] + (24.0 + icon) * s;
+            scroll::contains(
+                crate::views::marquee::translated(cached.name.bounds(), [text_x, top], s),
+                x,
+                y,
+            )
+        })
+    }
+
+    fn layout(&mut self, model: &FolderModel, rect: [f32; 4], dpi: u32, metrics: Metrics) {
+        let scale = self.scale();
+        let pinned = (self.x.position - self.max_x()).abs() < 2.0;
+        let previous = self.viewport();
+        self.rect = rect;
+        self.dpi = dpi;
+        self.metrics = metrics;
+        let ratio = self.scale() / scale;
+        self.x.jump(self.x.position * ratio, f32::MAX);
+        self.spacer_end *= ratio;
+        for c in &mut self.columns {
+            c.y.jump(c.y.position * ratio, f32::MAX);
+        }
+        self.update_widths();
+        if pinned && previous > self.viewport() && self.spacer_end == 0.0 {
+            self.x.jump(self.max_x(), self.max_x());
+        }
+        self.relayout(model);
+    }
+
+    fn refresh(&mut self, model: &FolderModel) {
+        self.relayout(model);
+    }
+
+    fn body(&self) -> [f32; 4] {
+        self.columns.get(self.active).map_or(self.rect, |c| {
+            let mut body = c.body(self.scale());
+            body[0] = body[0].max(self.rect[0]);
+            body[2] = body[2].min(self.rect[2]).max(body[0]);
+            body
+        })
+    }
+
+    fn visible_range(&self, model: &FolderModel) -> Range<usize> {
+        self.columns
+            .get(self.current)
+            .filter(|c| self.shown(c))
+            .map_or(0..0, |c| c.visible(model.indices.len(), self.row()))
+    }
+
+    fn wheel(&mut self, model: &FolderModel, delta: i16, horizontal: bool, lines: u32, now: f64) {
+        self.wheel_at(model, self.active, delta, horizontal, lines, now);
+    }
+
+    fn animating(&self) -> bool {
+        self.entrance.is_some()
+            || (self.x.position - self.x.target).abs() > 0.05
+            || self
+                .columns
+                .iter()
+                .any(|c| (c.y.position - c.y.target).abs() > 0.05)
+    }
+
+    fn tick(&mut self, now: f64) -> bool {
+        if self
+            .entrance
+            .is_some_and(|(_, start)| start.elapsed().as_millis() >= 200)
+        {
+            self.entrance = None;
+        }
+        self.x.tick(now);
+        for c in &mut self.columns {
+            c.y.tick(now);
+        }
+        self.animating()
+    }
+
+    fn bench_scroll(&mut self, model: &FolderModel, step_dip: f32) {
+        self.scroll_column(model, self.active, step_dip);
+    }
+
+    fn scroll(&self) -> f32 {
+        self.columns
+            .get(self.current)
+            .map_or(0.0, |c| c.y.position / self.scale())
+    }
+
+    fn set_scroll(&mut self, model: &FolderModel, dip: f32) {
+        let row = self.row();
+        let scale = self.scale();
+        if let Some(c) = self.columns.get_mut(self.current) {
+            c.y.jump(dip * scale, c.max_y(model.indices.len(), row));
+        }
+        self.relayout(model);
+    }
+
+    fn ensure_focus_visible(&mut self, model: &FolderModel) {
+        let row = self.row();
+        if let Some(c) = self.columns.get_mut(self.active) {
+            let m = c.model.as_ref().unwrap_or(model);
+            if let Some(p) = m.focus_position() {
+                let height = (c.bounds[3] - c.bounds[1]).max(0.0);
+                let target = scroll::keep_visible(c.y.position, height, row, p, m.indices.len());
+                c.y.jump(target, c.max_y(m.indices.len(), row));
+            }
+        }
+        self.relayout(model);
+    }
+
+    fn key_move(
+        &mut self,
+        model: &mut FolderModel,
+        movement: Move,
+        ctrl: bool,
+        shift: bool,
+    ) -> bool {
+        if matches!(movement, Move::Left | Move::Right) {
+            return false;
+        }
+        let body = self.body();
+        let page = ((body[3] - body[1]) / self.row()) as usize;
+        let active = self.active_model_mut(model);
+        active
+            .selection
+            .move_focus(&active.indices, movement, page, ctrl, shift);
+        self.ensure_focus_visible(model);
+        true
+    }
+
+    fn in_body(&self, x: f32, y: f32) -> bool {
+        scroll::contains(self.rect, x, y)
+    }
+
+    fn item_at(&self, model: &FolderModel, x: f32, y: f32) -> Option<Item> {
+        if !self.in_body(x, y) {
+            return None;
+        }
+        let c = self.columns.get(self.active)?;
+        c.hit(model, [x, y], self.scale(), self.row())
+            .map(|(_, id)| Item::Entry(id))
+    }
+
+    fn select_pointer(
+        &mut self,
+        model: &mut FolderModel,
+        x: f32,
+        y: f32,
+        ctrl: bool,
+        shift: bool,
+    ) -> Option<Item> {
+        let item = self.item_at(model, x, y);
+        if let Some(Item::Entry(id)) = item {
+            model.selection.click(&model.indices, id, ctrl, shift);
+        } else {
+            model.selection.empty_click(ctrl);
+        }
+        model.typeahead.clear();
+        item
+    }
+
+    fn pointer_move(&mut self, model: &mut FolderModel, x: f32, y: f32) -> bool {
+        self.move_pointer(model, [x, y])
+    }
+
+    fn pointer_down(&mut self, model: &mut FolderModel, x: f32, y: f32) -> PointerDown {
+        PointerDown {
+            capture: self.press_bar(model, [x, y]),
+            sort: None,
+        }
+    }
+
+    fn release(&mut self) {
+        self.drag = None;
+        self.outer_resize = None;
+    }
+
+    fn clear_hover(&mut self) -> bool {
+        let mut changed = self.grip.take().is_some();
+        for c in &mut self.columns {
+            changed |= c.hover.take().is_some();
+        }
+        changed
+    }
+
+    fn prepare(
+        &mut self,
+        model: &FolderModel,
+        engine: &TextEngine,
+        _: &dyn Fn(u64) -> String,
+        _: &str,
+    ) -> windows::core::Result<()> {
+        let scale = self.scale();
+        let row = self.row();
+        self.layouts = 0;
+        if self.auto_fit {
+            let mut fitted = false;
+            for c in &mut self.columns {
+                if c.loaded && !c.fitted && self.widths.get(&c.path).is_none() {
+                    c.width = c.measure(model, engine, self.metrics)?;
+                    c.fitted = true;
+                    fitted = true;
+                }
+            }
+            if fitted {
+                self.relayout(model);
+            }
+        }
+        let [left, _, right, _] = self.rect;
+        for c in &mut self.columns {
+            if c.bounds[2] > left && c.bounds[0] < right {
+                self.layouts += c.prepare(model, engine, scale, self.metrics, row)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn layouts_created(&self) -> usize {
+        self.layouts
+    }
+
+    fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+        let scale = self.scale();
+        let rect = self.rect.map(|n| n / scale);
+        frame.clip(rect);
+        frame.fill(rect, 0xFFFFFF);
+        if self.columns.is_empty() {
+            model.panel.draw(frame, focus);
+        }
+        for (i, c) in self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| self.shown(c))
+        {
+            let (slide, opacity) =
+                self.entrance
+                    .filter(|(index, _)| *index == i)
+                    .map_or((0.0, 1.0), |(_, start)| {
+                        let t = start.elapsed().as_secs_f32();
+                        let residual =
+                            (-t * 103.0).exp() * ((t * 72.0).cos() + 1.43 * (t * 72.0).sin());
+                        (30.0 * residual, 1.0 - (1.0 - (t / 0.08).min(1.0)).powi(3))
+                    });
+            c.draw(
+                model,
+                frame,
+                self.metrics,
+                self.row(),
+                ColumnPaint {
+                    slide,
+                    opacity,
+                    focus: focus && i == self.active,
+                    active: active && i == self.active,
+                    grip: self.grip == Some(i),
+                },
+            );
+        }
+        if let Some(bar) = self.bar {
+            draw_bar(frame, bar, scale, 0.0);
+        }
+        frame.unclip();
+    }
+}

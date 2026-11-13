@@ -152,7 +152,11 @@ impl Pane {
                     bitmap,
                     ..
                 } => {
-                    if self.model.icons.accept(generation, key, bitmap) {
+                    if self
+                        .views
+                        .miller
+                        .accept_icon(&mut self.model, generation, key, bitmap)
+                    {
                         self.shell.accepted += 1;
                         changed = true;
                     }
@@ -242,6 +246,13 @@ impl Pane {
                 self.model.type_names_changed();
             }
         }
+        if self.views.mode == crate::views::ViewMode::MillerColumns {
+            if let Some(batch) = self.views.miller.plan_icons(&mut self.model, size) {
+                service.request_batch(self.model.icons.generation, size, batch);
+            }
+            self.shell.planned = None;
+            return;
+        }
         let range = self.views.active().visible_range(&self.model);
         let plan_key = (
             range.start,
@@ -262,21 +273,21 @@ impl Pane {
         }
     }
     pub(crate) fn status_info(&self) -> Info {
+        let model = if self.in_miller() {
+            self.views.miller.active_model(&self.model)
+        } else {
+            &self.model
+        };
         let mut info = Info {
-            count: self
-                .model
-                .listing
-                .as_ref()
-                .map(|_| self.model.indices.len() as u64),
+            count: model.listing.as_ref().map(|_| model.indices.len() as u64),
             disk: self.shell.disk,
             message: self.shell.message.clone(),
             view: Some(browse::strings().view_name(self.views.mode)),
             ..Info::default()
         };
-        if let Some(listing) = &self.model.listing {
-            info.selected = self.model.selection.selected.len() as u64;
-            info.selected_bytes = self
-                .model
+        if let Some(listing) = &model.listing {
+            info.selected = model.selection.selected.len() as u64;
+            info.selected_bytes = model
                 .selection
                 .selected
                 .iter()
@@ -306,6 +317,7 @@ impl Pane {
         if self.model.set_show_hidden(show) {
             self.ensure_focus_visible();
         }
+        self.sync_miller_options();
         ctx.settings.set_bool("showHiddenFiles", show);
         record(
             ctx.diag,
@@ -317,12 +329,14 @@ impl Pane {
     pub(crate) fn toggle_extensions(&mut self, ctx: &mut PaneContext<'_>) {
         let show = !self.model.show_file_extensions();
         self.model.set_show_file_extensions(show);
+        self.sync_miller_options();
         ctx.settings.set_bool("showFileExtensions", show);
         ctx.changed(true);
     }
     /// Browse state written into settings.json together with the placement.
     pub(crate) fn store_browse_settings(&mut self, ctx: &mut PaneContext<'_>) {
         store_sort(ctx.settings, &self.sort);
+        self.views.miller.store(ctx.settings);
         if self.persist_view {
             self.prefs.store(ctx.settings);
         }

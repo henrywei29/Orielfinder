@@ -90,6 +90,58 @@ pub fn read_folder(
     if cancel.is_cancelled() {
         return Ok(None);
     }
+    let mut entries = Vec::with_capacity(1024);
+    if !scan(path, show_hidden, cancel, |name, data| {
+        entries.push(Entry::unkeyed(
+            name,
+            data.dwFileAttributes,
+            (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow),
+            ticks(data.ftLastWriteTime),
+        ));
+    })? {
+        return Ok(None);
+    }
+    let enumeration = start.elapsed();
+    let sort_start = Instant::now();
+    prepare_keys(&mut entries, cancel)?;
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
+    sort_entries(&mut entries, SortOrder::default())?;
+    let sort = sort_start.elapsed();
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
+    Ok(Some(FolderListing {
+        entries,
+        directory_mtime,
+        timings: Timings {
+            enumerate: enumeration,
+            sort,
+            total: start.elapsed(),
+        },
+    }))
+}
+
+/// Count direct children with the same visibility and cancellation rules as a listing.
+pub fn count_children(
+    path: &Path,
+    show_hidden: bool,
+    cancel: &CancellationToken,
+) -> Result<Option<usize>, FsError> {
+    let mut count = 0;
+    Ok(scan(path, show_hidden, cancel, |_, _| count += 1)?.then_some(count))
+}
+
+fn scan(
+    path: &Path,
+    show_hidden: bool,
+    cancel: &CancellationToken,
+    mut visit: impl FnMut(&[u16], &WIN32_FIND_DATAW),
+) -> Result<bool, FsError> {
+    if cancel.is_cancelled() {
+        return Ok(false);
+    }
     let mut pattern = wide_path(path)?;
     pattern.pop();
     if pattern.last() != Some(&92) {
@@ -97,7 +149,6 @@ pub fn read_folder(
     }
     pattern.extend_from_slice(&[42, 0]);
     let mut data = WIN32_FIND_DATAW::default();
-    let mut entries = Vec::with_capacity(1024);
     // SAFETY: pattern is NUL-terminated and data is a correctly sized writable output.
     let first = unsafe {
         FindFirstFileExW(
@@ -115,7 +166,7 @@ pub fn read_folder(
             let mut count = 0usize;
             loop {
                 if count.is_multiple_of(64) && cancel.is_cancelled() {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 count += 1;
                 let length = data
@@ -128,12 +179,7 @@ pub fn read_folder(
                     && name != [46, 46]
                     && !should_hide(data.dwFileAttributes, show_hidden)
                 {
-                    entries.push(Entry::unkeyed(
-                        name,
-                        data.dwFileAttributes,
-                        (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow),
-                        ticks(data.ftLastWriteTime),
-                    ));
+                    visit(name, &data);
                 }
                 // SAFETY: live find handle and writable output retained for the entire loop.
                 if let Err(error) = unsafe { FindNextFileW(handle.0, &mut data) } {
@@ -152,26 +198,5 @@ pub fn read_folder(
             } // Empty directory after successful metadata read.
         }
     }
-    if cancel.is_cancelled() {
-        return Ok(None);
-    }
-    let enumeration = start.elapsed();
-    let sort_start = Instant::now();
-    prepare_keys(&mut entries, cancel)?;
-    if cancel.is_cancelled() {
-        return Ok(None);
-    }
-    sort_entries(&mut entries, SortOrder::default())?;
-    if cancel.is_cancelled() {
-        return Ok(None);
-    }
-    Ok(Some(FolderListing {
-        entries,
-        directory_mtime,
-        timings: Timings {
-            enumerate: enumeration,
-            sort: sort_start.elapsed(),
-            total: start.elapsed(),
-        },
-    }))
+    Ok(!cancel.is_cancelled())
 }

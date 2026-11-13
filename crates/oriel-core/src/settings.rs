@@ -1,6 +1,7 @@
 //! Versioned JSON, unknown-key preservation, atomic Windows replacement and DIP placement.
 use serde_json::{Map, Value};
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::{self, Write},
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
@@ -42,6 +43,32 @@ impl Placement {
             width,
             height,
             maximized: self.maximized,
+        }
+    }
+}
+
+const MILLER_WIDTHS: &str = "millerColumnWidthsJson";
+
+#[derive(Default)]
+pub struct MillerWidths(BTreeMap<String, f32>);
+
+impl MillerWidths {
+    fn key(path: &Path) -> Option<String> {
+        Some(
+            path.to_str()?
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_lowercase(),
+        )
+    }
+
+    pub fn get(&self, path: &Path) -> Option<f32> {
+        self.0.get(&Self::key(path)?).copied()
+    }
+
+    pub fn set(&mut self, path: &Path, width: f32) {
+        if let Some(key) = Self::key(path).filter(|_| (120.0..=600.0).contains(&width)) {
+            self.0.insert(key, width);
         }
     }
 }
@@ -179,6 +206,28 @@ impl Settings {
         };
         self.values.insert(key.into(), value);
     }
+    pub fn miller_widths(&self) -> MillerWidths {
+        let mut widths = MillerWidths::default();
+        if let Some(values) = self
+            .string_value(MILLER_WIDTHS)
+            .or_else(|| self.string_value("MillerColumnWidthsJson"))
+            .and_then(|json| serde_json::from_str::<BTreeMap<String, Value>>(json).ok())
+        {
+            for (path, value) in values {
+                if let Some(width) = value.as_f64().filter(|v| (120.0..=600.0).contains(v)) {
+                    widths.set(Path::new(&path), width as f32);
+                }
+            }
+        }
+        widths
+    }
+
+    pub fn set_miller_widths(&mut self, widths: &MillerWidths) {
+        if let Ok(json) = serde_json::to_string(&widths.0) {
+            self.set_string(MILLER_WIDTHS, &json);
+        }
+    }
+
     pub fn save(&mut self, path: &Path) -> io::Result<()> {
         if !self.save_allowed {
             return Err(io::Error::new(

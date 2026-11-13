@@ -10,6 +10,7 @@ pub mod icon;
 pub mod image;
 pub mod list;
 pub mod marquee;
+pub mod miller;
 pub mod placeholder;
 pub mod scroll;
 #[doc(hidden)]
@@ -144,6 +145,7 @@ pub struct Views {
     pub mode: ViewMode,
     pub details: details::Details,
     pub list: list::List,
+    pub miller: miller::Miller,
     pub icon: icon::Icon,
     pub placeholder: placeholder::Placeholder,
 }
@@ -153,6 +155,7 @@ impl Views {
             mode,
             details: details::Details::new(),
             list: list::List::new(),
+            miller: miller::Miller::default(),
             icon: icon::Icon::new(mode),
             placeholder: placeholder::Placeholder::new(strings, mode),
         }
@@ -160,6 +163,7 @@ impl Views {
     pub fn active(&self) -> &dyn View {
         match self.mode {
             ViewMode::Details => &self.details,
+            ViewMode::MillerColumns => &self.miller,
             ViewMode::List => &self.list,
             m if m.is_icon() => &self.icon,
             _ => &self.placeholder,
@@ -168,6 +172,7 @@ impl Views {
     pub fn active_mut(&mut self) -> &mut dyn View {
         match self.mode {
             ViewMode::Details => &mut self.details,
+            ViewMode::MillerColumns => &mut self.miller,
             ViewMode::List => &mut self.list,
             m if m.is_icon() => &mut self.icon,
             _ => &mut self.placeholder,

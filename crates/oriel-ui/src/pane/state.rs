@@ -97,14 +97,17 @@ impl Panel {
             && crate::views::scroll::contains(self.retry_rect(), x, y)
     }
     pub fn draw(&self, frame: &Frame<'_>, focus: bool) {
+        self.draw_at(frame, focus, [0.0, 0.0]);
+    }
+    pub(crate) fn draw_at(&self, frame: &Frame<'_>, focus: bool, offset: [f32; 2]) {
         let Some((page, _, _)) = self.shown else {
             return;
         };
         if page == Page::Rows {
             return;
         }
-        let x = (self.rect[0] + self.rect[2]) * 0.5;
-        let top = self.rect[1] + 20.0;
+        let x = (self.rect[0] + self.rect[2]) * 0.5 + offset[0];
+        let top = self.rect[1] + 20.0 + offset[1];
         let opacity = if page == Page::Empty { 0.5 } else { 1.0 };
         if page == Page::Loading {
             frame.spinner([x, top + 16.0], self.phase, 0x0078D4);
@@ -131,7 +134,10 @@ impl Panel {
             );
         }
         if let Some(retry) = &self.retry {
-            let r = self.retry_rect();
+            let mut r = self.retry_rect();
+            for (i, v) in r.iter_mut().enumerate() {
+                *v += offset[i % 2];
+            }
             frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
                 rect: r,
                 radius: 6.0,

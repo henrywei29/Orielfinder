@@ -75,13 +75,17 @@ impl Pane {
         path: PathBuf,
         child: Option<Vec<u16>>,
     ) {
+        self.cancel_miller_open(ctx);
         if !self.navigation.begin(path.clone(), child) {
             return;
         }
+        self.miller.open = None;
         self.load_requested(ctx, path, false);
     }
     pub(crate) fn history_step(&mut self, ctx: &mut PaneContext<'_>, kind: NavigationKind) {
+        self.cancel_miller_open(ctx);
         if self.navigation.step(kind) {
+            self.miller.open = None;
             if let Some(path) = self.navigation.loading.clone() {
                 self.load_requested(ctx, path, false);
             }
@@ -99,6 +103,12 @@ impl Pane {
         if self.model.listing.is_none() && !self.model.load_error {
             return;
         }
+        if explicit && self.in_miller() {
+            self.views.miller.invalidate_columns();
+            self.miller.work.invalidate_counts();
+        }
+        self.cancel_miller_open(ctx);
+        self.miller.open = None;
         self.watch.pending = false;
         let path = self.navigation.current.clone();
         self.navigation
@@ -110,7 +120,12 @@ impl Pane {
         );
         self.load_requested(ctx, path, true);
     }
-    fn load_requested(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf, force_refresh: bool) {
+    pub(super) fn load_requested(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        path: PathBuf,
+        force_refresh: bool,
+    ) {
         if self.navigation.pending_kind() != Some(NavigationKind::Refresh) {
             self.stop_watch(ctx, false);
             self.watch.abandoned = None;
@@ -169,6 +184,16 @@ impl Pane {
         };
         self.shell.message = None;
         self.finish_loading(ctx);
+        let miller = self.in_miller();
+        if miller {
+            self.finish_marquee(ctx);
+        }
+        let opening = self.miller.open.take();
+        if miller && commit.kind != NavigationKind::Refresh {
+            self.views
+                .miller
+                .take_current_model(&old_parent, &mut self.model);
+        }
         if commit.kind == NavigationKind::Refresh && self.model.listing.is_some() {
             let report = self.model.sync_listing(listing, &old_parent, &path);
             record(
@@ -187,6 +212,16 @@ impl Pane {
             self.model.set_listing(listing);
             let up = self.navigation.can_up();
             self.views.list.set_up(&self.model, up);
+            if miller {
+                self.show_miller_path(
+                    opening.as_ref().map(|o| o.parent.as_path()),
+                    opening.as_ref().is_none_or(|o| o.focus_child),
+                    opening.as_ref().is_some_and(|o| o.keep_suffix),
+                );
+                if self.views.miller.animating() {
+                    platform::set_timer(ctx.hwnd, browse::TIMER_SCROLL, 10);
+                }
+            }
             if matches!(commit.kind, NavigationKind::Back | NavigationKind::Forward) {
                 let scroll = if self.model.restore_focus(&commit.view) {
                     commit.view.scroll_y
@@ -196,6 +231,21 @@ impl Pane {
                 let model = &self.model;
                 self.views.active_mut().set_scroll(model, scroll);
             }
+        }
+        if miller && commit.kind == NavigationKind::Refresh {
+            self.views.miller.mark_current_loaded();
+            if self
+                .views
+                .miller
+                .path(self.views.miller.current_index())
+                .is_none_or(|p| {
+                    crate::pane::navigation::key(p) != crate::pane::navigation::key(&path)
+                })
+            {
+                self.show_miller_path(None, true, false);
+            }
+            self.views.miller.clear_current_counts();
+            self.views.miller.refresh_path(&self.model);
         }
         if commit.kind != NavigationKind::Refresh {
             self.list_utf16 = Default::default();
@@ -245,6 +295,8 @@ impl Pane {
         if self.navigation.pending_kind() != Some(NavigationKind::Refresh) {
             self.save_view_state();
         }
+        let old_path = self.navigation.current.clone();
+        self.finish_marquee(ctx);
         if self.navigation.commit(path).is_none() {
             return;
         }
@@ -252,7 +304,23 @@ impl Pane {
         self.stop_watch(ctx, false);
         self.shell.message = None;
         self.shell.disk = None;
+        let opening = self.miller.open.take();
+        if self.in_miller() {
+            self.views
+                .miller
+                .take_current_model(&old_path, &mut self.model);
+        }
         self.model.set_folder_error(e.kind);
+        if self.in_miller() {
+            self.show_miller_path(
+                opening.as_ref().map(|o| o.parent.as_path()),
+                opening.as_ref().is_none_or(|o| o.focus_child),
+                false,
+            );
+            if self.views.miller.animating() {
+                platform::set_timer(ctx.hwnd, browse::TIMER_SCROLL, 10);
+            }
+        }
         #[cfg(not(feature = "release"))]
         self.apply_test_hook(ctx);
         record(

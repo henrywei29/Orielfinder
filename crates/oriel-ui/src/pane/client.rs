@@ -53,9 +53,15 @@ impl Pane {
         if double && (self.menu.is_open() || !self.view().in_body(point.x as f32, point.y as f32)) {
             return None;
         }
-        Some(self.press(ctx, point, keys))
+        Some(self.press(ctx, point, keys, double))
     }
-    fn press(&mut self, ctx: &mut PaneContext<'_>, point: POINT, keys: usize) -> bool {
+    fn press(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        point: POINT,
+        keys: usize,
+        double: bool,
+    ) -> bool {
         self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
         if self.menu.is_open() {
@@ -91,6 +97,24 @@ impl Pane {
             }
         }
         let dirty = ctx.ui.input.press(&ctx.ui.tree, hit);
+        if self.in_miller() && hit == Some(ctx.ui.content) {
+            let p = [point.x as f32, point.y as f32];
+            if self.miller_grip_press(ctx, p, keys & 8 != 0, double) {
+                self.cancel_miller_open(ctx);
+                return true;
+            }
+            self.miller_press_column(ctx, p);
+            if let Some(index) = self.views.miller.retry_at(p) {
+                if index == self.views.miller.current_index() {
+                    self.refresh(ctx);
+                } else {
+                    self.views.miller.retry(index);
+                    self.miller.work.invalidate_counts();
+                }
+                ctx.changed(true);
+                return true;
+            }
+        }
         let model = &mut self.model;
         let down = self
             .views
@@ -99,7 +123,11 @@ impl Pane {
         if let Some(column) = down.sort {
             self.sort_by(ctx, column);
         }
-        let marquee = self.list_press(ctx, point, keys);
+        let marquee = if down.capture && self.in_miller() {
+            false
+        } else {
+            self.list_press(ctx, point, keys)
+        };
         ctx.changed(dirty || hit == Some(ctx.ui.content));
         down.capture || marquee || ctx.ui.input.pressed.is_some()
     }

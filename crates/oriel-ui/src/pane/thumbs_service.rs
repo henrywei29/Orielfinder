@@ -93,7 +93,13 @@ impl Pane {
         }
     }
     fn release_thumbs(&mut self, ctx: &PaneContext<'_>) {
-        for pixels in self.model.thumbs.take_released() {
+        for pixels in self
+            .model
+            .thumbs
+            .take_released()
+            .into_iter()
+            .chain(self.views.miller.released_thumbnails())
+        {
             ctx.g.release_bitmap(&pixels);
         }
     }
@@ -111,11 +117,13 @@ impl Pane {
                     source,
                     elapsed,
                 } => {
-                    if self
-                        .model
-                        .thumbs
-                        .accept_sourced(generation, key, outcome, source)
-                    {
+                    if self.views.miller.accept_thumbnail(
+                        &mut self.model,
+                        generation,
+                        key,
+                        outcome,
+                        source,
+                    ) {
                         changed = true;
                         let entry = counts.entry(format!("{source:?}")).or_default();
                         entry.0 += 1;
@@ -175,6 +183,13 @@ impl Pane {
             {
                 service.prewarm_worker();
             }
+        }
+        if self.views.mode == crate::views::ViewMode::MillerColumns {
+            if let Some(batch) = self.views.miller.plan_thumbnails(&mut self.model, class) {
+                service.request_batch(self.model.thumbs.generation, class, batch);
+            }
+            self.release_thumbs(ctx);
+            return;
         }
         let visible = self.views.active().visible_range(&self.model);
         let prefetch = if self.views.mode.is_icon() {

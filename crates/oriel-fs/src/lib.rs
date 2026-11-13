@@ -16,7 +16,9 @@ mod watcher;
 pub use cache::{FolderCache, RACY_MARGIN};
 pub use diff::{diff_listings, DiffPlan, DiffRow};
 pub use entry::{should_hide, Entry};
-pub use enumerate::{directory_mtime, read_folder, CancellationToken, FolderListing, Timings};
+pub use enumerate::{
+    count_children, directory_mtime, read_folder, CancellationToken, FolderListing, Timings,
+};
 pub use error::{ErrorKind, FsError};
 pub use loader::{FolderLoader, LoadOptions, LoadResult, LoadTicket};
 pub use path::{

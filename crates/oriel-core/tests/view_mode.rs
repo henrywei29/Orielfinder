@@ -72,7 +72,7 @@ fn ctrl_wheel_steps_once_with_end_caps() {
 fn preferences_load_validate_and_store_by_the_persistence_rules() {
     let mut settings = Settings::default();
     let prefs = ViewPrefs::load(&settings);
-    assert_eq!(prefs.mode, STARTUP_DEFAULT);
+    assert_eq!(prefs.mode, ViewMode::MillerColumns);
     assert_eq!(prefs.icon_size, IconMedium);
     assert_eq!(prefs.last_folder_view, None);
 

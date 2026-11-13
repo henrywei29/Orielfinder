@@ -103,7 +103,7 @@ impl Pane {
         // ready rows before starting the GPU worker and loading its driver DLLs.
         self.poll_folder(ctx);
         if self.marquee_pending()
-            && (self.marquee.model_changed(&self.model)
+            && (self.marquee.model_changed(self.interaction_model())
                 || self.marquee_cancel_generation != ctx.ui.input.cancel_generation)
         {
             self.finish_marquee(ctx);
@@ -125,6 +125,7 @@ impl Pane {
         // Planning and drawing must see the same current grid and clamped scroll
         // offset, including diff-sync after a directory shrinks substantially.
         self.views.active_mut().refresh(&self.model);
+        self.prepare_miller(ctx);
         self.prepare_shell(ctx);
         self.prepare_thumbs(ctx);
         if let Some(text) = &*ctx.text {
@@ -330,6 +331,7 @@ impl Pane {
         delta: i16,
         horizontal: bool,
         ctrl: bool,
+        point: Option<POINT>,
     ) {
         if self.menu.is_open() {
             self.menu.close();
@@ -348,9 +350,17 @@ impl Pane {
             .try_borrow()
             .map_or(0.0, |d| d.clock.elapsed().as_secs_f64() * 1000.0);
         let model = &self.model;
-        self.views
-            .active_mut()
-            .wheel(model, delta, horizontal, lines, now);
+        if self.views.mode == crate::views::ViewMode::MillerColumns {
+            let view = &mut self.views.miller;
+            let index = point
+                .and_then(|p| view.column_at([p.x as f32, p.y as f32]))
+                .unwrap_or(view.active_index());
+            view.wheel_at(model, index, delta, horizontal, lines, now);
+        } else {
+            self.views
+                .active_mut()
+                .wheel(model, delta, horizontal, lines, now);
+        }
         // SAFETY: only exists while a short scroll animation is in progress.
         platform::set_timer(ctx.hwnd, TIMER_SCROLL, 10);
     }

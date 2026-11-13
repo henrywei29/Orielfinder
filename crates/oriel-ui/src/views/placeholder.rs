@@ -1,4 +1,4 @@
-//! Stand-in for Miller columns (M3.4): the
+//! Stand-in for future special views: the
 //! mode switch, persistence, model, selection and status bar all work; the content
 //! area shows a neutral note. Keyboard movement and pointer selection do nothing.
 use crate::pane::{model::FolderModel, selection::Move};

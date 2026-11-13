@@ -35,9 +35,30 @@ impl Pane {
             view.clear_hover();
             view.release();
         }
+        self.cancel_miller_open(ctx);
+        if self.in_miller() || mode == ViewMode::MillerColumns {
+            self.model.icons.replan();
+            self.model.thumbs.replan();
+            self.views.miller.invalidate_asset_plans();
+        }
         self.views.set_mode(mode);
         let order = self.sort.get(self.views.sort_slot());
         self.model.set_order(order);
+        if self.in_miller() {
+            let same = self
+                .views
+                .miller
+                .path(self.views.miller.current_index())
+                .is_some_and(|path| {
+                    super::navigation::key(path) == super::navigation::key(&self.navigation.current)
+                });
+            self.show_miller_path(None, true, same);
+            self.sync_miller_options();
+        } else {
+            self.views.miller.release();
+            self.miller.work.cancel();
+            self.clear_miller_watchers();
+        }
         // List's `..` focus never carries over; the shared focus does.
         self.views.active_mut().selection_changed();
         self.layout(ctx);
@@ -77,6 +98,7 @@ impl Pane {
     pub(crate) fn sort_by(&mut self, ctx: &mut PaneContext<'_>, column: SortColumn) {
         let order = self.sort.toggle(self.views.sort_slot(), column);
         if self.model.set_order(order) {
+            self.sync_miller_options();
             self.ensure_focus_visible();
         }
         ctx.changed(true);

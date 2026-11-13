@@ -1,8 +1,11 @@
 //! WM_APP+13 = coalesced watcher events; +14 = deferred watcher start.
 use super::*;
 use oriel_fs::{WatchEvent, Watcher};
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 pub(crate) const WM_WATCH: u32 = WM_APP + 13;
 pub(crate) const WM_START_WATCH: u32 = WM_APP + 14;
 struct Reap {
@@ -13,6 +16,9 @@ pub(crate) struct Watch {
     current: Option<Watcher>,
     path: Option<PathBuf>,
     serial: u64,
+    next_serial: u64,
+    extra: HashMap<PathBuf, (u64, Watcher)>,
+    failed_extra: HashSet<PathBuf>,
     tx: mpsc::Sender<(u64, WatchEvent)>,
     rx: mpsc::Receiver<(u64, WatchEvent)>,
     posted: Arc<AtomicBool>,
@@ -28,6 +34,9 @@ impl Watch {
             current: None,
             path: None,
             serial: 0,
+            next_serial: 0,
+            extra: HashMap::new(),
+            failed_extra: HashSet::new(),
             tx,
             rx,
             posted: Arc::new(AtomicBool::new(false)),
@@ -38,12 +47,16 @@ impl Watch {
         }
     }
     fn retire(&mut self, wait: bool) -> bool {
-        self.serial += 1;
+        self.serial = 0;
         self.path = None;
         self.pending = false;
         let Some(watcher) = self.current.take() else {
             return false;
         };
+        self.reap(watcher, wait);
+        true
+    }
+    fn reap(&self, watcher: Watcher, wait: bool) {
         let (tx, rx) = mpsc::channel();
         let job = Reap {
             watcher,
@@ -60,7 +73,6 @@ impl Watch {
         } else {
             std::mem::forget(job.watcher);
         }
-        true
     }
     fn start(&mut self, path: PathBuf) -> io::Result<bool> {
         if self.abandoned.as_ref() == Some(&path) {
@@ -69,6 +81,13 @@ impl Watch {
         if self.path.as_ref() == Some(&path) {
             return Ok(false);
         }
+        let (serial, watcher) = self.spawn(path.clone())?;
+        self.serial = serial;
+        self.current = Some(watcher);
+        self.path = Some(path);
+        Ok(true)
+    }
+    fn spawn(&mut self, path: PathBuf) -> io::Result<(u64, Watcher)> {
         if self.reaper.is_none() {
             let (tx, rx) = mpsc::channel::<Reap>();
             std::thread::Builder::new()
@@ -83,11 +102,12 @@ impl Watch {
                 })?;
             self.reaper = Some(tx);
         }
-        let serial = self.serial;
+        self.next_serial += 1;
+        let serial = self.next_serial;
         let tx = self.tx.clone();
         let posted = self.posted.clone();
         let window = self.window.clone();
-        self.current = Some(Watcher::start(path.clone(), move |event| {
+        let watcher = Watcher::start(path, move |event| {
             if tx.send((serial, event)).is_ok() && !posted.swap(true, Ordering::AcqRel) {
                 let raw = window.load(Ordering::Acquire);
                 // SAFETY: payload-free wake to published window; no HWND owner on worker.
@@ -95,14 +115,52 @@ impl Watch {
                     posted.store(false, Ordering::Release);
                 }
             }
-        })?);
-        self.path = Some(path);
-        Ok(true)
+        })?;
+        Ok((serial, watcher))
+    }
+    fn sync_extra(&mut self, paths: Vec<PathBuf>, diag: &SharedDiagnostics) {
+        self.failed_extra.retain(|p| paths.contains(p));
+        let obsolete: Vec<_> = self
+            .extra
+            .keys()
+            .filter(|p| !paths.contains(p))
+            .cloned()
+            .collect();
+        for path in obsolete {
+            self.retire_extra(&path);
+        }
+        for path in paths {
+            if self.extra.contains_key(&path) || self.failed_extra.contains(&path) {
+                continue;
+            }
+            match self.spawn(path.clone()) {
+                Ok(pair) => {
+                    self.extra.insert(path, pair);
+                }
+                Err(e) => {
+                    error(diag, &format!("Miller watcher start: {e}"));
+                    self.failed_extra.insert(path);
+                }
+            }
+        }
+    }
+    fn retire_extra(&mut self, path: &std::path::Path) {
+        if let Some((_, watcher)) = self.extra.remove(path) {
+            self.reap(watcher, false);
+        }
+    }
+    fn clear_extra(&mut self) {
+        let watchers = std::mem::take(&mut self.extra);
+        for (_, (_, watcher)) in watchers {
+            self.reap(watcher, false);
+        }
+        self.failed_extra.clear();
     }
 }
 impl Drop for Watch {
     fn drop(&mut self) {
         self.retire(false);
+        self.clear_extra();
     }
 }
 impl Pane {
@@ -135,6 +193,24 @@ impl Pane {
             _ => {}
         }
     }
+    pub(super) fn sync_miller_watchers(&mut self, ctx: &PaneContext<'_>) {
+        if !self.first_list_frame || !self.in_miller() {
+            return;
+        }
+        #[cfg(not(feature = "release"))]
+        if self.test_hook.as_ref().is_some_and(|h| h.no_watch) {
+            return;
+        }
+        if let Some(paths) = self.views.miller.changed_watch_paths() {
+            self.watch.sync_extra(paths, ctx.diag);
+        }
+    }
+
+    pub(super) fn clear_miller_watchers(&mut self) {
+        self.watch.clear_extra();
+        self.views.miller.reset_watch_paths();
+    }
+
     pub(crate) fn stop_watch(&mut self, ctx: &mut PaneContext<'_>, wait: bool) {
         if self.watch.retire(wait) {
             record(ctx.diag, "watcher_stopped", &[]);
@@ -145,6 +221,32 @@ impl Pane {
         let events: Vec<_> = self.watch.rx.try_iter().collect();
         for (serial, event) in events {
             if serial != self.watch.serial {
+                if let Some(path) = self
+                    .watch
+                    .extra
+                    .iter()
+                    .find(|(_, (id, _))| *id == serial)
+                    .map(|(p, _)| p.clone())
+                {
+                    match event {
+                        WatchEvent::Changes(_) | WatchEvent::Reload => {
+                            self.views.miller.refresh_column(&path);
+                            self.miller.work.invalidate_counts();
+                            ctx.changed(true);
+                        }
+                        WatchEvent::Failed {
+                            error: e,
+                            abandoned,
+                        } => {
+                            error(ctx.diag, &format!("Miller watcher: {e}"));
+                            if abandoned {
+                                self.watch.retire_extra(&path);
+                                self.watch.failed_extra.insert(path);
+                            }
+                        }
+                        WatchEvent::Ready => {}
+                    }
+                }
                 continue;
             }
             match event {

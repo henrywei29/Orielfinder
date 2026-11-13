@@ -15,10 +15,16 @@ impl Pane {
         if ctx.ui.input.focused != Some(ctx.ui.content) {
             return false;
         }
-        if self.model.panel.loading {
+        if !self.in_miller() && self.model.panel.loading {
             return false;
         }
-        if self.model.load_error && !chord.ctrl && !chord.alt && matches!(chord.vk, 13 | 32) {
+        if (!self.in_miller()
+            || self.views.miller.active_index() == self.views.miller.current_index())
+            && self.model.load_error
+            && !chord.ctrl
+            && !chord.alt
+            && matches!(chord.vk, 13 | 32)
+        {
             self.refresh(ctx);
             return true;
         }
@@ -31,6 +37,9 @@ impl Pane {
         }
         if chord.alt {
             return false;
+        }
+        if self.in_miller() {
+            return self.miller_key(ctx, chord);
         }
         let movement = match chord.vk {
             0x26 => Some(Move::Up),
@@ -77,6 +86,9 @@ impl Pane {
         point: POINT,
         keys: usize,
     ) -> bool {
+        if self.in_miller() {
+            return self.miller_list_press(ctx, point, keys);
+        }
         if self.model.panel.page(self.model.indices.len()) != crate::pane::state::Page::Rows {
             return false;
         }
@@ -132,17 +144,23 @@ impl Pane {
             .diag
             .try_borrow()
             .map_or(0, |d| d.clock.elapsed().as_millis() as u64);
-        match self.model.character(c, now, equal_prefix) {
+        let model = if self.in_miller() {
+            self.views.miller.active_model_mut(&mut self.model)
+        } else {
+            &mut self.model
+        };
+        match model.character(c, now, equal_prefix) {
             crate::pane::model::CharResult::Ignored => {}
             crate::pane::model::CharResult::Consumed => {
                 ctx.ui.input.keyboard_cues = true;
                 ctx.changed(true);
             }
             crate::pane::model::CharResult::Moved => {
-                let model = &self.model;
-                let view = self.views.active_mut();
-                view.selection_changed();
-                view.ensure_focus_visible(model);
+                self.views.active_mut().selection_changed();
+                self.ensure_focus_visible();
+                if self.in_miller() && c != ' ' {
+                    self.miller_selection_changed(ctx);
+                }
                 ctx.ui.input.keyboard_cues = true;
                 ctx.changed(true);
             }

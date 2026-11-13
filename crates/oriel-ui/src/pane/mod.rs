@@ -10,6 +10,7 @@ pub mod icons;
 mod list_input;
 pub(crate) mod marquee;
 pub mod menu;
+pub(crate) mod miller;
 pub mod model;
 pub(crate) mod nav_bench;
 pub(crate) mod navigate;
@@ -58,6 +59,7 @@ pub(crate) const TIMER_TEST_HOOK: usize = 7;
 pub(crate) struct Pane {
     /// The shared item model (listing, order, selection, type-ahead) of every view.
     pub(crate) model: FolderModel,
+    pub(crate) miller: miller::State,
     pub(crate) views: Views,
     pub(crate) sort: SortState,
     pub(crate) prefs: ViewPrefs,
@@ -127,6 +129,7 @@ impl Pane {
             prefs.mode = mode;
         }
         let mut views = Views::new(prefs.mode, strings);
+        views.miller.configure(settings);
         views
             .list
             .set_column_width(oriel_core::view_mode::list_column_width(
@@ -144,6 +147,7 @@ impl Pane {
         );
         Self {
             model,
+            miller: miller::State::new(window_slot.clone(), settings),
             views,
             sort,
             prefs,
@@ -216,7 +220,7 @@ impl Pane {
         self.views.active().draw(&self.model, frame, false, active);
     }
     fn prepare_fallback_icons(&self, frame: &Frame<'_>) {
-        // Reserve at most two of the existing 16 uploads before drawing any
+        // Warm the generic file and folder icons before drawing any
         // thumbnails, including the first frame after GPU upgrade/device loss.
         // Zero opacity only warms the cache; every deferred cell can then draw
         // its resident file/folder fallback without spending an upload.
@@ -258,6 +262,9 @@ impl Pane {
     }
     pub(crate) fn shutdown(&mut self, ctx: &mut PaneContext<'_>) {
         self.finish_marquee(ctx);
+        self.cancel_miller_open(ctx);
+        self.clear_miller_watchers();
+        self.miller.work.cancel();
         platform::kill_timer(ctx.hwnd, thumb_bench::TIMER_THUMB_BENCH);
         self.load.loader.cancel();
         self.stop_watch(ctx, true);

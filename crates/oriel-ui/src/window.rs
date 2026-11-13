@@ -19,7 +19,7 @@ mod startup;
 pub(crate) use platform::{close_pane, invalidate_pane};
 pub(crate) mod edit;
 pub mod instance;
-mod placement;
+pub(crate) mod placement;
 use crate::{
     command::{Command, KeyChord},
     demo::Demo,
@@ -541,6 +541,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.with_pane(|p, ctx| p.poll_folder(ctx)));
             return LRESULT(0);
         }
+        crate::pane::miller::WM_MILLER => {
+            with_app(|a| a.with_pane(|p, ctx| p.poll_miller(ctx)));
+            return LRESULT(0);
+        }
         watch::WM_WATCH => {
             with_app(|a| a.with_pane(|p, ctx| p.poll_watch(ctx)));
             return LRESULT(0);
@@ -569,9 +573,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(1);
             }
         }
-        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => return client::wheel(msg, wp),
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => return client::wheel(hwnd, msg, wp, lp),
         WM_MOUSEMOVE => return client::mouse_move(hwnd, lp),
         WM_MOUSELEAVE => return client::mouse_leave(),
+        WM_SETCURSOR if client::miller_cursor(hwnd, lp) => return LRESULT(1),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => return client::pointer_down(hwnd, msg, wp, lp),
         WM_LBUTTONUP => return client::pointer_up(hwnd, lp),
         WM_CAPTURECHANGED => return client::capture_changed(),
@@ -735,6 +740,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let _ = KillTimer(hwnd, TIMER_TEST_HOOK);
             }
             with_app(|a| a.with_pane(|p, ctx| p.refresh(ctx)));
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == crate::pane::miller::TIMER_MILLER_OPEN => {
+            with_app(|a| a.with_pane(|p, ctx| p.miller_open_tick(ctx)));
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == browse::TIMER_SCROLL => {

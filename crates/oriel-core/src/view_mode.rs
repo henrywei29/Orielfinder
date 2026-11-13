@@ -29,9 +29,8 @@ pub const WHEEL_SEQUENCE: [ViewMode; 7] = [
     ViewMode::IconExtraLarge,
 ];
 
-/// Startup view when no valid `viewMode` is stored. The spec default is Miller;
-/// M3.1 uses Details until the Miller view lands (M3.4 flips this constant).
-pub const STARTUP_DEFAULT: ViewMode = ViewMode::Details;
+/// Startup view when no valid `viewMode` is stored.
+pub const STARTUP_DEFAULT: ViewMode = ViewMode::MillerColumns;
 
 pub const KEY_VIEW_MODE: &str = "viewMode";
 pub const KEY_ICON_SIZE: &str = "iconSize";

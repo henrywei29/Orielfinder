@@ -84,6 +84,10 @@ impl ThumbStore {
         self.visible.clear();
         self.invalidate_plan();
     }
+    pub(crate) fn replan(&mut self) {
+        self.last = None;
+        self.invalidate_plan();
+    }
     pub fn invalidate_plan(&mut self) {
         self.planned = None;
     }
@@ -162,7 +166,11 @@ impl ThumbStore {
     ) -> Option<Vec<ThumbRequest>> {
         let end = visible.end.min(view.len());
         let start = visible.start.min(end);
-        let window = (end - start).max(1) * 3;
+        let window = if visible.is_empty() && prefetch == [0; 2] {
+            0
+        } else {
+            (end - start).max(1) * 3
+        };
         let prefetch = prefetch.map(|n| n.min(window));
         let key = (
             self.generation,

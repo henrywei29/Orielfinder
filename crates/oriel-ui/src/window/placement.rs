@@ -75,6 +75,44 @@ pub fn size_for_thumb_bench(hwnd: HWND) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn miller_resize_bounds(hwnd: HWND, dpi: f32) -> Option<(i32, i32, i32)> {
+    // SAFETY: query only, own live HWND and initialized stack outputs.
+    unsafe {
+        if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return None;
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect).ok()?;
+        let current = rect.right.checked_sub(rect.left)?;
+        let maximum = work(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST))
+            .rcWork
+            .right
+            .checked_sub(rect.left)?;
+        let minimum = (480.0 * dpi / 96.0).round() as i32;
+        (maximum >= minimum).then_some((current, minimum, maximum))
+    }
+}
+
+pub(crate) fn resize_miller_window(hwnd: HWND, width: i32) -> Result<()> {
+    let mut bounds = RECT::default();
+    // SAFETY: called with APP borrow released; sizing may dispatch messages.
+    unsafe {
+        GetWindowRect(hwnd, &mut bounds)?;
+        if width != bounds.right - bounds.left {
+            SetWindowPos(
+                hwnd,
+                HWND::default(),
+                0,
+                0,
+                width,
+                bounds.bottom - bounds.top,
+                SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub fn restore(p: Option<Placement>) -> Option<(RECT, bool)> {
     let p = p?;
     // Screen origin remains in physical coordinates; offsets and dimensions are
