@@ -32,7 +32,7 @@ pub const WM_APP_GPU: u32 = WM_APP + 2;
 pub const UPLOADS_PER_FRAME: u32 = 16;
 const MAX_CACHED_BITMAPS: usize = 1024;
 /// CPU pixel-buffer address -> (buffer kept alive so the address stays unique, bitmap).
-type BitmapCache = RefCell<HashMap<usize, (Arc<[u8]>, ID2D1Bitmap1)>>;
+type BitmapCache = RefCell<HashMap<usize, (Arc<[u8]>, ID2D1Bitmap1, u64)>>;
 
 /// Coordinates, corner radii and font sizes are DIPs. Targets use SetDpi;
 /// UI layout converts its rounded physical-pixel edges back to DIPs once.
@@ -224,6 +224,7 @@ pub struct Gfx {
     /// Device-bound icon bitmaps keyed by their CPU pixel buffer; the Arc keeps the
     /// key address alive. Dropped before every target/device change.
     bitmaps: BitmapCache,
+    bitmap_tick: Cell<u64>,
     uploads_left: Cell<u32>,
     upload_deferred: Cell<bool>,
     pub adapter_name: String,
@@ -383,6 +384,7 @@ impl Gfx {
             placeholder: Some(placeholder),
             text_cache: RefCell::new(HashMap::new()),
             bitmaps: RefCell::new(HashMap::new()),
+            bitmap_tick: Cell::new(0),
             uploads_left: Cell::new(UPLOADS_PER_FRAME),
             upload_deferred: Cell::new(false),
             adapter_name: "software".into(),
@@ -411,6 +413,16 @@ impl Gfx {
     /// budget; the caller schedules one more frame instead of rendering continuously.
     pub fn upload_deferred(&self) -> bool {
         self.upload_deferred.get()
+    }
+    /// Explicit eviction: the thumbnail service's memory LRU may still own the
+    /// CPU Arc, so reference-count sweeps cannot release device memory reliably.
+    pub fn release_bitmap(&self, pixels: &Arc<[u8]>) {
+        let key = Arc::as_ptr(pixels) as *const u8 as usize;
+        self.bitmaps.borrow_mut().remove(&key);
+    }
+    pub fn bitmap_cached(&self, pixels: &Arc<[u8]>) -> bool {
+        let key = Arc::as_ptr(pixels) as *const u8 as usize;
+        self.bitmaps.borrow().contains_key(&key)
     }
     pub fn upgrade(&mut self, gpu: GpuDevice) -> Result<()> {
         self.bitmaps.get_mut().clear();
@@ -605,11 +617,16 @@ impl Gfx {
         }
         self.uploads_left.set(UPLOADS_PER_FRAME);
         self.upload_deferred.set(false);
+        let bitmap_tick = self.bitmap_tick.get().wrapping_add(1);
+        self.bitmap_tick.set(bitmap_tick);
         {
             let mut bitmaps = self.bitmaps.borrow_mut();
             if bitmaps.len() > MAX_CACHED_BITMAPS {
-                // Rare: re-upload lazily from CPU pixels instead of tracking LRU order.
-                bitmaps.clear();
+                // Preserve last frame's visible images: clearing the whole
+                // cache would turn already-presented thumbnails into icons
+                // while the 16-upload budget catches up. Re-upload older images
+                // lazily if they become visible again.
+                bitmaps.retain(|_, (_, _, tick)| *tick == bitmap_tick.wrapping_sub(1));
             }
         }
         paint(&Frame {
@@ -619,6 +636,8 @@ impl Gfx {
             format: self.format.as_ref(),
             text_cache: &self.text_cache,
             bitmaps: &self.bitmaps,
+            bitmap_tick,
+            dpi_scale: self.dpi / 96.0,
             uploads_left: &self.uploads_left,
             upload_deferred: &self.upload_deferred,
         });
@@ -719,10 +738,35 @@ pub struct Frame<'a> {
     format: Option<&'a IDWriteTextFormat>,
     text_cache: &'a RefCell<HashMap<(String, u32), Placeholder>>,
     bitmaps: &'a BitmapCache,
+    bitmap_tick: u64,
+    dpi_scale: f32,
     uploads_left: &'a Cell<u32>,
     upload_deferred: &'a Cell<bool>,
 }
 impl Frame<'_> {
+    /// Rubber band inside the caller's body clip. High contrast omits the fill;
+    /// fixed accent is the current palette's highlight fallback.
+    pub fn selection_rect(&self, r: [f32; 4], high_contrast: bool) {
+        // SAFETY: borrowed UI-thread resources; brush opacity is restored.
+        unsafe {
+            self.brush.SetColor(&rgb(0x0078D4));
+            if !high_contrast {
+                self.brush.SetOpacity(0.15);
+                self.dc.FillRectangle(&rect(r), self.brush);
+            }
+            self.brush.SetOpacity(if high_contrast { 1.0 } else { 0.6 });
+            self.dc.DrawRectangle(
+                &rect(r),
+                self.brush,
+                1.0 / self.dpi_scale,
+                None::<&ID2D1StrokeStyle>,
+            );
+            self.brush.SetOpacity(1.0);
+        }
+    }
+    pub fn dpi_scale(&self) -> f32 {
+        self.dpi_scale
+    }
     /// Draws a top-down premultiplied BGRA image into `r` (DIP). Returns false
     /// when it is not on the device yet and this frame's upload budget is spent.
     pub fn bitmap(
@@ -734,6 +778,18 @@ impl Frame<'_> {
         pixels: &Arc<[u8]>,
         opacity: f32,
     ) -> bool {
+        self.bitmap_region(r, [width, height, stride], pixels, opacity, None)
+    }
+    /// Optional source rectangle is in source pixels (bitmap DPI is 96).
+    pub fn bitmap_region(
+        &self,
+        r: [f32; 4],
+        dimensions: [u32; 3],
+        pixels: &Arc<[u8]>,
+        opacity: f32,
+        source: Option<[f32; 4]>,
+    ) -> bool {
+        let [width, height, stride] = dimensions;
         let key = Arc::as_ptr(pixels) as *const u8 as usize;
         let Ok(mut cache) = self.bitmaps.try_borrow_mut() else {
             return false;
@@ -771,26 +827,43 @@ impl Frame<'_> {
             };
             match created {
                 Ok(bitmap) => {
-                    slot.insert((pixels.clone(), bitmap));
+                    slot.insert((pixels.clone(), bitmap, self.bitmap_tick));
                 }
                 Err(_) => return false,
             }
         }
-        let Some((_, bitmap)) = cache.get(&key) else {
+        let Some((_, bitmap, tick)) = cache.get_mut(&key) else {
             return false;
         };
+        *tick = self.bitmap_tick;
         // SAFETY: cached bitmap was created on this same device context.
         unsafe {
+            let source = source.map(rect);
             self.dc.DrawBitmap(
-                bitmap,
+                &*bitmap,
                 Some(&rect(r)),
                 opacity,
                 D2D1_INTERPOLATION_MODE_LINEAR,
-                None,
+                source.as_ref().map(|r| r as *const _),
                 None,
             );
         }
         true
+    }
+    pub fn rounded_fill(&self, r: [f32; 4], radius: f32, color: u32) {
+        // SAFETY: borrowed UI-thread brush and device context; no retained input.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            self.brush.SetOpacity(1.0);
+            self.dc.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: rect(r),
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                self.brush,
+            );
+        }
     }
     pub fn clip(&self, r: [f32; 4]) {
         // SAFETY: balanced by unclip within this borrowed UI-thread frame.
@@ -814,7 +887,7 @@ impl Frame<'_> {
             self.brush.SetOpacity(opacity);
             self.dc.DrawTextLayout(
                 D2D_POINT_2F { x: r[0], y: r[1] },
-                &layout.0,
+                &layout.raw,
                 self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
@@ -1015,6 +1088,28 @@ mod tests {
         let monitor = unsafe { MonitorFromWindow(window.0, MONITOR_DEFAULTTONEAREST) };
         gfx.upgrade(create_device(monitor, true).unwrap()).unwrap();
         assert!(gfx.is_gpu());
+        // Device upgrade starts with an empty bitmap cache. Resident generic
+        // icons must remain drawable after a burst spends all 16 uploads.
+        let fallback: Arc<[u8]> = vec![255; 4].into();
+        let thumbnails: Vec<Arc<[u8]>> = (0..20).map(|_| vec![128; 4].into()).collect();
+        gfx.draw(
+            |f| {
+                assert!(f.bitmap([0.0, 0.0, 1.0, 1.0], 1, 1, 4, &fallback, 0.0));
+                for (n, pixels) in thumbnails.iter().enumerate() {
+                    let uploaded = f.bitmap([10.0, 10.0, 30.0, 30.0], 1, 1, 4, pixels, 1.0);
+                    assert_eq!(uploaded, n < 15);
+                    if !uploaded {
+                        assert!(f.bitmap([10.0, 10.0, 30.0, 30.0], 1, 1, 4, &fallback, 1.0));
+                    }
+                }
+            },
+            false,
+        )
+        .unwrap();
+        assert!(gfx.upload_deferred());
+        assert!(gfx.bitmap_cached(&thumbnails[0]));
+        gfx.release_bitmap(&thumbnails[0]);
+        assert!(!gfx.bitmap_cached(&thumbnails[0]));
         assert!(draw(&mut gfx, false).is_ok());
         gfx.resize(400, 300).unwrap();
         assert!(draw(&mut gfx, false).is_ok());

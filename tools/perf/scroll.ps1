@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Folder,
     [ValidateRange(1, 100)][int]$Count = 5,
     [ValidateRange(1, 1000000000)][double]$Speed = 6000,
-    [ValidateSet('details', 'list')][string]$View = 'details'
+    [ValidateSet('details', 'list', 'small', 'medium', 'large', 'xlarge')][string]$View = 'details'
 )
 $ErrorActionPreference = 'Stop'
 $workspace = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent

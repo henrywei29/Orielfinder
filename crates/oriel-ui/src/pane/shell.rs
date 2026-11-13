@@ -14,28 +14,34 @@ use std::{
 };
 
 pub(crate) const WM_SHELL: u32 = WM_APP + 11;
-/// Workers are never joined; shutdown only waits this long for exit notices.
-const SHUTDOWN_BUDGET: Duration = Duration::from_millis(50);
 
 /// Coalesced, payload-free wake from worker threads. Clear before draining.
 #[derive(Clone)]
 pub(crate) struct Poster {
     window: Arc<AtomicIsize>,
     posted: Arc<AtomicBool>,
+    message: u32,
 }
 impl Poster {
-    fn post(&self) {
+    pub(crate) fn new(window: Arc<AtomicIsize>, message: u32) -> Self {
+        Self {
+            window,
+            posted: Arc::new(AtomicBool::new(false)),
+            message,
+        }
+    }
+    pub(crate) fn post(&self) {
         let hwnd = self.window.load(Ordering::Acquire);
         if hwnd == 0 || self.posted.swap(true, Ordering::AcqRel) {
             return;
         }
         // SAFETY: asynchronous post only (never SendMessage); a failed post resets
         // the flag so the next completion can try again.
-        if platform::post(HWND(hwnd as *mut _), WM_SHELL).is_err() {
+        if platform::post(HWND(hwnd as *mut _), self.message).is_err() {
             self.posted.store(false, Ordering::Release);
         }
     }
-    fn clear(&self) {
+    pub(crate) fn clear(&self) {
         self.posted.store(false, Ordering::Release);
     }
 }
@@ -70,10 +76,7 @@ impl Shell {
             disk_generation: 0,
             disk: None,
             message: None,
-            poster: Poster {
-                window,
-                posted: Arc::new(AtomicBool::new(false)),
-            },
+            poster: Poster::new(window, WM_SHELL),
             opening: HashMap::new(),
             next_open: 0,
             typed_listing: 0,
@@ -81,10 +84,8 @@ impl Shell {
             accepted: 0,
         }
     }
-    pub(crate) fn shutdown(&mut self) {
-        if let Some(service) = self.service.take() {
-            let _ = service.shutdown(SHUTDOWN_BUDGET);
-        }
+    pub(crate) fn take_service(&mut self) -> Option<IconService> {
+        self.service.take()
     }
 }
 
@@ -201,7 +202,7 @@ impl Pane {
         let Some(service) = &self.shell.service else {
             return;
         };
-        let size = IconSize::from_scale(f64::from(ctx.g.dpi()) / 96.0);
+        let size = IconSize::new((self.icon_area_dip() * ctx.g.dpi() / 96.0).round() as u32);
         self.model.icons.set_size(size);
         let missing = self.model.icons.generic_missing();
         for (folder, kind) in [(false, GenericKind::File), (true, GenericKind::Folder)] {

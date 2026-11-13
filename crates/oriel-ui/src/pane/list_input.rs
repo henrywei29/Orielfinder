@@ -71,14 +71,28 @@ impl Pane {
         ctx.changed(true);
         true
     }
-    pub(crate) fn list_press(&mut self, ctx: &mut PaneContext<'_>, point: POINT, keys: usize) {
+    pub(crate) fn list_press(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        point: POINT,
+        keys: usize,
+    ) -> bool {
         if self.model.panel.page(self.model.indices.len()) != crate::pane::state::Page::Rows {
-            return;
+            return false;
         }
         let (x, y) = (point.x as f32, point.y as f32);
         let model = &mut self.model;
         let view = self.views.active_mut();
-        let item = if view.in_body(x, y) {
+        let starting =
+            self.marquee
+                .press_in_view(view, model, [x, y], keys & 8 != 0, keys & 4 != 0);
+        if starting {
+            model.typeahead.clear();
+            self.marquee_cancel_generation = ctx.ui.input.cancel_generation;
+        }
+        let item = if starting {
+            view.item_at(model, x, y)
+        } else if view.in_body(x, y) {
             view.select_pointer(model, x, y, keys & 8 != 0, keys & 4 != 0)
         } else {
             None
@@ -98,6 +112,7 @@ impl Pane {
                 None => {}
             }
         }
+        starting
     }
     pub(crate) fn list_character(&mut self, ctx: &mut PaneContext<'_>, unit: usize) -> bool {
         if ctx.ui.input.focused != Some(ctx.ui.content) {

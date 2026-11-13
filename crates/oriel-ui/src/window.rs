@@ -10,6 +10,8 @@ mod diagnostics;
 mod forwarding;
 mod gpu_start;
 mod host;
+#[cfg(test)]
+mod marquee_tests;
 mod path_display;
 pub(crate) mod platform;
 mod render;
@@ -531,6 +533,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.with_pane(|p, ctx| p.poll_shell(ctx)));
             return LRESULT(0);
         }
+        crate::pane::thumbs_service::WM_THUMBS => {
+            with_app(|a| a.with_pane(|p, ctx| p.poll_thumbs(ctx)));
+            return LRESULT(0);
+        }
         browse::WM_LOADED => {
             with_app(|a| a.with_pane(|p, ctx| p.poll_folder(ctx)));
             return LRESULT(0);
@@ -710,6 +716,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.with_pane(|p, ctx| p.loading_tick(ctx)));
             return LRESULT(0);
         }
+        WM_TIMER if wp.0 == crate::pane::thumbs_service::TIMER_THUMBS_CLEANUP => {
+            with_app(|a| a.with_pane(|p, ctx| p.cleanup_thumbs(ctx)));
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == crate::pane::marquee::TIMER_MARQUEE => {
+            with_app(|a| a.with_pane(|p, ctx| p.marquee_tick(ctx)));
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == crate::pane::thumb_bench::TIMER_THUMB_BENCH => {
+            with_app(|a| a.with_pane(|p, ctx| p.thumb_bench_tick(ctx)));
+            return LRESULT(0);
+        }
         #[cfg(not(feature = "release"))]
         WM_TIMER if wp.0 == TIMER_TEST_HOOK => {
             // SAFETY: opt-in test timer, one shot, never armed by ordinary runs.
@@ -738,7 +756,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     a.closing = true;
                 }
             });
-            save_placement(hwnd);
+            if !with_app(|a| a.pane.thumb_bench.is_some()).unwrap_or(false) {
+                save_placement(hwnd);
+            }
             // SAFETY: no state borrow held across destruction/re-entrant messages.
             unsafe {
                 let _ = DestroyWindow(hwnd);

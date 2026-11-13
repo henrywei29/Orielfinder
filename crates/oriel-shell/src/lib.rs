@@ -481,7 +481,16 @@ impl IconService {
     /// A stuck Shell extension is detached; this never joins a worker.
     pub fn shutdown(self, budget: Duration) -> bool {
         let start = Instant::now();
+        self.request_stop();
+        self.wait_stopped(budget.saturating_sub(start.elapsed()))
+    }
+    /// Signal without waiting so the app can stop both icon and thumbnail STAs
+    /// before spending one shared shutdown budget.
+    pub fn request_stop(&self) {
         self.shared.stop();
+    }
+    pub fn wait_stopped(self, budget: Duration) -> bool {
+        let start = Instant::now();
         let exited = lock(&self.exited);
         (0..2).all(|_| {
             exited

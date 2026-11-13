@@ -122,7 +122,13 @@ fn run() -> io::Result<ExitCode> {
         .map(PathBuf::from)
         .and_then(|p| resolve(&p).ok());
     let mut fallback = None;
-    let resolved = if let Some(first) = cli.nav_bench.first() {
+    let resolved = if let Some(target) = cli.thumb_bench_ui.clone() {
+        let target = resolve(&target).map_err(io::Error::other)?;
+        let parent = oriel_fs::parent(&target)
+            .ok_or_else(|| io::Error::other("thumbnail benchmark folder needs a parent"))?;
+        cli.thumb_bench_ui = Some(target);
+        Ok(parent)
+    } else if let Some(first) = cli.nav_bench.first() {
         let mut start = oriel_fs::parent(first).unwrap_or_else(|| first.clone());
         if oriel_fs::parent(first).is_some() {
             while cli.nav_bench.iter().any(|p| {

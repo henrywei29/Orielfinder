@@ -17,6 +17,25 @@ pub(super) fn supported(ext: &str) -> bool {
     let ext = extension(ext);
     IMAGES.contains(&ext.as_str()) || WORKER_TYPES.contains(&ext.as_str())
 }
+pub(super) fn needs_worker(ext: &str) -> bool {
+    WORKER_TYPES.contains(&extension(ext).as_str())
+}
+fn matches_utf16(ext: &[u16], names: &[&str]) -> bool {
+    let ext = ext.strip_prefix(&[u16::from(b'.')]).unwrap_or(ext);
+    names.iter().any(|name| {
+        name.len() == ext.len()
+            && name
+                .bytes()
+                .zip(ext)
+                .all(|(a, &b)| b <= 127 && a.eq_ignore_ascii_case(&(b as u8)))
+    })
+}
+pub(super) fn supported_utf16(ext: &[u16]) -> bool {
+    matches_utf16(ext, IMAGES) || matches_utf16(ext, WORKER_TYPES)
+}
+pub(super) fn needs_worker_utf16(ext: &[u16]) -> bool {
+    matches_utf16(ext, WORKER_TYPES)
+}
 pub(super) fn cloud(attributes: u32) -> bool {
     attributes & (0x0040_0000 | 0x1000) != 0
 }

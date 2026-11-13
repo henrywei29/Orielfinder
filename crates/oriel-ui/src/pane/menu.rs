@@ -2,7 +2,7 @@
 //! an in-window overlay in the D2D scene (no extra HWND), styled like the M2
 //! tooltip. Coordinates are DIP. Pure state + layout; actions are applied by the pane.
 use crate::{strings::Strings, theme};
-use oriel_core::view_mode::{Density, ViewMode, WHEEL_SEQUENCE};
+use oriel_core::view_mode::{Density, ViewMode};
 use oriel_render::{DisplayList, DrawCmd, Frame, TextEngine, TextLayout, TextStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,10 +26,18 @@ const SEPARATOR: f32 = 9.0;
 const PAD: f32 = 4.0;
 
 fn rows() -> Vec<Row> {
-    let mut rows: Vec<Row> = WHEEL_SEQUENCE
-        .iter()
-        .map(|&m| Row::Action(MenuAction::View(m)))
-        .collect();
+    let mut rows: Vec<Row> = [
+        ViewMode::MillerColumns,
+        ViewMode::Details,
+        ViewMode::List,
+        ViewMode::IconExtraLarge,
+        ViewMode::IconLarge,
+        ViewMode::IconMedium,
+        ViewMode::IconSmall,
+    ]
+    .iter()
+    .map(|&m| Row::Action(MenuAction::View(m)))
+    .collect();
     rows.push(Row::Separator);
     rows.push(Row::Header(0));
     rows.extend(

@@ -144,6 +144,18 @@ pub enum ThumbResult {
 pub fn supports_thumbnail(ext: &str) -> bool {
     logic::supported(ext)
 }
+/// Non-image supported types use isolated handlers. Pure, for the UI's
+/// once-per-listing worker prewarm decision (no duplicate extension table).
+pub fn needs_worker(ext: &str) -> bool {
+    logic::needs_worker(ext)
+}
+/// Allocation-free classification of enumeration's UTF-16 extension.
+pub fn supports_thumbnail_utf16(ext: &[u16]) -> bool {
+    logic::supported_utf16(ext)
+}
+pub fn needs_worker_utf16(ext: &[u16]) -> bool {
+    logic::needs_worker_utf16(ext)
+}
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -467,6 +479,15 @@ impl ThumbnailService {
     pub fn memory_bytes(&self) -> usize {
         lock(&self.shared.memory).bytes()
     }
+    /// Nonblocking readiness poll for the UI benchmark; never waits for STA
+    /// initialization/prewarm or starts an extra thread on the UI's behalf.
+    #[doc(hidden)]
+    pub fn is_ready(&self) -> bool {
+        self.shared
+            .ready
+            .try_lock()
+            .is_ok_and(|n| *n == self.shared.config.threads)
+    }
 
     /// Diagnostic hook for benchmarks / tests: true once every STA finished its prewarm.
     #[doc(hidden)]
@@ -504,7 +525,16 @@ impl ThumbnailService {
     /// STA threads to exit (never joins). True if every thread exited within the budget.
     pub fn shutdown(self, budget: Duration) -> bool {
         let start = Instant::now();
+        self.request_stop();
+        self.wait_stopped(budget.saturating_sub(start.elapsed()))
+    }
+    /// Stop both services before waiting; workers retain their own COM state
+    /// until exit. A stuck worker is detached when the app's deadline expires.
+    pub fn request_stop(&self) {
         self.shared.stop();
+    }
+    pub fn wait_stopped(self, budget: Duration) -> bool {
+        let start = Instant::now();
         (0..self.shared.config.threads).all(|_| {
             self.exited
                 .recv_timeout(budget.saturating_sub(start.elapsed()))

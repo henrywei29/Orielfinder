@@ -131,6 +131,7 @@ pub struct FolderModel {
     pub typeahead: TypeAhead,
     pub listing: Option<Arc<FolderListing>>,
     pub icons: IconStore,
+    pub thumbs: super::thumbs::ThumbStore,
     pub types: TypeNames,
     /// Identity = entry index in listing, independent of its current view position.
     pub indices: Vec<u32>,
@@ -156,6 +157,7 @@ impl FolderModel {
             typeahead: TypeAhead::default(),
             listing: None,
             icons: IconStore::default(),
+            thumbs: Default::default(),
             types: TypeNames::default(),
             indices: Vec::new(),
             order: SortOrder::default(),
@@ -180,6 +182,7 @@ impl FolderModel {
         self.rebuild(&listing);
         self.listing = Some(listing);
         self.icons.new_listing();
+        self.thumbs.reset();
         self.selection = Selection::default();
         self.selection.focus = self.indices.first().copied();
         self.double_click = DoubleClick::default();
@@ -243,6 +246,7 @@ impl FolderModel {
             .map(|(i, e)| (oriel_fs::fold_name(e.name()), i))
             .collect();
         let mut icons = map.clone();
+        let mut thumbnails = map.clone();
         let mut added = 0;
         for (new, row) in plan.rows.iter().enumerate() {
             let old_id = if plan.replace {
@@ -254,6 +258,12 @@ impl FolderModel {
             };
             if let Some(id) = old_id {
                 map[id] = Some(new as u32);
+                if old_parent == parent
+                    && old.entries[id].size == listing.entries[new].size
+                    && old.entries[id].modified == listing.entries[new].modified
+                {
+                    thumbnails[id] = Some(new as u32);
+                }
                 if old_parent == parent && old.entries[id] == listing.entries[new] {
                     icons[id] = Some(new as u32);
                 }
@@ -272,6 +282,7 @@ impl FolderModel {
         self.selection.focus = self.selection.focus.and_then(remap);
         self.selection.anchor = self.selection.anchor.and_then(remap);
         self.icons.remap(&icons);
+        self.thumbs.remap(&thumbnails);
         let report = SyncReport {
             entries: 0,
             added,
@@ -295,6 +306,7 @@ impl FolderModel {
         }
     }
     pub fn set_error(&mut self, message: String) {
+        self.thumbs.reset();
         self.panel.error = Some(oriel_fs::ErrorKind::LoadFailed);
         self.listing = None;
         self.indices.clear();
@@ -326,6 +338,7 @@ impl FolderModel {
     /// Rebuilds the view order (sort or hidden filter changed); selection, anchor
     /// and focus are identities and survive unless their row left the view.
     pub fn resort(&mut self) {
+        self.thumbs.invalidate_plan();
         if let Some(listing) = self.listing.clone() {
             self.rebuild(&listing);
         }

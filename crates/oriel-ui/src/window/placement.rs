@@ -31,6 +31,50 @@ fn dpi(monitor: HMONITOR) -> f64 {
     x.max(96) as f64 / 96.0
 }
 
+fn thumb_bench_bounds(work: RECT, frame: [i32; 2]) -> RECT {
+    let width = (work.right - work.left).max(1);
+    let height = (work.bottom - work.top).max(1);
+    let w = 1920i32.saturating_add(frame[0].max(0)).min(width);
+    let h = 1080i32.saturating_add(frame[1].max(0)).min(height);
+    let left = work.left + (width - w) / 2;
+    let top = work.top + (height - h) / 2;
+    RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+/// Bench-only client sizing after frame recalculation and before graphics/state
+/// creation. Uses actual non-client extents, never modifies caption geometry.
+pub fn size_for_thumb_bench(hwnd: HWND) -> Result<()> {
+    // SAFETY: newly created UI-thread HWND, initialized stack output rectangles.
+    unsafe {
+        let mut outer = RECT::default();
+        let mut client = RECT::default();
+        GetWindowRect(hwnd, &mut outer)?;
+        GetClientRect(hwnd, &mut client)?;
+        let frame = [
+            (outer.right - outer.left) - (client.right - client.left),
+            (outer.bottom - outer.top) - (client.bottom - client.top),
+        ];
+        let bounds = thumb_bench_bounds(
+            work(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)).rcWork,
+            frame,
+        );
+        SetWindowPos(
+            hwnd,
+            HWND::default(),
+            bounds.left,
+            bounds.top,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )?;
+    }
+    Ok(())
+}
+
 pub fn restore(p: Option<Placement>) -> Option<(RECT, bool)> {
     let p = p?;
     // Screen origin remains in physical coordinates; offsets and dimensions are
@@ -94,4 +138,33 @@ pub fn capture(hwnd: HWND) -> Result<Placement> {
             || (placement.showCmd == SW_SHOWMINIMIZED.0 as u32
                 && placement.flags.contains(WPF_RESTORETOMAXIMIZED)),
     })
+}
+
+#[cfg(test)]
+mod bench_tests {
+    use super::*;
+    #[test]
+    fn client_target_includes_frame_and_caps_to_work_area() {
+        let r = thumb_bench_bounds(
+            RECT {
+                left: -2560,
+                top: 0,
+                right: 0,
+                bottom: 1440,
+            },
+            [16, 8],
+        );
+        assert_eq!((r.right - r.left - 16, r.bottom - r.top - 8), (1920, 1080));
+        assert!(r.left >= -2560 && r.right <= 0);
+        let r = thumb_bench_bounds(
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1366,
+                bottom: 728,
+            },
+            [0, 0],
+        );
+        assert_eq!((r.right, r.bottom), (1366, 728));
+    }
 }

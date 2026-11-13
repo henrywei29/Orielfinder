@@ -102,6 +102,12 @@ impl Pane {
         // A result can arrive between HWND publication and this paint. Shape
         // ready rows before starting the GPU worker and loading its driver DLLs.
         self.poll_folder(ctx);
+        if self.marquee_pending()
+            && (self.marquee.model_changed(&self.model)
+                || self.marquee_cancel_generation != ctx.ui.input.cancel_generation)
+        {
+            self.finish_marquee(ctx);
+        }
         if self.model.listing.is_none() && !self.model.load_error && !self.model.panel.loading {
             return false;
         }
@@ -116,7 +122,11 @@ impl Pane {
             }
             record(ctx.diag, "list_text_engine_ready", &[]);
         }
+        // Planning and drawing must see the same current grid and clamped scroll
+        // offset, including diff-sync after a directory shrinks substantially.
+        self.views.active_mut().refresh(&self.model);
         self.prepare_shell(ctx);
+        self.prepare_thumbs(ctx);
         if let Some(text) = &*ctx.text {
             let model = &self.model;
             if let Err(e) = self
@@ -154,6 +164,7 @@ impl Pane {
         drawable: bool,
         presented: std::time::Duration,
     ) {
+        self.thumbs_presented(ctx);
         if drawable && !self.first_list_frame {
             self.first_list_frame = true;
             self.schedule_watch(ctx);
@@ -184,6 +195,7 @@ impl Pane {
         start: std::time::Instant,
         presented: std::time::Duration,
     ) {
+        self.thumb_bench_frame(ctx, presented);
         self.nav_frame(ctx, presented);
         if !drawable || !ctx.gpu_finished || self.bench.is_none() {
             return;
@@ -348,6 +360,9 @@ impl Pane {
             .try_borrow()
             .map_or(0.0, |d| d.clock.elapsed().as_secs_f64() * 1000.0);
         let active = self.views.active_mut().tick(now);
+        if self.marquee.phase() == crate::views::marquee::Phase::Active {
+            self.move_marquee(ctx, self.marquee.pointer);
+        }
         if !active {
             // SAFETY: animation is complete; idle returns to blocking GetMessage.
             platform::kill_timer(ctx.hwnd, TIMER_SCROLL);

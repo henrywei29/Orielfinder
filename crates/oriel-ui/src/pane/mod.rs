@@ -8,6 +8,7 @@ pub mod double_click;
 pub mod format;
 pub mod icons;
 mod list_input;
+pub(crate) mod marquee;
 pub mod menu;
 pub mod model;
 pub(crate) mod nav_bench;
@@ -17,6 +18,9 @@ pub mod selection;
 pub mod shell;
 pub mod state;
 pub mod status;
+pub(crate) mod thumb_bench;
+pub mod thumbs;
+pub(crate) mod thumbs_service;
 pub mod typeahead;
 pub mod types;
 mod view_ops;
@@ -66,6 +70,7 @@ pub(crate) struct Pane {
     pub(crate) watch: watch::Watch,
     pub(crate) loading: crate::pane::state::Delay,
     pub(crate) nav_bench: Option<nav_bench::Run>,
+    pub(crate) thumb_bench: Option<thumb_bench::Run>,
     #[cfg(not(feature = "release"))]
     pub(crate) test_hook: Option<oriel_core::cli::TestHook>,
     pub(crate) list_utf16: crate::pane::typeahead::Utf16Input,
@@ -73,11 +78,15 @@ pub(crate) struct Pane {
     pub(crate) separator: String,
     pub(crate) decimal: String,
     pub(crate) shell: shell::Shell,
+    pub(crate) thumbs: thumbs_service::Thumbs,
     pub(crate) status: crate::pane::status::StatusBar,
     pub(crate) first_list_frame: bool,
     pub(crate) bench: Option<Bench>,
     pub(crate) bench_frame: bool,
     tracking_client: bool,
+    pub(crate) marquee: crate::views::marquee::Marquee,
+    marquee_timer: bool,
+    marquee_cancel_generation: u64,
 }
 
 /// Temporary window resources for a pane operation; never owns App or TLS state.
@@ -146,6 +155,10 @@ impl Pane {
             watch: watch::Watch::new(window_slot.clone()),
             loading: Default::default(),
             nav_bench: nav_bench::Run::new(&cli.nav_bench, &load.path),
+            thumb_bench: cli
+                .thumb_bench_ui
+                .as_ref()
+                .map(|p| thumb_bench::Run::new(p.clone(), load.path.clone())),
             #[cfg(not(feature = "release"))]
             test_hook: cli.test_hook.clone(),
             list_utf16: Default::default(),
@@ -153,6 +166,7 @@ impl Pane {
             separator: browse::separator(),
             decimal: browse::decimal(),
             shell,
+            thumbs: thumbs_service::Thumbs::new(window_slot),
             status: Default::default(),
             first_list_frame: false,
             bench: cli.scroll_bench.then(|| {
@@ -163,6 +177,9 @@ impl Pane {
             }),
             bench_frame: false,
             tracking_client: false,
+            marquee: Default::default(),
+            marquee_timer: false,
+            marquee_cancel_generation: 0,
         }
     }
     pub(crate) fn layout(&mut self, ctx: &mut PaneContext<'_>) {
@@ -181,6 +198,7 @@ impl Pane {
         }
     }
     pub(crate) fn draw(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
+        self.prepare_fallback_icons(frame);
         let editing = ui.input.focused == Some(ui.path);
         let list_focus =
             ui.input.focused == Some(ui.content) && ui.input.active && ui.input.keyboard_cues;
@@ -188,12 +206,32 @@ impl Pane {
         self.views
             .active()
             .draw(&self.model, frame, list_focus, ui.input.active);
+        self.draw_marquee(frame, frame.dpi_scale());
         self.status.draw(frame);
         self.menu.draw(frame);
         self.address.draw_tooltip(frame, ui, client);
     }
     pub(crate) fn draw_fallback(&self, frame: &Frame<'_>, active: bool) {
+        self.prepare_fallback_icons(frame);
         self.views.active().draw(&self.model, frame, false, active);
+    }
+    fn prepare_fallback_icons(&self, frame: &Frame<'_>) {
+        // Reserve at most two of the existing 16 uploads before drawing any
+        // thumbnails, including the first frame after GPU upgrade/device loss.
+        // Zero opacity only warms the cache; every deferred cell can then draw
+        // its resident file/folder fallback without spending an upload.
+        for folder in [false, true] {
+            if let Some(i) = self.model.icons.generic_icon(folder) {
+                frame.bitmap(
+                    [0.0, 0.0, 1.0, 1.0],
+                    i.width,
+                    i.height,
+                    i.stride,
+                    &i.pixels,
+                    0.0,
+                );
+            }
+        }
     }
     pub(crate) fn layouts_created(&self) -> usize {
         self.views.active().layouts_created()
@@ -219,8 +257,31 @@ impl Pane {
             .collect()
     }
     pub(crate) fn shutdown(&mut self, ctx: &mut PaneContext<'_>) {
+        self.finish_marquee(ctx);
+        platform::kill_timer(ctx.hwnd, thumb_bench::TIMER_THUMB_BENCH);
         self.load.loader.cancel();
         self.stop_watch(ctx, true);
-        self.shell.shutdown();
+        let thumb_start = std::time::Instant::now();
+        let thumbs = self.thumbs.stop_service();
+        platform::kill_timer(ctx.hwnd, thumbs_service::TIMER_THUMBS_CLEANUP);
+        if let Some(service) = thumbs {
+            let _ = service.wait_stopped(Duration::ZERO);
+        }
+        let thumb_ms = thumb_start.elapsed().as_secs_f64() * 1000.0;
+        let icon_start = std::time::Instant::now();
+        if let Some(service) = self.shell.take_service() {
+            let _ = service.shutdown(Duration::from_millis(50));
+        }
+        record(
+            ctx.diag,
+            "shutdown_services",
+            &[
+                (
+                    "icon_ms",
+                    &format!("{:.3}", icon_start.elapsed().as_secs_f64() * 1000.0),
+                ),
+                ("thumbs_ms", &format!("{thumb_ms:.3}")),
+            ],
+        );
     }
 }

@@ -51,7 +51,11 @@ fn run_window(
     load: browse::StartupLoad,
 ) -> Result<()> {
     let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
-    let restored = placement::restore(settings.placement());
+    let restored = if cli.thumb_bench_ui.is_some() {
+        None
+    } else {
+        placement::restore(settings.placement())
+    };
     // SAFETY: module is borrowed for process lifetime; class buffer remains live
     // until registration/window cleanup. Callback has the correct ABI.
     let (hwnd, hinst) = unsafe {
@@ -112,6 +116,9 @@ fn run_window(
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
             )?;
+        }
+        if cli.thumb_bench_ui.is_some() {
+            placement::size_for_thumb_bench(hwnd)?;
         }
         if cli.mica {
             let backdrop = 2i32;
@@ -230,6 +237,7 @@ fn run_window(
             && cli.exit_after_ms.is_none()
             && !cli.scroll_bench
             && cli.nav_bench.is_empty()
+            && cli.thumb_bench_ui.is_none()
         {
             // SAFETY: normal interactive launch only; automated startup/exit runs
             // remain unactivated and inject no input.

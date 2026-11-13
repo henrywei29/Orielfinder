@@ -413,11 +413,13 @@ fn stale_generations_are_ignored_and_batches_replace_pending_work() {
 }
 
 #[test]
-fn idle_shutdown_under_100_ms() {
+fn idle_shutdown_under_shared_app_budget() {
     let svc = Svc::start(ThumbConfig::new(None));
     let now = Instant::now();
-    assert!(svc.service.shutdown(Duration::from_millis(90)));
-    assert!(now.elapsed() < Duration::from_millis(100));
+    svc.service.request_stop();
+    assert!(svc.service.wait_stopped(Duration::from_millis(45)));
+    eprintln!("idle thumbnail shutdown: {:?}", now.elapsed());
+    assert!(now.elapsed() < Duration::from_millis(50));
 }
 
 #[test]
@@ -444,7 +446,7 @@ fn shutdown_budget_detaches_a_blocked_thread() {
         std::thread::sleep(Duration::from_millis(1));
     }
     let now = Instant::now();
-    assert!(!service.shutdown(Duration::from_millis(10)));
+    assert!(!service.shutdown(Duration::ZERO));
     assert!(now.elapsed() < Duration::from_millis(100));
     barrier.wait(); // release the detached thread
 }

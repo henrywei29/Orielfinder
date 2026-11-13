@@ -6,7 +6,10 @@
 //! Coordinates are physical client pixels (like the M2 Details view); scroll offsets
 //! exchanged with history are DIP along the view's scroll axis.
 pub mod details;
+pub mod icon;
+pub mod image;
 pub mod list;
+pub mod marquee;
 pub mod placeholder;
 pub mod scroll;
 #[doc(hidden)]
@@ -53,6 +56,22 @@ pub struct PointerDown {
 /// first catches up with model changes (generation counters), so callers never
 /// have to notify views explicitly.
 pub trait View {
+    fn marquee_enabled(&self) -> bool {
+        false
+    }
+    /// Physical content offset and item geometry for the shared marquee engine.
+    fn scroll_offset(&self) -> [f32; 2] {
+        [0.0; 2]
+    }
+    fn cell_rect(&self, _model: &FolderModel, _position: usize) -> Option<[f32; 4]> {
+        None
+    }
+    fn marquee_cells(&self, _model: &FolderModel, _rect: [f32; 4]) -> marquee::Cells {
+        Default::default()
+    }
+    fn content_hit(&self, _model: &FolderModel, _x: f32, _y: f32) -> bool {
+        false
+    }
     /// Lays out for a client rect (physical px), DPI and density / zoom metrics.
     fn layout(&mut self, model: &FolderModel, rect: [f32; 4], dpi: u32, metrics: Metrics);
     /// Catches up with model changes and re-runs layout for the last rect.
@@ -125,6 +144,7 @@ pub struct Views {
     pub mode: ViewMode,
     pub details: details::Details,
     pub list: list::List,
+    pub icon: icon::Icon,
     pub placeholder: placeholder::Placeholder,
 }
 impl Views {
@@ -133,6 +153,7 @@ impl Views {
             mode,
             details: details::Details::new(),
             list: list::List::new(),
+            icon: icon::Icon::new(mode),
             placeholder: placeholder::Placeholder::new(strings, mode),
         }
     }
@@ -140,6 +161,7 @@ impl Views {
         match self.mode {
             ViewMode::Details => &self.details,
             ViewMode::List => &self.list,
+            m if m.is_icon() => &self.icon,
             _ => &self.placeholder,
         }
     }
@@ -147,6 +169,7 @@ impl Views {
         match self.mode {
             ViewMode::Details => &mut self.details,
             ViewMode::List => &mut self.list,
+            m if m.is_icon() => &mut self.icon,
             _ => &mut self.placeholder,
         }
     }
@@ -165,6 +188,7 @@ impl Views {
             return false;
         }
         self.mode = mode;
+        self.icon.set_mode(mode);
         self.placeholder.set_mode(mode);
         true
     }

@@ -67,6 +67,8 @@ pub struct Input {
     pub focused: Option<ElementId>,
     pub keyboard_cues: bool,
     pub active: bool,
+    /// Also records cancellation of captured content gestures (not Buttons).
+    pub cancel_generation: u64,
 }
 impl Input {
     pub fn hover(&mut self, id: Option<ElementId>) -> bool {
@@ -111,6 +113,7 @@ impl Input {
         self.pressed.take().filter(|id| Some(*id) == over)
     }
     pub fn cancel_press(&mut self) -> bool {
+        self.cancel_generation = self.cancel_generation.wrapping_add(1);
         self.pressed.take().is_some()
     }
 }

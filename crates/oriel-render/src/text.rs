@@ -2,15 +2,31 @@
 use windows::{core::*, Win32::Graphics::DirectWrite::*};
 
 #[derive(Clone)]
-pub struct TextLayout(pub(crate) IDWriteTextLayout);
+pub struct TextLayout {
+    pub(crate) raw: IDWriteTextLayout,
+    bounds: [f32; 4],
+    width: f32,
+    height: f32,
+}
 impl TextLayout {
+    /// The layout box height (DIP), for centring a line-limited label in a cell.
+    pub fn height(&self) -> f32 {
+        self.height
+    }
     /// Laid-out width in DIP (after trimming), for packing status segments.
     pub fn width(&self) -> f32 {
-        let mut metrics = DWRITE_TEXT_METRICS::default();
-        // SAFETY: owned layout, initialized local output, same thread.
-        match unsafe { self.0.GetMetrics(&mut metrics) } {
-            Ok(()) => metrics.widthIncludingTrailingWhitespace,
-            Err(_) => 0.0,
+        self.width
+    }
+    /// Actual shaped text bounds relative to the layout origin (DIP).
+    pub fn bounds(&self) -> [f32; 4] {
+        self.bounds
+    }
+    fn new(raw: IDWriteTextLayout, m: DWRITE_TEXT_METRICS, height: f32) -> Self {
+        Self {
+            raw,
+            bounds: [m.left, m.top, m.left + m.width, m.top + m.height],
+            width: m.widthIncludingTrailingWhitespace,
+            height,
         }
     }
 }
@@ -144,9 +160,122 @@ impl TextEngine {
             // Force shaping at cache creation, so failures and cost are outside Draw.
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
-            Ok(TextLayout(layout))
+            Ok(TextLayout::new(layout, metrics, height.max(1.0)))
         }
     }
+    /// Wrapped, line-limited icon label using the existing name format. No new
+    /// format is created; fixed line spacing also bounds the trailing ellipsis.
+    pub fn layout_wrapped(
+        &self,
+        text: &[u16],
+        width: f32,
+        height: f32,
+        size: f32,
+        max_lines: usize,
+        centered: bool,
+    ) -> Result<TextLayout> {
+        if max_lines <= 1 {
+            let layout =
+                self.layout_sized(text, width, height, TextStyle::Name, false, Some(size))?;
+            if centered {
+                // SAFETY: newly created UI-thread layout, not shared yet.
+                unsafe {
+                    layout.raw.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                }
+            }
+            return Ok(layout);
+        }
+        let max_lines = max_lines.max(1);
+        let lines = max_lines as f32;
+        let line = (size * 1.2).min(height.max(1.0) / lines);
+        // SAFETY: factory, format and layout are UI-thread owned. The layout
+        // copies the input and uses the already-created ellipsis object.
+        unsafe {
+            let make = |text: &[u16]| -> Result<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
+                let layout = self.factory.CreateTextLayout(
+                    text,
+                    &self.formats[0],
+                    width.max(1.0),
+                    line * lines,
+                )?;
+                layout.SetFontSize(
+                    size,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: text.len() as u32,
+                    },
+                )?;
+                layout.SetWordWrapping(if max_lines > 1 {
+                    DWRITE_WORD_WRAPPING_WRAP
+                } else {
+                    DWRITE_WORD_WRAPPING_NO_WRAP
+                })?;
+                layout.SetTextAlignment(if centered {
+                    DWRITE_TEXT_ALIGNMENT_CENTER
+                } else {
+                    DWRITE_TEXT_ALIGNMENT_LEADING
+                })?;
+                layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+                layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line, line * 0.8)?;
+                layout.SetTrimming(
+                    &DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        ..Default::default()
+                    },
+                    &self.ellipsis,
+                )?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut metrics)?;
+                Ok((layout, metrics))
+            };
+            let (layout, metrics) = make(text)?;
+            if metrics.lineCount as usize <= max_lines {
+                return Ok(TextLayout::new(layout, metrics, metrics.height));
+            }
+            // DirectWrite's trimming sign only trims horizontally. MaxHeight
+            // does not impose a line limit. Keep the first N lines and find the
+            // longest UTF-16 prefix whose final ellipsis still fits in N lines.
+            // At most log2(one line's characters) additional cached layouts; no
+            // formats or work during drawing.
+            let mut line_metrics = vec![DWRITE_LINE_METRICS::default(); metrics.lineCount as usize];
+            let mut count = 0;
+            layout.GetLineMetrics(Some(&mut line_metrics), &mut count)?;
+            let start = line_metrics[..max_lines - 1]
+                .iter()
+                .map(|l| l.length as usize)
+                .sum::<usize>();
+            let last = &line_metrics[max_lines - 1];
+            let end = (start + (last.length - last.newlineLength) as usize).min(text.len());
+            let boundaries: Vec<_> = (start..=end)
+                .filter(|&i| {
+                    i == 0
+                        || i == text.len()
+                        || !(0xD800..=0xDBFF).contains(&text[i - 1])
+                        || !(0xDC00..=0xDFFF).contains(&text[i])
+                })
+                .collect();
+            let mut low = 0;
+            let mut high = boundaries.len().saturating_sub(1);
+            let mut best = None;
+            while low <= high {
+                let mid = low + (high - low) / 2;
+                let mut label = text[..boundaries[mid]].to_vec();
+                label.push(0x2026);
+                let (candidate, m) = make(&label)?;
+                if m.lineCount as usize <= max_lines {
+                    best = Some((candidate, m));
+                    low = mid + 1;
+                } else if mid == 0 {
+                    break;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            let (raw, metrics) = best.unwrap_or((layout, metrics));
+            Ok(TextLayout::new(raw, metrics, metrics.height))
+        }
+    }
+
     /// Invoked only by the navigation glyphs after the software first frame.
     fn icon_format(&self, slot: usize) -> Result<&IDWriteTextFormat> {
         if let Some(format) = self.icon[slot].get() {
@@ -230,6 +359,61 @@ pub fn spawn_text_warmup() -> std::io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn wrapped_labels_have_a_bounded_box_alignment_and_trailing_ellipsis() {
+        let engine = TextEngine::new().unwrap();
+        let text: Vec<_> =
+            "A long filename with 中文 and enough words to wrap beyond the last line.jpg"
+                .encode_utf16()
+                .collect();
+        for lines in [1, 2, 3] {
+            let layout = engine
+                .layout_wrapped(&text, 70.0, 52.0, 13.0, lines, true)
+                .unwrap();
+            assert!(
+                (layout.height()
+                    - (if lines == 1 {
+                        52.0
+                    } else {
+                        15.6 * lines as f32
+                    }))
+                .abs()
+                    < 0.01
+            );
+            // SAFETY: local layout and initialized native metric output buffers.
+            unsafe {
+                assert_eq!(layout.raw.GetTextAlignment(), DWRITE_TEXT_ALIGNMENT_CENTER);
+                assert_eq!(
+                    layout.raw.GetParagraphAlignment(),
+                    if lines == 1 {
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+                    } else {
+                        DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+                    }
+                );
+                assert_eq!(
+                    layout.raw.GetWordWrapping(),
+                    if lines == 1 {
+                        DWRITE_WORD_WRAPPING_NO_WRAP
+                    } else {
+                        DWRITE_WORD_WRAPPING_WRAP
+                    }
+                );
+                let mut trim = DWRITE_TRIMMING::default();
+                let mut sign = None;
+                layout.raw.GetTrimming(&mut trim, &mut sign).unwrap();
+                assert_eq!(trim.granularity, DWRITE_TRIMMING_GRANULARITY_CHARACTER);
+                assert!(sign.is_some());
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.raw.GetMetrics(&mut metrics).unwrap();
+                assert!(
+                    metrics.lineCount <= lines as u32,
+                    "{} > {lines}",
+                    metrics.lineCount
+                );
+            }
+        }
+    }
+    #[test]
     fn system_fallback_shapes_cjk_emoji_and_trims_without_wrapping() {
         let engine = TextEngine::new().unwrap();
         let text: Vec<u16> = "中文 😀 emoji العربية long file name.txt"
@@ -241,13 +425,13 @@ mod tests {
         // SAFETY: live local DirectWrite layout and initialized metrics output.
         unsafe {
             let mut metrics = DWRITE_TEXT_METRICS::default();
-            layout.0.GetMetrics(&mut metrics).unwrap();
+            layout.raw.GetMetrics(&mut metrics).unwrap();
             assert_eq!(metrics.lineCount, 1);
             assert!(metrics.width > 0.0);
-            assert_eq!(layout.0.GetWordWrapping(), DWRITE_WORD_WRAPPING_NO_WRAP);
+            assert_eq!(layout.raw.GetWordWrapping(), DWRITE_WORD_WRAPPING_NO_WRAP);
             let mut trim = DWRITE_TRIMMING::default();
             let mut sign = None;
-            layout.0.GetTrimming(&mut trim, &mut sign).unwrap();
+            layout.raw.GetTrimming(&mut trim, &mut sign).unwrap();
             assert_eq!(trim.granularity, DWRITE_TRIMMING_GRANULARITY_CHARACTER);
             assert!(sign.is_some());
         }

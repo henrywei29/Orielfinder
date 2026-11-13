@@ -223,6 +223,9 @@ struct State {
     slots: [Option<Live>; SLOTS],
     pool: PoolState,
     folders: FolderFailures,
+    /// (slot, worker PID, first/last id). Caller threads only enqueue; the pool
+    /// owns pipe I/O. The PID prevents cancellation of a replacement worker.
+    cancels: Vec<(usize, u32, u64, u64)>,
 }
 
 type Delivery = (Job, WorkerOutcome);
@@ -367,7 +370,7 @@ impl Host {
                     for id in &old {
                         live.inflight.remove(id);
                     }
-                    cancels.push((live.worker.clone(), min_id, max_id));
+                    cancels.push((live.worker.slot, live.worker.pid, min_id, max_id));
                 }
             }
         }
@@ -375,12 +378,9 @@ impl Host {
         state
             .pending
             .retain(|p| p.job.generation == current && keys.contains(&p.job.request.key));
+        state.cancels.extend(cancels);
         drop(state);
         self.inner.changed.notify_all();
-        for (worker, min_id, max_id) in cancels {
-            // A failed write means the worker is gone; its reader thread handles that.
-            let _ = worker.send(&Message::CancelBatch { min_id, max_id });
-        }
     }
 
     /// Starts one worker in the background if none is running (13 § 预热).
@@ -412,8 +412,8 @@ impl Host {
         lock(&self.inner.state).pool.disabled
     }
 
-    /// Bounded: a best-effort `shutdown` line, then `TerminateProcess`, then the job handle is
-    /// closed (KILL_ON_JOB_CLOSE). Never waits for a child to exit.
+    /// Immediate cancellation: terminate workers and close the job handle
+    /// (KILL_ON_JOB_CLOSE). No graceful pipe write or wait on a child/STA.
     pub fn shutdown(&self) {
         let mut state = lock(&self.inner.state);
         state.stopping = true;
@@ -427,14 +427,6 @@ impl Host {
         drop(state);
         self.inner.changed.notify_all();
         for worker in workers {
-            // Fire-and-forget, and only if no other write is in progress (never wait on the
-            // write lock: the process is terminated right after either way).
-            if let Ok(_guard) = worker.write.try_lock() {
-                let _ = worker.pipe.write_all(
-                    protocol::encode(&Message::Shutdown).as_bytes(),
-                    Duration::from_millis(5),
-                );
-            }
             worker.kill();
         }
         lock(&self.inner.job_object).take();
@@ -471,6 +463,43 @@ enum SpawnError {
     Failed(Error),
 }
 
+/// Pure path order; an explicit override is resolved separately by the caller.
+fn worker_candidates(dir: &std::path::Path) -> [PathBuf; 2] {
+    let identity = oriel_core::identity::CURRENT;
+    [
+        dir.join(identity.thumbs_exe_name),
+        dir.join(format!("{}-Thumbs.exe", identity.data_dir_name)),
+    ]
+}
+
+#[cfg(test)]
+mod resolver_tests {
+    use super::*;
+    #[test]
+    fn queued_cancel_wakes_pool_even_without_pending_generation_jobs() {
+        let mut state = State::default();
+        state.cancels.push((0, 123, 1, 4));
+        assert!(spawned_or_sent_progress(&state));
+    }
+    #[test]
+    fn identity_worker_precedes_cargo_fallback() {
+        let dir = std::path::Path::new("D:/app");
+        let paths = worker_candidates(dir);
+        assert_eq!(
+            paths[0],
+            dir.join(oriel_core::identity::CURRENT.thumbs_exe_name)
+        );
+        assert_eq!(
+            paths[1],
+            dir.join(format!(
+                "{}-Thumbs.exe",
+                oriel_core::identity::CURRENT.data_dir_name
+            ))
+        );
+        assert_ne!(paths[0], paths[1]);
+    }
+}
+
 impl Inner {
     fn exe(&self) -> Option<PathBuf> {
         self.exe
@@ -479,11 +508,7 @@ impl Inner {
                     return exe.is_file().then(|| exe.clone());
                 }
                 let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-                let base = oriel_core::identity::CURRENT.data_dir_name;
-                [format!("{base}.Thumbs.exe"), format!("{base}-Thumbs.exe")]
-                    .into_iter()
-                    .map(|name| dir.join(name))
-                    .find(|p| p.is_file())
+                worker_candidates(&dir).into_iter().find(|p| p.is_file())
             })
             .clone()
     }
@@ -689,7 +714,14 @@ fn pool_loop(inner: &Arc<Inner>) {
         }
         let now = Instant::now();
         let mut out: Vec<Delivery> = Vec::new();
-        let mut sends: Vec<(Arc<Worker>, Message)> = Vec::new();
+        let mut sends: Vec<(Arc<Worker>, Message)> = std::mem::take(&mut state.cancels)
+            .into_iter()
+            .filter_map(|(slot, pid, min_id, max_id)| {
+                let live = state.slots[slot].as_ref()?;
+                (live.worker.pid == pid)
+                    .then(|| (live.worker.clone(), Message::CancelBatch { min_id, max_id }))
+            })
+            .collect();
         let mut reports: Vec<(usize, Error)> = Vec::new();
 
         // 1. Timeouts: kill the worker and count the folder failure. The timed-out request
@@ -876,12 +908,13 @@ fn pool_loop(inner: &Arc<Inner>) {
 
 /// True when pending work could be dispatched right away (a worker has capacity).
 fn spawned_or_sent_progress(state: &State) -> bool {
-    !state.pending.is_empty()
-        && state
-            .slots
-            .iter()
-            .flatten()
-            .any(|l| l.inflight.len() < MAX_INFLIGHT)
+    !state.cancels.is_empty()
+        || (!state.pending.is_empty()
+            && state
+                .slots
+                .iter()
+                .flatten()
+                .any(|l| l.inflight.len() < MAX_INFLIGHT))
 }
 
 fn read_loop(inner: &Arc<Inner>, worker: &Arc<Worker>) {

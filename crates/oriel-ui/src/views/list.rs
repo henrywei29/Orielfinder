@@ -24,6 +24,22 @@ pub struct Geometry {
     pub row_height: f32,
 }
 impl Geometry {
+    pub fn intersected(&self, r: [f32; 4]) -> crate::views::marquee::Cells {
+        use crate::views::marquee::{axis_range, Cells};
+        let columns = axis_range(r[0], r[2], 0.0, self.item_width, self.columns());
+        let rows = axis_range(r[1], r[3], 0.0, self.row_height, self.rows);
+        let mut out = Cells::default();
+        for col in columns {
+            for row in rows.clone() {
+                let p = col * self.rows + row;
+                if p < self.count {
+                    let (x, y) = self.origin(p);
+                    out.visit(p, [x, y, x + self.item_width, y + self.row_height], r);
+                }
+            }
+        }
+        out
+    }
     pub fn new(count: usize, body_height: f32, item_width: f32, row_height: f32) -> Self {
         let rows = if row_height > 0.0 {
             ((body_height / row_height).floor() as usize).max(1)
@@ -358,6 +374,64 @@ impl List {
 }
 
 impl View for List {
+    fn marquee_enabled(&self) -> bool {
+        true
+    }
+    fn scroll_offset(&self) -> [f32; 2] {
+        [self.x.position, 0.0]
+    }
+    fn cell_rect(&self, m: &FolderModel, p: usize) -> Option<[f32; 4]> {
+        (p < m.indices.len()).then(|| {
+            let (x, y) = self.geometry.origin(p + self.offset());
+            [
+                x,
+                y,
+                x + self.geometry.item_width,
+                y + self.geometry.row_height,
+            ]
+        })
+    }
+    fn marquee_cells(&self, _m: &FolderModel, r: [f32; 4]) -> crate::views::marquee::Cells {
+        let mut out = self.geometry.intersected(r);
+        let offset = self.offset();
+        out.positions = out
+            .positions
+            .into_iter()
+            .filter_map(|p| p.checked_sub(offset))
+            .collect();
+        out
+    }
+    fn content_hit(&self, m: &FolderModel, x: f32, y: f32) -> bool {
+        let Some(p) = self.position_at(x, y) else {
+            return false;
+        };
+        let Some(Item::Entry(id)) = self.item(m, p) else {
+            return true;
+        };
+        let s = self.scale();
+        let r = self.item_rect(p);
+        let left = r[0] + 24.0 * s;
+        let px = crate::views::image::small_icon_dip(self.metrics) * s;
+        let ix = (left + (30.0 * s - px) * 0.5).round();
+        let iy = (r[1] + (self.geometry.row_height - px) * 0.5).round();
+        if scroll::contains([ix, iy, ix + px, iy + px], x, y) {
+            return true;
+        }
+        let Some(c) = self.cache.get(&id) else {
+            return false;
+        };
+        let mut text =
+            crate::views::marquee::translated(c.name.bounds(), [left + 34.0 * s, r[1]], s);
+        text[2] = text[2].min(
+            r[2] - 4.0 * s
+                - if c.size.is_some() {
+                    (c.size_width + 8.0) * s
+                } else {
+                    0.0
+                },
+        );
+        scroll::contains(text, x, y)
+    }
     fn layout(&mut self, model: &FolderModel, rect: [f32; 4], dpi: u32, metrics: Metrics) {
         if self.dpi != dpi || self.metrics != metrics {
             self.invalidate_text();
@@ -694,18 +768,27 @@ impl View for List {
                         .get(id as usize)
                         .map_or(1.0, |e| e.opacity()),
                 };
-                if let Some(icon) = icon {
-                    let px = model.icons.size().pixels() as f32;
+                {
+                    let px = crate::views::image::small_icon_dip(self.metrics) * scale;
                     let x = ((icon_cell * scale) + (30.0 * scale - px) * 0.5).round();
                     let y = (r[1] + (self.geometry.row_height - px) * 0.5).round();
-                    frame.bitmap(
+                    let thumb = item.entry().and_then(|id| model.thumbs.bitmap(id));
+                    crate::views::image::draw_thumb_or_icon(
+                        frame,
                         dip([x, y, x + px, y + px]),
-                        icon.width,
-                        icon.height,
-                        icon.stride,
-                        &icon.pixels,
+                        crate::views::image::Fit::Fill,
+                        thumb,
+                        icon,
+                        model.icons.generic_icon(
+                            matches!(item, Item::Up)
+                                || item
+                                    .entry()
+                                    .and_then(|id| model.entry(id))
+                                    .is_some_and(|e| e.is_dir()),
+                        ),
                         opacity,
                     );
+                    crate::views::image::draw_badges(frame, dip(r), dip([x, y, x + px, y + px]));
                 }
                 let name_left = icon_cell + 30.0 + 4.0;
                 match item {

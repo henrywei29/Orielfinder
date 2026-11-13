@@ -180,8 +180,42 @@ fn view_flag_is_parsed_for_folder_views_only() {
     assert_eq!(cli.view, Some(List));
     assert_eq!(parse(&["--view", "Details"]).unwrap().view, Some(Details));
     assert_eq!(parse(&["--view", "3"]).unwrap().view, Some(IconMedium));
+    for (name, mode) in [
+        ("small", IconSmall),
+        ("medium", IconMedium),
+        ("large", IconLarge),
+        ("xlarge", IconExtraLarge),
+    ] {
+        assert_eq!(parse(&["--view", name]).unwrap().view, Some(mode));
+        assert_eq!(
+            parse(&["--view", &mode.value().to_string()]).unwrap().view,
+            Some(mode)
+        );
+    }
     assert!(parse(&["--view", "6"]).is_err());
     assert!(parse(&["--view", "grid"]).is_err());
     assert!(parse(&["--view"]).is_err());
     assert!(parse(&["--view", "list", "--view", "list"]).is_err());
+}
+
+#[test]
+fn ctrl_four_remembers_each_explicit_size_through_other_views_and_settings() {
+    let mut prefs = ViewPrefs::default();
+    assert_eq!(prefs.shortcut(4), Some(IconMedium));
+    for mode in [IconExtraLarge, IconSmall, IconLarge, IconMedium] {
+        prefs.switch(mode, true);
+        prefs.switch(List, true);
+        assert_eq!(prefs.shortcut(4), Some(mode));
+        let mut s = Settings::default();
+        prefs.store(&mut s);
+        assert_eq!(ViewPrefs::load(&s).shortcut(4), Some(mode));
+    }
+}
+
+#[test]
+fn worker_executable_names_are_identity_scoped() {
+    use oriel_core::identity::{DEV, RELEASE};
+    assert_eq!(DEV.thumbs_exe_name, "OrielFolderDev.Thumbs.exe");
+    assert_eq!(RELEASE.thumbs_exe_name, "OrielFolder.Thumbs.exe");
+    assert_ne!(DEV.thumbs_exe_name, RELEASE.thumbs_exe_name);
 }

@@ -15,6 +15,7 @@ pub struct TestHook {
 #[derive(Debug, Default, PartialEq)]
 pub struct Cli {
     pub nav_bench: Vec<PathBuf>,
+    pub thumb_bench_ui: Option<PathBuf>,
     #[cfg(not(feature = "release"))]
     pub test_hook: Option<TestHook>,
     pub folder: Option<PathBuf>,
@@ -83,14 +84,19 @@ impl Cli {
                 }
                 Some(
                     "--out" | "--exit-after-ms" | "--scroll-bench" | "--scroll-frames"
-                    | "--scroll-speed" | "--view",
+                    | "--scroll-speed" | "--view" | "--thumb-bench-ui",
                 ) => {
                     let flag = arg.to_str().unwrap();
                     let value = args
                         .next()
                         .filter(|v| !v.is_empty() && !v.to_string_lossy().starts_with('-'))
                         .ok_or_else(|| format!("{flag} requires a value"))?;
-                    if flag == "--out" {
+                    if flag == "--thumb-bench-ui" {
+                        if cli.thumb_bench_ui.is_some() {
+                            return Err("--thumb-bench-ui specified twice".into());
+                        }
+                        cli.thumb_bench_ui = Some(value.into());
+                    } else if flag == "--out" {
                         cli.out = Some(value.into());
                     } else if flag == "--scroll-bench" {
                         if cli.folder.is_some() {
@@ -182,6 +188,26 @@ impl Cli {
         if cli.view.is_some_and(|v| !v.is_folder_view()) {
             return Err("--view requires a folder view".into());
         }
+        if cli.thumb_bench_ui.is_some() {
+            if !cli.new_instance
+                || cli.out.is_none()
+                || cli.folder.is_some()
+                || cli.scroll_bench
+                || !cli.nav_bench.is_empty()
+                || cli.exit_after_ms.is_some()
+                || cli.exit_after_first_frame
+            {
+                return Err("--thumb-bench-ui requires --new-instance and --out; cannot combine with folder, exit or other benches".into());
+            }
+            if cli.view.is_some_and(|v| !v.is_icon()) {
+                return Err("--thumb-bench-ui requires an icon view".into());
+            }
+            #[cfg(not(feature = "release"))]
+            if cli.crash_test.is_some() || cli.test_hook.is_some() {
+                return Err("--thumb-bench-ui cannot combine with test/crash hooks".into());
+            }
+            cli.view = Some(cli.view.unwrap_or(crate::view_mode::ViewMode::IconMedium));
+        }
         Ok(cli)
     }
 }
@@ -192,6 +218,10 @@ fn parse_view(value: &str) -> Option<crate::view_mode::ViewMode> {
         "list" => Some(ViewMode::List),
         "miller" => Some(ViewMode::MillerColumns),
         "icon" => Some(ViewMode::IconMedium),
+        "small" => Some(ViewMode::IconSmall),
+        "medium" => Some(ViewMode::IconMedium),
+        "large" => Some(ViewMode::IconLarge),
+        "xlarge" => Some(ViewMode::IconExtraLarge),
         v => v.parse::<i64>().ok().and_then(ViewMode::from_i64),
     }
 }

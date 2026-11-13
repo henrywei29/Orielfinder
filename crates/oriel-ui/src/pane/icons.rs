@@ -49,6 +49,8 @@ pub struct IconStore {
     files: HashMap<u32, Slot>,
     generic: [Option<IconBitmap>; 2],
     last: Vec<u64>,
+    /// One inactive size (two sizes total), without a nested inactive store.
+    spare: Option<Box<IconStore>>,
 }
 impl Default for IconStore {
     fn default() -> Self {
@@ -62,11 +64,15 @@ impl Default for IconStore {
             files: HashMap::new(),
             generic: [None, None],
             last: Vec::new(),
+            spare: None,
         }
     }
 }
 impl IconStore {
     pub fn remap(&mut self, map: &[Option<u32>]) {
+        if let Some(spare) = &mut self.spare {
+            spare.remap(map);
+        }
         self.generation += 1;
         self.files = std::mem::take(&mut self.files)
             .into_iter()
@@ -84,23 +90,30 @@ impl IconStore {
     }
     /// A new listing: per-file icons and the pending batch are dropped.
     pub fn new_listing(&mut self) {
+        if let Some(spare) = &mut self.spare {
+            spare.new_listing();
+        }
         self.generation += 1;
         self.files.clear();
         self.last.clear();
     }
-    /// DPI change: everything is re-requested at the new pixel size.
+    /// Keep the two most recently used sizes. A cached size resumes without
+    /// re-requesting ready/failed icons; late results from other sizes are stale.
     pub fn set_size(&mut self, size: IconSize) -> bool {
         if size == self.size {
             return false;
         }
-        self.size = size;
-        self.generation += 1;
-        self.size_since = self.generation;
-        self.ext.clear();
-        self.folder = None;
-        self.files.clear();
-        self.generic = [None, None];
-        self.last.clear();
+        let generation = self.generation + 1;
+        let cached = self.spare.take().filter(|s| s.size == size);
+        let mut next = cached.map(|s| *s).unwrap_or_else(|| Self {
+            size,
+            ..Default::default()
+        });
+        next.generation = generation;
+        next.size_since = generation;
+        next.last.clear();
+        let old = std::mem::replace(self, next);
+        self.spare = Some(Box::new(old));
         true
     }
     pub fn generic_missing(&self) -> [bool; 2] {
@@ -109,6 +122,9 @@ impl IconStore {
     /// Index 0 = file, 1 = folder.
     pub fn set_generic(&mut self, folder: bool, bitmap: IconBitmap) {
         self.generic[usize::from(folder)] = Some(bitmap);
+    }
+    pub fn generic_icon(&self, folder: bool) -> Option<&IconBitmap> {
+        self.generic[usize::from(folder)].as_ref()
     }
     fn ext_key(&mut self, ext: &str) -> u64 {
         if let Some(&key) = self.ext_keys.get(ext) {

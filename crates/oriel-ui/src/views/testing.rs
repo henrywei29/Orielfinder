@@ -1,6 +1,6 @@
 //! Test support: one view over its own model, with the pane's call sequence
 //! (model change → view catch-up), so unit tests exercise model + view together.
-use super::{details::Details, list::List, Metrics, View};
+use super::{details::Details, icon::Icon, list::List, Metrics, View, ViewMode};
 use crate::pane::{model::FolderModel, navigation::ViewState, selection::Move};
 use oriel_fs::FolderListing;
 use std::{path::Path, sync::Arc};
@@ -30,6 +30,15 @@ impl Harness<List> {
         Self {
             m: FolderModel::new(strings),
             v: List::new(),
+            metrics: Metrics::default(),
+        }
+    }
+}
+impl Harness<Icon> {
+    pub fn icon(strings: &'static crate::strings::Strings, mode: ViewMode) -> Self {
+        Self {
+            m: FolderModel::new(strings),
+            v: Icon::new(mode),
             metrics: Metrics::default(),
         }
     }

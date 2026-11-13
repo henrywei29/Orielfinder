@@ -210,6 +210,51 @@ impl Details {
 }
 
 impl View for Details {
+    fn marquee_enabled(&self) -> bool {
+        true
+    }
+    fn scroll_offset(&self) -> [f32; 2] {
+        [self.x.position, self.y.position]
+    }
+    fn cell_rect(&self, m: &FolderModel, p: usize) -> Option<[f32; 4]> {
+        (p < m.indices.len()).then(|| {
+            let top = p as f32 * self.columns.row_height;
+            [0.0, top, self.columns.total, top + self.columns.row_height]
+        })
+    }
+    fn marquee_cells(&self, m: &FolderModel, r: [f32; 4]) -> crate::views::marquee::Cells {
+        use crate::views::marquee::{axis_range, Cells};
+        let mut out = Cells::default();
+        if r[2] <= 0.0 || r[0] >= self.columns.total {
+            return out;
+        }
+        for p in axis_range(r[1], r[3], 0.0, self.columns.row_height, m.indices.len()) {
+            if let Some(cell) = self.cell_rect(m, p) {
+                out.visit(p, cell, r);
+            }
+        }
+        out
+    }
+    fn content_hit(&self, m: &FolderModel, x: f32, y: f32) -> bool {
+        let Some(id) = self.row_at(m, x, y) else {
+            return false;
+        };
+        let s = self.dpi as f32 / 96.0;
+        let p = self.row_index(y);
+        let top = self.body[1] + p as f32 * self.columns.row_height - self.y.position;
+        let left = self.rect[0] + self.columns.starts[0] - self.x.position;
+        let px = crate::views::image::small_icon_dip(self.metrics) * s;
+        let iy = (top + (self.columns.row_height - px) * 0.5).round();
+        if scroll::contains([left + 8.0 * s, iy, left + 8.0 * s + px, iy + px], x, y) {
+            return true;
+        }
+        let Some(text) = self.cache.get(&id).and_then(|c| c.cells[0].as_ref()) else {
+            return false;
+        };
+        let mut r = crate::views::marquee::translated(text.bounds(), [left + 32.0 * s, top], s);
+        r[2] = r[2].min(left + self.columns.widths[0] - 6.0 * s);
+        scroll::contains(r, x, y)
+    }
     fn layout(&mut self, model: &FolderModel, rect: [f32; 4], dpi: u32, metrics: Metrics) {
         if self.dpi != dpi || self.metrics != metrics {
             self.invalidate_text();
@@ -549,17 +594,28 @@ impl View for Details {
                     bg,
                 );
                 let name_left = self.rect[0] + self.columns.starts[0] - self.x.position;
-                if let Some(icon) = model.icons.icon(id, entry) {
-                    let px = model.icons.size().pixels() as f32;
+                {
+                    let px = crate::views::image::small_icon_dip(self.metrics) * scale;
                     let x = (name_left + 8.0 * scale).round();
                     let y = (top + (self.columns.row_height - px) * 0.5).round();
-                    frame.bitmap(
+                    crate::views::image::draw_thumb_or_icon(
+                        frame,
                         dip([x, y, x + px, y + px]),
-                        icon.width,
-                        icon.height,
-                        icon.stride,
-                        &icon.pixels,
+                        crate::views::image::Fit::Fill,
+                        model.thumbs.bitmap(id),
+                        model.icons.icon(id, entry),
+                        model.icons.generic_icon(entry.is_dir()),
                         entry.opacity(),
+                    );
+                    crate::views::image::draw_badges(
+                        frame,
+                        dip([
+                            self.body[0],
+                            top,
+                            self.body[2],
+                            top + self.columns.row_height,
+                        ]),
+                        dip([x, y, x + px, y + px]),
                     );
                 }
                 if let Some(row) = self.cache.get(&id) {

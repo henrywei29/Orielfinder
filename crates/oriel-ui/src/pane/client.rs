@@ -12,6 +12,14 @@ impl Pane {
             return !std::mem::replace(&mut self.tracking_client, true);
         }
         let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+        if self.marquee_pending() {
+            if self.marquee_cancel_generation != ctx.ui.input.cancel_generation {
+                self.finish_marquee(ctx);
+            } else {
+                self.move_marquee(ctx, [point.x as f32, point.y as f32]);
+                return !std::mem::replace(&mut self.tracking_client, true);
+            }
+        }
         self.navigation_hover(ctx, hit, point);
         let model = &mut self.model;
         let dirty = ctx.ui.input.hover(hit)
@@ -48,6 +56,7 @@ impl Pane {
         Some(self.press(ctx, point, keys))
     }
     fn press(&mut self, ctx: &mut PaneContext<'_>, point: POINT, keys: usize) -> bool {
+        self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
         if self.menu.is_open() {
             // An open view menu takes the press: an item activates, outside closes.
@@ -90,15 +99,16 @@ impl Pane {
         if let Some(column) = down.sort {
             self.sort_by(ctx, column);
         }
-        self.list_press(ctx, point, keys);
+        let marquee = self.list_press(ctx, point, keys);
         ctx.changed(dirty || hit == Some(ctx.ui.content));
-        down.capture || ctx.ui.input.pressed.is_some()
+        down.capture || marquee || ctx.ui.input.pressed.is_some()
     }
     pub(crate) fn pointer_up(
         &mut self,
         ctx: &mut PaneContext<'_>,
         point: POINT,
     ) -> Option<Command> {
+        self.release_marquee(ctx);
         if let Some(pressed) = self.address.pressed.take() {
             let scale = ctx.g.dpi() / 96.0;
             if self
@@ -134,6 +144,7 @@ impl Pane {
         }
     }
     pub(crate) fn capture_changed(&mut self, ctx: &mut PaneContext<'_>) {
+        self.finish_marquee(ctx);
         let dirty = ctx.ui.input.cancel_press();
         let crumb = self.address.pressed.take().is_some();
         self.model.panel.pressed = false;
@@ -141,6 +152,9 @@ impl Pane {
         ctx.changed(dirty || crumb);
     }
     pub(crate) fn set_active(&mut self, ctx: &mut PaneContext<'_>, active: bool) {
+        if !active {
+            self.finish_marquee(ctx);
+        }
         if !active && self.menu.is_open() {
             self.menu.close();
             *ctx.dirty = true;

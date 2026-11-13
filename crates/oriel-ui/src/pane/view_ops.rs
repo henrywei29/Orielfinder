@@ -29,6 +29,7 @@ impl Pane {
             return;
         }
         self.persist_view = true;
+        self.finish_marquee(ctx);
         {
             let view = self.views.active_mut();
             view.clear_hover();

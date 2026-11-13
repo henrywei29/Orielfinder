@@ -58,7 +58,21 @@ pub(super) fn sync_focus(select_all: bool) {
 }
 
 pub(super) fn set_active(active: bool) {
-    with_app(|a| a.with_pane(|p, ctx| p.set_active(ctx, active)));
+    let release = with_app(|a| {
+        let release = !active && a.pane.marquee_pending();
+        a.with_pane(|p, ctx| p.set_active(ctx, active));
+        release.then_some(a.hwnd)
+    })
+    .flatten();
+    if let Some(hwnd) = release {
+        // SAFETY: release only this window's marquee capture, outside APP so
+        // WM_CAPTURECHANGED may re-enter and finalize native input state.
+        unsafe {
+            if GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
+        }
+    }
 }
 
 pub(super) fn edit_focus(mouse: bool) {
