@@ -35,6 +35,17 @@ pub fn permutation(
     show_hidden: bool,
     type_name: &dyn Fn(&Entry) -> String,
 ) -> Vec<u32> {
+    arrange(listing, order, false, show_hidden, type_name)
+}
+/// `permutation` with the Downloads rule: `mixed` drops "folders first" (03 §7.1).
+/// The Downloads override is always Date modified, so Type keeps folders first.
+pub fn arrange(
+    listing: &FolderListing,
+    order: SortOrder,
+    mixed: bool,
+    show_hidden: bool,
+    type_name: &dyn Fn(&Entry) -> String,
+) -> Vec<u32> {
     let mut indices: Vec<u32> = listing
         .entries
         .iter()
@@ -67,8 +78,13 @@ pub fn permutation(
             compare_entries_by_type_keys(a, b, order.direction, key(a), key(b))
         });
     } else {
+        let compare = if mixed {
+            oriel_fs::compare_entries_mixed
+        } else {
+            compare_entries
+        };
         indices.sort_by(|&a, &b| {
-            compare_entries(
+            compare(
                 &listing.entries[a as usize],
                 &listing.entries[b as usize],
                 order,
@@ -76,6 +92,19 @@ pub fn permutation(
         });
     }
     indices
+}
+fn os_name(name: &[u16]) -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt;
+    std::ffi::OsString::from_wide(name)
+}
+/// The Downloads override (03 §7.1 / §7.2): Date modified, newest first, mixed.
+pub const DOWNLOADS_ORDER: SortOrder = SortOrder {
+    column: SortColumn::Modified,
+    direction: SortDirection::Descending,
+};
+/// Same folder by path (case-insensitive, `/` = `\`, trailing separators ignored).
+pub fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+    super::navigation::key(a) == super::navigation::key(b)
 }
 
 /// One owner of sort state per pane (fix of 91 #4) holding the two slots of spec
@@ -135,7 +164,29 @@ pub struct FolderModel {
     pub types: TypeNames,
     /// Identity = entry index in listing, independent of its current view position.
     pub indices: Vec<u32>,
+    /// The user's preferred order for this view slot; never overwritten by the
+    /// Downloads override (see `effective_order`).
     pub order: SortOrder,
+    /// In the Downloads known folder: the temporary order in force there (starts
+    /// as `DOWNLOADS_ORDER`, header clicks change only this), folders mixed.
+    downloads: Option<SortOrder>,
+    /// Grouping of the display order (03 §8); `groups` spans `indices`.
+    group_by: super::group::GroupBy,
+    pub groups: Vec<super::group::Group>,
+    /// Filter bar text (03 §3.4) and the item count before filtering.
+    filter: Option<super::filter::Matcher>,
+    pub unfiltered: usize,
+    /// Folder of the listing (tree paths; set by the pane before a listing).
+    pub root: std::path::PathBuf,
+    /// Inline tree (03 §9); projected into `indices` in Details and List.
+    pub tree: super::tree::Tree,
+    tree_enabled: bool,
+    /// Tree level per display position (empty when nothing is expanded).
+    pub depths: Vec<u8>,
+    /// Computed folder sizes of this listing (03 §5.6): bytes + display text.
+    pub folder_sizes: HashMap<u32, (u64, String)>,
+    /// Only folder-size text is stale (views drop their Size cells).
+    pub size_generation: u64,
     show_file_extensions: bool,
     pub show_hidden: bool,
     pub strings: &'static Strings,
@@ -161,6 +212,17 @@ impl FolderModel {
             types: TypeNames::default(),
             indices: Vec::new(),
             order: SortOrder::default(),
+            downloads: None,
+            group_by: Default::default(),
+            groups: Vec::new(),
+            filter: None,
+            unfiltered: 0,
+            folder_sizes: HashMap::new(),
+            size_generation: 0,
+            root: Default::default(),
+            tree: Default::default(),
+            tree_enabled: false,
+            depths: Vec::new(),
             show_file_extensions: true,
             show_hidden: false,
             strings,
@@ -173,12 +235,289 @@ impl FolderModel {
     }
     fn rebuild(&mut self, listing: &FolderListing) {
         let (types, strings) = (&self.types, self.strings);
-        self.indices = permutation(listing, self.order, self.show_hidden, &|e| {
-            types.name(e, strings)
-        });
+        let order = self.effective_order();
+        let mut indices = arrange(
+            listing,
+            order,
+            self.downloads.is_some(),
+            self.show_hidden,
+            &|e| types.name(e, strings),
+        );
+        if order.column == SortColumn::Size && !self.folder_sizes.is_empty() {
+            // Computed folder sizes sort folders among themselves (not yet
+            // computed = 0); arrivals never re-sort (03 §5.6).
+            let sizes = &self.folder_sizes;
+            let size = |id: u32| {
+                let e = &listing.entries[id as usize];
+                sizes.get(&id).map_or(e.size, |s| s.0)
+            };
+            let mixed = self.downloads.is_some();
+            let name = SortOrder::default();
+            indices.sort_by(|&a, &b| {
+                let (ea, eb) = (&listing.entries[a as usize], &listing.entries[b as usize]);
+                let folders = if mixed {
+                    std::cmp::Ordering::Equal
+                } else {
+                    eb.is_dir().cmp(&ea.is_dir())
+                };
+                let primary = size(a).cmp(&size(b));
+                let primary = if order.direction == SortDirection::Descending {
+                    primary.reverse()
+                } else {
+                    primary
+                };
+                folders
+                    .then(primary)
+                    .then_with(|| oriel_fs::compare_entries_mixed(ea, eb, name))
+            });
+        }
+        self.unfiltered = indices.len();
+        if let Some(filter) = &self.filter {
+            indices.retain(|&id| filter.matches(listing.entries[id as usize].name()));
+        }
+        (self.indices, self.groups) = if self.group_by == super::group::GroupBy::None {
+            (indices, Vec::new())
+        } else {
+            super::group::split(
+                &indices,
+                &listing.entries,
+                self.group_by,
+                &super::group::Clock::now(),
+                strings,
+            )
+        };
+        self.depths.clear();
+        if self.tree_enabled && !self.tree.is_empty() {
+            self.project_tree(listing);
+        }
+        self.panel.filter_empty = self.indices.is_empty() && self.filtered() && self.unfiltered > 0;
+        self.message = if self.indices.is_empty() {
+            self.panel.empty_message(self.strings).into()
+        } else {
+            String::new()
+        };
+    }
+    /// Depth-first tree projection (03 §9): each expanded folder's loaded children
+    /// follow it, sorted / filtered like the root, one level deeper; ancestors
+    /// guard against link cycles. Group spans grow with their nested rows.
+    fn project_tree(&mut self, listing: &FolderListing) {
+        let roots = std::mem::take(&mut self.indices);
+        let mut out = Vec::with_capacity(roots.len());
+        let mut depths = Vec::with_capacity(roots.len());
+        // Group spans in top-level positions, before nested rows are inserted.
+        let spans: Vec<usize> = self.groups.iter().map(|g| g.start).collect();
+        for (position, &id) in roots.iter().enumerate() {
+            let group = spans.partition_point(|&s| s <= position).checked_sub(1);
+            if let Some(g) = group.filter(|&g| spans[g] == position) {
+                self.groups[g].start = out.len();
+            }
+            out.push(id);
+            depths.push(0);
+            let entry = &listing.entries[id as usize];
+            if entry.is_dir() {
+                let path = self.root.join(os_name(entry.name()));
+                if self.tree.is_expanded(&path) {
+                    let mut ancestors = vec![super::tree::key(&path)];
+                    self.project_children(&path, 1, &mut ancestors, &mut out, &mut depths);
+                }
+            }
+            if let Some(g) = group.and_then(|g| self.groups.get_mut(g)) {
+                g.len = out.len() - g.start;
+            }
+        }
+        self.indices = out;
+        self.depths = depths;
+    }
+    fn project_children(
+        &self,
+        folder: &std::path::Path,
+        depth: u8,
+        ancestors: &mut Vec<super::tree::Key>,
+        out: &mut Vec<u32>,
+        depths: &mut Vec<u8>,
+    ) {
+        let Some((listing, base)) = self.tree.children(folder) else {
+            return;
+        };
+        let (types, strings) = (&self.types, self.strings);
+        let mut order = arrange(
+            listing,
+            self.effective_order(),
+            self.downloads.is_some(),
+            self.show_hidden,
+            &|e| types.name(e, strings),
+        );
+        if let Some(filter) = &self.filter {
+            order.retain(|&i| filter.matches(listing.entries[i as usize].name()));
+        }
+        for i in order {
+            out.push(base + i);
+            depths.push(depth);
+            let entry = &listing.entries[i as usize];
+            if !entry.is_dir() || depth == u8::MAX {
+                continue;
+            }
+            let path = folder.join(os_name(entry.name()));
+            let k = super::tree::key(&path);
+            if self.tree.is_expanded(&path) && !ancestors.contains(&k) {
+                ancestors.push(k);
+                self.project_children(&path, depth + 1, ancestors, out, depths);
+                ancestors.pop();
+            }
+        }
+    }
+    /// Tree level of a display position (0 = top level).
+    pub fn depth(&self, position: usize) -> u8 {
+        self.depths.get(position).copied().unwrap_or(0)
+    }
+    /// Details and List show the tree; other views keep the flat order (03 §9).
+    pub fn set_tree_enabled(&mut self, enabled: bool) -> bool {
+        if std::mem::replace(&mut self.tree_enabled, enabled) == enabled {
+            return false;
+        }
+        self.resort();
+        true
+    }
+    pub fn tree_enabled(&self) -> bool {
+        self.tree_enabled
+    }
+    /// Full path of a row (top level or nested).
+    pub fn path_of(&self, id: u32) -> Option<std::path::PathBuf> {
+        if id >= super::tree::BASE {
+            let (entry, parent) = self.tree.entry(id)?;
+            return Some(parent.join(os_name(entry.name())));
+        }
+        let entry = self.listing.as_ref()?.entries.get(id as usize)?;
+        Some(self.root.join(os_name(entry.name())))
+    }
+    pub fn is_expanded(&self, id: u32) -> bool {
+        self.tree_enabled
+            && self.entry(id).is_some_and(Entry::is_dir)
+            && self.path_of(id).is_some_and(|p| self.tree.is_expanded(&p))
+    }
+    /// Expand button (03 §9): returns the folder whose children must be loaded.
+    /// Collapsing (or expanding, which shows the expanded state at once) re-projects.
+    pub fn toggle_expanded(&mut self, id: u32) -> Option<std::path::PathBuf> {
+        if !self.tree_enabled || !self.entry(id).is_some_and(Entry::is_dir) {
+            return None;
+        }
+        let path = self.path_of(id)?;
+        let load = if self.tree.is_expanded(&path) {
+            self.tree.collapse(&path);
+            None
+        } else {
+            self.tree.expand(&path).then(|| path.clone())
+        };
+        self.resort();
+        load
+    }
+    /// A child listing arrived; returns false when it failed (the folder collapsed).
+    pub fn tree_loaded(
+        &mut self,
+        path: &std::path::Path,
+        listing: Result<Arc<FolderListing>, ()>,
+    ) -> bool {
+        match self.tree.loaded(path, listing) {
+            super::tree::Loaded::Ignored => true,
+            super::tree::Loaded::Failed => {
+                self.resort();
+                false
+            }
+            super::tree::Loaded::Shown(map) => {
+                if !map.is_empty() {
+                    let remap = |id: u32| map.get(&id).copied().unwrap_or(id);
+                    self.selection.selected =
+                        self.selection.selected.iter().map(|&i| remap(i)).collect();
+                    self.selection.focus = self.selection.focus.map(remap);
+                    self.selection.anchor = self.selection.anchor.map(remap);
+                }
+                self.resort();
+                true
+            }
+        }
+    }
+    pub fn group_by(&self) -> super::group::GroupBy {
+        self.group_by
+    }
+    /// Regroups the display order; selection and focus are identities and stay.
+    pub fn set_group_by(&mut self, group_by: super::group::GroupBy) -> bool {
+        if self.group_by == group_by {
+            return false;
+        }
+        self.group_by = group_by;
+        self.resort();
+        true
+    }
+    pub fn filter_text(&self) -> &str {
+        self.filter.as_ref().map_or("", |f| f.text())
+    }
+    pub fn filtered(&self) -> bool {
+        self.filter.is_some()
+    }
+    /// Filter bar text changed: re-filters the loaded snapshot (no re-enumeration).
+    pub fn set_filter(&mut self, text: &str) -> bool {
+        if self.filter_text() == text {
+            return false;
+        }
+        self.filter = super::filter::Matcher::new(text);
+        self.resort();
+        true
+    }
+    /// The order in force: the Downloads override, otherwise the user's order.
+    pub fn effective_order(&self) -> SortOrder {
+        self.downloads.unwrap_or(self.order)
+    }
+    pub fn in_downloads(&self) -> bool {
+        self.downloads.is_some()
+    }
+    /// Header click inside Downloads: re-sorts there without touching the user's
+    /// preferred order (legacy: the original sort is restored on leaving).
+    pub fn set_downloads_order(&mut self, order: SortOrder) -> bool {
+        if self.downloads.is_none() || self.downloads == Some(order) {
+            return false;
+        }
+        self.downloads = Some(order);
+        self.resort();
+        true
+    }
+    /// Applies the Downloads rule for the folder about to be (or being) shown;
+    /// `downloads` is the resolved known-folder path (not matched by name).
+    /// Re-sorts a loaded listing when the rule changed; returns whether it did.
+    pub fn set_downloads(
+        &mut self,
+        current: &std::path::Path,
+        downloads: Option<&std::path::Path>,
+    ) -> bool {
+        let changed = self.mark_downloads(current, downloads);
+        if changed && self.listing.is_some() {
+            self.resort();
+        }
+        changed
+    }
+    /// `set_downloads` without re-sorting: the caller installs a new listing next.
+    pub fn mark_downloads(
+        &mut self,
+        current: &std::path::Path,
+        downloads: Option<&std::path::Path>,
+    ) -> bool {
+        let inside = downloads.is_some_and(|d| same_folder(current, d));
+        if self.downloads.is_some() == inside {
+            return false;
+        }
+        self.downloads = inside.then_some(DOWNLOADS_ORDER);
+        true
+    }
+    /// A folder size arrived for row `id` (display only: no re-sort, no re-layout).
+    pub fn set_folder_size(&mut self, id: u32, bytes: u64, text: String) {
+        self.folder_sizes.insert(id, (bytes, text));
+        self.size_generation += 1;
     }
     pub fn set_listing(&mut self, listing: Arc<FolderListing>) {
         self.panel.error = None;
+        // A new root (navigation): the inline tree is cleared (03 §9 SetRoot).
+        self.tree.clear();
+        self.folder_sizes.clear();
+        self.size_generation += 1;
         self.rebuild(&listing);
         self.listing = Some(listing);
         self.icons.new_listing();
@@ -187,11 +526,6 @@ impl FolderModel {
         self.selection.focus = self.indices.first().copied();
         self.double_click = DoubleClick::default();
         self.typeahead.clear();
-        self.message = if self.indices.is_empty() {
-            self.strings.empty.into()
-        } else {
-            String::new()
-        };
         self.load_error = false;
         self.listing_generation += 1;
         self.text_generation += 1;
@@ -283,6 +617,11 @@ impl FolderModel {
         self.selection.anchor = self.selection.anchor.and_then(remap);
         self.icons.remap(&icons);
         self.thumbs.remap(&thumbnails);
+        self.folder_sizes = std::mem::take(&mut self.folder_sizes)
+            .into_iter()
+            .filter_map(|(id, size)| Some((remap(id)?, size)))
+            .collect();
+        self.size_generation += 1;
         let report = SyncReport {
             entries: 0,
             added,
@@ -296,7 +635,6 @@ impl FolderModel {
             self.selection.focus = self.indices.first().copied();
         }
         self.double_click = DoubleClick::default();
-        self.message.clear();
         self.load_error = false;
         self.panel.error = None;
         self.text_generation += 1;
@@ -343,15 +681,12 @@ impl FolderModel {
             self.rebuild(&listing);
         }
         self.selection.retain(&self.indices);
+        if self.selection.focus.is_none() {
+            // The focused row was filtered out: focus the first visible row.
+            self.selection.focus = self.indices.first().copied();
+        }
         self.double_click = DoubleClick::default();
         self.typeahead.clear();
-        if self.listing.is_some() {
-            self.message = if self.indices.is_empty() {
-                self.strings.empty.into()
-            } else {
-                String::new()
-            };
-        }
         self.text_generation += 1;
     }
     /// Returns true when the order changed (and the model was re-sorted).
@@ -378,7 +713,7 @@ impl FolderModel {
     /// Returns true when it re-sorted.
     pub fn type_names_changed(&mut self) -> bool {
         self.types_generation += 1;
-        if self.order.column == SortColumn::Type && self.types.pending() == 0 {
+        if self.effective_order().column == SortColumn::Type && self.types.pending() == 0 {
             let typeahead = std::mem::take(&mut self.typeahead);
             self.resort();
             self.typeahead = typeahead;
@@ -393,7 +728,11 @@ impl FolderModel {
     pub fn focus_position(&self) -> Option<usize> {
         self.selection.focus.and_then(|id| self.position(id))
     }
+    /// Entry of a row identity (top level or nested tree row).
     pub fn entry(&self, id: u32) -> Option<&Entry> {
+        if id >= super::tree::BASE {
+            return self.tree.entry(id).map(|(e, _)| e);
+        }
         self.listing.as_ref()?.entries.get(id as usize)
     }
     /// Real items the selection holds (never a view's pseudo items such as `..`).
@@ -415,11 +754,12 @@ impl FolderModel {
             return CharResult::Ignored;
         }
         let show = self.show_file_extensions;
-        if let Some(listing) = &self.listing {
+        if self.listing.is_some() {
+            let empty: &[u16] = &[];
             if let Some(id) = self.typeahead.find(
                 &self.indices,
                 self.selection.focus,
-                |id| listing.entries[id as usize].display_name(show),
+                |id| self.entry(id).map_or(empty, |e| e.display_name(show)),
                 equal,
             ) {
                 self.selection.click(&self.indices, id, false, false);

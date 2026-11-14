@@ -156,6 +156,7 @@ impl Demo {
             ("Shift+F6", Command::CycleRegion(true)),
             ("Ctrl+H", Command::ToggleHidden),
             ("Ctrl+Shift+H", Command::ToggleExtensions),
+            ("Ctrl+Shift+F", Command::ToggleFilterBar),
             ("Ctrl+1", Command::SwitchView(1)),
             ("Ctrl+2", Command::SwitchView(2)),
             ("Ctrl+3", Command::SwitchView(3)),

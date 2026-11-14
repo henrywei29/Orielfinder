@@ -13,6 +13,96 @@ use std::{
     sync::{atomic::AtomicBool, mpsc},
 };
 
+#[cfg(test)]
+mod round4_tests {
+    use super::*;
+    use crate::views::ViewMode;
+
+    fn pane(mode: ViewMode) -> Pane {
+        let (sender, results) = mpsc::channel();
+        let wake = browse::Wake::default();
+        let load = browse::StartupLoad {
+            loader: oriel_fs::FolderLoader::new(move |result| {
+                let _ = sender.send(result);
+            })
+            .unwrap(),
+            results,
+            wake: wake.clone(),
+            generation: 0,
+            path: r"C:\root".into(),
+            initial_error: None,
+            fallback: None,
+        };
+        Pane::new(
+            &Cli {
+                view: Some(mode),
+                ..Cli::default()
+            },
+            &Settings::default(),
+            load,
+            wake.window,
+        )
+    }
+    fn listing() -> Arc<oriel_fs::FolderListing> {
+        Arc::new(oriel_fs::FolderListing {
+            entries: vec![
+                oriel_fs::Entry::new(vec![98], 16, 0, 0).unwrap(),
+                oriel_fs::Entry::new(vec![97], 0, 10, 0).unwrap(),
+            ],
+            directory_mtime: 0,
+            timings: Default::default(),
+        })
+    }
+    #[test]
+    fn list_startup_and_view_grouping_keep_the_tree_projection() {
+        let mut p = pane(ViewMode::List);
+        assert!(p.model.tree_enabled());
+        p.model.root = r"C:\root".into();
+        p.model.set_listing(listing());
+        let path = p.model.toggle_expanded(0).unwrap();
+        p.model.tree_loaded(&path, Ok(listing()));
+        let before = p.model.indices.clone();
+        assert_eq!(before.len(), 4);
+        p.views.details.prefs().borrow_mut().prefs.group_by = super::super::group::GroupBy::Name;
+        for mode in [
+            ViewMode::Details,
+            ViewMode::List,
+            ViewMode::Details,
+            ViewMode::List,
+        ] {
+            p.views.set_mode(mode);
+            p.apply_grouping();
+            assert!(p.model.tree_enabled());
+            assert_eq!(p.model.indices.len(), 4);
+            assert!(p.model.is_expanded(0));
+            let parent = p.model.position(0).unwrap();
+            assert_eq!(&p.model.indices[parent + 1..parent + 3], &before[1..3]);
+            if mode == ViewMode::List {
+                assert_eq!(p.model.indices, before);
+            }
+            assert_eq!(p.model.groups.is_empty(), mode == ViewMode::List);
+            p.views.active_mut().refresh(&p.model);
+        }
+    }
+    #[test]
+    fn status_counts_roots_but_includes_nested_selections_and_bytes() {
+        let mut p = pane(ViewMode::Details);
+        p.model.root = r"C:\root".into();
+        p.model.set_listing(listing());
+        let path = p.model.toggle_expanded(0).unwrap();
+        p.model.tree_loaded(&path, Ok(listing()));
+        let child_file = p.model.indices[2];
+        p.model.selection.selected.extend([0, 1, child_file]);
+        let info = p.status_info();
+        assert_eq!(info.count, Some(2));
+        assert_eq!((info.selected, info.selected_bytes), (3, 20));
+        p.model.set_filter("b");
+        assert_eq!(p.status_info().count, Some(1));
+        p.model.set_tree_enabled(false);
+        assert_eq!(p.status_info().count, Some(1));
+    }
+}
+
 pub(crate) const WM_SHELL: u32 = WM_APP + 11;
 
 /// Coalesced, payload-free wake from worker threads. Clear before draining.
@@ -59,8 +149,8 @@ pub(crate) struct Shell {
     opening: HashMap<u64, String>,
     next_open: u64,
     /// Listing whose distinct extensions were already planned for type names.
-    typed_listing: usize,
-    planned: Option<(usize, usize, u64, u64)>,
+    typed_listing: (usize, u64),
+    planned: Option<(usize, usize, u64, u64, u64)>,
     accepted: u64,
 }
 impl Shell {
@@ -79,7 +169,7 @@ impl Shell {
             poster: Poster::new(window, WM_SHELL),
             opening: HashMap::new(),
             next_open: 0,
-            typed_listing: 0,
+            typed_listing: (0, 0),
             planned: None,
             accepted: 0,
         }
@@ -219,10 +309,16 @@ impl Pane {
         let Some(listing) = self.model.listing.clone() else {
             return;
         };
-        let listing_id = Arc::as_ptr(&listing) as usize;
+        // Type names for the listing and the loaded inline-tree folders.
+        let listing_id = (Arc::as_ptr(&listing) as usize, self.model.tree.generation());
         if self.shell.typed_listing != listing_id {
             self.shell.typed_listing = listing_id;
-            let (extensions, folder) = self.model.types.missing(listing.entries.iter());
+            let nested: Vec<_> = self.model.tree.listings().cloned().collect();
+            let entries = listing
+                .entries
+                .iter()
+                .chain(nested.iter().flat_map(|l| l.entries.iter()));
+            let (extensions, folder) = self.model.types.missing(entries);
             let mut resolved = false;
             for (key, ext) in extensions {
                 match service.cached_type_name(&ext) {
@@ -259,15 +355,24 @@ impl Pane {
             range.end,
             self.model.icons.generation,
             self.shell.accepted,
+            // Re-projection (inline tree, filter, grouping) changes the rows in range.
+            self.model.text_generation,
         );
         if self.shell.planned != Some(plan_key) {
             self.shell.planned = Some(plan_key);
-            if let Some(batch) = self.model.icons.plan(
-                &listing.entries,
-                &self.model.indices,
-                range,
-                &self.navigation.current,
-            ) {
+            let (tree, folder) = (&self.model.tree, self.navigation.current.as_path());
+            let resolve = |id: u32| {
+                if id >= crate::pane::tree::BASE {
+                    tree.entry(id)
+                } else {
+                    Some((listing.entries.get(id as usize)?, folder))
+                }
+            };
+            if let Some(batch) =
+                self.model
+                    .icons
+                    .plan_resolved(&resolve, &self.model.indices, range)
+            {
                 service.request_batch(self.model.icons.generation, size, batch);
             }
         }
@@ -279,19 +384,23 @@ impl Pane {
             &self.model
         };
         let mut info = Info {
-            count: model.listing.as_ref().map(|_| model.indices.len() as u64),
+            count: model.listing.as_ref().map(|_| {
+                (0..model.indices.len())
+                    .filter(|&p| model.depth(p) == 0)
+                    .count() as u64
+            }),
             disk: self.shell.disk,
             message: self.shell.message.clone(),
             view: Some(browse::strings().view_name(self.views.mode)),
             ..Info::default()
         };
-        if let Some(listing) = &model.listing {
+        if model.listing.is_some() {
             info.selected = model.selection.selected.len() as u64;
             info.selected_bytes = model
                 .selection
                 .selected
                 .iter()
-                .filter_map(|&id| listing.entries.get(id as usize))
+                .filter_map(|&id| model.entry(id))
                 .filter(|e| !e.is_dir())
                 .map(|e| e.size)
                 .sum();
@@ -336,6 +445,8 @@ impl Pane {
     /// Browse state written into settings.json together with the placement.
     pub(crate) fn store_browse_settings(&mut self, ctx: &mut PaneContext<'_>) {
         store_sort(ctx.settings, &self.sort);
+        self.views.details.take_prefs_dirty();
+        self.views.details.prefs().borrow().prefs.save(ctx.settings);
         self.views.miller.store(ctx.settings);
         if self.persist_view {
             self.prefs.store(ctx.settings);

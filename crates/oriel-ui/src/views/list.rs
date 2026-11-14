@@ -192,6 +192,8 @@ pub struct List {
     pub bar: Option<Bar>,
     cache: HashMap<u32, Cached>,
     up_text: Option<TextLayout>,
+    chevrons: Option<[TextLayout; 2]>,
+    tree_error: Option<(u32, String, Option<TextLayout>)>,
     layouts_created: usize,
     seen: [u64; 2],
     count: usize,
@@ -218,6 +220,8 @@ impl List {
             bar: None,
             cache: HashMap::new(),
             up_text: None,
+            chevrons: None,
+            tree_error: None,
             layouts_created: 0,
             seen: [0; 2],
             count: 0,
@@ -248,6 +252,16 @@ impl List {
     pub fn invalidate_text(&mut self) {
         self.cache.clear();
         self.up_text = None;
+        self.chevrons = None;
+        if let Some(error) = &mut self.tree_error {
+            error.2 = None;
+        }
+    }
+    pub fn show_tree_error(&mut self, id: u32, message: String) {
+        self.tree_error = Some((id, message, None));
+    }
+    pub fn clear_tree_error(&mut self) -> bool {
+        self.tree_error.take().is_some()
     }
     fn catch_up(&mut self, model: &FolderModel) {
         let seen = [model.listing_generation, model.text_generation];
@@ -259,6 +273,7 @@ impl List {
             self.hover = None;
             self.drag = None;
             self.up_focus = false;
+            self.tree_error = None;
         }
         if seen[1] != self.seen[1] {
             self.invalidate_text();
@@ -371,6 +386,27 @@ impl List {
             top + self.geometry.row_height,
         ]
     }
+    fn indent(&self, model: &FolderModel, position: usize) -> f32 {
+        position.checked_sub(self.offset()).map_or(0.0, |p| {
+            f32::from(model.depth(p)) * crate::pane::tree::INDENT
+        })
+    }
+    /// Folder expand button in client pixels, including the column and tree indent.
+    pub fn tree_button_at(&self, model: &FolderModel, x: f32, y: f32) -> Option<u32> {
+        if !model.tree_enabled() || model.panel.page(model.indices.len()) != Page::Rows {
+            return None;
+        }
+        let position = self.position_at(x, y)?;
+        let Item::Entry(id) = self.item(model, position)? else {
+            return None;
+        };
+        if !model.entry(id)?.is_dir() {
+            return None;
+        }
+        let left =
+            self.item_rect(position)[0] + (4.0 + self.indent(model, position)) * self.scale();
+        (x >= left && x < left + 20.0 * self.scale()).then_some(id)
+    }
 }
 
 impl View for List {
@@ -410,7 +446,7 @@ impl View for List {
         };
         let s = self.scale();
         let r = self.item_rect(p);
-        let left = r[0] + 24.0 * s;
+        let left = r[0] + (24.0 + self.indent(m, p)) * s;
         let px = crate::views::image::small_icon_dip(self.metrics) * s;
         let ix = (left + (30.0 * s - px) * 0.5).round();
         let iy = (r[1] + (self.geometry.row_height - px) * 0.5).round();
@@ -436,6 +472,11 @@ impl View for List {
         if self.dpi != dpi || self.metrics != metrics {
             self.invalidate_text();
         }
+        if self.rect != rect {
+            if let Some(error) = &mut self.tree_error {
+                error.2 = None;
+            }
+        }
         self.rect = rect;
         self.dpi = dpi;
         self.metrics = metrics;
@@ -457,6 +498,7 @@ impl View for List {
     }
     fn wheel(&mut self, model: &FolderModel, delta: i16, _horizontal: bool, lines: u32, now: f64) {
         self.catch_up(model);
+        self.clear_tree_error();
         // Vertical and horizontal wheels both scroll the only (horizontal) axis;
         // three wheel lines move one column.
         let step = self.geometry.item_width / 3.0;
@@ -636,6 +678,18 @@ impl View for List {
         let zoomed = self.metrics.zoom != 0.0;
         let name_size = zoomed.then_some(self.metrics.item_font);
         let size_size = zoomed.then_some(self.metrics.secondary_font);
+        if self.chevrons.is_none() && model.tree_enabled() {
+            let glyph =
+                |c: u16| engine.layout_sized(&[c], 20.0, row, TextStyle::Icon, false, Some(9.0));
+            self.chevrons = Some([glyph(0xE76C)?, glyph(0xE70D)?]);
+            self.layouts_created += 2;
+        }
+        if let Some((_, message, layout @ None)) = &mut self.tree_error {
+            let text: Vec<u16> = message.encode_utf16().collect();
+            let width = ((self.body[2] - self.body[0]) / scale - 16.0).clamp(1.0, 340.0);
+            *layout = Some(engine.layout_wrapped(&text, width, 80.0, 12.0, 4, false)?);
+            self.layouts_created += 1;
+        }
         // Item template (DIP): padding 4 | tree 20 | icon 30 | name (padding 4) … size (≥ 40) | padding 4.
         let inner = self.column_width - 8.0;
         let name_left = 20.0 + 30.0 + 4.0;
@@ -654,16 +708,20 @@ impl View for List {
         let range = self.visible_range(model);
         let keep = range.start.saturating_sub(400)..range.end.saturating_add(400);
         self.cache.retain(|_, c| keep.contains(&c.position));
-        let Some(listing) = &model.listing else {
+        if model.listing.is_none() {
             return Ok(());
-        };
+        }
         let show_extensions = model.show_file_extensions();
         for position in range {
             let id = model.indices[position];
             if self.cache.contains_key(&id) {
                 continue;
             }
-            let entry = &listing.entries[id as usize];
+            let Some(entry) = model.entry(id) else {
+                continue;
+            };
+            let name_left =
+                name_left + f32::from(model.depth(position)) * crate::pane::tree::INDENT;
             let (size, size_width) = if entry.is_dir() {
                 (None, 0.0)
             } else {
@@ -672,7 +730,7 @@ impl View for List {
                     .collect();
                 let layout = engine.layout_sized(
                     &text,
-                    (inner - name_left) * 0.5,
+                    ((inner - name_left) * 0.5).max(1.0),
                     row,
                     TextStyle::Secondary,
                     // Leading alignment: the draw rect is right-aligned by the
@@ -724,7 +782,7 @@ impl View for List {
         let zebra = crate::theme::zebra_enabled();
         frame.fill(dip(self.rect), 0xFFFFFF);
         frame.clip(dip(self.body));
-        if let Some(listing) = model.listing.as_ref().filter(|_| rows) {
+        if model.listing.is_some() && rows {
             let range = self.geometry.visible(self.x.position, self.width());
             let offset = self.offset();
             for position in range {
@@ -750,24 +808,29 @@ impl View for List {
                     active,
                 );
                 frame.fill(dip(r), bg);
-                let left = r[0] / scale + 4.0;
+                let left = r[0] / scale + 4.0 + self.indent(model, position);
                 let right = r[2] / scale - 4.0;
                 let (top, bottom) = (r[1] / scale, r[3] / scale);
                 let icon_cell = left + 20.0;
                 let icon = match item {
                     Item::Up => model.icons.folder_icon(),
-                    Item::Entry(id) => listing
-                        .entries
-                        .get(id as usize)
-                        .and_then(|e| model.icons.icon(id, e)),
+                    Item::Entry(id) => model.entry(id).and_then(|e| model.icons.icon(id, e)),
                 };
                 let opacity = match item {
                     Item::Up => 1.0,
-                    Item::Entry(id) => listing
-                        .entries
-                        .get(id as usize)
-                        .map_or(1.0, |e| e.opacity()),
+                    Item::Entry(id) => model.entry(id).map_or(1.0, |e| e.opacity()),
                 };
+                frame.clip(dip(r));
+                if let (Some(id), Some(glyphs)) = (item.entry(), &self.chevrons) {
+                    if model.tree_enabled() && model.entry(id).is_some_and(|e| e.is_dir()) {
+                        frame.text_layout(
+                            &glyphs[usize::from(model.is_expanded(id))],
+                            [left + 5.0, top, left + 20.0, bottom],
+                            0x62626A,
+                            1.0,
+                        );
+                    }
+                }
                 {
                     let px = crate::views::image::small_icon_dip(self.metrics) * scale;
                     let x = ((icon_cell * scale) + (30.0 * scale - px) * 0.5).round();
@@ -821,6 +884,7 @@ impl View for List {
                         }
                     }
                 }
+                frame.unclip();
                 let focused = match item {
                     Item::Up => self.up_focus,
                     Item::Entry(id) => !self.up_focus && model.selection.focus == Some(id),
@@ -834,6 +898,19 @@ impl View for List {
             }
         }
         model.panel.draw(frame, focus);
+        if let Some((id, _, Some(text))) = &self.tree_error {
+            if let Some(position) = model.position(*id) {
+                let p = position + self.offset();
+                let r = self.item_rect(p);
+                let left = r[0] / scale + 4.0 + self.indent(model, p);
+                let origin = crate::views::tree::error_origin(
+                    [left, r[3] / scale],
+                    [text.width().max(1.0) + 16.0, text.height() + 12.0],
+                    dip(self.body),
+                );
+                crate::views::tree::draw_error(frame, text, origin[0], origin[1]);
+            }
+        }
         frame.unclip();
         if let Some(bar) = self.bar.as_ref().filter(|_| rows) {
             frame.fill(dip(bar.track), 0xF4F6F9);

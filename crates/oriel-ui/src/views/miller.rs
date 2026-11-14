@@ -265,6 +265,7 @@ impl Miller {
                 pending.order = model.order;
                 pending.show_hidden = model.show_hidden;
                 pending.set_show_file_extensions(model.show_file_extensions());
+                pending.mark_downloads(&column.path, crate::pane::known::downloads());
                 column.model = Some(pending);
                 self.columns.push(column);
             }
@@ -280,6 +281,7 @@ impl Miller {
                 pending.order = model.order;
                 pending.show_hidden = model.show_hidden;
                 pending.set_show_file_extensions(model.show_file_extensions());
+                pending.mark_downloads(&column.path, crate::pane::known::downloads());
                 column.model = Some(pending);
                 column.loaded = false;
                 column.rows.clear();

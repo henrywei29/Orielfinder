@@ -1,6 +1,6 @@
 use oriel_fs::{sort_entries, Entry, FolderListing, SortColumn, SortDirection, SortOrder};
 use oriel_ui::details::{
-    columns::Columns,
+    columns::{Column, Preferences},
     format, permutation,
     scroll::{visible_range, wheel_target, Axis},
     toggle_sort,
@@ -52,13 +52,20 @@ fn scrollbar_thumb_drag_and_track_geometry_are_bounded() {
 fn column_defaults_minimums_and_physical_rounding() {
     for dpi in [96, 144, 192] {
         let scale = dpi as f32 / 96.0;
-        let c = Columns::new(1000.0 * scale, dpi, [200.0, 150.0, 100.0]);
-        assert_eq!(c.widths[1..], [200.0 * scale, 150.0 * scale, 100.0 * scale]);
+        let c = Preferences::default().layout(1000.0 * scale, dpi, 28.0);
+        assert_eq!(
+            c.widths[1..4],
+            [200.0 * scale, 150.0 * scale, 100.0 * scale]
+        );
         assert_eq!(c.total, 1000.0 * scale);
         assert_eq!(c.row_height, (28.0 * scale).round());
-        let small = Columns::new(250.0 * scale, dpi, [1.0, 1.0, 1.0]);
+        let mut narrow = Preferences::default();
+        for column in [Column::Modified, Column::Type, Column::Size] {
+            narrow.set_width(column, 1.0);
+        }
+        let small = narrow.layout(250.0 * scale, dpi, 28.0);
         assert_eq!(
-            small.widths,
+            small.widths[..4],
             [140.0 * scale, 80.0 * scale, 50.0 * scale, 50.0 * scale]
         );
         assert!(small.total > 250.0 * scale);
@@ -135,4 +142,78 @@ fn sorting_toggles_and_keeps_listing_entry_identity() {
             assert!(listing.entries[indices[0] as usize].is_dir());
         }
     }
+}
+
+#[test]
+fn details_resize_freezes_name_and_keeps_right_columns_the_same_width() {
+    use oriel_ui::details::columns::{Column, Preferences};
+    let mut prefs = Preferences::default();
+    let before = prefs.layout(1200.0, 144, 28.0);
+    prefs.freeze_name(&before, 1.5);
+    prefs.set_width(Column::Modified, 230.0);
+    let after = prefs.layout(1500.0, 144, 28.0);
+    assert_eq!(after.widths[0], before.widths[0]);
+    assert_eq!(after.widths[2..4], before.widths[2..4]);
+    assert_eq!(after.starts[2] - before.starts[2], 45.0);
+    assert_eq!(after.starts[3] - before.starts[3], 45.0);
+    assert!(after.total < 1500.0, "the filler takes the spare space");
+    prefs.set_width(Column::Modified, 5.0);
+    assert_eq!(prefs.layout(1500.0, 144, 28.0).widths[1], 120.0);
+}
+
+#[test]
+fn details_reorder_visibility_and_width_round_trip_legacy_settings() {
+    use oriel_core::settings::Settings;
+    use oriel_ui::details::columns::{Column, Preferences};
+    let mut settings = Settings::default();
+    settings.set_object_string("DetailsViewSort", "ColumnOrder", "Size,Unknown,Name,Name");
+    settings.set_object_string(
+        "DetailsViewSort",
+        "ColumnWidths",
+        "Size=94.5;Location=300;Name=NaN",
+    );
+    let mut prefs = Preferences::load(&settings);
+    assert_eq!(
+        prefs.layout(900.0, 96, 28.0).visible[..2],
+        [Column::Size, Column::Name]
+    );
+    assert_eq!(prefs.layout(900.0, 96, 28.0).widths[3], 94.0);
+    assert!(prefs.move_column(Column::Name, Column::Size, false));
+    assert!(prefs.toggle(Column::Modified));
+    assert!(prefs.toggle(Column::Type));
+    assert!(prefs.toggle(Column::Size));
+    assert!(!prefs.toggle(Column::Name));
+    assert!(!prefs.toggle(Column::Location));
+    prefs.save(&mut settings);
+    let mut restored = Preferences::load(&settings);
+    assert_eq!(restored, prefs);
+    assert!(restored.toggle(Column::Size));
+    assert_eq!(restored.layout(900.0, 96, 28.0).widths[3], 94.0);
+}
+
+#[test]
+fn downloads_mixes_files_and_folders_without_overwriting_preferred_order() {
+    use oriel_ui::pane::model::FolderModel;
+    use std::{path::Path, sync::Arc};
+    let entries = [("folder", 16, 10), ("latest.txt", 0, 20)]
+        .into_iter()
+        .map(|(name, attrs, time)| {
+            Entry::new(name.encode_utf16().collect(), attrs, 0, time).unwrap()
+        })
+        .collect();
+    let listing = Arc::new(FolderListing {
+        entries,
+        directory_mtime: 0,
+        timings: Default::default(),
+    });
+    let mut model = FolderModel::new(oriel_ui::strings::for_language(0x0409));
+    let downloads = Some(Path::new(r"D:\Redirected\My Files"));
+    model.set_downloads(Path::new(r"d:\redirected\my files"), downloads);
+    model.set_listing(listing);
+    assert_eq!(model.indices, [1, 0]);
+    assert_eq!(model.order, SortOrder::default());
+    assert_eq!(model.effective_order().column, SortColumn::Modified);
+    model.set_downloads(Path::new(r"D:\Redirected\My Files\subfolder"), downloads);
+    assert_eq!(model.indices, [0, 1]);
+    assert_eq!(model.effective_order(), SortOrder::default());
 }

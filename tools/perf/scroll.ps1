@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Folder,
     [ValidateRange(1, 100)][int]$Count = 5,
     [ValidateRange(1, 1000000000)][double]$Speed = 6000,
-    [ValidateSet('miller', 'details', 'list', 'small', 'medium', 'large', 'xlarge')][string]$View = 'details'
+    [ValidateSet('miller', 'details', 'list', 'small', 'medium', 'large', 'xlarge')][string]$View = 'details',
+    # Extra Dev arguments, e.g. '--test-hook expand_all' (inline tree runs).
+    [string]$Extra = ''
 )
 $ErrorActionPreference = 'Stop'
 $workspace = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -33,6 +35,7 @@ try {
         $start.Arguments = '--new-instance --scroll-bench "{0}" --out "{1}"' -f $folderArgument, $out
         $start.Arguments += ' --scroll-speed {0}' -f $Speed.ToString([System.Globalization.CultureInfo]::InvariantCulture)
         $start.Arguments += ' --view {0}' -f $View
+        if ($Extra) { $start.Arguments += ' ' + $Extra }
         $process = [System.Diagnostics.Process]::Start($start)
         try {
             if (-not $process.WaitForExit(60000)) {

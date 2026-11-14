@@ -7,6 +7,7 @@ mod diff;
 mod entry;
 mod enumerate;
 mod error;
+mod folder_size;
 mod loader;
 mod path;
 mod sort;
@@ -20,14 +21,15 @@ pub use enumerate::{
     count_children, directory_mtime, read_folder, CancellationToken, FolderListing, Timings,
 };
 pub use error::{ErrorKind, FsError};
+pub use folder_size::{folder_size, skips_size, FolderSizes, CONCURRENCY, MAX_DEPTH};
 pub use loader::{FolderLoader, LoadOptions, LoadResult, LoadTicket};
 pub use path::{
     disk_space, fold_name, is_drive_root, is_local_drive_path, parent, resolve_path,
     resolve_path_with, DiskSpace, PathError,
 };
 pub use sort::{
-    compare_entries, compare_entries_by_type_keys, natural_sort_key, sort_entries,
-    sort_entries_by_type, SortColumn, SortDirection, SortOrder,
+    compare_entries, compare_entries_by_type_keys, compare_entries_mixed, natural_sort_key,
+    sort_entries, sort_entries_by_type, SortColumn, SortDirection, SortOrder,
 };
 pub use watch_policy::{WatchAction, WatchPolicy};
 pub use watcher::{Change, ChangeKind, WatchEvent, Watcher};

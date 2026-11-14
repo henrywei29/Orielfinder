@@ -192,6 +192,25 @@ impl Settings {
     pub fn set_string(&mut self, key: &str, value: &str) {
         self.values.insert(key.into(), value.into());
     }
+    pub fn object_string(&self, object: &str, key: &str) -> Option<&str> {
+        self.values.get(object)?.get(key)?.as_str()
+    }
+    pub fn set_object_string(&mut self, object: &str, key: &str, value: &str) {
+        self.object_mut(object).insert(key.into(), value.into());
+    }
+    pub fn object_bool(&self, object: &str, key: &str) -> Option<bool> {
+        self.values.get(object)?.get(key)?.as_bool()
+    }
+    pub fn set_object_bool(&mut self, object: &str, key: &str, value: bool) {
+        self.object_mut(object).insert(key.into(), value.into());
+    }
+    fn object_mut(&mut self, key: &str) -> &mut Map<String, Value> {
+        let value = self.values.entry(key).or_insert(Value::Null);
+        if !value.is_object() {
+            *value = Value::Object(Map::new());
+        }
+        value.as_object_mut().expect("object initialized above")
+    }
     pub fn number_value(&self, key: &str) -> Option<f64> {
         self.values.get(key)?.as_f64()
     }

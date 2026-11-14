@@ -1,39 +1,597 @@
-//! Physical pixel layout; rounded edges are converted to DIPs only for drawing.
-#[derive(Clone, Debug)]
-pub struct Columns {
-    pub widths: [f32; 4],
-    pub starts: [f32; 4],
+//! Details columns (03 §5.2–§5.5): the column set, user preferences (order,
+//! visibility, widths) with their legacy `DetailsViewSort` settings format, and
+//! the physical pixel layout. Widths are DIP in `Preferences` and physical px in
+//! `Layout`; rounded edges are converted to DIPs only for drawing.
+use crate::pane::group::GroupBy;
+use oriel_core::settings::Settings;
+use oriel_fs::SortColumn;
+use std::{cell::RefCell, rc::Rc};
+
+pub const COUNT: usize = 8;
+/// Settings object holding the column layout (legacy composite value name).
+pub const SETTINGS_OBJECT: &str = "DetailsViewSort";
+const KEY_ORDER: &str = "ColumnOrder";
+const KEY_WIDTHS: &str = "ColumnWidths";
+const KEY_GIT_WANTED: &str = "GitColumnWanted";
+const KEY_GROUP_BY: &str = "ExplicitGroupBy";
+/// Upper bound of a double-click autofit (DIP).
+pub const AUTOFIT_MAX: f32 = 800.0;
+/// Half width of the divider grab zone (DIP, the spec's 8 px drag area).
+const GRAB: f32 = 4.0;
+
+/// Discriminants index every per-column array (`Layout::widths`, row caches).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Column {
+    Name,
+    Modified,
+    Type,
+    Size,
+    Location,
+    CloudStatus,
+    ColorTag,
+    Git,
+}
+impl Column {
+    pub const ALL: [Column; COUNT] = [
+        Column::Name,
+        Column::Modified,
+        Column::Type,
+        Column::Size,
+        Column::Location,
+        Column::CloudStatus,
+        Column::ColorTag,
+        Column::Git,
+    ];
+    /// Spec 03 §5.2 default order.
+    pub const DEFAULT_ORDER: [Column; COUNT] = [
+        Column::Name,
+        Column::CloudStatus,
+        Column::ColorTag,
+        Column::Location,
+        Column::Modified,
+        Column::Type,
+        Column::Size,
+        Column::Git,
+    ];
+    pub fn index(self) -> usize {
+        self as usize
+    }
+    /// Persisted id (legacy names).
+    pub fn id(self) -> &'static str {
+        match self {
+            Column::Name => "Name",
+            Column::Modified => "DateModified",
+            Column::Type => "Type",
+            Column::Size => "Size",
+            Column::Location => "Location",
+            Column::CloudStatus => "CloudStatus",
+            Column::ColorTag => "ColorTag",
+            Column::Git => "Git",
+        }
+    }
+    pub fn from_id(id: &str) -> Option<Column> {
+        Column::ALL.into_iter().find(|c| c.id() == id)
+    }
+    /// Default width in DIP (Name stretches; Location's initial width when shown).
+    pub fn default_width(self) -> f32 {
+        match self {
+            Column::Name => 0.0,
+            Column::Modified => 200.0,
+            Column::Type => 150.0,
+            Column::Size => 100.0,
+            Column::Location => 180.0,
+            Column::CloudStatus => 72.0,
+            Column::ColorTag => 130.0,
+            Column::Git => 50.0,
+        }
+    }
+    pub fn min_width(self) -> f32 {
+        match self {
+            Column::Name => 140.0,
+            Column::Modified => 80.0,
+            Column::Type | Column::Size => 50.0,
+            Column::Location => 100.0,
+            Column::CloudStatus | Column::Git => 40.0,
+            Column::ColorTag => 60.0,
+        }
+    }
+    /// Header click sorts (03 §7.2: CloudStatus / ColorTag never sort).
+    pub fn sortable(self) -> bool {
+        !matches!(self, Column::CloudStatus | Column::ColorTag)
+    }
+    /// The header menu can show / hide it (Location follows search results only).
+    pub fn toggleable(self) -> bool {
+        self != Column::Location
+    }
+    /// The model sort key; Location and Git sort once their data exists.
+    pub fn sort_column(self) -> Option<SortColumn> {
+        match self {
+            Column::Name => Some(SortColumn::Name),
+            Column::Modified => Some(SortColumn::Modified),
+            Column::Type => Some(SortColumn::Type),
+            Column::Size => Some(SortColumn::Size),
+            _ => None,
+        }
+    }
+    pub fn from_sort(column: SortColumn) -> Column {
+        match column {
+            SortColumn::Name => Column::Name,
+            SortColumn::Modified => Column::Modified,
+            SortColumn::Type => Column::Type,
+            SortColumn::Size => Column::Size,
+        }
+    }
+    fn visible_key(self) -> Option<&'static str> {
+        Some(match self {
+            Column::Name => "NameColumnVisible",
+            Column::CloudStatus => "CloudStatusColumnVisible",
+            Column::ColorTag => "ColorTagColumnVisible",
+            Column::Modified => "DateColumnVisible",
+            Column::Type => "TypeColumnVisible",
+            Column::Size => "SizeColumnVisible",
+            Column::Git => "GitColumnVisible",
+            Column::Location => return None,
+        })
+    }
+}
+
+/// C# `Math.Round` (banker's rounding), as the legacy settings were written.
+fn round_even(v: f32) -> f32 {
+    v.round_ties_even()
+}
+
+/// User column preferences, shared by every Details instance (03 §5.2).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preferences {
+    order: [Column; COUNT],
+    visible: [bool; COUNT],
+    /// DIP; hidden columns keep their widths. Name's entry is unused (see `name_width`).
+    widths: [f32; COUNT],
+    /// `None` = Name stretches (`*`); `Some` once a resize / autofit froze it.
+    name_width: Option<f32>,
+    /// The Git column's "want to show" switch (shown only in repositories, later).
+    pub git_wanted: bool,
+    /// Hook for recursive search results: shows the Location column.
+    pub search_results: bool,
+    /// Details grouping (03 §8), global like the columns.
+    pub group_by: GroupBy,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        let mut visible = [false; COUNT];
+        for c in [Column::Name, Column::Modified, Column::Type, Column::Size] {
+            visible[c.index()] = true;
+        }
+        Self {
+            order: Column::DEFAULT_ORDER,
+            visible,
+            widths: Column::ALL.map(Column::default_width),
+            name_width: None,
+            git_wanted: true,
+            search_results: false,
+            group_by: GroupBy::None,
+        }
+    }
+}
+impl Preferences {
+    /// Columns that exist in this milestone. CloudStatus / ColorTag / Git keep their
+    /// persisted flags but are not laid out or offered until their milestones;
+    /// Location appears only for search results.
+    pub fn available(&self, column: Column) -> bool {
+        match column {
+            Column::Name | Column::Modified | Column::Type | Column::Size => true,
+            Column::Location => self.search_results,
+            Column::CloudStatus | Column::ColorTag | Column::Git => false,
+        }
+    }
+    pub fn order(&self) -> &[Column; COUNT] {
+        &self.order
+    }
+    /// Shown now (available and switched on).
+    pub fn is_visible(&self, column: Column) -> bool {
+        self.available(column) && (column == Column::Location || self.visible[column.index()])
+    }
+    pub fn name_frozen(&self) -> bool {
+        self.name_width.is_some()
+    }
+    /// Width in DIP (Name: the frozen width, if any).
+    pub fn width(&self, column: Column) -> Option<f32> {
+        if column == Column::Name {
+            self.name_width
+        } else {
+            Some(self.widths[column.index()])
+        }
+    }
+    pub fn layout(&self, viewport: f32, dpi: u32, row_dip: f32) -> Layout {
+        let scale = dpi.max(96) as f32 / 96.0;
+        let gap = (2.0 * scale).round();
+        let visible: Vec<Column> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&c| self.is_visible(c))
+            .collect();
+        let mut widths = [0.0; COUNT];
+        let mut fixed = 0.0;
+        for &c in &visible {
+            if let Some(w) = self.width(c) {
+                widths[c.index()] = (w.max(c.min_width()) * scale).round();
+                fixed += widths[c.index()];
+            }
+        }
+        let gaps = gap * visible.len().saturating_sub(1) as f32;
+        if visible.contains(&Column::Name) && self.name_width.is_none() {
+            widths[0] = (viewport - fixed - gaps).max((Column::Name.min_width() * scale).round());
+        }
+        let mut starts = [0.0; COUNT];
+        let mut x = 0.0;
+        for &c in &visible {
+            starts[c.index()] = x;
+            x += widths[c.index()] + gap;
+        }
+        Layout {
+            total: (x - gap).max(0.0),
+            visible,
+            widths,
+            starts,
+            row_height: (row_dip * scale).round(),
+            gap,
+            scale,
+        }
+    }
+    /// Resize start: a stretching Name becomes fixed at its current width; the
+    /// spare space then belongs to the filler (03 §5.3).
+    pub fn freeze_name(&mut self, layout: &Layout, scale: f32) {
+        if self.name_width.is_none() && layout.visible.contains(&Column::Name) {
+            self.name_width = Some(layout.widths[0] / scale.max(1.0));
+        }
+    }
+    /// `round(max(min, width))` in DIP; returns whether it changed.
+    pub fn set_width(&mut self, column: Column, dip: f32) -> bool {
+        if !dip.is_finite() {
+            return false;
+        }
+        let width = dip.max(column.min_width()).round();
+        let slot = if column == Column::Name {
+            self.name_width.get_or_insert(width)
+        } else {
+            &mut self.widths[column.index()]
+        };
+        std::mem::replace(slot, width) != width
+    }
+    /// Moves `source` before / after `target` (03 §5.4); false when nothing changes.
+    pub fn move_column(&mut self, source: Column, target: Column, after: bool) -> bool {
+        if source == target {
+            return false;
+        }
+        let before = self.order;
+        let mut order: Vec<Column> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&c| c != source)
+            .collect();
+        let Some(at) = order.iter().position(|&c| c == target) else {
+            return false;
+        };
+        order.insert(at + usize::from(after), source);
+        self.order.copy_from_slice(&order);
+        self.order != before
+    }
+    /// Header menu check (03 §5.5): never hides the last visible column; Location
+    /// and unavailable columns are not switchable.
+    pub fn toggle(&mut self, column: Column) -> bool {
+        if !column.toggleable() || !self.available(column) {
+            return false;
+        }
+        let shown = self.is_visible(column);
+        if shown && self.order.iter().filter(|&&c| self.is_visible(c)).count() <= 1 {
+            return false;
+        }
+        self.visible[column.index()] = !shown;
+        true
+    }
+    /// Menu rows: (column, checked, enabled) for every switchable available column.
+    pub fn menu_columns(&self) -> Vec<(Column, bool, bool)> {
+        let visible = self.order.iter().filter(|&&c| self.is_visible(c)).count();
+        self.order
+            .iter()
+            .copied()
+            .filter(|&c| c.toggleable() && self.available(c))
+            .map(|c| {
+                let checked = self.is_visible(c);
+                (c, checked, !(checked && visible <= 1))
+            })
+            .collect()
+    }
+    pub fn load(settings: &Settings) -> Self {
+        let mut p = Self::default();
+        if let Some(text) = settings.object_string(SETTINGS_OBJECT, KEY_ORDER) {
+            p.order = parse_order(text);
+        }
+        if let Some(text) = settings.object_string(SETTINGS_OBJECT, KEY_WIDTHS) {
+            for (column, width) in parse_widths(text) {
+                let width = width.max(column.min_width());
+                if column == Column::Name {
+                    p.name_width = Some(width);
+                } else {
+                    p.widths[column.index()] = width;
+                }
+            }
+        }
+        for c in Column::ALL {
+            if let Some(v) = c
+                .visible_key()
+                .and_then(|key| settings.object_bool(SETTINGS_OBJECT, key))
+            {
+                p.visible[c.index()] = v;
+            }
+        }
+        if let Some(v) = settings.object_bool(SETTINGS_OBJECT, KEY_GIT_WANTED) {
+            p.git_wanted = v;
+        }
+        if let Some(g) = settings
+            .object_string(SETTINGS_OBJECT, KEY_GROUP_BY)
+            .and_then(GroupBy::from_id)
+        {
+            p.group_by = g;
+        }
+        if !Column::ALL
+            .iter()
+            .any(|&c| c != Column::Location && p.is_visible(c))
+        {
+            p.visible[Column::Name.index()] = true;
+        }
+        p
+    }
+    pub fn save(&self, settings: &mut Settings) {
+        let order: Vec<&str> = self.order.iter().map(|c| c.id()).collect();
+        settings.set_object_string(SETTINGS_OBJECT, KEY_ORDER, &order.join(","));
+        let widths: Vec<String> = self
+            .order
+            .iter()
+            .filter(|c| c.toggleable())
+            .filter_map(|&c| {
+                let w = round_even(self.width(c)?);
+                (w > 0.0).then(|| format!("{}={}", c.id(), w))
+            })
+            .collect();
+        settings.set_object_string(SETTINGS_OBJECT, KEY_WIDTHS, &widths.join(";"));
+        for c in Column::ALL {
+            if let Some(key) = c.visible_key() {
+                settings.set_object_bool(SETTINGS_OBJECT, key, self.visible[c.index()]);
+            }
+        }
+        settings.set_object_bool(SETTINGS_OBJECT, KEY_GIT_WANTED, self.git_wanted);
+        settings.set_object_string(SETTINGS_OBJECT, KEY_GROUP_BY, self.group_by.id());
+    }
+}
+
+/// Unknown and duplicate ids are dropped; missing columns follow in default order.
+pub fn parse_order(text: &str) -> [Column; COUNT] {
+    let mut order: Vec<Column> = Vec::with_capacity(COUNT);
+    for c in text.split(',').filter_map(|id| Column::from_id(id.trim())) {
+        if !order.contains(&c) {
+            order.push(c);
+        }
+    }
+    for c in Column::DEFAULT_ORDER {
+        if !order.contains(&c) {
+            order.push(c);
+        }
+    }
+    let mut out = Column::DEFAULT_ORDER;
+    out.copy_from_slice(&order);
+    out
+}
+/// `Name=320;Size=100`: known switchable columns, finite values > 0, rounded.
+pub fn parse_widths(text: &str) -> Vec<(Column, f32)> {
+    text.split(';')
+        .filter_map(|pair| {
+            let (id, value) = pair.split_once('=')?;
+            let column = Column::from_id(id.trim()).filter(|c| c.toggleable())?;
+            let width = round_even(value.trim().parse::<f32>().ok()?);
+            (width.is_finite() && width > 0.0).then_some((column, width))
+        })
+        .collect()
+}
+
+/// Physical pixel layout of the visible columns; arrays are indexed by `Column`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    /// Visible columns in display order.
+    pub visible: Vec<Column>,
+    pub widths: [f32; COUNT],
+    pub starts: [f32; COUNT],
+    /// Right edge of the last visible column (the filler takes the rest).
     pub total: f32,
     pub row_height: f32,
     pub gap: f32,
+    pub scale: f32,
 }
-impl Columns {
-    pub fn new(viewport: f32, dpi: u32, secondary: [f32; 3]) -> Self {
-        Self::with_row(viewport, dpi, secondary, 28.0)
+impl Default for Layout {
+    fn default() -> Self {
+        Preferences::default().layout(0.0, 96, 28.0)
     }
-    /// `row_dip` = the density / zoom row height in DIP (03 §15.1).
-    pub fn with_row(viewport: f32, dpi: u32, secondary: [f32; 3], row_dip: f32) -> Self {
-        let scale = dpi.max(96) as f32 / 96.0;
-        let gap = (2.0 * scale).round();
-        let mut widths = [0.0; 4];
-        for (i, minimum) in [80.0, 50.0, 50.0].into_iter().enumerate() {
-            widths[i + 1] = (secondary[i].max(minimum) * scale).round();
-        }
-        widths[0] =
-            (viewport - widths[1..].iter().sum::<f32>() - gap * 3.0).max((140.0 * scale).round());
-        let mut starts = [0.0; 4];
-        for i in 1..4 {
-            starts[i] = starts[i - 1] + widths[i - 1] + gap;
-        }
-        Self {
-            total: starts[3] + widths[3],
-            starts,
-            widths,
-            row_height: (row_dip * scale).round(),
-            gap,
+}
+impl Layout {
+    pub fn width(&self, column: Column) -> f32 {
+        self.widths[column.index()]
+    }
+    pub fn start(&self, column: Column) -> f32 {
+        self.starts[column.index()]
+    }
+    pub fn shows(&self, column: Column) -> bool {
+        self.visible.contains(&column)
+    }
+    /// Column under content x (dividers count as the column to their left).
+    pub fn hit(&self, x: f32) -> Option<Column> {
+        self.visible
+            .iter()
+            .copied()
+            .find(|&c| x >= self.start(c) && x < self.start(c) + self.width(c) + self.gap)
+    }
+    /// Divider (right edge of a visible column) within the grab zone of content x.
+    pub fn divider_at(&self, x: f32) -> Option<Column> {
+        let grab = GRAB * self.scale;
+        self.visible
+            .iter()
+            .copied()
+            .map(|c| {
+                (
+                    c,
+                    (x - (self.start(c) + self.width(c) + self.gap * 0.5)).abs(),
+                )
+            })
+            .filter(|&(_, d)| d <= grab)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(c, _)| c)
+    }
+    /// Drop target of a header drag at content x: (target column, insert after).
+    pub fn drop_target(&self, x: f32) -> Option<(Column, bool)> {
+        let first = *self.visible.first()?;
+        let last = *self.visible.last()?;
+        let column = self
+            .hit(x)
+            .unwrap_or(if x < self.start(first) { first } else { last });
+        Some((column, x >= self.start(column) + self.width(column) * 0.5))
+    }
+}
+
+/// One `Preferences` per process for every Details instance (03 §5.2 broadcast).
+/// Views compare `generation` with the one they laid out.
+#[derive(Debug, Default)]
+pub struct SharedState {
+    pub prefs: Preferences,
+    pub generation: u64,
+}
+pub type Shared = Rc<RefCell<SharedState>>;
+pub fn shared(prefs: Preferences) -> Shared {
+    Rc::new(RefCell::new(SharedState {
+        prefs,
+        generation: 1,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_layout_stretches_name_at_every_dpi() {
+        for dpi in [96, 144, 192] {
+            let s = dpi as f32 / 96.0;
+            let l = Preferences::default().layout(1000.0 * s, dpi, 28.0);
+            assert_eq!(
+                l.visible,
+                [Column::Name, Column::Modified, Column::Type, Column::Size]
+            );
+            assert_eq!(l.widths[1..4], [200.0 * s, 150.0 * s, 100.0 * s]);
+            assert_eq!(l.total, 1000.0 * s);
+            assert_eq!(l.gap, 2.0 * s);
+            assert_eq!(l.start(Column::Size) + l.width(Column::Size), l.total);
         }
     }
-    pub fn hit(&self, x: f32) -> Option<usize> {
-        (0..4).find(|&i| x >= self.starts[i] && x < self.starts[i] + self.widths[i])
+    #[test]
+    fn widths_clamp_and_hidden_columns_keep_their_width() {
+        let mut p = Preferences::default();
+        assert!(p.set_width(Column::Type, 10.0));
+        assert_eq!(p.width(Column::Type), Some(50.0));
+        assert!(!p.set_width(Column::Type, 49.0));
+        assert!(!p.set_width(Column::Type, f32::NAN));
+        assert!(p.set_width(Column::Size, 120.4));
+        assert_eq!(p.width(Column::Size), Some(120.0));
+        assert!(p.toggle(Column::Size));
+        let l = p.layout(800.0, 96, 28.0);
+        assert!(!l.shows(Column::Size));
+        assert_eq!(l.width(Column::Size), 0.0);
+        assert!(p.toggle(Column::Size));
+        assert_eq!(p.layout(800.0, 96, 28.0).width(Column::Size), 120.0);
+        // A frozen Name is clamped to its minimum too.
+        p.set_width(Column::Name, 20.0);
+        assert_eq!(p.width(Column::Name), Some(140.0));
+    }
+    #[test]
+    fn dividers_and_drop_targets() {
+        let l = Preferences::default().layout(1000.0, 96, 28.0);
+        let name_edge = l.width(Column::Name) + 1.0;
+        assert_eq!(l.divider_at(name_edge), Some(Column::Name));
+        assert_eq!(l.divider_at(name_edge + 4.0), Some(Column::Name));
+        assert_eq!(l.divider_at(name_edge + 6.0), None);
+        assert_eq!(l.divider_at(l.total + 1.0), Some(Column::Size));
+        assert_eq!(l.hit(l.start(Column::Type) + 1.0), Some(Column::Type));
+        let mid = l.start(Column::Type) + l.width(Column::Type) * 0.5;
+        assert_eq!(l.drop_target(mid - 1.0), Some((Column::Type, false)));
+        assert_eq!(l.drop_target(mid + 1.0), Some((Column::Type, true)));
+        assert_eq!(l.drop_target(5000.0), Some((Column::Size, true)));
+    }
+    #[test]
+    fn reorder_rules() {
+        let mut p = Preferences::default();
+        assert!(!p.move_column(Column::Size, Column::Size, true));
+        assert!(p.move_column(Column::Size, Column::Name, false));
+        assert_eq!(p.order()[0], Column::Size);
+        assert!(!p.move_column(Column::Size, Column::Name, false));
+        assert!(p.move_column(Column::Name, Column::Git, true));
+        assert_eq!(p.order()[COUNT - 1], Column::Name);
+        let l = p.layout(1000.0, 96, 28.0);
+        assert_eq!(
+            l.visible,
+            [Column::Size, Column::Modified, Column::Type, Column::Name]
+        );
+        assert_eq!(l.start(Column::Size), 0.0);
+    }
+    #[test]
+    fn toggle_and_menu_rules() {
+        let mut p = Preferences::default();
+        assert!(!p.toggle(Column::Git), "Git waits for its milestone");
+        assert!(!p.toggle(Column::Location));
+        let menu = p.menu_columns();
+        assert_eq!(menu.len(), 4);
+        for c in [Column::Name, Column::Type, Column::Size] {
+            assert!(p.toggle(c));
+        }
+        assert_eq!(
+            p.menu_columns(),
+            [
+                (Column::Name, false, true),
+                (Column::Modified, true, false),
+                (Column::Type, false, true),
+                (Column::Size, false, true),
+            ]
+        );
+        assert!(!p.toggle(Column::Modified));
+        // Name hidden: the filler takes the spare space.
+        let l = p.layout(1000.0, 96, 28.0);
+        assert_eq!(l.total, 200.0);
+        p.search_results = true;
+        assert!(p.layout(1000.0, 96, 28.0).shows(Column::Location));
+    }
+    #[test]
+    fn settings_parsing_drops_garbage_and_rounds_like_csharp() {
+        assert_eq!(parse_order(""), Column::DEFAULT_ORDER);
+        let order = parse_order(" Git ,x,,Git,Name");
+        assert_eq!(order[..3], [Column::Git, Column::Name, Column::CloudStatus]);
+        assert_eq!(
+            parse_widths("Size=94.5;Type=95.5;Location=300;Name=NaN;Git=-3;Bad;Name=inf;=4"),
+            [(Column::Size, 94.0), (Column::Type, 96.0)]
+        );
+        let mut settings = Settings::default();
+        settings.set_object_string(SETTINGS_OBJECT, KEY_WIDTHS, "Name=20;Size=10");
+        settings.set_object_bool(SETTINGS_OBJECT, "NameColumnVisible", false);
+        settings.set_object_bool(SETTINGS_OBJECT, "DateColumnVisible", false);
+        settings.set_object_bool(SETTINGS_OBJECT, "TypeColumnVisible", false);
+        settings.set_object_bool(SETTINGS_OBJECT, "SizeColumnVisible", false);
+        let p = Preferences::load(&settings);
+        assert_eq!(p.width(Column::Name), Some(140.0));
+        assert_eq!(p.width(Column::Size), Some(50.0));
+        assert!(p.is_visible(Column::Name), "no visible column forces Name");
+        let mut out = Settings::default();
+        p.save(&mut out);
+        assert_eq!(Preferences::load(&out), p);
+        assert!(out
+            .object_string(SETTINGS_OBJECT, KEY_WIDTHS)
+            .unwrap()
+            .starts_with("Name=140;"));
     }
 }

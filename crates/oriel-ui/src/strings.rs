@@ -1,11 +1,13 @@
 //! One UI string table (English + Simplified Chinese); callers choose the user UI
 //! language once at window creation. Full localization is M9.
 pub struct Strings {
-    pub headers: [&'static str; 4],
+    /// Details column headers, indexed by `views::details::columns::Column`.
+    pub headers: [&'static str; 8],
     pub folder: &'static str,
     pub file: &'static str,
     pub loading: &'static str,
     pub empty: &'static str,
+    pub filter_empty: &'static str,
     pub view_details: &'static str,
     pub navigation: [&'static str; 4],
     pub retry: &'static str,
@@ -13,11 +15,21 @@ pub struct Strings {
 }
 pub const EN: Strings = Strings {
     retry: "Retry",
-    headers: ["Name", "Date modified", "Type", "Size"],
+    headers: [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size",
+        "Location",
+        "Status",
+        "Tags",
+        "Git",
+    ],
     folder: "File folder",
     file: "File",
     loading: "Loading…",
     empty: "This folder is empty",
+    filter_empty: "No items match the filter",
     view_details: "Details",
     navigation: [
         "Back (Alt+Left Arrow)",
@@ -29,11 +41,21 @@ pub const EN: Strings = Strings {
 };
 pub const ZH: Strings = Strings {
     retry: "重试",
-    headers: ["名称", "修改日期", "类型", "大小"],
+    headers: [
+        "名称",
+        "修改日期",
+        "类型",
+        "大小",
+        "位置",
+        "状态",
+        "标签",
+        "Git",
+    ],
     folder: "文件夹",
     file: "文件",
     loading: "正在加载…",
     empty: "此文件夹为空",
+    filter_empty: "没有与筛选条件匹配的项目",
     view_details: "详细信息",
     navigation: [
         "后退 (Alt+向左键)",
@@ -163,6 +185,72 @@ impl Strings {
                 "Smaller",
                 "Larger",
             ]
+        }
+    }
+    /// Group labels (03 §8): 7 date buckets, 7 size buckets, Folder, Unknown.
+    pub fn groups(&self) -> [&'static str; 16] {
+        if self.zh {
+            [
+                "今天",
+                "昨天",
+                "本周早些时候",
+                "上周",
+                "本月早些时候",
+                "上个月",
+                "很久以前",
+                "文件夹",
+                "空 (0 B)",
+                "极小 (< 16 KB)",
+                "小 (< 1 MB)",
+                "中等 (< 128 MB)",
+                "大 (< 1 GB)",
+                "超大 (> 1 GB)",
+                "文件夹",
+                "未知",
+            ]
+        } else {
+            [
+                "Today",
+                "Yesterday",
+                "Earlier this week",
+                "Last week",
+                "Earlier this month",
+                "Last month",
+                "A long time ago",
+                "Folders",
+                "Empty (0 B)",
+                "Tiny (< 16 KB)",
+                "Small (< 1 MB)",
+                "Medium (< 128 MB)",
+                "Large (< 1 GB)",
+                "Huge (> 1 GB)",
+                "Folder",
+                "Unknown",
+            ]
+        }
+    }
+    /// Group-by menu rows: None, Name, Type, Date modified, Size.
+    pub fn group_by(&self) -> [&'static str; 5] {
+        if self.zh {
+            ["无", "名称", "类型", "修改日期", "大小"]
+        } else {
+            ["None", "Name", "Type", "Date modified", "Size"]
+        }
+    }
+    /// Ctrl+Shift+F in Miller (03 §3.4 / 90: not available there).
+    pub fn filter_unavailable(&self) -> &'static str {
+        if self.zh {
+            "过滤栏在 Miller 列视图中不可用"
+        } else {
+            "The filter bar is not available in Miller columns"
+        }
+    }
+    /// Details header menu group titles: (show columns, group by).
+    pub fn header_menu(&self) -> [&'static str; 2] {
+        if self.zh {
+            ["显示列", "分组依据"]
+        } else {
+            ["Show columns", "Group by"]
         }
     }
     pub fn view_button(&self) -> &'static str {

@@ -18,7 +18,9 @@
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [],
+  "children": [
+    "11-13-m3-5-details"
+  ],
   "parent": null,
   "relatedFiles": [],
   "notes": "",

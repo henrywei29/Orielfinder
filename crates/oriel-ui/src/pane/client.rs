@@ -50,7 +50,15 @@ impl Pane {
         keys: usize,
         double: bool,
     ) -> Option<bool> {
-        if double && (self.menu.is_open() || !self.view().in_body(point.x as f32, point.y as f32)) {
+        let (x, y) = (point.x as f32, point.y as f32);
+        if double && !self.menu.is_open() && self.views.mode == crate::views::ViewMode::Details {
+            if let Some(column) = self.views.details.divider_hit(x, y) {
+                self.views.details.request_autofit(column);
+                ctx.changed(true);
+                return Some(false);
+            }
+        }
+        if double && (self.menu.is_open() || !self.view().in_body(x, y)) {
             return None;
         }
         Some(self.press(ctx, point, keys, double))
@@ -115,6 +123,24 @@ impl Pane {
                 return true;
             }
         }
+        if hit == Some(ctx.ui.content) {
+            let (x, y) = (point.x as f32, point.y as f32);
+            let tree = match self.views.mode {
+                crate::views::ViewMode::Details => {
+                    self.views.details.tree_button_at(&self.model, x, y)
+                }
+                crate::views::ViewMode::List => self.views.list.tree_button_at(&self.model, x, y),
+                _ => None,
+            };
+            if let Some(id) = tree {
+                // The expand button never selects, drags or double-click opens.
+                self.toggle_tree(ctx, id);
+                return false;
+            }
+            if self.views.details.clear_tree_error() | self.views.list.clear_tree_error() {
+                ctx.changed(true);
+            }
+        }
         let model = &mut self.model;
         let down = self
             .views
@@ -162,6 +188,19 @@ impl Pane {
                     .panel
                     .hit_retry(point.x as f32 / scale, point.y as f32 / scale)
         };
+        if self.views.mode == crate::views::ViewMode::Details {
+            let header = self
+                .views
+                .details
+                .header_release(point.x as f32, point.y as f32);
+            if let Some(column) = header.sort {
+                self.sort_by(ctx, column);
+            }
+            if header.handled {
+                self.persist_columns(ctx);
+                ctx.changed(true);
+            }
+        }
         self.views.active_mut().release();
         let activated = ctx.ui.input.release(hit);
         ctx.changed(dirty);
@@ -177,7 +216,43 @@ impl Pane {
         let crumb = self.address.pressed.take().is_some();
         self.model.panel.pressed = false;
         self.views.active_mut().release();
+        self.persist_columns(ctx);
         ctx.changed(dirty || crumb);
+    }
+    /// Right button released in the client: the Details header opens its menu
+    /// (03 §5.5). Returns false when the click was elsewhere (default handling).
+    pub(crate) fn right_up(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
+        let (x, y) = (point.x as f32, point.y as f32);
+        if self.views.mode != crate::views::ViewMode::Details
+            || !self.views.details.header_contains(x, y)
+        {
+            return false;
+        }
+        self.finish_marquee(ctx);
+        self.hide_tooltip(ctx);
+        let scale = ctx.g.dpi().max(96.0) / 96.0;
+        let client = ctx
+            .ui
+            .rects
+            .get(ctx.ui.content)
+            .zip(ctx.ui.rects.get(ctx.ui.status))
+            .map_or([x / scale, y / scale], |(content, status)| {
+                [content.right as f32 / scale, status.bottom as f32 / scale]
+            });
+        let (columns, group) = {
+            let shared = self.views.details.prefs().borrow();
+            (shared.prefs.menu_columns(), shared.prefs.group_by)
+        };
+        self.menu
+            .open_header([x / scale, y / scale], client, &columns, group);
+        ctx.changed(true);
+        true
+    }
+    /// Writes the shared Details column preferences into settings when they changed.
+    pub(crate) fn persist_columns(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.views.details.take_prefs_dirty() {
+            self.views.details.prefs().borrow().prefs.save(ctx.settings);
+        }
     }
     pub(crate) fn set_active(&mut self, ctx: &mut PaneContext<'_>, active: bool) {
         if !active {
@@ -242,6 +317,7 @@ impl Pane {
                     }
                 }
                 Command::ViewMenu => self.toggle_menu(ctx),
+                Command::ToggleFilterBar => self.toggle_filter_bar(ctx),
                 _ => {}
             }
         }

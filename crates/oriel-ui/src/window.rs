@@ -7,6 +7,7 @@ pub use crate::pane::browse;
 pub use crash::install as install_crash_hooks;
 mod client;
 mod diagnostics;
+mod filter;
 mod forwarding;
 mod gpu_start;
 mod host;
@@ -94,6 +95,8 @@ struct App {
     pane: Pane,
     text: Option<TextEngine>,
     edit: Option<edit::EditHost>,
+    /// Filter bar EDIT (03 §3.4), created on first use.
+    filter_edit: Option<edit::EditHost>,
     initial_path: Vec<u16>,
     pending_path: Option<Vec<u16>>,
     pending_activate: bool,
@@ -549,6 +552,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.with_pane(|p, ctx| p.poll_watch(ctx)));
             return LRESULT(0);
         }
+        filter::WM_FILTER_SYNC => return filter::sync(),
+        filter::WM_FILTER_KEY => return filter::key(wp),
+        WM_COMMAND if filter::is_change(wp) => return filter::changed(),
+        WM_TIMER if wp.0 == crate::pane::filter_bar::TIMER_FILTER => return filter::apply(),
+        WM_TIMER if wp.0 == crate::pane::filter_bar::TIMER_FILTER_NOTICE => {
+            with_app(|a| a.with_pane(|p, ctx| p.filter_notice_tick(ctx)));
+            return LRESULT(0);
+        }
+        crate::pane::known::WM_KNOWN_FOLDERS => {
+            with_app(|a| a.with_pane(|p, ctx| p.known_folders_ready(ctx)));
+            return LRESULT(0);
+        }
+        crate::pane::tree_load::WM_TREE => {
+            with_app(|a| a.with_pane(|p, ctx| p.poll_tree(ctx)));
+            return LRESULT(0);
+        }
+        crate::pane::sizes::WM_FOLDER_SIZES => {
+            with_app(|a| a.with_pane(|p, ctx| p.poll_folder_sizes(ctx)));
+            return LRESULT(0);
+        }
         watch::WM_START_WATCH => {
             with_app(|a| a.with_pane(|p, ctx| p.start_watch(ctx)));
             return LRESULT(0);
@@ -579,6 +602,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_SETCURSOR if client::miller_cursor(hwnd, lp) => return LRESULT(1),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => return client::pointer_down(hwnd, msg, wp, lp),
         WM_LBUTTONUP => return client::pointer_up(hwnd, lp),
+        WM_RBUTTONUP => return client::right_up(hwnd, msg, wp, lp),
         WM_CAPTURECHANGED => return client::capture_changed(),
         WM_SETFOCUS => {
             set_active(true);

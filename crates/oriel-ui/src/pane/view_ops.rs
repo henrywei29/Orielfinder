@@ -41,9 +41,14 @@ impl Pane {
             self.model.thumbs.replan();
             self.views.miller.invalidate_asset_plans();
         }
+        if mode == ViewMode::MillerColumns {
+            // Miller has no filter bar (03 §3.4).
+            self.close_filter_bar(ctx);
+        }
         self.views.set_mode(mode);
         let order = self.sort.get(self.views.sort_slot());
         self.model.set_order(order);
+        self.apply_grouping();
         if self.in_miller() {
             let same = self
                 .views
@@ -59,6 +64,7 @@ impl Pane {
             self.miller.work.cancel();
             self.clear_miller_watchers();
         }
+        self.sync_tree_watchers(ctx);
         // List's `..` focus never carries over; the shared focus does.
         self.views.active_mut().selection_changed();
         self.layout(ctx);
@@ -94,8 +100,33 @@ impl Pane {
         let mode = self.views.mode.wheel_step(up);
         self.switch_view(ctx, mode, "wheel");
     }
+    /// Grouping applies to the Details view only (03 §8; List / Icon grouping
+    /// comes with the toolbar). Keeps selection and focus, scrolls the focus in.
+    pub(crate) fn apply_grouping(&mut self) {
+        let group = if self.views.mode == crate::views::ViewMode::Details {
+            self.views.details.prefs().borrow().prefs.group_by
+        } else {
+            crate::pane::group::GroupBy::None
+        };
+        let tree = matches!(
+            self.views.mode,
+            crate::views::ViewMode::Details | crate::views::ViewMode::List
+        );
+        if self.model.set_group_by(group) | self.model.set_tree_enabled(tree) {
+            self.ensure_focus_visible();
+        }
+    }
     /// Header click: the active view's sort slot only (fix of 91 #4).
     pub(crate) fn sort_by(&mut self, ctx: &mut PaneContext<'_>, column: SortColumn) {
+        if self.model.in_downloads() {
+            let mut order = self.model.effective_order();
+            crate::pane::model::toggle_sort(&mut order, column);
+            if self.model.set_downloads_order(order) {
+                self.ensure_focus_visible();
+            }
+            ctx.changed(true);
+            return;
+        }
         let order = self.sort.toggle(self.views.sort_slot(), column);
         if self.model.set_order(order) {
             self.sync_miller_options();
@@ -166,6 +197,33 @@ impl Pane {
             MenuAction::Density(density) => {
                 self.menu.close();
                 self.set_density(ctx, density);
+            }
+            MenuAction::Column(column) => {
+                self.menu.close();
+                let changed = {
+                    let shared = self.views.details.prefs();
+                    let mut shared = shared.borrow_mut();
+                    let changed = shared.prefs.toggle(column);
+                    shared.generation += u64::from(changed);
+                    changed
+                };
+                if changed {
+                    self.views.details.prefs().borrow().prefs.save(ctx.settings);
+                    self.layout(ctx);
+                }
+                ctx.changed(true);
+            }
+            MenuAction::GroupBy(group) => {
+                self.menu.close();
+                {
+                    let shared = self.views.details.prefs();
+                    let mut shared = shared.borrow_mut();
+                    shared.prefs.group_by = group;
+                    shared.generation += 1;
+                }
+                self.views.details.prefs().borrow().prefs.save(ctx.settings);
+                self.apply_grouping();
+                ctx.changed(true);
             }
             MenuAction::Zoom(step) => {
                 // Text size stays open so it can be stepped repeatedly.

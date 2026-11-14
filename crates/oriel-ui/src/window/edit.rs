@@ -21,8 +21,22 @@ pub(super) struct EditHost {
     font: HFONT,
     dpi: u32,
 }
+/// Subclass procedure of a hosted EDIT.
+pub(super) type SubclassProc =
+    unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usize) -> LRESULT;
 impl EditHost {
     pub fn create(parent: HWND, rect: Rect, dpi: u32, text: &[u16]) -> Result<Self> {
+        Self::create_child(parent, rect, dpi, text, 101, subclass)
+    }
+    /// An EDIT child with its own control id and subclass (the filter bar uses 102).
+    pub fn create_child(
+        parent: HWND,
+        rect: Rect,
+        dpi: u32,
+        text: &[u16],
+        id: usize,
+        proc: SubclassProc,
+    ) -> Result<Self> {
         // SAFETY: UI-owned parent; text is NUL-terminated for this synchronous call.
         let hwnd = unsafe {
             CreateWindowExW(
@@ -35,13 +49,13 @@ impl EditHost {
                 (rect.right - rect.left).max(0),
                 (rect.bottom - rect.top).max(0),
                 parent,
-                HMENU(101usize as *mut _),
+                HMENU(id as *mut _),
                 GetModuleHandleW(None)?,
                 None,
             )?
         };
         // SAFETY: install exactly once on our own child; app delay-loads comctl32.
-        if !unsafe { SetWindowSubclass(hwnd, Some(subclass), 1, 0) }.as_bool() {
+        if !unsafe { SetWindowSubclass(hwnd, Some(proc), 1, 0) }.as_bool() {
             // SAFETY: child creation failed before publication; normal destruction.
             unsafe {
                 let _ = DestroyWindow(hwnd);

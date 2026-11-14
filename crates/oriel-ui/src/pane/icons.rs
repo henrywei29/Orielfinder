@@ -143,6 +143,20 @@ impl IconStore {
         visible: Range<usize>,
         folder: &Path,
     ) -> Option<Vec<IconRequest>> {
+        self.plan_resolved(
+            &|id| Some((entries.get(id as usize)?, folder)),
+            view,
+            visible,
+        )
+    }
+    /// `plan` where `entry` resolves a row identity to its entry and parent
+    /// folder (inline tree rows live in other folders than the listing).
+    pub fn plan_resolved<'a>(
+        &mut self,
+        entry: &dyn Fn(u32) -> Option<(&'a Entry, &'a Path)>,
+        view: &[u32],
+        visible: Range<usize>,
+    ) -> Option<Vec<IconRequest>> {
         let end = visible.end.min(view.len());
         let start = visible.start.min(end);
         let before = start.saturating_sub(PREFETCH_ROWS)..start;
@@ -165,7 +179,7 @@ impl IconStore {
             }
         };
         for (position, priority) in positions {
-            let Some(entry) = view.get(position).and_then(|&id| entries.get(id as usize)) else {
+            let Some((entry, folder)) = view.get(position).and_then(|&id| entry(id)) else {
                 continue;
             };
             let id = view[position];

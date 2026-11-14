@@ -15,6 +15,7 @@ pub mod placeholder;
 pub mod scroll;
 #[doc(hidden)]
 pub mod testing;
+mod tree;
 
 use crate::pane::{model::FolderModel, selection::Move};
 pub use oriel_core::view_mode::{Metrics, ViewMode};

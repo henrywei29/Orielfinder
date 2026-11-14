@@ -198,18 +198,23 @@ impl Pane {
         } else {
             [icons::PREFETCH_ROWS; 2]
         };
-        let path = &self.navigation.current;
+        let path = self.navigation.current.as_path();
+        let tree = &self.model.tree;
         let batch = self
             .model
             .thumbs
             .plan(&self.model.indices, visible, prefetch, |id| {
-                let e = listing.entries.get(id as usize)?;
+                let (e, folder) = if id >= crate::pane::tree::BASE {
+                    tree.entry(id)?
+                } else {
+                    (listing.entries.get(id as usize)?, path)
+                };
                 if e.is_dir() || !thumbs::supports_thumbnail_utf16(e.extension()) {
                     return None;
                 }
                 Some(ThumbRequest {
                     key: u64::from(id),
-                    path: path.join(std::ffi::OsString::from_wide(e.name())),
+                    path: folder.join(std::ffi::OsString::from_wide(e.name())),
                     file_size: e.size,
                     modified: e.modified,
                     attributes: e.attributes,

@@ -143,15 +143,20 @@ pub fn sort_entries(entries: &mut [Entry], order: SortOrder) -> Result<(), FsErr
 /// Allocation-free comparison of keyed entries for Name/Modified/Size. For Type,
 /// use `compare_entries_by_type_keys` with precomputed locale description keys.
 pub fn compare_entries(a: &Entry, b: &Entry, order: SortOrder) -> Ordering {
-    b.is_dir().cmp(&a.is_dir()).then_with(|| {
-        let primary = match order.column {
-            SortColumn::Name => name_order(a, b),
-            SortColumn::Modified => a.modified.cmp(&b.modified),
-            SortColumn::Size => a.size.cmp(&b.size),
-            SortColumn::Type => Ordering::Equal,
-        };
-        directed(primary, order.direction).then_with(|| name_order(a, b))
-    })
+    b.is_dir()
+        .cmp(&a.is_dir())
+        .then_with(|| compare_entries_mixed(a, b, order))
+}
+/// `compare_entries` without folders first (the Downloads rule, 03 §7.1: folders
+/// and files mixed). Type compares only the folder flag here.
+pub fn compare_entries_mixed(a: &Entry, b: &Entry, order: SortOrder) -> Ordering {
+    let primary = match order.column {
+        SortColumn::Name => name_order(a, b),
+        SortColumn::Modified => a.modified.cmp(&b.modified),
+        SortColumn::Size => a.size.cmp(&b.size),
+        SortColumn::Type => Ordering::Equal,
+    };
+    directed(primary, order.direction).then_with(|| name_order(a, b))
 }
 
 pub fn compare_entries_by_type_keys(

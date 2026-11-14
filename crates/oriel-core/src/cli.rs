@@ -10,6 +10,9 @@ pub struct TestHook {
     pub no_watch: bool,
     /// Opens the nav bar view menu after the first listing (screenshots).
     pub open_menu: bool,
+    /// Expands every top-level folder of the first listing in Details (inline
+    /// tree benchmarks / screenshots); a scroll bench waits for the children.
+    pub expand_all: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -76,6 +79,8 @@ impl Cli {
                             hook.no_watch = true;
                         } else if action == "open_menu" {
                             hook.open_menu = true;
+                        } else if action == "expand_all" {
+                            hook.expand_all = true;
                         } else {
                             return Err("unknown test hook action".into());
                         }

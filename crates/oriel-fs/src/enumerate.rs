@@ -133,7 +133,7 @@ pub fn count_children(
     Ok(scan(path, show_hidden, cancel, |_, _| count += 1)?.then_some(count))
 }
 
-fn scan(
+pub(crate) fn scan(
     path: &Path,
     show_hidden: bool,
     cancel: &CancellationToken,

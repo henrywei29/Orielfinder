@@ -14,7 +14,8 @@ pub struct Panel {
     pub error: Option<ErrorKind>,
     pub loading: bool,
     pub phase: f32,
-    shown: Option<(Page, [u32; 4], bool)>,
+    pub filter_empty: bool,
+    shown: Option<(Page, [u32; 4], bool, bool)>,
     rect: [f32; 4],
     text: Option<TextLayout>,
     icon: Option<TextLayout>,
@@ -23,6 +24,13 @@ pub struct Panel {
     pub pressed: bool,
 }
 impl Panel {
+    pub fn empty_message(&self, strings: &Strings) -> &'static str {
+        if self.filter_empty {
+            strings.filter_empty
+        } else {
+            strings.empty
+        }
+    }
     pub fn page(&self, count: usize) -> Page {
         page(self.loading, self.error, count)
     }
@@ -35,7 +43,7 @@ impl Panel {
         icons_ready: bool,
     ) -> windows::core::Result<()> {
         let page = self.page(count);
-        let key = (page, rect.map(f32::to_bits), icons_ready);
+        let key = (page, rect.map(f32::to_bits), icons_ready, self.filter_empty);
         if self.shown == Some(key) {
             return Ok(());
         }
@@ -46,7 +54,7 @@ impl Panel {
         let width = (rect[2] - rect[0] - 24.0).clamp(1.0, 360.0);
         let text = match page {
             Page::Rows => None,
-            Page::Empty => Some(strings.empty),
+            Page::Empty => Some(self.empty_message(strings)),
             Page::Loading => Some(strings.loading),
             Page::Error(kind) => Some(strings.folder_error(kind)),
         };
@@ -100,7 +108,7 @@ impl Panel {
         self.draw_at(frame, focus, [0.0, 0.0]);
     }
     pub(crate) fn draw_at(&self, frame: &Frame<'_>, focus: bool, offset: [f32; 2]) {
-        let Some((page, _, _)) = self.shown else {
+        let Some((page, _, _, _)) = self.shown else {
             return;
         };
         if page == Page::Rows {

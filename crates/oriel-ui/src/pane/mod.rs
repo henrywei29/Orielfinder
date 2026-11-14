@@ -5,8 +5,12 @@ pub mod breadcrumb;
 pub mod browse;
 mod client;
 pub mod double_click;
+pub mod filter;
+pub(crate) mod filter_bar;
 pub mod format;
+pub mod group;
 pub mod icons;
+pub mod known;
 mod list_input;
 pub(crate) mod marquee;
 pub mod menu;
@@ -17,11 +21,14 @@ pub(crate) mod navigate;
 pub mod navigation;
 pub mod selection;
 pub mod shell;
+pub(crate) mod sizes;
 pub mod state;
 pub mod status;
 pub(crate) mod thumb_bench;
 pub mod thumbs;
 pub(crate) mod thumbs_service;
+pub mod tree;
+pub(crate) mod tree_load;
 pub mod typeahead;
 pub mod types;
 mod view_ops;
@@ -81,6 +88,9 @@ pub(crate) struct Pane {
     pub(crate) decimal: String,
     pub(crate) shell: shell::Shell,
     pub(crate) thumbs: thumbs_service::Thumbs,
+    pub(crate) sizes: sizes::Sizes,
+    pub(crate) filter_bar: filter_bar::FilterBar,
+    pub(crate) tree_loads: tree_load::TreeLoads,
     pub(crate) status: crate::pane::status::StatusBar,
     pub(crate) first_list_frame: bool,
     pub(crate) bench: Option<Bench>,
@@ -129,6 +139,10 @@ impl Pane {
             prefs.mode = mode;
         }
         let mut views = Views::new(prefs.mode, strings);
+        views.details =
+            crate::views::details::Details::with_prefs(crate::views::details::columns::shared(
+                crate::views::details::columns::Preferences::load(settings),
+            ));
         views.miller.configure(settings);
         views
             .list
@@ -136,9 +150,27 @@ impl Pane {
                 settings.number_value(oriel_core::view_mode::KEY_LIST_COLUMN_WIDTH),
             ));
         model.order = sort.get(views.sort_slot());
+        if views.mode == oriel_core::view_mode::ViewMode::Details {
+            let group = views.details.prefs().borrow().prefs.group_by;
+            model.set_group_by(group);
+        }
+        model.set_tree_enabled(matches!(
+            views.mode,
+            oriel_core::view_mode::ViewMode::Details | oriel_core::view_mode::ViewMode::List
+        ));
         model.show_hidden = settings.bool_value("showHiddenFiles").unwrap_or(false);
         model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
         let shell = shell::Shell::new(window_slot.clone());
+        {
+            let window = window_slot.clone();
+            known::prefetch(move || {
+                let raw = window.load(std::sync::atomic::Ordering::Acquire);
+                if raw != 0 {
+                    // Payload-free wake; a window created later reads the result directly.
+                    let _ = platform::post(HWND(raw as *mut _), known::WM_KNOWN_FOLDERS);
+                }
+            });
+        }
         let mut address = address::AddressBar::default();
         address.view_label = format!(
             "{}: {}",
@@ -170,6 +202,9 @@ impl Pane {
             separator: browse::separator(),
             decimal: browse::decimal(),
             shell,
+            sizes: sizes::Sizes::new(window_slot.clone()),
+            filter_bar: Default::default(),
+            tree_loads: tree_load::TreeLoads::new(window_slot.clone()),
             thumbs: thumbs_service::Thumbs::new(window_slot),
             status: Default::default(),
             first_list_frame: false,
@@ -189,6 +224,8 @@ impl Pane {
     pub(crate) fn layout(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(r) = ctx.ui.rects.get(ctx.ui.content) {
             let rect = [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32];
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            let rect = self.filter_layout(ctx.hwnd, rect, scale);
             let (model, metrics) = (&self.model, self.metrics);
             self.views
                 .active_mut()
@@ -210,6 +247,7 @@ impl Pane {
         self.views
             .active()
             .draw(&self.model, frame, list_focus, ui.input.active);
+        self.draw_filter_bar(frame);
         self.draw_marquee(frame, frame.dpi_scale());
         self.status.draw(frame);
         self.menu.draw(frame);
@@ -275,6 +313,7 @@ impl Pane {
             let _ = service.wait_stopped(Duration::ZERO);
         }
         let thumb_ms = thumb_start.elapsed().as_secs_f64() * 1000.0;
+        self.sizes.shutdown();
         let icon_start = std::time::Instant::now();
         if let Some(service) = self.shell.take_service() {
             let _ = service.shutdown(Duration::from_millis(50));

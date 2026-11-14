@@ -1,48 +1,116 @@
 use super::{
-    columns::Columns,
+    columns::{self, Column, Layout, Shared, COUNT},
     format,
+    header::HeaderDrag,
     scroll::{self, Axis, Bar},
 };
 use crate::pane::{model::FolderModel, selection::Move, state::Page};
 use crate::views::{Item, Metrics, PointerDown, View};
-use oriel_fs::{SortColumn, SortDirection};
+use oriel_fs::Entry;
 use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 use std::collections::HashMap;
 
-struct CachedRow {
-    position: usize,
-    cells: [Option<TextLayout>; 4],
+pub(super) struct CachedRow {
+    pub(super) position: usize,
+    pub(super) cells: [Option<TextLayout>; COUNT],
+    /// Expand button state: None = no button (file / tree off), Some(expanded).
+    chevron: Option<bool>,
+    depth: u8,
 }
 #[derive(Clone, Copy)]
 struct Drag {
     horizontal: bool,
     grab: f32,
 }
-const SORT_COLUMNS: [SortColumn; 4] = [
-    SortColumn::Name,
-    SortColumn::Modified,
-    SortColumn::Type,
-    SortColumn::Size,
-];
+/// A display row: a group header or a model position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Header(usize),
+    Item(usize),
+}
+/// Name cell (03 §5.1): [tree indent | 20 DIP expand button | icon | name].
+/// Secondary cells pad 6 DIP on both sides.
+pub(super) const TREE_BUTTON: f32 = 20.0;
+const ICON_OFFSET: f32 = 4.0;
+const TEXT_OFFSET: f32 = 28.0;
+pub(super) const CELL_PAD: f32 = 6.0;
+/// Name text start (DIP) for a tree level.
+pub(super) fn name_inset(depth: u8) -> f32 {
+    f32::from(depth) * crate::pane::tree::INDENT + TREE_BUTTON + TEXT_OFFSET
+}
+fn indent(depth: u8) -> f32 {
+    f32::from(depth) * crate::pane::tree::INDENT
+}
 
-/// Details view (03 §5): sortable header + one row per item, both scroll axes.
+/// The text one cell shows (shared by row shaping and divider autofit).
+pub(super) fn cell_text(
+    model: &FolderModel,
+    id: u32,
+    entry: &Entry,
+    column: Column,
+    date: &dyn Fn(u64) -> String,
+    separator: &str,
+) -> Vec<u16> {
+    match column {
+        Column::Name => entry.display_name(model.show_file_extensions()).to_vec(),
+        Column::Modified => date(entry.modified).encode_utf16().collect(),
+        Column::Type => model
+            .types
+            .name(entry, model.strings)
+            .encode_utf16()
+            .collect(),
+        Column::Size if entry.is_dir() => model
+            .folder_sizes
+            .get(&id)
+            .map(|s| s.1.encode_utf16().collect())
+            .unwrap_or_default(),
+        Column::Size => format::size(entry.size, false, separator)
+            .encode_utf16()
+            .collect(),
+        // Location (search results), CloudStatus, ColorTag and Git have no data yet.
+        _ => Vec::new(),
+    }
+}
+
+/// Details view (03 §5): header (sort, resize, autofit, reorder) + one row per
+/// item, both scroll axes. Column preferences are shared by every instance.
 pub struct Details {
     pub x: Axis,
     pub y: Axis,
     pub rect: [f32; 4],
-    pub columns: Columns,
-    body: [f32; 4],
-    dpi: u32,
-    metrics: Metrics,
-    cache: HashMap<u32, CachedRow>,
-    headers: Vec<TextLayout>,
+    /// Physical layout of the visible columns (`Layout::row_height` = row pitch).
+    pub columns: Layout,
+    pub(super) body: [f32; 4],
+    pub(super) dpi: u32,
+    pub(super) metrics: Metrics,
+    pub(super) cache: HashMap<u32, CachedRow>,
+    pub(super) headers: Vec<(Column, TextLayout)>,
     message_layout: Option<TextLayout>,
     pub hover: Option<u32>,
     drag: Option<Drag>,
     pub bars: Vec<Bar>,
     pub layouts_created: usize,
-    seen: [u64; 3],
-    count: usize,
+    seen: [u64; 4],
+    /// Display rows: items plus one header row per group (03 §8).
+    pub(super) count: usize,
+    /// Group spans of the model order: first item position and header row.
+    group_starts: Vec<usize>,
+    group_rows: Vec<usize>,
+    group_layouts: Vec<Option<TextLayout>>,
+    /// Expand button glyphs: collapsed (▶) and expanded (▼).
+    chevrons: Option<[TextLayout; 2]>,
+    /// Failed expansion message shown under the folder's button (03 §9).
+    tree_error: Option<(u32, String, Option<TextLayout>)>,
+    pub(super) prefs: Shared,
+    prefs_seen: u64,
+    /// Preferences changed and must be written to settings (drag end, menu, autofit).
+    pub(super) prefs_dirty: bool,
+    pub(super) header_drag: Option<HeaderDrag>,
+    /// Divider under the pointer (drawn at full opacity).
+    pub(super) divider_hover: Option<Column>,
+    /// Header clicks are ignored until then (500 ms after a header drag).
+    pub(super) suppress_click: Option<std::time::Instant>,
+    pub(super) autofit: Option<Column>,
 }
 impl Default for Details {
     fn default() -> Self {
@@ -51,12 +119,16 @@ impl Default for Details {
 }
 impl Details {
     pub fn new() -> Self {
+        Self::with_prefs(columns::shared(Default::default()))
+    }
+    /// A Details view over the process-wide column preferences.
+    pub fn with_prefs(prefs: Shared) -> Self {
         Self {
             x: Axis::default(),
             y: Axis::default(),
             rect: [0.0; 4],
             body: [0.0; 4],
-            columns: Columns::new(0.0, 96, [200.0, 150.0, 100.0]),
+            columns: Layout::default(),
             dpi: 96,
             metrics: Metrics::default(),
             cache: HashMap::new(),
@@ -66,15 +138,61 @@ impl Details {
             drag: None,
             bars: Vec::new(),
             layouts_created: 0,
-            seen: [0; 3],
+            seen: [0; 4],
             count: 0,
+            group_starts: Vec::new(),
+            group_rows: Vec::new(),
+            group_layouts: Vec::new(),
+            chevrons: None,
+            tree_error: None,
+            prefs,
+            prefs_seen: 0,
+            prefs_dirty: false,
+            header_drag: None,
+            divider_hover: None,
+            suppress_click: None,
+            autofit: None,
         }
+    }
+    pub fn prefs(&self) -> &Shared {
+        &self.prefs
+    }
+    /// Takes the "write the column preferences to settings" flag.
+    pub fn take_prefs_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.prefs_dirty)
     }
     /// Drops cached text (DPI, column width, data, sort or format changed).
     pub fn invalidate_text(&mut self) {
         self.cache.clear();
         self.headers.clear();
+        self.group_layouts.clear();
+        self.chevrons = None;
+        if let Some(error) = &mut self.tree_error {
+            error.2 = None;
+        }
         self.message_layout = None;
+    }
+    /// Shows why a folder could not be expanded, under its button, until the next
+    /// press / scroll / folder change.
+    pub fn show_tree_error(&mut self, id: u32, message: String) {
+        self.tree_error = Some((id, message, None));
+    }
+    pub fn clear_tree_error(&mut self) -> bool {
+        self.tree_error.take().is_some()
+    }
+    /// The expand button under a client point: the folder row's identity.
+    pub fn tree_button_at(&self, model: &FolderModel, x: f32, y: f32) -> Option<u32> {
+        if !model.tree_enabled() || !self.columns.shows(Column::Name) || !self.in_body(x, y) {
+            return None;
+        }
+        let position = self.position_at(y)?;
+        let id = *model.indices.get(position)?;
+        if !model.entry(id)?.is_dir() {
+            return None;
+        }
+        let s = self.scale();
+        let left = self.column_left(Column::Name) + indent(model.depth(position)) * s;
+        (x >= left && x < left + TREE_BUTTON * s).then_some(id)
     }
     /// Applies model changes: new folder → reset scroll / hover; text → drop cache.
     /// Returns true when layout must be recomputed.
@@ -83,8 +201,11 @@ impl Details {
             model.listing_generation,
             model.text_generation,
             model.types_generation,
+            model.size_generation,
         ];
-        if seen == self.seen && self.count == model.indices.len() {
+        let prefs = self.prefs.borrow().generation;
+        let count = model.indices.len() + model.groups.len();
+        if seen == self.seen && self.count == count && prefs == self.prefs_seen {
             return false;
         }
         if seen[0] != self.seen[0] {
@@ -92,28 +213,66 @@ impl Details {
             self.y.jump(0.0, 0.0);
             self.hover = None;
             self.drag = None;
+            self.tree_error = None;
         }
         if seen[1] != self.seen[1] {
             self.invalidate_text();
             self.hover = None;
-        } else if seen[2] != self.seen[2] {
-            for row in self.cache.values_mut() {
-                row.cells[2] = None;
+        } else {
+            for (i, column) in [(2, Column::Type), (3, Column::Size)] {
+                if seen[i] != self.seen[i] {
+                    for row in self.cache.values_mut() {
+                        row.cells[column.index()] = None;
+                    }
+                }
             }
         }
         self.seen = seen;
-        self.count = model.indices.len();
+        self.prefs_seen = prefs;
+        self.count = count;
+        self.group_starts = model.groups.iter().map(|g| g.start).collect();
+        self.group_rows = model
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| g.start + i)
+            .collect();
         true
     }
-    fn sync(&mut self, model: &FolderModel) {
+    pub(super) fn sync(&mut self, model: &FolderModel) {
         if self.catch_up(model) {
-            self.relayout(model.indices.len());
+            self.relayout(self.count);
         }
     }
-    fn relayout(&mut self, count: usize) {
+    /// Display row of a model position (group headers shift items down).
+    pub fn row_of(&self, position: usize) -> usize {
+        position + self.group_starts.partition_point(|&s| s <= position)
+    }
+    /// What a display row shows.
+    pub fn row_kind(&self, row: usize) -> RowKind {
+        let g = self.group_rows.partition_point(|&r| r <= row);
+        if g > 0 && self.group_rows[g - 1] == row {
+            RowKind::Header(g - 1)
+        } else {
+            RowKind::Item(row - g)
+        }
+    }
+    /// Visible display rows.
+    fn visible_rows(&self) -> std::ops::Range<usize> {
+        scroll::visible_range(
+            self.y.position,
+            self.height(),
+            self.columns.row_height,
+            self.count,
+        )
+    }
+    pub(super) fn scale(&self) -> f32 {
+        self.dpi.max(96) as f32 / 96.0
+    }
+    pub(super) fn relayout(&mut self, count: usize) {
         let rect = self.rect;
         let dpi = self.dpi;
-        let scale = dpi.max(96) as f32 / 96.0;
+        let scale = self.scale();
         let w = (rect[2] - rect[0]).max(0.0);
         let h = (rect[3] - rect[1]).max(0.0);
         let bar = (14.0 * scale).round();
@@ -121,21 +280,38 @@ impl Details {
         let content = count as f32 * row;
         let mut vertical = false;
         let mut horizontal = false;
-        // Monotone fixed point: one scrollbar may require the other.
-        for _ in 0..3 {
+        let columns = {
+            let shared = self.prefs.borrow();
+            // Monotone fixed point: one scrollbar may require the other.
+            for _ in 0..3 {
+                let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
+                horizontal |= shared.prefs.layout(width, dpi, self.metrics.row).total > width;
+                let height = (h - row - if horizontal { bar } else { 0.0 }).max(0.0);
+                vertical |= content > height;
+            }
             let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
-            horizontal |= Columns::with_row(width, dpi, [200.0, 150.0, 100.0], self.metrics.row)
-                .total
-                > width;
-            let height = (h - row - if horizontal { bar } else { 0.0 }).max(0.0);
-            vertical |= content > height;
-        }
+            shared.prefs.layout(width, dpi, self.metrics.row)
+        };
         let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
-        let columns = Columns::with_row(width, dpi, [200.0, 150.0, 100.0], self.metrics.row);
-        if self.columns.widths != columns.widths || self.columns.row_height != columns.row_height {
+        if self.columns.row_height != columns.row_height || self.columns.visible != columns.visible
+        {
             self.invalidate_text();
+        } else {
+            // Only the columns whose width changed re-shape (a divider drag
+            // touches one column per frame).
+            for c in Column::ALL {
+                if self.columns.width(c) != columns.width(c) {
+                    for row in self.cache.values_mut() {
+                        row.cells[c.index()] = None;
+                    }
+                    self.headers.clear();
+                }
+            }
         }
         self.columns = columns;
+        if (self.body[2] - self.body[0]) != width {
+            self.group_layouts.clear();
+        }
         self.body = [
             rect[0],
             (rect[1] + row).min(rect[3]),
@@ -155,13 +331,13 @@ impl Details {
     pub fn max_y(&self) -> f32 {
         self.max_y_for(self.count)
     }
-    fn width(&self) -> f32 {
+    pub(super) fn width(&self) -> f32 {
         (self.body[2] - self.body[0]).max(0.0)
     }
     pub fn height(&self) -> f32 {
         (self.body[3] - self.body[1]).max(0.0)
     }
-    fn update_bars(&mut self, count: usize) {
+    pub(super) fn update_bars(&mut self, count: usize) {
         self.bars.clear();
         let minimum = 24.0 * self.dpi as f32 / 96.0;
         if self.max_y_for(count) > 0.0 {
@@ -188,11 +364,19 @@ impl Details {
     fn row_index(&self, y: f32) -> usize {
         ((y - self.body[1] + self.y.position) / self.columns.row_height).floor() as usize
     }
+    /// Model position under a client y (None on a group header or past the end).
+    fn position_at(&self, y: f32) -> Option<usize> {
+        let row = self.row_index(y);
+        match self.row_kind(row) {
+            RowKind::Item(p) if row < self.count => Some(p),
+            _ => None,
+        }
+    }
     pub fn row_at(&self, model: &FolderModel, x: f32, y: f32) -> Option<u32> {
         if !self.in_body(x, y) {
             return None;
         }
-        model.indices.get(self.row_index(y)).copied()
+        model.indices.get(self.position_at(y)?).copied()
     }
     pub fn horizontal_key(&mut self, right: bool) {
         let max = self.max_x();
@@ -207,6 +391,44 @@ impl Details {
         );
         self.update_bars(self.count);
     }
+    /// Left edge of a column on screen (physical px).
+    pub(super) fn column_left(&self, column: Column) -> f32 {
+        self.rect[0] + self.columns.start(column) - self.x.position
+    }
+    fn draw_tree_error(&self, model: &FolderModel, frame: &Frame<'_>) {
+        let Some((id, _, Some(text))) = &self.tree_error else {
+            return;
+        };
+        let Some(position) = model.position(*id) else {
+            return;
+        };
+        let s = self.scale();
+        let top = self.body[1] + (self.row_of(position) + 1) as f32 * self.columns.row_height
+            - self.y.position;
+        let left = self.column_left(Column::Name) + indent(model.depth(position)) * s;
+        crate::views::tree::draw_error(frame, text, left / s, top / s);
+    }
+    /// Group header row (03 §8): layer-2 background, "name (count)" in the header
+    /// style; it does not scroll horizontally.
+    fn draw_group_header(&self, frame: &Frame<'_>, group: usize, top: f32) {
+        let scale = self.scale();
+        let dip = |r: [f32; 4]| r.map(|v| v / scale);
+        let bottom = top + self.columns.row_height;
+        frame.fill(dip([self.body[0], top, self.body[2], bottom]), 0xF4F6F9);
+        if let Some(Some(text)) = self.group_layouts.get(group) {
+            frame.text_layout(
+                text,
+                dip([
+                    self.body[0] + CELL_PAD * scale,
+                    top + 2.0 * scale,
+                    self.body[2] - CELL_PAD * scale,
+                    bottom,
+                ]),
+                0x62626A,
+                1.0,
+            );
+        }
+    }
 }
 
 impl View for Details {
@@ -218,7 +440,7 @@ impl View for Details {
     }
     fn cell_rect(&self, m: &FolderModel, p: usize) -> Option<[f32; 4]> {
         (p < m.indices.len()).then(|| {
-            let top = p as f32 * self.columns.row_height;
+            let top = self.row_of(p) as f32 * self.columns.row_height;
             [0.0, top, self.columns.total, top + self.columns.row_height]
         })
     }
@@ -228,9 +450,11 @@ impl View for Details {
         if r[2] <= 0.0 || r[0] >= self.columns.total {
             return out;
         }
-        for p in axis_range(r[1], r[3], 0.0, self.columns.row_height, m.indices.len()) {
-            if let Some(cell) = self.cell_rect(m, p) {
-                out.visit(p, cell, r);
+        for row in axis_range(r[1], r[3], 0.0, self.columns.row_height, self.count) {
+            if let RowKind::Item(p) = self.row_kind(row) {
+                if let Some(cell) = self.cell_rect(m, p) {
+                    out.visit(p, cell, r);
+                }
             }
         }
         out
@@ -239,20 +463,33 @@ impl View for Details {
         let Some(id) = self.row_at(m, x, y) else {
             return false;
         };
+        if !self.columns.shows(Column::Name) {
+            return false;
+        }
         let s = self.dpi as f32 / 96.0;
-        let p = self.row_index(y);
-        let top = self.body[1] + p as f32 * self.columns.row_height - self.y.position;
-        let left = self.rect[0] + self.columns.starts[0] - self.x.position;
+        let row = self.row_index(y);
+        let depth = self.position_at(y).map_or(0, |p| m.depth(p));
+        let top = self.body[1] + row as f32 * self.columns.row_height - self.y.position;
+        let left = self.column_left(Column::Name);
         let px = crate::views::image::small_icon_dip(self.metrics) * s;
         let iy = (top + (self.columns.row_height - px) * 0.5).round();
-        if scroll::contains([left + 8.0 * s, iy, left + 8.0 * s + px, iy + px], x, y) {
+        let ix = left + (indent(depth) + TREE_BUTTON + ICON_OFFSET) * s;
+        if scroll::contains([ix, iy, ix + px, iy + px], x, y) {
             return true;
         }
-        let Some(text) = self.cache.get(&id).and_then(|c| c.cells[0].as_ref()) else {
+        let Some(text) = self
+            .cache
+            .get(&id)
+            .and_then(|c| c.cells[Column::Name.index()].as_ref())
+        else {
             return false;
         };
-        let mut r = crate::views::marquee::translated(text.bounds(), [left + 32.0 * s, top], s);
-        r[2] = r[2].min(left + self.columns.widths[0] - 6.0 * s);
+        let mut r = crate::views::marquee::translated(
+            text.bounds(),
+            [left + name_inset(depth) * s, top],
+            s,
+        );
+        r[2] = r[2].min(left + self.columns.width(Column::Name) - CELL_PAD * s);
         scroll::contains(r, x, y)
     }
     fn layout(&mut self, model: &FolderModel, rect: [f32; 4], dpi: u32, metrics: Metrics) {
@@ -263,22 +500,29 @@ impl View for Details {
         self.dpi = dpi;
         self.metrics = metrics;
         self.catch_up(model);
-        self.relayout(model.indices.len());
+        self.relayout(self.count);
     }
     fn refresh(&mut self, model: &FolderModel) {
         self.catch_up(model);
-        self.relayout(model.indices.len());
+        self.relayout(self.count);
     }
     fn body(&self) -> [f32; 4] {
         self.body
     }
     fn visible_range(&self, model: &FolderModel) -> std::ops::Range<usize> {
-        scroll::visible_range(
-            self.y.position,
-            self.height(),
-            self.columns.row_height,
-            model.indices.len(),
-        )
+        let rows = self.visible_rows();
+        if rows.is_empty() {
+            return 0..0;
+        }
+        let start = match self.row_kind(rows.start) {
+            RowKind::Header(g) => self.group_starts[g],
+            RowKind::Item(p) => p,
+        };
+        let end = match self.row_kind(rows.end - 1) {
+            RowKind::Header(g) => self.group_starts[g],
+            RowKind::Item(p) => p + 1,
+        };
+        start.min(model.indices.len())..end.clamp(start, model.indices.len())
     }
     fn wheel(&mut self, model: &FolderModel, delta: i16, horizontal: bool, lines: u32, now: f64) {
         self.sync(model);
@@ -323,8 +567,8 @@ impl View for Details {
                 self.y.position,
                 self.height(),
                 self.columns.row_height,
-                index,
-                model.indices.len(),
+                self.row_of(index),
+                self.count,
             );
             self.y.jump(target, self.max_y());
             self.update_bars(self.count);
@@ -376,9 +620,14 @@ impl View for Details {
     }
     fn pointer_move(&mut self, model: &mut FolderModel, x: f32, y: f32) -> bool {
         self.sync(model);
-        let scale = self.dpi.max(96) as f32 / 96.0;
+        let scale = self.scale();
         let hover = model.panel.hit_retry(x / scale, y / scale);
         let changed = std::mem::replace(&mut model.panel.hovered, hover) != hover;
+        if self.header_drag.is_some() {
+            return self.header_move(x, y) | changed;
+        }
+        let divider = self.divider_hit(x, y);
+        let changed = changed | (std::mem::replace(&mut self.divider_hover, divider) != divider);
         if model.panel.page(model.indices.len()) != Page::Rows {
             return changed;
         }
@@ -401,15 +650,19 @@ impl View for Details {
             return true;
         }
         let hover = if scroll::contains(self.body, x, y) {
-            model.indices.get(self.row_index(y)).copied()
+            self.position_at(y)
+                .and_then(|p| model.indices.get(p).copied())
         } else {
             None
         };
-        std::mem::replace(&mut self.hover, hover) != hover
+        (std::mem::replace(&mut self.hover, hover) != hover) | changed
     }
     fn pointer_down(&mut self, model: &mut FolderModel, x: f32, y: f32) -> PointerDown {
         self.sync(model);
-        let scale = self.dpi.max(96) as f32 / 96.0;
+        let scale = self.scale();
+        if self.in_header(x, y) {
+            return self.header_press(x, y);
+        }
         if model.panel.page(model.indices.len()) != Page::Rows {
             model.panel.pressed = model.panel.hit_retry(x / scale, y / scale);
             return PointerDown {
@@ -444,21 +697,15 @@ impl View for Details {
             self.update_bars(self.count);
             return PointerDown::default();
         }
-        if y >= self.rect[1] && y < self.body[1] && x >= self.rect[0] && x < self.body[2] {
-            if let Some(index) = self.columns.hit(x - self.rect[0] + self.x.position) {
-                return PointerDown {
-                    capture: false,
-                    sort: Some(SORT_COLUMNS[index]),
-                };
-            }
-        }
         PointerDown::default()
     }
     fn release(&mut self) {
         self.drag = None;
+        // Capture lost mid header drag: a resize keeps its width, a reorder cancels.
+        self.header_cancel();
     }
     fn clear_hover(&mut self) -> bool {
-        self.hover.take().is_some()
+        self.hover.take().is_some() | self.divider_hover.take().is_some()
     }
     fn prepare(
         &mut self,
@@ -469,33 +716,31 @@ impl View for Details {
     ) -> windows::core::Result<()> {
         self.sync(model);
         self.layouts_created = 0;
+        if let Some(column) = self.autofit.take() {
+            self.apply_autofit(model, engine, date, separator, column)?;
+            self.sync(model);
+        }
         let scale = self.dpi as f32 / 96.0;
         let row = self.columns.row_height / scale;
+        let row_dip = row;
         // Zoom 0 keeps the formats' own sizes (no per-layout override).
         let zoomed = self.metrics.zoom != 0.0;
         let name_size = zoomed.then_some(self.metrics.item_font);
         let secondary_size = zoomed.then_some(self.metrics.secondary_font);
         if self.headers.is_empty() {
-            for (i, column) in SORT_COLUMNS.iter().enumerate() {
-                let suffix = if model.order.column != *column {
-                    ""
-                } else if model.order.direction == SortDirection::Ascending {
-                    " ▲"
-                } else {
-                    " ▼"
-                };
-                let text: Vec<_> = format!("{}{}", model.strings.headers[i], suffix)
-                    .encode_utf16()
-                    .collect();
-                self.headers.push(engine.layout(
-                    &text,
-                    self.columns.widths[i] / scale - 12.0,
-                    row,
-                    TextStyle::Header,
-                    false,
-                )?);
-                self.layouts_created += 1;
-            }
+            self.prepare_headers(model, engine, row)?;
+        }
+        if self.chevrons.is_none() && model.tree_enabled() {
+            let glyph = |c: u16| {
+                engine.layout_sized(&[c], TREE_BUTTON, row, TextStyle::Icon, false, Some(9.0))
+            };
+            self.chevrons = Some([glyph(0xE76C)?, glyph(0xE70D)?]);
+            self.layouts_created += 2;
+        }
+        if let Some((_, message, layout @ None)) = &mut self.tree_error {
+            let text: Vec<u16> = message.encode_utf16().collect();
+            *layout = Some(engine.layout_wrapped(&text, 340.0, 80.0, 12.0, 4, false)?);
+            self.layouts_created += 1;
         }
         if !model.message.is_empty() && self.message_layout.is_none() {
             self.message_layout = Some(engine.layout(
@@ -510,45 +755,60 @@ impl View for Details {
         let range = self.visible_range(model);
         let keep = range.start.saturating_sub(200)..range.end.saturating_add(200);
         self.cache.retain(|_, r| keep.contains(&r.position));
-        let Some(listing) = &model.listing else {
+        if model.listing.is_none() {
             return Ok(());
-        };
-        let show_extensions = model.show_file_extensions();
+        }
+        if self.group_layouts.len() != model.groups.len() {
+            self.group_layouts = vec![None; model.groups.len()];
+        }
+        for row in self.visible_rows() {
+            if let RowKind::Header(g) = self.row_kind(row) {
+                if self.group_layouts[g].is_none() {
+                    let text: Vec<u16> = model.groups[g].header().encode_utf16().collect();
+                    self.group_layouts[g] = Some(engine.layout(
+                        &text,
+                        (self.width() / scale - 2.0 * CELL_PAD).max(1.0),
+                        row_dip,
+                        TextStyle::Header,
+                        false,
+                    )?);
+                    self.layouts_created += 1;
+                }
+            }
+        }
+        let visible = self.columns.visible.clone();
         for position in range {
             let id = model.indices[position];
-            let entry = &listing.entries[id as usize];
+            let Some(entry) = model.entry(id) else {
+                continue;
+            };
+            let depth = model.depth(position);
             let cached = self.cache.entry(id).or_insert_with(|| CachedRow {
                 position,
                 cells: std::array::from_fn(|_| None),
+                chevron: (model.tree_enabled() && entry.is_dir()).then(|| model.is_expanded(id)),
+                depth,
             });
-            for i in 0..4 {
+            cached.position = position;
+            for &column in &visible {
+                let i = column.index();
                 if cached.cells[i].is_some() {
                     continue;
                 }
-                let text = match i {
-                    0 => entry.display_name(show_extensions).to_vec(),
-                    1 => date(entry.modified).encode_utf16().collect(),
-                    2 => model
-                        .types
-                        .name(entry, model.strings)
-                        .encode_utf16()
-                        .collect(),
-                    _ => format::size(entry.size, entry.is_dir(), separator)
-                        .encode_utf16()
-                        .collect(),
-                };
-                let inset = if i == 0 { 38.0 } else { 12.0 };
-                let (style, size) = if i == 0 {
+                let text = cell_text(model, id, entry, column, date, separator);
+                let name = column == Column::Name;
+                let inset = if name { name_inset(depth) } else { CELL_PAD } + CELL_PAD;
+                let (style, size) = if name {
                     (TextStyle::Name, name_size)
                 } else {
                     (TextStyle::Secondary, secondary_size)
                 };
                 cached.cells[i] = Some(engine.layout_sized(
                     &text,
-                    self.columns.widths[i] / scale - inset,
+                    self.columns.width(column) / scale - inset,
                     row,
                     style,
-                    i == 3,
+                    column == Column::Size,
                     size,
                 )?);
                 self.layouts_created += 1;
@@ -566,13 +826,24 @@ impl View for Details {
         let zebra = crate::theme::zebra_enabled();
         frame.fill(dip(self.rect), 0xFFFFFF);
         frame.clip(dip(self.body));
-        if let Some(listing) = model.listing.as_ref().filter(|_| rows) {
-            for position in self.visible_range(model) {
+        if model.listing.is_some() && rows {
+            let name = self.columns.shows(Column::Name);
+            for row in self.visible_rows() {
+                let top =
+                    (self.body[1] + row as f32 * self.columns.row_height - self.y.position).round();
+                let position = match self.row_kind(row) {
+                    RowKind::Item(p) if p < model.indices.len() => p,
+                    RowKind::Item(_) => continue,
+                    RowKind::Header(g) => {
+                        self.draw_group_header(frame, g, top);
+                        continue;
+                    }
+                };
                 let id = model.indices[position];
-                let entry = &listing.entries[id as usize];
-                let top = (self.body[1] + position as f32 * self.columns.row_height
-                    - self.y.position)
-                    .round();
+                let Some(entry) = model.entry(id) else {
+                    continue;
+                };
+                let depth = model.depth(position);
                 let mut bg = if zebra && position % 2 == 1 {
                     crate::theme::ZEBRA
                 } else {
@@ -593,10 +864,25 @@ impl View for Details {
                     ]),
                     bg,
                 );
-                let name_left = self.rect[0] + self.columns.starts[0] - self.x.position;
-                {
+                if name {
+                    let name_left = self.column_left(Column::Name) + indent(depth) * scale;
+                    if let (Some(Some(expanded)), Some(glyphs)) =
+                        (self.cache.get(&id).map(|r| r.chevron), &self.chevrons)
+                    {
+                        frame.text_layout(
+                            &glyphs[usize::from(expanded)],
+                            dip([
+                                name_left + 5.0 * scale,
+                                top,
+                                name_left + TREE_BUTTON * scale,
+                                top + self.columns.row_height,
+                            ]),
+                            0x62626A,
+                            1.0,
+                        );
+                    }
                     let px = crate::views::image::small_icon_dip(self.metrics) * scale;
-                    let x = (name_left + 8.0 * scale).round();
+                    let x = (name_left + (TREE_BUTTON + ICON_OFFSET) * scale).round();
                     let y = (top + (self.columns.row_height - px) * 0.5).round();
                     crate::views::image::draw_thumb_or_icon(
                         frame,
@@ -619,21 +905,26 @@ impl View for Details {
                     );
                 }
                 if let Some(row) = self.cache.get(&id) {
-                    for (i, cell) in row.cells.iter().enumerate() {
-                        let Some(cell) = cell else {
+                    for &column in &self.columns.visible {
+                        let Some(cell) = &row.cells[column.index()] else {
                             continue;
                         };
-                        let left = self.rect[0] + self.columns.starts[i] - self.x.position;
-                        let inset = if i == 0 { 32.0 } else { 6.0 } * scale;
+                        let left = self.column_left(column);
+                        let primary = column == Column::Name;
+                        let inset = if primary {
+                            name_inset(row.depth)
+                        } else {
+                            CELL_PAD
+                        } * scale;
                         frame.text_layout(
                             cell,
                             dip([
                                 left + inset,
                                 top,
-                                left + self.columns.widths[i] - 6.0 * scale,
+                                left + self.columns.width(column) - CELL_PAD * scale,
                                 top + self.columns.row_height,
                             ]),
-                            if i == 0 { 0x242428 } else { 0x62626A },
+                            if primary { 0x242428 } else { 0x62626A },
                             entry.opacity(),
                         );
                     }
@@ -652,38 +943,9 @@ impl View for Details {
             }
         }
         model.panel.draw(frame, focus);
+        self.draw_tree_error(model, frame);
         frame.unclip();
-        let header = [self.rect[0], self.rect[1], self.body[2], self.body[1]];
-        frame.fill(dip(header), 0xF4F6F9);
-        frame.clip(dip(header));
-        for (i, text) in self.headers.iter().enumerate() {
-            let left = self.rect[0] + self.columns.starts[i] - self.x.position;
-            frame.text_layout(
-                text,
-                dip([
-                    left + 6.0 * scale,
-                    self.rect[1],
-                    left + self.columns.widths[i] - 6.0 * scale,
-                    self.body[1],
-                ]),
-                0x62626A,
-                1.0,
-            );
-            if i > 0 {
-                frame.line(
-                    [
-                        (left - self.columns.gap * 0.5) / scale,
-                        self.rect[1] / scale + 4.0,
-                    ],
-                    [
-                        (left - self.columns.gap * 0.5) / scale,
-                        self.body[1] / scale - 4.0,
-                    ],
-                    0xDADAE0,
-                );
-            }
-        }
-        frame.unclip();
+        self.draw_header(frame);
         for bar in self.bars.iter().filter(|_| rows) {
             frame.fill(dip(bar.track), 0xF4F6F9);
             frame.fill(dip(bar.thumb), 0xA4A4AA);

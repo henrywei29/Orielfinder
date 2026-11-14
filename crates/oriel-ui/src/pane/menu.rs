@@ -1,7 +1,8 @@
-//! View drop-down of the nav bar (03 §1.1 view menu, 03 §15 density / text size):
-//! an in-window overlay in the D2D scene (no extra HWND), styled like the M2
-//! tooltip. Coordinates are DIP. Pure state + layout; actions are applied by the pane.
-use crate::{strings::Strings, theme};
+//! View drop-down of the nav bar (03 §1.1 view menu, 03 §15 density / text size)
+//! and the Details header menu (03 §5.5 show / hide columns): an in-window
+//! overlay in the D2D scene (no extra HWND), styled like the M2 tooltip.
+//! Coordinates are DIP. Pure state + layout; actions are applied by the pane.
+use crate::{pane::group::GroupBy, strings::Strings, theme, views::details::columns::Column};
 use oriel_core::view_mode::{Density, ViewMode};
 use oriel_render::{DisplayList, DrawCmd, Frame, TextEngine, TextLayout, TextStyle};
 
@@ -11,20 +12,37 @@ pub enum MenuAction {
     Density(Density),
     /// Text size step: −1 smaller, +1 larger (zoom level 0..5).
     Zoom(i8),
+    /// Details header menu: show / hide a column.
+    Column(Column),
+    /// Details header menu: group by (03 §8).
+    GroupBy(GroupBy),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Row {
     Action(MenuAction),
     /// Index into `Strings::menu()`.
     Header(usize),
+    /// Index into `Strings::header_menu()`.
+    Title(usize),
     Separator,
 }
 const WIDTH: f32 = 260.0;
+const HEADER_WIDTH: f32 = 220.0;
 const ACTION: f32 = 28.0;
 const HEADER: f32 = 24.0;
 const SEPARATOR: f32 = 9.0;
 const PAD: f32 = 4.0;
 
+fn row_height(row: Row) -> f32 {
+    match row {
+        Row::Action(_) => ACTION,
+        Row::Header(_) | Row::Title(_) => HEADER,
+        Row::Separator => SEPARATOR,
+    }
+}
+fn menu_height(rows: &[Row]) -> f32 {
+    rows.iter().map(|&r| row_height(r)).sum::<f32>() + 2.0 * PAD
+}
 fn rows() -> Vec<Row> {
     let mut rows: Vec<Row> = [
         ViewMode::MillerColumns,
@@ -69,7 +87,12 @@ pub struct MenuState {
 #[derive(Default)]
 pub struct ViewMenu {
     open: bool,
+    /// The Details header menu (03 §5.5) instead of the view drop-down.
+    header: bool,
     rows: Vec<(Row, [f32; 4])>,
+    /// Header menu rows: (checked, enabled), parallel to `rows`.
+    flags: Vec<(bool, bool)>,
+    width: f32,
     rect: [f32; 4],
     /// Hovered / keyboard-selected row (always an action row).
     pub hover: Option<usize>,
@@ -80,45 +103,82 @@ impl ViewMenu {
     pub fn is_open(&self) -> bool {
         self.open
     }
-    /// Opens under `anchor` (the view button, DIP), right-aligned, kept in `client`.
-    pub fn open(&mut self, anchor: [f32; 4], client: [f32; 2], state: MenuState) {
-        let rows = rows();
-        let height: f32 = rows
-            .iter()
-            .map(|r| match r {
-                Row::Action(_) => ACTION,
-                Row::Header(_) => HEADER,
-                Row::Separator => SEPARATOR,
-            })
-            .sum::<f32>()
-            + 2.0 * PAD;
-        let x = (anchor[2] - WIDTH).clamp(0.0, (client[0] - WIDTH).max(0.0));
-        let y = (anchor[3] + 4.0).min((client[1] - height).max(0.0));
-        self.rect = [x, y, x + WIDTH, y + height];
-        let mut top = y + PAD;
+    /// The open menu is the Details header menu.
+    pub fn is_header(&self) -> bool {
+        self.open && self.header
+    }
+    fn place(&mut self, rows: Vec<Row>, origin: [f32; 2]) {
+        let mut top = origin[1] + PAD;
+        let x = origin[0];
         self.rows = rows
             .into_iter()
             .map(|row| {
-                let h = match row {
-                    Row::Action(_) => ACTION,
-                    Row::Header(_) => HEADER,
-                    Row::Separator => SEPARATOR,
-                };
-                let r = [x + PAD, top, x + WIDTH - PAD, top + h];
+                let h = row_height(row);
+                let r = [x + PAD, top, x + self.width - PAD, top + h];
                 top += h;
                 (row, r)
             })
             .collect();
+        self.texts = None;
+        self.open = true;
+    }
+    /// Opens under `anchor` (the view button, DIP), right-aligned, kept in `client`.
+    pub fn open(&mut self, anchor: [f32; 4], client: [f32; 2], state: MenuState) {
+        let rows = rows();
+        self.header = false;
+        self.flags.clear();
+        self.width = WIDTH;
+        let height = menu_height(&rows);
+        let x = (anchor[2] - WIDTH).clamp(0.0, (client[0] - WIDTH).max(0.0));
+        let y = (anchor[3] + 4.0).min((client[1] - height).max(0.0));
+        self.rect = [x, y, x + WIDTH, y + height];
+        self.place(rows, [x, y]);
         self.hover = self
             .rows
             .iter()
             .position(|(row, _)| *row == Row::Action(MenuAction::View(state.mode)));
+        self.state = None;
         self.set_state(state);
-        self.open = true;
+    }
+    /// Details header menu at the pointer (DIP), kept inside `client`:
+    /// `columns` = (column, checked, enabled) from `Preferences::menu_columns`,
+    /// then the group-by choices with `group` checked.
+    pub fn open_header(
+        &mut self,
+        at: [f32; 2],
+        client: [f32; 2],
+        columns: &[(Column, bool, bool)],
+        group: GroupBy,
+    ) {
+        let mut rows = vec![Row::Title(0)];
+        self.flags = vec![(false, false)];
+        for &(column, checked, enabled) in columns {
+            rows.push(Row::Action(MenuAction::Column(column)));
+            self.flags.push((checked, enabled));
+        }
+        rows.push(Row::Separator);
+        rows.push(Row::Title(1));
+        self.flags.extend([(false, false), (false, false)]);
+        for g in GroupBy::ALL {
+            rows.push(Row::Action(MenuAction::GroupBy(g)));
+            self.flags.push((g == group, true));
+        }
+        self.header = true;
+        self.width = HEADER_WIDTH;
+        let height = menu_height(&rows);
+        let x = at[0].clamp(0.0, (client[0] - HEADER_WIDTH).max(0.0));
+        let y = at[1].clamp(0.0, (client[1] - height).max(0.0));
+        self.rect = [x, y, x + HEADER_WIDTH, y + height];
+        self.place(rows, [x, y]);
+        self.hover = None;
+        self.state = None;
     }
     pub fn close(&mut self) {
         self.open = false;
         self.hover = None;
+    }
+    fn enabled(&self, index: usize) -> bool {
+        matches!(self.rows[index].0, Row::Action(_)) && self.flags.get(index).is_none_or(|f| f.1)
     }
     /// Updates check marks / the text-size header (rebuilds texts on change).
     pub fn set_state(&mut self, state: MenuState) {
@@ -131,9 +191,10 @@ impl ViewMenu {
         self.rect
     }
     fn action_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.rows.iter().position(|(row, r)| {
-            matches!(row, Row::Action(_)) && x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
-        })
+        self.rows
+            .iter()
+            .position(|(_, r)| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
+            .filter(|&i| self.enabled(i))
     }
     /// Pointer hover; returns true when a repaint is needed.
     pub fn hover(&mut self, x: f32, y: f32) -> bool {
@@ -159,13 +220,7 @@ impl ViewMenu {
     }
     /// Keyboard: moves the highlight among action rows (Up / Down wrap, Home / End).
     pub fn step(&mut self, delta: i32) {
-        let actions: Vec<usize> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, (row, _))| matches!(row, Row::Action(_)))
-            .map(|(i, _)| i)
-            .collect();
+        let actions: Vec<usize> = (0..self.rows.len()).filter(|&i| self.enabled(i)).collect();
         if actions.is_empty() {
             return;
         }
@@ -192,13 +247,12 @@ impl ViewMenu {
         self.hover.map(|i| self.action(i))
     }
     pub fn prepare(&mut self, engine: &TextEngine, strings: &Strings) -> windows::core::Result<()> {
-        if !self.open || self.texts.is_some() {
+        if !self.open || self.texts.is_some() || (!self.header && self.state.is_none()) {
             return Ok(());
         }
-        let Some(state) = self.state else {
-            return Ok(());
-        };
+        let zoom = self.state.map_or(0.0, |s| s.zoom);
         let menu = strings.menu();
+        let titles = strings.header_menu();
         let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
         let mut labels = Vec::with_capacity(self.rows.len());
         let mut shortcuts = Vec::with_capacity(self.rows.len());
@@ -222,20 +276,29 @@ impl ViewMenu {
                     Some(if *step < 0 { menu[5] } else { menu[6] }.into()),
                     Some(if *step < 0 { "−" } else { "+" }),
                 ),
-                Row::Header(i) if *i == 4 => (
-                    Some(format!("{}  {}", menu[4], state.zoom.round() as i32)),
-                    None,
-                ),
+                Row::Action(MenuAction::Column(c)) => {
+                    (Some(strings.headers[c.index()].into()), None)
+                }
+                Row::Action(MenuAction::GroupBy(g)) => {
+                    let i = GroupBy::ALL.iter().position(|x| x == g).unwrap_or(0);
+                    (Some(strings.group_by()[i].into()), None)
+                }
+                Row::Header(i) if *i == 4 => {
+                    (Some(format!("{}  {}", menu[4], zoom.round() as i32)), None)
+                }
                 Row::Header(i) => (Some(menu[*i].into()), None),
+                Row::Title(i) => (Some(titles[*i].into()), None),
                 Row::Separator => (None, None),
             };
-            let style = if matches!(row, Row::Header(_)) {
+            let style = if matches!(row, Row::Header(_) | Row::Title(_)) {
                 TextStyle::Header
             } else {
                 TextStyle::Name
             };
             labels.push(match label {
-                Some(l) => Some(engine.layout(&wide(&l), WIDTH - 100.0, ACTION, style, false)?),
+                Some(l) => {
+                    Some(engine.layout(&wide(&l), self.width - 100.0, ACTION, style, false)?)
+                }
                 None => None,
             });
             shortcuts.push(match shortcut.filter(|s| !s.is_empty()) {
@@ -253,7 +316,11 @@ impl ViewMenu {
         });
         Ok(())
     }
-    fn checked(&self, row: Row) -> bool {
+    fn checked(&self, index: usize) -> bool {
+        let row = self.rows[index].0;
+        if self.header {
+            return self.flags.get(index).is_some_and(|f| f.0);
+        }
         let Some(state) = self.state else {
             return false;
         };
@@ -292,7 +359,7 @@ impl ViewMenu {
                 }
                 _ => {}
             }
-            if self.checked(*row) {
+            if self.checked(i) {
                 if let Some(check) = &texts.check {
                     frame.text_layout(
                         check,
@@ -302,14 +369,13 @@ impl ViewMenu {
                     );
                 }
             }
-            let left = if matches!(row, Row::Header(_)) {
-                r[0] + 8.0
-            } else {
-                r[0] + 30.0
-            };
+            let title = matches!(row, Row::Header(_) | Row::Title(_));
+            let left = if title { r[0] + 8.0 } else { r[0] + 30.0 };
             if let Some(label) = texts.labels.get(i).and_then(Option::as_ref) {
-                let color = if matches!(row, Row::Header(_)) {
+                let color = if title {
                     0x62626A
+                } else if !self.enabled(i) {
+                    0xA4A4AA
                 } else {
                     theme::TEXT
                 };

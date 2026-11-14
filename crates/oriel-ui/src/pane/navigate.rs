@@ -97,6 +97,7 @@ impl Pane {
                 error(ctx.diag, &format!("watcher refresh: {e}"));
             }
         }
+        self.invalidate_folder_sizes();
         self.request_refresh(ctx, true);
     }
     pub(crate) fn request_refresh(&mut self, ctx: &mut PaneContext<'_>, explicit: bool) {
@@ -194,8 +195,13 @@ impl Pane {
                 .miller
                 .take_current_model(&old_parent, &mut self.model);
         }
+        let downloads = super::known::downloads();
+        self.model.root = path.clone();
         if commit.kind == NavigationKind::Refresh && self.model.listing.is_some() {
+            self.model.set_downloads(&path, downloads);
             let report = self.model.sync_listing(listing, &old_parent, &path);
+            // Expanded folders stay expanded and reload (03 §9).
+            self.reload_tree(ctx);
             record(
                 ctx.diag,
                 "list_synced",
@@ -209,7 +215,10 @@ impl Pane {
             );
         } else {
             self.request_disk(ctx, path.clone());
+            self.sizes.cancel();
+            self.model.mark_downloads(&path, downloads);
             self.model.set_listing(listing);
+            self.reset_tree(ctx);
             let up = self.navigation.can_up();
             self.views.list.set_up(&self.model, up);
             if miller {
@@ -375,7 +384,36 @@ impl Pane {
             ctx.changed(true);
         }
     }
+    /// The known folders resolved after the first listing: apply the Downloads
+    /// rule to the folder on screen.
+    pub(crate) fn known_folders_ready(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.model.listing.is_some()
+            && self
+                .model
+                .set_downloads(&self.navigation.current, super::known::downloads())
+        {
+            self.ensure_focus_visible();
+            ctx.changed(true);
+        }
+    }
     pub(crate) fn open_row(&mut self, ctx: &mut PaneContext<'_>, id: u32) {
+        if id >= crate::pane::tree::BASE {
+            // Inline tree row (03 §9): its own folder, not the current one.
+            let target = self
+                .model
+                .entry(id)
+                .map(|e| (e.is_dir(), e.name_string()))
+                .zip(self.model.path_of(id));
+            if let Some(((folder, name), path)) = target {
+                if folder {
+                    self.request_folder(ctx, path, None);
+                } else {
+                    self.open_file(ctx, name, path);
+                    *ctx.dirty = true;
+                }
+            }
+            return;
+        }
         let target = self
             .model
             .listing

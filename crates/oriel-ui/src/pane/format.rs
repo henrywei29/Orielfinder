@@ -35,6 +35,24 @@ pub fn short_size(bytes: u64, decimal: &str) -> String {
     let tenths = (scaled * 10.0).round() as u64;
     format!("{}{decimal}{} {}", tenths / 10, tenths % 10, UNITS[unit])
 }
+/// Computed folder size (03 §5.6, spec 13): `0 B`, else 1024-based with at most
+/// two decimals (trailing zeros dropped), B / KB / MB / GB / TB.
+pub fn folder_size(bytes: u64, decimal: &str) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut unit = 0;
+    let mut scaled = bytes as f64;
+    while scaled >= 1024.0 && unit + 1 < UNITS.len() {
+        scaled /= 1024.0;
+        unit += 1;
+    }
+    let hundredths = (scaled * 100.0).round() as u64;
+    let (whole, fraction) = (hundredths / 100, hundredths % 100);
+    match fraction {
+        0 => format!("{whole} {}", UNITS[unit]),
+        f if f % 10 == 0 => format!("{whole}{decimal}{} {}", f / 10, UNITS[unit]),
+        f => format!("{whole}{decimal}{f:02} {}", UNITS[unit]),
+    }
+}
 pub fn date_parts(date: &str, time: &str) -> String {
     [date, time]
         .into_iter()

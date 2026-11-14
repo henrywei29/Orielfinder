@@ -20,6 +20,8 @@ pub enum Command {
     SwitchView(u8),
     /// Opens / closes the nav bar view drop-down.
     ViewMenu,
+    /// Ctrl+Shift+F (03 §11.2 `span.navigate.filterBar`, §3.4).
+    ToggleFilterBar,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct KeyChord {

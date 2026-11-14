@@ -159,6 +159,7 @@ fn run_window(
             pane: Pane::new(cli, &settings, load, window_slot.clone()),
             text: None,
             edit: None,
+            filter_edit: None,
             initial_path: initial_path.iter().copied().chain(Some(0)).collect(),
             pending_path: cli.folder.as_ref().map(|_| initial_path),
             pending_activate: false,

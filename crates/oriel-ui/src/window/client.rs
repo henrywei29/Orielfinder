@@ -59,10 +59,11 @@ pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
     }
     LRESULT(0)
 }
+/// Resize cursor over Miller grips and Details header dividers.
 pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
+    use crate::views::ViewMode::{Details, MillerColumns};
     if lp.0 as u16 != HTCLIENT as u16
-        || !with_app(|a| a.pane.views.mode == crate::views::ViewMode::MillerColumns)
-            .unwrap_or(false)
+        || !with_app(|a| matches!(a.pane.views.mode, MillerColumns | Details)).unwrap_or(false)
     {
         return false;
     }
@@ -74,11 +75,12 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
         return false;
     }
     let grip = with_app(|a| {
-        a.pane
-            .views
-            .miller
-            .grip_at([p.x as f32, p.y as f32])
-            .is_some()
+        let (x, y) = (p.x as f32, p.y as f32);
+        if a.pane.views.mode == Details {
+            a.pane.views.details.resize_cursor(x, y)
+        } else {
+            a.pane.views.miller.grip_at([x, y]).is_some()
+        }
     })
     .unwrap_or(false);
     if grip {
@@ -129,6 +131,15 @@ pub(super) fn pointer_up(hwnd: HWND, lp: LPARAM) -> LRESULT {
         execute(command);
     }
     LRESULT(0)
+}
+/// Right button up in the client: the Details header menu, else default handling
+/// (which posts WM_CONTEXTMENU as before).
+pub(super) fn right_up(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let point = screen_point(lp);
+    if with_app(|a| a.with_pane(|p, ctx| p.right_up(ctx, point))).unwrap_or(false) {
+        return LRESULT(0);
+    }
+    default_proc(hwnd, msg, wp, lp)
 }
 pub(super) fn capture_changed() -> LRESULT {
     with_app(|a| a.with_pane(|p, ctx| p.capture_changed(ctx)));

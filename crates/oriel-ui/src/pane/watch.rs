@@ -118,7 +118,7 @@ impl Watch {
         })?;
         Ok((serial, watcher))
     }
-    fn sync_extra(&mut self, paths: Vec<PathBuf>, diag: &SharedDiagnostics) {
+    pub(super) fn sync_extra(&mut self, paths: Vec<PathBuf>, diag: &SharedDiagnostics) {
         self.failed_extra.retain(|p| paths.contains(p));
         let obsolete: Vec<_> = self
             .extra
@@ -229,6 +229,12 @@ impl Pane {
                     .map(|(p, _)| p.clone())
                 {
                     match event {
+                        WatchEvent::Changes(_) | WatchEvent::Reload if !self.in_miller() => {
+                            // An expanded inline-tree folder changed (03 §9).
+                            if self.model.tree.is_expanded(&path) {
+                                self.reload_tree_folder(ctx, path);
+                            }
+                        }
                         WatchEvent::Changes(_) | WatchEvent::Reload => {
                             self.views.miller.refresh_column(&path);
                             self.miller.work.invalidate_counts();

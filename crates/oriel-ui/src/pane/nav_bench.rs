@@ -215,6 +215,22 @@ impl Pane {
         {
             self.toggle_menu(ctx);
         }
+        if self
+            .test_hook
+            .as_mut()
+            .is_some_and(|h| std::mem::take(&mut h.expand_all))
+        {
+            let folders: Vec<u32> = self
+                .model
+                .indices
+                .iter()
+                .copied()
+                .filter(|&id| self.model.entry(id).is_some_and(oriel_fs::Entry::is_dir))
+                .collect();
+            for id in folders {
+                self.toggle_tree(ctx, id);
+            }
+        }
         if let Some(hook) = &mut self.test_hook {
             if let Some(name) = hook.select.take() {
                 let wide: Vec<_> = name.encode_utf16().collect();

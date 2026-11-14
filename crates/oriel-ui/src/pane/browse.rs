@@ -125,6 +125,7 @@ impl Pane {
         // Planning and drawing must see the same current grid and clamped scroll
         // offset, including diff-sync after a directory shrinks substantially.
         self.views.active_mut().refresh(&self.model);
+        self.request_folder_sizes();
         self.prepare_miller(ctx);
         self.prepare_shell(ctx);
         self.prepare_thumbs(ctx);
@@ -137,6 +138,9 @@ impl Pane {
             {
                 error(ctx.diag, &format!("list text layout: {e}"));
                 return false;
+            }
+            if self.views.details.take_prefs_dirty() {
+                self.views.details.prefs().borrow().prefs.save(ctx.settings);
             }
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             let body = self.views.active().body().map(|v| v / scale);
@@ -152,6 +156,7 @@ impl Pane {
             if let Err(e) = self.menu.prepare(text, strings) {
                 error(ctx.diag, &format!("view menu: {e}"));
             }
+            self.prepare_filter_bar(text);
         }
         self.prepare_status(ctx);
         if !self.first_list_frame {
@@ -209,10 +214,27 @@ impl Pane {
             "gpu"
         };
         let mut completed = false;
+        if self.model.tree.loading() {
+            return;
+        }
+        let rows = (
+            self.model.indices.len(),
+            self.model.groups.len(),
+            self.model.depths.iter().filter(|&&d| d > 0).count(),
+        );
         if let Some(bench) = &mut self.bench {
             if !bench.started {
                 bench.started = true;
-                record(ctx.diag, "scroll_bench_started", &[("mode", mode)]);
+                record(
+                    ctx.diag,
+                    "scroll_bench_started",
+                    &[
+                        ("mode", mode),
+                        ("rows", &rows.0.to_string()),
+                        ("groups", &rows.1.to_string()),
+                        ("nested", &rows.2.to_string()),
+                    ],
+                );
             }
             if std::mem::take(&mut self.bench_frame) {
                 if let Some(report) = bench.sample(sample, start) {
