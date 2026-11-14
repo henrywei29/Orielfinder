@@ -70,6 +70,15 @@ impl Default for ThumbStore {
     }
 }
 impl ThumbStore {
+    pub fn invalidate_item(&mut self, id: u32) {
+        if let Some(slot) = self.slots.remove(&id) {
+            if let ThumbOutcome::Bitmap(b) = slot.outcome {
+                self.released.push(b.pixels);
+            }
+        }
+        self.generation += 1;
+        self.replan();
+    }
     /// New listing / diff-sync changes entry identities. Keep no result from the
     /// old identity space, including late results already in the UI channel.
     pub fn reset(&mut self) {

@@ -72,6 +72,7 @@ fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
         &settings,
         load,
         wake.window,
+        paths.action_log(),
     );
     pane.views.set_mode(ViewMode::Details);
     pane.model = FolderModel::new(&EN);

@@ -12,6 +12,7 @@ oriel-core.workspace = true
 oriel-render.workspace = true
 oriel-fs = { path = "../oriel-fs" }
 oriel-shell = { path = "../oriel-shell" }
+oriel-ops = { path = "../oriel-ops" }
 
 [dependencies.windows]
 workspace = true

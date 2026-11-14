@@ -20,6 +20,7 @@ pub(super) struct EditHost {
     pub hwnd: HWND,
     font: HFONT,
     dpi: u32,
+    font_dip: f32,
 }
 /// Subclass procedure of a hosted EDIT.
 pub(super) type SubclassProc =
@@ -37,13 +38,33 @@ impl EditHost {
         id: usize,
         proc: SubclassProc,
     ) -> Result<Self> {
+        Self::create_styled(
+            parent,
+            rect,
+            dpi,
+            text,
+            id,
+            proc,
+            (WINDOW_STYLE(ES_AUTOHSCROLL as u32), EDIT_FONT_DIP),
+        )
+    }
+    pub fn create_styled(
+        parent: HWND,
+        rect: Rect,
+        dpi: u32,
+        text: &[u16],
+        id: usize,
+        proc: SubclassProc,
+        appearance: (WINDOW_STYLE, f32),
+    ) -> Result<Self> {
+        let (style, font_dip) = appearance;
         // SAFETY: UI-owned parent; text is NUL-terminated for this synchronous call.
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 w!("EDIT"),
                 PCWSTR(text.as_ptr()),
-                WS_CHILD | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                WS_CHILD | WS_BORDER | style,
                 rect.left,
                 rect.top,
                 (rect.right - rect.left).max(0),
@@ -66,6 +87,7 @@ impl EditHost {
             hwnd,
             font: HFONT::default(),
             dpi: 0,
+            font_dip,
         };
         if let Err(error) = edit.set_font(dpi) {
             // SAFETY: unwind only the child this constructor owns, before font drop.
@@ -94,9 +116,16 @@ impl EditHost {
         }
         Ok(())
     }
+    pub fn update_sized(&mut self, rect: Rect, dpi: u32, font_dip: f32) -> Result<()> {
+        if self.font_dip != font_dip {
+            self.font_dip = font_dip;
+            self.dpi = 0;
+        }
+        self.update(rect, dpi)
+    }
     fn set_font(&mut self, dpi: u32) -> Result<()> {
         let mut desc = LOGFONTW {
-            lfHeight: -(EDIT_FONT_DIP * dpi.max(96) as f32 / 96.0).round() as i32,
+            lfHeight: -(self.font_dip * dpi.max(96) as f32 / 96.0).round() as i32,
             lfWeight: FW_NORMAL.0 as i32,
             ..Default::default()
         };

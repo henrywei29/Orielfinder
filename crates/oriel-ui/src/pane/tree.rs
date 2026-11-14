@@ -64,6 +64,44 @@ pub struct Tree {
     generation: u64,
 }
 impl Tree {
+    pub(crate) fn pending_paths(&self) -> Vec<PathBuf> {
+        self.nodes
+            .values()
+            .filter(|n| matches!(n.state, NodeState::Loading))
+            .map(|n| n.path.clone())
+            .collect()
+    }
+    pub(super) fn rename_item(&mut self, id: u32, name: &[u16]) -> Option<()> {
+        let (&base, k) = self.bases.range(..=id).next_back()?;
+        let node = self.nodes.get_mut(k)?;
+        let NodeState::Loaded { listing, .. } = &mut node.state else {
+            return None;
+        };
+        *listing = super::rename::renamed_listing(listing, (id - base) as usize, name)?;
+        self.generation += 1;
+        Some(())
+    }
+    /// Keeps loaded descendants and their identity ranges while changing keys.
+    pub fn relocate(&mut self, old: &Path, new: &Path) {
+        self.nodes = std::mem::take(&mut self.nodes)
+            .into_values()
+            .map(|mut n| {
+                if let Some(p) = super::rename::relocate(&n.path, old, new) {
+                    n.path = p;
+                }
+                (key(&n.path), n)
+            })
+            .collect();
+        self.bases = self
+            .nodes
+            .iter()
+            .filter_map(|(k, n)| match n.state {
+                NodeState::Loaded { base, .. } => Some((base, k.clone())),
+                _ => None,
+            })
+            .collect();
+        self.generation += 1;
+    }
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }

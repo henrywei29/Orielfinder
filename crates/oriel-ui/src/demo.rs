@@ -150,6 +150,7 @@ impl Demo {
             ("Alt+Left", Command::Back),
             ("Alt+Right", Command::Forward),
             ("F5", Command::Refresh),
+            ("F2", Command::Rename),
             ("Tab", Command::Tab(false)),
             ("Shift+Tab", Command::Tab(true)),
             ("F6", Command::CycleRegion(false)),

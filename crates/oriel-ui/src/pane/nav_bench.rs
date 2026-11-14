@@ -253,6 +253,37 @@ impl Pane {
                 );
             }
         }
+        if self
+            .test_hook
+            .as_ref()
+            .is_some_and(|h| h.rename || h.action_log)
+        {
+            // Dev smoke runs: act after startup focus / EDIT creation / the
+            // deferred startup path settled (that navigation closes the page).
+            platform::set_timer(ctx.hwnd, super::TIMER_TEST_RENAME, 800);
+        }
+    }
+}
+impl Pane {
+    /// `--test-hook rename` / `action_log` timer: open the log page, or focus the
+    /// list (the window may not be foreground in automated runs) and press F2.
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn test_rename_tick(&mut self, ctx: &mut PaneContext<'_>) {
+        platform::kill_timer(ctx.hwnd, super::TIMER_TEST_RENAME);
+        let Some(hook) = self.test_hook.as_mut() else {
+            return;
+        };
+        let (rename, log) = (
+            std::mem::take(&mut hook.rename),
+            std::mem::take(&mut hook.action_log),
+        );
+        if log {
+            self.open_action_log(ctx);
+        }
+        if rename {
+            ctx.ui.input.focus(&ctx.ui.tree, Some(ctx.ui.content), true);
+            self.begin_rename(ctx);
+        }
     }
 }
 #[cfg(test)]

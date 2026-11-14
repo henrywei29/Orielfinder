@@ -125,6 +125,7 @@ impl Pane {
         // Planning and drawing must see the same current grid and clamped scroll
         // offset, including diff-sync after a directory shrinks substantially.
         self.views.active_mut().refresh(&self.model);
+        self.prepare_rename(ctx);
         self.request_folder_sizes();
         self.prepare_miller(ctx);
         self.prepare_shell(ctx);
@@ -157,6 +158,9 @@ impl Pane {
                 error(ctx.diag, &format!("view menu: {e}"));
             }
             self.prepare_filter_bar(text);
+            if let Err(e) = self.log_page.prepare(text, strings) {
+                error(ctx.diag, &format!("action log page: {e}"));
+            }
         }
         self.prepare_status(ctx);
         if !self.first_list_frame {
@@ -355,9 +359,16 @@ impl Pane {
         ctrl: bool,
         point: Option<POINT>,
     ) {
+        self.finish_rename(ctx, false, false);
         if self.menu.is_open() {
             self.menu.close();
             *ctx.dirty = true;
+        }
+        if self.log_page.open {
+            if !ctrl && !horizontal {
+                self.log_page_wheel(ctx, delta);
+            }
+            return;
         }
         if ctrl && !horizontal {
             // Ctrl+wheel steps the view mode (03 §15.3), one step per message.

@@ -432,6 +432,26 @@ impl Details {
 }
 
 impl View for Details {
+    fn rename_box(&self, model: &FolderModel, id: u32) -> Option<crate::views::RenameBox> {
+        let p = model.position(id)?;
+        let s = self.scale();
+        let top = self.body[1] + self.row_of(p) as f32 * self.columns.row_height - self.y.position;
+        let x = self.body[0] + self.columns.start(Column::Name) - self.x.position;
+        let right = (x + self.columns.width(Column::Name)).min(self.body[2]);
+        let left = x + name_inset(model.depth(p)) * s;
+        let (left, right) = if self.columns.shows(Column::Name) && right > left.max(self.body[0]) {
+            (left, right)
+        } else {
+            (self.body[0], self.body[2])
+        };
+        crate::views::RenameBox::clipped(
+            [left, top, right, top + self.columns.row_height],
+            self.body,
+            self.metrics.item_font,
+            6.0 * s,
+            false,
+        )
+    }
     fn marquee_enabled(&self) -> bool {
         true
     }

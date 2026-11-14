@@ -41,6 +41,7 @@ mod round4_tests {
             &Settings::default(),
             load,
             wake.window,
+            std::env::temp_dir().join("oriel-unused-rename-log.json"),
         )
     }
     fn listing() -> Arc<oriel_fs::FolderListing> {

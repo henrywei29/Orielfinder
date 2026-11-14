@@ -16,6 +16,8 @@ pub enum MenuAction {
     Column(Column),
     /// Details header menu: group by (03 §8).
     GroupBy(GroupBy),
+    /// Opens the Action Log page (04 §操作日志视图; before tabs, M3.6).
+    ActionLog,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Row {
@@ -67,6 +69,8 @@ fn rows() -> Vec<Row> {
     rows.push(Row::Header(4));
     rows.push(Row::Action(MenuAction::Zoom(-1)));
     rows.push(Row::Action(MenuAction::Zoom(1)));
+    rows.push(Row::Separator);
+    rows.push(Row::Action(MenuAction::ActionLog));
     rows
 }
 
@@ -279,6 +283,7 @@ impl ViewMenu {
                 Row::Action(MenuAction::Column(c)) => {
                     (Some(strings.headers[c.index()].into()), None)
                 }
+                Row::Action(MenuAction::ActionLog) => (Some(strings.log_title().into()), None),
                 Row::Action(MenuAction::GroupBy(g)) => {
                     let i = GroupBy::ALL.iter().position(|x| x == g).unwrap_or(0);
                     (Some(strings.group_by()[i].into()), None)

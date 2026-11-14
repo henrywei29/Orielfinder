@@ -21,6 +21,15 @@ impl Pane {
             }
         }
         self.navigation_hover(ctx, hit, point);
+        if self.log_page.open {
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            let dirty = ctx.ui.input.hover(hit)
+                | self
+                    .log_page
+                    .set_hover(point.x as f32 / scale, point.y as f32 / scale);
+            ctx.changed(dirty);
+            return !std::mem::replace(&mut self.tracking_client, true);
+        }
         let model = &mut self.model;
         let dirty = ctx.ui.input.hover(hit)
             | self
@@ -40,7 +49,8 @@ impl Pane {
         self.model.panel.hovered = false;
         let dirty = ctx.ui.input.hover(None)
             | self.views.active_mut().clear_hover()
-            | self.menu.hover(-1.0, -1.0);
+            | self.menu.hover(-1.0, -1.0)
+            | self.log_page.hover.take().is_some();
         ctx.changed(dirty);
     }
     pub(crate) fn pointer_down(
@@ -51,7 +61,11 @@ impl Pane {
         double: bool,
     ) -> Option<bool> {
         let (x, y) = (point.x as f32, point.y as f32);
-        if double && !self.menu.is_open() && self.views.mode == crate::views::ViewMode::Details {
+        if double
+            && !self.menu.is_open()
+            && !self.log_page.open
+            && self.views.mode == crate::views::ViewMode::Details
+        {
             if let Some(column) = self.views.details.divider_hit(x, y) {
                 self.views.details.request_autofit(column);
                 ctx.changed(true);
@@ -105,6 +119,15 @@ impl Pane {
             }
         }
         let dirty = ctx.ui.input.press(&ctx.ui.tree, hit);
+        if self.log_page.open && (hit == Some(ctx.ui.content) || hit == Some(ctx.ui.status)) {
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            ctx.ui
+                .input
+                .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+            self.log_page_press(ctx, point.x as f32 / scale, point.y as f32 / scale);
+            ctx.changed(dirty);
+            return false;
+        }
         if self.in_miller() && hit == Some(ctx.ui.content) {
             let p = [point.x as f32, point.y as f32];
             if self.miller_grip_press(ctx, p, keys & 8 != 0, double) {
@@ -223,7 +246,8 @@ impl Pane {
     /// (03 §5.5). Returns false when the click was elsewhere (default handling).
     pub(crate) fn right_up(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
         let (x, y) = (point.x as f32, point.y as f32);
-        if self.views.mode != crate::views::ViewMode::Details
+        if self.log_page.open
+            || self.views.mode != crate::views::ViewMode::Details
             || !self.views.details.header_contains(x, y)
         {
             return false;
@@ -296,7 +320,11 @@ impl Pane {
                     d.error(&format!("command log: {e}"));
                 }
             }
+            if self.log_page_command(ctx, command) {
+                return;
+            }
             match command {
+                Command::OpenActionLog => self.open_action_log(ctx),
                 Command::NavigatePath(input) => {
                     record(ctx.diag, "navigate_requested", &[]);
                     let _ = self.navigate_input(ctx, input);
@@ -309,6 +337,7 @@ impl Pane {
                 }
                 Command::Up => self.navigate_parent(ctx),
                 Command::Refresh => self.refresh(ctx),
+                Command::Rename => self.begin_rename(ctx),
                 Command::ToggleHidden => self.toggle_hidden(ctx),
                 Command::ToggleExtensions => self.toggle_extensions(ctx),
                 Command::SwitchView(digit) => {

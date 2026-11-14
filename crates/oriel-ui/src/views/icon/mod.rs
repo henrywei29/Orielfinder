@@ -159,6 +159,35 @@ impl Icon {
     }
 }
 impl View for Icon {
+    fn rename_box(&self, m: &FolderModel, id: u32) -> Option<crate::views::RenameBox> {
+        let p = m.position(id)?;
+        let r = self.item_rect(p);
+        let (_, t) = self.template();
+        let s = self.scale();
+        let large = matches!(self.mode, ViewMode::IconLarge | ViewMode::IconExtraLarge);
+        let font = if self.mode == ViewMode::IconExtraLarge {
+            14.0 + self.metrics.zoom
+        } else {
+            self.metrics.item_font
+        };
+        let mut rect = crate::views::marquee::translated(t, [r[0], r[1]], s);
+        if !large {
+            let h = (font + 6.0) * s;
+            rect[1] += ((rect[3] - rect[1] - h) * 0.5).max(0.0);
+            rect[3] = rect[1] + h;
+        }
+        crate::views::RenameBox::clipped(
+            rect,
+            self.body,
+            font,
+            if self.mode == ViewMode::IconExtraLarge {
+                8.0 * s
+            } else {
+                4.0 * s
+            },
+            large,
+        )
+    }
     fn marquee_enabled(&self) -> bool {
         true
     }

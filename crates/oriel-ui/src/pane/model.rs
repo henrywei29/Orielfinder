@@ -200,6 +200,40 @@ pub struct FolderModel {
     pub listing_generation: u64,
 }
 impl FolderModel {
+    /// Changes one entry without changing its identity, directory metadata or
+    /// computed folder size. A selection made after commit takes precedence.
+    pub fn rename_item(
+        &mut self,
+        id: u32,
+        name: &str,
+        committed: Option<&Selection>,
+    ) -> Option<()> {
+        let old_path = self.path_of(id)?;
+        let old_extension = self.entry(id)?.extension().to_vec();
+        let name: Vec<u16> = name.encode_utf16().collect();
+        let new_path = old_path.parent()?.join(os_name(&name));
+        let select = committed.is_some_and(|s| s == &self.selection);
+        if id >= super::tree::BASE {
+            self.tree.rename_item(id, &name)?;
+        } else {
+            self.listing = Some(super::rename::renamed_listing(
+                self.listing.as_ref()?,
+                id as usize,
+                &name,
+            )?);
+        }
+        self.tree.relocate(&old_path, &new_path);
+        if self.entry(id)?.extension() != old_extension {
+            self.icons.invalidate_item(id);
+            self.thumbs.invalidate_item(id);
+            self.types_generation += 1;
+        }
+        self.resort();
+        if select && self.position(id).is_some() {
+            self.selection.click(&self.indices, id, false, false);
+        }
+        Some(())
+    }
     pub fn new(strings: &'static Strings) -> Self {
         Self {
             panel: Default::default(),
@@ -430,6 +464,10 @@ impl FolderModel {
                         self.selection.selected.iter().map(|&i| remap(i)).collect();
                     self.selection.focus = self.selection.focus.map(remap);
                     self.selection.anchor = self.selection.anchor.map(remap);
+                    self.folder_sizes = std::mem::take(&mut self.folder_sizes)
+                        .into_iter()
+                        .map(|(id, size)| (remap(id), size))
+                        .collect();
                 }
                 self.resort();
                 true
@@ -605,7 +643,13 @@ impl FolderModel {
                 added += 1;
             }
         }
-        let remap = |id: u32| map.get(id as usize).copied().flatten();
+        let tree = &self.tree;
+        let remap = |id: u32| {
+            if id >= super::tree::BASE {
+                return tree.entry(id).map(|_| id);
+            }
+            map.get(id as usize).copied().flatten()
+        };
         self.selection.selected = self
             .selection
             .selected

@@ -11,6 +11,9 @@ pub enum Command {
     Forward,
     Up,
     Refresh,
+    Rename,
+    /// View menu "Action Log" (04 §操作日志视图); no default shortcut.
+    OpenActionLog,
     SubmitPath,
     NavigatePath(String),
     /// Ctrl+H / Ctrl+Shift+H (spec 03 §11.2 `span.view.toggleHidden` / `toggleExtensions`).

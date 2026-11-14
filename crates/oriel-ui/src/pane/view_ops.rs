@@ -24,6 +24,7 @@ impl Pane {
     }
     /// Switches the active view (`source`: key / wheel / menu). Same mode = no-op.
     pub(crate) fn switch_view(&mut self, ctx: &mut PaneContext<'_>, mode: ViewMode, source: &str) {
+        self.finish_rename(ctx, false, false);
         let from = self.views.mode;
         if !self.prefs.switch(mode, true) {
             return;
@@ -192,6 +193,7 @@ impl Pane {
         match action {
             MenuAction::View(mode) => {
                 self.menu.close();
+                self.close_action_log(ctx);
                 self.switch_view(ctx, mode, "menu");
             }
             MenuAction::Density(density) => {
@@ -231,6 +233,10 @@ impl Pane {
                 self.set_zoom(ctx, level);
                 let state = self.menu_state();
                 self.menu.set_state(state);
+            }
+            MenuAction::ActionLog => {
+                self.menu.close();
+                self.open_action_log(ctx);
             }
         }
     }

@@ -1,6 +1,6 @@
 //! Extended selection stores listing identities; only range/move operations use view order.
 use std::collections::{BTreeSet, HashSet};
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     pub selected: BTreeSet<u32>,
     pub focus: Option<u32>,

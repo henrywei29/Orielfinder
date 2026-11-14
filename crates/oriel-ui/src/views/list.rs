@@ -410,6 +410,14 @@ impl List {
 }
 
 impl View for List {
+    fn rename_box(&self, model: &FolderModel, id: u32) -> Option<crate::views::RenameBox> {
+        let p = model.position(id)? + self.offset();
+        let mut r = self.item_rect(p);
+        let s = self.scale();
+        r[0] += (4.0 + self.indent(model, p) + 20.0 + 30.0) * s;
+        r[2] -= 4.0 * s;
+        crate::views::RenameBox::clipped(r, self.body, self.metrics.item_font, 4.0 * s, false)
+    }
     fn marquee_enabled(&self) -> bool {
         true
     }

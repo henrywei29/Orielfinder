@@ -75,6 +75,11 @@ impl TreeLoads {
 }
 
 impl Pane {
+    pub(crate) fn resume_rename_tree_loads(&mut self, ctx: &mut PaneContext<'_>) {
+        for path in self.model.tree.pending_paths() {
+            self.load_tree(ctx, path);
+        }
+    }
     /// Expand button pressed (03 §9): toggles, then loads the children if needed.
     pub(crate) fn toggle_tree(&mut self, ctx: &mut PaneContext<'_>, id: u32) {
         self.views.details.clear_tree_error();

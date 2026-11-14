@@ -13,6 +13,11 @@ pub struct TestHook {
     /// Expands every top-level folder of the first listing in Details (inline
     /// tree benchmarks / screenshots); a scroll bench waits for the children.
     pub expand_all: bool,
+    /// Opens the F2 rename editor on the focused item after the first listing
+    /// (rename smoke runs drive the EDIT with posted messages, no real input).
+    pub rename: bool,
+    /// Opens the Action Log page after the first listing (screenshots).
+    pub action_log: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -81,6 +86,10 @@ impl Cli {
                             hook.open_menu = true;
                         } else if action == "expand_all" {
                             hook.expand_all = true;
+                        } else if action == "rename" {
+                            hook.rename = true;
+                        } else if action == "action_log" {
+                            hook.action_log = true;
                         } else {
                             return Err("unknown test hook action".into());
                         }

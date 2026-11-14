@@ -2,6 +2,58 @@ use super::*;
 use oriel_fs::{Entry, FolderListing, Timings};
 use std::sync::Arc;
 
+#[test]
+fn rename_captures_and_places_in_non_deepest_column_and_relocates_chain() {
+    for dpi in [96, 144] {
+        let mut m = FolderModel::new(&crate::strings::EN);
+        m.root = r"C:\".into();
+        m.set_listing(listing(&[("first", 16), ("second", 16)]));
+        let mut v = Miller::default();
+        v.show_path(Path::new(r"C:\"), &mut m, None, true, false);
+        v.take_current_model(Path::new(r"C:\"), &mut m);
+        m.root = r"C:\first".into();
+        m.set_listing(listing(&[("child.txt", 0)]));
+        v.show_path(
+            Path::new(r"C:\first"),
+            &mut m,
+            Some(Path::new(r"C:\")),
+            false,
+            false,
+        );
+        let s = dpi as f32 / 96.0;
+        v.layout(&m, [0., 0., 900. * s, 600. * s], dpi, Metrics::default());
+        assert_ne!(v.active_index(), v.current_index());
+        let paths = v.paths();
+        let t = crate::pane::rename::capture_target(
+            crate::views::ViewMode::MillerColumns,
+            Some((v.active_index(), &paths)),
+            v.active_model(&m),
+            false,
+        )
+        .unwrap();
+        assert_eq!(t.path, PathBuf::from(r"C:\first"));
+        let r = v.rename_box(&m, t.id).unwrap();
+        assert_eq!(r.padding, 2. * s);
+        assert!(r.rect[0] >= v.columns[0].bounds[0] && r.rect[2] <= v.columns[0].bounds[2]);
+        assert!(r.rect[2] < v.columns[1].bounds[0]);
+        v.layout(&m, [0., 0., 150. * s, 600. * s], dpi, Metrics::default());
+        v.x.jump(v.max_x(), v.max_x());
+        v.relayout(&m);
+        assert!(v.rename_box(&m, t.id).is_none());
+        v.reveal(&m, t.column.unwrap());
+        assert!(v.rename_box(&m, t.id).is_some());
+        v.model_at_mut(&mut m, 0)
+            .unwrap()
+            .rename_item(t.id, "renamed", None)
+            .unwrap();
+        v.relocate(&mut m, Path::new(r"C:\first"), Path::new(r"C:\renamed"));
+        assert_eq!(v.path(1), Some(Path::new(r"C:\renamed")));
+        assert_eq!(m.root, PathBuf::from(r"C:\renamed"));
+        assert_eq!(v.active_index(), 0);
+        assert_eq!(m.entry(0).unwrap().name_string(), "child.txt");
+    }
+}
+
 fn listing(rows: &[(&str, u32)]) -> Arc<FolderListing> {
     Arc::new(FolderListing {
         entries: rows

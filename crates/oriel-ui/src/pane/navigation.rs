@@ -65,6 +65,23 @@ pub struct Navigation {
     pending: Option<Pending>,
 }
 impl Navigation {
+    pub fn relocate(&mut self, old: &Path, new: &Path) {
+        if let Some(p) = super::rename::relocate(&self.current, old, new) {
+            self.current = p;
+        }
+        if let Some(p) = self
+            .loading
+            .as_ref()
+            .and_then(|p| super::rename::relocate(p, old, new))
+        {
+            self.loading = Some(p);
+        }
+        for entry in &mut self.entries {
+            if let Some(p) = super::rename::relocate(&entry.path, old, new) {
+                entry.path = p;
+            }
+        }
+    }
     pub fn new(current: PathBuf) -> Self {
         Self {
             // Even startup enters history only after its first result arrives.

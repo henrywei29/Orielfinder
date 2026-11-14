@@ -69,6 +69,14 @@ impl Default for IconStore {
     }
 }
 impl IconStore {
+    pub fn invalidate_item(&mut self, id: u32) {
+        if let Some(spare) = &mut self.spare {
+            spare.invalidate_item(id);
+        }
+        self.files.remove(&id);
+        self.generation += 1;
+        self.last.clear();
+    }
     pub fn remap(&mut self, map: &[Option<u32>]) {
         if let Some(spare) = &mut self.spare {
             spare.remap(map);

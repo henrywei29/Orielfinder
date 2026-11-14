@@ -156,10 +156,17 @@ fn run_window(
             diag: diag.clone(),
             geometry,
             ui,
-            pane: Pane::new(cli, &settings, load, window_slot.clone()),
+            pane: Pane::new(
+                cli,
+                &settings,
+                load,
+                window_slot.clone(),
+                paths.action_log(),
+            ),
             text: None,
             edit: None,
             filter_edit: None,
+            rename_edit: None,
             initial_path: initial_path.iter().copied().chain(Some(0)).collect(),
             pending_path: cli.folder.as_ref().map(|_| initial_path),
             pending_activate: false,
@@ -285,10 +292,14 @@ fn run_window(
             if got == 0 {
                 break;
             }
+            let rename_input = rename::pre_dispatch(&msg);
             // SAFETY: MSG was filled by GetMessageW and remains live through dispatch.
             unsafe {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+            }
+            if rename_input {
+                rename::post_dispatch();
             }
             with_app(|a| {
                 a.poll_retention();

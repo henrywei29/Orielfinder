@@ -1,14 +1,14 @@
 //! Shared inline-tree error bubble (03 §9), anchored below the folder button.
 use oriel_render::{Frame, TextLayout};
 
-pub(super) fn error_origin(anchor: [f32; 2], size: [f32; 2], bounds: [f32; 4]) -> [f32; 2] {
+pub(crate) fn error_origin(anchor: [f32; 2], size: [f32; 2], bounds: [f32; 4]) -> [f32; 2] {
     [
         anchor[0].clamp(bounds[0], (bounds[2] - size[0]).max(bounds[0])),
         anchor[1].clamp(bounds[1], (bounds[3] - size[1]).max(bounds[1])),
     ]
 }
 
-pub(super) fn draw_error(frame: &Frame<'_>, text: &TextLayout, left: f32, top: f32) {
+pub(crate) fn draw_error(frame: &Frame<'_>, text: &TextLayout, left: f32, top: f32) {
     let r = [
         left,
         top,

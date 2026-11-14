@@ -86,6 +86,16 @@ pub(super) fn edit_focus(mouse: bool) {
 }
 
 pub(super) fn execute(command: Command) {
+    if command != Command::Rename {
+        rename::finish(false, false);
+    }
+    if command == Command::Rename {
+        let main = with_app(|a| a.hwnd);
+        // SAFETY: read-only focus query; F2 never renames from another EDIT/menu.
+        if main.is_none_or(|h| unsafe { GetFocus() } != h) {
+            return;
+        }
+    }
     if command == Command::SubmitPath {
         let edit = with_app(|a| a.edit.as_ref().map(|e| e.hwnd)).flatten();
         if let Some(edit) = edit {
@@ -107,6 +117,9 @@ pub(super) fn execute(command: Command) {
 }
 
 pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    if rename::intercept_key(wp) {
+        return true;
+    }
     if wp.0 == VK_PROCESSKEY.0 as usize {
         return false;
     }
@@ -167,6 +180,12 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
 }
 
 pub(super) fn suppress_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    if with_app(|a| a.pane.rename.editor.is_some()).unwrap_or(false) {
+        return true;
+    }
+    if with_app(|a| a.pane.rename.enter.character(wp.0)).unwrap_or(false) {
+        return true;
+    }
     with_app(|a| {
         a.suppressed_char.take_char(
             hwnd.0 as usize,

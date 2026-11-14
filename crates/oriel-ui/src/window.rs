@@ -15,6 +15,7 @@ mod host;
 mod marquee_tests;
 mod path_display;
 pub(crate) mod platform;
+mod rename;
 mod render;
 mod startup;
 pub(crate) use platform::{close_pane, invalidate_pane};
@@ -97,6 +98,7 @@ struct App {
     edit: Option<edit::EditHost>,
     /// Filter bar EDIT (03 §3.4), created on first use.
     filter_edit: Option<edit::EditHost>,
+    rename_edit: Option<edit::EditHost>,
     initial_path: Vec<u16>,
     pending_path: Option<Vec<u16>>,
     pending_activate: bool,
@@ -553,6 +555,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         filter::WM_FILTER_SYNC => return filter::sync(),
+        rename::WM_RENAME_SYNC => return rename::sync(),
+        rename::WM_RENAME_KEY => return rename::key(wp, lp),
+        rename::WM_RENAME_DONE => return rename::done(),
+        rename::WM_ACTION_LOG => return rename::action_log(),
+        WM_COMMAND if rename::is_change(wp) => return rename::changed_text(),
+        WM_TIMER if wp.0 == crate::pane::rename::TIMER_RENAME_QUIET => return rename::quiet_tick(),
+        WM_KEYUP | WM_SYSKEYUP if wp.0 == 13 => {
+            // Observe only: the key-up still reaches default processing.
+            rename::key_up(wp);
+        }
         filter::WM_FILTER_KEY => return filter::key(wp),
         WM_COMMAND if filter::is_change(wp) => return filter::changed(),
         WM_TIMER if wp.0 == crate::pane::filter_bar::TIMER_FILTER => return filter::apply(),
@@ -713,6 +725,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.poll_retention());
             return LRESULT(0);
         }
+        WM_KEYDOWN | WM_SYSKEYDOWN if rename::intercept_key(wp) => return LRESULT(0),
         #[cfg(not(feature = "release"))]
         WM_KEYDOWN if wp.0 == VK_F9.0 as usize => {
             // SAFETY: read keyboard modifier state only, never the real cursor.
@@ -758,6 +771,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         #[cfg(not(feature = "release"))]
+        WM_TIMER if wp.0 == crate::pane::TIMER_TEST_RENAME => {
+            with_app(|a| a.with_pane(|p, ctx| p.test_rename_tick(ctx)));
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
         WM_TIMER if wp.0 == TIMER_TEST_HOOK => {
             // SAFETY: opt-in test timer, one shot, never armed by ordinary runs.
             unsafe {
@@ -783,6 +801,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_CLOSE => {
+            rename::cancel();
             with_app(|a| {
                 if !a.closing {
                     record(&a.diag, "close_requested", &[]);

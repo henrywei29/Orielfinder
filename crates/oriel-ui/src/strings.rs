@@ -74,6 +74,54 @@ pub fn for_language(language: u16) -> &'static Strings {
     }
 }
 impl Strings {
+    pub fn rename_description(&self, old: &str, new: &str) -> String {
+        if self.zh {
+            format!("将“{old}”重命名为“{new}”")
+        } else {
+            format!("Rename '{old}' to '{new}'")
+        }
+    }
+    pub fn rename_error(&self, error: &oriel_ops::rename::RenameError, name: &str) -> String {
+        use oriel_ops::{name::NameError, rename::RenameError::*};
+        match (self.zh, error) {
+            (false, Invalid(NameError::Empty | NameError::Dots)) => {
+                "Enter a file or folder name".into()
+            }
+            (true, Invalid(NameError::Empty | NameError::Dots)) => "请输入文件或文件夹名称".into(),
+            (false, Invalid(NameError::IllegalChar(_))) => {
+                "The name cannot contain any of the following characters: \\ / : * ? \" < > |"
+                    .into()
+            }
+            (true, Invalid(NameError::IllegalChar(_))) => {
+                "名称不能包含以下字符：\\ / : * ? \" < > |".into()
+            }
+            (false, Invalid(NameError::Reserved)) => format!("'{name}' is a reserved device name"),
+            (true, Invalid(NameError::Reserved)) => format!("“{name}”是保留的设备名称"),
+            (false, Invalid(NameError::TrailingDot)) => "The name cannot end with a period".into(),
+            (true, Invalid(NameError::TrailingDot)) => "名称不能以句点结尾".into(),
+            (false, Invalid(NameError::TooLong) | PathTooLong) => "The name is too long".into(),
+            (true, Invalid(NameError::TooLong) | PathTooLong) => "名称过长".into(),
+            (false, NameTaken | UndoNameTaken) => {
+                format!("A file or folder with the name '{name}' already exists")
+            }
+            (true, NameTaken | UndoNameTaken) => format!("已存在名为“{name}”的文件或文件夹"),
+            (false, AccessDenied) => "Access is denied".into(),
+            (true, AccessDenied) => "访问被拒绝".into(),
+            (false, InUse(_)) => "The file is in use".into(),
+            (true, InUse(_)) => "文件正在使用中".into(),
+            (false, SourceMissing | UndoItemMissing) => "The item no longer exists".into(),
+            (true, SourceMissing | UndoItemMissing) => "该项目已不存在".into(),
+            (false, RollbackFailed { temporary_path, .. }) => format!(
+                "Could not restore the original name. The item is preserved at {}",
+                temporary_path.display()
+            ),
+            (true, RollbackFailed { temporary_path, .. }) => {
+                format!("无法恢复原名称，项目已保留在 {}", temporary_path.display())
+            }
+            (false, _) => format!("Could not rename: error {}", error.code().unwrap_or(1)),
+            (true, _) => format!("无法重命名：错误 {}", error.code().unwrap_or(1)),
+        }
+    }
     pub fn folder_error(&self, kind: oriel_fs::ErrorKind) -> &'static str {
         use oriel_fs::ErrorKind::*;
         match (self.zh, kind) {
@@ -251,6 +299,57 @@ impl Strings {
             ["显示列", "分组依据"]
         } else {
             ["Show columns", "Group by"]
+        }
+    }
+    /// Action Log page (04 §操作日志视图): title, Clear, empty state, read failure.
+    pub fn log_title(&self) -> &'static str {
+        if self.zh {
+            "操作日志"
+        } else {
+            "Action Log"
+        }
+    }
+    pub fn log_clear(&self) -> &'static str {
+        if self.zh {
+            "清除"
+        } else {
+            "Clear"
+        }
+    }
+    pub fn log_empty(&self) -> &'static str {
+        if self.zh {
+            "尚无操作记录。"
+        } else {
+            "No actions yet."
+        }
+    }
+    pub fn log_failed(&self) -> &'static str {
+        if self.zh {
+            "无法读取操作日志"
+        } else {
+            "Could not read the action log"
+        }
+    }
+    /// Filter list labels: All, Copy, Move, Delete, Rename, Errors.
+    pub fn log_filters(&self) -> [&'static str; 6] {
+        if self.zh {
+            ["全部", "复制", "移动", "删除", "重命名", "错误"]
+        } else {
+            ["All", "Copy", "Move", "Delete", "Rename", "Errors"]
+        }
+    }
+    pub fn log_yesterday(&self, time: &str) -> String {
+        if self.zh {
+            format!("昨天 {time}")
+        } else {
+            format!("Yesterday {time}")
+        }
+    }
+    pub fn log_more(&self, count: usize) -> String {
+        if self.zh {
+            format!("... 及其他{count}个")
+        } else {
+            format!("... and {count} more")
         }
     }
     pub fn view_button(&self) -> &'static str {

@@ -134,6 +134,53 @@ impl Default for Miller {
 }
 
 impl Miller {
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        self.columns.iter().map(|c| c.path.clone()).collect()
+    }
+    pub(crate) fn model_at<'a>(
+        &'a self,
+        current: &'a FolderModel,
+        index: usize,
+    ) -> Option<&'a FolderModel> {
+        let c = self.columns.get(index)?;
+        c.model
+            .as_ref()
+            .or_else(|| (index == self.current).then_some(current))
+    }
+    pub(crate) fn model_at_mut<'a>(
+        &'a mut self,
+        current: &'a mut FolderModel,
+        index: usize,
+    ) -> Option<&'a mut FolderModel> {
+        let c = self.columns.get_mut(index)?;
+        if index == self.current && c.model.is_none() {
+            Some(current)
+        } else {
+            c.model.as_mut()
+        }
+    }
+    pub(crate) fn relocate(&mut self, current: &mut FolderModel, old: &Path, new: &Path) {
+        for c in &mut self.columns {
+            if let Some(p) = crate::pane::rename::relocate(&c.path, old, new) {
+                c.path = p.clone();
+                self.generation += 1;
+                c.generation = self.generation;
+                if let Some(m) = &mut c.model {
+                    m.root = p;
+                    m.tree.relocate(old, new);
+                }
+                c.rows.clear();
+                c.counts.clear();
+            }
+        }
+        if let Some(p) = crate::pane::rename::relocate(&current.root, old, new) {
+            current.root = p;
+            current.tree.relocate(old, new);
+        }
+        self.watch_paths.clear();
+        self.invalidate_asset_plans();
+        self.update_path_highlights(current);
+    }
     pub(crate) fn configure(&mut self, settings: &Settings) {
         self.widths = settings.miller_widths();
         self.alignment = match settings.number_value("millerFolderOpenAlignment") {
@@ -262,6 +309,7 @@ impl Miller {
                 self.generation += 1;
                 let mut column = Column::new(path, self.generation);
                 let mut pending = FolderModel::new(model.strings);
+                pending.root = column.path.clone();
                 pending.order = model.order;
                 pending.show_hidden = model.show_hidden;
                 pending.set_show_file_extensions(model.show_file_extensions());
@@ -278,6 +326,7 @@ impl Miller {
         for (index, column) in self.columns.iter_mut().enumerate() {
             if index != next && column.model.is_none() {
                 let mut pending = FolderModel::new(model.strings);
+                pending.root = column.path.clone();
                 pending.order = model.order;
                 pending.show_hidden = model.show_hidden;
                 pending.set_show_file_extensions(model.show_file_extensions());
@@ -445,6 +494,21 @@ fn draw_bar(frame: &Frame<'_>, bar: Bar, scale: f32, slide: f32) {
 }
 
 impl View for Miller {
+    fn rename_box(&self, model: &FolderModel, id: u32) -> Option<crate::views::RenameBox> {
+        let c = self.columns.get(self.active)?;
+        let m = c.model.as_ref().unwrap_or(model);
+        let p = m.position(id)?;
+        let s = self.scale();
+        let top = c.bounds[1] + p as f32 * self.row() - c.y.position;
+        let left = c.bounds[0] + (24.0 + crate::views::image::small_icon_dip(self.metrics)) * s;
+        crate::views::RenameBox::clipped(
+            [left, top, c.body(s)[2] - 2.0 * s, top + self.row()],
+            self.body(),
+            self.metrics.item_font,
+            2.0 * s,
+            false,
+        )
+    }
     fn marquee_enabled(&self) -> bool {
         true
     }

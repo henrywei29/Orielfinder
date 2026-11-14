@@ -48,7 +48,7 @@
 | M3.4 Miller columns | Codex hub 11-13 | committed `d297f44`, user accepted; no notes file |
 | M3.3b thumbnail cold path at full-window load | `m3-3b-thumb-cold` | done, uncommitted; Codex quota → written by Claude; hub check green 2026-11-14 (see below); `m3.3b-notes.md` |
 | M3.5 Details extras (columns, grouping, tree, filter, sizes) | `m3-5-details` | done; rounds 1–3 by Claude (Codex quota), round 4 by Codex; `check.ps1` ×2 green, 326 tests; user: "暂定完成，接着下面的步骤" (manual checks not yet done); `m3.5-notes.md` |
-| M3.6 F2 rename via oriel-ops + action log view | — | read-only plan only |
+| M3.6 F2 rename via oriel-ops + action log view | `m3-6-rename` | done, uncommitted (base `49732a6`); rounds 1–2 Codex, round 2 finish + round 3 by Claude (Codex quota); hub: `check.ps1` ×2 green, 392 passed / 1 ignored, rename uses `MoveFileExW` flags 0 (no overwrite), log in `ActionLogV2\`; Pinyin / real focus checks for the user; `m3.6-notes.md` |
 | M3.7 Home + Recycle Bin views | — | read-only plan only |
 | Acceptance | user + hub | pending |
 

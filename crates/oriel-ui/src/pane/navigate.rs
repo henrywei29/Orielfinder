@@ -75,6 +75,10 @@ impl Pane {
         path: PathBuf,
         child: Option<Vec<u16>>,
     ) {
+        self.finish_rename(ctx, false, false);
+        self.clear_rename_error(ctx);
+        // Address bar / breadcrumb / typed-path navigation leaves the log page.
+        self.close_action_log(ctx);
         self.cancel_miller_open(ctx);
         if !self.navigation.begin(path.clone(), child) {
             return;
@@ -83,6 +87,8 @@ impl Pane {
         self.load_requested(ctx, path, false);
     }
     pub(crate) fn history_step(&mut self, ctx: &mut PaneContext<'_>, kind: NavigationKind) {
+        self.finish_rename(ctx, false, false);
+        self.clear_rename_error(ctx);
         self.cancel_miller_open(ctx);
         if self.navigation.step(kind) {
             self.miller.open = None;
@@ -92,6 +98,8 @@ impl Pane {
         }
     }
     pub(crate) fn refresh(&mut self, ctx: &mut PaneContext<'_>) {
+        self.finish_rename(ctx, false, false);
+        self.clear_rename_error(ctx);
         if let Some(watcher) = &self.watch_current() {
             if let Err(e) = watcher.explicit_refresh() {
                 error(ctx.diag, &format!("watcher refresh: {e}"));

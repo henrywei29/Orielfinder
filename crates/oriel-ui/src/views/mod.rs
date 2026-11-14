@@ -15,7 +15,7 @@ pub mod placeholder;
 pub mod scroll;
 #[doc(hidden)]
 pub mod testing;
-mod tree;
+pub(crate) mod tree;
 
 use crate::pane::{model::FolderModel, selection::Move};
 pub use oriel_core::view_mode::{Metrics, ViewMode};
@@ -54,10 +54,46 @@ pub struct PointerDown {
     pub sort: Option<SortColumn>,
 }
 
+/// Native rename EDIT geometry in physical px; font size remains DIP.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenameBox {
+    pub rect: [f32; 4],
+    pub multiline: bool,
+    pub centred: bool,
+    pub font: f32,
+    pub padding: f32,
+}
+impl RenameBox {
+    pub fn clipped(
+        rect: [f32; 4],
+        body: [f32; 4],
+        font: f32,
+        padding: f32,
+        multiline: bool,
+    ) -> Option<Self> {
+        let r = [
+            rect[0].max(body[0]),
+            rect[1].max(body[1]),
+            rect[2].min(body[2]),
+            rect[3].min(body[3]),
+        ];
+        (r[2] > r[0] && r[3] > r[1]).then_some(Self {
+            rect: r,
+            multiline,
+            centred: multiline,
+            font,
+            padding,
+        })
+    }
+}
+
 /// One browsing view over the shared model. Every method that receives the model
 /// first catches up with model changes (generation counters), so callers never
 /// have to notify views explicitly.
 pub trait View {
+    fn rename_box(&self, _model: &FolderModel, _id: u32) -> Option<RenameBox> {
+        None
+    }
     fn marquee_enabled(&self) -> bool {
         false
     }

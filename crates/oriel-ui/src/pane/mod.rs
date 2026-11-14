@@ -12,6 +12,8 @@ pub mod group;
 pub mod icons;
 pub mod known;
 mod list_input;
+pub mod log_page;
+mod log_view;
 pub(crate) mod marquee;
 pub mod menu;
 pub(crate) mod miller;
@@ -19,6 +21,7 @@ pub mod model;
 pub(crate) mod nav_bench;
 pub(crate) mod navigate;
 pub mod navigation;
+pub mod rename;
 pub mod selection;
 pub mod shell;
 pub(crate) mod sizes;
@@ -62,6 +65,9 @@ pub(crate) const TIMER_TOOLTIP: usize = 5;
 pub(crate) const TIMER_LOADING: usize = 6;
 #[cfg(not(feature = "release"))]
 pub(crate) const TIMER_TEST_HOOK: usize = 7;
+/// Dev smoke runs: `--test-hook rename` opens F2 once the window has settled.
+#[cfg(not(feature = "release"))]
+pub(crate) const TIMER_TEST_RENAME: usize = 16;
 
 pub(crate) struct Pane {
     /// The shared item model (listing, order, selection, type-ahead) of every view.
@@ -90,6 +96,9 @@ pub(crate) struct Pane {
     pub(crate) thumbs: thumbs_service::Thumbs,
     pub(crate) sizes: sizes::Sizes,
     pub(crate) filter_bar: filter_bar::FilterBar,
+    pub(crate) rename: rename::State,
+    /// Action Log special page drawn over the content + status area.
+    pub(crate) log_page: log_page::LogPage,
     pub(crate) tree_loads: tree_load::TreeLoads,
     pub(crate) status: crate::pane::status::StatusBar,
     pub(crate) first_list_frame: bool,
@@ -129,6 +138,7 @@ impl Pane {
         settings: &Settings,
         load: browse::StartupLoad,
         window_slot: Arc<AtomicIsize>,
+        action_log_path: std::path::PathBuf,
     ) -> Self {
         let strings = browse::strings();
         let mut model = FolderModel::new(strings);
@@ -204,6 +214,8 @@ impl Pane {
             shell,
             sizes: sizes::Sizes::new(window_slot.clone()),
             filter_bar: Default::default(),
+            rename: rename::State::new(action_log_path, window_slot.clone()),
+            log_page: Default::default(),
             tree_loads: tree_load::TreeLoads::new(window_slot.clone()),
             thumbs: thumbs_service::Thumbs::new(window_slot),
             status: Default::default(),
@@ -231,12 +243,26 @@ impl Pane {
                 .active_mut()
                 .layout(model, rect, ctx.g.dpi() as u32, metrics);
         }
+        if let (Some(c), Some(s)) = (
+            ctx.ui.rects.get(ctx.ui.content),
+            ctx.ui.rects.get(ctx.ui.status),
+        ) {
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            self.log_page.rect = [
+                c.left as f32 / scale,
+                c.top as f32 / scale,
+                c.right as f32 / scale,
+                s.bottom as f32 / scale,
+            ];
+            self.log_page.clamp_scroll();
+        }
         if let Some(r) = ctx.ui.rects.get(ctx.ui.status) {
             self.status.layout(
                 [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32],
                 ctx.g.dpi() as u32,
             );
         }
+        self.rename_relayout(ctx);
     }
     pub(crate) fn draw(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
         self.prepare_fallback_icons(frame);
@@ -244,10 +270,18 @@ impl Pane {
         let list_focus =
             ui.input.focused == Some(ui.content) && ui.input.active && ui.input.keyboard_cues;
         self.address.draw(frame, ui, editing);
+        if self.log_page.open {
+            self.log_page
+                .draw(frame, ui.input.keyboard_cues && ui.input.active);
+            self.menu.draw(frame);
+            self.address.draw_tooltip(frame, ui, client);
+            return;
+        }
         self.views
             .active()
             .draw(&self.model, frame, list_focus, ui.input.active);
         self.draw_filter_bar(frame);
+        self.draw_rename_error(frame);
         self.draw_marquee(frame, frame.dpi_scale());
         self.status.draw(frame);
         self.menu.draw(frame);
@@ -299,6 +333,7 @@ impl Pane {
             .collect()
     }
     pub(crate) fn shutdown(&mut self, ctx: &mut PaneContext<'_>) {
+        self.shutdown_rename();
         self.finish_marquee(ctx);
         self.cancel_miller_open(ctx);
         self.clear_miller_watchers();

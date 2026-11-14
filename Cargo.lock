@@ -43,6 +43,10 @@ dependencies = [
 [[package]]
 name = "oriel-ops"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows",
+]
 
 [[package]]
 name = "oriel-preview"
@@ -79,6 +83,7 @@ version = "0.1.0"
 dependencies = [
  "oriel-core",
  "oriel-fs",
+ "oriel-ops",
  "oriel-render",
  "oriel-shell",
  "windows",

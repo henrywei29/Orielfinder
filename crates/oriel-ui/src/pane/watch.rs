@@ -220,6 +220,11 @@ impl Pane {
         self.watch.posted.store(false, Ordering::Release);
         let events: Vec<_> = self.watch.rx.try_iter().collect();
         for (serial, event) in events {
+            if matches!(event, WatchEvent::Changes(_) | WatchEvent::Reload)
+                && self.defer_rename_watch(ctx)
+            {
+                continue;
+            }
             if serial != self.watch.serial {
                 if let Some(path) = self
                     .watch

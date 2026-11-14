@@ -27,6 +27,21 @@ pub(super) struct Open {
 }
 
 impl State {
+    pub(super) fn relocate(&mut self, old: &Path, new: &Path) {
+        if let Some((parent, path, _)) = &mut self.pending {
+            if let Some(p) = super::rename::relocate(parent, old, new) {
+                *parent = p;
+            }
+            if let Some(p) = super::rename::relocate(path, old, new) {
+                *path = p;
+            }
+        }
+        if let Some(open) = &mut self.open {
+            if let Some(p) = super::rename::relocate(&open.parent, old, new) {
+                open.parent = p;
+            }
+        }
+    }
     pub(super) fn new(window: Arc<AtomicIsize>, settings: &Settings) -> Self {
         Self {
             work: work::Work::new(window),
@@ -104,6 +119,9 @@ impl Pane {
 
     pub(super) fn miller_selection_changed(&mut self, ctx: &mut PaneContext<'_>) {
         self.cancel_miller_open(ctx);
+        if self.rename.editor.is_some() {
+            return;
+        }
         let selected = self.miller_selected();
         let matching = selected
             .as_ref()
@@ -124,6 +142,10 @@ impl Pane {
     }
 
     pub(crate) fn miller_open_tick(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.rename.editor.is_some() {
+            self.cancel_miller_open(ctx);
+            return;
+        }
         let pending = self.miller.pending.take();
         platform::kill_timer(ctx.hwnd, TIMER_MILLER_OPEN);
         if let Some((parent, path, deadline)) = pending {

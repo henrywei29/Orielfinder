@@ -1,5 +1,7 @@
 use super::*;
 pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    with_app(|a| a.with_pane(|p, ctx| p.clear_rename_error(ctx)));
+    rename::finish(false, false);
     let mut point = screen_point(lp);
     // SAFETY: the wheel position is a screen point and the HWND is live.
     let client_point = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point) }
@@ -100,6 +102,7 @@ pub(super) fn mouse_leave() -> LRESULT {
     LRESULT(0)
 }
 pub(super) fn pointer_down(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    rename::finish(false, false);
     let point = screen_point(lp);
     // A second-press notification outside the list keeps default processing.
     let decision = with_app(|a| {

@@ -36,6 +36,10 @@ impl AppPaths {
         self.data.join("settings.json")
     }
 
+    pub fn action_log(&self) -> PathBuf {
+        self.data.join("ActionLogV2").join("action_log.json")
+    }
+
     pub fn ensure_logs(&self) -> io::Result<PathBuf> {
         let path = self.logs();
         fs::create_dir_all(&path)?;
@@ -46,5 +50,22 @@ impl AppPaths {
         let path = self.dumps();
         fs::create_dir_all(&path)?;
         Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_log_is_isolated_and_lazy() {
+        let base = env::temp_dir().join(format!("oriel-paths-{}", std::process::id()));
+        let paths = AppPaths::from_local_app_data(&base);
+        assert_eq!(
+            paths.action_log(),
+            paths.data.join("ActionLogV2/action_log.json")
+        );
+        assert_ne!(paths.action_log(), paths.data.join("action_log.json"));
+        assert!(!paths.action_log().parent().unwrap().exists());
     }
 }
