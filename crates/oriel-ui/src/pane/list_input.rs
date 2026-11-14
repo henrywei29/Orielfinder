@@ -11,6 +11,9 @@ impl Pane {
         if self.log_page.open {
             return self.log_page_key(ctx, chord);
         }
+        if self.location != special::Location::Folder {
+            return self.special_key(ctx, chord);
+        }
         if chord.alt && !chord.ctrl && chord.vk == 0x26 {
             self.navigate_parent(ctx);
             return true;
@@ -130,7 +133,7 @@ impl Pane {
         starting
     }
     pub(crate) fn list_character(&mut self, ctx: &mut PaneContext<'_>, unit: usize) -> bool {
-        if self.log_page.open {
+        if self.log_page.open || self.location != special::Location::Folder {
             // No type-ahead on the Action Log page.
             return ctx.ui.input.focused == Some(ctx.ui.content);
         }

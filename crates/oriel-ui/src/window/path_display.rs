@@ -14,7 +14,22 @@ pub(super) fn sync_path_display() {
             a.hwnd,
             a.listary_text,
             text,
-            crate::details::breadcrumb::title(&a.pane.navigation.current, CURRENT.display_name)
+            a.pane
+                .location
+                .mode()
+                .map(|mode| {
+                    format!(
+                        "{} - {}",
+                        browse::strings().view_name(mode),
+                        CURRENT.display_name
+                    )
+                })
+                .unwrap_or_else(|| {
+                    crate::details::breadcrumb::title(
+                        &a.pane.navigation.current,
+                        CURRENT.display_name,
+                    )
+                })
                 .encode_utf16()
                 .chain(Some(0))
                 .collect::<Vec<_>>(),

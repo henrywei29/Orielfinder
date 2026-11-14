@@ -74,6 +74,38 @@ pub fn for_language(language: u16) -> &'static Strings {
     }
 }
 impl Strings {
+    pub fn home_sections(&self) -> [&'static str; 4] {
+        if self.zh {
+            ["设备和驱动器", "云存储", "网络位置", "收藏"]
+        } else {
+            [
+                "Devices and drives",
+                "Cloud storage",
+                "Network locations",
+                "Favorites",
+            ]
+        }
+    }
+    pub fn drive_kind(&self, kind: oriel_shell::home::DriveKind) -> &'static str {
+        use oriel_shell::home::DriveKind::*;
+        match (self.zh, kind) {
+            (false, Fixed | Other) => "Local Disk",
+            (true, Fixed | Other) => "本地磁盘",
+            (false, Removable) => "USB Drive",
+            (true, Removable) => "U 盘",
+            (false, CdRom) => "CD Drive",
+            (true, CdRom) => "CD 驱动器",
+            (false, Network) => "Network Drive",
+            (true, Network) => "网络驱动器",
+        }
+    }
+    pub fn home_size(&self, free: &str, total: &str) -> String {
+        if self.zh {
+            format!("可用 {free}，共 {total}")
+        } else {
+            format!("{free} free of {total}")
+        }
+    }
     pub fn rename_description(&self, old: &str, new: &str) -> String {
         if self.zh {
             format!("将“{old}”重命名为“{new}”")
@@ -207,8 +239,10 @@ impl Strings {
             (true, Home) => "主页",
             (true, Settings) => "设置",
             (true, List) => "列表",
-            (_, ActionLog) => "ActionLog",
-            (_, RecycleBin) => "RecycleBin",
+            (false, ActionLog) => "Action Log",
+            (true, ActionLog) => "操作日志",
+            (false, RecycleBin) => "Recycle Bin",
+            (true, RecycleBin) => "回收站",
         }
     }
     /// Placeholder text for views that arrive in later M3 steps.
@@ -364,6 +398,212 @@ impl Strings {
             format!("无法打开文件夹“{path}”：{error}")
         } else {
             format!("Couldn't open folder \"{path}\": {error}")
+        }
+    }
+}
+
+/// Recycle Bin view (04 § 回收站视图, M3.7).
+impl Strings {
+    /// Column headers: icon (empty), Name, Original location, Date deleted, Size, Type.
+    pub fn bin_headers(&self) -> [&'static str; 6] {
+        if self.zh {
+            ["", "名称", "原位置", "删除日期", "大小", "类型"]
+        } else {
+            [
+                "",
+                "Name",
+                "Original location",
+                "Date deleted",
+                "Size",
+                "Type",
+            ]
+        }
+    }
+    pub fn bin_empty(&self) -> &'static str {
+        if self.zh {
+            "回收站为空"
+        } else {
+            "Recycle Bin is empty"
+        }
+    }
+    pub fn bin_no_match(&self) -> &'static str {
+        if self.zh {
+            "没有匹配的项目"
+        } else {
+            "No matching items"
+        }
+    }
+    pub fn bin_failed(&self) -> &'static str {
+        if self.zh {
+            "无法访问回收站"
+        } else {
+            "Cannot access the Recycle Bin"
+        }
+    }
+    /// Context menu: Restore, Delete permanently, Open original location,
+    /// Properties, Empty Recycle Bin, Refresh.
+    pub fn bin_menu(&self) -> [&'static str; 6] {
+        if self.zh {
+            [
+                "还原",
+                "永久删除",
+                "打开原位置",
+                "属性",
+                "清空回收站",
+                "刷新",
+            ]
+        } else {
+            [
+                "Restore",
+                "Delete permanently",
+                "Open original location",
+                "Properties",
+                "Empty Recycle Bin",
+                "Refresh",
+            ]
+        }
+    }
+    /// Status count segment; `visible` / `total` grouped, `size` = visible items' size.
+    pub fn bin_items(&self, visible: &str, total: Option<&str>, size: Option<&str>) -> String {
+        let head = match (self.zh, total) {
+            (true, Some(total)) => format!("{visible} / {total} 个项目"),
+            (true, None) => format!("{visible} 个项目"),
+            (false, Some(total)) => format!("{visible} of {total} items"),
+            (false, None) => format!("{visible} items"),
+        };
+        // Same "(size)" style as the selection segment.
+        match size {
+            Some(size) => format!("{head} ({size})"),
+            None => head,
+        }
+    }
+    /// Names of failed items: at most three, then "…".
+    fn bin_names(&self, names: &[String]) -> String {
+        let shown: Vec<&str> = names.iter().take(3).map(String::as_str).collect();
+        let mut text = shown.join(if self.zh { "、" } else { ", " });
+        if names.len() > 3 {
+            text.push('…');
+        }
+        text
+    }
+    pub fn bin_restored(&self, ok: usize, failed: &[String]) -> String {
+        let mut text = if self.zh {
+            format!("已还原 {ok} 项")
+        } else if ok == 1 {
+            "1 item restored".to_string()
+        } else {
+            format!("{ok} items restored")
+        };
+        if !failed.is_empty() {
+            let names = self.bin_names(failed);
+            text = if self.zh {
+                format!("{text}；{} 项无法还原：{names}", failed.len())
+            } else {
+                format!("{text}; {} could not be restored: {names}", failed.len())
+            };
+        }
+        text
+    }
+    pub fn bin_deleted(&self, ok: usize, failed: &[String]) -> String {
+        let mut text = if self.zh {
+            format!("已永久删除 {ok} 项")
+        } else if ok == 1 {
+            "1 item permanently deleted".to_string()
+        } else {
+            format!("{ok} items permanently deleted")
+        };
+        if !failed.is_empty() {
+            let names = self.bin_names(failed);
+            text = if self.zh {
+                format!("{text}；{} 项无法删除：{names}", failed.len())
+            } else {
+                format!("{text}; {} could not be deleted: {names}", failed.len())
+            };
+        }
+        text
+    }
+    pub fn bin_emptied(&self, error: Option<i32>) -> String {
+        match (self.zh, error) {
+            (true, None) => "回收站已清空".into(),
+            (false, None) => "Recycle Bin emptied".into(),
+            (true, Some(code)) => format!("无法清空回收站（错误 0x{:08X}）", code as u32),
+            (false, Some(code)) => {
+                format!(
+                    "Could not empty the Recycle Bin (error 0x{:08X})",
+                    code as u32
+                )
+            }
+        }
+    }
+    pub fn bin_location_missing(&self, folder: &str) -> String {
+        if self.zh {
+            format!("找不到原位置：{folder}")
+        } else {
+            format!("Original location not found: {folder}")
+        }
+    }
+    pub fn bin_properties_failed(&self) -> &'static str {
+        if self.zh {
+            "无法显示属性"
+        } else {
+            "Cannot show the properties"
+        }
+    }
+    pub fn bin_unavailable(&self) -> &'static str {
+        if self.zh {
+            "回收站不可用"
+        } else {
+            "The Recycle Bin is unavailable"
+        }
+    }
+    /// Permanent-delete confirmation: (title, instruction, content, primary button, cancel).
+    pub fn bin_delete_dialog(&self, names: &[&str]) -> [String; 5] {
+        let (instruction, content) = match (self.zh, names) {
+            (true, [one]) => (
+                "永久删除此项？".to_string(),
+                format!("“{one}”将被永久删除，此操作无法撤销。"),
+            ),
+            (true, many) => (
+                format!("永久删除这 {} 项？", many.len()),
+                "这些项目将被永久删除，此操作无法撤销。".to_string(),
+            ),
+            (false, [one]) => (
+                "Permanently delete this item?".to_string(),
+                format!("\"{one}\" will be deleted permanently. This cannot be undone."),
+            ),
+            (false, many) => (
+                format!("Permanently delete {} items?", many.len()),
+                "These items will be deleted permanently. This cannot be undone.".to_string(),
+            ),
+        };
+        let menu = self.bin_menu();
+        [
+            menu[1].into(),
+            instruction,
+            content,
+            if self.zh { "删除" } else { "Delete" }.into(),
+            if self.zh { "取消" } else { "Cancel" }.into(),
+        ]
+    }
+    pub fn bin_empty_dialog(&self) -> [String; 5] {
+        let menu = self.bin_menu();
+        if self.zh {
+            [
+                menu[4].into(),
+                "清空回收站？".into(),
+                "回收站中的所有项目都将被永久删除，此操作无法撤销。".into(),
+                "清空回收站".into(),
+                "取消".into(),
+            ]
+        } else {
+            [
+                menu[4].into(),
+                "Empty the Recycle Bin?".into(),
+                "All items in the Recycle Bin will be deleted permanently. This cannot be undone."
+                    .into(),
+                "Empty Recycle Bin".into(),
+                "Cancel".into(),
+            ]
         }
     }
 }

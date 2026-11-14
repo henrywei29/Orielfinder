@@ -15,7 +15,12 @@ pub(super) fn apply_path(path: Vec<u16>, activate: bool) {
         execute(Command::NavigatePath(path.clone()));
         with_app(|a| record(&a.diag, "forwarded_path_applied", &[("path", &path)]));
         if activate {
-            execute(Command::FocusPath);
+            let special = oriel_core::location::parse_address(&path).is_some();
+            execute(if special {
+                Command::FocusContent
+            } else {
+                Command::FocusPath
+            });
         }
     }
 }

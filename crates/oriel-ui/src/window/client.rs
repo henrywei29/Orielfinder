@@ -65,7 +65,18 @@ pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
 pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
     use crate::views::ViewMode::{Details, MillerColumns};
     if lp.0 as u16 != HTCLIENT as u16
-        || !with_app(|a| matches!(a.pane.views.mode, MillerColumns | Details)).unwrap_or(false)
+        || !with_app(|a| {
+            !a.pane.log_page.open
+                && !a.pane.menu.is_open()
+                && match a.pane.location {
+                    crate::pane::special::Location::Folder => {
+                        matches!(a.pane.views.mode, MillerColumns | Details)
+                    }
+                    crate::pane::special::Location::RecycleBin => true,
+                    crate::pane::special::Location::Home => false,
+                }
+        })
+        .unwrap_or(false)
     {
         return false;
     }
@@ -78,7 +89,10 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
     }
     let grip = with_app(|a| {
         let (x, y) = (p.x as f32, p.y as f32);
-        if a.pane.views.mode == Details {
+        if a.pane.location == crate::pane::special::Location::RecycleBin {
+            let scale = a.g.dpi().max(96.0) / 96.0;
+            a.pane.recycle.over_divider(x / scale, y / scale)
+        } else if a.pane.views.mode == Details {
             a.pane.views.details.resize_cursor(x, y)
         } else {
             a.pane.views.miller.grip_at([x, y]).is_some()

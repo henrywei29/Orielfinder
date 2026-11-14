@@ -51,6 +51,19 @@ fn run_window(
     load: browse::StartupLoad,
 ) -> Result<()> {
     let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
+    let title = cli.start_location.map(|location| {
+        let mode = match location {
+            oriel_core::location::SpecialLocation::Home => oriel_core::view_mode::ViewMode::Home,
+            oriel_core::location::SpecialLocation::RecycleBin => {
+                oriel_core::view_mode::ViewMode::RecycleBin
+            }
+        };
+        format!(
+            "{} - {}",
+            browse::strings().view_name(mode),
+            CURRENT.display_name
+        )
+    });
     let restored = if cli.thumb_bench_ui.is_some() {
         None
     } else {
@@ -76,7 +89,7 @@ fn run_window(
         let created = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             PCWSTR(class.as_ptr()),
-            &HSTRING::from(CURRENT.display_name),
+            &HSTRING::from(title.as_deref().unwrap_or(CURRENT.display_name)),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             restored.map_or(CW_USEDEFAULT, |p| p.0.left),
             restored.map_or(CW_USEDEFAULT, |p| p.0.top),
@@ -199,6 +212,14 @@ fn run_window(
             inject_loss: false,
         };
         relayout(&mut app);
+        if let Some(location) = cli.start_location {
+            app.with_pane(|p, ctx| p.enter_special(ctx, location.into()));
+        }
+        #[cfg(not(feature = "release"))]
+        if let Some(count) = cli.test_hook.as_ref().and_then(|h| h.bin_fake) {
+            // Entered by the test-hook timer once the startup path settled.
+            app.pane.bin.factory = Some(crate::pane::recycle_view::fake_factory(count));
+        }
         // Clear the coalescing flag before draining: this also receives results
         // sent before HWND publication, when the callback could not post a wake.
         app.with_pane(|p, ctx| p.poll_folder(ctx));

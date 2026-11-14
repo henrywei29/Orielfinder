@@ -4,6 +4,7 @@ pub mod cli;
 pub mod crash_files;
 pub mod identity;
 pub mod ipc;
+pub mod location;
 pub mod log;
 pub mod paths;
 pub mod perf;

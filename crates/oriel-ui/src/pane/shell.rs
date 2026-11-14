@@ -102,6 +102,48 @@ mod round4_tests {
         p.model.set_tree_enabled(false);
         assert_eq!(p.status_info().count, Some(1));
     }
+    #[test]
+    fn special_locations_store_the_folder_state_and_status_never_leaks_folder_data() {
+        let mut p = pane(ViewMode::Details);
+        p.model.set_listing(listing());
+        p.model.selection.selected.insert(1);
+        p.shell.disk = Some(Disk {
+            available: 1,
+            total: 2,
+        });
+        // As in a normal run (the test pane is built with a `--view` override).
+        p.persist_view = true;
+        let prefs = p.prefs;
+        let path = p.navigation.current.clone();
+        for location in [special::Location::Home, special::Location::RecycleBin] {
+            p.location = location;
+            let mut settings = Settings::default();
+            settings.set_number("viewMode", 3.);
+            p.store_browse_settings(&mut settings);
+            // The underlying folder view / folder, never the special location.
+            assert_eq!(
+                settings.number_value("viewMode"),
+                Some(ViewMode::Details.value() as f64)
+            );
+            assert_eq!(
+                settings.string_value("lastFolder"),
+                Some(path.to_string_lossy().as_ref())
+            );
+            let info = p.status_info();
+            assert_eq!(info.count, None);
+            assert_eq!(info.selected, 0);
+            assert_eq!(info.disk, None);
+            assert!(info.message.is_none());
+            assert_eq!(
+                info.view,
+                Some(browse::strings().view_name(location.mode().unwrap()))
+            );
+            assert_eq!(p.prefs, prefs);
+            assert_eq!(p.views.mode, ViewMode::Details);
+            assert_eq!(p.navigation.current, path);
+            assert_eq!(p.model.selection.selected.len(), 1);
+        }
+    }
 }
 
 pub(crate) const WM_SHELL: u32 = WM_APP + 11;
@@ -379,6 +421,15 @@ impl Pane {
         }
     }
     pub(crate) fn status_info(&self) -> Info {
+        if self.location == special::Location::RecycleBin {
+            return self.bin_status();
+        }
+        if let Some(mode) = self.location.mode() {
+            return Info {
+                view: Some(browse::strings().view_name(mode)),
+                ..Default::default()
+            };
+        }
         let model = if self.in_miller() {
             self.views.miller.active_model(&self.model)
         } else {
@@ -444,21 +495,22 @@ impl Pane {
         ctx.changed(true);
     }
     /// Browse state written into settings.json together with the placement.
-    pub(crate) fn store_browse_settings(&mut self, ctx: &mut PaneContext<'_>) {
-        store_sort(ctx.settings, &self.sort);
+    /// Always the folder state underneath: Home / Recycle Bin / the Action Log page
+    /// never change `prefs.mode`, so a special location is never written as the
+    /// startup view (90 §04), while settings changed this session are still saved.
+    pub(crate) fn store_browse_settings(&mut self, settings: &mut Settings) {
+        store_sort(settings, &self.sort);
         self.views.details.take_prefs_dirty();
-        self.views.details.prefs().borrow().prefs.save(ctx.settings);
-        self.views.miller.store(ctx.settings);
+        self.views.details.prefs().borrow().prefs.save(settings);
+        self.views.miller.store(settings);
         if self.persist_view {
-            self.prefs.store(ctx.settings);
+            self.prefs.store(settings);
         }
-        ctx.settings
-            .set_bool("showHiddenFiles", self.model.show_hidden);
-        ctx.settings
-            .set_bool("showFileExtensions", self.model.show_file_extensions());
+        settings.set_bool("showHiddenFiles", self.model.show_hidden);
+        settings.set_bool("showFileExtensions", self.model.show_file_extensions());
         if self.model.listing.is_some() {
             let current = self.navigation.current.to_string_lossy().into_owned();
-            ctx.settings.set_string("lastFolder", &current);
+            settings.set_string("lastFolder", &current);
         }
     }
 }

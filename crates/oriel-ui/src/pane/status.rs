@@ -23,15 +23,34 @@ pub struct Info {
     pub message: Option<String>,
     /// Current view's display name; None = Details (M2 default).
     pub view: Option<&'static str>,
+    /// The message is a success notice (neutral colour), not an error.
+    pub notice: bool,
+    /// Recycle Bin counts and sizes (replaces `count` / `selected`, no disk).
+    pub bin: Option<super::recycle_page::Status>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Segments {
     pub left: Vec<String>,
     pub message: Option<String>,
+    pub notice: bool,
     pub right: Vec<String>,
 }
 pub fn segments(strings: &Strings, info: &Info, thousands: &str, decimal: &str) -> Segments {
     let mut left = Vec::new();
+    if let Some(b) = info.bin {
+        let size = (b.visible_bytes > 0).then(|| format::short_size(b.visible_bytes, decimal));
+        let total = format::grouped(b.total, thousands);
+        left.push(strings.bin_items(
+            &format::grouped(b.visible, thousands),
+            b.filtered.then_some(total.as_str()),
+            size.as_deref(),
+        ));
+        if b.selected > 0 {
+            let size =
+                (b.selected_bytes > 0).then(|| format::short_size(b.selected_bytes, decimal));
+            left.push(strings.selected(&format::grouped(b.selected, thousands), size.as_deref()));
+        }
+    }
     if let Some(count) = info.count {
         left.push(strings.items(count, &format::grouped(count, thousands)));
     }
@@ -51,6 +70,7 @@ pub fn segments(strings: &Strings, info: &Info, thousands: &str, decimal: &str) 
     Segments {
         left,
         message: info.message.clone().filter(|m| !m.is_empty()),
+        notice: info.notice,
         right,
     }
 }
@@ -125,11 +145,8 @@ impl StatusBar {
             x += layout.width() + 16.0;
         }
         let mut right_x = r[2] - 12.0;
-        let mut right_edges = Vec::with_capacity(self.right.len());
-        for layout in self.right.iter().rev() {
-            right_x -= layout.width();
-            right_edges.push(right_x);
-            right_x -= 16.0;
+        for layout in &self.right {
+            right_x -= layout.width() + 16.0;
         }
         if let Some(message) = &self.message {
             if !self.left.is_empty() {
@@ -138,14 +155,19 @@ impl StatusBar {
             // The one variable-length segment: bound it so it never overlaps the
             // right-hand segments (layouts are trimmed only to the bar width).
             frame.clip([x, r[1], right_x.max(x), r[3]]);
-            frame.text_layout(message, [x, r[1], right_x, r[3]], 0xC42B1C, 1.0);
+            let notice = self.shown.as_ref().is_some_and(|s| s.notice);
+            let color = if notice { 0x5C5C5C } else { 0xC42B1C };
+            frame.text_layout(message, [x, r[1], right_x, r[3]], color, 1.0);
             frame.unclip();
         }
-        for (i, (layout, left)) in self.right.iter().rev().zip(&right_edges).enumerate() {
+        let mut edge = r[2] - 12.0;
+        for (i, layout) in self.right.iter().rev().enumerate() {
+            let left = edge - layout.width();
             if i > 0 {
                 separator(left + layout.width() + 8.0);
             }
-            frame.text_layout(layout, [*left, r[1], r[2], r[3]], 0x5C5C5C, 1.0);
+            frame.text_layout(layout, [left, r[1], r[2], r[3]], 0x5C5C5C, 1.0);
+            edge = left - 16.0;
         }
         frame.unclip();
     }

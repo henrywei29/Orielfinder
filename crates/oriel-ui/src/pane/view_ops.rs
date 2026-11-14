@@ -24,11 +24,16 @@ impl Pane {
     }
     /// Switches the active view (`source`: key / wheel / menu). Same mode = no-op.
     pub(crate) fn switch_view(&mut self, ctx: &mut PaneContext<'_>, mode: ViewMode, source: &str) {
-        self.finish_rename(ctx, false, false);
-        let from = self.views.mode;
-        if !self.prefs.switch(mode, true) {
+        if self.location != special::Location::Folder {
+            self.leave_special_view(ctx, mode, source);
             return;
         }
+        self.finish_rename(ctx, false, false);
+        let from = self.views.mode;
+        if from == mode {
+            return;
+        }
+        self.prefs.switch(mode, true);
         self.persist_view = true;
         self.finish_marquee(ctx);
         {
@@ -238,6 +243,9 @@ impl Pane {
                 self.menu.close();
                 self.open_action_log(ctx);
             }
+            MenuAction::Home => self.execute(ctx, &Command::OpenHome, false),
+            MenuAction::RecycleBin => self.execute(ctx, &Command::OpenRecycleBin, false),
+            MenuAction::Bin(action) => self.bin_action(ctx, action),
         }
     }
     pub(crate) fn set_density(&mut self, ctx: &mut PaneContext<'_>, density: Density) {

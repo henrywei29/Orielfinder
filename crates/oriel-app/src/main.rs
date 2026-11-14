@@ -74,8 +74,18 @@ fn run() -> io::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
+    let special_address = cli.start_location.map(|location| match location {
+        oriel_core::location::SpecialLocation::Home => oriel_core::location::HOME_ADDRESS,
+        oriel_core::location::SpecialLocation::RecycleBin => {
+            oriel_core::location::RECYCLE_BIN_ADDRESS
+        }
+    });
     let forwarded = instance
-        .forward(cli.folder.as_deref().map(|p| p.as_os_str()))
+        .forward(
+            special_address
+                .map(std::ffi::OsStr::new)
+                .or_else(|| cli.folder.as_deref().map(|p| p.as_os_str())),
+        )
         .map_err(io::Error::other);
     match forwarded {
         Ok(true) => {

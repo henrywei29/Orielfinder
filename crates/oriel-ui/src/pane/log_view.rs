@@ -15,6 +15,7 @@ impl Pane {
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         self.finish_marquee(ctx);
+        self.clear_home_hover(ctx);
         self.hide_tooltip(ctx);
         self.menu.close();
         self.log_page.show(today());
@@ -54,7 +55,10 @@ impl Pane {
         match command {
             Command::Back => self.close_action_log(ctx),
             Command::Refresh => self.reload_action_log(ctx),
-            Command::SwitchView(_) | Command::NavigatePath(_) => {
+            Command::SwitchView(_)
+            | Command::NavigatePath(_)
+            | Command::OpenHome
+            | Command::OpenRecycleBin => {
                 self.close_action_log(ctx);
                 return false;
             }

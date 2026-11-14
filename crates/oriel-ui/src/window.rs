@@ -15,6 +15,7 @@ mod host;
 mod marquee_tests;
 mod path_display;
 pub(crate) mod platform;
+mod recycle;
 mod rename;
 mod render;
 mod startup;
@@ -157,7 +158,7 @@ impl App {
         f(&mut self.pane, &mut ctx)
     }
     fn store_browse_settings(&mut self) {
-        self.with_pane(|p, ctx| p.store_browse_settings(ctx));
+        self.with_pane(|p, ctx| p.store_browse_settings(ctx.settings));
     }
 }
 
@@ -559,6 +560,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         rename::WM_RENAME_KEY => return rename::key(wp, lp),
         rename::WM_RENAME_DONE => return rename::done(),
         rename::WM_ACTION_LOG => return rename::action_log(),
+        crate::pane::home_view::WM_HOME => {
+            with_app(|a| a.with_pane(|p, ctx| p.poll_home(ctx)));
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == crate::pane::home_view::TIMER_HOME_HOVER => {
+            with_app(|a| a.with_pane(|p, ctx| p.home_hover_tick(ctx)));
+            return LRESULT(0);
+        }
+        crate::pane::recycle_view::WM_RECYCLE => {
+            with_app(|a| a.with_pane(|p, ctx| p.poll_recycle(ctx)));
+            return LRESULT(0);
+        }
+        crate::pane::recycle_view::WM_RECYCLE_CONFIRM => return recycle::confirm(hwnd, wp),
+        WM_TIMER if wp.0 == crate::pane::recycle_view::TIMER_BIN_SCROLL => {
+            with_app(|a| a.with_pane(|p, ctx| p.bin_scroll_tick(ctx)));
+            return LRESULT(0);
+        }
         WM_COMMAND if rename::is_change(wp) => return rename::changed_text(),
         WM_TIMER if wp.0 == crate::pane::rename::TIMER_RENAME_QUIET => return rename::quiet_tick(),
         WM_KEYUP | WM_SYSKEYUP if wp.0 == 13 => {

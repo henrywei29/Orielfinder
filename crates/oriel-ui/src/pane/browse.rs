@@ -88,7 +88,13 @@ impl Pane {
                         if fallback == result.path {
                             self.accept_error(ctx, result.path, error);
                         } else {
-                            self.request_folder(ctx, fallback, None);
+                            if self.location == special::Location::Folder {
+                                self.request_folder(ctx, fallback, None);
+                            } else if self.navigation.begin(fallback.clone(), None) {
+                                // Restore a missing remembered folder underneath
+                                // the special page; never leave it or flash a folder.
+                                self.load_requested(ctx, fallback, false);
+                            }
                         }
                     } else {
                         self.accept_error(ctx, result.path, error);
@@ -102,6 +108,9 @@ impl Pane {
         // A result can arrive between HWND publication and this paint. Shape
         // ready rows before starting the GPU worker and loading its driver DLLs.
         self.poll_folder(ctx);
+        if self.location != special::Location::Folder {
+            return self.prepare_special(ctx);
+        }
         if self.marquee_pending()
             && (self.marquee.model_changed(self.interaction_model())
                 || self.marquee_cancel_generation != ctx.ui.input.cancel_generation)
@@ -218,7 +227,17 @@ impl Pane {
             "gpu"
         };
         let mut completed = false;
-        if self.model.tree.loading() {
+        #[cfg(not(feature = "release"))]
+        let bin_pending = self
+            .test_hook
+            .as_ref()
+            .is_some_and(|h| h.bin_fake.is_some());
+        #[cfg(feature = "release")]
+        let bin_pending = false;
+        if self.model.tree.loading()
+            || bin_pending
+            || (self.location == special::Location::RecycleBin && !self.recycle.loaded)
+        {
             return;
         }
         let rows = (
@@ -344,8 +363,12 @@ impl Pane {
             }
             if bench.warmed() {
                 let step = bench.step_dip();
-                let model = &self.model;
-                self.views.active_mut().bench_scroll(model, step);
+                if self.location == special::Location::RecycleBin {
+                    self.recycle.bench_scroll(step);
+                } else {
+                    let model = &self.model;
+                    self.views.active_mut().bench_scroll(model, step);
+                }
             }
             self.bench_frame = true;
             *ctx.dirty = true;
@@ -367,6 +390,19 @@ impl Pane {
         if self.log_page.open {
             if !ctrl && !horizontal {
                 self.log_page_wheel(ctx, delta);
+            }
+            return;
+        }
+        if special::wheel_inert(self.location, self.log_page.open, ctrl) {
+            return;
+        }
+        if self.location != special::Location::Folder {
+            if self.location == special::Location::Home && !horizontal {
+                let dirty = self.home_page.wheel(delta, platform::wheel_lines());
+                self.sync_home_timer(ctx);
+                ctx.changed(dirty);
+            } else if self.location == special::Location::RecycleBin && !horizontal {
+                self.bin_wheel(ctx, delta);
             }
             return;
         }

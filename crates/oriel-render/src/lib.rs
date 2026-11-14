@@ -897,6 +897,53 @@ impl Frame<'_> {
                 .PushAxisAlignedClip(&rect(r), D2D1_ANTIALIAS_MODE_ALIASED);
         }
     }
+    /// Soft, zero-offset rounded shadow using concentric alpha fills. No effects
+    /// or transient GPU resources, so the software first-frame path works too.
+    pub fn rounded_shadow(&self, r: [f32; 4], radius: f32, blur: f32, opacity: f32) {
+        if opacity <= 0.0 || blur <= 0.0 {
+            return;
+        }
+        let opacity = opacity.clamp(0.0, 1.0);
+        let mut previous = 0.0;
+        // SAFETY: all fills use this frame's borrowed UI-thread brush/context;
+        // no retained pointers or device-specific effects. Restore brush opacity.
+        unsafe {
+            self.brush.SetColor(&rgb(0));
+            for step in (0..18).rev() {
+                let spread = blur * step as f32 / 18.0;
+                let cumulative = opacity * (-4.5 * (spread / blur).powi(2)).exp();
+                let alpha = (cumulative - previous) / (1.0 - previous).max(0.001);
+                self.brush.SetOpacity(alpha);
+                self.dc.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: rect([r[0] - spread, r[1] - spread, r[2] + spread, r[3] + spread]),
+                        radiusX: radius + spread,
+                        radiusY: radius + spread,
+                    },
+                    self.brush,
+                );
+                previous = cumulative;
+            }
+            self.brush.SetOpacity(1.0);
+        }
+    }
+    pub fn rounded_outline(&self, r: [f32; 4], radius: f32, width: f32, color: u32) {
+        // SAFETY: synchronous drawing on the frame's UI-thread-owned resources.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            self.brush.SetOpacity(1.0);
+            self.dc.DrawRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: rect(r),
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                self.brush,
+                width,
+                None,
+            );
+        }
+    }
     pub fn unclip(&self) {
         // SAFETY: caller balances each clip in the same synchronous draw.
         unsafe {

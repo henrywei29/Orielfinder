@@ -48,9 +48,13 @@ impl FilterBar {
 }
 
 impl Pane {
+    /// The filter bar filters the Recycle Bin page instead of the folder model.
+    pub(crate) fn in_bin(&self) -> bool {
+        self.location == super::special::Location::RecycleBin
+    }
     /// Ctrl+Shift+F.
     pub(crate) fn toggle_filter_bar(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.in_miller() {
+        if self.in_miller() && !self.in_bin() {
             self.shell.message = Some(self.model.strings.filter_unavailable().into());
             platform::set_timer(ctx.hwnd, TIMER_FILTER_NOTICE, NOTICE_MS);
             ctx.changed(true);
@@ -75,7 +79,9 @@ impl Pane {
         platform::kill_timer(ctx.hwnd, TIMER_FILTER);
         self.filter_bar.open = false;
         self.filter_bar.rect = None;
-        if self.model.set_filter("") {
+        if self.in_bin() {
+            self.recycle.set_filter("");
+        } else if self.model.set_filter("") {
             self.ensure_focus_visible();
         }
         record(ctx.diag, "filter_bar", &[("open", "false")]);
@@ -87,6 +93,21 @@ impl Pane {
     /// Debounced EDIT text (TIMER_FILTER).
     pub(crate) fn apply_filter_text(&mut self, ctx: &mut PaneContext<'_>, text: &str) {
         platform::kill_timer(ctx.hwnd, TIMER_FILTER);
+        if self.in_bin() {
+            if self.filter_bar.open && self.recycle.set_filter(text) {
+                let s = self.recycle.status();
+                record(
+                    ctx.diag,
+                    "filter_applied",
+                    &[
+                        ("visible", &s.visible.to_string()),
+                        ("total", &s.total.to_string()),
+                    ],
+                );
+                ctx.changed(true);
+            }
+            return;
+        }
         if !self.filter_bar.open || self.in_miller() {
             return;
         }
@@ -112,7 +133,10 @@ impl Pane {
     }
     /// Carves the bar off the top of the content rect (physical px) while open.
     pub(crate) fn filter_layout(&mut self, hwnd: HWND, rect: [f32; 4], scale: f32) -> [f32; 4] {
-        let (bar, content) = if !self.filter_bar.open || self.in_miller() || self.log_page.open {
+        let (bar, content) = if !self.filter_bar.open
+            || (self.in_miller() && !self.in_bin())
+            || self.log_page.open
+        {
             (None, rect)
         } else {
             let bottom = (rect[1] + (HEIGHT * scale).round()).min(rect[3]);
@@ -130,7 +154,12 @@ impl Pane {
         if self.filter_bar.rect.is_none() {
             return;
         }
-        let text = format!("{} / {}", self.model.indices.len(), self.model.unfiltered);
+        let text = if self.in_bin() {
+            let s = self.recycle.status();
+            format!("{} / {}", s.visible, s.total)
+        } else {
+            format!("{} / {}", self.model.indices.len(), self.model.unfiltered)
+        };
         if self
             .filter_bar
             .count

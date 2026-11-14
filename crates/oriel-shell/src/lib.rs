@@ -4,8 +4,18 @@
 //! generations. The wake callback runs on workers and must be quick and non-panicking.
 //! Pending batches are replaced; already running work and urgent requests survive.
 //! No Shell calls, COM objects, HWNDs or rendering resources cross the public boundary.
+mod background;
+pub mod home;
 mod logic;
 mod native;
+pub mod recycle;
+pub use home::{
+    DriveInfo, DriveKind, FavoritesSource, HomeData, HomeEvent, HomeService, QuickFolder,
+};
+pub use recycle::{
+    BinBackend, BinError, BinEvent, BinItem, BinItemId, BinTotals, ItemResult, NativeBin,
+    RecycleService,
+};
 pub mod thumbs;
 pub use thumbs::{
     default_cache_dir, supports_thumbnail, ThumbBitmap, ThumbConfig, ThumbOutcome, ThumbPriority,

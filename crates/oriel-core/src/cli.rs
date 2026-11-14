@@ -18,6 +18,16 @@ pub struct TestHook {
     pub rename: bool,
     /// Opens the Action Log page after the first listing (screenshots).
     pub action_log: bool,
+    pub home: bool,
+    /// Starts in the Recycle Bin view backed by N synthetic items (a fake backend;
+    /// the real bin is never touched) — screenshots and the bin scroll bench.
+    pub bin_fake: Option<usize>,
+    /// `bin_act=<token>:<select|restore|delete>`: enters the (real) Recycle Bin and,
+    /// once listed, selects ONLY items whose name contains `<token>` (≥ 8 chars) and
+    /// whose original folder is under `D:\codex\m37-ui-smoke\`, then runs the UI
+    /// action (delete shows the confirmation). Dev smoke of the real bin with the
+    /// session's own test files; never touches any other item.
+    pub bin_act: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -27,6 +37,7 @@ pub struct Cli {
     #[cfg(not(feature = "release"))]
     pub test_hook: Option<TestHook>,
     pub folder: Option<PathBuf>,
+    pub start_location: Option<crate::location::SpecialLocation>,
     pub out: Option<PathBuf>,
     pub exit_after_ms: Option<u64>,
     pub exit_after_first_frame: bool,
@@ -90,6 +101,13 @@ impl Cli {
                             hook.rename = true;
                         } else if action == "action_log" {
                             hook.action_log = true;
+                        } else if action == "home" {
+                            hook.home = true;
+                        } else if let Some(spec) = action.strip_prefix("bin_act=") {
+                            hook.bin_act = Some(spec.into());
+                        } else if let Some(n) = action.strip_prefix("bin_fake=") {
+                            hook.bin_fake =
+                                Some(n.parse().map_err(|_| "invalid bin_fake item count")?);
                         } else {
                             return Err("unknown test hook action".into());
                         }
@@ -113,7 +131,7 @@ impl Cli {
                     } else if flag == "--out" {
                         cli.out = Some(value.into());
                     } else if flag == "--scroll-bench" {
-                        if cli.folder.is_some() {
+                        if cli.folder.is_some() || cli.start_location.is_some() {
                             return Err("only one folder is accepted".into());
                         }
                         cli.folder = Some(value.into());
@@ -170,14 +188,23 @@ impl Cli {
                 _ if arg.to_string_lossy().starts_with('-') => {
                     return Err(format!("unknown flag: {}", arg.to_string_lossy()));
                 }
-                _ if cli.folder.is_some() => return Err("only one folder is accepted".into()),
-                _ => cli.folder = Some(arg.into()),
+                _ if cli.folder.is_some() || cli.start_location.is_some() => {
+                    return Err("only one folder / location is accepted".into())
+                }
+                _ => {
+                    if let Some(location) = arg.to_str().and_then(crate::location::parse_argument) {
+                        cli.start_location = Some(location);
+                    } else {
+                        cli.folder = Some(arg.into());
+                    }
+                }
             }
         }
         if !cli.nav_bench.is_empty()
             && (cli.out.is_none()
                 || cli.scroll_bench
                 || cli.folder.is_some()
+                || cli.start_location.is_some()
                 || cli.exit_after_ms.is_some()
                 || cli.exit_after_first_frame)
         {
@@ -206,6 +233,7 @@ impl Cli {
             if !cli.new_instance
                 || cli.out.is_none()
                 || cli.folder.is_some()
+                || cli.start_location.is_some()
                 || cli.scroll_bench
                 || !cli.nav_bench.is_empty()
                 || cli.exit_after_ms.is_some()
@@ -237,5 +265,38 @@ fn parse_view(value: &str) -> Option<crate::view_mode::ViewMode> {
         "large" => Some(ViewMode::IconLarge),
         "xlarge" => Some(ViewMode::IconExtraLarge),
         v => v.parse::<i64>().ok().and_then(ViewMode::from_i64),
+    }
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+    use crate::location::SpecialLocation;
+    #[test]
+    fn canonical_locations_and_plain_folder_words() {
+        for input in [
+            "shell:RecycleBinFolder",
+            "::{645FF040-5081-101B-9F08-00AA002F954E}",
+            "shell:::{645FF040-5081-101B-9F08-00AA002F954E}",
+            "::home::",
+        ] {
+            let cli = Cli::parse([input.into()]).unwrap();
+            assert_eq!(
+                cli.start_location,
+                Some(if input == "::home::" {
+                    SpecialLocation::Home
+                } else {
+                    SpecialLocation::RecycleBin
+                })
+            );
+            assert!(cli.folder.is_none());
+            assert!(Cli::parse([input.into(), "C:\\".into()]).is_err());
+            assert!(Cli::parse(["C:\\".into(), input.into()]).is_err());
+        }
+        for input in ["home", "回收站"] {
+            let cli = Cli::parse([input.into()]).unwrap();
+            assert_eq!(cli.start_location, None);
+            assert_eq!(cli.folder, Some(input.into()));
+        }
     }
 }

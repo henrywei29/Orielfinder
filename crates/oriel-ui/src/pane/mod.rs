@@ -9,6 +9,8 @@ pub mod filter;
 pub(crate) mod filter_bar;
 pub mod format;
 pub mod group;
+pub mod home_page;
+pub(crate) mod home_view;
 pub mod icons;
 pub mod known;
 mod list_input;
@@ -21,10 +23,13 @@ pub mod model;
 pub(crate) mod nav_bench;
 pub(crate) mod navigate;
 pub mod navigation;
+pub mod recycle_page;
+pub(crate) mod recycle_view;
 pub mod rename;
 pub mod selection;
 pub mod shell;
 pub(crate) mod sizes;
+pub mod special;
 pub mod state;
 pub mod status;
 pub(crate) mod thumb_bench;
@@ -70,6 +75,14 @@ pub(crate) const TIMER_TEST_HOOK: usize = 7;
 pub(crate) const TIMER_TEST_RENAME: usize = 16;
 
 pub(crate) struct Pane {
+    pub(crate) location: special::Location,
+    pub(crate) home_page: home_page::HomePage,
+    pub(crate) home: home_view::Home,
+    /// Recycle Bin page state (pure) and its service / dialogs.
+    pub(crate) recycle: recycle_page::RecyclePage,
+    pub(crate) bin: recycle_view::Bin,
+    /// Last pointer y (DIP) for the bin marquee auto-scroll timer.
+    pub(crate) bin_scroll_y: f32,
     /// The shared item model (listing, order, selection, type-ahead) of every view.
     pub(crate) model: FolderModel,
     pub(crate) miller: miller::State,
@@ -188,6 +201,12 @@ impl Pane {
             strings.view_name(views.mode)
         );
         Self {
+            location: special::Location::Folder,
+            home_page: Default::default(),
+            home: home_view::Home::new(window_slot.clone()),
+            recycle: Default::default(),
+            bin: recycle_view::Bin::new(window_slot.clone()),
+            bin_scroll_y: 0.0,
             model,
             miller: miller::State::new(window_slot.clone(), settings),
             views,
@@ -237,11 +256,21 @@ impl Pane {
         if let Some(r) = ctx.ui.rects.get(ctx.ui.content) {
             let rect = [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32];
             let scale = ctx.g.dpi().max(96.0) / 96.0;
-            let rect = self.filter_layout(ctx.hwnd, rect, scale);
-            let (model, metrics) = (&self.model, self.metrics);
-            self.views
-                .active_mut()
-                .layout(model, rect, ctx.g.dpi() as u32, metrics);
+            if self.location == special::Location::Folder {
+                let rect = self.filter_layout(ctx.hwnd, rect, scale);
+                let (model, metrics) = (&self.model, self.metrics);
+                self.views
+                    .active_mut()
+                    .layout(model, rect, ctx.g.dpi() as u32, metrics);
+            } else if self.location == special::Location::RecycleBin {
+                // The filter bar strip belongs to the bin while it is shown.
+                let rect = self.filter_layout(ctx.hwnd, rect, scale);
+                let metrics = self.metrics;
+                self.recycle.layout(rect.map(|v| v / scale), metrics);
+            } else {
+                self.home_page
+                    .layout(rect, ctx.g.dpi() as u32, self.metrics);
+            }
         }
         if let (Some(c), Some(s)) = (
             ctx.ui.rects.get(ctx.ui.content),
@@ -277,6 +306,18 @@ impl Pane {
             self.address.draw_tooltip(frame, ui, client);
             return;
         }
+        if self.location != special::Location::Folder {
+            if self.location == special::Location::Home {
+                self.home_page.draw(frame, list_focus);
+            } else {
+                self.recycle.draw(frame, list_focus, ui.input.active);
+                self.draw_filter_bar(frame);
+            }
+            self.status.draw(frame);
+            self.menu.draw(frame);
+            self.address.draw_tooltip(frame, ui, client);
+            return;
+        }
         self.views
             .active()
             .draw(&self.model, frame, list_focus, ui.input.active);
@@ -288,6 +329,14 @@ impl Pane {
         self.address.draw_tooltip(frame, ui, client);
     }
     pub(crate) fn draw_fallback(&self, frame: &Frame<'_>, active: bool) {
+        if self.location != special::Location::Folder {
+            if self.location == special::Location::Home {
+                self.home_page.draw(frame, false);
+            } else {
+                self.recycle.draw(frame, false, active);
+            }
+            return;
+        }
         self.prepare_fallback_icons(frame);
         self.views.active().draw(&self.model, frame, false, active);
     }
@@ -316,6 +365,9 @@ impl Pane {
         self.views.active()
     }
     pub(crate) fn ensure_focus_visible(&mut self) {
+        if self.location != special::Location::Folder {
+            return;
+        }
         let model = &self.model;
         self.views.active_mut().ensure_focus_visible(model);
     }
@@ -323,6 +375,9 @@ impl Pane {
         &self.navigation.current
     }
     pub(crate) fn edit_path(&self) -> Vec<u16> {
+        if let Some(address) = self.location.address() {
+            return address.encode_utf16().chain(Some(0)).collect();
+        }
         self.navigation
             .loading
             .as_ref()
@@ -333,6 +388,9 @@ impl Pane {
             .collect()
     }
     pub(crate) fn shutdown(&mut self, ctx: &mut PaneContext<'_>) {
+        self.clear_home_hover(ctx);
+        self.home.shutdown();
+        self.shutdown_bin(ctx.hwnd);
         self.shutdown_rename();
         self.finish_marquee(ctx);
         self.cancel_miller_open(ctx);

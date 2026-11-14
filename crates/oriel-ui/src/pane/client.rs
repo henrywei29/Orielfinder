@@ -30,6 +30,17 @@ impl Pane {
             ctx.changed(dirty);
             return !std::mem::replace(&mut self.tracking_client, true);
         }
+        if self.location != special::Location::Folder {
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            let dirty = ctx.ui.input.hover(hit);
+            if self.location == special::Location::Home {
+                self.home_move(ctx, point.x as f32 / scale, point.y as f32 / scale);
+            } else {
+                self.bin_move(ctx, point.x as f32 / scale, point.y as f32 / scale);
+            }
+            ctx.changed(dirty);
+            return !std::mem::replace(&mut self.tracking_client, true);
+        }
         let model = &mut self.model;
         let dirty = ctx.ui.input.hover(hit)
             | self
@@ -43,6 +54,10 @@ impl Pane {
         self.tracking_client = false;
     }
     pub(crate) fn mouse_leave(&mut self, ctx: &mut PaneContext<'_>) {
+        self.clear_home_hover(ctx);
+        if self.recycle.hover.take().is_some() {
+            ctx.changed(true);
+        }
         self.tracking_client = false;
         self.hide_tooltip(ctx);
         self.address.hovered = None;
@@ -64,6 +79,7 @@ impl Pane {
         if double
             && !self.menu.is_open()
             && !self.log_page.open
+            && self.location == special::Location::Folder
             && self.views.mode == crate::views::ViewMode::Details
         {
             if let Some(column) = self.views.details.divider_hit(x, y) {
@@ -72,7 +88,10 @@ impl Pane {
                 return Some(false);
             }
         }
-        if double && (self.menu.is_open() || !self.view().in_body(x, y)) {
+        if double
+            && (self.menu.is_open()
+                || (self.location == special::Location::Folder && !self.view().in_body(x, y)))
+        {
             return None;
         }
         Some(self.press(ctx, point, keys, double))
@@ -86,6 +105,16 @@ impl Pane {
     ) -> bool {
         self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
+        if self.location == special::Location::Home {
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            if self
+                .home_page
+                .hit(point.x as f32 / scale, point.y as f32 / scale)
+                .is_none()
+            {
+                self.clear_home_hover(ctx);
+            }
+        }
         if self.menu.is_open() {
             // An open view menu takes the press: an item activates, outside closes.
             let scale = ctx.g.dpi().max(96.0) / 96.0;
@@ -127,6 +156,22 @@ impl Pane {
             self.log_page_press(ctx, point.x as f32 / scale, point.y as f32 / scale);
             ctx.changed(dirty);
             return false;
+        }
+        if self.location != special::Location::Folder {
+            if hit == Some(ctx.ui.content) {
+                ctx.ui
+                    .input
+                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                let scale = ctx.g.dpi().max(96.0) / 96.0;
+                let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
+                return if self.location == special::Location::Home {
+                    self.home_press(ctx, x, y)
+                } else {
+                    self.bin_press(ctx, x, y, keys, double)
+                };
+            }
+            ctx.changed(dirty);
+            return ctx.ui.input.pressed.is_some();
         }
         if self.in_miller() && hit == Some(ctx.ui.content) {
             let p = [point.x as f32, point.y as f32];
@@ -202,6 +247,17 @@ impl Pane {
         }
         let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
         let dirty = ctx.ui.input.pressed.is_some();
+        if self.location != special::Location::Folder || self.log_page.open {
+            if self.location == special::Location::Home && !self.log_page.open {
+                let scale = ctx.g.dpi().max(96.0) / 96.0;
+                self.home_release(ctx, point.x as f32 / scale, point.y as f32 / scale);
+            } else if self.location == special::Location::RecycleBin && !self.log_page.open {
+                self.bin_release(ctx);
+            }
+            let activated = ctx.ui.input.release(hit);
+            ctx.changed(dirty);
+            return activated.and_then(|id| ctx.ui.button_command(id));
+        }
         let retry = {
             let pressed = std::mem::take(&mut self.model.panel.pressed);
             let scale = ctx.g.dpi().max(96.0) / 96.0;
@@ -234,9 +290,17 @@ impl Pane {
         }
     }
     pub(crate) fn capture_changed(&mut self, ctx: &mut PaneContext<'_>) {
+        self.clear_home_hover(ctx);
         self.finish_marquee(ctx);
         let dirty = ctx.ui.input.cancel_press();
         let crumb = self.address.pressed.take().is_some();
+        if self.location != special::Location::Folder || self.log_page.open {
+            if self.location == special::Location::RecycleBin {
+                self.bin_cancel_drag(ctx);
+            }
+            ctx.changed(dirty || crumb);
+            return;
+        }
         self.model.panel.pressed = false;
         self.views.active_mut().release();
         self.persist_columns(ctx);
@@ -246,6 +310,26 @@ impl Pane {
     /// (03 §5.5). Returns false when the click was elsewhere (default handling).
     pub(crate) fn right_up(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
         let (x, y) = (point.x as f32, point.y as f32);
+        if self.location != special::Location::Folder {
+            if self.location == special::Location::RecycleBin && !self.log_page.open {
+                let scale = ctx.g.dpi().max(96.0) / 96.0;
+                let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+                if hit == Some(ctx.ui.content) {
+                    let client = [
+                        ctx.ui
+                            .rects
+                            .get(ctx.ui.content)
+                            .map_or(0.0, |r| r.right as f32 / scale),
+                        ctx.ui
+                            .rects
+                            .get(ctx.ui.status)
+                            .map_or(0.0, |r| r.bottom as f32 / scale),
+                    ];
+                    self.bin_context(ctx, x / scale, y / scale, client);
+                }
+            }
+            return true;
+        }
         if self.log_page.open
             || self.views.mode != crate::views::ViewMode::Details
             || !self.views.details.header_contains(x, y)
@@ -281,6 +365,7 @@ impl Pane {
     pub(crate) fn set_active(&mut self, ctx: &mut PaneContext<'_>, active: bool) {
         if !active {
             self.finish_marquee(ctx);
+            self.clear_home_hover(ctx);
         }
         if !active && self.menu.is_open() {
             self.menu.close();
@@ -323,8 +408,13 @@ impl Pane {
             if self.log_page_command(ctx, command) {
                 return;
             }
+            if self.special_command(ctx, command) {
+                return;
+            }
             match command {
                 Command::OpenActionLog => self.open_action_log(ctx),
+                Command::OpenHome => self.enter_special(ctx, special::Location::Home),
+                Command::OpenRecycleBin => self.enter_special(ctx, special::Location::RecycleBin),
                 Command::NavigatePath(input) => {
                     record(ctx.diag, "navigate_requested", &[]);
                     let _ = self.navigate_input(ctx, input);

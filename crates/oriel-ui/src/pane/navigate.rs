@@ -5,15 +5,32 @@ use oriel_fs::{FolderListing, LoadOptions};
 use std::{os::windows::ffi::OsStringExt, path::PathBuf};
 pub(crate) const WM_PATH_DISPLAY: u32 = WM_APP + 10;
 
+#[derive(Debug, PartialEq, Eq)]
+enum InputTarget {
+    Special(special::Location),
+    Folder(PathBuf),
+}
+fn input_target(
+    input: &str,
+    current: &std::path::Path,
+) -> Result<InputTarget, oriel_fs::PathError> {
+    if let Some(location) = oriel_core::location::parse_address(input) {
+        Ok(InputTarget::Special(location.into()))
+    } else {
+        address_input(input, current).map(InputTarget::Folder)
+    }
+}
+
 impl Pane {
     pub(crate) fn prepare_navigation(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(text) = &*ctx.text {
-            if let Err(e) = self.address.prepare(
+            if let Err(e) = self.address.prepare_location(
                 text,
                 &self.navigation.current,
                 ctx.ui,
                 ctx.first_frame,
                 browse::strings(),
+                self.location,
             ) {
                 error(ctx.diag, &format!("navigation text: {e}"));
             }
@@ -57,8 +74,12 @@ impl Pane {
         }
     }
     pub(crate) fn navigate_input(&mut self, ctx: &mut PaneContext<'_>, input: &str) -> bool {
-        match address_input(input, &self.navigation.current) {
-            Ok(path) => {
+        match input_target(input, &self.navigation.current) {
+            Ok(InputTarget::Special(location)) => {
+                self.enter_special(ctx, location);
+                true
+            }
+            Ok(InputTarget::Folder(path)) => {
                 self.request_folder(ctx, path, None);
                 true
             }
@@ -79,6 +100,7 @@ impl Pane {
         self.clear_rename_error(ctx);
         // Address bar / breadcrumb / typed-path navigation leaves the log page.
         self.close_action_log(ctx);
+        self.leave_special(ctx);
         self.cancel_miller_open(ctx);
         if !self.navigation.begin(path.clone(), child) {
             return;
@@ -452,6 +474,10 @@ impl Pane {
         }
     }
     pub(crate) fn sync_navigation_buttons(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.location != special::Location::Folder {
+            ctx.ui.set_navigation(false, false, false, true);
+            return;
+        }
         ctx.ui.set_navigation(
             self.navigation.can_back(),
             self.navigation.can_forward(),
@@ -463,5 +489,39 @@ impl Pane {
         // SAFETY: payload-free deferred update; SetWindowText may re-enter and
         // must execute after the APP borrow is released.
         let _ = platform::post(ctx.hwnd, WM_PATH_DISPLAY);
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+    #[test]
+    fn address_router_recognizes_special_aliases_before_filesystem_resolution() {
+        let current = std::path::Path::new("D:\\underneath");
+        for input in ["::home::", "home", "主页", "This PC"] {
+            assert_eq!(
+                input_target(input, current).unwrap(),
+                InputTarget::Special(special::Location::Home)
+            );
+        }
+        for input in [
+            "shell:RecycleBinFolder",
+            "::{645FF040-5081-101B-9F08-00AA002F954E}",
+            "回收站",
+            "recycle bin",
+        ] {
+            assert_eq!(
+                input_target(input, current).unwrap(),
+                InputTarget::Special(special::Location::RecycleBin)
+            );
+        }
+        assert_eq!(
+            input_target("D:\\target", current).unwrap(),
+            InputTarget::Folder("D:\\target".into())
+        );
+        assert_eq!(
+            input_target("home\\child", current).unwrap(),
+            InputTarget::Folder("D:\\underneath\\home\\child".into())
+        );
     }
 }
