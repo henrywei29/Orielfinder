@@ -106,6 +106,16 @@ pub(super) fn fit(
     Some((tw, th, sw, sh))
 }
 
+/// Whether an embedded `tw`×`th` thumbnail of a `w`×`h` frame can produce the `sw`×`sh`
+/// (stored-coordinate) target: no upscaling, same aspect ratio within 1 %.
+pub(super) fn embedded_usable(w: u32, h: u32, tw: u32, th: u32, sw: u32, sh: u32) -> bool {
+    if w == 0 || h == 0 || tw < sw || th < sh || tw == 0 || th == 0 {
+        return false;
+    }
+    let (a, b) = (u64::from(w) * u64::from(th), u64::from(h) * u64::from(tw));
+    a.abs_diff(b) * 100 <= a.max(b)
+}
+
 pub(super) struct Job {
     pub generation: u64,
     pub size: ThumbSize,
@@ -113,7 +123,8 @@ pub(super) struct Job {
     pub cache_key: CacheKey,
     /// Set when the worker route failed for this job: use the in-process fallback.
     pub no_worker: bool,
-    /// When processing started (queue wait excluded from reported `elapsed`).
+    /// When `request_batch` accepted the item until a thread pops it, then when processing
+    /// started (queue wait excluded from reported `elapsed`).
     pub started: std::time::Instant,
 }
 type JobId = (u64, u64, ThumbSize);
@@ -131,8 +142,12 @@ pub(super) struct Queue {
     pub stopped: bool,
 }
 impl Queue {
+    /// Whether `accept(generation)` would succeed (no state change).
+    pub fn can_accept(&self, generation: u64) -> bool {
+        !self.stopped && self.generation.is_none_or(|g| generation >= g)
+    }
     pub fn accept(&mut self, generation: u64) -> bool {
-        if self.stopped || self.generation.is_some_and(|g| generation < g) {
+        if !self.can_accept(generation) {
             return false;
         }
         self.generation = Some(generation);
@@ -316,6 +331,29 @@ mod tests {
         assert_eq!(fit(20, 10, 96, 6), Some((10, 20, 20, 10)));
         assert_eq!(fit(0, 10, 96, 1), None);
     }
+    #[test]
+    fn embedded_thumbnail_only_when_large_enough_and_same_aspect() {
+        // 12 MP 4:3 with a 160x120 EXIF thumbnail: class 48 / 96 / 128 yes, 192 no.
+        for px in [48, 96, 128] {
+            let (_, _, sw, sh) = fit(4000, 3000, px, 1).unwrap();
+            assert!(embedded_usable(4000, 3000, 160, 120, sw, sh), "{px}");
+        }
+        let (_, _, sw, sh) = fit(4000, 3000, 192, 1).unwrap();
+        assert!(!embedded_usable(4000, 3000, 160, 120, sw, sh));
+        // Portrait by EXIF (stored landscape): target in stored coordinates still fits.
+        let (_, _, sw, sh) = fit(4000, 3000, 96, 6).unwrap();
+        assert!(embedded_usable(4000, 3000, 160, 120, sw, sh));
+        // 3:2 or 16:9 frame with a letterboxed 4:3 thumbnail: rejected.
+        let (_, _, sw, sh) = fit(6000, 4000, 48, 1).unwrap();
+        assert!(!embedded_usable(6000, 4000, 160, 120, sw, sh));
+        let (_, _, sw, sh) = fit(1920, 1080, 48, 1).unwrap();
+        assert!(!embedded_usable(1920, 1080, 160, 120, sw, sh));
+        assert!(embedded_usable(1920, 1080, 160, 90, sw, sh));
+        // Rounding of odd sizes stays within 1 %; empty sizes never pass.
+        assert!(embedded_usable(4032, 3024, 160, 121, 48, 36));
+        assert!(!embedded_usable(0, 3000, 160, 120, 48, 36));
+        assert!(!embedded_usable(4000, 3000, 0, 0, 0, 0));
+    }
     fn job(generation: u64, key: u64, priority: ThumbPriority) -> Job {
         let mut r = req("jpg", 1, 0);
         r.key = key;
@@ -328,6 +366,31 @@ mod tests {
             no_worker: false,
             started: std::time::Instant::now(),
         }
+    }
+    #[test]
+    fn visible_keep_viewport_order_prefetch_waits_retry_goes_first() {
+        let mut q = Queue::default();
+        assert!(q.can_accept(1) && q.accept(1));
+        // The UI sends visible positions top-left first, then prefetch (above, below).
+        q.replace(vec![
+            job(1, 10, ThumbPriority::Visible),
+            job(1, 11, ThumbPriority::Visible),
+            job(1, 5, ThumbPriority::Prefetch),
+            job(1, 12, ThumbPriority::Visible),
+            job(1, 20, ThumbPriority::Prefetch),
+        ]);
+        let mut order = vec![q.pop().unwrap().request.key];
+        q.retry(job(1, 99, ThumbPriority::Visible));
+        // A stale-generation retry is discarded.
+        q.retry(job(0, 98, ThumbPriority::Visible));
+        while let Some(job) = q.pop() {
+            order.push(job.request.key);
+        }
+        assert_eq!(order, [10, 99, 11, 12, 5, 20]);
+        assert!(!q.can_accept(0));
+        assert!(q.can_accept(1) && q.can_accept(2));
+        q.stop();
+        assert!(!q.can_accept(3));
     }
     #[test]
     fn queue_replaces_both_priorities_preserves_busy_drops_old_generations() {

@@ -9,6 +9,9 @@
 //! image handlers); images > 10 MiB: Windows cache → isolated worker → in-process Shell;
 //! everything else: isolated worker only (third-party handlers never load in-process);
 //! cloud-only files: Windows cache only (never triggers a download).
+//!
+//! Disk-cache writes never run on the decode threads: they go to a bounded background writer
+//! (`writer.rs`); an entry still waiting there is served to a disk lookup from memory.
 pub mod disk;
 #[doc(hidden)]
 pub mod generate;
@@ -21,6 +24,7 @@ pub mod protocol;
 #[doc(hidden)]
 pub mod psd;
 mod wic;
+mod writer;
 
 use crate::{lock, native::Apartment};
 use logic::{Job, Memory, Queue, Route};
@@ -41,6 +45,9 @@ pub struct ThumbConfig {
     pub worker_exe: Option<PathBuf>,
     /// Worker log directory; `None` = the worker uses the identity's `logs` directory.
     pub logs_dir: Option<PathBuf>,
+    /// Benchmark diagnostics: one record per processed item and per disk write.
+    #[doc(hidden)]
+    pub profile: Option<mpsc::Sender<ItemProfile>>,
 }
 
 impl ThumbConfig {
@@ -51,8 +58,72 @@ impl ThumbConfig {
             memory_budget: 192 * 1024 * 1024,
             worker_exe: None,
             logs_dir: None,
+            profile: None,
         }
     }
+}
+
+/// Per-stage wall time of one item (diagnostics). WIC is lazy: `reduce` is the DCT-domain
+/// `CopyPixels` (JPEG entropy decode at 1/2–1/8 scale), `pixels` the final `CopyPixels`
+/// that pulls scaler / rotator / format converter — for codecs without a reduced decode
+/// (PNG, …) the full decode happens there.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stages {
+    pub memory: Duration,
+    pub disk_read: Duration,
+    /// `SIIGBF_INCACHEONLY` lookup incl. `SHCreateItemFromParsingName`.
+    pub win_cache: Duration,
+    /// Part of `win_cache`: `SHCreateItemFromParsingName`.
+    pub win_parse: Duration,
+    /// Decoder + frame + size + EXIF query.
+    pub open: Duration,
+    pub reduce: Duration,
+    pub pixels: Duration,
+    /// In-process Shell generation (fallback).
+    pub shell: Duration,
+    pub send: Duration,
+    /// Encode + tmp write + rename (writer thread).
+    pub disk_write: Duration,
+    /// Decoded image size (0 when not decoded by WIC).
+    pub width: u32,
+    pub height: u32,
+    /// Which WIC path produced the pixels: "thumbnail", "reduce", "full", "" = none.
+    pub path: &'static str,
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileKind {
+    Item,
+    Write,
+}
+
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct ItemProfile {
+    pub kind: ProfileKind,
+    pub key: u64,
+    /// STA index; `usize::MAX` for the disk writer.
+    pub thread: usize,
+    pub ext: String,
+    pub route: &'static str,
+    pub source: Option<ThumbSource>,
+    /// "bitmap", "none" or "worker" (handed to the isolated worker).
+    pub outcome: &'static str,
+    /// `request_batch` accepted the item / a thread popped it / it was delivered (written).
+    pub queued: Instant,
+    pub popped: Instant,
+    pub done: Instant,
+    pub stages: Stages,
+}
+
+fn extension_of(request: &ThumbRequest) -> String {
+    request
+        .path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 /// `<data dir>\ThumbCacheV2` — never the legacy `ThumbCache`.
@@ -164,7 +235,8 @@ struct Shared {
     changed: Condvar,
     memory: Mutex<Memory>,
     config: ThumbConfig,
-    disk: OnceLock<Option<disk::Cache>>,
+    disk: OnceLock<Option<Arc<disk::Cache>>>,
+    writer: Arc<writer::Writer>,
     host: OnceLock<host::Host>,
     ready: Mutex<usize>,
     ready_changed: Condvar,
@@ -190,19 +262,28 @@ impl Shared {
     fn stop(&self) {
         lock(&self.queue).stop();
         self.changed.notify_all();
+        self.writer.stop();
         if let Some(host) = self.host.get() {
             host.shutdown();
         }
     }
-    fn disk(&self) -> Option<&disk::Cache> {
+    fn disk(&self) -> Option<&Arc<disk::Cache>> {
         self.disk
             .get_or_init(|| {
                 self.config
                     .cache_dir
                     .as_ref()
                     .and_then(|p| disk::Cache::open(p.clone()))
+                    .map(Arc::new)
             })
             .as_ref()
+    }
+    /// Pending background write first (served from memory), then the file.
+    fn disk_read(&self, job: &Job) -> Option<ThumbOutcome> {
+        let cache = self.disk()?;
+        self.writer
+            .pending(&job.cache_key)
+            .or_else(|| cache.read(&job.cache_key, &job.request, job.size))
     }
     fn host(&self) -> &host::Host {
         self.host.get().expect("host is set in start()")
@@ -226,10 +307,18 @@ impl Shared {
         }
         sent
     }
-    fn finish(&self, job: &Job, outcome: ThumbOutcome, source: Option<ThumbSource>, keep: Keep) {
+    /// Remembers and delivers; returns the time spent delivering (send + wake).
+    fn finish(
+        &self,
+        job: &Job,
+        outcome: ThumbOutcome,
+        source: Option<ThumbSource>,
+        keep: Keep,
+    ) -> Duration {
         if keep != Keep::Nothing {
             lock(&self.memory).insert(job.cache_key, outcome.clone());
         }
+        let send = Instant::now();
         self.send(ThumbResult::Thumb {
             generation: job.generation,
             key: job.request.key,
@@ -237,33 +326,52 @@ impl Shared {
             source,
             elapsed: job.started.elapsed(),
         });
-        // Delivery (including the wake) precedes the disk write.
+        let send = send.elapsed();
+        // Delivery (including the wake) precedes the disk write, which is only enqueued here.
         if keep == Keep::Persist {
             if let Some(cache) = self.disk() {
-                cache.write(&job.cache_key, &job.request, job.size, &outcome);
+                self.writer.push(
+                    cache,
+                    writer::WriteItem {
+                        key: job.cache_key,
+                        request: job.request.clone(),
+                        size: job.size,
+                        outcome,
+                        queued: Instant::now(),
+                    },
+                );
             }
+        }
+        send
+    }
+    fn profile(&self, record: impl FnOnce() -> ItemProfile) {
+        if let Some(profile) = &self.config.profile {
+            let _ = profile.send(record()); // Diagnostics only; a gone receiver is fine.
         }
     }
     /// Result of a job handed to the isolated worker (runs on a host thread).
     fn worker_done(&self, job: Job, outcome: host::WorkerOutcome) {
         match outcome {
             host::WorkerOutcome::Ok => {
+                // The worker wrote this entry itself; read the file, not the pending queue.
                 let read = self
                     .disk()
                     .and_then(|cache| cache.read(&job.cache_key, &job.request, job.size));
                 match read {
                     Some(outcome) => {
-                        self.finish(&job, outcome, Some(ThumbSource::Worker), Keep::Memory)
+                        self.finish(&job, outcome, Some(ThumbSource::Worker), Keep::Memory);
                     }
                     None => self.worker_fallback(job),
                 }
             }
-            host::WorkerOutcome::NoThumbnail => self.finish(
-                &job,
-                ThumbOutcome::None,
-                Some(ThumbSource::Worker),
-                Keep::Persist,
-            ),
+            host::WorkerOutcome::NoThumbnail => {
+                self.finish(
+                    &job,
+                    ThumbOutcome::None,
+                    Some(ThumbSource::Worker),
+                    Keep::Persist,
+                );
+            }
             host::WorkerOutcome::Failed | host::WorkerOutcome::Unavailable => {
                 self.worker_fallback(job)
             }
@@ -280,32 +388,35 @@ impl Shared {
             self.finish(&job, ThumbOutcome::None, None, Keep::Memory);
         }
     }
-    fn produce(&self, native: Option<&wic::Native>, job: Job) -> Produced {
+    fn produce(&self, native: Option<&wic::Native>, job: Job, st: &mut Stages) -> Produced {
         let Some(native) = native else {
             return Some((job, ThumbOutcome::None, None, Keep::Nothing));
         };
         let route = logic::route(&job.request);
         if route != Route::Worker {
-            if let Ok(bitmap) = native.shell(&job.request.path, job.size, true) {
+            let t = Instant::now();
+            let cached = native.shell_timed(&job.request.path, job.size, true, &mut st.win_parse);
+            st.win_cache = t.elapsed();
+            if let Ok(bitmap) = cached {
                 let source = Some(ThumbSource::WindowsCache);
                 return Some((job, ThumbOutcome::Bitmap(bitmap), source, Keep::Memory));
             }
         }
         match route {
             Route::Cloud => Some((job, ThumbOutcome::None, None, Keep::Memory)),
-            Route::Image => match native.decode(&job.request.path, job.size) {
+            Route::Image => match native.decode(&job.request.path, job.size, st) {
                 Ok(bitmap) => Some((
                     job,
                     ThumbOutcome::Bitmap(bitmap),
                     Some(ThumbSource::Wic),
                     Keep::Persist,
                 )),
-                Err(_) => in_process_shell(native, job),
+                Err(_) => in_process_shell(native, job, st),
             },
-            Route::LargeImage if job.no_worker => in_process_shell(native, job),
+            Route::LargeImage if job.no_worker => in_process_shell(native, job, st),
             Route::LargeImage => match self.host().submit(job) {
                 Ok(()) => None,
-                Err(job) => in_process_shell(native, job),
+                Err(job) => in_process_shell(native, job, st),
             },
             Route::Worker => match self.host().submit(job) {
                 Ok(()) => None,
@@ -315,8 +426,11 @@ impl Shared {
     }
 }
 
-fn in_process_shell(native: &wic::Native, job: Job) -> Produced {
-    Some(match native.shell(&job.request.path, job.size, false) {
+fn in_process_shell(native: &wic::Native, job: Job, st: &mut Stages) -> Produced {
+    let t = Instant::now();
+    let shell = native.shell(&job.request.path, job.size, false);
+    st.shell = t.elapsed();
+    Some(match shell {
         Ok(bitmap) => (
             job,
             ThumbOutcome::Bitmap(bitmap),
@@ -325,6 +439,15 @@ fn in_process_shell(native: &wic::Native, job: Job) -> Produced {
         ),
         Err(_) => (job, ThumbOutcome::None, None, Keep::Persist),
     })
+}
+
+fn route_name(request: &ThumbRequest) -> &'static str {
+    match logic::route(request) {
+        Route::Image => "image",
+        Route::LargeImage => "large-image",
+        Route::Worker => "worker",
+        Route::Cloud => "cloud",
+    }
 }
 
 pub struct ThumbnailService {
@@ -352,6 +475,7 @@ impl ThumbnailService {
             changed: Condvar::new(),
             memory: Mutex::new(Memory::new(config.memory_budget)),
             disk: OnceLock::new(),
+            writer: Arc::new(writer::Writer::new(config.profile.clone())),
             host: OnceLock::new(),
             ready: Mutex::new(0),
             ready_changed: Condvar::new(),
@@ -407,19 +531,22 @@ impl ThumbnailService {
     /// generation (folder / size change) drops older pending work and cancels older worker
     /// requests. Memory-LRU hits are answered from this call: short mutex, hash lookup, Arc
     /// clone, one send per hit and one wake — no I/O and no COM on the caller's thread.
+    /// Cache keys (SHA-1) are computed before any lock: the decode threads pop from the queue
+    /// lock, which is held only for the generation check and the replacement.
     pub fn request_batch(&self, generation: u64, size: ThumbSize, items: Vec<ThumbRequest>) {
-        let mut queue = lock(&self.shared.queue);
-        if !queue.accept(generation) {
+        if !lock(&self.shared.queue).can_accept(generation) {
             return;
         }
         let keys: HashSet<u64> = items.iter().map(|r| r.key).collect();
+        let hashed: Vec<_> = items
+            .into_iter()
+            .map(|request| (Instant::now(), disk::cache_key(&request, size), request))
+            .collect();
         let mut hits = Vec::new();
         let mut misses = Vec::new();
         {
             let mut memory = lock(&self.shared.memory);
-            for request in items {
-                let start = Instant::now();
-                let cache_key = disk::cache_key(&request, size);
+            for (start, cache_key, request) in hashed {
                 match memory.get(&cache_key) {
                     Some(outcome) => hits.push(ThumbResult::Thumb {
                         generation,
@@ -439,8 +566,14 @@ impl ThumbnailService {
                 }
             }
         }
-        queue.replace(misses);
-        drop(queue);
+        {
+            let mut queue = lock(&self.shared.queue);
+            // Re-checked: a newer batch may have been accepted while this one was hashed.
+            if !queue.accept(generation) {
+                return;
+            }
+            queue.replace(misses);
+        }
         self.shared.changed.notify_all();
         self.shared.host().replace(generation, &keys);
         let any = !hits.is_empty();
@@ -478,6 +611,18 @@ impl ThumbnailService {
 
     pub fn memory_bytes(&self) -> usize {
         lock(&self.shared.memory).bytes()
+    }
+
+    /// Tests / benchmarks: waits until no disk-cache write is queued or in progress.
+    #[doc(hidden)]
+    pub fn flush_disk_writes(&self, timeout: Duration) -> bool {
+        self.shared.writer.flush(timeout)
+    }
+
+    /// Diagnostics: disk-cache writes dropped because the writer queue was full or closed.
+    #[doc(hidden)]
+    pub fn disk_writes_dropped(&self) -> u64 {
+        self.shared.writer.dropped()
     }
     /// Nonblocking readiness poll for the UI benchmark; never waits for STA
     /// initialization/prewarm or starts an extra thread on the UI's behalf.
@@ -533,19 +678,37 @@ impl ThumbnailService {
     pub fn request_stop(&self) {
         self.shared.stop();
     }
+    /// Waits for the decode threads, then for the disk writer (it drains what they queued for
+    /// at most 150 ms after stop), all within the one `budget`. `ZERO` does not wait; the
+    /// writer then finishes or abandons on its own and never keeps the process alive.
     pub fn wait_stopped(self, budget: Duration) -> bool {
         let start = Instant::now();
-        (0..self.shared.config.threads).all(|_| {
+        let threads = (0..self.shared.config.threads).all(|_| {
             self.exited
                 .recv_timeout(budget.saturating_sub(start.elapsed()))
                 .is_ok()
-        })
+        });
+        if !threads {
+            return false;
+        }
+        // Every decode thread exited: nothing else can be queued.
+        self.shared.writer.seal();
+        self.shared
+            .writer
+            .wait_exited(budget.saturating_sub(start.elapsed()))
     }
 }
 
 impl Drop for ThumbnailService {
     fn drop(&mut self) {
         self.shared.stop();
+    }
+}
+
+fn outcome_name(outcome: &ThumbOutcome) -> &'static str {
+    match outcome {
+        ThumbOutcome::Bitmap(_) => "bitmap",
+        ThumbOutcome::None => "none",
     }
 }
 
@@ -566,26 +729,58 @@ fn worker_loop(worker: usize, shared: &Shared) {
     *lock(&shared.ready) += 1;
     shared.ready_changed.notify_all();
     while let Some(mut job) = shared.next() {
-        job.started = Instant::now();
+        let popped = Instant::now();
+        let queued = std::mem::replace(&mut job.started, popped);
         let id = (job.generation, job.request.key, job.size);
-        let memory = lock(&shared.memory).get(&job.cache_key);
-        let disk = || {
-            shared
-                .disk()
-                .and_then(|cache| cache.read(&job.cache_key, &job.request, job.size))
-        };
-        if let Some(outcome) = memory {
-            shared.finish(&job, outcome, Some(ThumbSource::Memory), Keep::Nothing);
-            lock(&shared.queue).finish_id(id);
-        } else if let Some(outcome) = disk() {
-            shared.finish(&job, outcome, Some(ThumbSource::Disk), Keep::Memory);
-            lock(&shared.queue).finish_id(id);
+        let key = job.request.key;
+        let profiling = shared.config.profile.is_some();
+        let (ext, route) = if profiling {
+            (extension_of(&job.request), route_name(&job.request))
         } else {
-            if let Some((job, outcome, source, keep)) = shared.produce(native.as_ref(), job) {
-                shared.finish(&job, outcome, source, keep);
-            }
-            lock(&shared.queue).finish_id(id);
+            (String::new(), "")
+        };
+        let mut st = Stages::default();
+        let t = Instant::now();
+        let memory = lock(&shared.memory).get(&job.cache_key);
+        st.memory = t.elapsed();
+        let mut disk = None;
+        if memory.is_none() {
+            let t = Instant::now();
+            disk = shared.disk_read(&job);
+            st.disk_read = t.elapsed();
         }
+        let (source, outcome) = if let Some(outcome) = memory {
+            let kind = outcome_name(&outcome);
+            st.send = shared.finish(&job, outcome, Some(ThumbSource::Memory), Keep::Nothing);
+            (Some(ThumbSource::Memory), kind)
+        } else if let Some(outcome) = disk {
+            let kind = outcome_name(&outcome);
+            st.send = shared.finish(&job, outcome, Some(ThumbSource::Disk), Keep::Memory);
+            (Some(ThumbSource::Disk), kind)
+        } else {
+            match shared.produce(native.as_ref(), job, &mut st) {
+                Some((job, outcome, source, keep)) => {
+                    let kind = outcome_name(&outcome);
+                    st.send = shared.finish(&job, outcome, source, keep);
+                    (source, kind)
+                }
+                None => (None, "worker"),
+            }
+        };
+        lock(&shared.queue).finish_id(id);
+        shared.profile(|| ItemProfile {
+            kind: ProfileKind::Item,
+            key,
+            thread: worker,
+            ext,
+            route,
+            source,
+            outcome,
+            queued,
+            popped,
+            done: Instant::now(),
+            stages: st,
+        });
     }
     drop(native);
     drop(apartment);

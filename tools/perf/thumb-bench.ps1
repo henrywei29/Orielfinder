@@ -2,7 +2,12 @@
 # warm <= 60 ms for a 1080p window of ~48 thumbnails).
 #
 #   tools\perf\thumb-bench.ps1 [-Folder <path>] [-Count 48] [-Px 96] [-Runs 5] [-Threads 4]
-#                              [-Mode both|cold|warm] [-WorkerExe <exe>]
+#                              [-Mode both|cold|warm] [-WorkerExe <exe>] [-Profile]
+#                              [-BuildRoot <workspace>]
+#
+# -Profile: per-item stage timings of every cold batch (`*.profile.jsonl` next to the results)
+# plus a per-stage / per-extension / per-thread summary. -BuildRoot: build and run the bench from
+# another copy of the workspace (e.g. build\m33b-app, a clean mirror); results stay here.
 #
 # Default folder: <worktree>\build\thumb-bench\photos-1080p (synthetic 1920x1080 photos made with
 # D:\codex\fastlist-bench\make-photos.ps1). Pass -Folder for real camera photos. Results (JSON
@@ -15,18 +20,25 @@ param(
     [int]$Runs = 5,
     [int]$Threads = 4,
     [ValidateSet('both', 'cold', 'warm')][string]$Mode = 'both',
-    [string]$WorkerExe
+    [string]$WorkerExe,
+    [switch]$Profile,
+    [string]$BuildRoot
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Push-Location $root
 try {
     $env:CARGO_NET_OFFLINE = 'true'
-    & cargo build --release -p oriel-shell --example thumb-bench
-    if ($LASTEXITCODE -ne 0) { throw 'thumb-bench build failed.' }
-    $metadata = & cargo metadata --format-version 1 --no-deps
-    if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }
-    $targetDir = ($metadata | ConvertFrom-Json).target_directory
+    # Cargo reads .cargo\config.toml (target dir) from the current directory: build in place.
+    if ($BuildRoot) { Push-Location ([System.IO.Path]::GetFullPath($BuildRoot)) } else { Push-Location $root }
+    try {
+        & cargo build --release -p oriel-shell --example thumb-bench
+        if ($LASTEXITCODE -ne 0) { throw 'thumb-bench build failed.' }
+        $metadata = & cargo metadata --format-version 1 --no-deps
+        if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }
+        $targetDir = ($metadata | ConvertFrom-Json).target_directory
+    }
+    finally { Pop-Location }
     $exe = Join-Path $targetDir 'release\examples\thumb-bench.exe'
     if (-not $Folder) { $Folder = Join-Path $root 'build\thumb-bench\photos-1080p' }
     if (-not (Test-Path -LiteralPath $Folder -PathType Container)) {
@@ -40,6 +52,7 @@ try {
     $benchArgs = @($Folder, '--count', $Count, '--px', $Px, '--runs', $Runs, '--threads', $Threads,
         '--mode', $Mode, '--cache-dir', $cache, '--out', $out)
     if ($WorkerExe) { $benchArgs += @('--worker-exe', $WorkerExe) }
+    if ($Profile) { $benchArgs += @('--profile', ($out -replace '\.jsonl$', '.profile.jsonl')) }
     & $exe @benchArgs
     if ($LASTEXITCODE -ne 0) { throw "thumb-bench failed ($LASTEXITCODE)." }
     Write-Output ('Results: {0}' -f $out)

@@ -39,6 +39,30 @@ fn marker_pixels(w: u32, h: u32) -> Vec<u8> {
 
 /// Encodes BGR pixels with WIC (`container` = JPEG / PNG), optionally with EXIF orientation.
 fn encode(path: &Path, container: &GUID, w: u32, h: u32, orientation: Option<u16>) {
+    encode_with(path, container, w, h, orientation, None);
+}
+
+/// 24bpp BGR: green with a red `w/4 x h/4` marker top-left (embedded thumbnails).
+fn thumb_pixels(w: u32, h: u32) -> Vec<u8> {
+    marker_pixels(w, h)
+        .chunks(3)
+        .flat_map(|p| if p == BLUE { GREEN } else { RED })
+        .collect()
+}
+const GREEN: [u8; 3] = [0, 255, 0];
+fn is_green(p: [u8; 4]) -> bool {
+    p[1] > 180 && p[0] < 80 && p[2] < 80
+}
+
+/// `encode` plus an embedded `tw x th` thumbnail (`thumb_pixels`), as cameras write.
+fn encode_with(
+    path: &Path,
+    container: &GUID,
+    w: u32,
+    h: u32,
+    orientation: Option<u16>,
+    thumbnail: Option<(u32, u32)>,
+) {
     // SAFETY: test-thread MTA (idempotent), owned COM objects, buffers outlive the calls.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -72,6 +96,13 @@ fn encode(path: &Path, container: &GUID, w: u32, h: u32, orientation: Option<u16
             writer
                 .SetMetadataByName(w!("/app1/ifd/{ushort=274}"), &PROPVARIANT::from(o))
                 .unwrap();
+        }
+        if let Some((tw, th)) = thumbnail {
+            let tpx = thumb_pixels(tw, th);
+            let thumb = factory
+                .CreateBitmapFromMemory(tw, th, &GUID_WICPixelFormat24bppBGR, tw * 3, &tpx)
+                .unwrap();
+            frame.SetThumbnail(&thumb).unwrap();
         }
         let px = marker_pixels(w, h);
         frame.WritePixels(h, w * 3, &px).unwrap();
@@ -289,6 +320,117 @@ fn png_decodes_and_disk_cache_round_trips_exactly() {
         assert!(svc.service.shutdown(Duration::from_secs(5)));
     }
     assert_only_complete_entries(&cache);
+}
+
+#[test]
+fn embedded_thumbnail_stands_in_only_when_large_enough_and_same_aspect() {
+    let dir = temp_dir("embedded");
+    let svc = Svc::start(no_worker(None));
+    let mut generation = 0;
+    let mut one = |px: u32, path: &Path| {
+        generation += 1;
+        let (outcome, source) = svc.one(generation, px, request(generation, path));
+        assert_eq!(source, Some(ThumbSource::Wic), "{}", path.display());
+        bitmap(outcome)
+    };
+    // Marker corner after the orientation (1: top-left, 6: top-right) — same rule as the frame.
+    for (o, right, dims) in [(1u16, false, (96, 72)), (6, true, (72, 96))] {
+        let path = dir.join(format!("camera-{o}.jpg"));
+        encode_with(
+            &path,
+            &GUID_ContainerFormatJpeg,
+            1600,
+            1200,
+            Some(o),
+            Some((160, 120)),
+        );
+        let b = one(96, &path);
+        assert_eq!((b.width, b.height), dims, "orientation {o}");
+        assert!(
+            is_green(pixel(&b, b.width / 2, b.height / 2)),
+            "thumbnail used"
+        );
+        let x = if right { b.width - 3 } else { 2 };
+        assert!(is_red(pixel(&b, x, 2)), "orientation {o}: marker corner");
+        // Class 192 needs more than 160 x 120: the frame itself is decoded (blue).
+        let b = one(192, &path);
+        assert!(is_blue(pixel(&b, b.width / 2, b.height / 2)), "frame used");
+    }
+    // 16:9 frame with a letterboxed 4:3 thumbnail: never used.
+    let path = dir.join("wide.jpg");
+    encode_with(
+        &path,
+        &GUID_ContainerFormatJpeg,
+        1920,
+        1080,
+        None,
+        Some((160, 120)),
+    );
+    let b = one(48, &path);
+    assert_eq!((b.width, b.height), (48, 27));
+    assert!(is_blue(pixel(&b, b.width / 2, b.height / 2)));
+    assert!(svc.service.shutdown(Duration::from_secs(5)));
+}
+
+#[test]
+fn disk_writes_run_in_background_and_shutdown_never_waits_for_them() {
+    let dir = temp_dir("writer");
+    let cache = dir.join("ThumbCacheV2");
+    let paths: Vec<_> = (0..16)
+        .map(|n| {
+            let path = dir.join(format!("p{n:02}.png"));
+            encode(&path, &GUID_ContainerFormatPng, 300, 200, None);
+            path
+        })
+        .collect();
+    let batch = |svc: &Svc, generation: u64, px: u32| {
+        let items = paths
+            .iter()
+            .enumerate()
+            .map(|(n, p)| request(n as u64, p))
+            .collect();
+        svc.service
+            .request_batch(generation, ThumbSize::for_pixels(px), items);
+        (0..paths.len())
+            .map(|_| {
+                let (g, _, outcome, source) = svc.next();
+                assert_eq!(g, generation);
+                assert!(matches!(outcome, ThumbOutcome::Bitmap(_)));
+                source
+            })
+            .collect::<Vec<_>>()
+    };
+    let svc = Svc::start(no_worker(Some(cache.clone())));
+    let sources = batch(&svc, 1, 96);
+    assert!(svc.service.flush_disk_writes(Duration::from_secs(10)));
+    assert_eq!(svc.service.disk_writes_dropped(), 0);
+    assert!(svc.service.shutdown(Duration::from_secs(5)));
+    if sources.iter().all(|s| *s == Some(ThumbSource::Wic)) {
+        let svc = Svc::start(no_worker(Some(cache.clone())));
+        assert!(batch(&svc, 1, 96)
+            .iter()
+            .all(|s| *s == Some(ThumbSource::Disk)));
+        assert!(svc.service.shutdown(Duration::from_secs(5)));
+    }
+    // New class → 16 new writes; the app's exit path does not wait for them at all.
+    let svc = Svc::start(no_worker(Some(cache.clone())));
+    batch(&svc, 1, 192);
+    let start = Instant::now();
+    let _ = svc.service.shutdown(Duration::ZERO);
+    assert!(
+        start.elapsed() < Duration::from_millis(50),
+        "{:?}",
+        start.elapsed()
+    );
+    // The writer finishes or abandons within its 150 ms drain window; never a partial entry.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_only_complete_entries(&cache);
+    let svc = Svc::start(no_worker(Some(cache.clone())));
+    assert!(batch(&svc, 1, 192).iter().all(|s| matches!(
+        s,
+        Some(ThumbSource::Disk | ThumbSource::Wic | ThumbSource::WindowsCache)
+    )));
+    assert!(svc.service.shutdown(Duration::from_secs(5)));
 }
 
 fn assert_only_complete_entries(cache: &Path) {

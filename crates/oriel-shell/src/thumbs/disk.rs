@@ -18,7 +18,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
 pub type CacheKey = [u8; 20];
-const HEADER: usize = 44;
+pub(super) const HEADER: usize = 44;
 const MAX_BYTES: usize = HEADER + 1024 * 1024 * 4;
 pub fn key_string(request: &ThumbRequest, size: ThumbSize) -> String {
     format!(

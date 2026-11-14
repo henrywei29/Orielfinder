@@ -11,6 +11,8 @@ pub use thumbs::{
     default_cache_dir, supports_thumbnail, ThumbBitmap, ThumbConfig, ThumbOutcome, ThumbPriority,
     ThumbRequest, ThumbResult, ThumbSize, ThumbSource, ThumbnailService,
 };
+#[doc(hidden)]
+pub use thumbs::{ItemProfile, ProfileKind, Stages};
 
 use logic::{Lru, Queue};
 use std::collections::HashMap;
