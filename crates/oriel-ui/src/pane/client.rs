@@ -147,7 +147,18 @@ impl Pane {
                 crate::pane::address::Hit::Empty => {}
             }
         }
-        let dirty = ctx.ui.input.press(&ctx.ui.tree, hit);
+        let mut dirty = ctx.ui.input.press(&ctx.ui.tree, hit);
+        // Back / Forward / Up / Refresh do not keep the focus after a click (02 §5.1:
+        // Back focuses the list, Refresh AllowFocusOnInteraction=False), so F2 and the
+        // list keys keep working; `pressed` stays set for the release.
+        if hit.is_some_and(|id| {
+            [ctx.ui.back, ctx.ui.forward, ctx.ui.up, ctx.ui.refresh].contains(&id)
+        }) {
+            dirty |= ctx
+                .ui
+                .input
+                .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+        }
         if self.log_page.open && (hit == Some(ctx.ui.content) || hit == Some(ctx.ui.status)) {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             ctx.ui
