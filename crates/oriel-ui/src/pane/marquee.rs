@@ -112,7 +112,7 @@ impl Pane {
         ]
         .map(|n| n / scale);
         frame.clip(body.map(|n| n / scale));
-        frame.selection_rect(r, !crate::theme::zebra_enabled());
+        frame.selection_rect(r, crate::theme::marquee_highlight());
         frame.unclip();
     }
 }

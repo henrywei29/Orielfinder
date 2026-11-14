@@ -195,7 +195,7 @@ fn run_window(
         // sent before HWND publication, when the callback could not post a wake.
         app.with_pane(|p, ctx| p.poll_folder(ctx));
         app.with_pane(|p, ctx| p.sync_navigation_buttons(ctx));
-        crate::theme::set_high_contrast(platform::high_contrast());
+        crate::theme::set_high_contrast(platform::high_contrast_highlight());
         APP.with(|cell| {
             if let Ok(mut state) = cell.try_borrow_mut() {
                 *state = Some(app);

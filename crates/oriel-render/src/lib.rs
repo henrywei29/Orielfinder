@@ -761,17 +761,22 @@ pub struct Frame<'a> {
     upload_deferred: &'a Cell<bool>,
 }
 impl Frame<'_> {
-    /// Rubber band inside the caller's body clip. High contrast omits the fill;
-    /// fixed accent is the current palette's highlight fallback.
-    pub fn selection_rect(&self, r: [f32; 4], high_contrast: bool) {
+    /// Rubber band inside the caller's body clip. A system Highlight color
+    /// enables an opaque stroke with no fill.
+    pub fn selection_rect(&self, r: [f32; 4], high_contrast_highlight: Option<u32>) {
         // SAFETY: borrowed UI-thread resources; brush opacity is restored.
         unsafe {
-            self.brush.SetColor(&rgb(0x0078D4));
-            if !high_contrast {
+            self.brush
+                .SetColor(&rgb(high_contrast_highlight.unwrap_or(0x0078D4)));
+            if high_contrast_highlight.is_none() {
                 self.brush.SetOpacity(0.15);
                 self.dc.FillRectangle(&rect(r), self.brush);
             }
-            self.brush.SetOpacity(if high_contrast { 1.0 } else { 0.6 });
+            self.brush.SetOpacity(if high_contrast_highlight.is_some() {
+                1.0
+            } else {
+                0.6
+            });
             self.dc.DrawRectangle(
                 &rect(r),
                 self.brush,

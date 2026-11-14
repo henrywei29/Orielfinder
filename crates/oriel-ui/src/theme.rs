@@ -1,4 +1,6 @@
 //! Minimal light palette; caption retains its frozen M1.2 painting path.
+use std::sync::atomic::{AtomicU32, Ordering};
+
 pub const SURFACE: u32 = 0xFFFFFF;
 pub const TOOLBAR: u32 = 0xF5F6F8;
 pub const TEXT: u32 = 0x1F2937;
@@ -9,12 +11,42 @@ pub const BORDER: u32 = 0xCAD1DC;
 pub const FOCUS: u32 = 0x005FB8;
 /// Odd-row stripe (03 §14, `OrielFolderBgLayer2Brush` of the light palette).
 pub const ZEBRA: u32 = 0xF4F6F9;
-static HIGH_CONTRAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Set by the window from SPI_GETHIGHCONTRAST (startup and WM_SETTINGCHANGE).
-pub fn set_high_contrast(on: bool) {
-    HIGH_CONTRAST.store(on, std::sync::atomic::Ordering::Relaxed);
+// An RGB color never uses the upper byte, so black remains a valid highlight.
+const HIGH_CONTRAST_OFF: u32 = u32::MAX;
+static HIGH_CONTRAST: AtomicU32 = AtomicU32::new(HIGH_CONTRAST_OFF);
+
+pub(crate) fn set_high_contrast(highlight: Option<u32>) {
+    HIGH_CONTRAST.store(highlight.unwrap_or(HIGH_CONTRAST_OFF), Ordering::Relaxed);
+}
+
+pub(crate) fn marquee_highlight() -> Option<u32> {
+    let color = HIGH_CONTRAST.load(Ordering::Relaxed);
+    (color != HIGH_CONTRAST_OFF).then_some(color)
 }
 /// Zebra stripes are off in high-contrast mode (03 §14).
 pub fn zebra_enabled() -> bool {
-    !HIGH_CONTRAST.load(std::sync::atomic::Ordering::Relaxed)
+    marquee_highlight().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_contrast_marquee_uses_the_current_highlight_color() {
+        assert_eq!(marquee_highlight(), None);
+        assert!(zebra_enabled());
+
+        set_high_contrast(Some(0xA0D200));
+        assert_eq!(marquee_highlight(), Some(0xA0D200));
+        assert!(!zebra_enabled());
+
+        set_high_contrast(Some(0));
+        assert_eq!(marquee_highlight(), Some(0));
+        assert!(!zebra_enabled());
+
+        set_high_contrast(None);
+        assert_eq!(marquee_highlight(), None);
+        assert!(zebra_enabled());
+    }
 }

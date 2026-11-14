@@ -596,8 +596,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0)
         }
         WM_CONTEXTMENU if lp.0 == -1 && client::content_focused() => return LRESULT(0),
-        WM_SETTINGCHANGE => {
-            crate::theme::set_high_contrast(platform::high_contrast());
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+            crate::theme::set_high_contrast(platform::high_contrast_highlight());
             with_app(|a| changed(a, true));
         }
         WM_PAINT => {

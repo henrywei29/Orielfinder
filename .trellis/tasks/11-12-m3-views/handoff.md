@@ -2,24 +2,29 @@
 
 ## Current State
 
-- Status: **PAUSED 2026-11-12 16:56 at the user's request ("暂停所有命令，稍后继续")**. Both Codex jobs hit the
-  usage limit (resets 19:04) mid-round and stopped; no Codex process is running. Working tree is mid-change
-  and does NOT compile:
-  - M3.1 (session `m3-1-view-framework`): window.rs split half done (2070 → 807 lines, files moved into
-    `crates/oriel-ui/src/pane/` and `views/`), unbuilt, no checks.
-  - M3.2 (session `m3-2-thumbnails`): `crates/oriel-shell/src/thumbs/{mod,logic,disk,wic}.rs` (~700 lines),
-    `tests/thumbs.rs`, edits to `lib.rs` / `native.rs` / `Cargo.toml` — unfinished, unreviewed; round-2 brief
-    and test photos prepared. oriel-shell currently breaks every crate-scoped build.
-  - To resume: both sessions continue their Codex threads after the quota reset (or the user decides
-    otherwise); nothing to revert — keep all partial work. Nothing committed for M3.
-- Base: `rewrite/v2` at `3c95d33` (M2 accepted). Worktree `D:\project\Orielfolder\oriel-v2`.
-- Roles: hub plans / reviews and folds step notes into this file; step sessions drive Codex and review; the
-  user does manual checks and approves commits. Codex's sandbox can't use the font cache — budgets are
-  measured by the step sessions outside it.
-- Parallel rule: M3.2 only `crates/oriel-shell/**`, `crates/oriel-thumbhost/**`, `tools/perf/thumb*.ps1`;
-  M3.1 everything UI-side but not those. Notes go to `m3.N-notes.md`, not here.
-- Known: `crates/oriel-shell` shows timestamp-only modifications from M2 (empty diff) — M3.2 will touch it
-  for real; stage only real diffs.
+- Status (hub, 2026-11-14): **this Claude session is the M3 hub again** (user: "这里当主区"). On 2026-11-13 the
+  user ran a Codex conversation as hub ("把此对话作为主对话"); its work is folded in below. Do not run two
+  hubs at once. Codex desktop app processes exist on the machine but nothing was written after 11-13 21:29.
+- Committed on `rewrite/v2` (not pushed): `b2a94d5` M3.1 + M3.2; `e2b0112` M3.3 (user checks passed);
+  `d297f44` M3.4 Miller (user: "3.4验收成功了"; no m3.4-notes — written via the Codex hub); `40cb4cd` M3.3
+  follow-up: byte-based per-frame upload budget (user decision 11-13).
+- Uncommitted in the worktree:
+  - M3.3 follow-up — high-contrast marquee uses the system Highlight colour (`theme.rs`, `pane/marquee.rs`,
+    `window.rs`, `window/platform.rs`, `window/startup.rs`, `oriel-render/src/lib.rs`). Hub-verified
+    2026-11-14: clippy clean, `oriel-ui --lib` 36 tests incl. the new theme test, render 8 tests. Visual
+    check in Windows high contrast not done.
+  - M3.5 partial (Trellis child task `11-13-m3-5-details`, paused by the Codex hub): 3 new tests in
+    `oriel-ui/tests/details.rs` (column resize freeze, legacy column settings round-trip, Downloads mix) +
+    object helpers in `oriel-core/src/settings.rs`; the tests reference APIs not written yet, so
+    `tools/check.ps1` fails (also a fmt diff in that test file) until M3.5 lands.
+- Open M3.3 items: thumbnails cold path over budget at full-window load — 100 % DPI 1920×1080 medium shows
+  176 thumbnails: cold ≈ 260–272 ms; 12 MP × 60 cold 165–212 ms (Codex hub found: 12 MP PNG decode is the
+  slowest; synchronous ThumbCacheV2 writes occupy decode threads — experiment not landed). Reference load
+  (~48 visible) meets the budget. Real camera photos not run yet.
+- M3.6 / M3.7: read-only plans exist in the Codex session logs (rename via `oriel-ops` with no-overwrite
+  rename + reversible record; action log at `AppPaths.data\ActionLogV2\action_log.json`; Home / Recycle Bin
+  routing, recycle bin on its own Shell STA via IShellItem2 + undelete). Open questions for the hub: where
+  Home / Recycle Bin entries + badge live in the single-pane UI; "open original location" before tabs (M5).
 
 ### M3.1 + M3.2 result (hub verification 2026-11-12, after resume)
 
@@ -43,11 +48,11 @@
 |---|---|---|
 | M3.1 view framework + List + switching + density/zoom | `m3-1-view-framework` | done; user checks passed; committed `b2a94d5` |
 | M3.2 thumbnails backend + thumbhost | `m3-2-thumbnails` | done; hub check green; committed `b2a94d5` |
-| M3.3 Icon view + thumbnails wired + marquee | `m3-3-icon-view` | dispatched (brief `m3.3-brief.md`) |
-| M3.4 Miller columns | — | pending |
-| M3.5 Details extras (columns, grouping, tree, filter, sizes) | — | pending |
-| M3.6 F2 rename via oriel-ops + action log view | — | pending |
-| M3.7 Home + Recycle Bin views | — | pending |
+| M3.3 Icon view + thumbnails wired + marquee | `m3-3-icon-view` (+ Codex hub 11-13) | committed `e2b0112` + `40cb4cd`, user checks passed; open: full-window cold perf, high-contrast marquee (uncommitted), real photos |
+| M3.4 Miller columns | Codex hub 11-13 | committed `d297f44`, user accepted; no notes file |
+| M3.5 Details extras (columns, grouping, tree, filter, sizes) | Codex hub 11-13 → hub | partial, uncommitted, failing tests (child task `11-13-m3-5-details`) |
+| M3.6 F2 rename via oriel-ops + action log view | — | read-only plan only |
+| M3.7 Home + Recycle Bin views | — | read-only plan only |
 | Acceptance | user + hub | pending |
 
 ## Checkpoint Log

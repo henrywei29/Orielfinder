@@ -130,8 +130,8 @@ pub(crate) fn click_config(dpi: u32) -> (u32, ClickConfig) {
         )
     }
 }
-/// SPI_GETHIGHCONTRAST → HCF_HIGHCONTRASTON (zebra stripes are off in high contrast).
-pub(crate) fn high_contrast() -> bool {
+/// Reads the current high-contrast Highlight color in RGB order.
+pub(crate) fn high_contrast_highlight() -> Option<u32> {
     #[repr(C)]
     struct HighContrast {
         cb_size: u32,
@@ -153,7 +153,11 @@ pub(crate) fn high_contrast() -> bool {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )
     };
-    ok.is_ok() && value.flags & 1 != 0
+    (ok.is_ok() && value.flags & 1 != 0).then(|| {
+        // SAFETY: reads a predefined system color. COLORREF stores bytes as BGR.
+        let color = unsafe { GetSysColor(COLOR_HIGHLIGHT) };
+        (color << 8).swap_bytes()
+    })
 }
 pub(crate) fn search_modifiers() -> bool {
     // SAFETY: inspect only the current thread's modifier state.
