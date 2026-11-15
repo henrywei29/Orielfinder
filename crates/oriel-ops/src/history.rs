@@ -3,17 +3,148 @@ use crate::rename::RenameRecord;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Rename(RenameRecord),
+    Copy(crate::jobs::Record),
+    Move(crate::jobs::Record),
+    Delete(crate::jobs::Record),
+    NewFolder(crate::jobs::Record),
+    NewFile(crate::jobs::Record),
+    Duplicate(crate::jobs::Record),
+    Shortcut(crate::jobs::Record),
+    BatchRename(Vec<RenameRecord>),
 }
-#[derive(Default)]
+impl Op {
+    /// M4.4 owns batch rename's planner; its history shape is reserved here.
+    pub fn record(&self) -> Option<crate::jobs::Record> {
+        match self {
+            Self::Rename(r) => Some(r.clone().into()),
+            Self::Copy(r)
+            | Self::Move(r)
+            | Self::Delete(r)
+            | Self::NewFolder(r)
+            | Self::NewFile(r)
+            | Self::Duplicate(r)
+            | Self::Shortcut(r) => Some(r.clone()),
+            Self::BatchRename(_) => None,
+        }
+    }
+    pub fn from_record(record: crate::jobs::Record) -> Option<Self> {
+        Some(match record.spec.operation() {
+            "Copy" => Self::Copy(record),
+            "Move" => Self::Move(record),
+            "Delete" => Self::Delete(record),
+            "NewFolder" => Self::NewFolder(record),
+            "NewFile" => Self::NewFile(record),
+            "Duplicate" => Self::Duplicate(record),
+            "Shortcut" => Self::Shortcut(record),
+            "Rename" => {
+                let crate::jobs::Change::Rename(r) = record.changes.first()? else {
+                    return None;
+                };
+                Self::Rename(r.clone())
+            }
+            _ => return None,
+        })
+    }
+}
 pub struct History {
     undo: std::collections::VecDeque<Op>,
     redo: Vec<Op>,
+    depth: usize,
+}
+impl Default for History {
+    fn default() -> Self {
+        Self::with_depth(50)
+    }
 }
 impl History {
+    /// UI completion of a worker undo. `remaining` keeps partial failures on the
+    /// undo stack without retrying completed changes. A stale completion is ignored.
+    pub fn finish_undo(&mut self, expected: &Op, remaining: Option<Op>) -> bool {
+        if self.undo.back() != Some(expected) {
+            return false;
+        }
+        if let Some(remaining) = remaining {
+            if let Some(top) = self.undo.back_mut() {
+                *top = remaining;
+            }
+        } else if let Some(done) = self.undo.pop_back() {
+            self.redo.push(done);
+        }
+        true
+    }
+    /// A failed redo supplies None and stays on the redo stack. Success supplies
+    /// the freshly executed record (new paths/stamps/Recycle Bin identities).
+    pub fn finish_redo(&mut self, expected: &Op, completed: Option<Op>) -> bool {
+        if self.redo.last() != Some(expected) {
+            return false;
+        }
+        if let Some(done) = completed {
+            self.redo.pop();
+            self.undo.push_back(done);
+            if self.undo.len() > self.depth {
+                self.undo.pop_front();
+            }
+        }
+        true
+    }
+    pub fn with_depth(setting: usize) -> Self {
+        Self {
+            undo: Default::default(),
+            redo: vec![],
+            depth: match setting {
+                10 | 20 | 50 | 100 => setting,
+                _ => 50,
+            },
+        }
+    }
+    pub fn set_depth(&mut self, setting: usize) {
+        self.depth = match setting {
+            10 | 20 | 50 | 100 => setting,
+            _ => 50,
+        };
+        while self.undo.len() > self.depth {
+            self.undo.pop_front();
+        }
+        if self.redo.len() > self.depth {
+            self.redo.drain(..self.redo.len() - self.depth);
+        }
+    }
+    pub fn peek_undo(&self) -> Option<&Op> {
+        self.undo.back()
+    }
+    pub fn peek_redo(&self) -> Option<&Op> {
+        self.redo.last()
+    }
+    pub fn redo_len(&self) -> usize {
+        self.redo.len()
+    }
+    /// The closure returns the record to use for the opposite direction. Failure
+    /// never removes the input record; the UI must not pop before worker success.
+    pub fn undo_with<E>(&mut self, run: impl FnOnce(&Op) -> Result<Op, E>) -> Result<bool, E> {
+        let Some(op) = self.undo.back() else {
+            return Ok(false);
+        };
+        let next = run(op)?;
+        self.undo.pop_back();
+        self.redo.push(next);
+        Ok(true)
+    }
+    pub fn redo_with<E>(&mut self, run: impl FnOnce(&Op) -> Result<Op, E>) -> Result<bool, E> {
+        let Some(op) = self.redo.last() else {
+            return Ok(false);
+        };
+        let next = run(op)?;
+        self.redo.pop();
+        self.undo.push_back(next);
+        if self.undo.len() > self.depth {
+            self.undo.pop_front();
+        }
+        Ok(true)
+    }
     pub fn push(&mut self, op: Op) {
         self.redo.clear();
         self.undo.push_back(op);
-        if self.undo.len() > 50 {
+        if self.undo.len() > self.depth {
             self.undo.pop_front();
         }
     }

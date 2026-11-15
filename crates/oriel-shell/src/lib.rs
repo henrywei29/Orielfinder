@@ -5,10 +5,12 @@
 //! Pending batches are replaced; already running work and urgent requests survive.
 //! No Shell calls, COM objects, HWNDs or rendering resources cross the public boundary.
 mod background;
+pub mod fileops;
 pub mod home;
 mod logic;
 mod native;
 pub mod recycle;
+pub mod shellnew;
 pub use home::{
     DriveInfo, DriveKind, FavoritesSource, HomeData, HomeEvent, HomeService, QuickFolder,
 };

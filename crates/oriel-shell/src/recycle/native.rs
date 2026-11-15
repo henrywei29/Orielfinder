@@ -74,7 +74,7 @@ pub(crate) fn next(enumerator: &IEnumShellItems) -> windows::core::Result<Option
     }
     Ok(item[0].take())
 }
-fn item_id(item: &IShellItem) -> windows::core::Result<BinItemId> {
+pub(crate) fn item_id(item: &IShellItem) -> windows::core::Result<BinItemId> {
     // SAFETY: Shell returns an owned absolute, terminated PIDL. ILGetSize includes
     // the terminator; copy its exact bytes before freeing with the COM allocator.
     unsafe {

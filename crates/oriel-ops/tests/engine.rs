@@ -1,0 +1,1080 @@
+use oriel_ops::{
+    executor::execute,
+    jobs::*,
+    planner::{plan, Answer, Resolution},
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let p = std::env::var_os("ORIEL_TEST_TMP")
+            .map(PathBuf::from)
+            .inspect(|p| {
+                assert!(
+                    p.starts_with(r"D:\codex\m4-tests"),
+                    "ORIEL_TEST_TMP must stay under D:/codex/m4-tests"
+                )
+            })
+            .unwrap_or_else(|| PathBuf::from(r"D:\codex\m4-tests"))
+            .join(format!(
+                "engine-{}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+    fn file(&self, n: &str, b: &[u8]) -> PathBuf {
+        let p = self.0.join(n);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, b).unwrap();
+        p
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+struct Fake {
+    root: PathBuf,
+    stored: Mutex<Vec<(Vec<u8>, PathBuf, PathBuf)>>,
+    batches: Mutex<Vec<Vec<PathBuf>>>,
+    deny: std::sync::atomic::AtomicBool,
+}
+impl Fake {
+    fn new(t: &Temp) -> Self {
+        let root = t.0.join("fake-bin");
+        fs::create_dir(&root).unwrap();
+        Self {
+            root,
+            stored: Mutex::new(vec![]),
+            batches: Mutex::new(vec![]),
+            deny: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+}
+impl ShellOps for Fake {
+    fn can_recycle(&self, _: &Path) -> bool {
+        true
+    }
+    fn delete(
+        &self,
+        paths: &[PathBuf],
+        recycle: bool,
+        _: &mut dyn FnMut(oriel_ops::progress::Progress),
+        cancel: &dyn Fn() -> bool,
+    ) -> Vec<DeleteResult> {
+        self.batches.lock().unwrap().push(paths.to_vec());
+        paths
+            .iter()
+            .map(|p| {
+                if cancel() {
+                    return DeleteResult::Failed {
+                        code: 1235,
+                        message: "cancelled".into(),
+                    };
+                }
+                if !p.exists() {
+                    return DeleteResult::Missing;
+                }
+                if self.deny.load(Ordering::Relaxed)
+                    && p.file_name().unwrap().to_string_lossy().starts_with("fail")
+                {
+                    return DeleteResult::Failed {
+                        code: 5,
+                        message: "denied".into(),
+                    };
+                }
+                let mut s = self.stored.lock().unwrap();
+                let id = (s.len() as u64).to_le_bytes().to_vec();
+                let dst = self.root.join(s.len().to_string());
+                fs::rename(p, &dst).unwrap();
+                s.push((id.clone(), p.clone(), dst));
+                DeleteResult::Deleted {
+                    bin_id: recycle.then_some(id),
+                }
+            })
+            .collect()
+    }
+    fn restore(&self, ids: &[Vec<u8>]) -> Vec<RestoreResult> {
+        let s = self.stored.lock().unwrap();
+        ids.iter()
+            .map(|id| {
+                let (_, p, bin) = s.iter().find(|(i, _, _)| i == id).unwrap();
+                RestoreResult {
+                    id: id.clone(),
+                    result: if p.exists() {
+                        Err(OpError::new(183, p, "taken"))
+                    } else {
+                        fs::rename(bin, p).unwrap();
+                        Ok(p.clone())
+                    },
+                }
+            })
+            .collect()
+    }
+    fn create_shortcut(&self, target: &Path, lnk: &Path, _: &Path) -> Result<(), OpError> {
+        fs::write(lnk, target.to_string_lossy().as_bytes())
+            .map_err(|e| OpError::new(1, lnk, e.to_string()))
+    }
+}
+fn run(spec: JobSpec, options: &Options, shell: &Fake, answers: &[Answer]) -> Outcome {
+    let c = Control::default();
+    let p = plan(spec, options, shell, &c).unwrap();
+    execute(
+        p,
+        answers,
+        options,
+        &Texts::default(),
+        shell,
+        &c,
+        &mut |_| {},
+    )
+}
+fn all(r: Resolution) -> [Answer; 1] {
+    [Answer {
+        resolution: r,
+        apply_to_rest: true,
+    }]
+}
+
+#[test]
+fn nested_merge_totals_and_batched_replace_undo() {
+    let t = Temp::new();
+    let src = t.file("src/tree/a", b"new");
+    t.file("src/tree/n/b", b"second");
+    t.file("dst/tree/a", b"old");
+    t.file("dst/tree/n/b", b"older");
+    t.file("dst/tree/untouched", b"keep");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let spec = JobSpec::Copy {
+        sources: vec![src.parent().unwrap().into()],
+        dest: t.0.join("dst"),
+    };
+    let p = plan(spec.clone(), &o, &f, &Control::default()).unwrap();
+    assert_eq!(p.total_bytes, 9);
+    assert_eq!(p.total_files, 2);
+    assert_eq!(p.conflicts.len(), 4);
+    let out = run(spec, &o, &f, &all(Resolution::Replace));
+    assert!(out.success, "{:?}", out.errors);
+    assert_eq!(fs::read(t.0.join("dst/tree/a")).unwrap(), b"new");
+    assert_eq!(f.batches.lock().unwrap().len(), 1);
+    assert_eq!(f.batches.lock().unwrap()[0].len(), 2);
+    let undo = run(JobSpec::Undo(Box::new(out.record.unwrap())), &o, &f, &[]);
+    assert!(undo.success, "{:?}", undo.errors);
+    assert_eq!(fs::read(t.0.join("dst/tree/a")).unwrap(), b"old");
+    assert_eq!(fs::read(t.0.join("dst/tree/untouched")).unwrap(), b"keep");
+}
+
+#[test]
+fn self_descendant_same_folder_and_type_mismatch() {
+    let t = Temp::new();
+    let source = t.file("src/tree/a", b"x");
+    let folder = source.parent().unwrap().to_owned();
+    let f = Fake::new(&t);
+    let o = Options::default();
+    for dest in [&folder, &folder.join("child")] {
+        fs::create_dir_all(dest).unwrap();
+        assert!(plan(
+            JobSpec::Copy {
+                sources: vec![folder.clone()],
+                dest: dest.clone()
+            },
+            &o,
+            &f,
+            &Control::default()
+        )
+        .is_err());
+    }
+    let p = plan(
+        JobSpec::Move {
+            sources: vec![source.clone()],
+            dest: folder.clone(),
+        },
+        &o,
+        &f,
+        &Control::default(),
+    )
+    .unwrap();
+    assert!(p.items.is_empty());
+    let p = plan(
+        JobSpec::Copy {
+            sources: vec![source.clone()],
+            dest: folder,
+        },
+        &o,
+        &f,
+        &Control::default(),
+    )
+    .unwrap();
+    assert!(p.conflicts.is_empty());
+    assert!(p.items[0].target.ends_with("a (1)"));
+    fs::create_dir_all(t.0.join("dst/a")).unwrap();
+    let p = plan(
+        JobSpec::Copy {
+            sources: vec![source],
+            dest: t.0.join("dst"),
+        },
+        &o,
+        &f,
+        &Control::default(),
+    )
+    .unwrap();
+    assert!(!p.conflicts[0].can_merge);
+}
+
+#[test]
+fn each_resolution_and_cancel_before_writes() {
+    for r in [Resolution::KeepBoth, Resolution::Skip, Resolution::Replace] {
+        let t = Temp::new();
+        let src = t.file("s/a", b"new");
+        t.file("d/a", b"old");
+        let f = Fake::new(&t);
+        let o = Options::default();
+        let spec = JobSpec::Copy {
+            sources: vec![src],
+            dest: t.0.join("d"),
+        };
+        let p = plan(spec.clone(), &o, &f, &Control::default()).unwrap();
+        let c = Control::default();
+        c.cancel();
+        let out = execute(p, &all(r), &o, &Texts::default(), &f, &c, &mut |_| {});
+        assert!(out.cancelled);
+        assert_eq!(fs::read(t.0.join("d/a")).unwrap(), b"old");
+        let out = run(spec, &o, &f, &all(r));
+        assert!(out.errors.is_empty());
+        assert_eq!(
+            fs::read(t.0.join("d/a")).unwrap(),
+            if r == Resolution::Replace {
+                b"new"
+            } else {
+                b"old"
+            }
+        );
+        if r == Resolution::KeepBoth {
+            assert_eq!(fs::read(t.0.join("d/a (1)")).unwrap(), b"new");
+        }
+    }
+}
+
+#[test]
+fn copy_move_forced_cross_volume_and_undo() {
+    for moving in [false, true] {
+        for cross in [false, true] {
+            let t = Temp::new();
+            let source = t.file("s/tree/a", b"hello");
+            fs::create_dir(t.0.join("d")).unwrap();
+            let f = Fake::new(&t);
+            let o = Options {
+                force_cross_volume: cross,
+                ..Default::default()
+            };
+            let sources = vec![source.parent().unwrap().into()];
+            let dest = t.0.join("d");
+            let out = run(
+                if moving {
+                    JobSpec::Move { sources, dest }
+                } else {
+                    JobSpec::Copy { sources, dest }
+                },
+                &o,
+                &f,
+                &[],
+            );
+            assert!(out.success, "{:?}", out.errors);
+            assert_eq!(source.exists(), !moving);
+            assert_eq!(fs::read(t.0.join("d/tree/a")).unwrap(), b"hello");
+            let undo = run(JobSpec::Undo(Box::new(out.record.unwrap())), &o, &f, &[]);
+            assert!(undo.success, "{:?}", undo.errors);
+            assert_eq!(fs::read(&source).unwrap(), b"hello");
+            assert!(!t.0.join("d/tree").exists());
+        }
+    }
+}
+
+#[test]
+fn delete_partial_summary_ids_and_exact_restore() {
+    let t = Temp::new();
+    let mut paths = vec![t.file("ok", b"ok")];
+    for n in 0..5 {
+        paths.push(t.file(&format!("fail{n}"), b"fail"));
+    }
+    paths.push(t.0.join("missing"));
+    let f = Fake::new(&t);
+    let out = run(
+        JobSpec::Delete {
+            paths,
+            recycle: true,
+        },
+        &Options::default(),
+        &f,
+        &[],
+    );
+    assert!(out.success);
+    assert_eq!(out.errors.len(), 6);
+    assert!(out.error_summary.as_ref().unwrap().ends_with("... (+3)"));
+    let undo = run(
+        JobSpec::Undo(Box::new(out.record.unwrap())),
+        &Options::default(),
+        &f,
+        &[],
+    );
+    assert!(undo.success);
+    assert_eq!(fs::read(t.0.join("ok")).unwrap(), b"ok");
+}
+
+#[test]
+fn new_duplicate_shortcut_redo_modified_and_nonempty_undo() {
+    let t = Temp::new();
+    let target = t.file("a.txt", b"original");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    for spec in [
+        JobSpec::NewFolder {
+            parent: t.0.clone(),
+            base_name: "New".into(),
+        },
+        JobSpec::NewFile {
+            parent: t.0.clone(),
+            template: NewFileTemplate::Data(vec![1, 2]),
+            display_name: "Data".into(),
+            ext: ".bin".into(),
+        },
+        JobSpec::Duplicate {
+            paths: vec![target.clone()],
+            suffix: " - Copy".into(),
+        },
+        JobSpec::Shortcut {
+            targets: vec![target],
+            dest: t.0.clone(),
+            suffix: " - Link".into(),
+        },
+    ] {
+        let out = run(spec, &o, &f, &[]);
+        assert!(out.success, "{:?}", out.errors);
+        let record = out.record.unwrap();
+        let undo = run(JobSpec::Undo(Box::new(record.clone())), &o, &f, &[]);
+        assert!(undo.success, "{:?}", undo.errors);
+        let redo = run(JobSpec::Redo(Box::new(record)), &o, &f, &[]);
+        assert!(redo.success, "{:?}", redo.errors);
+        let path = redo.affected_paths[0].clone();
+        if path.is_dir() {
+            fs::write(path.join("child"), b"x").unwrap()
+        } else {
+            fs::write(&path, b"modified").unwrap()
+        }
+        let undo = run(JobSpec::Undo(Box::new(redo.record.unwrap())), &o, &f, &[]);
+        assert!(!undo.errors.is_empty());
+        assert!(path.exists());
+    }
+}
+
+#[test]
+fn cross_volume_failure_removes_partial_and_keeps_source() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = Temp::new();
+    let source = t.file("s/tree/z", b"locked");
+    t.file("s/tree/a", b"copied first");
+    fs::create_dir(t.0.join("d")).unwrap();
+    let _held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&source)
+        .unwrap();
+    let f = Fake::new(&t);
+    let out = run(
+        JobSpec::Move {
+            sources: vec![source.parent().unwrap().into()],
+            dest: t.0.join("d"),
+        },
+        &Options {
+            force_cross_volume: true,
+            ..Default::default()
+        },
+        &f,
+        &[],
+    );
+    assert!(!out.success);
+    assert!(source.exists());
+    assert!(!t.0.join("d/tree").exists());
+}
+
+/// Cancelling a paused copy never leaves a target behind, wherever the worker is
+/// blocked (between items or inside the `CopyFileExW` callback). The in-callback
+/// cleanup itself is covered deterministically by `native::tests`; reacting to
+/// the throttled progress closure here would race the copy (it often finishes
+/// within one 100 ms throttle window).
+#[test]
+fn cancel_while_paused_leaves_no_target_and_keeps_source() {
+    let t = Temp::new();
+    let source = t.file("s/big", &vec![1; 8 * 1024 * 1024]);
+    fs::create_dir(t.0.join("d")).unwrap();
+    let f = Arc::new(Fake::new(&t));
+    let o = Options::default();
+    let c = Arc::new(Control::default());
+    let p = plan(
+        JobSpec::Copy {
+            sources: vec![source.clone()],
+            dest: t.0.join("d"),
+        },
+        &o,
+        &*f,
+        &c,
+    )
+    .unwrap();
+    c.pause();
+    let worker = {
+        let (c, f) = (c.clone(), f.clone());
+        std::thread::spawn(move || execute(p, &[], &o, &Texts::default(), &*f, &c, &mut |_| {}))
+    };
+    c.cancel();
+    let out = worker.join().unwrap();
+    assert!(out.cancelled);
+    assert!(source.exists());
+    assert!(!t.0.join("d/big").exists());
+}
+
+#[test]
+fn moving_merge_undo_preserves_preexisting_children() {
+    for cross in [false, true] {
+        let t = Temp::new();
+        let source = t.file("src/tree/n/new", b"new");
+        t.file("dst/tree/n/old", b"old");
+        let f = Fake::new(&t);
+        let o = Options {
+            force_cross_volume: cross,
+            ..Default::default()
+        };
+        let spec = JobSpec::Move {
+            sources: vec![source.parent().unwrap().parent().unwrap().into()],
+            dest: t.0.join("dst"),
+        };
+        let out = run(spec, &o, &f, &all(Resolution::Replace));
+        assert!(out.success, "{:?}", out.errors);
+        let undo = run(JobSpec::Undo(Box::new(out.record.unwrap())), &o, &f, &[]);
+        assert!(undo.success, "{:?}", undo.errors);
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+        assert_eq!(fs::read(t.0.join("dst/tree/n/old")).unwrap(), b"old");
+        assert!(!t.0.join("src/tree/n/old").exists());
+    }
+}
+
+#[test]
+fn skipped_empty_directory_is_never_removed_by_move() {
+    for cross in [false, true] {
+        let t = Temp::new();
+        fs::create_dir_all(t.0.join("src/tree/empty")).unwrap();
+        fs::create_dir_all(t.0.join("dst/tree/empty")).unwrap();
+        let f = Fake::new(&t);
+        let o = Options {
+            force_cross_volume: cross,
+            ..Default::default()
+        };
+        let out = run(
+            JobSpec::Move {
+                sources: vec![t.0.join("src/tree")],
+                dest: t.0.join("dst"),
+            },
+            &o,
+            &f,
+            &[
+                Answer {
+                    resolution: Resolution::Replace,
+                    apply_to_rest: false,
+                },
+                Answer {
+                    resolution: Resolution::Skip,
+                    apply_to_rest: false,
+                },
+            ],
+        );
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(t.0.join("src/tree/empty").is_dir());
+    }
+}
+
+#[test]
+fn duplicate_and_shortcut_in_source_parent_keep_their_suffix() {
+    let t = Temp::new();
+    let source = t.file("a.txt", b"original");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let out = run(
+        JobSpec::Duplicate {
+            paths: vec![source.clone()],
+            suffix: " - Copy".into(),
+        },
+        &o,
+        &f,
+        &[],
+    );
+    assert!(out.success);
+    assert!(t.0.join("a - Copy.txt").is_file());
+    let out = run(
+        JobSpec::Shortcut {
+            targets: vec![source],
+            dest: t.0.clone(),
+            suffix: " - Link".into(),
+        },
+        &o,
+        &f,
+        &[],
+    );
+    assert!(out.success);
+    assert!(t.0.join("a - Link.lnk").is_file());
+}
+
+#[test]
+fn undo_keep_both_move_checks_exact_original_name() {
+    let t = Temp::new();
+    let source = t.file("s/a.txt", b"original");
+    t.file("s/a (1).txt", b"unrelated");
+    t.file("d/a.txt", b"old");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let out = run(
+        JobSpec::Move {
+            sources: vec![source.clone()],
+            dest: t.0.join("d"),
+        },
+        &o,
+        &f,
+        &all(Resolution::KeepBoth),
+    );
+    assert!(out.success);
+    let undo = run(JobSpec::Undo(Box::new(out.record.unwrap())), &o, &f, &[]);
+    assert!(undo.success, "{:?}", undo.errors);
+    assert_eq!(fs::read(source).unwrap(), b"original");
+    assert_eq!(fs::read(t.0.join("s/a (1).txt")).unwrap(), b"unrelated");
+}
+
+#[test]
+fn partial_undo_returns_only_remaining_changes_and_retry_finishes() {
+    let t = Temp::new();
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let mut changes = vec![];
+    for display in ["ok", "fail"] {
+        let out = run(
+            JobSpec::NewFile {
+                parent: t.0.clone(),
+                template: NewFileTemplate::Empty,
+                display_name: display.into(),
+                ext: ".txt".into(),
+            },
+            &o,
+            &f,
+            &[],
+        );
+        changes.extend(out.record.unwrap().changes);
+    }
+    let record = Record {
+        spec: Box::new(JobSpec::Copy {
+            sources: vec![],
+            dest: t.0.clone(),
+        }),
+        changes,
+    };
+    let out = run(JobSpec::Undo(Box::new(record)), &o, &f, &[]);
+    assert_eq!(out.errors.len(), 1);
+    let remaining = out.undo_remaining.unwrap();
+    assert_eq!(remaining.changes.len(), 1);
+    assert!(!t.0.join("ok.txt").exists());
+    f.deny.store(false, Ordering::Relaxed);
+    let out = run(JobSpec::Undo(Box::new(remaining)), &o, &f, &[]);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert!(out.undo_remaining.is_none());
+    assert!(!t.0.join("fail.txt").exists());
+}
+
+#[test]
+fn copy_preserves_mtime_attributes_and_handles_long_paths() {
+    use std::{
+        os::windows::{ffi::OsStrExt, fs::MetadataExt},
+        time::{Duration, SystemTime},
+    };
+    use windows::{
+        core::PCWSTR,
+        Win32::Storage::FileSystem::{
+            SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+            FILE_ATTRIBUTE_READONLY,
+        },
+    };
+    let t = Temp::new();
+    let mut parent = t.0.join("source");
+    for _ in 0..6 {
+        parent.push("long-component-012345678901234567890123456789");
+    }
+    fs::create_dir_all(&parent).unwrap();
+    let source = parent.join("a.txt");
+    fs::write(&source, b"timestamp").unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&source).unwrap();
+    file.set_times(
+        fs::FileTimes::new()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+    )
+    .unwrap();
+    drop(file);
+    let wide = |p: &Path| {
+        std::path::absolute(p)
+            .unwrap()
+            .as_os_str()
+            .encode_wide()
+            .collect::<Vec<_>>()
+    };
+    let mut src = vec![92, 92, 63, 92];
+    src.extend(wide(&source));
+    src.push(0);
+    // SAFETY: only this test's own file under its fresh D-drive root, live terminated buffer.
+    unsafe {
+        SetFileAttributesW(
+            PCWSTR(src.as_ptr()),
+            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_READONLY,
+        )
+    }
+    .unwrap();
+    let dest = t.0.join("dest");
+    fs::create_dir(&dest).unwrap();
+    let f = Fake::new(&t);
+    let out = run(
+        JobSpec::Copy {
+            sources: vec![source.clone()],
+            dest: dest.clone(),
+        },
+        &Options::default(),
+        &f,
+        &[],
+    );
+    assert!(out.success, "{:?}", out.errors);
+    let target = dest.join("a.txt");
+    let a = fs::metadata(&source).unwrap();
+    let b = fs::metadata(&target).unwrap();
+    assert_eq!(a.modified().unwrap(), b.modified().unwrap());
+    assert_eq!(a.file_attributes() & 3, b.file_attributes() & 3);
+    assert_eq!(b.file_attributes() & 3, 3);
+    let mut dst = wide(&target);
+    dst.push(0);
+    // SAFETY: remove readonly only from this test's two files so Temp can clean up.
+    unsafe {
+        SetFileAttributesW(PCWSTR(src.as_ptr()), FILE_ATTRIBUTE_NORMAL).unwrap();
+        SetFileAttributesW(PCWSTR(dst.as_ptr()), FILE_ATTRIBUTE_NORMAL).unwrap();
+    }
+}
+
+#[test]
+fn office_temporary_skip_is_copy_only_and_top_level_still_copies() {
+    let t = Temp::new();
+    t.file("s/tree/~$skip", b"office");
+    t.file("s/tree/normal", b"normal");
+    fs::create_dir(t.0.join("d")).unwrap();
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let p = plan(
+        JobSpec::Copy {
+            sources: vec![t.0.join("s/tree")],
+            dest: t.0.join("d"),
+        },
+        &o,
+        &f,
+        &Control::default(),
+    )
+    .unwrap();
+    assert_eq!(p.total_files, 1);
+    let p = plan(
+        JobSpec::Move {
+            sources: vec![t.0.join("s/tree")],
+            dest: t.0.join("d"),
+        },
+        &o,
+        &f,
+        &Control::default(),
+    )
+    .unwrap();
+    assert_eq!(p.total_files, 2);
+    let p = plan(
+        JobSpec::Copy {
+            sources: vec![t.0.join("s/tree/~$skip")],
+            dest: t.0.join("d"),
+        },
+        &o,
+        &f,
+        &Control::default(),
+    )
+    .unwrap();
+    assert_eq!(p.total_files, 1);
+}
+
+#[test]
+fn rename_uses_common_undo_redo_and_legacy_log_type() {
+    let t = Temp::new();
+    let source = t.file("old", b"original");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let out = run(
+        JobSpec::Rename {
+            source: source.clone(),
+            new_name: "new".into(),
+        },
+        &o,
+        &f,
+        &[],
+    );
+    assert!(out.success);
+    assert_eq!(out.log.operation, "Rename");
+    assert_eq!(out.log.item_count, 1);
+    let record = out.record.unwrap();
+    let undo = run(JobSpec::Undo(Box::new(record.clone())), &o, &f, &[]);
+    assert!(undo.errors.is_empty());
+    assert!(source.exists());
+    let redo = run(JobSpec::Redo(Box::new(record)), &o, &f, &[]);
+    assert!(redo.success);
+    assert_eq!(redo.log.operation, "Redo");
+    assert_eq!(fs::read(t.0.join("new")).unwrap(), b"original");
+}
+
+#[test]
+fn manager_waits_for_answers_and_cancel_unblocks_a_paused_job() {
+    use oriel_ops::manager::{Event, JobManager, Status};
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    let t = Temp::new();
+    let source = t.file("s/a", b"source");
+    t.file("d/a", b"old");
+    let shell = Arc::new(Fake::new(&t));
+    let (tx, rx) = mpsc::channel();
+    let mut manager = JobManager::new(shell, move || {
+        let _ = tx.send(());
+    });
+    let id = manager
+        .start(
+            JobSpec::Copy {
+                sources: vec![source],
+                dest: t.0.join("d"),
+            },
+            Options::default(),
+            Texts::default(),
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if manager
+            .take_events()
+            .iter()
+            .any(|e| matches!(e,Event::Conflict{job,number:1,total:1,..} if *job==id))
+        {
+            break;
+        }
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+    }
+    manager.pause(id);
+    assert_eq!(manager.snapshots()[0].status, Status::Paused);
+    assert!(manager.answer(id, all(Resolution::KeepBoth)[0]));
+    manager.cancel(id);
+    loop {
+        if manager
+            .take_events()
+            .iter()
+            .any(|e| matches!(e,Event::Finished{job,outcome} if *job==id&&outcome.cancelled))
+        {
+            break;
+        }
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+    }
+    assert_eq!(fs::read(t.0.join("d/a")).unwrap(), b"old");
+    assert!(!t.0.join("d/a (1)").exists());
+    assert!(manager.shutdown(Duration::from_millis(50)));
+}
+
+#[test]
+fn nested_conflicts_are_asked_only_while_their_parent_merges() {
+    let t = Temp::new();
+    t.file("s/tree/a", b"new a");
+    t.file("s/tree/b", b"new b");
+    t.file("d/tree/a", b"old a");
+    t.file("d/tree/b", b"old b");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let p = plan(
+        JobSpec::Copy {
+            sources: vec![t.0.join("s/tree")],
+            dest: t.0.join("d"),
+        },
+        &o,
+        &f,
+        &Control::default(),
+    )
+    .unwrap();
+    assert_eq!(p.conflicts.len(), 3);
+    let ask = |answers: &[Answer]| {
+        p.next_conflict(answers)
+            .map(|c| c.target.strip_prefix(&t.0).unwrap().to_path_buf())
+    };
+    let one = |r| Answer {
+        resolution: r,
+        apply_to_rest: false,
+    };
+    assert_eq!(ask(&[]), Some(PathBuf::from("d/tree")));
+    assert_eq!(p.open_conflicts(&[]), 3);
+    // Skipping or keep-both on the folder hides the nested questions.
+    assert_eq!(ask(&[one(Resolution::Skip)]), None);
+    assert_eq!(ask(&[one(Resolution::KeepBoth)]), None);
+    assert!(p.resolve(&[one(Resolution::KeepBoth)]).is_ok());
+    // Merging asks each child; "apply to the rest" ends the questions.
+    let merge = one(Resolution::Replace);
+    assert_eq!(ask(&[merge]), Some(PathBuf::from("d/tree/a")));
+    assert_eq!(p.open_conflicts(&[merge]), 2);
+    assert_eq!(
+        ask(&[merge, one(Resolution::Skip)]),
+        Some(PathBuf::from("d/tree/b"))
+    );
+    assert!(p.resolve(&[merge, one(Resolution::Skip)]).is_err());
+    let rest = Answer {
+        resolution: Resolution::Skip,
+        apply_to_rest: true,
+    };
+    assert_eq!(ask(&[merge, rest]), None);
+    let out = execute(
+        p.clone(),
+        &[merge, one(Resolution::Skip), one(Resolution::KeepBoth)],
+        &o,
+        &Texts::default(),
+        &f,
+        &Control::default(),
+        &mut |_| {},
+    );
+    assert!(out.success, "{:?}", out.errors);
+    assert_eq!(fs::read(t.0.join("d/tree/a")).unwrap(), b"old a");
+    assert_eq!(fs::read(t.0.join("d/tree/b (1)")).unwrap(), b"new b");
+    assert_eq!(fs::read(t.0.join("d/tree/b")).unwrap(), b"old b");
+}
+
+fn set_attributes(path: &Path, add: u32) {
+    use std::os::windows::fs::MetadataExt;
+    let now = fs::metadata(path).unwrap().file_attributes();
+    let wide: Vec<u16> = path.as_os_str().encode_wide_nul();
+    // Test helper: plain Win32 call through the std fs permissions API is not
+    // enough for hidden, so use attrib.exe semantics via SetFileAttributesW.
+    extern "system" {
+        fn SetFileAttributesW(name: *const u16, attributes: u32) -> i32;
+    }
+    // SAFETY: NUL-terminated path buffer alive for the call.
+    assert_ne!(unsafe { SetFileAttributesW(wide.as_ptr(), now | add) }, 0);
+}
+trait WideNul {
+    fn encode_wide_nul(&self) -> Vec<u16>;
+}
+impl WideNul for std::ffi::OsStr {
+    fn encode_wide_nul(&self) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        self.encode_wide().chain(Some(0)).collect()
+    }
+}
+fn attributes(path: &Path) -> u32 {
+    use std::os::windows::fs::MetadataExt;
+    fs::metadata(path).unwrap().file_attributes()
+}
+const READONLY: u32 = 0x1;
+const HIDDEN: u32 = 0x2;
+fn clear_readonly_tree(path: &Path) {
+    for e in walk(path) {
+        let mut p = fs::metadata(&e).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)] // test cleanup only
+        p.set_readonly(false);
+        let _ = fs::set_permissions(&e, p);
+    }
+}
+fn walk(path: &Path) -> Vec<PathBuf> {
+    let mut out = vec![path.to_path_buf()];
+    if path.is_dir() {
+        for e in fs::read_dir(path).unwrap() {
+            out.extend(walk(&e.unwrap().path()));
+        }
+    }
+    out
+}
+
+#[test]
+fn copy_skips_a_failing_file_and_keeps_the_rest_of_the_folder() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = Temp::new();
+    t.file("s/tree/a", b"a");
+    let locked = t.file("s/tree/b", b"b");
+    t.file("s/tree/c", b"c");
+    fs::create_dir(t.0.join("d")).unwrap();
+    // Exclusive handle: CopyFileEx cannot read `b` (sharing violation).
+    let _hold = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&locked)
+        .unwrap();
+    let f = Fake::new(&t);
+    let out = run(
+        JobSpec::Copy {
+            sources: vec![t.0.join("s/tree")],
+            dest: t.0.join("d"),
+        },
+        &Options::default(),
+        &f,
+        &[],
+    );
+    assert!(out.success, "partial copy still succeeds");
+    assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+    assert_eq!(out.errors[0].kind, ErrorKind::SharingViolation);
+    assert_eq!(fs::read(t.0.join("d/tree/a")).unwrap(), b"a");
+    assert_eq!(fs::read(t.0.join("d/tree/c")).unwrap(), b"c");
+    assert!(!t.0.join("d/tree/b").exists());
+}
+
+#[test]
+fn copied_and_moved_folders_keep_their_attributes() {
+    let t = Temp::new();
+    t.file("s/hidden/x", b"x");
+    set_attributes(&t.0.join("s/hidden"), HIDDEN);
+    t.file("m/hidden2/y", b"y");
+    set_attributes(&t.0.join("m/hidden2"), HIDDEN);
+    fs::create_dir(t.0.join("d")).unwrap();
+    let f = Fake::new(&t);
+    let copy = run(
+        JobSpec::Copy {
+            sources: vec![t.0.join("s/hidden")],
+            dest: t.0.join("d"),
+        },
+        &Options::default(),
+        &f,
+        &[],
+    );
+    assert!(copy.success, "{:?}", copy.errors);
+    assert_ne!(attributes(&t.0.join("d/hidden")) & HIDDEN, 0);
+    let moved = run(
+        JobSpec::Move {
+            sources: vec![t.0.join("m/hidden2")],
+            dest: t.0.join("d"),
+        },
+        &Options {
+            force_cross_volume: true,
+            ..Default::default()
+        },
+        &f,
+        &[],
+    );
+    assert!(moved.success, "{:?}", moved.errors);
+    assert_ne!(attributes(&t.0.join("d/hidden2")) & HIDDEN, 0);
+    assert!(!t.0.join("m/hidden2").exists());
+}
+
+#[test]
+fn cross_volume_move_removes_read_only_sources() {
+    let t = Temp::new();
+    let file = t.file("s/ro.txt", b"ro");
+    let tree = t.file("s/rotree/inner.txt", b"inner");
+    set_attributes(&file, READONLY);
+    set_attributes(&tree, READONLY);
+    set_attributes(&t.0.join("s/rotree"), READONLY);
+    fs::create_dir(t.0.join("d")).unwrap();
+    let f = Fake::new(&t);
+    let out = run(
+        JobSpec::Move {
+            sources: vec![file.clone(), t.0.join("s/rotree")],
+            dest: t.0.join("d"),
+        },
+        &Options {
+            force_cross_volume: true,
+            ..Default::default()
+        },
+        &f,
+        &[],
+    );
+    assert!(out.success && out.errors.is_empty(), "{:?}", out.errors);
+    assert!(!file.exists());
+    assert!(!t.0.join("s/rotree").exists());
+    assert_eq!(fs::read(t.0.join("d/ro.txt")).unwrap(), b"ro");
+    assert_ne!(attributes(&t.0.join("d/ro.txt")) & READONLY, 0);
+    assert_eq!(fs::read(t.0.join("d/rotree/inner.txt")).unwrap(), b"inner");
+    clear_readonly_tree(&t.0.join("d"));
+}
+
+#[test]
+fn undo_of_a_large_folder_copy_is_one_recycle_batch() {
+    let t = Temp::new();
+    for i in 0..200 {
+        t.file(&format!("s/big/sub{}/f{i}", i % 7), b"x");
+    }
+    fs::create_dir(t.0.join("d")).unwrap();
+    let f = Fake::new(&t);
+    let out = run(
+        JobSpec::Copy {
+            sources: vec![t.0.join("s/big")],
+            dest: t.0.join("d"),
+        },
+        &Options::default(),
+        &f,
+        &[],
+    );
+    assert!(out.success, "{:?}", out.errors);
+    let record = out.record.unwrap();
+    f.batches.lock().unwrap().clear();
+    let undo = run(
+        JobSpec::Undo(Box::new(record)),
+        &Options::default(),
+        &f,
+        &[],
+    );
+    assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+    assert!(undo.undo_remaining.is_none());
+    assert!(!t.0.join("d/big").exists());
+    let batches = f.batches.lock().unwrap();
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0], vec![t.0.join("d/big")]);
+}
+
+#[test]
+fn undo_keeps_a_copied_folder_that_gained_a_foreign_file() {
+    let t = Temp::new();
+    t.file("s/tree/a", b"a");
+    t.file("s/tree/sub/b", b"b");
+    fs::create_dir(t.0.join("d")).unwrap();
+    let f = Fake::new(&t);
+    let out = run(
+        JobSpec::Copy {
+            sources: vec![t.0.join("s/tree")],
+            dest: t.0.join("d"),
+        },
+        &Options::default(),
+        &f,
+        &[],
+    );
+    let record = out.record.unwrap();
+    t.file("d/tree/sub/mine", b"user data");
+    f.batches.lock().unwrap().clear();
+    let undo = run(
+        JobSpec::Undo(Box::new(record)),
+        &Options::default(),
+        &f,
+        &[],
+    );
+    // The copied files leave in one batch; the folders holding the user's file stay.
+    assert_eq!(f.batches.lock().unwrap().len(), 1);
+    assert!(!t.0.join("d/tree/a").exists());
+    assert!(!t.0.join("d/tree/sub/b").exists());
+    assert_eq!(fs::read(t.0.join("d/tree/sub/mine")).unwrap(), b"user data");
+    assert_eq!(undo.errors.len(), 2, "{:?}", undo.errors);
+    assert!(undo.undo_remaining.is_some());
+}

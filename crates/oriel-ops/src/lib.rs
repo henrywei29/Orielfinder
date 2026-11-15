@@ -1,8 +1,15 @@
 //! File operations, undo records and the persistent action log.
 
 pub mod action_log;
+pub mod executor;
 pub mod history;
+pub mod jobs;
+pub mod manager;
 pub mod name;
+pub mod naming;
+mod native;
+pub mod planner;
+pub mod progress;
 pub mod rename;
 
 #[cfg(test)]
@@ -15,16 +22,25 @@ mod test_support {
     impl Temp {
         pub fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "oriel-m36-{}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir(&path).unwrap();
+            let path = std::env::var_os("ORIEL_TEST_TMP")
+                .map(PathBuf::from)
+                .inspect(|p| {
+                    assert!(
+                        p.starts_with(r"D:\codex\m4-tests"),
+                        "ORIEL_TEST_TMP must stay under D:/codex/m4-tests"
+                    )
+                })
+                .unwrap_or_else(|| PathBuf::from(r"D:\codex\m4-tests"))
+                .join(format!(
+                    "oriel-m36-{}-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_nanos(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+            std::fs::create_dir_all(&path).unwrap();
             Self(path)
         }
     }

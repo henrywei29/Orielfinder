@@ -43,7 +43,8 @@ fn parse() -> Result<Options, String> {
     let mut args = std::env::args_os().skip(1);
     let folder = PathBuf::from(args.next().ok_or("usage: thumb-bench <folder> [options]")?);
     let mut o = Options {
-        cache_dir: std::env::temp_dir().join("oriel-thumb-bench"),
+        // Stable (warm runs reuse it) and off drive C; the perf script passes --cache-dir.
+        cache_dir: PathBuf::from(r"D:\codex\oriel-thumb-bench"),
         folder,
         count: 48,
         px: 96,

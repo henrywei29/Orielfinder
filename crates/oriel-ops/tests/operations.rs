@@ -13,11 +13,24 @@ struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "oriel-ops-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = std::env::var_os("ORIEL_TEST_TMP")
+            .map(PathBuf::from)
+            .inspect(|p| {
+                assert!(
+                    p.starts_with(r"D:\codex\m4-tests"),
+                    "ORIEL_TEST_TMP must stay under D:/codex/m4-tests"
+                )
+            })
+            .unwrap_or_else(|| PathBuf::from(r"D:\codex\m4-tests"))
+            .join(format!(
+                "oriel-ops-{}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }

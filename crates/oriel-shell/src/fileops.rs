@@ -1,0 +1,583 @@
+//! Plain data adapter for M4.2's `ShellOps`. All COM objects stay on the calling
+//! job STA; no dependency on oriel-ops. Never call mutations in automated tests.
+use crate::{
+    lock,
+    native::Apartment,
+    recycle::{
+        self,
+        native::{display, item_id, parse, wide},
+        BinBackend, BinError, BinItemId, NativeBin,
+    },
+};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use windows::{
+    core::{implement, Interface, HRESULT, PCWSTR},
+    Win32::{
+        Foundation::{E_ABORT, E_FAIL},
+        System::{
+            Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER},
+            Threading::GetCurrentThreadId,
+        },
+        UI::Shell::*,
+    },
+};
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeleteResult {
+    Deleted { bin_id: Option<Vec<u8>> },
+    Missing,
+    Failed { code: u32, message: String },
+}
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    pub current_file: PathBuf,
+    pub percent: f64,
+}
+pub use recycle::ItemResult as RestoreResult;
+fn code(e: &windows::core::Error) -> u32 {
+    let code = e.code().0 as u32;
+    if code & 0xffff0000 == 0x80070000 {
+        code & 0xffff
+    } else {
+        code
+    }
+}
+fn failed(e: windows::core::Error) -> DeleteResult {
+    DeleteResult::Failed {
+        code: code(&e),
+        message: e.to_string(),
+    }
+}
+struct Callbacks<'a> {
+    progress: &'a mut dyn FnMut(Progress),
+    cancel: &'a dyn Fn() -> bool,
+    last: Option<Instant>,
+    current: PathBuf,
+    percent: f64,
+}
+struct State {
+    context: AtomicUsize,
+    thread: u32,
+    entered: AtomicBool,
+    results: Mutex<HashMap<String, DeleteResult>>,
+    /// Physical `$R…` path of each recycled item (`psiNewlyCreated`), turned into
+    /// a Recycle Bin namespace identity after `PerformOperations`.
+    recycled: Mutex<HashMap<String, PathBuf>>,
+}
+fn path_key(path: &Path) -> String {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let s = full.to_string_lossy().replace('/', "\\");
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}").to_lowercase()
+    } else {
+        s.trim_start_matches(r"\\?\").to_lowercase()
+    }
+}
+impl State {
+    fn notify(
+        &self,
+        name: Option<PathBuf>,
+        percent: Option<f64>,
+        force: bool,
+    ) -> windows::core::Result<()> {
+        // SAFETY: this just reads the current thread's identifier.
+        if unsafe { GetCurrentThreadId() } != self.thread {
+            return Err(E_ABORT.into());
+        }
+        let ptr = self.context.load(Ordering::Acquire);
+        if ptr == 0 {
+            return Err(E_ABORT.into());
+        }
+        if self.entered.swap(true, Ordering::AcqRel) {
+            return Err(E_ABORT.into());
+        }
+        struct Exit<'a>(&'a AtomicBool);
+        impl Drop for Exit<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _exit = Exit(&self.entered);
+        // SAFETY: delete owns the pinned Box<Callbacks> until after Perform and
+        // Unadvise. Thread check and entered guard prohibit foreign-thread access
+        // and reentrant mutable aliases. Context is cleared before Box is dropped.
+        let ctx = unsafe { &mut *(ptr as *mut Callbacks<'_>) };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if (ctx.cancel)() {
+                return Err(E_ABORT.into());
+            }
+            if let Some(n) = name {
+                ctx.current = n;
+            }
+            if let Some(p) = percent {
+                ctx.percent = p;
+            }
+            if force
+                || ctx
+                    .last
+                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(100))
+            {
+                ctx.last = Some(Instant::now());
+                (ctx.progress)(Progress {
+                    current_file: ctx.current.clone(),
+                    percent: ctx.percent,
+                });
+            }
+            Ok(())
+        }))
+        .unwrap_or_else(|_| Err(E_ABORT.into()))
+    }
+}
+/// Synchronous worker API. Initializes STA on this thread (nested STA init is
+/// balanced); the borrowed callbacks are valid only during this call.
+pub fn delete(
+    paths: &[PathBuf],
+    recycle: bool,
+    progress: &mut dyn FnMut(Progress),
+    cancel: &dyn Fn() -> bool,
+) -> Vec<DeleteResult> {
+    let mut out = paths
+        .iter()
+        .map(|p| {
+            if p.exists() {
+                DeleteResult::Failed {
+                    code: E_FAIL.0 as u32,
+                    message: String::new(),
+                }
+            } else {
+                DeleteResult::Missing
+            }
+        })
+        .collect::<Vec<_>>();
+    let run = (|| -> windows::core::Result<()> {
+        let _apartment = Apartment::initialize()?;
+        // SAFETY: COM apartment is initialized, all interfaces are dropped before it.
+        let op: IFileOperation =
+            unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER) }?;
+        let flags = FOF_SILENT
+            | FOF_NOCONFIRMATION
+            | FOF_NOERRORUI
+            | if recycle {
+                FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE
+            } else {
+                FILEOPERATION_FLAGS(0)
+            };
+        // SAFETY: local operation, no owner/UI, documented flags.
+        unsafe {
+            op.SetOperationFlags(flags)?;
+        }
+        let mut callbacks = Box::new(Callbacks {
+            progress,
+            cancel,
+            last: None,
+            current: PathBuf::new(),
+            percent: 0.0,
+        });
+        // SAFETY: reads only the current thread's identifier.
+        let state = Arc::new(State {
+            context: AtomicUsize::new((&mut *callbacks as *mut Callbacks<'_>) as usize),
+            thread: unsafe { GetCurrentThreadId() },
+            entered: AtomicBool::new(false),
+            results: Mutex::new(HashMap::new()),
+            recycled: Mutex::new(HashMap::new()),
+        });
+        // Clear even on an early `?`; Shell may retain a sink reference after failure.
+        struct Detach(Arc<State>);
+        impl Drop for Detach {
+            fn drop(&mut self) {
+                self.0.context.store(0, Ordering::Release);
+            }
+        }
+        let _detach = Detach(state.clone());
+        let sink: IFileOperationProgressSink = Sink {
+            state: state.clone(),
+        }
+        .into();
+        // SAFETY: sink/state/callback storage live through synchronous Perform.
+        let cookie = unsafe { op.Advise(&sink) }?;
+        let mut queued = vec![];
+        for (index, path) in paths.iter().enumerate() {
+            if !path.exists() {
+                continue;
+            }
+            if cancel() {
+                out[index] = DeleteResult::Failed {
+                    code: E_ABORT.0 as u32,
+                    message: String::new(),
+                };
+                continue;
+            }
+            // Shell parsing rejects '/' separators (E_INVALIDARG): absolute + '\'.
+            let result = parse(shell_path(path).as_os_str()).and_then(|item| {
+                // SAFETY: same STA, item remains retained by the operation's queue.
+                unsafe { op.DeleteItem(&item, None) }
+            });
+            match result {
+                Ok(()) => queued.push(index),
+                Err(e) => out[index] = failed(e),
+            }
+        }
+        // SAFETY: queue and sink belong to this STA. Always unadvise before scope exit.
+        let performed = unsafe {
+            let r = op.PerformOperations();
+            let _ = op.Unadvise(cookie);
+            r
+        };
+        let results = lock(&state.results);
+        let recycled = lock(&state.recycled);
+        let bin = recycle_bin_folder().ok();
+        for index in queued {
+            let path = &paths[index];
+            // Existence afterwards is the ground truth (M3.7 rule): a folder's own
+            // callback may report a non-success copy-engine code although the whole
+            // folder went to the bin, and a "done" callback never hides a survivor.
+            out[index] = match (path.exists(), results.get(&path_key(path))) {
+                (false, _) => DeleteResult::Deleted {
+                    bin_id: recycled
+                        .get(&path_key(path))
+                        .zip(bin.as_ref())
+                        .and_then(|(physical, bin)| bin_id(bin, physical)),
+                },
+                (true, Some(DeleteResult::Failed { code, message })) => DeleteResult::Failed {
+                    code: *code,
+                    message: message.clone(),
+                },
+                (true, _) => performed.as_ref().err().map_or(
+                    DeleteResult::Failed {
+                        code: E_FAIL.0 as u32,
+                        message: String::new(),
+                    },
+                    |e| DeleteResult::Failed {
+                        code: code(e),
+                        message: e.to_string(),
+                    },
+                ),
+            };
+        }
+        let _ = state.notify(None, Some(100.0), true);
+        Ok(())
+    })();
+    if let Err(e) = run {
+        for (p, r) in paths.iter().zip(&mut out) {
+            if p.exists() && !matches!(r, DeleteResult::Missing) {
+                *r = DeleteResult::Failed {
+                    code: code(&e),
+                    message: e.to_string(),
+                };
+            }
+        }
+    }
+    out
+}
+/// Absolute path with Windows separators, as Shell parsing expects.
+fn shell_path(path: &Path) -> PathBuf {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    PathBuf::from(full.to_string_lossy().replace('/', "\\"))
+}
+/// The Recycle Bin folder (`FOLDERID_RecycleBinFolder`) of this STA.
+fn recycle_bin_folder() -> windows::core::Result<IShellFolder> {
+    // SAFETY: COM is initialised on the calling thread; objects stay on it.
+    unsafe {
+        let bin: IShellItem =
+            SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        bin.BindToHandler(None, &BHID_SFObject)
+    }
+}
+/// `psiNewlyCreated` of a recycle is the physical `$R…` file below `$Recycle.Bin`;
+/// the bin folder parses that path into its own child, whose absolute PIDL is the
+/// same identity M3.7 enumerates (parent = the Recycle Bin, original name / folder
+/// properties readable). Verified with `examples/bin-id-probe.rs` (2026-11-15).
+fn bin_id(bin: &IShellFolder, physical: &Path) -> Option<Vec<u8>> {
+    let name = wide(physical.as_os_str()).ok()?;
+    // SAFETY: live NUL-terminated path; the child PIDL is freed with the COM
+    // allocator after the item (which copies it) is created.
+    unsafe {
+        let mut child = std::ptr::null_mut();
+        bin.ParseDisplayName(
+            None,
+            None,
+            PCWSTR(name.as_ptr()),
+            None,
+            &mut child,
+            std::ptr::null_mut(),
+        )
+        .ok()?;
+        let item = SHCreateItemWithParent(None, bin, child);
+        CoTaskMemFree(Some(child as *const _));
+        let item: IShellItem = item.ok()?;
+        item_id(&item).ok().map(|id| id.as_bytes().to_vec())
+    }
+}
+/// Exact-id restore reuses the M3.7 implementation and its existence checks.
+pub fn restore(ids: &[Vec<u8>]) -> Vec<RestoreResult> {
+    let ids = ids
+        .iter()
+        .map(|id| BinItemId::from_bytes(id))
+        .collect::<Vec<_>>();
+    let apartment = Apartment::initialize();
+    let result = apartment
+        .as_ref()
+        .map_err(|e| BinError::Unavailable(e.code().0))
+        .and_then(|_| NativeBin::new());
+    match result {
+        Ok(mut bin) => bin.restore(&ids),
+        Err(error) => ids
+            .into_iter()
+            .map(|id| RestoreResult {
+                id,
+                result: Err(error.clone()),
+            })
+            .collect(),
+    }
+}
+pub fn create_shortcut(target: &Path, lnk: &Path, working_dir: &Path) -> windows::core::Result<()> {
+    let _apartment = Apartment::initialize()?;
+    if lnk.exists() {
+        return Err(HRESULT::from_win32(183).into());
+    }
+    let final_path = lnk;
+    let parent = lnk
+        .parent()
+        .ok_or(windows::Win32::Foundation::E_INVALIDARG)?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| windows::core::Error::from_hresult(E_FAIL))?
+        .as_nanos();
+    let staging = parent.join(format!("~oriel-link-{}-{nonce}.lnk", std::process::id()));
+    let reservation = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&staging)
+        .map_err(|e| {
+            windows::core::Error::from_hresult(HRESULT::from_win32(
+                e.raw_os_error().unwrap_or(1) as u32
+            ))
+        })?;
+    drop(reservation);
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(staging.clone());
+    let target = wide(target.as_os_str())?;
+    let lnk = wide_path(&staging)?;
+    let final_wide = wide_path(final_path)?;
+    let dir = wide(working_dir.as_os_str())?;
+    // SAFETY: local STA interfaces and live NUL-terminated strings. No interface
+    // escapes this scope. Save uses the caller's preplanned destination.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(PCWSTR(target.as_ptr()))?;
+        link.SetWorkingDirectory(PCWSTR(dir.as_ptr()))?;
+        let persist: IPersistFile = link.cast()?;
+        persist.Save(PCWSTR(lnk.as_ptr()), true)?;
+        windows::Win32::Storage::FileSystem::MoveFileExW(
+            PCWSTR(lnk.as_ptr()),
+            PCWSTR(final_wide.as_ptr()),
+            windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0),
+        )?;
+    }
+    if !final_path.is_file() {
+        return Err(E_FAIL.into());
+    }
+    Ok(())
+}
+pub(crate) fn wide_path(path: &Path) -> windows::core::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    let path = std::path::absolute(path).map_err(|e| {
+        windows::core::Error::from_hresult(
+            HRESULT::from_win32(e.raw_os_error().unwrap_or(1) as u32),
+        )
+    })?;
+    let mut units = path
+        .as_os_str()
+        .encode_wide()
+        .map(|c| if c == 47 { 92 } else { c })
+        .collect::<Vec<_>>();
+    if units.contains(&0) {
+        return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+    }
+    if units.len() >= 260 && !units.starts_with(&[92, 92, 63, 92]) {
+        let unc = units.starts_with(&[92, 92]);
+        let mut prefix = if unc { r"\\?\UNC\" } else { r"\\?\" }
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        prefix.extend_from_slice(if unc { &units[2..] } else { &units });
+        units = prefix;
+    }
+    units.push(0);
+    Ok(units)
+}
+/// Conservative capability hint for conflict wording: only local fixed drives.
+pub fn can_recycle(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumePathNameW};
+    let p = path
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut root = vec![0; 32768];
+    // SAFETY: terminated input, live volume buffer; no mutation.
+    unsafe {
+        if GetVolumePathNameW(PCWSTR(p.as_ptr()), &mut root).is_err()
+            || GetDriveTypeW(PCWSTR(root.as_ptr())) != 3
+        {
+            return false;
+        }
+        let mut info = SHQUERYRBINFO {
+            cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+            ..Default::default()
+        };
+        SHQueryRecycleBinW(PCWSTR(root.as_ptr()), &mut info).is_ok()
+    }
+}
+#[implement(IFileOperationProgressSink)]
+struct Sink {
+    state: Arc<State>,
+}
+#[allow(clippy::too_many_arguments)] // Windows COM ABI signatures.
+impl IFileOperationProgressSink_Impl for Sink_Impl {
+    fn StartOperations(&self) -> windows::core::Result<()> {
+        self.state.notify(None, None, false)
+    }
+    fn FinishOperations(&self, _: HRESULT) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreRenameItem(
+        &self,
+        _: u32,
+        _: Option<&IShellItem>,
+        _: &PCWSTR,
+    ) -> windows::core::Result<()> {
+        self.state.notify(None, None, false)
+    }
+    fn PostRenameItem(
+        &self,
+        _: u32,
+        _: Option<&IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Option<&IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreMoveItem(
+        &self,
+        _: u32,
+        _: Option<&IShellItem>,
+        _: Option<&IShellItem>,
+        _: &PCWSTR,
+    ) -> windows::core::Result<()> {
+        self.state.notify(None, None, false)
+    }
+    fn PostMoveItem(
+        &self,
+        _: u32,
+        _: Option<&IShellItem>,
+        _: Option<&IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Option<&IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreCopyItem(
+        &self,
+        _: u32,
+        _: Option<&IShellItem>,
+        _: Option<&IShellItem>,
+        _: &PCWSTR,
+    ) -> windows::core::Result<()> {
+        self.state.notify(None, None, false)
+    }
+    fn PostCopyItem(
+        &self,
+        _: u32,
+        _: Option<&IShellItem>,
+        _: Option<&IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Option<&IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreDeleteItem(&self, _: u32, item: Option<&IShellItem>) -> windows::core::Result<()> {
+        self.state.notify(
+            item.and_then(|i| display(i, SIGDN_FILESYSPATH).ok())
+                .map(PathBuf::from),
+            None,
+            false,
+        )
+    }
+    fn PostDeleteItem(
+        &self,
+        _: u32,
+        item: Option<&IShellItem>,
+        hr: HRESULT,
+        new: Option<&IShellItem>,
+    ) -> windows::core::Result<()> {
+        if let Some(path) = item
+            .and_then(|i| display(i, SIGDN_FILESYSPATH).ok())
+            .map(PathBuf::from)
+        {
+            let result = if recycle::operation_status(hr.0).is_ok() {
+                if let Some(physical) = new.and_then(|i| display(i, SIGDN_FILESYSPATH).ok()) {
+                    lock(&self.state.recycled).insert(path_key(&path), PathBuf::from(physical));
+                }
+                DeleteResult::Deleted { bin_id: None }
+            } else {
+                DeleteResult::Failed {
+                    code: code(&windows::core::Error::from_hresult(hr)),
+                    message: windows::core::Error::from_hresult(hr).to_string(),
+                }
+            };
+            lock(&self.state.results).insert(path_key(&path), result);
+        }
+        Ok(())
+    }
+    fn PreNewItem(&self, _: u32, _: Option<&IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        self.state.notify(None, None, false)
+    }
+    fn PostNewItem(
+        &self,
+        _: u32,
+        _: Option<&IShellItem>,
+        _: &PCWSTR,
+        _: &PCWSTR,
+        _: u32,
+        _: HRESULT,
+        _: Option<&IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn UpdateProgress(&self, total: u32, done: u32) -> windows::core::Result<()> {
+        self.state.notify(
+            None,
+            Some(if total == 0 {
+                0.0
+            } else {
+                (done as f64 * 100.0 / total as f64).min(100.0)
+            }),
+            false,
+        )
+    }
+    fn ResetTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+}

@@ -9,6 +9,9 @@ use windows::Win32::Foundation::E_FAIL;
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct BinItemId(Arc<[u8]>);
 impl BinItemId {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
     /// Opaque ids for fake backends (tests, Dev hooks). `NativeBin` rejects bytes
     /// that are not a well-formed ITEMIDLIST as `Stale`, so such an id can never
     /// reach the Shell.
@@ -217,7 +220,7 @@ fn failed_items(ids: &[BinItemId], error: &BinError) -> Vec<ItemResult> {
 /// `S_ALREADY_DONE`) — pass, and the native backend then verifies the effect (restore:
 /// a new file-system item; delete: the bin identity no longer resolves). Skip /
 /// cancel are `Aborted`; retry / pending / not-handled and errors are `Failed`.
-fn operation_status(status: i32) -> Result<(), BinError> {
+pub(crate) fn operation_status(status: i32) -> Result<(), BinError> {
     use windows::Win32::UI::Shell::{
         COPYENGINE_E_USER_CANCELLED, COPYENGINE_S_ALREADY_DONE, COPYENGINE_S_COLLISIONRESOLVED,
         COPYENGINE_S_DONT_PROCESS_CHILDREN, COPYENGINE_S_KEEP_BOTH, COPYENGINE_S_USER_IGNORED,
