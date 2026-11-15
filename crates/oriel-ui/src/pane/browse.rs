@@ -103,6 +103,7 @@ impl Pane {
             }
             *ctx.dirty = true;
         }
+        self.apply_pending_select(ctx);
     }
     pub(crate) fn prepare_details(&mut self, ctx: &mut PaneContext<'_>) -> bool {
         // A result can arrive between HWND publication and this paint. Shape

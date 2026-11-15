@@ -30,9 +30,6 @@ pub(crate) const TIMER_TEST_OPS: usize = 20;
 /// What a running job is, for the UI's bookkeeping when it finishes.
 #[derive(Clone, Debug)]
 enum Purpose {
-    // Until the M4.3 commands call `start_job`, only the Dev hook starts jobs;
-    // release builds compile that hook out. Remove the allow with M4.3.
-    #[cfg_attr(feature = "release", allow(dead_code))]
     Run,
     Undo(Op),
     Redo(Op),
@@ -178,6 +175,32 @@ impl ShellOps for ShellBackend {
     fn can_recycle(&self, path: &Path) -> bool {
         oriel_shell::fileops::can_recycle(path)
     }
+    fn paste_virtual(
+        &self,
+        dest: &Path,
+        progress: &mut dyn FnMut(oriel_ops::progress::Progress),
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<(Vec<PathBuf>, Vec<oriel_ops::jobs::OpError>), oriel_ops::jobs::OpError> {
+        let (created, failed) = oriel_shell::clipboard::paste_virtual(
+            dest,
+            &mut |file, bytes| {
+                progress(oriel_ops::progress::Progress {
+                    current_file: file.to_path_buf(),
+                    processed_bytes: bytes,
+                    ..Default::default()
+                })
+            },
+            cancel,
+        )
+        .map_err(|e| oriel_ops::jobs::OpError::new(1, dest, e))?;
+        Ok((
+            created,
+            failed
+                .into_iter()
+                .map(|(p, e)| oriel_ops::jobs::OpError::new(1, p, e))
+                .collect(),
+        ))
+    }
 }
 
 /// Description of a job spec for the panel, toasts and undo texts.
@@ -198,7 +221,8 @@ pub(crate) fn describe(spec: &JobSpec, strings: &crate::strings::Strings) -> Str
             },
             paths.clone(),
         ),
-        JobSpec::NewFolder { base_name, .. } => (OpKind::NewFolder, vec![PathBuf::from(base_name)]),
+        // "新建文件夹" alone (the default name would repeat the verb).
+        JobSpec::NewFolder { .. } => (OpKind::NewFolder, vec![]),
         JobSpec::NewFile {
             display_name, ext, ..
         } => (
@@ -215,6 +239,7 @@ pub(crate) fn describe(spec: &JobSpec, strings: &crate::strings::Strings) -> Str
             )
         }
         JobSpec::Undo(r) | JobSpec::Redo(r) => return describe(&r.spec, strings),
+        JobSpec::PasteVirtual { .. } => return strings.op_description(OpKind::Copy, 0, ""),
     };
     strings.op_description(
         kind,
@@ -260,6 +285,7 @@ fn folders_of(spec: &JobSpec) -> Vec<PathBuf> {
             out.push(parent.clone())
         }
         JobSpec::Rename { source, .. } => out.extend(parent(source)),
+        JobSpec::PasteVirtual { dest } => out.push(dest.clone()),
         JobSpec::Undo(r) | JobSpec::Redo(r) => out = folders_of(&r.spec),
     }
     out
@@ -276,7 +302,6 @@ impl Pane {
         self.model.strings
     }
     /// Starts a job (prd decision 12: `spec` already carries the captured target).
-    #[cfg_attr(feature = "release", allow(dead_code))] // see `Purpose::Run`
     pub(crate) fn start_job(&mut self, ctx: &mut PaneContext<'_>, spec: JobSpec) -> Option<JobId> {
         self.start_job_as(ctx, spec, Purpose::Run)
     }
@@ -552,6 +577,7 @@ impl Pane {
                 }
             }
         }
+        self.job_follow_up(ctx, job, &outcome);
         let mut folders = info.folders;
         folders.extend(
             outcome
@@ -871,7 +897,7 @@ impl Pane {
     /// Dev smoke hook `ops=<step>+<step>…` (one step every 1.5 s, after startup):
     /// `copy:SRC,SRC>DEST`, `move:…`, `recycle:SRC,…`, `delete:SRC,…` (permanent),
     /// `newfolder:PARENT`, `undo`, `redo`, `answer:<replace|keep|skip>[!all]`,
-    /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job). Every path must lie under `D:\codex\` — anything
+    /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under `D:\codex\` — anything
     /// else is ignored, so a typo can never touch user data.
     pub(crate) fn test_ops_tick(&mut self, ctx: &mut PaneContext<'_>) {
         let step = self.test_hook.as_mut().and_then(|h| {
@@ -923,6 +949,56 @@ impl Pane {
                     "New folder".into()
                 },
             }),
+            "select" => {
+                // Select items of the focused folder / column by name (comma separated).
+                let names: Vec<String> = rest.split(',').map(|n| n.trim().to_lowercase()).collect();
+                ctx.ui
+                    .input
+                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                let m = self.interaction_model_mut();
+                let ids: Vec<u32> = m
+                    .indices
+                    .iter()
+                    .copied()
+                    .filter(|&id| {
+                        m.entry(id).is_some_and(|e| {
+                            names.contains(&String::from_utf16_lossy(e.name()).to_lowercase())
+                        })
+                    })
+                    .collect();
+                let indices = m.indices.clone();
+                for (i, id) in ids.iter().enumerate() {
+                    m.selection.click(&indices, *id, i > 0, false);
+                }
+                None
+            }
+            "cmd" => {
+                // Edit commands through the normal dispatch (no clipboard writes here
+                // unless the step asks for them explicitly).
+                ctx.ui
+                    .input
+                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                let command = match rest {
+                    "delete" => Some(crate::command::Command::Delete),
+                    "delete!" => Some(crate::command::Command::DeletePermanent),
+                    "newfolder" => Some(crate::command::Command::NewFolder),
+                    "duplicate" => Some(crate::command::Command::Duplicate),
+                    "selectnone" => Some(crate::command::Command::SelectNone),
+                    "invert" => Some(crate::command::Command::InvertSelection),
+                    "copy" => Some(crate::command::Command::Copy),
+                    "cut" => Some(crate::command::Command::Cut),
+                    "paste" => Some(crate::command::Command::Paste),
+                    "escape" => {
+                        self.clear_cut(ctx);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(c) = command {
+                    self.execute(ctx, &c, false);
+                }
+                None
+            }
             "pauseall" => {
                 if let Some(m) = &self.ops.manager {
                     for snapshot in m.snapshots() {

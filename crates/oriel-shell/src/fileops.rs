@@ -417,6 +417,39 @@ pub(crate) fn wide_path(path: &Path) -> windows::core::Result<Vec<u16>> {
     units.push(0);
     Ok(units)
 }
+/// Windows properties of one item (`ShellExecuteEx` "properties") or of several
+/// (`SHMultiFileProperties` on their Shell data object). Both open modeless sheets
+/// on Shell threads and return at once.
+pub fn properties(owner: isize, paths: &[PathBuf]) -> windows::core::Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    match paths {
+        [] => Ok(()),
+        [one] => {
+            let file = wide(
+                std::path::absolute(one)
+                    .unwrap_or_else(|_| one.clone())
+                    .as_os_str(),
+            )?;
+            let verb: Vec<u16> = "properties".encode_utf16().chain(Some(0)).collect();
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
+                hwnd: windows::Win32::Foundation::HWND(owner as *mut _),
+                lpVerb: PCWSTR(verb.as_ptr()),
+                lpFile: PCWSTR(file.as_ptr()),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            // SAFETY: strings live through the synchronous call; no handles returned.
+            unsafe { ShellExecuteExW(&mut info) }
+        }
+        many => {
+            let data = crate::clipboard::data_object(many)?;
+            // SAFETY: COM is initialised on the UI thread; the sheet copies the data.
+            unsafe { SHMultiFileProperties(&data, 0) }
+        }
+    }
+}
 /// Conservative capability hint for conflict wording: only local fixed drives.
 pub fn can_recycle(path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;

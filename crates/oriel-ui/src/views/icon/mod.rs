@@ -463,7 +463,7 @@ impl View for Icon {
                     m.thumbs.bitmap(id),
                     m.icons.icon(id, e),
                     m.icons.generic_icon(e.is_dir()),
-                    e.opacity(),
+                    m.opacity_of(id, e),
                 );
                 crate::views::image::draw_badges(frame, r, translate(icon));
                 if let Some(c) = self.cache.get(&id) {
@@ -475,7 +475,7 @@ impl View for Icon {
                     };
                     text[1] += inset;
                     text[3] -= inset;
-                    frame.text_layout(&c.name, text, 0x242428, e.opacity());
+                    frame.text_layout(&c.name, text, 0x242428, m.opacity_of(id, e));
                 }
                 if focus && m.selection.focus == Some(id) {
                     frame.outline(

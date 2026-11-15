@@ -117,6 +117,19 @@ pub fn execute(
                     work.errors.push(e);
                 }
             }
+            JobSpec::PasteVirtual { dest } => {
+                match shell.paste_virtual(dest, work.progress, &|| control.cancelled()) {
+                    Ok((created, failed)) => {
+                        for path in created {
+                            if let Err(e) = work.created(&path, false) {
+                                work.errors.push(e);
+                            }
+                        }
+                        work.errors.extend(failed);
+                    }
+                    Err(e) => work.errors.push(e),
+                }
+            }
             JobSpec::Shortcut { .. } => {
                 for item in &p.items {
                     if !control.checkpoint() {

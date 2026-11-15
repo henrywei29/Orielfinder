@@ -1,0 +1,805 @@
+//! Edit commands (M4.3): the command target (91 §05 #16), copy / cut / paste with
+//! the OLE clipboard (prd decision 7), copy as path, paste as shortcut, delete with
+//! confirmation and smart selection, new folder + rename editor, duplicate, select
+//! none / invert, properties. `WM_APP+31` = clipboard worker done, `+32` = delete
+//! confirmation (shown by the window layer outside the App borrow).
+use super::*;
+use crate::views::ViewMode;
+use oriel_ops::jobs::JobSpec;
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+pub(crate) const WM_CLIPBOARD_DONE: u32 = WM_APP + 31;
+pub(crate) const WM_EDIT_CONFIRM: u32 = WM_APP + 32;
+pub(crate) const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+
+/// One captured item of a command target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub id: u32,
+    pub path: PathBuf,
+    pub is_dir: bool,
+}
+/// Target of a file command, captured at trigger time (prd decision 12): the
+/// pane's focused column / folder and its selection in view order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub mode: ViewMode,
+    pub column: Option<usize>,
+    pub folder: PathBuf,
+    pub items: Vec<Item>,
+    /// View position of the first selected item (smart selection after delete).
+    pub first_position: Option<usize>,
+}
+impl Target {
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.items.iter().map(|i| i.path.clone()).collect()
+    }
+    /// Paste destination: a single selected folder (Issue #49), else the folder.
+    pub fn paste_folder(&self) -> PathBuf {
+        match self.items.as_slice() {
+            [one] if one.is_dir => one.path.clone(),
+            _ => self.folder.clone(),
+        }
+    }
+}
+/// Captures only the supplied model (the focused Miller column's or the folder's);
+/// never falls back to another column. Loading / error pages give `None`; an empty
+/// folder gives a target without items (paste, new folder).
+pub fn capture(
+    mode: ViewMode,
+    miller: Option<(usize, &[PathBuf])>,
+    model: &model::FolderModel,
+) -> Option<Target> {
+    use crate::pane::state::Page;
+    if !mode.is_folder_view() || model.listing.is_none() {
+        return None;
+    }
+    if !matches!(
+        model.panel.page(model.indices.len()),
+        Page::Rows | Page::Empty
+    ) {
+        return None;
+    }
+    let (column, folder) = if mode == ViewMode::MillerColumns {
+        let (i, paths) = miller?;
+        let p = paths.get(i)?;
+        if !model::same_folder(p, &model.root) {
+            return None;
+        }
+        (Some(i), p.clone())
+    } else {
+        (None, model.root.clone())
+    };
+    let mut items = vec![];
+    let mut first_position = None;
+    for (pos, &id) in model.indices.iter().enumerate() {
+        if !model.selection.selected.contains(&id) {
+            continue;
+        }
+        let Some(entry) = model.entry(id) else {
+            continue;
+        };
+        if entry.name() == [46, 46] || entry.name() == [46] {
+            continue;
+        }
+        let Some(path) = model.path_of(id) else {
+            continue;
+        };
+        first_position.get_or_insert(pos);
+        items.push(Item {
+            id,
+            path,
+            is_dir: entry.is_dir(),
+        });
+    }
+    Some(Target {
+        mode,
+        column,
+        folder,
+        items,
+        first_position,
+    })
+}
+
+thread_local! {
+    /// Lower-cased full paths currently cut (drawn at 50 %; UI thread only).
+    static CUT: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+fn key(p: &Path) -> String {
+    p.to_string_lossy().trim_end_matches('\\').to_lowercase()
+}
+/// Opacity factor for an item: 0.5 when cut, else 1 (no path work when nothing is cut).
+pub fn cut_factor(path: impl FnOnce() -> Option<PathBuf>) -> f32 {
+    let empty = CUT.with(|c| c.borrow().is_empty());
+    if empty {
+        return 1.0;
+    }
+    match path() {
+        Some(p) if CUT.with(|c| c.borrow().contains(&key(&p))) => 0.5,
+        _ => 1.0,
+    }
+}
+fn set_cut(paths: &[PathBuf]) {
+    CUT.with(|c| {
+        let mut c = c.borrow_mut();
+        c.clear();
+        c.extend(paths.iter().map(|p| key(p)));
+    });
+}
+
+enum Done {
+    Written {
+        serial: u64,
+        result: Result<u32, String>,
+    },
+    Read {
+        serial: u64,
+        result: Result<oriel_shell::clipboard::Contents, String>,
+    },
+}
+/// What the pane put on the clipboard (internal copy / cut), plus worker plumbing.
+pub(crate) struct Clip {
+    pub paths: Vec<PathBuf>,
+    pub cut: bool,
+    /// Clipboard sequence number after our last write (None while writing).
+    pub sequence: Option<u32>,
+    serial: u64,
+    pending_paste: Option<(u64, PathBuf, Instant)>,
+    tx: std::sync::mpsc::Sender<Done>,
+    rx: std::sync::mpsc::Receiver<Done>,
+    window: Arc<AtomicIsize>,
+}
+impl Clip {
+    pub fn new(window: Arc<AtomicIsize>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Self {
+            paths: vec![],
+            cut: false,
+            sequence: None,
+            serial: 0,
+            pending_paste: None,
+            tx,
+            rx,
+            window,
+        }
+    }
+    fn spawn(&self, work: impl FnOnce() -> Done + Send + 'static) {
+        let (tx, window) = (self.tx.clone(), self.window.clone());
+        let _ = std::thread::Builder::new()
+            .name("clipboard".into())
+            .spawn(move || {
+                let _ = tx.send(work());
+                let raw = window.load(Ordering::Acquire);
+                if raw != 0 {
+                    let _ = platform::post(HWND(raw as *mut _), WM_CLIPBOARD_DONE);
+                }
+            });
+    }
+    fn clear(&mut self) {
+        self.paths.clear();
+        self.cut = false;
+        set_cut(&[]);
+    }
+}
+
+/// Smart selection / rename after a job, applied when the new listing arrives.
+pub(crate) enum Want {
+    /// Select (and optionally rename) this item once it is listed.
+    Path { path: PathBuf, rename: bool },
+    /// Select the item at this position (clamped) once every deleted item has
+    /// left the listing (an incremental sync keeps the listing generation).
+    Position { position: usize, gone: Vec<PathBuf> },
+}
+pub(crate) struct PendingSelect {
+    pub folder: PathBuf,
+    pub want: Want,
+    pub generation: u64,
+    pub deadline: Instant,
+}
+pub(crate) struct Confirm {
+    pub serial: u64,
+    pub texts: [String; 5],
+    pub target: Target,
+    pub permanent: bool,
+}
+#[derive(Default)]
+pub(crate) struct EditState {
+    pub confirm: Option<Confirm>,
+    pub confirm_serial: u64,
+    pub dialog_open: bool,
+    pub pending: Option<PendingSelect>,
+    /// Job → what to select when it finishes (new folder, delete).
+    pub after_job: std::collections::HashMap<oriel_ops::manager::JobId, PendingSelect>,
+}
+
+impl Pane {
+    /// The command target at trigger time; `None` when there is no clear target.
+    pub(crate) fn file_target(&self, ctx: &PaneContext<'_>) -> Option<Target> {
+        if self.location != special::Location::Folder
+            || self.log_page.open
+            || ctx.ui.input.focused != Some(ctx.ui.content)
+        {
+            return None;
+        }
+        let paths = self.views.miller.paths();
+        let miller = self
+            .in_miller()
+            .then_some((self.views.miller.active_index(), paths.as_slice()));
+        capture(self.views.mode, miller, self.interaction_model())
+    }
+    fn edit_strings(&self) -> &'static crate::strings::Strings {
+        self.model.strings
+    }
+    pub(crate) fn clip_copy(&mut self, ctx: &mut PaneContext<'_>, cut: bool) {
+        let Some(t) = self.file_target(ctx) else {
+            return;
+        };
+        if t.items.is_empty() {
+            return; // Issue #62: no selection → nothing.
+        }
+        let paths = t.paths();
+        self.clip.serial += 1;
+        let serial = self.clip.serial;
+        self.clip.paths = paths.clone();
+        self.clip.cut = cut;
+        self.clip.sequence = None;
+        set_cut(if cut { &paths } else { &[] });
+        let strings = self.edit_strings();
+        let name = paths
+            .first()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let text = strings.clipboard_done(cut, paths.len(), &name);
+        self.clip.spawn(move || Done::Written {
+            serial,
+            result: oriel_shell::clipboard::set_files(&paths, cut).map_err(|e| e.message()),
+        });
+        self.toast(ctx, text, toast::ToastKind::Success, None);
+        ctx.changed(true);
+    }
+    pub(crate) fn clip_paste(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(t) = self.file_target(ctx) else {
+            return;
+        };
+        let dest = t.paste_folder();
+        // Internal state is valid only while the clipboard still holds our write.
+        let ours = self
+            .clip
+            .sequence
+            .is_some_and(|s| s == oriel_shell::clipboard::sequence());
+        if ours && !self.clip.paths.is_empty() {
+            let (paths, cut) = (self.clip.paths.clone(), self.clip.cut);
+            let sequence = self.clip.sequence;
+            self.paste_files(ctx, paths, cut, dest, sequence);
+            return;
+        }
+        self.clip.serial += 1;
+        let serial = self.clip.serial;
+        self.clip.pending_paste = Some((serial, dest, Instant::now()));
+        self.clip.spawn(move || Done::Read {
+            serial,
+            result: oriel_shell::clipboard::read().map_err(|e| e.message()),
+        });
+    }
+    fn paste_files(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        paths: Vec<PathBuf>,
+        cut: bool,
+        dest: PathBuf,
+        sequence: Option<u32>,
+    ) {
+        if cut
+            && paths.iter().all(|p| {
+                p.parent()
+                    .is_some_and(|parent| model::same_folder(parent, &dest))
+            })
+        {
+            return; // Cut + paste into the same folder: nothing to do (fixes 91 §06 #3).
+        }
+        let spec = if cut {
+            JobSpec::Move {
+                sources: paths,
+                dest,
+            }
+        } else {
+            JobSpec::Copy {
+                sources: paths,
+                dest,
+            }
+        };
+        self.start_job(ctx, spec);
+        if cut {
+            // A cut pastes once: forget it and tell the source the move happened.
+            self.clip.clear();
+            if let Some(seq) = sequence {
+                std::thread::spawn(move || {
+                    let _ = oriel_shell::clipboard::paste_succeeded(seq);
+                });
+            }
+            ctx.changed(true);
+        }
+    }
+    /// `WM_APP+31`: clipboard worker results.
+    pub(crate) fn poll_clipboard(&mut self, ctx: &mut PaneContext<'_>) {
+        let strings = self.edit_strings();
+        while let Ok(done) = self.clip.rx.try_recv() {
+            match done {
+                Done::Written { serial, result } => {
+                    if serial != self.clip.serial {
+                        continue;
+                    }
+                    match result {
+                        Ok(seq) => self.clip.sequence = Some(seq),
+                        Err(e) => {
+                            error(ctx.diag, &format!("clipboard write: {e}"));
+                            self.clip.clear();
+                            self.toast(
+                                ctx,
+                                strings.clipboard_failed(),
+                                toast::ToastKind::Error,
+                                None,
+                            );
+                        }
+                    }
+                }
+                Done::Read { serial, result } => {
+                    let Some((pending, dest, started)) = self.clip.pending_paste.take() else {
+                        continue;
+                    };
+                    if pending != serial {
+                        self.clip.pending_paste = Some((pending, dest, started));
+                        continue;
+                    }
+                    if started.elapsed() > Duration::from_secs(5) {
+                        self.toast(ctx, strings.paste_failed(), toast::ToastKind::Error, None);
+                        continue;
+                    }
+                    match result {
+                        Ok(oriel_shell::clipboard::Contents::Files { paths, cut }) => {
+                            let seq = oriel_shell::clipboard::sequence();
+                            self.paste_files(ctx, paths, cut, dest, Some(seq));
+                        }
+                        Ok(oriel_shell::clipboard::Contents::Virtual) => {
+                            self.start_job(ctx, JobSpec::PasteVirtual { dest });
+                        }
+                        Ok(oriel_shell::clipboard::Contents::Nothing) => {}
+                        Err(e) => {
+                            error(ctx.diag, &format!("clipboard read: {e}"));
+                            self.toast(ctx, strings.paste_failed(), toast::ToastKind::Error, None);
+                        }
+                    }
+                }
+            }
+        }
+        ctx.changed(true);
+    }
+    /// `WM_CLIPBOARDUPDATE`: another writer replaced our data → forget it.
+    pub(crate) fn clipboard_changed(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(ours) = self.clip.sequence else {
+            return; // Our own write is still in flight.
+        };
+        if ours != oriel_shell::clipboard::sequence() && !self.clip.paths.is_empty() {
+            self.clip.clear();
+            self.clip.sequence = None;
+            ctx.changed(true);
+        }
+    }
+    /// Esc with cut items clears the cut state (and the internal clipboard).
+    pub(crate) fn clear_cut(&mut self, ctx: &mut PaneContext<'_>) -> bool {
+        if !self.clip.cut || self.clip.paths.is_empty() {
+            return false;
+        }
+        self.clip.clear();
+        self.clip.sequence = None;
+        ctx.changed(true);
+        true
+    }
+    pub(crate) fn copy_as_path(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(t) = self.file_target(ctx) else {
+            return;
+        };
+        if t.items.is_empty() {
+            return;
+        }
+        let text = t
+            .items
+            .iter()
+            .map(|i| format!("\"{}\"", i.path.display()))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        let strings = self.edit_strings();
+        match oriel_shell::clipboard::set_text(ctx.hwnd.0 as isize, &text) {
+            Ok(_) => {
+                self.clip.clear();
+                self.clip.sequence = None;
+                self.toast(
+                    ctx,
+                    strings.path_copied(),
+                    toast::ToastKind::Success,
+                    Some(Duration::from_millis(2000)),
+                );
+            }
+            Err(e) => {
+                error(ctx.diag, &format!("copy as path: {e}"));
+                self.toast(
+                    ctx,
+                    strings.clipboard_failed(),
+                    toast::ToastKind::Error,
+                    None,
+                );
+            }
+        }
+    }
+    /// Ctrl+Shift+V: shortcuts in the focused folder (never into a selected subfolder).
+    pub(crate) fn paste_shortcut(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(t) = self.file_target(ctx) else {
+            return;
+        };
+        let ours = self
+            .clip
+            .sequence
+            .is_some_and(|s| s == oriel_shell::clipboard::sequence());
+        let targets = if ours && !self.clip.paths.is_empty() {
+            self.clip.paths.clone()
+        } else {
+            match oriel_shell::clipboard::read() {
+                Ok(oriel_shell::clipboard::Contents::Files { paths, .. }) => paths,
+                _ => return,
+            }
+        };
+        let suffix = self.edit_strings().shortcut_suffix().to_string();
+        self.start_job(
+            ctx,
+            JobSpec::Shortcut {
+                targets,
+                dest: t.folder,
+                suffix,
+            },
+        );
+    }
+    pub(crate) fn duplicate(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(t) = self.file_target(ctx) else {
+            return;
+        };
+        if t.items.is_empty() {
+            return;
+        }
+        let suffix = self.edit_strings().duplicate_suffix().to_string();
+        self.start_job(
+            ctx,
+            JobSpec::Duplicate {
+                paths: t.paths(),
+                suffix,
+            },
+        );
+    }
+    /// Ctrl+Shift+N: `新建文件夹` (or `(1)`…) in the target column / folder, then the
+    /// F2 editor on it once it is listed.
+    pub(crate) fn new_folder(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(t) = self.file_target(ctx) else {
+            return;
+        };
+        let parent = t.folder.clone();
+        let base_name = self.edit_strings().new_folder_name().to_string();
+        let generation = self.interaction_model().listing_generation;
+        if let Some(job) = self.start_job(
+            ctx,
+            JobSpec::NewFolder {
+                parent: parent.clone(),
+                base_name,
+            },
+        ) {
+            self.edit.after_job.insert(
+                job,
+                PendingSelect {
+                    folder: parent,
+                    want: Want::Path {
+                        path: PathBuf::new(),
+                        rename: true,
+                    },
+                    generation,
+                    deadline: Instant::now() + Duration::from_secs(10),
+                },
+            );
+        }
+    }
+    /// Delete / Shift+Delete: nothing without a selection (fixes #11); asks per
+    /// `ConfirmDelete` (Delete) or always (Shift+Delete).
+    pub(crate) fn delete_selection(&mut self, ctx: &mut PaneContext<'_>, permanent: bool) {
+        let Some(t) = self.file_target(ctx) else {
+            return;
+        };
+        if t.items.is_empty() {
+            return;
+        }
+        let confirm = permanent || ctx.settings.bool_value("ConfirmDelete").unwrap_or(true);
+        if !confirm {
+            self.start_delete(ctx, t, permanent);
+            return;
+        }
+        let strings = self.edit_strings();
+        let name = t
+            .items
+            .first()
+            .and_then(|i| i.path.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.edit.confirm_serial += 1;
+        let serial = self.edit.confirm_serial;
+        self.edit.confirm = Some(Confirm {
+            serial,
+            texts: strings.delete_confirm(permanent, t.items.len(), &name),
+            target: t,
+            permanent,
+        });
+        let _ = platform::post_with(ctx.hwnd, WM_EDIT_CONFIRM, serial as usize);
+    }
+    pub(crate) fn delete_confirmed(&mut self, ctx: &mut PaneContext<'_>, serial: u64, ok: bool) {
+        self.edit.dialog_open = false;
+        let Some(c) = self.edit.confirm.take().filter(|c| c.serial == serial) else {
+            return;
+        };
+        if !ok {
+            return;
+        }
+        // The pane / column must still be the captured one (06 §删除 后处理).
+        let still = self
+            .file_target(ctx)
+            .is_some_and(|now| now.folder == c.target.folder && now.column == c.target.column);
+        if still {
+            self.start_delete(ctx, c.target, c.permanent);
+        }
+    }
+    fn start_delete(&mut self, ctx: &mut PaneContext<'_>, t: Target, permanent: bool) {
+        let generation = self.interaction_model().listing_generation;
+        let position = t.first_position;
+        let folder = t.folder.clone();
+        let gone = t.paths();
+        if let Some(job) = self.start_job(
+            ctx,
+            JobSpec::Delete {
+                paths: t.paths(),
+                recycle: !permanent,
+            },
+        ) {
+            if let Some(position) = position {
+                self.edit.after_job.insert(
+                    job,
+                    PendingSelect {
+                        folder,
+                        want: Want::Position { position, gone },
+                        generation,
+                        deadline: Instant::now() + Duration::from_secs(10),
+                    },
+                );
+            }
+        }
+    }
+    /// A finished job's follow-up selection (called from the job runner).
+    pub(crate) fn job_follow_up(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        job: oriel_ops::manager::JobId,
+        outcome: &oriel_ops::jobs::Outcome,
+    ) {
+        let Some(mut p) = self.edit.after_job.remove(&job) else {
+            return;
+        };
+        if !outcome.success || outcome.cancelled {
+            return;
+        }
+        if let Want::Path { path, .. } = &mut p.want {
+            match outcome.affected_paths.first() {
+                Some(created) => *path = created.clone(),
+                None => return,
+            }
+        }
+        self.edit.pending = Some(p);
+        self.apply_pending_select(ctx);
+    }
+    /// Applies the pending selection once the target folder's listing changed.
+    pub(crate) fn apply_pending_select(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(p) = &self.edit.pending else {
+            return;
+        };
+        if Instant::now() > p.deadline || self.location != special::Location::Folder {
+            self.edit.pending = None;
+            return;
+        }
+        let m = self.interaction_model();
+        if !model::same_folder(&m.root, &p.folder) {
+            return;
+        }
+        let id = match &p.want {
+            Want::Path { path, .. } => m
+                .indices
+                .iter()
+                .copied()
+                .find(|&id| m.path_of(id).is_some_and(|q| model::same_folder(&q, path))),
+            Want::Position { position, gone } => {
+                let listed = |q: &PathBuf| {
+                    m.indices
+                        .iter()
+                        .any(|&id| m.path_of(id).is_some_and(|x| model::same_folder(&x, q)))
+                };
+                if m.listing_generation == p.generation && gone.iter().any(listed) {
+                    return; // the deleted items are still listed: old listing
+                }
+                if m.indices.is_empty() {
+                    self.edit.pending = None;
+                    return;
+                }
+                m.indices.get((*position).min(m.indices.len() - 1)).copied()
+            }
+        };
+        let Some(id) = id else {
+            return;
+        };
+        let rename = matches!(p.want, Want::Path { rename: true, .. });
+        self.edit.pending = None;
+        let m = self.interaction_model_mut();
+        let indices = m.indices.clone();
+        m.selection.click(&indices, id, false, false);
+        self.ensure_focus_visible();
+        if rename {
+            ctx.ui
+                .input
+                .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+            self.begin_rename(ctx);
+        }
+        ctx.changed(true);
+    }
+    pub(crate) fn select_none(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.file_target(ctx).is_none() {
+            return;
+        }
+        let m = self.interaction_model_mut();
+        m.selection.selected.clear();
+        m.selection.anchor = m.selection.focus;
+        ctx.changed(true);
+    }
+    pub(crate) fn invert_selection(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.file_target(ctx).is_none() {
+            return;
+        }
+        let m = self.interaction_model_mut();
+        let inverted: std::collections::BTreeSet<u32> = m
+            .indices
+            .iter()
+            .copied()
+            .filter(|id| !m.selection.selected.contains(id))
+            .collect();
+        m.selection.selected = inverted;
+        if let Some(first) = m
+            .indices
+            .iter()
+            .copied()
+            .find(|id| m.selection.selected.contains(id))
+        {
+            m.selection.focus = Some(first);
+            m.selection.anchor = Some(first);
+        }
+        ctx.changed(true);
+    }
+    /// Alt+Enter: properties of the selection, or of the folder itself.
+    pub(crate) fn properties(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(t) = self.file_target(ctx) else {
+            return;
+        };
+        let paths = if t.items.is_empty() {
+            vec![t.folder]
+        } else {
+            t.paths()
+        };
+        if let Err(e) = oriel_shell::fileops::properties(ctx.hwnd.0 as isize, &paths) {
+            error(ctx.diag, &format!("properties: {e}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pane::model::FolderModel;
+    use std::sync::Arc;
+    fn model(root: &str, names: &[(&str, bool)]) -> FolderModel {
+        let mut m = FolderModel::new(&crate::strings::EN);
+        m.root = root.into();
+        m.set_listing(Arc::new(oriel_fs::FolderListing {
+            entries: names
+                .iter()
+                .map(|(n, dir)| {
+                    oriel_fs::Entry::new(
+                        n.encode_utf16().collect(),
+                        if *dir { 0x10 } else { 0 },
+                        3,
+                        0,
+                    )
+                    .unwrap()
+                })
+                .collect(),
+            directory_mtime: 0,
+            timings: Default::default(),
+        }));
+        m
+    }
+    #[test]
+    fn capture_selection_in_view_order_and_paste_folder() {
+        let mut m = model(r"C:\t", &[("b.txt", false), ("a", true), ("c.txt", false)]);
+        let t = capture(ViewMode::Details, None, &m).unwrap();
+        assert!(
+            t.items.is_empty(),
+            "no selection → empty target, folder kept"
+        );
+        assert_eq!(t.folder, PathBuf::from(r"C:\t"));
+        assert_eq!(t.paste_folder(), PathBuf::from(r"C:\t"));
+        let indices = m.indices.clone();
+        let ids: Vec<u32> = indices.clone();
+        m.selection.click(&indices, ids[2], false, false);
+        m.selection.click(&indices, ids[0], true, false);
+        let t = capture(ViewMode::Details, None, &m).unwrap();
+        assert_eq!(t.items.len(), 2);
+        assert_eq!(t.first_position, Some(0));
+        assert!(
+            t.items
+                .iter()
+                .map(|i| &i.path)
+                .zip(
+                    m.indices
+                        .iter()
+                        .filter(|i| m.selection.selected.contains(i))
+                )
+                .count()
+                == 2
+        );
+        // A single selected folder is the paste destination (Issue #49).
+        let folder_id = indices
+            .iter()
+            .copied()
+            .find(|&id| m.entry(id).unwrap().is_dir())
+            .unwrap();
+        m.selection.click(&indices, folder_id, false, false);
+        let t = capture(ViewMode::Details, None, &m).unwrap();
+        assert_eq!(t.paste_folder(), PathBuf::from(r"C:\t\a"));
+    }
+    #[test]
+    fn miller_capture_never_falls_back_to_another_column() {
+        let m = model(r"C:\t\sub", &[("x.txt", false)]);
+        let paths = vec![
+            PathBuf::from(r"C:\t"),
+            PathBuf::from(r"C:\t\sub"),
+            PathBuf::from(r"C:\t\sub\deeper"),
+        ];
+        let t = capture(ViewMode::MillerColumns, Some((1, &paths)), &m).unwrap();
+        assert_eq!(t.column, Some(1));
+        assert_eq!(t.folder, PathBuf::from(r"C:\t\sub"));
+        // The model is not the column at that index → no target, no guessing.
+        assert_eq!(
+            capture(ViewMode::MillerColumns, Some((2, &paths)), &m),
+            None
+        );
+        assert_eq!(
+            capture(ViewMode::MillerColumns, Some((5, &paths)), &m),
+            None
+        );
+    }
+    #[test]
+    fn cut_factor_only_for_cut_items() {
+        assert_eq!(
+            cut_factor(|| panic!("no path work while nothing is cut")),
+            1.0
+        );
+        set_cut(&[PathBuf::from(r"C:\T\A.txt")]);
+        assert_eq!(cut_factor(|| Some(PathBuf::from(r"c:\t\a.txt"))), 0.5);
+        assert_eq!(cut_factor(|| Some(PathBuf::from(r"c:\t\b.txt"))), 1.0);
+        set_cut(&[]);
+        assert_eq!(cut_factor(|| None), 1.0);
+    }
+}

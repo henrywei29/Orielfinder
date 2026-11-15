@@ -103,6 +103,19 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::Undo
         | Command::Redo
         | Command::ViewMenu => Route::Pass,
+        // Edit commands act on folder views only.
+        Command::Copy
+        | Command::Cut
+        | Command::Paste
+        | Command::PasteShortcut
+        | Command::CopyPath
+        | Command::Delete
+        | Command::DeletePermanent
+        | Command::NewFolder
+        | Command::Duplicate
+        | Command::SelectNone
+        | Command::InvertSelection
+        | Command::Properties => Route::Inert,
     }
 }
 pub fn route_key(location: Location, key: KeyChord) -> Route {

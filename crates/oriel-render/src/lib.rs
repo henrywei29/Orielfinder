@@ -496,6 +496,13 @@ impl Gfx {
                 None,
                 None::<&IDXGIOutput>,
             )?);
+            // DXGI otherwise watches this window's queue and toggles exclusive
+            // fullscreen on Alt+Enter by itself (M4.3 bug: Alt+Enter = properties
+            // went fullscreen first). The app handles every key; no DXGI hotkeys.
+            parent.MakeWindowAssociation(
+                self.hwnd,
+                DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER,
+            )?;
         }
         self.create_target()
     }
@@ -1183,8 +1190,9 @@ mod tests {
         assert!(!upload_allowed(4, 1, 512 * 512 * 4));
     }
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, ShowWindow, HMENU, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE,
-        WS_OVERLAPPEDWINDOW,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, GetWindowRect, PeekMessageW,
+        PostMessageW, ShowWindow, TranslateMessage, HMENU, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
+        WINDOW_EX_STYLE, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_OVERLAPPEDWINDOW,
     };
     struct TestWindow(HWND);
     impl Drop for TestWindow {
@@ -1280,6 +1288,75 @@ mod tests {
         gfx.recover(monitor).unwrap();
         assert!(draw(&mut gfx, false).is_ok());
         gfx.shutdown();
+    }
+    #[test]
+    fn alt_enter_never_toggles_dxgi_fullscreen() {
+        // SAFETY: built-in STATIC class, owned window; messages are posted to it
+        // only (no real input), the test drops graphics before the window.
+        let window = TestWindow(unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("Oriel Alt+Enter test"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                320,
+                200,
+                HWND::default(),
+                HMENU::default(),
+                HINSTANCE::default(),
+                None,
+            )
+            .unwrap()
+        });
+        // SAFETY: test-owned HWND and graphics on this thread.
+        let mut gfx = unsafe { Gfx::new_soft(window.0, 96, |_| {}).unwrap() };
+        // SAFETY: visible like the real window (DXGI ignores hidden ones), but
+        // never activated; monitor lookup for our live HWND.
+        let monitor = unsafe {
+            let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+            MonitorFromWindow(window.0, MONITOR_DEFAULTTONEAREST)
+        };
+        gfx.upgrade(create_device(monitor, true).unwrap()).unwrap();
+        let mut before = RECT::default();
+        // SAFETY: posted key messages to our own window, then a bounded pump on
+        // this thread (DXGI reacts while messages are retrieved).
+        unsafe {
+            GetWindowRect(window.0, &mut before).unwrap();
+            let _ = PostMessageW(window.0, WM_SYSKEYDOWN, WPARAM(0x0D), LPARAM(0x201C_0001));
+            let _ = PostMessageW(
+                window.0,
+                WM_SYSKEYUP,
+                WPARAM(0x0D),
+                LPARAM(0xE01C_0001u32 as isize),
+            );
+            let start = std::time::Instant::now();
+            let mut msg = MSG::default();
+            while start.elapsed() < std::time::Duration::from_millis(400) {
+                while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        let swap = gfx.resources.swap.clone().unwrap();
+        let mut fullscreen = windows::Win32::Foundation::BOOL(0);
+        // SAFETY: live swap chain; output target not requested.
+        unsafe {
+            swap.GetFullscreenState(Some(&mut fullscreen), None)
+                .unwrap()
+        };
+        let mut after = RECT::default();
+        // SAFETY: our live window.
+        unsafe { GetWindowRect(window.0, &mut after).unwrap() };
+        gfx.shutdown();
+        assert!(!fullscreen.as_bool(), "DXGI took Alt+Enter");
+        assert_eq!(
+            (after.right - after.left, after.bottom - after.top),
+            (before.right - before.left, before.bottom - before.top)
+        );
     }
     #[test]
     fn windows_segoe_ui_shapes_placeholder_without_the_system_collection() {

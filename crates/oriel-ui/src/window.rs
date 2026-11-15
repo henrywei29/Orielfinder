@@ -533,6 +533,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_ERASEBKGND => return LRESULT(1),
         WM_CREATE_EDIT => {
             create_edit();
+            // After the first frame: another program's clipboard write clears our
+            // cut state (`WM_CLIPBOARDUPDATE`, M4.3). Removed with the window.
+            // SAFETY: own live window on its UI thread.
+            if let Err(e) =
+                unsafe { windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd) }
+            {
+                with_app(|a| error(&a.diag, &format!("AddClipboardFormatListener: {e}")));
+            }
             with_app(|a| changed(a, true));
             return LRESULT(0);
         }
@@ -561,6 +569,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         rename::WM_RENAME_KEY => return rename::key(wp, lp),
         rename::WM_RENAME_DONE => return rename::done(),
         rename::WM_ACTION_LOG => return rename::action_log(),
+        crate::pane::edit_ops::WM_CLIPBOARD_DONE => {
+            with_app(|a| a.with_pane(|p, ctx| p.poll_clipboard(ctx)));
+            return LRESULT(0);
+        }
+        crate::pane::edit_ops::WM_CLIPBOARDUPDATE => {
+            with_app(|a| a.with_pane(|p, ctx| p.clipboard_changed(ctx)));
+            return LRESULT(0);
+        }
+        crate::pane::edit_ops::WM_EDIT_CONFIRM => return recycle::confirm_delete(hwnd, wp),
         crate::pane::ops::WM_OPS => {
             with_app(|a| a.with_pane(|p, ctx| p.poll_ops(ctx)));
             return LRESULT(0);

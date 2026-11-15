@@ -826,7 +826,7 @@ impl View for List {
                 };
                 let opacity = match item {
                     Item::Up => 1.0,
-                    Item::Entry(id) => model.entry(id).map_or(1.0, |e| e.opacity()),
+                    Item::Entry(id) => model.entry(id).map_or(1.0, |e| model.opacity_of(id, e)),
                 };
                 frame.clip(dip(r));
                 if let (Some(id), Some(glyphs)) = (item.entry(), &self.chevrons) {

@@ -171,6 +171,11 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     let Some((handled, command)) = decision else {
         return false;
     };
+    // An EDIT (address bar, filter) keeps its own Ctrl+C / X / V / Z / Y and Delete.
+    let main = with_app(|a| a.hwnd);
+    if command.as_ref().is_some_and(Command::text_sensitive) && main.is_some_and(|m| m != hwnd) {
+        return false;
+    }
     if let Some(command) = command {
         execute(command);
         true

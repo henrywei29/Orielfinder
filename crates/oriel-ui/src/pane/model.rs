@@ -416,6 +416,10 @@ impl FolderModel {
         self.tree_enabled
     }
     /// Full path of a row (top level or nested).
+    /// Drawing opacity: hidden 0.5 × cut 0.5 (06 §剪贴板 内部状态).
+    pub fn opacity_of(&self, id: u32, entry: &Entry) -> f32 {
+        entry.opacity() * crate::pane::edit_ops::cut_factor(|| self.path_of(id))
+    }
     pub fn path_of(&self, id: u32) -> Option<std::path::PathBuf> {
         if id >= super::tree::BASE {
             let (entry, parent) = self.tree.entry(id)?;

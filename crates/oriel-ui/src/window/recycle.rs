@@ -37,6 +37,33 @@ pub(super) fn confirm(hwnd: HWND, wp: WPARAM) -> LRESULT {
     LRESULT(0)
 }
 
+/// File delete confirmation (M4.3, `WM_APP+32`): same task dialog, default 取消.
+pub(super) fn confirm_delete(hwnd: HWND, wp: WPARAM) -> LRESULT {
+    let serial = wp.0 as u64;
+    let pending = with_app(|a| {
+        if a.pane.edit.dialog_open {
+            return None;
+        }
+        let texts = a
+            .pane
+            .edit
+            .confirm
+            .as_ref()
+            .filter(|c| c.serial == serial)?
+            .texts
+            .clone();
+        a.pane.edit.dialog_open = true;
+        Some(texts)
+    })
+    .flatten();
+    let Some(texts) = pending else {
+        return LRESULT(0);
+    };
+    let ok = task_dialog(hwnd, &texts).unwrap_or_else(|| message_box(hwnd, &texts));
+    with_app(|a| a.with_pane(|p, ctx| p.delete_confirmed(ctx, serial, ok)));
+    LRESULT(0)
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }

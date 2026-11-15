@@ -338,6 +338,13 @@ impl Pane {
         true
     }
 
+    pub(super) fn interaction_model_mut(&mut self) -> &mut FolderModel {
+        if self.in_miller() {
+            self.views.miller.active_model_mut(&mut self.model)
+        } else {
+            &mut self.model
+        }
+    }
     pub(super) fn interaction_model(&self) -> &FolderModel {
         if self.in_miller() {
             self.views.miller.active_model(&self.model)
@@ -433,6 +440,7 @@ impl Pane {
             if !self.frame_driven() {
                 ctx.changed(true);
             }
+            self.apply_pending_select(ctx);
         }
     }
 }

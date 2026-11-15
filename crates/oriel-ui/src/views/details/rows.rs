@@ -911,7 +911,7 @@ impl View for Details {
                         model.thumbs.bitmap(id),
                         model.icons.icon(id, entry),
                         model.icons.generic_icon(entry.is_dir()),
-                        entry.opacity(),
+                        model.opacity_of(id, entry),
                     );
                     crate::views::image::draw_badges(
                         frame,
@@ -945,7 +945,7 @@ impl View for Details {
                                 top + self.columns.row_height,
                             ]),
                             if primary { 0x242428 } else { 0x62626A },
-                            entry.opacity(),
+                            model.opacity_of(id, entry),
                         );
                     }
                 }

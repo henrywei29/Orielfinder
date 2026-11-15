@@ -147,6 +147,79 @@ impl Strings {
                 .into(),
         }
     }
+    // Edit commands (M4.3).
+    /// "已复制：a.txt" / "已复制 3 个项目" / "已剪切…".
+    pub fn clipboard_done(&self, cut: bool, count: usize, name: &str) -> String {
+        match (self.zh, cut, count == 1) {
+            (true, false, true) => format!("已复制：{name}"),
+            (true, false, false) => format!("已复制 {count} 个项目"),
+            (true, true, true) => format!("已剪切：{name}"),
+            (true, true, false) => format!("已剪切 {count} 个项目"),
+            (false, false, true) => format!("Copied: {name}"),
+            (false, false, false) => format!("Copied {count} items"),
+            (false, true, true) => format!("Cut: {name}"),
+            (false, true, false) => format!("Cut {count} items"),
+        }
+    }
+    pub fn clipboard_failed(&self) -> &'static str {
+        self.pick("剪贴板操作失败", "Clipboard operation failed")
+    }
+    pub fn paste_failed(&self) -> &'static str {
+        self.pick("粘贴失败", "Paste failed")
+    }
+    pub fn path_copied(&self) -> &'static str {
+        self.pick("已复制路径", "Path copied to clipboard")
+    }
+    /// `DuplicateSuffix` / shortcut suffix / `NewFolderBaseName` (localized).
+    pub fn duplicate_suffix(&self) -> &'static str {
+        self.pick(" - 副本", " - Copy")
+    }
+    pub fn shortcut_suffix(&self) -> &'static str {
+        self.pick(" - 快捷方式", " - Shortcut")
+    }
+    pub fn new_folder_name(&self) -> &'static str {
+        self.pick("新建文件夹", "New folder")
+    }
+    /// Task dialog texts [title, instruction, content, primary, cancel] (06 §删除).
+    pub fn delete_confirm(&self, permanent: bool, count: usize, name: &str) -> [String; 5] {
+        let what = if count == 1 {
+            if self.zh {
+                format!("“{name}”")
+            } else {
+                format!("'{name}'")
+            }
+        } else if self.zh {
+            format!("这 {count} 项")
+        } else {
+            format!("these {count} items")
+        };
+        if permanent {
+            [
+                self.pick("永久删除", "Permanently delete").into(),
+                if self.zh {
+                    format!("要永久删除{what}吗？")
+                } else {
+                    format!("Permanently delete {what}?")
+                },
+                self.pick("此操作无法撤销。", "This action cannot be undone.")
+                    .into(),
+                self.pick("永久删除", "Delete permanently").into(),
+                self.pick("取消", "Cancel").into(),
+            ]
+        } else {
+            [
+                self.pick("删除", "Delete").into(),
+                if self.zh {
+                    format!("要将{what}移到回收站吗？")
+                } else {
+                    format!("Move {what} to the Recycle Bin?")
+                },
+                String::new(),
+                self.pick("删除", "Delete").into(),
+                self.pick("取消", "Cancel").into(),
+            ]
+        }
+    }
     // Progress panel (06 §进度面板 UI).
     pub fn panel_title(&self) -> &'static str {
         self.pick("文件操作", "File operations")

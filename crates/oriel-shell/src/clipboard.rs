@@ -1,0 +1,565 @@
+//! OLE clipboard (M4.3, prd decision 7): file lists as a Shell data object +
+//! `Preferred DropEffect`, read back as `CF_HDROP`, plain text for "copy as path",
+//! and virtual files (`FileGroupDescriptorW` + `FileContents`, RDP / Outlook).
+//! Every call runs on the calling thread, which this module initialises for OLE
+//! itself (callers use short-lived worker threads, never the UI thread for reads).
+use std::{
+    ffi::c_void,
+    os::windows::ffi::OsStrExt,
+    path::{Component, Path, PathBuf},
+};
+use windows::{
+    core::PCWSTR,
+    Win32::{
+        Foundation::{HANDLE, HGLOBAL, HWND},
+        System::{
+            Com::{
+                CoTaskMemFree, IDataObject, IStream, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED,
+                TYMED_HGLOBAL, TYMED_ISTREAM,
+            },
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
+                RegisterClipboardFormatW, SetClipboardData,
+            },
+            Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
+            Ole::{
+                OleFlushClipboard, OleGetClipboard, OleInitialize, OleSetClipboard,
+                OleUninitialize, ReleaseStgMedium, CF_HDROP, CF_UNICODETEXT,
+            },
+        },
+        UI::Shell::{
+            BHID_DataObject, Common::ITEMIDLIST, DragQueryFileW, IShellItemArray,
+            SHCreateShellItemArrayFromIDLists, SHParseDisplayName, CFSTR_FILECONTENTS,
+            CFSTR_FILEDESCRIPTORW, CFSTR_PASTESUCCEEDED, CFSTR_PERFORMEDDROPEFFECT,
+            CFSTR_PREFERREDDROPEFFECT, FILEDESCRIPTORW, HDROP,
+        },
+    },
+};
+
+pub const DROPEFFECT_COPY: u32 = 1;
+pub const DROPEFFECT_MOVE: u32 = 2;
+pub const DROPEFFECT_LINK: u32 = 4;
+
+/// OLE on this thread for the guard's lifetime (`OleInitialize` is reference counted).
+struct Ole;
+impl Ole {
+    fn new() -> windows::core::Result<Self> {
+        // SAFETY: balanced by Drop on the same thread; no interface outlives it.
+        unsafe { OleInitialize(None)? };
+        Ok(Self)
+    }
+}
+impl Drop for Ole {
+    fn drop(&mut self) {
+        // SAFETY: paired with the successful OleInitialize above.
+        unsafe { OleUninitialize() };
+    }
+}
+
+fn format(name: PCWSTR) -> u16 {
+    // SAFETY: static NUL-terminated format name.
+    unsafe { RegisterClipboardFormatW(name) as u16 }
+}
+fn etc(cf: u16, tymed: TYMED, lindex: i32) -> FORMATETC {
+    FORMATETC {
+        cfFormat: cf,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex,
+        tymed: tymed.0 as u32,
+    }
+}
+fn hglobal_with(bytes: &[u8]) -> windows::core::Result<HGLOBAL> {
+    // SAFETY: fresh movable allocation of the exact size, filled while locked.
+    unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))?;
+        let p = GlobalLock(h);
+        if p.is_null() {
+            return Err(windows::core::Error::from_win32());
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.cast::<u8>(), bytes.len());
+        let _ = GlobalUnlock(h);
+        Ok(h)
+    }
+}
+fn set_dword(data: &IDataObject, name: PCWSTR, value: u32) -> windows::core::Result<()> {
+    let h = hglobal_with(&value.to_le_bytes())?;
+    let medium = STGMEDIUM {
+        tymed: TYMED_HGLOBAL.0 as u32,
+        u: windows::Win32::System::Com::STGMEDIUM_0 { hGlobal: h },
+        pUnkForRelease: std::mem::ManuallyDrop::new(None),
+    };
+    // SAFETY: fRelease = TRUE hands the HGLOBAL to the data object.
+    unsafe { data.SetData(&etc(format(name), TYMED_HGLOBAL, -1), &medium, true) }
+}
+/// Bytes of an HGLOBAL medium (copied), then the medium is released.
+fn medium_bytes(mut medium: STGMEDIUM) -> Vec<u8> {
+    // SAFETY: HGLOBAL medium returned by GetData; locked only while copying, released once.
+    unsafe {
+        let h = medium.u.hGlobal;
+        let size = GlobalSize(h);
+        let p = GlobalLock(h);
+        let out = if p.is_null() {
+            vec![]
+        } else {
+            std::slice::from_raw_parts(p.cast::<u8>(), size).to_vec()
+        };
+        let _ = GlobalUnlock(h);
+        ReleaseStgMedium(&mut medium);
+        out
+    }
+}
+fn dword(data: &IDataObject, name: PCWSTR) -> Option<u32> {
+    // SAFETY: owned medium handled by `medium_bytes`.
+    let medium = unsafe { data.GetData(&etc(format(name), TYMED_HGLOBAL, -1)) }.ok()?;
+    parse_dword(&medium_bytes(medium))
+}
+/// `Preferred DropEffect`: a little-endian DWORD; anything shorter is absent.
+pub fn parse_dword(bytes: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?))
+}
+/// Cut when the source prefers MOVE (2); copy (1, 5 = COPY | LINK) or missing → copy.
+pub fn is_cut(preferred: Option<u32>) -> bool {
+    preferred.is_some_and(|e| e & DROPEFFECT_MOVE != 0 && e & DROPEFFECT_COPY == 0)
+}
+
+fn absolute_pidl(path: &Path) -> windows::core::Result<*mut ITEMIDLIST> {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let wide: Vec<u16> = full
+        .as_os_str()
+        .encode_wide()
+        .map(|c| if c == 47 { 92 } else { c })
+        .chain(Some(0))
+        .collect();
+    let mut pidl = std::ptr::null_mut();
+    // SAFETY: NUL-terminated input; the caller frees the PIDL with CoTaskMemFree.
+    unsafe { SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)? };
+    Ok(pidl)
+}
+/// The Shell data object for `paths` (any parents): `CF_HDROP`, Shell ID lists, …
+pub fn data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
+    let mut pidls = Vec::with_capacity(paths.len());
+    let result = (|| {
+        for p in paths {
+            pidls.push(absolute_pidl(p)?);
+        }
+        let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| p.cast_const()).collect();
+        // SAFETY: absolute PIDLs alive for the call; the array copies them.
+        unsafe {
+            let array: IShellItemArray = SHCreateShellItemArrayFromIDLists(&list)?;
+            array.BindToHandler(None, &BHID_DataObject)
+        }
+    })();
+    for p in pidls {
+        // SAFETY: each PIDL came from SHParseDisplayName and is freed once.
+        unsafe { CoTaskMemFree(Some(p as *const c_void)) };
+    }
+    result
+}
+
+/// Puts `paths` on the clipboard (copy: effect 5, cut: 2), without a text format,
+/// flushed right away (content survives exit / crash). Returns the clipboard
+/// sequence number after the write, so the UI can recognise its own update.
+pub fn set_files(paths: &[PathBuf], cut: bool) -> windows::core::Result<u32> {
+    let _ole = Ole::new()?;
+    let data = data_object(paths)?;
+    set_dword(
+        &data,
+        CFSTR_PREFERREDDROPEFFECT,
+        if cut {
+            DROPEFFECT_MOVE
+        } else {
+            DROPEFFECT_COPY | DROPEFFECT_LINK
+        },
+    )?;
+    // SAFETY: OLE initialised on this thread; the data object is ours.
+    unsafe {
+        OleSetClipboard(&data)?;
+        OleFlushClipboard()?;
+        Ok(GetClipboardSequenceNumber())
+    }
+}
+
+/// Plain UTF-16 text (Ctrl+Shift+C). `owner` may be null.
+pub fn set_text(owner: isize, text: &str) -> windows::core::Result<u32> {
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    let bytes: Vec<u8> = wide.iter().flat_map(|u| u.to_le_bytes()).collect();
+    // SAFETY: the clipboard is opened, emptied, filled and closed in one sequence;
+    // on SetClipboardData success the system owns the HGLOBAL.
+    unsafe {
+        OpenClipboard(HWND(owner as *mut c_void))?;
+        let result = (|| {
+            EmptyClipboard()?;
+            let h = hglobal_with(&bytes)?;
+            SetClipboardData(CF_UNICODETEXT.0 as u32, HANDLE(h.0))?;
+            Ok(())
+        })();
+        let _ = CloseClipboard();
+        result.map(|()| GetClipboardSequenceNumber())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Contents {
+    Files {
+        paths: Vec<PathBuf>,
+        cut: bool,
+    },
+    /// Only `FileGroupDescriptorW` + `FileContents` (paste writes them as files).
+    Virtual,
+    Nothing,
+}
+/// Reads the clipboard on this (worker) thread.
+pub fn read() -> windows::core::Result<Contents> {
+    let _ole = Ole::new()?;
+    // SAFETY: OLE initialised; mediums are released by the helpers.
+    unsafe {
+        let data = OleGetClipboard()?;
+        if let Ok(mut medium) = data.GetData(&etc(CF_HDROP.0, TYMED_HGLOBAL, -1)) {
+            let drop = HDROP(medium.u.hGlobal.0);
+            let count = DragQueryFileW(drop, u32::MAX, None);
+            let mut paths = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let len = DragQueryFileW(drop, i, None) as usize;
+                let mut buf = vec![0u16; len + 1];
+                let got = DragQueryFileW(drop, i, Some(&mut buf)) as usize;
+                buf.truncate(got);
+                if !buf.is_empty() {
+                    paths.push(PathBuf::from(String::from_utf16_lossy(&buf)));
+                }
+            }
+            ReleaseStgMedium(&mut medium);
+            if !paths.is_empty() {
+                let cut = is_cut(dword(&data, CFSTR_PREFERREDDROPEFFECT));
+                return Ok(Contents::Files { paths, cut });
+            }
+        }
+        if data
+            .QueryGetData(&etc(format(CFSTR_FILEDESCRIPTORW), TYMED_HGLOBAL, -1))
+            .is_ok()
+        {
+            return Ok(Contents::Virtual);
+        }
+        Ok(Contents::Nothing)
+    }
+}
+/// After pasting a cut: tell the source the move happened (it must not delete
+/// anything — we moved), then empty the clipboard if it still holds that data.
+pub fn paste_succeeded(sequence: u32) -> windows::core::Result<()> {
+    let _ole = Ole::new()?;
+    // SAFETY: OLE initialised; SetData hands the HGLOBALs to the source.
+    unsafe {
+        if GetClipboardSequenceNumber() != sequence {
+            return Ok(());
+        }
+        let data = OleGetClipboard()?;
+        let _ = set_dword(&data, CFSTR_PERFORMEDDROPEFFECT, DROPEFFECT_MOVE);
+        let _ = set_dword(&data, CFSTR_PASTESUCCEEDED, DROPEFFECT_MOVE);
+        drop(data);
+        if GetClipboardSequenceNumber() == sequence {
+            OleSetClipboard(None)?;
+        }
+    }
+    Ok(())
+}
+pub fn sequence() -> u32 {
+    // SAFETY: plain query.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+/// One virtual file: its descriptor name (relative, may contain `\`) and flags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Descriptor {
+    pub name: String,
+    pub directory: bool,
+    pub size: Option<u64>,
+}
+/// Parses a `FILEGROUPDESCRIPTORW` HGLOBAL (count + packed descriptors).
+pub fn parse_descriptors(bytes: &[u8]) -> Vec<Descriptor> {
+    let Some(count) = parse_dword(bytes) else {
+        return vec![];
+    };
+    let size = std::mem::size_of::<FILEDESCRIPTORW>();
+    (0..count as usize)
+        .map_while(|i| {
+            let start = 4 + i * size;
+            let raw = bytes.get(start..start + size)?;
+            // SAFETY: exact-size byte copy into a plain-old-data struct.
+            let d: FILEDESCRIPTORW = unsafe { std::ptr::read_unaligned(raw.as_ptr().cast()) };
+            // Copy out of the packed struct before borrowing (no unaligned refs).
+            let file_name = d.cFileName;
+            let len = file_name
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(file_name.len());
+            let name = String::from_utf16_lossy(&file_name[..len]);
+            const FD_FILESIZE: u32 = 0x40;
+            Some(Descriptor {
+                name,
+                directory: d.dwFileAttributes & 0x10 != 0,
+                size: (d.dwFlags & FD_FILESIZE != 0)
+                    .then(|| (u64::from(d.nFileSizeHigh) << 32) | u64::from(d.nFileSizeLow)),
+            })
+        })
+        .collect()
+}
+/// Safe relative path of a descriptor below `dest` (anti traversal): `/` → `\`,
+/// no drive / root / `..` / `.`; empty names become `unnamed_{i}`.
+pub fn safe_relative(name: &str, index: usize) -> Option<PathBuf> {
+    let name = name.replace('/', "\\");
+    let name = if name.trim().is_empty() {
+        format!("unnamed_{index}")
+    } else {
+        name
+    };
+    let mut out = PathBuf::new();
+    for c in Path::new(&name).components() {
+        match c {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
+}
+/// `name (1).ext`, `name (2).ext`… until nothing exists there.
+pub fn unique_file(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_owned();
+    }
+    let parent = path.parent().unwrap_or(Path::new(""));
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (1..u32::MAX)
+        .map(|n| parent.join(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| path.to_owned())
+}
+
+/// Created paths (folders first) and per-file failures of a virtual-file paste.
+pub type VirtualPaste = (Vec<PathBuf>, Vec<(PathBuf, String)>);
+/// Writes the clipboard's virtual files below `dest` (on this worker thread).
+/// Returns every created path (folders first). A failing file is removed and the
+/// paste goes on; cancel removes the partial file and stops.
+pub fn paste_virtual(
+    dest: &Path,
+    progress: &mut dyn FnMut(&Path, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<VirtualPaste, String> {
+    let _ole = Ole::new().map_err(|e| e.message())?;
+    // SAFETY: OLE initialised; every medium is released by its helper / below.
+    let data = unsafe { OleGetClipboard() }.map_err(|e| e.message())?;
+    let medium = unsafe { data.GetData(&etc(format(CFSTR_FILEDESCRIPTORW), TYMED_HGLOBAL, -1)) }
+        .map_err(|e| e.message())?;
+    let descriptors = parse_descriptors(&medium_bytes(medium));
+    let contents = format(CFSTR_FILECONTENTS);
+    let mut created = vec![];
+    let mut failed = vec![];
+    let mut done: u64 = 0;
+    for (i, d) in descriptors.iter().enumerate() {
+        if cancel() {
+            break;
+        }
+        let Some(rel) = safe_relative(&d.name, i) else {
+            failed.push((PathBuf::from(&d.name), "unsafe name".into()));
+            continue;
+        };
+        let target = dest.join(&rel);
+        if d.directory {
+            if !target.exists() {
+                if let Err(e) = std::fs::create_dir_all(&target) {
+                    failed.push((target, e.to_string()));
+                    continue;
+                }
+                created.push(target);
+            }
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            if !parent.exists() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    failed.push((target, e.to_string()));
+                    continue;
+                }
+                created.push(parent.to_owned());
+            }
+        }
+        let target = unique_file(&target);
+        let limit = d.size.map(|s| s.saturating_mul(3).max(10 << 30));
+        let written = (|| -> Result<u64, String> {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|e| e.to_string())?;
+            // SAFETY: GetData for item i; the medium is released after use.
+            let mut medium = unsafe {
+                data.GetData(&etc(
+                    contents,
+                    TYMED(TYMED_ISTREAM.0 | TYMED_HGLOBAL.0),
+                    i as i32,
+                ))
+            }
+            .map_err(|e| e.message())?;
+            let result = if medium.tymed == TYMED_ISTREAM.0 as u32 {
+                // SAFETY: ISTREAM medium; the stream reference lives in the medium.
+                let stream: Option<IStream> = unsafe { (*medium.u.pstm).clone() };
+                copy_stream(
+                    stream.as_ref(),
+                    &mut file,
+                    limit,
+                    &target,
+                    &mut done,
+                    progress,
+                    cancel,
+                )
+            } else {
+                // SAFETY: HGLOBAL medium; bytes copied before release below.
+                let h = unsafe { medium.u.hGlobal };
+                let bytes = unsafe {
+                    let p = GlobalLock(h);
+                    let size = d
+                        .size
+                        .map_or(GlobalSize(h), |s| (s as usize).min(GlobalSize(h)));
+                    let v = if p.is_null() {
+                        vec![]
+                    } else {
+                        std::slice::from_raw_parts(p.cast::<u8>(), size).to_vec()
+                    };
+                    let _ = GlobalUnlock(h);
+                    v
+                };
+                use std::io::Write;
+                file.write_all(&bytes)
+                    .map(|()| bytes.len() as u64)
+                    .map_err(|e| e.to_string())
+            };
+            // SAFETY: release exactly once.
+            unsafe { ReleaseStgMedium(&mut medium) };
+            result
+        })();
+        match written {
+            Ok(_) => created.push(target),
+            Err(e) => {
+                let _ = std::fs::remove_file(&target);
+                if cancel() {
+                    break;
+                }
+                failed.push((target, e));
+            }
+        }
+    }
+    Ok((created, failed))
+}
+fn copy_stream(
+    stream: Option<&IStream>,
+    file: &mut std::fs::File,
+    limit: Option<u64>,
+    target: &Path,
+    done: &mut u64,
+    progress: &mut dyn FnMut(&Path, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<u64, String> {
+    use std::io::Write;
+    let stream = stream.ok_or("no stream")?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        if cancel() {
+            return Err("cancelled".into());
+        }
+        let mut read = 0u32;
+        // SAFETY: writable buffer of the given length; `read` receives the count.
+        let hr = unsafe { stream.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut read)) };
+        if hr.is_err() {
+            return Err(format!("{:#x}", hr.0));
+        }
+        if read == 0 {
+            return Ok(total);
+        }
+        file.write_all(&buf[..read as usize])
+            .map_err(|e| e.to_string())?;
+        total += u64::from(read);
+        *done += u64::from(read);
+        progress(target, *done);
+        if limit.is_some_and(|l| total > l) {
+            return Err("larger than announced".into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preferred_effect_parsing() {
+        assert_eq!(parse_dword(&[2, 0, 0, 0]), Some(2));
+        assert_eq!(parse_dword(&[5, 0, 0, 0, 9]), Some(5));
+        assert_eq!(parse_dword(&[1, 0]), None);
+        assert!(is_cut(Some(2)));
+        assert!(!is_cut(Some(5)));
+        assert!(!is_cut(Some(1)));
+        assert!(
+            !is_cut(Some(3)),
+            "copy | move = the source allows both, default copy"
+        );
+        assert!(!is_cut(None));
+    }
+    #[test]
+    fn descriptors_and_traversal_guard() {
+        let mut bytes = 2u32.to_le_bytes().to_vec();
+        for (name, attrs, flags, size) in [("dir/a.txt", 0u32, 0x40u32, 7u32), ("sub", 0x10, 0, 0)]
+        {
+            // SAFETY: zeroed plain-old-data struct for the test.
+            let mut d: FILEDESCRIPTORW = unsafe { std::mem::zeroed() };
+            let mut file_name = [0u16; 260];
+            for (i, c) in name.encode_utf16().enumerate() {
+                file_name[i] = c;
+            }
+            d.cFileName = file_name;
+            d.dwFileAttributes = attrs;
+            d.dwFlags = flags;
+            d.nFileSizeLow = size;
+            // SAFETY: byte view of a plain-old-data struct.
+            let raw = unsafe {
+                std::slice::from_raw_parts(
+                    (&d as *const FILEDESCRIPTORW).cast::<u8>(),
+                    std::mem::size_of::<FILEDESCRIPTORW>(),
+                )
+            };
+            bytes.extend_from_slice(raw);
+        }
+        let ds = parse_descriptors(&bytes);
+        assert_eq!(ds.len(), 2);
+        assert_eq!(
+            ds[0],
+            Descriptor {
+                name: "dir/a.txt".into(),
+                directory: false,
+                size: Some(7)
+            }
+        );
+        assert!(ds[1].directory && ds[1].size.is_none());
+        assert_eq!(
+            parse_descriptors(&bytes[..10]),
+            vec![],
+            "truncated → nothing"
+        );
+        assert_eq!(
+            safe_relative("dir/a.txt", 0),
+            Some(PathBuf::from("dir\\a.txt"))
+        );
+        assert_eq!(safe_relative("", 3), Some(PathBuf::from("unnamed_3")));
+        assert_eq!(safe_relative("..\\evil.txt", 0), None);
+        assert_eq!(safe_relative("a\\..\\..\\evil", 0), None);
+        assert_eq!(safe_relative("C:\\Windows\\x", 0), None);
+        assert_eq!(safe_relative("\\root.txt", 0), None);
+        assert_eq!(safe_relative("./ok.txt", 0), Some(PathBuf::from("ok.txt")));
+    }
+}

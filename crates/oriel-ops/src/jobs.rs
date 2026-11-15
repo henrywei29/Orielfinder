@@ -53,6 +53,10 @@ pub enum JobSpec {
         dest: PathBuf,
         suffix: String,
     },
+    /// Writes the clipboard's virtual files (`FileGroupDescriptorW`) into `dest`.
+    PasteVirtual {
+        dest: PathBuf,
+    },
     Undo(Box<Record>),
     Redo(Box<Record>),
 }
@@ -67,6 +71,7 @@ impl JobSpec {
             Self::NewFile { .. } => "NewFile",
             Self::Duplicate { .. } => "Duplicate",
             Self::Shortcut { .. } => "Shortcut",
+            Self::PasteVirtual { .. } => "Copy",
             Self::Undo(_) => "Undo",
             Self::Redo(_) => "Redo",
         }
@@ -88,6 +93,7 @@ impl JobSpec {
                 Some(dest.clone())
             }
             Self::NewFolder { parent, .. } | Self::NewFile { parent, .. } => Some(parent.clone()),
+            Self::PasteVirtual { dest } => Some(dest.clone()),
             Self::Undo(r) | Self::Redo(r) => r.spec.destination(),
             _ => None,
         }
@@ -248,6 +254,21 @@ pub trait ShellOps: Send + Sync + 'static {
     fn create_shortcut(&self, target: &Path, lnk: &Path, working_dir: &Path)
         -> Result<(), OpError>;
     fn can_recycle(&self, path: &Path) -> bool;
+    /// Virtual-file paste (RDP / Outlook): created paths (folders first) and the
+    /// per-file failures. Default: unsupported (test backends).
+    fn paste_virtual(
+        &self,
+        dest: &Path,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<(Vec<PathBuf>, Vec<OpError>), OpError> {
+        let _ = (progress, cancel);
+        Err(OpError::new(
+            50,
+            dest,
+            "virtual files are not supported here",
+        ))
+    }
 }
 #[derive(Default)]
 struct State {

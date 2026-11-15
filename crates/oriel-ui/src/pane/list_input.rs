@@ -8,6 +8,15 @@ impl Pane {
         if self.overlay_key(ctx, chord) {
             return true;
         }
+        if chord.vk == 27
+            && !chord.ctrl
+            && !chord.alt
+            && !chord.shift
+            && ctx.ui.input.focused == Some(ctx.ui.content)
+            && self.clear_cut(ctx)
+        {
+            return true;
+        }
         if self.menu.is_open() && self.menu_key(ctx, chord) {
             return true;
         }

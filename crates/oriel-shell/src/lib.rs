@@ -5,6 +5,7 @@
 //! Pending batches are replaced; already running work and urgent requests survive.
 //! No Shell calls, COM objects, HWNDs or rendering resources cross the public boundary.
 mod background;
+pub mod clipboard;
 pub mod fileops;
 pub mod home;
 mod logic;

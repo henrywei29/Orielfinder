@@ -94,6 +94,10 @@ pub(crate) fn post(hwnd: HWND, msg: u32) -> Result<()> {
     // SAFETY: payload-free asynchronous wake, never retains or dereferences a pointer.
     unsafe { PostMessageW(hwnd, msg, WPARAM(0), LPARAM(0)) }
 }
+pub(crate) fn post_with(hwnd: HWND, msg: u32, wparam: usize) -> Result<()> {
+    // SAFETY: asynchronous post of a plain integer; no pointer crosses.
+    unsafe { PostMessageW(hwnd, msg, WPARAM(wparam), LPARAM(0)) }
+}
 pub(crate) fn set_timer(hwnd: HWND, id: usize, ms: u32) -> usize {
     // SAFETY: pane timers are UI-thread window timers with no callback pointer.
     unsafe { SetTimer(hwnd, id, ms, None) }

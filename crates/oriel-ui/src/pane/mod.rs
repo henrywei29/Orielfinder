@@ -6,6 +6,7 @@ pub mod browse;
 mod client;
 pub(crate) mod dialog;
 pub mod double_click;
+pub(crate) mod edit_ops;
 pub mod filter;
 pub(crate) mod filter_bar;
 pub mod format;
@@ -116,6 +117,9 @@ pub(crate) struct Pane {
     pub(crate) rename: rename::State,
     /// File-operation runtime (jobs, undo / redo, toasts, progress, dialogs; M4).
     pub(crate) ops: ops::Ops,
+    /// Internal clipboard (copy / cut) and edit-command follow-ups (M4.3).
+    pub(crate) clip: edit_ops::Clip,
+    pub(crate) edit: edit_ops::EditState,
     /// Action Log special page drawn over the content + status area.
     pub(crate) log_page: log_page::LogPage,
     pub(crate) tree_loads: tree_load::TreeLoads,
@@ -241,6 +245,8 @@ impl Pane {
             filter_bar: Default::default(),
             rename: rename::State::new(action_log_path, window_slot.clone()),
             ops: ops::Ops::new(window_slot.clone(), settings),
+            clip: edit_ops::Clip::new(window_slot.clone()),
+            edit: Default::default(),
             log_page: Default::default(),
             tree_loads: tree_load::TreeLoads::new(window_slot.clone()),
             thumbs: thumbs_service::Thumbs::new(window_slot),

@@ -263,14 +263,14 @@ impl Column {
                     model.thumbs.bitmap(id),
                     model.icons.icon(id, entry),
                     current.icons.generic_icon(entry.is_dir()),
-                    entry.opacity() * state.opacity,
+                    model.opacity_of(id, entry) * state.opacity,
                 );
                 if let Some(cached) = self.rows.get(&id) {
                     frame.text_layout(
                         &cached.name,
                         [label_start, y, body[2], y + row_dip],
                         crate::theme::TEXT,
-                        entry.opacity() * state.opacity,
+                        model.opacity_of(id, entry) * state.opacity,
                     );
                     if let Some((_, text)) = &cached.count {
                         frame.text_layout(

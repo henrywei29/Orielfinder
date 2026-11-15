@@ -15,6 +15,19 @@ pub enum Command {
     /// Ctrl+Z / Ctrl+Y (06 §撤销 / 重做).
     Undo,
     Redo,
+    /// Edit commands (06 §键盘快捷键; M4.3).
+    Copy,
+    Cut,
+    Paste,
+    PasteShortcut,
+    CopyPath,
+    Delete,
+    DeletePermanent,
+    NewFolder,
+    Duplicate,
+    SelectNone,
+    InvertSelection,
+    Properties,
     /// View menu "Action Log" (04 §操作日志视图); no default shortcut.
     OpenActionLog,
     OpenHome,
@@ -30,6 +43,26 @@ pub enum Command {
     ViewMenu,
     /// Ctrl+Shift+F (03 §11.2 `span.navigate.filterBar`, §3.4).
     ToggleFilterBar,
+}
+impl Command {
+    /// Commands an EDIT (address bar, filter, rename) handles itself when it has
+    /// the focus: Ctrl+C / X / V / Z / Y, Delete, Ctrl+A-like edits.
+    pub fn text_sensitive(&self) -> bool {
+        matches!(
+            self,
+            Self::Copy
+                | Self::Cut
+                | Self::Paste
+                | Self::PasteShortcut
+                | Self::CopyPath
+                | Self::Delete
+                | Self::DeletePermanent
+                | Self::Undo
+                | Self::Redo
+                | Self::SelectNone
+                | Self::InvertSelection
+        )
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct KeyChord {
@@ -67,6 +100,7 @@ impl FromStr for KeyChord {
                     "Enter" => 13,
                     "Esc" => 27,
                     "Space" => 32,
+                    "Delete" => 46,
                     "Left" => 37,
                     "Up" => 38,
                     "Right" => 39,
@@ -111,6 +145,7 @@ impl fmt::Display for KeyChord {
             13 => f.write_str("Enter"),
             27 => f.write_str("Esc"),
             32 => f.write_str("Space"),
+            46 => f.write_str("Delete"),
             37 => f.write_str("Left"),
             38 => f.write_str("Up"),
             39 => f.write_str("Right"),
