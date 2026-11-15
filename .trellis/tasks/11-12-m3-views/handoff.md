@@ -51,7 +51,7 @@
 | M3.6 F2 rename via oriel-ops + action log view | `m3-6-rename` | done, committed `ac519e0` (base `49732a6`); rounds 1–2 Codex, round 2 finish + round 3 by Claude (Codex quota); hub: `check.ps1` ×2 green, 392 passed / 1 ignored, rename uses `MoveFileExW` flags 0 (no overwrite), log in `ActionLogV2\`; Pinyin / real focus checks for the user; `m3.6-notes.md` |
 | M3.7 Home + Recycle Bin views | `m3-7-home-bin` | done, committed `fa6f5e1` by its session on the user's go-ahead (base `ac519e0`); rounds 1–2 Codex (reviewed + fixed), round 3 by Claude (Codex quota); hub 2026-11-15: `check.ps1` ×2 green, 446 passed / 1 ignored; real bin touched only for the session's own test items, back to 250 items, empty never called; `m3.7-notes.md` |
 | M3.3c HEIC cold thumbnail fast path | `m3-3c-heic` | done; hub `check.ps1` ×2 green, 473 passed / 1 ignored; committed on the user's "提交吧"; real-photo cold = tracked metric; `m3.3c-notes.md` |
-| Acceptance | user + hub | pending |
+| Acceptance | user + hub | done 2026-11-15: budgets, real photos (cold = tracked), manual checks, high contrast, `m3-checklist.md` |
 
 ### M3.3b result (hub verification 2026-11-14)
 
@@ -106,9 +106,13 @@
   **User decision 2026-11-15 ("提交吧"): M3.3c committed; the real-photo cold path is a tracked metric, not a
   budget** (budget stays the ≈ 48 reference load). Tracked: `D:\project\09` medium 176 cold 1601 / large 1019 / XL
   459 ms. User manual checks for M3.3c (list at the end of `m3.3c-notes.md`) not yet reported.
-- Still open for M3: visual check
-  in Windows high contrast; 03 / 04 checklist done / deferred list (deferred items are in each `m3.x-notes.md`
-  "Deferred" section: sidebar, tabs, context menus, batch rename, Ctrl+Z UI, cloud / Git badges, etc.).
+- 03 / 04 checklist recorded in `m3-checklist.md` (hub, 2026-11-15): §03 46 ✅ / 8 ◐ / 7 ⏭, §04 35 ✅ / 16 ◐ /
+  18 ⏭; every ◐ / ⏭ waits for a later milestone's system; Ctrl+Shift+A / Ctrl+I assigned to M4.
+- Dev-plan update staged: `D:\codex\m3close-staging\install-m3close.ps1` (hash-guarded, backs up first) marks M3 ✅,
+  adds the §1.2 progress row, M4 "可以开工". The user runs it after the high-contrast check.
+- High-contrast visual check passed (user: "检查通过", 2026-11-15). `build\open-dev.cmd` now opens `400b7e1`.
+- **M3 accepted (2026-11-15).** Only the staged dev-plan update remains, run by the user. Next milestone (M4 file
+  operations) starts only when the user asks.
 
 ## Checkpoint Log
 
