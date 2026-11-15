@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 const IMAGES: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "bmp", "dib", "gif", "tif", "tiff", "ico", "webp", "heic",
-    "heif", "avif", "jxr", "wdp",
+    "heif", "avif", "jxr", "wdp", "dng",
 ];
 const WORKER_TYPES: &[&str] = &[
     "mp4", "mov", "avi", "mkv", "wmv", "webm", "m4v", "flv", "3gp", "mpg", "mpeg", "ts", "m2ts",
@@ -19,6 +19,9 @@ pub(super) fn supported(ext: &str) -> bool {
 }
 pub(super) fn needs_worker(ext: &str) -> bool {
     WORKER_TYPES.contains(&extension(ext).as_str())
+}
+pub(super) fn is_heif(ext: &str) -> bool {
+    matches!(extension(ext).as_str(), "heic" | "heif")
 }
 fn matches_utf16(ext: &[u16], names: &[&str]) -> bool {
     let ext = ext.strip_prefix(&[u16::from(b'.')]).unwrap_or(ext);
@@ -113,7 +116,51 @@ pub(super) fn embedded_usable(w: u32, h: u32, tw: u32, th: u32, sw: u32, sh: u32
         return false;
     }
     let (a, b) = (u64::from(w) * u64::from(th), u64::from(h) * u64::from(tw));
-    a.abs_diff(b) * 100 <= a.max(b)
+    u128::from(a.abs_diff(b)) * 100 <= u128::from(a.max(b))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeifChoice {
+    Thumb(usize),
+    Primary,
+    None,
+}
+
+pub(super) fn heif_choice(
+    primary: (u32, u32),
+    thumbs: &[(u32, u32, bool)],
+    image: Option<bool>,
+    target: (u32, u32),
+) -> HeifChoice {
+    if primary.0 == 0 || primary.1 == 0 || target.0 == 0 || target.1 == 0 {
+        return HeifChoice::None;
+    }
+    thumbs
+        .iter()
+        .enumerate()
+        .filter(|(_, (w, h, cropped))| {
+            !cropped && embedded_usable(primary.0, primary.1, *w, *h, target.0, target.1)
+        })
+        .min_by_key(|(_, (w, h, _))| u64::from(*w) * u64::from(*h))
+        .map_or(
+            if image == Some(false) {
+                HeifChoice::Primary
+            } else {
+                HeifChoice::None
+            },
+            |(i, _)| HeifChoice::Thumb(i),
+        )
+}
+
+/// Both single items and grids keep tile divisibility, so each reduced tile starts on an
+/// exact canvas pixel. Odd single items simply decode at full size before Fant scaling.
+pub(super) fn reduce_factor(w: u32, h: u32, tile_w: u32, tile_h: u32, sw: u32, sh: u32) -> u32 {
+    [64, 32, 16, 8, 4, 2, 1]
+        .into_iter()
+        .find(|&k| {
+            tile_w.is_multiple_of(k) && tile_h.is_multiple_of(k) && w / k >= sw && h / k >= sh
+        })
+        .unwrap_or(1)
 }
 
 pub(super) struct Job {
@@ -278,6 +325,77 @@ impl Memory {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    #[test]
+    fn heif_selection_never_upscales_crops_or_changes_aspect() {
+        let thumbs = [(320, 240, false), (80, 60, false), (160, 120, false)];
+        assert_eq!(
+            heif_choice((4000, 3000), &thumbs, Some(false), (96, 72)),
+            HeifChoice::Thumb(2)
+        );
+        assert_eq!(
+            heif_choice((4000, 3000), &thumbs, Some(false), (384, 288)),
+            HeifChoice::Primary
+        );
+        assert_eq!(
+            heif_choice(
+                (4000, 3000),
+                &[(160, 120, true), (320, 240, false)],
+                Some(false),
+                (48, 36)
+            ),
+            HeifChoice::Thumb(1)
+        );
+        assert_eq!(
+            heif_choice((4000, 3000), &[(160, 90, false)], Some(false), (48, 36)),
+            HeifChoice::Primary
+        );
+        assert_eq!(
+            heif_choice((4000, 3000), &[], None, (48, 36)),
+            HeifChoice::None
+        );
+        assert_eq!(
+            heif_choice((4000, 3000), &[], Some(true), (48, 36)),
+            HeifChoice::None
+        );
+        assert_eq!(
+            heif_choice((3000, 4000), &[(120, 160, false)], None, (36, 48)),
+            HeifChoice::Thumb(0)
+        );
+        assert_eq!(
+            heif_choice((0, 0), &thumbs, Some(false), (48, 48)),
+            HeifChoice::None
+        );
+    }
+    #[test]
+    fn heif_reduction_keeps_tiles_aligned_and_target_resolved() {
+        assert_eq!(reduce_factor(1320, 2868, 512, 512, 22, 48), 32);
+        assert_eq!(reduce_factor(1320, 2868, 512, 512, 118, 256), 8);
+        assert_eq!(reduce_factor(576, 432, 576, 432, 48, 36), 8);
+        assert_eq!(reduce_factor(700, 500, 700, 500, 256, 183), 2);
+        assert_eq!(reduce_factor(701, 501, 701, 501, 48, 34), 1);
+        assert_eq!(reduce_factor(4096, 4096, 512, 512, 1, 1), 64);
+    }
+    #[test]
+    fn heif_extensions_and_dng_keep_existing_route_limits() {
+        for ext in ["heic", "HEIF", ".HeIc"] {
+            assert!(is_heif(ext));
+        }
+        for ext in ["avif", "jpg", "dng", "heics", ""] {
+            assert!(!is_heif(ext));
+        }
+        assert!(supported("DNG"));
+        assert!(supported_utf16(&".DnG".encode_utf16().collect::<Vec<_>>()));
+        assert_eq!(route(&req("DNG", 10 * 1024 * 1024, 0)), Route::Image);
+        assert_eq!(
+            route(&req("dng", 10 * 1024 * 1024 + 1, 0)),
+            Route::LargeImage
+        );
+        assert_eq!(
+            route(&req("HEIC", 10 * 1024 * 1024 + 1, 0)),
+            Route::LargeImage
+        );
+        assert_eq!(route(&req("heif", 1, 0x1000)), Route::Cloud);
+    }
     fn req(ext: &str, size: u64, attr: u32) -> ThumbRequest {
         ThumbRequest {
             key: 1,

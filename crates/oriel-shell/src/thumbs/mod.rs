@@ -15,6 +15,10 @@
 pub mod disk;
 #[doc(hidden)]
 pub mod generate;
+#[doc(hidden)]
+pub mod heif;
+#[doc(hidden)]
+pub mod hevc;
 mod host;
 mod logic;
 #[doc(hidden)]
@@ -258,6 +262,12 @@ enum Keep {
 /// `None` = handed to the isolated worker; the result arrives through `Shared::worker_done`.
 type Produced = Option<(Job, ThumbOutcome, Option<ThumbSource>, Keep)>;
 
+enum Next {
+    Job(Job),
+    Idle,
+    Stopped,
+}
+
 impl Shared {
     fn stop(&self) {
         lock(&self.queue).stop();
@@ -288,16 +298,29 @@ impl Shared {
     fn host(&self) -> &host::Host {
         self.host.get().expect("host is set in start()")
     }
-    fn next(&self) -> Option<Job> {
+    fn next_for(&self, idle: Option<Duration>) -> Next {
         let mut queue = lock(&self.queue);
+        let deadline = idle.map(|idle| Instant::now() + idle);
         loop {
             if queue.stopped {
-                return None;
+                return Next::Stopped;
             }
             if let Some(job) = queue.pop() {
-                return Some(job);
+                return Next::Job(job);
             }
-            queue = self.changed.wait(queue).unwrap_or_else(|p| p.into_inner());
+            queue = if let Some(deadline) = deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Next::Idle;
+                }
+                // Recheck stop and work; spurious notifications do not extend idle.
+                self.changed
+                    .wait_timeout(queue, remaining)
+                    .unwrap_or_else(|p| p.into_inner())
+                    .0
+            } else {
+                self.changed.wait(queue).unwrap_or_else(|p| p.into_inner())
+            };
         }
     }
     fn send(&self, result: ThumbResult) -> bool {
@@ -404,7 +427,13 @@ impl Shared {
         }
         match route {
             Route::Cloud => Some((job, ThumbOutcome::None, None, Keep::Memory)),
-            Route::Image => match native.decode(&job.request.path, job.size, st) {
+            Route::Image => match if logic::is_heif(&extension_of(&job.request)) {
+                native
+                    .decode_heif(&job.request.path, job.size, st)
+                    .or_else(|_| native.decode(&job.request.path, job.size, st))
+            } else {
+                native.decode(&job.request.path, job.size, st)
+            } {
                 Ok(bitmap) => Some((
                     job,
                     ThumbOutcome::Bitmap(bitmap),
@@ -728,7 +757,18 @@ fn worker_loop(worker: usize, shared: &Shared) {
     }
     *lock(&shared.ready) += 1;
     shared.ready_changed.notify_all();
-    while let Some(mut job) = shared.next() {
+    loop {
+        let idle = generate::idle_timeout(native.as_ref().is_some_and(wic::Native::has_decoder));
+        let mut job = match shared.next_for(idle) {
+            Next::Job(job) => job,
+            Next::Idle => {
+                if let Some(native) = &native {
+                    native.release_decoder();
+                }
+                continue;
+            }
+            Next::Stopped => break,
+        };
         let popped = Instant::now();
         let queued = std::mem::replace(&mut job.started, popped);
         let id = (job.generation, job.request.key, job.size);
@@ -784,4 +824,71 @@ fn worker_loop(worker: usize, shared: &Shared) {
     }
     drop(native);
     drop(apartment);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    pub(super) fn shared() -> Shared {
+        Shared {
+            queue: Mutex::new(Queue::default()),
+            changed: Condvar::new(),
+            memory: Mutex::new(Memory::new(1024)),
+            config: ThumbConfig::new(None),
+            disk: OnceLock::new(),
+            writer: Arc::new(writer::Writer::new(None)),
+            host: OnceLock::new(),
+            ready: Mutex::new(0),
+            ready_changed: Condvar::new(),
+            results: mpsc::channel().0,
+            wake: Arc::new(|| {}),
+        }
+    }
+    #[test]
+    fn queue_idle_signal_does_not_stop_the_next_batch() {
+        let state = shared();
+        assert!(matches!(state.next_for(Some(Duration::ZERO)), Next::Idle));
+        let request = ThumbRequest {
+            key: 42,
+            path: "image.heic".into(),
+            file_size: 1,
+            modified: 0,
+            attributes: 0,
+            priority: ThumbPriority::Visible,
+        };
+        let job = Job {
+            generation: 1,
+            size: ThumbSize::for_pixels(48),
+            cache_key: [0; 20],
+            request,
+            no_worker: false,
+            started: Instant::now(),
+        };
+        lock(&state.queue).accept(1);
+        lock(&state.queue).replace(vec![job]);
+        let Next::Job(job) = state.next_for(None) else {
+            panic!("queued job missing")
+        };
+        assert_eq!(job.request.key, 42);
+        state.stop();
+        assert!(matches!(state.next_for(None), Next::Stopped));
+    }
+    #[test]
+    fn stopping_interrupts_both_timed_and_untimed_waits() {
+        for idle in [None, Some(Duration::from_secs(5))] {
+            let state = Arc::new(shared());
+            let (started, ready) = mpsc::channel();
+            let (tx, rx) = mpsc::channel();
+            let waiter = state.clone();
+            let thread = std::thread::spawn(move || {
+                started.send(()).unwrap();
+                tx.send(matches!(waiter.next_for(idle), Next::Stopped))
+                    .unwrap();
+            });
+            ready.recv_timeout(Duration::from_secs(1)).unwrap();
+            state.stop();
+            assert!(rx.recv_timeout(Duration::from_millis(200)).unwrap());
+            thread.join().unwrap();
+        }
+    }
 }

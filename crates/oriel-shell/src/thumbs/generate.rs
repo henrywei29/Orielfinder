@@ -1,9 +1,14 @@
 //! Worker-side thumbnail generator used by `oriel-thumbhost` (spec 13 § 缩略图生成（worker 内部）).
 //! Not an application API. One `Generator` per STA thread; it must be dropped on that thread.
-use super::{psd, wic, ThumbBitmap, ThumbSize};
+use super::{logic, psd, wic, ThumbBitmap, ThumbSize};
 use crate::native::Apartment;
 use std::path::Path;
 use windows::core::Result;
+
+/// Only a retained HEVC decoder needs an idle wake-up to release Media Foundation resources.
+pub fn idle_timeout(has_decoder: bool) -> Option<std::time::Duration> {
+    has_decoder.then_some(std::time::Duration::from_secs(5))
+}
 
 pub struct Generator {
     // Field order matters: COM objects drop before the apartment is uninitialized.
@@ -21,8 +26,15 @@ impl Generator {
         })
     }
 
+    pub fn release_decoder(&self) {
+        self.native.release_decoder();
+    }
+    pub fn has_decoder(&self) -> bool {
+        self.native.has_decoder()
+    }
+
     /// Embedded preview (`.psd` / `.psb`, not for cloud-only files) → Windows thumbnail cache →
-    /// (unless cloud-only) Shell generation. Returns the bitmap and whether EXIF orientation is
+    /// (unless cloud-only) HEIF fast decode → Shell generation. Returns the bitmap and whether EXIF orientation is
     /// baked in (Shell thumbnails are upright; embedded previews ignore EXIF).
     pub fn generate(
         &self,
@@ -53,9 +65,28 @@ impl Generator {
         if cloud_only {
             return None;
         }
+        if logic::is_heif(&ext) {
+            if let Ok(bitmap) = self.native.decode_heif(path, size, &mut Default::default()) {
+                return Some((bitmap, apply_exif));
+            }
+        }
         self.native
             .shell(path, size, false)
             .ok()
             .map(|b| (b, apply_exif))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_live_decoder_arms_the_idle_timeout() {
+        assert_eq!(idle_timeout(false), None);
+        assert_eq!(idle_timeout(true), Some(std::time::Duration::from_secs(5)));
+        let generator = Generator::new().unwrap();
+        assert!(!generator.has_decoder());
+        generator.release_decoder();
+        assert_eq!(idle_timeout(generator.has_decoder()), None);
     }
 }

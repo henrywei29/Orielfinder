@@ -12,7 +12,7 @@ mod server;
 mod tasks;
 
 use log::Log;
-use oriel_shell::thumbs::generate::Generator;
+use oriel_shell::thumbs::generate::{idle_timeout, Generator};
 use oriel_shell::thumbs::pipe::Pipe;
 use oriel_shell::thumbs::protocol::{self, ErrorCode, Gen, LineEvent, LineReader, Message};
 use oriel_shell::{ThumbBitmap, ThumbOutcome};
@@ -275,15 +275,35 @@ fn gen_loop(worker: &Worker) {
     loop {
         let gen = {
             let mut tasks = lock(&worker.tasks);
+            let deadline = idle_timeout(generator.as_ref().is_ok_and(Generator::has_decoder))
+                .map(|idle| Instant::now() + idle);
             loop {
                 if tasks.stopped {
                     return;
                 }
                 if let Some(gen) = tasks.take() {
-                    break gen;
+                    break Some(gen);
                 }
-                tasks = worker.work.wait(tasks).unwrap_or_else(|p| p.into_inner());
+                tasks = if let Some(deadline) = deadline {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break None;
+                    }
+                    worker
+                        .work
+                        .wait_timeout(tasks, remaining)
+                        .unwrap_or_else(|p| p.into_inner())
+                        .0
+                } else {
+                    worker.work.wait(tasks).unwrap_or_else(|p| p.into_inner())
+                };
             }
+        };
+        let Some(gen) = gen else {
+            if let Ok(generator) = &generator {
+                generator.release_decoder();
+            }
+            continue;
         };
         let id = gen.id;
         let result = match &generator {

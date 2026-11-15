@@ -32,7 +32,7 @@ try {
     # Cargo reads .cargo\config.toml (target dir) from the current directory: build in place.
     if ($BuildRoot) { Push-Location ([System.IO.Path]::GetFullPath($BuildRoot)) } else { Push-Location $root }
     try {
-        & cargo build --release -p oriel-shell --example thumb-bench
+        & cargo build --release -p oriel-shell -p oriel-thumbhost --bins --example thumb-bench
         if ($LASTEXITCODE -ne 0) { throw 'thumb-bench build failed.' }
         $metadata = & cargo metadata --format-version 1 --no-deps
         if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }
@@ -51,7 +51,8 @@ try {
     $cache = Join-Path $root 'build\thumb-bench\caches'
     $benchArgs = @($Folder, '--count', $Count, '--px', $Px, '--runs', $Runs, '--threads', $Threads,
         '--mode', $Mode, '--cache-dir', $cache, '--out', $out)
-    if ($WorkerExe) { $benchArgs += @('--worker-exe', $WorkerExe) }
+    if (-not $WorkerExe) { $WorkerExe = Join-Path $targetDir 'release\OrielFolderDev-Thumbs.exe' }
+    $benchArgs += @('--worker-exe', $WorkerExe)
     if ($Profile) { $benchArgs += @('--profile', ($out -replace '\.jsonl$', '.profile.jsonl')) }
     & $exe @benchArgs
     if ($LASTEXITCODE -ne 0) { throw "thumb-bench failed ($LASTEXITCODE)." }

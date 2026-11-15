@@ -75,7 +75,76 @@ fn parse() -> Result<Options, String> {
             _ => return Err(format!("unknown or invalid argument {flag} {text}")),
         }
     }
+    if o.worker_exe.is_none() {
+        o.worker_exe = std::env::current_exe()
+            .ok()
+            .and_then(|exe| find_worker(&exe));
+    }
     Ok(o)
+}
+
+/// Cargo examples live one directory below the worker's normal release/debug directory.
+fn find_worker(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    let name = oriel_core::identity::CURRENT.data_dir_name;
+    [Some(dir), dir.parent()]
+        .into_iter()
+        .flatten()
+        .flat_map(|dir| {
+            [
+                dir.join(format!("{name}.Thumbs.exe")),
+                dir.join(format!("{name}-Thumbs.exe")),
+            ]
+        })
+        .find(|path| path.is_file())
+}
+
+#[cfg(test)]
+mod worker_lookup_tests {
+    use super::*;
+    struct Cleanup {
+        root: PathBuf,
+        build: PathBuf,
+    }
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            // Both are absolute; only remove the direct child this test created under build.
+            if self.root.parent() == Some(self.build.as_path()) {
+                let _ = std::fs::remove_dir_all(&self.root); // Test cleanup is best effort.
+            }
+        }
+    }
+    #[test]
+    fn cargo_example_finds_identity_worker_in_parent_and_keeps_local_precedence() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build")
+            .canonicalize()
+            .unwrap();
+        let root = build.join(format!("bench-worker-{}-{unique}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let _cleanup = Cleanup {
+            root: root.clone(),
+            build,
+        };
+        let examples = root.join("release/examples");
+        std::fs::create_dir_all(&examples).unwrap();
+        let exe = examples.join("thumb-bench.exe");
+        assert_eq!(find_worker(&exe), None);
+        let name = oriel_core::identity::CURRENT.data_dir_name;
+        let cargo = root.join(format!("release/{name}-Thumbs.exe"));
+        std::fs::write(&cargo, []).unwrap();
+        assert_eq!(find_worker(&exe), Some(cargo));
+        let identity = root.join(format!("release/{name}.Thumbs.exe"));
+        std::fs::write(&identity, []).unwrap();
+        assert_eq!(find_worker(&exe), Some(identity));
+        let local = examples.join(format!("{name}-Thumbs.exe"));
+        std::fs::write(&local, []).unwrap();
+        assert_eq!(find_worker(&exe), Some(local));
+    }
 }
 
 fn requests(folder: &Path, count: usize) -> std::io::Result<Vec<ThumbRequest>> {

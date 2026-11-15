@@ -1,5 +1,6 @@
 //! Per-STA native objects; no interface leaves the worker that created it.
-use super::{logic, Stages, ThumbBitmap, ThumbSize};
+use super::{heif, hevc, logic, Stages, ThumbBitmap, ThumbSize};
+use std::cell::RefCell;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Instant;
@@ -22,6 +23,7 @@ pub(super) struct Native {
     /// to it instead of from the desktop each time (M3.3b profile: the full parse was ~85 % of a
     /// Windows-cache lookup).
     parent: std::cell::RefCell<Option<(Vec<u16>, IShellItem)>>,
+    hevc: RefCell<Option<hevc::Decoder>>,
 }
 struct Bitmap(HBITMAP);
 impl Drop for Bitmap {
@@ -53,12 +55,19 @@ impl Native {
         Ok(Self {
             wic,
             parent: std::cell::RefCell::new(None),
+            hevc: RefCell::new(None),
         })
     }
     pub fn prewarm(&self) {
         if let Ok(exe) = std::env::current_exe() {
             let _ = self.shell(&exe, ThumbSize::for_pixels(96), true); // Expected cache miss, bootstrap only.
         }
+    }
+    pub fn release_decoder(&self) {
+        self.hevc.borrow_mut().take();
+    }
+    pub fn has_decoder(&self) -> bool {
+        self.hevc.borrow().is_some()
     }
     fn pbgra(&self, source: &IWICBitmapSource) -> Result<ThumbBitmap> {
         // SAFETY: factory/source belong to this STA; converter retains its own source reference.
@@ -221,6 +230,135 @@ impl Native {
         st.open = t.elapsed();
         self.decode_frame(&decoder, size, true, st)
     }
+    /// HEIF's normative irot/imir properties define orientation; EXIF is intentionally ignored.
+    /// Unsupported containers, crops, codecs or bounded-buffer failures fall back at the caller.
+    pub fn decode_heif(
+        &self,
+        path: &Path,
+        size: ThumbSize,
+        st: &mut Stages,
+    ) -> Result<ThumbBitmap> {
+        if hevc::no_decoder() {
+            return Err(hevc::no_decoder_error());
+        }
+        let fail = || Error::from_hresult(E_FAIL);
+        let t = Instant::now();
+        let mut file = std::io::BufReader::new(std::fs::File::open(path).map_err(|_| fail())?);
+        let info = heif::read_info(&mut file).ok_or_else(fail)?;
+        let (tw, th, _, _) =
+            logic::fit(info.primary.0, info.primary.1, size.pixels(), 1).ok_or_else(fail)?;
+        let thumbs: Vec<_> = info
+            .thumbs
+            .iter()
+            .map(|t| {
+                let (w, h) = t.shown();
+                (w, h, t.cropped)
+            })
+            .collect();
+        let primary = info.image.as_ref().map(|image| match image {
+            heif::Image::Coded(item) => item.cropped,
+            heif::Image::Grid(grid) => grid.cropped,
+        });
+        let (tiles, cols, w, h, bits, yuv, kind) =
+            match logic::heif_choice(info.primary, &thumbs, primary, (tw, th)) {
+                logic::HeifChoice::Thumb(i) => {
+                    let t = &info.thumbs[i];
+                    (
+                        std::slice::from_ref(t),
+                        1,
+                        t.width,
+                        t.height,
+                        t.transform,
+                        t.yuv,
+                        "heif-thumb",
+                    )
+                }
+                logic::HeifChoice::Primary => match info.image.as_ref().ok_or_else(fail)? {
+                    heif::Image::Coded(t) => (
+                        std::slice::from_ref(t),
+                        1,
+                        t.width,
+                        t.height,
+                        t.transform,
+                        t.yuv,
+                        "heif-coded",
+                    ),
+                    heif::Image::Grid(g) => (
+                        g.tiles.as_slice(),
+                        g.cols,
+                        g.width,
+                        g.height,
+                        g.transform,
+                        g.yuv,
+                        "heif-grid",
+                    ),
+                },
+                logic::HeifChoice::None => return Err(fail()),
+            };
+        let tile = tiles.first().ok_or_else(fail)?;
+        let (tile_w, tile_h) = (tile.width, tile.height);
+        let (sw, sh) = if bits & 1 != 0 { (th, tw) } else { (tw, th) };
+        if [w, h, tile_w, tile_h, cols, sw, sh].contains(&0) {
+            return Err(fail());
+        }
+        let k = logic::reduce_factor(w, h, tile_w, tile_h, sw, sh);
+        let (cw, ch) = hevc::reduced(w, h, k);
+        let stride = cw.checked_mul(4).ok_or_else(fail)?;
+        let bytes = stride
+            .checked_mul(ch)
+            .filter(|&n| n <= 64 * 1024 * 1024 && n > 0)
+            .ok_or_else(fail)?;
+        st.open = t.elapsed();
+        let t = Instant::now();
+        let mut canvas = vec![0; bytes as usize];
+        let mut slot = self.hevc.try_borrow_mut().map_err(|_| fail())?;
+        if slot.is_none() {
+            *slot = Some(hevc::Decoder::new()?);
+        }
+        slot.as_mut().ok_or_else(fail)?.decode_all(
+            tiles.len(),
+            tile_w,
+            tile_h,
+            |i| heif::read_item(&mut file, tiles.get(i).ok_or_else(fail)?).ok_or_else(fail),
+            |i, frame| {
+                if i >= tiles.len() {
+                    return Err(fail());
+                }
+                let (col, row) = (i as u32 % cols, i as u32 / cols);
+                let (x, y) = (
+                    col.checked_mul(tile_w).ok_or_else(fail)?,
+                    row.checked_mul(tile_h).ok_or_else(fail)?,
+                );
+                let (aw, ah) = (
+                    tile_w.min(w.saturating_sub(x)),
+                    tile_h.min(h.saturating_sub(y)),
+                );
+                if aw > 0 && ah > 0 {
+                    hevc::blit(&frame, yuv, aw, ah, k, &mut canvas, cw, (x / k, y / k))
+                        .ok_or_else(fail)?;
+                }
+                Ok(())
+            },
+        )?;
+        st.reduce = t.elapsed();
+        st.path = kind;
+        (st.width, st.height) = info.primary;
+        let t = Instant::now();
+        // SAFETY: positive dimensions and exact stride*height allocation bounded to 64 MiB;
+        // WIC copies the BGRA memory, and the bitmap remains in this STA.
+        let source = unsafe {
+            self.wic.CreateBitmapFromMemory(
+                cw,
+                ch,
+                &GUID_WICPixelFormat32bppBGRA,
+                stride,
+                &canvas,
+            )?
+        };
+        let result = self.finish_frame(source.cast()?, sw, sh, bits, st);
+        st.pixels = t.elapsed();
+        result
+    }
     /// Decodes an in-memory image (embedded `.psd` JPEG preview). EXIF is ignored (spec 13).
     pub fn decode_memory(&self, bytes: &[u8], size: ThumbSize) -> Result<ThumbBitmap> {
         // SAFETY: per-STA factory; the stream only borrows `bytes`, which outlive the decoder:
@@ -262,7 +400,7 @@ impl Native {
         if let Some(thumb) = embedded(&frame, w, h, sw, sh) {
             st.path = "thumbnail";
             st.reduce = t.elapsed();
-            match self.finish_frame(thumb, sw, sh, orient, st) {
+            match self.finish_frame(thumb, sw, sh, logic::orientation(orient), st) {
                 Ok(bitmap) => return Ok(bitmap),
                 // A damaged embedded thumbnail must not lose the image: decode the frame.
                 Err(_) => st.reduce = Default::default(),
@@ -279,15 +417,15 @@ impl Native {
             }
         }
         st.reduce += t.elapsed();
-        self.finish_frame(source, sw, sh, orient, st)
+        self.finish_frame(source, sw, sh, logic::orientation(orient), st)
     }
-    /// Scale to the stored-coordinate target, apply the EXIF orientation, copy as PBGRA.
+    /// Scale to the stored-coordinate target, apply WIC transform bits, copy as PBGRA.
     fn finish_frame(
         &self,
         mut source: IWICBitmapSource,
         sw: u32,
         sh: u32,
-        orient: u16,
+        bits: u32,
         st: &mut Stages,
     ) -> Result<ThumbBitmap> {
         let t = Instant::now();
@@ -299,7 +437,6 @@ impl Native {
         if (cw, ch) != (sw, sh) {
             source = self.scale(&source, sw, sh)?;
         }
-        let bits = logic::orientation(orient);
         if bits != 0 {
             // SAFETY: per-STA factory, live scaled source and known WIC transform bits.
             let rotator = unsafe { self.wic.CreateBitmapFlipRotator()? };
@@ -445,6 +582,271 @@ mod tests {
         IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_INCACHEONLY,
         SIIGBF_THUMBNAILONLY,
     };
+
+    #[test]
+    fn absent_hevc_decoder_fails_before_opening_the_file() {
+        let _apartment = Apartment::initialize().unwrap();
+        let native = Native::new().unwrap();
+        let _forced = super::hevc::force_no_decoder_for_tests(true);
+        let count = super::hevc::enumeration_count_for_tests();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../build/no-such-heif-{}.heic",
+            std::process::id()
+        ));
+        assert!(!path.exists());
+        let error = native
+            .decode_heif(&path, ThumbSize::for_pixels(48), &mut Default::default())
+            .unwrap_err();
+        assert_eq!(error.code(), super::hevc::no_decoder_error().code());
+        assert_eq!(super::hevc::enumeration_count_for_tests(), count);
+    }
+
+    #[test]
+    fn service_heif_route_falls_back_to_wic_when_decoder_is_absent() {
+        use super::super::{
+            logic::Job, tests::shared, Stages, ThumbOutcome, ThumbPriority, ThumbRequest,
+            ThumbSource,
+        };
+        let _apartment = Apartment::initialize().unwrap();
+        let native = Native::new().unwrap();
+        let _forced = super::hevc::force_no_decoder_for_tests(true);
+        let Some(dir) = heif_fixture(&native) else {
+            return;
+        };
+        let path = dir.0.join("gradient.heic");
+        let size = ThumbSize::for_pixels(48);
+        let expected = native.decode(&path, size, &mut Stages::default()).unwrap();
+        let request = ThumbRequest {
+            key: 1,
+            file_size: std::fs::metadata(&path).unwrap().len(),
+            path,
+            modified: 0,
+            attributes: 0,
+            priority: ThumbPriority::Visible,
+        };
+        let job = Job {
+            generation: 1,
+            size,
+            request,
+            cache_key: [0; 20],
+            no_worker: false,
+            started: std::time::Instant::now(),
+        };
+        let mut stages = Stages::default();
+        let (_, outcome, source, _) = shared().produce(Some(&native), job, &mut stages).unwrap();
+        assert_eq!(source, Some(ThumbSource::Wic));
+        assert_eq!(outcome, ThumbOutcome::Bitmap(expected));
+        assert!(!native.has_decoder());
+    }
+
+    #[test]
+    fn heif_transform_order_matches_pixels_from_wic() {
+        use super::super::{heif, Stages};
+        use windows::core::Interface;
+        use windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppBGRA;
+        let _apartment = Apartment::initialize().unwrap();
+        let native = Native::new().unwrap();
+        let values = vec![1u8, 2, 3, 4, 5, 6];
+        let pixels: Vec<_> = values.iter().flat_map(|&v| [v, v, v, 255]).collect();
+        // SAFETY: checked 3x2 BGRA source, exact buffer; WIC copies it on this test's STA.
+        let source = unsafe {
+            native
+                .wic
+                .CreateBitmapFromMemory(3, 2, &GUID_WICPixelFormat32bppBGRA, 12, &pixels)
+                .unwrap()
+        };
+        for rotation in 0..4 {
+            for mirror in [None, Some(0), Some(1)] {
+                for first in [false, true] {
+                    let (mut data, mut w, mut h) = (values.clone(), 3, 2);
+                    let flip = |data: &mut Vec<u8>, w: usize, h: usize| {
+                        let previous = data.clone();
+                        for y in 0..h {
+                            for x in 0..w {
+                                data[y * w + x] = match mirror {
+                                    Some(0) => previous[y * w + (w - 1 - x)],
+                                    Some(1) => previous[(h - 1 - y) * w + x],
+                                    _ => previous[y * w + x],
+                                };
+                            }
+                        }
+                    };
+                    if first {
+                        flip(&mut data, w, h);
+                    }
+                    // HEIF irot rotates anticlockwise, independently of WIC's bit encoding.
+                    for _ in 0..rotation {
+                        let mut turned = vec![0; data.len()];
+                        for y in 0..h {
+                            for x in 0..w {
+                                turned[(w - 1 - x) * h + y] = data[y * w + x];
+                            }
+                        }
+                        data = turned;
+                        (w, h) = (h, w);
+                    }
+                    if !first {
+                        flip(&mut data, w, h);
+                    }
+                    let got = native
+                        .finish_frame(
+                            source.cast().unwrap(),
+                            3,
+                            2,
+                            heif::transform(rotation, mirror, first),
+                            &mut Stages::default(),
+                        )
+                        .unwrap();
+                    assert_eq!((got.width, got.height), (w as u32, h as u32));
+                    assert_eq!(
+                        got.pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|p| p[0])
+                            .collect::<Vec<_>>(),
+                        data,
+                        "rotation {rotation} mirror {mirror:?} first {first}"
+                    );
+                }
+            }
+        }
+    }
+
+    struct HeifFixtureDir(std::path::PathBuf);
+    impl Drop for HeifFixtureDir {
+        fn drop(&mut self) {
+            let build = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../build")
+                .canonicalize();
+            // Delete only this test's newly created direct child of the resolved build dir.
+            if build
+                .as_ref()
+                .is_ok_and(|root| self.0.parent() == Some(root.as_path()))
+            {
+                let _ = std::fs::remove_dir_all(&self.0); // Test cleanup is best effort.
+            }
+        }
+    }
+
+    fn heif_fixture(native: &Native) -> Option<HeifFixtureDir> {
+        use windows::core::Result;
+        use windows::Win32::Graphics::Imaging::*;
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let build = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build")
+            .canonicalize()
+            .unwrap();
+        let path = build.join(format!(
+            "heif-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        let dir = HeifFixtureDir(path);
+        let path = dir.0.join("gradient.heic");
+        // SAFETY: live factory on this test's STA; encoder is dropped before the apartment.
+        let encoder = match unsafe {
+            native
+                .wic
+                .CreateEncoder(&GUID_ContainerFormatHeif, std::ptr::null())
+        } {
+            Ok(encoder) => encoder,
+            Err(error) => {
+                eprintln!("SKIP HEIF roundtrip: WIC HEIF encoder unavailable: {error}");
+                return None;
+            }
+        };
+        let encode = || -> Result<()> {
+            let mut pixels = Vec::new();
+            for y in 0..500 {
+                for x in 0..700 {
+                    let pixel = if x < 170 && y < 110 {
+                        [0, 240, 0]
+                    } else {
+                        [(x * 255 / 699) as u8, (y * 255 / 499) as u8, 100]
+                    };
+                    pixels.extend(pixel);
+                }
+            }
+            let wide = super::wide(&path)?;
+            // SAFETY: this test owns the STA factory, source buffer and writable fixture path;
+            // WIC copies the source and all encoder objects drop before returning.
+            unsafe {
+                let stream = native.wic.CreateStream()?;
+                stream.InitializeFromFilename(PCWSTR(wide.as_ptr()), 0x4000_0000)?;
+                encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+                let mut frame = None;
+                encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+                let frame = frame.ok_or_else(|| {
+                    windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)
+                })?;
+                frame.Initialize(None)?;
+                frame.SetSize(700, 500)?;
+                let mut format = GUID_WICPixelFormat24bppBGR;
+                frame.SetPixelFormat(&mut format)?;
+                let bitmap = native.wic.CreateBitmapFromMemory(
+                    700,
+                    500,
+                    &GUID_WICPixelFormat24bppBGR,
+                    2100,
+                    &pixels,
+                )?;
+                frame.WriteSource(&bitmap, std::ptr::null())?;
+                frame.Commit()?;
+                encoder.Commit()?;
+            }
+            Ok(())
+        };
+        encode().expect("available WIC HEIF encoder must encode the fixture");
+        Some(dir)
+    }
+
+    #[test]
+    fn heif_encoder_roundtrip_matches_wic_at_small_and_xl_sizes() {
+        use super::super::{hevc, Stages};
+        let _apartment = Apartment::initialize().unwrap();
+        if let Err(e) = hevc::Decoder::new() {
+            eprintln!("SKIP HEIF roundtrip: HEVC decoder MFT unavailable: {e}");
+            return;
+        }
+        let native = Native::new().unwrap();
+        assert!(native.hevc.borrow().is_none(), "decoder must be lazy");
+        let Some(dir) = heif_fixture(&native) else {
+            return;
+        };
+        let path = dir.0.join("gradient.heic");
+        for px in [48, 256] {
+            let mut stages = Stages::default();
+            let own = native
+                .decode_heif(&path, ThumbSize::for_pixels(px), &mut stages)
+                .unwrap();
+            let wic = native
+                .decode(&path, ThumbSize::for_pixels(px), &mut Stages::default())
+                .unwrap();
+            assert_eq!((own.width, own.height), (wic.width, wic.height));
+            let mad = own
+                .pixels
+                .iter()
+                .zip(wic.pixels.iter())
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum::<u64>() as f64
+                / own.pixels.len() as f64;
+            eprintln!(
+                "HEIF {px}: {}x{} {}, mean abs diff {mad:.3}",
+                own.width, own.height, stages.path
+            );
+            assert!(mad <= 6.0, "{px}: {mad}");
+            assert_eq!((stages.width, stages.height), (700, 500));
+        }
+        assert!(native.hevc.borrow().is_some());
+        native.release_decoder();
+        assert!(native.hevc.borrow().is_none());
+        // A fresh decoder must still work after idle release.
+        native
+            .decode_heif(&path, ThumbSize::for_pixels(48), &mut Stages::default())
+            .unwrap();
+    }
 
     /// A relative parse finds exactly what a full parse finds in the Windows thumbnail cache.
     /// Uses Windows' own sample images (read only; generating their thumbnail fills the Windows

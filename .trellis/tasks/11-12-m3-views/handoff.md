@@ -48,8 +48,9 @@
 | M3.4 Miller columns | Codex hub 11-13 | committed `d297f44`, user accepted; no notes file |
 | M3.3b thumbnail cold path at full-window load | `m3-3b-thumb-cold` | done, uncommitted; Codex quota → written by Claude; hub check green 2026-11-14 (see below); `m3.3b-notes.md` |
 | M3.5 Details extras (columns, grouping, tree, filter, sizes) | `m3-5-details` | done; rounds 1–3 by Claude (Codex quota), round 4 by Codex; `check.ps1` ×2 green, 326 tests; user: "暂定完成，接着下面的步骤" (manual checks not yet done); `m3.5-notes.md` |
-| M3.6 F2 rename via oriel-ops + action log view | `m3-6-rename` | done, uncommitted (base `49732a6`); rounds 1–2 Codex, round 2 finish + round 3 by Claude (Codex quota); hub: `check.ps1` ×2 green, 392 passed / 1 ignored, rename uses `MoveFileExW` flags 0 (no overwrite), log in `ActionLogV2\`; Pinyin / real focus checks for the user; `m3.6-notes.md` |
-| M3.7 Home + Recycle Bin views | — | read-only plan only |
+| M3.6 F2 rename via oriel-ops + action log view | `m3-6-rename` | done, committed `ac519e0` (base `49732a6`); rounds 1–2 Codex, round 2 finish + round 3 by Claude (Codex quota); hub: `check.ps1` ×2 green, 392 passed / 1 ignored, rename uses `MoveFileExW` flags 0 (no overwrite), log in `ActionLogV2\`; Pinyin / real focus checks for the user; `m3.6-notes.md` |
+| M3.7 Home + Recycle Bin views | `m3-7-home-bin` | done, committed `fa6f5e1` by its session on the user's go-ahead (base `ac519e0`); rounds 1–2 Codex (reviewed + fixed), round 3 by Claude (Codex quota); hub 2026-11-15: `check.ps1` ×2 green, 446 passed / 1 ignored; real bin touched only for the session's own test items, back to 250 items, empty never called; `m3.7-notes.md` |
+| M3.3c HEIC cold thumbnail fast path | `m3-3c-heic` | done; hub `check.ps1` ×2 green, 473 passed / 1 ignored; committed on the user's "提交吧"; real-photo cold = tracked metric; `m3.3c-notes.md` |
 | Acceptance | user + hub | pending |
 
 ### M3.3b result (hub verification 2026-11-14)
@@ -66,6 +67,48 @@
 - `build\open-dev.cmd` launches `e009964` + M3.3b (without M3.5) with the normal Dev data.
 - M3.5 committed `5b32d7d` by its session (55 files, M3.5 only; checked by the hub). Combined tree
   (`5b32d7d` + uncommitted M3.3b): `tools/check.ps1` twice, both exit 0, 326 passed / 1 ignored, 0 warnings.
+
+### M3 acceptance (hub, 2026-11-15)
+
+- All steps committed on `rewrite/v2` (not pushed): `b2a94d5` M3.1+M3.2, `e2b0112` + `40cb4cd` + `e009964` M3.3,
+  `d297f44` M3.4, `5b32d7d` M3.5, `49732a6` M3.3b, `ac519e0` M3.6, `fa6f5e1` M3.7, `dfa576f` M3.6 follow-up
+  (focus back to the list after toolbar Back / Forward / Up / Refresh — found in the user's manual check).
+- Hub on `dfa576f`: `tools/check.ps1` twice, both exit 0, 446 passed / 1 ignored, 0 warnings.
+- User: manual checks done ("完成了", 2026-11-15; M3.5 accepted in its session). Test folder for future manual
+  checks: `D:\project\Orielfolder\测试文件夹` (generator `D:\codex\test-folder-gen`).
+- Budgets (from the step notes, paired against the previous commit each time; 240 Hz display):
+
+  | Metric | Budget | Result |
+  |---|---|---|
+  | Scroll p99 Details / List / Icon / Miller / bin page | ≤ 4 ms | ≤ 1.2 / ≤ 2.3 / ≤ 1.2 / (M3.4) / ≤ 1.0 ms |
+  | Thumbnails reference load (≈ 48, 100 % DPI) cold / warm | ≤ 150 / ≤ 60 ms | 56.5 / 11.3 ms |
+  | Thumbnails full window 176 visible cold (tracked) | — | 105 ms |
+  | Start → list / close → exit | ≤ 150 / ≤ 200 ms | ≈ 80 / ≈ 42 ms, exit 0 |
+  | Nav warm p95 5k / 25k | ≤ 16 / ≤ 80 ms | ≈ 12.7 / 12.5 ms |
+  | Working set at first frame | ≤ 150 MB | ≈ 30 MB |
+
+- **Real camera photos** (user folder `D:\project\09`, read-only: 285 files = 256 HEIC (iPhone) + 14 JPG + 8 PNG
+  + 3 WebP + 3 MOV + 1 DNG; HEIF / HEVC / RAW extensions installed). `dfa576f` Dev build, 100 % DPI, 1920×1080,
+  medium (class 48), 176 visible, 5 rounds: **cold 4500 ms median ❌** (budget 150), warm memory 28 ms ✅, warm disk
+  35 ms ✅. Orientation correct (XL screenshot `build\hub-m3acc\camera-xl.png`). Service profile (8 threads, 176 @ 44 px,
+  3 runs, cold 3.5–4.0 s): HEIC mean 182 ms / item (max 1.09 s), almost all in `pixels` (full HEVC decode then
+  scale; no embedded-thumbnail or reduced decode used), JPG 34 ms, PNG 45 ms, WebP 51 ms; Windows cache hit only
+  13 / 176; threads busy 0.98. Bench side note: `thumb-bench` could not find the worker exe (MOV → none) — bench
+  path issue, not the app (the e2e run had 0 none). Evidence `build\hub-m3acc\camera-*.log`.
+  → HEIC fast path: step M3.3c (session `m3-3c-heic`, brief `m3.3c-brief.md`) done, uncommitted: own bounds-checked
+  HEIF container parser (`heif.rs`, ~3000 fuzz cases) + per-thread Media Foundation HEVC decoder (`hevc.rs`,
+  one-time "no decoder" probe, process-wide MF refcount); WIC / Shell create a new HEVC decoder per file
+  (30–50 ms, serialised). `D:\project\09` cold medium 4104 → 1601 ms, large 2937 → 1019, XL 863 → 459; HEIC 182 →
+  55 ms / item; warm, scroll and reference sets unchanged; MOV in the bench fixed. Still > 150 ms: 48 HEIC without a
+  thumbnail item (mostly iPhone screenshots, 18–192 HEVC tiles each, no reduced decode) ≈ 7 s CPU — hardware
+  bound (16 threads only −10 %). Hub: `check.ps1` ×2 green, 473 passed / 1 ignored, 0 warnings; scope only
+  `oriel-shell` / `oriel-thumbhost` / `thumb-bench.ps1`, no new crates (+ `Win32_Media_MediaFoundation` feature).
+  **User decision 2026-11-15 ("提交吧"): M3.3c committed; the real-photo cold path is a tracked metric, not a
+  budget** (budget stays the ≈ 48 reference load). Tracked: `D:\project\09` medium 176 cold 1601 / large 1019 / XL
+  459 ms. User manual checks for M3.3c (list at the end of `m3.3c-notes.md`) not yet reported.
+- Still open for M3: visual check
+  in Windows high contrast; 03 / 04 checklist done / deferred list (deferred items are in each `m3.x-notes.md`
+  "Deferred" section: sidebar, tabs, context menus, batch rename, Ctrl+Z UI, cloud / Git badges, etc.).
 
 ## Checkpoint Log
 
