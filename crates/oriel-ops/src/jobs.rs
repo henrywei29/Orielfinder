@@ -207,6 +207,10 @@ pub enum Change {
 pub struct Record {
     pub spec: Box<JobSpec>,
     pub changes: Vec<Change>,
+    /// The conflict answers the job ran with: a redo re-runs the spec with them
+    /// and asks only about conflicts they do not cover (legacy redo kept the
+    /// original conflict strategy).
+    pub answers: Vec<crate::planner::Answer>,
 }
 impl From<RenameRecord> for Record {
     fn from(r: RenameRecord) -> Self {
@@ -216,6 +220,7 @@ impl From<RenameRecord> for Record {
                 new_name: r.new_name().to_string_lossy().into_owned(),
             }),
             changes: vec![Change::Rename(r)],
+            answers: vec![],
         }
     }
 }

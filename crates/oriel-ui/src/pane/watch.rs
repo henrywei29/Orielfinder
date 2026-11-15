@@ -17,7 +17,7 @@ pub(crate) struct Watch {
     path: Option<PathBuf>,
     serial: u64,
     next_serial: u64,
-    extra: HashMap<PathBuf, (u64, Watcher)>,
+    pub(crate) extra: HashMap<PathBuf, (u64, Watcher)>,
     failed_extra: HashSet<PathBuf>,
     tx: mpsc::Sender<(u64, WatchEvent)>,
     rx: mpsc::Receiver<(u64, WatchEvent)>,

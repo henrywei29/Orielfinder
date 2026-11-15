@@ -258,13 +258,19 @@ impl Pane {
                     }
                 }
             }
-            0xbb | 0x6b if chord.ctrl && chord.shift => view.equalize(&self.model),
+            0xbb | 0x6b if chord.ctrl && chord.shift => {
+                view.equalize(&self.model);
+                let text = self.model.strings.columns_equalized();
+                self.toast(ctx, text, super::toast::ToastKind::Success, None);
+            }
             0xbd | 0x6d if chord.ctrl && chord.shift => {
                 if let Some(text) = ctx.text.as_ref() {
                     if let Err(e) = view.fit_each(&self.model, text) {
                         error(ctx.diag, &format!("Miller column autofit: {e}"));
                     }
                 }
+                let text = self.model.strings.columns_autofit();
+                self.toast(ctx, text, super::toast::ToastKind::Success, None);
             }
             0x41 if chord.ctrl && !chord.shift => {
                 let m = view.active_model_mut(&mut self.model);

@@ -3,6 +3,11 @@ use super::*;
 use crate::input;
 impl Pane {
     pub(crate) fn mouse_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
+        if self.overlay_move(ctx, point) {
+            let dirty = ctx.ui.input.hover(None) | self.views.active_mut().clear_hover();
+            ctx.changed(dirty);
+            return !std::mem::replace(&mut self.tracking_client, true);
+        }
         if self.menu.is_open() {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             let dirty = self
@@ -75,6 +80,9 @@ impl Pane {
         keys: usize,
         double: bool,
     ) -> Option<bool> {
+        if let Some(capture) = self.overlay_pointer_down(ctx, point) {
+            return Some(capture);
+        }
         let (x, y) = (point.x as f32, point.y as f32);
         if double
             && !self.menu.is_open()
@@ -241,6 +249,9 @@ impl Pane {
         ctx: &mut PaneContext<'_>,
         point: POINT,
     ) -> Option<Command> {
+        if self.overlay_pointer_up(ctx, point) {
+            return None;
+        }
         self.release_marquee(ctx);
         if let Some(pressed) = self.address.pressed.take() {
             let scale = ctx.g.dpi() / 96.0;
@@ -320,6 +331,9 @@ impl Pane {
     /// Right button released in the client: the Details header opens its menu
     /// (03 §5.5). Returns false when the click was elsewhere (default handling).
     pub(crate) fn right_up(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
+        if self.overlay_modal() {
+            return true;
+        }
         let (x, y) = (point.x as f32, point.y as f32);
         if self.location != special::Location::Folder {
             if self.location == special::Location::RecycleBin && !self.log_page.open {
@@ -439,6 +453,8 @@ impl Pane {
                 Command::Up => self.navigate_parent(ctx),
                 Command::Refresh => self.refresh(ctx),
                 Command::Rename => self.begin_rename(ctx),
+                Command::Undo => self.undo(ctx),
+                Command::Redo => self.redo(ctx),
                 Command::ToggleHidden => self.toggle_hidden(ctx),
                 Command::ToggleExtensions => self.toggle_extensions(ctx),
                 Command::SwitchView(digit) => {

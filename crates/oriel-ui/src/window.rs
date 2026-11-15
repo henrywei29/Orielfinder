@@ -1,6 +1,7 @@
 //! Win32 shell; WM_APP+2 = GPU ready, WM_APP+3 = retention done,
 //! WM_APP+4 = deferred monitor/topology re-evaluation, +5 = deferred EDIT creation.
 //! +13 = coalesced watcher events, +14 = deferred watcher start, +15 = nav bench step.
+//! +30 = file-operation job events (pane::ops); timers 19 feedback, 20 Dev ops hook.
 
 mod crash;
 pub use crate::pane::browse;
@@ -560,6 +561,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         rename::WM_RENAME_KEY => return rename::key(wp, lp),
         rename::WM_RENAME_DONE => return rename::done(),
         rename::WM_ACTION_LOG => return rename::action_log(),
+        crate::pane::ops::WM_OPS => {
+            with_app(|a| a.with_pane(|p, ctx| p.poll_ops(ctx)));
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == crate::pane::ops::TIMER_FEEDBACK => {
+            with_app(|a| a.with_pane(|p, ctx| p.feedback_tick(ctx)));
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
+        WM_TIMER if wp.0 == crate::pane::ops::TIMER_TEST_OPS => {
+            with_app(|a| a.with_pane(|p, ctx| p.test_ops_tick(ctx)));
+            return LRESULT(0);
+        }
         crate::pane::home_view::WM_HOME => {
             with_app(|a| a.with_pane(|p, ctx| p.poll_home(ctx)));
             return LRESULT(0);

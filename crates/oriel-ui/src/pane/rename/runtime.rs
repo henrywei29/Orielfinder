@@ -307,7 +307,7 @@ impl Pane {
                     if let Some(p) = self.navigation.loading.clone() {
                         self.load_requested(ctx, p, true);
                     }
-                    self.rename.history.push(Op::Rename(record_));
+                    self.ops.history.push(Op::Rename(record_));
                     self.views.active_mut().refresh(&self.model);
                     self.rename_relayout(ctx);
                     ctx.changed(true);

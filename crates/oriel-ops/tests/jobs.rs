@@ -285,6 +285,7 @@ fn cancelled_before_undo_keeps_the_entire_record_without_backend_calls() {
             from: "unread-source".into(),
             to: "unread-target".into(),
         }],
+        answers: vec![],
     };
     let c = Control::default();
     let p = plan(

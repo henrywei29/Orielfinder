@@ -18,6 +18,50 @@ fn guard(root: &Path, path: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+/// `--cleanup-root <dir>`: permanently deletes Recycle Bin items whose original
+/// folder is `<dir>` or below it; `<dir>` must be a `D:\codex\m4-…` smoke folder
+/// (items that M4 UI smoke runs recycled, e.g. by undoing a copy).
+fn cleanup_root(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let text = root.to_string_lossy().to_lowercase();
+    if !text.starts_with(r"d:\codex\m4-") || text.contains("..") || root.components().count() < 3 {
+        return Err("cleanup root must be a D:\\codex\\m4-* folder".into());
+    }
+    // SAFETY: example main thread becomes an STA for the bin backend.
+    unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+        .ok()?
+    };
+    let mut bin = NativeBin::new().map_err(|e| format!("{e:?}"))?;
+    let ours: Vec<_> = bin
+        .enumerate(&|| false)
+        .map_err(|e| format!("{e:?}"))?
+        .into_iter()
+        .filter(|i| {
+            let folder = i.original_folder.to_string_lossy().to_lowercase();
+            let folder = folder.trim_end_matches('\\');
+            let root = text.trim_end_matches('\\');
+            folder == root || folder.starts_with(&format!("{root}\\"))
+        })
+        .collect();
+    println!(
+        "cleanup-root: {:?}",
+        ours.iter().map(|i| i.original_path()).collect::<Vec<_>>()
+    );
+    if !ours.is_empty() {
+        let ids: Vec<_> = ours.iter().map(|i| i.id.clone()).collect();
+        println!(
+            "{:?}",
+            bin.delete(&ids)
+                .iter()
+                .map(|r| &r.result)
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
 fn cleanup() -> Result<(), Box<dyn std::error::Error>> {
     // SAFETY: example main thread becomes an STA for the bin backend.
     unsafe {
@@ -67,6 +111,10 @@ fn cleanup() -> Result<(), Box<dyn std::error::Error>> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--cleanup") {
         return cleanup();
+    }
+    if std::env::args().nth(1).as_deref() == Some("--cleanup-root") {
+        let root = std::env::args().nth(2).ok_or("--cleanup-root <dir>")?;
+        return cleanup_root(Path::new(&root));
     }
     if std::env::args().collect::<Vec<_>>()
         != [

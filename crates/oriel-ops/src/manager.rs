@@ -192,7 +192,10 @@ impl JobManager {
                         });
                         // Ask only conflicts that still matter given the earlier
                         // answers (a skipped / keep-both folder hides its children).
-                        let mut answers = vec![];
+                        let mut answers = match &spec {
+                            JobSpec::Redo(record) => record.answers.clone(),
+                            _ => vec![],
+                        };
                         while let Some(conflict) = p.next_conflict(&answers).cloned() {
                             let number = answers.len() + 1;
                             let total = answers.len() + p.open_conflicts(&answers);

@@ -12,6 +12,9 @@ pub enum Command {
     Up,
     Refresh,
     Rename,
+    /// Ctrl+Z / Ctrl+Y (06 §撤销 / 重做).
+    Undo,
+    Redo,
     /// View menu "Action Log" (04 §操作日志视图); no default shortcut.
     OpenActionLog,
     OpenHome,

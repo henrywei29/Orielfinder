@@ -588,6 +588,7 @@ fn partial_undo_returns_only_remaining_changes_and_retry_finishes() {
             dest: t.0.clone(),
         }),
         changes,
+        answers: vec![],
     };
     let out = run(JobSpec::Undo(Box::new(record)), &o, &f, &[]);
     assert_eq!(out.errors.len(), 1);
@@ -1077,4 +1078,95 @@ fn undo_keeps_a_copied_folder_that_gained_a_foreign_file() {
     assert_eq!(fs::read(t.0.join("d/tree/sub/mine")).unwrap(), b"user data");
     assert_eq!(undo.errors.len(), 2, "{:?}", undo.errors);
     assert!(undo.undo_remaining.is_some());
+}
+
+#[test]
+fn redo_reuses_the_recorded_conflict_answers_without_asking() {
+    use oriel_ops::manager::{Event, JobManager};
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    let t = Temp::new();
+    let source = t.file("s/a.txt", b"new");
+    t.file("d/a.txt", b"old");
+    let shell = Arc::new(Fake::new(&t));
+    let (tx, rx) = mpsc::channel();
+    let mut manager = JobManager::new(shell.clone(), move || {
+        let _ = tx.send(());
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let wait = |manager: &JobManager, want: &dyn Fn(&Event) -> bool| -> Vec<Event> {
+        let mut seen = vec![];
+        loop {
+            let events = manager.take_events();
+            let done = events.iter().any(want);
+            seen.extend(events);
+            if done {
+                return seen;
+            }
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+        }
+    };
+    let copy = manager
+        .start(
+            JobSpec::Copy {
+                sources: vec![source],
+                dest: t.0.join("d"),
+            },
+            Options::default(),
+            Texts::default(),
+        )
+        .unwrap();
+    wait(
+        &manager,
+        &|e| matches!(e, Event::Conflict { job, .. } if *job == copy),
+    );
+    manager.answer(
+        copy,
+        Answer {
+            resolution: Resolution::KeepBoth,
+            apply_to_rest: false,
+        },
+    );
+    let events = wait(
+        &manager,
+        &|e| matches!(e, Event::Finished { job, .. } if *job == copy),
+    );
+    let record = events
+        .into_iter()
+        .find_map(|e| match e {
+            Event::Finished { outcome, .. } => outcome.record,
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(record.answers.len(), 1);
+    assert!(t.0.join("d/a (1).txt").exists());
+    let undo = run(
+        JobSpec::Undo(Box::new(record.clone())),
+        &Options::default(),
+        &shell,
+        &[],
+    );
+    assert!(undo.undo_remaining.is_none(), "{:?}", undo.errors);
+    assert!(!t.0.join("d/a (1).txt").exists());
+    let redo = manager
+        .start(
+            JobSpec::Redo(Box::new(record)),
+            Options::default(),
+            Texts::default(),
+        )
+        .unwrap();
+    let events = wait(
+        &manager,
+        &|e| matches!(e, Event::Finished { job, .. } if *job == redo),
+    );
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Conflict { .. })),
+        "redo asked again"
+    );
+    assert_eq!(fs::read(t.0.join("d/a (1).txt")).unwrap(), b"new");
+    assert_eq!(fs::read(t.0.join("d/a.txt")).unwrap(), b"old");
+    assert!(manager.shutdown(Duration::from_millis(50)));
 }

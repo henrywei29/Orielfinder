@@ -177,6 +177,7 @@ pub fn execute(
         (!work.changes.is_empty()).then(|| Record {
             spec: Box::new(spec.clone()),
             changes: work.changes,
+            answers: answers.to_vec(),
         })
     };
     let log = LogEntry {
@@ -709,6 +710,7 @@ impl Work<'_> {
         (!changes.is_empty()).then(|| Record {
             spec: record.spec.clone(),
             changes,
+            answers: record.answers.clone(),
         })
     }
     /// Undo of created items: files must be unchanged (size + mtime); a created

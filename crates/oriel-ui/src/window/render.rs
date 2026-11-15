@@ -9,6 +9,7 @@ impl App {
         let frame_started = std::time::Instant::now();
         let list_drawable = self.with_pane(|p, ctx| p.prepare_details(ctx));
         self.with_pane(|p, ctx| p.prepare_navigation(ctx));
+        self.with_pane(|p, ctx| p.prepare_overlays(ctx));
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
         let hover = self.hover;

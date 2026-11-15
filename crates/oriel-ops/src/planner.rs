@@ -13,7 +13,7 @@ pub enum Resolution {
     KeepBoth,
     Skip,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub resolution: Resolution,
     pub apply_to_rest: bool,

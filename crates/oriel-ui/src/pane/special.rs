@@ -100,6 +100,8 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::SubmitPath
         | Command::NavigatePath(_)
         | Command::OpenActionLog
+        | Command::Undo
+        | Command::Redo
         | Command::ViewMenu => Route::Pass,
     }
 }

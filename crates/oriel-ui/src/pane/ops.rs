@@ -1,0 +1,1057 @@
+//! File-operation runtime of a pane (M4.2): the lazy per-window `JobManager`, the
+//! Shell backend, conflict dialogs, the progress panel, toasts, undo / redo and
+//! the refresh of affected folders. `WM_APP+30` = job events; timer 19 drives the
+//! toast / panel animation and auto-removal only while something is shown.
+use super::{
+    dialog::{self, ConflictDialog},
+    progress::{self, Panel},
+    toast::{Toast, ToastKind},
+    *,
+};
+use crate::strings::OpKind;
+use oriel_ops::{
+    history::{History, Op},
+    jobs::{JobSpec, Options, Outcome, RestoreResult, ShellOps},
+    manager::{Event, JobId, JobManager, Status},
+    planner::Conflict,
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
+
+pub(crate) const WM_OPS: u32 = WM_APP + 30;
+pub(crate) const TIMER_FEEDBACK: usize = 19;
+#[cfg(not(feature = "release"))]
+pub(crate) const TIMER_TEST_OPS: usize = 20;
+
+/// What a running job is, for the UI's bookkeeping when it finishes.
+#[derive(Clone, Debug)]
+enum Purpose {
+    // Until the M4.3 commands call `start_job`, only the Dev hook starts jobs;
+    // release builds compile that hook out. Remove the allow with M4.3.
+    #[cfg_attr(feature = "release", allow(dead_code))]
+    Run,
+    Undo(Op),
+    Redo(Op),
+}
+struct Info {
+    purpose: Purpose,
+    description: String,
+    /// Folders to refresh afterwards (destination, sources' parents; captured at
+    /// start — prd decision 12), plus parents of the affected paths at the end.
+    folders: Vec<PathBuf>,
+}
+
+pub(crate) struct Ops {
+    manager: Option<JobManager>,
+    window: Arc<AtomicIsize>,
+    posted: Arc<AtomicBool>,
+    pub history: History,
+    jobs: HashMap<JobId, Info>,
+    pub toast: Toast,
+    pub panel: Panel,
+    pub dialog: Option<ConflictDialog>,
+    queue: VecDeque<(JobId, Conflict, usize, usize)>,
+    removals: Vec<(JobId, Instant)>,
+    timer: bool,
+    phase_start: Option<Instant>,
+    /// Whole client area (DIP): the dialog backdrop.
+    pub client: [f32; 4],
+}
+impl Ops {
+    pub fn new(window: Arc<AtomicIsize>, settings: &oriel_core::settings::Settings) -> Self {
+        Self {
+            manager: None,
+            window,
+            posted: Arc::default(),
+            history: History::with_depth(
+                settings
+                    .number_value("UndoHistorySize")
+                    .map_or(50, |v| v.max(0.0) as usize),
+            ),
+            jobs: HashMap::new(),
+            toast: Toast::default(),
+            panel: Panel::default(),
+            dialog: None,
+            queue: VecDeque::new(),
+            removals: vec![],
+            timer: false,
+            phase_start: None,
+            client: [0.0; 4],
+        }
+    }
+    fn manager(&mut self) -> &mut JobManager {
+        let (window, posted) = (self.window.clone(), self.posted.clone());
+        self.manager.get_or_insert_with(|| {
+            JobManager::new(Arc::new(ShellBackend), move || {
+                // Coalesced payload-free wake (threading spec): one post per burst.
+                if !posted.swap(true, Ordering::AcqRel) {
+                    let raw = window.load(Ordering::Acquire);
+                    if raw != 0 {
+                        let _ = platform::post(HWND(raw as *mut _), WM_OPS);
+                    }
+                }
+            })
+        })
+    }
+    pub fn busy_undo(&self) -> bool {
+        self.jobs
+            .values()
+            .any(|i| matches!(i.purpose, Purpose::Undo(_) | Purpose::Redo(_)))
+    }
+    pub fn shutdown(&mut self) {
+        // Cancel running jobs (CopyFileEx removes a partial file); never join.
+        if let Some(m) = &mut self.manager {
+            let _ = m.shutdown(Duration::from_millis(30));
+        }
+    }
+}
+
+/// `ShellOps` on top of `oriel_shell::fileops` (plain data in, plain data out).
+struct ShellBackend;
+impl ShellOps for ShellBackend {
+    fn delete(
+        &self,
+        paths: &[PathBuf],
+        recycle: bool,
+        progress: &mut dyn FnMut(oriel_ops::progress::Progress),
+        cancel: &dyn Fn() -> bool,
+    ) -> Vec<oriel_ops::jobs::DeleteResult> {
+        use oriel_shell::fileops::DeleteResult as S;
+        let total = paths.len();
+        oriel_shell::fileops::delete(
+            paths,
+            recycle,
+            &mut |p| {
+                progress(oriel_ops::progress::Progress {
+                    current_file: p.current_file,
+                    percent: p.percent,
+                    total_files: total,
+                    ..Default::default()
+                })
+            },
+            cancel,
+        )
+        .into_iter()
+        .map(|r| match r {
+            S::Deleted { bin_id } => oriel_ops::jobs::DeleteResult::Deleted { bin_id },
+            S::Missing => oriel_ops::jobs::DeleteResult::Missing,
+            S::Failed { code, message } => oriel_ops::jobs::DeleteResult::Failed { code, message },
+        })
+        .collect()
+    }
+    fn restore(&self, ids: &[Vec<u8>]) -> Vec<RestoreResult> {
+        oriel_shell::fileops::restore(ids)
+            .into_iter()
+            .map(|r| RestoreResult {
+                id: r.id.as_bytes().to_vec(),
+                result: match r.result {
+                    Ok(Some(path)) => Ok(path),
+                    Ok(None) => Err(oriel_ops::jobs::OpError::new(1, "", "restore not verified")),
+                    Err(e) => Err(oriel_ops::jobs::OpError::new(1, "", format!("{e:?}"))),
+                },
+            })
+            .collect()
+    }
+    fn create_shortcut(
+        &self,
+        target: &Path,
+        lnk: &Path,
+        working_dir: &Path,
+    ) -> Result<(), oriel_ops::jobs::OpError> {
+        oriel_shell::fileops::create_shortcut(target, lnk, working_dir).map_err(|e| {
+            let code = e.code().0 as u32;
+            oriel_ops::jobs::OpError::new(
+                if code & 0xffff_0000 == 0x8007_0000 {
+                    code & 0xffff
+                } else {
+                    code
+                },
+                lnk,
+                e.message(),
+            )
+        })
+    }
+    fn can_recycle(&self, path: &Path) -> bool {
+        oriel_shell::fileops::can_recycle(path)
+    }
+}
+
+/// Description of a job spec for the panel, toasts and undo texts.
+pub(crate) fn describe(spec: &JobSpec, strings: &crate::strings::Strings) -> String {
+    let name_of = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let (kind, items): (OpKind, Vec<PathBuf>) = match spec {
+        JobSpec::Copy { sources, .. } => (OpKind::Copy, sources.clone()),
+        JobSpec::Move { sources, .. } => (OpKind::Move, sources.clone()),
+        JobSpec::Delete { paths, recycle } => (
+            if *recycle {
+                OpKind::Recycle
+            } else {
+                OpKind::DeletePermanent
+            },
+            paths.clone(),
+        ),
+        JobSpec::NewFolder { base_name, .. } => (OpKind::NewFolder, vec![PathBuf::from(base_name)]),
+        JobSpec::NewFile {
+            display_name, ext, ..
+        } => (
+            OpKind::NewFile,
+            vec![PathBuf::from(format!("{display_name}{ext}"))],
+        ),
+        JobSpec::Duplicate { paths, .. } => (OpKind::Duplicate, paths.clone()),
+        JobSpec::Shortcut { targets, .. } => (OpKind::Shortcut, targets.clone()),
+        JobSpec::Rename { source, new_name } => {
+            return strings.op_description(
+                OpKind::Rename,
+                1,
+                &format!("{} → {new_name}", name_of(source)),
+            )
+        }
+        JobSpec::Undo(r) | JobSpec::Redo(r) => return describe(&r.spec, strings),
+    };
+    strings.op_description(
+        kind,
+        items.len(),
+        &items.first().map(|p| name_of(p)).unwrap_or_default(),
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Finish {
+    /// User cancel: neutral toast, never red (06 §后台操作管理器).
+    Cancelled,
+    /// Something succeeded, something failed: summary of the failures (fixes 91 §06 #4).
+    Partial,
+    Failed,
+    Done,
+}
+fn classify(outcome: &Outcome) -> Finish {
+    if outcome.cancelled {
+        Finish::Cancelled
+    } else if !outcome.success {
+        Finish::Failed
+    } else if !outcome.errors.is_empty() {
+        Finish::Partial
+    } else {
+        Finish::Done
+    }
+}
+/// Folders a spec touches, captured when it starts.
+fn folders_of(spec: &JobSpec) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let parent = |p: &PathBuf| p.parent().map(Path::to_path_buf);
+    match spec {
+        JobSpec::Copy { dest, .. } | JobSpec::Shortcut { dest, .. } => out.push(dest.clone()),
+        JobSpec::Move { sources, dest } => {
+            out.push(dest.clone());
+            out.extend(sources.iter().filter_map(parent));
+        }
+        JobSpec::Delete { paths, .. } | JobSpec::Duplicate { paths, .. } => {
+            out.extend(paths.iter().filter_map(parent))
+        }
+        JobSpec::NewFolder { parent, .. } | JobSpec::NewFile { parent, .. } => {
+            out.push(parent.clone())
+        }
+        JobSpec::Rename { source, .. } => out.extend(parent(source)),
+        JobSpec::Undo(r) | JobSpec::Redo(r) => out = folders_of(&r.spec),
+    }
+    out
+}
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.as_os_str()
+        .to_string_lossy()
+        .trim_end_matches('\\')
+        .eq_ignore_ascii_case(b.as_os_str().to_string_lossy().trim_end_matches('\\'))
+}
+
+impl Pane {
+    fn ops_strings(&self) -> &'static crate::strings::Strings {
+        self.model.strings
+    }
+    /// Starts a job (prd decision 12: `spec` already carries the captured target).
+    #[cfg_attr(feature = "release", allow(dead_code))] // see `Purpose::Run`
+    pub(crate) fn start_job(&mut self, ctx: &mut PaneContext<'_>, spec: JobSpec) -> Option<JobId> {
+        self.start_job_as(ctx, spec, Purpose::Run)
+    }
+    fn start_job_as(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        spec: JobSpec,
+        purpose: Purpose,
+    ) -> Option<JobId> {
+        let strings = self.ops_strings();
+        let base = describe(&spec, strings);
+        let description = match &purpose {
+            Purpose::Run => base.clone(),
+            Purpose::Undo(_) => strings.undoing(&base),
+            Purpose::Redo(_) => strings.redoing(&base),
+        };
+        let options = Options {
+            skip_office_temporary: ctx
+                .settings
+                .bool_value("SkipOfficeTemporaryFilesDuringCopy")
+                .unwrap_or(true),
+            force_cross_volume: false,
+        };
+        let folders = folders_of(&spec);
+        let texts = strings.op_texts(description.clone());
+        match self.ops.manager().start(spec, options, texts) {
+            Ok(id) => {
+                record(ctx.diag, "op_started", &[("job", &id.to_string())]);
+                self.ops.jobs.insert(
+                    id,
+                    Info {
+                        purpose,
+                        description: base,
+                        folders,
+                    },
+                );
+                Some(id)
+            }
+            Err(e) => {
+                error(ctx.diag, &format!("job start: {}", e.message));
+                self.toast(
+                    ctx,
+                    strings.toast_failed(&description, &e.message),
+                    ToastKind::Error,
+                    None,
+                );
+                None
+            }
+        }
+    }
+    pub(crate) fn toast(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        text: impl Into<String>,
+        kind: ToastKind,
+        duration: Option<Duration>,
+    ) {
+        self.ops.toast.show(
+            text,
+            kind,
+            duration.unwrap_or(kind.default_duration()),
+            Instant::now(),
+        );
+        self.schedule_feedback(ctx);
+        ctx.changed(true);
+    }
+    pub(crate) fn undo(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.ops.busy_undo() {
+            return;
+        }
+        let strings = self.ops_strings();
+        let Some(op) = self.ops.history.peek_undo().cloned() else {
+            self.toast(ctx, strings.nothing_to_undo(), ToastKind::Info, None);
+            return;
+        };
+        match op.record() {
+            Some(record) => {
+                self.start_job_as(ctx, JobSpec::Undo(Box::new(record)), Purpose::Undo(op));
+            }
+            None => self.toast(ctx, strings.nothing_to_undo(), ToastKind::Info, None),
+        }
+    }
+    pub(crate) fn redo(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.ops.busy_undo() {
+            return;
+        }
+        let strings = self.ops_strings();
+        let Some(op) = self.ops.history.peek_redo().cloned() else {
+            self.toast(ctx, strings.nothing_to_redo(), ToastKind::Info, None);
+            return;
+        };
+        match op.record() {
+            Some(record) => {
+                self.start_job_as(ctx, JobSpec::Redo(Box::new(record)), Purpose::Redo(op));
+            }
+            None => self.toast(ctx, strings.nothing_to_redo(), ToastKind::Info, None),
+        }
+    }
+    /// `WM_OPS`: drain the manager's events on the UI thread.
+    pub(crate) fn poll_ops(&mut self, ctx: &mut PaneContext<'_>) {
+        self.ops.posted.store(false, Ordering::Release);
+        let events = match &self.ops.manager {
+            Some(manager) => manager.take_events(),
+            None => return,
+        };
+        for event in events {
+            match event {
+                Event::Planned { .. } | Event::Progress { .. } => {}
+                Event::Conflict {
+                    job,
+                    conflict,
+                    number,
+                    total,
+                } => {
+                    if self.ops.dialog.is_none() {
+                        self.open_conflict(ctx, job, conflict, number, total);
+                    } else {
+                        self.ops.queue.push_back((job, conflict, number, total));
+                    }
+                }
+                Event::Finished { job, outcome } => self.job_finished(ctx, job, outcome),
+                Event::Failed { job, error } => {
+                    let strings = self.ops_strings();
+                    let info = self.ops.jobs.remove(&job);
+                    let description = info.map(|i| i.description).unwrap_or_default();
+                    let text = if error.kind == oriel_ops::jobs::ErrorKind::Cancelled {
+                        self.toast(ctx, strings.toast_cancelled(), ToastKind::Info, None);
+                        continue;
+                    } else if error.message.contains("self or descendant") {
+                        strings.op_texts(String::new()).self_target
+                    } else {
+                        strings.toast_failed(&description, &error.message)
+                    };
+                    self.toast(ctx, text, ToastKind::Error, None);
+                    self.schedule_removal(job, 0, 0.0);
+                }
+            }
+        }
+        self.sync_panel();
+        self.schedule_feedback(ctx);
+        ctx.changed(true);
+    }
+    fn open_conflict(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        job: JobId,
+        conflict: Conflict,
+        number: usize,
+        total: usize,
+    ) {
+        let mut d = ConflictDialog::new(job, conflict, number, total);
+        d.area = self.ops.client;
+        self.ops.dialog = Some(d);
+        self.finish_marquee(ctx);
+        self.hide_tooltip(ctx);
+        record(
+            ctx.diag,
+            "op_conflict",
+            &[("job", &job.to_string()), ("number", &number.to_string())],
+        );
+    }
+    fn dialog_outcome(&mut self, ctx: &mut PaneContext<'_>, outcome: dialog::Outcome) {
+        self.ops.dialog = None;
+        if let Some(manager) = &self.ops.manager {
+            match outcome {
+                dialog::Outcome::Answer(job, answer) => {
+                    manager.answer(job, answer);
+                }
+                dialog::Outcome::Cancel(job) => {
+                    manager.cancel(job);
+                    // Later questions of the same job are moot.
+                    self.ops.queue.retain(|(j, ..)| *j != job);
+                }
+            }
+        }
+        if let Some((job, conflict, number, total)) = self.ops.queue.pop_front() {
+            self.open_conflict(ctx, job, conflict, number, total);
+        }
+        ctx.changed(true);
+    }
+    fn job_finished(&mut self, ctx: &mut PaneContext<'_>, job: JobId, outcome: Outcome) {
+        let strings = self.ops_strings();
+        let Some(info) = self.ops.jobs.remove(&job) else {
+            return;
+        };
+        record(
+            ctx.diag,
+            "op_finished",
+            &[
+                ("job", &job.to_string()),
+                ("success", &outcome.success.to_string()),
+                ("cancelled", &outcome.cancelled.to_string()),
+                ("errors", &outcome.errors.len().to_string()),
+            ],
+        );
+        self.rename_log().append(outcome.log.clone());
+        let summary = outcome.error_summary.clone().unwrap_or_default();
+        match &info.purpose {
+            Purpose::Run => {
+                let undoable = outcome.success
+                    && !outcome.cancelled
+                    && outcome
+                        .record
+                        .as_ref()
+                        .and_then(|r| Op::from_record(r.clone()))
+                        .is_some();
+                if let Some(op) = outcome.record.clone().and_then(Op::from_record) {
+                    self.ops.history.push(op);
+                }
+                let (text, kind) = match classify(&outcome) {
+                    Finish::Cancelled => (strings.toast_cancelled().to_string(), ToastKind::Info),
+                    Finish::Partial => (
+                        strings.toast_partial(&info.description, &summary),
+                        ToastKind::Error,
+                    ),
+                    Finish::Failed => (
+                        strings.toast_failed(&info.description, &summary),
+                        ToastKind::Error,
+                    ),
+                    Finish::Done => (
+                        strings.toast_completed(&info.description, undoable),
+                        ToastKind::Success,
+                    ),
+                };
+                self.toast(ctx, text, kind, None);
+            }
+            Purpose::Undo(op) => {
+                let remaining = outcome.undo_remaining.clone().and_then(Op::from_record);
+                let complete =
+                    remaining.is_none() && !outcome.cancelled && outcome.errors.is_empty();
+                if complete {
+                    self.ops.history.finish_undo(op, None);
+                    self.toast(
+                        ctx,
+                        strings.toast_undone(&info.description),
+                        ToastKind::Success,
+                        None,
+                    );
+                } else {
+                    // Partial / failed undo stays on the undo stack (only what is left).
+                    let left = remaining.unwrap_or_else(|| op.clone());
+                    self.ops.history.finish_undo(op, Some(left));
+                    self.toast(
+                        ctx,
+                        strings.toast_failed(&strings.undoing(&info.description), &summary),
+                        ToastKind::Error,
+                        None,
+                    );
+                }
+            }
+            Purpose::Redo(op) => {
+                let done = outcome
+                    .record
+                    .clone()
+                    .and_then(Op::from_record)
+                    .filter(|_| outcome.success && !outcome.cancelled);
+                let ok = done.is_some();
+                self.ops.history.finish_redo(op, done);
+                if ok {
+                    self.toast(
+                        ctx,
+                        strings.toast_redone(&info.description),
+                        ToastKind::Success,
+                        None,
+                    );
+                } else {
+                    self.toast(
+                        ctx,
+                        strings.toast_failed(&strings.redoing(&info.description), &summary),
+                        ToastKind::Error,
+                        None,
+                    );
+                }
+            }
+        }
+        let mut folders = info.folders;
+        folders.extend(
+            outcome
+                .affected_paths
+                .iter()
+                .filter_map(|p| p.parent().map(Path::to_path_buf)),
+        );
+        self.refresh_folders(ctx, &folders);
+        let snapshot = self
+            .ops
+            .manager
+            .as_ref()
+            .and_then(|m| m.snapshots().into_iter().find(|s| s.id == job));
+        let (files, percent) =
+            snapshot.map_or((0, 100.0), |s| (s.progress.total_files, s.progress.percent));
+        self.schedule_removal(
+            job,
+            files,
+            if outcome.success {
+                100.0f64.max(percent)
+            } else {
+                percent
+            },
+        );
+    }
+    fn schedule_removal(&mut self, job: JobId, files: usize, percent: f64) {
+        let delay = oriel_ops::jobs::auto_remove_delay(files, percent);
+        self.ops.removals.push((job, Instant::now() + delay));
+    }
+    /// Refresh the folders an operation touched right away (the watcher would do
+    /// it after its debounce): current folder, open Miller columns, expanded tree.
+    pub(crate) fn refresh_folders(&mut self, ctx: &mut PaneContext<'_>, folders: &[PathBuf]) {
+        if self.location != special::Location::Folder {
+            if self.location == special::Location::RecycleBin {
+                self.reload_bin(ctx);
+            }
+            return;
+        }
+        let current = self.navigation.current.clone();
+        if folders.iter().any(|f| same_path(f, &current)) {
+            if self.navigation.loading.is_some() {
+                self.watch.pending = true;
+            } else {
+                self.request_refresh(ctx, false);
+            }
+        }
+        let extra: Vec<PathBuf> = self.watch.extra.keys().cloned().collect();
+        for path in extra {
+            if !folders.iter().any(|f| same_path(f, &path)) {
+                continue;
+            }
+            if self.in_miller() {
+                self.views.miller.refresh_column(&path);
+                self.miller.work.invalidate_counts();
+            } else if self.model.tree.is_expanded(&path) {
+                self.reload_tree_folder(ctx, path);
+            }
+        }
+        ctx.changed(true);
+    }
+    /// Panel rows from the manager's snapshots (visible jobs only).
+    fn sync_panel(&mut self) {
+        let Some(manager) = &self.ops.manager else {
+            self.ops.panel.rows.clear();
+            return;
+        };
+        let strings = self.model.strings;
+        let rows: Vec<progress::Row> = manager
+            .snapshots()
+            .into_iter()
+            .filter(|s| s.visible)
+            .map(|s| {
+                let p = &s.progress;
+                progress::Row {
+                    id: s.id,
+                    description: s.description.clone(),
+                    status: s.status,
+                    percent: p.percent,
+                    current: p
+                        .current_file
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    index: p.index,
+                    total: p.total_files,
+                    speed: if s.status == Status::Running {
+                        crate::strings::speed(p.speed_bps)
+                    } else {
+                        String::new()
+                    },
+                    remaining: if s.status == Status::Running {
+                        p.remaining
+                            .map(|r| strings.remaining(r.as_secs_f64()))
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    },
+                    pausable: s.pausable,
+                    indeterminate: s.indeterminate,
+                }
+            })
+            .collect();
+        self.ops.panel.rows = rows;
+        self.ops.panel.clamp_scroll();
+    }
+    pub(crate) fn schedule_feedback(&mut self, ctx: &mut PaneContext<'_>) {
+        let now = Instant::now();
+        let mut next = self.ops.toast.tick(now);
+        if self.ops.panel.animating() {
+            self.ops.phase_start.get_or_insert(now);
+            next = Some(next.map_or(16, |n| n.min(16)));
+        } else {
+            self.ops.phase_start = None;
+        }
+        if let Some(due) = self.ops.removals.iter().map(|(_, t)| *t).min() {
+            let ms = (due.saturating_duration_since(now).as_millis() as u32).max(1);
+            next = Some(next.map_or(ms, |n| n.min(ms)));
+        }
+        match next {
+            Some(ms) => {
+                platform::set_timer(ctx.hwnd, TIMER_FEEDBACK, ms.max(10));
+                self.ops.timer = true;
+            }
+            None if self.ops.timer => {
+                platform::kill_timer(ctx.hwnd, TIMER_FEEDBACK);
+                self.ops.timer = false;
+            }
+            None => {}
+        }
+    }
+    /// Timer 19: toast animation / deadline, indeterminate bars, row removal.
+    pub(crate) fn feedback_tick(&mut self, ctx: &mut PaneContext<'_>) {
+        let now = Instant::now();
+        let due: Vec<JobId> = self
+            .ops
+            .removals
+            .iter()
+            .filter(|(_, t)| *t <= now)
+            .map(|(j, _)| *j)
+            .collect();
+        if !due.is_empty() {
+            self.ops.removals.retain(|(_, t)| *t > now);
+            if let Some(m) = &self.ops.manager {
+                for job in due {
+                    m.remove(job);
+                }
+            }
+            self.sync_panel();
+        }
+        self.schedule_feedback(ctx);
+        ctx.changed(true);
+    }
+    pub(crate) fn prepare_overlays(&mut self, ctx: &mut PaneContext<'_>) {
+        let Some(text) = ctx.text.as_ref() else {
+            return;
+        };
+        let strings = self.model.strings;
+        let mut result = self.ops.toast.prepare(text);
+        if result.is_ok() && self.ops.panel.visible() {
+            result = self.ops.panel.prepare(text, strings);
+        }
+        if result.is_ok() {
+            if let Some(d) = &mut self.ops.dialog {
+                result = d.prepare(text, strings);
+            }
+        }
+        if let Err(e) = result {
+            error(ctx.diag, &format!("feedback text layout: {e}"));
+        }
+    }
+    pub(crate) fn layout_overlays(&mut self, content: [f32; 4], client: [f32; 4]) {
+        self.ops.toast.area = content;
+        self.ops.panel.area = content;
+        self.ops.panel.clamp_scroll();
+        self.ops.client = client;
+        if let Some(d) = &mut self.ops.dialog {
+            d.area = client;
+        }
+    }
+    pub(crate) fn draw_overlays(&self, frame: &Frame<'_>) {
+        let phase = self
+            .ops
+            .phase_start
+            .map_or(0.0, |t| (t.elapsed().as_secs_f32() / 1.4).fract());
+        self.ops.panel.draw(frame, phase);
+        self.ops.toast.draw(frame, Instant::now());
+        if let Some(d) = &self.ops.dialog {
+            d.draw(frame, self.ops.client);
+        }
+    }
+    /// Pointer / key routing while overlays are up. `Some(capture)` = consumed.
+    pub(crate) fn overlay_pointer_down(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        point: POINT,
+    ) -> Option<bool> {
+        let scale = ctx.g.dpi().max(96.0) / 96.0;
+        let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
+        if let Some(d) = &mut self.ops.dialog {
+            d.pressed = d.hit(x, y);
+            d.keyboard = false;
+            ctx.changed(true);
+            return Some(true);
+        }
+        let hit = self.ops.panel.hit(x, y)?;
+        self.ops.panel.pressed = Some(hit);
+        ctx.changed(true);
+        Some(true)
+    }
+    pub(crate) fn overlay_pointer_up(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
+        let scale = ctx.g.dpi().max(96.0) / 96.0;
+        let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
+        if let Some(d) = &mut self.ops.dialog {
+            let pressed = d.pressed.take();
+            if let Some(c) = pressed.filter(|c| d.hit(x, y) == Some(*c)) {
+                if let Some(outcome) = d.activate(c) {
+                    self.dialog_outcome(ctx, outcome);
+                }
+            }
+            ctx.changed(true);
+            return true;
+        }
+        let Some(pressed) = self.ops.panel.pressed.take() else {
+            return false;
+        };
+        if self.ops.panel.hit(x, y) == Some(pressed) {
+            if let Some(m) = &self.ops.manager {
+                match pressed {
+                    progress::Hit::CancelAll => m.cancel_all(),
+                    progress::Hit::Cancel(job) => m.cancel(job),
+                    progress::Hit::Pause(job) => {
+                        if m.snapshots()
+                            .iter()
+                            .any(|s| s.id == job && s.status == Status::Paused)
+                        {
+                            m.resume(job)
+                        } else {
+                            m.pause(job)
+                        }
+                    }
+                    progress::Hit::Card => {}
+                }
+            }
+            self.sync_panel();
+        }
+        ctx.changed(true);
+        true
+    }
+    /// Hover over the panel / dialog; true when the pointer is over an overlay.
+    pub(crate) fn overlay_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
+        let scale = ctx.g.dpi().max(96.0) / 96.0;
+        let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
+        if let Some(d) = &mut self.ops.dialog {
+            let hover = d.hit(x, y);
+            if hover != d.hover {
+                d.hover = hover;
+                ctx.changed(true);
+            }
+            return true;
+        }
+        let hit = self.ops.panel.hit(x, y);
+        if hit != self.ops.panel.hover {
+            self.ops.panel.hover = hit;
+            ctx.changed(true);
+        }
+        hit.is_some()
+    }
+    pub(crate) fn overlay_wheel(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        point: Option<POINT>,
+        delta: i16,
+    ) -> bool {
+        if self.ops.dialog.is_some() {
+            return true;
+        }
+        let scale = ctx.g.dpi().max(96.0) / 96.0;
+        let over = point.is_some_and(|p| {
+            self.ops
+                .panel
+                .hit(p.x as f32 / scale, p.y as f32 / scale)
+                .is_some()
+        });
+        if over {
+            self.ops.panel.wheel(delta as f32 / 120.0 * 48.0);
+            ctx.changed(true);
+        }
+        over
+    }
+    /// Keys while the conflict dialog is open: everything stays inside it.
+    pub(crate) fn overlay_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
+        let Some(d) = &mut self.ops.dialog else {
+            return false;
+        };
+        let key = match chord.vk {
+            9 => Some(dialog::Key::Tab { back: chord.shift }),
+            38 => Some(dialog::Key::Up),
+            40 => Some(dialog::Key::Down),
+            32 => Some(dialog::Key::Space),
+            13 => Some(dialog::Key::Enter),
+            27 => Some(dialog::Key::Esc),
+            _ => None,
+        };
+        if let Some(outcome) = key.and_then(|k| d.key(k)) {
+            self.dialog_outcome(ctx, outcome);
+        }
+        ctx.changed(true);
+        true
+    }
+    pub(crate) fn overlay_modal(&self) -> bool {
+        self.ops.dialog.is_some()
+    }
+}
+
+#[cfg(not(feature = "release"))]
+impl Pane {
+    /// Dev smoke hook `ops=<step>+<step>…` (one step every 1.5 s, after startup):
+    /// `copy:SRC,SRC>DEST`, `move:…`, `recycle:SRC,…`, `delete:SRC,…` (permanent),
+    /// `newfolder:PARENT`, `undo`, `redo`, `answer:<replace|keep|skip>[!all]`,
+    /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job). Every path must lie under `D:\codex\` — anything
+    /// else is ignored, so a typo can never touch user data.
+    pub(crate) fn test_ops_tick(&mut self, ctx: &mut PaneContext<'_>) {
+        let step = self.test_hook.as_mut().and_then(|h| {
+            if h.ops.is_empty() {
+                None
+            } else {
+                Some(h.ops.remove(0))
+            }
+        });
+        let Some(step) = step else {
+            platform::kill_timer(ctx.hwnd, TIMER_TEST_OPS);
+            return;
+        };
+        record(ctx.diag, "test_ops_step", &[("step", &step)]);
+        let safe = |p: &str| {
+            let p = p.trim();
+            p.len() > 9 && p[..9].eq_ignore_ascii_case(r"D:\codex\") && !p.contains("..")
+        };
+        let paths = |s: &str| -> Option<Vec<PathBuf>> {
+            let v: Vec<PathBuf> = s
+                .split(',')
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .collect();
+            (!v.is_empty() && v.iter().all(|p| safe(&p.to_string_lossy()))).then_some(v)
+        };
+        let (verb, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
+        let spec = match verb {
+            "copy" | "move" => rest.split_once('>').and_then(|(s, d)| {
+                let sources = paths(s)?;
+                safe(d).then(|| {
+                    let dest = PathBuf::from(d.trim());
+                    if verb == "copy" {
+                        JobSpec::Copy { sources, dest }
+                    } else {
+                        JobSpec::Move { sources, dest }
+                    }
+                })
+            }),
+            "recycle" | "delete" => paths(rest).map(|paths| JobSpec::Delete {
+                paths,
+                recycle: verb == "recycle",
+            }),
+            "newfolder" => safe(rest).then(|| JobSpec::NewFolder {
+                parent: rest.trim().into(),
+                base_name: if self.model.strings.zh() {
+                    "新建文件夹".into()
+                } else {
+                    "New folder".into()
+                },
+            }),
+            "pauseall" => {
+                if let Some(m) = &self.ops.manager {
+                    for snapshot in m.snapshots() {
+                        m.pause(snapshot.id);
+                    }
+                }
+                self.sync_panel();
+                None
+            }
+            "cancelall" => {
+                if let Some(m) = &self.ops.manager {
+                    m.cancel_all();
+                }
+                None
+            }
+            "undo" => {
+                self.undo(ctx);
+                None
+            }
+            "redo" => {
+                self.redo(ctx);
+                None
+            }
+            "answer" | "cancel" => {
+                let all = rest.ends_with("!all");
+                let resolution = match rest.trim_end_matches("!all") {
+                    "replace" => oriel_ops::planner::Resolution::Replace,
+                    "skip" => oriel_ops::planner::Resolution::Skip,
+                    _ => oriel_ops::planner::Resolution::KeepBoth,
+                };
+                if let Some(d) = &mut self.ops.dialog {
+                    d.choice = resolution;
+                    d.apply_all = all;
+                    let outcome = if verb == "cancel" {
+                        d.activate(dialog::Control::Cancel)
+                    } else {
+                        d.activate(dialog::Control::Ok)
+                    };
+                    if let Some(o) = outcome {
+                        self.dialog_outcome(ctx, o);
+                    }
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some(spec) = spec {
+            self.start_job(ctx, spec);
+        }
+        ctx.changed(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::strings::ZH;
+    use oriel_ops::{action_log::LogEntry, jobs::OpError};
+    fn outcome(success: bool, cancelled: bool, errors: usize) -> Outcome {
+        Outcome {
+            success,
+            affected_paths: vec![],
+            errors: (0..errors)
+                .map(|_| OpError::new(5, "x", "denied"))
+                .collect(),
+            error_summary: None,
+            cancelled,
+            record: None,
+            undo_remaining: None,
+            log: LogEntry {
+                timestamp: oriel_ops::action_log::Timestamp::now(),
+                operation: "Copy".into(),
+                sources: vec![],
+                destination: None,
+                success,
+                error: None,
+                description: String::new(),
+                item_count: 0,
+            },
+        }
+    }
+    #[test]
+    fn finished_jobs_map_to_neutral_partial_failed_and_done() {
+        assert_eq!(classify(&outcome(false, true, 0)), Finish::Cancelled);
+        assert_eq!(
+            classify(&outcome(true, true, 0)),
+            Finish::Cancelled,
+            "a cancel is never red"
+        );
+        assert_eq!(classify(&outcome(true, false, 2)), Finish::Partial);
+        assert_eq!(classify(&outcome(false, false, 1)), Finish::Failed);
+        assert_eq!(classify(&outcome(true, false, 0)), Finish::Done);
+    }
+    #[test]
+    fn descriptions_and_refresh_folders_per_spec() {
+        let copy = JobSpec::Copy {
+            sources: vec![PathBuf::from(r"D:\s\a.txt"), PathBuf::from(r"D:\s\b.txt")],
+            dest: PathBuf::from(r"D:\d"),
+        };
+        assert_eq!(describe(&copy, &ZH), "复制 2 个项目");
+        assert_eq!(folders_of(&copy), vec![PathBuf::from(r"D:\d")]);
+        let moved = JobSpec::Move {
+            sources: vec![PathBuf::from(r"D:\s\a.txt")],
+            dest: PathBuf::from(r"D:\d"),
+        };
+        assert_eq!(describe(&moved, &ZH), "移动 a.txt");
+        assert_eq!(
+            folders_of(&moved),
+            vec![PathBuf::from(r"D:\d"), PathBuf::from(r"D:\s")]
+        );
+        let undo = JobSpec::Undo(Box::new(oriel_ops::jobs::Record {
+            spec: Box::new(moved),
+            changes: vec![],
+            answers: vec![],
+        }));
+        assert_eq!(
+            describe(&undo, &ZH),
+            "移动 a.txt",
+            "undo texts wrap the original"
+        );
+        assert_eq!(
+            folders_of(&undo),
+            vec![PathBuf::from(r"D:\d"), PathBuf::from(r"D:\s")]
+        );
+        let delete = JobSpec::Delete {
+            paths: vec![PathBuf::from(r"D:\s\a.txt")],
+            recycle: false,
+        };
+        assert_eq!(describe(&delete, &ZH), "永久删除 a.txt");
+        assert!(same_path(Path::new(r"D:\S\"), Path::new(r"d:\s")));
+    }
+}

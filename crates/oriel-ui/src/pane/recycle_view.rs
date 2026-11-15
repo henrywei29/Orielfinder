@@ -273,12 +273,17 @@ impl Pane {
                     reload = true;
                 }
                 BinEvent::Emptied(result) => {
-                    self.bin.notice = result.is_ok();
-                    self.bin.message = Some(strings.bin_emptied(match result {
+                    let kind = if result.is_ok() {
+                        super::toast::ToastKind::Success
+                    } else {
+                        super::toast::ToastKind::Error
+                    };
+                    let text = strings.bin_emptied(match result {
                         Ok(()) => None,
                         Err(BinError::Failed(code) | BinError::Unavailable(code)) => Some(code),
                         Err(_) => Some(-1),
-                    }));
+                    });
+                    self.toast(ctx, text, kind, None);
                     reload = true;
                 }
                 BinEvent::Totals(result) => self.bin.totals = result.ok(),
@@ -321,12 +326,17 @@ impl Pane {
                 Err(_) => failed.push(name),
             }
         }
-        self.bin.notice = failed.is_empty();
-        self.bin.message = Some(if restore {
+        let text = if restore {
             strings.bin_restored(ok, &failed)
         } else {
             strings.bin_deleted(ok, &failed)
-        });
+        };
+        let kind = if failed.is_empty() {
+            super::toast::ToastKind::Success
+        } else {
+            super::toast::ToastKind::Error
+        };
+        self.toast(ctx, text, kind, None);
         record(
             ctx.diag,
             "recycle_mutation",

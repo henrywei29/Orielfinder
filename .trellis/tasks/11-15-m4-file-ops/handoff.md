@@ -10,8 +10,8 @@
 
 | Step | Status |
 |---|---|
-| M4.1 ops core (oriel-ops + oriel-shell backends) | done, uncommitted: round 1 Codex (before Codex was turned off), review + 10 fixes by Claude; check.ps1 ×2 green 513/1; real-bin smoke passed; `m4.1-notes.md`; waits for commit approval |
-| M4.2 feedback UI (toast, progress panel, dialogs, undo/redo) | pending |
+| M4.1 ops core (oriel-ops + oriel-shell backends) | done, uncommitted: round 1 Codex (before Codex was turned off), review + 10 fixes by Claude; check.ps1 ×2 green 513/1; real-bin smoke passed; `m4.1-notes.md`; **committed `1578c27`** (user: "提交") |
+| M4.2 feedback UI (toast, progress panel, dialogs, undo/redo) | done, uncommitted, written by Claude; check.ps1 ×2 green 526/1, 0 warnings; real-app smoke + paired perf ok; `m4.2-notes.md`; manual check `D:\codex\m4-manual42\demo.cmd` passed (user: "除了这个都OK了" → "没有问题了"); waits for commit approval |
 | M4.3 edit commands + clipboard | pending |
 | M4.4 batch rename dialog | pending |
 | M4.5 context menus + ShellNew + terminal | pending |
@@ -40,3 +40,9 @@
   files; folder attributes via `CreateDirectoryExW`; read-only sources; one-batch undo of created items; intermittent
   test replaced. check.ps1 ×2: 513 passed / 1 ignored, 0 warnings. Real-bin smoke passed (own items only; 2 leftovers of
   the failing first run removed by `--cleanup`). Notes: `m4.1-notes.md`.
+- 2026-11-15 Claude: M4.1 committed `1578c27` on the user's "提交" (33 files by explicit path; `oriel-shell/tests/thumbs.rs` line-ending-only, not staged). Starting M4.2 (Claude writes).
+- 2026-11-15 Claude: M4.2 done (toast, progress panel, conflict dialog, undo/redo, Miller + bin toasts). Smoke found
+  redo re-asking conflicts → `Record.answers`. Dev builds for smoke/perf go to `build\m42-target` (the default target
+  exe is locked by the app opened for the user, PID 68312). Bin items recycled by the smoke removed with
+  `fileops-smoke --cleanup-root D:\codex\m4-smoke42` (6 own items).
+- 2026-11-15 Claude: user's manual check of M4.2 passed (Tab cycles inside the dialog as designed; "没有问题了").

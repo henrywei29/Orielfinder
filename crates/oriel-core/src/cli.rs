@@ -28,6 +28,9 @@ pub struct TestHook {
     /// action (delete shows the confirmation). Dev smoke of the real bin with the
     /// session's own test files; never touches any other item.
     pub bin_act: Option<String>,
+    /// `ops=<step>+<step>…`: M4 file-operation smoke steps (paths under `D:\codex\`
+    /// only; see `pane::ops::test_ops_tick`), one every 1.5 s after startup.
+    pub ops: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -103,6 +106,8 @@ impl Cli {
                             hook.action_log = true;
                         } else if action == "home" {
                             hook.home = true;
+                        } else if let Some(steps) = action.strip_prefix("ops=") {
+                            hook.ops = steps.split('+').map(str::to_owned).collect();
                         } else if let Some(spec) = action.strip_prefix("bin_act=") {
                             hook.bin_act = Some(spec.into());
                         } else if let Some(n) = action.strip_prefix("bin_fake=") {

@@ -21,6 +21,11 @@ impl TextLayout {
     pub fn bounds(&self) -> [f32; 4] {
         self.bounds
     }
+    /// Centre the text horizontally inside the layout box (button captions).
+    pub fn center(&self) -> Result<()> {
+        // SAFETY: UI-thread layout owned by this value; alignment only.
+        unsafe { self.raw.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER) }
+    }
     fn new(raw: IDWriteTextLayout, m: DWRITE_TEXT_METRICS, height: f32) -> Self {
         Self {
             raw,
@@ -35,6 +40,8 @@ pub struct TextEngine {
     formats: [IDWriteTextFormat; 5],
     ellipsis: IDWriteInlineObject,
     icon: [std::cell::OnceCell<IDWriteTextFormat>; 3],
+    /// Semibold formats created on first use (dialog title 15, strong 13).
+    strong: [std::cell::OnceCell<IDWriteTextFormat>; 2],
 }
 #[derive(Clone, Copy)]
 pub enum TextStyle {
@@ -46,6 +53,10 @@ pub enum TextStyle {
     Icon,
     EmptyIcon,
     ErrorIcon,
+    /// Semibold 15 DIP (dialog titles); created lazily.
+    Title,
+    /// Semibold 13 DIP (dialog paths, progress descriptions); created lazily.
+    Strong,
 }
 impl TextEngine {
     pub fn new() -> Result<Self> {
@@ -99,6 +110,7 @@ impl TextEngine {
                 formats,
                 ellipsis,
                 icon: std::array::from_fn(|_| std::cell::OnceCell::new()),
+                strong: std::array::from_fn(|_| std::cell::OnceCell::new()),
             })
         }
     }
@@ -128,6 +140,8 @@ impl TextEngine {
             TextStyle::Icon | TextStyle::EmptyIcon | TextStyle::ErrorIcon
         ) {
             self.icon_format(style as usize - TextStyle::Icon as usize)?
+        } else if matches!(style, TextStyle::Title | TextStyle::Strong) {
+            self.strong_format(usize::from(matches!(style, TextStyle::Strong)))?
         } else {
             // Every non-icon style is an index into the fixed ordinary formats.
             &self.formats[style as usize]
@@ -277,6 +291,29 @@ impl TextEngine {
     }
 
     /// Invoked only by the navigation glyphs after the software first frame.
+    fn strong_format(&self, slot: usize) -> Result<&IDWriteTextFormat> {
+        if let Some(format) = self.strong[slot].get() {
+            return Ok(format);
+        }
+        // SAFETY: format owned by this UI-thread engine; created once per slot.
+        unsafe {
+            let format = self.factory.CreateTextFormat(
+                w!("Segoe UI"),
+                None::<&IDWriteFontCollection>,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                if slot == 0 { 15.0 } else { 13.0 },
+                w!(""),
+            )?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let _ = self.strong[slot].set(format);
+        }
+        self.strong[slot]
+            .get()
+            .ok_or_else(|| Error::from_hresult(windows::Win32::Foundation::E_FAIL))
+    }
     fn icon_format(&self, slot: usize) -> Result<&IDWriteTextFormat> {
         if let Some(format) = self.icon[slot].get() {
             return Ok(format);

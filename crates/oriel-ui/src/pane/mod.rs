@@ -4,6 +4,7 @@ pub mod bench;
 pub mod breadcrumb;
 pub mod browse;
 mod client;
+pub(crate) mod dialog;
 pub mod double_click;
 pub mod filter;
 pub(crate) mod filter_bar;
@@ -23,6 +24,8 @@ pub mod model;
 pub(crate) mod nav_bench;
 pub(crate) mod navigate;
 pub mod navigation;
+pub(crate) mod ops;
+pub(crate) mod progress;
 pub mod recycle_page;
 pub(crate) mod recycle_view;
 pub mod rename;
@@ -35,6 +38,7 @@ pub mod status;
 pub(crate) mod thumb_bench;
 pub mod thumbs;
 pub(crate) mod thumbs_service;
+pub(crate) mod toast;
 pub mod tree;
 pub(crate) mod tree_load;
 pub mod typeahead;
@@ -110,6 +114,8 @@ pub(crate) struct Pane {
     pub(crate) sizes: sizes::Sizes,
     pub(crate) filter_bar: filter_bar::FilterBar,
     pub(crate) rename: rename::State,
+    /// File-operation runtime (jobs, undo / redo, toasts, progress, dialogs; M4).
+    pub(crate) ops: ops::Ops,
     /// Action Log special page drawn over the content + status area.
     pub(crate) log_page: log_page::LogPage,
     pub(crate) tree_loads: tree_load::TreeLoads,
@@ -234,6 +240,7 @@ impl Pane {
             sizes: sizes::Sizes::new(window_slot.clone()),
             filter_bar: Default::default(),
             rename: rename::State::new(action_log_path, window_slot.clone()),
+            ops: ops::Ops::new(window_slot.clone(), settings),
             log_page: Default::default(),
             tree_loads: tree_load::TreeLoads::new(window_slot.clone()),
             thumbs: thumbs_service::Thumbs::new(window_slot),
@@ -285,6 +292,22 @@ impl Pane {
             ];
             self.log_page.clamp_scroll();
         }
+        if let (Some(c), Some(s)) = (
+            ctx.ui.rects.get(ctx.ui.content),
+            ctx.ui.rects.get(ctx.ui.status),
+        ) {
+            let scale = ctx.g.dpi().max(96.0) / 96.0;
+            let content = [
+                c.left as f32 / scale,
+                c.top as f32 / scale,
+                c.right as f32 / scale,
+                c.bottom as f32 / scale,
+            ];
+            self.layout_overlays(
+                content,
+                [0.0, 0.0, s.right as f32 / scale, s.bottom as f32 / scale],
+            );
+        }
         if let Some(r) = ctx.ui.rects.get(ctx.ui.status) {
             self.status.layout(
                 [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32],
@@ -294,6 +317,11 @@ impl Pane {
         self.rename_relayout(ctx);
     }
     pub(crate) fn draw(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
+        self.draw_main(frame, ui, client);
+        // Progress panel, toast and modal dialogs sit above every page.
+        self.draw_overlays(frame);
+    }
+    fn draw_main(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
         self.prepare_fallback_icons(frame);
         let editing = ui.input.focused == Some(ui.path);
         let list_focus =
@@ -388,6 +416,7 @@ impl Pane {
             .collect()
     }
     pub(crate) fn shutdown(&mut self, ctx: &mut PaneContext<'_>) {
+        self.ops.shutdown();
         self.clear_home_hover(ctx);
         self.home.shutdown();
         self.shutdown_bin(ctx.hwnd);

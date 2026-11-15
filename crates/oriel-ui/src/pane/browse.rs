@@ -382,6 +382,9 @@ impl Pane {
         ctrl: bool,
         point: Option<POINT>,
     ) {
+        if self.overlay_wheel(ctx, point, delta) {
+            return;
+        }
         self.finish_rename(ctx, false, false);
         if self.menu.is_open() {
             self.menu.close();

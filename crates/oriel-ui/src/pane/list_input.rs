@@ -5,6 +5,9 @@ use crate::window::platform::equal_prefix;
 
 impl Pane {
     pub(crate) fn browse_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
+        if self.overlay_key(ctx, chord) {
+            return true;
+        }
         if self.menu.is_open() && self.menu_key(ctx, chord) {
             return true;
         }
@@ -133,6 +136,9 @@ impl Pane {
         starting
     }
     pub(crate) fn list_character(&mut self, ctx: &mut PaneContext<'_>, unit: usize) -> bool {
+        if self.overlay_modal() {
+            return true;
+        }
         if self.log_page.open || self.location != special::Location::Folder {
             // No type-ahead on the Action Log page.
             return ctx.ui.input.focused == Some(ctx.ui.content);

@@ -151,6 +151,8 @@ impl Demo {
             ("Alt+Right", Command::Forward),
             ("F5", Command::Refresh),
             ("F2", Command::Rename),
+            ("Ctrl+Z", Command::Undo),
+            ("Ctrl+Y", Command::Redo),
             ("Tab", Command::Tab(false)),
             ("Shift+Tab", Command::Tab(true)),
             ("F6", Command::CycleRegion(false)),

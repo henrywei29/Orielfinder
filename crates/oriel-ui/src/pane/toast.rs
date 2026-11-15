@@ -1,0 +1,287 @@
+//! Toast overlay (02 §11.2, 12 A5 / A6): bottom-centre of the content area, one
+//! at a time (a new toast replaces the text and animates from the current state),
+//! not hit-testable. Pure timing with an injected clock; the pane drives frames
+//! with `TIMER_FEEDBACK` only while something is visible.
+use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    /// ✓ in the accent colour.
+    Success,
+    /// Neutral notice (cancelled, nothing to undo): ⓘ in the secondary colour.
+    Info,
+    /// ✕ in `#EB5757`, 5000 ms by default.
+    Error,
+}
+impl ToastKind {
+    pub fn default_duration(self) -> Duration {
+        Duration::from_millis(if self == Self::Error { 5000 } else { 3000 })
+    }
+    fn glyph(self) -> u16 {
+        match self {
+            Self::Success => 0xE73E,
+            Self::Info => 0xE946,
+            Self::Error => 0xE783,
+        }
+    }
+}
+pub const ERROR_COLOR: u32 = 0xEB5757;
+const SHOW_MS: f32 = 200.0;
+const HIDE_MS: f32 = 300.0;
+/// Hidden state of A5 / A6: transparent, 20 DIP below its resting place.
+const HIDDEN: (f32, f32) = (0.0, 20.0);
+const MAX_TEXT_W: f32 = 500.0;
+const FRAME_MS: u32 = 16;
+
+#[derive(Clone, Copy, Debug)]
+struct Anim {
+    from: (f32, f32),
+    to: (f32, f32),
+    start: Instant,
+    ms: f32,
+    ease_out: bool,
+}
+impl Anim {
+    fn value(&self, now: Instant) -> (f32, f32) {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32() * 1000.0 / self.ms)
+            .clamp(0.0, 1.0);
+        // Cubic ease-out (show) / ease-in (hide), as the legacy CubicEase.
+        let k = if self.ease_out {
+            1.0 - (1.0 - t).powi(3)
+        } else {
+            t.powi(3)
+        };
+        (
+            self.from.0 + (self.to.0 - self.from.0) * k,
+            self.from.1 + (self.to.1 - self.from.1) * k,
+        )
+    }
+    fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start).as_secs_f32() * 1000.0 >= self.ms
+    }
+}
+
+#[derive(Default)]
+pub struct Toast {
+    text: String,
+    kind: Option<ToastKind>,
+    anim: Option<Anim>,
+    hide_at: Option<Instant>,
+    hiding: bool,
+    /// Content area (DIP) the toast centres in.
+    pub area: [f32; 4],
+    layout: Option<(String, TextLayout, TextLayout)>,
+}
+impl Toast {
+    pub fn show(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        duration: Duration,
+        now: Instant,
+    ) {
+        let from = self.visual(now).unwrap_or(HIDDEN);
+        self.text = text.into();
+        self.kind = Some(kind);
+        self.hiding = false;
+        self.anim = Some(Anim {
+            from,
+            to: (1.0, 0.0),
+            start: now,
+            ms: SHOW_MS,
+            ease_out: true,
+        });
+        self.hide_at = Some(now + duration);
+    }
+    #[cfg(test)]
+    pub fn text(&self) -> Option<(&str, ToastKind)> {
+        self.kind.map(|k| (self.text.as_str(), k))
+    }
+    /// Opacity and downward offset (DIP) at `now`; `None` when nothing is shown.
+    pub fn visual(&self, now: Instant) -> Option<(f32, f32)> {
+        self.kind?;
+        Some(self.anim.map_or((1.0, 0.0), |a| a.value(now)))
+    }
+    /// Advances the state machine; returns when the next tick is needed
+    /// (`None` = idle, no timer). Starts the hide animation at the deadline.
+    pub fn tick(&mut self, now: Instant) -> Option<u32> {
+        self.kind?;
+        if !self.hiding && self.hide_at.is_some_and(|t| now >= t) {
+            let from = self.visual(now).unwrap_or((1.0, 0.0));
+            self.hiding = true;
+            self.anim = Some(Anim {
+                from,
+                to: HIDDEN,
+                start: now,
+                ms: HIDE_MS,
+                ease_out: false,
+            });
+        }
+        if let Some(a) = self.anim {
+            if !a.done(now) {
+                return Some(FRAME_MS);
+            }
+            if self.hiding {
+                self.clear();
+                return None;
+            }
+            self.anim = None;
+        }
+        self.hide_at
+            .map(|t| (t.saturating_duration_since(now).as_millis() as u32).clamp(1, u32::MAX / 2))
+    }
+    pub fn clear(&mut self) {
+        self.kind = None;
+        self.anim = None;
+        self.hide_at = None;
+        self.hiding = false;
+    }
+    pub fn prepare(&mut self, engine: &TextEngine) -> windows::core::Result<()> {
+        let Some(kind) = self.kind else {
+            self.layout = None;
+            return Ok(());
+        };
+        let key = format!("{}\u{1}{:?}", self.text, kind);
+        if self.layout.as_ref().is_some_and(|(k, _, _)| *k == key) {
+            return Ok(());
+        }
+        let wide: Vec<u16> = self.text.encode_utf16().collect();
+        let text = engine.layout_wrapped(&wide, MAX_TEXT_W, 18.0 * 6.0, 13.0, 6, false)?;
+        let icon = engine.layout_sized(
+            &[kind.glyph()],
+            20.0,
+            20.0,
+            TextStyle::Icon,
+            false,
+            Some(14.0),
+        )?;
+        self.layout = Some((key, text, icon));
+        Ok(())
+    }
+    /// Card rectangle (DIP) at rest, for tests and drawing.
+    pub fn rect(&self, text: [f32; 2]) -> [f32; 4] {
+        let w = 16.0 + 14.0 + 8.0 + text[0].min(MAX_TEXT_W) + 16.0;
+        let h = text[1].max(18.0) + 20.0;
+        let cx = (self.area[0] + self.area[2]) / 2.0;
+        let bottom = self.area[3] - 16.0;
+        [cx - w / 2.0, bottom - h, cx + w / 2.0, bottom]
+    }
+    pub fn draw(&self, frame: &Frame<'_>, now: Instant) {
+        let (Some((opacity, dy)), Some(kind), Some((_, text, icon))) =
+            (self.visual(now), self.kind, self.layout.as_ref())
+        else {
+            return;
+        };
+        if opacity <= 0.0 {
+            return;
+        }
+        let r = self.rect([text.width(), text.height()]);
+        let r = [r[0], r[1] + dy, r[2], r[3] + dy];
+        let contrast = crate::theme::marquee_highlight();
+        if contrast.is_none() {
+            frame.rounded_shadow(r, 8.0, 14.0, 0.22 * opacity);
+        }
+        frame.rounded_fill_alpha(r, 8.0, crate::theme::SURFACE, opacity);
+        frame.rounded_outline_alpha(
+            r,
+            8.0,
+            1.0,
+            if contrast.is_some() {
+                crate::theme::TEXT
+            } else {
+                crate::theme::BORDER
+            },
+            opacity,
+        );
+        let icon_color = match kind {
+            ToastKind::Success => contrast.unwrap_or(crate::theme::FOCUS),
+            ToastKind::Info => crate::theme::TEXT,
+            ToastKind::Error => ERROR_COLOR,
+        };
+        let top = r[1] + 10.0;
+        frame.text_layout(
+            icon,
+            [r[0] + 14.0, top - 1.0, r[0] + 34.0, top + 19.0],
+            icon_color,
+            opacity,
+        );
+        frame.text_layout(
+            text,
+            [r[0] + 38.0, top, r[2] - 16.0, r[3] - 10.0],
+            crate::theme::TEXT,
+            opacity,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn ms(base: Instant, n: u64) -> Instant {
+        base + Duration::from_millis(n)
+    }
+    #[test]
+    fn show_fades_in_then_waits_then_fades_out_and_clears() {
+        let t0 = Instant::now();
+        let mut t = Toast::default();
+        assert_eq!(t.visual(t0), None);
+        assert_eq!(t.tick(t0), None);
+        t.show("done", ToastKind::Success, Duration::from_millis(3000), t0);
+        assert_eq!(t.visual(t0), Some(HIDDEN));
+        let (o, y) = t.visual(ms(t0, 100)).unwrap();
+        assert!(o > 0.8 && o < 1.0 && y > 0.0 && y < 4.0, "{o} {y}");
+        assert_eq!(t.tick(ms(t0, 100)), Some(FRAME_MS));
+        // After the 200 ms show the next tick is the 3 s deadline.
+        assert_eq!(t.tick(ms(t0, 250)), Some(2750));
+        assert_eq!(t.visual(ms(t0, 250)), Some((1.0, 0.0)));
+        // Deadline: ease-in hide over 300 ms, then nothing.
+        assert_eq!(t.tick(ms(t0, 3000)), Some(FRAME_MS));
+        let (o, y) = t.visual(ms(t0, 3150)).unwrap();
+        assert!(o > 0.8 && y < 3.0, "ease-in starts slowly: {o} {y}");
+        assert_eq!(t.tick(ms(t0, 3301)), None);
+        assert_eq!(t.visual(ms(t0, 3301)), None);
+        assert!(t.text().is_none());
+    }
+    #[test]
+    fn a_new_toast_replaces_the_text_and_continues_from_the_current_state() {
+        let t0 = Instant::now();
+        let mut t = Toast::default();
+        t.show("first", ToastKind::Success, Duration::from_millis(3000), t0);
+        t.tick(ms(t0, 3000));
+        let mid = t.visual(ms(t0, 3200)).unwrap();
+        t.show(
+            "second",
+            ToastKind::Error,
+            ToastKind::Error.default_duration(),
+            ms(t0, 3200),
+        );
+        assert_eq!(t.text(), Some(("second", ToastKind::Error)));
+        // No jump: the new show animation starts where the hide was.
+        assert_eq!(t.visual(ms(t0, 3200)), Some(mid));
+        assert_eq!(t.tick(ms(t0, 3500)), Some(5000 - 300));
+    }
+    #[test]
+    fn durations_by_kind_and_layout_is_bottom_centre() {
+        assert_eq!(
+            ToastKind::Error.default_duration(),
+            Duration::from_millis(5000)
+        );
+        assert_eq!(
+            ToastKind::Success.default_duration(),
+            Duration::from_millis(3000)
+        );
+        let t = Toast {
+            area: [100.0, 50.0, 900.0, 650.0],
+            ..Default::default()
+        };
+        let r = t.rect([200.0, 18.0]);
+        assert_eq!(r[3], 634.0);
+        assert_eq!((r[0] + r[2]) / 2.0, 500.0);
+        assert_eq!(r[2] - r[0], 254.0);
+        // Long text is capped at 500 DIP.
+        let r = t.rect([900.0, 36.0]);
+        assert_eq!(r[2] - r[0], 554.0);
+        assert_eq!(r[3] - r[1], 56.0);
+    }
+}

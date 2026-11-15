@@ -927,6 +927,47 @@ impl Frame<'_> {
             self.brush.SetOpacity(1.0);
         }
     }
+    /// `rounded_fill` / `rounded_outline` with a uniform opacity (fading overlays
+    /// such as the toast); the shared brush is back at opacity 1 afterwards.
+    pub fn rounded_fill_alpha(&self, r: [f32; 4], radius: f32, color: u32, opacity: f32) {
+        self.rounded_fill_with(r, radius, color, opacity, None);
+    }
+    pub fn rounded_outline_alpha(
+        &self,
+        r: [f32; 4],
+        radius: f32,
+        width: f32,
+        color: u32,
+        opacity: f32,
+    ) {
+        self.rounded_fill_with(r, radius, color, opacity, Some(width));
+    }
+    fn rounded_fill_with(
+        &self,
+        r: [f32; 4],
+        radius: f32,
+        color: u32,
+        opacity: f32,
+        stroke: Option<f32>,
+    ) {
+        let rounded = D2D1_ROUNDED_RECT {
+            rect: rect(r),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: synchronous drawing on the frame's UI-thread-owned resources.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            self.brush.SetOpacity(opacity.clamp(0.0, 1.0));
+            match stroke {
+                Some(width) => self
+                    .dc
+                    .DrawRoundedRectangle(&rounded, self.brush, width, None),
+                None => self.dc.FillRoundedRectangle(&rounded, self.brush),
+            }
+            self.brush.SetOpacity(1.0);
+        }
+    }
     pub fn rounded_outline(&self, r: [f32; 4], radius: f32, width: f32, color: u32) {
         // SAFETY: synchronous drawing on the frame's UI-thread-owned resources.
         unsafe {
