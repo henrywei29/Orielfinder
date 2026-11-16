@@ -1,6 +1,7 @@
 //! File operations, undo records and the persistent action log.
 
 pub mod action_log;
+pub mod batch_rename;
 pub mod executor;
 pub mod history;
 pub mod jobs;

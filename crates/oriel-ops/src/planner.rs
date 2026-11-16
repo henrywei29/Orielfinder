@@ -80,6 +80,11 @@ pub fn plan(
     if matches!(spec, JobSpec::Undo(_)) {
         return Ok(p);
     }
+    if let JobSpec::BatchRename { items } = &spec {
+        // No walk: the executor checks each item itself (two-phase, i / n progress).
+        p.total_files = items.len();
+        return Ok(p);
+    }
     let mut reserved = HashSet::new();
     let sources = spec.sources();
     for source in &sources {

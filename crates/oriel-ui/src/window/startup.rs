@@ -180,6 +180,7 @@ fn run_window(
             edit: None,
             filter_edit: None,
             rename_edit: None,
+            batch_edits: Vec::new(),
             initial_path: initial_path.iter().copied().chain(Some(0)).collect(),
             pending_path: cli.folder.as_ref().map(|_| initial_path),
             pending_activate: false,

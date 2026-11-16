@@ -13,7 +13,6 @@ pub enum Op {
     BatchRename(Vec<RenameRecord>),
 }
 impl Op {
-    /// M4.4 owns batch rename's planner; its history shape is reserved here.
     pub fn record(&self) -> Option<crate::jobs::Record> {
         match self {
             Self::Rename(r) => Some(r.clone().into()),
@@ -24,7 +23,19 @@ impl Op {
             | Self::NewFile(r)
             | Self::Duplicate(r)
             | Self::Shortcut(r) => Some(r.clone()),
-            Self::BatchRename(_) => None,
+            Self::BatchRename(rows) => Some(crate::jobs::Record {
+                spec: Box::new(crate::jobs::JobSpec::BatchRename {
+                    items: rows
+                        .iter()
+                        .map(|r| crate::jobs::BatchItem {
+                            source: r.old_path.clone(),
+                            new_name: r.new_name().to_string_lossy().into_owned(),
+                        })
+                        .collect(),
+                }),
+                changes: vec![crate::jobs::Change::BatchRename(rows.clone())],
+                answers: vec![],
+            }),
         }
     }
     pub fn from_record(record: crate::jobs::Record) -> Option<Self> {
@@ -41,6 +52,15 @@ impl Op {
                     return None;
                 };
                 Self::Rename(r.clone())
+            }
+            "BatchRename" => {
+                let rows = record.changes.iter().find_map(|c| match c {
+                    crate::jobs::Change::BatchRename(rows) if !rows.is_empty() => {
+                        Some(rows.clone())
+                    }
+                    _ => None,
+                })?;
+                Self::BatchRename(rows)
             }
             _ => return None,
         })

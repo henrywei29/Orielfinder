@@ -34,7 +34,7 @@ enum Purpose {
     Undo(Op),
     Redo(Op),
 }
-struct Info {
+pub(crate) struct Info {
     purpose: Purpose,
     description: String,
     /// Folders to refresh afterwards (destination, sources' parents; captured at
@@ -42,15 +42,24 @@ struct Info {
     folders: Vec<PathBuf>,
 }
 
+/// `(dialog serial, fold_key of every name in the folder)` from the name reader.
+pub(crate) type FolderNames = (u64, std::collections::HashSet<String>);
 pub(crate) struct Ops {
     manager: Option<JobManager>,
-    window: Arc<AtomicIsize>,
+    pub(crate) window: Arc<AtomicIsize>,
     posted: Arc<AtomicBool>,
     pub history: History,
     jobs: HashMap<JobId, Info>,
     pub toast: Toast,
     pub panel: Panel,
     pub dialog: Option<ConflictDialog>,
+    /// Batch-rename dialog (M4.4); conflict questions queue while it is open.
+    pub batch: Option<super::batch::BatchDialog>,
+    pub(crate) batch_serial: u64,
+    pub(crate) batch_names: (
+        std::sync::mpsc::Sender<FolderNames>,
+        std::sync::mpsc::Receiver<FolderNames>,
+    ),
     queue: VecDeque<(JobId, Conflict, usize, usize)>,
     removals: Vec<(JobId, Instant)>,
     timer: bool,
@@ -73,6 +82,9 @@ impl Ops {
             toast: Toast::default(),
             panel: Panel::default(),
             dialog: None,
+            batch: None,
+            batch_serial: 0,
+            batch_names: std::sync::mpsc::channel(),
             queue: VecDeque::new(),
             removals: vec![],
             timer: false,
@@ -231,6 +243,7 @@ pub(crate) fn describe(spec: &JobSpec, strings: &crate::strings::Strings) -> Str
         ),
         JobSpec::Duplicate { paths, .. } => (OpKind::Duplicate, paths.clone()),
         JobSpec::Shortcut { targets, .. } => (OpKind::Shortcut, targets.clone()),
+        JobSpec::BatchRename { .. } => (OpKind::BatchRename, spec.sources()),
         JobSpec::Rename { source, new_name } => {
             return strings.op_description(
                 OpKind::Rename,
@@ -285,6 +298,7 @@ fn folders_of(spec: &JobSpec) -> Vec<PathBuf> {
             out.push(parent.clone())
         }
         JobSpec::Rename { source, .. } => out.extend(parent(source)),
+        JobSpec::BatchRename { .. } => out.extend(spec.destination()),
         JobSpec::PasteVirtual { dest } => out.push(dest.clone()),
         JobSpec::Undo(r) | JobSpec::Redo(r) => out = folders_of(&r.spec),
     }
@@ -416,7 +430,7 @@ impl Pane {
                     number,
                     total,
                 } => {
-                    if self.ops.dialog.is_none() {
+                    if self.ops.dialog.is_none() && self.ops.batch.is_none() {
                         self.open_conflict(ctx, job, conflict, number, total);
                     } else {
                         self.ops.queue.push_back((job, conflict, number, total));
@@ -477,10 +491,17 @@ impl Pane {
                 }
             }
         }
+        self.next_conflict(ctx);
+        ctx.changed(true);
+    }
+    /// Opens the next queued conflict question (after a dialog closed).
+    pub(crate) fn next_conflict(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.ops.dialog.is_some() || self.ops.batch.is_some() {
+            return;
+        }
         if let Some((job, conflict, number, total)) = self.ops.queue.pop_front() {
             self.open_conflict(ctx, job, conflict, number, total);
         }
-        ctx.changed(true);
     }
     fn job_finished(&mut self, ctx: &mut PaneContext<'_>, job: JobId, outcome: Outcome) {
         let strings = self.ops_strings();
@@ -744,6 +765,11 @@ impl Pane {
                 result = d.prepare(text, strings);
             }
         }
+        if result.is_ok() {
+            if let Some(b) = &mut self.ops.batch {
+                result = b.prepare(text, strings);
+            }
+        }
         if let Err(e) = result {
             error(ctx.diag, &format!("feedback text layout: {e}"));
         }
@@ -756,6 +782,9 @@ impl Pane {
         if let Some(d) = &mut self.ops.dialog {
             d.area = client;
         }
+        if let Some(b) = &mut self.ops.batch {
+            b.area = client;
+        }
     }
     pub(crate) fn draw_overlays(&self, frame: &Frame<'_>) {
         let phase = self
@@ -767,6 +796,9 @@ impl Pane {
         if let Some(d) = &self.ops.dialog {
             d.draw(frame, self.ops.client);
         }
+        if let Some(b) = &self.ops.batch {
+            b.draw(frame, self.ops.client);
+        }
     }
     /// Pointer / key routing while overlays are up. `Some(capture)` = consumed.
     pub(crate) fn overlay_pointer_down(
@@ -776,6 +808,12 @@ impl Pane {
     ) -> Option<bool> {
         let scale = ctx.g.dpi().max(96.0) / 96.0;
         let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
+        if let Some(b) = &mut self.ops.batch {
+            b.pressed = b.hit(x, y).filter(|c| *c != super::batch::Control::List);
+            b.keyboard = false;
+            ctx.changed(true);
+            return Some(true);
+        }
         if let Some(d) = &mut self.ops.dialog {
             d.pressed = d.hit(x, y);
             d.keyboard = false;
@@ -790,6 +828,20 @@ impl Pane {
     pub(crate) fn overlay_pointer_up(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
         let scale = ctx.g.dpi().max(96.0) / 96.0;
         let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
+        if let Some(b) = &mut self.ops.batch {
+            let pressed = b.pressed.take();
+            let outcome = pressed
+                .filter(|c| b.hit(x, y) == Some(*c))
+                .and_then(|c| b.activate(c, true));
+            let focus = b.focus_request;
+            match outcome {
+                Some(o) => self.batch_outcome(ctx, o),
+                None if focus => self.batch_sync(ctx),
+                None => {}
+            }
+            ctx.changed(true);
+            return true;
+        }
         if let Some(d) = &mut self.ops.dialog {
             let pressed = d.pressed.take();
             if let Some(c) = pressed.filter(|c| d.hit(x, y) == Some(*c)) {
@@ -830,6 +882,14 @@ impl Pane {
     pub(crate) fn overlay_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
         let scale = ctx.g.dpi().max(96.0) / 96.0;
         let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
+        if let Some(b) = &mut self.ops.batch {
+            let hover = b.hit(x, y).filter(|c| *c != super::batch::Control::List);
+            if hover != b.hover {
+                b.hover = hover;
+                ctx.changed(true);
+            }
+            return true;
+        }
         if let Some(d) = &mut self.ops.dialog {
             let hover = d.hit(x, y);
             if hover != d.hover {
@@ -851,10 +911,17 @@ impl Pane {
         point: Option<POINT>,
         delta: i16,
     ) -> bool {
+        let scale = ctx.g.dpi().max(96.0) / 96.0;
+        if let Some(b) = &mut self.ops.batch {
+            // The preview list scrolls wherever the wheel turns inside the dialog.
+            let _ = point;
+            b.wheel(delta as f32 / 120.0 * 3.0 * 24.0);
+            ctx.changed(true);
+            return true;
+        }
         if self.ops.dialog.is_some() {
             return true;
         }
-        let scale = ctx.g.dpi().max(96.0) / 96.0;
         let over = point.is_some_and(|p| {
             self.ops
                 .panel
@@ -869,6 +936,13 @@ impl Pane {
     }
     /// Keys while the conflict dialog is open: everything stays inside it.
     pub(crate) fn overlay_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
+        if self.ops.batch.is_some() {
+            if let Some(key) = super::batch_ops::batch_key_of(chord) {
+                self.batch_key(ctx, key);
+            }
+            ctx.changed(true);
+            return true;
+        }
         let Some(d) = &mut self.ops.dialog else {
             return false;
         };
@@ -888,7 +962,7 @@ impl Pane {
         true
     }
     pub(crate) fn overlay_modal(&self) -> bool {
-        self.ops.dialog.is_some()
+        self.ops.dialog.is_some() || self.ops.batch.is_some()
     }
 }
 
@@ -988,6 +1062,7 @@ impl Pane {
                     "copy" => Some(crate::command::Command::Copy),
                     "cut" => Some(crate::command::Command::Cut),
                     "paste" => Some(crate::command::Command::Paste),
+                    "rename" => Some(crate::command::Command::Rename),
                     "escape" => {
                         self.clear_cut(ctx);
                         None
@@ -997,6 +1072,10 @@ impl Pane {
                 if let Some(c) = command {
                     self.execute(ctx, &c, false);
                 }
+                None
+            }
+            "batchtab" | "batchset" | "batchspin" | "batchok" | "batchcancel" => {
+                self.test_batch_step(ctx, verb, rest);
                 None
             }
             "pauseall" => {

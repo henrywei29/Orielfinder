@@ -12,9 +12,9 @@
 |---|---|
 | M4.1 ops core (oriel-ops + oriel-shell backends) | done, uncommitted: round 1 Codex (before Codex was turned off), review + 10 fixes by Claude; check.ps1 ×2 green 513/1; real-bin smoke passed; `m4.1-notes.md`; **committed `1578c27`** (user: "提交") |
 | M4.2 feedback UI (toast, progress panel, dialogs, undo/redo) | done, uncommitted, written by Claude; check.ps1 ×2 green 526/1, 0 warnings; real-app smoke + paired perf ok; `m4.2-notes.md`; manual check `D:\codex\m4-manual42\demo.cmd` passed (user: "除了这个都OK了" → "没有问题了"); **committed `24458be`** (user: "提交 M4.2") |
-| M4.3 edit commands + clipboard | done, uncommitted, written by Claude; check.ps1 ×2 green 531/1, 0 warnings; smoke + paired perf ok; `m4.3-notes.md`; manual check passed, **committed** (user: "检查通过，提交") |
-| M4.4 batch rename dialog | pending |
-| M4.5 context menus + ShellNew + terminal | pending |
+| M4.3 edit commands + clipboard | done, written by Claude; check.ps1 ×2 green 532/1, 0 warnings; smoke + paired perf ok; Alt+Enter DXGI fix; manual check passed; **committed `350ce21`** (user: "检查通过，提交") |
+| M4.4 batch rename dialog | done in child session "M4.4 批量重命名" (Claude); user manual 11/11 passed; hub review ok + check.ps1 ×2 green 553/1, 0 warnings; **committed** (user: "提交 M4.4") |
+| M4.5 context menus + ShellNew + terminal | child session "M4.5 右键菜单" (started by M4 主区) |
 | M4.6 drag-drop | pending |
 | Acceptance | pending |
 
@@ -50,3 +50,5 @@
 - 2026-11-15 Claude: M4.3 done (target capture, OLE clipboard incl. virtual files, cut opacity, delete + confirm + smart selection, new folder + rename, duplicate, select none / invert, properties). Smoke fixed smart selection + new-folder toast; clipboard listener added. Clipboard paths not automated (user's clipboard) → manual.
 - 2026-11-15 Claude: M4.3 manual check found Alt+Enter → fullscreen first: DXGI window association missing (since M1.2) → `MakeWindowAssociation(NO_WINDOW_CHANGES | NO_ALT_ENTER)` + render test; check.ps1 ×2 532/1; demo build now `build\m43b-target`.
 - 2026-11-15 Claude: user "检查通过，提交" → M4.3 committed. Next: M4.4 in its own child session (new layout: M4 主区 → M4.N child sessions).
+- 2026-11-16 M4 主区: M4.4 reviewed (two-phase executor never overwrites, rollback terminates, stuck items keep temp names and are reported; undo = reverse two-phase; record = completed items). Hub check.ps1 ×2: 553 passed / 1 ignored, 0 warnings. Child built into `D:\project\Orielfolderuild\m44-target` (outside the worktree, own fresh dir).
+- 2026-11-16 M4 主区: user "提交 M4.4" → committed. Starting M4.5 child session.

@@ -338,6 +338,98 @@ impl Strings {
     pub fn dialog_cancel(&self) -> &'static str {
         self.pick("取消", "Cancel")
     }
+
+    // Batch rename dialog (06 §批量重命名, M4.4).
+    pub fn batch_title(&self) -> &'static str {
+        self.pick("批量重命名", "Batch rename")
+    }
+    pub fn batch_count(&self, count: usize) -> String {
+        if self.zh {
+            format!("{count} 个项目")
+        } else {
+            format!("{count} items")
+        }
+    }
+    pub fn batch_tabs(&self) -> [&'static str; 3] {
+        [
+            self.pick("查找替换", "Find & replace"),
+            self.pick("前缀后缀", "Prefix & suffix"),
+            self.pick("编号", "Numbering"),
+        ]
+    }
+    /// Labels of the eight text fields in `batch::Field` order.
+    pub fn batch_fields(&self) -> [&'static str; 8] {
+        [
+            self.pick("查找", "Find"),
+            self.pick("替换为", "Replace with"),
+            self.pick("前缀", "Prefix"),
+            self.pick("后缀", "Suffix"),
+            self.pick("模式", "Pattern"),
+            self.pick("起始", "Start"),
+            self.pick("增量", "Step"),
+            self.pick("位数", "Digits"),
+        ]
+    }
+    pub fn batch_case(&self) -> &'static str {
+        self.pick("区分大小写", "Match case")
+    }
+    pub fn batch_regex(&self) -> &'static str {
+        self.pick("使用正则表达式", "Use regular expressions")
+    }
+    /// Hints under the fields of each tab.
+    pub fn batch_hints(&self) -> [&'static str; 3] {
+        [
+            self.pick(
+                "作用于含扩展名的完整名称；正则替换中可用 $1、${name} 引用分组",
+                "Works on the full name with extension; regex replacements may use $1, ${name}",
+            ),
+            self.pick(
+                "文件：前缀 + 名称 + 后缀 + 扩展名；文件夹：前缀 + 名称 + 后缀",
+                "Files: prefix + name + suffix + extension; folders: prefix + name + suffix",
+            ),
+            self.pick(
+                "{name} 原名称（不含扩展名）  {n} 编号  {ext} 扩展名",
+                "{name} original name (no extension)  {n} number  {ext} extension",
+            ),
+        ]
+    }
+    pub fn batch_preview(&self) -> &'static str {
+        self.pick("预览", "Preview")
+    }
+    pub fn batch_rename(&self) -> &'static str {
+        self.pick("重命名", "Rename")
+    }
+    pub fn batch_conflict(&self) -> &'static str {
+        self.pick("有重名或无效名称", "Some names are duplicates or invalid")
+    }
+    pub fn batch_invalid_pattern(&self) -> &'static str {
+        self.pick("正则表达式无效", "The regular expression is invalid")
+    }
+    pub fn batch_ready(&self, count: usize) -> String {
+        if self.zh {
+            format!("将重命名 {count} 个项目")
+        } else {
+            format!("{count} items will be renamed")
+        }
+    }
+    pub fn batch_nothing(&self) -> &'static str {
+        self.pick("没有需要更改的名称", "No names change")
+    }
+    pub fn batch_checking(&self) -> &'static str {
+        self.pick("正在检查文件夹…", "Checking the folder…")
+    }
+    pub fn batch_duplicate(&self) -> &'static str {
+        self.pick("与本批其他新名称重复", "Duplicate of another new name")
+    }
+    pub fn batch_exists(&self) -> &'static str {
+        self.pick("文件夹中已有同名项目", "An item with this name exists")
+    }
+    pub fn batch_mixed_parents(&self) -> &'static str {
+        self.pick(
+            "只能批量重命名同一文件夹中的项目",
+            "Only items of one folder can be renamed together",
+        )
+    }
 }
 
 /// `FormatFileSize` of the legacy dialogs: `N B`, `x.x KB`, `x.x MB`, `x.x GB`.

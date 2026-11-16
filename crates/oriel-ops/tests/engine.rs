@@ -1170,3 +1170,143 @@ fn redo_reuses_the_recorded_conflict_answers_without_asking() {
     assert_eq!(fs::read(t.0.join("d/a.txt")).unwrap(), b"old");
     assert!(manager.shutdown(Duration::from_millis(50)));
 }
+
+fn batch(items: &[(&Path, &str)]) -> JobSpec {
+    JobSpec::BatchRename {
+        items: items
+            .iter()
+            .map(|(p, n)| BatchItem {
+                source: p.to_path_buf(),
+                new_name: n.to_string(),
+            })
+            .collect(),
+    }
+}
+fn names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "fake-bin")
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn batch_rename_swap_case_only_undo_redo_and_log() {
+    use oriel_ops::history::{History, Op};
+    let t = Temp::new();
+    let a = t.file("a.txt", b"A");
+    let b = t.file("b.txt", b"B");
+    let c = t.file("c.txt", b"C");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let out = run(
+        batch(&[(&a, "b.txt"), (&b, "a.txt"), (&c, "C.TXT")]),
+        &o,
+        &f,
+        &[],
+    );
+    assert!(out.success && out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.log.operation, "BatchRename");
+    assert_eq!(out.log.item_count, 3);
+    assert_eq!(fs::read(t.0.join("b.txt")).unwrap(), b"A");
+    assert_eq!(fs::read(t.0.join("a.txt")).unwrap(), b"B");
+    assert_eq!(names(&t.0), ["C.TXT", "a.txt", "b.txt"]);
+    // Through the history: Op from the record, undo record from the Op.
+    let op = Op::from_record(out.record.unwrap()).unwrap();
+    let Op::BatchRename(rows) = &op else {
+        panic!("batch op expected")
+    };
+    assert_eq!(rows.len(), 3);
+    let mut h = History::default();
+    h.push(op.clone());
+    let undo = run(JobSpec::Undo(Box::new(op.record().unwrap())), &o, &f, &[]);
+    assert!(undo.errors.is_empty() && undo.undo_remaining.is_none());
+    assert!(h.finish_undo(&op, None));
+    assert_eq!(names(&t.0), ["a.txt", "b.txt", "c.txt"]);
+    assert_eq!(fs::read(&a).unwrap(), b"A");
+    let redo_op = h.peek_redo().unwrap().clone();
+    let redo = run(
+        JobSpec::Redo(Box::new(redo_op.record().unwrap())),
+        &o,
+        &f,
+        &[],
+    );
+    assert!(redo.success);
+    assert_eq!(redo.log.operation, "Redo");
+    assert_eq!(fs::read(t.0.join("b.txt")).unwrap(), b"A");
+    assert_eq!(names(&t.0), ["C.TXT", "a.txt", "b.txt"]);
+    assert!(h.finish_redo(&redo_op, redo.record.and_then(Op::from_record)));
+    assert_eq!(h.len(), 1);
+}
+
+#[test]
+fn batch_rename_partial_failure_keeps_completed_items_undoable() {
+    use oriel_ops::history::Op;
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = Temp::new();
+    let one = t.file("one.txt", b"1");
+    let two = t.file("two.txt", b"2");
+    let three = t.file("three.txt", b"3");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&two)
+        .unwrap();
+    let out = run(
+        batch(&[(&one, "x1.txt"), (&two, "x2.txt"), (&three, "x3.txt")]),
+        &o,
+        &f,
+        &[],
+    );
+    drop(held);
+    assert!(out.success, "partial success");
+    assert_eq!(out.errors.len(), 1);
+    assert_eq!(out.errors[0].kind, ErrorKind::SharingViolation);
+    assert!(out.error_summary.is_some());
+    assert_eq!(out.log.item_count, 2);
+    assert_eq!(names(&t.0), ["two.txt", "x1.txt", "x3.txt"]);
+    let op = Op::from_record(out.record.unwrap()).unwrap();
+    let Op::BatchRename(rows) = &op else {
+        panic!("batch op expected")
+    };
+    assert_eq!(rows.len(), 2, "exactly the items that ended renamed");
+    // Undo restores the renamed ones; a taken name stays on the undo stack.
+    fs::write(t.0.join("three.txt"), b"foreign").unwrap();
+    let undo = run(JobSpec::Undo(Box::new(op.record().unwrap())), &o, &f, &[]);
+    assert_eq!(undo.errors.len(), 1);
+    let left = Op::from_record(undo.undo_remaining.unwrap()).unwrap();
+    let Op::BatchRename(left_rows) = &left else {
+        panic!("batch op expected")
+    };
+    assert_eq!(left_rows.len(), 1);
+    assert_eq!(left_rows[0].new_path, t.0.join("x3.txt"));
+    assert_eq!(names(&t.0), ["one.txt", "three.txt", "two.txt", "x3.txt"]);
+    fs::remove_file(t.0.join("three.txt")).unwrap();
+    let retry = run(JobSpec::Undo(Box::new(left.record().unwrap())), &o, &f, &[]);
+    assert!(retry.errors.is_empty() && retry.undo_remaining.is_none());
+    assert_eq!(fs::read(&three).unwrap(), b"3");
+}
+
+#[test]
+fn batch_rename_rechecks_names_and_never_overwrites() {
+    let t = Temp::new();
+    let a = t.file("a", b"a");
+    let b = t.file("b", b"b");
+    t.file("taken", b"keep");
+    let f = Fake::new(&t);
+    let out = run(
+        batch(&[(&a, "taken"), (&b, "bad:name")]),
+        &Options::default(),
+        &f,
+        &[],
+    );
+    assert!(!out.success);
+    assert!(out.record.is_none());
+    assert_eq!(out.errors.len(), 2);
+    assert_eq!(fs::read(t.0.join("taken")).unwrap(), b"keep");
+    assert_eq!(names(&t.0), ["a", "b", "taken"]);
+}

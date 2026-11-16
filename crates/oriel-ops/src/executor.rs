@@ -71,6 +71,7 @@ pub fn execute(
             JobSpec::Undo(r) => {
                 undo_remaining = work.undo(r);
             }
+            JobSpec::BatchRename { items } => work.batch_rename(items),
             JobSpec::Redo(r) => {
                 let mut original = p;
                 original.spec = *r.spec.clone();
@@ -165,6 +166,7 @@ pub fn execute(
         .count();
     let item_count = match &spec {
         JobSpec::Rename { .. } => usize::from(!work.affected.is_empty()),
+        JobSpec::BatchRename { .. } => work.affected.len() / 2,
         JobSpec::Copy { sources, .. } | JobSpec::Move { sources, .. } => sources.len().min(
             work.changes
                 .iter()
@@ -679,6 +681,65 @@ impl Work<'_> {
         }
         self.changes.extend(moves);
     }
+    /// Batch rename (M4.4): names validated again here; two-phase run with i / n
+    /// progress; the record holds exactly the items that ended renamed.
+    fn batch_rename(&mut self, items: &[BatchItem]) {
+        let mut pairs = vec![];
+        for item in items {
+            match crate::name::validate(&item.new_name) {
+                Ok(name) => match item.source.parent() {
+                    Some(parent) => pairs.push((item.source.clone(), parent.join(name))),
+                    None => self
+                        .errors
+                        .push(OpError::new(87, &item.source, "missing parent")),
+                },
+                Err(e) => self.errors.push(OpError::new(
+                    123,
+                    &item.source,
+                    format!("{:?}", crate::rename::RenameError::Invalid(e)),
+                )),
+            }
+        }
+        let control = self.control;
+        let start = self.start;
+        let paused_at_start = self.paused_at_start;
+        let mut last = PathBuf::new();
+        let result = {
+            let progress = &mut *self.progress;
+            let meter = &mut self.meter;
+            crate::batch_rename::run(
+                &pairs,
+                false,
+                &|| !control.checkpoint(),
+                &mut |done, total, current| {
+                    last = current.to_owned();
+                    if let Some(p) = meter.update(
+                        Sample {
+                            now: start.elapsed(),
+                            paused: control.paused_time().saturating_sub(paused_at_start),
+                            bytes: 0,
+                            current_file: current.to_owned(),
+                            index: done / 2 + 1,
+                            explicit_percent: Some(done as f64 * 100.0 / total.max(1) as f64),
+                        },
+                        false,
+                    ) {
+                        progress(p);
+                    }
+                },
+            )
+        };
+        self.index = pairs.len();
+        self.current = last;
+        for r in &result.done {
+            self.affected
+                .extend([r.old_path.clone(), r.new_path.clone()]);
+        }
+        self.errors.extend(result.errors);
+        if !result.done.is_empty() {
+            self.changes.push(Change::BatchRename(result.done));
+        }
+    }
     fn undo(&mut self, record: &Record) -> Option<Record> {
         let mut remaining = record.changes.iter().cloned().map(Some).collect::<Vec<_>>();
         let mut restores = vec![];
@@ -838,25 +899,35 @@ impl Work<'_> {
                 )),
             },
             Change::BatchRename(rows) => {
-                let mut pending = vec![];
-                for r in rows.iter().rev() {
-                    if !self.control.checkpoint() {
-                        pending.push(r.clone());
-                        continue;
-                    }
-                    match r.undo() {
-                        Ok(r) => self.affected.extend([r.old_path, r.new_path]),
-                        Err(e) => {
-                            self.errors.push(OpError::new(
-                                e.code().unwrap_or(1),
-                                &r.new_path,
-                                format!("{e:?}"),
-                            ));
-                            pending.push(r.clone());
-                        }
+                // Reverse two-phase: swaps and chains undo as safely as they ran.
+                let back: Vec<(PathBuf, PathBuf)> = rows
+                    .iter()
+                    .map(|r| (r.new_path.clone(), r.old_path.clone()))
+                    .collect();
+                let control = self.control;
+                let result = crate::batch_rename::run(
+                    &back,
+                    true,
+                    &|| !control.checkpoint(),
+                    &mut |_, _, _| {},
+                );
+                for r in &result.done {
+                    self.affected
+                        .extend([r.old_path.clone(), r.new_path.clone()]);
+                }
+                if result.cancelled {
+                    if let Some(first) = rows.first() {
+                        self.errors
+                            .push(OpError::new(1235, &first.new_path, "cancelled"));
                     }
                 }
-                pending.reverse();
+                self.errors.extend(result.errors);
+                let pending: Vec<_> = rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !result.done_index.contains(i))
+                    .map(|(_, r)| r.clone())
+                    .collect();
                 return (!pending.is_empty()).then_some(Change::BatchRename(pending));
             }
             Change::Created { .. } | Change::Recycled { .. } | Change::Replaced { .. } => {

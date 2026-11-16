@@ -1,5 +1,7 @@
 //! Browsing state for one pane; no access to the window's thread-local App.
 pub mod address;
+pub(crate) mod batch;
+mod batch_ops;
 pub mod bench;
 pub mod breadcrumb;
 pub mod browse;

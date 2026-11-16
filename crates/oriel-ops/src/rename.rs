@@ -157,7 +157,7 @@ fn plan(source: &Path, new_name: &str) -> Result<Option<Plan>, RenameError> {
         is_dir: attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
     }))
 }
-fn move_item(source: &Path, target: &Path) -> Result<(), RenameError> {
+pub(crate) fn move_item(source: &Path, target: &Path) -> Result<(), RenameError> {
     let source = wide_path(source).map_err(from_io)?;
     let target = wide_path(target).map_err(from_io)?;
     // SAFETY: both buffers are NUL terminated and live; zero flags forbid replacing an existing item.

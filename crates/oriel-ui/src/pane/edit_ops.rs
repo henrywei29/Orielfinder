@@ -194,6 +194,12 @@ pub(crate) enum Want {
     /// Select the item at this position (clamped) once every deleted item has
     /// left the listing (an incremental sync keeps the listing generation).
     Position { position: usize, gone: Vec<PathBuf> },
+    /// Batch rename: select these items (at their final paths) once every
+    /// renamed one (`wait`) is listed.
+    Paths {
+        select: Vec<PathBuf>,
+        wait: Vec<PathBuf>,
+    },
 }
 pub(crate) struct PendingSelect {
     pub folder: PathBuf,
@@ -601,6 +607,24 @@ impl Pane {
                 None => return,
             }
         }
+        if let Want::Paths { select, wait } = &mut p.want {
+            let rows: Vec<oriel_ops::rename::RenameRecord> = outcome
+                .record
+                .iter()
+                .flat_map(|r| r.changes.iter())
+                .filter_map(|c| match c {
+                    oriel_ops::jobs::Change::BatchRename(rows) => Some(rows.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            for path in select.iter_mut() {
+                if let Some(r) = rows.iter().find(|r| r.old_path == *path) {
+                    *path = r.new_path.clone();
+                }
+            }
+            *wait = rows.into_iter().map(|r| r.new_path).collect();
+        }
         self.edit.pending = Some(p);
         self.apply_pending_select(ctx);
     }
@@ -615,6 +639,27 @@ impl Pane {
         }
         let m = self.interaction_model();
         if !model::same_folder(&m.root, &p.folder) {
+            return;
+        }
+        if let Want::Paths { select, wait } = &p.want {
+            let find = |q: &PathBuf| {
+                m.indices
+                    .iter()
+                    .copied()
+                    .find(|&id| m.path_of(id).is_some_and(|x| model::same_folder(&x, q)))
+            };
+            if !wait.iter().all(|q| find(q).is_some()) {
+                return; // the renamed items are not listed yet
+            }
+            let ids: Vec<u32> = select.iter().filter_map(find).collect();
+            self.edit.pending = None;
+            let m = self.interaction_model_mut();
+            let indices = m.indices.clone();
+            for (i, id) in ids.iter().enumerate() {
+                m.selection.click(&indices, *id, i > 0, false);
+            }
+            self.ensure_focus_visible();
+            ctx.changed(true);
             return;
         }
         let id = match &p.want {
@@ -638,6 +683,7 @@ impl Pane {
                 }
                 m.indices.get((*position).min(m.indices.len() - 1)).copied()
             }
+            Want::Paths { .. } => None,
         };
         let Some(id) = id else {
             return;

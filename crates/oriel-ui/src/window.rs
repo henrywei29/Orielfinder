@@ -2,7 +2,9 @@
 //! WM_APP+4 = deferred monitor/topology re-evaluation, +5 = deferred EDIT creation.
 //! +13 = coalesced watcher events, +14 = deferred watcher start, +15 = nav bench step.
 //! +30 = file-operation job events (pane::ops); timers 19 feedback, 20 Dev ops hook.
+//! +33..35 = batch-rename dialog (sync, EDIT keys, folder names; pane::batch).
 
+mod batch;
 mod crash;
 pub use crate::pane::browse;
 pub use crash::install as install_crash_hooks;
@@ -101,6 +103,8 @@ struct App {
     /// Filter bar EDIT (03 §3.4), created on first use.
     filter_edit: Option<edit::EditHost>,
     rename_edit: Option<edit::EditHost>,
+    /// The batch-rename dialog's EDITs (one per field) while it is open.
+    batch_edits: Vec<edit::EditHost>,
     initial_path: Vec<u16>,
     pending_path: Option<Vec<u16>>,
     pending_activate: bool,
@@ -566,6 +570,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         filter::WM_FILTER_SYNC => return filter::sync(),
         rename::WM_RENAME_SYNC => return rename::sync(),
+        batch::WM_BATCH_SYNC => return batch::sync(),
+        batch::WM_BATCH_KEY => return batch::key(wp, lp),
+        batch::WM_BATCH_SIBLINGS => return batch::names(),
         rename::WM_RENAME_KEY => return rename::key(wp, lp),
         rename::WM_RENAME_DONE => return rename::done(),
         rename::WM_ACTION_LOG => return rename::action_log(),
@@ -609,6 +616,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_COMMAND if rename::is_change(wp) => return rename::changed_text(),
+        WM_COMMAND if batch::is_change(wp) => return batch::changed(wp, lp),
         WM_TIMER if wp.0 == crate::pane::rename::TIMER_RENAME_QUIET => return rename::quiet_tick(),
         WM_KEYUP | WM_SYSKEYUP if wp.0 == 13 => {
             // Observe only: the key-up still reaches default processing.
@@ -715,6 +723,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                 });
                 update_edit_layout();
+                batch::sync();
             }
             return LRESULT(0);
         }
@@ -744,6 +753,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 a.schedule_monitor(false);
             });
             update_edit_layout();
+            batch::sync();
             invalidate(hwnd);
             return LRESULT(0);
         }

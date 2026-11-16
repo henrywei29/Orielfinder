@@ -452,7 +452,7 @@ impl Pane {
                 }
                 Command::Up => self.navigate_parent(ctx),
                 Command::Refresh => self.refresh(ctx),
-                Command::Rename => self.begin_rename(ctx),
+                Command::Rename => self.rename_command(ctx),
                 Command::Undo => self.undo(ctx),
                 Command::Redo => self.redo(ctx),
                 Command::Copy => self.clip_copy(ctx, false),

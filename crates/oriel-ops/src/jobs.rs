@@ -15,6 +15,12 @@ pub enum NewFileTemplate {
     Data(Vec<u8>),
     Command(String),
 }
+/// One item of a batch rename: its current path and the validated new name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchItem {
+    pub source: PathBuf,
+    pub new_name: String,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobSpec {
     /// Adapts M3.6 rename records to the common worker/undo/redo path.
@@ -53,6 +59,10 @@ pub enum JobSpec {
         dest: PathBuf,
         suffix: String,
     },
+    /// Batch rename (M4.4): two-phase through temporary names in each item's folder.
+    BatchRename {
+        items: Vec<BatchItem>,
+    },
     /// Writes the clipboard's virtual files (`FileGroupDescriptorW`) into `dest`.
     PasteVirtual {
         dest: PathBuf,
@@ -72,6 +82,7 @@ impl JobSpec {
             Self::Duplicate { .. } => "Duplicate",
             Self::Shortcut { .. } => "Shortcut",
             Self::PasteVirtual { .. } => "Copy",
+            Self::BatchRename { .. } => "BatchRename",
             Self::Undo(_) => "Undo",
             Self::Redo(_) => "Redo",
         }
@@ -82,6 +93,7 @@ impl JobSpec {
             Self::Copy { sources, .. } | Self::Move { sources, .. } => sources.clone(),
             Self::Delete { paths, .. } | Self::Duplicate { paths, .. } => paths.clone(),
             Self::Shortcut { targets, .. } => targets.clone(),
+            Self::BatchRename { items } => items.iter().map(|i| i.source.clone()).collect(),
             Self::Undo(r) | Self::Redo(r) => r.spec.sources(),
             _ => vec![],
         }
@@ -94,6 +106,10 @@ impl JobSpec {
             }
             Self::NewFolder { parent, .. } | Self::NewFile { parent, .. } => Some(parent.clone()),
             Self::PasteVirtual { dest } => Some(dest.clone()),
+            Self::BatchRename { items } => items
+                .first()
+                .and_then(|i| i.source.parent())
+                .map(Path::to_path_buf),
             Self::Undo(r) | Self::Redo(r) => r.spec.destination(),
             _ => None,
         }
