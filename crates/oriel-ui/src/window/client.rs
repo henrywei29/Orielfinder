@@ -42,6 +42,8 @@ pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
             with_app(|a| error(&a.diag, &format!("Miller window resize: {e}")));
         }
     }
+    // Past the drag threshold: SHDoDragDrop outside the App borrow (M4.6).
+    drag::start_if_requested(hwnd);
     if track {
         // SAFETY: client-only tracking, independent of default NC tracking.
         let tracked = unsafe {

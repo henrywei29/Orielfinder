@@ -657,6 +657,19 @@ impl Pane {
                 self.reload_tree_folder(ctx, path);
             }
         }
+        // Miller: the column listing a touched folder shows its item count, which
+        // must be recounted too (e.g. a drop into the deepest column's folder).
+        if self.in_miller() {
+            let mut recount = false;
+            for folder in folders {
+                if let Some(parent) = folder.parent() {
+                    recount |= self.views.miller.recount_column(parent);
+                }
+            }
+            if recount {
+                self.miller.work.invalidate_counts();
+            }
+        }
         ctx.changed(true);
     }
     /// Panel rows from the manager's snapshots (visible jobs only).
@@ -1076,6 +1089,10 @@ impl Pane {
             }
             "menu" | "menupick" | "shellpick" | "menuclose" | "close" => {
                 self.test_menu_step(ctx, verb, rest);
+                None
+            }
+            "dnd" => {
+                self.test_dnd_step(ctx, rest);
                 None
             }
             "batchtab" | "batchset" | "batchspin" | "batchok" | "batchcancel" => {

@@ -12,6 +12,7 @@ pub use crate::pane::browse;
 pub use crash::install as install_crash_hooks;
 mod client;
 mod diagnostics;
+mod drag;
 mod filter;
 mod forwarding;
 mod gpu_start;
@@ -548,6 +549,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             {
                 with_app(|a| error(&a.diag, &format!("AddClipboardFormatListener: {e}")));
             }
+            // After the first frame too: the OLE drop target (M4.6).
+            drag::register(hwnd);
             with_app(|a| changed(a, true));
             return LRESULT(0);
         }
@@ -604,6 +607,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_INITMENUPOPUP if popup::is_new_menu(wp) => {
             with_app(|a| a.with_pane(|p, ctx| p.shellnew_opened(ctx)));
         }
+        crate::pane::drag::WM_DROP_RUN => return drag::message(hwnd, msg, wp).unwrap_or_default(),
+        WM_TIMER
+            if wp.0 == crate::pane::drag::TIMER_SPRING
+                || wp.0 == crate::pane::drag::TIMER_DRAG_SCROLL =>
+        {
+            return drag::message(hwnd, msg, wp).unwrap_or_default();
+        }
+        #[cfg(not(feature = "release"))]
+        crate::pane::drag::WM_DND_TEST => return drag::message(hwnd, msg, wp).unwrap_or_default(),
         crate::pane::ops::WM_OPS => {
             with_app(|a| a.with_pane(|p, ctx| p.poll_ops(ctx)));
             return LRESULT(0);
@@ -903,7 +915,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 a.closing = true;
                 a.window_slot.store(0, Ordering::Release);
             });
-            // SAFETY: our timer and thread message queue. No OLE registrations in M1.2.
+            // RevokeDragDrop + release of the drop target (before OleUninitialize).
+            drag::revoke();
+            // SAFETY: our timer and thread message queue.
             unsafe {
                 let _ = RemovePropW(hwnd, &HSTRING::from(CURRENT.mutex_name));
                 let _ = KillTimer(hwnd, TIMER_EXIT);

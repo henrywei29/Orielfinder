@@ -327,11 +327,13 @@ impl Pane {
         };
         self.start_job(ctx, spec);
         if cut {
-            // A cut pastes once: forget it and tell the source the move happened.
+            // A cut pastes once: forget it and empty the clipboard. Nothing is reported
+            // to the source (a Shell source deletes its originals on PASTESUCCEEDED —
+            // also the ones a conflict "跳过" keeps); our move job does the work.
             self.clip.clear();
             if let Some(seq) = sequence {
                 std::thread::spawn(move || {
-                    let _ = oriel_shell::clipboard::paste_succeeded(seq);
+                    let _ = oriel_shell::clipboard::finish_cut_paste(seq);
                 });
             }
             ctx.changed(true);

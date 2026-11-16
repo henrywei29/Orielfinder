@@ -9,6 +9,7 @@ mod client;
 pub mod context_menu;
 pub(crate) mod dialog;
 pub mod double_click;
+pub(crate) mod drag;
 pub(crate) mod edit_ops;
 pub mod filter;
 pub(crate) mod filter_bar;
@@ -135,6 +136,8 @@ pub(crate) struct Pane {
     pub(crate) bench_frame: bool,
     tracking_client: bool,
     pub(crate) marquee: crate::views::marquee::Marquee,
+    /// Drag source press / drop session (M4.6).
+    pub(crate) drag: drag::Drag,
     marquee_timer: bool,
     marquee_cancel_generation: u64,
 }
@@ -268,6 +271,7 @@ impl Pane {
             bench_frame: false,
             tracking_client: false,
             marquee: Default::default(),
+            drag: Default::default(),
             marquee_timer: false,
             marquee_cancel_generation: 0,
         }
@@ -365,6 +369,7 @@ impl Pane {
         self.draw_filter_bar(frame);
         self.draw_rename_error(frame);
         self.draw_marquee(frame, frame.dpi_scale());
+        self.draw_drop_highlight(frame);
         self.status.draw(frame);
         self.menu.draw(frame);
         self.address.draw_tooltip(frame, ui, client);
@@ -437,6 +442,7 @@ impl Pane {
         self.shutdown_bin(ctx.hwnd);
         self.shutdown_rename();
         self.finish_marquee(ctx);
+        self.drag_shutdown(ctx);
         self.cancel_miller_open(ctx);
         self.clear_miller_watchers();
         self.miller.work.cancel();

@@ -177,6 +177,26 @@ impl Strings {
     pub fn shortcut_suffix(&self) -> &'static str {
         self.pick(" - 快捷方式", " - Shortcut")
     }
+    /// Drop descriptions (M4.6): `%1` = the target folder's name (drawn highlighted).
+    pub fn drop_move(&self) -> &'static str {
+        self.pick("移动到 %1", "Move to %1")
+    }
+    pub fn drop_copy(&self) -> &'static str {
+        self.pick("复制到 %1", "Copy to %1")
+    }
+    pub fn drop_link(&self) -> &'static str {
+        self.pick("在 %1 创建链接", "Create link in %1")
+    }
+    pub fn drop_invalid(&self) -> &'static str {
+        self.pick("无法放置到此处", "Can't drop here")
+    }
+    /// `Error_DropIntoSelected` (description and error toast).
+    pub fn drop_into_selected(&self) -> &'static str {
+        self.pick(
+            "无法将项目放入所选的项目中",
+            "Can't put the items into one of the selected items",
+        )
+    }
     pub fn new_folder_name(&self) -> &'static str {
         self.pick("新建文件夹", "New folder")
     }

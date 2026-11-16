@@ -1,0 +1,238 @@
+//! OLE drag-drop wiring (M4.6): the drop target is registered with the deferred EDIT
+//! creation (after the first frame) and revoked in `WM_DESTROY`; its callbacks reach
+//! the pane through `with_app` (never across an OLE call); the drag source runs
+//! `SHDoDragDrop` with no App borrow held (its modal loop dispatches our messages and,
+//! for drops on our own window, calls our drop target).
+use super::*;
+use crate::pane::drag::{TIMER_DRAG_SCROLL, TIMER_SPRING, WM_DROP_RUN};
+use oriel_shell::dragdrop::{self as dnd, DropHandler, Feedback, Keys, Registration};
+use std::path::PathBuf;
+
+thread_local! {
+    static REGISTRATION: RefCell<Option<Registration>> = const { RefCell::new(None) };
+}
+
+struct Handler {
+    hwnd: HWND,
+}
+impl Handler {
+    fn client(&self, screen: [i32; 2]) -> [f32; 2] {
+        let mut p = POINT {
+            x: screen[0],
+            y: screen[1],
+        };
+        // SAFETY: coordinate conversion for our live window; stack point.
+        unsafe {
+            let _ = ScreenToClient(self.hwnd, &mut p);
+        }
+        [p.x as f32, p.y as f32]
+    }
+}
+impl DropHandler for Handler {
+    fn enter(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
+        let p = self.client(point);
+        with_app(|a| a.with_pane(|pane, ctx| pane.drag_enter(ctx, paths, p, keys, allowed)))
+            .unwrap_or_else(Feedback::refused)
+    }
+    fn over(&self, point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
+        let p = self.client(point);
+        with_app(|a| a.with_pane(|pane, ctx| pane.drag_over(ctx, p, keys, allowed)))
+            .unwrap_or_else(Feedback::refused)
+    }
+    fn leave(&self) {
+        let released = platform::buttons_released();
+        with_app(|a| a.with_pane(|pane, ctx| pane.drag_leave(ctx, released)));
+    }
+    fn drop_files(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> u32 {
+        let p = self.client(point);
+        with_app(|a| a.with_pane(|pane, ctx| pane.drop_files(ctx, paths, p, keys, allowed)))
+            .unwrap_or(dnd::DROPEFFECT_NONE)
+    }
+}
+
+/// `RegisterDragDrop` on the main window (after the first frame).
+pub(super) fn register(hwnd: HWND) {
+    let started = std::time::Instant::now();
+    match dnd::register(hwnd.0 as isize, Box::new(Handler { hwnd })) {
+        Ok(r) => {
+            REGISTRATION.with(|c| *c.borrow_mut() = Some(r));
+            with_app(|a| {
+                record(
+                    &a.diag,
+                    "drop_target_registered",
+                    &[(
+                        "ms",
+                        &format!("{:.3}", started.elapsed().as_secs_f64() * 1000.0),
+                    )],
+                )
+            });
+        }
+        Err(e) => {
+            with_app(|a| error(&a.diag, &format!("RegisterDragDrop: {e}")));
+        }
+    }
+}
+/// `WM_DESTROY`: `RevokeDragDrop`, then the target object is released.
+pub(super) fn revoke() {
+    let registration = REGISTRATION.with(|c| c.borrow_mut().take());
+    if let Some(mut r) = registration {
+        r.revoke();
+    }
+    #[cfg(not(feature = "release"))]
+    TEST_SIM.with(|c| c.borrow_mut().take());
+}
+
+/// After a pointer move: starts the drag the pane armed, outside the App borrow.
+pub(super) fn start_if_requested(hwnd: HWND) {
+    let Some(paths) = with_app(|a| {
+        let paths = a.pane.drag.start.take()?;
+        a.pane.drag.source = true;
+        Some(paths)
+    })
+    .flatten() else {
+        return;
+    };
+    // SAFETY: release our own capture before the OLE loop takes the mouse; the App
+    // borrow is not held (WM_CAPTURECHANGED re-enters).
+    unsafe {
+        if GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+    }
+    with_app(|a| {
+        record(
+            &a.diag,
+            "drag_source_start",
+            &[("items", &paths.len().to_string())],
+        )
+    });
+    let started = std::time::Instant::now();
+    let result = dnd::do_drag(hwnd.0 as isize, &paths);
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    with_app(|a| {
+        if let Err(e) = &result {
+            error(&a.diag, &format!("SHDoDragDrop: {e}"));
+        }
+        let effect = result.as_ref().copied().unwrap_or(0);
+        a.with_pane(|p, ctx| p.drag_source_done(ctx, effect, ms));
+    });
+}
+
+/// Messages and timers of the drag-drop runtime; None when not ours.
+pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM) -> Option<LRESULT> {
+    match msg {
+        WM_DROP_RUN => {
+            if with_app(|a| a.with_pane(|p, ctx| p.run_drop(ctx))).is_none() {
+                // Busy (nested loop inside a borrow): try again, never lose the drop.
+                let _ = platform::post(hwnd, WM_DROP_RUN);
+            }
+            Some(LRESULT(0))
+        }
+        WM_TIMER if wp.0 == TIMER_SPRING => {
+            with_app(|a| a.with_pane(|p, ctx| p.spring_tick(ctx)));
+            Some(LRESULT(0))
+        }
+        WM_TIMER if wp.0 == TIMER_DRAG_SCROLL => {
+            with_app(|a| a.with_pane(|p, ctx| p.drag_scroll_tick(ctx)));
+            Some(LRESULT(0))
+        }
+        #[cfg(not(feature = "release"))]
+        crate::pane::drag::WM_DND_TEST => {
+            test_drop(hwnd);
+            Some(LRESULT(0))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(not(feature = "release"))]
+thread_local! {
+    static TEST_SIM: RefCell<Option<dnd::Simulation>> = const { RefCell::new(None) };
+}
+/// Dev smoke: drives the registered `IDropTarget` with a Shell data object of the
+/// step's own test files (no input, no cursor movement).
+#[cfg(not(feature = "release"))]
+fn test_drop(hwnd: HWND) {
+    let Some(t) = with_app(|a| a.pane.drag.test.take()).flatten() else {
+        return;
+    };
+    let Some(target) = REGISTRATION.with(|c| c.borrow().as_ref().and_then(|r| r.target())) else {
+        with_app(|a| error(&a.diag, "test dnd: no drop target"));
+        return;
+    };
+    let mut p = POINT {
+        x: t.point[0].round() as i32,
+        y: t.point[1].round() as i32,
+    };
+    // SAFETY: coordinate conversion for our live window; stack point.
+    unsafe {
+        let _ = ClientToScreen(hwnd, &mut p);
+    }
+    let screen = [p.x, p.y];
+    let all = dnd::SOURCE_EFFECTS;
+    let existing = TEST_SIM.with(|c| c.borrow_mut().take());
+    let result: windows::core::Result<(String, Option<dnd::Simulation>)> = (|| {
+        let fresh = |paths: &[PathBuf]| -> windows::core::Result<dnd::Simulation> {
+            let sim = dnd::Simulation::new(paths)?;
+            sim.enter(&target, screen, t.keys, all)?;
+            Ok(sim)
+        };
+        Ok(match t.stage.as_str() {
+            "hover" => {
+                if let Some(old) = existing {
+                    let _ = old.leave(&target);
+                }
+                let sim = fresh(&t.paths)?;
+                let e = sim.over(&target, screen, t.keys, all)?;
+                (format!("over={e}"), Some(sim))
+            }
+            "over" => match existing {
+                Some(sim) => {
+                    let e = sim.over(&target, screen, t.keys, all)?;
+                    (format!("over={e}"), Some(sim))
+                }
+                None => ("no session".into(), None),
+            },
+            "leave" => {
+                if let Some(sim) = existing {
+                    sim.leave(&target)?;
+                }
+                ("left".into(), None)
+            }
+            _ => {
+                let sim = match existing {
+                    Some(sim) => sim,
+                    None => fresh(&t.paths)?,
+                };
+                let over = sim.over(&target, screen, t.keys, all)?;
+                let returned = if over == dnd::DROPEFFECT_NONE {
+                    // OLE calls DragLeave instead of Drop after a refused DragOver.
+                    sim.leave(&target)?;
+                    None
+                } else {
+                    Some(sim.drop(&target, screen, t.keys, all)?)
+                };
+                let (performed, logical) = sim.reported();
+                (
+                    format!("over={over} returned={returned:?} performed={performed:?} logical={logical:?}"),
+                    None,
+                )
+            }
+        })
+    })();
+    match result {
+        Ok((text, keep)) => {
+            TEST_SIM.with(|c| *c.borrow_mut() = keep);
+            with_app(|a| {
+                record(
+                    &a.diag,
+                    "test_dnd",
+                    &[("stage", &t.stage), ("result", &text)],
+                )
+            });
+        }
+        Err(e) => {
+            with_app(|a| error(&a.diag, &format!("test dnd: {e}")));
+        }
+    }
+}

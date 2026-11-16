@@ -456,6 +456,52 @@ impl Miller {
         self.reveal(model, index);
     }
 
+    /// Drop hit-testing over **any** column (M4.6): the column under `p` and the item
+    /// (view position, id) there, or None for the column's blank area.
+    pub(crate) fn drop_hit(
+        &self,
+        current: &FolderModel,
+        p: [f32; 2],
+    ) -> Option<(usize, Option<(usize, u32)>)> {
+        let index = self.column_at(p)?;
+        let model = self.model_at(current, index)?;
+        let c = &self.columns[index];
+        Some((index, c.hit(model, p, self.scale(), self.row())))
+    }
+    /// Client rect (physical px) of the item at `position` (checked against `id`) of a
+    /// column, for the drop highlight.
+    pub(crate) fn item_rect(
+        &self,
+        current: &FolderModel,
+        index: usize,
+        id: u32,
+        position: usize,
+    ) -> Option<[f32; 4]> {
+        let model = self.model_at(current, index)?;
+        let position = if model.indices.get(position) == Some(&id) {
+            position
+        } else {
+            model.position(id)?
+        };
+        let c = self.columns.get(index)?;
+        let body = c.body(self.scale());
+        let row = self.row();
+        let y = c.bounds[1] + position as f32 * row - c.y.position;
+        Some([body[0], y, body[2], y + row])
+    }
+    /// A column's item area clipped to the view (physical px).
+    pub(crate) fn column_body(&self, index: usize) -> Option<[f32; 4]> {
+        let c = self.columns.get(index)?;
+        let mut body = c.body(self.scale());
+        body[0] = body[0].max(self.rect[0]);
+        body[2] = body[2].min(self.rect[2]).max(body[0]);
+        Some(body)
+    }
+    /// Scrolls one column by `step_dip` (drag auto-scroll).
+    pub(crate) fn scroll_column_by(&mut self, current: &FolderModel, index: usize, step_dip: f32) {
+        self.scroll_column(current, index, step_dip);
+    }
+
     pub(crate) fn adjacent_child(&self, path: &Path) -> Option<usize> {
         let next = self.active + 1;
         (navigation::key(self.path(next)?) == navigation::key(path)).then_some(next)

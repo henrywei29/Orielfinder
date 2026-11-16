@@ -7,6 +7,7 @@
 mod background;
 pub mod clipboard;
 pub mod context_menu;
+pub mod dragdrop;
 pub mod fileops;
 pub mod home;
 mod logic;

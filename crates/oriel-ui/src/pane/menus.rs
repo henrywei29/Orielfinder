@@ -1188,7 +1188,7 @@ impl Pane {
     }
     /// Client px of the centre of a named item of the focused folder / column.
     #[cfg(not(feature = "release"))]
-    fn test_item_point(&mut self, name: &str) -> Option<[f32; 2]> {
+    pub(crate) fn test_item_point(&mut self, name: &str) -> Option<[f32; 2]> {
         let name = name.trim().to_lowercase();
         let (id, position) = {
             let m = self.interaction_model();

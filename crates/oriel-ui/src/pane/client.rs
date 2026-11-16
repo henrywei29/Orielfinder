@@ -16,6 +16,9 @@ impl Pane {
             ctx.changed(dirty);
             return !std::mem::replace(&mut self.tracking_client, true);
         }
+        if self.drag.press.is_some() && self.drag_move(ctx, point) {
+            return !std::mem::replace(&mut self.tracking_client, true);
+        }
         let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
         if self.marquee_pending() {
             if self.marquee_cancel_generation != ctx.ui.input.cancel_generation {
@@ -252,6 +255,7 @@ impl Pane {
         if self.overlay_pointer_up(ctx, point) {
             return None;
         }
+        self.drag_release(ctx);
         self.release_marquee(ctx);
         if let Some(pressed) = self.address.pressed.take() {
             let scale = ctx.g.dpi() / 96.0;
@@ -312,6 +316,7 @@ impl Pane {
         }
     }
     pub(crate) fn capture_changed(&mut self, ctx: &mut PaneContext<'_>) {
+        self.drag_cancel_press();
         self.clear_home_hover(ctx);
         self.finish_marquee(ctx);
         let dirty = ctx.ui.input.cancel_press();

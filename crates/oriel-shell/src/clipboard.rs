@@ -30,8 +30,7 @@ use windows::{
         UI::Shell::{
             BHID_DataObject, Common::ITEMIDLIST, DragQueryFileW, IShellItemArray,
             SHCreateShellItemArrayFromIDLists, SHParseDisplayName, CFSTR_FILECONTENTS,
-            CFSTR_FILEDESCRIPTORW, CFSTR_PASTESUCCEEDED, CFSTR_PERFORMEDDROPEFFECT,
-            CFSTR_PREFERREDDROPEFFECT, FILEDESCRIPTORW, HDROP,
+            CFSTR_FILEDESCRIPTORW, CFSTR_PREFERREDDROPEFFECT, FILEDESCRIPTORW, HDROP,
         },
     },
 };
@@ -56,11 +55,11 @@ impl Drop for Ole {
     }
 }
 
-fn format(name: PCWSTR) -> u16 {
+pub(crate) fn format(name: PCWSTR) -> u16 {
     // SAFETY: static NUL-terminated format name.
     unsafe { RegisterClipboardFormatW(name) as u16 }
 }
-fn etc(cf: u16, tymed: TYMED, lindex: i32) -> FORMATETC {
+pub(crate) fn etc(cf: u16, tymed: TYMED, lindex: i32) -> FORMATETC {
     FORMATETC {
         cfFormat: cf,
         ptd: std::ptr::null_mut(),
@@ -69,7 +68,7 @@ fn etc(cf: u16, tymed: TYMED, lindex: i32) -> FORMATETC {
         tymed: tymed.0 as u32,
     }
 }
-fn hglobal_with(bytes: &[u8]) -> windows::core::Result<HGLOBAL> {
+pub(crate) fn hglobal_with(bytes: &[u8]) -> windows::core::Result<HGLOBAL> {
     // SAFETY: fresh movable allocation of the exact size, filled while locked.
     unsafe {
         let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))?;
@@ -82,7 +81,7 @@ fn hglobal_with(bytes: &[u8]) -> windows::core::Result<HGLOBAL> {
         Ok(h)
     }
 }
-fn set_dword(data: &IDataObject, name: PCWSTR, value: u32) -> windows::core::Result<()> {
+pub(crate) fn set_dword(data: &IDataObject, name: PCWSTR, value: u32) -> windows::core::Result<()> {
     let h = hglobal_with(&value.to_le_bytes())?;
     let medium = STGMEDIUM {
         tymed: TYMED_HGLOBAL.0 as u32,
@@ -209,30 +208,41 @@ pub enum Contents {
     Virtual,
     Nothing,
 }
+/// The `CF_HDROP` paths of a data object (empty when it has none). Any thread with
+/// OLE initialised; the medium is released before returning.
+pub(crate) fn hdrop_paths(data: &IDataObject) -> Vec<PathBuf> {
+    // SAFETY: the HGLOBAL medium returned by GetData is only read through
+    // DragQueryFileW with exact buffer sizes and released once.
+    unsafe {
+        let Ok(mut medium) = data.GetData(&etc(CF_HDROP.0, TYMED_HGLOBAL, -1)) else {
+            return vec![];
+        };
+        let drop = HDROP(medium.u.hGlobal.0);
+        let count = DragQueryFileW(drop, u32::MAX, None);
+        let mut paths = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let len = DragQueryFileW(drop, i, None) as usize;
+            let mut buf = vec![0u16; len + 1];
+            let got = DragQueryFileW(drop, i, Some(&mut buf)) as usize;
+            buf.truncate(got);
+            if !buf.is_empty() {
+                paths.push(PathBuf::from(String::from_utf16_lossy(&buf)));
+            }
+        }
+        ReleaseStgMedium(&mut medium);
+        paths
+    }
+}
 /// Reads the clipboard on this (worker) thread.
 pub fn read() -> windows::core::Result<Contents> {
     let _ole = Ole::new()?;
     // SAFETY: OLE initialised; mediums are released by the helpers.
     unsafe {
         let data = OleGetClipboard()?;
-        if let Ok(mut medium) = data.GetData(&etc(CF_HDROP.0, TYMED_HGLOBAL, -1)) {
-            let drop = HDROP(medium.u.hGlobal.0);
-            let count = DragQueryFileW(drop, u32::MAX, None);
-            let mut paths = Vec::with_capacity(count as usize);
-            for i in 0..count {
-                let len = DragQueryFileW(drop, i, None) as usize;
-                let mut buf = vec![0u16; len + 1];
-                let got = DragQueryFileW(drop, i, Some(&mut buf)) as usize;
-                buf.truncate(got);
-                if !buf.is_empty() {
-                    paths.push(PathBuf::from(String::from_utf16_lossy(&buf)));
-                }
-            }
-            ReleaseStgMedium(&mut medium);
-            if !paths.is_empty() {
-                let cut = is_cut(dword(&data, CFSTR_PREFERREDDROPEFFECT));
-                return Ok(Contents::Files { paths, cut });
-            }
+        let paths = hdrop_paths(&data);
+        if !paths.is_empty() {
+            let cut = is_cut(dword(&data, CFSTR_PREFERREDDROPEFFECT));
+            return Ok(Contents::Files { paths, cut });
         }
         if data
             .QueryGetData(&etc(format(CFSTR_FILEDESCRIPTORW), TYMED_HGLOBAL, -1))
@@ -243,19 +253,18 @@ pub fn read() -> windows::core::Result<Contents> {
         Ok(Contents::Nothing)
     }
 }
-/// After pasting a cut: tell the source the move happened (it must not delete
-/// anything — we moved), then empty the clipboard if it still holds that data.
-pub fn paste_succeeded(sequence: u32) -> windows::core::Result<()> {
+/// After pasting a cut that **we** move: empty the clipboard if it still holds that
+/// cut (a cut pastes once; Explorer drops its cut ghosting). Nothing is written back
+/// to the source: the Shell's data object (Explorer's cut, `SHCreateDataObject`)
+/// **deletes its files itself** as soon as `CFSTR_PASTESUCCEEDED` = MOVE is set on a
+/// cut, whatever `CFSTR_PERFORMEDDROPEFFECT` says (measured, `tests/dragdrop.rs`) —
+/// sent at job start that deleted items the conflict dialog later skipped, and it
+/// races our own move. Our job moves (or keeps) every item; the source only has to
+/// forget the cut, which an emptied clipboard does.
+pub fn finish_cut_paste(sequence: u32) -> windows::core::Result<()> {
     let _ole = Ole::new()?;
-    // SAFETY: OLE initialised; SetData hands the HGLOBALs to the source.
+    // SAFETY: OLE initialised on this thread; only our own clipboard check + clear.
     unsafe {
-        if GetClipboardSequenceNumber() != sequence {
-            return Ok(());
-        }
-        let data = OleGetClipboard()?;
-        let _ = set_dword(&data, CFSTR_PERFORMEDDROPEFFECT, DROPEFFECT_MOVE);
-        let _ = set_dword(&data, CFSTR_PASTESUCCEEDED, DROPEFFECT_MOVE);
-        drop(data);
         if GetClipboardSequenceNumber() == sequence {
             OleSetClipboard(None)?;
         }

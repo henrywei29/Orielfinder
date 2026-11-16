@@ -152,3 +152,50 @@ fn expanded_folder_is_gray_when_its_sibling_file_is_selected() {
         )
     );
 }
+
+#[test]
+fn recount_column_after_a_child_folder_changed() {
+    // M4.6 manual check: a drop into the deepest column's folder left its item count
+    // in the parent column stale.
+    let mut m = FolderModel::new(&crate::strings::EN);
+    let root = Path::new(r"C:\");
+    let first = root.join("first");
+    m.set_listing(listing(&[("first", 0x10), ("second", 0x10)]));
+    let mut v = Miller::default();
+    v.show_path(root, &mut m, None, true, false);
+    v.take_current_model(root, &mut m);
+    m.set_listing(listing(&[("deep", 0x10)]));
+    v.show_path(&first, &mut m, Some(root), false, false);
+    v.layout(&m, [0.0, 0.0, 900.0, 600.0], 96, Metrics::default());
+    v.columns[0].loaded = true;
+    let generation = v.columns[0].generation;
+    let text = v.model_at(&m, 0).unwrap().text_generation;
+    assert!(v.set_child_count(&m, generation, text, 0, false, Some(0)));
+    let of = |v: &Miller, m: &FolderModel, g: u64| {
+        v.count_jobs(m)
+            .into_iter()
+            .filter(|(t, _)| matches!(t, Target::Count(cg, ..) if *cg == g))
+            .count()
+    };
+    assert_eq!(
+        of(&v, &m, generation),
+        2,
+        "both folders of column 0 are counted"
+    );
+    // The deepest folder changed → its parent column is recounted, listing kept.
+    assert!(v.recount_column(Path::new(r"c:\")));
+    assert!(v.columns[0].counts.is_empty());
+    assert_ne!(v.columns[0].generation, generation);
+    assert!(v.columns[0].loaded);
+    assert_eq!(of(&v, &m, generation), 0, "old count targets are gone");
+    assert_eq!(
+        of(&v, &m, v.columns[0].generation),
+        2,
+        "recounted under the new generation"
+    );
+    assert_eq!(v.model_at(&m, 0).unwrap().indices.len(), 2);
+    // The current (deepest) column once loaded; an unknown folder → nothing.
+    v.mark_current_loaded();
+    assert!(v.recount_column(&first));
+    assert!(!v.recount_column(Path::new(r"C:\elsewhere")));
+}

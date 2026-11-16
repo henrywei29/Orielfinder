@@ -14,9 +14,9 @@
 | M4.2 feedback UI (toast, progress panel, dialogs, undo/redo) | done, uncommitted, written by Claude; check.ps1 ×2 green 526/1, 0 warnings; real-app smoke + paired perf ok; `m4.2-notes.md`; manual check `D:\codex\m4-manual42\demo.cmd` passed (user: "除了这个都OK了" → "没有问题了"); **committed `24458be`** (user: "提交 M4.2") |
 | M4.3 edit commands + clipboard | done, written by Claude; check.ps1 ×2 green 532/1, 0 warnings; smoke + paired perf ok; Alt+Enter DXGI fix; manual check passed; **committed `350ce21`** (user: "检查通过，提交") |
 | M4.4 batch rename dialog | done in child session "M4.4 批量重命名" (Claude); user manual 11/11 passed; hub review ok + check.ps1 ×2 green 553/1, 0 warnings; **committed** (user: "提交 M4.4") |
-| M4.5 context menus + ShellNew + terminal | child session "M4.5 右键菜单" (started by M4 主区) |
-| M4.6 drag-drop | pending |
-| Acceptance | pending |
+| M4.5 context menus + ShellNew + terminal | done in child session "M4.5 右键菜单"; user verified manually; **committed `3ae6691` by the child** on the user's instruction; pre-warm moved behind the first Shell menu (user: "改为首次打开后预热") |
+| M4.6 drag-drop | done in child session "M4.6 拖放"; check.ps1 ×2 green 582 passed, 0 warnings (child); user manual 18/18 passed (steps 10 and 18 after fixes: item count refresh, cut-paste "跳过" lost the source); `m4.6-notes.md`, `m4.6-report.md`; hub re-check skipped (user: "继续，不需要核对"); **committed** (user: "提交 M4.6") |
+| Acceptance | child session "M4.7 验收" (brief `m4.7-brief.md`) |
 
 ### Uncommitted changes & ownership
 - This task: `.trellis/tasks/11-15-m4-file-ops/**`.
@@ -52,3 +52,8 @@
 - 2026-11-15 Claude: user "检查通过，提交" → M4.3 committed. Next: M4.4 in its own child session (new layout: M4 主区 → M4.N child sessions).
 - 2026-11-16 M4 主区: M4.4 reviewed (two-phase executor never overwrites, rollback terminates, stuck items keep temp names and are reported; undo = reverse two-phase; record = completed items). Hub check.ps1 ×2: 553 passed / 1 ignored, 0 warnings. Child built into `D:\project\Orielfolderuild\m44-target` (outside the worktree, own fresh dir).
 - 2026-11-16 M4 主区: user "提交 M4.4" → committed. Starting M4.5 child session.
+- 2026-11-16 M4 主区: M4.5 committed `3ae6691` by its child session (user's instruction there). Hub re-check skipped (user: "不需要核对了"). Starting M4.6.
+- 2026-11-16 M4 主区: M4.6 done in its child (582 passed, 0 warnings; manual 18/18). User: "继续，不需要核对" → no hub
+  re-check; M4.6 stays uncommitted until the user approves a commit. Starting acceptance child "M4.7 验收".
+- 2026-11-16 M4 主区: user "提交 M4.6" → M4.6 committed by explicit path (`oriel-shell/tests/thumbs.rs` line-ending-only,
+  not staged; `m4.7-brief.md` left for the acceptance commit).

@@ -182,6 +182,25 @@ pub(crate) fn search_modifiers() -> bool {
     // SAFETY: inspect only the current thread's modifier state.
     unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 || GetKeyState(VK_MENU.0 as i32) < 0 }
 }
+/// Drag threshold (`SM_CXDRAG`, `SM_CYDRAG`) for the window's DPI, physical px.
+pub(crate) fn drag_threshold(dpi: u32) -> (i32, i32) {
+    // SAFETY: plain metric queries, no state.
+    let (cx, cy) = unsafe {
+        (
+            GetSystemMetricsForDpi(SM_CXDRAG, dpi),
+            GetSystemMetricsForDpi(SM_CYDRAG, dpi),
+        )
+    };
+    (cx.max(1), cy.max(1))
+}
+/// Neither mouse button is down (a drag that ended over a refused target was released,
+/// not cancelled / left). Reads the button state only.
+pub(crate) fn buttons_released() -> bool {
+    // SAFETY: reads the asynchronous key state of the two mouse buttons only.
+    unsafe {
+        GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 && GetAsyncKeyState(VK_RBUTTON.0 as i32) >= 0
+    }
+}
 pub(crate) fn invalidate_pane(hwnd: HWND) {
     super::invalidate(hwnd);
 }

@@ -143,6 +143,24 @@ impl Miller {
         }
     }
 
+    /// A child folder of the loaded column showing `path` changed (a file operation
+    /// wrote into it): its item counts are recounted (new column generation → new
+    /// count targets), the listing itself is kept. False when no such column.
+    pub(crate) fn recount_column(&mut self, path: &Path) -> bool {
+        let key = navigation::key(path);
+        let Some(c) = self
+            .columns
+            .iter_mut()
+            .find(|c| c.loaded && navigation::key(&c.path) == key)
+        else {
+            return false;
+        };
+        c.counts.clear();
+        self.generation += 1;
+        c.generation = self.generation;
+        true
+    }
+
     pub(crate) fn clear_current_counts(&mut self) {
         if let Some(column) = self.columns.get_mut(self.current) {
             column.counts.clear();

@@ -120,10 +120,22 @@ impl Pane {
             model.typeahead.clear();
             self.marquee_cancel_generation = ctx.ui.input.cancel_generation;
         }
+        let mut deferred = None;
         let item = if starting {
             view.item_at(model, x, y)
         } else if view.in_body(x, y) {
-            view.select_pointer(model, x, y, keys & 8 != 0, keys & 4 != 0)
+            // A press on an already selected item keeps the selection until the
+            // release, so the whole selection can be dragged (M4.6, Explorer).
+            let under = view.item_at(model, x, y);
+            if Self::defer_click(model, under, keys) {
+                model.typeahead.clear();
+                deferred = under
+                    .and_then(crate::views::Item::entry)
+                    .map(|id| (id, keys & 8 != 0));
+                under
+            } else {
+                view.select_pointer(model, x, y, keys & 8 != 0, keys & 4 != 0)
+            }
         } else {
             None
         };
@@ -136,11 +148,14 @@ impl Pane {
             [point.x, point.y],
             config,
         ) {
+            self.drag_cancel_press();
             match item {
                 Some(crate::views::Item::Up) => self.navigate_parent(ctx),
                 Some(crate::views::Item::Entry(id)) => self.open_row(ctx, id),
                 None => {}
             }
+        } else if !starting {
+            self.arm_drag(point, item, deferred);
         }
         starting
     }

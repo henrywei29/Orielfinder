@@ -376,12 +376,24 @@ impl Pane {
         let mut detached = view.take_active();
         let model = detached.as_mut().unwrap_or(&mut self.model);
         let starting = self.marquee.press_in_view(view, model, p, ctrl, shift);
+        let mut deferred = None;
         let item = if starting {
             model.typeahead.clear();
             self.marquee_cancel_generation = ctx.ui.input.cancel_generation;
             view.item_at(model, p[0], p[1])
         } else {
-            view.select_pointer(model, p[0], p[1], ctrl, shift)
+            // A press on an already selected item keeps a multi-selection until the
+            // release (drag source, M4.6).
+            let under = view.item_at(model, p[0], p[1]);
+            if Self::defer_click(model, under, keys) {
+                model.typeahead.clear();
+                deferred = under
+                    .and_then(crate::views::Item::entry)
+                    .map(|id| (id, ctrl));
+                under
+            } else {
+                view.select_pointer(model, p[0], p[1], ctrl, shift)
+            }
         };
         let (time, config) = platform::click_config(ctx.g.dpi() as u32);
         let double = model.double_click.press(
@@ -393,6 +405,9 @@ impl Pane {
         view.restore_active(detached);
         if ctrl || shift {
             self.cancel_miller_load(ctx, None);
+        }
+        if !starting && !double {
+            self.arm_drag(point, item, deferred);
         }
         if let Some(crate::views::Item::Entry(id)) = item.filter(|_| !ctrl && !shift) {
             if double {
@@ -406,7 +421,7 @@ impl Pane {
                     return false;
                 }
             }
-            if !starting {
+            if !starting && deferred.is_none() {
                 self.miller_selection_changed(ctx);
             }
         }
