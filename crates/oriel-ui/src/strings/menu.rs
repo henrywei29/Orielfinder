@@ -1,0 +1,101 @@
+//! Context-menu texts (M4.5, 10 §8): item labels, submenus, Shell-menu / terminal
+//! messages. Access keys are added by `context_menu::menu_text`.
+use super::Strings;
+use crate::pane::{
+    context_menu::{Cmd, Labels, SubKind},
+    group::GroupBy,
+};
+use oriel_fs::{SortColumn, SortDirection};
+
+impl Labels for Strings {
+    fn cmd(&self, cmd: &Cmd) -> String {
+        let text = match cmd {
+            Cmd::Open => self.pick("打开", "Open"),
+            Cmd::OpenWith => self.pick("打开方式", "Open with"),
+            Cmd::RunAsAdmin => self.pick("以管理员身份运行", "Run as administrator"),
+            Cmd::Cut => self.pick("剪切", "Cut"),
+            Cmd::Copy => self.pick("复制", "Copy"),
+            Cmd::Paste => self.pick("粘贴", "Paste"),
+            Cmd::Delete => self.pick("删除", "Delete"),
+            Cmd::Rename => self.pick("重命名", "Rename"),
+            Cmd::CopyPath => self.pick("复制路径", "Copy path"),
+            Cmd::OpenInExplorer => self.pick("在资源管理器中打开", "Open in File Explorer"),
+            Cmd::Properties => self.pick("属性", "Properties"),
+            Cmd::ShellMenu => self.pick("显示更多选项", "Show more options"),
+            Cmd::OpenTerminal => self.pick("在终端中打开", "Open in Terminal"),
+            Cmd::NewFolder => self.pick("新建文件夹", "New folder"),
+            Cmd::NewFile(_) => self.pick("新建", "New"),
+            Cmd::View(mode) => self.view_name(*mode),
+            Cmd::Sort(column) => match column {
+                SortColumn::Name => self.pick("名称", "Name"),
+                SortColumn::Modified => self.pick("修改日期", "Date modified"),
+                SortColumn::Size => self.pick("大小", "Size"),
+                SortColumn::Type => self.pick("类型", "Type"),
+            },
+            Cmd::Direction(SortDirection::Ascending) => self.pick("递增", "Ascending"),
+            Cmd::Direction(SortDirection::Descending) => self.pick("递减", "Descending"),
+            Cmd::Group(group) => {
+                let i = GroupBy::ALL.iter().position(|g| g == group).unwrap_or(0);
+                self.group_by()[i]
+            }
+            Cmd::SelectAll => self.pick("全选", "Select all"),
+            Cmd::SelectNone => self.pick("全不选", "Select none"),
+            Cmd::InvertSelection => self.pick("反向选择", "Invert selection"),
+            Cmd::Refresh => self.pick("刷新", "Refresh"),
+            Cmd::Undo => self.pick("撤销", "Undo"),
+            Cmd::Capacity => "",
+            Cmd::Eject => self.pick("弹出", "Eject"),
+            Cmd::Disconnect => self.pick("断开连接", "Disconnect"),
+            Cmd::Format => self.pick("格式化…", "Format…"),
+            Cmd::DiskCleanup => self.pick("磁盘清理", "Disk Cleanup"),
+            Cmd::Bin(action) => self.bin_menu()[action.index()],
+        };
+        text.to_string()
+    }
+    fn sub(&self, kind: SubKind) -> String {
+        match kind {
+            SubKind::New => self.pick("新建", "New"),
+            SubKind::View => self.pick("查看", "View"),
+            SubKind::Sort => self.pick("排序方式", "Sort by"),
+            SubKind::Group => self.pick("分组依据", "Group by"),
+            SubKind::Select => self.pick("选择", "Select"),
+        }
+        .to_string()
+    }
+    fn loading(&self) -> String {
+        self.loading.to_string()
+    }
+}
+
+impl Strings {
+    /// Shell STA slots all busy for 500 ms (10 §9.1).
+    pub fn shell_menu_busy(&self) -> &'static str {
+        self.pick("无法打开 Windows 菜单", "Cannot open the Windows menu")
+    }
+    pub fn shell_menu_failed(&self) -> &'static str {
+        self.pick("Windows 菜单出错", "The Windows menu failed")
+    }
+    /// A Shell action failed (open with, run as administrator, Explorer, drive verbs).
+    pub fn shell_action_failed(&self, detail: &str) -> String {
+        if self.zh {
+            format!("操作失败：{detail}")
+        } else {
+            format!("The action failed: {detail}")
+        }
+    }
+    /// The terminal could not start (legacy was silent, 10 §12.1).
+    pub fn terminal_failed(&self, program: &str) -> String {
+        if self.zh {
+            format!("无法打开终端（{program}）")
+        } else {
+            format!("Cannot open the terminal ({program})")
+        }
+    }
+    /// ShellNew's `.txt` fallback entry.
+    pub fn text_document(&self) -> &'static str {
+        self.pick("文本文档", "Text Document")
+    }
+    pub fn plain_path_copied(&self) -> &'static str {
+        self.pick("已复制路径", "Path copied")
+    }
+}

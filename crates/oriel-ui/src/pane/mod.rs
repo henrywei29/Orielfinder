@@ -6,6 +6,7 @@ pub mod bench;
 pub mod breadcrumb;
 pub mod browse;
 mod client;
+pub mod context_menu;
 pub(crate) mod dialog;
 pub mod double_click;
 pub(crate) mod edit_ops;
@@ -22,6 +23,7 @@ pub mod log_page;
 mod log_view;
 pub(crate) mod marquee;
 pub mod menu;
+pub(crate) mod menus;
 pub(crate) mod miller;
 pub mod model;
 pub(crate) mod nav_bench;
@@ -122,6 +124,8 @@ pub(crate) struct Pane {
     /// Internal clipboard (copy / cut) and edit-command follow-ups (M4.3).
     pub(crate) clip: edit_ops::Clip,
     pub(crate) edit: edit_ops::EditState,
+    /// Context menus: Shell menu STAs, ShellNew cache, pre-warm (M4.5).
+    pub(crate) menus: menus::Menus,
     /// Action Log special page drawn over the content + status area.
     pub(crate) log_page: log_page::LogPage,
     pub(crate) tree_loads: tree_load::TreeLoads,
@@ -248,6 +252,7 @@ impl Pane {
             rename: rename::State::new(action_log_path, window_slot.clone()),
             ops: ops::Ops::new(window_slot.clone(), settings),
             clip: edit_ops::Clip::new(window_slot.clone()),
+            menus: menus::Menus::new(window_slot.clone()),
             edit: Default::default(),
             log_page: Default::default(),
             tree_loads: tree_load::TreeLoads::new(window_slot.clone()),
@@ -425,6 +430,8 @@ impl Pane {
     }
     pub(crate) fn shutdown(&mut self, ctx: &mut PaneContext<'_>) {
         self.ops.shutdown();
+        self.menus.shutdown();
+        platform::kill_timer(ctx.hwnd, menus::TIMER_PREWARM);
         self.clear_home_hover(ctx);
         self.home.shutdown();
         self.shutdown_bin(ctx.hwnd);

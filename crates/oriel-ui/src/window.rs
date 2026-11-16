@@ -3,6 +3,8 @@
 //! +13 = coalesced watcher events, +14 = deferred watcher start, +15 = nav bench step.
 //! +30 = file-operation job events (pane::ops); timers 19 feedback, 20 Dev ops hook.
 //! +33..35 = batch-rename dialog (sync, EDIT keys, folder names; pane::batch).
+//! +36..38 = context menus (Shell STA events, ShellNew results, close; pane::menus);
+//! timer 21 = idle ShellNew scan.
 
 mod batch;
 mod crash;
@@ -18,6 +20,7 @@ mod host;
 mod marquee_tests;
 mod path_display;
 pub(crate) mod platform;
+mod popup;
 mod recycle;
 mod rename;
 mod render;
@@ -585,6 +588,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         crate::pane::edit_ops::WM_EDIT_CONFIRM => return recycle::confirm_delete(hwnd, wp),
+        crate::pane::menus::WM_SHELL_MENU | crate::pane::menus::WM_SHELLNEW => {
+            return client::shell_menu_events(hwnd, msg);
+        }
+        crate::pane::menus::WM_MENU_CLOSE => {
+            popup::close();
+            with_app(|a| a.pane.cancel_shell_menus());
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == crate::pane::menus::TIMER_PREWARM => {
+            with_app(|a| a.with_pane(|p, ctx| p.prewarm_tick(ctx)));
+            return LRESULT(0);
+        }
+        WM_ENTERIDLE => popup::idle(wp),
+        WM_INITMENUPOPUP if popup::is_new_menu(wp) => {
+            with_app(|a| a.with_pane(|p, ctx| p.shellnew_opened(ctx)));
+        }
         crate::pane::ops::WM_OPS => {
             with_app(|a| a.with_pane(|p, ctx| p.poll_ops(ctx)));
             return LRESULT(0);
@@ -688,7 +707,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         {
             return LRESULT(0)
         }
-        WM_CONTEXTMENU if lp.0 == -1 && client::content_focused() => return LRESULT(0),
+        // Apps key / Shift+F10 (DefWindowProc turns them into lParam == -1).
+        WM_CONTEXTMENU if lp.0 == -1 && client::content_focused() => {
+            return client::keyboard_menu(hwnd)
+        }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
             crate::theme::set_high_contrast(platform::high_contrast_highlight());
             with_app(|a| changed(a, true));

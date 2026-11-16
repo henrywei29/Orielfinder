@@ -30,7 +30,17 @@ pub fn run(
     let result = run_window(cli, diag.clone(), settings, paths, load).map_err(io::Error::other);
     // SAFETY: run_window destroyed HWND and explicitly dropped graphics/state
     // on this same UI thread. No worker owns an STA object or is joined here.
-    if ole.is_ok() {
+    // A Shell menu / action STA still running (a stuck extension may wait on this
+    // main STA) would make OleUninitialize block: skip it, process exit cleans up.
+    let shell_threads = oriel_shell::context_menu::active_threads();
+    if shell_threads > 0 {
+        record(
+            &diag,
+            "ole_uninitialize_skipped",
+            &[("shell_threads", &shell_threads.to_string())],
+        );
+    }
+    if ole.is_ok() && shell_threads == 0 {
         unsafe {
             OleUninitialize();
         }

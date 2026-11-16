@@ -328,59 +328,6 @@ impl Pane {
         self.persist_columns(ctx);
         ctx.changed(dirty || crumb);
     }
-    /// Right button released in the client: the Details header opens its menu
-    /// (03 §5.5). Returns false when the click was elsewhere (default handling).
-    pub(crate) fn right_up(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
-        if self.overlay_modal() {
-            return true;
-        }
-        let (x, y) = (point.x as f32, point.y as f32);
-        if self.location != special::Location::Folder {
-            if self.location == special::Location::RecycleBin && !self.log_page.open {
-                let scale = ctx.g.dpi().max(96.0) / 96.0;
-                let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
-                if hit == Some(ctx.ui.content) {
-                    let client = [
-                        ctx.ui
-                            .rects
-                            .get(ctx.ui.content)
-                            .map_or(0.0, |r| r.right as f32 / scale),
-                        ctx.ui
-                            .rects
-                            .get(ctx.ui.status)
-                            .map_or(0.0, |r| r.bottom as f32 / scale),
-                    ];
-                    self.bin_context(ctx, x / scale, y / scale, client);
-                }
-            }
-            return true;
-        }
-        if self.log_page.open
-            || self.views.mode != crate::views::ViewMode::Details
-            || !self.views.details.header_contains(x, y)
-        {
-            return false;
-        }
-        self.finish_marquee(ctx);
-        self.hide_tooltip(ctx);
-        let scale = ctx.g.dpi().max(96.0) / 96.0;
-        let client = ctx
-            .ui
-            .rects
-            .get(ctx.ui.content)
-            .zip(ctx.ui.rects.get(ctx.ui.status))
-            .map_or([x / scale, y / scale], |(content, status)| {
-                [content.right as f32 / scale, status.bottom as f32 / scale]
-            });
-        let (columns, group) = {
-            let shared = self.views.details.prefs().borrow();
-            (shared.prefs.menu_columns(), shared.prefs.group_by)
-        };
-        self.menu
-            .open_header([x / scale, y / scale], client, &columns, group);
-        ctx.changed(true);
-        true
-    }
     /// Writes the shared Details column preferences into settings when they changed.
     pub(crate) fn persist_columns(&mut self, ctx: &mut PaneContext<'_>) {
         if self.views.details.take_prefs_dirty() {
@@ -476,6 +423,7 @@ impl Pane {
                 }
                 Command::ViewMenu => self.toggle_menu(ctx),
                 Command::ToggleFilterBar => self.toggle_filter_bar(ctx),
+                Command::OpenTerminal => self.terminal_command(ctx),
                 _ => {}
             }
         }

@@ -149,14 +149,85 @@ pub(super) fn pointer_up(hwnd: HWND, lp: LPARAM) -> LRESULT {
     }
     LRESULT(0)
 }
-/// Right button up in the client: the Details header menu, else default handling
-/// (which posts WM_CONTEXTMENU as before).
+/// Right button up in the client (handled here so one action never opens two
+/// menus): the Details header overlay, an app menu (native popup, shown outside the
+/// App borrow), the Shell menu (Shift), else default handling.
 pub(super) fn right_up(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let started = std::time::Instant::now();
     let point = screen_point(lp);
-    if with_app(|a| a.with_pane(|p, ctx| p.right_up(ctx, point))).unwrap_or(false) {
-        return LRESULT(0);
+    // MK_SHIFT in the message's own key state.
+    let shift = wp.0 & 0x0004 != 0;
+    let decision = with_app(|a| a.with_pane(|p, ctx| p.right_up(ctx, point, shift)));
+    match decision {
+        Some(crate::pane::menus::RightUp::Menu(popup)) => {
+            rename::finish(false, false);
+            show_menu(hwnd, popup, started);
+            LRESULT(0)
+        }
+        Some(crate::pane::menus::RightUp::Handled) => LRESULT(0),
+        _ => default_proc(hwnd, msg, wp, lp),
     }
-    default_proc(hwnd, msg, wp, lp)
+}
+/// `WM_CONTEXTMENU` with `lParam == -1` (Apps key, Shift+F10) and the list focused.
+pub(super) fn keyboard_menu(hwnd: HWND) -> LRESULT {
+    let started = std::time::Instant::now();
+    rename::finish(false, false);
+    if let Some(popup) = with_app(|a| a.with_pane(|p, ctx| p.keyboard_menu(ctx))).flatten() {
+        show_menu(hwnd, popup, started);
+    }
+    LRESULT(0)
+}
+fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: std::time::Instant) {
+    let (cmd, shown) = popup::track(hwnd, &popup, started);
+    let crate::pane::menus::Popup {
+        origin,
+        point,
+        kind,
+        keyboard,
+        ..
+    } = popup;
+    with_app(|a| {
+        if let Some(shown) = shown {
+            record(
+                &a.diag,
+                "context_menu_app",
+                &[
+                    ("kind", kind),
+                    ("ms", &format!("{:.3}", shown.as_secs_f64() * 1000.0)),
+                    ("keyboard", &keyboard.to_string()),
+                    ("x", &point[0].to_string()),
+                    ("y", &point[1].to_string()),
+                ],
+            );
+        }
+        a.with_pane(|p, ctx| p.menu_command(ctx, origin, point, cmd));
+    });
+}
+/// `WM_APP+36` Shell menu events / `+37` ShellNew results (an open 新建 submenu gets
+/// them at once). The wakes are coalesced: when the App is busy (a nested loop
+/// inside a borrow), the message is posted again so no wake is ever lost.
+pub(super) fn shell_menu_events(hwnd: HWND, msg: u32) -> LRESULT {
+    let handled = if msg == crate::pane::menus::WM_SHELL_MENU {
+        with_app(|a| a.with_pane(|p, ctx| p.poll_shell_menus(ctx))).is_some()
+    } else {
+        match with_app(|a| a.with_pane(|p, ctx| p.poll_shellnew(ctx))) {
+            Some(got) => {
+                if got && popup::is_open() {
+                    let data =
+                        with_app(|a| (a.pane.menus.new_entries(), a.pane.menus.icons.clone()));
+                    if let Some((Some(entries), icons)) = data {
+                        popup::update_new(hwnd, &entries, &icons);
+                    }
+                }
+                true
+            }
+            None => false,
+        }
+    };
+    if !handled {
+        let _ = platform::post(hwnd, msg);
+    }
+    LRESULT(0)
 }
 pub(super) fn capture_changed() -> LRESULT {
     with_app(|a| a.with_pane(|p, ctx| p.capture_changed(ctx)));

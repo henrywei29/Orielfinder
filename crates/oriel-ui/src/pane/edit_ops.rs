@@ -238,6 +238,11 @@ impl Pane {
             .then_some((self.views.miller.active_index(), paths.as_slice()));
         capture(self.views.mode, miller, self.interaction_model())
     }
+    /// Our internal clipboard state is gone (another write, e.g. copy path).
+    pub(crate) fn clip_forget(&mut self) {
+        self.clip.clear();
+        self.clip.sequence = None;
+    }
     fn edit_strings(&self) -> &'static crate::strings::Strings {
         self.model.strings
     }

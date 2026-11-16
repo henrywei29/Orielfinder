@@ -43,6 +43,8 @@ pub enum Command {
     ViewMenu,
     /// Ctrl+Shift+F (03 §11.2 `span.navigate.filterBar`, §3.4).
     ToggleFilterBar,
+    /// Ctrl+` / Ctrl+' (09 shortcut table): terminal in the focused folder (M4.5).
+    OpenTerminal,
 }
 impl Command {
     /// Commands an EDIT (address bar, filter, rename) handles itself when it has

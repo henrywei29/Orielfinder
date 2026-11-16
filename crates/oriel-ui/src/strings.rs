@@ -1,5 +1,6 @@
 //! One UI string table (English + Simplified Chinese); callers choose the user UI
 //! language once at window creation. Full localization is M9.
+mod menu;
 mod ops;
 pub use ops::{file_size, speed, OpKind};
 pub struct Strings {

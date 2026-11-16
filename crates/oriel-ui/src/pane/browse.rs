@@ -188,6 +188,8 @@ impl Pane {
         if drawable && !self.first_list_frame {
             self.first_list_frame = true;
             self.schedule_watch(ctx);
+            // ShellNew scan ~2 s later (never before this frame).
+            self.arm_prewarm(ctx);
             if self.model.listing.is_some() {
                 record_at(
                     ctx.diag,

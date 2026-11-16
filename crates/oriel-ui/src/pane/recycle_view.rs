@@ -469,7 +469,6 @@ impl Pane {
         }
     }
     pub(crate) fn bin_action(&mut self, ctx: &mut PaneContext<'_>, action: BinAction) {
-        self.menu.close();
         match action {
             BinAction::Restore => self.bin_restore(ctx),
             BinAction::Delete => self.bin_request_delete(ctx),
@@ -597,18 +596,13 @@ impl Pane {
         platform::kill_timer(ctx.hwnd, TIMER_BIN_SCROLL);
         self.recycle.cancel_drag();
     }
-    /// Right button released in the bin content (DIP point, client size in DIP).
-    pub(crate) fn bin_context(
-        &mut self,
-        ctx: &mut PaneContext<'_>,
-        x: f32,
-        y: f32,
-        client: [f32; 2],
-    ) {
-        self.bin.message = None;
+    /// Right button released in the bin content (DIP point): the clicked row joins
+    /// the selection rule (an unselected row becomes the only selection, blank clears).
+    /// False on the header / a divider (no menu there).
+    pub(crate) fn bin_select_for_menu(&mut self, x: f32, y: f32) -> bool {
         let hit = self.recycle.hit(x, y);
         if let Hit::Header(_) | Hit::Divider(_) = hit {
-            return;
+            return false;
         }
         if let Hit::Row(position) = hit {
             if let Some(&id) = self.recycle.view.get(position) {
@@ -620,30 +614,7 @@ impl Pane {
         } else {
             self.recycle.selection.selected.clear();
         }
-        let selected = self.recycle.selection.selected.len();
-        let rows: Vec<(BinAction, bool)> = if selected > 0 {
-            let mut rows = vec![(BinAction::Restore, true), (BinAction::Delete, true)];
-            if selected == 1 {
-                rows.extend([
-                    (BinAction::OpenLocation, true),
-                    (BinAction::Properties, true),
-                ]);
-            }
-            rows
-        } else {
-            vec![
-                (BinAction::Empty, !self.recycle.items.is_empty()),
-                (BinAction::Refresh, true),
-            ]
-        };
-        self.hide_tooltip(ctx);
-        self.menu.open_bin(&rows, [x, y], client);
-        ctx.ui.input.focus(
-            &ctx.ui.tree,
-            Some(ctx.ui.content),
-            ctx.ui.input.keyboard_cues,
-        );
-        ctx.changed(true);
+        true
     }
     pub(crate) fn bin_wheel(&mut self, ctx: &mut PaneContext<'_>, delta: i16) {
         let moved = self.recycle.wheel(delta, platform::wheel_lines());

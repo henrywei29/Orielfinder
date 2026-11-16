@@ -9,6 +9,9 @@ impl RegistryView for Registry {
     fn value(&self, k: &str, n: &str) -> Option<Value> {
         self.values.get(&(k.into(), n.into())).cloned()
     }
+    fn indirect(&self, text: &str) -> Option<String> {
+        (text == "@shell32.dll,-1").then(|| "本地化名称".to_string())
+    }
     fn subkeys(&self, k: &str) -> Vec<String> {
         self.keys.get(k).cloned().unwrap_or_default()
     }
@@ -87,4 +90,47 @@ fn real_registry_scan_is_read_only_and_has_a_text_document() {
         entries.iter().map(|e| &e.display_name).collect::<Vec<_>>(),
         sorted.iter().map(|e| &e.display_name).collect::<Vec<_>>()
     );
+}
+#[test]
+fn friendly_type_name_wins_and_indirect_strings_resolve() {
+    let mut r = Registry::default();
+    r.keys
+        .insert("".into(), vec![".a".into(), ".b".into(), ".c".into()]);
+    for ext in [".a", ".b", ".c"] {
+        r.values.insert(
+            (format!(r"{ext}\ShellNew"), "NullFile".into()),
+            Value::Bytes(vec![]),
+        );
+        r.values
+            .insert((ext.into(), "".into()), Value::String(format!("{ext}file")));
+        r.values.insert(
+            (format!("{ext}file"), "".into()),
+            Value::String("English".into()),
+        );
+    }
+    r.values.insert(
+        (".afile".into(), "FriendlyTypeName".into()),
+        Value::String("@shell32.dll,-1".into()),
+    );
+    r.values.insert(
+        (".bfile".into(), "FriendlyTypeName".into()),
+        Value::String("Plain".into()),
+    );
+    r.values.insert(
+        (".cfile".into(), "FriendlyTypeName".into()),
+        Value::String("@missing.dll,-9".into()),
+    );
+    let entries = scan_view(&r, |_| None);
+    let name = |ext: &str| {
+        entries
+            .iter()
+            .find(|e| e.ext == ext)
+            .unwrap()
+            .display_name
+            .clone()
+    };
+    assert_eq!(name(".a"), "本地化名称");
+    assert_eq!(name(".b"), "Plain");
+    // An indirect string that does not resolve falls back to the ProgID default.
+    assert_eq!(name(".c"), "English");
 }

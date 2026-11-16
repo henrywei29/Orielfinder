@@ -37,6 +37,10 @@ pub enum Value {
 pub trait RegistryView {
     fn value(&self, key: &str, name: &str) -> Option<Value>;
     fn subkeys(&self, key: &str) -> Vec<String>;
+    /// Resolves an indirect string (`@shell32.dll,-12345`) in the UI language.
+    fn indirect(&self, _text: &str) -> Option<String> {
+        None
+    }
 }
 pub fn scan_view(view: &dyn RegistryView, resolve: impl Fn(&str) -> Option<PathBuf>) -> Vec<Entry> {
     fn text(v: Option<Value>) -> Option<String> {
@@ -70,8 +74,20 @@ pub fn scan_view(view: &dyn RegistryView, resolve: impl Fn(&str) -> Option<PathB
             }
         });
         if let Some(template) = template {
-            let name = text(view.value(&ext, ""))
-                .and_then(|progid| text(view.value(&progid, "")))
+            // The localized `FriendlyTypeName` first (Explorer shows "文本文档", the
+            // ProgID default is often English), then the ProgID default (legacy).
+            let progid = text(view.value(&ext, ""));
+            let friendly = progid.as_ref().and_then(|p| {
+                let raw = text(view.value(p, "FriendlyTypeName"))?;
+                if raw.starts_with('@') {
+                    view.indirect(&raw)
+                } else {
+                    Some(raw)
+                }
+            });
+            let name = friendly
+                .filter(|n| !n.trim().is_empty())
+                .or_else(|| progid.and_then(|p| text(view.value(&p, ""))))
                 .unwrap_or_else(|| format!("{ext} file"));
             entries.push(Entry {
                 ext,
@@ -162,6 +178,15 @@ impl RegistryView for NativeRegistry {
         } else {
             Some(Value::Bytes(bytes))
         }
+    }
+    fn indirect(&self, text: &str) -> Option<String> {
+        use windows::Win32::UI::Shell::SHLoadIndirectString;
+        let source = wide(OsStr::new(text));
+        let mut out = vec![0u16; 512];
+        // SAFETY: terminated source and a live output buffer of the given length.
+        unsafe { SHLoadIndirectString(PCWSTR(source.as_ptr()), &mut out, None) }.ok()?;
+        let len = out.iter().position(|&c| c == 0).unwrap_or(out.len());
+        Some(String::from_utf16_lossy(&out[..len]))
     }
     fn subkeys(&self, key: &str) -> Vec<String> {
         let Some(k) = Self::open(key) else {
@@ -302,8 +327,17 @@ pub fn create(entry: &Entry, parent: &Path, name: &str) -> io::Result<PathBuf> {
     }
     Ok(path)
 }
+/// One scan result: the entries and the small icon of each extension (32-bpp
+/// premultiplied, `icon_px` square; missing when the Shell has none).
+#[derive(Clone, Debug)]
+pub struct Scanned {
+    pub entries: Vec<Entry>,
+    pub icons: Vec<(String, crate::IconBitmap)>,
+}
+/// Lazy background scan (first request), cached; `request(true, …)` rescans so newly
+/// installed software appears next time (fixes 91 §10 #19).
 pub struct ShellNewService {
-    worker: LazyWorker<(), Vec<Entry>>,
+    worker: LazyWorker<(bool, u32), Scanned>,
 }
 impl ShellNewService {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
@@ -312,19 +346,55 @@ impl ShellNewService {
                 "oriel-shellnew",
                 wake,
                 Box::new(|rx, shared| {
-                    let mut cache = None;
-                    while shared.next(&rx).is_some() {
-                        let entries = cache.get_or_insert_with(scan).clone();
-                        shared.push(vec![entries]);
+                    let apartment = crate::native::Apartment::initialize();
+                    let mut native = apartment
+                        .as_ref()
+                        .ok()
+                        .and_then(|_| crate::native::Native::new().ok());
+                    let mut cache: Option<Vec<Entry>> = None;
+                    let mut icons: std::collections::HashMap<(String, u32), crate::IconBitmap> =
+                        Default::default();
+                    while let Some((rescan, px)) = shared.next(&rx) {
+                        if rescan || cache.is_none() {
+                            cache = Some(scan());
+                        }
+                        let entries = cache.clone().unwrap_or_default();
+                        let mut out = vec![];
+                        for e in &entries {
+                            let ext = e.ext.trim_start_matches('.').to_lowercase();
+                            let key = (ext.clone(), px);
+                            if !icons.contains_key(&key) {
+                                let bitmap = native.as_mut().and_then(|n| {
+                                    let index =
+                                        crate::native::type_info(Some(&ext), false).ok()?.iIcon;
+                                    n.render(index, px).ok()
+                                });
+                                if let Some(b) = bitmap {
+                                    icons.insert(key.clone(), b);
+                                }
+                            }
+                            if let Some(b) = icons.get(&key) {
+                                out.push((e.ext.clone(), b.clone()));
+                            }
+                        }
+                        shared.push(vec![Scanned {
+                            entries,
+                            icons: out,
+                        }]);
                     }
+                    drop(native);
+                    drop(apartment);
                 }),
             ),
         }
     }
-    pub fn request(&self) {
-        let _ = self.worker.submit(false, |_| ());
+    /// Asks for the entries (cached unless `rescan`) with icons of `icon_px`.
+    pub fn request(&self, rescan: bool, icon_px: u32) {
+        let _ = self
+            .worker
+            .submit(false, |_| (rescan, icon_px.clamp(8, 64)));
     }
-    pub fn take_events(&self) -> Vec<Vec<Entry>> {
+    pub fn take_events(&self) -> Vec<Scanned> {
         self.worker.take(|_, _| true)
     }
     pub fn shutdown(&self, budget: Duration) -> bool {

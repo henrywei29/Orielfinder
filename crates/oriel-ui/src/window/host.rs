@@ -120,7 +120,8 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     if rename::intercept_key(wp) {
         return true;
     }
-    if wp.0 == VK_PROCESSKEY.0 as usize {
+    if wp.0 == VK_PROCESSKEY.0 as usize || wp.0 == VK_APPS.0 as usize {
+        // VK_APPS: DefWindowProc sends WM_CONTEXTMENU (lParam == -1), the app menu.
         return false;
     }
     // SAFETY: only reads the current thread's modifier state, never injects input.

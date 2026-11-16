@@ -115,7 +115,8 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::Duplicate
         | Command::SelectNone
         | Command::InvertSelection
-        | Command::Properties => Route::Inert,
+        | Command::Properties
+        | Command::OpenTerminal => Route::Inert,
     }
 }
 pub fn route_key(location: Location, key: KeyChord) -> Route {

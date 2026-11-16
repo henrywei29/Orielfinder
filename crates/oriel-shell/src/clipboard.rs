@@ -262,6 +262,17 @@ pub fn paste_succeeded(sequence: u32) -> windows::core::Result<()> {
     }
     Ok(())
 }
+/// The clipboard holds files (`CF_HDROP` or virtual files): enables 粘贴 in menus.
+/// A cheap format query; no OLE, no data is read.
+pub fn has_files() -> bool {
+    use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
+    // SAFETY: plain queries of the clipboard's format list; the name is a static
+    // terminated string.
+    unsafe {
+        IsClipboardFormatAvailable(u32::from(CF_HDROP.0)).is_ok()
+            || IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW)).is_ok()
+    }
+}
 pub fn sequence() -> u32 {
     // SAFETY: plain query.
     unsafe { GetClipboardSequenceNumber() }

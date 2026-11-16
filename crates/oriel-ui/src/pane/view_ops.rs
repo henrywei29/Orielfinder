@@ -245,7 +245,6 @@ impl Pane {
             }
             MenuAction::Home => self.execute(ctx, &Command::OpenHome, false),
             MenuAction::RecycleBin => self.execute(ctx, &Command::OpenRecycleBin, false),
-            MenuAction::Bin(action) => self.bin_action(ctx, action),
         }
     }
     pub(crate) fn set_density(&mut self, ctx: &mut PaneContext<'_>, density: Density) {

@@ -20,7 +20,7 @@ impl Strings {
     pub fn zh(&self) -> bool {
         self.zh
     }
-    fn pick(&self, zh: &'static str, en: &'static str) -> &'static str {
+    pub(super) fn pick(&self, zh: &'static str, en: &'static str) -> &'static str {
         if self.zh {
             zh
         } else {

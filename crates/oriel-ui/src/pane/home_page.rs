@@ -23,6 +23,15 @@ pub struct Card {
     drive: Option<DriveInfo>,
     name: String,
 }
+impl Card {
+    pub fn section(&self) -> SectionKind {
+        self.section
+    }
+    /// The drive of a device / cloud / network card (None for favorites).
+    pub fn drive(&self) -> Option<&DriveInfo> {
+        self.drive.as_ref()
+    }
+}
 struct CardText {
     name: TextLayout,
     size: Option<TextLayout>,

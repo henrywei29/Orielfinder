@@ -6,6 +6,7 @@
 //! No Shell calls, COM objects, HWNDs or rendering resources cross the public boundary.
 mod background;
 pub mod clipboard;
+pub mod context_menu;
 pub mod fileops;
 pub mod home;
 mod logic;

@@ -181,6 +181,19 @@ impl Demo {
                 keymap.bind(Scope::Global, chord, command);
             }
         }
+        // Ctrl+` (VK_OEM_3) / Ctrl+' (VK_OEM_7): open in terminal (09 shortcut table).
+        for vk in [0xC0, 0xDE] {
+            keymap.bind(
+                Scope::Global,
+                KeyChord {
+                    ctrl: true,
+                    alt: false,
+                    shift: false,
+                    vk,
+                },
+                Command::OpenTerminal,
+            );
+        }
         for (id, key, command) in [
             (path, "Esc", Command::FocusContent),
             (path, "Enter", Command::SubmitPath),

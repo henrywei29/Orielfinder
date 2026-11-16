@@ -1,0 +1,438 @@
+use super::*;
+use crate::strings::{EN, ZH};
+
+/// (command, access key, enabled, radio-checked) of the top level; `Sub` / separator
+/// / loading rows as marker commands.
+fn rows(nodes: &[Node]) -> Vec<String> {
+    nodes
+        .iter()
+        .map(|n| match n {
+            Node::Item {
+                cmd,
+                key,
+                enabled,
+                check,
+                ..
+            } => format!(
+                "{cmd:?}{}{}{}",
+                key.map(|k| format!("({k})")).unwrap_or_default(),
+                if *enabled { "" } else { "-" },
+                if *check == Check::Radio { "*" } else { "" }
+            ),
+            Node::Sub { kind, key, .. } => {
+                format!(
+                    "{kind:?}>{}",
+                    key.map(|k| format!("({k})")).unwrap_or_default()
+                )
+            }
+            Node::Loading(_) => "Loading".into(),
+            Node::Separator => "|".into(),
+        })
+        .collect()
+}
+fn sub(nodes: &[Node], want: SubKind) -> Vec<Node> {
+    nodes
+        .iter()
+        .find_map(|n| match n {
+            Node::Sub { kind, children, .. } if *kind == want => Some(children.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+fn info(ext: &str, count: usize, paste: bool) -> ItemInfo {
+    ItemInfo {
+        dir: false,
+        ext: ext.into(),
+        count,
+        paste,
+    }
+}
+
+#[test]
+fn file_menu_order_keys_and_hidden_later_items() {
+    let m = file_menu(&ZH, &info("txt", 1, false));
+    assert_eq!(
+        rows(&m),
+        [
+            "Open(O)",
+            "OpenWith(A)",
+            "|",
+            "Cut(X)",
+            "Copy(C)",
+            "Delete(D)",
+            "Rename(M)",
+            "|",
+            "CopyPath(H)",
+            "OpenInExplorer(L)",
+            "Properties(R)",
+            "|",
+            "ShellMenu",
+        ]
+    );
+    // Run as administrator only for .exe / .msi / .bat / .cmd.
+    for ext in ["exe", "msi", "bat", "cmd"] {
+        assert!(commands(&file_menu(&ZH, &info(ext, 1, false))).contains(&Cmd::RunAsAdmin));
+    }
+    for ext in ["txt", "lnk", "ps1", ""] {
+        assert!(!commands(&file_menu(&ZH, &info(ext, 1, false))).contains(&Cmd::RunAsAdmin));
+    }
+    // Multi-selection: open with / run as admin act on one file only.
+    let many = commands(&file_menu(&ZH, &info("exe", 3, false)));
+    assert!(!many.contains(&Cmd::OpenWith) && !many.contains(&Cmd::RunAsAdmin));
+    assert!(many.contains(&Cmd::Delete) && many.contains(&Cmd::ShellMenu));
+}
+
+#[test]
+fn folder_menu_paste_rule_terminal_and_more_options() {
+    let folder = |count, paste| ItemInfo {
+        dir: true,
+        ext: String::new(),
+        count,
+        paste,
+    };
+    let m = folder_menu(&ZH, &folder(1, true));
+    assert_eq!(
+        rows(&m),
+        [
+            "Open(O)",
+            "OpenTerminal(E)",
+            "|",
+            "Cut(X)",
+            "Copy(C)",
+            "Paste(V)",
+            "Delete(D)",
+            "Rename(M)",
+            "|",
+            "CopyPath(H)",
+            "OpenInExplorer(L)",
+            "Properties(R)",
+            "|",
+            "ShellMenu",
+        ]
+    );
+    assert!(rows(&folder_menu(&ZH, &folder(1, false))).contains(&"Paste(V)-".to_string()));
+    assert!(rows(&folder_menu(&ZH, &folder(2, true))).contains(&"Paste(V)-".to_string()));
+}
+
+#[test]
+fn blank_menu_submenus_checks_and_shellnew_states() {
+    let entries = [
+        NewEntry {
+            name: "Text Document".into(),
+            ext: ".txt".into(),
+        },
+        NewEntry {
+            name: "Bitmap".into(),
+            ext: ".bmp".into(),
+        },
+    ];
+    let info = BlankInfo {
+        view: ViewMode::List,
+        sort: SortOrder {
+            column: SortColumn::Size,
+            direction: SortDirection::Descending,
+        },
+        group: GroupBy::Type,
+        paste: false,
+        shellnew: ShellNewState::Loaded(&entries),
+    };
+    let m = blank_menu(&ZH, &info);
+    assert_eq!(
+        rows(&m),
+        [
+            "New>(W)",
+            "Paste(V)-",
+            "|",
+            "View>(O)",
+            "Sort>(D)",
+            "Group>(G)",
+            "Select>(S)",
+            "|",
+            "Refresh(F)",
+            "Undo(Z)",
+            "|",
+            "OpenTerminal(E)",
+            "Properties(P)",
+            "|",
+            "ShellMenu",
+        ]
+    );
+    // View includes List (fixes 91 §04 #19) and checks the current view.
+    assert_eq!(
+        rows(&sub(&m, SubKind::View)),
+        [
+            "View(MillerColumns)(M)",
+            "View(Details)(D)",
+            "View(List)(T)*",
+            "|",
+            "View(IconExtraLarge)(X)",
+            "View(IconLarge)(L)",
+            "View(IconMedium)(E)",
+            "View(IconSmall)(S)",
+        ]
+    );
+    assert_eq!(
+        rows(&sub(&m, SubKind::Sort)),
+        [
+            "Sort(Name)(N)",
+            "Sort(Modified)(D)",
+            "Sort(Size)(S)*",
+            "Sort(Type)(T)",
+            "|",
+            "Direction(Ascending)(A)",
+            "Direction(Descending)(E)*",
+        ]
+    );
+    assert_eq!(
+        rows(&sub(&m, SubKind::Group)),
+        [
+            "Group(None)(O)",
+            "Group(Name)(N)",
+            "Group(Type)(T)*",
+            "Group(Modified)(D)",
+            "Group(Size)(S)",
+        ]
+    );
+    assert_eq!(
+        rows(&sub(&m, SubKind::Select)),
+        ["SelectAll(A)", "SelectNone(N)", "InvertSelection(I)"]
+    );
+    assert_eq!(
+        rows(&sub(&m, SubKind::New)),
+        ["NewFolder(F)", "|", "NewFile(0)", "NewFile(1)"]
+    );
+    // Loading: disabled placeholder; empty scan: only the folder (no dangling separator).
+    let loading = blank_menu(
+        &ZH,
+        &BlankInfo {
+            shellnew: ShellNewState::Loading,
+            paste: true,
+            ..info.clone()
+        },
+    );
+    assert_eq!(
+        rows(&sub(&loading, SubKind::New)),
+        ["NewFolder(F)", "|", "Loading"]
+    );
+    assert!(rows(&loading).contains(&"Paste(V)".to_string()));
+    let empty = blank_menu(
+        &ZH,
+        &BlankInfo {
+            shellnew: ShellNewState::Loaded(&[]),
+            ..info
+        },
+    );
+    assert_eq!(rows(&sub(&empty, SubKind::New)), ["NewFolder(F)"]);
+    // Ids walk the submenus depth first: the first ShellNew entry follows New folder.
+    let ids = commands(&m);
+    assert_eq!(
+        &ids[..3],
+        &[Cmd::NewFolder, Cmd::NewFile(0), Cmd::NewFile(1)]
+    );
+    assert_eq!(ids.last(), Some(&Cmd::ShellMenu));
+}
+
+#[test]
+fn drive_menus_by_kind_capacity_and_cloud() {
+    let fixed = drive_menu(&ZH, DriveKind::Fixed, false, Some("10 GB 可用".into()));
+    assert_eq!(
+        rows(&fixed),
+        [
+            "Open(O)",
+            "Capacity-",
+            "|",
+            "Format",
+            "DiskCleanup",
+            "|",
+            "CopyPath(H)",
+            "OpenInExplorer(L)",
+            "|",
+            "Properties(R)",
+        ]
+    );
+    let usb = drive_menu(&ZH, DriveKind::Removable, false, None);
+    assert_eq!(
+        rows(&usb),
+        [
+            "Open(O)",
+            "|",
+            "Eject(J)",
+            "|",
+            "Format",
+            "DiskCleanup",
+            "|",
+            "CopyPath(H)",
+            "OpenInExplorer(L)",
+            "|",
+            "Properties(R)",
+        ]
+    );
+    assert_eq!(
+        commands(&drive_menu(&ZH, DriveKind::CdRom, false, None))[1],
+        Cmd::Eject
+    );
+    let net = drive_menu(&ZH, DriveKind::Network, false, Some("x".into()));
+    assert_eq!(
+        rows(&net),
+        [
+            "Open(O)",
+            "Capacity-",
+            "|",
+            "Disconnect(N)",
+            "|",
+            "CopyPath(H)",
+            "OpenInExplorer(L)",
+            "|",
+            "Properties(R)",
+        ]
+    );
+    let cloud = drive_menu(&ZH, DriveKind::Fixed, true, Some("x".into()));
+    assert_eq!(
+        rows(&cloud),
+        ["Open(O)", "|", "CopyPath(H)", "OpenInExplorer(L)"]
+    );
+}
+
+#[test]
+fn favorite_and_bin_menus() {
+    assert_eq!(
+        rows(&favorite_menu(&ZH)),
+        [
+            "Open(O)",
+            "|",
+            "CopyPath(H)",
+            "OpenInExplorer(L)",
+            "|",
+            "Properties(R)"
+        ]
+    );
+    assert_eq!(
+        rows(&bin_menu(&ZH, 1, false)),
+        [
+            "Bin(Restore)",
+            "Bin(Delete)",
+            "|",
+            "Bin(OpenLocation)",
+            "|",
+            "Bin(Properties)"
+        ]
+    );
+    assert_eq!(
+        rows(&bin_menu(&ZH, 3, false)),
+        ["Bin(Restore)", "Bin(Delete)"]
+    );
+    assert_eq!(
+        rows(&bin_menu(&ZH, 0, true)),
+        ["Bin(Empty)-", "|", "Bin(Refresh)"]
+    );
+    assert_eq!(
+        rows(&bin_menu(&ZH, 0, false)),
+        ["Bin(Empty)", "|", "Bin(Refresh)"]
+    );
+}
+
+#[test]
+fn menu_text_access_keys_escaping_and_shortcuts() {
+    assert_eq!(menu_text("打开", Some('O'), None, true), "打开(&O)");
+    assert_eq!(
+        menu_text("剪切", Some('X'), Some("Ctrl+X"), true),
+        "剪切(&X)\tCtrl+X"
+    );
+    assert_eq!(menu_text("Open", Some('O'), None, false), "&Open");
+    assert_eq!(menu_text("Copy path", Some('H'), None, false), "Copy pat&h");
+    assert_eq!(menu_text("Format…", Some('X'), None, false), "Format… (&X)");
+    assert_eq!(menu_text("A&B", None, None, false), "A&&B");
+    assert_eq!(
+        menu_text("Refresh", Some('F'), Some("F5"), false),
+        "Re&fresh\tF5"
+    );
+    // Every labelled item of every English menu gets a real access key.
+    let m = blank_menu(
+        &EN,
+        &BlankInfo {
+            view: ViewMode::Details,
+            sort: SortOrder::default(),
+            group: GroupBy::None,
+            paste: true,
+            shellnew: ShellNewState::Loading,
+        },
+    );
+    for n in &m {
+        if let Node::Item {
+            label,
+            key: Some(k),
+            ..
+        } = n
+        {
+            assert!(menu_text(label, Some(*k), None, false).contains('&'));
+        }
+    }
+}
+
+#[test]
+fn keyboard_anchor_is_the_focused_cells_bottom_left_in_every_view() {
+    // Details: body below the header, rows in content space, scrolled 40 px.
+    let body = [10.0, 50.0, 810.0, 650.0];
+    assert_eq!(
+        keyboard_anchor(body, [0.0, 40.0], Some([0.0, 100.0, 800.0, 124.0])),
+        [10.0, 134.0]
+    );
+    // Icon / List: a cell to the right, horizontally scrolled List.
+    assert_eq!(
+        keyboard_anchor(body, [0.0, 0.0], Some([200.0, 96.0, 296.0, 192.0])),
+        [210.0, 242.0]
+    );
+    assert_eq!(
+        keyboard_anchor(body, [150.0, 0.0], Some([300.0, 0.0, 500.0, 24.0])),
+        [160.0, 74.0]
+    );
+    // Miller: the cell x is relative to the view body (the active column's left).
+    assert_eq!(
+        keyboard_anchor(
+            [0.0, 40.0, 900.0, 600.0],
+            [0.0, 0.0],
+            Some([500.0, 48.0, 750.0, 72.0])
+        ),
+        [500.0, 112.0]
+    );
+    // Off-screen cells clamp into the body; no item → the body centre.
+    assert_eq!(
+        keyboard_anchor(body, [0.0, 0.0], Some([0.0, 2000.0, 800.0, 2024.0])),
+        [10.0, 650.0]
+    );
+    assert_eq!(keyboard_anchor(body, [0.0, 0.0], None), [410.0, 350.0]);
+}
+
+#[test]
+fn right_click_selection_rule() {
+    let selected: std::collections::BTreeSet<u32> = [2, 3].into_iter().collect();
+    assert_eq!(right_select(Some(3), &selected), RightSelect::Keep);
+    assert_eq!(right_select(Some(7), &selected), RightSelect::Only(7));
+    assert_eq!(right_select(None, &selected), RightSelect::Clear);
+    assert_eq!(
+        right_select(Some(1), &Default::default()),
+        RightSelect::Only(1)
+    );
+}
+
+#[test]
+fn tidy_drops_edge_and_repeated_separators_recursively() {
+    let a = item(&EN, Cmd::Open, None, None);
+    let nodes = vec![
+        Node::Separator,
+        a.clone(),
+        Node::Separator,
+        Node::Separator,
+        Node::Sub {
+            kind: SubKind::Select,
+            label: "x".into(),
+            key: None,
+            glyph: None,
+            children: vec![Node::Separator, a.clone(), Node::Separator],
+        },
+        Node::Separator,
+    ];
+    let t = tidy(nodes);
+    assert_eq!(rows(&t), ["Open", "|", "Select>"]);
+    assert_eq!(rows(&sub(&t, SubKind::Select)), ["Open"]);
+}

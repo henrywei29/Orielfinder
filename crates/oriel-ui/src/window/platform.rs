@@ -98,6 +98,21 @@ pub(crate) fn post_with(hwnd: HWND, msg: u32, wparam: usize) -> Result<()> {
     // SAFETY: asynchronous post of a plain integer; no pointer crosses.
     unsafe { PostMessageW(hwnd, msg, WPARAM(wparam), LPARAM(0)) }
 }
+/// Client px → screen px of a window (menu anchors).
+pub(crate) fn client_to_screen(hwnd: HWND, at: [i32; 2]) -> [i32; 2] {
+    let mut p = POINT { x: at[0], y: at[1] };
+    // SAFETY: coordinate conversion for our own window; stack point.
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut p);
+    }
+    [p.x, p.y]
+}
+/// Posts a message with both parameters (Dev hook: a right-button-up at a point).
+#[cfg(not(feature = "release"))]
+pub(crate) fn post_params(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<()> {
+    // SAFETY: asynchronous post of plain integers to our own window.
+    unsafe { PostMessageW(hwnd, msg, WPARAM(wparam), LPARAM(lparam)) }
+}
 pub(crate) fn set_timer(hwnd: HWND, id: usize, ms: u32) -> usize {
     // SAFETY: pane timers are UI-thread window timers with no callback pointer.
     unsafe { SetTimer(hwnd, id, ms, None) }

@@ -1,6 +1,7 @@
 //! View drop-down of the nav bar (03 §1.1 view menu, 03 §15 density / text size)
 //! and the Details header menu (03 §5.5 show / hide columns): an in-window
 //! overlay in the D2D scene (no extra HWND), styled like the M2 tooltip.
+//! (The Recycle Bin menu became a native popup menu in M4.5; `BinAction` stays here.)
 //! Coordinates are DIP. Pure state + layout; actions are applied by the pane.
 use crate::{pane::group::GroupBy, strings::Strings, theme, views::details::columns::Column};
 use oriel_core::view_mode::{Density, ViewMode};
@@ -18,8 +19,6 @@ pub enum MenuAction {
     GroupBy(GroupBy),
     /// Opens the Action Log page (04 §操作日志视图; before tabs, M3.6).
     ActionLog,
-    /// Recycle Bin context menu (04 § 回收站 右键菜单, M3.7).
-    Bin(BinAction),
     Home,
     RecycleBin,
 }
@@ -47,15 +46,7 @@ impl BinAction {
             BinAction::Refresh => 0xE72C,
         }
     }
-    /// A separator goes before this row (spec item / empty-area layouts).
-    fn separated(self) -> bool {
-        matches!(
-            self,
-            BinAction::OpenLocation | BinAction::Properties | BinAction::Refresh
-        )
-    }
 }
-const BIN_WIDTH: f32 = 240.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Row {
     Action(MenuAction),
@@ -117,8 +108,6 @@ struct Texts {
     labels: Vec<Option<TextLayout>>,
     shortcuts: Vec<Option<TextLayout>>,
     check: Option<TextLayout>,
-    /// Bin context menu glyphs, parallel to `rows`.
-    glyphs: Vec<Option<TextLayout>>,
 }
 
 #[cfg(test)]
@@ -169,8 +158,6 @@ pub struct ViewMenu {
     open: bool,
     /// The Details header menu (03 §5.5) instead of the view drop-down.
     header: bool,
-    /// The Recycle Bin context menu (flags = (false, enabled)).
-    bin: bool,
     rows: Vec<(Row, [f32; 4])>,
     /// Header menu rows: (checked, enabled), parallel to `rows`.
     flags: Vec<(bool, bool)>,
@@ -208,7 +195,6 @@ impl ViewMenu {
     pub fn open(&mut self, anchor: [f32; 4], client: [f32; 2], state: MenuState) {
         let rows = rows();
         self.header = false;
-        self.bin = false;
         self.flags.clear();
         self.width = WIDTH;
         let height = menu_height(&rows);
@@ -247,7 +233,6 @@ impl ViewMenu {
             self.flags.push((g == group, true));
         }
         self.header = true;
-        self.bin = false;
         self.width = HEADER_WIDTH;
         let height = menu_height(&rows);
         let x = at[0].clamp(0.0, (client[0] - HEADER_WIDTH).max(0.0));
@@ -256,34 +241,6 @@ impl ViewMenu {
         self.place(rows, [x, y]);
         self.hover = None;
         self.state = None;
-    }
-    /// Recycle Bin context menu at the pointer (DIP), kept inside `client`;
-    /// `rows` = (action, enabled) in order, separators inserted per spec.
-    pub fn open_bin(&mut self, rows: &[(BinAction, bool)], at: [f32; 2], client: [f32; 2]) {
-        let mut list = Vec::new();
-        self.flags.clear();
-        for &(action, enabled) in rows {
-            if action.separated() && !list.is_empty() {
-                list.push(Row::Separator);
-                self.flags.push((false, false));
-            }
-            list.push(Row::Action(MenuAction::Bin(action)));
-            self.flags.push((false, enabled));
-        }
-        self.header = true;
-        self.bin = true;
-        self.width = BIN_WIDTH;
-        let height = menu_height(&list);
-        let x = at[0].clamp(0.0, (client[0] - BIN_WIDTH).max(0.0));
-        let y = at[1].clamp(0.0, (client[1] - height).max(0.0));
-        self.rect = [x, y, x + BIN_WIDTH, y + height];
-        self.place(list, [x, y]);
-        self.hover = None;
-        self.state = None;
-    }
-    /// The open menu is the Recycle Bin context menu.
-    pub fn is_bin(&self) -> bool {
-        self.open && self.bin
     }
     pub fn close(&mut self) {
         self.open = false;
@@ -392,9 +349,6 @@ impl ViewMenu {
                     (Some(strings.headers[c.index()].into()), None)
                 }
                 Row::Action(MenuAction::ActionLog) => (Some(strings.log_title().into()), None),
-                Row::Action(MenuAction::Bin(a)) => {
-                    (Some(strings.bin_menu()[a.index()].into()), None)
-                }
                 Row::Action(MenuAction::Home) => {
                     (Some(strings.view_name(ViewMode::Home).into()), None)
                 }
@@ -431,25 +385,10 @@ impl ViewMenu {
             });
         }
         let check = Some(engine.layout(&[0xE73E], 20.0, ACTION, TextStyle::Icon, false)?);
-        let mut glyphs = Vec::with_capacity(self.rows.len());
-        for (row, _) in &self.rows {
-            glyphs.push(match row {
-                Row::Action(MenuAction::Bin(a)) => Some(engine.layout_sized(
-                    &[a.glyph()],
-                    20.0,
-                    ACTION,
-                    TextStyle::Icon,
-                    false,
-                    Some(14.0),
-                )?),
-                _ => None,
-            });
-        }
         self.texts = Some(Texts {
             labels,
             shortcuts,
             check,
-            glyphs,
         });
         Ok(())
     }
@@ -495,18 +434,6 @@ impl ViewMenu {
                     }]));
                 }
                 _ => {}
-            }
-            if let Some(glyph) = texts.glyphs.get(i).and_then(Option::as_ref) {
-                frame.text_layout(
-                    glyph,
-                    [r[0] + 6.0, r[1], r[0] + 26.0, r[3]],
-                    if self.enabled(i) {
-                        theme::TEXT
-                    } else {
-                        0xA4A4AA
-                    },
-                    1.0,
-                );
             }
             if self.checked(i) {
                 if let Some(check) = &texts.check {

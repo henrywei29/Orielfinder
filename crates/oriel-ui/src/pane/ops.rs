@@ -1074,6 +1074,10 @@ impl Pane {
                 }
                 None
             }
+            "menu" | "menupick" | "shellpick" | "menuclose" | "close" => {
+                self.test_menu_step(ctx, verb, rest);
+                None
+            }
             "batchtab" | "batchset" | "batchspin" | "batchok" | "batchcancel" => {
                 self.test_batch_step(ctx, verb, rest);
                 None

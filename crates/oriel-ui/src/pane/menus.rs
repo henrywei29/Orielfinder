@@ -1,0 +1,1211 @@
+//! Context-menu runtime (M4.5, prd decision 9): triggers (right button up, Apps key /
+//! Shift+F10, Shift+right-click), the right-click selection rule, the app menu models
+//! handed to the window layer (`window::popup`, native HMENU outside the App borrow),
+//! the chosen command's dispatch through the M4.3 command paths, the native Shell menu
+//! on its own STA (`oriel_shell::context_menu`), the ShellNew cache, the pre-warm and
+//! open-in-terminal. `WM_APP+36` = Shell STA events, `+37` = ShellNew scan results,
+//! `+38` = close the open app menu (Dev hook); timer 21 = idle ShellNew scan.
+use super::*;
+use crate::pane::context_menu::{self as cm, Cmd, Node};
+use oriel_shell::{
+    context_menu::{Action, Event, Outcome, Request, ShellMenus, Target as ShellTarget, Terminal},
+    shellnew::{Entry, ShellNewService, Template},
+    DriveKind, IconBitmap,
+};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+pub(crate) const WM_SHELL_MENU: u32 = WM_APP + 36;
+pub(crate) const WM_SHELLNEW: u32 = WM_APP + 37;
+pub(crate) const WM_MENU_CLOSE: u32 = WM_APP + 38;
+pub(crate) const TIMER_PREWARM: usize = 21;
+/// The idle ShellNew scan: ~2 s after the first list frame.
+const PREWARM_DELAY_MS: u32 = 2000;
+
+/// What a menu was opened on; the command acts on this captured target (prd 12).
+#[derive(Clone, Debug)]
+pub(crate) enum Origin {
+    Folder {
+        /// Blank area: the folder's background menu.
+        blank: bool,
+        /// The items the menu acts on (the selection after the right-click rule).
+        items: Vec<PathBuf>,
+        /// The clicked / focused item: (model id, path, is folder).
+        clicked: Option<(u32, PathBuf, bool)>,
+        folder: PathBuf,
+    },
+    Drive {
+        path: PathBuf,
+        letter: char,
+    },
+    Favorite {
+        path: PathBuf,
+    },
+    Bin,
+}
+/// An app menu for the window layer to show (client px anchor).
+pub(crate) struct Popup {
+    pub nodes: Vec<Node>,
+    pub point: [i32; 2],
+    pub origin: Origin,
+    pub kind: &'static str,
+    pub keyboard: bool,
+    pub zh: bool,
+    /// ShellNew icons by extension (premultiplied BGRA).
+    pub icons: Vec<(String, IconBitmap)>,
+}
+pub(crate) enum RightUp {
+    /// Not ours: default handling (no menu).
+    Default,
+    /// Handled without an app menu (header overlay, Shell menu, disabled menus).
+    Handled,
+    Menu(Popup),
+}
+/// A submitted Shell menu, kept to refresh / rename when it closes.
+struct ShellPending {
+    folder: PathBuf,
+    items: Vec<PathBuf>,
+    extended: bool,
+}
+enum ActionKind {
+    Terminal(String),
+    Other,
+}
+pub(crate) struct Menus {
+    /// Coalesced wakes (cleared before each drain).
+    shell_wake: shell::Poster,
+    shellnew_wake: shell::Poster,
+    shell: Option<ShellMenus>,
+    shellnew: Option<ShellNewService>,
+    /// The cached ShellNew scan (None while the first scan runs / before it).
+    pub entries: Option<Vec<Entry>>,
+    pub icons: Vec<(String, IconBitmap)>,
+    icon_px: u32,
+    next_id: u64,
+    pending: HashMap<u64, ShellPending>,
+    actions: HashMap<u64, ActionKind>,
+    prewarm_armed: bool,
+    /// The Shell-menu pre-warm ran (once, after the first user-opened Shell menu).
+    shell_prewarmed: bool,
+    /// Dev hook: the app-menu item to choose once the menu is visible.
+    #[cfg(not(feature = "release"))]
+    pub test_pick: Option<String>,
+    /// Dev hook: the Shell-menu verb to choose once the next Shell menu is visible.
+    #[cfg(not(feature = "release"))]
+    pub test_shell_pick: Option<String>,
+}
+impl Menus {
+    pub(crate) fn new(window: Arc<AtomicIsize>) -> Self {
+        Self {
+            shell_wake: shell::Poster::new(window.clone(), WM_SHELL_MENU),
+            shellnew_wake: shell::Poster::new(window, WM_SHELLNEW),
+            shell: None,
+            shellnew: None,
+            entries: None,
+            icons: vec![],
+            icon_px: 16,
+            next_id: 0,
+            pending: HashMap::new(),
+            actions: HashMap::new(),
+            prewarm_armed: false,
+            shell_prewarmed: false,
+            #[cfg(not(feature = "release"))]
+            test_pick: None,
+            #[cfg(not(feature = "release"))]
+            test_shell_pick: None,
+        }
+    }
+    /// Created on first use (nothing new before the first frame).
+    fn shell(&mut self) -> &ShellMenus {
+        let poster = self.shell_wake.clone();
+        self.shell
+            .get_or_insert_with(|| ShellMenus::new(move || poster.post()))
+    }
+    fn shellnew(&mut self) -> &ShellNewService {
+        let poster = self.shellnew_wake.clone();
+        self.shellnew
+            .get_or_insert_with(|| ShellNewService::new(move || poster.post()))
+    }
+    /// Starts the ShellNew scan (cached) or a rescan in the background.
+    pub(crate) fn request_shellnew(&mut self, rescan: bool, icon_px: u32) {
+        self.icon_px = icon_px;
+        self.shellnew().request(rescan, icon_px);
+    }
+    fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+    pub(crate) fn shutdown(&mut self) {
+        if let Some(s) = &self.shell {
+            s.cancel_all();
+        }
+        if let Some(s) = &self.shellnew {
+            let _ = s.shutdown(Duration::ZERO);
+        }
+    }
+    /// ShellNew entries for the 新建 submenu.
+    pub(crate) fn new_entries(&self) -> Option<Vec<cm::NewEntry>> {
+        self.entries.as_ref().map(|e| {
+            e.iter()
+                .map(|e| cm::NewEntry {
+                    name: entry_name(e),
+                    ext: e.ext.clone(),
+                })
+                .collect()
+        })
+    }
+}
+
+/// Display name of a ShellNew entry; the scan's own `.txt` fallback ("Text Document",
+/// added when the registry has none, 10 §11.1) in the UI language.
+fn entry_name(e: &Entry) -> String {
+    if e.ext.eq_ignore_ascii_case(".txt") && e.display_name == "Text Document" {
+        crate::window::platform::strings()
+            .text_document()
+            .to_string()
+    } else {
+        e.display_name.clone()
+    }
+}
+/// Converts a ShellNew template to the job's template.
+fn job_template(t: &Template) -> oriel_ops::jobs::NewFileTemplate {
+    use oriel_ops::jobs::NewFileTemplate as T;
+    match t {
+        Template::Empty => T::Empty,
+        Template::Copy(p) => T::Copy(p.clone()),
+        Template::Data(d) => T::Data(d.clone()),
+        Template::Command(c) => T::Command(c.clone()),
+    }
+}
+fn ext_of(path: &Path) -> String {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+/// Items of the Shell menu: those sharing the clicked item's parent (one parent only).
+fn shell_items(items: &[PathBuf], clicked: Option<&Path>) -> Vec<PathBuf> {
+    let parent = clicked
+        .or_else(|| items.first().map(PathBuf::as_path))
+        .and_then(Path::parent);
+    let mut out: Vec<PathBuf> = items
+        .iter()
+        .filter(|p| p.parent() == parent)
+        .cloned()
+        .collect();
+    if out.is_empty() {
+        out.extend(clicked.map(Path::to_path_buf));
+    }
+    out
+}
+
+impl Pane {
+    pub(crate) fn menus_enabled(ctx: &PaneContext<'_>) -> bool {
+        ctx.settings.bool_value("ShowContextMenu").unwrap_or(true)
+    }
+    fn scale(ctx: &PaneContext<'_>) -> f32 {
+        ctx.g.dpi().max(96.0) / 96.0
+    }
+    fn menu_icon_px(ctx: &PaneContext<'_>) -> u32 {
+        (16.0 * Self::scale(ctx)).round() as u32
+    }
+    fn popup(
+        &self,
+        nodes: Vec<Node>,
+        point: [i32; 2],
+        origin: Origin,
+        kind: &'static str,
+        keyboard: bool,
+    ) -> Popup {
+        Popup {
+            nodes,
+            point,
+            origin,
+            kind,
+            keyboard,
+            zh: self.model.strings.zh(),
+            icons: self.menus.icons.clone(),
+        }
+    }
+    /// The clipboard holds files (enables 粘贴).
+    fn clipboard_has_files(&self) -> bool {
+        let ours = self
+            .clip
+            .sequence
+            .is_some_and(|s| s == oriel_shell::clipboard::sequence());
+        (ours && !self.clip.paths.is_empty()) || oriel_shell::clipboard::has_files()
+    }
+
+    /// Right button released in the client (`WM_RBUTTONUP`, physical client px).
+    pub(crate) fn right_up(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        point: POINT,
+        shift: bool,
+    ) -> RightUp {
+        if self.overlay_modal() {
+            return RightUp::Handled;
+        }
+        let (x, y) = (point.x as f32, point.y as f32);
+        let hit = crate::input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+        if self.location == special::Location::Folder
+            && !self.log_page.open
+            && self.views.mode == crate::views::ViewMode::Details
+            && self.views.details.header_contains(x, y)
+        {
+            self.open_header_menu(ctx, x, y);
+            return RightUp::Handled;
+        }
+        if self.log_page.open || hit != Some(ctx.ui.content) {
+            return if self.location == special::Location::Folder {
+                RightUp::Default
+            } else {
+                RightUp::Handled
+            };
+        }
+        self.finish_marquee(ctx);
+        self.hide_tooltip(ctx);
+        if self.menu.is_open() {
+            self.menu.close();
+            ctx.changed(true);
+        }
+        if !Self::menus_enabled(ctx) {
+            return RightUp::Handled;
+        }
+        let at = [point.x, point.y];
+        match self.location {
+            special::Location::Home => self
+                .home_menu(ctx, x / Self::scale(ctx), y / Self::scale(ctx), at, false)
+                .map_or(RightUp::Handled, RightUp::Menu),
+            special::Location::RecycleBin => self
+                .bin_menu_at(ctx, Some((x, y)), at, false)
+                .map_or(RightUp::Handled, RightUp::Menu),
+            special::Location::Folder => {
+                let Some(origin) = self.folder_origin(ctx, Some((x, y))) else {
+                    return RightUp::Handled;
+                };
+                if shift {
+                    // Shift+right-click: the native Shell menu directly, extended verbs.
+                    self.open_shell_menu(ctx, &origin, at, true);
+                    return RightUp::Handled;
+                }
+                self.folder_menu(ctx, origin, at, false)
+                    .map_or(RightUp::Handled, RightUp::Menu)
+            }
+        }
+    }
+    /// The Details header's column menu (03 §5.5; stays an in-window overlay).
+    fn open_header_menu(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
+        self.finish_marquee(ctx);
+        self.hide_tooltip(ctx);
+        let scale = Self::scale(ctx);
+        let client = ctx
+            .ui
+            .rects
+            .get(ctx.ui.content)
+            .zip(ctx.ui.rects.get(ctx.ui.status))
+            .map_or([x / scale, y / scale], |(content, status)| {
+                [content.right as f32 / scale, status.bottom as f32 / scale]
+            });
+        let (columns, group) = {
+            let shared = self.views.details.prefs().borrow();
+            (shared.prefs.menu_columns(), shared.prefs.group_by)
+        };
+        self.menu
+            .open_header([x / scale, y / scale], client, &columns, group);
+        ctx.changed(true);
+    }
+
+    /// `WM_CONTEXTMENU` from the Apps key / Shift+F10 (`lParam == -1`), content
+    /// focused: the app menu at the focused item's bottom-left (no selection → the
+    /// blank menu at the content centre / Miller column).
+    pub(crate) fn keyboard_menu(&mut self, ctx: &mut PaneContext<'_>) -> Option<Popup> {
+        if self.overlay_modal() || self.log_page.open || !Self::menus_enabled(ctx) {
+            return None;
+        }
+        self.finish_marquee(ctx);
+        self.hide_tooltip(ctx);
+        if self.menu.is_open() {
+            self.menu.close();
+            ctx.changed(true);
+        }
+        let content = ctx.ui.rects.get(ctx.ui.content)?;
+        let centre = [
+            (content.left + content.right) / 2,
+            (content.top + content.bottom) / 2,
+        ];
+        match self.location {
+            special::Location::Home => {
+                let scale = Self::scale(ctx);
+                let card = self.home_page.focus?;
+                let r = self.home_page.screen_rect(card);
+                let at = [(r[0] * scale) as i32, (r[3] * scale) as i32];
+                let (x, y) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+                self.home_menu(ctx, x, y, at, true)
+            }
+            special::Location::RecycleBin => self.bin_menu_at(ctx, None, centre, true),
+            special::Location::Folder => {
+                let origin = self.folder_origin(ctx, None)?;
+                let at = self.keyboard_point(&origin).unwrap_or(centre);
+                self.folder_menu(ctx, origin, at, true)
+            }
+        }
+    }
+    /// Client px of the keyboard anchor in folder views.
+    fn keyboard_point(&mut self, origin: &Origin) -> Option<[i32; 2]> {
+        let Origin::Folder { clicked, .. } = origin else {
+            return None;
+        };
+        self.ensure_focus_visible();
+        let (body, scroll, cell) = {
+            let view = self.views.active();
+            let m = self.interaction_model();
+            let cell = clicked.as_ref().and_then(|(id, _, _)| {
+                let position = m.indices.iter().position(|i| i == id)?;
+                view.cell_rect(m, position)
+            });
+            (view.body(), view.scroll_offset(), cell)
+        };
+        let p = cm::keyboard_anchor(body, scroll, cell);
+        Some([p[0].round() as i32, p[1].round() as i32])
+    }
+
+    /// Applies the right-click rule at `at` (None = keyboard: the focused item when it
+    /// is selected) and captures the target. None = no clear target (loading page…).
+    fn folder_origin(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        at: Option<(f32, f32)>,
+    ) -> Option<Origin> {
+        ctx.ui.input.focus(
+            &ctx.ui.tree,
+            Some(ctx.ui.content),
+            ctx.ui.input.keyboard_cues,
+        );
+        let clicked = match at {
+            Some((x, y)) => {
+                if self.in_miller() {
+                    self.miller_press_column(ctx, [x, y]);
+                }
+                let view = self.views.active();
+                let m = self.interaction_model();
+                if view.in_body(x, y) {
+                    view.item_at(m, x, y).and_then(|i| i.entry())
+                } else {
+                    None
+                }
+            }
+            None => {
+                let m = self.interaction_model();
+                m.selection
+                    .focus
+                    .filter(|f| m.selection.selected.contains(f))
+                    .or_else(|| {
+                        m.indices
+                            .iter()
+                            .copied()
+                            .find(|i| m.selection.selected.contains(i))
+                    })
+            }
+        };
+        {
+            let m = self.interaction_model_mut();
+            let indices = m.indices.clone();
+            match cm::right_select(clicked, &m.selection.selected) {
+                cm::RightSelect::Keep => {}
+                cm::RightSelect::Only(id) => m.selection.click(&indices, id, false, false),
+                cm::RightSelect::Clear => {
+                    if at.is_some() {
+                        m.selection.selected.clear();
+                    }
+                }
+            }
+        }
+        if !self.in_miller() {
+            self.views.active_mut().selection_changed();
+        }
+        ctx.changed(true);
+        let target = self.file_target(ctx)?;
+        let m = self.interaction_model();
+        let clicked = clicked.and_then(|id| {
+            let entry = m.entry(id)?;
+            Some((id, m.path_of(id)?, entry.is_dir()))
+        });
+        let blank = clicked.is_none() || target.items.is_empty();
+        Some(Origin::Folder {
+            blank,
+            items: if blank { vec![] } else { target.paths() },
+            clicked: if blank { None } else { clicked },
+            folder: target.folder,
+        })
+    }
+    fn folder_menu(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        origin: Origin,
+        at: [i32; 2],
+        keyboard: bool,
+    ) -> Option<Popup> {
+        let Origin::Folder {
+            blank,
+            items,
+            clicked,
+            ..
+        } = &origin
+        else {
+            return None;
+        };
+        let strings = self.model.strings;
+        let paste = self.clipboard_has_files();
+        let (nodes, kind) = if *blank {
+            if self.menus.entries.is_none() {
+                self.menus.request_shellnew(false, Self::menu_icon_px(ctx));
+            }
+            let entries = self.menus.new_entries();
+            let group = self.views.details.prefs().borrow().prefs.group_by;
+            let info = cm::BlankInfo {
+                view: self.views.mode,
+                sort: self.model.effective_order(),
+                group,
+                paste,
+                shellnew: match &entries {
+                    Some(e) => cm::ShellNewState::Loaded(e),
+                    None => cm::ShellNewState::Loading,
+                },
+            };
+            (cm::blank_menu(strings, &info), "blank")
+        } else {
+            let (_, path, dir) = clicked.clone()?;
+            let info = cm::ItemInfo {
+                dir,
+                ext: ext_of(&path),
+                count: items.len(),
+                paste,
+            };
+            if dir {
+                (cm::folder_menu(strings, &info), "folder")
+            } else {
+                (cm::file_menu(strings, &info), "file")
+            }
+        };
+        Some(self.popup(nodes, at, origin, kind, keyboard))
+    }
+    /// Home drive / favorite card menu (10 §8.4 / §8.5); DIP point inside the card.
+    fn home_menu(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        x: f32,
+        y: f32,
+        at: [i32; 2],
+        keyboard: bool,
+    ) -> Option<Popup> {
+        let index = self.home_page.hit(x, y)?;
+        self.home_page.focus = Some(index);
+        ctx.ui.input.focus(
+            &ctx.ui.tree,
+            Some(ctx.ui.content),
+            ctx.ui.input.keyboard_cues,
+        );
+        ctx.changed(true);
+        let card = self.home_page.cards.get(index)?;
+        let strings = self.model.strings;
+        let path = card.path.clone();
+        let (nodes, origin, kind) = match card.drive() {
+            Some(d) => {
+                let cloud = card.section() == home_page::SectionKind::Cloud;
+                let capacity = (d.kind != DriveKind::Other && d.total.unwrap_or(0) > 0)
+                    .then(|| home_page::size_text(d, strings))
+                    .flatten();
+                (
+                    cm::drive_menu(strings, d.kind, cloud, capacity),
+                    Origin::Drive {
+                        path,
+                        letter: d.letter,
+                    },
+                    "drive",
+                )
+            }
+            None => (
+                cm::favorite_menu(strings),
+                Origin::Favorite { path },
+                "favorite",
+            ),
+        };
+        Some(self.popup(nodes, at, origin, kind, keyboard))
+    }
+    /// Recycle Bin menu (04 §回收站 右键菜单) at a physical client point (None =
+    /// keyboard: the current selection).
+    fn bin_menu_at(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        point: Option<(f32, f32)>,
+        at: [i32; 2],
+        keyboard: bool,
+    ) -> Option<Popup> {
+        self.bin.message = None;
+        if let Some((x, y)) = point {
+            let scale = Self::scale(ctx);
+            if !self.bin_select_for_menu(x / scale, y / scale) {
+                return None;
+            }
+        }
+        ctx.ui.input.focus(
+            &ctx.ui.tree,
+            Some(ctx.ui.content),
+            ctx.ui.input.keyboard_cues,
+        );
+        ctx.changed(true);
+        let nodes = cm::bin_menu(
+            self.model.strings,
+            self.recycle.selection.selected.len(),
+            self.recycle.items.is_empty(),
+        );
+        Some(self.popup(nodes, at, Origin::Bin, "bin", keyboard))
+    }
+
+    /// Runs the command chosen in an app menu (None = closed without a choice).
+    pub(crate) fn menu_command(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        origin: Origin,
+        point: [i32; 2],
+        cmd: Option<Cmd>,
+    ) {
+        let Some(cmd) = cmd else {
+            return;
+        };
+        record(
+            ctx.diag,
+            "context_menu_command",
+            &[("cmd", &format!("{cmd:?}"))],
+        );
+        match origin {
+            Origin::Bin => {
+                if let Cmd::Bin(action) = cmd {
+                    self.bin_action(ctx, action);
+                }
+            }
+            Origin::Drive { path, letter } => self.drive_command(ctx, &path, letter, cmd),
+            Origin::Favorite { path } => self.place_command(ctx, &path, cmd),
+            origin @ Origin::Folder { .. } => self.folder_command(ctx, origin, point, cmd),
+        }
+    }
+    fn run_shell(&mut self, action: Action, kind: ActionKind) {
+        let id = self.menus.id();
+        self.menus.actions.insert(id, kind);
+        self.menus.shell().run(id, action);
+    }
+    fn copy_plain_paths(&mut self, ctx: &mut PaneContext<'_>, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        let text = paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        let strings = self.model.strings;
+        match oriel_shell::clipboard::set_text(ctx.hwnd.0 as isize, &text) {
+            Ok(_) => {
+                self.clip_forget();
+                self.toast(
+                    ctx,
+                    strings.plain_path_copied(),
+                    toast::ToastKind::Success,
+                    Some(Duration::from_millis(2000)),
+                );
+            }
+            Err(e) => {
+                error(ctx.diag, &format!("copy path: {e}"));
+                self.toast(
+                    ctx,
+                    strings.clipboard_failed(),
+                    toast::ToastKind::Error,
+                    None,
+                );
+            }
+        }
+    }
+    fn open_terminal(&mut self, ctx: &mut PaneContext<'_>, folder: &Path) {
+        let kind = Terminal::from_setting(ctx.settings.string_value("DefaultTerminal"));
+        let (file, params) = kind.command(folder);
+        record(ctx.diag, "open_terminal", &[("program", &file)]);
+        self.run_shell(
+            Action::Launch {
+                file: file.clone(),
+                params,
+                dir: Some(folder.to_path_buf()),
+                require_dir: true,
+            },
+            ActionKind::Terminal(file),
+        );
+    }
+    /// Ctrl+` / Ctrl+': terminal in the focused folder / Miller column (09 table).
+    pub(crate) fn terminal_command(&mut self, ctx: &mut PaneContext<'_>) {
+        if let Some(t) = self.file_target(ctx) {
+            self.open_terminal(ctx, &t.folder);
+        }
+    }
+    /// Commands on a single place (favorite cards; shared with drives).
+    fn place_command(&mut self, ctx: &mut PaneContext<'_>, path: &Path, cmd: Cmd) {
+        match cmd {
+            Cmd::Open => self.request_folder(ctx, path.to_path_buf(), None),
+            Cmd::CopyPath => self.copy_plain_paths(ctx, &[path.to_path_buf()]),
+            Cmd::OpenInExplorer => self.run_shell(
+                Action::Launch {
+                    file: "explorer.exe".into(),
+                    params: format!("\"{}\"", path.display()),
+                    dir: None,
+                    require_dir: false,
+                },
+                ActionKind::Other,
+            ),
+            Cmd::Properties => {
+                if let Err(e) =
+                    oriel_shell::fileops::properties(ctx.hwnd.0 as isize, &[path.to_path_buf()])
+                {
+                    error(ctx.diag, &format!("properties: {e}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    fn drive_command(&mut self, ctx: &mut PaneContext<'_>, path: &Path, letter: char, cmd: Cmd) {
+        match cmd {
+            Cmd::Eject => self.run_shell(
+                Action::Verb {
+                    path: path.to_path_buf(),
+                    verb: "eject".into(),
+                },
+                ActionKind::Other,
+            ),
+            Cmd::Format => self.run_shell(Action::Format(letter), ActionKind::Other),
+            Cmd::DiskCleanup => self.run_shell(
+                Action::Launch {
+                    file: "cleanmgr.exe".into(),
+                    params: format!("/d {letter}:"),
+                    dir: None,
+                    require_dir: false,
+                },
+                ActionKind::Other,
+            ),
+            Cmd::Disconnect => {
+                self.run_shell(Action::Disconnect(format!("{letter}:")), ActionKind::Other)
+            }
+            other => self.place_command(ctx, path, other),
+        }
+    }
+    fn folder_command(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        origin: Origin,
+        point: [i32; 2],
+        cmd: Cmd,
+    ) {
+        let Origin::Folder {
+            items,
+            clicked,
+            folder,
+            ..
+        } = &origin
+        else {
+            return;
+        };
+        // Edit commands re-capture the target: it is still the focused column /
+        // folder and the selection set when the menu opened.
+        ctx.ui.input.focus(
+            &ctx.ui.tree,
+            Some(ctx.ui.content),
+            ctx.ui.input.keyboard_cues,
+        );
+        let run = |p: &mut Self, ctx: &mut PaneContext<'_>, c: Command| p.execute(ctx, &c, false);
+        match cmd {
+            Cmd::Open => self.open_items(ctx, items, clicked.as_ref()),
+            Cmd::OpenWith => {
+                if let Some((_, path, _)) = clicked {
+                    self.run_shell(Action::OpenWith(path.clone()), ActionKind::Other);
+                }
+            }
+            Cmd::RunAsAdmin => {
+                if let Some((_, path, _)) = clicked {
+                    self.run_shell(Action::RunAsAdmin(path.clone()), ActionKind::Other);
+                }
+            }
+            Cmd::Cut => run(self, ctx, Command::Cut),
+            Cmd::Copy => run(self, ctx, Command::Copy),
+            Cmd::Paste => run(self, ctx, Command::Paste),
+            Cmd::Delete => run(self, ctx, Command::Delete),
+            Cmd::Rename => run(self, ctx, Command::Rename),
+            Cmd::CopyPath => self.copy_plain_paths(ctx, items),
+            Cmd::OpenInExplorer => self.run_shell(Action::Reveal(items.clone()), ActionKind::Other),
+            Cmd::Properties => run(self, ctx, Command::Properties),
+            Cmd::ShellMenu => self.open_shell_menu(ctx, &origin, point, false),
+            Cmd::OpenTerminal => {
+                let dir = match clicked {
+                    Some((_, path, true)) => path.clone(),
+                    _ => folder.clone(),
+                };
+                self.open_terminal(ctx, &dir);
+            }
+            Cmd::NewFolder => run(self, ctx, Command::NewFolder),
+            Cmd::NewFile(i) => self.new_shell_file(ctx, folder, i),
+            Cmd::View(mode) => {
+                self.close_action_log(ctx);
+                self.switch_view(ctx, mode, "context_menu");
+            }
+            Cmd::Sort(column) => {
+                let mut order = self.model.effective_order();
+                order.column = column;
+                self.apply_sort_order(ctx, order);
+            }
+            Cmd::Direction(direction) => {
+                let mut order = self.model.effective_order();
+                order.direction = direction;
+                self.apply_sort_order(ctx, order);
+            }
+            Cmd::Group(group) => self.menu_action(ctx, menu::MenuAction::GroupBy(group)),
+            Cmd::SelectAll => {
+                let _ = self.browse_key(
+                    ctx,
+                    KeyChord {
+                        ctrl: true,
+                        alt: false,
+                        shift: false,
+                        vk: 0x41,
+                    },
+                );
+            }
+            Cmd::SelectNone => run(self, ctx, Command::SelectNone),
+            Cmd::InvertSelection => run(self, ctx, Command::InvertSelection),
+            Cmd::Refresh => run(self, ctx, Command::Refresh),
+            Cmd::Undo => run(self, ctx, Command::Undo),
+            _ => {}
+        }
+        ctx.changed(true);
+    }
+    /// 打开: one item like Enter; several: every file with its default app, else
+    /// the first folder.
+    fn open_items(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        items: &[PathBuf],
+        clicked: Option<&(u32, PathBuf, bool)>,
+    ) {
+        if items.len() <= 1 {
+            if let Some(&(id, _, _)) = clicked {
+                if self.in_miller() {
+                    self.miller_activate_row(ctx, id, true);
+                } else {
+                    self.open_row(ctx, id);
+                }
+            }
+            return;
+        }
+        let files: Vec<&PathBuf> = items.iter().filter(|p| !p.is_dir()).collect();
+        if files.is_empty() {
+            if let Some(first) = items.first() {
+                self.request_folder(ctx, first.clone(), None);
+            }
+            return;
+        }
+        for f in files {
+            let name = f
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.open_file(ctx, name, f.clone());
+        }
+    }
+    fn apply_sort_order(&mut self, ctx: &mut PaneContext<'_>, order: oriel_fs::SortOrder) {
+        if self.model.in_downloads() {
+            if self.model.set_downloads_order(order) {
+                self.ensure_focus_visible();
+            }
+            ctx.changed(true);
+            return;
+        }
+        self.sort.set(self.views.sort_slot(), order);
+        if self.model.set_order(order) {
+            self.sync_miller_options();
+            self.ensure_focus_visible();
+        }
+        ctx.changed(true);
+    }
+    /// 新建 ▸ ShellNew entry: `{显示名} (2){ext}` naming, undoable job, then select +
+    /// rename like a new folder. Command-type entries run and select nothing.
+    fn new_shell_file(&mut self, ctx: &mut PaneContext<'_>, folder: &Path, index: usize) {
+        let Some(entry) = self
+            .menus
+            .entries
+            .as_ref()
+            .and_then(|e| e.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let command = matches!(entry.template, Template::Command(_));
+        let generation = self.interaction_model().listing_generation;
+        if let Some(job) = self.start_job(
+            ctx,
+            oriel_ops::jobs::JobSpec::NewFile {
+                parent: folder.to_path_buf(),
+                template: job_template(&entry.template),
+                display_name: entry_name(&entry),
+                ext: entry.ext.clone(),
+            },
+        ) {
+            if !command {
+                self.edit.after_job.insert(
+                    job,
+                    edit_ops::PendingSelect {
+                        folder: folder.to_path_buf(),
+                        want: edit_ops::Want::Path {
+                            path: PathBuf::new(),
+                            rename: true,
+                        },
+                        generation,
+                        deadline: Instant::now() + Duration::from_secs(10),
+                    },
+                );
+            }
+        }
+    }
+
+    /// The native Shell menu for an origin at a client point (keyboard → the item).
+    pub(crate) fn open_shell_menu(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        origin: &Origin,
+        at: [i32; 2],
+        extended: bool,
+    ) {
+        let Origin::Folder {
+            blank,
+            items,
+            clicked,
+            folder,
+        } = origin
+        else {
+            return;
+        };
+        let target = if *blank {
+            ShellTarget::Background(folder.clone())
+        } else {
+            let items = shell_items(items, clicked.as_ref().map(|c| c.1.as_path()));
+            if items.is_empty() {
+                return;
+            }
+            ShellTarget::Items(items)
+        };
+        let point = platform::client_to_screen(ctx.hwnd, at);
+        let id = self.menus.id();
+        let pending_items = match &target {
+            ShellTarget::Items(i) => i.clone(),
+            ShellTarget::Background(_) => vec![],
+        };
+        self.menus.pending.insert(
+            id,
+            ShellPending {
+                folder: folder.clone(),
+                items: pending_items,
+                extended,
+            },
+        );
+        record(
+            ctx.diag,
+            "context_menu_shell_request",
+            &[("id", &id.to_string()), ("extended", &extended.to_string())],
+        );
+        #[cfg(not(feature = "release"))]
+        let pick = self.menus.test_shell_pick.take();
+        #[cfg(feature = "release")]
+        let pick = None;
+        self.menus.shell().show(Request {
+            id,
+            target,
+            point: (point[0], point[1]),
+            extended,
+            requested: Instant::now(),
+            pick,
+        });
+    }
+
+    /// `WM_APP+36`: Shell menu / action results.
+    pub(crate) fn poll_shell_menus(&mut self, ctx: &mut PaneContext<'_>) {
+        self.menus.shell_wake.clear();
+        let events = match &self.menus.shell {
+            Some(s) => s.take_events(),
+            None => return,
+        };
+        let strings = self.model.strings;
+        for event in events {
+            match event {
+                Event::Shown {
+                    id,
+                    elapsed,
+                    build,
+                    warm,
+                } => {
+                    let extended = self.menus.pending.get(&id).is_some_and(|p| p.extended);
+                    let target = match self.menus.pending.get(&id) {
+                        Some(p) if p.items.is_empty() => "background".to_string(),
+                        Some(p) => format!("items:{}", p.items.len()),
+                        None => String::new(),
+                    };
+                    record(
+                        ctx.diag,
+                        "context_menu_shell",
+                        &[
+                            ("ms", &format!("{:.3}", elapsed.as_secs_f64() * 1000.0)),
+                            ("build_ms", &format!("{:.3}", build.as_secs_f64() * 1000.0)),
+                            ("warm", &warm.to_string()),
+                            ("extended", &extended.to_string()),
+                            ("target", &target),
+                        ],
+                    );
+                }
+                Event::Closed { id, outcome } => {
+                    let pending = self.menus.pending.remove(&id);
+                    record(
+                        ctx.diag,
+                        "context_menu_shell_closed",
+                        &[("outcome", &format!("{outcome:?}"))],
+                    );
+                    // The first Shell menu the user opened has closed: now warm the
+                    // handlers of the other item kinds in the background. Never
+                    // automatically at startup — an automatic pre-warm intermittently
+                    // hung inside a third-party extension (m4.5-notes, open issue).
+                    let prewarm = !self.menus.shell_prewarmed
+                        && !matches!(outcome, Outcome::Busy | Outcome::Failed(_));
+                    match outcome {
+                        Outcome::Busy => self.toast(
+                            ctx,
+                            strings.shell_menu_busy(),
+                            toast::ToastKind::Error,
+                            None,
+                        ),
+                        Outcome::Failed(e) => {
+                            error(ctx.diag, &format!("Shell menu: {e}"));
+                            self.toast(
+                                ctx,
+                                strings.shell_menu_failed(),
+                                toast::ToastKind::Error,
+                                None,
+                            );
+                        }
+                        Outcome::Rename => {
+                            // The Shell's rename verb → our F2 editor on that item.
+                            if pending.is_some_and(|p| p.items.len() == 1) {
+                                ctx.ui
+                                    .input
+                                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                                self.begin_rename(ctx);
+                            }
+                        }
+                        Outcome::Invoked(_) => {
+                            if let Some(p) = pending {
+                                self.refresh_folders(ctx, &[p.folder]);
+                            }
+                        }
+                        Outcome::Cancelled => {}
+                    }
+                    if prewarm {
+                        self.menus.shell_prewarmed = true;
+                        self.prewarm_shell(ctx);
+                    }
+                }
+                Event::Prewarmed {
+                    elapsed,
+                    menus,
+                    error: e,
+                } => {
+                    record(
+                        ctx.diag,
+                        "shell_menu_prewarm",
+                        &[
+                            ("ms", &format!("{:.3}", elapsed.as_secs_f64() * 1000.0)),
+                            ("menus", &menus.to_string()),
+                            ("error", e.as_deref().unwrap_or("")),
+                        ],
+                    );
+                }
+                Event::Action { id, result } => {
+                    let kind = self.menus.actions.remove(&id);
+                    if let Err(e) = result {
+                        error(ctx.diag, &format!("Shell action: {e}"));
+                        let text = match kind {
+                            Some(ActionKind::Terminal(program)) => {
+                                strings.terminal_failed(&program)
+                            }
+                            _ => strings.shell_action_failed(&e),
+                        };
+                        self.toast(ctx, text, toast::ToastKind::Error, None);
+                    }
+                }
+            }
+        }
+        ctx.changed(true);
+    }
+    /// `WM_APP+37`: ShellNew scan results. Returns true when entries arrived.
+    pub(crate) fn poll_shellnew(&mut self, _ctx: &mut PaneContext<'_>) -> bool {
+        self.menus.shellnew_wake.clear();
+        let Some(service) = &self.menus.shellnew else {
+            return false;
+        };
+        let mut got = false;
+        for scanned in service.take_events() {
+            self.menus.entries = Some(scanned.entries);
+            self.menus.icons = scanned.icons;
+            got = true;
+        }
+        got
+    }
+    /// The 新建 submenu opened: rescan in the background (new software next time).
+    pub(crate) fn shellnew_opened(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.menus.entries.is_some() {
+            self.menus.request_shellnew(true, Self::menu_icon_px(ctx));
+        }
+    }
+    /// After the first list frame: arm the idle ShellNew scan (never before).
+    pub(crate) fn arm_prewarm(&mut self, ctx: &mut PaneContext<'_>) {
+        if !self.menus.prewarm_armed {
+            self.menus.prewarm_armed = true;
+            platform::set_timer(ctx.hwnd, TIMER_PREWARM, PREWARM_DELAY_MS);
+        }
+    }
+    /// Timer 21: the ShellNew scan at idle (the Shell-menu pre-warm waits for the
+    /// first user-opened Shell menu, see `prewarm_shell`).
+    pub(crate) fn prewarm_tick(&mut self, ctx: &mut PaneContext<'_>) {
+        platform::kill_timer(ctx.hwnd, TIMER_PREWARM);
+        if ctx.closing {
+            return;
+        }
+        if self.menus.entries.is_none() {
+            self.menus.request_shellnew(false, Self::menu_icon_px(ctx));
+        }
+    }
+    /// After the first Shell menu closed: build and discard the Shell menu of one
+    /// folder and one file of the current folder at low priority (loads the common
+    /// handlers). Skipped on Home / bin / log page / when there are none.
+    fn prewarm_shell(&mut self, ctx: &mut PaneContext<'_>) {
+        if ctx.closing {
+            return;
+        }
+        if self.location != special::Location::Folder || self.log_page.open {
+            return;
+        }
+        let m = &self.model;
+        let mut folder = None;
+        let mut file = None;
+        for &id in &m.indices {
+            let Some(entry) = m.entry(id) else { continue };
+            if entry.is_dir() {
+                folder = folder.or_else(|| m.path_of(id));
+            } else {
+                file = file.or_else(|| m.path_of(id));
+            }
+            if folder.is_some() && file.is_some() {
+                break;
+            }
+        }
+        let items: Vec<PathBuf> = folder.into_iter().chain(file).collect();
+        if !items.is_empty() {
+            record(
+                ctx.diag,
+                "shell_menu_prewarm_start",
+                &[("items", &items.len().to_string())],
+            );
+            self.menus.shell().prewarm(items);
+        }
+    }
+    /// Closes any open Shell menu (Dev hook / shutdown).
+    pub(crate) fn cancel_shell_menus(&mut self) {
+        if let Some(s) = &self.menus.shell {
+            s.cancel_all();
+        }
+    }
+
+    /// Dev hook (`--test-hook "ops=…"`, non-release): `menu:item=NAME`,
+    /// `menu:shift=NAME` (Shift+right-click → Shell menu), `menu:blank`,
+    /// `menu:shiftblank`, `menu:key` (Apps key path), `menu:home=N`, `menu:bin` post a
+    /// right-button-up / `WM_CONTEXTMENU` to the window (never real input);
+    /// `menupick:NAME` chooses that app-menu item once the next menu is visible (Cmd
+    /// debug name or label); `menuclose` ends open menus (`EndMenu`); `close` closes
+    /// the window.
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn test_menu_step(&mut self, ctx: &mut PaneContext<'_>, verb: &str, rest: &str) {
+        match verb {
+            "menupick" => self.menus.test_pick = Some(rest.trim().to_string()),
+            "shellpick" => self.menus.test_shell_pick = Some(rest.trim().to_string()),
+            "menuclose" => {
+                let _ = platform::post(ctx.hwnd, WM_MENU_CLOSE);
+            }
+            "close" => {
+                let _ = platform::post(ctx.hwnd, WM_CLOSE);
+            }
+            _ => {
+                let (what, arg) = rest.split_once('=').unwrap_or((rest, ""));
+                ctx.ui
+                    .input
+                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                if what == "key" {
+                    let _ =
+                        platform::post_params(ctx.hwnd, WM_CONTEXTMENU, ctx.hwnd.0 as usize, -1);
+                    return;
+                }
+                let point = match what {
+                    "item" | "shift" => self.test_item_point(arg),
+                    "blank" | "shiftblank" => {
+                        let b = self.views.active().body();
+                        Some([b[0] + 12.0, b[3] - 12.0])
+                    }
+                    "home" => arg.parse::<usize>().ok().and_then(|i| {
+                        (i < self.home_page.cards.len()).then(|| {
+                            let r = self.home_page.screen_rect(i);
+                            let s = Self::scale(ctx);
+                            [(r[0] + r[2]) * 0.5 * s, (r[1] + r[3]) * 0.5 * s]
+                        })
+                    }),
+                    "bin" => ctx
+                        .ui
+                        .rects
+                        .get(ctx.ui.content)
+                        .map(|r| [r.left as f32 + 24.0, r.bottom as f32 - 24.0]),
+                    _ => None,
+                };
+                let Some(p) = point else {
+                    record(ctx.diag, "test_menu_missing", &[("step", rest)]);
+                    return;
+                };
+                let mk = if what.starts_with("shift") { 0x0004 } else { 0 };
+                let lp = ((p[1].round() as i32 as u16 as isize) << 16)
+                    | (p[0].round() as i32 as u16 as isize);
+                let _ = platform::post_params(ctx.hwnd, WM_RBUTTONUP, mk, lp);
+            }
+        }
+    }
+    /// Client px of the centre of a named item of the focused folder / column.
+    #[cfg(not(feature = "release"))]
+    fn test_item_point(&mut self, name: &str) -> Option<[f32; 2]> {
+        let name = name.trim().to_lowercase();
+        let (id, position) = {
+            let m = self.interaction_model();
+            m.indices.iter().enumerate().find_map(|(pos, &id)| {
+                m.entry(id)
+                    .filter(|e| String::from_utf16_lossy(e.name()).to_lowercase() == name)
+                    .map(|_| (id, pos))
+            })?
+        };
+        let _ = id;
+        let view = self.views.active();
+        let m = self.interaction_model();
+        let cell = view.cell_rect(m, position)?;
+        let (body, scroll) = (view.body(), view.scroll_offset());
+        Some([
+            body[0] + (cell[0] + cell[2]) * 0.5 - scroll[0],
+            body[1] + (cell[1] + cell[3]) * 0.5 - scroll[1],
+        ])
+    }
+}
