@@ -171,7 +171,10 @@ impl Pane<'_> {
         let _ = platform::post_with(ctx.hwnd, WM_START_WATCH, self.s.id.wparam());
     }
     pub(crate) fn start_watch(&mut self, ctx: &mut PaneContext<'_>) {
-        if !self.w.first_list_frame
+        if !self.s.visible
+            || self.s.location != super::special::Location::Folder
+            || self.s.log_page.open
+            || !self.w.first_list_frame
             || self.s.navigation.loading.is_some()
             || self.s.model.listing.is_none()
             || !oriel_fs::is_local_drive_path(&self.s.navigation.current)
@@ -193,7 +196,7 @@ impl Pane<'_> {
         }
     }
     pub(super) fn sync_miller_watchers(&mut self, ctx: &PaneContext<'_>) {
-        if !self.w.first_list_frame || !self.in_miller() {
+        if !self.s.visible || !self.w.first_list_frame || !self.in_miller() {
             return;
         }
         #[cfg(not(feature = "release"))]
@@ -205,7 +208,7 @@ impl Pane<'_> {
         }
     }
 
-    pub(super) fn clear_miller_watchers(&mut self) {
+    pub(crate) fn clear_miller_watchers(&mut self) {
         self.s.watch.clear_extra();
         self.s.views.miller.reset_watch_paths();
     }

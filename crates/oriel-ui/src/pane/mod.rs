@@ -42,6 +42,7 @@ pub(crate) mod sizes;
 pub mod special;
 pub mod state;
 pub mod status;
+mod tabs;
 pub(crate) mod thumb_bench;
 pub mod thumbs;
 pub(crate) mod thumbs_service;
@@ -117,6 +118,9 @@ impl PaneContext<'_> {
 
 impl Pane<'_> {
     pub(crate) fn layout(&mut self, ctx: &mut PaneContext<'_>) {
+        if !self.s.visible {
+            return;
+        }
         if let Some(r) = ctx.ui.rects.get(ctx.ui.content) {
             let rect = [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32];
             let scale = ctx.g.dpi().max(96.0) / 96.0;
@@ -312,6 +316,7 @@ impl Pane<'_> {
     }
     /// This pane's own workers (home, bin, rename, Miller, loader, watchers, sizes).
     pub(crate) fn shutdown_pane(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.log_page.close();
         self.clear_home_hover(ctx);
         self.s.home.shutdown();
         self.shutdown_bin(ctx.hwnd);
@@ -334,9 +339,11 @@ impl Pane<'_> {
         match task {
             PaneTask::Select(p) => self.accept_select(ctx, p),
             PaneTask::Rename(_) => {
-                ctx.ui
-                    .input
-                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                if self.s.visible {
+                    ctx.ui
+                        .input
+                        .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                }
                 self.begin_rename(ctx);
             }
             PaneTask::Refresh(folders) => self.refresh_folders(ctx, &folders),

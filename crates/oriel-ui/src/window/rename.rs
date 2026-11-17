@@ -278,7 +278,17 @@ pub(super) fn done(wp: WPARAM) -> LRESULT {
     LRESULT(0)
 }
 pub(super) fn action_log() -> LRESULT {
-    with_app(|a| a.with_pane(|p, ctx| p.poll_action_log(ctx)));
+    with_app(|a| {
+        if let Some(id) = a
+            .log_tab_index()
+            .and_then(|i| a.win.panes.tabs.get(i))
+            .map(|t| t.workspace.active())
+        {
+            a.with_pane_id(id, |p, ctx| p.poll_action_log(ctx));
+        } else {
+            a.with_pane(|p, ctx| p.poll_action_log(ctx));
+        }
+    });
     LRESULT(0)
 }
 pub(super) fn quiet_tick() -> LRESULT {
@@ -315,6 +325,9 @@ unsafe extern "system" fn subclass(
     _id: usize,
     data: usize,
 ) -> LRESULT {
+    if tab_strip::edit_key(hwnd, msg, wp) {
+        return LRESULT(0);
+    }
     let post = |key| {
         // SAFETY: owned parent, scalar key and editor serial only, never pointers.
         unsafe {

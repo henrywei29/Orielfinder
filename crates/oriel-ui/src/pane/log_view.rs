@@ -9,6 +9,12 @@ use oriel_ops::action_log::LogEvent;
 impl Pane<'_> {
     /// View menu "Action Log" / `Command::OpenActionLog` (no default shortcut).
     pub(crate) fn open_action_log(&mut self, ctx: &mut PaneContext<'_>) {
+        self.w
+            .tab_requests
+            .push(crate::window::tabs::TabRequest::OpenLog);
+        ctx.changed(true);
+    }
+    pub(crate) fn show_action_log(&mut self, ctx: &mut PaneContext<'_>) {
         if self.s.log_page.open {
             return;
         }
@@ -32,7 +38,9 @@ impl Pane<'_> {
         if !self.s.log_page.open {
             return;
         }
-        self.s.log_page.close();
+        self.w
+            .tab_requests
+            .push(crate::window::tabs::TabRequest::ClosePane(self.s.id));
         record(ctx.diag, "action_log_close", &[]);
         self.layout(ctx);
         ctx.changed(true);
@@ -55,12 +63,18 @@ impl Pane<'_> {
         match command {
             Command::Back => self.close_action_log(ctx),
             Command::Refresh => self.reload_action_log(ctx),
-            Command::SwitchView(_)
-            | Command::NavigatePath(_)
-            | Command::OpenHome
-            | Command::OpenRecycleBin => {
-                self.close_action_log(ctx);
-                return false;
+            Command::OpenActionLog => self.open_action_log(ctx),
+            Command::NavigatePath(path) => self.open_path_tab(path.into()),
+            Command::OpenHome => self
+                .w
+                .tab_requests
+                .push(crate::window::tabs::TabRequest::NewHome),
+            Command::OpenRecycleBin => {
+                self.w
+                    .tab_requests
+                    .push(crate::window::tabs::TabRequest::OpenSpecial(
+                        super::special::Location::RecycleBin,
+                    ))
             }
             Command::ViewMenu => return false,
             // Up / Forward / F2 / filter bar / hidden / extensions are inert here.
@@ -107,9 +121,7 @@ impl Pane<'_> {
             }
             Some(Hit::OpenFolder(row)) => {
                 if let Some(path) = self.s.log_page.open_target_of(row) {
-                    // Navigates this pane (the legacy opened Windows Explorer).
-                    self.close_action_log(ctx);
-                    self.request_folder(ctx, path, None);
+                    self.open_path_tab(path);
                 }
             }
             Some(Hit::Entry(row)) => {

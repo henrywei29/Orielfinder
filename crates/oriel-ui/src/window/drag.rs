@@ -31,22 +31,77 @@ impl Handler {
 impl DropHandler for Handler {
     fn enter(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
         let p = self.client(point);
-        with_app(|a| a.with_pane(|pane, ctx| pane.drag_enter(ctx, paths, p, keys, allowed)))
-            .unwrap_or_else(Feedback::refused)
+        with_app(|a| {
+            let feedback = a.with_pane(|pane, ctx| pane.drag_enter(ctx, paths, p, keys, allowed));
+            if strip_hover(a, p) {
+                strip_refused()
+            } else {
+                feedback
+            }
+        })
+        .unwrap_or_else(Feedback::refused)
     }
     fn over(&self, point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
         let p = self.client(point);
-        with_app(|a| a.with_pane(|pane, ctx| pane.drag_over(ctx, p, keys, allowed)))
-            .unwrap_or_else(Feedback::refused)
+        with_app(|a| {
+            if strip_hover(a, p) {
+                // Clear content highlight / spring timers, retain the OLE session.
+                a.with_pane(|pane, ctx| {
+                    let _ = pane.drag_over(ctx, p, keys, allowed);
+                });
+                strip_refused()
+            } else {
+                a.with_pane(|pane, ctx| pane.drag_over(ctx, p, keys, allowed))
+            }
+        })
+        .unwrap_or_else(Feedback::refused)
     }
     fn leave(&self) {
         let released = platform::buttons_released();
-        with_app(|a| a.with_pane(|pane, ctx| pane.drag_leave(ctx, released)));
+        with_app(|a| {
+            a.cancel_tab_hover();
+            a.tabs.ole_strip = false;
+            a.with_pane(|pane, ctx| pane.drag_leave(ctx, released));
+        });
     }
     fn drop_files(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> u32 {
         let p = self.client(point);
-        with_app(|a| a.with_pane(|pane, ctx| pane.drop_files(ctx, paths, p, keys, allowed)))
-            .unwrap_or(dnd::DROPEFFECT_NONE)
+        with_app(|a| {
+            a.cancel_tab_hover();
+            a.tabs.ole_strip = false;
+            a.with_pane(|pane, ctx| pane.drop_files(ctx, paths, p, keys, allowed))
+        })
+        .unwrap_or(dnd::DROPEFFECT_NONE)
+    }
+}
+
+fn strip_hover(a: &mut App, p: [f32; 2]) -> bool {
+    let scale = a.g.dpi().max(96.0) / 96.0;
+    let (x, y) = (p[0] / scale, p[1] / scale);
+    let over = crate::workspace::tabs::contains(a.tabs.layout.viewport, x, y);
+    a.tabs.ole_strip = over;
+    if over {
+        let tab = a
+            .tabs
+            .layout
+            .hit(x, y)
+            .and_then(crate::workspace::tabs::StripHit::index);
+        a.drag_tab_hover(tab);
+    } else {
+        a.cancel_tab_hover();
+    }
+    over
+}
+
+fn strip_refused() -> Feedback {
+    Feedback {
+        effect: dnd::DROPEFFECT_NONE,
+        description: crate::pane::drag::description(
+            browse::strings(),
+            dnd::DROPEFFECT_NONE,
+            None,
+            "",
+        ),
     }
 }
 

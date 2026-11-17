@@ -28,11 +28,15 @@ fn hit_test_classifies_caption_buttons_content_and_resize_edges() {
         ((999, 699), Hit::BottomRight),
         ((-1, 30), Hit::Outside),
     ] {
-        assert_eq!(hit_test(&g, point.0, point.1, false), expected, "{point:?}");
+        assert_eq!(
+            hit_test(&g, point.0, point.1, false, &[]),
+            expected,
+            "{point:?}"
+        );
     }
-    assert_eq!(hit_test(&g, 930, 1, false), Hit::Maximize);
-    assert_eq!(hit_test(&g, 1, 1, true), Hit::Caption);
-    assert_eq!(hit_test(&g, 999, 1, true), Hit::Close);
+    assert_eq!(hit_test(&g, 930, 1, false, &[]), Hit::Maximize);
+    assert_eq!(hit_test(&g, 1, 1, true, &[]), Hit::Caption);
+    assert_eq!(hit_test(&g, 999, 1, true, &[]), Hit::Close);
 }
 
 #[test]
@@ -47,7 +51,7 @@ fn tiny_windows_and_fractional_dpi_have_bounded_nonoverlapping_buttons() {
                 right = r.right;
             }
             assert_eq!(right, width);
-            assert_eq!(hit_test(&g, width, 0, false), Hit::Outside);
+            assert_eq!(hit_test(&g, width, 0, false, &[]), Hit::Outside);
         }
     }
 }

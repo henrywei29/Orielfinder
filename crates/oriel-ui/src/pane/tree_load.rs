@@ -135,6 +135,9 @@ impl Pane<'_> {
     /// Expanded folders are watched while the tree is shown (not in Miller, which
     /// uses the same extra watchers for its columns).
     pub(crate) fn sync_tree_watchers(&mut self, ctx: &PaneContext<'_>) {
+        if !self.s.visible {
+            return;
+        }
         if self.in_miller() || !self.w.first_list_frame {
             return;
         }

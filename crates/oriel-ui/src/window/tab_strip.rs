@@ -1,0 +1,662 @@
+//! Caption strip rendering and client input. Native capture/menu/focus run
+//! outside APP; NC geometry is published separately by the controller.
+use super::tabs::{TabRequest, TIMER_TAB_HOVER, WM_TAB_SYNC, WM_TAB_VALIDATE};
+use super::*;
+use crate::{
+    theme,
+    workspace::tabs::{contains, StripHit, TabKind, TabSnapshot},
+};
+use oriel_render::{TextLayout, TextStyle};
+
+pub(super) struct TabText {
+    id: crate::workspace::TabId,
+    index: usize,
+    snapshot: TabSnapshot,
+    width: f32,
+    name: TextLayout,
+}
+pub(super) struct Glyphs {
+    kinds: [TextLayout; 4],
+    close: TextLayout,
+    new: TextLayout,
+}
+
+impl App {
+    pub(super) fn prepare_tab_strip(&mut self) {
+        // Never shape another layout or load an icon font before first_frame.
+        if !self.first_frame {
+            return;
+        }
+        let Some(engine) = &self.text else {
+            return;
+        };
+        if self.tabs.glyphs.is_none() {
+            let layout = |glyph, size, width| {
+                engine.layout_sized(&[glyph], width, 32.0, TextStyle::Icon, false, Some(size))
+            };
+            let glyphs = (|| -> Result<Glyphs> {
+                Ok(Glyphs {
+                    kinds: [
+                        layout(0xE8B7, 14.0, 20.0)?,
+                        layout(0xE80F, 14.0, 20.0)?,
+                        layout(0xE74D, 14.0, 20.0)?,
+                        layout(0xE81C, 14.0, 20.0)?,
+                    ],
+                    close: layout(0xE711, 9.0, 24.0)?,
+                    new: layout(0xE710, 12.0, 34.0)?,
+                })
+            })();
+            match glyphs {
+                Ok(g) => self.tabs.glyphs = Some(g),
+                Err(e) => error(&self.diag, &format!("tab glyphs: {e}")),
+            }
+        }
+        let width = self.tabs.layout.width;
+        self.tabs
+            .text
+            .retain(|t| self.win.panes.tabs.iter().any(|tab| tab.id == t.id));
+        for (index, tab) in self.win.panes.tabs.iter().enumerate() {
+            let Some(pane) = self.win.panes.get(tab.workspace.active()) else {
+                continue;
+            };
+            let snapshot = pane.tab_snapshot();
+            if self.tabs.hover.and_then(StripHit::index) == Some(index)
+                && self
+                    .tabs
+                    .text
+                    .iter()
+                    .any(|t| t.id == tab.id && t.snapshot != snapshot)
+            {
+                self.tabs.tooltip = None;
+                platform::set_timer(self.hwnd, TIMER_TOOLTIP, 600);
+            }
+            if let Some(t) = self.tabs.text.iter_mut().find(|t| t.id == tab.id) {
+                t.index = index;
+            }
+            if self
+                .tabs
+                .text
+                .iter()
+                .any(|t| t.id == tab.id && t.snapshot == snapshot && t.width == width)
+            {
+                continue;
+            }
+            match engine.layout_sized(
+                &snapshot.header.encode_utf16().collect::<Vec<_>>(),
+                (width - 62.0).max(1.0),
+                32.0,
+                TextStyle::Secondary,
+                false,
+                Some(12.0),
+            ) {
+                Ok(name) => {
+                    self.tabs.text.retain(|t| t.id != tab.id);
+                    self.tabs.text.push(TabText {
+                        id: tab.id,
+                        index,
+                        snapshot,
+                        width,
+                        name,
+                    });
+                }
+                Err(e) => error(&self.diag, &format!("tab header: {e}")),
+            }
+        }
+    }
+}
+pub(super) fn draw_tab_strip(
+    frame: &Frame<'_>,
+    tabs: &tabs::Controller,
+    active_index: usize,
+    active_kind: TabKind,
+) {
+    let l = &tabs.layout;
+    frame.line([l.viewport[0], 39.5], [l.viewport[2], 39.5], theme::BORDER);
+    frame.clip(l.tab_viewport());
+    for (i, r) in l.tabs.iter().copied().enumerate() {
+        let active = i == active_index;
+        let hot = tabs.hover.and_then(StripHit::index) == Some(i);
+        let pressed = tabs.press.and_then(StripHit::index) == Some(i);
+        let lifted = active && tabs.dragging;
+        let alpha = if lifted { 0.6 } else { 1.0 };
+        let dy = if lifted { -3.0 } else { 0.0 };
+        let card = [r[0] + 2.0, r[1] + dy, r[2] - 2.0, r[3] + dy];
+        if active {
+            frame.rounded_fill_alpha(card, 8.0, theme::TOOLBAR, alpha);
+            frame.rounded_outline_alpha(card, 8.0, 1.0, theme::BORDER, alpha);
+            // Square bottom joins the toolbar and covers the caption line.
+            frame.rounded_fill_alpha(
+                [card[0] + 0.5, card[3] - 8.0, card[2] - 0.5, card[3] + 1.0],
+                0.0,
+                theme::TOOLBAR,
+                alpha,
+            );
+        } else if hot || pressed {
+            frame.rounded_fill(
+                card,
+                8.0,
+                if pressed {
+                    theme::PRESSED
+                } else {
+                    theme::HOVER
+                },
+            );
+        }
+        let kind = tabs
+            .text
+            .iter()
+            .find(|t| t.index == i)
+            .map_or(active_kind, |t| t.snapshot.kind);
+        let color = if kind == TabKind::Folder {
+            theme::TAB_FOLDER
+        } else {
+            theme::FOCUS
+        };
+        if let Some(g) = &tabs.glyphs {
+            let k = match kind {
+                TabKind::Folder => 0,
+                TabKind::Home => 1,
+                TabKind::Bin => 2,
+                TabKind::Log => 3,
+            };
+            frame.text_layout(
+                &g.kinds[k],
+                [r[0] + 12.0, r[1] + dy, r[0] + 32.0, r[3] + dy],
+                color,
+                alpha,
+            );
+            if active || hot {
+                let mut close = l.closes[i];
+                close[1] += dy;
+                close[3] += dy;
+                if tabs.hover == Some(StripHit::Close(i)) {
+                    frame.rounded_fill(close, 4.0, theme::HOVER);
+                }
+                frame.text_layout(
+                    &g.close,
+                    [close[0] + 7.0, close[1] - 4.0, close[2], close[3]],
+                    theme::TEXT,
+                    alpha,
+                );
+            }
+        } else {
+            // Tiny first-frame icon, no font work. Replaced with the glyph
+            // once the same deferred TextEngine used by navigation is ready.
+            frame.outline([r[0] + 12.0, r[1] + 10.0, r[0] + 24.0, r[1] + 22.0], color);
+        }
+        {
+            if let Some(t) = tabs.text.iter().find(|t| t.index == i) {
+                frame.text_layout(
+                    &t.name,
+                    [r[0] + 32.0, r[1] + dy, r[2] - 30.0, r[3] + dy],
+                    theme::TEXT,
+                    alpha,
+                );
+            }
+        }
+    }
+    frame.unclip();
+    if tabs.hover == Some(StripHit::New) || tabs.press == Some(StripHit::New) {
+        frame.rounded_fill(
+            l.new,
+            6.0,
+            if tabs.press.is_some() {
+                theme::PRESSED
+            } else {
+                theme::HOVER
+            },
+        );
+    }
+    if let Some(g) = &tabs.glyphs {
+        frame.text_layout(
+            &g.new,
+            [l.new[0] + 11.0, l.new[1] + 1.0, l.new[2], l.new[3]],
+            theme::TEXT,
+            1.0,
+        );
+    } else {
+        let cx = (l.new[0] + l.new[2]) / 2.0;
+        let cy = (l.new[1] + l.new[3]) / 2.0;
+        frame.line([cx - 5.0, cy], [cx + 5.0, cy], theme::TEXT);
+        frame.line([cx, cy - 5.0], [cx, cy + 5.0], theme::TEXT);
+    }
+}
+pub(super) fn draw_tab_tooltip(frame: &Frame<'_>, tabs: &tabs::Controller, right: f32) {
+    let Some(text) = &tabs.tooltip else {
+        return;
+    };
+    let index = tabs.hover.and_then(StripHit::index);
+    let x = index
+        .and_then(|i| tabs.layout.tabs.get(i))
+        .map_or(8.0, |r| r[0].max(8.0));
+
+    let width = (text.width() + 16.0).min(right);
+    let x = x.min((right - width).max(0.0));
+    let rect = [x, 46.0, x + width, 74.0];
+    frame.rounded_fill(rect, 6.0, theme::SURFACE);
+    frame.outline(rect, theme::BORDER);
+    frame.text_layout(
+        text,
+        [x + 8.0, 46.0, x + width - 8.0, 74.0],
+        theme::TEXT,
+        1.0,
+    );
+}
+
+impl App {
+    fn strip_point(&self, p: POINT) -> [f32; 2] {
+        let scale = self.g.dpi().max(96.0) / 96.0;
+        [p.x as f32 / scale, p.y as f32 / scale]
+    }
+    fn strip_hit(&self, p: POINT) -> Option<StripHit> {
+        let [x, y] = self.strip_point(p);
+        self.tabs.layout.hit(x, y)
+    }
+    fn strip_blocked(&self) -> bool {
+        self.in_size_move
+            || self.closing
+            || self.win.services.edit.dialog_open
+            || self.win.active().bin.dialog_open
+            || self.win.services.ops.dialog.is_some()
+            || self.win.services.ops.batch.is_some()
+    }
+    fn strip_hover(&mut self, hit: Option<StripHit>) {
+        if self.tabs.hover != hit {
+            self.tabs.hover = hit;
+            self.tabs.tooltip = None;
+            self.on_pane(self.win.panes.active_id(), |p, ctx| p.hide_tooltip(ctx));
+            if hit.is_some() {
+                platform::set_timer(self.hwnd, TIMER_TOOLTIP, 600);
+            }
+            changed(self, true);
+        }
+    }
+    pub(super) fn strip_tooltip_tick(&mut self) -> bool {
+        let Some(hit) = self.tabs.hover else {
+            return false;
+        };
+        platform::kill_timer(self.hwnd, TIMER_TOOLTIP);
+        if self.tabs.dragging {
+            return true;
+        }
+        let header = hit
+            .index()
+            .and_then(|i| self.win.panes.tabs.get(i))
+            .and_then(|t| self.win.panes.get(t.workspace.active()))
+            .map(|p| p.tab_snapshot().header)
+            .unwrap_or_else(|| browse::strings().new_tab().into());
+        if let Some(engine) = &self.text {
+            self.tabs.tooltip = engine
+                .layout(
+                    &header.encode_utf16().collect::<Vec<_>>(),
+                    700.0,
+                    28.0,
+                    TextStyle::Secondary,
+                    false,
+                )
+                .ok();
+            changed(self, true);
+        }
+        true
+    }
+    /// M5.4 hooks the captured pointer leaving the client here.
+    fn on_tab_drag_left_window(&mut self, _point: [f32; 2]) {}
+}
+
+/// Intercept caption-client input before it reaches a pane.
+pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    if msg == WM_TAB_SYNC {
+        tabs::sync();
+        return Some(LRESULT(0));
+    }
+    if msg == WM_TAB_VALIDATE {
+        with_app(|a| {
+            if a.win.panes.active_id().wparam() == wp.0 {
+                a.with_pane(|p, ctx| p.revalidate_tab(ctx));
+            }
+        });
+        return Some(LRESULT(0));
+    }
+    if msg == WM_TIMER && wp.0 == TIMER_TAB_HOVER {
+        with_app(|a| {
+            platform::kill_timer(a.hwnd, TIMER_TAB_HOVER);
+            if let Some(index) = a.tabs.hover_switch.fire(a.win.panes.active_tab) {
+                a.switch_tab(index, false);
+            }
+        });
+        return Some(LRESULT(0));
+    }
+    if msg == WM_TIMER
+        && wp.0 == TIMER_TOOLTIP
+        && with_app(App::strip_tooltip_tick).unwrap_or(false)
+    {
+        return Some(LRESULT(0));
+    }
+    if !matches!(
+        msg,
+        WM_MOUSEMOVE
+            | WM_MOUSELEAVE
+            | WM_LBUTTONDOWN
+            | WM_LBUTTONDBLCLK
+            | WM_LBUTTONUP
+            | WM_MBUTTONDOWN
+            | WM_MBUTTONUP
+            | WM_RBUTTONUP
+            | WM_CAPTURECHANGED
+            | WM_MOUSEWHEEL
+            | WM_MOUSEHWHEEL
+    ) {
+        return None;
+    }
+    let mut point = screen_point(lp);
+    if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+        // SAFETY: wheel lParam is a screen point, converted for this live HWND.
+        unsafe {
+            let _ = ScreenToClient(hwnd, &mut point);
+        }
+    }
+    if msg == WM_RBUTTONUP {
+        let menu = with_app(|a| {
+            if a.strip_blocked() {
+                None
+            } else {
+                a.strip_hit(point).and_then(StripHit::index).and_then(|i| {
+                    a.win
+                        .panes
+                        .tabs
+                        .get(i)
+                        .map(|t| (t.id, i, a.win.panes.tabs.len()))
+                })
+            }
+        })
+        .flatten();
+        if let Some((id, index, count)) = menu {
+            track_menu(hwnd, point, id, index, count);
+            return Some(LRESULT(0));
+        }
+        return None;
+    }
+    // Rename native text is mirrored before a tab action, outside APP.
+    if msg == WM_LBUTTONDOWN && with_app(|a| a.strip_hit(point).is_some()).unwrap_or(false) {
+        rename::finish(false, false);
+    }
+    let mut capture = false;
+    let mut release = false;
+    let mut track = false;
+    let handled = with_app(|a| {
+        if a.strip_blocked() {
+            return false;
+        }
+        let p = a.strip_point(point);
+        let hit = a.strip_hit(point);
+        match msg {
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                if !contains(a.tabs.layout.viewport, p[0], p[1]) {
+                    return false;
+                }
+                let delta = ((wp.0 >> 16) as u16) as i16 as f32 / 120.0 * 60.0;
+                a.tabs.scroll += if msg == WM_MOUSEHWHEEL { delta } else { -delta };
+                a.layout_tabs(false);
+                a.tabs.tooltip = None;
+                changed(a, true);
+                true
+            }
+            WM_MOUSEMOVE => {
+                if let Some(StripHit::Tab(index)) = a.tabs.press {
+                    if (p[0] - a.tabs.press_at[0]).hypot(p[1] - a.tabs.press_at[1]) >= 8.0 {
+                        a.tabs.dragging = true;
+                    }
+                    if a.tabs.dragging {
+                        if !contains(a.tabs.layout.viewport, p[0], p[1]) {
+                            a.on_tab_drag_left_window(p);
+                        }
+                        if p[0] < a.tabs.layout.viewport[0] + 18.0 {
+                            a.tabs.scroll -= 12.0;
+                        } else if p[0] > a.tabs.layout.tab_viewport()[2] - 18.0 {
+                            a.tabs.scroll += 12.0;
+                        }
+                        if let Some(to) = crate::workspace::geometry::tab_index_at(
+                            p[0] as f64,
+                            (a.tabs.layout.viewport[0] - a.tabs.scroll) as f64,
+                            a.tabs.layout.width as f64,
+                            a.win.panes.tabs.len(),
+                        ) {
+                            a.tab_request(TabRequest::Move { from: index, to });
+                            a.tabs.press = Some(StripHit::Tab(to));
+                        }
+                        a.layout_tabs(false);
+                        changed(a, true);
+                    }
+                    return true;
+                }
+                let was = a.tabs.hover.is_some();
+                if hit.is_some() && !was {
+                    a.on_pane(a.win.panes.active_id(), |p, ctx| p.mouse_leave(ctx));
+                }
+                a.strip_hover(hit);
+                if hit.is_some() {
+                    track = true;
+                }
+                hit.is_some() || was
+            }
+            WM_MOUSELEAVE => {
+                let was = a.tabs.hover.is_some();
+                a.strip_hover(None);
+                was
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let Some(hit) = hit else {
+                    return false;
+                };
+                if let StripHit::Tab(i) = hit {
+                    a.tab_request(TabRequest::Activate(i));
+                }
+                a.tabs.press = Some(hit);
+                a.tabs.press_at = p;
+                capture = true;
+                changed(a, true);
+                true
+            }
+            WM_LBUTTONUP => {
+                let Some(pressed) = a.tabs.press.take() else {
+                    return false;
+                };
+                if !a.tabs.dragging && hit == Some(pressed) {
+                    match pressed {
+                        StripHit::Close(i) => a.close_tab(i),
+                        StripHit::New => a.tab_request(TabRequest::NewHome),
+                        _ => {}
+                    }
+                }
+                a.tabs.dragging = false;
+                a.layout_tabs(true);
+                release = true;
+                changed(a, true);
+                true
+            }
+            WM_CAPTURECHANGED => {
+                let was = a.tabs.press.take().is_some() || a.tabs.dragging;
+                a.tabs.dragging = false;
+                a.tabs.middle = None;
+                a.tabs.item_middle = None;
+                if was {
+                    a.layout_tabs(true);
+                    changed(a, true);
+                }
+                was
+            }
+            WM_MBUTTONDOWN => {
+                a.tabs.middle = hit;
+                a.tabs.item_middle = if hit.is_none() {
+                    a.with_pane(|pane, ctx| {
+                        pane.middle_target(ctx, [point.x as f32, point.y as f32])
+                    })
+                } else {
+                    None
+                };
+                capture = hit.is_some() || a.tabs.item_middle.is_some();
+                capture
+            }
+            WM_MBUTTONUP => {
+                release = true;
+                if let Some(pressed) = a.tabs.middle.take() {
+                    if pressed.index() == hit.and_then(StripHit::index)
+                        && a.win.panes.tabs.len() > 1
+                    {
+                        if let Some(i) = pressed.index() {
+                            a.close_tab(i);
+                        }
+                    }
+                    return true;
+                }
+                if let Some(path) = a.tabs.item_middle.take() {
+                    let target = a
+                        .with_pane(|p, ctx| p.middle_target(ctx, [point.x as f32, point.y as f32]));
+                    if target.as_ref() == Some(&path) {
+                        a.with_pane(|p, _| p.open_path_tab(path));
+                    }
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    })
+    .unwrap_or(false);
+    // SAFETY: capture/tracking can re-enter; APP was released above.
+    unsafe {
+        if capture {
+            let _ = SetCapture(hwnd);
+        }
+        if release && GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+        if track {
+            let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            });
+        }
+    }
+    handled.then_some(LRESULT(0))
+}
+
+fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usize, count: usize) {
+    let labels = browse::strings().tab_menu();
+    // SAFETY: own HMENU, NUL-terminated labels copied by AppendMenuW. The native
+    // modal loop runs with no APP borrow and the menu is destroyed on every path.
+    let command = unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        for (i, label) in labels.iter().enumerate() {
+            if i == 3 || i == 5 {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            }
+            let enabled = match i {
+                0 | 1 => count > 1,
+                2 => index + 1 < count,
+                3 | 5 => false,
+                _ => true,
+            };
+            let flags = MF_STRING | if enabled { MF_ENABLED } else { MF_GRAYED };
+            let _ = AppendMenuW(menu, flags, i + 1, &HSTRING::from(*label));
+        }
+        let p = platform::client_to_screen(hwnd, [point.x, point.y]);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            p[0],
+            p[1],
+            0,
+            hwnd,
+            None,
+        )
+        .0;
+        let _ = DestroyMenu(menu);
+        cmd
+    };
+    with_app(|a| {
+        let Some(index) = a.win.panes.tab_index(id) else {
+            return;
+        };
+        let request = match command {
+            1 => Some(TabRequest::Close(Some(id))),
+            2 => Some(TabRequest::CloseOthers(index)),
+            3 => Some(TabRequest::CloseRight(index)),
+            5 => Some(TabRequest::Duplicate(index)),
+            _ => None,
+        };
+        if let Some(r) = request {
+            a.tab_request(r);
+        }
+    });
+}
+
+/// Called before rename/pane key handling, including from hosted EDITs.
+pub(super) fn key(hwnd: HWND, chord: KeyChord) -> bool {
+    if chord.alt {
+        return false;
+    }
+    let global =
+        chord.ctrl && (matches!(chord.vk, 0x54 | 0x57) && !chord.shift || chord.vk == 0x09);
+    let main = with_app(|a| a.hwnd);
+    let local = main == Some(hwnd);
+    if !global && !local {
+        return false;
+    }
+    let request = if chord.ctrl {
+        match chord.vk {
+            0x54 if !chord.shift => Some(TabRequest::NewHome),
+            0x57 if !chord.shift => Some(TabRequest::Close(None)),
+            0x09 => Some(TabRequest::Cycle(chord.shift)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if request.is_some() {
+        rename::finish(false, false);
+    }
+    with_app(|a| {
+        if a.strip_blocked() {
+            return global;
+        }
+        if let Some(request) = request {
+            a.tab_request(request);
+            return true;
+        }
+        if local && chord.ctrl && !chord.shift && chord.vk == 0x0d {
+            a.with_pane(|p, ctx| p.open_selected_tabs(ctx));
+            return true;
+        }
+        if local
+            && !chord.ctrl
+            && chord.vk == 0x1b
+            && a.tab_kind(a.win.panes.active_tab) == Some(TabKind::Log)
+        {
+            a.close_tab(a.win.panes.active_tab);
+            return true;
+        }
+        false
+    })
+    .unwrap_or(false)
+}
+
+pub(super) fn edit_key(hwnd: HWND, msg: u32, wp: WPARAM) -> bool {
+    if !matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) {
+        return false;
+    }
+    // SAFETY: reads this UI thread's modifier state without moving/injecting input.
+    let chord = unsafe {
+        KeyChord {
+            vk: wp.0 as u16,
+            ctrl: GetKeyState(VK_CONTROL.0 as i32) < 0,
+            shift: GetKeyState(VK_SHIFT.0 as i32) < 0,
+            alt: GetKeyState(VK_MENU.0 as i32) < 0,
+        }
+    };
+    key(hwnd, chord)
+}

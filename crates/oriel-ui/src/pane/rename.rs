@@ -44,6 +44,8 @@ pub(crate) struct State {
     pub interaction: u64,
     pub input_selection: Option<(PathBuf, Option<usize>, super::selection::Selection)>,
     pub editor: Option<Editor>,
+    /// A captured Shell/job follow-up waits while its tab is hidden.
+    pub deferred: bool,
     pub failure: Option<Failure>,
     pub enter: EnterGuard,
     pub quiet: QuietWindow,
@@ -60,6 +62,7 @@ impl State {
             interaction: 0,
             input_selection: None,
             editor: None,
+            deferred: false,
             failure: None,
             enter: Default::default(),
             quiet: Default::default(),

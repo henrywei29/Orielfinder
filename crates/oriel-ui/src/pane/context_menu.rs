@@ -11,6 +11,7 @@ use oriel_shell::home::DriveKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
+    OpenInNewTab,
     Open,
     OpenWith,
     RunAsAdmin,
@@ -241,7 +242,7 @@ pub fn folder_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
     let single = info.count <= 1;
     let nodes = vec![
         item(labels, Cmd::Open, Some('O'), Some(OPEN)),
-        // OpenInNewTab (M5) and the folder tag submenu (M7) are hidden.
+        item(labels, Cmd::OpenInNewTab, None, Some(OPEN)),
         item(labels, Cmd::OpenTerminal, Some('E'), Some(TERMINAL)),
         Node::Separator,
         shortcut(item(labels, Cmd::Cut, Some('X'), Some(CUT)), "Ctrl+X"),
@@ -430,7 +431,10 @@ pub fn drive_menu(
     capacity: Option<String>,
 ) -> Vec<Node> {
     use glyph::*;
-    let mut nodes = vec![item(labels, Cmd::Open, Some('O'), Some(OPEN))];
+    let mut nodes = vec![
+        item(labels, Cmd::Open, Some('O'), Some(OPEN)),
+        item(labels, Cmd::OpenInNewTab, None, Some(OPEN)),
+    ];
     if let Some(text) = capacity.filter(|_| !cloud) {
         nodes.push(Node::Item {
             cmd: Cmd::Capacity,
@@ -481,6 +485,7 @@ pub fn favorite_menu(labels: &dyn Labels) -> Vec<Node> {
     use glyph::*;
     tidy(vec![
         item(labels, Cmd::Open, Some('O'), Some(OPEN)),
+        item(labels, Cmd::OpenInNewTab, None, Some(OPEN)),
         Node::Separator,
         item(labels, Cmd::CopyPath, Some('H'), Some(LINK)),
         item(labels, Cmd::OpenInExplorer, Some('L'), Some(EXPLORER)),

@@ -31,9 +31,10 @@ pub(super) fn sync() -> LRESULT {
             a.win.active_mut().filter_bar.focus.take(),
             a.g.dpi() as u32,
             a.diag.clone(),
+            !a.tabs.ole_strip,
         )
     });
-    let Some((hwnd, mut edit, rect, focus, dpi, diag)) = snapshot else {
+    let Some((hwnd, mut edit, rect, focus, dpi, diag, allow_focus)) = snapshot else {
         return LRESULT(0);
     };
     if let Some([left, top, right, bottom]) = rect {
@@ -57,7 +58,7 @@ pub(super) fn sync() -> LRESULT {
             unsafe {
                 let _ = ShowWindow(e.hwnd, SW_SHOW);
             }
-            if focus == Some(true) {
+            if allow_focus && focus == Some(true) {
                 edit::focus(e.hwnd, true);
             }
         }
@@ -68,7 +69,7 @@ pub(super) fn sync() -> LRESULT {
             let had_focus = GetFocus() == e.hwnd;
             let _ = SetWindowTextW(e.hwnd, w!(""));
             let _ = ShowWindow(e.hwnd, SW_HIDE);
-            if had_focus || focus == Some(false) {
+            if allow_focus && (had_focus || focus == Some(false)) {
                 edit::focus(hwnd, false);
             }
         }
@@ -119,6 +120,9 @@ unsafe extern "system" fn subclass(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
+    if tab_strip::edit_key(hwnd, msg, wp) {
+        return LRESULT(0);
+    }
     let post = |key: usize| {
         // SAFETY: payload-free post to our own parent window.
         unsafe {

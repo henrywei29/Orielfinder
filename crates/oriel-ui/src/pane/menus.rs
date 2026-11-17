@@ -657,6 +657,7 @@ impl Pane<'_> {
     /// Commands on a single place (favorite cards; shared with drives).
     fn place_command(&mut self, ctx: &mut PaneContext<'_>, path: &Path, cmd: Cmd) {
         match cmd {
+            Cmd::OpenInNewTab => self.open_path_tab(path.to_path_buf()),
             Cmd::Open => self.request_folder(ctx, path.to_path_buf(), None),
             Cmd::CopyPath => self.copy_plain_paths(ctx, &[path.to_path_buf()]),
             Cmd::OpenInExplorer => self.run_shell(
@@ -728,6 +729,7 @@ impl Pane<'_> {
         );
         let run = |p: &mut Self, ctx: &mut PaneContext<'_>, c: Command| p.execute(ctx, &c, false);
         match cmd {
+            Cmd::OpenInNewTab => self.open_selected_tabs(ctx),
             Cmd::Open => self.open_items(ctx, items, clicked.as_ref()),
             Cmd::OpenWith => {
                 if let Some((_, path, _)) = clicked {

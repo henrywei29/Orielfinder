@@ -95,6 +95,7 @@ fn folder_menu_paste_rule_terminal_and_more_options() {
         rows(&m),
         [
             "Open(O)",
+            "OpenInNewTab",
             "OpenTerminal(E)",
             "|",
             "Cut(X)",
@@ -239,6 +240,7 @@ fn drive_menus_by_kind_capacity_and_cloud() {
         rows(&fixed),
         [
             "Open(O)",
+            "OpenInNewTab",
             "Capacity-",
             "|",
             "Format",
@@ -255,6 +257,7 @@ fn drive_menus_by_kind_capacity_and_cloud() {
         rows(&usb),
         [
             "Open(O)",
+            "OpenInNewTab",
             "|",
             "Eject(J)",
             "|",
@@ -268,7 +271,7 @@ fn drive_menus_by_kind_capacity_and_cloud() {
         ]
     );
     assert_eq!(
-        commands(&drive_menu(&ZH, DriveKind::CdRom, false, None))[1],
+        commands(&drive_menu(&ZH, DriveKind::CdRom, false, None))[2],
         Cmd::Eject
     );
     let net = drive_menu(&ZH, DriveKind::Network, false, Some("x".into()));
@@ -276,6 +279,7 @@ fn drive_menus_by_kind_capacity_and_cloud() {
         rows(&net),
         [
             "Open(O)",
+            "OpenInNewTab",
             "Capacity-",
             "|",
             "Disconnect(N)",
@@ -289,7 +293,13 @@ fn drive_menus_by_kind_capacity_and_cloud() {
     let cloud = drive_menu(&ZH, DriveKind::Fixed, true, Some("x".into()));
     assert_eq!(
         rows(&cloud),
-        ["Open(O)", "|", "CopyPath(H)", "OpenInExplorer(L)"]
+        [
+            "Open(O)",
+            "OpenInNewTab",
+            "|",
+            "CopyPath(H)",
+            "OpenInExplorer(L)"
+        ]
     );
 }
 
@@ -299,6 +309,7 @@ fn favorite_and_bin_menus() {
         rows(&favorite_menu(&ZH)),
         [
             "Open(O)",
+            "OpenInNewTab",
             "|",
             "CopyPath(H)",
             "OpenInExplorer(L)",

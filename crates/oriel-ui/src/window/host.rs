@@ -117,9 +117,6 @@ pub(super) fn execute(command: Command) {
 }
 
 pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
-    if rename::intercept_key(wp) {
-        return true;
-    }
     if wp.0 == VK_PROCESSKEY.0 as usize || wp.0 == VK_APPS.0 as usize {
         // VK_APPS: DefWindowProc sends WM_CONTEXTMENU (lParam == -1), the app menu.
         return false;
@@ -133,6 +130,12 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
             shift: GetKeyState(VK_SHIFT.0 as i32) < 0,
         }
     };
+    if tab_strip::key(hwnd, chord) {
+        return true;
+    }
+    if rename::intercept_key(wp) {
+        return true;
+    }
     #[cfg(not(feature = "release"))]
     if chord.ctrl && chord.shift && matches!(chord.vk, 0x7a | 0x7b) {
         // SAFETY: defer intentional crash until outside the input callback/EDIT subclass.

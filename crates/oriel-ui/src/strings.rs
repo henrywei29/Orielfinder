@@ -77,6 +77,30 @@ pub fn for_language(language: u16) -> &'static Strings {
     }
 }
 impl Strings {
+    pub fn new_tab(&self) -> &'static str {
+        self.pick("新建标签 (Ctrl+T)", "New tab (Ctrl+T)")
+    }
+    pub fn tab_menu(&self) -> [&'static str; 6] {
+        if self.zh {
+            [
+                "关闭标签",
+                "关闭其他标签",
+                "关闭右侧标签",
+                "移到新窗口",
+                "复制标签",
+                "保存标签布局…",
+            ]
+        } else {
+            [
+                "Close tab",
+                "Close other tabs",
+                "Close tabs to the right",
+                "Move to new window",
+                "Duplicate tab",
+                "Save tab layout…",
+            ]
+        }
+    }
     pub fn home_sections(&self) -> [&'static str; 4] {
         if self.zh {
             ["设备和驱动器", "云存储", "网络位置", "收藏"]

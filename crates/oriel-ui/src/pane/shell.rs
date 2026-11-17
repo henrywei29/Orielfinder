@@ -209,6 +209,11 @@ pub(crate) struct Shell {
     inbox: crate::workspace::route::Inbox<ShellResult>,
 }
 impl Shell {
+    pub(crate) fn activate_pane(&mut self) {
+        self.disk = None;
+        self.disk_generation += 1;
+        self.planned = None;
+    }
     pub(crate) fn new(window: Arc<AtomicIsize>) -> Self {
         let (sender, results) = mpsc::channel();
         let (disk_sender, disk_results) = mpsc::channel();
@@ -304,6 +309,9 @@ impl Pane<'_> {
     }
     /// Disk free/total for the current folder's volume, off the UI thread.
     pub(crate) fn request_disk(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
+        if !self.s.visible {
+            return;
+        }
         self.w.shell.disk_generation += 1;
         let generation = self.w.shell.disk_generation;
         let sender = self.w.shell.disk_sender.clone();

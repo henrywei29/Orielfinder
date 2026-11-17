@@ -65,7 +65,7 @@ pub fn caption_geometry(width: i32, height: i32, dpi: u32) -> CaptionGeometry {
         corner: scale(8),
     }
 }
-pub fn hit_test(g: &CaptionGeometry, x: i32, y: i32, maximized: bool) -> Hit {
+pub fn hit_test(g: &CaptionGeometry, x: i32, y: i32, maximized: bool, client: &[Rect]) -> Hit {
     if !Rect::new(0, 0, g.width, g.height).contains(x, y) {
         return Hit::Outside;
     }
@@ -105,7 +105,11 @@ pub fn hit_test(g: &CaptionGeometry, x: i32, y: i32, maximized: bool) -> Hit {
         return [Hit::Minimize, Hit::Maximize, Hit::Close][i];
     }
     if g.caption.contains(x, y) {
-        Hit::Caption
+        if client.iter().any(|r| r.contains(x, y)) {
+            Hit::Client
+        } else {
+            Hit::Caption
+        }
     } else {
         Hit::Client
     }

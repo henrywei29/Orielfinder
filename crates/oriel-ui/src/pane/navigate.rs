@@ -153,7 +153,7 @@ impl Pane<'_> {
         );
         self.load_requested(ctx, path, true);
     }
-    pub(super) fn load_requested(
+    pub(crate) fn load_requested(
         &mut self,
         ctx: &mut PaneContext<'_>,
         path: PathBuf,
@@ -489,6 +489,9 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn sync_navigation_buttons(&mut self, ctx: &mut PaneContext<'_>) {
+        if !self.s.visible {
+            return;
+        }
         if self.s.location != special::Location::Folder {
             ctx.ui.set_navigation(false, false, false, true);
             return;

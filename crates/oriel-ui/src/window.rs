@@ -30,6 +30,8 @@ mod rename;
 mod render;
 mod startup;
 mod state;
+mod tab_strip;
+pub(crate) mod tabs;
 pub(crate) use platform::{close_pane, invalidate_pane};
 use state::WindowState;
 pub(crate) mod edit;
@@ -108,6 +110,7 @@ struct App {
     ui: Demo,
     /// Services, pane arena and tabs (M5.1).
     win: WindowState,
+    tabs: tabs::Controller,
     text: Option<TextEngine>,
     edit: Option<edit::EditHost>,
     /// Filter bar EDIT (03 §3.4), created on first use.
@@ -147,6 +150,8 @@ struct App {
     inject_loss: bool,
 }
 thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
+// Separate from APP: NC hit tests can arrive while a pane/menu borrows it.
+thread_local! { static TAB_CLIENT: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) }; }
 thread_local! { static FORWARDED: RefCell<std::collections::VecDeque<Vec<u16>>> = const { RefCell::new(std::collections::VecDeque::new()) }; }
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
@@ -168,6 +173,7 @@ fn relayout(app: &mut App) {
         app.g.dpi() as u32,
     );
     app.with_pane(|p, ctx| p.layout(ctx));
+    app.layout_tabs(true);
 }
 
 fn save_placement(hwnd: HWND) {
@@ -209,7 +215,6 @@ fn paint_caption(
         ]
     };
     frame.fill(r(g.caption), 0xEEF1F6);
-    frame.placeholder([16.0, 52.0], 0x1F2937);
     for (rect, hit) in g
         .buttons
         .iter()
@@ -330,12 +335,13 @@ fn nc_hit(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SAFETY: coordinate conversion for this window, stack point. No state borrow.
     unsafe {
         let _ = ScreenToClient(hwnd, &mut pt);
-        LRESULT(native_hit(hit_test(
-            &geometry(hwnd),
-            pt.x,
-            pt.y,
-            IsZoomed(hwnd).as_bool(),
-        )) as isize)
+        let geometry = geometry(hwnd);
+        let maximized = IsZoomed(hwnd).as_bool();
+        let hit = TAB_CLIENT.with(|rects| match rects.try_borrow() {
+            Ok(rects) => hit_test(&geometry, pt.x, pt.y, maximized, &rects),
+            Err(_) => hit_test(&geometry, pt.x, pt.y, maximized, &[]),
+        });
+        LRESULT(native_hit(hit) as isize)
     }
 }
 
@@ -379,6 +385,9 @@ fn system_menu(hwnd: HWND, point: POINT) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) = tab_strip::message(hwnd, msg, wp, lp) {
+        return result;
+    }
     if msg >= 0xc000 {
         if let Some(reply) = listary_reply(msg) {
             return reply;
@@ -815,7 +824,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.poll_retention());
             return LRESULT(0);
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if rename::intercept_key(wp) => return LRESULT(0),
         #[cfg(not(feature = "release"))]
         WM_KEYDOWN if wp.0 == VK_F9.0 as usize => {
             // SAFETY: read keyboard modifier state only, never the real cursor.

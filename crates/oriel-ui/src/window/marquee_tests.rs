@@ -153,6 +153,24 @@ fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
     pane.as_pane().prepare_details(&mut ctx);
     pane.as_pane().pointer_up(&mut ctx, point);
     assert!(pane.s.model.selection.selected.contains(&0));
+    // A Shell/job rename follow-up to a hidden tab must not move another tab's
+    // focus or create a native editor. It can start after normal activation.
+    ctx.ui.input.focus(&ctx.ui.tree, Some(ctx.ui.path), false);
+    pane.s.visible = false;
+    let id = pane.s.id;
+    pane.as_pane()
+        .run_task(&mut ctx, crate::workspace::route::PaneTask::Rename(id));
+    assert_eq!(ctx.ui.input.focused, Some(ctx.ui.path));
+    assert!(pane.s.rename.editor.is_none());
+    assert!(pane.s.rename.deferred);
+    pane.s.visible = true;
+    ctx.ui
+        .input
+        .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+    pane.as_pane().begin_rename(&mut ctx);
+    assert!(pane.s.rename.editor.is_some());
+    assert!(!pane.s.rename.deferred);
+    pane.as_pane().finish_rename(&mut ctx, true, false);
     let generation = pane.s.load.generation;
     pane.as_pane().pointer_down(&mut ctx, point, 0, true);
     assert!(

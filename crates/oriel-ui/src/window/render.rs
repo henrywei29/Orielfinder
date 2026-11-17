@@ -10,6 +10,7 @@ impl App {
         let list_drawable = self.with_pane(|p, ctx| p.prepare_details(ctx));
         self.with_pane(|p, ctx| p.prepare_navigation(ctx));
         self.with_pane(|p, ctx| p.prepare_overlays(ctx));
+        self.prepare_tab_strip();
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
         let hover = self.hover;
@@ -23,6 +24,8 @@ impl App {
         let dpi = self.g.dpi();
         let display_list = self.ui.display_list();
         let prep_cpu = frame_started.elapsed();
+        let active_index = self.win.panes.active_tab;
+        let active_kind = self.win.active().tab_kind();
         let pane = Pane {
             s: self.win.panes.active_mut(),
             w: &mut self.win.services,
@@ -33,11 +36,14 @@ impl App {
             geometry.width as f32 * 96.0 / dpi,
             geometry.height as f32 * 96.0 / dpi,
         ];
+        let strip = &self.tabs;
         match self.g.draw(
             |frame| {
                 paint_caption(frame, geometry, hover, pressed, zoomed, dpi);
                 frame.display_list(&display_list);
+                tab_strip::draw_tab_strip(frame, strip, active_index, active_kind);
                 pane.draw(frame, ui, client);
+                tab_strip::draw_tab_tooltip(frame, strip, client[0]);
             },
             inject,
         ) {
@@ -58,6 +64,7 @@ impl App {
                     self.first_frame = true;
                     self.first_frame_at = Some(std::time::Instant::now());
                     record_at(&self.diag, "first_frame", presented, &[]);
+                    invalidate(self.hwnd);
                     // SAFETY: deferred creation keeps EDIT/IME/font DLLs off first_frame.
                     unsafe {
                         let _ = PostMessageW(self.hwnd, WM_CREATE_EDIT, WPARAM(0), LPARAM(0));
@@ -78,6 +85,7 @@ impl App {
                     frame_started,
                     presented,
                 );
+                self.tab_frame_finished();
             }
             Err(failure) => {
                 if self.first_frame {
@@ -150,6 +158,8 @@ impl App {
                 // Draw the software fallback once. Failed fallback remains suspended.
                 let dpi = self.g.dpi();
                 let display_list = self.ui.display_list();
+                let active_index = self.win.panes.active_tab;
+                let active_kind = self.win.active().tab_kind();
                 let pane = Pane {
                     s: self.win.panes.active_mut(),
                     w: &mut self.win.services,
@@ -160,6 +170,7 @@ impl App {
                         |f| {
                             paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
                             f.display_list(&display_list);
+                            tab_strip::draw_tab_strip(f, &self.tabs, active_index, active_kind);
                             pane.draw_fallback(f, self.ui.input.active);
                         },
                         false,

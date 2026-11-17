@@ -37,6 +37,7 @@ pub(crate) struct Services {
     /// Pane work that a window-level service produced (job follow-ups, refreshes);
     /// drained by the window after every pane call and routed by pane id.
     pub(crate) outbox: Vec<crate::workspace::route::PaneTask>,
+    pub(crate) tab_requests: Vec<crate::window::tabs::TabRequest>,
     /// The window's HWND slot (window-level wakes, `WPARAM` 0).
     pub(crate) window: Arc<AtomicIsize>,
     /// The action log (one store per window; rename, file operations, log page).
@@ -47,6 +48,7 @@ pub(crate) struct Services {
 /// Browsing state of one pane.
 pub(crate) struct PaneState {
     pub(crate) id: PaneId,
+    pub(crate) visible: bool,
     pub(crate) location: special::Location,
     pub(crate) home_page: home_page::HomePage,
     pub(crate) home: home_view::Home,
@@ -133,6 +135,7 @@ impl Services {
             list_utf16: Default::default(),
             tracking_client: false,
             outbox: Vec::new(),
+            tab_requests: Vec::new(),
             window: window_slot,
             action_log: None,
             action_log_path,
@@ -188,6 +191,7 @@ impl PaneState {
         );
         Self {
             id,
+            visible: true,
             location: special::Location::Folder,
             home_page: Default::default(),
             home: home_view::Home::new(wake.clone()),

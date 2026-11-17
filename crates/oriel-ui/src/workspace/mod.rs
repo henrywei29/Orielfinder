@@ -6,6 +6,7 @@
 //! only add UI. Generic over the pane type so routing is unit-tested with fake panes.
 pub mod geometry;
 pub(crate) mod route;
+pub mod tabs;
 
 use std::sync::{
     atomic::{AtomicIsize, AtomicU32, Ordering},

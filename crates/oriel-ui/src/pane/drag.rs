@@ -380,6 +380,13 @@ impl Pane<'_> {
     pub(crate) fn drag_cancel_press(&mut self) {
         self.w.drag.press = None;
     }
+    /// A tab switch keeps the OLE session, but discards the old content target.
+    pub(crate) fn pause_drag_target(&mut self, ctx: &mut PaneContext<'_>) {
+        self.w.drag.highlight = None;
+        self.w.drag.spring.stop();
+        self.apply_spring_timer(ctx, SpringTimer::Stop);
+        self.update_drag_scroll(ctx, None);
+    }
     /// Our `SHDoDragDrop` returned.
     pub(crate) fn drag_source_done(&mut self, ctx: &mut PaneContext<'_>, effect: u32, ms: f64) {
         self.w.drag.source = false;

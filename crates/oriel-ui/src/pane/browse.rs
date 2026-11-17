@@ -28,14 +28,18 @@ pub struct Wake {
 }
 impl Default for Wake {
     fn default() -> Self {
+        Self::for_window(Arc::new(AtomicIsize::new(0)))
+    }
+}
+impl Wake {
+    /// New tabs share the HWND lifetime slot, but own their pane/coalescing ids.
+    pub(crate) fn for_window(window: Arc<AtomicIsize>) -> Self {
         Self {
-            window: Arc::new(AtomicIsize::new(0)),
+            window,
             pane: Arc::default(),
             posted: Arc::new(AtomicBool::new(false)),
         }
     }
-}
-impl Wake {
     /// Names the pane before the window slot is published (no post can precede it).
     pub fn set_pane(&self, pane: crate::workspace::PaneId) {
         self.pane.store(pane.0, Ordering::Release);

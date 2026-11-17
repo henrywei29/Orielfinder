@@ -1022,6 +1022,12 @@ impl Pane<'_> {
             (!v.is_empty() && v.iter().all(|p| safe(&p.to_string_lossy()))).then_some(v)
         };
         let (verb, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
+        if verb == "tab" {
+            self.w
+                .tab_requests
+                .push(crate::window::tabs::TabRequest::Test(rest.to_owned()));
+            return;
+        }
         let spec = match verb {
             "copy" | "move" => rest.split_once('>').and_then(|(s, d)| {
                 let sources = paths(s)?;

@@ -15,26 +15,27 @@ pub(super) fn sync_path_display() {
             a.hwnd,
             a.listary_text,
             text,
-            a.win
-                .active_mut()
-                .location
-                .mode()
-                .map(|mode| {
-                    format!(
-                        "{} - {}",
-                        browse::strings().view_name(mode),
-                        CURRENT.display_name
-                    )
-                })
-                .unwrap_or_else(|| {
-                    crate::details::breadcrumb::title(
-                        &a.win.active_mut().navigation.current,
-                        CURRENT.display_name,
-                    )
-                })
-                .encode_utf16()
-                .chain(Some(0))
-                .collect::<Vec<_>>(),
+            (if a.win.active().log_page.open {
+                Some(oriel_core::view_mode::ViewMode::ActionLog)
+            } else {
+                a.win.active().location.mode()
+            })
+            .map(|mode| {
+                format!(
+                    "{} - {}",
+                    browse::strings().view_name(mode),
+                    CURRENT.display_name
+                )
+            })
+            .unwrap_or_else(|| {
+                crate::details::breadcrumb::title(
+                    &a.win.active_mut().navigation.current,
+                    CURRENT.display_name,
+                )
+            })
+            .encode_utf16()
+            .chain(Some(0))
+            .collect::<Vec<_>>(),
             a.diag.clone(),
         )
     });

@@ -15,9 +15,9 @@
 
 | Step | Status |
 |---|---|
-| M5.1 pane split refactor + workspace model | done in child "M5.1 窗格拆分重构" (`local_adab01bd-…`), uncommitted; hub review ok; hub check.ps1 ×2 green 596 / 1, 0 warnings; perf paired = noise; `m5.1-notes.md`. Waiting for commit approval |
-| (next) M5.2 | `m5.2-brief.md` written; starts after the M5.1 commit |
-| M5.3 multi-window + hub + forwarding | pending |
+| M5.1 pane split refactor + workspace model | done in child "M5.1 窗格拆分重构" (`local_adab01bd-…`), uncommitted; hub review ok; hub check.ps1 ×2 green 596 / 1, 0 warnings; perf paired = noise; `m5.1-notes.md`. **committed `a22061e`** (user: "提交并继续") |
+| M5.2 tabs | done in child "M5.2 标签页" (Codex wrote, child reviewed + 2 fixes); hub check.ps1 ×2 green 608 / 1, 0 warnings; perf = M5.1; `m5.2-notes.md`; manual check passed (user: "检查通过，提交"); **committed** |
+| M5.3 multi-window + hub + forwarding | child "M5.3 多窗口" starting |
 | M5.4 tear-off / dock | pending |
 | M5.5 sidebar | pending |
 | M5.6 command bar + F11 | pending |
@@ -41,3 +41,7 @@
   (20 decisions, 10 steps, budgets), `m5.1-brief.md`.
 - 2026-11-17 M5 主区: started child "M5.1 窗格拆分重构" (fresh, shared worktree, no commits).
 - 2026-11-17 M5 主区: M5.1 reviewed (structure, routing table, outbox / inbox / wake routing, 13 new tests). Hub check.ps1 ×2 (`build\m51-target`): 596 passed / 1 ignored, 0 warnings (`D:\codex\m5-hub\check51-*.log`; needs `-ExecutionPolicy Bypass`). Wrote `m5.2-brief.md`. Asking the user to approve the M5.1 commit.
+- 2026-11-17 M5 主区: user "提交并继续" -> M5.1 committed `a22061e` (59 files by explicit path; thumbs.rs not staged). Started child "M5.2 标签页".
+- 2026-11-17 M5 主区: hub relayed the user's "codex可以开始使用了" -> Codex allowed again (optional for M5.2 child, told; later briefs may route coding to /codex:rescue with sandbox rules). Hub thought M5.1 was still unapproved; told it the user approved directly here ("提交并继续").
+- 2026-11-17 M5 主区: M5.2 reviewed (hit test keeps buttons/borders first, tab strip client rects only). Hub check.ps1 ×2 (`build/m52-target`): 608 / 1, 0 warnings. Wrote `m5.3-brief.md` (incl. Dev-only instance scope so tests never forward into the user's Dev). Asking user: manual check + commit.
+- 2026-11-17 M5 主区: user "检查通过，提交" -> M5.2 committed by explicit path; starting child "M5.3 多窗口".

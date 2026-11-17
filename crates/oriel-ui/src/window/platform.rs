@@ -114,14 +114,52 @@ pub(crate) fn post_params(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) ->
     unsafe { PostMessageW(hwnd, msg, WPARAM(wparam), LPARAM(lparam)) }
 }
 pub(crate) fn set_timer(hwnd: HWND, id: usize, ms: u32) -> usize {
+    if !pane_timer_allowed(id) {
+        return 0;
+    }
     // SAFETY: pane timers are UI-thread window timers with no callback pointer.
     unsafe { SetTimer(hwnd, id, ms, None) }
 }
 pub(crate) fn kill_timer(hwnd: HWND, id: usize) {
+    if !pane_timer_allowed(id) {
+        return;
+    }
     // SAFETY: stops only the specified window timer; no synchronous dispatch.
     unsafe {
         let _ = KillTimer(hwnd, id);
     }
+}
+
+thread_local! { static PANE_VISIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) }; }
+pub(crate) fn pane_timers<R>(visible: bool, f: impl FnOnce() -> R) -> R {
+    PANE_VISIBLE.with(|v| {
+        let old = v.replace(visible);
+        let result = f();
+        v.set(old);
+        result
+    })
+}
+fn pane_timer_allowed(id: usize) -> bool {
+    // Window services/bench/prewarm timers remain independent of pane results.
+    use crate::pane::{
+        browse, drag, filter_bar, home_view, marquee, miller, recycle_view, rename, TIMER_LOADING,
+        TIMER_TOOLTIP,
+    };
+    !matches!(
+        id,
+        browse::TIMER_SCROLL
+            | TIMER_LOADING
+            | TIMER_TOOLTIP
+            | marquee::TIMER_MARQUEE
+            | miller::TIMER_MILLER_OPEN
+            | filter_bar::TIMER_FILTER
+            | filter_bar::TIMER_FILTER_NOTICE
+            | rename::TIMER_RENAME_QUIET
+            | home_view::TIMER_HOME_HOVER
+            | recycle_view::TIMER_BIN_SCROLL
+            | drag::TIMER_SPRING
+            | drag::TIMER_DRAG_SCROLL
+    ) || PANE_VISIBLE.with(|v| v.get())
 }
 pub(crate) fn wheel_lines() -> u32 {
     let mut lines = 3u32;
@@ -201,6 +239,11 @@ pub(crate) fn buttons_released() -> bool {
         GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 && GetAsyncKeyState(VK_RBUTTON.0 as i32) >= 0
     }
 }
+
+pub(crate) fn control_pressed() -> bool {
+    // SAFETY: read-only query of this thread's key state.
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0 }
+}
 pub(crate) fn invalidate_pane(hwnd: HWND) {
     super::invalidate(hwnd);
 }
@@ -211,6 +254,32 @@ pub(crate) fn close_pane(hwnd: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hidden_pane_results_cannot_arm_or_kill_visible_pane_timers() {
+        assert!(pane_timer_allowed(crate::pane::TIMER_LOADING));
+        pane_timers(false, || {
+            for id in [
+                crate::pane::TIMER_LOADING,
+                crate::pane::TIMER_TOOLTIP,
+                crate::pane::miller::TIMER_MILLER_OPEN,
+                crate::pane::rename::TIMER_RENAME_QUIET,
+                crate::pane::drag::TIMER_DRAG_SCROLL,
+            ] {
+                assert!(!pane_timer_allowed(id));
+            }
+            for id in [
+                crate::pane::menus::TIMER_PREWARM,
+                crate::pane::ops::TIMER_FEEDBACK,
+            ] {
+                assert!(pane_timer_allowed(id));
+            }
+            pane_timers(true, || {
+                assert!(pane_timer_allowed(crate::pane::TIMER_LOADING))
+            });
+            assert!(!pane_timer_allowed(crate::pane::TIMER_LOADING));
+        });
+        assert!(pane_timer_allowed(crate::pane::TIMER_LOADING));
+    }
     #[test]
     fn native_prefix_comparison_supports_case_and_cjk() {
         let wide = |s: &str| s.encode_utf16().collect::<Vec<_>>();

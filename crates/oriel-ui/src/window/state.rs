@@ -56,7 +56,7 @@ macro_rules! pane_ctx {
 const OUTBOX_ROUNDS: usize = 8;
 
 impl App {
-    fn on_pane<R>(
+    pub(super) fn on_pane<R>(
         &mut self,
         id: PaneId,
         f: impl FnOnce(&mut Pane<'_>, &mut PaneContext<'_>) -> R,
@@ -67,7 +67,8 @@ impl App {
             w: &mut self.win.services,
             s: state,
         };
-        Some(f(&mut pane, &mut ctx))
+        let visible = pane.s.visible;
+        Some(platform::pane_timers(visible, || f(&mut pane, &mut ctx)))
     }
     /// Delivers what window services queued for panes: follow-ups to the pane
     /// named at trigger time, refreshes to every pane; closed panes drop theirs.
@@ -80,11 +81,12 @@ impl App {
             let mut ctx = pane_ctx!(self);
             let services = &mut self.win.services;
             let dropped = route::deliver(&mut self.win.panes, tasks, |state, task| {
-                Pane {
+                let visible = state.visible;
+                let mut pane = Pane {
                     w: &mut *services,
                     s: state,
-                }
-                .run_task(&mut ctx, task);
+                };
+                platform::pane_timers(visible, || pane.run_task(&mut ctx, task));
             });
             if dropped > 0 {
                 record(
@@ -104,6 +106,7 @@ impl App {
         let id = self.win.panes.active_id();
         let result = self.on_pane(id, f).expect("active pane is in the arena");
         self.deliver_outbox();
+        self.deliver_tab_requests();
         result
     }
     /// Runs `f` on pane `id`; `None` (nothing runs) when that pane is gone.
@@ -114,6 +117,7 @@ impl App {
     ) -> Option<R> {
         let result = self.on_pane(id, f);
         self.deliver_outbox();
+        self.deliver_tab_requests();
         result
     }
     /// A pane-owned worker's wake: `WPARAM` names the pane; dropped when gone.
@@ -131,6 +135,7 @@ impl App {
             self.on_pane(id, &mut f);
         }
         self.deliver_outbox();
+        self.deliver_tab_requests();
     }
     /// A window-level service whose results are sorted by pane: the active pane
     /// drains first (it also takes the window-wide results), then every other

@@ -79,7 +79,7 @@ impl Pane<'_> {
         }
     }
 
-    pub(super) fn cancel_miller_open(&mut self, ctx: &PaneContext<'_>) {
+    pub(crate) fn cancel_miller_open(&mut self, ctx: &PaneContext<'_>) {
         if self.s.miller.pending.take().is_some() {
             platform::kill_timer(ctx.hwnd, TIMER_MILLER_OPEN);
         }

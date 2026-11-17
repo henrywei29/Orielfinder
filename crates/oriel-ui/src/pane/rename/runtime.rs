@@ -69,6 +69,11 @@ impl Pane<'_> {
             .rename_box(if t.column.is_some() { &self.s.model } else { m }, id)
     }
     pub(crate) fn begin_rename(&mut self, ctx: &mut PaneContext<'_>) {
+        if !self.s.visible {
+            self.s.rename.deferred = true;
+            return;
+        }
+        self.s.rename.deferred = false;
         if let Some(e) = &mut self.s.rename.editor {
             e.cycle += 1;
             e.select = true;

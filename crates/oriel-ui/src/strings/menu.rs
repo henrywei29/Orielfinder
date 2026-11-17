@@ -10,6 +10,7 @@ use oriel_fs::{SortColumn, SortDirection};
 impl Labels for Strings {
     fn cmd(&self, cmd: &Cmd) -> String {
         let text = match cmd {
+            Cmd::OpenInNewTab => self.pick("在新标签中打开", "Open in new tab"),
             Cmd::Open => self.pick("打开", "Open"),
             Cmd::OpenWith => self.pick("打开方式", "Open with"),
             Cmd::RunAsAdmin => self.pick("以管理员身份运行", "Run as administrator"),

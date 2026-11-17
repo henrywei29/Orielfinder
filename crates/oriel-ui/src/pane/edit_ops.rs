@@ -726,9 +726,11 @@ impl Pane<'_> {
         m.selection.click(&indices, id, false, false);
         self.ensure_focus_visible();
         if rename {
-            ctx.ui
-                .input
-                .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+            if self.s.visible {
+                ctx.ui
+                    .input
+                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+            }
             self.begin_rename(ctx);
         }
         ctx.changed(true);

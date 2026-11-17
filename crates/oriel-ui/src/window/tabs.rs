@@ -1,0 +1,786 @@
+//! Window tab controller. Pane requests are delivered only after pane calls.
+use super::*;
+use crate::{
+    pane::{special::Location, PaneState},
+    workspace::{tabs::*, PaneId, TabId, Workspace},
+};
+use oriel_core::view_mode::ViewMode;
+use std::{path::PathBuf, time::Instant};
+
+pub(super) const WM_TAB_SYNC: u32 = WM_APP + 41;
+pub(super) const WM_TAB_VALIDATE: u32 = WM_APP + 42;
+pub(super) const TIMER_TAB_HOVER: usize = 24;
+
+pub(crate) enum TabRequest {
+    NewHome,
+    OpenFolder {
+        path: PathBuf,
+        view: ViewMode,
+    },
+    OpenSpecial(Location),
+    OpenLog,
+    Close(Option<TabId>),
+    ClosePane(PaneId),
+    CloseOthers(usize),
+    CloseRight(usize),
+    Duplicate(usize),
+    Activate(usize),
+    Cycle(bool),
+    Move {
+        from: usize,
+        to: usize,
+    },
+    #[cfg(not(feature = "release"))]
+    Test(String),
+}
+
+#[derive(Default)]
+pub(super) struct Controller {
+    pub layout: StripLayout,
+    pub scroll: f32,
+    pub hover: Option<StripHit>,
+    pub press: Option<StripHit>,
+    pub press_at: [f32; 2],
+    pub dragging: bool,
+    pub middle: Option<StripHit>,
+    pub item_middle: Option<PathBuf>,
+    pub hover_switch: HoverSwitch,
+    pub hover_clock: Option<Instant>,
+    pub ole_strip: bool,
+    pub delivering: bool,
+    pub focus_after_sync: bool,
+    pub paint_events: Vec<(&'static str, Instant)>,
+    pub text: Vec<super::tab_strip::TabText>,
+    pub glyphs: Option<super::tab_strip::Glyphs>,
+    pub tooltip: Option<oriel_render::TextLayout>,
+    #[cfg(not(feature = "release"))]
+    pub bench: Option<Bench>,
+}
+
+impl PaneState {
+    pub(crate) fn tab_kind(&self) -> TabKind {
+        if self.log_page.open {
+            TabKind::Log
+        } else {
+            match self.location {
+                Location::Folder => TabKind::Folder,
+                Location::Home => TabKind::Home,
+                Location::RecycleBin => TabKind::Bin,
+            }
+        }
+    }
+    pub(crate) fn tab_snapshot(&self) -> TabSnapshot {
+        let kind = self.tab_kind();
+        let path = (kind == TabKind::Folder)
+            .then(|| self.navigation.current.to_string_lossy().into_owned());
+        let header = match kind {
+            TabKind::Folder => self
+                .navigation
+                .current
+                .file_name()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| self.navigation.current.to_string_lossy().into_owned()),
+            TabKind::Home => self.model.strings.view_name(ViewMode::Home).into(),
+            TabKind::Bin => self.model.strings.view_name(ViewMode::RecycleBin).into(),
+            TabKind::Log => self.model.strings.view_name(ViewMode::ActionLog).into(),
+        };
+        TabSnapshot {
+            header,
+            path,
+            view: self.views.mode,
+            icon_size: self.prefs.icon_size.icon_pixel_size(),
+            kind,
+        }
+    }
+}
+
+impl Pane<'_> {
+    pub(crate) fn deactivate_tab(&mut self, ctx: &mut PaneContext<'_>) {
+        // Blur semantics: commit changed rename text using the existing worker.
+        self.finish_rename(ctx, false, false);
+        self.clear_rename_error(ctx);
+        self.close_filter_bar(ctx);
+        self.finish_marquee(ctx);
+        self.cancel_miller_open(ctx);
+        self.pause_drag_target(ctx);
+        self.capture_changed(ctx);
+        self.mouse_leave(ctx);
+        self.s.menu.close();
+        self.stop_watch(ctx, false);
+        self.clear_miller_watchers();
+        self.drag_cancel_press();
+        self.s.visible = false;
+    }
+    pub(crate) fn activate_tab_pane(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.visible = true;
+        self.s.filter_bar.focus = None;
+        self.s.rename.restore_focus = None;
+        self.w.shell.activate_pane();
+        self.layout(ctx);
+        self.sync_navigation_buttons(ctx);
+        if self.s.navigation.loading.is_some() {
+            platform::set_timer(ctx.hwnd, TIMER_LOADING, 150);
+        }
+        let now = self.now_ms(ctx);
+        if self.s.rename.pending > 0 || self.s.rename.quiet.remaining(now) > 0 {
+            platform::set_timer(ctx.hwnd, crate::pane::rename::TIMER_RENAME_QUIET, 500);
+        }
+        if self.s.location == Location::Folder && !self.s.log_page.open {
+            self.request_disk(ctx, self.s.navigation.current.clone());
+            self.schedule_watch(ctx);
+        }
+        self.post_path_display(ctx);
+        *ctx.dirty = true;
+        invalidate(ctx.hwnd);
+    }
+    pub(crate) fn revalidate_tab(&mut self, ctx: &mut PaneContext<'_>) {
+        if !self.s.visible
+            || self.s.location != Location::Folder
+            || self.s.log_page.open
+            || self.s.navigation.loading.is_some()
+        {
+            return;
+        }
+        if self.s.model.listing.is_some() {
+            let path = self.s.navigation.current.clone();
+            self.s.navigation.request(
+                path.clone(),
+                crate::pane::navigation::NavigationKind::Refresh,
+                None,
+            );
+            // The loader checks freshness off-thread. A Refresh syncs the live
+            // model in place and retains tree/selection/scroll/Miller state.
+            self.load_requested(ctx, path, false);
+            self.s.views.miller.invalidate_columns();
+        }
+    }
+}
+
+impl App {
+    pub(super) fn layout_tabs(&mut self, reveal_active: bool) {
+        let scale = self.g.dpi().max(96.0) / 96.0;
+        let right = self.geometry.buttons[0].left as f32 / scale;
+        let compute = |scroll| {
+            StripLayout::compute(
+                8.0,
+                right,
+                self.win.panes.tabs.len(),
+                self.win.panes.active_tab,
+                scroll,
+                self.g.dpi() as u32,
+            )
+        };
+        let mut layout = compute(self.tabs.scroll);
+        if reveal_active {
+            let scroll = layout.scroll_into_view(self.win.panes.active_tab);
+            if scroll != layout.scroll {
+                layout = compute(scroll);
+            }
+        }
+        self.tabs.scroll = layout.scroll;
+        TAB_CLIENT.with(|c| {
+            if let Ok(mut rects) = c.try_borrow_mut() {
+                *rects = layout.physical_rects(self.tabs.dragging);
+            }
+        });
+        self.tabs.layout = layout;
+        self.tabs.tooltip = None;
+        if self.tabs.hover.is_some() && !self.tabs.dragging {
+            platform::set_timer(self.hwnd, TIMER_TOOLTIP, 600);
+        }
+    }
+    pub(super) fn tab_kind(&self, index: usize) -> Option<TabKind> {
+        self.win
+            .panes
+            .tabs
+            .get(index)
+            .and_then(|t| self.win.panes.get(t.workspace.active()))
+            .map(PaneState::tab_kind)
+    }
+    pub(super) fn log_tab_index(&self) -> Option<usize> {
+        log_index((0..self.win.panes.tabs.len()).filter_map(|i| self.tab_kind(i)))
+    }
+    fn deactivate_tabs(&mut self) {
+        for id in self.win.panes.visible() {
+            self.on_pane(id, |p, ctx| p.deactivate_tab(ctx));
+        }
+        // All HWND pane timers are settled here. Hidden result handlers cannot
+        // arm/kill these timers (platform::pane_timers), even after this switch.
+        for timer in [
+            TIMER_LOADING,
+            TIMER_TOOLTIP,
+            browse::TIMER_SCROLL,
+            crate::pane::marquee::TIMER_MARQUEE,
+            crate::pane::miller::TIMER_MILLER_OPEN,
+            crate::pane::filter_bar::TIMER_FILTER,
+            crate::pane::filter_bar::TIMER_FILTER_NOTICE,
+            crate::pane::recycle_view::TIMER_BIN_SCROLL,
+            crate::pane::home_view::TIMER_HOME_HOVER,
+            crate::pane::rename::TIMER_RENAME_QUIET,
+            crate::pane::drag::TIMER_SPRING,
+            crate::pane::drag::TIMER_DRAG_SCROLL,
+        ] {
+            platform::kill_timer(self.hwnd, timer);
+        }
+        self.tabs.tooltip = None;
+    }
+    fn finish_tab_activation(&mut self, focus: bool) {
+        self.cancel_tab_hover();
+        self.ui.input.cancel_press();
+        self.ui
+            .input
+            .focus(&self.ui.tree, Some(self.ui.content), false);
+        let ids = self.win.panes.visible();
+        for id in ids {
+            if let Some(pane) = self.win.panes.get_mut(id) {
+                pane.visible = true;
+            }
+            self.on_pane(id, |p, ctx| p.activate_tab_pane(ctx));
+        }
+        self.layout_tabs(true);
+        self.tabs.focus_after_sync = focus;
+        let _ = platform::post(self.hwnd, WM_TAB_SYNC);
+        let _ = platform::post_with(
+            self.hwnd,
+            WM_TAB_VALIDATE,
+            self.win.panes.active_id().wparam(),
+        );
+        changed(self, true);
+    }
+    pub(super) fn switch_tab(&mut self, index: usize, focus: bool) {
+        if index >= self.win.panes.tabs.len() || index == self.win.panes.active_tab || self.closing
+        {
+            return;
+        }
+        let start = Instant::now();
+        self.deactivate_tabs();
+        self.win.panes.activate_tab(index);
+        self.finish_tab_activation(focus);
+        self.tabs.paint_events.push(("tab_switch", start));
+    }
+    fn new_tab(
+        &mut self,
+        location: Location,
+        path: Option<PathBuf>,
+        view: Option<ViewMode>,
+        insert: usize,
+        log: bool,
+    ) {
+        let started = Instant::now();
+        let wake = browse::Wake::for_window(self.window_slot.clone());
+        let (tx, results) = mpsc::channel();
+        let posted = wake.clone();
+        let loader = match oriel_fs::FolderLoader::new(move |result| {
+            if tx.send(result).is_ok() {
+                posted.post();
+            }
+        }) {
+            Ok(loader) => loader,
+            Err(e) => {
+                error(&self.diag, &format!("tab loader: {e}"));
+                return;
+            }
+        };
+        let load = browse::StartupLoad {
+            loader,
+            results,
+            wake,
+            generation: 0,
+            path: path.clone().unwrap_or_default(),
+            initial_error: None,
+            fallback: None,
+        };
+        let state = startup::make_pane(view, &self.settings, load, self.window_slot.clone());
+        // The loader has had no requests yet: make_pane assigned its id before
+        // the first request below. Its HWND lifetime slot belongs to the window.
+        self.deactivate_tabs();
+        let id = self.win.panes.insert(state);
+        let tab = self.win.panes.insert_tab(insert, Workspace::Single(id));
+        if let Some(index) = self.win.panes.tab_index(tab) {
+            self.win.panes.activate_tab(index);
+        }
+        self.on_pane(id, |p, ctx| {
+            if let Some(path) = path {
+                // StartupLoad already names this folder; begin() deliberately
+                // ignores same-folder navigation. Request its initial listing.
+                p.s.navigation.request(
+                    path.clone(),
+                    crate::pane::navigation::NavigationKind::Refresh,
+                    None,
+                );
+                p.load_requested(ctx, path, false);
+            } else {
+                p.enter_special(ctx, location);
+            }
+            if log {
+                p.show_action_log(ctx);
+            }
+        });
+        self.finish_tab_activation(true);
+        self.tabs.paint_events.push((
+            if location == Location::Folder {
+                "tab_open"
+            } else {
+                "tab_new"
+            },
+            started,
+        ));
+    }
+    pub(super) fn close_tab(&mut self, index: usize) {
+        let start = Instant::now();
+        let n = self.win.panes.tabs.len();
+        let Some(kind) = self.tab_kind(index) else {
+            return;
+        };
+        if needs_home_before_close(kind, n) {
+            self.new_tab(Location::Home, None, None, n, false);
+            // A loader-thread creation failure must leave the sole log tab
+            // alive, rather than emptying the pane arena/window model.
+            if self.win.panes.tabs.len() == 1 {
+                return;
+            }
+        } else if n == 1 {
+            post_close(self.hwnd);
+            record(
+                &self.diag,
+                "tab_close",
+                &[
+                    (
+                        "ms",
+                        &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.0),
+                    ),
+                    ("last", "true"),
+                ],
+            );
+            return;
+        }
+        let was_active = index == self.win.panes.active_tab;
+        if was_active {
+            self.deactivate_tabs();
+        }
+        if let Some(tab) = self.win.panes.tabs.get(index) {
+            for id in tab.workspace.panes() {
+                self.on_pane(id, |p, ctx| p.shutdown_pane(ctx));
+                self.win.panes.remove(id);
+            }
+        }
+        self.win.panes.remove_tab(index);
+        self.cancel_tab_hover();
+        if was_active {
+            self.finish_tab_activation(true);
+        } else {
+            self.layout_tabs(true);
+            changed(self, true);
+        }
+        self.tabs.paint_events.push(("tab_close", start));
+    }
+    pub(super) fn tab_request(&mut self, request: TabRequest) {
+        if self.closing {
+            return;
+        }
+        match request {
+            TabRequest::NewHome => {
+                self.new_tab(Location::Home, None, None, self.win.panes.tabs.len(), false)
+            }
+            TabRequest::OpenFolder { path, view } => self.new_tab(
+                Location::Folder,
+                Some(path),
+                Some(view),
+                self.win.panes.tabs.len(),
+                false,
+            ),
+            TabRequest::OpenSpecial(location) => {
+                self.new_tab(location, None, None, self.win.panes.tabs.len(), false)
+            }
+            TabRequest::OpenLog => {
+                if let Some(index) = self.log_tab_index() {
+                    self.switch_tab(index, true);
+                } else {
+                    self.new_tab(Location::Home, None, None, self.win.panes.tabs.len(), true);
+                }
+            }
+            TabRequest::Close(id) => {
+                let index = id
+                    .and_then(|id| self.win.panes.tab_index(id))
+                    .or_else(|| id.is_none().then_some(self.win.panes.active_tab));
+                if let Some(i) = index {
+                    self.close_tab(i);
+                }
+            }
+            TabRequest::ClosePane(id) => {
+                if let Some(i) = self
+                    .win
+                    .panes
+                    .tabs
+                    .iter()
+                    .position(|t| t.workspace.panes().contains(&id))
+                {
+                    self.close_tab(i);
+                }
+            }
+            TabRequest::CloseOthers(index) => {
+                if let Some(id) = self.win.panes.tabs.get(index).map(|t| t.id) {
+                    for i in close_others(index, self.win.panes.tabs.len()).indices {
+                        self.close_tab(i);
+                    }
+                    if let Some(i) = self.win.panes.tab_index(id) {
+                        self.switch_tab(i, true);
+                    }
+                }
+            }
+            TabRequest::CloseRight(index) => {
+                for i in
+                    close_right(index, self.win.panes.active_tab, self.win.panes.tabs.len()).indices
+                {
+                    self.close_tab(i);
+                }
+            }
+            TabRequest::Duplicate(index) => {
+                if let Some(snapshot) = self
+                    .win
+                    .panes
+                    .tabs
+                    .get(index)
+                    .and_then(|t| self.win.panes.get(t.workspace.active()))
+                    .map(PaneState::tab_snapshot)
+                {
+                    if snapshot.kind == TabKind::Log {
+                        self.tab_request(TabRequest::OpenLog);
+                        return;
+                    }
+                    let loc = match snapshot.kind {
+                        TabKind::Home => Location::Home,
+                        TabKind::Bin => Location::RecycleBin,
+                        _ => Location::Folder,
+                    };
+                    self.new_tab(
+                        loc,
+                        snapshot.path.map(PathBuf::from),
+                        Some(snapshot.view),
+                        index + 1,
+                        false,
+                    );
+                    self.win.active_mut().prefs.icon_size = match snapshot.icon_size {
+                        16 => ViewMode::IconSmall,
+                        96 => ViewMode::IconLarge,
+                        256 => ViewMode::IconExtraLarge,
+                        _ => ViewMode::IconMedium,
+                    };
+                }
+            }
+            TabRequest::Activate(i) => self.switch_tab(i, true),
+            TabRequest::Cycle(back) => {
+                if let Some(i) = cycle(self.win.panes.active_tab, self.win.panes.tabs.len(), back) {
+                    self.switch_tab(i, true);
+                }
+            }
+            TabRequest::Move { from, to } => {
+                if self.win.panes.move_tab(from, to) {
+                    self.cancel_tab_hover();
+                    self.layout_tabs(true);
+                    changed(self, true);
+                }
+            }
+            #[cfg(not(feature = "release"))]
+            TabRequest::Test(step) => self.test_tab_step(&step),
+        }
+    }
+    pub(super) fn deliver_tab_requests(&mut self) {
+        if self.tabs.delivering || self.win.services.tab_requests.is_empty() {
+            return;
+        }
+        self.tabs.delivering = true;
+        for _ in 0..8 {
+            let requests = std::mem::take(&mut self.win.services.tab_requests);
+            if requests.is_empty() {
+                break;
+            }
+            for request in requests {
+                self.tab_request(request);
+            }
+        }
+        self.tabs.delivering = false;
+    }
+    pub(super) fn shutdown_panes(&mut self) {
+        self.cancel_tab_hover();
+        let active = self.win.panes.active_id();
+        for id in self.win.panes.ids() {
+            if id == active {
+                self.on_pane(id, |p, ctx| p.shutdown(ctx));
+            } else {
+                self.on_pane(id, |p, ctx| p.shutdown_pane(ctx));
+            }
+        }
+    }
+    pub(super) fn cancel_tab_hover(&mut self) {
+        self.tabs.hover_switch.leave();
+        platform::kill_timer(self.hwnd, TIMER_TAB_HOVER);
+    }
+    pub(super) fn drag_tab_hover(&mut self, tab: Option<usize>) {
+        let now = self
+            .tabs
+            .hover_clock
+            .get_or_insert_with(Instant::now)
+            .elapsed();
+        let old = self.tabs.hover_switch.pending();
+        if let Some(index) = self
+            .tabs
+            .hover_switch
+            .hover(tab, self.win.panes.active_tab, now)
+        {
+            self.switch_tab(index, false);
+        } else if let Some(index) = self.tabs.hover_switch.pending() {
+            if old != Some(index) {
+                platform::set_timer(self.hwnd, TIMER_TAB_HOVER, 700);
+            }
+        } else {
+            platform::kill_timer(self.hwnd, TIMER_TAB_HOVER);
+        }
+    }
+    pub(super) fn tab_frame_finished(&mut self) {
+        for (event, start) in std::mem::take(&mut self.tabs.paint_events) {
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            record(&self.diag, event, &[("ms", &format!("{ms:.3}"))]);
+            #[cfg(not(feature = "release"))]
+            if event == "tab_switch" {
+                if let Some(bench) = &mut self.tabs.bench {
+                    bench.samples.push(ms);
+                }
+            }
+        }
+        #[cfg(not(feature = "release"))]
+        self.tab_bench_frame();
+    }
+}
+
+pub(super) fn sync() {
+    let snapshot = with_app(|a| {
+        let focus = std::mem::take(&mut a.tabs.focus_after_sync);
+        (
+            a.rename_edit.as_ref().map(|e| e.hwnd),
+            a.filter_edit.as_ref().map(|e| e.hwnd),
+            a.edit.as_ref().map(|e| e.hwnd),
+            focus,
+        )
+    });
+    if let Some((rename, filter, address, focus)) = snapshot {
+        // SAFETY: UI-owned child HWNDs, outside APP; hiding may send focus messages.
+        unsafe {
+            for hwnd in [rename, filter, address].into_iter().flatten() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        path_display::sync_path_display();
+        if focus {
+            sync_focus(false);
+            // Old child HWNDs are hidden first; a deferred rename must create
+            // its new editor afterwards. OLE hover never starts an EDIT.
+            with_app(|a| {
+                a.with_pane(|p, ctx| {
+                    if p.s.rename.deferred {
+                        p.begin_rename(ctx);
+                    }
+                })
+            });
+        }
+    }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) struct Bench {
+    i: usize,
+    j: usize,
+    remaining: usize,
+    samples: Vec<f64>,
+}
+
+#[cfg(not(feature = "release"))]
+impl App {
+    fn tab_state_event(&self) {
+        let headers = self
+            .win
+            .panes
+            .tabs
+            .iter()
+            .filter_map(|t| self.win.panes.get(t.workspace.active()))
+            .map(|p| p.tab_snapshot().header)
+            .collect::<Vec<_>>()
+            .join("|");
+        record(
+            &self.diag,
+            "tab_state",
+            &[
+                ("count", &self.win.panes.tabs.len().to_string()),
+                ("active", &self.win.panes.active_tab.to_string()),
+                ("headers", &headers),
+            ],
+        );
+    }
+    fn test_tab_step(&mut self, step: &str) {
+        let (verb, rest) = step.split_once(':').unwrap_or((step, ""));
+        let i = rest.parse::<usize>().ok();
+        let request = match verb {
+            "new" => Some(TabRequest::NewHome),
+            "close" => Some(TabRequest::Close(None)),
+            "closeat" => i
+                .and_then(|i| self.win.panes.tabs.get(i))
+                .map(|t| TabRequest::Close(Some(t.id))),
+            "switch" => i.map(TabRequest::Activate),
+            "next" => Some(TabRequest::Cycle(false)),
+            "prev" => Some(TabRequest::Cycle(true)),
+            "dup" => i.map(TabRequest::Duplicate),
+            "log" => Some(TabRequest::OpenLog),
+            "move" => rest.split_once('>').and_then(|(a, b)| {
+                Some(TabRequest::Move {
+                    from: a.parse().ok()?,
+                    to: b.parse().ok()?,
+                })
+            }),
+            "open" => PathBuf::from(rest)
+                .is_absolute()
+                .then(|| TabRequest::OpenFolder {
+                    path: rest.into(),
+                    view: self.win.active().views.mode,
+                }),
+            "mid" => {
+                self.on_pane(self.win.panes.active_id(), |p, _| p.middle_named(rest));
+                None
+            }
+            "ctrlenter" => {
+                self.on_pane(self.win.panes.active_id(), |p, ctx| {
+                    p.open_selected_tabs(ctx)
+                });
+                None
+            }
+            "hover" => {
+                self.drag_tab_hover(i);
+                None
+            }
+            "bench" => {
+                let mut parts = rest.split(':').filter_map(|s| s.parse::<usize>().ok());
+                if let (Some(i), Some(j), Some(n)) = (parts.next(), parts.next(), parts.next()) {
+                    if i != j
+                        && i < self.win.panes.tabs.len()
+                        && j < self.win.panes.tabs.len()
+                        && n > 0
+                    {
+                        self.tabs.bench = Some(Bench {
+                            i,
+                            j,
+                            remaining: n,
+                            samples: vec![],
+                        });
+                        changed(self, true);
+                    }
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some(request) = request {
+            self.tab_request(request);
+        }
+        // mid / ctrlenter use the pane's real request path. Observe the state
+        // after their queued opens, rather than recording the old tab count.
+        for request in std::mem::take(&mut self.win.services.tab_requests) {
+            self.tab_request(request);
+        }
+        self.tab_state_event();
+    }
+    fn tab_bench_frame(&mut self) {
+        let Some(mut bench) = self.tabs.bench.take() else {
+            return;
+        };
+        if bench.remaining == 0 {
+            bench.samples.sort_by(f64::total_cmp);
+            if !bench.samples.is_empty() {
+                let at = |p: f64| {
+                    bench.samples[((bench.samples.len() as f64 * p).ceil() as usize)
+                        .saturating_sub(1)
+                        .min(bench.samples.len() - 1)]
+                };
+                record(
+                    &self.diag,
+                    "tab_switch_bench",
+                    &[
+                        ("p50", &format!("{:.3}", at(0.5))),
+                        ("p95", &format!("{:.3}", at(0.95))),
+                        ("max", &format!("{:.3}", at(1.0))),
+                    ],
+                );
+            }
+        } else {
+            let next = if self.win.panes.active_tab == bench.i {
+                bench.j
+            } else {
+                bench.i
+            };
+            bench.remaining -= 1;
+            self.tabs.bench = Some(bench);
+            self.switch_tab(next, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn pane(path: &str) -> PaneState {
+        let (_, results) = mpsc::channel();
+        let loader = oriel_fs::FolderLoader::new(|_| {}).unwrap();
+        let load = browse::StartupLoad {
+            loader,
+            results,
+            wake: browse::Wake::default(),
+            generation: 0,
+            path: path.into(),
+            initial_error: None,
+            fallback: None,
+        };
+        startup::make_pane(
+            Some(ViewMode::List),
+            &Settings::default(),
+            load,
+            Arc::new(AtomicIsize::new(0)),
+        )
+    }
+    #[test]
+    fn pane_snapshot_tracks_folder_drive_special_view_and_icon_size() {
+        let mut p = pane("D:\\photos\\album");
+        p.prefs.icon_size = ViewMode::IconLarge;
+        let snapshot = p.tab_snapshot();
+        assert_eq!(snapshot.header, "album");
+        assert_eq!(snapshot.path.as_deref(), Some("D:\\photos\\album"));
+        assert_eq!(snapshot.view, ViewMode::List);
+        assert_eq!(snapshot.icon_size, 96);
+        assert_eq!(snapshot.kind, TabKind::Folder);
+        p.navigation.current = "D:\\".into();
+        assert_eq!(p.tab_snapshot().header, "D:\\");
+        p.location = Location::Home;
+        assert_eq!(p.tab_snapshot().path, None);
+        assert_eq!(
+            p.tab_snapshot().header,
+            p.model.strings.view_name(ViewMode::Home)
+        );
+        p.log_page.show(0);
+        assert_eq!(p.tab_snapshot().kind, TabKind::Log);
+        assert_eq!(
+            p.tab_snapshot().header,
+            p.model.strings.view_name(ViewMode::ActionLog)
+        );
+        p.log_page.close();
+        p.location = Location::RecycleBin;
+        assert_eq!(p.tab_snapshot().kind, TabKind::Bin);
+    }
+    #[test]
+    fn tab_pane_constructor_names_wake_and_keeps_fresh_live_state() {
+        let a = pane("D:\\one");
+        let b = pane("D:\\two");
+        assert_ne!(a.id, b.id);
+        assert!(a.model.listing.is_none());
+        assert!(b.model.selection.selected.is_empty());
+        assert_eq!(a.views.mode, ViewMode::List);
+        assert_eq!(b.load.generation, 0);
+    }
+}

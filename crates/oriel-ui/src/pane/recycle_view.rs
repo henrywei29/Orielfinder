@@ -63,6 +63,7 @@ pub(crate) struct Bin {
     open_tx: mpsc::Sender<(u64, PathBuf, bool)>,
     open_rx: mpsc::Receiver<(u64, PathBuf, bool)>,
     open_serial: u64,
+    open_new_tab: bool,
 }
 impl Bin {
     pub(crate) fn new(wake: crate::workspace::Wake) -> Self {
@@ -81,6 +82,7 @@ impl Bin {
             open_tx,
             open_rx,
             open_serial: 0,
+            open_new_tab: false,
         }
     }
     fn service(&mut self) -> &RecycleService {
@@ -295,7 +297,11 @@ impl Pane<'_> {
             }
             if exists {
                 record(ctx.diag, "recycle_open_location", &[]);
-                self.request_folder(ctx, folder, None);
+                if self.s.bin.open_new_tab {
+                    self.open_path_tab(folder);
+                } else {
+                    self.request_folder(ctx, folder, None);
+                }
                 return;
             }
             self.s.bin.notice = false;
@@ -441,6 +447,7 @@ impl Pane<'_> {
     /// Single item: navigate this pane to its original folder when it exists
     /// (checked off the UI thread — it may be a slow network path).
     pub(crate) fn bin_open_location(&mut self, _ctx: &mut PaneContext<'_>) {
+        self.s.bin.open_new_tab = platform::control_pressed();
         let items = self.s.recycle.selected_items();
         let [item] = items.as_slice() else {
             return;

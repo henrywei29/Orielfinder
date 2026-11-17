@@ -170,13 +170,12 @@ fn run_window(
         let window_slot = load.wake.window.clone();
         // The first pane's id is named on its loader wake before the window slot is
         // published, so every folder result posted afterwards carries it.
-        let first_pane = crate::workspace::PaneId::next();
-        load.wake.set_pane(first_pane);
+        let first = make_pane(cli.view, &settings, load, window_slot.clone());
         window_slot.store(hwnd.0 as isize, Ordering::Release);
         let geometry = geometry(hwnd);
         let ui = Demo::new((geometry.width, geometry.height), g.dpi() as u32);
         record(&diag, "ui_ready", &[]);
-        let initial_path: Vec<u16> = load.path.as_os_str().encode_wide().collect();
+        let initial_path: Vec<u16> = first.load.path.as_os_str().encode_wide().collect();
         let mut app = App {
             hwnd,
             g,
@@ -187,18 +186,13 @@ fn run_window(
                 crate::pane::Services::new(
                     cli,
                     &settings,
-                    &load.path,
+                    &first.load.path,
                     window_slot.clone(),
                     paths.action_log(),
                 ),
-                crate::pane::PaneState::new(
-                    first_pane,
-                    cli.view,
-                    &settings,
-                    load,
-                    window_slot.clone(),
-                ),
+                first,
             ),
+            tabs: Default::default(),
             text: None,
             edit: None,
             filter_edit: None,
@@ -371,7 +365,7 @@ fn run_window(
         app.window_slot.store(0, Ordering::Release);
         drop(app.gpu_rx.take());
         drop(app.retention_rx.take());
-        app.with_pane(|p, ctx| p.shutdown(ctx));
+        app.shutdown_panes();
         app.g.shutdown();
     }
     // SAFETY: all windows of the registered class have been destroyed.
@@ -379,6 +373,18 @@ fn run_window(
         let _ = UnregisterClassW(PCWSTR(class.as_ptr()), hinst);
     }
     result
+}
+
+/// Same constructor for cold start and tabs; name the wake before publishing it.
+pub(super) fn make_pane(
+    view: Option<oriel_core::view_mode::ViewMode>,
+    settings: &Settings,
+    load: browse::StartupLoad,
+    window: Arc<AtomicIsize>,
+) -> crate::pane::PaneState {
+    let id = crate::workspace::PaneId::next();
+    load.wake.set_pane(id);
+    crate::pane::PaneState::new(id, view, settings, load, window)
 }
 
 fn start_retention(app: &mut App) {
