@@ -42,9 +42,9 @@ impl State {
             }
         }
     }
-    pub(super) fn new(window: Arc<AtomicIsize>, settings: &Settings) -> Self {
+    pub(super) fn new(wake: crate::workspace::Wake, settings: &Settings) -> Self {
         Self {
-            work: work::Work::new(window),
+            work: work::Work::new(wake),
             pending: None,
             open: None,
             single_click: settings.string_value("millerClickBehavior") != Some("double"),
@@ -52,9 +52,9 @@ impl State {
     }
 }
 
-impl Pane {
+impl Pane<'_> {
     pub(super) fn in_miller(&self) -> bool {
-        self.views.mode == ViewMode::MillerColumns
+        self.s.views.mode == ViewMode::MillerColumns
     }
 
     pub(super) fn show_miller_path(
@@ -63,9 +63,9 @@ impl Pane {
         focus: bool,
         keep_suffix: bool,
     ) {
-        self.views.miller.show_path(
-            &self.navigation.current,
-            &mut self.model,
+        self.s.views.miller.show_path(
+            &self.s.navigation.current,
+            &mut self.s.model,
             parent,
             focus,
             keep_suffix,
@@ -74,20 +74,20 @@ impl Pane {
 
     pub(super) fn sync_miller_options(&mut self) {
         if self.in_miller() {
-            self.views.miller.sync_options(&self.model);
-            self.miller.work.invalidate_counts();
+            self.s.views.miller.sync_options(&self.s.model);
+            self.s.miller.work.invalidate_counts();
         }
     }
 
     pub(super) fn cancel_miller_open(&mut self, ctx: &PaneContext<'_>) {
-        if self.miller.pending.take().is_some() {
+        if self.s.miller.pending.take().is_some() {
             platform::kill_timer(ctx.hwnd, TIMER_MILLER_OPEN);
         }
     }
 
     fn miller_selected(&self) -> Option<(PathBuf, PathBuf, bool)> {
-        let view = &self.views.miller;
-        let model = view.active_model(&self.model);
+        let view = &self.s.views.miller;
+        let model = view.active_model(&self.s.model);
         if model.selection.selected.len() != 1 {
             return None;
         }
@@ -99,8 +99,9 @@ impl Pane {
     }
 
     pub(super) fn cancel_miller_load(&mut self, ctx: &mut PaneContext<'_>, keep: Option<&Path>) {
-        if self.miller.open.is_none()
+        if self.s.miller.open.is_none()
             || self
+                .s
                 .navigation
                 .loading
                 .as_deref()
@@ -108,10 +109,10 @@ impl Pane {
         {
             return;
         }
-        self.load.loader.cancel();
-        self.load.generation = 0;
-        self.navigation.fail();
-        self.miller.open = None;
+        self.s.load.loader.cancel();
+        self.s.load.generation = 0;
+        self.s.navigation.fail();
+        self.s.miller.open = None;
         self.finish_loading(ctx);
         self.post_path_display(ctx);
         self.schedule_watch(ctx);
@@ -119,7 +120,7 @@ impl Pane {
 
     pub(super) fn miller_selection_changed(&mut self, ctx: &mut PaneContext<'_>) {
         self.cancel_miller_open(ctx);
-        if self.rename.editor.is_some() {
+        if self.s.rename.editor.is_some() {
             return;
         }
         let selected = self.miller_selected();
@@ -132,11 +133,12 @@ impl Pane {
             return;
         };
         if !directory {
-            if key(&parent) != key(&self.navigation.current) {
+            if key(&parent) != key(&self.s.navigation.current) {
                 self.open_miller_column(ctx, parent.clone(), parent, true, true);
             }
-        } else if self.miller.single_click && self.views.miller.adjacent_child(&path).is_none() {
-            self.miller.pending = Some((parent, path, self.now_ms(ctx).saturating_add(150)));
+        } else if self.s.miller.single_click && self.s.views.miller.adjacent_child(&path).is_none()
+        {
+            self.s.miller.pending = Some((parent, path, self.now_ms(ctx).saturating_add(150)));
             platform::set_timer(ctx.hwnd, TIMER_MILLER_OPEN, 150);
         }
     }
@@ -153,10 +155,10 @@ impl Pane {
         ctx: &mut PaneContext<'_>,
         touched: &[PathBuf],
     ) -> bool {
-        if !self.in_miller() || self.location != special::Location::Folder {
+        if !self.in_miller() || self.s.location != special::Location::Folder {
             return false;
         }
-        let paths = self.views.miller.paths();
+        let paths = self.s.views.miller.paths();
         let Some(first_gone) = (1..paths.len()).find(|&i| {
             touched.iter().any(|t| key(t) == key(&paths[i - 1]))
                 && !paths[i].as_os_str().to_string_lossy().starts_with(r"\\")
@@ -183,16 +185,16 @@ impl Pane {
     }
 
     pub(crate) fn miller_open_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.rename.editor.is_some() {
+        if self.s.rename.editor.is_some() {
             self.cancel_miller_open(ctx);
             return;
         }
-        let pending = self.miller.pending.take();
+        let pending = self.s.miller.pending.take();
         platform::kill_timer(ctx.hwnd, TIMER_MILLER_OPEN);
         if let Some((parent, path, deadline)) = pending {
             let remaining = deadline.saturating_sub(self.now_ms(ctx));
             if remaining > 0 {
-                self.miller.pending = Some((parent, path, deadline));
+                self.s.miller.pending = Some((parent, path, deadline));
                 platform::set_timer(ctx.hwnd, TIMER_MILLER_OPEN, remaining as u32);
                 return;
             }
@@ -214,13 +216,17 @@ impl Pane {
     ) {
         self.cancel_miller_open(ctx);
         self.finish_marquee(ctx);
-        if !self.navigation.begin(path.clone(), None) {
+        if !self.s.navigation.begin(path.clone(), None) {
             if focus_child {
-                if let Some(index) = self.views.miller.adjacent_child(&path) {
-                    self.views.miller.focus_column(index, &mut self.model, true);
+                if let Some(index) = self.s.views.miller.adjacent_child(&path) {
+                    self.s
+                        .views
+                        .miller
+                        .focus_column(index, &mut self.s.model, true);
                     self.miller_selection_changed(ctx);
-                } else if let Some(open) = &mut self.miller.open {
+                } else if let Some(open) = &mut self.s.miller.open {
                     if self
+                        .s
                         .navigation
                         .loading
                         .as_ref()
@@ -232,17 +238,17 @@ impl Pane {
             }
             return;
         }
-        self.miller.open = Some(Open {
+        self.s.miller.open = Some(Open {
             parent,
             focus_child,
             keep_suffix,
         });
         if keep_suffix {
-            if let Some(listing) = self.views.miller.loaded_listing(&path) {
-                self.load.loader.cancel();
-                self.load.generation = 0;
+            if let Some(listing) = self.s.views.miller.loaded_listing(&path) {
+                self.s.load.loader.cancel();
+                self.s.load.generation = 0;
                 self.stop_watch(ctx, false);
-                self.watch.abandoned = None;
+                self.s.watch.abandoned = None;
                 self.accept_listing(ctx, path, listing, true);
                 return;
             }
@@ -256,8 +262,8 @@ impl Pane {
         id: u32,
         explicit: bool,
     ) {
-        let view = &self.views.miller;
-        let model = view.active_model(&self.model);
+        let view = &self.s.views.miller;
+        let model = view.active_model(&self.s.model);
         let Some(entry) = model.entry(id) else { return };
         let Some(parent) = view.path(view.active_index()) else {
             return;
@@ -267,7 +273,10 @@ impl Pane {
             if let Some(index) = view.adjacent_child(&path) {
                 self.cancel_miller_open(ctx);
                 if explicit {
-                    self.views.miller.focus_column(index, &mut self.model, true);
+                    self.s
+                        .views
+                        .miller
+                        .focus_column(index, &mut self.s.model, true);
                     self.miller_selection_changed(ctx);
                 }
             } else {
@@ -279,20 +288,21 @@ impl Pane {
     }
 
     pub(super) fn miller_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
-        let view = &mut self.views.miller;
+        let view = &mut self.s.views.miller;
         let index = view.active_index();
         match chord.vk {
             0x25 | 0x08 if !chord.ctrl && !chord.shift => {
                 self.cancel_miller_open(ctx);
                 self.cancel_miller_load(ctx, None);
                 if let Some(previous) = index.checked_sub(1) {
-                    self.views
+                    self.s
+                        .views
                         .miller
-                        .focus_column(previous, &mut self.model, true);
+                        .focus_column(previous, &mut self.s.model, true);
                 }
             }
             0x27 | 0x0d if !chord.ctrl && !chord.shift => {
-                let model = view.active_model(&self.model);
+                let model = view.active_model(&self.s.model);
                 if let Some(id) = model.selection.focus {
                     if chord.vk == 0x0d || model.entry(id).is_some_and(|entry| entry.is_dir()) {
                         self.miller_activate_row(ctx, id, true);
@@ -300,27 +310,27 @@ impl Pane {
                 }
             }
             0xbb | 0x6b if chord.ctrl && chord.shift => {
-                view.equalize(&self.model);
-                let text = self.model.strings.columns_equalized();
+                view.equalize(&self.s.model);
+                let text = self.s.model.strings.columns_equalized();
                 self.toast(ctx, text, super::toast::ToastKind::Success, None);
             }
             0xbd | 0x6d if chord.ctrl && chord.shift => {
                 if let Some(text) = ctx.text.as_ref() {
-                    if let Err(e) = view.fit_each(&self.model, text) {
+                    if let Err(e) = view.fit_each(&self.s.model, text) {
                         error(ctx.diag, &format!("Miller column autofit: {e}"));
                     }
                 }
-                let text = self.model.strings.columns_autofit();
+                let text = self.s.model.strings.columns_autofit();
                 self.toast(ctx, text, super::toast::ToastKind::Success, None);
             }
             0x41 if chord.ctrl && !chord.shift => {
-                let m = view.active_model_mut(&mut self.model);
+                let m = view.active_model_mut(&mut self.s.model);
                 m.selection.select_all(&m.indices);
                 self.cancel_miller_open(ctx);
                 self.cancel_miller_load(ctx, None);
             }
             0x20 if chord.ctrl => {
-                let m = view.active_model_mut(&mut self.model);
+                let m = view.active_model_mut(&mut self.s.model);
                 m.typeahead.clear();
                 m.selection.space(true);
                 self.cancel_miller_open(ctx);
@@ -336,7 +346,7 @@ impl Pane {
                     0x22 => Move::PageDown,
                     _ => return false,
                 };
-                view.key_move(&mut self.model, movement, chord.ctrl, chord.shift);
+                view.key_move(&mut self.s.model, movement, chord.ctrl, chord.shift);
                 if chord.ctrl || chord.shift {
                     self.cancel_miller_open(ctx);
                     self.cancel_miller_load(ctx, None);
@@ -357,13 +367,13 @@ impl Pane {
         ctrl: bool,
         double: bool,
     ) -> bool {
-        let view = &mut self.views.miller;
+        let view = &mut self.s.views.miller;
         let Some(index) = view.grip_at(point) else {
             return false;
         };
         if double {
             if let Some(engine) = ctx.text.as_ref() {
-                if let Err(e) = view.fit(&self.model, engine, index, ctrl) {
+                if let Err(e) = view.fit(&self.s.model, engine, index, ctrl) {
                     error(ctx.diag, &format!("Miller column autofit: {e}"));
                 }
             }
@@ -381,16 +391,16 @@ impl Pane {
 
     pub(super) fn interaction_model_mut(&mut self) -> &mut FolderModel {
         if self.in_miller() {
-            self.views.miller.active_model_mut(&mut self.model)
+            self.s.views.miller.active_model_mut(&mut self.s.model)
         } else {
-            &mut self.model
+            &mut self.s.model
         }
     }
     pub(super) fn interaction_model(&self) -> &FolderModel {
         if self.in_miller() {
-            self.views.miller.active_model(&self.model)
+            self.s.views.miller.active_model(&self.s.model)
         } else {
-            &self.model
+            &self.s.model
         }
     }
 
@@ -401,7 +411,7 @@ impl Pane {
         keys: usize,
     ) -> bool {
         let p = [point.x as f32, point.y as f32];
-        let view = &mut self.views.miller;
+        let view = &mut self.s.views.miller;
         if view.column_at(p) != Some(view.active_index())
             || !crate::views::scroll::contains(view.body(), p[0], p[1])
         {
@@ -409,18 +419,18 @@ impl Pane {
         }
         let ctrl = keys & 8 != 0;
         let shift = keys & 4 != 0;
-        let model = view.active_model_mut(&mut self.model);
+        let model = view.active_model_mut(&mut self.s.model);
         if model.panel.page(model.indices.len()) != crate::pane::state::Page::Rows {
             return false;
         }
         // The marquee borrows the active column model separately from the view.
         let mut detached = view.take_active();
-        let model = detached.as_mut().unwrap_or(&mut self.model);
-        let starting = self.marquee.press_in_view(view, model, p, ctrl, shift);
+        let model = detached.as_mut().unwrap_or(&mut self.s.model);
+        let starting = self.s.marquee.press_in_view(view, model, p, ctrl, shift);
         let mut deferred = None;
         let item = if starting {
             model.typeahead.clear();
-            self.marquee_cancel_generation = ctx.ui.input.cancel_generation;
+            self.s.marquee_cancel_generation = ctx.ui.input.cancel_generation;
             view.item_at(model, p[0], p[1])
         } else {
             // A press on an already selected item keeps a multi-selection until the
@@ -456,7 +466,7 @@ impl Pane {
                     .interaction_model()
                     .entry(id)
                     .is_some_and(|entry| entry.is_dir());
-                if !directory || !self.miller.single_click {
+                if !directory || !self.s.miller.single_click {
                     self.finish_marquee(ctx);
                     self.miller_activate_row(ctx, id, true);
                     return false;
@@ -471,28 +481,36 @@ impl Pane {
 
     pub(super) fn miller_press_column(&mut self, ctx: &mut PaneContext<'_>, point: [f32; 2]) {
         self.cancel_miller_open(ctx);
-        if let Some(index) = self.views.miller.column_at(point) {
-            if index != self.views.miller.active_index() {
+        if let Some(index) = self.s.views.miller.column_at(point) {
+            if index != self.s.views.miller.active_index() {
                 self.cancel_miller_load(ctx, None);
-                self.list_utf16 = Default::default();
+                self.w.list_utf16 = Default::default();
             }
-            self.views.miller.activate_column(index, &mut self.model);
+            self.s
+                .views
+                .miller
+                .activate_column(index, &mut self.s.model);
         }
     }
 
     pub(super) fn prepare_miller(&mut self, ctx: &mut PaneContext<'_>) {
         if self.in_miller() && ctx.first_frame {
             self.sync_miller_watchers(ctx);
-            self.miller
+            self.s
+                .miller
                 .work
-                .plan(&mut self.views.miller, &self.model, ctx.diag);
+                .plan(&mut self.s.views.miller, &self.s.model, ctx.diag);
         }
     }
 
     pub(crate) fn poll_miller(&mut self, ctx: &mut PaneContext<'_>) {
-        let changed = self.miller.work.poll(&mut self.views.miller, &self.model);
+        let changed = self
+            .s
+            .miller
+            .work
+            .poll(&mut self.s.views.miller, &self.s.model);
         if self.in_miller() && changed {
-            self.views.miller.refresh_path(&self.model);
+            self.s.views.miller.refresh_path(&self.s.model);
             if !self.frame_driven() {
                 ctx.changed(true);
             }

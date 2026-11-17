@@ -6,80 +6,82 @@ use super::*;
 use oriel_core::view_mode::{Density, Metrics, ViewMode, KEY_DENSITY, KEY_ZOOM, MAX_ZOOM};
 use oriel_fs::SortColumn;
 
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn view_label(&self) -> String {
         let strings = browse::strings();
         format!(
             "{}: {}",
             strings.view_button(),
-            strings.view_name(self.views.mode)
+            strings.view_name(self.s.views.mode)
         )
     }
     fn menu_state(&self) -> MenuState {
         MenuState {
-            mode: self.views.mode,
-            density: self.metrics.density(),
-            zoom: self.metrics.zoom,
+            mode: self.s.views.mode,
+            density: self.s.metrics.density(),
+            zoom: self.s.metrics.zoom,
         }
     }
     /// Switches the active view (`source`: key / wheel / menu). Same mode = no-op.
     pub(crate) fn switch_view(&mut self, ctx: &mut PaneContext<'_>, mode: ViewMode, source: &str) {
-        if self.location != special::Location::Folder {
+        if self.s.location != special::Location::Folder {
             self.leave_special_view(ctx, mode, source);
             return;
         }
         self.finish_rename(ctx, false, false);
-        let from = self.views.mode;
+        let from = self.s.views.mode;
         if from == mode {
             return;
         }
-        self.prefs.switch(mode, true);
-        self.persist_view = true;
+        self.s.prefs.switch(mode, true);
+        self.s.persist_view = true;
         self.finish_marquee(ctx);
         {
-            let view = self.views.active_mut();
+            let view = self.s.views.active_mut();
             view.clear_hover();
             view.release();
         }
         self.cancel_miller_open(ctx);
         if self.in_miller() || mode == ViewMode::MillerColumns {
-            self.model.icons.replan();
-            self.model.thumbs.replan();
-            self.views.miller.invalidate_asset_plans();
+            self.s.model.icons.replan();
+            self.s.model.thumbs.replan();
+            self.s.views.miller.invalidate_asset_plans();
         }
         if mode == ViewMode::MillerColumns {
             // Miller has no filter bar (03 §3.4).
             self.close_filter_bar(ctx);
         }
-        self.views.set_mode(mode);
-        let order = self.sort.get(self.views.sort_slot());
-        self.model.set_order(order);
+        self.s.views.set_mode(mode);
+        let order = self.s.sort.get(self.s.views.sort_slot());
+        self.s.model.set_order(order);
         self.apply_grouping();
         if self.in_miller() {
             let same = self
+                .s
                 .views
                 .miller
-                .path(self.views.miller.current_index())
+                .path(self.s.views.miller.current_index())
                 .is_some_and(|path| {
-                    super::navigation::key(path) == super::navigation::key(&self.navigation.current)
+                    super::navigation::key(path)
+                        == super::navigation::key(&self.s.navigation.current)
                 });
             self.show_miller_path(None, true, same);
             self.sync_miller_options();
         } else {
-            self.views.miller.release();
-            self.miller.work.cancel();
+            self.s.views.miller.release();
+            self.s.miller.work.cancel();
             self.clear_miller_watchers();
         }
         self.sync_tree_watchers(ctx);
         // List's `..` focus never carries over; the shared focus does.
-        self.views.active_mut().selection_changed();
+        self.s.views.active_mut().selection_changed();
         self.layout(ctx);
         self.ensure_focus_visible();
-        self.address.view_label = self.view_label();
-        self.address.tooltip_visible = false;
-        if self.menu.is_open() {
+        self.s.address.view_label = self.view_label();
+        self.s.address.tooltip_visible = false;
+        if self.s.menu.is_open() {
             let state = self.menu_state();
-            self.menu.set_state(state);
+            self.s.menu.set_state(state);
         }
         record(
             ctx.diag,
@@ -102,47 +104,47 @@ impl Pane {
     }
     /// One Ctrl+wheel notch (03 §15.3); end caps are still handled (no scroll).
     pub(crate) fn ctrl_wheel(&mut self, ctx: &mut PaneContext<'_>, up: bool) {
-        self.menu.close();
-        let mode = self.views.mode.wheel_step(up);
+        self.s.menu.close();
+        let mode = self.s.views.mode.wheel_step(up);
         self.switch_view(ctx, mode, "wheel");
     }
     /// Grouping applies to the Details view only (03 §8; List / Icon grouping
     /// comes with the toolbar). Keeps selection and focus, scrolls the focus in.
     pub(crate) fn apply_grouping(&mut self) {
-        let group = if self.views.mode == crate::views::ViewMode::Details {
-            self.views.details.prefs().borrow().prefs.group_by
+        let group = if self.s.views.mode == crate::views::ViewMode::Details {
+            self.s.views.details.prefs().borrow().prefs.group_by
         } else {
             crate::pane::group::GroupBy::None
         };
         let tree = matches!(
-            self.views.mode,
+            self.s.views.mode,
             crate::views::ViewMode::Details | crate::views::ViewMode::List
         );
-        if self.model.set_group_by(group) | self.model.set_tree_enabled(tree) {
+        if self.s.model.set_group_by(group) | self.s.model.set_tree_enabled(tree) {
             self.ensure_focus_visible();
         }
     }
     /// Header click: the active view's sort slot only (fix of 91 #4).
     pub(crate) fn sort_by(&mut self, ctx: &mut PaneContext<'_>, column: SortColumn) {
-        if self.model.in_downloads() {
-            let mut order = self.model.effective_order();
+        if self.s.model.in_downloads() {
+            let mut order = self.s.model.effective_order();
             crate::pane::model::toggle_sort(&mut order, column);
-            if self.model.set_downloads_order(order) {
+            if self.s.model.set_downloads_order(order) {
                 self.ensure_focus_visible();
             }
             ctx.changed(true);
             return;
         }
-        let order = self.sort.toggle(self.views.sort_slot(), column);
-        if self.model.set_order(order) {
+        let order = self.s.sort.toggle(self.s.views.sort_slot(), column);
+        if self.s.model.set_order(order) {
             self.sync_miller_options();
             self.ensure_focus_visible();
         }
         ctx.changed(true);
     }
     pub(crate) fn toggle_menu(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.menu.is_open() {
-            self.menu.close();
+        if self.s.menu.is_open() {
+            self.s.menu.close();
             ctx.changed(true);
             return;
         }
@@ -165,7 +167,7 @@ impl Pane {
         let client = [dip(content)[2], dip(status)[3]];
         self.hide_tooltip(ctx);
         let state = self.menu_state();
-        self.menu.open(dip(anchor), client, state);
+        self.s.menu.open(dip(anchor), client, state);
         ctx.changed(true);
     }
     /// Keys while the menu is open; returns false to let an unrelated key through
@@ -173,19 +175,19 @@ impl Pane {
     pub(crate) fn menu_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
         let plain = !chord.ctrl && !chord.alt;
         match chord.vk {
-            0x26 if plain => self.menu.step(-1),
-            0x28 if plain => self.menu.step(1),
-            0x24 if plain => self.menu.step(i32::MIN),
-            0x23 if plain => self.menu.step(i32::MAX),
-            0x28 if chord.alt => self.menu.close(),
-            0x1B => self.menu.close(),
+            0x26 if plain => self.s.menu.step(-1),
+            0x28 if plain => self.s.menu.step(1),
+            0x24 if plain => self.s.menu.step(i32::MIN),
+            0x23 if plain => self.s.menu.step(i32::MAX),
+            0x28 if chord.alt => self.s.menu.close(),
+            0x1B => self.s.menu.close(),
             0x0D | 0x20 if plain => {
-                if let Some(action) = self.menu.current() {
+                if let Some(action) = self.s.menu.current() {
                     self.menu_action(ctx, action);
                 }
             }
             _ => {
-                self.menu.close();
+                self.s.menu.close();
                 ctx.changed(true);
                 return false;
             }
@@ -197,50 +199,62 @@ impl Pane {
     pub(crate) fn menu_action(&mut self, ctx: &mut PaneContext<'_>, action: MenuAction) {
         match action {
             MenuAction::View(mode) => {
-                self.menu.close();
+                self.s.menu.close();
                 self.close_action_log(ctx);
                 self.switch_view(ctx, mode, "menu");
             }
             MenuAction::Density(density) => {
-                self.menu.close();
+                self.s.menu.close();
                 self.set_density(ctx, density);
             }
             MenuAction::Column(column) => {
-                self.menu.close();
+                self.s.menu.close();
                 let changed = {
-                    let shared = self.views.details.prefs();
+                    let shared = self.s.views.details.prefs();
                     let mut shared = shared.borrow_mut();
                     let changed = shared.prefs.toggle(column);
                     shared.generation += u64::from(changed);
                     changed
                 };
                 if changed {
-                    self.views.details.prefs().borrow().prefs.save(ctx.settings);
+                    self.s
+                        .views
+                        .details
+                        .prefs()
+                        .borrow()
+                        .prefs
+                        .save(ctx.settings);
                     self.layout(ctx);
                 }
                 ctx.changed(true);
             }
             MenuAction::GroupBy(group) => {
-                self.menu.close();
+                self.s.menu.close();
                 {
-                    let shared = self.views.details.prefs();
+                    let shared = self.s.views.details.prefs();
                     let mut shared = shared.borrow_mut();
                     shared.prefs.group_by = group;
                     shared.generation += 1;
                 }
-                self.views.details.prefs().borrow().prefs.save(ctx.settings);
+                self.s
+                    .views
+                    .details
+                    .prefs()
+                    .borrow()
+                    .prefs
+                    .save(ctx.settings);
                 self.apply_grouping();
                 ctx.changed(true);
             }
             MenuAction::Zoom(step) => {
                 // Text size stays open so it can be stepped repeatedly.
-                let level = (self.metrics.zoom.round() + f32::from(step)).clamp(0.0, MAX_ZOOM);
+                let level = (self.s.metrics.zoom.round() + f32::from(step)).clamp(0.0, MAX_ZOOM);
                 self.set_zoom(ctx, level);
                 let state = self.menu_state();
-                self.menu.set_state(state);
+                self.s.menu.set_state(state);
             }
             MenuAction::ActionLog => {
-                self.menu.close();
+                self.s.menu.close();
                 self.open_action_log(ctx);
             }
             MenuAction::Home => self.execute(ctx, &Command::OpenHome, false),
@@ -249,17 +263,17 @@ impl Pane {
     }
     pub(crate) fn set_density(&mut self, ctx: &mut PaneContext<'_>, density: Density) {
         ctx.settings.set_string(KEY_DENSITY, density.key());
-        self.apply_metrics(ctx, Metrics::new(density.spacing(), self.metrics.zoom));
+        self.apply_metrics(ctx, Metrics::new(density.spacing(), self.s.metrics.zoom));
     }
     pub(crate) fn set_zoom(&mut self, ctx: &mut PaneContext<'_>, level: f32) {
         ctx.settings.set_number(KEY_ZOOM, f64::from(level));
-        self.apply_metrics(ctx, Metrics::new(self.metrics.spacing, level));
+        self.apply_metrics(ctx, Metrics::new(self.s.metrics.spacing, level));
     }
     fn apply_metrics(&mut self, ctx: &mut PaneContext<'_>, metrics: Metrics) {
-        if self.metrics == metrics {
+        if self.s.metrics == metrics {
             return;
         }
-        self.metrics = metrics;
+        self.s.metrics = metrics;
         self.layout(ctx);
         self.ensure_focus_visible();
         record(

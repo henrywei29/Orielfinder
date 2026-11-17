@@ -26,15 +26,22 @@ pub(super) fn sync() -> LRESULT {
     let snapshot = with_app(|a| {
         let scale = a.g.dpi().max(96.0) / 96.0;
         let closing = a.closing;
-        let open = a.pane.ops.batch.as_mut().filter(|_| !closing).map(|d| {
-            let focus = std::mem::take(&mut d.focus_request).then(|| d.focus_field());
-            (
-                d.edit_rects(scale),
-                std::mem::take(&mut d.set_text),
-                focus,
-                d.texts.clone(),
-            )
-        });
+        let open = a
+            .win
+            .services
+            .ops
+            .batch
+            .as_mut()
+            .filter(|_| !closing)
+            .map(|d| {
+                let focus = std::mem::take(&mut d.focus_request).then(|| d.focus_field());
+                (
+                    d.edit_rects(scale),
+                    std::mem::take(&mut d.set_text),
+                    focus,
+                    d.texts.clone(),
+                )
+            });
         (
             a.hwnd,
             std::mem::take(&mut a.batch_edits),
@@ -184,7 +191,7 @@ pub(super) fn key(wp: WPARAM, lp: LPARAM) -> LRESULT {
     };
     with_app(|a| {
         a.with_pane(|p, ctx| {
-            if let Some(d) = &mut p.ops.batch {
+            if let Some(d) = &mut p.w.ops.batch {
                 // The key was typed in this field: it has the focus.
                 d.field_focused(field);
             }

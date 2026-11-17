@@ -17,28 +17,43 @@ pub const TIMER_SCROLL: usize = 2;
 pub const TIMER_BENCH: usize = 3;
 pub const TIMER_GPU_CAP: usize = 4;
 
+/// Folder-loader wake of one pane (`WPARAM` = pane id, coalesced per pane).
 #[derive(Clone)]
 pub struct Wake {
     pub window: Arc<AtomicIsize>,
+    /// The pane whose loader this is (0 until the pane exists; shared by clones
+    /// so the loader callback created before the window sees it).
+    pane: Arc<std::sync::atomic::AtomicU32>,
     posted: Arc<AtomicBool>,
 }
 impl Default for Wake {
     fn default() -> Self {
         Self {
             window: Arc::new(AtomicIsize::new(0)),
+            pane: Arc::default(),
             posted: Arc::new(AtomicBool::new(false)),
         }
     }
 }
 impl Wake {
+    /// Names the pane before the window slot is published (no post can precede it).
+    pub fn set_pane(&self, pane: crate::workspace::PaneId) {
+        self.pane.store(pane.0, Ordering::Release);
+    }
     pub fn post(&self) {
         let hwnd = self.window.load(Ordering::Acquire);
         if hwnd == 0 || self.posted.swap(true, Ordering::AcqRel) {
             return;
         }
-        // SAFETY: payload-free asynchronous wake, never an HWND/COM owner. Failed
-        // posts reset the flag; UI also drains once after publishing the slot.
-        if platform::post(HWND(hwnd as *mut _), WM_LOADED).is_err() {
+        // Payload-free asynchronous wake, never an HWND/COM owner. Failed posts
+        // reset the flag; UI also drains once after publishing the slot.
+        if platform::post_with(
+            HWND(hwnd as *mut _),
+            WM_LOADED,
+            self.pane.load(Ordering::Acquire) as usize,
+        )
+        .is_err()
+        {
             self.posted.store(false, Ordering::Release);
         }
     }
@@ -67,14 +82,14 @@ impl StartupLoad {
 
 pub(crate) use crate::window::platform::{date, decimal, separator, strings, working_set};
 
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn poll_folder(&mut self, ctx: &mut PaneContext<'_>) {
-        if let Some(message) = self.load.initial_error.take() {
+        if let Some(message) = self.s.load.initial_error.take() {
             error(ctx.diag, &message);
-            self.model.set_error(message);
+            self.s.model.set_error(message);
             *ctx.dirty = true;
         }
-        let results: Vec<_> = self.load.drain().collect();
+        let results: Vec<_> = self.s.load.drain().collect();
         for result in results {
             match result.listing {
                 Ok(listing) => {
@@ -83,14 +98,14 @@ impl Pane {
                 Err(error) => {
                     crate::window::error(ctx.diag, &format!("folder load: {error}"));
                     record(ctx.diag, "folder_load_failed", &[]);
-                    if let Some(fallback) = self.load.fallback.take() {
+                    if let Some(fallback) = self.s.load.fallback.take() {
                         // The remembered last folder is gone: open the profile instead.
                         if fallback == result.path {
                             self.accept_error(ctx, result.path, error);
                         } else {
-                            if self.location == special::Location::Folder {
+                            if self.s.location == special::Location::Folder {
                                 self.request_folder(ctx, fallback, None);
-                            } else if self.navigation.begin(fallback.clone(), None) {
+                            } else if self.s.navigation.begin(fallback.clone(), None) {
                                 // Restore a missing remembered folder underneath
                                 // the special page; never leave it or flash a folder.
                                 self.load_requested(ctx, fallback, false);
@@ -109,16 +124,17 @@ impl Pane {
         // A result can arrive between HWND publication and this paint. Shape
         // ready rows before starting the GPU worker and loading its driver DLLs.
         self.poll_folder(ctx);
-        if self.location != special::Location::Folder {
+        if self.s.location != special::Location::Folder {
             return self.prepare_special(ctx);
         }
         if self.marquee_pending()
-            && (self.marquee.model_changed(self.interaction_model())
-                || self.marquee_cancel_generation != ctx.ui.input.cancel_generation)
+            && (self.s.marquee.model_changed(self.interaction_model())
+                || self.s.marquee_cancel_generation != ctx.ui.input.cancel_generation)
         {
             self.finish_marquee(ctx);
         }
-        if self.model.listing.is_none() && !self.model.load_error && !self.model.panel.loading {
+        if self.s.model.listing.is_none() && !self.s.model.load_error && !self.s.model.panel.loading
+        {
             return false;
         }
         if ctx.text.is_none() {
@@ -134,49 +150,57 @@ impl Pane {
         }
         // Planning and drawing must see the same current grid and clamped scroll
         // offset, including diff-sync after a directory shrinks substantially.
-        self.views.active_mut().refresh(&self.model);
+        self.s.views.active_mut().refresh(&self.s.model);
         self.prepare_rename(ctx);
         self.request_folder_sizes();
         self.prepare_miller(ctx);
         self.prepare_shell(ctx);
         self.prepare_thumbs(ctx);
         if let Some(text) = &*ctx.text {
-            let model = &self.model;
+            let model = &self.s.model;
             if let Err(e) = self
+                .s
                 .views
                 .active_mut()
-                .prepare(model, text, &date, &self.separator)
+                .prepare(model, text, &date, &self.w.separator)
             {
                 error(ctx.diag, &format!("list text layout: {e}"));
                 return false;
             }
-            if self.views.details.take_prefs_dirty() {
-                self.views.details.prefs().borrow().prefs.save(ctx.settings);
+            if self.s.views.details.take_prefs_dirty() {
+                self.s
+                    .views
+                    .details
+                    .prefs()
+                    .borrow()
+                    .prefs
+                    .save(ctx.settings);
             }
             let scale = ctx.g.dpi().max(96.0) / 96.0;
-            let body = self.views.active().body().map(|v| v / scale);
-            let count = self.model.indices.len();
-            let strings = self.model.strings;
+            let body = self.s.views.active().body().map(|v| v / scale);
+            let count = self.s.model.indices.len();
+            let strings = self.s.model.strings;
             if let Err(e) = self
+                .s
                 .model
                 .panel
                 .prepare(text, body, count, strings, ctx.first_frame)
             {
                 error(ctx.diag, &format!("state panel: {e}"));
             }
-            if let Err(e) = self.menu.prepare(text, strings) {
+            if let Err(e) = self.s.menu.prepare(text, strings) {
                 error(ctx.diag, &format!("view menu: {e}"));
             }
             self.prepare_filter_bar(text);
-            if let Err(e) = self.log_page.prepare(text, strings) {
+            if let Err(e) = self.s.log_page.prepare(text, strings) {
                 error(ctx.diag, &format!("action log page: {e}"));
             }
         }
         self.prepare_status(ctx);
-        if !self.first_list_frame {
+        if !self.w.first_list_frame {
             record(ctx.diag, "list_layouts_ready", &[]);
         }
-        self.model.listing.is_some() || self.model.load_error
+        self.s.model.listing.is_some() || self.s.model.load_error
     }
     pub(crate) fn list_frame_finished(
         &mut self,
@@ -185,17 +209,17 @@ impl Pane {
         presented: std::time::Duration,
     ) {
         self.thumbs_presented(ctx);
-        if drawable && !self.first_list_frame {
-            self.first_list_frame = true;
+        if drawable && !self.w.first_list_frame {
+            self.w.first_list_frame = true;
             self.schedule_watch(ctx);
             // ShellNew scan ~2 s later (never before this frame).
             self.arm_prewarm(ctx);
-            if self.model.listing.is_some() {
+            if self.s.model.listing.is_some() {
                 record_at(
                     ctx.diag,
                     "first_list_frame",
                     presented,
-                    &[("entries", &self.model.indices.len().to_string())],
+                    &[("entries", &self.s.model.indices.len().to_string())],
                 );
                 match working_set() {
                     Ok(bytes) => record(ctx.diag, "working_set", &[("bytes", &bytes.to_string())]),
@@ -204,7 +228,7 @@ impl Pane {
             } else {
                 record(ctx.diag, "load_error_shown", &[]);
             }
-            if self.model.load_error && self.bench.is_some() {
+            if self.s.model.load_error && self.w.bench.is_some() {
                 post_close(ctx.hwnd);
             }
         }
@@ -219,7 +243,7 @@ impl Pane {
     ) {
         self.thumb_bench_frame(ctx, presented);
         self.nav_frame(ctx, presented);
-        if !drawable || !ctx.gpu_finished || self.bench.is_none() {
+        if !drawable || !ctx.gpu_finished || self.w.bench.is_none() {
             return;
         }
         let mode = if !ctx.g.is_gpu() {
@@ -232,23 +256,24 @@ impl Pane {
         let mut completed = false;
         #[cfg(not(feature = "release"))]
         let bin_pending = self
+            .w
             .test_hook
             .as_ref()
             .is_some_and(|h| h.bin_fake.is_some());
         #[cfg(feature = "release")]
         let bin_pending = false;
-        if self.model.tree.loading()
+        if self.s.model.tree.loading()
             || bin_pending
-            || (self.location == special::Location::RecycleBin && !self.recycle.loaded)
+            || (self.s.location == special::Location::RecycleBin && !self.s.recycle.loaded)
         {
             return;
         }
         let rows = (
-            self.model.indices.len(),
-            self.model.groups.len(),
-            self.model.depths.iter().filter(|&&d| d > 0).count(),
+            self.s.model.indices.len(),
+            self.s.model.groups.len(),
+            self.s.model.depths.iter().filter(|&&d| d > 0).count(),
         );
-        if let Some(bench) = &mut self.bench {
+        if let Some(bench) = &mut self.w.bench {
             if !bench.started {
                 bench.started = true;
                 record(
@@ -262,7 +287,7 @@ impl Pane {
                     ],
                 );
             }
-            if std::mem::take(&mut self.bench_frame) {
+            if std::mem::take(&mut self.w.bench_frame) {
                 if let Some(report) = bench.sample(sample, start) {
                     // Emit attribution after sampling is complete, so file flushes
                     // cannot create additional misses inside the measured run.
@@ -320,7 +345,7 @@ impl Pane {
                             ("max_ms", &format!("{:.3}", report.max)),
                             ("missed", &report.missed.to_string()),
                             ("mode", mode),
-                            ("view", &self.views.mode.value().to_string()),
+                            ("view", &self.s.views.mode.value().to_string()),
                             ("speed_dip_per_s", &bench.speed.to_string()),
                             ("refresh_ms", &format!("{:.3}", report.refresh_ms)),
                             ("prepare_p99_ms", &format!("{:.3}", report.prepare_p99)),
@@ -341,7 +366,7 @@ impl Pane {
             }
         }
         if completed {
-            self.bench = None;
+            self.w.bench = None;
             // SAFETY: stop only this window's benchmark timer; normal close path.
             platform::kill_timer(ctx.hwnd, TIMER_BENCH);
             post_close(ctx.hwnd);
@@ -357,23 +382,23 @@ impl Pane {
     }
     /// A scroll animation or the bench is producing frames on its own schedule.
     pub(crate) fn frame_driven(&self) -> bool {
-        self.bench.as_ref().is_some_and(|b| b.started) || self.views.active().animating()
+        self.w.bench.as_ref().is_some_and(|b| b.started) || self.s.views.active().animating()
     }
     pub(crate) fn bench_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        if let Some(bench) = &self.bench {
-            if !bench.started || self.bench_frame {
+        if let Some(bench) = &self.w.bench {
+            if !bench.started || self.w.bench_frame {
                 return;
             }
             if bench.warmed() {
                 let step = bench.step_dip();
-                if self.location == special::Location::RecycleBin {
-                    self.recycle.bench_scroll(step);
+                if self.s.location == special::Location::RecycleBin {
+                    self.s.recycle.bench_scroll(step);
                 } else {
-                    let model = &self.model;
-                    self.views.active_mut().bench_scroll(model, step);
+                    let model = &self.s.model;
+                    self.s.views.active_mut().bench_scroll(model, step);
                 }
             }
-            self.bench_frame = true;
+            self.w.bench_frame = true;
             *ctx.dirty = true;
         }
     }
@@ -389,25 +414,25 @@ impl Pane {
             return;
         }
         self.finish_rename(ctx, false, false);
-        if self.menu.is_open() {
-            self.menu.close();
+        if self.s.menu.is_open() {
+            self.s.menu.close();
             *ctx.dirty = true;
         }
-        if self.log_page.open {
+        if self.s.log_page.open {
             if !ctrl && !horizontal {
                 self.log_page_wheel(ctx, delta);
             }
             return;
         }
-        if special::wheel_inert(self.location, self.log_page.open, ctrl) {
+        if special::wheel_inert(self.s.location, self.s.log_page.open, ctrl) {
             return;
         }
-        if self.location != special::Location::Folder {
-            if self.location == special::Location::Home && !horizontal {
-                let dirty = self.home_page.wheel(delta, platform::wheel_lines());
+        if self.s.location != special::Location::Folder {
+            if self.s.location == special::Location::Home && !horizontal {
+                let dirty = self.s.home_page.wheel(delta, platform::wheel_lines());
                 self.sync_home_timer(ctx);
                 ctx.changed(dirty);
-            } else if self.location == special::Location::RecycleBin && !horizontal {
+            } else if self.s.location == special::Location::RecycleBin && !horizontal {
                 self.bin_wheel(ctx, delta);
             }
             return;
@@ -424,15 +449,16 @@ impl Pane {
             .diag
             .try_borrow()
             .map_or(0.0, |d| d.clock.elapsed().as_secs_f64() * 1000.0);
-        let model = &self.model;
-        if self.views.mode == crate::views::ViewMode::MillerColumns {
-            let view = &mut self.views.miller;
+        let model = &self.s.model;
+        if self.s.views.mode == crate::views::ViewMode::MillerColumns {
+            let view = &mut self.s.views.miller;
             let index = point
                 .and_then(|p| view.column_at([p.x as f32, p.y as f32]))
                 .unwrap_or(view.active_index());
             view.wheel_at(model, index, delta, horizontal, lines, now);
         } else {
-            self.views
+            self.s
+                .views
                 .active_mut()
                 .wheel(model, delta, horizontal, lines, now);
         }
@@ -444,9 +470,9 @@ impl Pane {
             .diag
             .try_borrow()
             .map_or(0.0, |d| d.clock.elapsed().as_secs_f64() * 1000.0);
-        let active = self.views.active_mut().tick(now);
-        if self.marquee.phase() == crate::views::marquee::Phase::Active {
-            self.move_marquee(ctx, self.marquee.pointer);
+        let active = self.s.views.active_mut().tick(now);
+        if self.s.marquee.phase() == crate::views::marquee::Phase::Active {
+            self.move_marquee(ctx, self.s.marquee.pointer);
         }
         if !active {
             // SAFETY: animation is complete; idle returns to blocking GetMessage.

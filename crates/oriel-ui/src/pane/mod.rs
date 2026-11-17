@@ -31,6 +31,7 @@ pub(crate) mod nav_bench;
 pub(crate) mod navigate;
 pub mod navigation;
 pub(crate) mod ops;
+pub(crate) mod parts;
 pub(crate) mod progress;
 pub mod recycle_page;
 pub(crate) mod recycle_view;
@@ -66,6 +67,7 @@ use model::{FolderModel, SortState};
 use oriel_core::view_mode::{Metrics, ViewPrefs};
 use oriel_core::{cli::Cli, settings::Settings};
 use oriel_render::{Frame, Gfx, TextEngine};
+pub(crate) use parts::{PaneState, Services};
 use std::{
     io,
     os::windows::ffi::OsStrExt,
@@ -84,62 +86,11 @@ pub(crate) const TIMER_TEST_HOOK: usize = 7;
 #[cfg(not(feature = "release"))]
 pub(crate) const TIMER_TEST_RENAME: usize = 16;
 
-pub(crate) struct Pane {
-    pub(crate) location: special::Location,
-    pub(crate) home_page: home_page::HomePage,
-    pub(crate) home: home_view::Home,
-    /// Recycle Bin page state (pure) and its service / dialogs.
-    pub(crate) recycle: recycle_page::RecyclePage,
-    pub(crate) bin: recycle_view::Bin,
-    /// Last pointer y (DIP) for the bin marquee auto-scroll timer.
-    pub(crate) bin_scroll_y: f32,
-    /// The shared item model (listing, order, selection, type-ahead) of every view.
-    pub(crate) model: FolderModel,
-    pub(crate) miller: miller::State,
-    pub(crate) views: Views,
-    pub(crate) sort: SortState,
-    pub(crate) prefs: ViewPrefs,
-    /// False while a `--view` override is active and the user has not switched.
-    pub(crate) persist_view: bool,
-    pub(crate) metrics: Metrics,
-    pub(crate) menu: menu::ViewMenu,
-    pub(crate) navigation: crate::pane::navigation::Navigation,
-    pub(crate) address: crate::pane::address::AddressBar,
-    pub(crate) watch: watch::Watch,
-    pub(crate) loading: crate::pane::state::Delay,
-    pub(crate) nav_bench: Option<nav_bench::Run>,
-    pub(crate) thumb_bench: Option<thumb_bench::Run>,
-    #[cfg(not(feature = "release"))]
-    pub(crate) test_hook: Option<oriel_core::cli::TestHook>,
-    pub(crate) list_utf16: crate::pane::typeahead::Utf16Input,
-    pub(crate) load: browse::StartupLoad,
-    pub(crate) separator: String,
-    pub(crate) decimal: String,
-    pub(crate) shell: shell::Shell,
-    pub(crate) thumbs: thumbs_service::Thumbs,
-    pub(crate) sizes: sizes::Sizes,
-    pub(crate) filter_bar: filter_bar::FilterBar,
-    pub(crate) rename: rename::State,
-    /// File-operation runtime (jobs, undo / redo, toasts, progress, dialogs; M4).
-    pub(crate) ops: ops::Ops,
-    /// Internal clipboard (copy / cut) and edit-command follow-ups (M4.3).
-    pub(crate) clip: edit_ops::Clip,
-    pub(crate) edit: edit_ops::EditState,
-    /// Context menus: Shell menu STAs, ShellNew cache, pre-warm (M4.5).
-    pub(crate) menus: menus::Menus,
-    /// Action Log special page drawn over the content + status area.
-    pub(crate) log_page: log_page::LogPage,
-    pub(crate) tree_loads: tree_load::TreeLoads,
-    pub(crate) status: crate::pane::status::StatusBar,
-    pub(crate) first_list_frame: bool,
-    pub(crate) bench: Option<Bench>,
-    pub(crate) bench_frame: bool,
-    tracking_client: bool,
-    pub(crate) marquee: crate::views::marquee::Marquee,
-    /// Drag source press / drop session (M4.6).
-    pub(crate) drag: drag::Drag,
-    marquee_timer: bool,
-    marquee_cancel_generation: u64,
+/// One pane as the existing pane code sees it: the window's services plus this
+/// pane's browsing state (M5.1). Built per call by the window; never stored.
+pub(crate) struct Pane<'a> {
+    pub(crate) w: &'a mut Services,
+    pub(crate) s: &'a mut PaneState,
 }
 
 /// Temporary window resources for a pane operation; never owns App or TLS state.
@@ -164,136 +115,27 @@ impl PaneContext<'_> {
     }
 }
 
-impl Pane {
-    pub(crate) fn new(
-        cli: &Cli,
-        settings: &Settings,
-        load: browse::StartupLoad,
-        window_slot: Arc<AtomicIsize>,
-        action_log_path: std::path::PathBuf,
-    ) -> Self {
-        let strings = browse::strings();
-        let mut model = FolderModel::new(strings);
-        let sort = shell::sort_from_settings(settings);
-        let mut prefs = ViewPrefs::load(settings);
-        let persist_view = cli.view.is_none();
-        if let Some(mode) = cli.view {
-            prefs.mode = mode;
-        }
-        let mut views = Views::new(prefs.mode, strings);
-        views.details =
-            crate::views::details::Details::with_prefs(crate::views::details::columns::shared(
-                crate::views::details::columns::Preferences::load(settings),
-            ));
-        views.miller.configure(settings);
-        views
-            .list
-            .set_column_width(oriel_core::view_mode::list_column_width(
-                settings.number_value(oriel_core::view_mode::KEY_LIST_COLUMN_WIDTH),
-            ));
-        model.order = sort.get(views.sort_slot());
-        if views.mode == oriel_core::view_mode::ViewMode::Details {
-            let group = views.details.prefs().borrow().prefs.group_by;
-            model.set_group_by(group);
-        }
-        model.set_tree_enabled(matches!(
-            views.mode,
-            oriel_core::view_mode::ViewMode::Details | oriel_core::view_mode::ViewMode::List
-        ));
-        model.show_hidden = settings.bool_value("showHiddenFiles").unwrap_or(false);
-        model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
-        let shell = shell::Shell::new(window_slot.clone());
-        {
-            let window = window_slot.clone();
-            known::prefetch(move || {
-                let raw = window.load(std::sync::atomic::Ordering::Acquire);
-                if raw != 0 {
-                    // Payload-free wake; a window created later reads the result directly.
-                    let _ = platform::post(HWND(raw as *mut _), known::WM_KNOWN_FOLDERS);
-                }
-            });
-        }
-        let mut address = address::AddressBar::default();
-        address.view_label = format!(
-            "{}: {}",
-            strings.view_button(),
-            strings.view_name(views.mode)
-        );
-        Self {
-            location: special::Location::Folder,
-            home_page: Default::default(),
-            home: home_view::Home::new(window_slot.clone()),
-            recycle: Default::default(),
-            bin: recycle_view::Bin::new(window_slot.clone()),
-            bin_scroll_y: 0.0,
-            model,
-            miller: miller::State::new(window_slot.clone(), settings),
-            views,
-            sort,
-            prefs,
-            persist_view,
-            metrics: Metrics::from_settings(settings),
-            menu: Default::default(),
-            navigation: crate::details::navigation::Navigation::new(load.path.clone()),
-            address,
-            watch: watch::Watch::new(window_slot.clone()),
-            loading: Default::default(),
-            nav_bench: nav_bench::Run::new(&cli.nav_bench, &load.path),
-            thumb_bench: cli
-                .thumb_bench_ui
-                .as_ref()
-                .map(|p| thumb_bench::Run::new(p.clone(), load.path.clone())),
-            #[cfg(not(feature = "release"))]
-            test_hook: cli.test_hook.clone(),
-            list_utf16: Default::default(),
-            load,
-            separator: browse::separator(),
-            decimal: browse::decimal(),
-            shell,
-            sizes: sizes::Sizes::new(window_slot.clone()),
-            filter_bar: Default::default(),
-            rename: rename::State::new(action_log_path, window_slot.clone()),
-            ops: ops::Ops::new(window_slot.clone(), settings),
-            clip: edit_ops::Clip::new(window_slot.clone()),
-            menus: menus::Menus::new(window_slot.clone()),
-            edit: Default::default(),
-            log_page: Default::default(),
-            tree_loads: tree_load::TreeLoads::new(window_slot.clone()),
-            thumbs: thumbs_service::Thumbs::new(window_slot),
-            status: Default::default(),
-            first_list_frame: false,
-            bench: cli.scroll_bench.then(|| {
-                Bench::new(
-                    cli.scroll_frames.unwrap_or(600),
-                    cli.scroll_speed.unwrap_or(6000.0),
-                )
-            }),
-            bench_frame: false,
-            tracking_client: false,
-            marquee: Default::default(),
-            drag: Default::default(),
-            marquee_timer: false,
-            marquee_cancel_generation: 0,
-        }
-    }
+impl Pane<'_> {
     pub(crate) fn layout(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(r) = ctx.ui.rects.get(ctx.ui.content) {
             let rect = [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32];
             let scale = ctx.g.dpi().max(96.0) / 96.0;
-            if self.location == special::Location::Folder {
+            if self.s.location == special::Location::Folder {
                 let rect = self.filter_layout(ctx.hwnd, rect, scale);
-                let (model, metrics) = (&self.model, self.metrics);
-                self.views
+                let (model, metrics) = (&self.s.model, self.s.metrics);
+                self.s
+                    .views
                     .active_mut()
                     .layout(model, rect, ctx.g.dpi() as u32, metrics);
-            } else if self.location == special::Location::RecycleBin {
+            } else if self.s.location == special::Location::RecycleBin {
                 // The filter bar strip belongs to the bin while it is shown.
                 let rect = self.filter_layout(ctx.hwnd, rect, scale);
-                let metrics = self.metrics;
-                self.recycle.layout(rect.map(|v| v / scale), metrics);
+                let metrics = self.s.metrics;
+                self.s.recycle.layout(rect.map(|v| v / scale), metrics);
             } else {
-                self.home_page
-                    .layout(rect, ctx.g.dpi() as u32, self.metrics);
+                self.s
+                    .home_page
+                    .layout(rect, ctx.g.dpi() as u32, self.s.metrics);
             }
         }
         if let (Some(c), Some(s)) = (
@@ -301,13 +143,13 @@ impl Pane {
             ctx.ui.rects.get(ctx.ui.status),
         ) {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
-            self.log_page.rect = [
+            self.s.log_page.rect = [
                 c.left as f32 / scale,
                 c.top as f32 / scale,
                 c.right as f32 / scale,
                 s.bottom as f32 / scale,
             ];
-            self.log_page.clamp_scroll();
+            self.s.log_page.clamp_scroll();
         }
         if let (Some(c), Some(s)) = (
             ctx.ui.rects.get(ctx.ui.content),
@@ -326,7 +168,7 @@ impl Pane {
             );
         }
         if let Some(r) = ctx.ui.rects.get(ctx.ui.status) {
-            self.status.layout(
+            self.w.status.layout(
                 [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32],
                 ctx.g.dpi() as u32,
             );
@@ -343,48 +185,53 @@ impl Pane {
         let editing = ui.input.focused == Some(ui.path);
         let list_focus =
             ui.input.focused == Some(ui.content) && ui.input.active && ui.input.keyboard_cues;
-        self.address.draw(frame, ui, editing);
-        if self.log_page.open {
-            self.log_page
+        self.s.address.draw(frame, ui, editing);
+        if self.s.log_page.open {
+            self.s
+                .log_page
                 .draw(frame, ui.input.keyboard_cues && ui.input.active);
-            self.menu.draw(frame);
-            self.address.draw_tooltip(frame, ui, client);
+            self.s.menu.draw(frame);
+            self.s.address.draw_tooltip(frame, ui, client);
             return;
         }
-        if self.location != special::Location::Folder {
-            if self.location == special::Location::Home {
-                self.home_page.draw(frame, list_focus);
+        if self.s.location != special::Location::Folder {
+            if self.s.location == special::Location::Home {
+                self.s.home_page.draw(frame, list_focus);
             } else {
-                self.recycle.draw(frame, list_focus, ui.input.active);
+                self.s.recycle.draw(frame, list_focus, ui.input.active);
                 self.draw_filter_bar(frame);
             }
-            self.status.draw(frame);
-            self.menu.draw(frame);
-            self.address.draw_tooltip(frame, ui, client);
+            self.w.status.draw(frame);
+            self.s.menu.draw(frame);
+            self.s.address.draw_tooltip(frame, ui, client);
             return;
         }
-        self.views
+        self.s
+            .views
             .active()
-            .draw(&self.model, frame, list_focus, ui.input.active);
+            .draw(&self.s.model, frame, list_focus, ui.input.active);
         self.draw_filter_bar(frame);
         self.draw_rename_error(frame);
         self.draw_marquee(frame, frame.dpi_scale());
         self.draw_drop_highlight(frame);
-        self.status.draw(frame);
-        self.menu.draw(frame);
-        self.address.draw_tooltip(frame, ui, client);
+        self.w.status.draw(frame);
+        self.s.menu.draw(frame);
+        self.s.address.draw_tooltip(frame, ui, client);
     }
     pub(crate) fn draw_fallback(&self, frame: &Frame<'_>, active: bool) {
-        if self.location != special::Location::Folder {
-            if self.location == special::Location::Home {
-                self.home_page.draw(frame, false);
+        if self.s.location != special::Location::Folder {
+            if self.s.location == special::Location::Home {
+                self.s.home_page.draw(frame, false);
             } else {
-                self.recycle.draw(frame, false, active);
+                self.s.recycle.draw(frame, false, active);
             }
             return;
         }
         self.prepare_fallback_icons(frame);
-        self.views.active().draw(&self.model, frame, false, active);
+        self.s
+            .views
+            .active()
+            .draw(&self.s.model, frame, false, active);
     }
     fn prepare_fallback_icons(&self, frame: &Frame<'_>) {
         // Warm the generic file and folder icons before drawing any
@@ -392,7 +239,7 @@ impl Pane {
         // Zero opacity only warms the cache; every deferred cell can then draw
         // its resident file/folder fallback without spending an upload.
         for folder in [false, true] {
-            if let Some(i) = self.model.icons.generic_icon(folder) {
+            if let Some(i) = self.s.model.icons.generic_icon(folder) {
                 frame.bitmap(
                     [0.0, 0.0, 1.0, 1.0],
                     i.width,
@@ -404,61 +251,51 @@ impl Pane {
             }
         }
     }
-    pub(crate) fn layouts_created(&self) -> usize {
-        self.views.active().layouts_created()
-    }
     pub(crate) fn view(&self) -> &dyn View {
-        self.views.active()
+        self.s.views.active()
     }
     pub(crate) fn ensure_focus_visible(&mut self) {
-        if self.location != special::Location::Folder {
+        if self.s.location != special::Location::Folder {
             return;
         }
-        let model = &self.model;
-        self.views.active_mut().ensure_focus_visible(model);
+        let model = &self.s.model;
+        self.s.views.active_mut().ensure_focus_visible(model);
     }
     pub(crate) fn current_path(&self) -> &std::path::Path {
-        &self.navigation.current
+        &self.s.navigation.current
     }
     pub(crate) fn edit_path(&self) -> Vec<u16> {
-        if let Some(address) = self.location.address() {
+        if let Some(address) = self.s.location.address() {
             return address.encode_utf16().chain(Some(0)).collect();
         }
-        self.navigation
+        self.s
+            .navigation
             .loading
             .as_ref()
-            .unwrap_or(&self.navigation.current)
+            .unwrap_or(&self.s.navigation.current)
             .as_os_str()
             .encode_wide()
             .chain(Some(0))
             .collect()
     }
+    /// Window close, run on the active pane: window services plus this pane's
+    /// workers (the window calls [`Self::shutdown_pane`] for every other pane).
     pub(crate) fn shutdown(&mut self, ctx: &mut PaneContext<'_>) {
-        self.ops.shutdown();
-        self.menus.shutdown();
+        self.w.ops.shutdown();
+        self.w.menus.shutdown();
         platform::kill_timer(ctx.hwnd, menus::TIMER_PREWARM);
-        self.clear_home_hover(ctx);
-        self.home.shutdown();
-        self.shutdown_bin(ctx.hwnd);
-        self.shutdown_rename();
-        self.finish_marquee(ctx);
         self.drag_shutdown(ctx);
-        self.cancel_miller_open(ctx);
-        self.clear_miller_watchers();
-        self.miller.work.cancel();
+        self.shutdown_pane(ctx);
         platform::kill_timer(ctx.hwnd, thumb_bench::TIMER_THUMB_BENCH);
-        self.load.loader.cancel();
-        self.stop_watch(ctx, true);
         let thumb_start = std::time::Instant::now();
-        let thumbs = self.thumbs.stop_service();
+        let thumbs = self.w.thumbs.stop_service();
         platform::kill_timer(ctx.hwnd, thumbs_service::TIMER_THUMBS_CLEANUP);
         if let Some(service) = thumbs {
             let _ = service.wait_stopped(Duration::ZERO);
         }
         let thumb_ms = thumb_start.elapsed().as_secs_f64() * 1000.0;
-        self.sizes.shutdown();
         let icon_start = std::time::Instant::now();
-        if let Some(service) = self.shell.take_service() {
+        if let Some(service) = self.w.shell.take_service() {
             let _ = service.shutdown(Duration::from_millis(50));
         }
         record(
@@ -472,5 +309,43 @@ impl Pane {
                 ("thumbs_ms", &format!("{thumb_ms:.3}")),
             ],
         );
+    }
+    /// This pane's own workers (home, bin, rename, Miller, loader, watchers, sizes).
+    pub(crate) fn shutdown_pane(&mut self, ctx: &mut PaneContext<'_>) {
+        self.clear_home_hover(ctx);
+        self.s.home.shutdown();
+        self.shutdown_bin(ctx.hwnd);
+        self.shutdown_rename();
+        self.finish_marquee(ctx);
+        self.cancel_miller_open(ctx);
+        self.clear_miller_watchers();
+        self.s.miller.work.cancel();
+        self.s.load.loader.cancel();
+        self.stop_watch(ctx, true);
+        self.s.sizes.shutdown();
+    }
+    /// Pane work routed by the window (`Services::outbox`, workspace::route).
+    pub(crate) fn run_task(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        task: crate::workspace::route::PaneTask,
+    ) {
+        use crate::workspace::route::PaneTask;
+        match task {
+            PaneTask::Select(p) => self.accept_select(ctx, p),
+            PaneTask::Rename(_) => {
+                ctx.ui
+                    .input
+                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                self.begin_rename(ctx);
+            }
+            PaneTask::Refresh(folders) => self.refresh_folders(ctx, &folders),
+        }
+    }
+}
+
+impl crate::workspace::HasId for PaneState {
+    fn pane_id(&self) -> crate::workspace::PaneId {
+        self.id
     }
 }

@@ -24,7 +24,7 @@ pub(super) fn sync_focus(select_all: bool) {
             a.hwnd,
             a.edit.as_ref().map(|e| e.hwnd),
             a.ui.input.focused == Some(a.ui.path),
-            a.pane.edit_path(),
+            a.win.active_pane().edit_path(),
             a.diag.clone(),
         )
     });
@@ -59,7 +59,7 @@ pub(super) fn sync_focus(select_all: bool) {
 
 pub(super) fn set_active(active: bool) {
     let release = with_app(|a| {
-        let release = !active && a.pane.marquee_pending();
+        let release = !active && a.win.active_pane().marquee_pending();
         a.with_pane(|p, ctx| p.set_active(ctx, active));
         release.then_some(a.hwnd)
     })
@@ -186,10 +186,10 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
 }
 
 pub(super) fn suppress_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
-    if with_app(|a| a.pane.rename.editor.is_some()).unwrap_or(false) {
+    if with_app(|a| a.win.active().rename.editor.is_some()).unwrap_or(false) {
         return true;
     }
-    if with_app(|a| a.pane.rename.enter.character(wp.0)).unwrap_or(false) {
+    if with_app(|a| a.win.active_mut().rename.enter.character(wp.0)).unwrap_or(false) {
         return true;
     }
     with_app(|a| {

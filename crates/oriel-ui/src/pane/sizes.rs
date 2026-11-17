@@ -3,7 +3,6 @@
 //! their rows scroll away, everything cancelled on navigation. Arrivals fill the
 //! Size cell only (no re-sort, no re-layout).
 use super::{record, Pane, PaneContext};
-use crate::window::platform;
 use oriel_fs::FolderSizes;
 use std::{
     collections::{HashMap, HashSet},
@@ -11,17 +10,17 @@ use std::{
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicIsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc,
     },
 };
-use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 pub(crate) const WM_FOLDER_SIZES: u32 = WM_APP + 18;
 
 pub(crate) struct Sizes {
     service: Option<FolderSizes>,
-    window: Arc<AtomicIsize>,
+    window: crate::workspace::Wake,
     posted: Arc<AtomicBool>,
     /// Requests of the current listing: path key → row id.
     pending: HashMap<Vec<u16>, u32>,
@@ -29,7 +28,7 @@ pub(crate) struct Sizes {
     last: Option<(u64, std::ops::Range<usize>, u64)>,
 }
 impl Sizes {
-    pub(crate) fn new(window: Arc<AtomicIsize>) -> Self {
+    pub(crate) fn new(window: crate::workspace::Wake) -> Self {
         Self {
             service: None,
             window,
@@ -43,9 +42,8 @@ impl Sizes {
         self.service.get_or_insert_with(|| {
             FolderSizes::new(move || {
                 if !posted.swap(true, Ordering::AcqRel) {
-                    let raw = window.load(Ordering::Acquire);
-                    // SAFETY: payload-free wake to the published window.
-                    if raw == 0 || platform::post(HWND(raw as *mut _), WM_FOLDER_SIZES).is_err() {
+                    // Payload-free wake naming this pane.
+                    if !window.post(WM_FOLDER_SIZES) {
                         posted.store(false, Ordering::Release);
                     }
                 }
@@ -80,40 +78,40 @@ fn key(path: &Path) -> Vec<u16> {
     super::navigation::key(path)
 }
 
-impl Pane {
+impl Pane<'_> {
     /// Requests sizes for the folder rows on screen (Details only); cached sizes
     /// fill in immediately, before the view shapes its cells.
     pub(crate) fn request_folder_sizes(&mut self) {
-        if self.views.mode != crate::views::ViewMode::Details {
+        if self.s.views.mode != crate::views::ViewMode::Details {
             return;
         }
-        if self.model.listing.is_none() {
+        if self.s.model.listing.is_none() {
             return;
         }
-        let range = crate::views::View::visible_range(&self.views.details, &self.model);
+        let range = crate::views::View::visible_range(&self.s.views.details, &self.s.model);
         let pass = (
-            self.model.listing_generation,
+            self.s.model.listing_generation,
             range.clone(),
-            self.model.text_generation,
+            self.s.model.text_generation,
         );
-        if self.sizes.last.as_ref() == Some(&pass) {
+        if self.s.sizes.last.as_ref() == Some(&pass) {
             return;
         }
-        self.sizes.last = Some(pass);
-        if oriel_fs::skips_size(&self.navigation.current.join("x")) {
+        self.s.sizes.last = Some(pass);
+        if oriel_fs::skips_size(&self.s.navigation.current.join("x")) {
             return;
         }
         let mut visible = HashSet::new();
         let mut arrived = Vec::new();
-        let service = self.sizes.service().clone();
-        for &id in &self.model.indices[range] {
+        let service = self.s.sizes.service().clone();
+        for &id in &self.s.model.indices[range] {
             // Top-level and inline-tree folder rows alike.
-            if !self.model.entry(id).is_some_and(oriel_fs::Entry::is_dir)
-                || self.model.folder_sizes.contains_key(&id)
+            if !self.s.model.entry(id).is_some_and(oriel_fs::Entry::is_dir)
+                || self.s.model.folder_sizes.contains_key(&id)
             {
                 continue;
             }
-            let Some(path) = self.model.path_of(id) else {
+            let Some(path) = self.s.model.path_of(id) else {
                 continue;
             };
             let k = key(&path);
@@ -122,33 +120,33 @@ impl Pane {
                 Some(_) => {}
                 None => {
                     service.request(&path);
-                    self.sizes.pending.insert(k.clone(), id);
+                    self.s.sizes.pending.insert(k.clone(), id);
                 }
             }
             visible.insert(k);
         }
         // Rows that scrolled away: their queued requests go (03 §5.6 unload).
         service.retain_queued(|p| visible.contains(&key(p)));
-        self.sizes.pending.retain(|k, _| visible.contains(k));
+        self.s.sizes.pending.retain(|k, _| visible.contains(k));
         for (id, bytes) in arrived {
-            let text = super::format::folder_size(bytes, &self.decimal);
-            self.model.set_folder_size(id, bytes, text);
+            let text = super::format::folder_size(bytes, &self.w.decimal);
+            self.s.model.set_folder_size(id, bytes, text);
         }
     }
     /// WM_FOLDER_SIZES: apply finished calculations of the current listing.
     pub(crate) fn poll_folder_sizes(&mut self, ctx: &mut PaneContext<'_>) {
-        self.sizes.posted.store(false, Ordering::Release);
-        let Some(service) = &self.sizes.service else {
+        self.s.sizes.posted.store(false, Ordering::Release);
+        let Some(service) = &self.s.sizes.service else {
             return;
         };
         let mut filled = 0usize;
         for (path, bytes) in service.take_results() {
-            let Some(id) = self.sizes.pending.remove(&key(&path)) else {
+            let Some(id) = self.s.sizes.pending.remove(&key(&path)) else {
                 continue;
             };
             if bytes >= 0 {
-                let text = super::format::folder_size(bytes as u64, &self.decimal);
-                self.model.set_folder_size(id, bytes as u64, text);
+                let text = super::format::folder_size(bytes as u64, &self.w.decimal);
+                self.s.model.set_folder_size(id, bytes as u64, text);
                 filled += 1;
             }
         }
@@ -159,19 +157,19 @@ impl Pane {
     }
     /// F5: recalculate the sizes of this folder's subfolders.
     pub(crate) fn invalidate_folder_sizes(&mut self) {
-        let Some(listing) = self.model.listing.clone() else {
+        let Some(listing) = self.s.model.listing.clone() else {
             return;
         };
-        let current = self.navigation.current.clone();
-        self.sizes.invalidate(
+        let current = self.s.navigation.current.clone();
+        self.s.sizes.invalidate(
             listing
                 .entries
                 .iter()
                 .filter(|e| e.is_dir())
                 .map(|e| current.join(OsString::from_wide(e.name()))),
         );
-        self.model.folder_sizes.clear();
-        self.model.size_generation += 1;
+        self.s.model.folder_sizes.clear();
+        self.s.model.size_generation += 1;
     }
 }
 

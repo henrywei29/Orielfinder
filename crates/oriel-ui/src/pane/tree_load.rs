@@ -4,16 +4,15 @@
 //! expanded folders are watched (the pane's extra watchers, outside Miller) and
 //! reloaded on refresh / watcher events.
 use super::{error, record, Pane, PaneContext};
-use crate::window::platform;
 use oriel_fs::{CancellationToken, FolderListing, FsError};
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicIsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc, Arc,
     },
 };
-use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 pub(crate) const WM_TREE: u32 = WM_APP + 21;
 
@@ -26,13 +25,13 @@ type Result = (
 pub(crate) struct TreeLoads {
     tx: mpsc::Sender<Result>,
     rx: mpsc::Receiver<Result>,
-    window: Arc<AtomicIsize>,
+    window: crate::workspace::Wake,
     posted: Arc<AtomicBool>,
     revision: u64,
     cancel: CancellationToken,
 }
 impl TreeLoads {
-    pub(crate) fn new(window: Arc<AtomicIsize>) -> Self {
+    pub(crate) fn new(window: crate::workspace::Wake) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             tx,
@@ -57,9 +56,8 @@ impl TreeLoads {
                 if tx.send((revision, path, listing)).is_ok()
                     && !posted.swap(true, Ordering::AcqRel)
                 {
-                    let raw = window.load(Ordering::Acquire);
-                    // SAFETY: payload-free wake to the published window.
-                    if raw == 0 || platform::post(HWND(raw as *mut _), WM_TREE).is_err() {
+                    // Payload-free wake naming this pane.
+                    if !window.post(WM_TREE) {
                         posted.store(false, Ordering::Release);
                     }
                 }
@@ -74,17 +72,17 @@ impl TreeLoads {
     }
 }
 
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn resume_rename_tree_loads(&mut self, ctx: &mut PaneContext<'_>) {
-        for path in self.model.tree.pending_paths() {
+        for path in self.s.model.tree.pending_paths() {
             self.load_tree(ctx, path);
         }
     }
     /// Expand button pressed (03 §9): toggles, then loads the children if needed.
     pub(crate) fn toggle_tree(&mut self, ctx: &mut PaneContext<'_>, id: u32) {
-        self.views.details.clear_tree_error();
-        self.views.list.clear_tree_error();
-        if let Some(path) = self.model.toggle_expanded(id) {
+        self.s.views.details.clear_tree_error();
+        self.s.views.list.clear_tree_error();
+        if let Some(path) = self.s.model.toggle_expanded(id) {
             self.load_tree(ctx, path);
         }
         self.sync_tree_watchers(ctx);
@@ -92,19 +90,21 @@ impl Pane {
     }
     fn load_tree(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
         // Hidden files follow the listing rule; `should_hide` filters at projection.
-        if let Err(e) = self.tree_loads.request(path.clone(), true) {
+        if let Err(e) = self.s.tree_loads.request(path.clone(), true) {
             error(ctx.diag, &format!("tree load: {e}"));
             let id = self
+                .s
                 .model
                 .indices
                 .iter()
                 .copied()
-                .find(|&id| self.model.path_of(id).is_some_and(|p| p == path));
-            self.model.tree_loaded(&path, Err(()));
+                .find(|&id| self.s.model.path_of(id).is_some_and(|p| p == path));
+            self.s.model.tree_loaded(&path, Err(()));
             if let Some(id) = id {
                 self.show_tree_error(
                     id,
-                    self.model
+                    self.s
+                        .model
                         .strings
                         .folder_error(oriel_fs::ErrorKind::LoadFailed)
                         .into(),
@@ -113,65 +113,66 @@ impl Pane {
         }
     }
     fn show_tree_error(&mut self, id: u32, message: String) {
-        self.views.details.show_tree_error(id, message.clone());
-        self.views.list.show_tree_error(id, message);
+        self.s.views.details.show_tree_error(id, message.clone());
+        self.s.views.list.show_tree_error(id, message);
     }
     pub(crate) fn reload_tree_folder(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
         self.load_tree(ctx, path);
     }
     /// Refresh / watcher: reload every expanded folder (expansion is kept).
     pub(crate) fn reload_tree(&mut self, ctx: &mut PaneContext<'_>) {
-        for path in self.model.tree.loaded_paths() {
+        for path in self.s.model.tree.loaded_paths() {
             self.load_tree(ctx, path);
         }
     }
     /// A new root: the model already cleared its tree; drop pending loads.
     pub(crate) fn reset_tree(&mut self, ctx: &mut PaneContext<'_>) {
-        self.views.details.clear_tree_error();
-        self.views.list.clear_tree_error();
-        self.tree_loads.reset();
+        self.s.views.details.clear_tree_error();
+        self.s.views.list.clear_tree_error();
+        self.s.tree_loads.reset();
         self.sync_tree_watchers(ctx);
     }
     /// Expanded folders are watched while the tree is shown (not in Miller, which
     /// uses the same extra watchers for its columns).
     pub(crate) fn sync_tree_watchers(&mut self, ctx: &PaneContext<'_>) {
-        if self.in_miller() || !self.first_list_frame {
+        if self.in_miller() || !self.w.first_list_frame {
             return;
         }
         #[cfg(not(feature = "release"))]
-        if self.test_hook.as_ref().is_some_and(|h| h.no_watch) {
+        if self.w.test_hook.as_ref().is_some_and(|h| h.no_watch) {
             return;
         }
-        let paths = if self.model.tree_enabled() {
-            self.model.tree.loaded_paths()
+        let paths = if self.s.model.tree_enabled() {
+            self.s.model.tree.loaded_paths()
         } else {
             Vec::new()
         };
-        self.watch.sync_extra(paths, ctx.diag);
+        self.s.watch.sync_extra(paths, ctx.diag);
     }
     /// WM_TREE: apply finished child loads of the current root.
     pub(crate) fn poll_tree(&mut self, ctx: &mut PaneContext<'_>) {
-        self.tree_loads.posted.store(false, Ordering::Release);
-        let results: Vec<_> = self.tree_loads.rx.try_iter().collect();
+        self.s.tree_loads.posted.store(false, Ordering::Release);
+        let results: Vec<_> = self.s.tree_loads.rx.try_iter().collect();
         let mut changed = false;
         for (revision, path, listing) in results {
-            if revision != self.tree_loads.revision {
+            if revision != self.s.tree_loads.revision {
                 continue;
             }
             let failure = listing.as_ref().err().map(|e| e.kind);
             let id = failure.and_then(|_| {
                 let k = crate::pane::tree::key(&path);
-                self.model.indices.iter().copied().find(|&id| {
-                    self.model
+                self.s.model.indices.iter().copied().find(|&id| {
+                    self.s
+                        .model
                         .path_of(id)
                         .is_some_and(|p| crate::pane::tree::key(&p) == k)
                 })
             });
-            let shown = self.model.tree_loaded(&path, listing.map_err(|_| ()));
+            let shown = self.s.model.tree_loaded(&path, listing.map_err(|_| ()));
             if let (false, Some(kind)) = (shown, failure) {
                 record(ctx.diag, "tree_expand_failed", &[]);
                 if let Some(id) = id {
-                    let message = self.model.strings.folder_error(kind).to_string();
+                    let message = self.s.model.strings.folder_error(kind).to_string();
                     self.show_tree_error(id, message);
                 }
             }

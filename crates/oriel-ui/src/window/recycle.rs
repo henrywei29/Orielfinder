@@ -14,18 +14,19 @@ const PRIMARY: i32 = 100;
 pub(super) fn confirm(hwnd: HWND, wp: WPARAM) -> LRESULT {
     let serial = wp.0 as u64;
     let pending = with_app(|a| {
-        if a.pane.bin.dialog_open {
+        if a.win.active_mut().bin.dialog_open {
             return None;
         }
         let texts = a
-            .pane
+            .win
+            .active_mut()
             .bin
             .confirm
             .as_ref()
             .filter(|c| c.serial == serial)?
             .texts
             .clone();
-        a.pane.bin.dialog_open = true;
+        a.win.active_mut().bin.dialog_open = true;
         Some(texts)
     })
     .flatten();
@@ -41,26 +42,34 @@ pub(super) fn confirm(hwnd: HWND, wp: WPARAM) -> LRESULT {
 pub(super) fn confirm_delete(hwnd: HWND, wp: WPARAM) -> LRESULT {
     let serial = wp.0 as u64;
     let pending = with_app(|a| {
-        if a.pane.edit.dialog_open {
+        if a.win.services.edit.dialog_open {
             return None;
         }
-        let texts = a
-            .pane
+        let confirm = a
+            .win
+            .services
             .edit
             .confirm
             .as_ref()
-            .filter(|c| c.serial == serial)?
-            .texts
-            .clone();
-        a.pane.edit.dialog_open = true;
-        Some(texts)
+            .filter(|c| c.serial == serial)?;
+        let (texts, pane) = (confirm.texts.clone(), confirm.target.pane);
+        a.win.services.edit.dialog_open = true;
+        Some((texts, pane))
     })
     .flatten();
-    let Some(texts) = pending else {
+    let Some((texts, pane)) = pending else {
         return LRESULT(0);
     };
     let ok = task_dialog(hwnd, &texts).unwrap_or_else(|| message_box(hwnd, &texts));
-    with_app(|a| a.with_pane(|p, ctx| p.delete_confirmed(ctx, serial, ok)));
+    // The captured pane decides (M5.1); a pane closed meanwhile drops the delete.
+    with_app(|a| {
+        if a.with_pane_id(pane, |p, ctx| p.delete_confirmed(ctx, serial, ok))
+            .is_none()
+        {
+            a.win.services.edit.dialog_open = false;
+            a.win.services.edit.confirm = None;
+        }
+    });
     LRESULT(0)
 }
 

@@ -168,6 +168,10 @@ fn run_window(
         };
         record(&diag, "software_ready", &[]);
         let window_slot = load.wake.window.clone();
+        // The first pane's id is named on its loader wake before the window slot is
+        // published, so every folder result posted afterwards carries it.
+        let first_pane = crate::workspace::PaneId::next();
+        load.wake.set_pane(first_pane);
         window_slot.store(hwnd.0 as isize, Ordering::Release);
         let geometry = geometry(hwnd);
         let ui = Demo::new((geometry.width, geometry.height), g.dpi() as u32);
@@ -179,12 +183,21 @@ fn run_window(
             diag: diag.clone(),
             geometry,
             ui,
-            pane: Pane::new(
-                cli,
-                &settings,
-                load,
-                window_slot.clone(),
-                paths.action_log(),
+            win: WindowState::new(
+                crate::pane::Services::new(
+                    cli,
+                    &settings,
+                    &load.path,
+                    window_slot.clone(),
+                    paths.action_log(),
+                ),
+                crate::pane::PaneState::new(
+                    first_pane,
+                    cli.view,
+                    &settings,
+                    load,
+                    window_slot.clone(),
+                ),
             ),
             text: None,
             edit: None,
@@ -229,7 +242,7 @@ fn run_window(
         #[cfg(not(feature = "release"))]
         if let Some(count) = cli.test_hook.as_ref().and_then(|h| h.bin_fake) {
             // Entered by the test-hook timer once the startup path settled.
-            app.pane.bin.factory = Some(crate::pane::recycle_view::fake_factory(count));
+            app.win.active_mut().bin.factory = Some(crate::pane::recycle_view::fake_factory(count));
         }
         // Clear the coalescing flag before draining: this also receives results
         // sent before HWND publication, when the callback could not post a wake.

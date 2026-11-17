@@ -21,23 +21,23 @@ fn input_target(
     }
 }
 
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn prepare_navigation(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(text) = &*ctx.text {
-            if let Err(e) = self.address.prepare_location(
+            if let Err(e) = self.s.address.prepare_location(
                 text,
-                &self.navigation.current,
+                &self.s.navigation.current,
                 ctx.ui,
                 ctx.first_frame,
                 browse::strings(),
-                self.location,
+                self.s.location,
             ) {
                 error(ctx.diag, &format!("navigation text: {e}"));
             }
         }
     }
     pub(crate) fn hide_tooltip(&mut self, ctx: &mut PaneContext<'_>) {
-        self.address.tooltip_visible = false;
+        self.s.address.tooltip_visible = false;
         // SAFETY: own one-shot timer, no retained callback or synchronous dispatch.
         platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);
     }
@@ -59,6 +59,7 @@ impl Pane {
         let scale = ctx.g.dpi() / 96.0;
         let hovered = if hit == Some(ctx.ui.path) && ctx.ui.input.focused != Some(ctx.ui.path) {
             match self
+                .s
                 .address
                 .hit(point.x as f32 / scale, point.y as f32 / scale)
             {
@@ -68,13 +69,13 @@ impl Pane {
         } else {
             None
         };
-        if self.address.hovered != hovered {
-            self.address.hovered = hovered;
+        if self.s.address.hovered != hovered {
+            self.s.address.hovered = hovered;
             *ctx.dirty = true;
         }
     }
     pub(crate) fn navigate_input(&mut self, ctx: &mut PaneContext<'_>, input: &str) -> bool {
-        match input_target(input, &self.navigation.current) {
+        match input_target(input, &self.s.navigation.current) {
             Ok(InputTarget::Special(location)) => {
                 self.enter_special(ctx, location);
                 true
@@ -84,7 +85,7 @@ impl Pane {
                 true
             }
             Err(e) => {
-                self.shell.message = Some(browse::strings().folder_failed(input, &e.to_string()));
+                self.w.shell.message = Some(browse::strings().folder_failed(input, &e.to_string()));
                 *ctx.dirty = true;
                 false
             }
@@ -102,19 +103,19 @@ impl Pane {
         self.close_action_log(ctx);
         self.leave_special(ctx);
         self.cancel_miller_open(ctx);
-        if !self.navigation.begin(path.clone(), child) {
+        if !self.s.navigation.begin(path.clone(), child) {
             return;
         }
-        self.miller.open = None;
+        self.s.miller.open = None;
         self.load_requested(ctx, path, false);
     }
     pub(crate) fn history_step(&mut self, ctx: &mut PaneContext<'_>, kind: NavigationKind) {
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         self.cancel_miller_open(ctx);
-        if self.navigation.step(kind) {
-            self.miller.open = None;
-            if let Some(path) = self.navigation.loading.clone() {
+        if self.s.navigation.step(kind) {
+            self.s.miller.open = None;
+            if let Some(path) = self.s.navigation.loading.clone() {
                 self.load_requested(ctx, path, false);
             }
         }
@@ -131,18 +132,19 @@ impl Pane {
         self.request_refresh(ctx, true);
     }
     pub(crate) fn request_refresh(&mut self, ctx: &mut PaneContext<'_>, explicit: bool) {
-        if self.model.listing.is_none() && !self.model.load_error {
+        if self.s.model.listing.is_none() && !self.s.model.load_error {
             return;
         }
         if explicit && self.in_miller() {
-            self.views.miller.invalidate_columns();
-            self.miller.work.invalidate_counts();
+            self.s.views.miller.invalidate_columns();
+            self.s.miller.work.invalidate_counts();
         }
         self.cancel_miller_open(ctx);
-        self.miller.open = None;
-        self.watch.pending = false;
-        let path = self.navigation.current.clone();
-        self.navigation
+        self.s.miller.open = None;
+        self.s.watch.pending = false;
+        let path = self.s.navigation.current.clone();
+        self.s
+            .navigation
             .request(path.clone(), NavigationKind::Refresh, None);
         record(
             ctx.diag,
@@ -157,25 +159,26 @@ impl Pane {
         path: PathBuf,
         force_refresh: bool,
     ) {
-        if self.navigation.pending_kind() != Some(NavigationKind::Refresh) {
+        if self.s.navigation.pending_kind() != Some(NavigationKind::Refresh) {
             self.stop_watch(ctx, false);
-            self.watch.abandoned = None;
-            self.model.typeahead.clear();
-            self.model.icons.new_listing();
+            self.s.watch.abandoned = None;
+            self.s.model.typeahead.clear();
+            self.s.model.icons.new_listing();
         }
         self.start_loading(ctx);
-        self.load.fallback = None;
+        self.s.load.fallback = None;
         let options = LoadOptions {
             show_hidden: true,
-            sort: self.model.order,
+            sort: self.s.model.order,
         };
         match self
+            .s
             .load
             .loader
             .request(path.clone(), options, force_refresh)
         {
             Ok(ticket) => {
-                self.load.generation = ticket.generation;
+                self.s.load.generation = ticket.generation;
                 record(
                     ctx.diag,
                     "folder_load_requested",
@@ -186,7 +189,7 @@ impl Pane {
                 }
             }
             Err(e) => {
-                self.load.generation = 0;
+                self.s.load.generation = 0;
                 self.accept_error(ctx, path, oriel_fs::FsError::from_win32(1, false));
                 error(ctx.diag, &format!("folder request: {e}"));
                 *ctx.dirty = true;
@@ -196,8 +199,8 @@ impl Pane {
     }
     /// Saves the outgoing history entry's focus and scroll (active view's axis).
     fn save_view_state(&mut self) {
-        let scroll = self.views.active().scroll();
-        self.navigation.save_view(self.model.view_state(scroll));
+        let scroll = self.s.views.active().scroll();
+        self.s.navigation.save_view(self.s.model.view_state(scroll));
     }
     pub(crate) fn accept_listing(
         &mut self,
@@ -206,30 +209,31 @@ impl Pane {
         listing: Arc<FolderListing>,
         from_cache: bool,
     ) {
-        if self.navigation.pending_kind() != Some(NavigationKind::Refresh) {
+        if self.s.navigation.pending_kind() != Some(NavigationKind::Refresh) {
             self.save_view_state();
         }
-        let old_parent = self.navigation.current.clone();
-        let Some(commit) = self.navigation.commit(path.clone()) else {
+        let old_parent = self.s.navigation.current.clone();
+        let Some(commit) = self.s.navigation.commit(path.clone()) else {
             return;
         };
-        self.shell.message = None;
+        self.w.shell.message = None;
         self.finish_loading(ctx);
         let miller = self.in_miller();
         if miller {
             self.finish_marquee(ctx);
         }
-        let opening = self.miller.open.take();
+        let opening = self.s.miller.open.take();
         if miller && commit.kind != NavigationKind::Refresh {
-            self.views
+            self.s
+                .views
                 .miller
-                .take_current_model(&old_parent, &mut self.model);
+                .take_current_model(&old_parent, &mut self.s.model);
         }
         let downloads = super::known::downloads();
-        self.model.root = path.clone();
-        if commit.kind == NavigationKind::Refresh && self.model.listing.is_some() {
-            self.model.set_downloads(&path, downloads);
-            let report = self.model.sync_listing(listing, &old_parent, &path);
+        self.s.model.root = path.clone();
+        if commit.kind == NavigationKind::Refresh && self.s.model.listing.is_some() {
+            self.s.model.set_downloads(&path, downloads);
+            let report = self.s.model.sync_listing(listing, &old_parent, &path);
             // Expanded folders stay expanded and reload (03 §9).
             self.reload_tree(ctx);
             record(
@@ -240,69 +244,74 @@ impl Pane {
                     ("added", &report.added.to_string()),
                     ("removed", &report.removed.to_string()),
                     ("renamed", &report.renamed.to_string()),
-                    ("selected", &self.model.selection.selected.len().to_string()),
+                    (
+                        "selected",
+                        &self.s.model.selection.selected.len().to_string(),
+                    ),
                 ],
             );
         } else {
             self.request_disk(ctx, path.clone());
-            self.sizes.cancel();
-            self.model.mark_downloads(&path, downloads);
-            self.model.set_listing(listing);
+            self.s.sizes.cancel();
+            self.s.model.mark_downloads(&path, downloads);
+            self.s.model.set_listing(listing);
             self.reset_tree(ctx);
-            let up = self.navigation.can_up();
-            self.views.list.set_up(&self.model, up);
+            let up = self.s.navigation.can_up();
+            self.s.views.list.set_up(&self.s.model, up);
             if miller {
                 self.show_miller_path(
                     opening.as_ref().map(|o| o.parent.as_path()),
                     opening.as_ref().is_none_or(|o| o.focus_child),
                     opening.as_ref().is_some_and(|o| o.keep_suffix),
                 );
-                if self.views.miller.animating() {
+                if self.s.views.miller.animating() {
                     platform::set_timer(ctx.hwnd, browse::TIMER_SCROLL, 10);
                 }
             }
             if matches!(commit.kind, NavigationKind::Back | NavigationKind::Forward) {
-                let scroll = if self.model.restore_focus(&commit.view) {
+                let scroll = if self.s.model.restore_focus(&commit.view) {
                     commit.view.scroll_y
                 } else {
                     0.0
                 };
-                let model = &self.model;
-                self.views.active_mut().set_scroll(model, scroll);
+                let model = &self.s.model;
+                self.s.views.active_mut().set_scroll(model, scroll);
             }
         }
         if miller && commit.kind == NavigationKind::Refresh {
-            self.views.miller.mark_current_loaded();
+            self.s.views.miller.mark_current_loaded();
             if self
+                .s
                 .views
                 .miller
-                .path(self.views.miller.current_index())
+                .path(self.s.views.miller.current_index())
                 .is_none_or(|p| {
                     crate::pane::navigation::key(p) != crate::pane::navigation::key(&path)
                 })
             {
                 self.show_miller_path(None, true, false);
             }
-            self.views.miller.clear_current_counts();
-            self.views.miller.refresh_path(&self.model);
+            self.s.views.miller.clear_current_counts();
+            self.s.views.miller.refresh_path(&self.s.model);
         }
         if commit.kind != NavigationKind::Refresh {
-            self.list_utf16 = Default::default();
+            self.w.list_utf16 = Default::default();
         }
         self.nav_accepted(ctx, from_cache);
         #[cfg(not(feature = "release"))]
         self.apply_test_hook(ctx);
         if let Some(child) = commit.child {
-            if let Some(listing) = &self.model.listing {
+            if let Some(listing) = &self.s.model.listing {
                 if let Some(id) = crate::pane::navigation::parent_focus_child(
                     listing,
-                    &self.model.indices,
+                    &self.s.model.indices,
                     &child,
                 ) {
-                    self.model
+                    self.s
+                        .model
                         .selection
-                        .click(&self.model.indices, id, false, false);
-                    self.views.active_mut().selection_changed();
+                        .click(&self.s.model.indices, id, false, false);
+                    self.s.views.active_mut().selection_changed();
                     self.ensure_focus_visible();
                 }
             }
@@ -311,17 +320,17 @@ impl Pane {
             ctx.diag,
             "list_data_ready",
             &[
-                ("entries", &self.model.indices.len().to_string()),
-                ("generation", &self.load.generation.to_string()),
+                ("entries", &self.s.model.indices.len().to_string()),
+                ("generation", &self.s.load.generation.to_string()),
             ],
         );
         *ctx.dirty = true;
         self.sync_navigation_buttons(ctx);
         self.post_path_display(ctx);
-        if self.first_list_frame {
+        if self.w.first_list_frame {
             self.schedule_watch(ctx);
         }
-        if std::mem::take(&mut self.watch.pending) {
+        if std::mem::take(&mut self.s.watch.pending) {
             self.request_refresh(ctx, false);
         }
     }
@@ -331,32 +340,33 @@ impl Pane {
         path: PathBuf,
         e: oriel_fs::FsError,
     ) {
-        if self.navigation.pending_kind() != Some(NavigationKind::Refresh) {
+        if self.s.navigation.pending_kind() != Some(NavigationKind::Refresh) {
             self.save_view_state();
         }
-        let old_path = self.navigation.current.clone();
+        let old_path = self.s.navigation.current.clone();
         self.finish_marquee(ctx);
-        if self.navigation.commit(path).is_none() {
+        if self.s.navigation.commit(path).is_none() {
             return;
         }
         self.finish_loading(ctx);
         self.stop_watch(ctx, false);
-        self.shell.message = None;
-        self.shell.disk = None;
-        let opening = self.miller.open.take();
+        self.w.shell.message = None;
+        self.w.shell.disk = None;
+        let opening = self.s.miller.open.take();
         if self.in_miller() {
-            self.views
+            self.s
+                .views
                 .miller
-                .take_current_model(&old_path, &mut self.model);
+                .take_current_model(&old_path, &mut self.s.model);
         }
-        self.model.set_folder_error(e.kind);
+        self.s.model.set_folder_error(e.kind);
         if self.in_miller() {
             self.show_miller_path(
                 opening.as_ref().map(|o| o.parent.as_path()),
                 opening.as_ref().is_none_or(|o| o.focus_child),
                 false,
             );
-            if self.views.miller.animating() {
+            if self.s.views.miller.animating() {
                 platform::set_timer(ctx.hwnd, browse::TIMER_SCROLL, 10);
             }
         }
@@ -373,27 +383,28 @@ impl Pane {
         self.nav_failed(ctx);
     }
     fn start_loading(&mut self, ctx: &mut PaneContext<'_>) {
-        self.loading.request(
-            self.navigation
+        self.s.loading.request(
+            self.s
+                .navigation
                 .pending_kind()
                 .unwrap_or(NavigationKind::New),
-            self.model.listing.is_some(),
+            self.s.model.listing.is_some(),
             self.now_ms(ctx),
         );
-        if std::mem::take(&mut self.model.panel.loading) {
+        if std::mem::take(&mut self.s.model.panel.loading) {
             ctx.changed(true);
         }
         // SAFETY: own deadline timer; refresh of a shown listing cancels it so
         // rows stay visible and interactive, including after supersession.
-        if self.loading.waiting() {
+        if self.s.loading.waiting() {
             platform::set_timer(ctx.hwnd, TIMER_LOADING, 150);
         } else {
             platform::kill_timer(ctx.hwnd, TIMER_LOADING);
         }
     }
     pub(crate) fn finish_loading(&mut self, ctx: &mut PaneContext<'_>) {
-        self.loading.finish();
-        self.model.panel.loading = false;
+        self.s.loading.finish();
+        self.s.model.panel.loading = false;
         // SAFETY: own animation/deadline timer only; no synchronous callbacks.
         platform::kill_timer(ctx.hwnd, TIMER_LOADING);
     }
@@ -403,12 +414,12 @@ impl Pane {
             .map_or(0, |d| d.clock.elapsed().as_millis() as u64)
     }
     pub(crate) fn loading_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        if !self.loading.waiting() {
+        if !self.s.loading.waiting() {
             return;
         }
-        self.model.panel.loading = self.loading.visible(self.now_ms(ctx));
-        self.model.panel.phase = self.now_ms(ctx) as f32 * 0.006;
-        if self.model.panel.loading {
+        self.s.model.panel.loading = self.s.loading.visible(self.now_ms(ctx));
+        self.s.model.panel.phase = self.now_ms(ctx) as f32 * 0.006;
+        if self.s.model.panel.loading {
             // SAFETY: animation runs only while loading is actually displayed.
             platform::set_timer(ctx.hwnd, TIMER_LOADING, 20);
             ctx.changed(true);
@@ -417,10 +428,11 @@ impl Pane {
     /// The known folders resolved after the first listing: apply the Downloads
     /// rule to the folder on screen.
     pub(crate) fn known_folders_ready(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.model.listing.is_some()
+        if self.s.model.listing.is_some()
             && self
+                .s
                 .model
-                .set_downloads(&self.navigation.current, super::known::downloads())
+                .set_downloads(&self.s.navigation.current, super::known::downloads())
         {
             self.ensure_focus_visible();
             ctx.changed(true);
@@ -430,10 +442,11 @@ impl Pane {
         if id >= crate::pane::tree::BASE {
             // Inline tree row (03 §9): its own folder, not the current one.
             let target = self
+                .s
                 .model
                 .entry(id)
                 .map(|e| (e.is_dir(), e.name_string()))
-                .zip(self.model.path_of(id));
+                .zip(self.s.model.path_of(id));
             if let Some(((folder, name), path)) = target {
                 if folder {
                     self.request_folder(ctx, path, None);
@@ -445,6 +458,7 @@ impl Pane {
             return;
         }
         let target = self
+            .s
             .model
             .listing
             .as_ref()
@@ -453,7 +467,8 @@ impl Pane {
                 (
                     entry.is_dir(),
                     entry.name_string(),
-                    self.navigation
+                    self.s
+                        .navigation
                         .current
                         .join(std::ffi::OsString::from_wide(entry.name())),
                 )
@@ -469,20 +484,20 @@ impl Pane {
         }
     }
     pub(crate) fn navigate_parent(&mut self, ctx: &mut PaneContext<'_>) {
-        if let Some((parent, child)) = self.navigation.parent_target() {
+        if let Some((parent, child)) = self.s.navigation.parent_target() {
             self.request_folder(ctx, parent, Some(child));
         }
     }
     pub(crate) fn sync_navigation_buttons(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.location != special::Location::Folder {
+        if self.s.location != special::Location::Folder {
             ctx.ui.set_navigation(false, false, false, true);
             return;
         }
         ctx.ui.set_navigation(
-            self.navigation.can_back(),
-            self.navigation.can_forward(),
-            self.navigation.can_up(),
-            self.model.listing.is_some() || self.model.load_error,
+            self.s.navigation.can_back(),
+            self.s.navigation.can_forward(),
+            self.s.navigation.can_up(),
+            self.s.model.listing.is_some() || self.s.model.load_error,
         );
     }
     pub(crate) fn post_path_display(&self, ctx: &mut PaneContext<'_>) {

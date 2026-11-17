@@ -25,8 +25,9 @@ pub(super) fn pre_dispatch(msg: &MSG) -> bool {
     );
     let track = input
         && with_app(|a| {
-            if a.pane.rename.pending > 0 || a.pane.rename.editor.is_some() {
-                a.pane.rename.input_selection = Some(a.pane.rename_selection_snapshot());
+            if a.win.active().rename.pending > 0 || a.win.active().rename.editor.is_some() {
+                a.win.active_mut().rename.input_selection =
+                    Some(a.win.active_pane().rename_selection_snapshot());
                 true
             } else {
                 false
@@ -39,7 +40,7 @@ pub(super) fn pre_dispatch(msg: &MSG) -> bool {
                 a.with_pane(|p, ctx| p.clear_rename_error(ctx));
             });
             let outside = with_app(|a| {
-                a.pane.rename.editor.is_some()
+                a.win.active().rename.editor.is_some()
                     && a.rename_edit.as_ref().is_none_or(|e| e.hwnd != msg.hwnd)
             })
             .unwrap_or(false);
@@ -64,9 +65,10 @@ pub(super) fn pre_dispatch(msg: &MSG) -> bool {
 }
 pub(super) fn post_dispatch() {
     with_app(|a| {
-        if let Some(before) = a.pane.rename.input_selection.take() {
-            if before != a.pane.rename_selection_snapshot() {
-                a.pane.rename.interaction = a.pane.rename.interaction.wrapping_add(1);
+        if let Some(before) = a.win.active_mut().rename.input_selection.take() {
+            if before != a.win.active_pane().rename_selection_snapshot() {
+                a.win.active_mut().rename.interaction =
+                    a.win.active_mut().rename.interaction.wrapping_add(1);
             }
         }
     });
@@ -75,7 +77,8 @@ pub(super) fn post_dispatch() {
 pub(super) fn sync() -> LRESULT {
     let snapshot = with_app(|a| {
         let editor = a
-            .pane
+            .win
+            .active_mut()
             .rename
             .editor
             .as_mut()
@@ -101,9 +104,9 @@ pub(super) fn sync() -> LRESULT {
             a.hwnd,
             a.rename_edit.take(),
             editor,
-            a.pane.rename.restore_focus.take(),
+            a.win.active_mut().rename.restore_focus.take(),
             a.g.dpi() as u32,
-            a.pane.views.active().body(),
+            a.win.active_mut().views.active().body(),
             a.diag.clone(),
         )
     });
@@ -212,13 +215,13 @@ pub(super) fn sync() -> LRESULT {
 }
 
 pub(super) fn finish(cancel: bool, enter: bool) {
-    if !with_app(|a| a.pane.rename.editor.is_some()).unwrap_or(false) {
+    if !with_app(|a| a.win.active().rename.editor.is_some()).unwrap_or(false) {
         return;
     }
     let editor = with_app(|a| a.rename_edit.as_ref().map(|e| e.hwnd)).flatten();
     let text = editor.map(edit::text);
     with_app(|a| {
-        if let (Some(e), Some(text)) = (&mut a.pane.rename.editor, text) {
+        if let (Some(e), Some(text)) = (&mut a.win.active_mut().rename.editor, text) {
             e.text = text;
         }
         a.with_pane(|p, ctx| p.finish_rename(ctx, cancel, enter));
@@ -230,7 +233,8 @@ pub(super) fn cancel() {
 }
 pub(super) fn key(wp: WPARAM, lp: LPARAM) -> LRESULT {
     if !with_app(|a| {
-        a.pane
+        a.win
+            .active_mut()
             .rename
             .editor
             .as_ref()
@@ -261,7 +265,7 @@ pub(super) fn changed_text() -> LRESULT {
     if let Some(h) = editor {
         let text = edit::text(h);
         with_app(|a| {
-            if let Some(e) = &mut a.pane.rename.editor {
+            if let Some(e) = &mut a.win.active_mut().rename.editor {
                 e.text = text;
                 let _ = platform::post(a.hwnd, WM_RENAME_SYNC);
             }
@@ -269,8 +273,8 @@ pub(super) fn changed_text() -> LRESULT {
     }
     LRESULT(0)
 }
-pub(super) fn done() -> LRESULT {
-    with_app(|a| a.with_pane(|p, ctx| p.poll_rename(ctx)));
+pub(super) fn done(wp: WPARAM) -> LRESULT {
+    with_app(|a| a.with_wake(wp, |p, ctx| p.poll_rename(ctx)));
     LRESULT(0)
 }
 pub(super) fn action_log() -> LRESULT {
@@ -282,15 +286,15 @@ pub(super) fn quiet_tick() -> LRESULT {
     LRESULT(0)
 }
 pub(super) fn key_up(wp: WPARAM) -> LRESULT {
-    with_app(|a| a.pane.rename.enter.key_up(wp.0 as u16));
+    with_app(|a| a.win.active_mut().rename.enter.key_up(wp.0 as u16));
     LRESULT(0)
 }
 
 pub(super) fn intercept_key(wp: WPARAM) -> bool {
-    if with_app(|a| a.pane.rename.enter.key_down(wp.0 as u16)).unwrap_or(false) {
+    if with_app(|a| a.win.active_mut().rename.enter.key_down(wp.0 as u16)).unwrap_or(false) {
         return true;
     }
-    if !with_app(|a| a.pane.rename.editor.is_some()).unwrap_or(false) {
+    if !with_app(|a| a.win.active().rename.editor.is_some()).unwrap_or(false) {
         return false;
     }
     // SAFETY: read-only modifier state. Alt+F4 keeps native window-close semantics.
@@ -335,7 +339,7 @@ unsafe extern "system" fn subclass(
             match wp.0 {
                 13 | 27 | 9 | 0x71 => {
                     if wp.0 == 13 {
-                        with_app(|a| a.pane.rename.enter.committed());
+                        with_app(|a| a.win.active_mut().rename.enter.committed());
                     }
                     post(wp.0);
                     return LRESULT(0);

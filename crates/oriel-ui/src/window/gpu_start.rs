@@ -16,7 +16,7 @@ impl App {
         }
         self.gpu_waiting = true;
         let delay = gpu_delay(
-            self.pane.first_list_frame,
+            self.win.services.first_list_frame,
             self.first_frame_at
                 .map_or(std::time::Duration::ZERO, |t| t.elapsed()),
         );
@@ -72,7 +72,7 @@ impl App {
         }
         if self.exit_after_first_frame
             && auto_exit_ready(
-                self.pane.first_list_frame,
+                self.win.services.first_list_frame,
                 self.first_gpu_frame,
                 self.gpu_finished && !self.g.is_gpu(),
             )

@@ -23,7 +23,11 @@ impl App {
         let dpi = self.g.dpi();
         let display_list = self.ui.display_list();
         let prep_cpu = frame_started.elapsed();
-        let pane = &self.pane;
+        let pane = Pane {
+            s: self.win.panes.active_mut(),
+            w: &mut self.win.services,
+        };
+        let pane = &pane;
         let ui = &self.ui;
         let client = [
             geometry.width as f32 * 96.0 / dpi,
@@ -45,7 +49,7 @@ impl App {
                 if self.g.is_gpu() {
                     self.recovery_pending = false;
                 }
-                if self.g.upload_deferred() && !self.pane.frame_driven() {
+                if self.g.upload_deferred() && !self.win.active_pane().frame_driven() {
                     // Icon uploads are capped per frame; finish them next frame
                     // (an active animation already schedules that frame).
                     invalidate(self.hwnd);
@@ -69,7 +73,7 @@ impl App {
                         cpu: prep_cpu + self.g.submission_cpu,
                         prepare: prepare_cpu,
                         draw: self.g.submission_cpu,
-                        layouts_created: self.pane.layouts_created(),
+                        layouts_created: self.win.active().views.active().layouts_created(),
                     },
                     frame_started,
                     presented,
@@ -146,13 +150,17 @@ impl App {
                 // Draw the software fallback once. Failed fallback remains suspended.
                 let dpi = self.g.dpi();
                 let display_list = self.ui.display_list();
+                let pane = Pane {
+                    s: self.win.panes.active_mut(),
+                    w: &mut self.win.services,
+                };
                 let fallback = self
                     .g
                     .draw(
                         |f| {
                             paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
                             f.display_list(&display_list);
-                            self.pane.draw_fallback(f, self.ui.input.active);
+                            pane.draw_fallback(f, self.ui.input.active);
                         },
                         false,
                     )

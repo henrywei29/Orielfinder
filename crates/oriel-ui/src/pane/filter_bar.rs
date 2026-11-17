@@ -47,24 +47,24 @@ impl FilterBar {
     }
 }
 
-impl Pane {
+impl Pane<'_> {
     /// The filter bar filters the Recycle Bin page instead of the folder model.
     pub(crate) fn in_bin(&self) -> bool {
-        self.location == super::special::Location::RecycleBin
+        self.s.location == super::special::Location::RecycleBin
     }
     /// Ctrl+Shift+F.
     pub(crate) fn toggle_filter_bar(&mut self, ctx: &mut PaneContext<'_>) {
         if self.in_miller() && !self.in_bin() {
-            self.shell.message = Some(self.model.strings.filter_unavailable().into());
+            self.w.shell.message = Some(self.s.model.strings.filter_unavailable().into());
             platform::set_timer(ctx.hwnd, TIMER_FILTER_NOTICE, NOTICE_MS);
             ctx.changed(true);
             return;
         }
-        if self.filter_bar.open {
+        if self.s.filter_bar.open {
             self.close_filter_bar(ctx);
         } else {
-            self.filter_bar.open = true;
-            self.filter_bar.focus = Some(true);
+            self.s.filter_bar.open = true;
+            self.s.filter_bar.focus = Some(true);
             record(ctx.diag, "filter_bar", &[("open", "true")]);
             self.layout(ctx);
             post_sync(ctx.hwnd);
@@ -73,19 +73,19 @@ impl Pane {
     }
     /// Esc in the EDIT, or leaving for Miller: close and clear the filter.
     pub(crate) fn close_filter_bar(&mut self, ctx: &mut PaneContext<'_>) {
-        if !self.filter_bar.open {
+        if !self.s.filter_bar.open {
             return;
         }
         platform::kill_timer(ctx.hwnd, TIMER_FILTER);
-        self.filter_bar.open = false;
-        self.filter_bar.rect = None;
+        self.s.filter_bar.open = false;
+        self.s.filter_bar.rect = None;
         if self.in_bin() {
-            self.recycle.set_filter("");
-        } else if self.model.set_filter("") {
+            self.s.recycle.set_filter("");
+        } else if self.s.model.set_filter("") {
             self.ensure_focus_visible();
         }
         record(ctx.diag, "filter_bar", &[("open", "false")]);
-        self.filter_bar.focus = Some(false);
+        self.s.filter_bar.focus = Some(false);
         self.layout(ctx);
         post_sync(ctx.hwnd);
         ctx.changed(true);
@@ -94,8 +94,8 @@ impl Pane {
     pub(crate) fn apply_filter_text(&mut self, ctx: &mut PaneContext<'_>, text: &str) {
         platform::kill_timer(ctx.hwnd, TIMER_FILTER);
         if self.in_bin() {
-            if self.filter_bar.open && self.recycle.set_filter(text) {
-                let s = self.recycle.status();
+            if self.s.filter_bar.open && self.s.recycle.set_filter(text) {
+                let s = self.s.recycle.status();
                 record(
                     ctx.diag,
                     "filter_applied",
@@ -108,17 +108,17 @@ impl Pane {
             }
             return;
         }
-        if !self.filter_bar.open || self.in_miller() {
+        if !self.s.filter_bar.open || self.in_miller() {
             return;
         }
-        if self.model.set_filter(text) {
+        if self.s.model.set_filter(text) {
             self.ensure_focus_visible();
             record(
                 ctx.diag,
                 "filter_applied",
                 &[
-                    ("visible", &self.model.indices.len().to_string()),
-                    ("total", &self.model.unfiltered.to_string()),
+                    ("visible", &self.s.model.indices.len().to_string()),
+                    ("total", &self.s.model.unfiltered.to_string()),
                 ],
             );
             ctx.changed(true);
@@ -126,16 +126,16 @@ impl Pane {
     }
     pub(crate) fn filter_notice_tick(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_FILTER_NOTICE);
-        if self.shell.message.as_deref() == Some(self.model.strings.filter_unavailable()) {
-            self.shell.message = None;
+        if self.w.shell.message.as_deref() == Some(self.s.model.strings.filter_unavailable()) {
+            self.w.shell.message = None;
             ctx.changed(true);
         }
     }
     /// Carves the bar off the top of the content rect (physical px) while open.
     pub(crate) fn filter_layout(&mut self, hwnd: HWND, rect: [f32; 4], scale: f32) -> [f32; 4] {
-        let (bar, content) = if !self.filter_bar.open
+        let (bar, content) = if !self.s.filter_bar.open
             || (self.in_miller() && !self.in_bin())
-            || self.log_page.open
+            || self.s.log_page.open
         {
             (None, rect)
         } else {
@@ -145,22 +145,27 @@ impl Pane {
                 [rect[0], bottom, rect[2], rect[3]],
             )
         };
-        if std::mem::replace(&mut self.filter_bar.rect, bar) != bar {
+        if std::mem::replace(&mut self.s.filter_bar.rect, bar) != bar {
             post_sync(hwnd);
         }
         content
     }
     pub(crate) fn prepare_filter_bar(&mut self, engine: &oriel_render::TextEngine) {
-        if self.filter_bar.rect.is_none() {
+        if self.s.filter_bar.rect.is_none() {
             return;
         }
         let text = if self.in_bin() {
-            let s = self.recycle.status();
+            let s = self.s.recycle.status();
             format!("{} / {}", s.visible, s.total)
         } else {
-            format!("{} / {}", self.model.indices.len(), self.model.unfiltered)
+            format!(
+                "{} / {}",
+                self.s.model.indices.len(),
+                self.s.model.unfiltered
+            )
         };
         if self
+            .s
             .filter_bar
             .count
             .as_ref()
@@ -176,18 +181,18 @@ impl Pane {
             TextStyle::Secondary,
             true,
         ) {
-            self.filter_bar.count = Some((text, layout));
+            self.s.filter_bar.count = Some((text, layout));
         }
     }
     pub(crate) fn draw_filter_bar(&self, frame: &Frame<'_>) {
-        let Some(r) = self.filter_bar.rect else {
+        let Some(r) = self.s.filter_bar.rect else {
             return;
         };
         let scale = frame.dpi_scale();
         let r = r.map(|v| v / scale);
         frame.fill(r, 0xF4F6F9);
         frame.line([r[0], r[3] - 0.5], [r[2], r[3] - 0.5], crate::theme::BORDER);
-        if let Some((_, count)) = &self.filter_bar.count {
+        if let Some((_, count)) = &self.s.filter_bar.count {
             frame.text_layout(
                 count,
                 [r[2] - COUNT_WIDTH, r[1], r[2] - 6.0, r[3]],

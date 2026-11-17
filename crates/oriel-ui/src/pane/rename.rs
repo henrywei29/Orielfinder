@@ -11,7 +11,7 @@ mod tests;
 mod worker;
 use crate::views::RenameBox;
 use oriel_render::TextLayout;
-use std::sync::{atomic::AtomicIsize, Arc};
+use std::sync::Arc;
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 // +19..22 belong to filter/tree/sizes; rename uses +23..26. Timer 15.
@@ -45,16 +45,15 @@ pub(crate) struct State {
     pub input_selection: Option<(PathBuf, Option<usize>, super::selection::Selection)>,
     pub editor: Option<Editor>,
     pub failure: Option<Failure>,
-    pub log: Option<Arc<oriel_ops::action_log::ActionLog>>,
     pub enter: EnterGuard,
     pub quiet: QuietWindow,
     pub restore_focus: Option<bool>,
     pub worker: worker::Worker,
-    pub log_path: PathBuf,
-    pub window: Arc<AtomicIsize>,
+    /// This pane's way back for rename-worker results (`WM_RENAME_DONE`).
+    pub(crate) window: crate::workspace::Wake,
 }
 impl State {
-    pub fn new(log_path: PathBuf, window: Arc<AtomicIsize>) -> Self {
+    pub(crate) fn new(window: crate::workspace::Wake) -> Self {
         Self {
             serial: 0,
             pending: 0,
@@ -62,12 +61,10 @@ impl State {
             input_selection: None,
             editor: None,
             failure: None,
-            log: None,
             enter: Default::default(),
             quiet: Default::default(),
             restore_focus: None,
             worker: Default::default(),
-            log_path,
             window,
         }
     }

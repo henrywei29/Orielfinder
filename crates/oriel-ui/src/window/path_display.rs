@@ -2,7 +2,8 @@ use super::*;
 pub(super) fn sync_path_display() {
     let snapshot = with_app(|a| {
         let text: Vec<_> = a
-            .pane
+            .win
+            .active_mut()
             .navigation
             .current
             .as_os_str()
@@ -14,7 +15,8 @@ pub(super) fn sync_path_display() {
             a.hwnd,
             a.listary_text,
             text,
-            a.pane
+            a.win
+                .active_mut()
                 .location
                 .mode()
                 .map(|mode| {
@@ -26,7 +28,7 @@ pub(super) fn sync_path_display() {
                 })
                 .unwrap_or_else(|| {
                     crate::details::breadcrumb::title(
-                        &a.pane.navigation.current,
+                        &a.win.active_mut().navigation.current,
                         CURRENT.display_name,
                     )
                 })

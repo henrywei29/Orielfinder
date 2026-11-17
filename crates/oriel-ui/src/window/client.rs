@@ -33,7 +33,7 @@ pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let (track, width) = with_app(|a| {
         a.with_pane(|p, ctx| {
             let track = p.mouse_move(ctx, point);
-            (track, p.views.miller.take_outer_resize())
+            (track, p.s.views.miller.take_outer_resize())
         })
     })
     .unwrap_or_default();
@@ -56,7 +56,7 @@ pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
         };
         if let Err(e) = tracked {
             with_app(|a| {
-                a.pane.tracking_failed();
+                a.win.active_pane().tracking_failed();
                 error(&a.diag, &format!("TrackMouseEvent: {e}"));
             });
         }
@@ -68,11 +68,11 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
     use crate::views::ViewMode::{Details, MillerColumns};
     if lp.0 as u16 != HTCLIENT as u16
         || !with_app(|a| {
-            !a.pane.log_page.open
-                && !a.pane.menu.is_open()
-                && match a.pane.location {
+            !a.win.active().log_page.open
+                && !a.win.active().menu.is_open()
+                && match a.win.active().location {
                     crate::pane::special::Location::Folder => {
-                        matches!(a.pane.views.mode, MillerColumns | Details)
+                        matches!(a.win.active().views.mode, MillerColumns | Details)
                     }
                     crate::pane::special::Location::RecycleBin => true,
                     crate::pane::special::Location::Home => false,
@@ -91,13 +91,16 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
     }
     let grip = with_app(|a| {
         let (x, y) = (p.x as f32, p.y as f32);
-        if a.pane.location == crate::pane::special::Location::RecycleBin {
+        if a.win.active().location == crate::pane::special::Location::RecycleBin {
             let scale = a.g.dpi().max(96.0) / 96.0;
-            a.pane.recycle.over_divider(x / scale, y / scale)
-        } else if a.pane.views.mode == Details {
-            a.pane.views.details.resize_cursor(x, y)
+            a.win
+                .active_mut()
+                .recycle
+                .over_divider(x / scale, y / scale)
+        } else if a.win.active().views.mode == Details {
+            a.win.active_mut().views.details.resize_cursor(x, y)
         } else {
-            a.pane.views.miller.grip_at([x, y]).is_some()
+            a.win.active_mut().views.miller.grip_at([x, y]).is_some()
         }
     })
     .unwrap_or(false);
@@ -215,8 +218,12 @@ pub(super) fn shell_menu_events(hwnd: HWND, msg: u32) -> LRESULT {
         match with_app(|a| a.with_pane(|p, ctx| p.poll_shellnew(ctx))) {
             Some(got) => {
                 if got && popup::is_open() {
-                    let data =
-                        with_app(|a| (a.pane.menus.new_entries(), a.pane.menus.icons.clone()));
+                    let data = with_app(|a| {
+                        (
+                            a.win.services.menus.new_entries(),
+                            a.win.services.menus.icons.clone(),
+                        )
+                    });
                     if let Some((Some(entries), icons)) = data {
                         popup::update_new(hwnd, &entries, &icons);
                     }

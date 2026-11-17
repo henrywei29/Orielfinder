@@ -91,7 +91,11 @@ pub(super) fn listary_reply(msg: u32) -> Option<LRESULT> {
         a.listary_messages.contains(&msg).then(|| {
             (
                 a.listary_text,
-                a.pane.current_path().to_string_lossy().into_owned(),
+                a.win
+                    .active_pane()
+                    .current_path()
+                    .to_string_lossy()
+                    .into_owned(),
             )
         })
     })

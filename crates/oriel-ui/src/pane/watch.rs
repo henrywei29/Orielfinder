@@ -23,12 +23,12 @@ pub(crate) struct Watch {
     rx: mpsc::Receiver<(u64, WatchEvent)>,
     posted: Arc<AtomicBool>,
     reaper: Option<mpsc::Sender<Reap>>,
-    window: Arc<AtomicIsize>,
+    window: crate::workspace::Wake,
     pub pending: bool,
     pub(crate) abandoned: Option<PathBuf>,
 }
 impl Watch {
-    pub fn new(window: Arc<AtomicIsize>) -> Self {
+    pub(crate) fn new(window: crate::workspace::Wake) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             current: None,
@@ -109,9 +109,8 @@ impl Watch {
         let window = self.window.clone();
         let watcher = Watcher::start(path, move |event| {
             if tx.send((serial, event)).is_ok() && !posted.swap(true, Ordering::AcqRel) {
-                let raw = window.load(Ordering::Acquire);
-                // SAFETY: payload-free wake to published window; no HWND owner on worker.
-                if raw == 0 || platform::post(HWND(raw as *mut _), WM_WATCH).is_err() {
+                // Payload-free wake naming this pane; no HWND owner on the worker.
+                if !window.post(WM_WATCH) {
                     posted.store(false, Ordering::Release);
                 }
             }
@@ -163,70 +162,71 @@ impl Drop for Watch {
         self.clear_extra();
     }
 }
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn watch_current(&self) -> Option<&Watcher> {
-        self.watch.current.as_ref()
+        self.s.watch.current.as_ref()
     }
     pub(crate) fn schedule_watch(&self, ctx: &mut PaneContext<'_>) {
         // SAFETY: defer construction until after first list presentation and APP borrow.
-        let _ = platform::post(ctx.hwnd, WM_START_WATCH);
+        let _ = platform::post_with(ctx.hwnd, WM_START_WATCH, self.s.id.wparam());
     }
     pub(crate) fn start_watch(&mut self, ctx: &mut PaneContext<'_>) {
-        if !self.first_list_frame
-            || self.navigation.loading.is_some()
-            || self.model.listing.is_none()
-            || !oriel_fs::is_local_drive_path(&self.navigation.current)
+        if !self.w.first_list_frame
+            || self.s.navigation.loading.is_some()
+            || self.s.model.listing.is_none()
+            || !oriel_fs::is_local_drive_path(&self.s.navigation.current)
         {
             return;
         }
         #[cfg(not(feature = "release"))]
-        if self.test_hook.as_ref().is_some_and(|h| h.no_watch) {
+        if self.w.test_hook.as_ref().is_some_and(|h| h.no_watch) {
             return;
         }
-        match self.watch.start(self.navigation.current.clone()) {
+        match self.s.watch.start(self.s.navigation.current.clone()) {
             Ok(true) => record(
                 ctx.diag,
                 "watcher_started",
-                &[("path", &self.navigation.current.to_string_lossy())],
+                &[("path", &self.s.navigation.current.to_string_lossy())],
             ),
             Err(e) => error(ctx.diag, &format!("watcher start: {e}")),
             _ => {}
         }
     }
     pub(super) fn sync_miller_watchers(&mut self, ctx: &PaneContext<'_>) {
-        if !self.first_list_frame || !self.in_miller() {
+        if !self.w.first_list_frame || !self.in_miller() {
             return;
         }
         #[cfg(not(feature = "release"))]
-        if self.test_hook.as_ref().is_some_and(|h| h.no_watch) {
+        if self.w.test_hook.as_ref().is_some_and(|h| h.no_watch) {
             return;
         }
-        if let Some(paths) = self.views.miller.changed_watch_paths() {
-            self.watch.sync_extra(paths, ctx.diag);
+        if let Some(paths) = self.s.views.miller.changed_watch_paths() {
+            self.s.watch.sync_extra(paths, ctx.diag);
         }
     }
 
     pub(super) fn clear_miller_watchers(&mut self) {
-        self.watch.clear_extra();
-        self.views.miller.reset_watch_paths();
+        self.s.watch.clear_extra();
+        self.s.views.miller.reset_watch_paths();
     }
 
     pub(crate) fn stop_watch(&mut self, ctx: &mut PaneContext<'_>, wait: bool) {
-        if self.watch.retire(wait) {
+        if self.s.watch.retire(wait) {
             record(ctx.diag, "watcher_stopped", &[]);
         }
     }
     pub(crate) fn poll_watch(&mut self, ctx: &mut PaneContext<'_>) {
-        self.watch.posted.store(false, Ordering::Release);
-        let events: Vec<_> = self.watch.rx.try_iter().collect();
+        self.s.watch.posted.store(false, Ordering::Release);
+        let events: Vec<_> = self.s.watch.rx.try_iter().collect();
         for (serial, event) in events {
             if matches!(event, WatchEvent::Changes(_) | WatchEvent::Reload)
                 && self.defer_rename_watch(ctx)
             {
                 continue;
             }
-            if serial != self.watch.serial {
+            if serial != self.s.watch.serial {
                 if let Some(path) = self
+                    .s
                     .watch
                     .extra
                     .iter()
@@ -236,13 +236,13 @@ impl Pane {
                     match event {
                         WatchEvent::Changes(_) | WatchEvent::Reload if !self.in_miller() => {
                             // An expanded inline-tree folder changed (03 §9).
-                            if self.model.tree.is_expanded(&path) {
+                            if self.s.model.tree.is_expanded(&path) {
                                 self.reload_tree_folder(ctx, path);
                             }
                         }
                         WatchEvent::Changes(_) | WatchEvent::Reload => {
-                            self.views.miller.refresh_column(&path);
-                            self.miller.work.invalidate_counts();
+                            self.s.views.miller.refresh_column(&path);
+                            self.s.miller.work.invalidate_counts();
                             // A child folder open as a later column may be gone
                             // (deleted / moved by another program).
                             self.prune_vanished_miller_columns(ctx, &[path]);
@@ -254,8 +254,8 @@ impl Pane {
                         } => {
                             error(ctx.diag, &format!("Miller watcher: {e}"));
                             if abandoned {
-                                self.watch.retire_extra(&path);
-                                self.watch.failed_extra.insert(path);
+                                self.s.watch.retire_extra(&path);
+                                self.s.watch.failed_extra.insert(path);
                             }
                         }
                         WatchEvent::Ready => {}
@@ -267,14 +267,15 @@ impl Pane {
                 WatchEvent::Ready => record(ctx.diag, "watcher_ready", &[]),
                 WatchEvent::Changes(_) | WatchEvent::Reload => {
                     if self
+                        .s
                         .navigation
                         .pending_kind()
                         .is_some_and(|k| k != crate::pane::navigation::NavigationKind::Refresh)
                     {
                         continue;
                     }
-                    if self.navigation.loading.is_some() {
-                        self.watch.pending = true;
+                    if self.s.navigation.loading.is_some() {
+                        self.s.watch.pending = true;
                     } else {
                         self.request_refresh(ctx, false);
                     }
@@ -286,7 +287,7 @@ impl Pane {
                     error(ctx.diag, &format!("watcher: {e}"));
                     if abandoned {
                         self.stop_watch(ctx, false);
-                        self.watch.abandoned = Some(self.navigation.current.clone());
+                        self.s.watch.abandoned = Some(self.s.navigation.current.clone());
                     }
                 }
             }
@@ -298,7 +299,7 @@ mod tests {
     use super::*;
     #[test]
     fn abandoned_folder_is_not_restarted_by_a_late_refresh() {
-        let mut watch = Watch::new(Arc::new(AtomicIsize::new(0)));
+        let mut watch = Watch::new(crate::workspace::test_wake());
         let path = PathBuf::from("C:\\abandoned");
         watch.abandoned = Some(path.clone());
         assert!(!watch.start(path).unwrap());

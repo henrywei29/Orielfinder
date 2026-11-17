@@ -331,7 +331,7 @@ pub(super) fn track(
         return (None, None);
     }
     #[cfg(not(feature = "release"))]
-    let pick = with_app(|a| a.pane.menus.test_pick.take()).flatten();
+    let pick = with_app(|a| a.win.services.menus.test_pick.take()).flatten();
     ACTIVE.with(|a| {
         *a.borrow_mut() = Some(Active {
             commands: builder.commands,

@@ -41,14 +41,14 @@ pub(crate) fn common_parent(t: &Target) -> Option<std::path::PathBuf> {
         .then_some(first)
 }
 
-impl Pane {
+impl Pane<'_> {
     /// F2 (`Command::Rename`): ≥ 2 selected items of the target → batch dialog in
     /// every view; otherwise the M3.6 inline editor (and its F2 selection cycle).
     pub(crate) fn rename_command(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.rename.editor.is_none()
-            && !self.menu.is_open()
-            && self.navigation.loading.is_none()
-            && self.ops.batch.is_none()
+        if self.s.rename.editor.is_none()
+            && !self.s.menu.is_open()
+            && self.s.navigation.loading.is_none()
+            && self.w.ops.batch.is_none()
         {
             if let Some(t) = self.file_target(ctx).filter(|t| t.items.len() >= 2) {
                 self.open_batch_rename(ctx, t);
@@ -59,26 +59,26 @@ impl Pane {
     }
     pub(crate) fn open_batch_rename(&mut self, ctx: &mut PaneContext<'_>, t: Target) {
         let Some(folder) = common_parent(&t) else {
-            let text = self.model.strings.batch_mixed_parents();
+            let text = self.s.model.strings.batch_mixed_parents();
             self.toast(ctx, text, toast::ToastKind::Info, None);
             return;
         };
         self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
         self.cancel_miller_open(ctx);
-        self.ops.batch_serial += 1;
-        let serial = self.ops.batch_serial;
+        self.w.ops.batch_serial += 1;
+        let serial = self.w.ops.batch_serial;
         let mut d = BatchDialog::new(serial, folder.clone(), t.items);
-        d.area = self.ops.client;
+        d.area = self.w.ops.client;
         record(
             ctx.diag,
             "batch_rename_open",
             &[("items", &d.items.len().to_string())],
         );
-        self.ops.batch = Some(d);
+        self.w.ops.batch = Some(d);
         // Exists check: every name of the folder (hidden ones too), off the UI thread.
-        let tx = self.ops.batch_names.0.clone();
-        let window = self.ops.window.clone();
+        let tx = self.w.ops.batch_names.0.clone();
+        let window = self.w.ops.window.clone();
         let spawned = std::thread::Builder::new()
             .name("batch-names".into())
             .spawn(move || {
@@ -100,7 +100,7 @@ impl Pane {
             });
         if let Err(e) = spawned {
             error(ctx.diag, &format!("batch names thread: {e}"));
-            if let Some(d) = &mut self.ops.batch {
+            if let Some(d) = &mut self.w.ops.batch {
                 d.set_folder_names(Default::default());
             }
         }
@@ -113,15 +113,15 @@ impl Pane {
     }
     /// `WM_APP+35`: the folder's names (stale serials are dropped).
     pub(crate) fn poll_batch_names(&mut self, ctx: &mut PaneContext<'_>) {
-        while let Ok((serial, names)) = self.ops.batch_names.1.try_recv() {
-            if let Some(d) = self.ops.batch.as_mut().filter(|d| d.serial == serial) {
+        while let Ok((serial, names)) = self.w.ops.batch_names.1.try_recv() {
+            if let Some(d) = self.w.ops.batch.as_mut().filter(|d| d.serial == serial) {
                 d.set_folder_names(names);
                 ctx.changed(true);
             }
         }
     }
     pub(crate) fn batch_key(&mut self, ctx: &mut PaneContext<'_>, key: Key) {
-        let Some(d) = &mut self.ops.batch else {
+        let Some(d) = &mut self.w.ops.batch else {
             return;
         };
         let outcome = d.key(key);
@@ -135,7 +135,7 @@ impl Pane {
     }
     /// EN_CHANGE of a field (read by the window layer).
     pub(crate) fn batch_text(&mut self, ctx: &mut PaneContext<'_>, field: Field, text: String) {
-        if let Some(d) = &mut self.ops.batch {
+        if let Some(d) = &mut self.w.ops.batch {
             if d.set_field(field, text) {
                 ctx.changed(true);
             }
@@ -143,7 +143,7 @@ impl Pane {
     }
     /// A field's EDIT took the focus (click), or lost it (numeric clean-up).
     pub(crate) fn batch_focus(&mut self, ctx: &mut PaneContext<'_>, field: Field, gained: bool) {
-        let Some(d) = &mut self.ops.batch else {
+        let Some(d) = &mut self.w.ops.batch else {
             return;
         };
         if gained {
@@ -158,7 +158,7 @@ impl Pane {
         ctx.changed(true);
     }
     pub(crate) fn batch_outcome(&mut self, ctx: &mut PaneContext<'_>, outcome: Outcome) {
-        let Some(d) = self.ops.batch.take() else {
+        let Some(d) = self.w.ops.batch.take() else {
             return;
         };
         if outcome == Outcome::Rename && d.can_rename() {
@@ -181,9 +181,10 @@ impl Pane {
             let generation = self.interaction_model().listing_generation;
             if let Some(job) = self.start_job(ctx, JobSpec::BatchRename { items }) {
                 // After success the batch stays selected (at the new names).
-                self.edit.after_job.insert(
+                self.w.edit.after_job.insert(
                     job,
                     PendingSelect {
+                        pane: self.s.id,
                         folder: d.folder.clone(),
                         want: Want::Paths {
                             select,
@@ -205,7 +206,7 @@ impl Pane {
 }
 
 #[cfg(not(feature = "release"))]
-impl Pane {
+impl Pane<'_> {
     /// Dev hook steps: `batchtab:N`, `batchset:FIELD=VALUE` (find, replace, prefix,
     /// suffix, pattern, start, step, digits, case=0|1, regex=0|1), `batchspin:FIELD,up|down`,
     /// `batchok`, `batchcancel`.
@@ -219,7 +220,7 @@ impl Pane {
             self.batch_outcome(ctx, o);
             return;
         }
-        let Some(d) = &mut self.ops.batch else {
+        let Some(d) = &mut self.w.ops.batch else {
             return;
         };
         let field = |name: &str| {
@@ -257,7 +258,7 @@ impl Pane {
             }
             _ => {}
         }
-        let d = self.ops.batch.as_ref();
+        let d = self.w.ops.batch.as_ref();
         if let Some(d) = d {
             record(
                 ctx.diag,
@@ -281,6 +282,7 @@ mod tests {
     use std::path::PathBuf;
     fn target(paths: &[&str]) -> Target {
         Target {
+            pane: crate::workspace::PaneId(1),
             mode: ViewMode::Details,
             column: None,
             folder: PathBuf::from(r"D:\f"),

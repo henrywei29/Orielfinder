@@ -79,7 +79,7 @@ impl Worker {
         job: Job,
         log: Arc<ActionLog>,
         strings: &'static crate::strings::Strings,
-        window: Arc<std::sync::atomic::AtomicIsize>,
+        window: crate::workspace::Wake,
     ) -> std::io::Result<()> {
         let (tx, active, finished) = (
             self.tx.clone(),
@@ -94,13 +94,7 @@ impl Worker {
                 let _ = tx.send(done);
                 active.fetch_sub(1, Ordering::AcqRel);
                 let _ = finished.send(());
-                let raw = window.load(Ordering::Acquire);
-                if raw != 0 {
-                    let _ = crate::window::platform::post(
-                        windows::Win32::Foundation::HWND(raw as *mut _),
-                        WM_RENAME_DONE,
-                    );
-                }
+                window.post(WM_RENAME_DONE);
             });
         if result.is_err() {
             self.active.fetch_sub(1, Ordering::AcqRel);
@@ -162,7 +156,7 @@ mod tests {
             },
             log.clone(),
             &crate::strings::EN,
-            Arc::new(AtomicIsize::new(0)),
+            crate::workspace::test_wake(),
         )
         .unwrap();
         assert!(w.shutdown(&log, Duration::from_secs(5)));
@@ -211,7 +205,7 @@ mod tests {
                 job,
                 log.clone(),
                 &crate::strings::EN,
-                Arc::new(AtomicIsize::new(0)),
+                crate::workspace::test_wake(),
             )
             .unwrap();
         let done = worker.rx.recv_timeout(Duration::from_secs(5)).unwrap();

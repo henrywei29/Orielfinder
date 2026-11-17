@@ -16,7 +16,7 @@ fn fixture() -> (FolderModel, RenameTarget) {
 #[test]
 fn commit_once_takes_editor_before_focus_loss_and_does_not_start_services() {
     let (_, target) = fixture();
-    let mut s = State::new(PathBuf::from("unused.json"), Arc::new(AtomicIsize::new(0)));
+    let mut s = State::new(crate::workspace::test_wake());
     s.editor = Some(Editor {
         serial: 1,
         target,
@@ -36,7 +36,10 @@ fn commit_once_takes_editor_before_focus_loss_and_does_not_start_services() {
     });
     assert!(s.take_editor().is_some());
     assert!(s.take_editor().is_none(), "focus loss cannot commit twice");
-    assert!(s.log.is_none());
+    assert!(
+        !s.window.post(0),
+        "an unpublished window never receives a wake"
+    );
     assert_eq!(s.worker.active.load(Ordering::Acquire), 0);
 }
 

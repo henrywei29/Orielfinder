@@ -8,20 +8,22 @@ use oriel_ops::{
 };
 use std::{sync::atomic::Ordering, time::Duration};
 
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn rename_selection_snapshot(
         &self,
     ) -> (PathBuf, Option<usize>, super::super::selection::Selection) {
         let m = self.interaction_model();
         (
             m.root.clone(),
-            self.in_miller().then_some(self.views.miller.active_index()),
+            self.in_miller()
+                .then_some(self.s.views.miller.active_index()),
             m.selection.clone(),
         )
     }
     fn rename_model(&self, t: &RenameTarget) -> Option<&FolderModel> {
         let m = if let Some(i) = t.column {
             if !self
+                .s
                 .views
                 .miller
                 .path(i)
@@ -29,15 +31,16 @@ impl Pane {
             {
                 return None;
             }
-            self.views.miller.model_at(&self.model, i)?
+            self.s.views.miller.model_at(&self.s.model, i)?
         } else {
-            &self.model
+            &self.s.model
         };
         same_folder(&m.root, &t.folder).then_some(m)
     }
     fn rename_model_mut(&mut self, t: &RenameTarget) -> Option<&mut FolderModel> {
         let m = if let Some(i) = t.column {
             if !self
+                .s
                 .views
                 .miller
                 .path(i)
@@ -45,48 +48,49 @@ impl Pane {
             {
                 return None;
             }
-            self.views.miller.model_at_mut(&mut self.model, i)?
+            self.s.views.miller.model_at_mut(&mut self.s.model, i)?
         } else {
-            &mut self.model
+            &mut self.s.model
         };
         same_folder(&m.root, &t.folder).then_some(m)
     }
     fn rename_geometry(&self, t: &RenameTarget) -> Option<RenameBox> {
-        if self.views.mode != t.mode
+        if self.s.views.mode != t.mode
             || t.column
-                .is_some_and(|i| self.views.miller.active_index() != i)
+                .is_some_and(|i| self.s.views.miller.active_index() != i)
         {
             return None;
         }
         let m = self.rename_model(t)?;
         let id = resolve_id(m, t)?;
-        self.views
+        self.s
+            .views
             .active()
-            .rename_box(if t.column.is_some() { &self.model } else { m }, id)
+            .rename_box(if t.column.is_some() { &self.s.model } else { m }, id)
     }
     pub(crate) fn begin_rename(&mut self, ctx: &mut PaneContext<'_>) {
-        if let Some(e) = &mut self.rename.editor {
+        if let Some(e) = &mut self.s.rename.editor {
             e.cycle += 1;
             e.select = true;
             let _ = platform::post(ctx.hwnd, WM_RENAME_SYNC);
             return;
         }
         if ctx.ui.input.focused != Some(ctx.ui.content)
-            || self.log_page.open
-            || self.menu.is_open()
-            || self.navigation.loading.is_some()
+            || self.s.log_page.open
+            || self.s.menu.is_open()
+            || self.s.navigation.loading.is_some()
         {
             return;
         }
-        let paths = self.views.miller.paths();
+        let paths = self.s.views.miller.paths();
         let miller = self
             .in_miller()
-            .then_some((self.views.miller.active_index(), paths.as_slice()));
+            .then_some((self.s.views.miller.active_index(), paths.as_slice()));
         let Some(t) = capture_target(
-            self.views.mode,
+            self.s.views.mode,
             miller,
             self.interaction_model(),
-            self.views.mode == ViewMode::List && self.views.list.up_focus,
+            self.s.views.mode == ViewMode::List && self.s.views.list.up_focus,
         ) else {
             return;
         };
@@ -102,16 +106,16 @@ impl Pane {
         let generation = m.listing_generation;
         self.ensure_focus_visible();
         if let Some(i) = t.column {
-            self.views.miller.reveal(&self.model, i);
+            self.s.views.miller.reveal(&self.s.model, i);
         }
         let Some(box_) = self.rename_geometry(&t) else {
             return;
         };
         let text = String::from_utf16_lossy(&t.original);
         record(ctx.diag, "rename_begin", &[("name", &text)]);
-        self.rename.serial = self.rename.serial.wrapping_add(1);
-        self.rename.editor = Some(Editor {
-            serial: self.rename.serial,
+        self.s.rename.serial = self.s.rename.serial.wrapping_add(1);
+        self.s.rename.editor = Some(Editor {
+            serial: self.s.rename.serial,
             target: t,
             generation,
             text,
@@ -124,13 +128,14 @@ impl Pane {
         let _ = platform::post(ctx.hwnd, WM_RENAME_SYNC);
         ctx.changed(true);
     }
-    /// The pane's action-log store, created on first use (rename or the log page).
+    /// The window's action-log store, created on first use (rename, file
+    /// operations or the log page); one per window so panes never race on the file.
     pub(crate) fn rename_log(&mut self) -> Arc<ActionLog> {
-        self.rename
-            .log
+        self.w
+            .action_log
             .get_or_insert_with(|| {
-                let window = self.rename.window.clone();
-                Arc::new(ActionLog::new(self.rename.log_path.clone(), move || {
+                let window = self.w.window.clone();
+                Arc::new(ActionLog::new(self.w.action_log_path.clone(), move || {
                     let raw = window.load(Ordering::Acquire);
                     if raw != 0 {
                         let _ = platform::post(
@@ -143,14 +148,14 @@ impl Pane {
             .clone()
     }
     pub(crate) fn finish_rename(&mut self, ctx: &mut PaneContext<'_>, cancel: bool, _enter: bool) {
-        let Some(e) = self.rename.take_editor() else {
+        let Some(e) = self.s.rename.take_editor() else {
             return;
         };
-        self.rename.restore_focus = Some(e.keyboard_cues);
+        self.s.rename.restore_focus = Some(e.keyboard_cues);
         ctx.ui.input.keyboard_cues = e.keyboard_cues;
         let _ = platform::post(ctx.hwnd, WM_RENAME_SYNC);
         let now = self.now_ms(ctx);
-        self.rename.quiet.begin(now);
+        self.s.rename.quiet.begin(now);
         platform::set_timer(ctx.hwnd, TIMER_RENAME_QUIET, 500);
         ctx.changed(true);
         if cancel {
@@ -175,7 +180,7 @@ impl Pane {
                 &e.target,
                 &name,
                 Err(&err),
-                self.model.strings,
+                self.s.model.strings,
             ));
             self.rename_failed(ctx, e.target, &name, &err);
             return;
@@ -186,40 +191,40 @@ impl Pane {
             .unwrap_or_default();
         // Cancel pre-rename refresh snapshots; the delayed watcher catch-up loads
         // fresh disk state. Never cancel an unrelated navigation's request.
-        if same_folder(&self.navigation.current, &e.target.folder)
-            && self.navigation.pending_kind() == Some(NavigationKind::Refresh)
+        if same_folder(&self.s.navigation.current, &e.target.folder)
+            && self.s.navigation.pending_kind() == Some(NavigationKind::Refresh)
         {
-            self.load.loader.cancel();
-            self.load.generation = 0;
-            self.navigation.fail();
+            self.s.load.loader.cancel();
+            self.s.load.generation = 0;
+            self.s.navigation.fail();
             self.finish_loading(ctx);
         }
-        self.tree_loads.reset();
-        self.miller.work.cancel();
+        self.s.tree_loads.reset();
+        self.s.miller.work.cancel();
         let fallback = e.target.clone();
         let job = worker::Job {
-            interaction: self.rename.interaction,
+            interaction: self.s.rename.interaction,
             target: e.target,
             name: name.clone(),
             generation: e.generation,
             selection,
         };
-        if let Err(err) = self.rename.worker.start(
+        if let Err(err) = self.s.rename.worker.start(
             job,
             log.clone(),
-            self.model.strings,
-            self.rename.window.clone(),
+            self.s.model.strings,
+            self.s.rename.window.clone(),
         ) {
             let err = RenameError::Other(err.raw_os_error().unwrap_or(1) as u32);
             log.append(worker::entry(
                 &fallback,
                 &name,
                 Err(&err),
-                self.model.strings,
+                self.s.model.strings,
             ));
             self.rename_failed(ctx, fallback, &name, &err);
         } else {
-            self.rename.pending += 1;
+            self.s.rename.pending += 1;
         }
     }
     fn rename_failed(
@@ -234,9 +239,9 @@ impl Pane {
             "rename_failed",
             &[("name", &String::from_utf16_lossy(&target.original))],
         );
-        let message = self.model.strings.rename_error(err, name);
-        self.shell.message = Some(message.clone());
-        self.rename.failure = Some(Failure {
+        let message = self.s.model.strings.rename_error(err, name);
+        self.w.shell.message = Some(message.clone());
+        self.s.rename.failure = Some(Failure {
             target,
             message,
             layout: None,
@@ -244,25 +249,25 @@ impl Pane {
         ctx.changed(true);
     }
     pub(crate) fn clear_rename_error(&mut self, ctx: &mut PaneContext<'_>) {
-        if let Some(f) = self.rename.failure.take() {
-            if self.shell.message.as_ref() == Some(&f.message) {
-                self.shell.message = None;
+        if let Some(f) = self.s.rename.failure.take() {
+            if self.w.shell.message.as_ref() == Some(&f.message) {
+                self.w.shell.message = None;
             }
             ctx.changed(true);
         }
     }
     pub(crate) fn poll_rename(&mut self, ctx: &mut PaneContext<'_>) {
-        let results: Vec<_> = self.rename.worker.rx.try_iter().collect();
+        let results: Vec<_> = self.s.rename.worker.rx.try_iter().collect();
         for done in results {
-            self.rename.pending = self.rename.pending.saturating_sub(1);
+            self.s.rename.pending = self.s.rename.pending.saturating_sub(1);
             let worker::Done { job, outcome } = done;
             let now = self.now_ms(ctx);
-            self.rename.quiet.begin(now);
+            self.s.rename.quiet.begin(now);
             platform::set_timer(ctx.hwnd, TIMER_RENAME_QUIET, 500);
             match outcome {
                 Ok(RenameOutcome::Renamed(record_)) => {
                     record(ctx.diag, "rename_done", &[("name", &job.name)]);
-                    let unchanged = self.rename.interaction == job.interaction;
+                    let unchanged = self.s.rename.interaction == job.interaction;
                     if let Some(m) = self.rename_model_mut(&job.target) {
                         apply_model(
                             m,
@@ -277,26 +282,27 @@ impl Pane {
                     // loader's existing invalidation cancels its pending request;
                     // re-issue that same navigation below, never another folder.
                     if let Some(parent) = record_.old_path.parent() {
-                        if let Err(e) = self.load.loader.invalidate(parent) {
+                        if let Err(e) = self.s.load.loader.invalidate(parent) {
                             error(ctx.diag, &format!("rename cache invalidation: {e}"));
                         }
                     }
                     if record_.is_dir {
-                        self.views.miller.relocate(
-                            &mut self.model,
+                        self.s.views.miller.relocate(
+                            &mut self.s.model,
                             &record_.old_path,
                             &record_.new_path,
                         );
-                        self.navigation
+                        self.s
+                            .navigation
                             .relocate(&record_.old_path, &record_.new_path);
                         if let Some(p) =
-                            relocate(&self.load.path, &record_.old_path, &record_.new_path)
+                            relocate(&self.s.load.path, &record_.old_path, &record_.new_path)
                         {
-                            self.load.path = p;
+                            self.s.load.path = p;
                         }
-                        self.miller.relocate(&record_.old_path, &record_.new_path);
-                        self.tree_loads.reset();
-                        self.miller.work.invalidate_counts();
+                        self.s.miller.relocate(&record_.old_path, &record_.new_path);
+                        self.s.tree_loads.reset();
+                        self.s.miller.work.invalidate_counts();
                         self.stop_watch(ctx, false);
                         self.clear_miller_watchers();
                         self.schedule_watch(ctx);
@@ -304,11 +310,11 @@ impl Pane {
                         self.sync_miller_watchers(ctx);
                         self.post_path_display(ctx);
                     }
-                    if let Some(p) = self.navigation.loading.clone() {
+                    if let Some(p) = self.s.navigation.loading.clone() {
                         self.load_requested(ctx, p, true);
                     }
-                    self.ops.history.push(Op::Rename(record_));
-                    self.views.active_mut().refresh(&self.model);
+                    self.w.ops.history.push(Op::Rename(record_));
+                    self.s.views.active_mut().refresh(&self.s.model);
                     self.rename_relayout(ctx);
                     ctx.changed(true);
                 }
@@ -321,19 +327,19 @@ impl Pane {
     /// Watcher notifications are held during an active operation and for 500 ms
     /// afterward. The one catch-up covers unrelated changes in the quiet window.
     pub(crate) fn defer_rename_watch(&mut self, ctx: &mut PaneContext<'_>) -> bool {
-        if self.rename.pending > 0 {
-            self.rename.quiet.mark_dirty();
+        if self.s.rename.pending > 0 {
+            self.s.rename.quiet.mark_dirty();
             return true;
         }
         let now = self.now_ms(ctx);
-        self.rename.quiet.defer(now)
+        self.s.rename.quiet.defer(now)
     }
     pub(crate) fn rename_quiet_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.rename.pending > 0 {
+        if self.s.rename.pending > 0 {
             return;
         }
         let now = self.now_ms(ctx);
-        let remaining = self.rename.quiet.remaining(now);
+        let remaining = self.s.rename.quiet.remaining(now);
         if remaining > 0 {
             platform::set_timer(
                 ctx.hwnd,
@@ -343,27 +349,27 @@ impl Pane {
             return;
         }
         platform::kill_timer(ctx.hwnd, TIMER_RENAME_QUIET);
-        if self.rename.quiet.finish(now) {
+        if self.s.rename.quiet.finish(now) {
             if self.in_miller() {
-                self.views.miller.invalidate_columns();
-                self.miller.work.invalidate_counts();
+                self.s.views.miller.invalidate_columns();
+                self.s.miller.work.invalidate_counts();
             }
-            if self.navigation.loading.is_none() {
+            if self.s.navigation.loading.is_none() {
                 self.request_refresh(ctx, false);
             } else {
-                self.watch.pending = true;
+                self.s.watch.pending = true;
             }
         }
     }
     pub(crate) fn rename_relayout(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(t) = self.rename.editor.as_ref().map(|e| e.target.clone()) else {
+        let Some(t) = self.s.rename.editor.as_ref().map(|e| e.target.clone()) else {
             return;
         };
         let Some(box_) = self.rename_geometry(&t) else {
             self.finish_rename(ctx, true, false);
             return;
         };
-        if let Some(e) = &mut self.rename.editor {
+        if let Some(e) = &mut self.s.rename.editor {
             if e.box_ != box_ {
                 e.box_ = box_;
                 let _ = platform::post(ctx.hwnd, WM_RENAME_SYNC);
@@ -372,10 +378,10 @@ impl Pane {
     }
     pub(crate) fn prepare_rename(&mut self, ctx: &mut PaneContext<'_>) {
         self.rename_relayout(ctx);
-        if let (Some(f), Some(engine)) = (&mut self.rename.failure, ctx.text.as_ref()) {
+        if let (Some(f), Some(engine)) = (&mut self.s.rename.failure, ctx.text.as_ref()) {
             if f.layout.is_none() {
                 let s = ctx.g.dpi() / 96.0;
-                let body = self.views.active().body();
+                let body = self.s.views.active().body();
                 // Same wrapped 12 DIP layout as the inline-tree error bubble
                 // (its metrics size the bubble; a centred style would not).
                 let width = ((body[2] - body[0]) / s - 32.0).clamp(1.0, 340.0);
@@ -393,14 +399,14 @@ impl Pane {
         }
     }
     pub(crate) fn draw_rename_error(&self, frame: &oriel_render::Frame<'_>) {
-        let Some(f) = &self.rename.failure else {
+        let Some(f) = &self.s.rename.failure else {
             return;
         };
         let (Some(box_), Some(text)) = (self.rename_geometry(&f.target), f.layout.as_ref()) else {
             return;
         };
         let s = frame.dpi_scale();
-        let bounds = self.views.active().body().map(|v| v / s);
+        let bounds = self.s.views.active().body().map(|v| v / s);
         let p = crate::views::tree::error_origin(
             [box_.rect[0] / s, box_.rect[3] / s],
             [text.width() + 16.0, text.height() + 12.0],
@@ -411,11 +417,15 @@ impl Pane {
         frame.unclip();
     }
     pub(crate) fn shutdown_rename(&mut self) {
-        self.rename.editor = None;
+        self.s.rename.editor = None;
         // One shared 100 ms opportunity for a committed rename and its log.
         // Timeout leaves detached workers owning their inputs; never join them.
-        if let Some(log) = &self.rename.log {
-            let _ = self.rename.worker.shutdown(log, Duration::from_millis(100));
+        if let Some(log) = &self.w.action_log {
+            let _ = self
+                .s
+                .rename
+                .worker
+                .shutdown(log, Duration::from_millis(100));
         }
     }
 }

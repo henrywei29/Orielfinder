@@ -6,10 +6,10 @@ use crate::command::{Command, KeyChord};
 use crate::window::{error, platform, record};
 use oriel_ops::action_log::LogEvent;
 
-impl Pane {
+impl Pane<'_> {
     /// View menu "Action Log" / `Command::OpenActionLog` (no default shortcut).
     pub(crate) fn open_action_log(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.log_page.open {
+        if self.s.log_page.open {
             return;
         }
         self.finish_rename(ctx, false, false);
@@ -17,8 +17,8 @@ impl Pane {
         self.finish_marquee(ctx);
         self.clear_home_hover(ctx);
         self.hide_tooltip(ctx);
-        self.menu.close();
-        self.log_page.show(today());
+        self.s.menu.close();
+        self.s.log_page.show(today());
         self.rename_log().request(ENTRY_LIMIT);
         let cues = ctx.ui.input.keyboard_cues;
         ctx.ui.input.focus(&ctx.ui.tree, Some(ctx.ui.content), cues);
@@ -29,16 +29,16 @@ impl Pane {
     }
     /// Esc / back / Backspace / navigation: the folder view underneath is unchanged.
     pub(crate) fn close_action_log(&mut self, ctx: &mut PaneContext<'_>) {
-        if !self.log_page.open {
+        if !self.s.log_page.open {
             return;
         }
-        self.log_page.close();
+        self.s.log_page.close();
         record(ctx.diag, "action_log_close", &[]);
         self.layout(ctx);
         ctx.changed(true);
     }
     fn reload_action_log(&mut self, ctx: &mut PaneContext<'_>) {
-        self.log_page.today = today();
+        self.s.log_page.today = today();
         self.rename_log().request(ENTRY_LIMIT);
         ctx.changed(true);
     }
@@ -49,7 +49,7 @@ impl Pane {
         ctx: &mut PaneContext<'_>,
         command: &Command,
     ) -> bool {
-        if !self.log_page.open {
+        if !self.s.log_page.open {
             return false;
         }
         match command {
@@ -77,7 +77,7 @@ impl Pane {
         if chord.ctrl || ctx.ui.input.focused != Some(ctx.ui.content) {
             return false;
         }
-        match self.log_page.key(chord.vk) {
+        match self.s.log_page.key(chord.vk) {
             KeyResult::Pass => return false,
             KeyResult::Close => self.close_action_log(ctx),
             KeyResult::Handled | KeyResult::Filtered => {}
@@ -88,57 +88,59 @@ impl Pane {
     }
     /// A press inside the page (DIP).
     pub(crate) fn log_page_press(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
-        match self.log_page.hit(x, y) {
+        match self.s.log_page.hit(x, y) {
             Some(Hit::Back) => self.close_action_log(ctx),
             Some(Hit::Clear) => {
                 let log = self.rename_log();
                 log.clear();
                 log.request(ENTRY_LIMIT);
-                self.log_page.clear_entries(today());
+                self.s.log_page.clear_entries(today());
                 record(ctx.diag, "action_log_clear", &[]);
             }
             Some(Hit::Filter(f)) => {
-                self.log_page.set_filter(f);
-                self.log_page.focus = Some(super::log_page::Focus::Filters);
+                self.s.log_page.set_filter(f);
+                self.s.log_page.focus = Some(super::log_page::Focus::Filters);
             }
             Some(Hit::Expand(row)) => {
-                self.log_page.toggle(row);
-                self.log_page.focus = Some(super::log_page::Focus::Entry(row));
+                self.s.log_page.toggle(row);
+                self.s.log_page.focus = Some(super::log_page::Focus::Entry(row));
             }
             Some(Hit::OpenFolder(row)) => {
-                if let Some(path) = self.log_page.open_target_of(row) {
+                if let Some(path) = self.s.log_page.open_target_of(row) {
                     // Navigates this pane (the legacy opened Windows Explorer).
                     self.close_action_log(ctx);
                     self.request_folder(ctx, path, None);
                 }
             }
-            Some(Hit::Entry(row)) => self.log_page.focus = Some(super::log_page::Focus::Entry(row)),
+            Some(Hit::Entry(row)) => {
+                self.s.log_page.focus = Some(super::log_page::Focus::Entry(row))
+            }
             None => {}
         }
         ctx.changed(true);
     }
     pub(crate) fn log_page_wheel(&mut self, ctx: &mut PaneContext<'_>, delta: i16) {
-        let moved = self.log_page.wheel(delta, platform::wheel_lines());
+        let moved = self.s.log_page.wheel(delta, platform::wheel_lines());
         ctx.changed(moved);
     }
     /// `WM_ACTION_LOG`: read results (entries newest first) and worker failures.
     pub(crate) fn poll_action_log(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(log) = self.rename.log.clone() else {
+        let Some(log) = self.w.action_log.clone() else {
             return;
         };
         for event in log.take_results() {
             match event {
                 LogEvent::Entries(entries) => {
-                    if self.log_page.open {
+                    if self.s.log_page.open {
                         let count = entries.len().to_string();
-                        self.log_page.set_entries(entries, today());
+                        self.s.log_page.set_entries(entries, today());
                         record(ctx.diag, "action_log_entries", &[("count", &count)]);
                     }
                 }
                 LogEvent::Failed(message) => {
                     error(ctx.diag, &message);
-                    if self.log_page.open && !self.log_page.loaded {
-                        self.log_page.set_failed();
+                    if self.s.log_page.open && !self.s.log_page.loaded {
+                        self.s.log_page.set_failed();
                     }
                 }
             }

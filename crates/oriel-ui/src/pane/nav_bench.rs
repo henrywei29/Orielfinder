@@ -81,13 +81,13 @@ pub fn stats(values: &[f64]) -> (f64, f64, f64) {
         values[n - 1],
     )
 }
-impl Pane {
+impl Pane<'_> {
     fn post_nav(&self, ctx: &mut PaneContext<'_>) {
         // SAFETY: one owned-window step, payload free, after the previous frame.
         let _ = platform::post(ctx.hwnd, WM_NAV);
     }
     pub(crate) fn nav_step(&mut self, ctx: &mut PaneContext<'_>) {
-        let next = self.nav_bench.as_mut().and_then(|b| {
+        let next = self.w.nav_bench.as_mut().and_then(|b| {
             if b.pending.is_none() {
                 b.steps.pop_front()
             } else {
@@ -100,7 +100,7 @@ impl Pane {
                 .diag
                 .try_borrow()
                 .map_or(Duration::ZERO, |d| d.clock.elapsed());
-            if let Some(b) = &mut self.nav_bench {
+            if let Some(b) = &mut self.w.nav_bench {
                 b.pending = Some(Sample {
                     step,
                     started,
@@ -108,8 +108,13 @@ impl Pane {
                 });
             }
             self.request_folder(ctx, path, None);
-        } else if self.nav_bench.as_ref().is_some_and(|b| b.pending.is_none()) {
-            if let Some(b) = self.nav_bench.take() {
+        } else if self
+            .w
+            .nav_bench
+            .as_ref()
+            .is_some_and(|b| b.pending.is_none())
+        {
+            if let Some(b) = self.w.nav_bench.take() {
                 for ((path, pass), samples) in b.samples {
                     let (median, p95, max) = stats(&samples);
                     record(
@@ -137,18 +142,18 @@ impl Pane {
             .diag
             .try_borrow()
             .map_or(Duration::ZERO, |d| d.clock.elapsed());
-        if let Some(sample) = self.nav_bench.as_mut().and_then(|b| b.pending.as_mut()) {
-            if sample.step.path == self.navigation.current {
+        if let Some(sample) = self.w.nav_bench.as_mut().and_then(|b| b.pending.as_mut()) {
+            if sample.step.path == self.s.navigation.current {
                 sample.data = Some((
                     (now.saturating_sub(sample.started)).as_secs_f64() * 1000.0,
                     from_cache,
-                    self.model.indices.len(),
+                    self.s.model.indices.len(),
                 ));
             }
         }
     }
     pub(crate) fn nav_failed(&mut self, ctx: &mut PaneContext<'_>) {
-        if let Some(b) = &mut self.nav_bench {
+        if let Some(b) = &mut self.w.nav_bench {
             // An unmeasured startup parent can be inaccessible while a requested
             // child is readable. Only an actual measured/alternate step fails a run.
             if !b.started && b.pending.is_none() {
@@ -164,10 +169,10 @@ impl Pane {
         }
     }
     pub(crate) fn nav_frame(&mut self, ctx: &mut PaneContext<'_>, presented: Duration) {
-        if !ctx.gpu_finished || !self.first_list_frame {
+        if !ctx.gpu_finished || !self.w.first_list_frame {
             return;
         }
-        let Some(b) = &mut self.nav_bench else {
+        let Some(b) = &mut self.w.nav_bench else {
             return;
         };
         if !b.started {
@@ -178,7 +183,7 @@ impl Pane {
         let ready = b
             .pending
             .as_ref()
-            .is_some_and(|p| p.data.is_some() && p.step.path == self.navigation.current);
+            .is_some_and(|p| p.data.is_some() && p.step.path == self.s.navigation.current);
         if !ready {
             return;
         }
@@ -209,6 +214,7 @@ impl Pane {
     #[cfg(not(feature = "release"))]
     pub(crate) fn apply_test_hook(&mut self, ctx: &mut PaneContext<'_>) {
         if self
+            .w
             .test_hook
             .as_mut()
             .is_some_and(|h| std::mem::take(&mut h.open_menu))
@@ -216,31 +222,34 @@ impl Pane {
             self.toggle_menu(ctx);
         }
         if self
+            .w
             .test_hook
             .as_mut()
             .is_some_and(|h| std::mem::take(&mut h.expand_all))
         {
             let folders: Vec<u32> = self
+                .s
                 .model
                 .indices
                 .iter()
                 .copied()
-                .filter(|&id| self.model.entry(id).is_some_and(oriel_fs::Entry::is_dir))
+                .filter(|&id| self.s.model.entry(id).is_some_and(oriel_fs::Entry::is_dir))
                 .collect();
             for id in folders {
                 self.toggle_tree(ctx, id);
             }
         }
-        if let Some(hook) = &mut self.test_hook {
+        if let Some(hook) = &mut self.w.test_hook {
             if let Some(name) = hook.select.take() {
                 let wide: Vec<_> = name.encode_utf16().collect();
-                if let Some(listing) = &self.model.listing {
+                if let Some(listing) = &self.s.model.listing {
                     if let Some(id) =
-                        crate::pane::navigation::focus_name(listing, &self.model.indices, &wide)
+                        crate::pane::navigation::focus_name(listing, &self.s.model.indices, &wide)
                     {
-                        self.model
+                        self.s
+                            .model
                             .selection
-                            .click(&self.model.indices, id, false, false);
+                            .click(&self.s.model.indices, id, false, false);
                     }
                 }
             }
@@ -253,10 +262,10 @@ impl Pane {
                 );
             }
         }
-        if self.test_hook.as_ref().is_some_and(|h| !h.ops.is_empty()) {
+        if self.w.test_hook.as_ref().is_some_and(|h| !h.ops.is_empty()) {
             platform::set_timer(ctx.hwnd, super::ops::TIMER_TEST_OPS, 1500);
         }
-        if self.test_hook.as_ref().is_some_and(|h| {
+        if self.w.test_hook.as_ref().is_some_and(|h| {
             h.rename || h.action_log || h.home || h.bin_fake.is_some() || h.bin_act.is_some()
         }) {
             // Dev smoke runs: act after startup focus / EDIT creation / the
@@ -265,13 +274,13 @@ impl Pane {
         }
     }
 }
-impl Pane {
+impl Pane<'_> {
     /// `--test-hook rename` / `action_log` timer: open the log page, or focus the
     /// list (the window may not be foreground in automated runs) and press F2.
     #[cfg(not(feature = "release"))]
     pub(crate) fn test_rename_tick(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, super::TIMER_TEST_RENAME);
-        let Some(hook) = self.test_hook.as_mut() else {
+        let Some(hook) = self.w.test_hook.as_mut() else {
             return;
         };
         let (rename, log, home, bin) = (

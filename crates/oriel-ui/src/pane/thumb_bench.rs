@@ -173,7 +173,7 @@ impl Run {
         Some(r)
     }
 }
-impl Pane {
+impl Pane<'_> {
     fn thumb_bench_meta(&self, ctx: &PaneContext<'_>) -> Meta {
         let client = ctx.ui.rects.get(ctx.ui.tree.root()).map_or([0, 0], |r| {
             [
@@ -183,8 +183,8 @@ impl Pane {
         });
         Meta {
             client,
-            view: self.views.mode.value(),
-            class: self.model.thumbs.class.pixels(),
+            view: self.s.views.mode.value(),
+            class: self.s.model.thumbs.class.pixels(),
         }
     }
     fn emit_thumb_bench(&mut self, ctx: &mut PaneContext<'_>, now: Duration, r: Record) {
@@ -213,7 +213,7 @@ impl Pane {
                 d.failure = Some("thumbnail UI benchmark timed out".into());
             }
         }
-        if self.thumb_bench.as_ref().is_some_and(Run::done) {
+        if self.w.thumb_bench.as_ref().is_some_and(Run::done) {
             platform::kill_timer(ctx.hwnd, TIMER_THUMB_BENCH);
             post_close(ctx.hwnd);
         }
@@ -223,27 +223,28 @@ impl Pane {
             .diag
             .try_borrow()
             .map_or(Duration::ZERO, |d| d.clock.elapsed());
-        let ready = self.thumbs.is_ready() && ctx.gpu_finished;
-        let action = self.thumb_bench.as_mut().and_then(|b| b.poll(now, ready));
+        let ready = self.w.thumbs.is_ready() && ctx.gpu_finished;
+        let action = self.w.thumb_bench.as_mut().and_then(|b| b.poll(now, ready));
         match action {
             Some(Action::Open) => {
-                if let Some(b) = &self.thumb_bench {
+                if let Some(b) = &self.w.thumb_bench {
                     self.request_folder(ctx, b.target.clone(), None);
                 }
             }
             Some(Action::Parent) => {
-                if let Some(b) = &self.thumb_bench {
+                if let Some(b) = &self.w.thumb_bench {
                     self.request_folder(ctx, b.parent.clone(), None);
                 }
             }
             Some(Action::Timeout) => {
                 let stats = self
+                    .s
                     .model
                     .thumbs
                     .visible_stats(|p| ctx.g.bitmap_cached(p))
                     .1;
                 let meta = self.thumb_bench_meta(ctx);
-                if let Some(b) = &mut self.thumb_bench {
+                if let Some(b) = &mut self.w.thumb_bench {
                     let r = b.timeout_record(now, stats, meta);
                     self.emit_thumb_bench(ctx, now, r);
                 }
@@ -253,7 +254,7 @@ impl Pane {
     }
     /// Only invoked after successful frame presentation, never from a drain.
     pub(crate) fn thumb_bench_frame(&mut self, ctx: &mut PaneContext<'_>, presented: Duration) {
-        let Some(b) = &mut self.thumb_bench else {
+        let Some(b) = &mut self.w.thumb_bench else {
             return;
         };
         if !b.armed {
@@ -267,22 +268,27 @@ impl Pane {
                 return;
             }
         }
-        if !self.first_list_frame || self.navigation.loading.is_some() {
+        if !self.w.first_list_frame || self.s.navigation.loading.is_some() {
             return;
         }
-        if self.navigation.current == b.parent && !self.model.load_error {
+        if self.s.navigation.current == b.parent && !self.s.model.load_error {
             b.parent_presented(presented);
         }
-        if self.navigation.current != b.target || self.model.load_error {
+        if self.s.navigation.current != b.target || self.s.model.load_error {
             return;
         }
-        let (ready, stats) = self.model.thumbs.visible_stats(|p| ctx.g.bitmap_cached(p));
+        let (ready, stats) = self
+            .s
+            .model
+            .thumbs
+            .visible_stats(|p| ctx.g.bitmap_cached(p));
         if !ready {
             return;
         }
         let meta = self.thumb_bench_meta(ctx);
-        let generation = self.model.thumbs.generation;
+        let generation = self.s.model.thumbs.generation;
         if let Some(r) = self
+            .w
             .thumb_bench
             .as_mut()
             .and_then(|b| b.presented(presented, generation, stats, meta))

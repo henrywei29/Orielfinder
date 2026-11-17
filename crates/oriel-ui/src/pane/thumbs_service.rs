@@ -15,6 +15,8 @@ pub(crate) struct Thumbs {
     scanned: Option<Arc<oriel_fs::FolderListing>>,
     batch_started: Option<(u64, Instant)>,
     ready: Option<u64>,
+    /// Drained results by requesting pane (generation tag), untagged.
+    inbox: crate::workspace::route::Inbox<ThumbResult>,
 }
 impl Thumbs {
     pub(crate) fn is_ready(&self) -> bool {
@@ -32,7 +34,42 @@ impl Thumbs {
             scanned: None,
             batch_started: None,
             ready: None,
+            inbox: Default::default(),
         }
+    }
+    /// Moves arrived results into the inbox by pane and returns this pane's
+    /// plus the window-wide ones (worker errors).
+    pub(crate) fn take_for(&mut self, pane: crate::workspace::PaneId) -> Vec<ThumbResult> {
+        use crate::workspace::{route::untag, PaneId};
+        while let Ok(result) = self.results.try_recv() {
+            match result {
+                ThumbResult::Thumb {
+                    generation,
+                    key,
+                    outcome,
+                    source,
+                    elapsed,
+                } => {
+                    let (owner, generation) = untag(generation);
+                    let r = ThumbResult::Thumb {
+                        generation,
+                        key,
+                        outcome,
+                        source,
+                        elapsed,
+                    };
+                    self.inbox.push(owner, r);
+                }
+                other => self.inbox.push(PaneId::WINDOW, other),
+            }
+        }
+        self.inbox.take_for(pane)
+    }
+    pub(crate) fn waiting(&self) -> Vec<crate::workspace::PaneId> {
+        self.inbox.waiting()
+    }
+    pub(crate) fn discard(&mut self, pane: crate::workspace::PaneId) {
+        self.inbox.discard(pane);
     }
     pub(crate) fn stop_service(&mut self) -> Option<ThumbnailService> {
         let service = self.service.take()?;
@@ -40,19 +77,19 @@ impl Thumbs {
         Some(service)
     }
 }
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn icon_area_dip(&self) -> f32 {
         use oriel_core::view_mode::ViewMode::*;
-        match self.views.mode {
+        match self.s.views.mode {
             IconMedium => 44.0,
             IconLarge => 84.0,
             IconExtraLarge => 204.0,
-            IconSmall => self.metrics.icon_font,
-            _ => crate::views::image::small_icon_dip(self.metrics),
+            IconSmall => self.s.metrics.icon_font,
+            _ => crate::views::image::small_icon_dip(self.s.metrics),
         }
     }
     pub(crate) fn start_thumbs(&mut self, ctx: &mut PaneContext<'_>, data: &Path) {
-        if self.thumbs.service.is_some()
+        if self.w.thumbs.service.is_some()
             || ctx.closing
             || ctx.settings.bool_value("showThumbnails") == Some(false)
         {
@@ -65,14 +102,14 @@ impl Pane {
             threads: count,
             ..ThumbConfig::new(Some(thumbs::default_cache_dir(data)))
         };
-        let poster = self.thumbs.poster.clone();
+        let poster = self.w.thumbs.poster.clone();
         match ThumbnailService::start(
             config,
-            self.thumbs.sender.clone(),
+            self.w.thumbs.sender.clone(),
             Arc::new(move || poster.post()),
         ) {
             Ok(service) => {
-                self.thumbs.service = Some(service);
+                self.w.thumbs.service = Some(service);
                 record(
                     ctx.diag,
                     "thumb_service_started",
@@ -88,27 +125,28 @@ impl Pane {
     }
     pub(crate) fn cleanup_thumbs(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_THUMBS_CLEANUP);
-        if let Some(service) = &self.thumbs.service {
+        if let Some(service) = &self.w.thumbs.service {
             let _ = service.cleanup_disk_cache();
         }
     }
     fn release_thumbs(&mut self, ctx: &PaneContext<'_>) {
         for pixels in self
+            .s
             .model
             .thumbs
             .take_released()
             .into_iter()
-            .chain(self.views.miller.released_thumbnails())
+            .chain(self.s.views.miller.released_thumbnails())
         {
             ctx.g.release_bitmap(&pixels);
         }
     }
     pub(crate) fn poll_thumbs(&mut self, ctx: &mut PaneContext<'_>) {
-        self.thumbs.poster.clear();
+        self.w.thumbs.poster.clear();
         let mut changed = false;
         // Aggregate at most one event per source per drain, never per item.
         let mut counts = std::collections::BTreeMap::<String, (usize, f64)>::new();
-        while let Ok(result) = self.thumbs.results.try_recv() {
+        for result in self.w.thumbs.take_for(self.s.id) {
             match result {
                 ThumbResult::Thumb {
                     generation,
@@ -117,8 +155,8 @@ impl Pane {
                     source,
                     elapsed,
                 } => {
-                    if self.views.miller.accept_thumbnail(
-                        &mut self.model,
+                    if self.s.views.miller.accept_thumbnail(
+                        &mut self.s.model,
                         generation,
                         key,
                         outcome,
@@ -152,17 +190,21 @@ impl Pane {
         }
     }
     pub(crate) fn prepare_thumbs(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(service) = &self.thumbs.service else {
+        let Some(service) = &self.w.thumbs.service else {
             self.release_thumbs(ctx);
             return;
         };
         let class =
             ThumbSize::for_pixels((self.icon_area_dip() * ctx.g.dpi() / 96.0).round() as u32);
-        self.model.thumbs.set_class(class);
-        let Some(listing) = &self.model.listing else {
-            self.thumbs.scanned = None;
-            if let Some(batch) = self.model.thumbs.plan(&[], 0..0, [0, 0], |_| None) {
-                service.request_batch(self.model.thumbs.generation, class, batch);
+        self.s.model.thumbs.set_class(class);
+        let Some(listing) = &self.s.model.listing else {
+            self.w.thumbs.scanned = None;
+            if let Some(batch) = self.s.model.thumbs.plan(&[], 0..0, [0, 0], |_| None) {
+                service.request_batch(
+                    crate::workspace::route::tag(self.s.id, self.s.model.thumbs.generation),
+                    class,
+                    batch,
+                );
             }
             self.release_thumbs(ctx);
             return;
@@ -170,12 +212,13 @@ impl Pane {
         // Diff-sync also resets the store's generation. Scan only once per
         // listing identity; pixel-class changes must not rescan a 25k folder.
         if !self
+            .w
             .thumbs
             .scanned
             .as_ref()
             .is_some_and(|old| Arc::ptr_eq(old, listing))
         {
-            self.thumbs.scanned = Some(listing.clone());
+            self.w.thumbs.scanned = Some(listing.clone());
             if listing
                 .entries
                 .iter()
@@ -184,26 +227,36 @@ impl Pane {
                 service.prewarm_worker();
             }
         }
-        if self.views.mode == crate::views::ViewMode::MillerColumns {
-            if let Some(batch) = self.views.miller.plan_thumbnails(&mut self.model, class) {
-                service.request_batch(self.model.thumbs.generation, class, batch);
+        if self.s.views.mode == crate::views::ViewMode::MillerColumns {
+            if let Some(batch) = self
+                .s
+                .views
+                .miller
+                .plan_thumbnails(&mut self.s.model, class)
+            {
+                service.request_batch(
+                    crate::workspace::route::tag(self.s.id, self.s.model.thumbs.generation),
+                    class,
+                    batch,
+                );
             }
             self.release_thumbs(ctx);
             return;
         }
-        let visible = self.views.active().visible_range(&self.model);
-        let prefetch = if self.views.mode.is_icon() {
-            let cols = self.views.icon.geometry.columns;
+        let visible = self.s.views.active().visible_range(&self.s.model);
+        let prefetch = if self.s.views.mode.is_icon() {
+            let cols = self.s.views.icon.geometry.columns;
             [cols, 2 * cols]
         } else {
             [icons::PREFETCH_ROWS; 2]
         };
-        let path = self.navigation.current.as_path();
-        let tree = &self.model.tree;
+        let path = self.s.navigation.current.as_path();
+        let tree = &self.s.model.tree;
         let batch = self
+            .s
             .model
             .thumbs
-            .plan(&self.model.indices, visible, prefetch, |id| {
+            .plan(&self.s.model.indices, visible, prefetch, |id| {
                 let (e, folder) = if id >= crate::pane::tree::BASE {
                     tree.entry(id)?
                 } else {
@@ -222,9 +275,9 @@ impl Pane {
                 })
             });
         if let Some(batch) = batch {
-            let generation = self.model.thumbs.generation;
-            if let Some(b) = &mut self.thumb_bench {
-                if self.navigation.current == b.target && self.navigation.loading.is_none() {
+            let generation = self.s.model.thumbs.generation;
+            if let Some(b) = &mut self.w.thumb_bench {
+                if self.s.navigation.current == b.target && self.s.navigation.loading.is_none() {
                     let now = ctx
                         .diag
                         .try_borrow()
@@ -232,8 +285,8 @@ impl Pane {
                     b.batch(now, generation);
                 }
             }
-            if !batch.is_empty() && self.thumbs.batch_started.map(|b| b.0) != Some(generation) {
-                self.thumbs.batch_started = Some((generation, Instant::now()));
+            if !batch.is_empty() && self.w.thumbs.batch_started.map(|b| b.0) != Some(generation) {
+                self.w.thumbs.batch_started = Some((generation, Instant::now()));
             }
             record(
                 ctx.diag,
@@ -244,20 +297,28 @@ impl Pane {
                     ("class", &class.pixels().to_string()),
                 ],
             );
-            service.request_batch(generation, class, batch);
+            service.request_batch(
+                crate::workspace::route::tag(self.s.id, generation),
+                class,
+                batch,
+            );
         }
         self.release_thumbs(ctx);
     }
     /// Called after a successful present; CPU completion alone is insufficient.
     pub(crate) fn thumbs_presented(&mut self, ctx: &PaneContext<'_>) {
-        let Some((generation, start)) = self.thumbs.batch_started else {
+        let Some((generation, start)) = self.w.thumbs.batch_started else {
             return;
         };
-        if generation == self.model.thumbs.generation
-            && self.thumbs.ready != Some(generation)
-            && self.model.thumbs.visible_ready(|p| ctx.g.bitmap_cached(p))
+        if generation == self.s.model.thumbs.generation
+            && self.w.thumbs.ready != Some(generation)
+            && self
+                .s
+                .model
+                .thumbs
+                .visible_ready(|p| ctx.g.bitmap_cached(p))
         {
-            self.thumbs.ready = Some(generation);
+            self.w.thumbs.ready = Some(generation);
             record(
                 ctx.diag,
                 "thumbs_visible_ready",

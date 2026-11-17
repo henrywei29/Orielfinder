@@ -41,10 +41,10 @@ pub(in crate::pane) struct Work {
 }
 
 impl Work {
-    pub(super) fn new(window: Arc<AtomicIsize>) -> Self {
+    pub(super) fn new(wake: crate::workspace::Wake) -> Self {
         let (sender, results) = mpsc::channel();
         Self {
-            poster: shell::Poster::new(window, WM_MILLER),
+            poster: shell::Poster::for_pane(wake, WM_MILLER),
             queue: Arc::default(),
             shutdown: CancellationToken::default(),
             sender,

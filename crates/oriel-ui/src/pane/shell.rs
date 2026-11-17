@@ -18,7 +18,7 @@ mod round4_tests {
     use super::*;
     use crate::views::ViewMode;
 
-    fn pane(mode: ViewMode) -> Pane {
+    fn pane(mode: ViewMode) -> crate::pane::parts::OwnedPane {
         let (sender, results) = mpsc::channel();
         let wake = browse::Wake::default();
         let load = browse::StartupLoad {
@@ -33,7 +33,7 @@ mod round4_tests {
             initial_error: None,
             fallback: None,
         };
-        Pane::new(
+        crate::pane::parts::OwnedPane::new(
             &Cli {
                 view: Some(mode),
                 ..Cli::default()
@@ -57,69 +57,69 @@ mod round4_tests {
     #[test]
     fn list_startup_and_view_grouping_keep_the_tree_projection() {
         let mut p = pane(ViewMode::List);
-        assert!(p.model.tree_enabled());
-        p.model.root = r"C:\root".into();
-        p.model.set_listing(listing());
-        let path = p.model.toggle_expanded(0).unwrap();
-        p.model.tree_loaded(&path, Ok(listing()));
-        let before = p.model.indices.clone();
+        assert!(p.s.model.tree_enabled());
+        p.s.model.root = r"C:\root".into();
+        p.s.model.set_listing(listing());
+        let path = p.s.model.toggle_expanded(0).unwrap();
+        p.s.model.tree_loaded(&path, Ok(listing()));
+        let before = p.s.model.indices.clone();
         assert_eq!(before.len(), 4);
-        p.views.details.prefs().borrow_mut().prefs.group_by = super::super::group::GroupBy::Name;
+        p.s.views.details.prefs().borrow_mut().prefs.group_by = super::super::group::GroupBy::Name;
         for mode in [
             ViewMode::Details,
             ViewMode::List,
             ViewMode::Details,
             ViewMode::List,
         ] {
-            p.views.set_mode(mode);
-            p.apply_grouping();
-            assert!(p.model.tree_enabled());
-            assert_eq!(p.model.indices.len(), 4);
-            assert!(p.model.is_expanded(0));
-            let parent = p.model.position(0).unwrap();
-            assert_eq!(&p.model.indices[parent + 1..parent + 3], &before[1..3]);
+            p.s.views.set_mode(mode);
+            p.as_pane().apply_grouping();
+            assert!(p.s.model.tree_enabled());
+            assert_eq!(p.s.model.indices.len(), 4);
+            assert!(p.s.model.is_expanded(0));
+            let parent = p.s.model.position(0).unwrap();
+            assert_eq!(&p.s.model.indices[parent + 1..parent + 3], &before[1..3]);
             if mode == ViewMode::List {
-                assert_eq!(p.model.indices, before);
+                assert_eq!(p.s.model.indices, before);
             }
-            assert_eq!(p.model.groups.is_empty(), mode == ViewMode::List);
-            p.views.active_mut().refresh(&p.model);
+            assert_eq!(p.s.model.groups.is_empty(), mode == ViewMode::List);
+            p.s.views.active_mut().refresh(&p.s.model);
         }
     }
     #[test]
     fn status_counts_roots_but_includes_nested_selections_and_bytes() {
         let mut p = pane(ViewMode::Details);
-        p.model.root = r"C:\root".into();
-        p.model.set_listing(listing());
-        let path = p.model.toggle_expanded(0).unwrap();
-        p.model.tree_loaded(&path, Ok(listing()));
-        let child_file = p.model.indices[2];
-        p.model.selection.selected.extend([0, 1, child_file]);
-        let info = p.status_info();
+        p.s.model.root = r"C:\root".into();
+        p.s.model.set_listing(listing());
+        let path = p.s.model.toggle_expanded(0).unwrap();
+        p.s.model.tree_loaded(&path, Ok(listing()));
+        let child_file = p.s.model.indices[2];
+        p.s.model.selection.selected.extend([0, 1, child_file]);
+        let info = p.as_pane().status_info();
         assert_eq!(info.count, Some(2));
         assert_eq!((info.selected, info.selected_bytes), (3, 20));
-        p.model.set_filter("b");
-        assert_eq!(p.status_info().count, Some(1));
-        p.model.set_tree_enabled(false);
-        assert_eq!(p.status_info().count, Some(1));
+        p.s.model.set_filter("b");
+        assert_eq!(p.as_pane().status_info().count, Some(1));
+        p.s.model.set_tree_enabled(false);
+        assert_eq!(p.as_pane().status_info().count, Some(1));
     }
     #[test]
     fn special_locations_store_the_folder_state_and_status_never_leaks_folder_data() {
         let mut p = pane(ViewMode::Details);
-        p.model.set_listing(listing());
-        p.model.selection.selected.insert(1);
-        p.shell.disk = Some(Disk {
+        p.s.model.set_listing(listing());
+        p.s.model.selection.selected.insert(1);
+        p.w.shell.disk = Some(Disk {
             available: 1,
             total: 2,
         });
         // As in a normal run (the test pane is built with a `--view` override).
-        p.persist_view = true;
-        let prefs = p.prefs;
-        let path = p.navigation.current.clone();
+        p.s.persist_view = true;
+        let prefs = p.s.prefs;
+        let path = p.s.navigation.current.clone();
         for location in [special::Location::Home, special::Location::RecycleBin] {
-            p.location = location;
+            p.s.location = location;
             let mut settings = Settings::default();
             settings.set_number("viewMode", 3.);
-            p.store_browse_settings(&mut settings);
+            p.as_pane().store_browse_settings(&mut settings);
             // The underlying folder view / folder, never the special location.
             assert_eq!(
                 settings.number_value("viewMode"),
@@ -129,7 +129,7 @@ mod round4_tests {
                 settings.string_value("lastFolder"),
                 Some(path.to_string_lossy().as_ref())
             );
-            let info = p.status_info();
+            let info = p.as_pane().status_info();
             assert_eq!(info.count, None);
             assert_eq!(info.selected, 0);
             assert_eq!(info.disk, None);
@@ -138,10 +138,10 @@ mod round4_tests {
                 info.view,
                 Some(browse::strings().view_name(location.mode().unwrap()))
             );
-            assert_eq!(p.prefs, prefs);
-            assert_eq!(p.views.mode, ViewMode::Details);
-            assert_eq!(p.navigation.current, path);
-            assert_eq!(p.model.selection.selected.len(), 1);
+            assert_eq!(p.s.prefs, prefs);
+            assert_eq!(p.s.views.mode, ViewMode::Details);
+            assert_eq!(p.s.navigation.current, path);
+            assert_eq!(p.s.model.selection.selected.len(), 1);
         }
     }
 }
@@ -150,27 +150,37 @@ pub(crate) const WM_SHELL: u32 = WM_APP + 11;
 
 /// Coalesced, payload-free wake from worker threads. Clear before draining.
 #[derive(Clone)]
+/// `WPARAM` names the pane for pane-owned workers ([`Poster::for_pane`]) and is
+/// 0 for window-level services; each poster has its own coalescing flag.
 pub(crate) struct Poster {
-    window: Arc<AtomicIsize>,
+    wake: crate::workspace::Wake,
     posted: Arc<AtomicBool>,
     message: u32,
 }
 impl Poster {
+    /// A window-level service's wake (`WPARAM` 0).
     pub(crate) fn new(window: Arc<AtomicIsize>, message: u32) -> Self {
+        Self::for_pane(
+            crate::workspace::Wake::new(window, crate::workspace::PaneId::WINDOW),
+            message,
+        )
+    }
+    /// A pane-owned worker's wake (`WPARAM` = pane id).
+    pub(crate) fn for_pane(wake: crate::workspace::Wake, message: u32) -> Self {
         Self {
-            window,
+            wake,
             posted: Arc::new(AtomicBool::new(false)),
             message,
         }
     }
     pub(crate) fn post(&self) {
-        let hwnd = self.window.load(Ordering::Acquire);
-        if hwnd == 0 || self.posted.swap(true, Ordering::AcqRel) {
+        if self.wake.window.load(Ordering::Acquire) == 0 || self.posted.swap(true, Ordering::AcqRel)
+        {
             return;
         }
-        // SAFETY: asynchronous post only (never SendMessage); a failed post resets
-        // the flag so the next completion can try again.
-        if platform::post(HWND(hwnd as *mut _), self.message).is_err() {
+        // Asynchronous post only (never SendMessage); a failed post resets the
+        // flag so the next completion can try again.
+        if !self.wake.post(self.message) {
             self.posted.store(false, Ordering::Release);
         }
     }
@@ -195,6 +205,8 @@ pub(crate) struct Shell {
     typed_listing: (usize, u64),
     planned: Option<(usize, usize, u64, u64, u64)>,
     accepted: u64,
+    /// Drained results by requesting pane (generation tag), untagged.
+    inbox: crate::workspace::route::Inbox<ShellResult>,
 }
 impl Shell {
     pub(crate) fn new(window: Arc<AtomicIsize>) -> Self {
@@ -215,24 +227,75 @@ impl Shell {
             typed_listing: (0, 0),
             planned: None,
             accepted: 0,
+            inbox: Default::default(),
         }
+    }
+    /// Moves arrived results into the inbox (sorted by the pane tag of their
+    /// generation) and returns this pane's plus the window-wide ones.
+    pub(crate) fn take_for(&mut self, pane: crate::workspace::PaneId) -> Vec<ShellResult> {
+        use crate::workspace::{route::untag, PaneId};
+        while let Ok(result) = self.results.try_recv() {
+            let (owner, result) = match result {
+                ShellResult::Icon {
+                    generation,
+                    key,
+                    bitmap,
+                    elapsed,
+                } => {
+                    let (owner, generation) = untag(generation);
+                    let r = ShellResult::Icon {
+                        generation,
+                        key,
+                        bitmap,
+                        elapsed,
+                    };
+                    (owner, r)
+                }
+                ShellResult::TypeName {
+                    generation,
+                    key,
+                    name,
+                    elapsed,
+                } => {
+                    let (owner, generation) = untag(generation);
+                    let r = ShellResult::TypeName {
+                        generation,
+                        key,
+                        name,
+                        elapsed,
+                    };
+                    (owner, r)
+                }
+                other => (PaneId::WINDOW, other),
+            };
+            self.inbox.push(owner, result);
+        }
+        self.inbox.take_for(pane)
+    }
+    /// Panes with results still waiting (the window drains them next).
+    pub(crate) fn waiting(&self) -> Vec<crate::workspace::PaneId> {
+        self.inbox.waiting()
+    }
+    /// Results of a pane that was closed meanwhile are dropped.
+    pub(crate) fn discard(&mut self, pane: crate::workspace::PaneId) {
+        self.inbox.discard(pane);
     }
     pub(crate) fn take_service(&mut self) -> Option<IconService> {
         self.service.take()
     }
 }
 
-impl Pane {
+impl Pane<'_> {
     /// After the first frame (with GPU init): two STA workers load Shell/WIC.
     pub(crate) fn start_shell(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.shell.service.is_some() || ctx.closing {
+        if self.w.shell.service.is_some() || ctx.closing {
             return;
         }
-        let poster = self.shell.poster.clone();
+        let poster = self.w.shell.poster.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || poster.post());
-        match IconService::start(self.shell.sender.clone(), wake) {
+        match IconService::start(self.w.shell.sender.clone(), wake) {
             Ok(service) => {
-                self.shell.service = Some(service);
+                self.w.shell.service = Some(service);
                 record(ctx.diag, "icon_service_started", &[]);
                 *ctx.dirty = true;
             }
@@ -241,10 +304,10 @@ impl Pane {
     }
     /// Disk free/total for the current folder's volume, off the UI thread.
     pub(crate) fn request_disk(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
-        self.shell.disk_generation += 1;
-        let generation = self.shell.disk_generation;
-        let sender = self.shell.disk_sender.clone();
-        let poster = self.shell.poster.clone();
+        self.w.shell.disk_generation += 1;
+        let generation = self.w.shell.disk_generation;
+        let sender = self.w.shell.disk_sender.clone();
+        let poster = self.w.shell.poster.clone();
         let spawned = std::thread::Builder::new()
             .name("oriel-disk-space".into())
             .spawn(move || {
@@ -261,23 +324,23 @@ impl Pane {
         }
     }
     pub(crate) fn open_file(&mut self, ctx: &mut PaneContext<'_>, name: String, path: PathBuf) {
-        let Some(service) = &self.shell.service else {
+        let Some(service) = &self.w.shell.service else {
             return;
         };
-        self.shell.next_open += 1;
-        let key = self.shell.next_open;
-        self.shell.opening.insert(key, name);
-        self.shell.message = None;
+        self.w.shell.next_open += 1;
+        let key = self.w.shell.next_open;
+        self.w.shell.opening.insert(key, name);
+        self.w.shell.message = None;
         service.open_default(0, key, path);
         record(ctx.diag, "open_requested", &[]);
     }
     pub(crate) fn poll_shell(&mut self, ctx: &mut PaneContext<'_>) {
-        self.shell.poster.clear();
+        self.w.shell.poster.clear();
         // A wake can also mean "generic icons are ready" with no channel result.
-        let mut changed = self.model.icons.generic_missing().contains(&true);
+        let mut changed = self.s.model.icons.generic_missing().contains(&true);
         let mut changed_types = false;
-        let pending_before = self.model.types.pending();
-        while let Ok(result) = self.shell.results.try_recv() {
+        let pending_before = self.s.model.types.pending();
+        for result in self.w.shell.take_for(self.s.id) {
             match result {
                 ShellResult::Icon {
                     generation,
@@ -286,19 +349,20 @@ impl Pane {
                     ..
                 } => {
                     if self
+                        .s
                         .views
                         .miller
-                        .accept_icon(&mut self.model, generation, key, bitmap)
+                        .accept_icon(&mut self.s.model, generation, key, bitmap)
                     {
-                        self.shell.accepted += 1;
+                        self.w.shell.accepted += 1;
                         changed = true;
                     }
                 }
                 ShellResult::TypeName { key, name, .. } => {
-                    changed_types |= self.model.types.accept(key, name);
+                    changed_types |= self.s.model.types.accept(key, name);
                 }
                 ShellResult::Opened { key, result, .. } => {
-                    let name = self.shell.opening.remove(&key).unwrap_or_default();
+                    let name = self.w.shell.opening.remove(&key).unwrap_or_default();
                     if let Err(e) = result {
                         let text = e.message();
                         let text = if text.is_empty() {
@@ -307,7 +371,7 @@ impl Pane {
                             text.trim().to_owned()
                         };
                         error(ctx.diag, &format!("open_default: {e}"));
-                        self.shell.message = Some(browse::strings().open_failed(&name, &text));
+                        self.w.shell.message = Some(browse::strings().open_failed(&name, &text));
                         changed = true;
                     }
                 }
@@ -317,13 +381,13 @@ impl Pane {
             }
         }
         // The last outstanding name (even a failed one) releases a Type re-sort.
-        if changed_types || (pending_before > 0 && self.model.types.pending() == 0) {
-            self.model.type_names_changed();
+        if changed_types || (pending_before > 0 && self.s.model.types.pending() == 0) {
+            self.s.model.type_names_changed();
             changed = true;
         }
-        while let Ok((generation, disk)) = self.shell.disk_results.try_recv() {
-            if generation == self.shell.disk_generation {
-                self.shell.disk = disk;
+        while let Ok((generation, disk)) = self.w.shell.disk_results.try_recv() {
+            if generation == self.w.shell.disk_generation {
+                self.w.shell.disk = disk;
                 changed = true;
             }
         }
@@ -336,74 +400,86 @@ impl Pane {
     /// Per frame, before drawing: size/generic icons, type names for a new listing,
     /// and the icon batch when the visible rows or available icons changed.
     pub(crate) fn prepare_shell(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(service) = &self.shell.service else {
+        let Some(service) = &self.w.shell.service else {
             return;
         };
         let size = IconSize::new((self.icon_area_dip() * ctx.g.dpi() / 96.0).round() as u32);
-        self.model.icons.set_size(size);
-        let missing = self.model.icons.generic_missing();
+        self.s.model.icons.set_size(size);
+        let missing = self.s.model.icons.generic_missing();
         for (folder, kind) in [(false, GenericKind::File), (true, GenericKind::Folder)] {
             if missing[usize::from(folder)] {
                 if let Some(bitmap) = service.generic_icon(kind, size) {
-                    self.model.icons.set_generic(folder, bitmap);
+                    self.s.model.icons.set_generic(folder, bitmap);
                 }
             }
         }
-        let Some(listing) = self.model.listing.clone() else {
+        let Some(listing) = self.s.model.listing.clone() else {
             return;
         };
         // Type names for the listing and the loaded inline-tree folders.
-        let listing_id = (Arc::as_ptr(&listing) as usize, self.model.tree.generation());
-        if self.shell.typed_listing != listing_id {
-            self.shell.typed_listing = listing_id;
-            let nested: Vec<_> = self.model.tree.listings().cloned().collect();
+        let listing_id = (
+            Arc::as_ptr(&listing) as usize,
+            self.s.model.tree.generation(),
+        );
+        if self.w.shell.typed_listing != listing_id {
+            self.w.shell.typed_listing = listing_id;
+            let nested: Vec<_> = self.s.model.tree.listings().cloned().collect();
             let entries = listing
                 .entries
                 .iter()
                 .chain(nested.iter().flat_map(|l| l.entries.iter()));
-            let (extensions, folder) = self.model.types.missing(entries);
+            let (extensions, folder) = self.s.model.types.missing(entries);
             let mut resolved = false;
             for (key, ext) in extensions {
                 match service.cached_type_name(&ext) {
                     Some(name) => {
-                        self.model.types.resolved(key, name);
+                        self.s.model.types.resolved(key, name);
                         resolved = true;
                     }
-                    None => service.type_name(0, key, &ext),
+                    None => {
+                        service.type_name(crate::workspace::route::tag(self.s.id, 0), key, &ext)
+                    }
                 }
             }
             if folder {
                 match service.cached_folder_type_name() {
                     Some(name) => {
-                        self.model.types.resolved(FOLDER_TYPE_KEY, name);
+                        self.s.model.types.resolved(FOLDER_TYPE_KEY, name);
                         resolved = true;
                     }
-                    None => service.folder_type_name(0, FOLDER_TYPE_KEY),
+                    None => service.folder_type_name(
+                        crate::workspace::route::tag(self.s.id, 0),
+                        FOLDER_TYPE_KEY,
+                    ),
                 }
             }
             if resolved {
-                self.model.type_names_changed();
+                self.s.model.type_names_changed();
             }
         }
-        if self.views.mode == crate::views::ViewMode::MillerColumns {
-            if let Some(batch) = self.views.miller.plan_icons(&mut self.model, size) {
-                service.request_batch(self.model.icons.generation, size, batch);
+        if self.s.views.mode == crate::views::ViewMode::MillerColumns {
+            if let Some(batch) = self.s.views.miller.plan_icons(&mut self.s.model, size) {
+                service.request_batch(
+                    crate::workspace::route::tag(self.s.id, self.s.model.icons.generation),
+                    size,
+                    batch,
+                );
             }
-            self.shell.planned = None;
+            self.w.shell.planned = None;
             return;
         }
-        let range = self.views.active().visible_range(&self.model);
+        let range = self.s.views.active().visible_range(&self.s.model);
         let plan_key = (
             range.start,
             range.end,
-            self.model.icons.generation,
-            self.shell.accepted,
+            self.s.model.icons.generation,
+            self.w.shell.accepted,
             // Re-projection (inline tree, filter, grouping) changes the rows in range.
-            self.model.text_generation,
+            self.s.model.text_generation,
         );
-        if self.shell.planned != Some(plan_key) {
-            self.shell.planned = Some(plan_key);
-            let (tree, folder) = (&self.model.tree, self.navigation.current.as_path());
+        if self.w.shell.planned != Some(plan_key) {
+            self.w.shell.planned = Some(plan_key);
+            let (tree, folder) = (&self.s.model.tree, self.s.navigation.current.as_path());
             let resolve = |id: u32| {
                 if id >= crate::pane::tree::BASE {
                     tree.entry(id)
@@ -412,28 +488,33 @@ impl Pane {
                 }
             };
             if let Some(batch) =
-                self.model
+                self.s
+                    .model
                     .icons
-                    .plan_resolved(&resolve, &self.model.indices, range)
+                    .plan_resolved(&resolve, &self.s.model.indices, range)
             {
-                service.request_batch(self.model.icons.generation, size, batch);
+                service.request_batch(
+                    crate::workspace::route::tag(self.s.id, self.s.model.icons.generation),
+                    size,
+                    batch,
+                );
             }
         }
     }
     pub(crate) fn status_info(&self) -> Info {
-        if self.location == special::Location::RecycleBin {
+        if self.s.location == special::Location::RecycleBin {
             return self.bin_status();
         }
-        if let Some(mode) = self.location.mode() {
+        if let Some(mode) = self.s.location.mode() {
             return Info {
                 view: Some(browse::strings().view_name(mode)),
                 ..Default::default()
             };
         }
         let model = if self.in_miller() {
-            self.views.miller.active_model(&self.model)
+            self.s.views.miller.active_model(&self.s.model)
         } else {
-            &self.model
+            &self.s.model
         };
         let mut info = Info {
             count: model.listing.as_ref().map(|_| {
@@ -441,9 +522,9 @@ impl Pane {
                     .filter(|&p| model.depth(p) == 0)
                     .count() as u64
             }),
-            disk: self.shell.disk,
-            message: self.shell.message.clone(),
-            view: Some(browse::strings().view_name(self.views.mode)),
+            disk: self.w.shell.disk,
+            message: self.w.shell.message.clone(),
+            view: Some(browse::strings().view_name(self.s.views.mode)),
             ..Info::default()
         };
         if model.listing.is_some() {
@@ -466,16 +547,16 @@ impl Pane {
         let segments = status::segments(
             browse::strings(),
             &self.status_info(),
-            &self.separator,
-            &self.decimal,
+            &self.w.separator,
+            &self.w.decimal,
         );
-        if let Err(e) = self.status.prepare(text, segments) {
+        if let Err(e) = self.w.status.prepare(text, segments) {
             error(ctx.diag, &format!("status text layout: {e}"));
         }
     }
     pub(crate) fn toggle_hidden(&mut self, ctx: &mut PaneContext<'_>) {
-        let show = !self.model.show_hidden;
-        if self.model.set_show_hidden(show) {
+        let show = !self.s.model.show_hidden;
+        if self.s.model.set_show_hidden(show) {
             self.ensure_focus_visible();
         }
         self.sync_miller_options();
@@ -488,8 +569,8 @@ impl Pane {
         ctx.changed(true);
     }
     pub(crate) fn toggle_extensions(&mut self, ctx: &mut PaneContext<'_>) {
-        let show = !self.model.show_file_extensions();
-        self.model.set_show_file_extensions(show);
+        let show = !self.s.model.show_file_extensions();
+        self.s.model.set_show_file_extensions(show);
         self.sync_miller_options();
         ctx.settings.set_bool("showFileExtensions", show);
         ctx.changed(true);
@@ -499,17 +580,17 @@ impl Pane {
     /// never change `prefs.mode`, so a special location is never written as the
     /// startup view (90 §04), while settings changed this session are still saved.
     pub(crate) fn store_browse_settings(&mut self, settings: &mut Settings) {
-        store_sort(settings, &self.sort);
-        self.views.details.take_prefs_dirty();
-        self.views.details.prefs().borrow().prefs.save(settings);
-        self.views.miller.store(settings);
-        if self.persist_view {
-            self.prefs.store(settings);
+        store_sort(settings, &self.s.sort);
+        self.s.views.details.take_prefs_dirty();
+        self.s.views.details.prefs().borrow().prefs.save(settings);
+        self.s.views.miller.store(settings);
+        if self.s.persist_view {
+            self.s.prefs.store(settings);
         }
-        settings.set_bool("showHiddenFiles", self.model.show_hidden);
-        settings.set_bool("showFileExtensions", self.model.show_file_extensions());
-        if self.model.listing.is_some() {
-            let current = self.navigation.current.to_string_lossy().into_owned();
+        settings.set_bool("showHiddenFiles", self.s.model.show_hidden);
+        settings.set_bool("showFileExtensions", self.s.model.show_file_extensions());
+        if self.s.model.listing.is_some() {
+            let current = self.s.navigation.current.to_string_lossy().into_owned();
             settings.set_string("lastFolder", &current);
         }
     }

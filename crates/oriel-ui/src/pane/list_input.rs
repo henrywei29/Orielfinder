@@ -3,7 +3,7 @@ use super::*;
 use crate::pane::selection::Move;
 use crate::window::platform::equal_prefix;
 
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn browse_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
         if self.overlay_key(ctx, chord) {
             return true;
@@ -17,13 +17,13 @@ impl Pane {
         {
             return true;
         }
-        if self.menu.is_open() && self.menu_key(ctx, chord) {
+        if self.s.menu.is_open() && self.menu_key(ctx, chord) {
             return true;
         }
-        if self.log_page.open {
+        if self.s.log_page.open {
             return self.log_page_key(ctx, chord);
         }
-        if self.location != special::Location::Folder {
+        if self.s.location != special::Location::Folder {
             return self.special_key(ctx, chord);
         }
         if chord.alt && !chord.ctrl && chord.vk == 0x26 {
@@ -33,12 +33,12 @@ impl Pane {
         if ctx.ui.input.focused != Some(ctx.ui.content) {
             return false;
         }
-        if !self.in_miller() && self.model.panel.loading {
+        if !self.in_miller() && self.s.model.panel.loading {
             return false;
         }
         if (!self.in_miller()
-            || self.views.miller.active_index() == self.views.miller.current_index())
-            && self.model.load_error
+            || self.s.views.miller.active_index() == self.s.views.miller.current_index())
+            && self.s.model.load_error
             && !chord.ctrl
             && !chord.alt
             && matches!(chord.vk, 13 | 32)
@@ -70,8 +70,8 @@ impl Pane {
             0x27 => Some(Move::Right),
             _ => None,
         };
-        let model = &mut self.model;
-        let view = self.views.active_mut();
+        let model = &mut self.s.model;
+        let view = self.s.views.active_mut();
         if let Some(movement) = movement {
             if !view.key_move(model, movement, chord.ctrl, chord.shift) {
                 return false;
@@ -107,18 +107,19 @@ impl Pane {
         if self.in_miller() {
             return self.miller_list_press(ctx, point, keys);
         }
-        if self.model.panel.page(self.model.indices.len()) != crate::pane::state::Page::Rows {
+        if self.s.model.panel.page(self.s.model.indices.len()) != crate::pane::state::Page::Rows {
             return false;
         }
         let (x, y) = (point.x as f32, point.y as f32);
-        let model = &mut self.model;
-        let view = self.views.active_mut();
+        let model = &mut self.s.model;
+        let view = self.s.views.active_mut();
         let starting =
-            self.marquee
+            self.s
+                .marquee
                 .press_in_view(view, model, [x, y], keys & 8 != 0, keys & 4 != 0);
         if starting {
             model.typeahead.clear();
-            self.marquee_cancel_generation = ctx.ui.input.cancel_generation;
+            self.s.marquee_cancel_generation = ctx.ui.input.cancel_generation;
         }
         let mut deferred = None;
         let item = if starting {
@@ -142,7 +143,7 @@ impl Pane {
         // SAFETY: query native double-click preferences and current message time;
         // all positions are physical client pixels, no cursor/input is changed.
         let (time, config) = platform::click_config(ctx.g.dpi() as u32);
-        if self.model.double_click.press(
+        if self.s.model.double_click.press(
             item.map(|i| i.click_key()),
             time,
             [point.x, point.y],
@@ -163,7 +164,7 @@ impl Pane {
         if self.overlay_modal() {
             return true;
         }
-        if self.log_page.open || self.location != special::Location::Folder {
+        if self.s.log_page.open || self.s.location != special::Location::Folder {
             // No type-ahead on the Action Log page.
             return ctx.ui.input.focused == Some(ctx.ui.content);
         }
@@ -176,7 +177,7 @@ impl Pane {
         }
         let Some(c) = u16::try_from(unit)
             .ok()
-            .and_then(|unit| self.list_utf16.feed(unit))
+            .and_then(|unit| self.w.list_utf16.feed(unit))
         else {
             return true;
         };
@@ -185,9 +186,9 @@ impl Pane {
             .try_borrow()
             .map_or(0, |d| d.clock.elapsed().as_millis() as u64);
         let model = if self.in_miller() {
-            self.views.miller.active_model_mut(&mut self.model)
+            self.s.views.miller.active_model_mut(&mut self.s.model)
         } else {
-            &mut self.model
+            &mut self.s.model
         };
         match model.character(c, now, equal_prefix) {
             crate::pane::model::CharResult::Ignored => {}
@@ -196,7 +197,7 @@ impl Pane {
                 ctx.changed(true);
             }
             crate::pane::model::CharResult::Moved => {
-                self.views.active_mut().selection_changed();
+                self.s.views.active_mut().selection_changed();
                 self.ensure_focus_visible();
                 if self.in_miller() && c != ' ' {
                     self.miller_selection_changed(ctx);

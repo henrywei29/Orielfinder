@@ -5,6 +5,9 @@
 //! +33..35 = batch-rename dialog (sync, EDIT keys, folder names; pane::batch).
 //! +36..38 = context menus (Shell STA events, ShellNew results, close; pane::menus);
 //! timer 21 = idle ShellNew scan.
+//! M5.1: wakes of pane-owned workers (+8, +13, +14, +17, +18, +21, +25, +27, +28)
+//! carry the pane id in WPARAM and run on that pane (dropped when it is gone);
+//! shared services sort results by pane (`window::state`).
 
 mod batch;
 mod crash;
@@ -26,7 +29,9 @@ mod recycle;
 mod rename;
 mod render;
 mod startup;
+mod state;
 pub(crate) use platform::{close_pane, invalidate_pane};
+use state::WindowState;
 pub(crate) mod edit;
 pub mod instance;
 pub(crate) mod placement;
@@ -101,7 +106,8 @@ struct App {
     diag: SharedDiagnostics,
     geometry: CaptionGeometry,
     ui: Demo,
-    pane: Pane,
+    /// Services, pane arena and tabs (M5.1).
+    win: WindowState,
     text: Option<TextEngine>,
     edit: Option<edit::EditHost>,
     /// Filter bar EDIT (03 §3.4), created on first use.
@@ -148,27 +154,6 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
             .ok()
             .and_then(|mut a| a.as_mut().map(f))
     })
-}
-
-impl App {
-    fn with_pane<R>(&mut self, f: impl FnOnce(&mut Pane, &mut PaneContext<'_>) -> R) -> R {
-        let mut ctx = PaneContext {
-            hwnd: self.hwnd,
-            g: &self.g,
-            diag: &self.diag,
-            ui: &mut self.ui,
-            text: &mut self.text,
-            settings: &mut self.settings,
-            dirty: &mut self.dirty,
-            first_frame: self.first_frame,
-            gpu_finished: self.gpu_finished,
-            closing: self.closing,
-        };
-        f(&mut self.pane, &mut ctx)
-    }
-    fn store_browse_settings(&mut self) {
-        self.with_pane(|p, ctx| p.store_browse_settings(ctx.settings));
-    }
 }
 
 fn changed(app: &mut App, dirty: bool) {
@@ -555,23 +540,35 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         shell::WM_SHELL => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_shell(ctx)));
+            with_app(|a| {
+                a.poll_shared(
+                    |p, ctx| p.poll_shell(ctx),
+                    |s| s.shell.waiting(),
+                    |s, id| s.shell.discard(id),
+                )
+            });
             return LRESULT(0);
         }
         crate::pane::thumbs_service::WM_THUMBS => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_thumbs(ctx)));
+            with_app(|a| {
+                a.poll_shared(
+                    |p, ctx| p.poll_thumbs(ctx),
+                    |s| s.thumbs.waiting(),
+                    |s, id| s.thumbs.discard(id),
+                )
+            });
             return LRESULT(0);
         }
         browse::WM_LOADED => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_folder(ctx)));
+            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_folder(ctx)));
             return LRESULT(0);
         }
         crate::pane::miller::WM_MILLER => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_miller(ctx)));
+            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_miller(ctx)));
             return LRESULT(0);
         }
         watch::WM_WATCH => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_watch(ctx)));
+            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_watch(ctx)));
             return LRESULT(0);
         }
         filter::WM_FILTER_SYNC => return filter::sync(),
@@ -580,7 +577,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         batch::WM_BATCH_KEY => return batch::key(wp, lp),
         batch::WM_BATCH_SIBLINGS => return batch::names(),
         rename::WM_RENAME_KEY => return rename::key(wp, lp),
-        rename::WM_RENAME_DONE => return rename::done(),
+        rename::WM_RENAME_DONE => return rename::done(wp),
         rename::WM_ACTION_LOG => return rename::action_log(),
         crate::pane::edit_ops::WM_CLIPBOARD_DONE => {
             with_app(|a| a.with_pane(|p, ctx| p.poll_clipboard(ctx)));
@@ -596,7 +593,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         crate::pane::menus::WM_MENU_CLOSE => {
             popup::close();
-            with_app(|a| a.pane.cancel_shell_menus());
+            with_app(|a| a.win.active_pane().cancel_shell_menus());
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == crate::pane::menus::TIMER_PREWARM => {
@@ -630,7 +627,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         crate::pane::home_view::WM_HOME => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_home(ctx)));
+            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_home(ctx)));
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == crate::pane::home_view::TIMER_HOME_HOVER => {
@@ -638,7 +635,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         crate::pane::recycle_view::WM_RECYCLE => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_recycle(ctx)));
+            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_recycle(ctx)));
             return LRESULT(0);
         }
         crate::pane::recycle_view::WM_RECYCLE_CONFIRM => return recycle::confirm(hwnd, wp),
@@ -661,19 +658,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         crate::pane::known::WM_KNOWN_FOLDERS => {
-            with_app(|a| a.with_pane(|p, ctx| p.known_folders_ready(ctx)));
+            with_app(|a| a.each_pane(|p, ctx| p.known_folders_ready(ctx)));
             return LRESULT(0);
         }
         crate::pane::tree_load::WM_TREE => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_tree(ctx)));
+            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_tree(ctx)));
             return LRESULT(0);
         }
         crate::pane::sizes::WM_FOLDER_SIZES => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_folder_sizes(ctx)));
+            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_folder_sizes(ctx)));
             return LRESULT(0);
         }
         watch::WM_START_WATCH => {
-            with_app(|a| a.with_pane(|p, ctx| p.start_watch(ctx)));
+            with_app(|a| a.with_wake(wp, |p, ctx| p.start_watch(ctx)));
             return LRESULT(0);
         }
         nav_bench::WM_NAV => {
@@ -901,7 +898,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     a.closing = true;
                 }
             });
-            if !with_app(|a| a.pane.thumb_bench.is_some()).unwrap_or(false) {
+            if !with_app(|a| a.win.services.thumb_bench.is_some()).unwrap_or(false) {
                 save_placement(hwnd);
             }
             // SAFETY: no state borrow held across destruction/re-entrant messages.

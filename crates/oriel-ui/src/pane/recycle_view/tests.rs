@@ -1,7 +1,6 @@
 use super::*;
 use crate::pane::recycle_page::RecyclePage;
 use oriel_core::view_mode::Metrics;
-use std::sync::atomic::AtomicIsize;
 
 fn chord(ctrl: bool, alt: bool, shift: bool, vk: u16) -> KeyChord {
     KeyChord {
@@ -69,7 +68,7 @@ fn key_table_matches_the_spec() {
 }
 
 fn bin() -> Bin {
-    Bin::new(Arc::new(AtomicIsize::new(0)))
+    Bin::new(crate::workspace::test_wake())
 }
 fn id(n: u64) -> BinItemId {
     BinItemId::from_bytes(&n.to_le_bytes())

@@ -66,6 +66,8 @@ pub(crate) enum RightUp {
 }
 /// A submitted Shell menu, kept to refresh / rename when it closes.
 struct ShellPending {
+    /// The pane the menu was opened in; its follow-ups go there (M5.1).
+    pane: crate::workspace::PaneId,
     folder: PathBuf,
     items: Vec<PathBuf>,
     extended: bool,
@@ -201,7 +203,7 @@ fn shell_items(items: &[PathBuf], clicked: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn menus_enabled(ctx: &PaneContext<'_>) -> bool {
         ctx.settings.bool_value("ShowContextMenu").unwrap_or(true)
     }
@@ -225,17 +227,18 @@ impl Pane {
             origin,
             kind,
             keyboard,
-            zh: self.model.strings.zh(),
-            icons: self.menus.icons.clone(),
+            zh: self.s.model.strings.zh(),
+            icons: self.w.menus.icons.clone(),
         }
     }
     /// The clipboard holds files (enables 粘贴).
     fn clipboard_has_files(&self) -> bool {
         let ours = self
+            .w
             .clip
             .sequence
             .is_some_and(|s| s == oriel_shell::clipboard::sequence());
-        (ours && !self.clip.paths.is_empty()) || oriel_shell::clipboard::has_files()
+        (ours && !self.w.clip.paths.is_empty()) || oriel_shell::clipboard::has_files()
     }
 
     /// Right button released in the client (`WM_RBUTTONUP`, physical client px).
@@ -250,16 +253,16 @@ impl Pane {
         }
         let (x, y) = (point.x as f32, point.y as f32);
         let hit = crate::input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
-        if self.location == special::Location::Folder
-            && !self.log_page.open
-            && self.views.mode == crate::views::ViewMode::Details
-            && self.views.details.header_contains(x, y)
+        if self.s.location == special::Location::Folder
+            && !self.s.log_page.open
+            && self.s.views.mode == crate::views::ViewMode::Details
+            && self.s.views.details.header_contains(x, y)
         {
             self.open_header_menu(ctx, x, y);
             return RightUp::Handled;
         }
-        if self.log_page.open || hit != Some(ctx.ui.content) {
-            return if self.location == special::Location::Folder {
+        if self.s.log_page.open || hit != Some(ctx.ui.content) {
+            return if self.s.location == special::Location::Folder {
                 RightUp::Default
             } else {
                 RightUp::Handled
@@ -267,15 +270,15 @@ impl Pane {
         }
         self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
-        if self.menu.is_open() {
-            self.menu.close();
+        if self.s.menu.is_open() {
+            self.s.menu.close();
             ctx.changed(true);
         }
         if !Self::menus_enabled(ctx) {
             return RightUp::Handled;
         }
         let at = [point.x, point.y];
-        match self.location {
+        match self.s.location {
             special::Location::Home => self
                 .home_menu(ctx, x / Self::scale(ctx), y / Self::scale(ctx), at, false)
                 .map_or(RightUp::Handled, RightUp::Menu),
@@ -310,10 +313,11 @@ impl Pane {
                 [content.right as f32 / scale, status.bottom as f32 / scale]
             });
         let (columns, group) = {
-            let shared = self.views.details.prefs().borrow();
+            let shared = self.s.views.details.prefs().borrow();
             (shared.prefs.menu_columns(), shared.prefs.group_by)
         };
-        self.menu
+        self.s
+            .menu
             .open_header([x / scale, y / scale], client, &columns, group);
         ctx.changed(true);
     }
@@ -322,13 +326,13 @@ impl Pane {
     /// focused: the app menu at the focused item's bottom-left (no selection → the
     /// blank menu at the content centre / Miller column).
     pub(crate) fn keyboard_menu(&mut self, ctx: &mut PaneContext<'_>) -> Option<Popup> {
-        if self.overlay_modal() || self.log_page.open || !Self::menus_enabled(ctx) {
+        if self.overlay_modal() || self.s.log_page.open || !Self::menus_enabled(ctx) {
             return None;
         }
         self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
-        if self.menu.is_open() {
-            self.menu.close();
+        if self.s.menu.is_open() {
+            self.s.menu.close();
             ctx.changed(true);
         }
         let content = ctx.ui.rects.get(ctx.ui.content)?;
@@ -336,11 +340,11 @@ impl Pane {
             (content.left + content.right) / 2,
             (content.top + content.bottom) / 2,
         ];
-        match self.location {
+        match self.s.location {
             special::Location::Home => {
                 let scale = Self::scale(ctx);
-                let card = self.home_page.focus?;
-                let r = self.home_page.screen_rect(card);
+                let card = self.s.home_page.focus?;
+                let r = self.s.home_page.screen_rect(card);
                 let at = [(r[0] * scale) as i32, (r[3] * scale) as i32];
                 let (x, y) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
                 self.home_menu(ctx, x, y, at, true)
@@ -360,7 +364,7 @@ impl Pane {
         };
         self.ensure_focus_visible();
         let (body, scroll, cell) = {
-            let view = self.views.active();
+            let view = self.s.views.active();
             let m = self.interaction_model();
             let cell = clicked.as_ref().and_then(|(id, _, _)| {
                 let position = m.indices.iter().position(|i| i == id)?;
@@ -389,7 +393,7 @@ impl Pane {
                 if self.in_miller() {
                     self.miller_press_column(ctx, [x, y]);
                 }
-                let view = self.views.active();
+                let view = self.s.views.active();
                 let m = self.interaction_model();
                 if view.in_body(x, y) {
                     view.item_at(m, x, y).and_then(|i| i.entry())
@@ -424,7 +428,7 @@ impl Pane {
             }
         }
         if !self.in_miller() {
-            self.views.active_mut().selection_changed();
+            self.s.views.active_mut().selection_changed();
         }
         ctx.changed(true);
         let target = self.file_target(ctx)?;
@@ -457,17 +461,19 @@ impl Pane {
         else {
             return None;
         };
-        let strings = self.model.strings;
+        let strings = self.s.model.strings;
         let paste = self.clipboard_has_files();
         let (nodes, kind) = if *blank {
-            if self.menus.entries.is_none() {
-                self.menus.request_shellnew(false, Self::menu_icon_px(ctx));
+            if self.w.menus.entries.is_none() {
+                self.w
+                    .menus
+                    .request_shellnew(false, Self::menu_icon_px(ctx));
             }
-            let entries = self.menus.new_entries();
-            let group = self.views.details.prefs().borrow().prefs.group_by;
+            let entries = self.w.menus.new_entries();
+            let group = self.s.views.details.prefs().borrow().prefs.group_by;
             let info = cm::BlankInfo {
-                view: self.views.mode,
-                sort: self.model.effective_order(),
+                view: self.s.views.mode,
+                sort: self.s.model.effective_order(),
                 group,
                 paste,
                 shellnew: match &entries {
@@ -501,16 +507,16 @@ impl Pane {
         at: [i32; 2],
         keyboard: bool,
     ) -> Option<Popup> {
-        let index = self.home_page.hit(x, y)?;
-        self.home_page.focus = Some(index);
+        let index = self.s.home_page.hit(x, y)?;
+        self.s.home_page.focus = Some(index);
         ctx.ui.input.focus(
             &ctx.ui.tree,
             Some(ctx.ui.content),
             ctx.ui.input.keyboard_cues,
         );
         ctx.changed(true);
-        let card = self.home_page.cards.get(index)?;
-        let strings = self.model.strings;
+        let card = self.s.home_page.cards.get(index)?;
+        let strings = self.s.model.strings;
         let path = card.path.clone();
         let (nodes, origin, kind) = match card.drive() {
             Some(d) => {
@@ -544,7 +550,7 @@ impl Pane {
         at: [i32; 2],
         keyboard: bool,
     ) -> Option<Popup> {
-        self.bin.message = None;
+        self.s.bin.message = None;
         if let Some((x, y)) = point {
             let scale = Self::scale(ctx);
             if !self.bin_select_for_menu(x / scale, y / scale) {
@@ -558,9 +564,9 @@ impl Pane {
         );
         ctx.changed(true);
         let nodes = cm::bin_menu(
-            self.model.strings,
-            self.recycle.selection.selected.len(),
-            self.recycle.items.is_empty(),
+            self.s.model.strings,
+            self.s.recycle.selection.selected.len(),
+            self.s.recycle.items.is_empty(),
         );
         Some(self.popup(nodes, at, Origin::Bin, "bin", keyboard))
     }
@@ -593,9 +599,9 @@ impl Pane {
         }
     }
     fn run_shell(&mut self, action: Action, kind: ActionKind) {
-        let id = self.menus.id();
-        self.menus.actions.insert(id, kind);
-        self.menus.shell().run(id, action);
+        let id = self.w.menus.id();
+        self.w.menus.actions.insert(id, kind);
+        self.w.menus.shell().run(id, action);
     }
     fn copy_plain_paths(&mut self, ctx: &mut PaneContext<'_>, paths: &[PathBuf]) {
         if paths.is_empty() {
@@ -606,7 +612,7 @@ impl Pane {
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>()
             .join("\r\n");
-        let strings = self.model.strings;
+        let strings = self.s.model.strings;
         match oriel_shell::clipboard::set_text(ctx.hwnd.0 as isize, &text) {
             Ok(_) => {
                 self.clip_forget();
@@ -756,12 +762,12 @@ impl Pane {
                 self.switch_view(ctx, mode, "context_menu");
             }
             Cmd::Sort(column) => {
-                let mut order = self.model.effective_order();
+                let mut order = self.s.model.effective_order();
                 order.column = column;
                 self.apply_sort_order(ctx, order);
             }
             Cmd::Direction(direction) => {
-                let mut order = self.model.effective_order();
+                let mut order = self.s.model.effective_order();
                 order.direction = direction;
                 self.apply_sort_order(ctx, order);
             }
@@ -819,15 +825,15 @@ impl Pane {
         }
     }
     fn apply_sort_order(&mut self, ctx: &mut PaneContext<'_>, order: oriel_fs::SortOrder) {
-        if self.model.in_downloads() {
-            if self.model.set_downloads_order(order) {
+        if self.s.model.in_downloads() {
+            if self.s.model.set_downloads_order(order) {
                 self.ensure_focus_visible();
             }
             ctx.changed(true);
             return;
         }
-        self.sort.set(self.views.sort_slot(), order);
-        if self.model.set_order(order) {
+        self.s.sort.set(self.s.views.sort_slot(), order);
+        if self.s.model.set_order(order) {
             self.sync_miller_options();
             self.ensure_focus_visible();
         }
@@ -837,6 +843,7 @@ impl Pane {
     /// rename like a new folder. Command-type entries run and select nothing.
     fn new_shell_file(&mut self, ctx: &mut PaneContext<'_>, folder: &Path, index: usize) {
         let Some(entry) = self
+            .w
             .menus
             .entries
             .as_ref()
@@ -857,9 +864,10 @@ impl Pane {
             },
         ) {
             if !command {
-                self.edit.after_job.insert(
+                self.w.edit.after_job.insert(
                     job,
                     edit_ops::PendingSelect {
+                        pane: self.s.id,
                         folder: folder.to_path_buf(),
                         want: edit_ops::Want::Path {
                             path: PathBuf::new(),
@@ -900,14 +908,15 @@ impl Pane {
             ShellTarget::Items(items)
         };
         let point = platform::client_to_screen(ctx.hwnd, at);
-        let id = self.menus.id();
+        let id = self.w.menus.id();
         let pending_items = match &target {
             ShellTarget::Items(i) => i.clone(),
             ShellTarget::Background(_) => vec![],
         };
-        self.menus.pending.insert(
+        self.w.menus.pending.insert(
             id,
             ShellPending {
+                pane: self.s.id,
                 folder: folder.clone(),
                 items: pending_items,
                 extended,
@@ -919,10 +928,10 @@ impl Pane {
             &[("id", &id.to_string()), ("extended", &extended.to_string())],
         );
         #[cfg(not(feature = "release"))]
-        let pick = self.menus.test_shell_pick.take();
+        let pick = self.w.menus.test_shell_pick.take();
         #[cfg(feature = "release")]
         let pick = None;
-        self.menus.shell().show(Request {
+        self.w.menus.shell().show(Request {
             id,
             target,
             point: (point[0], point[1]),
@@ -934,12 +943,12 @@ impl Pane {
 
     /// `WM_APP+36`: Shell menu / action results.
     pub(crate) fn poll_shell_menus(&mut self, ctx: &mut PaneContext<'_>) {
-        self.menus.shell_wake.clear();
-        let events = match &self.menus.shell {
+        self.w.menus.shell_wake.clear();
+        let events = match &self.w.menus.shell {
             Some(s) => s.take_events(),
             None => return,
         };
-        let strings = self.model.strings;
+        let strings = self.s.model.strings;
         for event in events {
             match event {
                 Event::Shown {
@@ -948,8 +957,8 @@ impl Pane {
                     build,
                     warm,
                 } => {
-                    let extended = self.menus.pending.get(&id).is_some_and(|p| p.extended);
-                    let target = match self.menus.pending.get(&id) {
+                    let extended = self.w.menus.pending.get(&id).is_some_and(|p| p.extended);
+                    let target = match self.w.menus.pending.get(&id) {
                         Some(p) if p.items.is_empty() => "background".to_string(),
                         Some(p) => format!("items:{}", p.items.len()),
                         None => String::new(),
@@ -967,7 +976,7 @@ impl Pane {
                     );
                 }
                 Event::Closed { id, outcome } => {
-                    let pending = self.menus.pending.remove(&id);
+                    let pending = self.w.menus.pending.remove(&id);
                     record(
                         ctx.diag,
                         "context_menu_shell_closed",
@@ -977,7 +986,7 @@ impl Pane {
                     // handlers of the other item kinds in the background. Never
                     // automatically at startup — an automatic pre-warm intermittently
                     // hung inside a third-party extension (m4.5-notes, open issue).
-                    let prewarm = !self.menus.shell_prewarmed
+                    let prewarm = !self.w.menus.shell_prewarmed
                         && !matches!(outcome, Outcome::Busy | Outcome::Failed(_));
                     match outcome {
                         Outcome::Busy => self.toast(
@@ -997,22 +1006,25 @@ impl Pane {
                         }
                         Outcome::Rename => {
                             // The Shell's rename verb → our F2 editor on that item.
-                            if pending.is_some_and(|p| p.items.len() == 1) {
-                                ctx.ui
-                                    .input
-                                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
-                                self.begin_rename(ctx);
+                            if let Some(p) = pending.as_ref().filter(|p| p.items.len() == 1) {
+                                self.w
+                                    .outbox
+                                    .push(crate::workspace::route::PaneTask::Rename(p.pane));
                             }
                         }
                         Outcome::Invoked(_) => {
                             if let Some(p) = pending {
-                                self.refresh_folders(ctx, &[p.folder]);
+                                self.w
+                                    .outbox
+                                    .push(crate::workspace::route::PaneTask::Refresh(vec![
+                                        p.folder,
+                                    ]));
                             }
                         }
                         Outcome::Cancelled => {}
                     }
                     if prewarm {
-                        self.menus.shell_prewarmed = true;
+                        self.w.menus.shell_prewarmed = true;
                         self.prewarm_shell(ctx);
                     }
                 }
@@ -1032,7 +1044,7 @@ impl Pane {
                     );
                 }
                 Event::Action { id, result } => {
-                    let kind = self.menus.actions.remove(&id);
+                    let kind = self.w.menus.actions.remove(&id);
                     if let Err(e) = result {
                         error(ctx.diag, &format!("Shell action: {e}"));
                         let text = match kind {
@@ -1050,28 +1062,28 @@ impl Pane {
     }
     /// `WM_APP+37`: ShellNew scan results. Returns true when entries arrived.
     pub(crate) fn poll_shellnew(&mut self, _ctx: &mut PaneContext<'_>) -> bool {
-        self.menus.shellnew_wake.clear();
-        let Some(service) = &self.menus.shellnew else {
+        self.w.menus.shellnew_wake.clear();
+        let Some(service) = &self.w.menus.shellnew else {
             return false;
         };
         let mut got = false;
         for scanned in service.take_events() {
-            self.menus.entries = Some(scanned.entries);
-            self.menus.icons = scanned.icons;
+            self.w.menus.entries = Some(scanned.entries);
+            self.w.menus.icons = scanned.icons;
             got = true;
         }
         got
     }
     /// The 新建 submenu opened: rescan in the background (new software next time).
     pub(crate) fn shellnew_opened(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.menus.entries.is_some() {
-            self.menus.request_shellnew(true, Self::menu_icon_px(ctx));
+        if self.w.menus.entries.is_some() {
+            self.w.menus.request_shellnew(true, Self::menu_icon_px(ctx));
         }
     }
     /// After the first list frame: arm the idle ShellNew scan (never before).
     pub(crate) fn arm_prewarm(&mut self, ctx: &mut PaneContext<'_>) {
-        if !self.menus.prewarm_armed {
-            self.menus.prewarm_armed = true;
+        if !self.w.menus.prewarm_armed {
+            self.w.menus.prewarm_armed = true;
             platform::set_timer(ctx.hwnd, TIMER_PREWARM, PREWARM_DELAY_MS);
         }
     }
@@ -1082,8 +1094,10 @@ impl Pane {
         if ctx.closing {
             return;
         }
-        if self.menus.entries.is_none() {
-            self.menus.request_shellnew(false, Self::menu_icon_px(ctx));
+        if self.w.menus.entries.is_none() {
+            self.w
+                .menus
+                .request_shellnew(false, Self::menu_icon_px(ctx));
         }
     }
     /// After the first Shell menu closed: build and discard the Shell menu of one
@@ -1093,10 +1107,10 @@ impl Pane {
         if ctx.closing {
             return;
         }
-        if self.location != special::Location::Folder || self.log_page.open {
+        if self.s.location != special::Location::Folder || self.s.log_page.open {
             return;
         }
-        let m = &self.model;
+        let m = &self.s.model;
         let mut folder = None;
         let mut file = None;
         for &id in &m.indices {
@@ -1117,12 +1131,12 @@ impl Pane {
                 "shell_menu_prewarm_start",
                 &[("items", &items.len().to_string())],
             );
-            self.menus.shell().prewarm(items);
+            self.w.menus.shell().prewarm(items);
         }
     }
     /// Closes any open Shell menu (Dev hook / shutdown).
     pub(crate) fn cancel_shell_menus(&mut self) {
-        if let Some(s) = &self.menus.shell {
+        if let Some(s) = &self.w.menus.shell {
             s.cancel_all();
         }
     }
@@ -1137,8 +1151,8 @@ impl Pane {
     #[cfg(not(feature = "release"))]
     pub(crate) fn test_menu_step(&mut self, ctx: &mut PaneContext<'_>, verb: &str, rest: &str) {
         match verb {
-            "menupick" => self.menus.test_pick = Some(rest.trim().to_string()),
-            "shellpick" => self.menus.test_shell_pick = Some(rest.trim().to_string()),
+            "menupick" => self.w.menus.test_pick = Some(rest.trim().to_string()),
+            "shellpick" => self.w.menus.test_shell_pick = Some(rest.trim().to_string()),
             "menuclose" => {
                 let _ = platform::post(ctx.hwnd, WM_MENU_CLOSE);
             }
@@ -1158,12 +1172,12 @@ impl Pane {
                 let point = match what {
                     "item" | "shift" => self.test_item_point(arg),
                     "blank" | "shiftblank" => {
-                        let b = self.views.active().body();
+                        let b = self.s.views.active().body();
                         Some([b[0] + 12.0, b[3] - 12.0])
                     }
                     "home" => arg.parse::<usize>().ok().and_then(|i| {
-                        (i < self.home_page.cards.len()).then(|| {
-                            let r = self.home_page.screen_rect(i);
+                        (i < self.s.home_page.cards.len()).then(|| {
+                            let r = self.s.home_page.screen_rect(i);
                             let s = Self::scale(ctx);
                             [(r[0] + r[2]) * 0.5 * s, (r[1] + r[3]) * 0.5 * s]
                         })
@@ -1199,7 +1213,7 @@ impl Pane {
             })?
         };
         let _ = id;
-        let view = self.views.active();
+        let view = self.s.views.active();
         let m = self.interaction_model();
         let cell = view.cell_rect(m, position)?;
         let (body, scroll) = (view.body(), view.scroll_offset());

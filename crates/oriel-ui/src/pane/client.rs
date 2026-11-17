@@ -1,79 +1,82 @@
 //! Client input decisions for one pane; native focus/capture stays in window.
 use super::*;
 use crate::input;
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn mouse_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
         if self.overlay_move(ctx, point) {
-            let dirty = ctx.ui.input.hover(None) | self.views.active_mut().clear_hover();
+            let dirty = ctx.ui.input.hover(None) | self.s.views.active_mut().clear_hover();
             ctx.changed(dirty);
-            return !std::mem::replace(&mut self.tracking_client, true);
+            return !std::mem::replace(&mut self.w.tracking_client, true);
         }
-        if self.menu.is_open() {
+        if self.s.menu.is_open() {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             let dirty = self
+                .s
                 .menu
                 .hover(point.x as f32 / scale, point.y as f32 / scale);
             ctx.changed(dirty);
-            return !std::mem::replace(&mut self.tracking_client, true);
+            return !std::mem::replace(&mut self.w.tracking_client, true);
         }
-        if self.drag.press.is_some() && self.drag_move(ctx, point) {
-            return !std::mem::replace(&mut self.tracking_client, true);
+        if self.w.drag.press.is_some() && self.drag_move(ctx, point) {
+            return !std::mem::replace(&mut self.w.tracking_client, true);
         }
         let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
         if self.marquee_pending() {
-            if self.marquee_cancel_generation != ctx.ui.input.cancel_generation {
+            if self.s.marquee_cancel_generation != ctx.ui.input.cancel_generation {
                 self.finish_marquee(ctx);
             } else {
                 self.move_marquee(ctx, [point.x as f32, point.y as f32]);
-                return !std::mem::replace(&mut self.tracking_client, true);
+                return !std::mem::replace(&mut self.w.tracking_client, true);
             }
         }
         self.navigation_hover(ctx, hit, point);
-        if self.log_page.open {
+        if self.s.log_page.open {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             let dirty = ctx.ui.input.hover(hit)
                 | self
+                    .s
                     .log_page
                     .set_hover(point.x as f32 / scale, point.y as f32 / scale);
             ctx.changed(dirty);
-            return !std::mem::replace(&mut self.tracking_client, true);
+            return !std::mem::replace(&mut self.w.tracking_client, true);
         }
-        if self.location != special::Location::Folder {
+        if self.s.location != special::Location::Folder {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             let dirty = ctx.ui.input.hover(hit);
-            if self.location == special::Location::Home {
+            if self.s.location == special::Location::Home {
                 self.home_move(ctx, point.x as f32 / scale, point.y as f32 / scale);
             } else {
                 self.bin_move(ctx, point.x as f32 / scale, point.y as f32 / scale);
             }
             ctx.changed(dirty);
-            return !std::mem::replace(&mut self.tracking_client, true);
+            return !std::mem::replace(&mut self.w.tracking_client, true);
         }
-        let model = &mut self.model;
+        let model = &mut self.s.model;
         let dirty = ctx.ui.input.hover(hit)
             | self
+                .s
                 .views
                 .active_mut()
                 .pointer_move(model, point.x as f32, point.y as f32);
         ctx.changed(dirty);
-        !std::mem::replace(&mut self.tracking_client, true)
+        !std::mem::replace(&mut self.w.tracking_client, true)
     }
     pub(crate) fn tracking_failed(&mut self) {
-        self.tracking_client = false;
+        self.w.tracking_client = false;
     }
     pub(crate) fn mouse_leave(&mut self, ctx: &mut PaneContext<'_>) {
         self.clear_home_hover(ctx);
-        if self.recycle.hover.take().is_some() {
+        if self.s.recycle.hover.take().is_some() {
             ctx.changed(true);
         }
-        self.tracking_client = false;
+        self.w.tracking_client = false;
         self.hide_tooltip(ctx);
-        self.address.hovered = None;
-        self.model.panel.hovered = false;
+        self.s.address.hovered = None;
+        self.s.model.panel.hovered = false;
         let dirty = ctx.ui.input.hover(None)
-            | self.views.active_mut().clear_hover()
-            | self.menu.hover(-1.0, -1.0)
-            | self.log_page.hover.take().is_some();
+            | self.s.views.active_mut().clear_hover()
+            | self.s.menu.hover(-1.0, -1.0)
+            | self.s.log_page.hover.take().is_some();
         ctx.changed(dirty);
     }
     pub(crate) fn pointer_down(
@@ -88,20 +91,20 @@ impl Pane {
         }
         let (x, y) = (point.x as f32, point.y as f32);
         if double
-            && !self.menu.is_open()
-            && !self.log_page.open
-            && self.location == special::Location::Folder
-            && self.views.mode == crate::views::ViewMode::Details
+            && !self.s.menu.is_open()
+            && !self.s.log_page.open
+            && self.s.location == special::Location::Folder
+            && self.s.views.mode == crate::views::ViewMode::Details
         {
-            if let Some(column) = self.views.details.divider_hit(x, y) {
-                self.views.details.request_autofit(column);
+            if let Some(column) = self.s.views.details.divider_hit(x, y) {
+                self.s.views.details.request_autofit(column);
                 ctx.changed(true);
                 return Some(false);
             }
         }
         if double
-            && (self.menu.is_open()
-                || (self.location == special::Location::Folder && !self.view().in_body(x, y)))
+            && (self.s.menu.is_open()
+                || (self.s.location == special::Location::Folder && !self.view().in_body(x, y)))
         {
             return None;
         }
@@ -116,9 +119,10 @@ impl Pane {
     ) -> bool {
         self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
-        if self.location == special::Location::Home {
+        if self.s.location == special::Location::Home {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             if self
+                .s
                 .home_page
                 .hit(point.x as f32 / scale, point.y as f32 / scale)
                 .is_none()
@@ -126,15 +130,16 @@ impl Pane {
                 self.clear_home_hover(ctx);
             }
         }
-        if self.menu.is_open() {
+        if self.s.menu.is_open() {
             // An open view menu takes the press: an item activates, outside closes.
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             let action = self
+                .s
                 .menu
                 .press(point.x as f32 / scale, point.y as f32 / scale);
             match action {
                 Some(action) => self.menu_action(ctx, action),
-                None => self.menu.close(),
+                None => self.s.menu.close(),
             }
             ctx.changed(true);
             return false;
@@ -143,11 +148,12 @@ impl Pane {
         if hit == Some(ctx.ui.path) {
             let scale = ctx.g.dpi() / 96.0;
             match self
+                .s
                 .address
                 .hit(point.x as f32 / scale, point.y as f32 / scale)
             {
                 crate::pane::address::Hit::Segment(i) => {
-                    self.address.pressed = Some(i);
+                    self.s.address.pressed = Some(i);
                     ctx.ui
                         .input
                         .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
@@ -170,7 +176,7 @@ impl Pane {
                 .input
                 .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
         }
-        if self.log_page.open && (hit == Some(ctx.ui.content) || hit == Some(ctx.ui.status)) {
+        if self.s.log_page.open && (hit == Some(ctx.ui.content) || hit == Some(ctx.ui.status)) {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             ctx.ui
                 .input
@@ -179,14 +185,14 @@ impl Pane {
             ctx.changed(dirty);
             return false;
         }
-        if self.location != special::Location::Folder {
+        if self.s.location != special::Location::Folder {
             if hit == Some(ctx.ui.content) {
                 ctx.ui
                     .input
                     .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
                 let scale = ctx.g.dpi().max(96.0) / 96.0;
                 let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
-                return if self.location == special::Location::Home {
+                return if self.s.location == special::Location::Home {
                     self.home_press(ctx, x, y)
                 } else {
                     self.bin_press(ctx, x, y, keys, double)
@@ -202,12 +208,12 @@ impl Pane {
                 return true;
             }
             self.miller_press_column(ctx, p);
-            if let Some(index) = self.views.miller.retry_at(p) {
-                if index == self.views.miller.current_index() {
+            if let Some(index) = self.s.views.miller.retry_at(p) {
+                if index == self.s.views.miller.current_index() {
                     self.refresh(ctx);
                 } else {
-                    self.views.miller.retry(index);
-                    self.miller.work.invalidate_counts();
+                    self.s.views.miller.retry(index);
+                    self.s.miller.work.invalidate_counts();
                 }
                 ctx.changed(true);
                 return true;
@@ -215,11 +221,13 @@ impl Pane {
         }
         if hit == Some(ctx.ui.content) {
             let (x, y) = (point.x as f32, point.y as f32);
-            let tree = match self.views.mode {
+            let tree = match self.s.views.mode {
                 crate::views::ViewMode::Details => {
-                    self.views.details.tree_button_at(&self.model, x, y)
+                    self.s.views.details.tree_button_at(&self.s.model, x, y)
                 }
-                crate::views::ViewMode::List => self.views.list.tree_button_at(&self.model, x, y),
+                crate::views::ViewMode::List => {
+                    self.s.views.list.tree_button_at(&self.s.model, x, y)
+                }
                 _ => None,
             };
             if let Some(id) = tree {
@@ -227,12 +235,13 @@ impl Pane {
                 self.toggle_tree(ctx, id);
                 return false;
             }
-            if self.views.details.clear_tree_error() | self.views.list.clear_tree_error() {
+            if self.s.views.details.clear_tree_error() | self.s.views.list.clear_tree_error() {
                 ctx.changed(true);
             }
         }
-        let model = &mut self.model;
+        let model = &mut self.s.model;
         let down = self
+            .s
             .views
             .active_mut()
             .pointer_down(model, point.x as f32, point.y as f32);
@@ -257,14 +266,15 @@ impl Pane {
         }
         self.drag_release(ctx);
         self.release_marquee(ctx);
-        if let Some(pressed) = self.address.pressed.take() {
+        if let Some(pressed) = self.s.address.pressed.take() {
             let scale = ctx.g.dpi() / 96.0;
             if self
+                .s
                 .address
                 .hit(point.x as f32 / scale, point.y as f32 / scale)
                 == crate::pane::address::Hit::Segment(pressed)
             {
-                if let Some(path) = self.address.target(pressed) {
+                if let Some(path) = self.s.address.target(pressed) {
                     self.request_folder(ctx, path, None);
                 }
             }
@@ -273,11 +283,11 @@ impl Pane {
         }
         let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
         let dirty = ctx.ui.input.pressed.is_some();
-        if self.location != special::Location::Folder || self.log_page.open {
-            if self.location == special::Location::Home && !self.log_page.open {
+        if self.s.location != special::Location::Folder || self.s.log_page.open {
+            if self.s.location == special::Location::Home && !self.s.log_page.open {
                 let scale = ctx.g.dpi().max(96.0) / 96.0;
                 self.home_release(ctx, point.x as f32 / scale, point.y as f32 / scale);
-            } else if self.location == special::Location::RecycleBin && !self.log_page.open {
+            } else if self.s.location == special::Location::RecycleBin && !self.s.log_page.open {
                 self.bin_release(ctx);
             }
             let activated = ctx.ui.input.release(hit);
@@ -285,16 +295,18 @@ impl Pane {
             return activated.and_then(|id| ctx.ui.button_command(id));
         }
         let retry = {
-            let pressed = std::mem::take(&mut self.model.panel.pressed);
+            let pressed = std::mem::take(&mut self.s.model.panel.pressed);
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             pressed
                 && self
+                    .s
                     .model
                     .panel
                     .hit_retry(point.x as f32 / scale, point.y as f32 / scale)
         };
-        if self.views.mode == crate::views::ViewMode::Details {
+        if self.s.views.mode == crate::views::ViewMode::Details {
             let header = self
+                .s
                 .views
                 .details
                 .header_release(point.x as f32, point.y as f32);
@@ -306,7 +318,7 @@ impl Pane {
                 ctx.changed(true);
             }
         }
-        self.views.active_mut().release();
+        self.s.views.active_mut().release();
         let activated = ctx.ui.input.release(hit);
         ctx.changed(dirty);
         if retry {
@@ -320,23 +332,29 @@ impl Pane {
         self.clear_home_hover(ctx);
         self.finish_marquee(ctx);
         let dirty = ctx.ui.input.cancel_press();
-        let crumb = self.address.pressed.take().is_some();
-        if self.location != special::Location::Folder || self.log_page.open {
-            if self.location == special::Location::RecycleBin {
+        let crumb = self.s.address.pressed.take().is_some();
+        if self.s.location != special::Location::Folder || self.s.log_page.open {
+            if self.s.location == special::Location::RecycleBin {
                 self.bin_cancel_drag(ctx);
             }
             ctx.changed(dirty || crumb);
             return;
         }
-        self.model.panel.pressed = false;
-        self.views.active_mut().release();
+        self.s.model.panel.pressed = false;
+        self.s.views.active_mut().release();
         self.persist_columns(ctx);
         ctx.changed(dirty || crumb);
     }
     /// Writes the shared Details column preferences into settings when they changed.
     pub(crate) fn persist_columns(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.views.details.take_prefs_dirty() {
-            self.views.details.prefs().borrow().prefs.save(ctx.settings);
+        if self.s.views.details.take_prefs_dirty() {
+            self.s
+                .views
+                .details
+                .prefs()
+                .borrow()
+                .prefs
+                .save(ctx.settings);
         }
     }
     pub(crate) fn set_active(&mut self, ctx: &mut PaneContext<'_>, active: bool) {
@@ -344,12 +362,12 @@ impl Pane {
             self.finish_marquee(ctx);
             self.clear_home_hover(ctx);
         }
-        if !active && self.menu.is_open() {
-            self.menu.close();
+        if !active && self.s.menu.is_open() {
+            self.s.menu.close();
             *ctx.dirty = true;
         }
         let dirty = ctx.ui.input.active != active
-            && (ctx.ui.input.keyboard_cues || !self.model.selection.selected.is_empty());
+            && (ctx.ui.input.keyboard_cues || !self.s.model.selection.selected.is_empty());
         ctx.ui.input.active = active;
         ctx.changed(dirty);
     }
@@ -365,15 +383,15 @@ impl Pane {
     }
     pub(crate) fn tooltip_tick(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);
-        self.address.tooltip_visible = true;
+        self.s.address.tooltip_visible = true;
         ctx.changed(true);
     }
     pub(crate) fn execute(&mut self, ctx: &mut PaneContext<'_>, command: &Command, focus: bool) {
         if focus {
             let dirty = ctx.ui.execute_focus(command);
             if ctx.ui.input.focused != Some(ctx.ui.content) {
-                self.model.typeahead.clear();
-                self.list_utf16 = Default::default();
+                self.s.model.typeahead.clear();
+                self.w.list_utf16 = Default::default();
             }
             ctx.changed(dirty);
         } else {
@@ -422,7 +440,7 @@ impl Pane {
                 Command::ToggleHidden => self.toggle_hidden(ctx),
                 Command::ToggleExtensions => self.toggle_extensions(ctx),
                 Command::SwitchView(digit) => {
-                    if let Some(mode) = self.prefs.shortcut(*digit) {
+                    if let Some(mode) = self.s.prefs.shortcut(*digit) {
                         self.switch_view(ctx, mode, "key");
                     }
                 }

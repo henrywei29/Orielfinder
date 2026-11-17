@@ -23,8 +23,12 @@ pub(super) fn sync() -> LRESULT {
         (
             a.hwnd,
             a.filter_edit.take(),
-            a.pane.filter_bar.edit_rect(scale).filter(|_| !a.closing),
-            a.pane.filter_bar.focus.take(),
+            a.win
+                .active_mut()
+                .filter_bar
+                .edit_rect(scale)
+                .filter(|_| !a.closing),
+            a.win.active_mut().filter_bar.focus.take(),
             a.g.dpi() as u32,
             a.diag.clone(),
         )

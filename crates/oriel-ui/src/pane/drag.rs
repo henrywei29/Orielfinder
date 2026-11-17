@@ -284,7 +284,7 @@ pub(crate) struct TestDrop {
     pub stage: String,
 }
 
-impl Pane {
+impl Pane<'_> {
     fn drag_now(ctx: &PaneContext<'_>) -> u64 {
         ctx.diag
             .try_borrow()
@@ -312,23 +312,23 @@ impl Pane {
             }
             _ => false,
         };
-        self.drag.press = selected.then(|| Press {
+        self.w.drag.press = selected.then(|| Press {
             start: [point.x, point.y],
             deferred,
-            column: self.in_miller().then(|| self.views.miller.active_index()),
+            column: self.in_miller().then(|| self.s.views.miller.active_index()),
         });
     }
     /// Pointer move with an armed press: past the drag threshold the drag starts
     /// (the window layer takes `drag.start`). Returns true when the move was consumed.
     pub(crate) fn drag_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
-        let Some(press) = &self.drag.press else {
+        let Some(press) = &self.w.drag.press else {
             return false;
         };
         let (cx, cy) = platform::drag_threshold(ctx.g.dpi() as u32);
         if (point.x - press.start[0]).abs() < cx && (point.y - press.start[1]).abs() < cy {
             return true;
         }
-        self.drag.press = None;
+        self.w.drag.press = None;
         let paths = self.drag_capture().map(|t| t.paths()).unwrap_or_default();
         if paths.is_empty() {
             return false;
@@ -337,27 +337,32 @@ impl Pane {
         self.hide_tooltip(ctx);
         self.cancel_miller_open(ctx);
         self.interaction_model_mut().double_click = Default::default();
-        self.drag.start = Some(paths);
+        self.w.drag.start = Some(paths);
         true
     }
     /// The selection to drag (view order, nested rows included; no focus check).
     fn drag_capture(&self) -> Option<edit_ops::Target> {
-        let paths = self.views.miller.paths();
+        let paths = self.s.views.miller.paths();
         let miller = self
             .in_miller()
-            .then_some((self.views.miller.active_index(), paths.as_slice()));
-        edit_ops::capture(self.views.mode, miller, self.interaction_model())
+            .then_some((self.s.views.miller.active_index(), paths.as_slice()));
+        edit_ops::capture(
+            self.s.id,
+            self.s.views.mode,
+            miller,
+            self.interaction_model(),
+        )
     }
     /// Release without a drag: apply the deferred click.
     pub(crate) fn drag_release(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(press) = self.drag.press.take() else {
+        let Some(press) = self.w.drag.press.take() else {
             return;
         };
         let Some((id, ctrl)) = press.deferred else {
             return;
         };
         let miller = self.in_miller();
-        if miller && press.column != Some(self.views.miller.active_index()) {
+        if miller && press.column != Some(self.s.views.miller.active_index()) {
             return;
         }
         let m = self.interaction_model_mut();
@@ -368,16 +373,16 @@ impl Pane {
                 self.miller_selection_changed(ctx);
             }
         } else {
-            self.views.active_mut().selection_changed();
+            self.s.views.active_mut().selection_changed();
         }
         ctx.changed(true);
     }
     pub(crate) fn drag_cancel_press(&mut self) {
-        self.drag.press = None;
+        self.w.drag.press = None;
     }
     /// Our `SHDoDragDrop` returned.
     pub(crate) fn drag_source_done(&mut self, ctx: &mut PaneContext<'_>, effect: u32, ms: f64) {
-        self.drag.source = false;
+        self.w.drag.source = false;
         record(
             ctx.diag,
             "drag_source_done",
@@ -390,14 +395,14 @@ impl Pane {
     fn drop_blocked(&self, ctx: &PaneContext<'_>) -> bool {
         ctx.closing
             || self.overlay_modal()
-            || self.edit.dialog_open
-            || self.menu.is_open()
-            || self.location != special::Location::Folder
-            || self.log_page.open
+            || self.w.edit.dialog_open
+            || self.s.menu.is_open()
+            || self.s.location != special::Location::Folder
+            || self.s.log_page.open
     }
     /// What lies under client point `p` (physical px).
     pub(crate) fn drop_spot(&self, ctx: &PaneContext<'_>, p: [f32; 2]) -> Spot {
-        if self.location != special::Location::Folder || self.log_page.open {
+        if self.s.location != special::Location::Folder || self.s.log_page.open {
             return Spot::Nothing;
         }
         let hit = crate::input::hit_test(&ctx.ui.tree, &ctx.ui.rects, p[0] as i32, p[1] as i32);
@@ -405,9 +410,9 @@ impl Pane {
             return Spot::Nothing;
         }
         if self.in_miller() {
-            spot_in_miller(&self.views.miller, &self.model, p)
+            spot_in_miller(&self.s.views.miller, &self.s.model, p)
         } else {
-            spot_in_view(self.views.active(), &self.model, p)
+            spot_in_view(self.s.views.active(), &self.s.model, p)
         }
     }
     fn volume_of(session: &mut Session, folder: &Path) -> Option<u32> {
@@ -425,7 +430,7 @@ impl Pane {
         allowed: u32,
     ) -> Feedback {
         let source_volume = paths.first().and_then(|p| dnd::volume_serial(p));
-        self.drag.session = Some(Session {
+        self.w.drag.session = Some(Session {
             paths: paths.to_vec(),
             allowed,
             source_volume,
@@ -439,7 +444,7 @@ impl Pane {
             &[
                 ("items", &paths.len().to_string()),
                 ("allowed", &allowed.to_string()),
-                ("internal", &self.drag.source.to_string()),
+                ("internal", &self.w.drag.source.to_string()),
             ],
         );
         self.drag_feedback(ctx, point, keys, Some(allowed))
@@ -467,8 +472,8 @@ impl Pane {
         } else {
             self.drop_spot(ctx, point)
         };
-        let strings = self.model.strings;
-        let Some(session) = &mut self.drag.session else {
+        let strings = self.s.model.strings;
+        let Some(session) = &mut self.w.drag.session else {
             return Feedback::refused();
         };
         if let Some(a) = allowed {
@@ -507,31 +512,31 @@ impl Pane {
                 }
             }
         };
-        if self.drag.highlight != highlight {
-            self.drag.highlight = highlight;
+        if self.w.drag.highlight != highlight {
+            self.w.drag.highlight = highlight;
             ctx.changed(true);
         }
         let now = Self::drag_now(ctx);
-        let timer = self.drag.spring.hover(spring, now);
+        let timer = self.w.drag.spring.hover(spring, now);
         self.apply_spring_timer(ctx, timer);
         self.update_drag_scroll(ctx, if blocked { None } else { Some(point) });
         feedback
     }
     pub(crate) fn drag_leave(&mut self, ctx: &mut PaneContext<'_>, released: bool) {
-        if let Some(s) = self.drag.session.take() {
+        if let Some(s) = self.w.drag.session.take() {
             if released && toast_refusal(s.refusal, s.paths.len()) {
-                let text = self.model.strings.drop_into_selected();
+                let text = self.s.model.strings.drop_into_selected();
                 self.toast(ctx, text, toast::ToastKind::Error, None);
             }
         }
         self.end_drop_session(ctx);
     }
     fn end_drop_session(&mut self, ctx: &mut PaneContext<'_>) {
-        self.drag.session = None;
-        if self.drag.highlight.take().is_some() {
+        self.w.drag.session = None;
+        if self.w.drag.highlight.take().is_some() {
             ctx.changed(true);
         }
-        let stop = self.drag.spring.stop();
+        let stop = self.w.drag.spring.stop();
         if stop {
             self.apply_spring_timer(ctx, SpringTimer::Stop);
         }
@@ -547,18 +552,18 @@ impl Pane {
         keys: Keys,
         allowed: u32,
     ) -> u32 {
-        if let Some(s) = &mut self.drag.session {
+        if let Some(s) = &mut self.w.drag.session {
             s.paths = paths.to_vec();
         } else {
             self.drag_enter(ctx, paths, point, keys, allowed);
         }
         let feedback = self.drag_feedback(ctx, point, keys, Some(allowed));
         let target = resolve_target(&self.drop_spot(ctx, point));
-        let refused = self.drag.session.as_ref().and_then(|s| s.refusal);
+        let refused = self.w.drag.session.as_ref().and_then(|s| s.refusal);
         let effect = feedback.effect;
         if effect == DROPEFFECT_NONE || target.is_none() || refused.is_some() {
             if toast_refusal(refused, paths.len()) {
-                let text = self.model.strings.drop_into_selected();
+                let text = self.s.model.strings.drop_into_selected();
                 self.toast(ctx, text, toast::ToastKind::Error, None);
             }
             self.end_drop_session(ctx);
@@ -571,10 +576,10 @@ impl Pane {
             &[
                 ("effect", &effect.to_string()),
                 ("items", &paths.len().to_string()),
-                ("internal", &self.drag.source.to_string()),
+                ("internal", &self.w.drag.source.to_string()),
             ],
         );
-        self.drag.pending = Some(DropJob {
+        self.w.drag.pending = Some(DropJob {
             effect,
             paths: paths.to_vec(),
             dest,
@@ -586,7 +591,7 @@ impl Pane {
     /// `WM_APP+39`: the queued drop runs as a normal job (prd 12: the target was
     /// captured at drop time).
     pub(crate) fn run_drop(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(job) = self.drag.pending.take() else {
+        let Some(job) = self.w.drag.pending.take() else {
             return;
         };
         let spec = match drop_spec(job.effect, job.paths, job.dest) {
@@ -602,11 +607,11 @@ impl Pane {
         match timer {
             SpringTimer::Keep => {}
             SpringTimer::Start(ms) => {
-                self.drag.spring_timer =
+                self.w.drag.spring_timer =
                     platform::set_timer(ctx.hwnd, TIMER_SPRING, ms.max(1) as u32) != 0;
             }
             SpringTimer::Stop => {
-                if std::mem::take(&mut self.drag.spring_timer) {
+                if std::mem::take(&mut self.w.drag.spring_timer) {
                     platform::kill_timer(ctx.hwnd, TIMER_SPRING);
                 }
             }
@@ -615,15 +620,15 @@ impl Pane {
     /// Timer 22: open the hovered Miller folder as the next column.
     pub(crate) fn spring_tick(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_SPRING);
-        self.drag.spring_timer = false;
+        self.w.drag.spring_timer = false;
         let now = Self::drag_now(ctx);
-        let (fire, timer) = self.drag.spring.tick(now);
+        let (fire, timer) = self.w.drag.spring.tick(now);
         self.apply_spring_timer(ctx, timer);
         let Some(k) = fire else { return };
-        if !self.in_miller() || self.drag.session.is_none() || self.drop_blocked(ctx) {
+        if !self.in_miller() || self.w.drag.session.is_none() || self.drop_blocked(ctx) {
             return;
         }
-        let Some(m) = self.views.miller.model_at(&self.model, k.column) else {
+        let Some(m) = self.s.views.miller.model_at(&self.s.model, k.column) else {
             return;
         };
         let Some(id) = m
@@ -634,10 +639,13 @@ impl Pane {
         else {
             return;
         };
-        if k.column != self.views.miller.active_index() {
+        if k.column != self.s.views.miller.active_index() {
             self.cancel_miller_load(ctx, None);
-            self.list_utf16 = Default::default();
-            self.views.miller.activate_column(k.column, &mut self.model);
+            self.w.list_utf16 = Default::default();
+            self.s
+                .views
+                .miller
+                .activate_column(k.column, &mut self.s.model);
         }
         {
             let m = self.interaction_model_mut();
@@ -654,11 +662,11 @@ impl Pane {
     }
     fn scroll_zone(&self, p: [f32; 2]) -> Option<(Option<usize>, [f32; 4], usize)> {
         if self.in_miller() {
-            let column = self.views.miller.drop_hit(&self.model, p)?.0;
-            Some((Some(column), self.views.miller.column_body(column)?, 1))
+            let column = self.s.views.miller.drop_hit(&self.s.model, p)?.0;
+            Some((Some(column), self.s.views.miller.column_body(column)?, 1))
         } else {
-            let axis = usize::from(self.views.mode != crate::views::ViewMode::List);
-            Some((None, self.views.active().body(), axis))
+            let axis = usize::from(self.s.views.mode != crate::views::ViewMode::List);
+            Some((None, self.s.views.active().body(), axis))
         }
     }
     fn update_drag_scroll(&mut self, ctx: &PaneContext<'_>, point: Option<[f32; 2]>) {
@@ -669,21 +677,21 @@ impl Pane {
             let step = crate::views::marquee::edge_step(p[axis], body[axis], body[axis + 2], scale);
             (inside && step != 0.0).then_some((column, p))
         });
-        self.drag.scroll = zone;
-        if zone.is_some() && !self.drag.scroll_timer {
-            self.drag.scroll_timer =
+        self.w.drag.scroll = zone;
+        if zone.is_some() && !self.w.drag.scroll_timer {
+            self.w.drag.scroll_timer =
                 platform::set_timer(ctx.hwnd, TIMER_DRAG_SCROLL, SCROLL_TICK_MS) != 0;
-        } else if zone.is_none() && std::mem::take(&mut self.drag.scroll_timer) {
+        } else if zone.is_none() && std::mem::take(&mut self.w.drag.scroll_timer) {
             platform::kill_timer(ctx.hwnd, TIMER_DRAG_SCROLL);
         }
     }
     /// Timer 23: scroll near the edge while a drag hovers there.
     pub(crate) fn drag_scroll_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some((column, p)) = self.drag.scroll else {
+        let Some((column, p)) = self.w.drag.scroll else {
             self.update_drag_scroll(ctx, None);
             return;
         };
-        if self.drag.session.is_none() || self.location != special::Location::Folder {
+        if self.w.drag.session.is_none() || self.s.location != special::Location::Folder {
             self.update_drag_scroll(ctx, None);
             return;
         }
@@ -695,16 +703,18 @@ impl Pane {
         let step = crate::views::marquee::edge_step(p[axis], body[axis], body[axis + 2], scale);
         match column {
             Some(c) => self
+                .s
                 .views
                 .miller
-                .scroll_column_by(&self.model, c, step / scale),
+                .scroll_column_by(&self.s.model, c, step / scale),
             None => self
+                .s
                 .views
                 .active_mut()
-                .bench_scroll(&self.model, step / scale),
+                .bench_scroll(&self.s.model, step / scale),
         }
         // The item under the still pointer changed: refresh highlight / spring.
-        if let Some((point, keys)) = self.drag.session.as_ref().and_then(|s| s.last) {
+        if let Some((point, keys)) = self.w.drag.session.as_ref().and_then(|s| s.last) {
             let _ = self.drag_feedback(ctx, point, keys, None);
         }
         ctx.changed(true);
@@ -713,23 +723,24 @@ impl Pane {
     // ------------------------------------------------------------- drawing
     /// The hovered drop folder: accent tint + outline over its cell.
     pub(crate) fn draw_drop_highlight(&self, frame: &Frame<'_>) {
-        let Some(h) = self.drag.highlight else {
+        let Some(h) = self.w.drag.highlight else {
             return;
         };
         let scale = frame.dpi_scale();
         let (rect, clip) = if let Some(column) = h.column {
             match (
-                self.views
+                self.s
+                    .views
                     .miller
-                    .item_rect(&self.model, column, h.id, h.position),
-                self.views.miller.column_body(column),
+                    .item_rect(&self.s.model, column, h.id, h.position),
+                self.s.views.miller.column_body(column),
             ) {
                 (Some(r), Some(b)) => (r, b),
                 _ => return,
             }
         } else {
-            let view = self.views.active();
-            let m = &self.model;
+            let view = self.s.views.active();
+            let m = &self.s.model;
             let position = if m.indices.get(h.position) == Some(&h.id) {
                 h.position
             } else {
@@ -769,21 +780,21 @@ impl Pane {
     #[cfg(not(feature = "release"))]
     fn test_miller_point(&self, name: &str) -> Option<[f32; 2]> {
         let name = name.trim().to_lowercase();
-        let v = &self.views.miller;
+        let v = &self.s.views.miller;
         (0..v.paths().len()).rev().find_map(|column| {
-            let m = v.model_at(&self.model, column)?;
+            let m = v.model_at(&self.s.model, column)?;
             let (position, id) = m.indices.iter().enumerate().find_map(|(pos, &id)| {
                 m.entry(id)
                     .filter(|e| e.name_string().to_lowercase() == name)
                     .map(|_| (pos, id))
             })?;
-            let r = v.item_rect(&self.model, column, id, position)?;
+            let r = v.item_rect(&self.s.model, column, id, position)?;
             Some([r[0] + 24.0, (r[1] + r[3]) * 0.5])
         })
     }
     pub(crate) fn drag_shutdown(&mut self, ctx: &mut PaneContext<'_>) {
-        self.drag.press = None;
-        self.drag.pending = None;
+        self.w.drag.press = None;
+        self.w.drag.pending = None;
         self.end_drop_session(ctx);
     }
 
@@ -811,7 +822,7 @@ impl Pane {
             return;
         }
         let point = if at.trim() == "blank" {
-            let b = self.views.active().body();
+            let b = self.s.views.active().body();
             Some([b[0] + 12.0, b[3] - 12.0])
         } else if self.in_miller() {
             self.test_miller_point(at)
@@ -833,7 +844,7 @@ impl Pane {
             "test_dnd_point",
             &[("x", &point[0].to_string()), ("y", &point[1].to_string())],
         );
-        self.drag.test = Some(TestDrop {
+        self.w.drag.test = Some(TestDrop {
             paths,
             point,
             keys,

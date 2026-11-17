@@ -67,16 +67,16 @@ fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
         initial_error: None,
         fallback: None,
     };
-    let mut pane = Pane::new(
+    let mut pane = crate::pane::parts::OwnedPane::new(
         &oriel_core::cli::Cli::default(),
         &settings,
         load,
         wake.window,
         paths.action_log(),
     );
-    pane.views.set_mode(ViewMode::Details);
-    pane.model = FolderModel::new(&EN);
-    pane.model.set_listing(Arc::new(oriel_fs::FolderListing {
+    pane.s.views.set_mode(ViewMode::Details);
+    pane.s.model = FolderModel::new(&EN);
+    pane.s.model.set_listing(Arc::new(oriel_fs::FolderListing {
         entries: (0..100)
             .map(|i| {
                 oriel_fs::Entry::new(
@@ -103,23 +103,26 @@ fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
         gpu_finished: false,
         closing: false,
     };
-    pane.layout(&mut ctx);
-    let body = pane.view().body();
+    pane.as_pane().layout(&mut ctx);
+    let body = pane.as_pane().view().body();
     let point = POINT {
         x: 800,
         y: body[1] as i32 + 2,
     };
-    pane.model.typeahead.input('x', 0, |a, b| a == b);
-    assert_eq!(pane.pointer_down(&mut ctx, point, 0, false), Some(true));
+    pane.s.model.typeahead.input('x', 0, |a, b| a == b);
+    assert_eq!(
+        pane.as_pane().pointer_down(&mut ctx, point, 0, false),
+        Some(true)
+    );
     assert!(ctx.ui.input.pressed.is_none());
     assert!(
-        pane.model.typeahead.buffer().is_empty(),
+        pane.s.model.typeahead.buffer().is_empty(),
         "blank presses must clear type-ahead like ordinary clicks"
     );
-    assert_eq!(pane.marquee.phase(), Phase::Starting);
-    pane.prepare_details(&mut ctx);
+    assert_eq!(pane.s.marquee.phase(), Phase::Starting);
+    pane.as_pane().prepare_details(&mut ctx);
     assert_eq!(
-        pane.marquee.phase(),
+        pane.s.marquee.phase(),
         Phase::Starting,
         "content press must survive paint with no toolbar button pressed"
     );
@@ -127,37 +130,37 @@ fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
         x: 300,
         y: body[1] as i32 + 100,
     };
-    pane.mouse_move(&mut ctx, end);
-    assert_eq!(pane.marquee.phase(), Phase::Active);
-    assert!(!pane.model.selection.selected.is_empty());
-    pane.views.active_mut().bench_scroll(&pane.model, 20.0);
-    pane.marquee_tick(&mut ctx);
-    let r = pane.marquee.rect().unwrap();
+    pane.as_pane().mouse_move(&mut ctx, end);
+    assert_eq!(pane.s.marquee.phase(), Phase::Active);
+    assert!(!pane.s.model.selection.selected.is_empty());
+    pane.s.views.active_mut().bench_scroll(&pane.s.model, 20.0);
+    pane.as_pane().marquee_tick(&mut ctx);
+    let r = pane.s.marquee.rect().unwrap();
     assert_eq!(
         r[3],
         100.0 + 20.0,
         "stationary pointer endpoint must follow scrolling"
     );
-    let selected = pane.model.selection.selected.clone();
+    let selected = pane.s.model.selection.selected.clone();
     // Frozen WM_CANCELMODE calls this existing method, even for content presses.
     ctx.ui.input.cancel_press();
-    pane.prepare_details(&mut ctx);
-    assert_eq!(pane.marquee.phase(), Phase::Inactive);
-    assert_eq!(pane.model.selection.selected, selected);
-    pane.views.active_mut().set_scroll(&pane.model, 0.0);
-    pane.model.selection.selected.clear();
-    pane.pointer_down(&mut ctx, point, 0, false);
-    pane.prepare_details(&mut ctx);
-    pane.pointer_up(&mut ctx, point);
-    assert!(pane.model.selection.selected.contains(&0));
-    let generation = pane.load.generation;
-    pane.pointer_down(&mut ctx, point, 0, true);
+    pane.as_pane().prepare_details(&mut ctx);
+    assert_eq!(pane.s.marquee.phase(), Phase::Inactive);
+    assert_eq!(pane.s.model.selection.selected, selected);
+    pane.s.views.active_mut().set_scroll(&pane.s.model, 0.0);
+    pane.s.model.selection.selected.clear();
+    pane.as_pane().pointer_down(&mut ctx, point, 0, false);
+    pane.as_pane().prepare_details(&mut ctx);
+    pane.as_pane().pointer_up(&mut ctx, point);
+    assert!(pane.s.model.selection.selected.contains(&0));
+    let generation = pane.s.load.generation;
+    pane.as_pane().pointer_down(&mut ctx, point, 0, true);
     assert!(
-        pane.load.generation > generation,
+        pane.s.load.generation > generation,
         "second blank-area click must still open the selected folder"
     );
-    pane.pointer_up(&mut ctx, point);
-    pane.shutdown(&mut ctx);
+    pane.as_pane().pointer_up(&mut ctx, point);
+    pane.as_pane().shutdown(&mut ctx);
     drop(pane);
     g.shutdown();
 }

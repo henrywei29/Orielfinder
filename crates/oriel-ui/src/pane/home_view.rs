@@ -6,10 +6,7 @@ use crate::{
 };
 use oriel_core::view_mode::ViewMode;
 use oriel_shell::home::HomeService;
-use std::{
-    sync::{atomic::AtomicIsize, Arc},
-    time::Duration,
-};
+use std::time::Duration;
 pub(crate) const WM_HOME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 27;
 pub(crate) const TIMER_HOME_HOVER: usize = 17;
 pub(crate) struct Home {
@@ -17,10 +14,10 @@ pub(crate) struct Home {
     poster: Poster,
 }
 impl Home {
-    pub(crate) fn new(window: Arc<AtomicIsize>) -> Self {
+    pub(crate) fn new(wake: crate::workspace::Wake) -> Self {
         Self {
             service: None,
-            poster: Poster::new(window, WM_HOME),
+            poster: Poster::for_pane(wake, WM_HOME),
         }
     }
     fn request(&mut self) -> u64 {
@@ -35,9 +32,9 @@ impl Home {
         }
     }
 }
-impl Pane {
+impl Pane<'_> {
     pub(crate) fn enter_special(&mut self, ctx: &mut PaneContext<'_>, location: Location) {
-        let entry = enter(self.location, location, self.log_page.open);
+        let entry = enter(self.s.location, location, self.s.log_page.open);
         if entry == Entry::Noop {
             return;
         }
@@ -50,20 +47,20 @@ impl Pane {
         self.finish_marquee(ctx);
         self.cancel_miller_open(ctx);
         self.hide_tooltip(ctx);
-        self.menu.close();
+        self.s.menu.close();
         self.clear_home_hover(ctx);
-        if self.location == Location::RecycleBin {
+        if self.s.location == Location::RecycleBin {
             self.leave_bin(ctx);
         }
-        if self.location != Location::Folder {
+        if self.s.location != Location::Folder {
             self.record_special_leave(ctx);
         }
-        self.location = location;
+        self.s.location = location;
         // Close its native bar, keeping the folder model unchanged underneath.
-        self.filter_bar.open = false;
-        self.filter_bar.rect = None;
+        self.s.filter_bar.open = false;
+        self.s.filter_bar.rect = None;
         platform::kill_timer(ctx.hwnd, super::filter_bar::TIMER_FILTER);
-        self.filter_bar.focus = Some(false);
+        self.s.filter_bar.focus = Some(false);
         let _ = platform::post(ctx.hwnd, super::filter_bar::WM_FILTER_SYNC);
         if location == Location::Home {
             self.reload_home();
@@ -86,19 +83,19 @@ impl Pane {
         record(
             ctx.diag,
             "special_leave",
-            &[("location", self.location.address().unwrap_or("folder"))],
+            &[("location", self.s.location.address().unwrap_or("folder"))],
         );
     }
     pub(crate) fn leave_special(&mut self, ctx: &mut PaneContext<'_>) -> bool {
-        if self.location == Location::Folder {
+        if self.s.location == Location::Folder {
             return false;
         }
         self.record_special_leave(ctx);
         self.clear_home_hover(ctx);
-        if self.location == Location::RecycleBin {
+        if self.s.location == Location::RecycleBin {
             self.leave_bin(ctx);
         }
-        self.location = Location::Folder;
+        self.s.location = Location::Folder;
         self.layout(ctx);
         self.sync_navigation_buttons(ctx);
         self.post_path_display(ctx);
@@ -119,24 +116,24 @@ impl Pane {
         self.switch_view(ctx, mode, source);
     }
     fn reload_home(&mut self) {
-        self.home_page.generation = self.home.request();
+        self.s.home_page.generation = self.s.home.request();
     }
     pub(crate) fn poll_home(&mut self, ctx: &mut PaneContext<'_>) {
-        self.home.poster.clear();
+        self.s.home.poster.clear();
         let mut changed = false;
-        if let Some(service) = &self.home.service {
+        if let Some(service) = &self.s.home.service {
             for event in service.take_results() {
-                changed |= self.home_page.apply(event);
+                changed |= self.s.home_page.apply(event);
             }
         }
-        if changed && self.location != Location::Folder {
+        if changed && self.s.location != Location::Folder {
             self.layout(ctx);
             self.sync_home_timer(ctx);
             ctx.changed(true);
         }
     }
     pub(crate) fn prepare_special(&mut self, ctx: &mut PaneContext<'_>) -> bool {
-        if self.location == Location::Home && self.home_page.generation == 0 {
+        if self.s.location == Location::Home && self.s.home_page.generation == 0 {
             self.reload_home();
         }
         self.poll_home(ctx);
@@ -151,18 +148,19 @@ impl Pane {
         }
         if let Some(text) = &*ctx.text {
             let result = self
+                .s
                 .home_page
-                .prepare(text, self.model.strings)
+                .prepare(text, self.s.model.strings)
                 .and_then(|_| {
-                    if self.location == Location::RecycleBin {
-                        self.recycle.prepare(text, self.model.strings)
+                    if self.s.location == Location::RecycleBin {
+                        self.s.recycle.prepare(text, self.s.model.strings)
                     } else {
                         Ok(())
                     }
                 })
-                .and_then(|_| self.menu.prepare(text, self.model.strings))
-                .and_then(|_| self.log_page.prepare(text, self.model.strings));
-            if self.location == Location::RecycleBin {
+                .and_then(|_| self.s.menu.prepare(text, self.s.model.strings))
+                .and_then(|_| self.s.log_page.prepare(text, self.s.model.strings));
+            if self.s.location == Location::RecycleBin {
                 self.prepare_filter_bar(text);
             }
             if let Err(e) = result {
@@ -174,12 +172,12 @@ impl Pane {
         true
     }
     pub(crate) fn special_command(&mut self, ctx: &mut PaneContext<'_>, command: &Command) -> bool {
-        match route_command(self.location, command) {
+        match route_command(self.s.location, command) {
             Route::Pass => false,
             Route::Inert => true,
             Route::Leave(LeaveTo::FolderView(mode)) => {
                 let mode = if let Command::SwitchView(digit) = command {
-                    self.prefs.shortcut(*digit).unwrap_or(mode)
+                    self.s.prefs.shortcut(*digit).unwrap_or(mode)
                 } else {
                     mode
                 };
@@ -196,17 +194,17 @@ impl Pane {
         match action {
             Action::Enter(location) => self.enter_special(ctx, location),
             Action::Refresh => {
-                if self.location == Location::Home {
+                if self.s.location == Location::Home {
                     self.reload_home();
                 } else {
-                    self.bin.message = None;
+                    self.s.bin.message = None;
                     self.reload_bin(ctx);
                 }
                 ctx.changed(true);
             }
             Action::CardKey(vk) => {
-                if self.location == Location::Home {
-                    if let Some(path) = self.home_page.key(vk) {
+                if self.s.location == Location::Home {
+                    if let Some(path) = self.s.home_page.key(vk) {
                         self.request_folder(ctx, path, None);
                     }
                     ctx.ui.input.keyboard_cues = true;
@@ -222,13 +220,13 @@ impl Pane {
         if ctx.ui.input.focused == Some(ctx.ui.path) && !address_chord {
             return false;
         }
-        if self.location == Location::RecycleBin && ctx.ui.input.focused == Some(ctx.ui.content) {
+        if self.s.location == Location::RecycleBin && ctx.ui.input.focused == Some(ctx.ui.content) {
             if let Some(handled) = self.bin_key(ctx, chord) {
                 return handled;
             }
         }
         match route_focused_key(
-            self.location,
+            self.s.location,
             chord,
             ctx.ui.input.focused == Some(ctx.ui.content),
         ) {
@@ -237,7 +235,10 @@ impl Pane {
             Route::Leave(LeaveTo::FolderView(mode)) => {
                 let address = chord.ctrl && chord.vk == 0x4c;
                 let mode = if (0x31..=0x34).contains(&chord.vk) {
-                    self.prefs.shortcut((chord.vk - 0x30) as u8).unwrap_or(mode)
+                    self.s
+                        .prefs
+                        .shortcut((chord.vk - 0x30) as u8)
+                        .unwrap_or(mode)
                 } else {
                     mode
                 };
@@ -251,15 +252,15 @@ impl Pane {
         }
     }
     pub(crate) fn clear_home_hover(&mut self, ctx: &mut PaneContext<'_>) {
-        let dirty = self.home_page.hover.shadow.is_some();
-        self.home_page.hover.clear();
+        let dirty = self.s.home_page.hover.shadow.is_some();
+        self.s.home_page.hover.clear();
         platform::kill_timer(ctx.hwnd, TIMER_HOME_HOVER);
         ctx.changed(dirty);
     }
     pub(crate) fn sync_home_timer(&self, ctx: &mut PaneContext<'_>) {
-        if self.location == Location::Home
-            && !self.log_page.open
-            && self.home_page.hover.animating()
+        if self.s.location == Location::Home
+            && !self.s.log_page.open
+            && self.s.home_page.hover.animating()
         {
             platform::set_timer(ctx.hwnd, TIMER_HOME_HOVER, 16);
         } else {
@@ -268,31 +269,31 @@ impl Pane {
     }
     pub(crate) fn home_hover_tick(&mut self, ctx: &mut PaneContext<'_>) {
         let now = self.now_ms(ctx) as f64;
-        let dirty = self.home_page.hover.tick(now);
+        let dirty = self.s.home_page.hover.tick(now);
         self.sync_home_timer(ctx);
         ctx.changed(dirty);
     }
     pub(crate) fn home_move(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
-        let card = self.home_page.hit(x, y);
+        let card = self.s.home_page.hit(x, y);
         let now = self.now_ms(ctx) as f64;
-        let dirty = self.home_page.hover.point(card, now);
+        let dirty = self.s.home_page.hover.point(card, now);
         self.sync_home_timer(ctx);
         ctx.changed(dirty);
     }
     pub(crate) fn home_press(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) -> bool {
-        let card = self.home_page.hit(x, y);
+        let card = self.s.home_page.hit(x, y);
         let now = self.now_ms(ctx) as f64;
-        self.home_page.hover.press(card, now);
-        self.home_page.focus = card;
+        self.s.home_page.hover.press(card, now);
+        self.s.home_page.focus = card;
         self.sync_home_timer(ctx);
         ctx.changed(true);
         card.is_some()
     }
     pub(crate) fn home_release(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
-        let card = self.home_page.hit(x, y);
+        let card = self.s.home_page.hit(x, y);
         let now = self.now_ms(ctx) as f64;
-        if let Some(i) = self.home_page.hover.release(card, now) {
-            if let Some(c) = self.home_page.cards.get(i) {
+        if let Some(i) = self.s.home_page.hover.release(card, now) {
+            if let Some(c) = self.s.home_page.cards.get(i) {
                 self.request_folder(ctx, c.path.clone(), None);
             }
         }

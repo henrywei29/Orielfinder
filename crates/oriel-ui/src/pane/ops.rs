@@ -311,9 +311,9 @@ fn same_path(a: &Path, b: &Path) -> bool {
         .eq_ignore_ascii_case(b.as_os_str().to_string_lossy().trim_end_matches('\\'))
 }
 
-impl Pane {
+impl Pane<'_> {
     fn ops_strings(&self) -> &'static crate::strings::Strings {
-        self.model.strings
+        self.s.model.strings
     }
     /// Starts a job (prd decision 12: `spec` already carries the captured target).
     pub(crate) fn start_job(&mut self, ctx: &mut PaneContext<'_>, spec: JobSpec) -> Option<JobId> {
@@ -341,10 +341,10 @@ impl Pane {
         };
         let folders = folders_of(&spec);
         let texts = strings.op_texts(description.clone());
-        match self.ops.manager().start(spec, options, texts) {
+        match self.w.ops.manager().start(spec, options, texts) {
             Ok(id) => {
                 record(ctx.diag, "op_started", &[("job", &id.to_string())]);
-                self.ops.jobs.insert(
+                self.w.ops.jobs.insert(
                     id,
                     Info {
                         purpose,
@@ -373,7 +373,7 @@ impl Pane {
         kind: ToastKind,
         duration: Option<Duration>,
     ) {
-        self.ops.toast.show(
+        self.w.ops.toast.show(
             text,
             kind,
             duration.unwrap_or(kind.default_duration()),
@@ -383,11 +383,11 @@ impl Pane {
         ctx.changed(true);
     }
     pub(crate) fn undo(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.ops.busy_undo() {
+        if self.w.ops.busy_undo() {
             return;
         }
         let strings = self.ops_strings();
-        let Some(op) = self.ops.history.peek_undo().cloned() else {
+        let Some(op) = self.w.ops.history.peek_undo().cloned() else {
             self.toast(ctx, strings.nothing_to_undo(), ToastKind::Info, None);
             return;
         };
@@ -399,11 +399,11 @@ impl Pane {
         }
     }
     pub(crate) fn redo(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.ops.busy_undo() {
+        if self.w.ops.busy_undo() {
             return;
         }
         let strings = self.ops_strings();
-        let Some(op) = self.ops.history.peek_redo().cloned() else {
+        let Some(op) = self.w.ops.history.peek_redo().cloned() else {
             self.toast(ctx, strings.nothing_to_redo(), ToastKind::Info, None);
             return;
         };
@@ -416,8 +416,8 @@ impl Pane {
     }
     /// `WM_OPS`: drain the manager's events on the UI thread.
     pub(crate) fn poll_ops(&mut self, ctx: &mut PaneContext<'_>) {
-        self.ops.posted.store(false, Ordering::Release);
-        let events = match &self.ops.manager {
+        self.w.ops.posted.store(false, Ordering::Release);
+        let events = match &self.w.ops.manager {
             Some(manager) => manager.take_events(),
             None => return,
         };
@@ -430,16 +430,16 @@ impl Pane {
                     number,
                     total,
                 } => {
-                    if self.ops.dialog.is_none() && self.ops.batch.is_none() {
+                    if self.w.ops.dialog.is_none() && self.w.ops.batch.is_none() {
                         self.open_conflict(ctx, job, conflict, number, total);
                     } else {
-                        self.ops.queue.push_back((job, conflict, number, total));
+                        self.w.ops.queue.push_back((job, conflict, number, total));
                     }
                 }
                 Event::Finished { job, outcome } => self.job_finished(ctx, job, outcome),
                 Event::Failed { job, error } => {
                     let strings = self.ops_strings();
-                    let info = self.ops.jobs.remove(&job);
+                    let info = self.w.ops.jobs.remove(&job);
                     let description = info.map(|i| i.description).unwrap_or_default();
                     let text = if error.kind == oriel_ops::jobs::ErrorKind::Cancelled {
                         self.toast(ctx, strings.toast_cancelled(), ToastKind::Info, None);
@@ -467,8 +467,8 @@ impl Pane {
         total: usize,
     ) {
         let mut d = ConflictDialog::new(job, conflict, number, total);
-        d.area = self.ops.client;
-        self.ops.dialog = Some(d);
+        d.area = self.w.ops.client;
+        self.w.ops.dialog = Some(d);
         self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
         record(
@@ -478,8 +478,8 @@ impl Pane {
         );
     }
     fn dialog_outcome(&mut self, ctx: &mut PaneContext<'_>, outcome: dialog::Outcome) {
-        self.ops.dialog = None;
-        if let Some(manager) = &self.ops.manager {
+        self.w.ops.dialog = None;
+        if let Some(manager) = &self.w.ops.manager {
             match outcome {
                 dialog::Outcome::Answer(job, answer) => {
                     manager.answer(job, answer);
@@ -487,7 +487,7 @@ impl Pane {
                 dialog::Outcome::Cancel(job) => {
                     manager.cancel(job);
                     // Later questions of the same job are moot.
-                    self.ops.queue.retain(|(j, ..)| *j != job);
+                    self.w.ops.queue.retain(|(j, ..)| *j != job);
                 }
             }
         }
@@ -496,16 +496,16 @@ impl Pane {
     }
     /// Opens the next queued conflict question (after a dialog closed).
     pub(crate) fn next_conflict(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.ops.dialog.is_some() || self.ops.batch.is_some() {
+        if self.w.ops.dialog.is_some() || self.w.ops.batch.is_some() {
             return;
         }
-        if let Some((job, conflict, number, total)) = self.ops.queue.pop_front() {
+        if let Some((job, conflict, number, total)) = self.w.ops.queue.pop_front() {
             self.open_conflict(ctx, job, conflict, number, total);
         }
     }
     fn job_finished(&mut self, ctx: &mut PaneContext<'_>, job: JobId, outcome: Outcome) {
         let strings = self.ops_strings();
-        let Some(info) = self.ops.jobs.remove(&job) else {
+        let Some(info) = self.w.ops.jobs.remove(&job) else {
             return;
         };
         record(
@@ -530,7 +530,7 @@ impl Pane {
                         .and_then(|r| Op::from_record(r.clone()))
                         .is_some();
                 if let Some(op) = outcome.record.clone().and_then(Op::from_record) {
-                    self.ops.history.push(op);
+                    self.w.ops.history.push(op);
                 }
                 let (text, kind) = match classify(&outcome) {
                     Finish::Cancelled => (strings.toast_cancelled().to_string(), ToastKind::Info),
@@ -554,7 +554,7 @@ impl Pane {
                 let complete =
                     remaining.is_none() && !outcome.cancelled && outcome.errors.is_empty();
                 if complete {
-                    self.ops.history.finish_undo(op, None);
+                    self.w.ops.history.finish_undo(op, None);
                     self.toast(
                         ctx,
                         strings.toast_undone(&info.description),
@@ -564,7 +564,7 @@ impl Pane {
                 } else {
                     // Partial / failed undo stays on the undo stack (only what is left).
                     let left = remaining.unwrap_or_else(|| op.clone());
-                    self.ops.history.finish_undo(op, Some(left));
+                    self.w.ops.history.finish_undo(op, Some(left));
                     self.toast(
                         ctx,
                         strings.toast_failed(&strings.undoing(&info.description), &summary),
@@ -580,7 +580,7 @@ impl Pane {
                     .and_then(Op::from_record)
                     .filter(|_| outcome.success && !outcome.cancelled);
                 let ok = done.is_some();
-                self.ops.history.finish_redo(op, done);
+                self.w.ops.history.finish_redo(op, done);
                 if ok {
                     self.toast(
                         ctx,
@@ -606,8 +606,12 @@ impl Pane {
                 .iter()
                 .filter_map(|p| p.parent().map(Path::to_path_buf)),
         );
-        self.refresh_folders(ctx, &folders);
+        // Every pane of the window showing a touched folder refreshes (routed).
+        self.w
+            .outbox
+            .push(crate::workspace::route::PaneTask::Refresh(folders));
         let snapshot = self
+            .w
             .ops
             .manager
             .as_ref()
@@ -626,34 +630,34 @@ impl Pane {
     }
     fn schedule_removal(&mut self, job: JobId, files: usize, percent: f64) {
         let delay = oriel_ops::jobs::auto_remove_delay(files, percent);
-        self.ops.removals.push((job, Instant::now() + delay));
+        self.w.ops.removals.push((job, Instant::now() + delay));
     }
     /// Refresh the folders an operation touched right away (the watcher would do
     /// it after its debounce): current folder, open Miller columns, expanded tree.
     pub(crate) fn refresh_folders(&mut self, ctx: &mut PaneContext<'_>, folders: &[PathBuf]) {
-        if self.location != special::Location::Folder {
-            if self.location == special::Location::RecycleBin {
+        if self.s.location != special::Location::Folder {
+            if self.s.location == special::Location::RecycleBin {
                 self.reload_bin(ctx);
             }
             return;
         }
-        let current = self.navigation.current.clone();
+        let current = self.s.navigation.current.clone();
         if folders.iter().any(|f| same_path(f, &current)) {
-            if self.navigation.loading.is_some() {
-                self.watch.pending = true;
+            if self.s.navigation.loading.is_some() {
+                self.s.watch.pending = true;
             } else {
                 self.request_refresh(ctx, false);
             }
         }
-        let extra: Vec<PathBuf> = self.watch.extra.keys().cloned().collect();
+        let extra: Vec<PathBuf> = self.s.watch.extra.keys().cloned().collect();
         for path in extra {
             if !folders.iter().any(|f| same_path(f, &path)) {
                 continue;
             }
             if self.in_miller() {
-                self.views.miller.refresh_column(&path);
-                self.miller.work.invalidate_counts();
-            } else if self.model.tree.is_expanded(&path) {
+                self.s.views.miller.refresh_column(&path);
+                self.s.miller.work.invalidate_counts();
+            } else if self.s.model.tree.is_expanded(&path) {
                 self.reload_tree_folder(ctx, path);
             }
         }
@@ -663,11 +667,11 @@ impl Pane {
             let mut recount = false;
             for folder in folders {
                 if let Some(parent) = folder.parent() {
-                    recount |= self.views.miller.recount_column(parent);
+                    recount |= self.s.views.miller.recount_column(parent);
                 }
             }
             if recount {
-                self.miller.work.invalidate_counts();
+                self.s.miller.work.invalidate_counts();
             }
             // A deleted / moved folder that was open as a column: drop it and the
             // columns after it (06 "Miller 清理后续列").
@@ -677,11 +681,11 @@ impl Pane {
     }
     /// Panel rows from the manager's snapshots (visible jobs only).
     fn sync_panel(&mut self) {
-        let Some(manager) = &self.ops.manager else {
-            self.ops.panel.rows.clear();
+        let Some(manager) = &self.w.ops.manager else {
+            self.w.ops.panel.rows.clear();
             return;
         };
-        let strings = self.model.strings;
+        let strings = self.s.model.strings;
         let rows: Vec<progress::Row> = manager
             .snapshots()
             .into_iter()
@@ -717,30 +721,30 @@ impl Pane {
                 }
             })
             .collect();
-        self.ops.panel.rows = rows;
-        self.ops.panel.clamp_scroll();
+        self.w.ops.panel.rows = rows;
+        self.w.ops.panel.clamp_scroll();
     }
     pub(crate) fn schedule_feedback(&mut self, ctx: &mut PaneContext<'_>) {
         let now = Instant::now();
-        let mut next = self.ops.toast.tick(now);
-        if self.ops.panel.animating() {
-            self.ops.phase_start.get_or_insert(now);
+        let mut next = self.w.ops.toast.tick(now);
+        if self.w.ops.panel.animating() {
+            self.w.ops.phase_start.get_or_insert(now);
             next = Some(next.map_or(16, |n| n.min(16)));
         } else {
-            self.ops.phase_start = None;
+            self.w.ops.phase_start = None;
         }
-        if let Some(due) = self.ops.removals.iter().map(|(_, t)| *t).min() {
+        if let Some(due) = self.w.ops.removals.iter().map(|(_, t)| *t).min() {
             let ms = (due.saturating_duration_since(now).as_millis() as u32).max(1);
             next = Some(next.map_or(ms, |n| n.min(ms)));
         }
         match next {
             Some(ms) => {
                 platform::set_timer(ctx.hwnd, TIMER_FEEDBACK, ms.max(10));
-                self.ops.timer = true;
+                self.w.ops.timer = true;
             }
-            None if self.ops.timer => {
+            None if self.w.ops.timer => {
                 platform::kill_timer(ctx.hwnd, TIMER_FEEDBACK);
-                self.ops.timer = false;
+                self.w.ops.timer = false;
             }
             None => {}
         }
@@ -749,6 +753,7 @@ impl Pane {
     pub(crate) fn feedback_tick(&mut self, ctx: &mut PaneContext<'_>) {
         let now = Instant::now();
         let due: Vec<JobId> = self
+            .w
             .ops
             .removals
             .iter()
@@ -756,8 +761,8 @@ impl Pane {
             .map(|(j, _)| *j)
             .collect();
         if !due.is_empty() {
-            self.ops.removals.retain(|(_, t)| *t > now);
-            if let Some(m) = &self.ops.manager {
+            self.w.ops.removals.retain(|(_, t)| *t > now);
+            if let Some(m) = &self.w.ops.manager {
                 for job in due {
                     m.remove(job);
                 }
@@ -771,18 +776,18 @@ impl Pane {
         let Some(text) = ctx.text.as_ref() else {
             return;
         };
-        let strings = self.model.strings;
-        let mut result = self.ops.toast.prepare(text);
-        if result.is_ok() && self.ops.panel.visible() {
-            result = self.ops.panel.prepare(text, strings);
+        let strings = self.s.model.strings;
+        let mut result = self.w.ops.toast.prepare(text);
+        if result.is_ok() && self.w.ops.panel.visible() {
+            result = self.w.ops.panel.prepare(text, strings);
         }
         if result.is_ok() {
-            if let Some(d) = &mut self.ops.dialog {
+            if let Some(d) = &mut self.w.ops.dialog {
                 result = d.prepare(text, strings);
             }
         }
         if result.is_ok() {
-            if let Some(b) = &mut self.ops.batch {
+            if let Some(b) = &mut self.w.ops.batch {
                 result = b.prepare(text, strings);
             }
         }
@@ -791,29 +796,30 @@ impl Pane {
         }
     }
     pub(crate) fn layout_overlays(&mut self, content: [f32; 4], client: [f32; 4]) {
-        self.ops.toast.area = content;
-        self.ops.panel.area = content;
-        self.ops.panel.clamp_scroll();
-        self.ops.client = client;
-        if let Some(d) = &mut self.ops.dialog {
+        self.w.ops.toast.area = content;
+        self.w.ops.panel.area = content;
+        self.w.ops.panel.clamp_scroll();
+        self.w.ops.client = client;
+        if let Some(d) = &mut self.w.ops.dialog {
             d.area = client;
         }
-        if let Some(b) = &mut self.ops.batch {
+        if let Some(b) = &mut self.w.ops.batch {
             b.area = client;
         }
     }
     pub(crate) fn draw_overlays(&self, frame: &Frame<'_>) {
         let phase = self
+            .w
             .ops
             .phase_start
             .map_or(0.0, |t| (t.elapsed().as_secs_f32() / 1.4).fract());
-        self.ops.panel.draw(frame, phase);
-        self.ops.toast.draw(frame, Instant::now());
-        if let Some(d) = &self.ops.dialog {
-            d.draw(frame, self.ops.client);
+        self.w.ops.panel.draw(frame, phase);
+        self.w.ops.toast.draw(frame, Instant::now());
+        if let Some(d) = &self.w.ops.dialog {
+            d.draw(frame, self.w.ops.client);
         }
-        if let Some(b) = &self.ops.batch {
-            b.draw(frame, self.ops.client);
+        if let Some(b) = &self.w.ops.batch {
+            b.draw(frame, self.w.ops.client);
         }
     }
     /// Pointer / key routing while overlays are up. `Some(capture)` = consumed.
@@ -824,27 +830,27 @@ impl Pane {
     ) -> Option<bool> {
         let scale = ctx.g.dpi().max(96.0) / 96.0;
         let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
-        if let Some(b) = &mut self.ops.batch {
+        if let Some(b) = &mut self.w.ops.batch {
             b.pressed = b.hit(x, y).filter(|c| *c != super::batch::Control::List);
             b.keyboard = false;
             ctx.changed(true);
             return Some(true);
         }
-        if let Some(d) = &mut self.ops.dialog {
+        if let Some(d) = &mut self.w.ops.dialog {
             d.pressed = d.hit(x, y);
             d.keyboard = false;
             ctx.changed(true);
             return Some(true);
         }
-        let hit = self.ops.panel.hit(x, y)?;
-        self.ops.panel.pressed = Some(hit);
+        let hit = self.w.ops.panel.hit(x, y)?;
+        self.w.ops.panel.pressed = Some(hit);
         ctx.changed(true);
         Some(true)
     }
     pub(crate) fn overlay_pointer_up(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
         let scale = ctx.g.dpi().max(96.0) / 96.0;
         let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
-        if let Some(b) = &mut self.ops.batch {
+        if let Some(b) = &mut self.w.ops.batch {
             let pressed = b.pressed.take();
             let outcome = pressed
                 .filter(|c| b.hit(x, y) == Some(*c))
@@ -858,7 +864,7 @@ impl Pane {
             ctx.changed(true);
             return true;
         }
-        if let Some(d) = &mut self.ops.dialog {
+        if let Some(d) = &mut self.w.ops.dialog {
             let pressed = d.pressed.take();
             if let Some(c) = pressed.filter(|c| d.hit(x, y) == Some(*c)) {
                 if let Some(outcome) = d.activate(c) {
@@ -868,11 +874,11 @@ impl Pane {
             ctx.changed(true);
             return true;
         }
-        let Some(pressed) = self.ops.panel.pressed.take() else {
+        let Some(pressed) = self.w.ops.panel.pressed.take() else {
             return false;
         };
-        if self.ops.panel.hit(x, y) == Some(pressed) {
-            if let Some(m) = &self.ops.manager {
+        if self.w.ops.panel.hit(x, y) == Some(pressed) {
+            if let Some(m) = &self.w.ops.manager {
                 match pressed {
                     progress::Hit::CancelAll => m.cancel_all(),
                     progress::Hit::Cancel(job) => m.cancel(job),
@@ -898,7 +904,7 @@ impl Pane {
     pub(crate) fn overlay_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
         let scale = ctx.g.dpi().max(96.0) / 96.0;
         let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
-        if let Some(b) = &mut self.ops.batch {
+        if let Some(b) = &mut self.w.ops.batch {
             let hover = b.hit(x, y).filter(|c| *c != super::batch::Control::List);
             if hover != b.hover {
                 b.hover = hover;
@@ -906,7 +912,7 @@ impl Pane {
             }
             return true;
         }
-        if let Some(d) = &mut self.ops.dialog {
+        if let Some(d) = &mut self.w.ops.dialog {
             let hover = d.hit(x, y);
             if hover != d.hover {
                 d.hover = hover;
@@ -914,9 +920,9 @@ impl Pane {
             }
             return true;
         }
-        let hit = self.ops.panel.hit(x, y);
-        if hit != self.ops.panel.hover {
-            self.ops.panel.hover = hit;
+        let hit = self.w.ops.panel.hit(x, y);
+        if hit != self.w.ops.panel.hover {
+            self.w.ops.panel.hover = hit;
             ctx.changed(true);
         }
         hit.is_some()
@@ -928,38 +934,39 @@ impl Pane {
         delta: i16,
     ) -> bool {
         let scale = ctx.g.dpi().max(96.0) / 96.0;
-        if let Some(b) = &mut self.ops.batch {
+        if let Some(b) = &mut self.w.ops.batch {
             // The preview list scrolls wherever the wheel turns inside the dialog.
             let _ = point;
             b.wheel(delta as f32 / 120.0 * 3.0 * 24.0);
             ctx.changed(true);
             return true;
         }
-        if self.ops.dialog.is_some() {
+        if self.w.ops.dialog.is_some() {
             return true;
         }
         let over = point.is_some_and(|p| {
-            self.ops
+            self.w
+                .ops
                 .panel
                 .hit(p.x as f32 / scale, p.y as f32 / scale)
                 .is_some()
         });
         if over {
-            self.ops.panel.wheel(delta as f32 / 120.0 * 48.0);
+            self.w.ops.panel.wheel(delta as f32 / 120.0 * 48.0);
             ctx.changed(true);
         }
         over
     }
     /// Keys while the conflict dialog is open: everything stays inside it.
     pub(crate) fn overlay_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
-        if self.ops.batch.is_some() {
+        if self.w.ops.batch.is_some() {
             if let Some(key) = super::batch_ops::batch_key_of(chord) {
                 self.batch_key(ctx, key);
             }
             ctx.changed(true);
             return true;
         }
-        let Some(d) = &mut self.ops.dialog else {
+        let Some(d) = &mut self.w.ops.dialog else {
             return false;
         };
         let key = match chord.vk {
@@ -978,19 +985,19 @@ impl Pane {
         true
     }
     pub(crate) fn overlay_modal(&self) -> bool {
-        self.ops.dialog.is_some() || self.ops.batch.is_some()
+        self.w.ops.dialog.is_some() || self.w.ops.batch.is_some()
     }
 }
 
 #[cfg(not(feature = "release"))]
-impl Pane {
+impl Pane<'_> {
     /// Dev smoke hook `ops=<step>+<step>…` (one step every 1.5 s, after startup):
     /// `copy:SRC,SRC>DEST`, `move:…`, `recycle:SRC,…`, `delete:SRC,…` (permanent),
     /// `newfolder:PARENT`, `undo`, `redo`, `answer:<replace|keep|skip>[!all]`,
     /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under `D:\codex\` — anything
     /// else is ignored, so a typo can never touch user data.
     pub(crate) fn test_ops_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        let step = self.test_hook.as_mut().and_then(|h| {
+        let step = self.w.test_hook.as_mut().and_then(|h| {
             if h.ops.is_empty() {
                 None
             } else {
@@ -1033,7 +1040,7 @@ impl Pane {
             }),
             "newfolder" => safe(rest).then(|| JobSpec::NewFolder {
                 parent: rest.trim().into(),
-                base_name: if self.model.strings.zh() {
+                base_name: if self.s.model.strings.zh() {
                     "新建文件夹".into()
                 } else {
                     "New folder".into()
@@ -1103,7 +1110,7 @@ impl Pane {
                 None
             }
             "pauseall" => {
-                if let Some(m) = &self.ops.manager {
+                if let Some(m) = &self.w.ops.manager {
                     for snapshot in m.snapshots() {
                         m.pause(snapshot.id);
                     }
@@ -1112,7 +1119,7 @@ impl Pane {
                 None
             }
             "cancelall" => {
-                if let Some(m) = &self.ops.manager {
+                if let Some(m) = &self.w.ops.manager {
                     m.cancel_all();
                 }
                 None
@@ -1132,7 +1139,7 @@ impl Pane {
                     "skip" => oriel_ops::planner::Resolution::Skip,
                     _ => oriel_ops::planner::Resolution::KeepBoth,
                 };
-                if let Some(d) = &mut self.ops.dialog {
+                if let Some(d) = &mut self.w.ops.dialog {
                     d.choice = resolution;
                     d.apply_all = all;
                     let outcome = if verb == "cancel" {

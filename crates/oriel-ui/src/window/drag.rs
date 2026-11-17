@@ -85,8 +85,8 @@ pub(super) fn revoke() {
 /// After a pointer move: starts the drag the pane armed, outside the App borrow.
 pub(super) fn start_if_requested(hwnd: HWND) {
     let Some(paths) = with_app(|a| {
-        let paths = a.pane.drag.start.take()?;
-        a.pane.drag.source = true;
+        let paths = a.win.services.drag.start.take()?;
+        a.win.services.drag.source = true;
         Some(paths)
     })
     .flatten() else {
@@ -153,7 +153,7 @@ thread_local! {
 /// step's own test files (no input, no cursor movement).
 #[cfg(not(feature = "release"))]
 fn test_drop(hwnd: HWND) {
-    let Some(t) = with_app(|a| a.pane.drag.test.take()).flatten() else {
+    let Some(t) = with_app(|a| a.win.services.drag.test.take()).flatten() else {
         return;
     };
     let Some(target) = REGISTRATION.with(|c| c.borrow().as_ref().and_then(|r| r.target())) else {

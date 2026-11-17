@@ -12,3 +12,4 @@ pub mod theme;
 pub mod tree;
 pub mod views;
 pub mod window;
+pub mod workspace;
