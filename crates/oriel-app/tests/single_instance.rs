@@ -66,10 +66,24 @@ fn temp(label: &str) -> PathBuf {
     fs::create_dir_all(&dir).unwrap();
     dir
 }
-fn launch(base: &std::path::Path, extra: &[&str]) -> BoundedChild {
+/// A private instance scope per test: the test primary and its second
+/// processes find each other and never the user's own running Dev instance.
+fn scope(label: &str) -> String {
+    format!(
+        "t{}-{label}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_micros()
+            % 1_000_000_000
+    )
+}
+fn launch_in(scope: &str, base: &std::path::Path, extra: &[&str]) -> BoundedChild {
     BoundedChild(
         Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
             .env("LOCALAPPDATA", base)
+            .env("ORIEL_INSTANCE_SCOPE", scope)
             .arg("--out")
             .arg(base.join("perf.jsonl"))
             .args(extra)
@@ -77,57 +91,82 @@ fn launch(base: &std::path::Path, extra: &[&str]) -> BoundedChild {
             .unwrap(),
     )
 }
-fn window_for(pid: u32) -> Option<HWND> {
+fn windows_for(pid: u32) -> Vec<HWND> {
     let class = HSTRING::from(CURRENT.window_class);
     let mut after = HWND::default();
+    let mut found = Vec::new();
     // SAFETY: query only, enumerating matching top-level windows with valid strings.
     unsafe {
         while let Ok(hwnd) = FindWindowExW(HWND::default(), after, &class, PCWSTR::null()) {
             let mut owner = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut owner));
             if owner == pid {
-                return Some(hwnd);
+                found.push(hwnd);
             }
             after = hwnd;
         }
     }
-    None
+    found
 }
-fn wait_event(base: &std::path::Path, event: &str) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(4);
+fn window_for(pid: u32) -> Option<HWND> {
+    windows_for(pid).into_iter().next()
+}
+fn wait_until(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(6);
     while Instant::now() < deadline {
-        if fs::read_to_string(base.join("perf.jsonl"))
-            .unwrap_or_default()
-            .contains(event)
-        {
+        if done() {
             return true;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     false
 }
+fn perf(base: &std::path::Path) -> String {
+    fs::read_to_string(base.join("perf.jsonl")).unwrap_or_default()
+}
+fn wait_event(base: &std::path::Path, event: &str) -> bool {
+    wait_until(|| perf(base).contains(event))
+}
+fn close(hwnd: HWND) {
+    // SAFETY: normal close of this test's own subprocess window.
+    unsafe {
+        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+/// The HWND a window reported in its `window_created` event (`window` = n ≥ 2).
+fn created_hwnd(log: &str, window: Option<u32>) -> HWND {
+    let line = log
+        .lines()
+        .filter(|l| l.contains(r#""event":"window_created""#))
+        .find(|l| match window {
+            Some(n) => l.contains(&format!(r#""window":"{n}""#)),
+            None => !l.contains(r#""window":"#),
+        })
+        .unwrap_or_else(|| panic!("window_created missing: {log}"));
+    let raw = line
+        .split(r#""hwnd":""#)
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .and_then(|v| v.parse::<isize>().ok())
+        .unwrap();
+    HWND(raw as *mut _)
+}
 
 #[test]
-fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
-    if oriel_ui::window::instance::already_exists().expect("cannot safely probe identity mutex") {
-        println!("SKIP: identity mutex already exists; never forward a test folder to the user's Dev window");
-        return;
-    }
+fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() {
+    let scope = scope("fwd");
+    let launch = |base: &std::path::Path, extra: &[&str]| launch_in(&scope, base, extra);
     let a = temp("primary");
     let b = temp("secondary");
     let decoy = temp("bypass");
     let forwarded = a.join("中文 转发");
     fs::create_dir(&forwarded).unwrap();
-    let mut first = launch(&a, &["--exit-after-ms", "7000"]);
-    if !wait_event(&a, "edit_ready") {
-        let status = first.wait().unwrap();
-        let perf = fs::read_to_string(a.join("perf.jsonl")).unwrap_or_default();
-        if status.success() && perf.contains("forwarded_to_existing") {
-            println!("SKIP: another primary appeared during test setup");
-            return;
-        }
-        panic!("primary did not start: {status}: {perf}");
-    }
+    let mut first = launch(&a, &["--exit-after-ms", "9000"]);
+    assert!(
+        wait_event(&a, "edit_ready"),
+        "primary did not start: {}",
+        perf(&a)
+    );
     // A newer bypass window must never receive the single-instance request.
     let mut other = launch(&decoy, &["--new-instance", "--exit-after-ms", "4500"]);
     assert!(wait_event(&decoy, "edit_ready"));
@@ -139,7 +178,10 @@ fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
     assert!(start.elapsed() < Duration::from_secs(3));
     let sent = fs::read_to_string(b.join("perf.jsonl")).unwrap();
     assert!(sent.contains("forwarded_to_existing"), "{sent}");
-    assert!(wait_event(&a, "forwarded_path_applied"));
+    // A folder from a second process opens a new tab (M5.3), not a navigation.
+    assert!(wait_event(&a, "forward_tab"), "{}", perf(&a));
+    assert!(perf(&a).contains("tab_open"));
+    assert!(!perf(&decoy).contains("forward_received"));
     let perf = fs::read_to_string(a.join("perf.jsonl")).unwrap();
     assert!(perf.contains("中文 转发"), "{perf}");
     let hwnd = window_for(first.id()).unwrap();
@@ -162,8 +204,8 @@ fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
     // SAFETY: bounded queries to this test's own child process; output buffers live
     // through synchronous SendMessageTimeout, and WM_GETTEXT is OS-marshalled.
     unsafe {
-        // Forwarded activation enters edit mode. Mid-edit text must never be
-        // reported as the current folder; no keyboard/mouse input is injected.
+        // Mid-edit address text must never be reported as the current folder;
+        // no keyboard/mouse input is injected.
         let edit = FindWindowExW(hwnd, HWND::default(), w!("EDIT"), PCWSTR::null()).unwrap();
         let draft = HSTRING::from("C:\\an unfinished 中文 path");
         assert!(SetWindowTextW(edit, &draft).is_ok());
@@ -209,4 +251,62 @@ fn second_instance_forwards_only_to_primary_and_listary_reads_child() {
     }
     assert!(first.wait().unwrap().success());
     assert!(other.wait().unwrap().success());
+}
+
+/// `--new-window` from a second process: one process, two windows; closing in
+/// either order exits with code 0 and only the primary writes placement.
+fn new_window_then_close(primary_first: bool) {
+    let scope = scope(if primary_first { "pf" } else { "sf" });
+    let a = temp("nw-primary");
+    let b = temp("nw-second");
+    let mut first = launch_in(&scope, &a, &[]);
+    assert!(
+        wait_event(&a, "edit_ready"),
+        "primary did not start: {}",
+        perf(&a)
+    );
+    let status = launch_in(&scope, &b, &["--new-window"]).wait().unwrap();
+    assert!(status.success());
+    assert!(perf(&b).contains("forwarded_to_existing"), "{}", perf(&b));
+    assert!(
+        wait_until(|| windows_for(first.id()).len() == 2),
+        "second window missing: {}",
+        perf(&a)
+    );
+    assert!(wait_event(&a, r#""event":"window_new","#), "{}", perf(&a));
+    let log = perf(&a);
+    let primary = created_hwnd(&log, None);
+    let secondary = created_hwnd(&log, Some(2));
+    let (first_close, second_close) = if primary_first {
+        (primary, secondary)
+    } else {
+        (secondary, primary)
+    };
+    close(first_close);
+    assert!(wait_until(|| windows_for(first.id()).len() == 1));
+    // The other window keeps running and keeps the process alive.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(first.0.try_wait().unwrap().is_none(), "{}", perf(&a));
+    close(second_close);
+    let status = first.wait().unwrap();
+    let log = perf(&a);
+    assert!(status.success(), "{status}: {log}");
+    assert_eq!(
+        log.matches(r#""event":"settings_saved","#).count(),
+        2,
+        "{log}"
+    );
+    assert_eq!(log.matches(r#""placement":"true""#).count(), 1, "{log}");
+    assert_eq!(log.matches(r#""placement":"false""#).count(), 1, "{log}");
+    assert!(log.contains("shutdown_done"));
+}
+
+#[test]
+fn new_window_closing_primary_first_exits_zero() {
+    new_window_then_close(true);
+}
+
+#[test]
+fn new_window_closing_secondary_first_exits_zero() {
+    new_window_then_close(false);
 }

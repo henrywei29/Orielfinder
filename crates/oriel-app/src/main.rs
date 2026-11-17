@@ -3,10 +3,12 @@
 
 use oriel_core::{
     cli::Cli,
+    ipc::{Request, RequestKind},
+    launch::Launch,
     log::Logger,
     paths::AppPaths,
     perf::{PerfWriter, ProcessClock},
-    settings::Settings,
+    settings::{Settings, SettingsStore},
 };
 use oriel_ui::window::{self, Diagnostics};
 use std::{
@@ -27,7 +29,11 @@ fn run() -> io::Result<ExitCode> {
     let clock = ProcessClock::new()?;
     let main_entered = clock.elapsed();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let parsed = Cli::parse(args.clone());
+    // 01 §参数: the raw command line (quotes without escapes, `"C:\"` intact).
+    let parsed = Cli::parse_command_line(
+        &window::instance::command_line(),
+        &window::instance::shell_folder,
+    );
     let (instance, mutex_warning) =
         window::instance::Instance::acquire(parsed.as_ref().map_or(true, |cli| cli.new_instance));
     let mutex_checked = clock.elapsed();
@@ -74,19 +80,49 @@ fn run() -> io::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
-    let special_address = cli.start_location.map(|location| match location {
-        oriel_core::location::SpecialLocation::Home => oriel_core::location::HOME_ADDRESS,
-        oriel_core::location::SpecialLocation::RecycleBin => {
-            oriel_core::location::RECYCLE_BIN_ADDRESS
+    if let Launch::Delegate(arg) = &cli.launch {
+        // Other `::{CLSID}` / unresolvable `shell:`: Explorer, no window, no
+        // activation of a running instance (01 §参数完整表).
+        let result = window::instance::delegate_to_explorer(arg);
+        diagnostics.event("delegated_to_explorer", &[("arg", arg)]);
+        if let Err(e) = result {
+            diagnostics.error(&format!("explorer delegation: {e}"));
         }
-    });
-    let forwarded = instance
-        .forward(
-            special_address
-                .map(std::ffi::OsStr::new)
-                .or_else(|| cli.folder.as_deref().map(|p| p.as_os_str())),
-        )
-        .map_err(io::Error::other);
+        diagnostics.finish()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let current = std::env::current_dir()?;
+    let absolute = |p: &std::path::Path| -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        oriel_fs::resolve_path(&p.to_string_lossy(), &current)
+            .map(|p| p.as_os_str().encode_wide().collect())
+            .unwrap_or_else(|_| p.as_os_str().encode_wide().collect())
+    };
+    let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let request = match &cli.launch {
+        Launch::Folder(p) | Launch::File(p) | Launch::Missing(p) => Request {
+            kind: RequestKind::Open,
+            path: absolute(p),
+        },
+        Launch::Select(p) => Request {
+            kind: RequestKind::Select,
+            path: absolute(p),
+        },
+        Launch::RecycleBin => Request {
+            kind: RequestKind::Open,
+            path: wide(oriel_core::location::RECYCLE_BIN_ADDRESS),
+        },
+        Launch::Home => Request {
+            kind: RequestKind::Open,
+            path: wide(oriel_core::location::HOME_ADDRESS),
+        },
+        Launch::NewWindow => Request {
+            kind: RequestKind::NewWindow,
+            path: Vec::new(),
+        },
+        Launch::None | Launch::ThisPc | Launch::Delegate(_) => Request::activate(),
+    };
+    let forwarded = instance.forward(&request).map_err(io::Error::other);
     match forwarded {
         Ok(true) => {
             diagnostics.log.info("forwarded_to_existing")?;
@@ -106,9 +142,26 @@ fn run() -> io::Result<ExitCode> {
         diagnostics.log.warn(&warning)?;
     }
     diagnostics.event("settings_loaded", &[]);
+    // Process hub before the first window (decision 2): registry, forwarding
+    // receiver, activation queue, exit. Its window is created on its own thread.
+    let store = SettingsStore::new(&settings, paths.settings());
+    let shared = window::hub::Shared {
+        log: diagnostics.log.clone(),
+        perf: diagnostics.perf.clone(),
+        clock,
+        paths: paths.clone(),
+        store,
+    };
+    let hub_started = std::time::Instant::now();
+    if let Err(e) = window::hub::start(shared.clone(), instance.owner()) {
+        diagnostics
+            .log
+            .warn(&format!("process hub unavailable: {e}"))?;
+    }
+    let hub_us = hub_started.elapsed().as_micros().to_string();
+    diagnostics.event("hub_started", &[("us", &hub_us)]);
     // Startup folder: CLI path, else the last folder from settings (falling back to
     // the profile if it no longer loads), else USERPROFILE. Lexical only: no I/O.
-    let current = std::env::current_dir()?;
     let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
     let resolve = |p: &std::path::Path| {
         oriel_fs::resolve_path(&p.to_string_lossy(), &current).map_err(|e| e.to_string())
@@ -212,7 +265,8 @@ fn run() -> io::Result<ExitCode> {
             .warn(&format!("text warm-up unavailable: {error}"))?;
     }
     let diagnostics = Rc::new(RefCell::new(diagnostics));
-    let result = window::run(&cli, diagnostics.clone(), settings, paths, load);
+    let result = window::run(&cli, diagnostics.clone(), settings, shared, load);
+    drop(instance);
     if let Err(e) = &result {
         diagnostics
             .borrow_mut()

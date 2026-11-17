@@ -21,6 +21,8 @@ pub struct Diagnostics {
     pub perf: Option<PerfWriter>,
     pub clock: ProcessClock,
     pub(crate) failure: Option<String>,
+    /// Window number (M5.3): events of windows after the first carry `window=<n>`.
+    pub window: u32,
 }
 impl Diagnostics {
     pub fn new(log: Logger, perf: Option<PerfWriter>, clock: ProcessClock) -> Self {
@@ -29,12 +31,23 @@ impl Diagnostics {
             perf,
             clock,
             failure: None,
+            window: 1,
         }
     }
     pub fn event(&mut self, event: &str, fields: &[(&str, &str)]) {
         self.event_at(event, self.clock.elapsed(), fields);
     }
     pub fn event_at(&mut self, event: &str, time: Duration, fields: &[(&str, &str)]) {
+        let number;
+        let mut tagged;
+        let fields = if self.window > 1 {
+            number = self.window.to_string();
+            tagged = fields.to_vec();
+            tagged.push(("window", &number));
+            &tagged[..]
+        } else {
+            fields
+        };
         let result = if let Some(perf) = &mut self.perf {
             perf.event_at(event, time, fields)
                 .and_then(|()| perf.flush())

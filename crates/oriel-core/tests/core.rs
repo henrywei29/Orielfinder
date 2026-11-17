@@ -56,6 +56,8 @@ fn cli_parses_optional_folder_and_all_options() {
         .unwrap(),
         Cli {
             folder: Some(PathBuf::from("D:\\中文 空格")),
+            // A missing absolute folder keeps the cold-start error page (M5.3).
+            launch: oriel_core::launch::Launch::Missing(PathBuf::from("D:\\中文 空格")),
             out: Some(PathBuf::from("D:\\out file.jsonl")),
             exit_after_ms: Some(0),
             exit_after_first_frame: true,
@@ -82,12 +84,16 @@ fn cli_rejects_unknown_flags_missing_values_and_extra_folders() {
         vec!["--exit-after-ms", "-1"],
         vec!["--exit-after-ms", "abc"],
         vec!["--exit-after-ms", "18446744073709551616"],
-        vec!["a", "b"],
     ] {
         assert!(!parse(&args).unwrap_err().is_empty(), "{args:?}");
     }
     assert!(parse(&["--unknown"]).unwrap_err().contains("--unknown"));
     assert!(parse(&["--out"]).unwrap_err().contains("--out"));
+    // M5.3 (01 rule 4): several tokens are a launch line, not an error; none
+    // of these exists, so there is no target.
+    let cli = parse(&["a", "b"]).unwrap();
+    assert_eq!(cli.folder, None);
+    assert_eq!(cli.launch, oriel_core::launch::Launch::None);
 }
 
 #[test]

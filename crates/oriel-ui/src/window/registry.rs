@@ -1,0 +1,232 @@
+//! Pure process-wide window registry and activation queue (M5.3, prd decision
+//! 2): window numbers, most-recently-activated dispatch target, primary flag,
+//! tab-strip rects (M5.4 docking), closed flag, and the queue of forwarded
+//! requests that arrive before the primary window is ready (in order, with a
+//! safety valve). No Win32 here; `hub.rs` owns the locking and the messages.
+use std::collections::VecDeque;
+
+pub type WindowNo = u32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Main,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub no: WindowNo,
+    /// Raw HWND (0 until the window exists).
+    pub hwnd: isize,
+    pub thread: u32,
+    pub kind: Kind,
+    pub primary: bool,
+    /// Activation order; the highest non-closed main window receives requests.
+    pub activated: u64,
+    /// Tab-strip viewport in screen pixels `[left, top, right, bottom]`.
+    pub strip: [i32; 4],
+    pub closed: bool,
+}
+
+/// Requests held before the primary window is ready are bounded; the oldest
+/// survive (order matters more than the newest duplicate launch).
+pub const QUEUE_LIMIT: usize = 64;
+
+#[derive(Debug)]
+pub struct Registry<T> {
+    entries: Vec<Entry>,
+    next_no: WindowNo,
+    clock: u64,
+    ready: bool,
+    queue: VecDeque<T>,
+}
+
+impl<T> Default for Registry<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            next_no: 1,
+            clock: 0,
+            ready: false,
+            queue: VecDeque::new(),
+        }
+    }
+}
+
+impl<T> Registry<T> {
+    /// A number for a window about to be created (the primary gets 1).
+    pub fn reserve(&mut self) -> WindowNo {
+        let no = self.next_no;
+        self.next_no += 1;
+        no
+    }
+    /// Registers a created window as the most recently activated one.
+    pub fn register(&mut self, no: WindowNo, hwnd: isize, thread: u32, primary: bool) {
+        self.clock += 1;
+        self.entries.retain(|e| e.no != no);
+        self.entries.push(Entry {
+            no,
+            hwnd,
+            thread,
+            kind: Kind::Main,
+            primary,
+            activated: self.clock,
+            strip: [0; 4],
+            closed: false,
+        });
+    }
+    pub fn activated(&mut self, no: WindowNo) {
+        self.clock += 1;
+        let clock = self.clock;
+        if let Some(e) = self.entries.iter_mut().find(|e| e.no == no) {
+            e.activated = clock;
+        }
+    }
+    pub fn set_strip(&mut self, no: WindowNo, strip: [i32; 4]) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.no == no) {
+            e.strip = strip;
+        }
+    }
+    /// The window is being destroyed: never a dispatch target again.
+    pub fn close(&mut self, no: WindowNo) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.no == no) {
+            e.closed = true;
+        }
+    }
+    /// The window's thread finished its cleanup; `true` when none is left.
+    pub fn remove(&mut self, no: WindowNo) -> bool {
+        self.entries.retain(|e| e.no != no);
+        self.entries.is_empty()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    #[cfg(test)]
+    pub fn get(&self, no: WindowNo) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.no == no)
+    }
+    pub fn open_count(&self) -> usize {
+        self.entries.iter().filter(|e| !e.closed).count()
+    }
+    /// Dispatch targets, most recently activated first (open main windows).
+    pub fn targets(&self) -> Vec<Entry> {
+        let mut open: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| !e.closed && e.kind == Kind::Main && e.hwnd != 0)
+            .cloned()
+            .collect();
+        open.sort_by_key(|e| std::cmp::Reverse(e.activated));
+        open
+    }
+    #[cfg(test)]
+    pub fn most_recent(&self) -> Option<Entry> {
+        self.targets().into_iter().next()
+    }
+    pub fn is_ready(&self) -> bool {
+        self.ready
+    }
+    /// A forwarded request: `Some` = dispatch now, `None` = queued (or dropped
+    /// past the bound) until the primary window is ready.
+    pub fn submit(&mut self, request: T) -> Option<T> {
+        if self.ready {
+            return Some(request);
+        }
+        if self.queue.len() < QUEUE_LIMIT {
+            self.queue.push_back(request);
+        }
+        None
+    }
+    /// The primary window consumed its startup arguments (or the 15 s valve
+    /// fired): every queued request, in arrival order, exactly once.
+    pub fn mark_ready(&mut self) -> Vec<T> {
+        if self.ready {
+            return Vec::new();
+        }
+        self.ready = true;
+        self.queue.drain(..).collect()
+    }
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_primary_first_and_most_recent_activation_wins() {
+        let mut r = Registry::<u32>::default();
+        let a = r.reserve();
+        let b = r.reserve();
+        let c = r.reserve();
+        assert_eq!((a, b, c), (1, 2, 3));
+        r.register(a, 10, 1, true);
+        r.register(b, 20, 2, false);
+        assert_eq!(r.most_recent().unwrap().no, b, "newest window is active");
+        r.activated(a);
+        assert_eq!(r.most_recent().unwrap().no, a);
+        r.register(c, 30, 3, false);
+        assert_eq!(
+            r.targets().iter().map(|e| e.no).collect::<Vec<_>>(),
+            [3, 1, 2]
+        );
+        assert!(r.get(a).unwrap().primary);
+        assert!(!r.get(c).unwrap().primary);
+        // A window without an HWND yet is never a target.
+        let d = r.reserve();
+        r.register(d, 0, 4, false);
+        assert_eq!(r.most_recent().unwrap().no, c);
+    }
+
+    #[test]
+    fn closed_windows_are_skipped_and_the_last_removal_reports_empty() {
+        let mut r = Registry::<u32>::default();
+        r.register(1, 10, 1, true);
+        r.register(2, 20, 2, false);
+        r.close(2);
+        assert_eq!(r.most_recent().unwrap().no, 1);
+        assert_eq!(r.open_count(), 1);
+        // The primary closes first: the secondary keeps the process alive.
+        r.close(1);
+        assert!(r.most_recent().is_none());
+        assert!(!r.remove(1));
+        assert!(r.remove(2));
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn strip_rects_follow_their_window() {
+        let mut r = Registry::<u32>::default();
+        r.register(1, 10, 1, true);
+        r.set_strip(1, [8, 0, 500, 40]);
+        r.set_strip(9, [1, 1, 1, 1]); // unknown window: ignored
+        assert_eq!(r.get(1).unwrap().strip, [8, 0, 500, 40]);
+    }
+
+    #[test]
+    fn activation_queue_keeps_order_until_ready_then_dispatches_directly() {
+        let mut r = Registry::<u32>::default();
+        assert_eq!(r.submit(1), None);
+        assert_eq!(r.submit(2), None);
+        assert_eq!(r.submit(3), None);
+        assert_eq!(r.queued(), 3);
+        assert_eq!(r.mark_ready(), vec![1, 2, 3]);
+        // Ready gate (or the 15 s valve) applies only once.
+        assert!(r.mark_ready().is_empty());
+        assert_eq!(r.submit(4), Some(4));
+        assert_eq!(r.queued(), 0);
+    }
+
+    #[test]
+    fn activation_queue_is_bounded_and_keeps_the_oldest() {
+        let mut r = Registry::<usize>::default();
+        for i in 0..QUEUE_LIMIT + 5 {
+            assert_eq!(r.submit(i), None);
+        }
+        let drained = r.mark_ready();
+        assert_eq!(drained.len(), QUEUE_LIMIT);
+        assert_eq!(drained[0], 0);
+        assert_eq!(*drained.last().unwrap(), QUEUE_LIMIT - 1);
+    }
+}

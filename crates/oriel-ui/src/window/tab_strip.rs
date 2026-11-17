@@ -600,8 +600,9 @@ pub(super) fn key(hwnd: HWND, chord: KeyChord) -> bool {
     if chord.alt {
         return false;
     }
+    // Ctrl+T / W / N / Tab also from the address / filter EDIT.
     let global =
-        chord.ctrl && (matches!(chord.vk, 0x54 | 0x57) && !chord.shift || chord.vk == 0x09);
+        chord.ctrl && (matches!(chord.vk, 0x54 | 0x57 | 0x4e) && !chord.shift || chord.vk == 0x09);
     let main = with_app(|a| a.hwnd);
     let local = main == Some(hwnd);
     if !global && !local {
@@ -611,6 +612,7 @@ pub(super) fn key(hwnd: HWND, chord: KeyChord) -> bool {
         match chord.vk {
             0x54 if !chord.shift => Some(TabRequest::NewHome),
             0x57 if !chord.shift => Some(TabRequest::Close(None)),
+            0x4e if !chord.shift => Some(TabRequest::NewWindow),
             0x09 => Some(TabRequest::Cycle(chord.shift)),
             _ => None,
         }

@@ -243,6 +243,11 @@ pub(super) fn create_edit() {
             if let Some((path, activate)) = initial {
                 apply_path(path, activate);
             }
+            // The primary consumed its startup arguments: replay the requests
+            // queued by the hub meanwhile, in order (activation queue).
+            if with_app(|a| a.primary).unwrap_or(false) {
+                hub::mark_ready();
+            }
             setup_listary(hwnd, &diag);
             // Do not activate a background/automated window just because its child is ready.
             // SAFETY: query only, on this window's UI thread.

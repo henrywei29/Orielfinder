@@ -20,12 +20,14 @@ mod filter;
 mod forwarding;
 mod gpu_start;
 mod host;
+pub mod hub;
 #[cfg(test)]
 mod marquee_tests;
 mod path_display;
 pub(crate) mod platform;
 mod popup;
 mod recycle;
+pub(crate) mod registry;
 mod rename;
 mod render;
 mod startup;
@@ -104,6 +106,12 @@ const TIMER_EXIT: usize = 1;
 
 struct App {
     hwnd: HWND,
+    /// Window number in the process registry (1 = primary, M5.3).
+    no: registry::WindowNo,
+    /// The cold-start window: the only one that saves placement (and, in M5.9,
+    /// the session). Secondary windows never write them (fixes 01 #1).
+    primary: bool,
+    store: oriel_core::settings::SettingsStore,
     g: Gfx,
     diag: SharedDiagnostics,
     geometry: CaptionGeometry,
@@ -152,7 +160,6 @@ struct App {
 thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
 // Separate from APP: NC hit tests can arrive while a pane/menu borrows it.
 thread_local! { static TAB_CLIENT: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) }; }
-thread_local! { static FORWARDED: RefCell<std::collections::VecDeque<Vec<u16>>> = const { RefCell::new(std::collections::VecDeque::new()) }; }
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
         cell.try_borrow_mut()
@@ -184,9 +191,20 @@ fn save_placement(hwnd: HWND) {
         Ok(p) => {
             with_app(|a| {
                 a.store_browse_settings();
-                a.settings.set_placement(p);
-                match a.settings.save(&a.paths.settings()) {
-                    Ok(()) => record(&a.diag, "settings_saved", &[]),
+                // Only the primary window saves placement / the session; the
+                // others merge just the keys they changed (decision 1 / 5).
+                let skip: &[&str] = if a.primary {
+                    a.settings.set_placement(p);
+                    &[]
+                } else {
+                    &["placement", "lastFolder"]
+                };
+                match a.store.save_merged(&mut a.settings, skip) {
+                    Ok(()) => record(
+                        &a.diag,
+                        "settings_saved",
+                        &[("placement", if a.primary { "true" } else { "false" })],
+                    ),
                     Err(e) => error(&a.diag, &format!("settings save: {e}")),
                 }
             });
@@ -394,49 +412,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
     }
     match msg {
-        WM_COPYDATA => {
-            if lp.0 == 0 {
-                return LRESULT(0);
-            }
-            // SAFETY: WM_COPYDATA supplies OS-marshalled storage for this call;
-            // copy it before returning; never retain sender-owned pointers.
-            let data = unsafe {
-                (lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT)
-                    .read_unaligned()
-            };
-            if data.dwData != ipc::COPYDATA_MAGIC
-                || data.cbData as usize > ipc::MAX_PAYLOAD
-                || data.cbData < 4
-                || data.lpData.is_null()
-            {
-                return LRESULT(0);
-            }
-            // SAFETY: validated bounded non-null WM_COPYDATA buffer valid during callback.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize)
-            };
-            let Ok(path) = ipc::decode(bytes) else {
-                return LRESULT(0);
-            };
-            let queued = FORWARDED.with(|q| {
-                let Ok(mut q) = q.try_borrow_mut() else {
-                    return false;
-                };
-                if q.len() >= 32 {
-                    return false;
-                }
-                q.push_back(path);
-                // SAFETY: payload-free deferred dispatch; only owned data is queued.
-                if unsafe { PostMessageW(hwnd, WM_FORWARD, WPARAM(0), LPARAM(0)) }.is_err() {
-                    q.pop_back();
-                    return false;
-                }
-                true
-            });
-            return LRESULT(isize::from(queued));
-        }
         WM_FORWARD => {
             drain_forwarded(hwnd);
+            return LRESULT(0);
+        }
+        // Dev test hook (M2 integration tests): a version-1 path sent straight to
+        // a main window navigates its active pane. Second processes target the
+        // hub (new tabs); this path is not part of single-instance forwarding.
+        #[cfg(not(feature = "release"))]
+        WM_COPYDATA => return test_navigate::receive(hwnd, lp),
+        #[cfg(not(feature = "release"))]
+        test_navigate::WM_TEST_NAVIGATE => {
+            test_navigate::drain();
             return LRESULT(0);
         }
         #[cfg(not(feature = "release"))]
@@ -804,10 +791,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| {
                 a.in_size_move = false;
                 a.schedule_monitor(false);
+                a.publish_strip();
             });
         }
         WM_WINDOWPOSCHANGED => {
-            with_app(|a| a.schedule_monitor(false));
+            // No work per move while dragging: the strip rect is published when
+            // the move ends (and on programmatic moves / size / DPI changes).
+            with_app(|a| {
+                a.schedule_monitor(false);
+                if !a.in_size_move {
+                    a.publish_strip();
+                }
+            });
+        }
+        WM_ACTIVATE => {
+            if wp.0 & 0xFFFF != WA_INACTIVE as usize {
+                with_app(|a| hub::activated(a.no));
+            }
         }
         WM_DISPLAYCHANGE => {
             with_app(|a| a.schedule_monitor(true));
@@ -919,12 +919,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| {
                 a.closing = true;
                 a.window_slot.store(0, Ordering::Release);
+                hub::closed(a.no);
             });
             // RevokeDragDrop + release of the drop target (before OleUninitialize).
             drag::revoke();
             // SAFETY: our timer and thread message queue.
             unsafe {
-                let _ = RemovePropW(hwnd, &HSTRING::from(CURRENT.mutex_name));
                 let _ = KillTimer(hwnd, TIMER_EXIT);
                 PostQuitMessage(0);
             }

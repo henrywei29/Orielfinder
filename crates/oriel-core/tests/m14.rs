@@ -283,3 +283,60 @@ fn dump_retention_only_removes_exact_owned_pattern_and_keeps_ten_newest() {
     assert!(dir.join(crash_files::dump_filename(11, 42)).exists());
     assert_eq!(fs::read_to_string(dir.join("legacy.dmp")).unwrap(), "keep");
 }
+
+#[test]
+fn two_windows_changing_different_keys_both_survive_the_shared_store() {
+    use oriel_core::settings::SettingsStore;
+    let dir = temp();
+    let file = dir.join("settings.json");
+    fs::write(
+        &file,
+        r#"{"version":1,"keep":"x","viewMode":0,"detailsColumns":{"a":"1","b":"2"}}"#,
+    )
+    .unwrap();
+    let (loaded, _) = Settings::load(&file).unwrap();
+    let store = SettingsStore::new(&loaded, file.clone());
+    let mut primary = store.snapshot();
+    let mut secondary = store.snapshot();
+    primary.set_number("viewMode", 3.0);
+    primary.set_object_string("detailsColumns", "a", "A");
+    primary.set_placement(Placement {
+        x: 1.0,
+        y: 2.0,
+        width: 800.0,
+        height: 600.0,
+        maximized: false,
+    });
+    secondary.set_bool("showHiddenFiles", true);
+    secondary.set_object_string("detailsColumns", "b", "B");
+    secondary.set_string("lastFolder", r"D:\secondary");
+    // Secondary windows never write placement / the session (lastFolder).
+    secondary.set_placement(Placement {
+        x: 9.0,
+        y: 9.0,
+        width: 400.0,
+        height: 300.0,
+        maximized: true,
+    });
+    store
+        .save_merged(&mut secondary, &["placement", "lastFolder"])
+        .unwrap();
+    store.save_merged(&mut primary, &[]).unwrap();
+    let (on_disk, _) = Settings::load(&file).unwrap();
+    assert_eq!(on_disk.number_value("viewMode"), Some(3.0));
+    assert_eq!(on_disk.bool_value("showHiddenFiles"), Some(true));
+    assert_eq!(on_disk.object_string("detailsColumns", "a"), Some("A"));
+    assert_eq!(on_disk.object_string("detailsColumns", "b"), Some("B"));
+    assert_eq!(on_disk.string_value("keep"), Some("x"));
+    assert_eq!(on_disk.string_value("lastFolder"), None);
+    assert_eq!(on_disk.placement().map(|p| p.width), Some(800.0));
+    // After saving, a window sees the other window's keys; a second unchanged
+    // save from the secondary does not revert the primary's values.
+    assert_eq!(primary.bool_value("showHiddenFiles"), Some(true));
+    store
+        .save_merged(&mut secondary, &["placement", "lastFolder"])
+        .unwrap();
+    let (on_disk, _) = Settings::load(&file).unwrap();
+    assert_eq!(on_disk.number_value("viewMode"), Some(3.0));
+    assert_eq!(on_disk.placement().map(|p| p.width), Some(800.0));
+}

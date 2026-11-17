@@ -1,8 +1,14 @@
-//! Process-lifetime identity mutex; bounded forwarding before any OLE initialization.
-use oriel_core::{identity::CURRENT, ipc};
+//! Process-lifetime identity mutex; bounded forwarding to the running
+//! instance's hub before any OLE initialization (M5.3), plus the `shell:` name
+//! resolver used by the launch-argument rules.
+use oriel_core::{
+    identity::{instance_scope, scoped, CURRENT},
+    ipc,
+};
 use std::{
-    ffi::OsStr,
-    os::windows::ffi::OsStrExt,
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 use windows::{
@@ -13,6 +19,11 @@ use windows::{
         UI::WindowsAndMessaging::*,
     },
 };
+
+/// The single-instance mutex name (Dev instance scope applied).
+pub fn mutex_name() -> String {
+    scoped(CURRENT.mutex_name, instance_scope().as_deref())
+}
 
 pub struct Instance {
     handle: Option<HANDLE>,
@@ -29,7 +40,7 @@ impl Instance {
                 None,
             );
         }
-        let name = HSTRING::from(CURRENT.mutex_name);
+        let name = HSTRING::from(mutex_name());
         // SAFETY: owned handle closed by Drop; immutable name lives through the call.
         let result = unsafe {
             SetLastError(ERROR_SUCCESS);
@@ -37,6 +48,10 @@ impl Instance {
                 .map(|handle| (handle, GetLastError() == ERROR_ALREADY_EXISTS))
         };
         Self::from_mutex_result(result)
+    }
+    /// This process holds the mutex (its hub is the forwarding receiver).
+    pub fn owner(&self) -> bool {
+        self.handle.is_some() && !self.existing
     }
     fn from_mutex_result(result: Result<(HANDLE, bool)>) -> (Self, Option<String>) {
         match result {
@@ -66,28 +81,28 @@ impl Instance {
             }
         }
     }
-    pub fn forward(&self, folder: Option<&OsStr>) -> Result<bool> {
+    /// Sends the request to the running instance's hub (message-only window,
+    /// owner property checked). `Ok(false)` = no instance answered within 2 s.
+    pub fn forward(&self, request: &ipc::Request) -> Result<bool> {
         if !self.existing {
             return Ok(false);
         }
-        let path: Vec<_> = folder
-            .map(|p| p.encode_wide().collect())
-            .unwrap_or_default();
-        let bytes = ipc::encode(&path).map_err(|e| Error::new(E_INVALIDARG, e))?;
+        let bytes = ipc::encode_request(request).map_err(|e| Error::new(E_INVALIDARG, e))?;
         let data = COPYDATASTRUCT {
             dwData: ipc::COPYDATA_MAGIC,
             cbData: bytes.len() as u32,
             lpData: bytes.as_ptr() as *mut _,
         };
-        let class = HSTRING::from(CURRENT.window_class);
-        let owner_property = HSTRING::from(CURRENT.mutex_name);
+        let (class, owner) = super::hub::hub_names();
+        let class = HSTRING::from(class);
+        let owner_property = HSTRING::from(owner);
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             // SAFETY: class is terminated; WM_COPYDATA owns a live buffer until the
             // bounded synchronous send returns. No COM, OLE or state borrows here.
             unsafe {
                 let mut after = HWND::default();
-                while let Ok(hwnd) = FindWindowExW(HWND::default(), after, &class, PCWSTR::null()) {
+                while let Ok(hwnd) = FindWindowExW(HWND_MESSAGE, after, &class, PCWSTR::null()) {
                     after = hwnd;
                     if GetPropW(hwnd, &owner_property).is_invalid() {
                         continue;
@@ -136,9 +151,20 @@ impl Drop for Instance {
     }
 }
 
+/// The raw process command line (`GetCommandLineW`), argv0 included.
+pub fn command_line() -> Vec<u16> {
+    // SAFETY: the returned pointer is process-owned, NUL-terminated and valid for
+    // the process lifetime; it is copied immediately.
+    unsafe {
+        windows::Win32::System::Environment::GetCommandLineW()
+            .as_wide()
+            .to_vec()
+    }
+}
+
 /// Read-only guard for integration tests: never send a path into a user's instance.
 pub fn already_exists() -> Result<bool> {
-    let name = HSTRING::from(CURRENT.mutex_name);
+    let name = HSTRING::from(mutex_name());
     // SAFETY: opens only an existing named object; no mutation or ownership claim.
     unsafe {
         match OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), false, &name) {
@@ -150,6 +176,58 @@ pub fn already_exists() -> Result<bool> {
             Err(e) => Err(e),
         }
     }
+}
+
+/// `shell:<name>` → its file-system folder for the common known folders
+/// (fixes 01 #4); anything else (virtual folders, unknown names) → `None`,
+/// which the launch rules delegate to `explorer.exe`. No COM needed.
+pub fn shell_folder(text: &str) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::*;
+    let name = text.get(6..)?.trim_end_matches(['\\', '/']);
+    let id = match name.to_ascii_lowercase().as_str() {
+        "desktop" => FOLDERID_Desktop,
+        "downloads" => FOLDERID_Downloads,
+        "personal" | "documents" => FOLDERID_Documents,
+        "my pictures" | "pictures" => FOLDERID_Pictures,
+        "my music" | "music" => FOLDERID_Music,
+        "my video" | "videos" => FOLDERID_Videos,
+        "profile" => FOLDERID_Profile,
+        "appdata" => FOLDERID_RoamingAppData,
+        "local appdata" => FOLDERID_LocalAppData,
+        "startup" => FOLDERID_Startup,
+        "sendto" => FOLDERID_SendTo,
+        "recent" => FOLDERID_Recent,
+        "favorites" => FOLDERID_Favorites,
+        "programs" => FOLDERID_Programs,
+        "start menu" => FOLDERID_StartMenu,
+        "templates" => FOLDERID_Templates,
+        "public" => FOLDERID_Public,
+        "windows" => FOLDERID_Windows,
+        "system" => FOLDERID_System,
+        "programfiles" => FOLDERID_ProgramFiles,
+        "onedrive" => FOLDERID_SkyDrive,
+        _ => return None,
+    };
+    // SAFETY: the returned buffer is NUL-terminated, copied before it is freed
+    // exactly once with the COM allocator that produced it.
+    unsafe {
+        let raw = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = PathBuf::from(OsString::from_wide(raw.as_wide()));
+        CoTaskMemFree(Some(raw.0 as *const _));
+        (!path.as_os_str().is_empty() && path.is_dir()).then_some(path)
+    }
+}
+
+/// Other `::{CLSID}` / unresolvable `shell:` targets go to Explorer; we never
+/// activate (01 §参数完整表).
+pub fn delegate_to_explorer(arg: &str) -> std::io::Result<()> {
+    let windows =
+        std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    std::process::Command::new(windows.join("explorer.exe"))
+        .arg(arg)
+        .spawn()
+        .map(|_| ())
 }
 
 #[cfg(test)]
@@ -167,5 +245,13 @@ mod tests {
         assert!(!failed.existing);
         assert!(failed.handle.is_none());
         assert!(warning.is_some());
+    }
+    #[test]
+    fn shell_names_resolve_known_folders_and_reject_virtual_ones() {
+        assert!(shell_folder("shell:Windows").is_some_and(|p| p.is_dir()));
+        assert!(shell_folder("shell:windows\\").is_some());
+        assert_eq!(shell_folder("shell:ControlPanelFolder"), None);
+        assert_eq!(shell_folder("shell:"), None);
+        assert_eq!(shell_folder("shell"), None);
     }
 }

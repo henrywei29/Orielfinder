@@ -18,6 +18,14 @@ pub(crate) enum TabRequest {
         view: ViewMode,
     },
     OpenSpecial(Location),
+    /// A folder from a second process (M5.3): `view` = the active folder view,
+    /// `None` = the settings' default.
+    OpenForwarded {
+        path: PathBuf,
+        view: Option<ViewMode>,
+    },
+    /// Ctrl+N (M5.3): a new window from the active tab.
+    NewWindow,
     OpenLog,
     Close(Option<TabId>),
     ClosePane(PaneId),
@@ -186,6 +194,7 @@ impl App {
         });
         self.tabs.layout = layout;
         self.tabs.tooltip = None;
+        self.publish_strip();
         if self.tabs.hover.is_some() && !self.tabs.dragging {
             platform::set_timer(self.hwnd, TIMER_TOOLTIP, 600);
         }
@@ -393,6 +402,14 @@ impl App {
             TabRequest::OpenSpecial(location) => {
                 self.new_tab(location, None, None, self.win.panes.tabs.len(), false)
             }
+            TabRequest::OpenForwarded { path, view } => self.new_tab(
+                Location::Folder,
+                Some(path),
+                view,
+                self.win.panes.tabs.len(),
+                false,
+            ),
+            TabRequest::NewWindow => self.new_window(Instant::now()),
             TabRequest::OpenLog => {
                 if let Some(index) = self.log_tab_index() {
                     self.switch_tab(index, true);
@@ -631,6 +648,7 @@ impl App {
             "prev" => Some(TabRequest::Cycle(true)),
             "dup" => i.map(TabRequest::Duplicate),
             "log" => Some(TabRequest::OpenLog),
+            "window" => Some(TabRequest::NewWindow),
             "move" => rest.split_once('>').and_then(|(a, b)| {
                 Some(TabRequest::Move {
                     from: a.parse().ok()?,

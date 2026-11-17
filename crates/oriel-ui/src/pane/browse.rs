@@ -225,6 +225,10 @@ impl Pane<'_> {
                     presented,
                     &[("entries", &self.s.model.indices.len().to_string())],
                 );
+                if let Some(started) = self.w.window_new.take() {
+                    let ms = started.elapsed().as_secs_f64() * 1000.0;
+                    record(ctx.diag, "window_new", &[("ms", &format!("{ms:.3}"))]);
+                }
                 match working_set() {
                     Ok(bytes) => record(ctx.diag, "working_set", &[("bytes", &bytes.to_string())]),
                     Err(e) => error(ctx.diag, &format!("working set: {e}")),

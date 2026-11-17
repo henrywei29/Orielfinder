@@ -1,10 +1,34 @@
 use super::*;
-/// Owns the Win32/OLE lifetime so app code requires no unsafe blocks.
+use crate::workspace::tabs::{TabKind, TabSnapshot};
+use std::path::PathBuf;
+
+/// How a window is created (M5.3): the primary (cold start, main thread) or a
+/// secondary window on its own UI thread (Ctrl+N, `--new-window`).
+pub(crate) struct WindowSpec {
+    /// The one tab of a secondary window (legacy DTO: path / view / icon size).
+    pub tab: TabSnapshot,
+    /// Physical bounds (`None` = default placement).
+    pub rect: Option<RECT>,
+    /// Ctrl+N press / forwarded request receipt (`window_new`).
+    pub started: std::time::Instant,
+}
+
+struct Spec {
+    no: registry::WindowNo,
+    primary: bool,
+    rect: Option<(RECT, bool)>,
+    icon_size: Option<oriel_core::view_mode::ViewMode>,
+    started: Option<std::time::Instant>,
+}
+
+/// Owns the Win32/OLE lifetime so app code requires no unsafe blocks. The
+/// primary window: after it is destroyed the main thread waits until every
+/// other window closed, then the process exits (code 0, no worker joins).
 pub fn run(
     cli: &Cli,
     diag: SharedDiagnostics,
     settings: Settings,
-    paths: AppPaths,
+    shared: hub::Shared,
     load: browse::StartupLoad,
 ) -> io::Result<()> {
     // SAFETY: main UI thread, exactly one matching uninitialize on success.
@@ -27,24 +51,32 @@ pub fn run(
             d.error(&format!("DPI diagnostic: {e}"));
         }
     }
-    let result = run_window(cli, diag.clone(), settings, paths, load).map_err(io::Error::other);
-    // SAFETY: run_window destroyed HWND and explicitly dropped graphics/state
-    // on this same UI thread. No worker owns an STA object or is joined here.
-    // A Shell menu / action STA still running (a stuck extension may wait on this
-    // main STA) would make OleUninitialize block: skip it, process exit cleans up.
-    let shell_threads = oriel_shell::context_menu::active_threads();
-    if shell_threads > 0 {
+    let no = hub::reserve();
+    let restored = if cli.thumb_bench_ui.is_some() {
+        None
+    } else {
+        placement::restore(settings.placement())
+    };
+    let spec = Spec {
+        no,
+        primary: true,
+        rect: restored,
+        icon_size: None,
+        started: None,
+    };
+    let result =
+        run_window(cli, diag.clone(), settings, &shared, load, spec).map_err(io::Error::other);
+    ole_uninitialize(&diag, ole.is_ok());
+    hub::unregister(no);
+    let others = hub::open_windows();
+    if others > 0 {
         record(
             &diag,
-            "ole_uninitialize_skipped",
-            &[("shell_threads", &shell_threads.to_string())],
+            "waiting_for_windows",
+            &[("open", &others.to_string())],
         );
     }
-    if ole.is_ok() && shell_threads == 0 {
-        unsafe {
-            OleUninitialize();
-        }
-    }
+    hub::wait_empty();
     record(&diag, "shutdown_done", &[]);
     if let Ok(mut d) = diag.try_borrow_mut() {
         d.log.info("shutdown")?;
@@ -53,13 +85,171 @@ pub fn run(
     result
 }
 
+fn ole_uninitialize(diag: &SharedDiagnostics, initialized: bool) {
+    // SAFETY: run_window destroyed HWND and explicitly dropped graphics/state
+    // on this same UI thread. No worker owns an STA object or is joined here.
+    // A Shell menu / action STA still running (a stuck extension may wait on this
+    // STA) would make OleUninitialize block: skip it, process exit cleans up.
+    let shell_threads = oriel_shell::context_menu::active_threads();
+    if shell_threads > 0 {
+        record(
+            diag,
+            "ole_uninitialize_skipped",
+            &[("shell_threads", &shell_threads.to_string())],
+        );
+    }
+    if initialized && shell_threads == 0 {
+        unsafe {
+            OleUninitialize();
+        }
+    }
+}
+
+/// A secondary window's thread (`ui-window-N`): own OLE apartment, `Gfx`,
+/// `TextEngine`, services and workers; its thread-locals are its own.
+pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hub::Shared) {
+    let mut d = Diagnostics::new(shared.log.clone(), shared.perf.clone(), shared.clock);
+    d.window = no;
+    let diag = Rc::new(RefCell::new(d));
+    record(&diag, "window_thread_started", &[]);
+    // SAFETY: this thread's apartment, one matching uninitialize below.
+    let ole = unsafe { OleInitialize(None) };
+    if let Err(e) = &ole {
+        error(&diag, &format!("OleInitialize: {e}"));
+    }
+    let settings = shared.store.snapshot();
+    let mut cli = Cli::default();
+    let tab = &spec.tab;
+    let folder = (tab.kind == TabKind::Folder)
+        .then(|| tab.path.as_deref().map(PathBuf::from))
+        .flatten();
+    match tab.kind {
+        TabKind::Bin => {
+            cli.start_location = Some(oriel_core::location::SpecialLocation::RecycleBin)
+        }
+        TabKind::Folder if folder.is_some() => cli.folder = folder.clone(),
+        // Home stays Home (and the Action Log opens a Home window).
+        _ => cli.start_location = Some(oriel_core::location::SpecialLocation::Home),
+    }
+    cli.view = tab.view.is_folder_view().then_some(tab.view);
+    let icon_size = Some(match tab.icon_size {
+        16 => oriel_core::view_mode::ViewMode::IconSmall,
+        96 => oriel_core::view_mode::ViewMode::IconLarge,
+        256 => oriel_core::view_mode::ViewMode::IconExtraLarge,
+        _ => oriel_core::view_mode::ViewMode::IconMedium,
+    });
+    let result = start_load(folder.clone())
+        .map_err(Error::from)
+        .and_then(|load| {
+            let spec = Spec {
+                no,
+                primary: false,
+                rect: spec.rect.map(|r| (r, false)),
+                icon_size,
+                started: Some(spec.started),
+            };
+            run_window(&cli, diag.clone(), settings, &shared, load, spec)
+        });
+    if let Err(e) = &result {
+        error(&diag, &format!("secondary window: {e}"));
+    }
+    ole_uninitialize(&diag, ole.is_ok());
+    record(&diag, "window_thread_done", &[]);
+    if let Ok(mut d) = diag.try_borrow_mut() {
+        let _ = d.finish();
+    }
+    hub::unregister(no);
+}
+
+/// The first pane's loader; `None` = no folder listing (Home / bin).
+fn start_load(path: Option<PathBuf>) -> io::Result<browse::StartupLoad> {
+    let wake = browse::Wake::default();
+    let callback_wake = wake.clone();
+    let (tx, results) = mpsc::channel();
+    let mut loader = oriel_fs::FolderLoader::new(move |result| {
+        if tx.send(result).is_ok() {
+            callback_wake.post();
+        }
+    })?;
+    let generation = match &path {
+        Some(path) => {
+            loader
+                .request(
+                    path.clone(),
+                    oriel_fs::LoadOptions {
+                        show_hidden: true,
+                        ..Default::default()
+                    },
+                    false,
+                )?
+                .generation
+        }
+        None => 0,
+    };
+    Ok(browse::StartupLoad {
+        loader,
+        results,
+        wake,
+        generation,
+        path: path.unwrap_or_default(),
+        initial_error: None,
+        fallback: None,
+    })
+}
+
+static CLASS: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
+
+/// The main window class, registered once per process (every window thread
+/// uses it; it is never unregistered — process exit cleans up).
+fn register_class() -> Result<()> {
+    CLASS
+        .get_or_init(|| {
+            let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
+            // SAFETY: class name copied by RegisterClassExW; callback has the correct ABI.
+            unsafe {
+                let hinst: HINSTANCE = GetModuleHandleW(None).map_err(|e| e.to_string())?.into();
+                let wc = WNDCLASSEXW {
+                    cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                    style: CS_DBLCLKS,
+                    lpfnWndProc: Some(wndproc),
+                    hInstance: hinst,
+                    hCursor: LoadCursorW(HINSTANCE::default(), IDC_ARROW)
+                        .map_err(|e| e.to_string())?,
+                    lpszClassName: PCWSTR(class.as_ptr()),
+                    ..Default::default()
+                };
+                if RegisterClassExW(&wc) == 0 {
+                    return Err(Error::from_win32().to_string());
+                }
+            }
+            Ok(())
+        })
+        .clone()
+        .map_err(|e| Error::new(E_FAIL, e))
+}
+
+fn cloak(hwnd: HWND, on: bool) {
+    let value = i32::from(on);
+    // SAFETY: attribute reads a stack i32 of the specified size synchronously.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK,
+            &value as *const _ as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
 fn run_window(
     cli: &Cli,
     diag: SharedDiagnostics,
     settings: Settings,
-    paths: AppPaths,
+    shared: &hub::Shared,
     load: browse::StartupLoad,
+    spec: Spec,
 ) -> Result<()> {
+    register_class()?;
     let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
     let title = cli.start_location.map(|location| {
         let mode = match location {
@@ -74,29 +264,13 @@ fn run_window(
             CURRENT.display_name
         )
     });
-    let restored = if cli.thumb_bench_ui.is_some() {
-        None
-    } else {
-        placement::restore(settings.placement())
-    };
+    let restored = spec.rect;
     // SAFETY: module is borrowed for process lifetime; class buffer remains live
-    // until registration/window cleanup. Callback has the correct ABI.
-    let (hwnd, hinst) = unsafe {
+    // through the call. The class was registered once above.
+    let hwnd = unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_DBLCLKS,
-            lpfnWndProc: Some(wndproc),
-            hInstance: hinst,
-            hCursor: LoadCursorW(HINSTANCE::default(), IDC_ARROW)?,
-            lpszClassName: PCWSTR(class.as_ptr()),
-            ..Default::default()
-        };
-        if RegisterClassExW(&wc) == 0 {
-            return Err(Error::from_win32());
-        }
         let scale = GetDpiForSystem().max(96) as f32 / 96.0;
-        let created = CreateWindowExW(
+        CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             PCWSTR(class.as_ptr()),
             &HSTRING::from(title.as_deref().unwrap_or(CURRENT.display_name)),
@@ -109,24 +283,20 @@ fn run_window(
             HMENU::default(),
             hinst,
             None,
-        );
-        match created {
-            Ok(hwnd) => (hwnd, hinst),
-            Err(e) => {
-                let _ = UnregisterClassW(PCWSTR(class.as_ptr()), hinst);
-                return Err(e);
-            }
-        }
+        )?
     };
-    record(&diag, "window_created", &[]);
+    hub::register(spec.no, hwnd, spec.primary);
+    record(
+        &diag,
+        "window_created",
+        &[("hwnd", &(hwnd.0 as isize).to_string())],
+    );
+    if !spec.primary {
+        // Composed but invisible until its first frame (no flash; 01 §防闪烁).
+        cloak(hwnd, true);
+    }
+    let mut cloaked = !spec.primary;
     let result = (|| -> Result<()> {
-        if !cli.new_instance {
-            // SAFETY: non-owning marker on our HWND distinguishes the mutex owner
-            // from --new-instance windows with the same class. Removed on destroy.
-            unsafe {
-                SetPropW(hwnd, &HSTRING::from(CURRENT.mutex_name), HANDLE(hwnd.0))?;
-            }
-        }
         // SAFETY: immediate frame recalculation on the newly created HWND. No
         // application-state borrow is held while Windows re-enters NCCALCSIZE.
         unsafe {
@@ -176,22 +346,24 @@ fn run_window(
         let ui = Demo::new((geometry.width, geometry.height), g.dpi() as u32);
         record(&diag, "ui_ready", &[]);
         let initial_path: Vec<u16> = first.load.path.as_os_str().encode_wide().collect();
+        let mut services = crate::pane::Services::new(
+            cli,
+            &settings,
+            &first.load.path,
+            window_slot.clone(),
+            shared.paths.action_log(),
+        );
+        services.window_new = spec.started;
         let mut app = App {
             hwnd,
+            no: spec.no,
+            primary: spec.primary,
+            store: shared.store.clone(),
             g,
             diag: diag.clone(),
             geometry,
             ui,
-            win: WindowState::new(
-                crate::pane::Services::new(
-                    cli,
-                    &settings,
-                    &first.load.path,
-                    window_slot.clone(),
-                    paths.action_log(),
-                ),
-                first,
-            ),
+            win: WindowState::new(services, first),
             tabs: Default::default(),
             text: None,
             edit: None,
@@ -204,7 +376,7 @@ fn run_window(
             listary_text: HWND::default(),
             listary_messages: Vec::new(),
             settings,
-            paths,
+            paths: shared.paths.clone(),
             suppressed_char: input::CharSuppression::default(),
             hover: None,
             pressed: None,
@@ -232,6 +404,15 @@ fn run_window(
         relayout(&mut app);
         if let Some(location) = cli.start_location {
             app.with_pane(|p, ctx| p.enter_special(ctx, location.into()));
+        }
+        if let Some(size) = spec.icon_size {
+            app.win.active_mut().prefs.icon_size = size;
+        }
+        if let Some(name) = &cli.select_name {
+            // File / --select at a cold start: select the item once listed,
+            // never navigating into it (waits ≤ 2 s for it to appear).
+            let folder = app.win.active().load.path.clone();
+            app.select_when_listed(app.win.panes.active_id(), folder, name);
         }
         #[cfg(not(feature = "release"))]
         if let Some(count) = cli.test_hook.as_ref().and_then(|h| h.bin_fake) {
@@ -262,11 +443,30 @@ fn run_window(
         }
         record(&diag, "window_shown", &[]);
         with_app(|a| a.paint());
+        if cloaked {
+            // Uncloak even when the first frame failed: never stuck invisible.
+            cloak(hwnd, false);
+            cloaked = false;
+            record(&diag, "window_uncloaked", &[]);
+        }
         if !with_app(|a| a.first_frame).unwrap_or(false) {
             return Err(Error::new(E_FAIL, "software first frame failed"));
         }
-        if let Err(e) = crash::start_worker() {
-            error(&diag, &format!("crash dump worker: {e}"));
+        if !spec.primary {
+            // A Home / bin window has no folder listing: its first frame is it.
+            with_app(|a| {
+                if a.win.active().location != crate::pane::special::Location::Folder {
+                    if let Some(started) = a.win.services.window_new.take() {
+                        let ms = started.elapsed().as_secs_f64() * 1000.0;
+                        record(&a.diag, "window_new", &[("ms", &format!("{ms:.3}"))]);
+                    }
+                }
+            });
+        }
+        if spec.primary {
+            if let Err(e) = crash::start_worker() {
+                error(&diag, &format!("crash dump worker: {e}"));
+            }
         }
         #[cfg(not(feature = "release"))]
         if let Some(kind) = &cli.crash_test {
@@ -277,7 +477,9 @@ fn run_window(
         }
         with_app(|a| {
             a.start_gpu_if_ready();
-            start_retention(a);
+            if spec.primary {
+                start_retention(a);
+            }
         });
         // SAFETY: no state borrow is held across activation and focus re-entrancy.
         if !cli.exit_after_first_frame
@@ -349,6 +551,10 @@ fn run_window(
         }
         Ok(())
     })();
+    if cloaked {
+        cloak(hwnd, false);
+    }
+    hub::closed(spec.no);
     // SAFETY: clean up even on a startup error; destruction precedes resource drop.
     unsafe {
         if IsWindow(hwnd).as_bool() {
@@ -367,10 +573,6 @@ fn run_window(
         drop(app.retention_rx.take());
         app.shutdown_panes();
         app.g.shutdown();
-    }
-    // SAFETY: all windows of the registered class have been destroyed.
-    unsafe {
-        let _ = UnregisterClassW(PCWSTR(class.as_ptr()), hinst);
     }
     result
 }

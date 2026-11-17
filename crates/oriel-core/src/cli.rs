@@ -1,7 +1,10 @@
 //! Command-line options, preserving native Windows paths.
 
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 #[cfg(not(feature = "release"))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TestHook {
@@ -41,6 +44,10 @@ pub struct Cli {
     pub test_hook: Option<TestHook>,
     pub folder: Option<PathBuf>,
     pub start_location: Option<crate::location::SpecialLocation>,
+    /// The classified launch target (01 §参数; `--new-window`, `--select`, …).
+    pub launch: crate::launch::Launch,
+    /// Cold start of a file / `--select` target: select this item in `folder`.
+    pub select_name: Option<String>,
     pub out: Option<PathBuf>,
     pub exit_after_ms: Option<u64>,
     pub exit_after_first_frame: bool,
@@ -56,12 +63,54 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Parse arguments after the executable name.
+    /// Parse arguments after the executable name (one token per argument; the
+    /// real filesystem is probed, `shell:` names are delegated).
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
+        Self::parse_tokens(args.into_iter().collect(), None, &mut probe_fs, &|_| None)
+    }
+    /// Parse the raw process command line (`GetCommandLineW`): the 01 tokenizer
+    /// (quotes without escapes, so `"C:\"` survives), argv0 always skipped.
+    pub fn parse_command_line(
+        raw: &[u16],
+        shell: &dyn Fn(&str) -> Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let tokens = crate::launch::tokenize(raw)
+            .into_iter()
+            .skip(1)
+            .map(|t| OsString::from(t.text))
+            .collect();
+        Self::parse_tokens(tokens, Some(raw), &mut probe_fs, shell)
+    }
+    /// Shared parser; `raw` enables the whole-tail fallback (01 rule 5).
+    pub fn parse_tokens(
+        tokens: Vec<OsString>,
+        raw: Option<&[u16]>,
+        probe: &mut dyn FnMut(&str) -> crate::launch::Probe,
+        shell: &dyn Fn(&str) -> Option<PathBuf>,
+    ) -> Result<Self, String> {
+        use crate::launch::{self, Launch, Target, Token};
         let mut cli = Self::default();
-        let mut args = args.into_iter();
+        let mut positional: Vec<Token> = Vec::new();
+        // The same tokens unconverted: non-Unicode Windows paths stay exact.
+        let mut positional_os: Vec<OsString> = Vec::new();
+        let mut positional_tail = true;
+        let mut new_window = false;
+        let mut select: Option<Option<String>> = None;
+        let mut args = tokens.into_iter().peekable();
         while let Some(arg) = args.next() {
+            if arg.to_string_lossy().starts_with('-') && !positional.is_empty() {
+                positional_tail = false;
+            }
             match arg.to_str() {
+                Some(a) if a.eq_ignore_ascii_case("--new-window") => new_window = true,
+                Some(a) if a.eq_ignore_ascii_case("--select") => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--"))
+                        .map(|v| v.to_string_lossy().into_owned());
+                    if select.is_none() {
+                        select = Some(value);
+                    }
+                }
                 Some("--nav-bench") => {
                     if !cli.nav_bench.is_empty() {
                         return Err("--nav-bench specified twice".into());
@@ -193,17 +242,78 @@ impl Cli {
                 _ if arg.to_string_lossy().starts_with('-') => {
                     return Err(format!("unknown flag: {}", arg.to_string_lossy()));
                 }
-                _ if cli.folder.is_some() || cli.start_location.is_some() => {
-                    return Err("only one folder / location is accepted".into())
-                }
                 _ => {
-                    if let Some(location) = arg.to_str().and_then(crate::location::parse_argument) {
-                        cli.start_location = Some(location);
-                    } else {
-                        cli.folder = Some(arg.into());
-                    }
+                    positional.push(Token {
+                        text: arg.to_string_lossy().into_owned(),
+                        start: 0,
+                    });
+                    positional_os.push(arg);
                 }
             }
+        }
+        if cli.scroll_bench && !positional.is_empty() {
+            return Err("only one folder is accepted".into());
+        }
+        // Whole-tail fallback (rule 5): the raw text from the first positional
+        // token to the end, valid only while no flag follows that token.
+        let tail = raw
+            .zip(positional.first())
+            .filter(|_| positional_tail)
+            .and_then(|(raw, first)| {
+                let text = String::from_utf16_lossy(raw);
+                let at = text.rfind(first.text.as_str())?;
+                Some(text[at..].to_string())
+            });
+        let target = if new_window {
+            Target::NewWindow
+        } else if let Some(select) = select {
+            match select {
+                Some(p) => {
+                    let tokens = [
+                        Token {
+                            text: "--select".into(),
+                            start: 0,
+                        },
+                        Token { text: p, start: 0 },
+                    ];
+                    launch::target(&tokens, None, probe)
+                }
+                None => Target::None,
+            }
+        } else {
+            launch::target(&positional, tail.as_deref(), probe)
+        };
+        let mut launch = launch::classify(target, probe, shell);
+        if launch == Launch::None && positional.len() == 1 && !new_window {
+            let only = positional[0].text.as_str();
+            if launch::is_absolute_like(only) && !launch::is_package_path(only) {
+                launch = Launch::Missing(only.into());
+            }
+        }
+        if let Launch::Folder(p) | Launch::Missing(p) = &mut launch {
+            if let Some(i) = positional
+                .iter()
+                .position(|t| Path::new(&t.text) == p.as_path())
+            {
+                *p = PathBuf::from(&positional_os[i]);
+            }
+        }
+        match &launch {
+            Launch::Folder(p) | Launch::Missing(p) => cli.folder = Some(p.clone()),
+            Launch::File(p) | Launch::Select(p) => {
+                if let Some((parent, name)) = launch::select_parent(p) {
+                    cli.folder = Some(parent);
+                    cli.select_name = Some(name);
+                }
+            }
+            Launch::RecycleBin => {
+                cli.start_location = Some(crate::location::SpecialLocation::RecycleBin)
+            }
+            Launch::Home => cli.start_location = Some(crate::location::SpecialLocation::Home),
+            Launch::None | Launch::NewWindow | Launch::ThisPc | Launch::Delegate(_) => {}
+        }
+        if !cli.scroll_bench {
+            cli.launch = launch;
         }
         if !cli.nav_bench.is_empty()
             && (cli.out.is_none()
@@ -258,6 +368,15 @@ impl Cli {
         Ok(cli)
     }
 }
+/// The real filesystem probe (a network path may take a while; 01 accepts that).
+pub fn probe_fs(path: &str) -> crate::launch::Probe {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_dir() => crate::launch::Probe::Dir,
+        Ok(_) => crate::launch::Probe::File,
+        Err(_) => crate::launch::Probe::Missing,
+    }
+}
+
 fn parse_view(value: &str) -> Option<crate::view_mode::ViewMode> {
     use crate::view_mode::ViewMode;
     match value.to_ascii_lowercase().as_str() {
@@ -276,6 +395,7 @@ fn parse_view(value: &str) -> Option<crate::view_mode::ViewMode> {
 #[cfg(test)]
 mod location_tests {
     use super::*;
+    use crate::launch::{Launch, Probe};
     use crate::location::SpecialLocation;
     #[test]
     fn canonical_locations_and_plain_folder_words() {
@@ -295,13 +415,58 @@ mod location_tests {
                 })
             );
             assert!(cli.folder.is_none());
-            assert!(Cli::parse([input.into(), "C:\\".into()]).is_err());
-            assert!(Cli::parse(["C:\\".into(), input.into()]).is_err());
+            // Last valid token first (01 rule 4): a later folder wins.
+            let cli = Cli::parse([input.into(), "C:\\".into()]).unwrap();
+            assert_eq!(cli.folder, Some("C:\\".into()));
+            assert!(cli.start_location.is_none());
         }
-        for input in ["home", "回收站"] {
+        // Address-bar words are not launch locations; missing relative words → none.
+        for input in ["home", "回收站-does-not-exist"] {
             let cli = Cli::parse([input.into()]).unwrap();
             assert_eq!(cli.start_location, None);
-            assert_eq!(cli.folder, Some(input.into()));
+            assert_eq!(cli.folder, None);
+            assert_eq!(cli.launch, Launch::None);
         }
+    }
+    fn raw(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+    #[test]
+    fn command_line_keeps_flags_and_launch_targets() {
+        let probe = |p: &str| match p {
+            r"D:\a" | r"D:\My Folder" | r"C:\" => Probe::Dir,
+            r"D:\a\x.txt" => Probe::File,
+            _ => Probe::Missing,
+        };
+        let parse = |line: &str| {
+            let mut probe = probe;
+            let tokens = crate::launch::tokenize(&raw(line))
+                .into_iter()
+                .skip(1)
+                .map(|t| OsString::from(t.text))
+                .collect();
+            Cli::parse_tokens(tokens, Some(&raw(line)), &mut probe, &|_| None)
+        };
+        let cli = parse(r#"x.exe --new-instance --out "D:\o.jsonl" "C:\""#).unwrap();
+        assert!(cli.new_instance);
+        assert_eq!(cli.out, Some(r"D:\o.jsonl".into()));
+        assert_eq!(cli.folder, Some("C:\\".into()));
+        let cli = parse(r"x.exe D:\My Folder").unwrap();
+        assert_eq!(cli.launch, Launch::Folder(r"D:\My Folder".into()));
+        let cli = parse(r"x.exe D:\a\x.txt").unwrap();
+        assert_eq!(
+            (cli.folder, cli.select_name),
+            (Some(r"D:\a".into()), Some("x.txt".into()))
+        );
+        let cli = parse(r#"x.exe --select "D:\a""#).unwrap();
+        assert_eq!(cli.launch, Launch::Select(r"D:\a".into()));
+        let cli = parse("x.exe --new-window").unwrap();
+        assert_eq!(cli.launch, Launch::NewWindow);
+        assert!(cli.folder.is_none());
+        // A single missing absolute path keeps the M2 error page at a cold start.
+        let cli = parse(r"x.exe D:\gone --exit-after-first-frame").unwrap();
+        assert_eq!(cli.launch, Launch::Missing(r"D:\gone".into()));
+        assert!(parse("x.exe --bogus").is_err());
+        assert!(parse(r"x.exe --scroll-bench D:\a D:\a").is_err());
     }
 }

@@ -61,14 +61,16 @@ impl ProcessClock {
     }
 }
 
+/// Shared by every window thread of the process (M5.3): one buffered file.
+#[derive(Clone)]
 pub struct PerfWriter {
-    writer: BufWriter<File>,
+    writer: std::sync::Arc<std::sync::Mutex<BufWriter<File>>>,
 }
 
 impl PerfWriter {
     pub fn create(path: &Path) -> io::Result<Self> {
         Ok(Self {
-            writer: BufWriter::new(File::create(path)?),
+            writer: std::sync::Arc::new(std::sync::Mutex::new(BufWriter::new(File::create(path)?))),
         })
     }
 
@@ -79,11 +81,16 @@ impl PerfWriter {
         fields: &[(&str, &str)],
     ) -> io::Result<()> {
         self.writer
+            .lock()
+            .map_err(|_| io::Error::other("perf writer poisoned"))?
             .write_all(event_line(event, elapsed, fields).as_bytes())
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush()
+        self.writer
+            .lock()
+            .map_err(|_| io::Error::other("perf writer poisoned"))?
+            .flush()
     }
 }
 

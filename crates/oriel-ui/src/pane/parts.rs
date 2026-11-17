@@ -28,6 +28,9 @@ pub(crate) struct Services {
     #[cfg(not(feature = "release"))]
     pub(crate) test_hook: Option<oriel_core::cli::TestHook>,
     pub(crate) first_list_frame: bool,
+    /// Ctrl+N / `--new-window` (M5.3): request time; `window_new` is recorded
+    /// with this window's first list frame.
+    pub(crate) window_new: Option<std::time::Instant>,
     pub(crate) separator: String,
     pub(crate) decimal: String,
     /// WM_CHAR surrogate assembly (keyboard input belongs to the window).
@@ -130,6 +133,7 @@ impl Services {
             #[cfg(not(feature = "release"))]
             test_hook: cli.test_hook.clone(),
             first_list_frame: false,
+            window_new: None,
             separator: browse::separator(),
             decimal: browse::decimal(),
             list_utf16: Default::default(),

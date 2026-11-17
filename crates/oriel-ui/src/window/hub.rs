@@ -1,0 +1,537 @@
+//! Process hub (M5.3, prd decisions 1 / 2 / 7): a message-only window on its own
+//! thread (`oriel-hub`, no COM) created before the first window. It owns the
+//! window registry, the single-instance receiver (second processes send
+//! `WM_COPYDATA` here, so forwarding survives whichever window closes), the
+//! activation queue (requests before the primary window is ready, 15 s safety
+//! valve) and process exit (the main thread waits until the registry is empty).
+//! Requests are resolved on one `oriel-forward` worker (reachability may block
+//! on the network, in arrival order) and dispatched to the most recently
+//! activated main window by `PostMessage` with an owned payload in that
+//! window's inbox — never `SendMessage` across threads.
+use super::registry::{Registry, WindowNo};
+use super::*;
+use crate::pane::special::Location;
+use oriel_core::{
+    identity::{instance_scope, scoped},
+    ipc::{Request, RequestKind},
+    launch::{self, Probe},
+    settings::SettingsStore,
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::{Condvar, Mutex, OnceLock},
+    time::Instant,
+};
+
+/// Process-wide pieces every window thread shares (decision 1).
+#[derive(Clone)]
+pub struct Shared {
+    pub log: Logger,
+    pub perf: Option<PerfWriter>,
+    pub clock: ProcessClock,
+    pub paths: AppPaths,
+    pub store: SettingsStore,
+}
+
+/// A resolved forwarded request for a window thread.
+#[derive(Debug)]
+pub(crate) enum Forward {
+    /// Bring to front (no target, This PC, a missing path).
+    Activate,
+    /// `--new-window`: a new window; the receiving window is not activated.
+    NewWindow,
+    Folder(PathBuf),
+    /// Parent in a new tab, then select `name` (waits ≤ 2 s for it).
+    Select {
+        parent: PathBuf,
+        name: String,
+    },
+    Special(Location),
+}
+
+#[derive(Debug)]
+pub(crate) struct Delivery {
+    pub forward: Forward,
+    /// When the hub received the request (`forward_tab` = receipt → painted).
+    pub received: Instant,
+}
+
+struct Hub {
+    shared: Shared,
+    reg: Mutex<Registry<Delivery>>,
+    empty: Condvar,
+    inboxes: Mutex<HashMap<WindowNo, VecDeque<Delivery>>>,
+    probe: Mutex<Option<mpsc::Sender<(Instant, Request)>>>,
+    hwnd: AtomicIsize,
+    diag: Mutex<Diagnostics>,
+}
+
+static HUB: OnceLock<Hub> = OnceLock::new();
+
+const WM_HUB_VALVE: usize = 1;
+/// Safety valve: queued requests are replayed even if the primary never reports ready.
+const VALVE_MS: u32 = 15_000;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // A window thread never panics (panic = abort), so poisoning cannot occur;
+    // recover the data instead of propagating it anyway.
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn hub_event(event: &str, fields: &[(&str, &str)]) {
+    if let Some(h) = HUB.get() {
+        lock(&h.diag).event(event, fields);
+    }
+}
+
+/// The class / owner-property names (Dev instance scope applied).
+pub fn hub_names() -> (String, String) {
+    let scope = instance_scope();
+    (
+        scoped(CURRENT.hub_class, scope.as_deref()),
+        scoped(CURRENT.mutex_name, scope.as_deref()),
+    )
+}
+
+/// Starts the hub thread; returns without waiting for its window (a second
+/// process retries for 2 s). `owner`: this process holds the instance mutex,
+/// so the hub is marked as the forwarding receiver.
+pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
+    let diag = Diagnostics::new(shared.log.clone(), shared.perf.clone(), shared.clock);
+    if HUB
+        .set(Hub {
+            shared,
+            reg: Mutex::new(Registry::default()),
+            empty: Condvar::new(),
+            inboxes: Mutex::new(HashMap::new()),
+            probe: Mutex::new(None),
+            hwnd: AtomicIsize::new(0),
+            diag: Mutex::new(diag),
+        })
+        .is_err()
+    {
+        return Err(io::Error::other("hub already started"));
+    }
+    std::thread::Builder::new()
+        .name("oriel-hub".into())
+        .spawn(move || hub_thread(owner))
+        .map(|_| ())
+}
+
+pub fn shared() -> Option<Shared> {
+    HUB.get().map(|h| h.shared.clone())
+}
+
+fn hub_thread(owner: bool) {
+    let (class, owner_name) = hub_names();
+    let class_w: Vec<u16> = class.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: class buffer lives through registration and creation; the window is
+    // message-only (HWND_MESSAGE), owned by this thread until process exit.
+    let hwnd = unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return;
+        };
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(hub_proc),
+            hInstance: module.into(),
+            lpszClassName: PCWSTR(class_w.as_ptr()),
+            ..Default::default()
+        };
+        if RegisterClassExW(&wc) == 0 {
+            hub_event("hub_error", &[("step", "register_class")]);
+            return;
+        }
+        match CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            PCWSTR(class_w.as_ptr()),
+            PCWSTR::null(),
+            WINDOW_STYLE::default(),
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            HMENU::default(),
+            module,
+            None,
+        ) {
+            Ok(hwnd) => hwnd,
+            Err(_) => {
+                hub_event("hub_error", &[("step", "create_window")]);
+                return;
+            }
+        }
+    };
+    if owner {
+        // SAFETY: non-owning marker on our message window; the second process
+        // forwards only to the hub of the mutex owner (not --new-instance hubs).
+        unsafe {
+            let _ = SetPropW(hwnd, &HSTRING::from(owner_name), HANDLE(hwnd.0));
+        }
+    }
+    if let Some(h) = HUB.get() {
+        h.hwnd.store(hwnd.0 as isize, Ordering::Release);
+    }
+    // SAFETY: own window, unique timer id, no callback.
+    unsafe {
+        SetTimer(hwnd, WM_HUB_VALVE, VALVE_MS, None);
+    }
+    hub_event("hub_ready", &[]);
+    let mut msg = MSG::default();
+    // SAFETY: stack MSG, blocking loop of the hub thread; it lives until exit.
+    unsafe {
+        while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_COPYDATA => {
+            let received = Instant::now();
+            if lp.0 == 0 {
+                return LRESULT(0);
+            }
+            // SAFETY: WM_COPYDATA supplies OS-marshalled storage for this call;
+            // it is copied before returning, sender pointers are never retained.
+            let data = unsafe {
+                (lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT)
+                    .read_unaligned()
+            };
+            if data.dwData != ipc::COPYDATA_MAGIC
+                || data.cbData as usize > ipc::MAX_PAYLOAD
+                || data.cbData < 4
+                || data.lpData.is_null()
+            {
+                return LRESULT(0);
+            }
+            // SAFETY: validated bounded non-null buffer, valid during the callback.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize)
+            };
+            let Ok(request) = ipc::decode_request(bytes) else {
+                return LRESULT(0);
+            };
+            LRESULT(isize::from(enqueue(received, request)))
+        }
+        WM_TIMER if wp.0 == WM_HUB_VALVE => {
+            // SAFETY: own one-shot valve timer.
+            unsafe {
+                let _ = KillTimer(hwnd, WM_HUB_VALVE);
+            }
+            if HUB.get().is_some_and(|h| !lock(&h.reg).is_ready()) {
+                hub_event("activation_valve", &[]);
+            }
+            mark_ready();
+            LRESULT(0)
+        }
+        // SAFETY: unchanged arguments of our own window procedure.
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// Hands the request to the resolver worker (created on first use).
+fn enqueue(received: Instant, request: Request) -> bool {
+    let Some(h) = HUB.get() else {
+        return false;
+    };
+    hub_event(
+        "forward_received",
+        &[("kind", &format!("{:?}", request.kind))],
+    );
+    let mut probe = lock(&h.probe);
+    if probe.is_none() {
+        let (tx, rx) = mpsc::channel::<(Instant, Request)>();
+        let spawned = std::thread::Builder::new()
+            .name("oriel-forward".into())
+            .spawn(move || {
+                for (received, request) in rx {
+                    if let Some(forward) = resolve(&request, &mut oriel_core::cli::probe_fs) {
+                        submit(Delivery { forward, received });
+                    } else {
+                        hub_event("forward_dropped", &[("path", &request.path_string())]);
+                    }
+                }
+            });
+        if spawned.is_err() {
+            return false;
+        }
+        *probe = Some(tx);
+    }
+    probe
+        .as_ref()
+        .is_some_and(|tx| tx.send((received, request)).is_ok())
+}
+
+/// Classify a forwarded request off the UI threads (01 §主实例接收重定向):
+/// unreachable `--select` targets are dropped (`None`), missing paths only
+/// bring the window to the front.
+pub(crate) fn resolve(request: &Request, probe: &mut dyn FnMut(&str) -> Probe) -> Option<Forward> {
+    let text = request.path_string();
+    let split = |p: &str| {
+        launch::select_parent(std::path::Path::new(p))
+            .map(|(parent, name)| Forward::Select { parent, name })
+    };
+    Some(match request.kind {
+        RequestKind::Activate => Forward::Activate,
+        RequestKind::NewWindow => Forward::NewWindow,
+        RequestKind::Open => {
+            if text.eq_ignore_ascii_case(oriel_core::location::HOME_ADDRESS) {
+                Forward::Special(Location::Home)
+            } else if launch::is_recycle_bin(&text) {
+                Forward::Special(Location::RecycleBin)
+            } else if launch::is_this_pc(&text) || launch::is_shell_prefix(&text) {
+                Forward::Activate
+            } else {
+                match probe(&text) {
+                    Probe::Dir => Forward::Folder(text.into()),
+                    Probe::File => split(&text).unwrap_or(Forward::Activate),
+                    Probe::Missing => {
+                        hub_event("forward_missing", &[("path", &text)]);
+                        Forward::Activate
+                    }
+                }
+            }
+        }
+        RequestKind::Select => match probe(&text) {
+            Probe::Missing => {
+                let (parent, _) = launch::select_parent(std::path::Path::new(&text))?;
+                if probe(&parent.to_string_lossy()) != Probe::Dir {
+                    return None;
+                }
+                split(&text)?
+            }
+            Probe::Dir => split(&text).unwrap_or(Forward::Folder(text.into())),
+            Probe::File => split(&text)?,
+        },
+    })
+}
+
+fn submit(delivery: Delivery) {
+    let Some(h) = HUB.get() else {
+        return;
+    };
+    let mut reg = lock(&h.reg);
+    match reg.submit(delivery) {
+        Some(d) => dispatch(h, &reg, d),
+        None => {
+            let queued = reg.queued().to_string();
+            drop(reg);
+            hub_event("forward_queued", &[("queued", &queued)]);
+        }
+    }
+}
+
+/// Most recently activated window first; a window whose queue cannot be
+/// posted (being destroyed) passes the request to the next one.
+fn dispatch(h: &Hub, reg: &Registry<Delivery>, mut delivery: Delivery) {
+    for target in reg.targets() {
+        lock(&h.inboxes)
+            .entry(target.no)
+            .or_default()
+            .push_back(delivery);
+        // SAFETY: payload-free wake; the owned payload waits in the inbox.
+        let posted = unsafe {
+            PostMessageW(
+                HWND(target.hwnd as *mut _),
+                WM_FORWARD,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        }
+        .is_ok();
+        if posted {
+            return;
+        }
+        match lock(&h.inboxes)
+            .get_mut(&target.no)
+            .and_then(VecDeque::pop_back)
+        {
+            Some(d) => delivery = d,
+            None => return,
+        }
+    }
+    drop(delivery);
+    if let Ok(mut d) = h.diag.try_lock() {
+        d.event("forward_no_window", &[]);
+    }
+}
+
+/// The primary window consumed its startup arguments (or the valve fired):
+/// queued requests are dispatched in arrival order, once.
+pub(crate) fn mark_ready() {
+    let Some(h) = HUB.get() else {
+        return;
+    };
+    let mut reg = lock(&h.reg);
+    let queued = reg.mark_ready();
+    let n = queued.len();
+    for d in queued {
+        dispatch(h, &reg, d);
+    }
+    drop(reg);
+    if n > 0 {
+        hub_event("forward_replayed", &[("count", &n.to_string())]);
+    }
+}
+
+pub(crate) fn reserve() -> WindowNo {
+    HUB.get().map_or(1, |h| lock(&h.reg).reserve())
+}
+
+pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool) {
+    if let Some(h) = HUB.get() {
+        // SAFETY: thread id of the calling (owning) UI thread.
+        let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        lock(&h.reg).register(no, hwnd.0 as isize, thread, primary);
+    }
+}
+
+pub(crate) fn activated(no: WindowNo) {
+    if let Some(h) = HUB.get() {
+        lock(&h.reg).activated(no);
+    }
+}
+
+pub(crate) fn set_strip(no: WindowNo, strip: [i32; 4]) {
+    if let Some(h) = HUB.get() {
+        lock(&h.reg).set_strip(no, strip);
+    }
+}
+
+pub(crate) fn closed(no: WindowNo) {
+    if let Some(h) = HUB.get() {
+        lock(&h.reg).close(no);
+    }
+}
+
+/// Open windows of the process (diagnostics / tests).
+pub(crate) fn open_windows() -> usize {
+    HUB.get().map_or(0, |h| lock(&h.reg).open_count())
+}
+
+pub(crate) fn take_inbox(no: WindowNo) -> Vec<Delivery> {
+    HUB.get()
+        .and_then(|h| lock(&h.inboxes).remove(&no))
+        .map(Vec::from)
+        .unwrap_or_default()
+}
+
+/// The window's thread finished its cleanup. The last one wakes the main thread.
+pub(crate) fn unregister(no: WindowNo) {
+    if let Some(h) = HUB.get() {
+        let empty = lock(&h.reg).remove(no);
+        lock(&h.inboxes).remove(&no);
+        if empty {
+            h.empty.notify_all();
+        }
+    }
+}
+
+/// Main thread, after its own window is gone: wait until every window closed.
+pub(crate) fn wait_empty() {
+    if let Some(h) = HUB.get() {
+        let mut reg = lock(&h.reg);
+        while !reg.is_empty() {
+            reg = h.empty.wait(reg).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Starts a secondary window on its own UI thread (`ui-window-N`).
+pub(crate) fn spawn_window(spec: startup::WindowSpec) -> io::Result<WindowNo> {
+    let shared = shared().ok_or_else(|| io::Error::other("hub not started"))?;
+    let h = HUB
+        .get()
+        .ok_or_else(|| io::Error::other("hub not started"))?;
+    let no = {
+        let mut reg = lock(&h.reg);
+        let no = reg.reserve();
+        // Registered before the thread starts (no HWND yet, never a target):
+        // closing every other window meanwhile cannot end the process under it.
+        reg.register(no, 0, 0, false);
+        no
+    };
+    std::thread::Builder::new()
+        .name(format!("ui-window-{no}"))
+        .spawn(move || startup::run_secondary(no, spec, shared))
+        .map(|_| no)
+        .inspect_err(|_| unregister(no))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn w(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+    fn req(kind: RequestKind, path: &str) -> Request {
+        Request {
+            kind,
+            path: w(path),
+        }
+    }
+    #[test]
+    fn forwarded_requests_resolve_like_the_01_table() {
+        let mut probe = |p: &str| match p {
+            r"D:\a" => Probe::Dir,
+            r"D:\a\x.txt" => Probe::File,
+            r"D:\a\sub" => Probe::Dir,
+            _ => Probe::Missing,
+        };
+        assert!(matches!(
+            resolve(&req(RequestKind::Open, r"D:\a"), &mut probe),
+            Some(Forward::Folder(p)) if p == std::path::Path::new(r"D:\a")
+        ));
+        assert!(matches!(
+            resolve(&req(RequestKind::Open, r"D:\a\x.txt"), &mut probe),
+            Some(Forward::Select { name, .. }) if name == "x.txt"
+        ));
+        assert!(matches!(
+            resolve(
+                &req(RequestKind::Open, "shell:RecycleBinFolder"),
+                &mut probe
+            ),
+            Some(Forward::Special(Location::RecycleBin))
+        ));
+        assert!(matches!(
+            resolve(
+                &req(
+                    RequestKind::Open,
+                    "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+                ),
+                &mut probe
+            ),
+            Some(Forward::Activate)
+        ));
+        // A missing path only brings the window to the front.
+        assert!(matches!(
+            resolve(&req(RequestKind::Open, r"D:\gone"), &mut probe),
+            Some(Forward::Activate)
+        ));
+        // --select a folder: parent + select, never entered.
+        assert!(matches!(
+            resolve(&req(RequestKind::Select, r"D:\a\sub"), &mut probe),
+            Some(Forward::Select { parent, name }) if parent == std::path::Path::new(r"D:\a") && name == "sub"
+        ));
+        // --select a not-yet-existing item in an existing folder: waits for it.
+        assert!(matches!(
+            resolve(&req(RequestKind::Select, r"D:\a\later.txt"), &mut probe),
+            Some(Forward::Select { .. })
+        ));
+        // Unreachable target and parent → dropped.
+        assert!(resolve(&req(RequestKind::Select, r"Q:\x\y"), &mut probe).is_none());
+        assert!(matches!(
+            resolve(&Request::activate(), &mut probe),
+            Some(Forward::Activate)
+        ));
+        assert!(matches!(
+            resolve(&req(RequestKind::NewWindow, ""), &mut probe),
+            Some(Forward::NewWindow)
+        ));
+    }
+}

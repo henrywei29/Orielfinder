@@ -73,18 +73,115 @@ impl MillerWidths {
     }
 }
 
+#[derive(Clone)]
 pub struct Settings {
     values: Map<String, Value>,
     save_allowed: bool,
+    /// The values this snapshot started from (load / last merge): a merge
+    /// writes only the keys that differ from it (M5.3, several windows).
+    base: Map<String, Value>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             values: Map::new(),
             save_allowed: true,
+            base: Map::new(),
         }
     }
 }
+
+/// Process-wide settings (M5.3 decision 1): one `settings.json` shared by every
+/// window thread. Each window works on its own snapshot and saves through
+/// [`SettingsStore::save_merged`], which merges only the keys that window
+/// changed (one level into objects) under the lock and writes atomically.
+#[derive(Clone)]
+pub struct SettingsStore {
+    inner: std::sync::Arc<std::sync::Mutex<Settings>>,
+    path: std::path::PathBuf,
+}
+impl SettingsStore {
+    pub fn new(settings: &Settings, path: std::path::PathBuf) -> Self {
+        let mut shared = settings.clone();
+        shared.base = shared.values.clone();
+        Self {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(shared)),
+            path,
+        }
+    }
+    /// A fresh snapshot for a new window (its base = the store now).
+    pub fn snapshot(&self) -> Settings {
+        let shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = shared.clone();
+        s.base = s.values.clone();
+        s
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    /// Merge the keys `window` changed since its base (except `skip`) into the
+    /// store and write it; afterwards the window sees the other windows' keys.
+    pub fn save_merged(&self, window: &mut Settings, skip: &[&str]) -> io::Result<()> {
+        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !window.save_allowed || !shared.save_allowed {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "settings save disabled after failed load",
+            ));
+        }
+        merge_changes(&mut shared.values, &window.base, &window.values, skip);
+        shared.save(&self.path)?;
+        // Re-base: keys this window skipped keep their local value.
+        let mut next = shared.values.clone();
+        for key in skip {
+            match window.values.get(*key) {
+                Some(v) => next.insert((*key).into(), v.clone()),
+                None => next.remove(*key),
+            };
+        }
+        window.base = shared.values.clone();
+        window.values = next;
+        Ok(())
+    }
+}
+
+/// Apply `current - base` to `target`: changed / added keys are written,
+/// removed keys removed; objects on both sides merge one level deep.
+fn merge_changes(
+    target: &mut Map<String, Value>,
+    base: &Map<String, Value>,
+    current: &Map<String, Value>,
+    skip: &[&str],
+) {
+    for (key, value) in current {
+        if skip.contains(&key.as_str()) || base.get(key) == Some(value) {
+            continue;
+        }
+        match (base.get(key), value, target.get_mut(key)) {
+            (Some(Value::Object(b)), Value::Object(c), Some(Value::Object(t))) => {
+                for (k, v) in c {
+                    if b.get(k) != Some(v) {
+                        t.insert(k.clone(), v.clone());
+                    }
+                }
+                for k in b.keys() {
+                    if !c.contains_key(k) {
+                        t.remove(k);
+                    }
+                }
+            }
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    for key in base.keys() {
+        if !current.contains_key(key) && !skip.contains(&key.as_str()) {
+            target.remove(key);
+        }
+    }
+}
+
 impl Settings {
     /// Failed reads/backup renames degrade to defaults without granting permission
     /// to overwrite the unread file later in this session.
@@ -121,6 +218,7 @@ impl Settings {
             }
             return Ok((
                 Self {
+                    base: values.clone(),
                     values,
                     save_allowed: true,
                 },
