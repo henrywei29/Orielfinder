@@ -141,6 +141,47 @@ impl Pane {
         }
     }
 
+    /// A folder shown as a Miller column was deleted or moved away (a job of ours,
+    /// another program): the columns from the first vanished folder on are dropped
+    /// and the last remaining column becomes the current folder (06 "Miller 清理后续
+    /// 列"). Returns whether columns were dropped. The first column is never dropped
+    /// here; a vanished first column is the normal load-error case. Only a column
+    /// whose parent column was `touched` (job / watcher) is checked, and never a
+    /// UNC path: the existence check runs on the UI thread.
+    pub(crate) fn prune_vanished_miller_columns(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        touched: &[PathBuf],
+    ) -> bool {
+        if !self.in_miller() || self.location != special::Location::Folder {
+            return false;
+        }
+        let paths = self.views.miller.paths();
+        let Some(first_gone) = (1..paths.len()).find(|&i| {
+            touched.iter().any(|t| key(t) == key(&paths[i - 1]))
+                && !paths[i].as_os_str().to_string_lossy().starts_with(r"\\")
+                && !paths[i].is_dir()
+        }) else {
+            return false;
+        };
+        let Some(keep) = first_gone.checked_sub(1).map(|i| paths[i].clone()) else {
+            return false;
+        };
+        record(
+            ctx.diag,
+            "miller_columns_pruned",
+            &[
+                ("from", &first_gone.to_string()),
+                ("columns", &paths.len().to_string()),
+            ],
+        );
+        let parent = keep
+            .parent()
+            .map_or_else(|| keep.clone(), Path::to_path_buf);
+        self.open_miller_column(ctx, parent, keep, true, false);
+        true
+    }
+
     pub(crate) fn miller_open_tick(&mut self, ctx: &mut PaneContext<'_>) {
         if self.rename.editor.is_some() {
             self.cancel_miller_open(ctx);

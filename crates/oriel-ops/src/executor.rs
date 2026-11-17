@@ -426,6 +426,9 @@ impl Work<'_> {
             let target_existed = target.exists();
             let mut made: Vec<(PathBuf, bool)> = vec![];
             let mut copied = vec![];
+            // Cross-volume move: each source file's stamp read through a handle right
+            // before it is copied; the source is removed only if it still matches.
+            let mut copied_stamps = std::collections::HashMap::new();
             let mut retained = vec![];
             let mut failed = false;
             // A copy skips what fails (Explorer "skip") and keeps the rest; a move
@@ -461,6 +464,11 @@ impl Work<'_> {
                     self.index += 1;
                     let before = self.bytes;
                     self.emit(None, false);
+                    if moving {
+                        if let Ok(stamp) = Stamp::read(&item.source) {
+                            copied_stamps.insert(item.source.clone(), stamp);
+                        }
+                    }
                     let control = self.control;
                     let result = native::copy(&item.source, &r.target, control, &mut |bytes| {
                         self.bytes = before.saturating_add(bytes);
@@ -497,18 +505,12 @@ impl Work<'_> {
                 // Copy every selected file before any source removal. On removal
                 // failure restore any removed source files from the completed copy.
                 let mut removed = vec![];
-                let stamps = p
-                    .items
-                    .iter()
-                    .filter(|i| i.root == root_index)
-                    .map(|i| (&i.source, &i.stamp))
-                    .collect::<std::collections::HashMap<_, _>>();
                 for (src, dst) in &copied {
                     if !self.control.checkpoint() {
                         failed = true;
                         break;
                     }
-                    if Stamp::read(src).ok().as_ref() != stamps.get(src).copied() {
+                    if Stamp::read(src).ok().as_ref() != copied_stamps.get(src) {
                         let mut e = OpError::new(1, src, &self.texts.modified);
                         e.kind = ErrorKind::Modified;
                         self.errors.push(e);

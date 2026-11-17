@@ -669,6 +669,9 @@ impl Pane {
             if recount {
                 self.miller.work.invalidate_counts();
             }
+            // A deleted / moved folder that was open as a column: drop it and the
+            // columns after it (06 "Miller 清理后续列").
+            self.prune_vanished_miller_columns(ctx, folders);
         }
         ctx.changed(true);
     }

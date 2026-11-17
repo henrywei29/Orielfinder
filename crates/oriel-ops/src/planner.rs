@@ -166,8 +166,12 @@ pub fn plan(
             p.has_folder,
         );
         if let Err(error) = p.walk(
-            source.clone(),
-            target,
+            Node {
+                source: source.clone(),
+                target,
+                metadata: None,
+                target_may_exist: true,
+            },
             None,
             root,
             recurse,
@@ -219,8 +223,12 @@ impl Plan {
             top_level_count: 1,
         };
         p.walk(
-            source.to_owned(),
-            target.to_owned(),
+            Node {
+                source: source.to_owned(),
+                target: target.to_owned(),
+                metadata: None,
+                target_may_exist: true,
+            },
             None,
             0,
             true,
@@ -233,8 +241,7 @@ impl Plan {
     #[allow(clippy::too_many_arguments)] // Recursion carries the source inventory's parent/root identities.
     fn walk(
         &mut self,
-        source: PathBuf,
-        target: PathBuf,
+        node: Node,
         parent: Option<usize>,
         root: usize,
         recurse: bool,
@@ -242,16 +249,34 @@ impl Plan {
         control: &Control,
         shell: &dyn ShellOps,
     ) -> Result<(), OpError> {
+        let Node {
+            source,
+            target,
+            metadata,
+            target_may_exist,
+        } = node;
         if !control.checkpoint() {
             return Err(OpError::new(1235, &source, ""));
         }
-        let m = std::fs::symlink_metadata(&source).map_err(|e| OpError::io(e, &source))?;
+        // Children come with the directory entry's own data (no open per item);
+        // top-level sources are read once here.
+        let m = match metadata {
+            Some(m) => m,
+            None => std::fs::symlink_metadata(&source).map_err(|e| OpError::io(e, &source))?,
+        };
         if recurse && m.file_type().is_symlink() {
             return Err(OpError::new(87, &source, "reparse traversal refused"));
         }
-        let stamp = Stamp::read(&source)?;
+        let stamp = Stamp::from_metadata(&m, &source)?;
         let index = self.items.len();
-        let conflict = if recurse && path_key(&source) != path_key(&target) && target.exists() {
+        // Below a target folder that does not exist nothing can collide, so the
+        // per-item existence check is skipped there (the executor never
+        // overwrites anyway: `COPY_FILE_FAIL_IF_EXISTS` / no `REPLACE_EXISTING`).
+        let target_exists = recurse
+            && target_may_exist
+            && path_key(&source) != path_key(&target)
+            && target.exists();
+        let conflict = if target_exists {
             let target_stamp = Stamp::read(&target)?;
             let id = self.conflicts.len();
             self.conflicts.push(Conflict {
@@ -287,19 +312,23 @@ impl Plan {
                 .map_err(|e| OpError::io(e, &source))?;
             children.sort_by_key(|e| e.file_name());
             for e in children {
+                // `DirEntry::metadata` on Windows is the `FindNextFileW` data: no
+                // open per item (the walk used to open every item three times).
+                let metadata = e.metadata().map_err(|x| OpError::io(x, &e.path()))?;
                 if options.skip_office_temporary
                     && !matches!(self.spec, JobSpec::Move { .. })
                     && e.file_name().to_string_lossy().starts_with("~$")
-                    && !e
-                        .file_type()
-                        .map_err(|x| OpError::io(x, &e.path()))?
-                        .is_dir()
+                    && !metadata.is_dir()
                 {
                     continue;
                 }
                 self.walk(
-                    e.path(),
-                    target.join(e.file_name()),
+                    Node {
+                        source: e.path(),
+                        target: target.join(e.file_name()),
+                        metadata: Some(metadata),
+                        target_may_exist: target_exists,
+                    },
                     Some(index),
                     root,
                     true,
@@ -412,6 +441,15 @@ impl Plan {
         }
         Ok(output)
     }
+}
+/// One source item to inventory: its metadata when the directory listing
+/// already supplied it, and whether its target can exist at all (only below
+/// a target folder that exists).
+struct Node {
+    source: PathBuf,
+    target: PathBuf,
+    metadata: Option<std::fs::Metadata>,
+    target_may_exist: bool,
 }
 struct Decisions {
     chosen: Vec<Option<Resolution>>,

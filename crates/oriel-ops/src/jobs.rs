@@ -193,6 +193,10 @@ pub struct Stamp {
 impl Stamp {
     pub fn read(p: &Path) -> Result<Self, OpError> {
         let m = std::fs::symlink_metadata(p).map_err(|e| OpError::io(e, p))?;
+        Self::from_metadata(&m, p)
+    }
+    /// Stamp from metadata already in hand (e.g. a directory entry's own data).
+    pub fn from_metadata(m: &std::fs::Metadata, p: &Path) -> Result<Self, OpError> {
         Ok(Self {
             size: m.len(),
             modified: m.modified().map_err(|e| OpError::io(e, p))?,

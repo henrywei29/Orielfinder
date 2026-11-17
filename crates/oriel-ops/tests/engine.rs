@@ -1310,3 +1310,62 @@ fn batch_rename_rechecks_names_and_never_overwrites() {
     assert_eq!(fs::read(t.0.join("taken")).unwrap(), b"keep");
     assert_eq!(names(&t.0), ["a", "b", "taken"]);
 }
+
+/// M4.7: the walk takes children's stamps from the directory listing and checks
+/// targets only below target folders that exist; the inventory must stay exact.
+#[test]
+fn walk_uses_listing_stamps_and_checks_targets_only_under_existing_folders() {
+    let t = Temp::new();
+    t.file("s/tree/top.txt", b"top");
+    t.file("s/tree/sub/x.txt", b"new x");
+    t.file("s/tree/sub/y.txt", b"y");
+    t.file("s/tree/fresh/deep/z.txt", b"zzzz");
+    t.file("d/tree/sub/x.txt", b"old x");
+    let f = Fake::new(&t);
+    let o = Options::default();
+    let copy = |dest: &str| {
+        plan(
+            JobSpec::Copy {
+                sources: vec![t.0.join("s/tree")],
+                dest: t.0.join(dest),
+            },
+            &o,
+            &f,
+            &Control::default(),
+        )
+        .unwrap()
+    };
+    let p = copy("d");
+    let mut conflicts: Vec<PathBuf> = p
+        .conflicts
+        .iter()
+        .map(|c| c.target.strip_prefix(&t.0).unwrap().to_path_buf())
+        .collect();
+    conflicts.sort();
+    assert_eq!(
+        conflicts,
+        ["d/tree", "d/tree/sub", "d/tree/sub/x.txt"].map(PathBuf::from)
+    );
+    assert_eq!((p.total_files, p.total_bytes), (4, 3 + 5 + 1 + 4));
+    // Kind and size equal a handle-based read of the same item (what execution
+    // uses). Modified times are not compared: a folder's time in its parent's
+    // listing can lag its own record by a moment after a child was written.
+    for item in &p.items {
+        let read = Stamp::read(&item.source).unwrap();
+        assert_eq!(
+            (item.stamp.is_dir, item.stamp.size),
+            (read.is_dir, read.size),
+            "{:?}",
+            item.source
+        );
+    }
+    // A destination without the folder: no conflicts at all, same inventory.
+    fs::create_dir_all(t.0.join("e")).unwrap();
+    let q = copy("e");
+    assert!(q.conflicts.is_empty());
+    assert_eq!(q.items.len(), p.items.len());
+    assert_eq!(
+        (q.total_files, q.total_bytes),
+        (p.total_files, p.total_bytes)
+    );
+}

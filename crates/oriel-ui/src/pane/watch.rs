@@ -243,6 +243,9 @@ impl Pane {
                         WatchEvent::Changes(_) | WatchEvent::Reload => {
                             self.views.miller.refresh_column(&path);
                             self.miller.work.invalidate_counts();
+                            // A child folder open as a later column may be gone
+                            // (deleted / moved by another program).
+                            self.prune_vanished_miller_columns(ctx, &[path]);
                             ctx.changed(true);
                         }
                         WatchEvent::Failed {
