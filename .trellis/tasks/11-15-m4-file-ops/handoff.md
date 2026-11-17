@@ -16,7 +16,7 @@
 | M4.4 batch rename dialog | done in child session "M4.4 批量重命名" (Claude); user manual 11/11 passed; hub review ok + check.ps1 ×2 green 553/1, 0 warnings; **committed** (user: "提交 M4.4") |
 | M4.5 context menus + ShellNew + terminal | done in child session "M4.5 右键菜单"; user verified manually; **committed `3ae6691` by the child** on the user's instruction; pre-warm moved behind the first Shell menu (user: "改为首次打开后预热") |
 | M4.6 drag-drop | done in child session "M4.6 拖放"; check.ps1 ×2 green 582 passed, 0 warnings (child); user manual 18/18 passed (steps 10 and 18 after fixes: item count refresh, cut-paste "跳过" lost the source); `m4.6-notes.md`, `m4.6-report.md`; hub re-check skipped (user: "继续，不需要核对"); **committed** (user: "提交 M4.6") |
-| Acceptance | child session "M4.7 验收" (brief `m4.7-brief.md`) |
+| Acceptance | done in child session "M4.7 验收" (`m4.7-notes.md`, `m4-checklist.md`): all budgets ✅ except first app menu of a process 50–56 ms and one warm Shell menu outlier per run — both accepted by the user ("接受"); 10 000-file folder move was 7.5× slower than `IFileOperation` → planner fix (1.1 s → 35 ms); cross-volume pre-copy source check; Miller column cleanup; **committed `9351da9` by the child** on the user's instruction; dev-plan update script already run (M4 ✅, M5 可以开工; backup `D:\codex\docs-backup-20261117-103808`). Real cross-volume move untested (no second non-system volume). |
 
 ### Uncommitted changes & ownership
 - This task: `.trellis/tasks/11-15-m4-file-ops/**`.
@@ -57,3 +57,5 @@
   re-check; M4.6 stays uncommitted until the user approves a commit. Starting acceptance child "M4.7 验收".
 - 2026-11-16 M4 主区: user "提交 M4.6" → M4.6 committed by explicit path (`oriel-shell/tests/thumbs.rs` line-ending-only,
   not staged; `m4.7-brief.md` left for the acceptance commit).
+- 2026-11-17 M4 主区: acceptance committed `9351da9` by the child "M4.7 验收"; dev plan updated (M4 ✅). User "提交" →
+  hub commits `handoff.md` + `m4.7-brief.md`. **M4 accepted.** M5 starts only when the user asks.
