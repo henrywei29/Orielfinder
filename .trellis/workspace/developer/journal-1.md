@@ -658,3 +658,93 @@ Codex 实现 M1.4（3 个后台任务，首个因用量上限中断后续做）�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 20: [Claude] M5 主区：M5.1–M5.5 状态补记
+<!-- trellis-session: v=2 fp=95da3e436c303378 -->
+
+**Date**: 2026-11-18
+**Task**: [Claude] M5 主区：M5.1–M5.5 状态补记
+**Branch**: `rewrite/v2`
+
+### Summary
+
+补记 M5.1–M5.5 的提交与检查结果；task.json 从 planning 改为 in_progress。
+
+### Main Changes
+
+- M5.1 窗格拆分 a22061e；M5.2 标签页 d0a25c4；M5.3 多窗口 b0afe2e（99f9f3d 为其提交说明误标的记录提交）；M5.4 拖出与停靠 18e8bc6；M5.5 侧边栏 3a6c4b8（代码已提交，手动检查待用户确认）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a22061e` | refactor(m5): 窗格拆分——窗口级服务与窗格状态分离，加入标签/工作区/窗格编号模型、按窗格路由后台结果与命令后续动作、工作区纯几何计算模块（M5.1，界面行为不变）；M5 任务规划（prd、交接、M5.1/M5.2 简报） |
+| `d0a25c4` | feat(m5): 标签页——标题栏标签条（宽度自适应、横向滚动、新建/关闭按钮，空白处仍可拖动窗口与贴靠布局）、新建主页标签/关闭/切换/复制/拖动排序/右键菜单、每个标签保留自身浏览状态、在新标签中打开（中键、Ctrl+Enter、右键菜单）、操作日志改为单独标签、拖文件悬停 0.7 秒切换标签（M5.2） |
+| `99f9f3d` | feat(m5): 多窗口——每个窗口一个界面线程（新窗口先遮蔽、首帧后显示）、进程中转窗口（单实例转发、启动前请求排队与 15 秒安全阀、最后一个窗口关闭即退出）、Ctrl+N 新窗口（同尺寸错开 30 DIP、限制在工作区内）、按旧版规则解析启动参数（--select / --new-window / 回收站 / shell: / CLSID 交给资源管理器）并转发到新标签、设置按窗口合并保存、仅首个窗口保存位置；Dev 专用实例范围用于测试隔离（M5.3） |
+| `b0afe2e` | feat(m5): 多窗口——每个窗口独立 UI 线程、进程中枢（窗口注册表、单实例转发接收、激活队列、最后一个窗口关闭后退出）、Ctrl+N 新窗口（沿用当前标签、偏移 30 DIP 并限制在工作区内、首帧前遮蔽）、启动参数按 01 规则解析（引号无转义、--new-window、--select、末尾优先、整段兜底、回收站/此电脑/CLSID/shell: 处理）、第二次启动转发为新标签（文件/--select 选中、回收站、仅带到前台）、设置跨窗口按键合并保存且只有主窗口保存位置、Dev 专用实例范围隔离测试（M5.3） |
+| `18e8bc6` | feat(m5): 标签拖出与停靠——拖出标签成为新窗口（先遮蔽、放到光标下再显示，新窗口自行跟随光标）、单标签窗口拖动标签即移动窗口、拖到其他窗口标签栏显示占位标签并半透明、松手停靠（也可拖回原窗口）、Esc 取消还原、"移到新窗口"菜单项；标签迁移携带各窗格位置/视图与分割、多窗格布局（M5.4）；M5.5 侧边栏简报 |
+| `3a6c4b8` | feat(m5): 侧边栏与两栏窗口布局——侧边栏占满左侧全高（标题栏可拖动区从其右侧开始）、主页、可折叠本地磁盘（插拔 1 秒防抖刷新 + 5 秒轮询、驱动器右键菜单、中键新标签）、回收站行（数量徽标、拖入即删到回收站可撤销）、底栏操作日志/工作区按钮、150–400 分隔条并保存宽度、操作日志标签隐藏侧边栏（M5.5）；M5.6 命令栏简报 |
+
+### Testing
+
+- [OK] check.ps1 两次全绿：M5.2 608 通过；M5.3 634 通过；M5.4 649 通过；M5.5 659 通过、1 忽略、0 警告
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户确认 M5.5 手动检查与提交说明；M5.6 命令栏 等用户说开始；handoff.md 由 M5 主区同步
+
+
+## Session 21: [Antigravity + Codex] M5.6 命令栏与 F11 全屏代码实现及 check.ps1 验证
+<!-- trellis-session: v=2 fp=3828eb7d86b9238d -->
+
+**Date**: 2026-11-18
+**Task**: [Antigravity + Codex] M5.6 命令栏与 F11 全屏代码实现及 check.ps1 验证
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Codex 完成 M5.6（统一工具栏第 0 行命令栏 + F11 全屏，crates/oriel-ui 共 33 个文件），Antigravity 审查通过并运行两轮 tools/check.ps1 全绿（672 通过 / 1 忽略，0 警告，新增 13 项测试）。当前无后台进程；待执行 build-dev.ps1、GUI smoke、配对性能与手动验收。
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 22: [Claude Code] M5.6 命令栏 + F11 + 日志独立窗口 + Miller 横向滚轮（M5 主区收尾）
+<!-- trellis-session: v=2 fp=11ed7aae40397893 -->
+
+**Date**: 2026-11-18
+**Task**: [Claude Code] M5.6 命令栏 + F11 + 日志独立窗口 + Miller 横向滚轮（M5 主区收尾）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+接手 Antigravity 的 M5.6：子会话审查补冒烟；用户手动检查后补改 M5.6b 操作日志改为单独工具窗口（PRD 第 21 条）、M5.6c Miller 普通滚轮左右翻页、M5.6d 底部横向滚动带（MillerHorizontalWheelZoneDip 默认 64）。主区 check.ps1 两次 686 通过 / 1 忽略。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `aa7ef66` | feat(m5): 命令栏与 F11 全屏——地址栏上方新增 36 DIP 命令栏（视图按钮组 + 视图下拉、新建文件夹 + 新建下拉、剪切/复制/粘贴/重命名/删除按选中与剪贴板（含系统 CF_HDROP）启用、排序下拉带勾选与分组子菜单、回收站命令组，窄窗口横向滚动、宽窗口靠右，焦点留在列表）；F11 全屏（隐藏标题栏按钮、Esc 不退出、退出后恢复原样与贴靠、全屏时不保存位置）；操作日志改为单独的工具窗口（每进程一个、实时刷新、打开位置在主窗口新标签、单独保存位置，取代 M5.2 的日志标签）；Miller 视图滚轮左右翻页（列内容不满一屏或空白处、底部横向滚动带 MillerHorizontalWheelZoneDip 默认 64 DIP）；m14 测试临时目录并发冲突修复（M5.6） |
+
+### Testing
+
+- [OK] check.ps1 x2 green 686/1, 0 warnings (D:/codex/m5-hub/check56d-*.log)
+- [OK] known flaky: oriel-shell/tests/thumbs.rs::idle_shutdown_under_shared_app_budget (45 ms, pre-existing)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- M5.7 经典双窗格：简报已写，等用户说开始

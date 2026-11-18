@@ -64,8 +64,8 @@ and `.trellis/tasks/11-15-m4-file-ops/m4-checklist.md` (every line marked M5).
    visible tab's panes are watched — on activation a background tab re-validates its folders (cache rules) and
    updates in place. Open in new tab: middle-click a folder / drive / Home card, Ctrl+Enter (each selected folder),
    "在新标签中打开" in folder / drive menus (M4.5 hidden item now shown), bin "open original location" with a new
-   tab when asked, Recycle Bin activation from a running instance → new tab. **Action Log becomes a single tab**
-   (opened or switched to; Esc / Ctrl+W close it; last tab → a Home tab is created first so the window stays).
+   tab when asked, Recycle Bin activation from a running instance → new tab. ~~Action Log becomes a single tab~~ — **changed by
+   the user 2026-11-18 (decision 21): the Action Log is a separate window**, not a tab.
 5. **Multi-window** (01, 02 §3.9): Ctrl+N = new window with the active tab's active-pane location / view (legacy DTO),
    same size, offset 30 DIP, clamped to the work area (no move when the source is minimized / maximized). New windows
    and tear-off windows do **not** restore the session and **never save the session or placement** (fixes 01 #1);
@@ -153,7 +153,18 @@ and `.trellis/tasks/11-15-m4-file-ops/m4-checklist.md` (every line marked M5).
 19. Settings read now (UI in M9): `Tab1StartupBehavior` (1) / `Tab1StartupPath` / `Tab1StartupViewMode`,
     `Tab2StartupBehavior` (0) / `Tab2StartupPath` / `Tab2StartupViewMode`, `MultiPaneLayoutMode` (0),
     `MultiPaneTileArrangement` (2), `MinimizeToTray` (false), `CustomSidebarWidth` (200), `SidebarShow*` (true),
-    `SidebarLocalExpanded` (true), `RightPanePath`, `RememberWindowPosition` (existing behaviour).
+    `SidebarLocalExpanded` (true), `RightPanePath`, `RememberWindowPosition` (existing behaviour),
+    `MillerHorizontalWheelZoneDip` (64; user 2026-11-18: wheel inside the bottom band of the Miller area scrolls the
+    columns sideways, height adjustable in Settings — add the control in M9).
+21. **Action Log = its own window (user, 2026-11-18: "把日志模式和未来的设置一样改成单独弹窗吧，现在这样太割裂了")**,
+    replacing the log tab of M5.2 and its "hide sidebar / command bar in the log tab" rules (M5.5 / M5.6). One log window
+    per process (opening it from any main window — sidebar button, existing entry points — creates it or activates the
+    existing one); a normal top-level window with our custom frame (caption buttons, Snap, resize) showing only the log
+    page (no tabs / sidebar / command bar), own UI thread like any window (decision 1), registry kind `Log`: never a
+    forwarding / dock / Ctrl+N source, does not keep the process alive (closed when the last main window closes). Esc /
+    Ctrl+W / × close it; its size / position saved separately (`ActionLogWindowPlacement`), default ~900×640 centred on the
+    opener's monitor. "Open location" from a log entry opens a new tab in the most recently active main window and brings
+    it to front. Live updates when any window writes a log entry. **Settings (M9) will use the same window pattern.**
 20. Not in the rewrite (legacy specifics with no equivalent): GC ballast, Regex timeouts, AUMID package activation,
     rating prompt, Sentry, WinUI dispatcher workarounds, DI lifetimes — recorded as "n/a (rewrite)" in the checklist.
     Onboarding window → M9; `SettingsWindow` in the registry → M9.
