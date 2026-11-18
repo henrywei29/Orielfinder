@@ -1,7 +1,7 @@
 //! Recycle Bin requests run in order on one lazy STA. Tests inject a fake backend.
 pub(crate) mod native;
 use crate::background::{LazyWorker, Mailbox};
-pub use native::NativeBin;
+pub use native::{query_totals, NativeBin};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use windows::Win32::Foundation::E_FAIL;
 

@@ -167,6 +167,36 @@ fn lazy_start_and_progressive_drives_then_favorites() {
     assert!(s.shutdown(Duration::from_secs(1)));
 }
 #[test]
+fn drives_only_publishes_both_lists_without_querying_favorites() {
+    let (quick_called, quick) = mpsc::channel();
+    let (release, unblocked) = mpsc::channel();
+    let (wake, rx) = mpsc::channel();
+    let s = HomeService::with_mode(
+        Box::new(move || {
+            Box::new(Fake {
+                block: Some((quick_called, unblocked)),
+                detail_block: None,
+            })
+        }),
+        move || {
+            let _ = wake.send(());
+        },
+        false,
+    );
+    let generation = s.request();
+    let events = wait(&s, &rx, 2);
+    // Allow an accidental quick_folders call to finish before shutdown.
+    release.send(()).unwrap();
+    assert!(s.shutdown(Duration::from_secs(1)));
+    assert!(matches!(&events[..], [
+        HomeEvent::Drives { generation: g, complete: false, .. },
+        HomeEvent::Drives { complete: true, drives, .. },
+    ] if *g == generation && drives.iter().all(|d| d.total == Some(100))));
+    assert!(s.take_results().is_empty());
+    assert!(quick.try_recv().is_err());
+}
+
+#[test]
 fn newest_generation_drops_all_old_event_stages() {
     let (entered, ready) = mpsc::channel();
     let (release, blocked) = mpsc::channel();

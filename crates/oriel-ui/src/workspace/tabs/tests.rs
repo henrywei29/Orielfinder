@@ -115,7 +115,7 @@ fn caption_regions_preserve_buttons_and_resize_at_every_dpi() {
     use crate::geometry::{caption_geometry, hit_test, Hit};
     for dpi in [96, 144, 192] {
         let s = dpi as f32 / 96.0;
-        let g = caption_geometry((1120.0 * s) as i32, (740.0 * s) as i32, dpi);
+        let g = caption_geometry((1120.0 * s) as i32, (740.0 * s) as i32, dpi, 0);
         let l = StripLayout::compute(8.0, g.buttons[0].left as f32 / s, 2, 0, 0.0, dpi);
         let rects = l.physical_rects(false);
         let hit = |x: f32, y: f32, max| hit_test(&g, (x * s) as i32, (y * s) as i32, max, &rects);

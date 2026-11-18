@@ -263,14 +263,17 @@ impl Pane<'_> {
                     }
                 }
                 BinEvent::Restored(results) => {
+                    self.w.bin_changed = true;
                     self.bin_results(ctx, &results, true);
                     reload = true;
                 }
                 BinEvent::Deleted(results) => {
+                    self.w.bin_changed = true;
                     self.bin_results(ctx, &results, false);
                     reload = true;
                 }
                 BinEvent::Emptied(result) => {
+                    self.w.bin_changed = true;
                     let kind = if result.is_ok() {
                         super::toast::ToastKind::Success
                     } else {
@@ -284,7 +287,10 @@ impl Pane<'_> {
                     self.toast(ctx, text, kind, None);
                     reload = true;
                 }
-                BinEvent::Totals(result) => self.s.bin.totals = result.ok(),
+                BinEvent::Totals(result) => {
+                    self.w.bin_changed = true;
+                    self.s.bin.totals = result.ok();
+                }
                 BinEvent::PropertiesFailed(_) => {
                     self.s.bin.notice = false;
                     self.s.bin.message = Some(strings.bin_properties_failed().into());

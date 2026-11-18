@@ -242,16 +242,10 @@ pub(crate) struct Press {
 struct Session {
     paths: Vec<PathBuf>,
     allowed: u32,
-    source_volume: Option<u32>,
+    source_volume: Option<Option<u32>>,
     volumes: HashMap<String, Option<u32>>,
     last: Option<([f32; 2], Keys)>,
     refusal: Option<Refusal>,
-}
-/// A queued drop job (run on `WM_APP+39`, outside the OLE callback).
-struct DropJob {
-    effect: u32,
-    paths: Vec<PathBuf>,
-    dest: PathBuf,
 }
 #[derive(Default)]
 pub(crate) struct Drag {
@@ -267,7 +261,7 @@ pub(crate) struct Drag {
     /// Auto-scroll: the Miller column (or None = the view) and the point.
     scroll: Option<(Option<usize>, [f32; 2])>,
     scroll_timer: bool,
-    pending: Option<DropJob>,
+    pending: std::collections::VecDeque<oriel_ops::jobs::JobSpec>,
     /// Dev smoke: the programmatic drop to run (window layer).
     #[cfg(not(feature = "release"))]
     pub(crate) test: Option<TestDrop>,
@@ -436,11 +430,19 @@ impl Pane<'_> {
         keys: Keys,
         allowed: u32,
     ) -> Feedback {
-        let source_volume = paths.first().and_then(|p| dnd::volume_serial(p));
+        self.begin_drop_session(ctx, paths, allowed);
+        self.drag_feedback(ctx, point, keys, Some(allowed))
+    }
+    pub(crate) fn begin_drop_session(
+        &mut self,
+        ctx: &PaneContext<'_>,
+        paths: &[PathBuf],
+        allowed: u32,
+    ) {
         self.w.drag.session = Some(Session {
             paths: paths.to_vec(),
             allowed,
-            source_volume,
+            source_volume: None,
             volumes: HashMap::new(),
             last: None,
             refusal: None,
@@ -454,7 +456,6 @@ impl Pane<'_> {
                 ("internal", &self.w.drag.source.to_string()),
             ],
         );
-        self.drag_feedback(ctx, point, keys, Some(allowed))
     }
     pub(crate) fn drag_over(
         &mut self,
@@ -496,8 +497,10 @@ impl Pane<'_> {
                 Feedback::refused()
             }
             Some(to) => {
-                let same = session.source_volume.is_some()
-                    && Self::volume_of(session, &to.folder) == session.source_volume;
+                let source = *session.source_volume.get_or_insert_with(|| {
+                    session.paths.first().and_then(|p| dnd::volume_serial(p))
+                });
+                let same = source.is_some() && Self::volume_of(session, &to.folder) == source;
                 let effect = dnd::resolve_effect(keys, same, session.allowed);
                 let refused = refusal(&session.paths, &to.folder, effect);
                 session.refusal = refused;
@@ -540,6 +543,13 @@ impl Pane<'_> {
     }
     fn end_drop_session(&mut self, ctx: &mut PaneContext<'_>) {
         self.w.drag.session = None;
+        self.drag_outside_pane(ctx);
+    }
+    pub(crate) fn drag_outside_pane(&mut self, ctx: &mut PaneContext<'_>) {
+        if let Some(session) = &mut self.w.drag.session {
+            session.last = None;
+            session.refusal = None;
+        }
         if self.w.drag.highlight.take().is_some() {
             ctx.changed(true);
         }
@@ -586,24 +596,42 @@ impl Pane<'_> {
                 ("internal", &self.w.drag.source.to_string()),
             ],
         );
-        self.w.drag.pending = Some(DropJob {
-            effect,
-            paths: paths.to_vec(),
-            dest,
-        });
-        let _ = platform::post(ctx.hwnd, WM_DROP_RUN);
         self.end_drop_session(ctx);
-        effect
+        if drop_spec(effect, paths.to_vec(), dest).is_some_and(|spec| self.queue_drop(ctx, spec)) {
+            effect
+        } else {
+            DROPEFFECT_NONE
+        }
+    }
+    pub(crate) fn sidebar_recycle(&mut self, ctx: &mut PaneContext<'_>, paths: &[PathBuf]) -> u32 {
+        self.end_drop_session(ctx);
+        let Some(spec) = crate::sidebar::bin_drop_spec(paths.to_vec()) else {
+            return DROPEFFECT_NONE;
+        };
+        if !self.queue_drop(ctx, spec) {
+            return DROPEFFECT_NONE;
+        }
+        record(
+            ctx.diag,
+            "sidebar_drop",
+            &[("items", &paths.len().to_string())],
+        );
+        DROPEFFECT_MOVE
+    }
+    fn queue_drop(&mut self, ctx: &PaneContext<'_>, spec: oriel_ops::jobs::JobSpec) -> bool {
+        // PostMessage cannot dispatch before this callback returns to the UI loop.
+        if let Err(e) = platform::post(ctx.hwnd, WM_DROP_RUN) {
+            error(ctx.diag, &format!("queue drop: {e}"));
+            return false;
+        }
+        self.w.drag.pending.push_back(spec);
+        true
     }
     /// `WM_APP+39`: the queued drop runs as a normal job (prd 12: the target was
     /// captured at drop time).
     pub(crate) fn run_drop(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(job) = self.w.drag.pending.take() else {
+        let Some(spec) = self.w.drag.pending.pop_front() else {
             return;
-        };
-        let spec = match drop_spec(job.effect, job.paths, job.dest) {
-            Some(spec) => spec,
-            None => return,
         };
         self.start_job(ctx, spec);
         ctx.changed(true);
@@ -801,7 +829,7 @@ impl Pane<'_> {
     }
     pub(crate) fn drag_shutdown(&mut self, ctx: &mut PaneContext<'_>) {
         self.w.drag.press = None;
-        self.w.drag.pending = None;
+        self.w.drag.pending.clear();
         self.end_drop_session(ctx);
     }
 

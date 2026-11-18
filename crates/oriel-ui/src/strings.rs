@@ -77,6 +77,22 @@ pub fn for_language(language: u16) -> &'static Strings {
     }
 }
 impl Strings {
+    pub fn sidebar_local_disks(&self) -> &'static str {
+        self.pick("本地磁盘", "Local Disks")
+    }
+    pub fn sidebar_workspaces(&self) -> &'static str {
+        self.pick("工作区", "Workspaces")
+    }
+    pub fn sidebar_workspace_tooltip(&self) -> String {
+        format!(
+            "{}{}",
+            self.sidebar_workspaces(),
+            self.pick("（暂未提供）", " (not available yet)")
+        )
+    }
+    pub fn move_to_recycle_bin(&self) -> &'static str {
+        self.pick("移动到回收站", "Move to Recycle Bin")
+    }
     pub fn new_tab(&self) -> &'static str {
         self.pick("新建标签 (Ctrl+T)", "New tab (Ctrl+T)")
     }

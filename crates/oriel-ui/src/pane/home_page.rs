@@ -111,6 +111,14 @@ fn format_size(n: u64) -> String {
 pub fn size_text(d: &DriveInfo, strings: &Strings) -> Option<String> {
     Some(strings.home_size(&format_size(d.free?), &format_size(d.total?)))
 }
+pub(crate) fn drive_glyph(kind: DriveKind) -> u16 {
+    match kind {
+        DriveKind::Removable => 0xe88e,
+        DriveKind::CdRom => 0xe958,
+        DriveKind::Network => 0xe8ce,
+        _ => 0xeda2,
+    }
+}
 pub fn usage(d: &DriveInfo, section: SectionKind) -> Option<f32> {
     (section == SectionKind::Devices && d.kind != DriveKind::Network)
         .then(|| d.usage_percent())
@@ -404,17 +412,7 @@ impl HomePage {
         let mut cards = Vec::new();
         for c in &self.cards {
             let (label, glyph, width, size) = if let Some(d) = &c.drive {
-                (
-                    drive_name(d, strings),
-                    match d.kind {
-                        DriveKind::Removable => 0xe88e,
-                        DriveKind::CdRom => 0xe958,
-                        DriveKind::Network => 0xe8ce,
-                        _ => 0xeda2,
-                    },
-                    148.,
-                    28.,
-                )
+                (drive_name(d, strings), drive_glyph(d.kind), 148., 28.)
             } else {
                 (c.name.clone(), 0xe8b7, 96., 24.)
             };

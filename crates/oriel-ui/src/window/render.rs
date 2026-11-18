@@ -11,6 +11,7 @@ impl App {
         self.with_pane(|p, ctx| p.prepare_navigation(ctx));
         self.with_pane(|p, ctx| p.prepare_overlays(ctx));
         self.prepare_tab_strip();
+        self.prepare_sidebar();
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
         let hover = self.hover;
@@ -26,6 +27,8 @@ impl App {
         let prep_cpu = frame_started.elapsed();
         let active_index = self.win.panes.active_tab;
         let active_kind = self.win.active().tab_kind();
+        let sidebar_tooltip = !self.strip_blocked();
+        let sidebar = &self.sidebar;
         let pane = Pane {
             s: self.win.panes.active_mut(),
             w: &mut self.win.services,
@@ -39,11 +42,15 @@ impl App {
         let strip = &self.tabs;
         match self.g.draw(
             |frame| {
+                sidebar.draw(frame, geometry, dpi);
                 paint_caption(frame, geometry, hover, pressed, zoomed, dpi);
                 frame.display_list(&display_list);
                 tab_strip::draw_tab_strip(frame, strip, active_index, active_kind);
                 pane.draw(frame, ui, client);
                 tab_strip::draw_tab_tooltip(frame, strip, client[0]);
+                if sidebar_tooltip {
+                    sidebar.draw_tooltip(frame, client);
+                }
             },
             inject,
         ) {
@@ -168,6 +175,7 @@ impl App {
                     .g
                     .draw(
                         |f| {
+                            self.sidebar.draw(f, &self.geometry, dpi);
                             paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
                             f.display_list(&display_list);
                             tab_strip::draw_tab_strip(f, &self.tabs, active_index, active_kind);

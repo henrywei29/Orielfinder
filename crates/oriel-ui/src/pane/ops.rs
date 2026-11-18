@@ -436,8 +436,12 @@ impl Pane<'_> {
                         self.w.ops.queue.push_back((job, conflict, number, total));
                     }
                 }
-                Event::Finished { job, outcome } => self.job_finished(ctx, job, outcome),
+                Event::Finished { job, outcome } => {
+                    self.w.bin_changed = true;
+                    self.job_finished(ctx, job, outcome);
+                }
                 Event::Failed { job, error } => {
+                    self.w.bin_changed = true;
                     let strings = self.ops_strings();
                     let info = self.w.ops.jobs.remove(&job);
                     let description = info.map(|i| i.description).unwrap_or_default();
@@ -1022,6 +1026,12 @@ impl Pane<'_> {
             (!v.is_empty() && v.iter().all(|p| safe(&p.to_string_lossy()))).then_some(v)
         };
         let (verb, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
+        if verb == "side" {
+            self.w
+                .tab_requests
+                .push(crate::window::tabs::TabRequest::Test(step));
+            return;
+        }
         if verb == "tab" {
             self.w
                 .tab_requests

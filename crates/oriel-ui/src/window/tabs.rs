@@ -188,7 +188,7 @@ impl App {
         let right = self.geometry.buttons[0].left as f32 / scale;
         let compute = |scroll| {
             StripLayout::compute(
-                8.0,
+                self.geometry.caption.left as f32 / scale + 8.0,
                 right,
                 self.win.panes.tabs.len(),
                 self.win.panes.active_tab,
@@ -264,7 +264,9 @@ impl App {
             }
             self.on_pane(id, |p, ctx| p.activate_tab_pane(ctx));
         }
-        self.layout_tabs(true);
+        if !self.sync_sidebar_visibility() {
+            self.layout_tabs(true);
+        }
         self.tabs.focus_after_sync = focus;
         let _ = platform::post(self.hwnd, WM_TAB_SYNC);
         let _ = platform::post_with(
@@ -635,24 +637,36 @@ impl App {
                 }
             }
             #[cfg(not(feature = "release"))]
-            TabRequest::Test(step) => self.test_tab_step(&step),
+            TabRequest::Test(step) => {
+                if let Some(step) = step.strip_prefix("side:") {
+                    self.test_sidebar_step(step);
+                } else {
+                    self.test_tab_step(&step);
+                }
+            }
         }
     }
     pub(super) fn deliver_tab_requests(&mut self) {
-        if self.tabs.delivering || self.win.services.tab_requests.is_empty() {
+        if self.tabs.delivering {
             return;
         }
-        self.tabs.delivering = true;
-        for _ in 0..8 {
-            let requests = std::mem::take(&mut self.win.services.tab_requests);
-            if requests.is_empty() {
-                break;
+        if !self.win.services.tab_requests.is_empty() {
+            self.tabs.delivering = true;
+            for _ in 0..8 {
+                let requests = std::mem::take(&mut self.win.services.tab_requests);
+                if requests.is_empty() {
+                    break;
+                }
+                for request in requests {
+                    self.tab_request(request);
+                }
             }
-            for request in requests {
-                self.tab_request(request);
-            }
+            self.tabs.delivering = false;
         }
-        self.tabs.delivering = false;
+        // A transferred log can open in the first pane with no tab request.
+        if self.sync_sidebar_visibility() {
+            let _ = platform::post(self.hwnd, WM_TAB_SYNC);
+        }
     }
     pub(super) fn shutdown_panes(&mut self) {
         self.cancel_tab_hover();

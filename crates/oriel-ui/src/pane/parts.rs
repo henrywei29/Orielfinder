@@ -41,6 +41,7 @@ pub(crate) struct Services {
     /// drained by the window after every pane call and routed by pane id.
     pub(crate) outbox: Vec<crate::workspace::route::PaneTask>,
     pub(crate) tab_requests: Vec<crate::window::tabs::TabRequest>,
+    pub(crate) bin_changed: bool,
     /// The window's HWND slot (window-level wakes, `WPARAM` 0).
     pub(crate) window: Arc<AtomicIsize>,
     /// The action log (one store per window; rename, file operations, log page).
@@ -140,6 +141,7 @@ impl Services {
             tracking_client: false,
             outbox: Vec::new(),
             tab_requests: Vec::new(),
+            bin_changed: false,
             window: window_slot,
             action_log: None,
             action_log_path,

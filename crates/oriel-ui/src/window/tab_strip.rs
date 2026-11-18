@@ -247,12 +247,16 @@ pub(super) fn draw_tab_tooltip(frame: &Frame<'_>, tabs: &tabs::Controller, right
         return;
     };
     let index = tabs.hover.and_then(StripHit::index);
+    let left = tabs.layout.viewport[0];
     let x = index
         .and_then(|i| tabs.layout.tabs.get(i))
-        .map_or(8.0, |r| r[0].max(8.0));
+        .map_or(left, |r| r[0].max(left));
 
-    let width = (text.width() + 16.0).min(right);
-    let x = x.min((right - width).max(0.0));
+    let width = (text.width() + 16.0).min(right - left);
+    if width <= 0.0 {
+        return;
+    }
+    let x = x.min(right - width);
     let rect = [x, 46.0, x + width, 74.0];
     frame.rounded_fill(rect, 6.0, theme::SURFACE);
     frame.outline(rect, theme::BORDER);
@@ -273,7 +277,7 @@ impl App {
         let [x, y] = self.strip_point(p);
         self.tabs.layout.hit(x, y)
     }
-    fn strip_blocked(&self) -> bool {
+    pub(super) fn strip_blocked(&self) -> bool {
         self.in_size_move
             || self.closing
             || self.win.services.edit.dialog_open
@@ -281,7 +285,7 @@ impl App {
             || self.win.services.ops.dialog.is_some()
             || self.win.services.ops.batch.is_some()
     }
-    fn strip_hover(&mut self, hit: Option<StripHit>) {
+    pub(super) fn strip_hover(&mut self, hit: Option<StripHit>) {
         if self.tabs.hover != hit {
             self.tabs.hover = hit;
             self.tabs.tooltip = None;

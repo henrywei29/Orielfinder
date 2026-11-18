@@ -1,0 +1,166 @@
+use super::*;
+use crate::{demo::Demo, layout};
+
+const ALL: Show = Show {
+    home: true,
+    drives: true,
+    bin: true,
+};
+
+#[test]
+fn clamps_settings_width() {
+    for input in [None, Some(f64::NAN), Some(f64::INFINITY)] {
+        assert_eq!(clamp_width(input.unwrap_or(f64::NAN)), DEFAULT_WIDTH);
+    }
+    assert_eq!(clamp_width(120.0), MIN_WIDTH);
+    assert_eq!(clamp_width(500.0), MAX_WIDTH);
+    assert_eq!(clamp_width(213.25), 213.25);
+}
+
+#[test]
+fn columns_match_demo_at_all_dpis_and_disappear_in_log() {
+    for dpi in [96, 144, 192] {
+        let size = (1200, 800);
+        let mut demo = Demo::new(size, dpi);
+        let hidden = ShellColumns::compute(size.0, size.1, dpi, None);
+        demo.set_sidebar(None);
+        let baseline = layout::layout(&demo.tree, size, dpi);
+        assert_eq!(hidden.main_left_px, 0);
+        assert_eq!(hidden.sidebar, Rect::new(0, 0, 0, 0));
+        assert_eq!(hidden.splitter, hidden.sidebar);
+        assert!(baseline.get(demo.sidebar).is_none());
+        assert!(baseline.get(demo.splitter).is_none());
+        assert_eq!(baseline.get(demo.content).unwrap().left, 0);
+        assert_eq!(baseline.get(demo.status).unwrap().left, 0);
+        assert_eq!(baseline.get(demo.toolbar).unwrap().left, 0);
+        for width in [DEFAULT_WIDTH, 213.25, MAX_WIDTH] {
+            demo.set_sidebar(Some(width));
+            let rects = layout::layout(&demo.tree, size, dpi);
+            let columns = ShellColumns::compute(size.0, size.1, dpi, Some(width));
+            assert_eq!(rects.get(demo.sidebar), Some(columns.sidebar));
+            assert_eq!(rects.get(demo.splitter), Some(columns.splitter));
+            for id in [demo.content, demo.status, demo.toolbar] {
+                let rect = rects.get(id).unwrap();
+                assert_eq!(rect.left, columns.main_left_px);
+                assert_eq!(rect.right, baseline.get(id).unwrap().right);
+            }
+            assert_eq!(
+                rects.get(demo.back).unwrap().left,
+                ((width + SPLITTER + 8.0) * dpi as f32 / 96.0).round() as i32,
+            );
+        }
+        demo.set_sidebar(None);
+        demo.resize(size, dpi);
+        for id in [demo.content, demo.status, demo.toolbar] {
+            assert_eq!(demo.rects.get(id), baseline.get(id));
+        }
+    }
+}
+
+#[test]
+fn fixed_bars_and_groups_hit_only_when_shown() {
+    use SideHit::*;
+    let open = SidebarLayout::compute(200.0, 240.0, 0.0, true, ALL, 2);
+    assert_eq!(open.hit(5.0, 12.0), Some(Home));
+    assert_eq!(open.hit(3.0, 12.0), None);
+    assert_eq!(open.hit(10.0, 48.0), None);
+    assert_eq!(open.hit(10.0, 49.0), Some(GroupToggle));
+    assert_eq!(open.hit(10.0, 73.0), Some(Drive(0)));
+    assert_eq!(open.hit(10.0, 99.0), Some(Drive(1)));
+    assert_eq!(open.hit(10.0, 125.0), None);
+    assert_eq!(open.hit(10.0, 150.0), Some(Bin));
+    assert_eq!(open.hit(10.0, 212.0), Some(Log));
+    assert_eq!(open.hit(42.0, 212.0), Some(Workspace));
+    assert!(!Workspace.enabled());
+    assert!(Log.enabled());
+
+    let closed = SidebarLayout::compute(200.0, 240.0, 0.0, false, ALL, 2);
+    assert_eq!(closed.hit(10.0, 73.0), None);
+    assert_eq!(closed.hit(10.0, 98.0), Some(Bin));
+    for show in [
+        Show { home: false, ..ALL },
+        Show {
+            home: false,
+            drives: false,
+            ..ALL
+        },
+        Show {
+            home: false,
+            bin: false,
+            ..ALL
+        },
+    ] {
+        let layout = SidebarLayout::compute(200.0, 240.0, 0.0, true, show, 1);
+        assert_eq!(layout.header_line, None);
+        assert_eq!(
+            layout.hit(10.0, 0.0),
+            Some(if show.drives { GroupToggle } else { Bin })
+        );
+        assert_eq!(
+            layout.hit(10.0, 76.0),
+            show.bin.then_some(Bin).filter(|_| show.drives)
+        );
+    }
+}
+
+#[test]
+fn viewport_clips_hit_and_scroll_survives_drive_changes() {
+    use SideHit::*;
+    let layout = |scroll, count| SidebarLayout::compute(200.0, 160.0, scroll, true, ALL, count);
+    let old = layout(70.0, 6);
+    assert_eq!(old.scroll, 70.0);
+    assert_eq!(old.hit(10.0, 48.0), None);
+    assert_eq!(old.hit(10.0, 49.0), Some(Drive(1)));
+    assert_eq!(old.hit(10.0, 127.0), None);
+    assert_eq!(old.hit(10.0, 132.0), Some(Log));
+    assert_eq!(keep_scroll(old.scroll, &layout(0.0, 7)), 70.0);
+    let removed = layout(0.0, 1);
+    assert_eq!(keep_scroll(old.scroll, &removed), 33.0);
+    assert_eq!(layout(999.0, 1).scroll, removed.max_scroll);
+}
+
+#[test]
+fn device_debounce_restarts_and_window_timer_can_fire_early_once() {
+    let mut debounce = Debounce::default();
+    assert!(!debounce.fire(1000));
+    assert_eq!(debounce.signal(100), 1100);
+    assert_eq!(debounce.signal(200), 1200);
+    assert!(!debounce.fire(1199));
+    assert!(debounce.fire(1200));
+    assert!(!debounce.fire(1300));
+    debounce.signal(1500);
+    assert!(!debounce.fire(2499));
+    assert!(debounce.fire_timer());
+    assert!(!debounce.fire_timer());
+}
+
+#[test]
+fn drive_poll_compares_to_the_enumerated_mask() {
+    let mut mask = DriveMask::new(4);
+    assert!(!mask.changed(4));
+    assert!(mask.changed(12));
+    assert!(!mask.changed(12));
+    assert!(mask.changed(4));
+}
+
+#[test]
+fn bin_badge_distinguishes_positive_counts_only() {
+    for count in [None, Some(0)] {
+        assert_eq!(badge_text(count), None);
+        assert!(!bin_full(count));
+        assert_eq!(bin_glyph(count), 0xE74D);
+    }
+    assert_eq!(badge_text(Some(1000)).as_deref(), Some("1000"));
+    assert!(bin_full(Some(1000)));
+    assert_eq!(bin_glyph(Some(1000)), 0xE74D);
+}
+
+#[test]
+fn bin_drop_queues_recycle_job_only_for_nonempty_paths() {
+    assert!(bin_drop_spec(Vec::new()).is_none());
+    let files = vec![PathBuf::from("a"), PathBuf::from("b")];
+    assert!(matches!(
+        bin_drop_spec(files.clone()),
+        Some(JobSpec::Delete { paths, recycle: true }) if paths == files
+    ));
+}

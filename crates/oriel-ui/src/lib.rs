@@ -7,6 +7,7 @@ pub mod geometry;
 pub mod input;
 pub mod layout;
 pub mod pane;
+pub mod sidebar;
 pub mod strings;
 pub mod theme;
 pub mod tree;

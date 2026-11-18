@@ -39,7 +39,9 @@ mod tests {
         bar.prepare(&engine, path, &ui, true, &EN).unwrap();
         assert_eq!(bar.icons.len(), 5);
         assert_eq!(std::ptr::from_ref(&bar.pieces[0].text), layout);
-        ui.resize((320, 600), 96);
+        // Keep the 320-DIP workspace used by this breadcrumb truncation case.
+        let left = ui.rects.get(ui.content).unwrap().left;
+        ui.resize((left + 320, 600), 96);
         bar.prepare(&engine, path, &ui, true, &EN).unwrap();
         assert!(bar.pieces.first().unwrap().segment.is_none());
         assert_eq!(bar.pieces.last().unwrap().segment, Some(2));

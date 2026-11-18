@@ -382,7 +382,9 @@ fn run_window(
         // published, so every folder result posted afterwards carries it.
         let first = make_pane(cli.view, &settings, load, window_slot.clone());
         window_slot.store(hwnd.0 as isize, Ordering::Release);
-        let geometry = geometry(hwnd);
+        let sidebar = sidebar::SidebarState::new(&settings);
+        let size = client_size(hwnd);
+        let geometry = caption_geometry(size.0, size.1, g.dpi() as u32, 0);
         let ui = Demo::new((geometry.width, geometry.height), g.dpi() as u32);
         record(&diag, "ui_ready", &[]);
         let initial_path: Vec<u16> = first.load.path.as_os_str().encode_wide().collect();
@@ -405,6 +407,7 @@ fn run_window(
             ui,
             win: WindowState::new(services, first),
             tabs: Default::default(),
+            sidebar,
             text: None,
             edit: None,
             filter_edit: None,
@@ -442,7 +445,7 @@ fn run_window(
             #[cfg(not(feature = "release"))]
             inject_loss: false,
         };
-        relayout(&mut app);
+        app.relayout_shell(size);
         if let Some(location) = cli.start_location {
             app.with_pane(|p, ctx| p.enter_special(ctx, location.into()));
         }
@@ -632,7 +635,7 @@ fn run_window(
             .and_then(|mut state| state.take())
     });
     if let Some(mut app) = app {
-        app.window_slot.store(0, Ordering::Release);
+        app.sidebar.close(&app.window_slot);
         drop(app.gpu_rx.take());
         drop(app.retention_rx.take());
         app.shutdown_panes();

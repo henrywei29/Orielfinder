@@ -107,6 +107,7 @@ impl App {
         let result = self.on_pane(id, f).expect("active pane is in the arena");
         self.deliver_outbox();
         self.deliver_tab_requests();
+        self.deliver_bin_changed();
         result
     }
     /// Runs `f` on pane `id`; `None` (nothing runs) when that pane is gone.
@@ -118,6 +119,7 @@ impl App {
         let result = self.on_pane(id, f);
         self.deliver_outbox();
         self.deliver_tab_requests();
+        self.deliver_bin_changed();
         result
     }
     /// A pane-owned worker's wake: `WPARAM` names the pane; dropped when gone.
@@ -136,6 +138,12 @@ impl App {
         }
         self.deliver_outbox();
         self.deliver_tab_requests();
+        self.deliver_bin_changed();
+    }
+    fn deliver_bin_changed(&mut self) {
+        if std::mem::take(&mut self.win.services.bin_changed) {
+            self.request_sidebar_totals();
+        }
     }
     /// A window-level service whose results are sorted by pane: the active pane
     /// drains first (it also takes the window-wide results), then every other

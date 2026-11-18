@@ -1,0 +1,418 @@
+use super::*;
+use crate::{
+    pane::home_page::{drive_glyph, drive_name, size_text},
+    sidebar::{badge_text, bin_full, bin_glyph},
+    strings::Strings,
+    theme,
+};
+use oriel_core::view_mode::ViewMode;
+use oriel_render::{TextLayout, TextStyle};
+
+const MUTED: u32 = 0x62626A;
+
+struct RowText {
+    glyph: TextLayout,
+    label: TextLayout,
+    inset: f32,
+    color: u32,
+}
+
+pub(super) struct Text {
+    strings: &'static Strings,
+    home: Option<RowText>,
+    group: Option<[RowText; 2]>,
+    drives: Vec<RowText>,
+    bin: Option<RowText>,
+    badge: Option<TextLayout>,
+    log: TextLayout,
+    workspace: TextLayout,
+}
+
+pub(super) struct Tooltip {
+    hit: SideHit,
+    lines: Vec<TextLayout>,
+}
+
+impl Text {
+    fn new(engine: &TextEngine, side: &SidebarState, strings: &'static Strings) -> Result<Self> {
+        let glyph = |code, size, w, h| {
+            engine.layout_sized(&[code], w, h, TextStyle::Icon, false, Some(size))
+        };
+        let label = |text: &str, w, h, style, size| {
+            engine.layout_sized(
+                &text.encode_utf16().collect::<Vec<_>>(),
+                w,
+                h,
+                style,
+                false,
+                size,
+            )
+        };
+        let badge = badge_text(side.items())
+            .map(|text| {
+                label(
+                    &text,
+                    side.width - 56.0,
+                    16.0,
+                    TextStyle::Status,
+                    Some(11.0),
+                )
+            })
+            .transpose()?;
+        let badge_space = badge.as_ref().map_or(0.0, |t| t.width() + 20.0);
+        let row = |code,
+                   h,
+                   inset: f32,
+                   color,
+                   name: &str,
+                   style,
+                   size,
+                   reserved: f32|
+         -> Result<RowText> {
+            let icon_w = inset - 20.0;
+            Ok(RowText {
+                glyph: glyph(code, icon_w, icon_w, h)?,
+                label: label(
+                    name,
+                    (side.width - 16.0 - inset - reserved).max(1.0),
+                    h,
+                    style,
+                    size,
+                )?,
+                inset,
+                color,
+            })
+        };
+        let home = side
+            .show
+            .home
+            .then(|| {
+                row(
+                    0xE80F,
+                    28.0,
+                    36.0,
+                    theme::FOCUS,
+                    strings.view_name(ViewMode::Home),
+                    TextStyle::Strong,
+                    None,
+                    0.0,
+                )
+            })
+            .transpose()?;
+        let group = side
+            .show
+            .drives
+            .then(|| {
+                let title = |code| {
+                    row(
+                        code,
+                        24.0,
+                        30.0,
+                        MUTED,
+                        strings.sidebar_local_disks(),
+                        TextStyle::Strong,
+                        Some(12.0),
+                        0.0,
+                    )
+                };
+                Ok::<_, Error>([title(0xE76C)?, title(0xE70D)?])
+            })
+            .transpose()?;
+        let drives = if side.show.drives {
+            side.drives
+                .iter()
+                .map(|drive| {
+                    row(
+                        drive_glyph(drive.kind),
+                        26.0,
+                        36.0,
+                        MUTED,
+                        &drive_name(drive, strings),
+                        TextStyle::Name,
+                        None,
+                        0.0,
+                    )
+                })
+                .collect::<Result<_>>()?
+        } else {
+            Vec::new()
+        };
+        let bin = side
+            .show
+            .bin
+            .then(|| {
+                row(
+                    bin_glyph(side.items()),
+                    36.0,
+                    36.0,
+                    MUTED,
+                    strings.view_name(ViewMode::RecycleBin),
+                    TextStyle::Name,
+                    None,
+                    badge_space,
+                )
+            })
+            .transpose()?;
+        let button = |code| {
+            let text = glyph(code, 14.0, 28.0, 24.0)?;
+            text.center()?;
+            Ok::<_, Error>(text)
+        };
+        Ok(Self {
+            strings,
+            home,
+            group,
+            drives,
+            bin,
+            badge,
+            log: button(0xE81C)?,
+            workspace: button(0xE737)?,
+        })
+    }
+}
+
+impl App {
+    pub(in crate::window) fn prepare_sidebar(&mut self) {
+        if !self.first_frame || !self.sidebar.visible {
+            return;
+        }
+        let strings = self.win.active().model.strings;
+        if self
+            .sidebar
+            .text
+            .as_ref()
+            .is_some_and(|text| std::ptr::eq(text.strings, strings))
+        {
+            return;
+        }
+        if let Some(engine) = &self.text {
+            match Text::new(engine, &self.sidebar, strings) {
+                Ok(text) => self.sidebar.text = Some(text),
+                Err(e) => error(&self.diag, &format!("sidebar layouts: {e}")),
+            }
+        }
+    }
+
+    pub(super) fn sidebar_tooltip_timer(&mut self) {
+        platform::kill_timer(self.hwnd, TIMER_TOOLTIP);
+        if !self.first_frame
+            || !self.sidebar.visible
+            || self.sidebar.owns_pointer()
+            || self.strip_blocked()
+        {
+            return;
+        }
+        let Some(hit) = self.sidebar.hover else {
+            return;
+        };
+        let Some(engine) = &self.text else { return };
+        let strings = self.win.active().model.strings;
+        let lines = match hit {
+            SideHit::Drive(i) => {
+                let Some(drive) = self.sidebar.drives.get(i) else {
+                    return;
+                };
+                [Some(drive_name(drive, strings)), size_text(drive, strings)]
+            }
+            SideHit::Workspace => [Some(strings.sidebar_workspace_tooltip()), None],
+            _ => return,
+        };
+        let width = (self.geometry.width as f32 / self.sidebar_scale() - 16.0).min(440.0);
+        let lines = lines
+            .into_iter()
+            .flatten()
+            .map(|line| {
+                engine.layout(
+                    &line.encode_utf16().collect::<Vec<_>>(),
+                    width,
+                    18.0,
+                    TextStyle::Secondary,
+                    false,
+                )
+            })
+            .collect::<Result<Vec<_>>>();
+        match lines {
+            Ok(lines) => {
+                self.sidebar.tooltip = Some(Tooltip { hit, lines });
+                changed(self, true);
+            }
+            Err(e) => error(&self.diag, &format!("sidebar tooltip: {e}")),
+        }
+    }
+}
+
+impl SidebarState {
+    pub(in crate::window) fn draw(&self, frame: &Frame<'_>, g: &CaptionGeometry, dpi: f32) {
+        if !self.visible || g.height <= 0 || g.width <= 0 {
+            return;
+        }
+        let columns = ShellColumns::compute(g.width, g.height, dpi as u32, self.width());
+        let scale = dpi.max(96.0) / 96.0;
+        let edge = columns.sidebar.right as f32 / scale;
+        let right = columns.main_left_px as f32 / scale;
+        let height = g.height as f32 / scale;
+        let px = 1.0 / scale;
+        frame.fill([0.0, 0.0, right, height], theme::SIDEBAR);
+        frame.fill([right - px, 0.0, right, height], theme::BORDER);
+
+        let layout = self.layout(height);
+        let line = |y: f32| {
+            let y = (y * scale).round() / scale;
+            frame.fill([12.0, y, edge - 12.0, y + px], theme::BORDER);
+        };
+        frame.clip([0.0, 0.0, edge, height]);
+        if let Some(y) = layout.header_line.filter(|&y| y < layout.bottom_line) {
+            line(y);
+        }
+        line(layout.bottom_line);
+        if layout.viewport[3] > layout.viewport[1] {
+            frame.clip(layout.viewport);
+            if let Some(y) = layout.group_line {
+                line(y);
+            }
+            if let Some(text) = &self.text {
+                self.draw_sidebar_row(
+                    frame,
+                    &layout,
+                    SideHit::GroupToggle,
+                    text.group
+                        .as_ref()
+                        .map(|group| &group[usize::from(self.expanded)]),
+                );
+                for (i, row) in text.drives.iter().enumerate() {
+                    self.draw_sidebar_row(frame, &layout, SideHit::Drive(i), Some(row));
+                }
+                self.draw_sidebar_row(frame, &layout, SideHit::Bin, text.bin.as_ref());
+            }
+            frame.unclip();
+        }
+        if let Some(text) = &self.text {
+            if layout.bottom_line > 0.0 {
+                frame.clip([0.0, 0.0, edge, layout.bottom_line]);
+                self.draw_sidebar_row(frame, &layout, SideHit::Home, text.home.as_ref());
+                frame.unclip();
+            }
+            for (item, glyph, alpha) in [
+                (SideHit::Log, &text.log, 1.0),
+                (SideHit::Workspace, &text.workspace, 0.4),
+            ] {
+                if let Some(rect) = layout.rect(item) {
+                    self.draw_sidebar_background(frame, item, rect);
+                    frame.text_layout(glyph, rect, theme::TEXT, alpha);
+                }
+            }
+        }
+        frame.unclip();
+    }
+
+    fn draw_sidebar_background(&self, frame: &Frame<'_>, item: SideHit, rect: [f32; 4]) {
+        if !item.enabled() {
+            return;
+        }
+        let hover = self.hover == Some(item);
+        let pressed = self.press.as_ref().is_some_and(|p| p.hit == Some(item));
+        if hover || (item == SideHit::Bin && self.drop_hot) {
+            frame.rounded_fill(
+                rect,
+                8.0,
+                if hover && pressed {
+                    theme::PRESSED
+                } else {
+                    theme::HOVER
+                },
+            );
+        }
+    }
+
+    fn draw_sidebar_row(
+        &self,
+        frame: &Frame<'_>,
+        layout: &SidebarLayout,
+        item: SideHit,
+        text: Option<&RowText>,
+    ) {
+        let Some(text) = text else { return };
+        if layout.visible_rect(item).is_none() {
+            return;
+        }
+        let Some(rect @ [l, top, right, bottom]) = layout.rect(item) else {
+            return;
+        };
+        self.draw_sidebar_background(frame, item, rect);
+        let x = l + 8.0;
+        frame.text_layout(
+            &text.glyph,
+            [x, top, l + text.inset - 12.0, bottom],
+            text.color,
+            1.0,
+        );
+        let mut label_right = right - 8.0;
+        if item == SideHit::Bin {
+            if bin_full(self.items()) {
+                let y = (top + bottom) * 0.5 - 9.0;
+                frame.rounded_fill([x + 12.0, y, x + 17.0, y + 5.0], 2.5, theme::FOCUS);
+            }
+            if let Some(badge) = self.text.as_ref().and_then(|text| text.badge.as_ref()) {
+                let badge_w = badge.width() + 12.0;
+                let badge_h = badge.height() + 2.0;
+                let left = label_right - badge_w;
+                let y = (top + bottom - badge_h) * 0.5;
+                frame.rounded_fill([left, y, label_right, y + badge_h], 8.0, theme::HOVER);
+                frame.text_layout(
+                    badge,
+                    [left + 6.0, y + 1.0, label_right - 6.0, y + badge_h - 1.0],
+                    theme::TEXT,
+                    1.0,
+                );
+                label_right = left - 8.0;
+            }
+        }
+        frame.text_layout(
+            &text.label,
+            [l + text.inset, top, label_right, bottom],
+            if item == SideHit::GroupToggle {
+                MUTED
+            } else {
+                theme::TEXT
+            },
+            1.0,
+        );
+    }
+
+    pub(in crate::window) fn draw_tooltip(&self, frame: &Frame<'_>, [w, h]: [f32; 2]) {
+        let Some(tooltip) = &self.tooltip else { return };
+        let Some(row) = self.layout(h).visible_rect(tooltip.hit) else {
+            return;
+        };
+        let width = (tooltip
+            .lines
+            .iter()
+            .map(TextLayout::width)
+            .fold(0.0, f32::max)
+            + 16.0)
+            .min(w);
+        let height = (8.0 + tooltip.lines.len() as f32 * 18.0).min(h);
+        let side = self.width + crate::sidebar::SPLITTER;
+        let (x, y) = if side + width <= w {
+            (side, row[1])
+        } else {
+            (row[0], row[3] + 4.0)
+        };
+        let x = x.clamp(0.0, (w - width).max(0.0));
+        let y = y.clamp(0.0, (h - height).max(0.0));
+        let rect = [x, y, x + width, y + height];
+        frame.rounded_fill(rect, 6.0, theme::SURFACE);
+        frame.rounded_outline_alpha(rect, 6.0, 1.0, theme::BORDER, 1.0);
+        frame.clip(rect);
+        for (i, line) in tooltip.lines.iter().enumerate() {
+            let top = y + 4.0 + i as f32 * 18.0;
+            frame.text_layout(
+                line,
+                [x + 8.0, top, x + width - 8.0, top + 18.0],
+                theme::TEXT,
+                1.0,
+            );
+        }
+        frame.unclip();
+    }
+}

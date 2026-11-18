@@ -109,6 +109,18 @@ impl Pane<'_> {
         self.s.miller.open = None;
         self.load_requested(ctx, path, false);
     }
+    pub(crate) fn open_sidebar_drive(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
+        self.request_folder(ctx, path, None);
+        if self.in_miller() {
+            self.s
+                .views
+                .miller
+                .focus_column(0, &mut self.s.model, false);
+        }
+        let cues = ctx.ui.input.keyboard_cues;
+        ctx.ui.input.focus(&ctx.ui.tree, Some(ctx.ui.content), cues);
+        ctx.changed(true);
+    }
     pub(crate) fn history_step(&mut self, ctx: &mut PaneContext<'_>, kind: NavigationKind) {
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);

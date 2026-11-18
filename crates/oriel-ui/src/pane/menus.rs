@@ -7,6 +7,7 @@
 //! `+38` = close the open app menu (Dev hook); timer 21 = idle ShellNew scan.
 use super::*;
 use crate::pane::context_menu::{self as cm, Cmd, Node};
+use oriel_shell::home::DriveInfo;
 use oriel_shell::{
     context_menu::{Action, Event, Outcome, Request, ShellMenus, Target as ShellTarget, Terminal},
     shellnew::{Entry, ShellNewService, Template},
@@ -518,28 +519,53 @@ impl Pane<'_> {
         let card = self.s.home_page.cards.get(index)?;
         let strings = self.s.model.strings;
         let path = card.path.clone();
-        let (nodes, origin, kind) = match card.drive() {
-            Some(d) => {
-                let cloud = card.section() == home_page::SectionKind::Cloud;
-                let capacity = (d.kind != DriveKind::Other && d.total.unwrap_or(0) > 0)
-                    .then(|| home_page::size_text(d, strings))
-                    .flatten();
-                (
-                    cm::drive_menu(strings, d.kind, cloud, capacity),
-                    Origin::Drive {
-                        path,
-                        letter: d.letter,
-                    },
-                    "drive",
-                )
-            }
-            None => (
+        Some(match card.drive() {
+            Some(d) => self.drive_popup_for(
+                d,
+                path,
+                at,
+                card.section() == home_page::SectionKind::Cloud,
+                keyboard,
+            ),
+            None => self.popup(
                 cm::favorite_menu(strings),
+                at,
                 Origin::Favorite { path },
                 "favorite",
+                keyboard,
             ),
-        };
-        Some(self.popup(nodes, at, origin, kind, keyboard))
+        })
+    }
+    pub(crate) fn drive_popup(
+        &self,
+        _ctx: &PaneContext<'_>,
+        drive: &DriveInfo,
+        at: [i32; 2],
+    ) -> Popup {
+        self.drive_popup_for(drive, drive.root.clone(), at, false, false)
+    }
+    fn drive_popup_for(
+        &self,
+        drive: &DriveInfo,
+        path: PathBuf,
+        at: [i32; 2],
+        cloud: bool,
+        keyboard: bool,
+    ) -> Popup {
+        let strings = self.s.model.strings;
+        let capacity = (drive.kind != DriveKind::Other && drive.total.unwrap_or(0) > 0)
+            .then(|| home_page::size_text(drive, strings))
+            .flatten();
+        self.popup(
+            cm::drive_menu(strings, drive.kind, cloud, capacity),
+            at,
+            Origin::Drive {
+                path,
+                letter: drive.letter,
+            },
+            "drive",
+            keyboard,
+        )
     }
     /// Recycle Bin menu (04 §回收站 右键菜单) at a physical client point (None =
     /// keyboard: the current selection).

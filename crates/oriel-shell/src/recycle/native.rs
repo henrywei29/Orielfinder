@@ -372,16 +372,7 @@ impl BinBackend for NativeBin {
         }
     }
     fn totals(&mut self) -> Result<BinTotals, BinError> {
-        let mut info = SHQUERYRBINFO {
-            cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: initialized size-tagged output. Read-only aggregate query.
-        unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.map_err(failed)?;
-        Ok(BinTotals {
-            bytes: info.i64Size.max(0) as u64,
-            items: info.i64NumItems.max(0) as u64,
-        })
+        query_totals()
     }
     fn properties(&mut self, id: &BinItemId, owner: isize) -> Result<(), BinError> {
         let item = self.resolve(id)?;
@@ -405,6 +396,20 @@ impl BinBackend for NativeBin {
 }
 
 type CallbackResults = Arc<Mutex<HashMap<BinItemId, Result<Option<PathBuf>, BinError>>>>;
+
+/// Read aggregate size and count across all drives. Call on a worker thread.
+pub fn query_totals() -> Result<BinTotals, BinError> {
+    let mut info = SHQUERYRBINFO {
+        cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: initialized size-tagged output. Read-only aggregate query.
+    unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.map_err(failed)?;
+    Ok(BinTotals {
+        bytes: info.i64Size.max(0) as u64,
+        items: info.i64NumItems.max(0) as u64,
+    })
+}
 #[implement(IFileOperationProgressSink)]
 struct Progress {
     results: CallbackResults,

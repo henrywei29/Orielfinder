@@ -3,6 +3,7 @@ use crate::{
     command::{Command, KeyChord, Keymap, Scope},
     input::Input,
     layout::{self, Axis, Layout, Rects, Size},
+    sidebar::{DEFAULT_WIDTH, SPLITTER},
     theme,
     tree::{Element, ElementId, Kind, Tree},
 };
@@ -13,6 +14,9 @@ pub struct Demo {
     pub tree: Tree,
     pub rects: Rects,
     pub input: Input,
+    pub sidebar: ElementId,
+    pub splitter: ElementId,
+    pub toolbar: ElementId,
     pub path: ElementId,
     pub back: ElementId,
     pub forward: ElementId,
@@ -41,11 +45,28 @@ impl Demo {
             // Allocation exhaustion degrades to the valid root, never panics in a callback.
             tree.insert(Some(parent), e).unwrap_or(tree.root())
         }
-        let mut tree = Tree::new(Element::new(Kind::Container));
+        let mut shell = Element::new(Kind::Container);
+        shell.layout.axis = Axis::Horizontal;
+        let mut tree = Tree::new(shell);
         let root = tree.root();
+        let mut column = |width| {
+            insert(
+                &mut tree,
+                root,
+                Kind::Container,
+                Layout {
+                    width,
+                    ..Layout::default()
+                },
+                "",
+            )
+        };
+        let sidebar = column(Size::Fixed(DEFAULT_WIDTH));
+        let splitter = column(Size::Fixed(SPLITTER));
+        let main = column(Size::Fill);
         insert(
             &mut tree,
-            root,
+            main,
             Kind::Container,
             Layout {
                 height: Size::Fixed(40.0),
@@ -55,7 +76,7 @@ impl Demo {
         );
         let toolbar = insert(
             &mut tree,
-            root,
+            main,
             Kind::Container,
             Layout {
                 height: Size::Fixed(52.0),
@@ -125,16 +146,10 @@ impl Demo {
             },
             "",
         );
-        let content = insert(
-            &mut tree,
-            root,
-            Kind::Placeholder,
-            Layout::default(),
-            "OrielFolder Dev",
-        );
+        let content = insert(&mut tree, main, Kind::Placeholder, Layout::default(), "");
         let status = insert(
             &mut tree,
-            root,
+            main,
             Kind::Container,
             Layout {
                 height: Size::Fixed(crate::details::status::HEIGHT_DIP),
@@ -217,6 +232,9 @@ impl Demo {
             rects: layout::layout(&tree, size, dpi),
             tree,
             input: Input::default(),
+            sidebar,
+            splitter,
+            toolbar,
             path,
             back,
             forward,
@@ -230,6 +248,17 @@ impl Demo {
         };
         demo.input.focus(&demo.tree, Some(content), false);
         demo
+    }
+    pub fn set_sidebar(&mut self, width: Option<f32>) {
+        if let Some(sidebar) = self.tree.get_mut(self.sidebar) {
+            sidebar.visible = width.is_some();
+            if let Some(width) = width {
+                sidebar.layout.width = Size::Fixed(width);
+            }
+        }
+        if let Some(splitter) = self.tree.get_mut(self.splitter) {
+            splitter.visible = width.is_some();
+        }
     }
     pub fn resize(&mut self, size: (i32, i32), dpi: u32) {
         self.dpi = dpi;

@@ -30,6 +30,7 @@ mod recycle;
 pub(crate) mod registry;
 mod rename;
 mod render;
+mod sidebar;
 mod startup;
 mod state;
 mod tab_strip;
@@ -70,7 +71,7 @@ use oriel_render::{
     adapter_luid, spawn_gpu_init, DrawError, Frame, Gfx, GpuReceiver, TextEngine, WM_APP_GPU,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io,
     os::windows::ffi::OsStrExt,
     rc::Rc,
@@ -120,6 +121,7 @@ struct App {
     /// Services, pane arena and tabs (M5.1).
     win: WindowState,
     tabs: tabs::Controller,
+    sidebar: sidebar::SidebarState,
     text: Option<TextEngine>,
     edit: Option<edit::EditHost>,
     /// Filter bar EDIT (03 §3.4), created on first use.
@@ -162,7 +164,10 @@ struct App {
 }
 thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
 // Separate from APP: NC hit tests can arrive while a pane/menu borrows it.
-thread_local! { static TAB_CLIENT: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) }; }
+thread_local! {
+    static TAB_CLIENT: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+    static SHELL_LEFT: Cell<i32> = const { Cell::new(0) };
+}
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
         cell.try_borrow_mut()
@@ -287,13 +292,28 @@ fn paint_caption(
     }
 }
 
-fn geometry(hwnd: HWND) -> CaptionGeometry {
+fn client_size(hwnd: HWND) -> (i32, i32) {
     let mut rc = RECT::default();
     // SAFETY: called only for our UI-owned window, output points to a stack RECT.
     unsafe {
         let _ = GetClientRect(hwnd, &mut rc);
-        caption_geometry(rc.right, rc.bottom, GetDpiForWindow(hwnd))
     }
+    (rc.right, rc.bottom)
+}
+fn geometry(hwnd: HWND) -> CaptionGeometry {
+    let (width, height) = client_size(hwnd);
+    // SAFETY: read DPI for the live UI-owned window.
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    caption_geometry(width, height, dpi, SHELL_LEFT.get())
+}
+fn update_shell_geometry(
+    (width, height): (i32, i32),
+    dpi: u32,
+    sidebar: Option<f32>,
+) -> CaptionGeometry {
+    let left = crate::sidebar::ShellColumns::compute(width, height, dpi, sidebar).main_left_px;
+    SHELL_LEFT.set(left);
+    caption_geometry(width, height, dpi, left)
 }
 fn invalidate(hwnd: HWND) {
     // SAFETY: only schedules painting for our window; no retained pointers.
@@ -406,6 +426,9 @@ fn system_menu(hwnd: HWND, point: POINT) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) = sidebar::message(hwnd, msg, wp, lp) {
+        return result;
+    }
     if let Some(result) = tab_strip::message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -538,7 +561,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             // After the first frame too: the OLE drop target (M4.6).
             drag::register(hwnd);
-            with_app(|a| changed(a, true));
+            with_app(|a| {
+                a.start_sidebar_services();
+                changed(a, true);
+            });
             return LRESULT(0);
         }
         shell::WM_SHELL => {
@@ -739,8 +765,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_SIZE => {
             if wp.0 as u32 != SIZE_MINIMIZED {
                 with_app(|a| {
-                    a.geometry = geometry(hwnd);
-                    relayout(a);
+                    a.relayout_shell(client_size(hwnd));
                     if a.geometry.width > 0 && a.geometry.height > 0 && !a.render_suspended {
                         if let Err(e) =
                             a.g.resize(a.geometry.width as u32, a.geometry.height as u32)
@@ -755,8 +780,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         }
                     }
                 });
-                update_edit_layout();
-                batch::sync();
+                sidebar::sync_shell_hosts();
             }
             return LRESULT(0);
         }
@@ -766,6 +790,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let suggested = unsafe { *(lp.0 as *const RECT) };
             with_app(|a| {
                 a.g.set_dpi((wp.0 & 0xFFFF) as u32);
+                a.geometry = update_shell_geometry(
+                    a.client_dimensions(),
+                    a.g.dpi() as u32,
+                    a.sidebar.width(),
+                );
                 a.dirty = true;
             });
             // SAFETY: suggested bounds supplied by Windows for our live window.
@@ -781,12 +810,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 );
             }
             with_app(|a| {
-                a.geometry = geometry(hwnd);
-                relayout(a);
+                a.relayout_shell(client_size(hwnd));
                 a.schedule_monitor(false);
             });
-            update_edit_layout();
-            batch::sync();
+            sidebar::sync_shell_hosts();
             invalidate(hwnd);
             return LRESULT(0);
         }
@@ -812,7 +839,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_ACTIVATE => {
             if wp.0 & 0xFFFF != WA_INACTIVE as usize {
-                with_app(|a| hub::activated(a.no));
+                with_app(|a| {
+                    hub::activated(a.no);
+                    a.request_sidebar_totals();
+                });
             }
         }
         WM_DISPLAYCHANGE => {
@@ -924,7 +954,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_DESTROY => {
             with_app(|a| {
                 a.closing = true;
-                a.window_slot.store(0, Ordering::Release);
+                a.sidebar.close(&a.window_slot);
                 hub::closed(a.no);
                 a.drag_window_closing();
             });

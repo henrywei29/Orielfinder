@@ -2,7 +2,7 @@ use oriel_ui::geometry::{caption_geometry, hit_test, Hit, Rect};
 
 #[test]
 fn caption_scales_with_dpi_and_stays_anchored_right() {
-    let g = caption_geometry(1200, 800, 144);
+    let g = caption_geometry(1200, 800, 144, 0);
     assert_eq!(g.caption, Rect::new(0, 0, 1200, 60));
     assert_eq!(g.buttons[0], Rect::new(993, 0, 1062, 60));
     assert_eq!(g.buttons[1], Rect::new(1062, 0, 1131, 60));
@@ -11,7 +11,7 @@ fn caption_scales_with_dpi_and_stays_anchored_right() {
 
 #[test]
 fn hit_test_classifies_caption_buttons_content_and_resize_edges() {
-    let g = caption_geometry(1000, 700, 96);
+    let g = caption_geometry(1000, 700, 96, 0);
     for (point, expected) in [
         ((100, 20), Hit::Caption),
         ((870, 20), Hit::Minimize),
@@ -43,7 +43,7 @@ fn hit_test_classifies_caption_buttons_content_and_resize_edges() {
 fn tiny_windows_and_fractional_dpi_have_bounded_nonoverlapping_buttons() {
     for dpi in [0, 96, 120, 144, 192, 240] {
         for width in [0, 1, 60, 137, 1000] {
-            let g = caption_geometry(width, 10, dpi);
+            let g = caption_geometry(width, 10, dpi, 0);
             let mut right = 0;
             for r in g.buttons {
                 assert!(r.left >= right && r.right >= r.left && r.right <= width);
@@ -53,5 +53,30 @@ fn tiny_windows_and_fractional_dpi_have_bounded_nonoverlapping_buttons() {
             assert_eq!(right, width);
             assert_eq!(hit_test(&g, width, 0, false, &[]), Hit::Outside);
         }
+    }
+}
+
+#[test]
+fn sidebar_top_is_client_and_resize_and_snap_keep_priority() {
+    for dpi in [96, 144, 192] {
+        let left = 206 * dpi as i32 / 96;
+        let g = caption_geometry(1200, 800, dpi, left);
+        let full = caption_geometry(1200, 800, dpi, 0);
+        assert_eq!(g.caption.left, left);
+        assert_eq!(g.buttons, full.buttons);
+        assert_eq!((g.border, g.corner), (full.border, full.corner));
+        let y = g.caption.bottom / 2;
+        for maximized in [false, true] {
+            assert_eq!(hit_test(&g, left - 1, y, maximized, &[]), Hit::Client);
+            assert_eq!(hit_test(&g, left, y, maximized, &[]), Hit::Caption);
+            assert_eq!(
+                hit_test(&g, g.buttons[1].left, 0, maximized, &[]),
+                Hit::Maximize
+            );
+        }
+        assert_eq!(hit_test(&g, 1, y, false, &[]), Hit::Left);
+        assert_eq!(hit_test(&g, 1, y, true, &[]), Hit::Client);
+        assert_eq!(hit_test(&g, 1, 1, false, &[]), Hit::TopLeft);
+        assert_eq!(hit_test(&g, left - 1, 1, false, &[]), Hit::Top);
     }
 }

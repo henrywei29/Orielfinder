@@ -19,8 +19,8 @@
 | M5.2 tabs | done in child "M5.2 标签页" (Codex wrote, child reviewed + 2 fixes); hub check.ps1 ×2 green 608 / 1, 0 warnings; perf = M5.1; `m5.2-notes.md`; manual check passed (user: "检查通过，提交"); **committed** |
 | M5.3 multi-window + hub + forwarding | done in child "M5.3 多窗口" (Claude wrote, no Codex); hub check.ps1 x2 green 634 / 1, 0 warnings; window_new 41 ms, +1 window +22..25 MB, 2nd process 39 ms; `m5.3-notes.md`; manual check passed (user: "检查通过，提交"); **committed** |
 | M5.4 tear-off / dock | done in child "M5.4 拖出与停靠" (Claude wrote); user manual check passed in the child ("都验证了"); hub check.ps1 x2 green 649 / 1, 0 warnings; tab_tearoff median 39 ms, follow lag ~2-3 ms; `m5.4-notes.md`; **committed** (user: "提交并继续") |
-| M5.5 sidebar | child "M5.5 侧边栏" starting |
-| M5.6 command bar + F11 | pending |
+| M5.5 sidebar | done in child "M5.5 侧边栏" (Codex wrote, child reviewed + 2 small changes); hub check.ps1 x2 green 659 / 1, 0 warnings; perf = M5.4 (scroll p99 +0.13 ms); `m5.5-notes.md`; manual check passed (user: "检查通过，提交"); **committed** |
+| M5.6 command bar + F11 | child "M5.6 命令栏" starting |
 | M5.7 classic dual pane + routing | pending |
 | M5.8 multi-pane tiled / floating + 05 #16 | pending |
 | M5.9 session, named workspaces, tray, jump list, autostart | pending |
@@ -51,3 +51,5 @@
 - 2026-11-17 M5 主区: clarified — `b0afe2e` was committed by the M5.3 child itself after the user typed "提交 M5.3" in that child session (the hub did not commit).
 - 2026-11-18 M5 主区: M5.4 reviewed (source keeps capture, follower moves itself via coalesced WM_FOLLOW; torn tab detached until drag ends). Hub check.ps1 x2 (`build/m54-target`): 649 / 1, 0 warnings. Wrote `m5.5-brief.md` (children may commit their own step files only when the user tells them directly). Asking for M5.4 commit approval.
 - 2026-11-18 M5 主区: user "提交并继续" -> M5.4 committed by explicit path; starting child "M5.5 侧边栏".
+- 2026-11-18 M5 主区: M5.5 reviewed; hub check.ps1 x2 (`build/m55-target`): 659 / 1, 0 warnings (child's run 1 had one `live_refresh` F5 timeout on a fresh exe; both hub runs clean — watch it). Wrote `m5.6-brief.md` (F11 per spec: caption buttons hidden, sidebar/tabs stay). Asking user: manual check + commit.
+- 2026-11-18 M5 主区: user "检查通过，提交" -> M5.5 committed by explicit path; starting child "M5.6 命令栏".

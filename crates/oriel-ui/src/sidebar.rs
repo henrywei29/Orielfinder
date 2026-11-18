@@ -1,0 +1,222 @@
+//! Sidebar layout and event rules in window DIPs, with no HWND dependencies.
+
+use crate::geometry::Rect;
+use oriel_ops::jobs::JobSpec;
+use std::path::PathBuf;
+
+pub const DEFAULT_WIDTH: f32 = 200.0;
+pub const MIN_WIDTH: f32 = 150.0;
+pub const MAX_WIDTH: f32 = 400.0;
+pub const SPLITTER: f32 = 6.0;
+pub const DEBOUNCE_MS: u64 = 1000;
+
+pub fn clamp_width(width: f64) -> f32 {
+    if width.is_finite() {
+        width.clamp(f64::from(MIN_WIDTH), f64::from(MAX_WIDTH)) as f32
+    } else {
+        DEFAULT_WIDTH
+    }
+}
+
+pub struct ShellColumns {
+    pub sidebar: Rect,
+    pub splitter: Rect,
+    pub main_left_px: i32,
+}
+
+impl ShellColumns {
+    pub fn compute(_client_w_px: i32, client_h_px: i32, dpi: u32, sidebar: Option<f32>) -> Self {
+        let empty = Rect::new(0, 0, 0, 0);
+        let Some(width) = sidebar else {
+            return Self {
+                sidebar: empty,
+                splitter: empty,
+                main_left_px: 0,
+            };
+        };
+        // Like layout.rs, fixed columns retain their size even in a narrow client.
+        let scale = dpi.max(96) as f32 / 96.0;
+        let edge = (width * scale).round() as i32;
+        let main_left_px = ((width + SPLITTER) * scale).round() as i32;
+        let height = client_h_px.max(0);
+        Self {
+            sidebar: Rect::new(0, 0, edge, height),
+            splitter: Rect::new(edge, 0, main_left_px, height),
+            main_left_px,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Show {
+    pub home: bool,
+    pub drives: bool,
+    pub bin: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideHit {
+    Home,
+    GroupToggle,
+    Drive(usize),
+    Bin,
+    Log,
+    Workspace,
+}
+
+impl SideHit {
+    pub fn enabled(self) -> bool {
+        self != Self::Workspace
+    }
+}
+
+pub struct SidebarLayout {
+    pub viewport: [f32; 4],
+    pub header_line: Option<f32>,
+    pub group_line: Option<f32>,
+    pub bottom_line: f32,
+    pub scroll: f32,
+    pub max_scroll: f32,
+    drive_rows: usize,
+    show: Show,
+}
+
+impl SidebarLayout {
+    pub fn compute(
+        width: f32,
+        height: f32,
+        scroll: f32,
+        expanded: bool,
+        show: Show,
+        drive_count: usize,
+    ) -> Self {
+        let drive_rows = if expanded && show.drives {
+            drive_count
+        } else {
+            0
+        };
+        let drives_height = if show.drives {
+            24.0 + drive_rows as f32 * 26.0
+        } else {
+            0.0
+        };
+        let bin_height = if show.bin { 36.0 } else { 0.0 };
+        let separator = if show.bin && show.drives { 25.0 } else { 0.0 };
+        let top: f32 = if show.home { 49.0 } else { 0.0 };
+        let bottom_line = (height - 33.0).max(0.0);
+        let bottom = bottom_line.max(top);
+        let max_scroll = (drives_height + separator + bin_height - (bottom - top)).max(0.0);
+        let scroll = scroll.clamp(0.0, max_scroll);
+        Self {
+            viewport: [0.0, top, width, bottom],
+            header_line: show.home.then_some(48.0),
+            group_line: (separator > 0.0).then_some(top - scroll + drives_height + 12.0),
+            bottom_line,
+            scroll,
+            max_scroll,
+            drive_rows,
+            show,
+        }
+    }
+
+    pub fn rect(&self, item: SideHit) -> Option<[f32; 4]> {
+        use SideHit::*;
+        let top = self.viewport[1] - self.scroll;
+        let row = |y, h| [4.0, y, self.viewport[2] - 4.0, y + h];
+        let button = |x| [x, self.bottom_line + 5.0, x + 28.0, self.bottom_line + 29.0];
+        match item {
+            Home if self.show.home => Some(row(12.0, 28.0)),
+            GroupToggle if self.show.drives => Some(row(top, 24.0)),
+            Drive(i) if i < self.drive_rows => Some(row(top + 24.0 + i as f32 * 26.0, 26.0)),
+            Bin if self.show.bin => Some(row(self.group_line.map_or(top, |y| y + 13.0), 36.0)),
+            Log => Some(button(8.0)),
+            Workspace => Some(button(40.0)),
+            _ => None,
+        }
+    }
+
+    pub fn visible_rect(&self, item: SideHit) -> Option<[f32; 4]> {
+        let mut rect = self.rect(item)?;
+        if matches!(
+            item,
+            SideHit::GroupToggle | SideHit::Drive(_) | SideHit::Bin
+        ) {
+            rect[1] = rect[1].max(self.viewport[1]);
+            rect[3] = rect[3].min(self.viewport[3]);
+        } else if item == SideHit::Home {
+            rect[3] = rect[3].min(self.bottom_line);
+        }
+        (rect[3] > rect[1]).then_some(rect)
+    }
+
+    pub fn hit(&self, x: f32, y: f32) -> Option<SideHit> {
+        use SideHit::*;
+        let drive = ((y - (self.viewport[1] - self.scroll + 24.0)) / 26.0).floor() as usize;
+        [Home, GroupToggle, Drive(drive), Bin, Log, Workspace]
+            .into_iter()
+            .find(|&item| {
+                self.visible_rect(item)
+                    .is_some_and(|[l, t, r, b]| x >= l && x < r && y >= t && y < b)
+            })
+    }
+}
+
+pub fn keep_scroll(old_scroll: f32, new_layout: &SidebarLayout) -> f32 {
+    old_scroll.clamp(0.0, new_layout.max_scroll)
+}
+
+#[derive(Default)]
+pub struct Debounce(Option<u64>);
+
+impl Debounce {
+    pub fn signal(&mut self, now: u64) -> u64 {
+        let due = now.saturating_add(DEBOUNCE_MS);
+        self.0 = Some(due);
+        due
+    }
+
+    pub fn fire(&mut self, now: u64) -> bool {
+        self.0.is_some_and(|due| now >= due) && self.fire_timer()
+    }
+
+    /// The window timer is itself the clock and can arrive a tick before Instant is due.
+    pub fn fire_timer(&mut self) -> bool {
+        self.0.take().is_some()
+    }
+}
+
+pub struct DriveMask(u32);
+
+impl DriveMask {
+    pub fn new(mask: u32) -> Self {
+        Self(mask)
+    }
+
+    pub fn changed(&mut self, mask: u32) -> bool {
+        std::mem::replace(&mut self.0, mask) != mask
+    }
+}
+
+pub fn badge_text(items: Option<u64>) -> Option<String> {
+    items
+        .filter(|&count| count > 0)
+        .map(|count| count.to_string())
+}
+
+pub fn bin_glyph(_items: Option<u64>) -> u16 {
+    0xE74D
+}
+
+pub fn bin_full(items: Option<u64>) -> bool {
+    items.is_some_and(|count| count > 0)
+}
+
+pub fn bin_drop_spec(paths: Vec<PathBuf>) -> Option<JobSpec> {
+    (!paths.is_empty()).then_some(JobSpec::Delete {
+        paths,
+        recycle: true,
+    })
+}
+
+#[cfg(test)]
+mod tests;

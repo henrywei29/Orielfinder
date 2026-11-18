@@ -5,6 +5,7 @@
 //! for drops on our own window, calls our drop target).
 use super::*;
 use crate::pane::drag::{TIMER_DRAG_SCROLL, TIMER_SPRING, WM_DROP_RUN};
+use oriel_shell::clipboard::DROPEFFECT_MOVE;
 use oriel_shell::dragdrop::{self as dnd, DropHandler, Feedback, Keys, Registration};
 use std::path::PathBuf;
 
@@ -32,6 +33,14 @@ impl DropHandler for Handler {
     fn enter(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
         let p = self.client(point);
         with_app(|a| {
+            if let Some(bin) = a.sidebar_drop_hit(p) {
+                a.with_pane(|pane, ctx| {
+                    pane.begin_drop_session(ctx, paths, allowed);
+                    pane.drag_outside_pane(ctx);
+                });
+                return sidebar_feedback(a, bin && !paths.is_empty(), allowed);
+            }
+            a.sidebar_drop_hot(false);
             let feedback = a.with_pane(|pane, ctx| pane.drag_enter(ctx, paths, p, keys, allowed));
             if strip_hover(a, p) {
                 strip_refused()
@@ -44,6 +53,11 @@ impl DropHandler for Handler {
     fn over(&self, point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
         let p = self.client(point);
         with_app(|a| {
+            if let Some(bin) = a.sidebar_drop_hit(p) {
+                a.with_pane(|pane, ctx| pane.drag_outside_pane(ctx));
+                return sidebar_feedback(a, bin, allowed);
+            }
+            a.sidebar_drop_hot(false);
             if strip_hover(a, p) {
                 // Clear content highlight / spring timers, retain the OLE session.
                 a.with_pane(|pane, ctx| {
@@ -59,6 +73,7 @@ impl DropHandler for Handler {
     fn leave(&self) {
         let released = platform::buttons_released();
         with_app(|a| {
+            a.sidebar_drop_hot(false);
             a.cancel_tab_hover();
             a.tabs.ole_strip = false;
             a.with_pane(|pane, ctx| pane.drag_leave(ctx, released));
@@ -69,9 +84,36 @@ impl DropHandler for Handler {
         with_app(|a| {
             a.cancel_tab_hover();
             a.tabs.ole_strip = false;
+            a.sidebar_drop_hot(false);
+            if let Some(bin) = a.sidebar_drop_hit(p) {
+                if bin && allowed & DROPEFFECT_MOVE != 0 && !a.strip_blocked() {
+                    return a.with_pane(|pane, ctx| pane.sidebar_recycle(ctx, paths));
+                }
+                a.with_pane(|pane, ctx| pane.drag_leave(ctx, false));
+                return dnd::DROPEFFECT_NONE;
+            }
             a.with_pane(|pane, ctx| pane.drop_files(ctx, paths, p, keys, allowed))
         })
         .unwrap_or(dnd::DROPEFFECT_NONE)
+    }
+}
+
+fn sidebar_feedback(a: &mut App, bin: bool, allowed: u32) -> Feedback {
+    a.tabs.ole_strip = false;
+    a.cancel_tab_hover();
+    let hot = bin && allowed & DROPEFFECT_MOVE != 0 && !a.strip_blocked();
+    a.sidebar_drop_hot(hot);
+    if hot {
+        Feedback {
+            effect: DROPEFFECT_MOVE,
+            description: dnd::Description {
+                image: dnd::Image::Move,
+                message: browse::strings().move_to_recycle_bin().into(),
+                insert: String::new(),
+            },
+        }
+    } else {
+        strip_refused()
     }
 }
 

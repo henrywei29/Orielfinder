@@ -45,7 +45,7 @@ pub enum Hit {
     BottomLeft,
     BottomRight,
 }
-pub fn caption_geometry(width: i32, height: i32, dpi: u32) -> CaptionGeometry {
+pub fn caption_geometry(width: i32, height: i32, dpi: u32, left_px: i32) -> CaptionGeometry {
     let width = width.max(0);
     let height = height.max(0);
     let scale =
@@ -57,7 +57,7 @@ pub fn caption_geometry(width: i32, height: i32, dpi: u32) -> CaptionGeometry {
         Rect::new(right - button, 0, right, title)
     });
     CaptionGeometry {
-        caption: Rect::new(0, 0, width, title),
+        caption: Rect::new(left_px.clamp(0, width), 0, width, title),
         buttons,
         width,
         height,

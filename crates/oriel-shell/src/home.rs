@@ -15,7 +15,7 @@ pub enum DriveKind {
     Network,
     Other,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DriveInfo {
     pub root: PathBuf,
     pub letter: char,
@@ -123,6 +123,7 @@ pub trait HomeBackend {
 pub type HomeFactory = Box<dyn FnOnce() -> Box<dyn HomeBackend> + Send>;
 pub struct HomeService {
     worker: LazyWorker<u64, HomeEvent>,
+    favorites: bool,
 }
 impl HomeService {
     /// No thread or Shell lookup until request(). Wake must be quick/non-panicking.
@@ -130,15 +131,32 @@ impl HomeService {
         Self::with_backend(Box::new(|| Box::new(native::NativeHome)), wake)
     }
     pub fn with_backend(factory: HomeFactory, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::with_mode(factory, wake, true)
+    }
+    /// Drive snapshots and details only, with no Quick Access apartment.
+    pub fn drives_only(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::with_mode(Box::new(|| Box::new(native::NativeHome)), wake, false)
+    }
+    fn with_mode(
+        factory: HomeFactory,
+        wake: impl Fn() + Send + Sync + 'static,
+        favorites: bool,
+    ) -> Self {
         Self {
+            favorites,
             worker: LazyWorker::new(
                 "oriel-home",
                 wake,
                 Box::new(move |rx, shared| {
-                    let apartment = crate::native::Apartment::initialize();
+                    let apartment = favorites.then(crate::native::Apartment::initialize);
                     let mut backend = factory();
                     while let Some(generation) = shared.next(&rx) {
-                        load(generation, &mut *backend, &shared, apartment.is_ok());
+                        load(
+                            generation,
+                            &mut *backend,
+                            &shared,
+                            apartment.as_ref().map(Result::is_ok),
+                        );
                     }
                     drop(backend);
                     drop(apartment);
@@ -156,7 +174,7 @@ impl HomeService {
                     .generation
                     .load(std::sync::atomic::Ordering::Acquire);
                 // Thread exhaustion degrades to empty data rather than silent waiting.
-                self.worker.shared.push(vec![
+                let mut events = vec![
                     HomeEvent::Drives {
                         generation,
                         drives: Vec::new(),
@@ -169,12 +187,15 @@ impl HomeService {
                         complete: true,
                         cloud: Vec::new(),
                     },
-                    HomeEvent::Favorites {
+                ];
+                if self.favorites {
+                    events.push(HomeEvent::Favorites {
                         generation,
                         favorites: Vec::new(),
                         source: FavoritesSource::KnownFolders,
-                    },
-                ]);
+                    });
+                }
+                self.worker.shared.push(events);
                 generation
             })
     }
@@ -199,7 +220,7 @@ fn load(
     generation: u64,
     backend: &mut dyn HomeBackend,
     shared: &Arc<Mailbox<HomeEvent>>,
-    com: bool,
+    com: Option<bool>,
 ) {
     if !shared.current(generation) {
         return;
@@ -266,6 +287,7 @@ fn load(
             cloud: Vec::new(),
         },
     );
+    let Some(com) = com else { return };
     let quick = if com {
         backend.quick_folders().map(filter_pinned)
     } else {

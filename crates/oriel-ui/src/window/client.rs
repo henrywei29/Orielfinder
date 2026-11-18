@@ -182,7 +182,7 @@ pub(super) fn keyboard_menu(hwnd: HWND) -> LRESULT {
     }
     LRESULT(0)
 }
-fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: std::time::Instant) {
+pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: std::time::Instant) {
     let (cmd, shown) = popup::track(hwnd, &popup, started);
     let crate::pane::menus::Popup {
         origin,
