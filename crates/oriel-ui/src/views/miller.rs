@@ -89,6 +89,9 @@ pub struct Miller {
     alignment: u8,
     auto_fit: bool,
     animations: bool,
+    /// Height (DIP) of the band at the bottom of the strip where a vertical
+    /// wheel notch always scrolls the strip sideways (`MillerHorizontalWheelZoneDip`).
+    wheel_zone: f32,
     entrance: Option<(usize, Instant)>,
     layouts: usize,
     watch_paths: Vec<PathBuf>,
@@ -98,6 +101,20 @@ pub struct Miller {
     outer_resize: Option<i32>,
     icon_columns: Vec<(u64, u64)>,
     thumb_columns: Vec<(u64, u64)>,
+}
+
+/// Settings key for the bottom horizontal-wheel band (UI in M9).
+pub(crate) const WHEEL_ZONE_KEY: &str = "MillerHorizontalWheelZoneDip";
+pub(crate) const WHEEL_ZONE_DEFAULT: f32 = 64.0;
+pub(crate) const WHEEL_ZONE_MAX: f32 = 240.0;
+
+/// The band height from the setting: default 64 DIP, clamped to 0–240
+/// (0 = only the horizontal scroll-bar row); non-finite values use the default.
+pub(crate) fn wheel_zone_dip(value: Option<f64>) -> f32 {
+    match value {
+        Some(v) if v.is_finite() => (v as f32).clamp(0.0, WHEEL_ZONE_MAX),
+        _ => WHEEL_ZONE_DEFAULT,
+    }
 }
 
 impl Default for Miller {
@@ -120,6 +137,7 @@ impl Default for Miller {
             alignment: 2,
             auto_fit: false,
             animations: true,
+            wheel_zone: WHEEL_ZONE_DEFAULT,
             entrance: None,
             layouts: 0,
             watch_paths: Vec::new(),
@@ -190,6 +208,7 @@ impl Miller {
         };
         self.auto_fit = settings.bool_value("autoFitColumnWidth").unwrap_or(false);
         self.animations = settings.bool_value("animationsEnabled").unwrap_or(true);
+        self.wheel_zone = wheel_zone_dip(settings.number_value(WHEEL_ZONE_KEY));
     }
 
     pub(crate) fn store(&self, settings: &mut Settings) {

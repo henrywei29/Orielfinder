@@ -1,6 +1,7 @@
 //! Window shell, pure element tree/layout/input and the minimal demo surface.
 
 pub mod command;
+pub mod command_bar;
 pub mod demo;
 pub mod details;
 pub mod geometry;

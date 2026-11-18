@@ -14,10 +14,12 @@ mod crash;
 pub use crate::pane::browse;
 pub use crash::install as install_crash_hooks;
 mod client;
+mod command_bar;
 mod diagnostics;
 mod drag;
 mod filter;
 mod forwarding;
+mod fullscreen;
 mod gpu_start;
 mod host;
 pub mod hub;
@@ -36,6 +38,7 @@ mod state;
 mod tab_strip;
 pub(crate) mod tabs;
 mod tear;
+pub(crate) mod tool;
 pub(crate) use platform::{close_pane, invalidate_pane};
 use state::WindowState;
 pub(crate) mod edit;
@@ -53,7 +56,9 @@ use forwarding::*;
 use host::*;
 pub use startup::run;
 
-use crate::geometry::{caption_geometry, hit_test, CaptionGeometry, Hit, Rect};
+use crate::geometry::{
+    caption_geometry, caption_geometry_with, hit_test, CaptionGeometry, Hit, Rect,
+};
 #[cfg(not(feature = "release"))]
 use crate::pane::TIMER_TEST_HOOK;
 use crate::pane::{nav_bench, navigate, shell, watch, TIMER_LOADING, TIMER_TOOLTIP};
@@ -113,6 +118,8 @@ struct App {
     /// The cold-start window: the only one that saves placement (and, in M5.9,
     /// the session). Secondary windows never write them (fixes 01 #1).
     primary: bool,
+    tool: Option<registry::ToolKind>,
+    tool_caption: Option<tool::Caption>,
     store: oriel_core::settings::SettingsStore,
     g: Gfx,
     diag: SharedDiagnostics,
@@ -122,6 +129,9 @@ struct App {
     win: WindowState,
     tabs: tabs::Controller,
     sidebar: sidebar::SidebarState,
+    command_bar: command_bar::CommandBarState,
+    fullscreen: crate::command_bar::FullscreenState,
+    fullscreen_placement: Option<WINDOWPLACEMENT>,
     text: Option<TextEngine>,
     edit: Option<edit::EditHost>,
     /// Filter bar EDIT (03 §3.4), created on first use.
@@ -167,6 +177,7 @@ thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
 thread_local! {
     static TAB_CLIENT: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
     static SHELL_LEFT: Cell<i32> = const { Cell::new(0) };
+    static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
 }
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
@@ -195,32 +206,57 @@ fn save_placement(hwnd: HWND) {
     if !with_app(|a| a.settings.can_save()).unwrap_or(false) {
         return;
     }
-    match placement::capture(hwnd) {
-        Ok(p) => {
-            with_app(|a| {
-                a.store_browse_settings();
-                // Only the primary window saves placement / the session; the
-                // others merge just the keys they changed (decision 1 / 5).
-                let skip: &[&str] = if a.primary {
-                    a.settings.set_placement(p);
-                    &[]
-                } else {
-                    &["placement", "lastFolder"]
-                };
-                match a.store.save_merged(&mut a.settings, skip) {
-                    Ok(()) => record(
-                        &a.diag,
-                        "settings_saved",
-                        &[("placement", if a.primary { "true" } else { "false" })],
-                    ),
-                    Err(e) => error(&a.diag, &format!("settings save: {e}")),
+    let current = if FULLSCREEN.get() {
+        None
+    } else {
+        match placement::capture(hwnd) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                with_app(|a| error(&a.diag, &format!("capture placement: {e}")));
+                return;
+            }
+        }
+    };
+    with_app(|a| {
+        if let Some(kind) = a.tool {
+            if let Some(placement) = current {
+                // A fresh snapshot has no other changes to merge from this window.
+                let mut settings = a.store.snapshot();
+                settings.set_placement_at(kind.placement_key(), placement);
+                if let Err(e) = a.store.save_merged(
+                    &mut settings,
+                    &["placement", "lastFolder", "TabsJson", "ActiveTabIndex"],
+                ) {
+                    error(&a.diag, &format!("tool placement save: {e}"));
                 }
-            });
+            }
+            return;
         }
-        Err(e) => {
-            with_app(|a| error(&a.diag, &format!("capture placement: {e}")));
+        a.store_browse_settings();
+        let placement = a
+            .fullscreen
+            .placement_for_save(current)
+            .filter(|_| a.primary);
+        let skip: &[&str] = if let Some(p) = placement {
+            a.settings.set_placement(p);
+            &[]
+        } else if a.primary {
+            &["placement"]
+        } else {
+            &["placement", "lastFolder"]
+        };
+        match a.store.save_merged(&mut a.settings, skip) {
+            Ok(()) => record(
+                &a.diag,
+                "settings_saved",
+                &[(
+                    "placement",
+                    if placement.is_some() { "true" } else { "false" },
+                )],
+            ),
+            Err(e) => error(&a.diag, &format!("settings save: {e}")),
         }
-    }
+    });
 }
 
 fn paint_caption(
@@ -246,6 +282,9 @@ fn paint_caption(
         .iter()
         .zip([Hit::Minimize, Hit::Maximize, Hit::Close])
     {
+        if rect.left >= rect.right {
+            continue;
+        }
         let hot = hover == Some(hit);
         let down = pressed == Some(hit);
         let bg = if hit == Hit::Close {
@@ -304,7 +343,7 @@ fn geometry(hwnd: HWND) -> CaptionGeometry {
     let (width, height) = client_size(hwnd);
     // SAFETY: read DPI for the live UI-owned window.
     let dpi = unsafe { GetDpiForWindow(hwnd) };
-    caption_geometry(width, height, dpi, SHELL_LEFT.get())
+    caption_geometry_with(width, height, dpi, SHELL_LEFT.get(), FULLSCREEN.get())
 }
 fn update_shell_geometry(
     (width, height): (i32, i32),
@@ -313,7 +352,7 @@ fn update_shell_geometry(
 ) -> CaptionGeometry {
     let left = crate::sidebar::ShellColumns::compute(width, height, dpi, sidebar).main_left_px;
     SHELL_LEFT.set(left);
-    caption_geometry(width, height, dpi, left)
+    caption_geometry_with(width, height, dpi, left, FULLSCREEN.get())
 }
 fn invalidate(hwnd: HWND) {
     // SAFETY: only schedules painting for our window; no retained pointers.
@@ -365,12 +404,14 @@ fn screen_point(lp: LPARAM) -> POINT {
 }
 
 fn nc_hit(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let def = default_proc(hwnd, WM_NCHITTEST, wp, lp);
-    if matches!(
-        def.0 as u32,
-        HTLEFT | HTRIGHT | HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT
-    ) {
-        return def;
+    if !FULLSCREEN.get() {
+        let def = default_proc(hwnd, WM_NCHITTEST, wp, lp);
+        if matches!(
+            def.0 as u32,
+            HTLEFT | HTRIGHT | HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT
+        ) {
+            return def;
+        }
     }
     let mut pt = screen_point(lp);
     // SAFETY: coordinate conversion for this window, stack point. No state borrow.
@@ -426,23 +467,57 @@ fn system_menu(hwnd: HWND, point: POINT) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if let Some(result) = sidebar::message(hwnd, msg, wp, lp) {
-        return result;
-    }
-    if let Some(result) = tab_strip::message(hwnd, msg, wp, lp) {
-        return result;
-    }
-    if let Some(result) = tear::message(hwnd, msg, wp, lp) {
-        return result;
-    }
-    if msg >= 0xc000 {
-        if let Some(reply) = listary_reply(msg) {
-            return reply;
+    if !tool::TOOL_THREAD.get() {
+        if let Some(result) = sidebar::message(hwnd, msg, wp, lp) {
+            return result;
+        }
+        if let Some(result) = tab_strip::message(hwnd, msg, wp, lp) {
+            return result;
+        }
+        if let Some(result) = tear::message(hwnd, msg, wp, lp) {
+            return result;
+        }
+        if let Some(result) = command_bar::message(hwnd, msg, wp, lp) {
+            return result;
+        }
+        if msg >= 0xc000 {
+            if let Some(reply) = listary_reply(msg) {
+                return reply;
+            }
         }
     }
     match msg {
+        tool::WM_OPEN_ACTION_LOG => {
+            if with_app(|a| a.tool.is_none() && !a.closing).unwrap_or(false) {
+                hub::open_tool(registry::ToolKind::ActionLog, hwnd);
+            }
+            return LRESULT(0);
+        }
+        tool::WM_TOOL_ACTIVATE => {
+            tool::activate(hwnd);
+            return LRESULT(0);
+        }
+        tool::WM_ACTION_LOG_CHANGED if tool::TOOL_THREAD.get() => {
+            let delivered = with_app(|a| {
+                if a.tool == Some(registry::ToolKind::ActionLog) && !a.closing {
+                    a.with_pane(|p, ctx| {
+                        if wp.0 == tool::LOG_CLEAR_WRITTEN {
+                            p.action_log_clear_written(ctx);
+                        } else {
+                            p.reload_action_log(ctx);
+                        }
+                    });
+                }
+            });
+            if delivered.is_none() {
+                let _ = platform::post_with(hwnd, msg, wp.0);
+            }
+            return LRESULT(0);
+        }
         WM_FORWARD => {
-            drain_forwarded(hwnd);
+            if !tool::TOOL_THREAD.get() {
+                drain_forwarded(hwnd);
+            }
             return LRESULT(0);
         }
         // Dev test hook (M2 integration tests): a version-1 path sent straight to
@@ -461,6 +536,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_NCCALCSIZE if wp.0 != 0 => {
+            if FULLSCREEN.get() {
+                return LRESULT(0);
+            }
             // SAFETY: Win32 supplies a live NCCALCSIZE_PARAMS pointer for wParam!=0.
             unsafe {
                 let params = lp.0 as *mut NCCALCSIZE_PARAMS;
@@ -485,7 +563,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTCAPTION => {
-            toggle_maximize(hwnd);
+            if !FULLSCREEN.get() {
+                toggle_maximize(hwnd);
+            }
+            return LRESULT(0);
+        }
+        WM_SYSCOMMAND
+            if FULLSCREEN.get()
+                && matches!(wp.0 as u32 & 0xfff0, SC_SIZE | SC_MOVE | SC_MAXIMIZE) =>
+        {
             return LRESULT(0);
         }
         WM_NCMOUSEMOVE | WM_NCMOUSELEAVE => {
@@ -541,6 +627,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CANCELMODE => {
             with_app(|a| {
+                a.cancel_bar_press();
                 a.ui.input.cancel_press();
                 a.pressed = None;
                 a.hover = None;
@@ -550,6 +637,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_CREATE_EDIT => {
+            if with_app(|a| a.tool.is_some()).unwrap_or(false) {
+                return LRESULT(0);
+            }
             create_edit();
             // After the first frame: another program's clipboard write clears our
             // cut state (`WM_CLIPBOARDUPDATE`, M4.3). Removed with the window.
@@ -563,6 +653,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             drag::register(hwnd);
             with_app(|a| {
                 a.start_sidebar_services();
+                a.prepare_command_bar();
+                a.sync_toolbar_state();
                 changed(a, true);
             });
             return LRESULT(0);
@@ -606,7 +698,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         batch::WM_BATCH_SIBLINGS => return batch::names(),
         rename::WM_RENAME_KEY => return rename::key(wp, lp),
         rename::WM_RENAME_DONE => return rename::done(wp),
-        rename::WM_ACTION_LOG => return rename::action_log(),
+        rename::WM_ACTION_LOG => return rename::action_log(hwnd),
         crate::pane::edit_ops::WM_CLIPBOARD_DONE => {
             with_app(|a| a.with_pane(|p, ctx| p.poll_clipboard(ctx)));
             return LRESULT(0);
@@ -652,6 +744,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         #[cfg(not(feature = "release"))]
         WM_TIMER if wp.0 == crate::pane::ops::TIMER_TEST_OPS => {
             with_app(|a| a.with_pane(|p, ctx| p.test_ops_tick(ctx)));
+            command_bar::run_pending_test(hwnd);
             return LRESULT(0);
         }
         crate::pane::home_view::WM_HOME => {
@@ -727,7 +820,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_SETCURSOR if client::miller_cursor(hwnd, lp) => return LRESULT(1),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => return client::pointer_down(hwnd, msg, wp, lp),
         WM_LBUTTONUP => return client::pointer_up(hwnd, lp),
-        WM_RBUTTONUP => return client::right_up(hwnd, msg, wp, lp),
+        WM_RBUTTONUP if !tool::TOOL_THREAD.get() => return client::right_up(hwnd, msg, wp, lp),
         WM_CAPTURECHANGED => return client::capture_changed(),
         WM_SETFOCUS => {
             set_active(true);
@@ -738,6 +831,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             set_active(false);
             return LRESULT(0);
         }
+        WM_CHAR if tool::TOOL_THREAD.get() => return LRESULT(0),
         WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_CHAR
             if with_app(|a| a.with_pane(|p, ctx| p.list_character(ctx, wp.0))).unwrap_or(false) =>
@@ -745,7 +839,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0)
         }
         // Apps key / Shift+F10 (DefWindowProc turns them into lParam == -1).
-        WM_CONTEXTMENU if lp.0 == -1 && client::content_focused() => {
+        WM_CONTEXTMENU if lp.0 == -1 && !tool::TOOL_THREAD.get() && client::content_focused() => {
             return client::keyboard_menu(hwnd)
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
@@ -788,6 +882,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // SAFETY: Win32 supplies a suggested RECT valid for this callback; copy
             // before SetWindowPos can re-enter. State borrow is released first.
             let suggested = unsafe { *(lp.0 as *const RECT) };
+            let suggested = if FULLSCREEN.get() {
+                // SAFETY: this stack rect identifies the monitor for the new DPI.
+                let monitor = unsafe { MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST) };
+                placement::work(monitor).rcMonitor
+            } else {
+                suggested
+            };
             with_app(|a| {
                 a.g.set_dpi((wp.0 & 0xFFFF) as u32);
                 a.geometry = update_shell_geometry(
@@ -956,7 +1057,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 a.closing = true;
                 a.sidebar.close(&a.window_slot);
                 hub::closed(a.no);
-                a.drag_window_closing();
+                if let Some(kind) = a.tool {
+                    record(
+                        &a.diag,
+                        "tool_window_closed",
+                        &[("kind", kind.diagnostic_name())],
+                    );
+                } else {
+                    a.drag_window_closing();
+                }
             });
             // RevokeDragDrop + release of the drop target (before OleUninitialize).
             drag::revoke();

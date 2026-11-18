@@ -108,6 +108,7 @@ impl App {
         self.deliver_outbox();
         self.deliver_tab_requests();
         self.deliver_bin_changed();
+        self.sync_toolbar_state();
         result
     }
     /// Runs `f` on pane `id`; `None` (nothing runs) when that pane is gone.
@@ -120,6 +121,7 @@ impl App {
         self.deliver_outbox();
         self.deliver_tab_requests();
         self.deliver_bin_changed();
+        self.sync_toolbar_state();
         result
     }
     /// A pane-owned worker's wake: `WPARAM` names the pane; dropped when gone.
@@ -139,6 +141,7 @@ impl App {
         self.deliver_outbox();
         self.deliver_tab_requests();
         self.deliver_bin_changed();
+        self.sync_toolbar_state();
     }
     fn deliver_bin_changed(&mut self) {
         if std::mem::take(&mut self.win.services.bin_changed) {

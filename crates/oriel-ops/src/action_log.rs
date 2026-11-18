@@ -67,7 +67,8 @@ enum Command {
     Clear,
     Request(usize),
 }
-type Wake = Arc<Mutex<Box<dyn Fn() + Send>>>;
+type Hook = Box<dyn Fn() + Send>;
+type Wake = Arc<Mutex<Hook>>;
 struct Control {
     tx: Option<Sender<Command>>,
     finished: Option<Receiver<()>>,
@@ -81,6 +82,7 @@ pub struct ActionLog {
     control: Mutex<Control>,
     results: Arc<Mutex<Vec<LogEvent>>>,
     wake: Wake,
+    changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -92,6 +94,16 @@ fn publish(results: &Mutex<Vec<LogEvent>>, wake: &Wake, event: LogEvent) {
 }
 impl ActionLog {
     pub fn new(path: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
+        Self::build(path, Box::new(wake), None)
+    }
+    pub fn with_change_hook(
+        path: PathBuf,
+        wake: impl Fn() + Send + 'static,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(path, Box::new(wake), Some(Arc::new(changed)))
+    }
+    fn build(path: PathBuf, wake: Hook, changed: Option<Arc<dyn Fn() + Send + Sync>>) -> Self {
         Self {
             path,
             control: Mutex::new(Control {
@@ -100,7 +112,8 @@ impl ActionLog {
                 stopped: false,
             }),
             results: Arc::default(),
-            wake: Arc::new(Mutex::new(Box::new(wake))),
+            wake: Arc::new(Mutex::new(wake)),
+            changed,
         }
     }
     pub fn append(&self, entry: LogEntry) {
@@ -127,10 +140,11 @@ impl ActionLog {
                 let path = self.path.clone();
                 let results = self.results.clone();
                 let wake = self.wake.clone();
+                let changed = self.changed.clone();
                 std::thread::Builder::new()
                     .name("action-log".into())
                     .spawn(move || {
-                        worker(path, rx, &results, &wake);
+                        worker(path, rx, &results, &wake, changed.as_deref());
                         // The owner may have dropped; completion notification is then unnecessary.
                         let _ = done_tx.send(());
                     })
@@ -196,13 +210,20 @@ impl Drop for ActionLog {
             .take();
     }
 }
-fn worker(path: PathBuf, rx: Receiver<Command>, results: &Mutex<Vec<LogEvent>>, wake: &Wake) {
+fn worker(
+    path: PathBuf,
+    rx: Receiver<Command>,
+    results: &Mutex<Vec<LogEvent>>,
+    wake: &Wake,
+    changed: Option<&(dyn Fn() + Send + Sync)>,
+) {
     let mut pending = None;
     loop {
         let command = match pending.take().or_else(|| rx.recv().ok()) {
             Some(c) => c,
             None => return,
         };
+        let is_write = !matches!(command, Command::Request(_));
         let result = match command {
             Command::Append(entry) => {
                 let mut batch = vec![entry];
@@ -222,12 +243,17 @@ fn worker(path: PathBuf, rx: Receiver<Command>, results: &Mutex<Vec<LogEvent>>, 
             Command::Request(n) => read_newest(&path, n)
                 .map(|entries| publish(results, wake, LogEvent::Entries(entries))),
         };
-        if let Err(error) = result {
-            publish(
+        match result {
+            Ok(()) => {
+                if let Some(changed) = changed.filter(|_| is_write) {
+                    changed();
+                }
+            }
+            Err(error) => publish(
                 results,
                 wake,
                 LogEvent::Failed(format!("action log {}: {error}", path.display())),
-            );
+            ),
         }
     }
 }
@@ -240,6 +266,44 @@ mod tests {
         sync::atomic::{AtomicBool, Ordering},
         thread,
     };
+
+    #[test]
+    fn change_hook_observes_published_append_and_clear() {
+        // Test files stay under D:\codex\m4-tests like every other fixture here.
+        let temp = Temp::new();
+        let path = temp.0.join("action_log.json");
+        let observed_path = path.clone();
+        let (tx, rx) = mpsc::channel();
+        let log = ActionLog::with_change_hook(
+            path,
+            || {},
+            move || {
+                let _ = tx.send(read_newest(&observed_path, 10));
+            },
+        );
+        let entry = LogEntry {
+            timestamp: "2026-11-18T09:30:00Z".parse().unwrap(),
+            operation: "Rename".into(),
+            sources: vec![],
+            destination: None,
+            success: true,
+            error: None,
+            description: "changed".into(),
+            item_count: 1,
+        };
+        log.append(entry.clone());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(),
+            [entry]
+        );
+        log.clear();
+        assert!(rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap()
+            .is_empty());
+        assert!(log.shutdown(Duration::from_secs(2)));
+    }
 
     #[test]
     fn disconnected_sender_reports_failure_without_waiting_for_worker_callback() {

@@ -6,7 +6,6 @@ use crate::{
         clamp_width, keep_scroll, Debounce, DriveMask, ShellColumns, Show, SideHit, SidebarLayout,
         DEBOUNCE_MS,
     },
-    workspace::tabs::TabKind,
 };
 use oriel_shell::{
     home::{DriveInfo, HomeService},
@@ -37,7 +36,7 @@ struct SplitterDrag {
 
 pub(super) struct SidebarState {
     width: f32,
-    visible: bool,
+    pub(super) visible: bool,
     expanded: bool,
     show: Show,
     scroll: f32,
@@ -158,27 +157,14 @@ impl App {
         self.ui.set_sidebar(width);
         self.geometry = update_shell_geometry(size, self.g.dpi() as u32, width);
         relayout(self);
+        self.relayout_command_bar();
         self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
         if self.sidebar.tooltip.take().is_some() {
             self.clear_sidebar_hover();
         }
     }
 
-    pub(super) fn sync_sidebar_visibility(&mut self) -> bool {
-        let visible = self.win.active().tab_kind() != TabKind::Log;
-        if self.sidebar.visible == visible {
-            return false;
-        }
-        self.sidebar.visible = visible;
-        self.sidebar.tracking = false;
-        self.clear_sidebar_hover();
-        self.sidebar_drop_hot(false);
-        self.relayout_shell(self.client_dimensions());
-        self.defer_sidebar_hosts();
-        changed(self, true);
-        true
-    }
-
+    #[cfg(not(feature = "release"))]
     fn defer_sidebar_hosts(&self) {
         let _ = platform::post_with(self.hwnd, WM_SIDEBAR, SYNC_HOSTS);
     }
@@ -313,7 +299,7 @@ impl App {
                 "toggle".into()
             }
             SideHit::Log => {
-                self.tab_request(tabs::TabRequest::OpenLog);
+                tool::request_action_log(self.hwnd);
                 "log".into()
             }
             SideHit::Workspace => return false,
@@ -403,6 +389,7 @@ impl App {
                 }
                 if (inside || splitter) && !self.sidebar.tracking {
                     self.sidebar.tracking = true;
+                    self.clear_bar_hover();
                     self.strip_hover(None);
                     self.on_pane(self.win.panes.active_id(), |p, ctx| p.mouse_leave(ctx));
                     effects.track = true;

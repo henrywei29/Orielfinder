@@ -17,7 +17,7 @@ pub enum MenuAction {
     Column(Column),
     /// Details header menu: group by (03 §8).
     GroupBy(GroupBy),
-    /// Opens the Action Log page (04 §操作日志视图; before tabs, M3.6).
+    /// Opens the Action Log tool window.
     ActionLog,
     Home,
     RecycleBin,

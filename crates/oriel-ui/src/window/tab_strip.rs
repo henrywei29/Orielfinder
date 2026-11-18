@@ -16,7 +16,7 @@ pub(super) struct TabText {
     name: TextLayout,
 }
 pub(super) struct Glyphs {
-    kinds: [TextLayout; 4],
+    kinds: [TextLayout; 3],
     close: TextLayout,
     new: TextLayout,
 }
@@ -40,7 +40,6 @@ impl App {
                         layout(0xE8B7, 14.0, 20.0)?,
                         layout(0xE80F, 14.0, 20.0)?,
                         layout(0xE74D, 14.0, 20.0)?,
-                        layout(0xE81C, 14.0, 20.0)?,
                     ],
                     close: layout(0xE711, 9.0, 24.0)?,
                     new: layout(0xE710, 12.0, 34.0)?,
@@ -170,7 +169,6 @@ pub(super) fn draw_tab_strip(
                 TabKind::Folder => 0,
                 TabKind::Home => 1,
                 TabKind::Bin => 2,
-                TabKind::Log => 3,
             };
             frame.text_layout(
                 &g.kinds[k],
@@ -435,13 +433,14 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 }
                 let was = a.tabs.hover.is_some();
                 if hit.is_some() && !was {
+                    a.clear_bar_hover();
                     a.on_pane(a.win.panes.active_id(), |p, ctx| p.mouse_leave(ctx));
                 }
                 a.strip_hover(hit);
                 if hit.is_some() {
                     track = true;
                 }
-                hit.is_some() || was
+                hit.is_some()
             }
             WM_MOUSELEAVE => {
                 let was = a.tabs.hover.is_some();
@@ -664,14 +663,6 @@ pub(super) fn key(hwnd: HWND, chord: KeyChord) -> bool {
         }
         if local && chord.ctrl && !chord.shift && chord.vk == 0x0d {
             a.with_pane(|p, ctx| p.open_selected_tabs(ctx));
-            return true;
-        }
-        if local
-            && !chord.ctrl
-            && chord.vk == 0x1b
-            && a.tab_kind(a.win.panes.active_tab) == Some(TabKind::Log)
-        {
-            a.close_tab(a.win.panes.active_tab);
             return true;
         }
         false

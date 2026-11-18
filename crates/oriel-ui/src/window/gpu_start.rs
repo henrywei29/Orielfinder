@@ -54,10 +54,12 @@ impl App {
                 self.dirty = true;
             }
         }
-        // Icon STAs start with (never before) GPU init, after the first frame.
-        self.with_pane(|p, ctx| p.start_shell(ctx));
-        let data = self.paths.data.clone();
-        self.with_pane(|p, ctx| p.start_thumbs(ctx, &data));
+        if self.tool.is_none() {
+            // Icon STAs start with (never before) GPU init, after the first frame.
+            self.with_pane(|p, ctx| p.start_shell(ctx));
+            let data = self.paths.data.clone();
+            self.with_pane(|p, ctx| p.start_thumbs(ctx, &data));
+        }
     }
     pub(super) fn list_frame_finished(
         &mut self,

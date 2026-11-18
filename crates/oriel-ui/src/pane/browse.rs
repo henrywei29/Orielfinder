@@ -125,6 +125,10 @@ impl Pane<'_> {
         self.apply_pending_select(ctx);
     }
     pub(crate) fn prepare_details(&mut self, ctx: &mut PaneContext<'_>) -> bool {
+        if self.s.log_page.open {
+            self.prepare_action_log(ctx);
+            return false;
+        }
         // A result can arrive between HWND publication and this paint. Shape
         // ready rows before starting the GPU worker and loading its driver DLLs.
         self.poll_folder(ctx);
@@ -196,9 +200,6 @@ impl Pane<'_> {
                 error(ctx.diag, &format!("view menu: {e}"));
             }
             self.prepare_filter_bar(text);
-            if let Err(e) = self.s.log_page.prepare(text, strings) {
-                error(ctx.diag, &format!("action log page: {e}"));
-            }
         }
         self.prepare_status(ctx);
         if !self.w.first_list_frame {
@@ -432,7 +433,7 @@ impl Pane<'_> {
             }
             return;
         }
-        if special::wheel_inert(self.s.location, self.s.log_page.open, ctrl) {
+        if special::wheel_inert(self.s.location, ctrl) {
             return;
         }
         if self.s.location != special::Location::Folder {
@@ -459,11 +460,11 @@ impl Pane<'_> {
             .map_or(0.0, |d| d.clock.elapsed().as_secs_f64() * 1000.0);
         let model = &self.s.model;
         if self.s.views.mode == crate::views::ViewMode::MillerColumns {
-            let view = &mut self.s.views.miller;
-            let index = point
-                .and_then(|p| view.column_at([p.x as f32, p.y as f32]))
-                .unwrap_or(view.active_index());
-            view.wheel_at(model, index, delta, horizontal, lines, now);
+            let point = point.map(|p| [p.x as f32, p.y as f32]);
+            self.s
+                .views
+                .miller
+                .wheel_point(model, point, delta, horizontal, lines, now);
         } else {
             self.s
                 .views

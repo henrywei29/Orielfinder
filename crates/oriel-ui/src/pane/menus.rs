@@ -45,6 +45,10 @@ pub(crate) enum Origin {
     Favorite {
         path: PathBuf,
     },
+    Toolbar {
+        pane: crate::workspace::PaneId,
+        folder: Option<PathBuf>,
+    },
     Bin,
 }
 /// An app menu for the window layer to show (client px anchor).
@@ -242,6 +246,55 @@ impl Pane<'_> {
         (ours && !self.w.clip.paths.is_empty()) || oriel_shell::clipboard::has_files()
     }
 
+    pub(crate) fn toolbar_popup(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        hit: crate::command_bar::BarHit,
+        state: crate::command_bar::ToolbarState,
+        point: [i32; 2],
+        keyboard: bool,
+    ) -> Option<Popup> {
+        use crate::command_bar::{self, BarHit};
+        let strings = self.s.model.strings;
+        let (kind, nodes, folder) = match hit {
+            BarHit::ViewDropdown => (
+                "view",
+                command_bar::view_dropdown_nodes(strings, state.checked_view),
+                None,
+            ),
+            BarHit::SortDropdown => (
+                "sort",
+                command_bar::sort_dropdown_nodes(strings, state.sort, state.group_by),
+                None,
+            ),
+            BarHit::NewDropdown => {
+                let folder = self.toolbar_target()?.folder;
+                if self.w.menus.entries.is_none() {
+                    self.w
+                        .menus
+                        .request_shellnew(false, Self::menu_icon_px(ctx));
+                }
+                self.shellnew_opened(ctx);
+                let entries = self.w.menus.new_entries();
+                let shellnew = entries
+                    .as_deref()
+                    .map_or(cm::ShellNewState::Loading, cm::ShellNewState::Loaded);
+                ("new", cm::new_submenu(strings, shellnew), Some(folder))
+            }
+            _ => return None,
+        };
+        Some(self.popup(
+            nodes,
+            point,
+            Origin::Toolbar {
+                pane: self.s.id,
+                folder,
+            },
+            kind,
+            keyboard,
+        ))
+    }
+
     /// Right button released in the client (`WM_RBUTTONUP`, physical client px).
     pub(crate) fn right_up(
         &mut self,
@@ -255,14 +308,13 @@ impl Pane<'_> {
         let (x, y) = (point.x as f32, point.y as f32);
         let hit = crate::input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
         if self.s.location == special::Location::Folder
-            && !self.s.log_page.open
             && self.s.views.mode == crate::views::ViewMode::Details
             && self.s.views.details.header_contains(x, y)
         {
             self.open_header_menu(ctx, x, y);
             return RightUp::Handled;
         }
-        if self.s.log_page.open || hit != Some(ctx.ui.content) {
+        if hit != Some(ctx.ui.content) {
             return if self.s.location == special::Location::Folder {
                 RightUp::Default
             } else {
@@ -327,7 +379,7 @@ impl Pane<'_> {
     /// focused: the app menu at the focused item's bottom-left (no selection → the
     /// blank menu at the content centre / Miller column).
     pub(crate) fn keyboard_menu(&mut self, ctx: &mut PaneContext<'_>) -> Option<Popup> {
-        if self.overlay_modal() || self.s.log_page.open || !Self::menus_enabled(ctx) {
+        if self.overlay_modal() || !Self::menus_enabled(ctx) {
             return None;
         }
         self.finish_marquee(ctx);
@@ -622,6 +674,22 @@ impl Pane<'_> {
             Origin::Drive { path, letter } => self.drive_command(ctx, &path, letter, cmd),
             Origin::Favorite { path } => self.place_command(ctx, &path, cmd),
             origin @ Origin::Folder { .. } => self.folder_command(ctx, origin, point, cmd),
+            Origin::Toolbar { pane, folder } if pane == self.s.id => match cmd {
+                Cmd::View(mode) => self.switch_view(ctx, mode, "toolbar"),
+                Cmd::OpenActionLog => self.open_action_log(ctx),
+                Cmd::NewFolder => {
+                    if let Some(folder) = folder {
+                        self.new_folder_at(ctx, folder);
+                    }
+                }
+                Cmd::NewFile(index) => {
+                    if let Some(folder) = folder {
+                        self.new_shell_file(ctx, &folder, index);
+                    }
+                }
+                _ => self.sort_or_group(ctx, cmd),
+            },
+            Origin::Toolbar { .. } => {}
         }
     }
     fn run_shell(&mut self, action: Action, kind: ActionKind) {
@@ -785,21 +853,8 @@ impl Pane<'_> {
             }
             Cmd::NewFolder => run(self, ctx, Command::NewFolder),
             Cmd::NewFile(i) => self.new_shell_file(ctx, folder, i),
-            Cmd::View(mode) => {
-                self.close_action_log(ctx);
-                self.switch_view(ctx, mode, "context_menu");
-            }
-            Cmd::Sort(column) => {
-                let mut order = self.s.model.effective_order();
-                order.column = column;
-                self.apply_sort_order(ctx, order);
-            }
-            Cmd::Direction(direction) => {
-                let mut order = self.s.model.effective_order();
-                order.direction = direction;
-                self.apply_sort_order(ctx, order);
-            }
-            Cmd::Group(group) => self.menu_action(ctx, menu::MenuAction::GroupBy(group)),
+            Cmd::View(mode) => self.switch_view(ctx, mode, "context_menu"),
+            Cmd::Sort(_) | Cmd::Direction(_) | Cmd::Group(_) => self.sort_or_group(ctx, cmd),
             Cmd::SelectAll => {
                 let _ = self.browse_key(
                     ctx,
@@ -851,6 +906,19 @@ impl Pane<'_> {
                 .unwrap_or_default();
             self.open_file(ctx, name, f.clone());
         }
+    }
+    fn sort_or_group(&mut self, ctx: &mut PaneContext<'_>, cmd: Cmd) {
+        let mut order = self.s.model.effective_order();
+        match cmd {
+            Cmd::Sort(column) => order.column = column,
+            Cmd::Direction(direction) => order.direction = direction,
+            Cmd::Group(group) => {
+                self.menu_action(ctx, menu::MenuAction::GroupBy(group));
+                return;
+            }
+            _ => return,
+        }
+        self.apply_sort_order(ctx, order);
     }
     fn apply_sort_order(&mut self, ctx: &mut PaneContext<'_>, order: oriel_fs::SortOrder) {
         if self.s.model.in_downloads() {
@@ -1135,7 +1203,7 @@ impl Pane<'_> {
         if ctx.closing {
             return;
         }
-        if self.s.location != special::Location::Folder || self.s.log_page.open {
+        if self.s.location != special::Location::Folder {
             return;
         }
         let m = &self.s.model;

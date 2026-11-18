@@ -1,0 +1,281 @@
+use super::*;
+use crate::{
+    command_bar::{sort_dir_glyph, sort_field_glyph, ViewHighlight, BTN_RADIUS, GROUP_RADIUS},
+    pane::context_menu::{Cmd, Labels, SubKind},
+    strings::Strings,
+    theme,
+};
+use oriel_fs::{SortColumn, SortDirection};
+use oriel_render::{TextLayout, TextStyle};
+
+pub(super) struct Glyphs {
+    dpi: u32,
+    layouts: Vec<(u16, TextLayout)>,
+}
+
+pub(super) struct Tooltip {
+    hit: BarHit,
+    text: TextLayout,
+}
+
+fn glyph(hit: BarHit) -> (u16, f32, f32) {
+    let (code, width, size) = match hit {
+        BarHit::DirectMiller => (0xF0E2, 28.0, 14.0),
+        BarHit::DirectDetails => (0xE8EF, 28.0, 14.0),
+        BarHit::DirectList => (0xE80A, 28.0, 14.0),
+        BarHit::DirectIcons => (0xE91B, 28.0, 14.0),
+        BarHit::ViewDropdown => (0xE70D, 24.0, 10.0),
+        BarHit::NewDropdown => (0xE70D, 20.0, 8.0),
+        BarHit::NewFolder => (0xE8F4, 28.0, 16.0),
+        BarHit::Cut => (0xE8C6, 28.0, 16.0),
+        BarHit::Copy => (0xE8C8, 28.0, 16.0),
+        BarHit::Paste => (0xE77F, 28.0, 16.0),
+        BarHit::Rename => (0xE8AC, 28.0, 16.0),
+        BarHit::Delete | BarHit::BinDeletePermanent => (0xE74D, 28.0, 16.0),
+        BarHit::BinRestore => (0xE845, 28.0, 16.0),
+        BarHit::BinEmpty => (0xE894, 28.0, 16.0),
+        BarHit::BinRefresh => (0xE72C, 28.0, 16.0),
+        BarHit::SortDropdown => (0, 0.0, 0.0),
+    };
+    (code, width, size)
+}
+
+impl Glyphs {
+    fn new(engine: &TextEngine, dpi: u32) -> Result<Self> {
+        let sort_fields = [
+            SortColumn::Name,
+            SortColumn::Modified,
+            SortColumn::Size,
+            SortColumn::Type,
+        ]
+        .map(|c| (sort_field_glyph(c), 20.0, 14.0));
+        let sort_directions = [SortDirection::Ascending, SortDirection::Descending]
+            .map(|d| (sort_dir_glyph(d), 20.0, 10.0));
+        let mut layouts = Vec::new();
+        for (code, width, size) in BarHit::ALL
+            .into_iter()
+            .filter(|&h| h != BarHit::SortDropdown)
+            .map(glyph)
+            .chain(sort_fields)
+            .chain(sort_directions)
+        {
+            // The two chevrons have different sizes and widths.
+            let key = if code == 0xE70D && width == 20.0 {
+                0
+            } else {
+                code
+            };
+            if layouts.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            layouts.push((
+                key,
+                engine.layout_sized(&[code], width, 28.0, TextStyle::Icon, false, Some(size))?,
+            ));
+        }
+        Ok(Self { dpi, layouts })
+    }
+    fn draw(&self, frame: &Frame<'_>, key: u16, rect: [f32; 4], color: u32, opacity: f32) {
+        if let Some((_, layout)) = self.layouts.iter().find(|(k, _)| *k == key) {
+            frame.text_layout(layout, rect, color, opacity);
+        }
+    }
+}
+
+fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
+    let (text, shortcut) = match hit {
+        BarHit::DirectMiller => (strings.cmd(&Cmd::View(ViewMode::MillerColumns)), "Ctrl+1"),
+        BarHit::DirectDetails => (strings.cmd(&Cmd::View(ViewMode::Details)), "Ctrl+2"),
+        BarHit::DirectList => (strings.cmd(&Cmd::View(ViewMode::List)), "Ctrl+3"),
+        BarHit::DirectIcons => (if strings.zh() { "图标" } else { "Icons" }.into(), "Ctrl+4"),
+        BarHit::ViewDropdown => (strings.sub(SubKind::View), "Alt+Down"),
+        BarHit::NewDropdown => (strings.sub(SubKind::New), "Alt+Shift+N"),
+        BarHit::SortDropdown => (strings.sub(SubKind::Sort), "Alt+Shift+S"),
+        BarHit::NewFolder => (strings.cmd(&Cmd::NewFolder), "Ctrl+Shift+N"),
+        BarHit::Cut => (strings.cmd(&Cmd::Cut), "Ctrl+X"),
+        BarHit::Copy => (strings.cmd(&Cmd::Copy), "Ctrl+C"),
+        BarHit::Paste => (strings.cmd(&Cmd::Paste), "Ctrl+V"),
+        BarHit::Rename => (strings.cmd(&Cmd::Rename), "F2"),
+        BarHit::Delete => (strings.cmd(&Cmd::Delete), "Delete"),
+        BarHit::BinRestore => (strings.cmd(&Cmd::Bin(BinAction::Restore)), "Ctrl+Z"),
+        BarHit::BinDeletePermanent => (strings.cmd(&Cmd::Bin(BinAction::Delete)), "Delete"),
+        BarHit::BinEmpty => (strings.cmd(&Cmd::Bin(BinAction::Empty)), ""),
+        BarHit::BinRefresh => (strings.cmd(&Cmd::Bin(BinAction::Refresh)), "F5"),
+    };
+    if shortcut.is_empty() {
+        text
+    } else {
+        format!("{text} ({shortcut})")
+    }
+}
+
+impl App {
+    pub(in crate::window) fn prepare_command_bar(&mut self) {
+        let dpi = self.ui.dpi();
+        if !self.first_frame
+            || self
+                .command_bar
+                .glyphs
+                .as_ref()
+                .is_some_and(|g| g.dpi == dpi)
+        {
+            return;
+        }
+        if let Some(engine) = &self.text {
+            match Glyphs::new(engine, dpi) {
+                Ok(glyphs) => self.command_bar.glyphs = Some(glyphs),
+                Err(e) => error(&self.diag, &format!("command bar layouts: {e}")),
+            }
+        }
+    }
+    pub(super) fn bar_tooltip_tick(&mut self) {
+        platform::kill_timer(self.hwnd, TIMER_BAR_TOOLTIP);
+        let Some(hit) = self.command_bar.hover else {
+            return;
+        };
+        if self.command_bar.capturing || popup::is_open() || self.bar_button_rect(hit).is_none() {
+            return;
+        }
+        let Some(engine) = &self.text else { return };
+        let width = (self.geometry.width as f32 / self.bar_scale() - 16.0).clamp(1.0, 360.0);
+        let text = tooltip_label(self.win.active().model.strings, hit);
+        match engine.layout(
+            &text.encode_utf16().collect::<Vec<_>>(),
+            width,
+            18.0,
+            TextStyle::Secondary,
+            false,
+        ) {
+            Ok(text) => {
+                self.command_bar.tooltip = Some(Tooltip { hit, text });
+                changed(self, true);
+            }
+            Err(e) => error(&self.diag, &format!("command bar tooltip: {e}")),
+        }
+    }
+}
+
+impl CommandBarState {
+    pub(in crate::window) fn draw(
+        &self,
+        frame: &Frame<'_>,
+        bar: &BarLayout,
+        scale: f32,
+        first_frame: bool,
+    ) {
+        let [l, t, r, b] = bar.viewport;
+        if l >= r || t >= b {
+            return;
+        }
+        frame.clip(bar.viewport);
+        let px = 1.0 / scale;
+        frame.fill([l, b - px, r, b], theme::BORDER);
+        if let Some(pill) = bar.pill {
+            let color = if first_frame {
+                theme::BUTTON
+            } else {
+                theme::HOVER
+            };
+            frame.rounded_fill(pill, GROUP_RADIUS, color);
+        }
+        if first_frame {
+            for [x, t, _, b] in bar.separators.into_iter().flatten() {
+                let x = (x * scale).round() / scale;
+                frame.fill([x, t, x + px, b], theme::BORDER);
+            }
+            if let Some(glyphs) = &self.glyphs {
+                for hit in BarHit::ALL {
+                    if bar.visible_rect(hit).is_some() {
+                        if let Some(rect) = bar.rect(hit) {
+                            self.draw_button(frame, glyphs, hit, rect);
+                        }
+                    }
+                }
+            }
+        }
+        frame.unclip();
+    }
+
+    fn draw_button(&self, frame: &Frame<'_>, glyphs: &Glyphs, hit: BarHit, rect: [f32; 4]) {
+        let highlight = match hit {
+            BarHit::DirectMiller => Some(ViewHighlight::Miller),
+            BarHit::DirectDetails => Some(ViewHighlight::Details),
+            BarHit::DirectList => Some(ViewHighlight::List),
+            BarHit::DirectIcons => Some(ViewHighlight::Icons),
+            _ => None,
+        };
+        let active = highlight.is_some() && highlight == self.state.active_view;
+        let enabled = self.state.enabled(hit);
+        let bg = if active {
+            Some(theme::SELECTION)
+        } else if enabled && self.press == Some(hit) && self.hover == Some(hit) {
+            Some(theme::PRESSED)
+        } else if enabled && self.hover == Some(hit) {
+            Some(theme::HOVER)
+        } else {
+            None
+        };
+        if let Some(color) = bg {
+            frame.rounded_fill(rect, BTN_RADIUS, color);
+        }
+        let color = if active {
+            theme::FOCUS
+        } else if hit == BarHit::BinEmpty {
+            0xC42B1C
+        } else {
+            theme::TEXT
+        };
+        let opacity = if enabled { 1.0 } else { 0.4 };
+        if hit == BarHit::SortDropdown {
+            let [x, t, r, b] = rect;
+            glyphs.draw(
+                frame,
+                sort_field_glyph(self.state.sort.column),
+                [x, t, x + 20.0, b],
+                color,
+                opacity,
+            );
+            glyphs.draw(
+                frame,
+                sort_dir_glyph(self.state.sort.direction),
+                [r - 20.0, t, r, b],
+                color,
+                opacity,
+            );
+        } else {
+            let key = if hit == BarHit::NewDropdown {
+                0
+            } else {
+                glyph(hit).0
+            };
+            glyphs.draw(frame, key, rect, color, opacity);
+        }
+    }
+
+    pub(in crate::window) fn draw_tooltip(
+        &self,
+        frame: &Frame<'_>,
+        bar: &BarLayout,
+        [w, h]: [f32; 2],
+    ) {
+        let Some(tooltip) = &self.tooltip else { return };
+        let Some(anchor) = bar.visible_rect(tooltip.hit) else {
+            return;
+        };
+        let width = (tooltip.text.width() + 16.0).min(w);
+        let height = 26.0_f32.min(h);
+        let x = anchor[0].clamp(0.0, (w - width).max(0.0));
+        let y = (anchor[3] + 6.0).clamp(0.0, (h - height).max(0.0));
+        let rect = [x, y, x + width, y + height];
+        frame.rounded_fill(rect, BTN_RADIUS, theme::SURFACE);
+        frame.rounded_outline_alpha(rect, BTN_RADIUS, 1.0, theme::BORDER, 1.0);
+        frame.clip(rect);
+        frame.text_layout(
+            &tooltip.text,
+            [x + 8.0, y + 4.0, x + width - 8.0, y + 22.0],
+            theme::TEXT,
+            1.0,
+        );
+        frame.unclip();
+    }
+}

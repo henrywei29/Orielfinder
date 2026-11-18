@@ -133,10 +133,7 @@ impl Pane<'_> {
     }
     /// Carves the bar off the top of the content rect (physical px) while open.
     pub(crate) fn filter_layout(&mut self, hwnd: HWND, rect: [f32; 4], scale: f32) -> [f32; 4] {
-        let (bar, content) = if !self.s.filter_bar.open
-            || (self.in_miller() && !self.in_bin())
-            || self.s.log_page.open
-        {
+        let (bar, content) = if !self.s.filter_bar.open || (self.in_miller() && !self.in_bin()) {
             (None, rect)
         } else {
             let bottom = (rect[1] + (HEIGHT * scale).round()).min(rect[3]);

@@ -1,0 +1,457 @@
+//! Window-level command bar. Pointer capture and popup tracking run outside APP.
+mod paint;
+#[cfg(not(feature = "release"))]
+mod test_hook;
+#[cfg(not(feature = "release"))]
+pub(super) use test_hook::run_pending_test;
+
+use super::*;
+use crate::{
+    command_bar::{contains, toolbar_state, BarHit, BarLayout, ToolbarInput, ToolbarState},
+    pane::{menu::BinAction, menus::Popup},
+    views::ViewMode,
+    workspace::tabs::TabKind,
+};
+use std::time::Instant;
+
+const TIMER_BAR_TOOLTIP: usize = 29;
+const TOOLTIP_MS: u32 = 600;
+
+pub(super) struct CommandBarState {
+    state: ToolbarState,
+    scroll: f32,
+    hover: Option<BarHit>,
+    press: Option<BarHit>,
+    tracking: bool,
+    capturing: bool,
+    clip_seq: Option<u32>,
+    clip_has_files: bool,
+    tooltip: Option<paint::Tooltip>,
+    glyphs: Option<paint::Glyphs>,
+    #[cfg(not(feature = "release"))]
+    pub(super) pending_test: Option<String>,
+}
+
+impl Default for CommandBarState {
+    fn default() -> Self {
+        Self {
+            state: toolbar_state(ToolbarInput {
+                tab_kind: TabKind::Home,
+                view_mode: ViewMode::Home,
+                has_target: false,
+                selected_count: 0,
+                internal_clip_has_paths: false,
+                system_clip_has_files: false,
+                sort: Default::default(),
+                group_by: Default::default(),
+            }),
+            scroll: 0.0,
+            hover: None,
+            press: None,
+            tracking: false,
+            capturing: false,
+            clip_seq: None,
+            clip_has_files: false,
+            tooltip: None,
+            glyphs: None,
+            #[cfg(not(feature = "release"))]
+            pending_test: None,
+        }
+    }
+}
+
+impl App {
+    fn bar_scale(&self) -> f32 {
+        self.ui.dpi().max(96) as f32 / 96.0
+    }
+    fn bar_viewport(&self) -> [f32; 4] {
+        self.ui
+            .rects
+            .get(self.ui.command_bar)
+            .map_or([0.0; 4], |r| {
+                [r.left, r.top, r.right, r.bottom].map(|v| v as f32 / self.bar_scale())
+            })
+    }
+    pub(super) fn bar_layout(&self) -> BarLayout {
+        BarLayout::compute(
+            self.bar_viewport(),
+            self.command_bar.state.mode,
+            self.command_bar.scroll,
+        )
+    }
+    pub(super) fn relayout_command_bar(&mut self) {
+        self.command_bar.scroll = self.bar_layout().scroll;
+        self.cancel_bar_press();
+    }
+    pub(super) fn cancel_bar_press(&mut self) {
+        let was_pressed = self.command_bar.press.take().is_some();
+        self.clear_bar_hover();
+        changed(self, was_pressed);
+    }
+    pub(super) fn clear_bar_hover(&mut self) {
+        self.command_bar.tracking = false;
+        self.set_bar_hover(None);
+    }
+    fn set_bar_hover(&mut self, hit: Option<BarHit>) {
+        if self.command_bar.hover == hit {
+            return;
+        }
+        self.command_bar.hover = hit;
+        self.command_bar.tooltip = None;
+        platform::kill_timer(self.hwnd, TIMER_BAR_TOOLTIP);
+        if self.first_frame && hit.is_some() && !self.command_bar.capturing {
+            platform::set_timer(self.hwnd, TIMER_BAR_TOOLTIP, TOOLTIP_MS);
+        }
+        changed(self, true);
+    }
+    fn scroll_bar(&mut self, scroll: f32) {
+        let next =
+            BarLayout::compute(self.bar_viewport(), self.command_bar.state.mode, scroll).scroll;
+        if self.command_bar.scroll != next {
+            self.command_bar.scroll = next;
+            self.command_bar.press = None;
+            self.clear_bar_hover();
+            changed(self, true);
+        }
+    }
+    pub(super) fn sync_toolbar_state(&mut self) {
+        if self.closing || self.tool.is_some() {
+            return;
+        }
+        if self.first_frame {
+            let seq = oriel_shell::clipboard::sequence();
+            if self.command_bar.clip_seq != Some(seq) {
+                self.command_bar.clip_seq = Some(seq);
+                self.command_bar.clip_has_files = oriel_shell::clipboard::has_files();
+            }
+        }
+        let state = toolbar_state(
+            self.win
+                .active_pane()
+                .toolbar_input(self.command_bar.clip_seq, self.command_bar.clip_has_files),
+        );
+        if state == self.command_bar.state {
+            return;
+        }
+        let mode_changed = state.mode != self.command_bar.state.mode;
+        self.command_bar.state = state;
+        if mode_changed {
+            self.command_bar.scroll = 0.0;
+            self.command_bar.press = None;
+            self.clear_bar_hover();
+        } else {
+            if self
+                .command_bar
+                .hover
+                .is_some_and(|hit| !state.enabled(hit))
+            {
+                self.clear_bar_hover();
+            }
+            if self
+                .command_bar
+                .press
+                .is_some_and(|hit| !state.enabled(hit))
+            {
+                self.command_bar.press = None;
+            }
+        }
+        changed(self, true);
+    }
+    fn bar_button_rect(&self, hit: BarHit) -> Option<[f32; 4]> {
+        if self.strip_blocked() || popup::is_open() || !self.command_bar.state.enabled(hit) {
+            return None;
+        }
+        let layout = self.bar_layout();
+        layout.visible_rect(hit)?;
+        layout.rect(hit)
+    }
+    fn bar_popup(&mut self, hit: BarHit, keyboard: bool) -> Option<Popup> {
+        let rect = self.bar_button_rect(hit)?;
+        let scale = self.bar_scale();
+        let point = [
+            (rect[0] * scale).round() as i32,
+            (rect[3] * scale).round() as i32,
+        ];
+        let state = self.command_bar.state;
+        self.with_pane(|p, ctx| p.toolbar_popup(ctx, hit, state, point, keyboard))
+    }
+    fn reveal_bar_button(&mut self, hit: BarHit) {
+        let layout = self.bar_layout();
+        if self.strip_blocked() || !self.command_bar.state.enabled(hit) {
+            return;
+        }
+        if let Some([l, _, r, _]) = layout.rect(hit) {
+            let [left, _, right, _] = layout.viewport;
+            let delta = if l < left {
+                l - left
+            } else {
+                (r - right).max(0.0)
+            };
+            self.scroll_bar(layout.scroll + delta);
+        }
+    }
+    fn focus_bar_target(&mut self, keyboard: bool) {
+        if self.ui.input.focused != Some(self.ui.content) {
+            let dirty = self
+                .ui
+                .input
+                .focus(&self.ui.tree, Some(self.ui.content), keyboard);
+            changed(self, dirty);
+        }
+    }
+}
+
+fn name(hit: BarHit) -> &'static str {
+    match hit {
+        BarHit::DirectMiller => "miller",
+        BarHit::DirectDetails => "details",
+        BarHit::DirectList => "list",
+        BarHit::DirectIcons => "icons",
+        BarHit::ViewDropdown => "view",
+        BarHit::NewFolder => "newfolder",
+        BarHit::NewDropdown => "new",
+        BarHit::Cut => "cut",
+        BarHit::Copy => "copy",
+        BarHit::Paste => "paste",
+        BarHit::Rename => "rename",
+        BarHit::Delete => "delete",
+        BarHit::SortDropdown => "sort",
+        BarHit::BinRestore => "restore",
+        BarHit::BinDeletePermanent => "deleteperm",
+        BarHit::BinEmpty => "empty",
+        BarHit::BinRefresh => "refresh",
+    }
+}
+
+fn is_dropdown(hit: BarHit) -> bool {
+    matches!(
+        hit,
+        BarHit::ViewDropdown | BarHit::NewDropdown | BarHit::SortDropdown
+    )
+}
+
+fn apply(p: &mut Pane<'_>, ctx: &mut PaneContext<'_>, hit: BarHit) {
+    match hit {
+        BarHit::DirectMiller => p.switch_view(ctx, ViewMode::MillerColumns, "toolbar"),
+        BarHit::DirectDetails => p.switch_view(ctx, ViewMode::Details, "toolbar"),
+        BarHit::DirectList => p.switch_view(ctx, ViewMode::List, "toolbar"),
+        BarHit::DirectIcons => p.switch_view(ctx, p.s.prefs.icon_size, "toolbar"),
+        BarHit::NewFolder => p.new_folder(ctx),
+        BarHit::Cut => p.clip_copy(ctx, true),
+        BarHit::Copy => p.clip_copy(ctx, false),
+        BarHit::Paste => p.clip_paste(ctx),
+        BarHit::Rename => p.rename_command(ctx),
+        BarHit::Delete => p.delete_selection(ctx, false),
+        BarHit::BinRestore => p.bin_action(ctx, BinAction::Restore),
+        BarHit::BinDeletePermanent => p.bin_action(ctx, BinAction::Delete),
+        BarHit::BinEmpty => p.bin_action(ctx, BinAction::Empty),
+        BarHit::BinRefresh => p.bin_action(ctx, BinAction::Refresh),
+        BarHit::ViewDropdown | BarHit::NewDropdown | BarHit::SortDropdown => {}
+    }
+}
+
+pub(super) fn activate(hwnd: HWND, hit: BarHit, keyboard: bool) {
+    let started = Instant::now();
+    if with_app(|a| {
+        if keyboard {
+            a.reveal_bar_button(hit);
+        }
+        a.bar_button_rect(hit).is_some()
+    }) != Some(true)
+    {
+        return;
+    }
+    rename::finish(false, false);
+    let Some(filter) = with_app(|a| {
+        a.focus_bar_target(keyboard);
+        a.filter_edit.as_ref().map(|e| e.hwnd)
+    }) else {
+        return;
+    };
+    sync_focus(false);
+    if let Some(filter) = filter {
+        // SAFETY: query current thread's focus, then move it outside APP only
+        // when our own filter EDIT owns it.
+        if unsafe { GetFocus() } == filter {
+            edit::focus(hwnd, false);
+        }
+    }
+    let popup = with_app(|a| {
+        a.bar_button_rect(hit)?;
+        record(&a.diag, "toolbar_click", &[("button", name(hit))]);
+        if is_dropdown(hit) {
+            a.clear_bar_hover();
+            a.bar_popup(hit, keyboard)
+        } else {
+            a.with_pane(|p, ctx| apply(p, ctx, hit));
+            None
+        }
+    })
+    .flatten();
+    if let Some(popup) = popup {
+        client::show_menu(hwnd, popup, started);
+    }
+}
+
+#[derive(Default)]
+struct PointerEffects {
+    track: bool,
+    capture: bool,
+    release: bool,
+    click: Option<BarHit>,
+}
+
+impl App {
+    fn bar_pointer(
+        &mut self,
+        msg: u32,
+        wp: WPARAM,
+        point: POINT,
+        captured: bool,
+    ) -> Option<PointerEffects> {
+        let owns = self.command_bar.capturing;
+        let mut effects = PointerEffects::default();
+        if msg == WM_CAPTURECHANGED {
+            if !owns {
+                return None;
+            }
+            self.command_bar.capturing = false;
+            self.command_bar.press = None;
+            self.clear_bar_hover();
+            changed(self, true);
+            return Some(effects);
+        }
+        if msg == WM_MOUSELEAVE {
+            let tracked = self.command_bar.tracking;
+            self.clear_bar_hover();
+            return (tracked || owns).then_some(effects);
+        }
+        let blocked = self.strip_blocked() || popup::is_open();
+        let [x, y] = [point.x, point.y].map(|v| v as f32 / self.bar_scale());
+        let inside = contains(self.bar_viewport(), x, y);
+        if !owns && (captured || !inside || blocked) {
+            self.clear_bar_hover();
+            return None;
+        }
+        let hit = if !blocked {
+            self.bar_layout()
+                .hit(x, y)
+                .filter(|&h| self.command_bar.state.enabled(h))
+        } else {
+            None
+        };
+        match msg {
+            WM_MOUSEMOVE => {
+                self.set_bar_hover(hit);
+                if inside && !self.command_bar.tracking {
+                    self.command_bar.tracking = true;
+                    self.strip_hover(None);
+                    self.on_pane(self.win.panes.active_id(), |p, ctx| p.mouse_leave(ctx));
+                    effects.track = true;
+                }
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if !owns => {
+                if let Some(hit) = hit {
+                    self.command_bar.capturing = true;
+                    self.command_bar.press = Some(hit);
+                    self.set_bar_hover(None);
+                    self.set_bar_hover(Some(hit));
+                    effects.capture = true;
+                    changed(self, true);
+                }
+            }
+            WM_LBUTTONUP if owns => {
+                let press = self.command_bar.press.take();
+                self.command_bar.capturing = false;
+                self.set_bar_hover(None);
+                self.set_bar_hover(hit);
+                effects.release = true;
+                effects.click = press.filter(|&p| Some(p) == hit);
+                changed(self, true);
+            }
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL if !blocked && inside => {
+                let delta = (wp.0 >> 16) as i16 as f32 * (60.0 / 120.0);
+                let signed = if msg == WM_MOUSEHWHEEL { delta } else { -delta };
+                self.scroll_bar(self.command_bar.scroll + signed);
+            }
+            _ => {}
+        }
+        Some(effects)
+    }
+}
+
+pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    match msg {
+        WM_TIMER if wp.0 == TIMER_BAR_TOOLTIP => {
+            with_app(App::bar_tooltip_tick);
+        }
+        WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => {
+            let mut point = POINT::default();
+            // SAFETY: query only, with a live UI window and initialized stack point.
+            let captured = unsafe {
+                GetCursorPos(&mut point).ok()?;
+                ScreenToClient(hwnd, &mut point).as_bool().then_some(())?;
+                GetCapture() == hwnd
+            };
+            let enabled = with_app(|a| {
+                if (captured && !a.command_bar.capturing) || a.strip_blocked() || popup::is_open() {
+                    return false;
+                }
+                let [x, y] = [point.x, point.y].map(|v| v as f32 / a.bar_scale());
+                contains(a.bar_viewport(), x, y)
+                    && a.bar_layout()
+                        .hit(x, y)
+                        .is_some_and(|h| a.command_bar.state.enabled(h))
+            })?;
+            if !enabled {
+                return None;
+            }
+            // SAFETY: borrow-free use of the shared system cursor.
+            unsafe {
+                SetCursor(LoadCursorW(None, IDC_HAND).ok()?);
+            }
+            return Some(LRESULT(1));
+        }
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP
+        | WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_CAPTURECHANGED => {
+            let mut point = screen_point(lp);
+            // SAFETY: capture query and a conversion of an initialized stack point.
+            let captured = unsafe {
+                if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+                    ScreenToClient(hwnd, &mut point).as_bool().then_some(())?;
+                }
+                GetCapture() == hwnd
+            };
+            let effects = with_app(|a| a.bar_pointer(msg, wp, point, captured)).flatten()?;
+            // SAFETY: the target is this live UI window, with APP released
+            // before calls that can synchronously deliver capture changes.
+            unsafe {
+                if effects.track
+                    && TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    })
+                    .is_err()
+                {
+                    with_app(|a| a.command_bar.tracking = false);
+                }
+                if effects.capture {
+                    SetCapture(hwnd);
+                    if GetCapture() != hwnd {
+                        with_app(|a| a.bar_pointer(WM_CAPTURECHANGED, WPARAM(0), point, false));
+                    }
+                }
+                if effects.release && GetCapture() == hwnd {
+                    let _ = ReleaseCapture();
+                }
+            }
+            if let Some(hit) = effects.click {
+                activate(hwnd, hit, false);
+            }
+        }
+        _ => return None,
+    }
+    Some(LRESULT(0))
+}

@@ -330,6 +330,10 @@ pub(super) fn track(
     if root.is_invalid() {
         return (None, None);
     }
+    if builder.new_menu.is_none() && popup.nodes.iter().any(|n| matches!(n, Node::Loading(_))) {
+        builder.new_menu = Some(root);
+        builder.new_loading = true;
+    }
     #[cfg(not(feature = "release"))]
     let pick = with_app(|a| a.win.services.menus.test_pick.take()).flatten();
     ACTIVE.with(|a| {

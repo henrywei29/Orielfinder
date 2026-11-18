@@ -32,9 +32,7 @@ pub(crate) enum TabRequest {
     NewWindow,
     /// "Move to new window" (M5.4): the tab (whole workspace) moves to a new window.
     MoveToNewWindow(usize),
-    OpenLog,
     Close(Option<TabId>),
-    ClosePane(PaneId),
     CloseOthers(usize),
     CloseRight(usize),
     Duplicate(usize),
@@ -75,14 +73,10 @@ pub(super) struct Controller {
 
 impl PaneState {
     pub(crate) fn tab_kind(&self) -> TabKind {
-        if self.log_page.open {
-            TabKind::Log
-        } else {
-            match self.location {
-                Location::Folder => TabKind::Folder,
-                Location::Home => TabKind::Home,
-                Location::RecycleBin => TabKind::Bin,
-            }
+        match self.location {
+            Location::Folder => TabKind::Folder,
+            Location::Home => TabKind::Home,
+            Location::RecycleBin => TabKind::Bin,
         }
     }
     pub(crate) fn tab_snapshot(&self) -> TabSnapshot {
@@ -99,7 +93,6 @@ impl PaneState {
                 .unwrap_or_else(|| self.navigation.current.to_string_lossy().into_owned()),
             TabKind::Home => self.model.strings.view_name(ViewMode::Home).into(),
             TabKind::Bin => self.model.strings.view_name(ViewMode::RecycleBin).into(),
-            TabKind::Log => self.model.strings.view_name(ViewMode::ActionLog).into(),
         };
         let view = self.views.mode;
         let icon_size = self.prefs.icon_size.icon_pixel_size();
@@ -151,7 +144,7 @@ impl Pane<'_> {
         if self.s.rename.pending > 0 || self.s.rename.quiet.remaining(now) > 0 {
             platform::set_timer(ctx.hwnd, crate::pane::rename::TIMER_RENAME_QUIET, 500);
         }
-        if self.s.location == Location::Folder && !self.s.log_page.open {
+        if self.s.location == Location::Folder {
             self.request_disk(ctx, self.s.navigation.current.clone());
             self.schedule_watch(ctx);
         }
@@ -162,7 +155,6 @@ impl Pane<'_> {
     pub(crate) fn revalidate_tab(&mut self, ctx: &mut PaneContext<'_>) {
         if !self.s.visible
             || self.s.location != Location::Folder
-            || self.s.log_page.open
             || self.s.navigation.loading.is_some()
         {
             return;
@@ -184,6 +176,14 @@ impl Pane<'_> {
 
 impl App {
     pub(super) fn layout_tabs(&mut self, reveal_active: bool) {
+        if self.tool.is_some() {
+            TAB_CLIENT.with(|rects| {
+                if let Ok(mut rects) = rects.try_borrow_mut() {
+                    rects.clear();
+                }
+            });
+            return;
+        }
         let scale = self.g.dpi().max(96.0) / 96.0;
         let right = self.geometry.buttons[0].left as f32 / scale;
         let compute = |scroll| {
@@ -216,17 +216,6 @@ impl App {
             platform::set_timer(self.hwnd, TIMER_TOOLTIP, 600);
         }
     }
-    pub(super) fn tab_kind(&self, index: usize) -> Option<TabKind> {
-        self.win
-            .panes
-            .tabs
-            .get(index)
-            .and_then(|t| self.win.panes.get(t.workspace.active()))
-            .map(PaneState::tab_kind)
-    }
-    pub(super) fn log_tab_index(&self) -> Option<usize> {
-        log_index((0..self.win.panes.tabs.len()).filter_map(|i| self.tab_kind(i)))
-    }
     pub(super) fn deactivate_tabs(&mut self) {
         for id in self.win.panes.visible() {
             self.on_pane(id, |p, ctx| p.deactivate_tab(ctx));
@@ -253,6 +242,7 @@ impl App {
     }
     pub(super) fn finish_tab_activation(&mut self, focus: bool) {
         self.cancel_tab_hover();
+        self.cancel_bar_press();
         self.ui.input.cancel_press();
         self.ui
             .input
@@ -264,9 +254,8 @@ impl App {
             }
             self.on_pane(id, |p, ctx| p.activate_tab_pane(ctx));
         }
-        if !self.sync_sidebar_visibility() {
-            self.layout_tabs(true);
-        }
+        self.layout_tabs(true);
+        self.sync_toolbar_state();
         self.tabs.focus_after_sync = focus;
         let _ = platform::post(self.hwnd, WM_TAB_SYNC);
         let _ = platform::post_with(
@@ -321,7 +310,7 @@ impl App {
         ))
     }
     /// First navigation of a pane that was just placed in the active tab.
-    fn start_pane(&mut self, id: PaneId, location: Location, path: Option<PathBuf>, log: bool) {
+    fn start_pane(&mut self, id: PaneId, location: Location, path: Option<PathBuf>) {
         self.on_pane(id, |p, ctx| {
             if let Some(path) = path {
                 // StartupLoad already names this folder; begin() deliberately
@@ -335,9 +324,6 @@ impl App {
             } else {
                 p.enter_special(ctx, location);
             }
-            if log {
-                p.show_action_log(ctx);
-            }
         });
     }
     fn new_tab(
@@ -346,7 +332,6 @@ impl App {
         path: Option<PathBuf>,
         view: Option<ViewMode>,
         insert: usize,
-        log: bool,
     ) {
         let started = Instant::now();
         let Some(state) = self.create_pane(path.clone(), view) else {
@@ -360,7 +345,7 @@ impl App {
         if let Some(index) = self.win.panes.tab_index(tab) {
             self.win.panes.activate_tab(index);
         }
-        self.start_pane(id, location, path, log);
+        self.start_pane(id, location, path);
         self.finish_tab_activation(true);
         self.tabs.paint_events.push((
             if location == Location::Folder {
@@ -392,18 +377,11 @@ impl App {
         Some(snapshot)
     }
     /// Builds a transferred tab at `index` and activates it (dock target / a
-    /// tear-off window). Home stays Home, bin -> bin; a log tab follows this
-    /// window's singleton rule (an existing log tab is activated instead).
+    /// tear-off window). Home stays Home, bin -> bin.
     pub(super) fn insert_snapshot_tab(&mut self, snapshot: &TabSnapshot, index: usize) -> bool {
         let started = Instant::now();
         let active = snapshot.active_pane();
         let (panes, shape) = plan(&snapshot.panes, &snapshot.shape, &active);
-        if shape == Shape::Single && panes[0].kind == TabKind::Log {
-            if let Some(i) = self.log_tab_index() {
-                self.switch_tab(i, true);
-                return true;
-            }
-        }
         let mut states = Vec::with_capacity(panes.len());
         for p in &panes {
             let path = (p.kind == TabKind::Folder)
@@ -438,9 +416,9 @@ impl App {
                     None => (Location::Home, None),
                 },
                 TabKind::Bin => (Location::RecycleBin, None),
-                TabKind::Home | TabKind::Log => (Location::Home, None),
+                TabKind::Home => (Location::Home, None),
             };
-            self.start_pane(*id, location, path, p.kind == TabKind::Log);
+            self.start_pane(*id, location, path);
         }
         self.finish_tab_activation(true);
         self.tabs.paint_events.push(("tab_insert", started));
@@ -480,17 +458,10 @@ impl App {
     pub(super) fn close_tab(&mut self, index: usize) {
         let start = Instant::now();
         let n = self.win.panes.tabs.len();
-        let Some(kind) = self.tab_kind(index) else {
+        if index >= n {
             return;
-        };
-        if needs_home_before_close(kind, n) {
-            self.new_tab(Location::Home, None, None, n, false);
-            // A loader-thread creation failure must leave the sole log tab
-            // alive, rather than emptying the pane arena/window model.
-            if self.win.panes.tabs.len() == 1 {
-                return;
-            }
-        } else if n == 1 {
+        }
+        if n == 1 {
             post_close(self.hwnd);
             record(
                 &self.diag,
@@ -526,55 +497,35 @@ impl App {
         self.tabs.paint_events.push(("tab_close", start));
     }
     pub(super) fn tab_request(&mut self, request: TabRequest) {
-        if self.closing {
+        if self.closing || self.tool.is_some() {
             return;
         }
         match request {
             TabRequest::NewHome => {
-                self.new_tab(Location::Home, None, None, self.win.panes.tabs.len(), false)
+                self.new_tab(Location::Home, None, None, self.win.panes.tabs.len())
             }
             TabRequest::OpenFolder { path, view } => self.new_tab(
                 Location::Folder,
                 Some(path),
                 Some(view),
                 self.win.panes.tabs.len(),
-                false,
             ),
             TabRequest::OpenSpecial(location) => {
-                self.new_tab(location, None, None, self.win.panes.tabs.len(), false)
+                self.new_tab(location, None, None, self.win.panes.tabs.len())
             }
             TabRequest::OpenForwarded { path, view } => self.new_tab(
                 Location::Folder,
                 Some(path),
                 view,
                 self.win.panes.tabs.len(),
-                false,
             ),
             TabRequest::NewWindow => self.new_window(Instant::now()),
             TabRequest::MoveToNewWindow(index) => self.move_to_new_window(index),
-            TabRequest::OpenLog => {
-                if let Some(index) = self.log_tab_index() {
-                    self.switch_tab(index, true);
-                } else {
-                    self.new_tab(Location::Home, None, None, self.win.panes.tabs.len(), true);
-                }
-            }
             TabRequest::Close(id) => {
                 let index = id
                     .and_then(|id| self.win.panes.tab_index(id))
                     .or_else(|| id.is_none().then_some(self.win.panes.active_tab));
                 if let Some(i) = index {
-                    self.close_tab(i);
-                }
-            }
-            TabRequest::ClosePane(id) => {
-                if let Some(i) = self
-                    .win
-                    .panes
-                    .tabs
-                    .iter()
-                    .position(|t| t.workspace.panes().contains(&id))
-                {
                     self.close_tab(i);
                 }
             }
@@ -604,10 +555,6 @@ impl App {
                     .and_then(|t| self.win.panes.get(t.workspace.active()))
                     .map(PaneState::tab_snapshot)
                 {
-                    if snapshot.kind == TabKind::Log {
-                        self.tab_request(TabRequest::OpenLog);
-                        return;
-                    }
                     let loc = match snapshot.kind {
                         TabKind::Home => Location::Home,
                         TabKind::Bin => Location::RecycleBin,
@@ -618,7 +565,6 @@ impl App {
                         snapshot.path.map(PathBuf::from),
                         Some(snapshot.view),
                         index + 1,
-                        false,
                     );
                     self.win.active_mut().prefs.icon_size = icon_mode(snapshot.icon_size);
                 }
@@ -640,6 +586,10 @@ impl App {
             TabRequest::Test(step) => {
                 if let Some(step) = step.strip_prefix("side:") {
                     self.test_sidebar_step(step);
+                } else if let Some(step) = step.strip_prefix("logwin:") {
+                    hub::test_log_window(step, &self.diag);
+                } else if let Some(step) = step.strip_prefix("bar:") {
+                    self.command_bar.pending_test = Some(step.to_owned());
                 } else {
                     self.test_tab_step(&step);
                 }
@@ -662,10 +612,6 @@ impl App {
                 }
             }
             self.tabs.delivering = false;
-        }
-        // A transferred log can open in the first pane with no tab request.
-        if self.sync_sidebar_visibility() {
-            let _ = platform::post(self.hwnd, WM_TAB_SYNC);
         }
     }
     pub(super) fn shutdown_panes(&mut self) {
@@ -796,7 +742,10 @@ impl App {
             "next" => Some(TabRequest::Cycle(false)),
             "prev" => Some(TabRequest::Cycle(true)),
             "dup" => i.map(TabRequest::Duplicate),
-            "log" => Some(TabRequest::OpenLog),
+            "log" => {
+                tool::request_action_log(self.hwnd);
+                None
+            }
             "window" => Some(TabRequest::NewWindow),
             "movewin" => i.map(TabRequest::MoveToNewWindow),
             "move" => rest.split_once('>').and_then(|(a, b)| {
@@ -931,13 +880,6 @@ mod tests {
             p.tab_snapshot().header,
             p.model.strings.view_name(ViewMode::Home)
         );
-        p.log_page.show(0);
-        assert_eq!(p.tab_snapshot().kind, TabKind::Log);
-        assert_eq!(
-            p.tab_snapshot().header,
-            p.model.strings.view_name(ViewMode::ActionLog)
-        );
-        p.log_page.close();
         p.location = Location::RecycleBin;
         assert_eq!(p.tab_snapshot().kind, TabKind::Bin);
     }

@@ -46,23 +46,36 @@ pub enum Hit {
     BottomRight,
 }
 pub fn caption_geometry(width: i32, height: i32, dpi: u32, left_px: i32) -> CaptionGeometry {
+    caption_geometry_with(width, height, dpi, left_px, false)
+}
+pub fn caption_geometry_with(
+    width: i32,
+    height: i32,
+    dpi: u32,
+    left_px: i32,
+    fullscreen: bool,
+) -> CaptionGeometry {
     let width = width.max(0);
     let height = height.max(0);
     let scale =
         |dip: i64| ((dip * i64::from(dpi.max(96)) + 48) / 96).min(i64::from(i32::MAX)) as i32;
     let title = scale(40).min(height);
     let button = scale(46).min(width / 3);
-    let buttons = std::array::from_fn(|i| {
-        let right = width - (2 - i as i32) * button;
-        Rect::new(right - button, 0, right, title)
-    });
+    let buttons = if fullscreen {
+        [Rect::new(width, 0, width, 0); 3]
+    } else {
+        std::array::from_fn(|i| {
+            let right = width - (2 - i as i32) * button;
+            Rect::new(right - button, 0, right, title)
+        })
+    };
     CaptionGeometry {
         caption: Rect::new(left_px.clamp(0, width), 0, width, title),
         buttons,
         width,
         height,
-        border: scale(5),
-        corner: scale(8),
+        border: if fullscreen { 0 } else { scale(5) },
+        corner: if fullscreen { 0 } else { scale(8) },
     }
 }
 pub fn hit_test(g: &CaptionGeometry, x: i32, y: i32, maximized: bool, client: &[Rect]) -> Hit {

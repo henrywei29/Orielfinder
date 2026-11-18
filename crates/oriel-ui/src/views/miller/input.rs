@@ -1,6 +1,50 @@
 use super::*;
 
 impl Miller {
+    /// Mouse wheel at client point `p` (physical px). The column strip is a
+    /// horizontal scroller (03 §4, legacy horizontal-only ScrollViewer): tilt /
+    /// Shift+wheel, or any notch inside the bottom band (`in_wheel_zone`) while the
+    /// strip overflows, scroll it sideways; otherwise a vertical notch scrolls the column under
+    /// the pointer when that column can scroll vertically, otherwise (no vertical
+    /// overflow, or blank strip area such as right of / below the columns) the
+    /// strip scrolls sideways. Without a point the active column scrolls.
+    pub(crate) fn wheel_point(
+        &mut self,
+        model: &FolderModel,
+        p: Option<[f32; 2]>,
+        delta: i16,
+        horizontal: bool,
+        lines: u32,
+        now: f64,
+    ) {
+        let column = p.and_then(|p| self.column_at(p));
+        let inside = p.is_some_and(|p| scroll::contains(self.rect, p[0], p[1]));
+        let sideways = horizontal
+            || p.is_some_and(|p| self.max_x() > 0.0 && self.in_wheel_zone(p))
+            || match column {
+                Some(i) => !self.column_scrolls_vertically(model, i),
+                None => inside,
+            };
+        let index = column.unwrap_or(self.active);
+        self.wheel_at(model, index, delta, sideways, lines, now);
+    }
+
+    /// Inside the bottom band of the strip (`wheel_zone` DIP up from its bottom
+    /// edge; the horizontal scroll-bar row always counts).
+    pub(crate) fn in_wheel_zone(&self, p: [f32; 2]) -> bool {
+        let [l, _, r, b] = self.rect;
+        let top = (b - self.wheel_zone * self.scale()).min(self.bottom);
+        p[0] >= l && p[0] < r && p[1] >= top && p[1] < b
+    }
+
+    fn column_scrolls_vertically(&self, model: &FolderModel, index: usize) -> bool {
+        let row = self.row();
+        self.columns.get(index).is_some_and(|c| {
+            let count = c.model.as_ref().unwrap_or(model).indices.len();
+            c.max_y(count, row) > 0.0
+        })
+    }
+
     pub(crate) fn wheel_at(
         &mut self,
         model: &FolderModel,

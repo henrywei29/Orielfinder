@@ -8,6 +8,7 @@ pub const TEXT: u32 = 0x1F2937;
 pub const BUTTON: u32 = 0xE8ECF2;
 pub const HOVER: u32 = 0xDCE5F2;
 pub const PRESSED: u32 = 0xC8D8EE;
+pub const SELECTION: u32 = 0xDCE6F4;
 pub const BORDER: u32 = 0xCAD1DC;
 pub const TAB_FOLDER: u32 = 0xFFD54F;
 pub const FOCUS: u32 = 0x005FB8;

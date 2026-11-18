@@ -20,9 +20,6 @@ impl Pane<'_> {
         if self.s.menu.is_open() && self.menu_key(ctx, chord) {
             return true;
         }
-        if self.s.log_page.open {
-            return self.log_page_key(ctx, chord);
-        }
         if self.s.location != special::Location::Folder {
             return self.special_key(ctx, chord);
         }
@@ -164,8 +161,7 @@ impl Pane<'_> {
         if self.overlay_modal() {
             return true;
         }
-        if self.s.log_page.open || self.s.location != special::Location::Folder {
-            // No type-ahead on the Action Log page.
+        if self.s.location != special::Location::Folder {
             return ctx.ui.input.focused == Some(ctx.ui.content);
         }
         if ctx.ui.input.focused != Some(ctx.ui.content) {

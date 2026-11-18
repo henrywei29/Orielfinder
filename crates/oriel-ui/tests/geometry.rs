@@ -1,4 +1,30 @@
-use oriel_ui::geometry::{caption_geometry, hit_test, Hit, Rect};
+use oriel_ui::geometry::{caption_geometry, caption_geometry_with, hit_test, Hit, Rect};
+
+#[test]
+fn fullscreen_caption_has_no_system_buttons_or_resize_edges() {
+    for dpi in [96, 144, 192] {
+        let g = caption_geometry_with(1000, 700, dpi, 206, true);
+        assert_eq!(g.buttons, [Rect::new(1000, 0, 1000, 0); 3]);
+        assert_eq!((g.border, g.corner), (0, 0));
+        let tabs = [Rect::new(210, 0, 360, g.caption.bottom)];
+        for zoomed in [false, true] {
+            for (x, y, hit) in [
+                (0, 0, Hit::Client),
+                (250, 0, Hit::Client),
+                (500, 0, Hit::Caption),
+                (860, 20, Hit::Caption),
+                (930, 20, Hit::Caption),
+                (999, 0, Hit::Caption),
+                (0, 699, Hit::Client),
+                (500, 699, Hit::Client),
+                (999, 699, Hit::Client),
+                (999, 500, Hit::Client),
+            ] {
+                assert_eq!(hit_test(&g, x, y, zoomed, &tabs), hit, "{x}, {y} at {dpi}");
+            }
+        }
+    }
+}
 
 #[test]
 fn caption_scales_with_dpi_and_stays_anchored_right() {

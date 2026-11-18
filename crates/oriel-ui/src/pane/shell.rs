@@ -584,7 +584,7 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     /// Browse state written into settings.json together with the placement.
-    /// Always the folder state underneath: Home / Recycle Bin / the Action Log page
+    /// Always the folder state underneath: Home / Recycle Bin
     /// never change `prefs.mode`, so a special location is never written as the
     /// startup view (90 §04), while settings changed this session are still saved.
     pub(crate) fn store_browse_settings(&mut self, settings: &mut Settings) {

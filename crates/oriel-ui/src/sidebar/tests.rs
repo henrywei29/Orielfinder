@@ -18,7 +18,7 @@ fn clamps_settings_width() {
 }
 
 #[test]
-fn columns_match_demo_at_all_dpis_and_disappear_in_log() {
+fn columns_match_demo_at_all_dpis_with_and_without_sidebar() {
     for dpi in [96, 144, 192] {
         let size = (1200, 800);
         let mut demo = Demo::new(size, dpi);

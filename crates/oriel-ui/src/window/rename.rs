@@ -277,18 +277,12 @@ pub(super) fn done(wp: WPARAM) -> LRESULT {
     with_app(|a| a.with_wake(wp, |p, ctx| p.poll_rename(ctx)));
     LRESULT(0)
 }
-pub(super) fn action_log() -> LRESULT {
-    with_app(|a| {
-        if let Some(id) = a
-            .log_tab_index()
-            .and_then(|i| a.win.panes.tabs.get(i))
-            .map(|t| t.workspace.active())
-        {
-            a.with_pane_id(id, |p, ctx| p.poll_action_log(ctx));
-        } else {
-            a.with_pane(|p, ctx| p.poll_action_log(ctx));
-        }
-    });
+pub(super) fn action_log(hwnd: HWND) -> LRESULT {
+    if with_app(|a| a.with_pane(|p, ctx| p.poll_action_log(ctx))).is_none()
+        && tool::TOOL_THREAD.get()
+    {
+        let _ = platform::post(hwnd, WM_ACTION_LOG);
+    }
     LRESULT(0)
 }
 pub(super) fn quiet_tick() -> LRESULT {

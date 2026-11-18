@@ -1,9 +1,5 @@
-//! Action Log special page (04 §操作日志视图; hub decision for M3.6: before tabs exist
-//! it opens over the current pane from the View menu and closes with Esc / back).
-//! The page is an overlay of the content + status area: the folder model, view
-//! mode, selection, scroll, Miller columns, filter text, inline tree and watchers
-//! stay untouched underneath, so closing restores exactly the previous state.
-//! All geometry is DIP; reads / clears go through the pane's `ActionLog` worker.
+//! Action Log page for the dedicated tool window.
+//! All geometry is DIP; reads and clears go through the window's ActionLog worker.
 use crate::{strings::Strings, theme};
 use oriel_ops::action_log::{LogEntry, Timestamp};
 use oriel_render::{DisplayList, DrawCmd, Frame, TextEngine, TextLayout, TextStyle};

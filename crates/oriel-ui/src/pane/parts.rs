@@ -46,6 +46,7 @@ pub(crate) struct Services {
     pub(crate) window: Arc<AtomicIsize>,
     /// The action log (one store per window; rename, file operations, log page).
     pub(crate) action_log: Option<Arc<oriel_ops::action_log::ActionLog>>,
+    pub(super) log_work: log_view::LogWork,
     pub(crate) action_log_path: std::path::PathBuf,
 }
 
@@ -80,7 +81,7 @@ pub(crate) struct PaneState {
     pub(crate) rename: rename::State,
     /// Smart selection / rename waiting for this pane's next listing.
     pub(crate) pending_select: Option<edit_ops::PendingSelect>,
-    /// Action Log special page drawn over the content + status area.
+    /// Page state used by the Action Log tool.
     pub(crate) log_page: log_page::LogPage,
     pub(crate) tree_loads: tree_load::TreeLoads,
     /// Folder sizes of this pane's Details rows: per pane because navigation
@@ -144,6 +145,7 @@ impl Services {
             bin_changed: false,
             window: window_slot,
             action_log: None,
+            log_work: Default::default(),
             action_log_path,
         }
     }
@@ -189,12 +191,6 @@ impl PaneState {
         ));
         model.show_hidden = settings.bool_value("showHiddenFiles").unwrap_or(false);
         model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
-        let mut address = address::AddressBar::default();
-        address.view_label = format!(
-            "{}: {}",
-            strings.view_button(),
-            strings.view_name(views.mode)
-        );
         Self {
             id,
             visible: true,
@@ -213,7 +209,7 @@ impl PaneState {
             metrics: Metrics::from_settings(settings),
             menu: Default::default(),
             navigation: crate::details::navigation::Navigation::new(load.path.clone()),
-            address,
+            address: Default::default(),
             watch: watch::Watch::new(wake.clone()),
             loading: Default::default(),
             load,

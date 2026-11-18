@@ -86,13 +86,25 @@ impl Pane<'_> {
         keys: usize,
         double: bool,
     ) -> Option<bool> {
+        if self.s.log_page.open {
+            if !double
+                && input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y)
+                    == Some(ctx.ui.content)
+            {
+                let scale = ctx.g.dpi().max(96.0) / 96.0;
+                ctx.ui
+                    .input
+                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                self.log_page_press(ctx, point.x as f32 / scale, point.y as f32 / scale);
+            }
+            return Some(false);
+        }
         if let Some(capture) = self.overlay_pointer_down(ctx, point) {
             return Some(capture);
         }
         let (x, y) = (point.x as f32, point.y as f32);
         if double
             && !self.s.menu.is_open()
-            && !self.s.log_page.open
             && self.s.location == special::Location::Folder
             && self.s.views.mode == crate::views::ViewMode::Details
         {
@@ -175,15 +187,6 @@ impl Pane<'_> {
                 .ui
                 .input
                 .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
-        }
-        if self.s.log_page.open && (hit == Some(ctx.ui.content) || hit == Some(ctx.ui.status)) {
-            let scale = ctx.g.dpi().max(96.0) / 96.0;
-            ctx.ui
-                .input
-                .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
-            self.log_page_press(ctx, point.x as f32 / scale, point.y as f32 / scale);
-            ctx.changed(dirty);
-            return false;
         }
         if self.s.location != special::Location::Folder {
             if hit == Some(ctx.ui.content) {
@@ -283,11 +286,11 @@ impl Pane<'_> {
         }
         let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
         let dirty = ctx.ui.input.pressed.is_some();
-        if self.s.location != special::Location::Folder || self.s.log_page.open {
-            if self.s.location == special::Location::Home && !self.s.log_page.open {
+        if self.s.location != special::Location::Folder {
+            if self.s.location == special::Location::Home {
                 let scale = ctx.g.dpi().max(96.0) / 96.0;
                 self.home_release(ctx, point.x as f32 / scale, point.y as f32 / scale);
-            } else if self.s.location == special::Location::RecycleBin && !self.s.log_page.open {
+            } else if self.s.location == special::Location::RecycleBin {
                 self.bin_release(ctx);
             }
             let activated = ctx.ui.input.release(hit);
@@ -328,12 +331,15 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn capture_changed(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.log_page.open {
+            return;
+        }
         self.drag_cancel_press();
         self.clear_home_hover(ctx);
         self.finish_marquee(ctx);
         let dirty = ctx.ui.input.cancel_press();
         let crumb = self.s.address.pressed.take().is_some();
-        if self.s.location != special::Location::Folder || self.s.log_page.open {
+        if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::RecycleBin {
                 self.bin_cancel_drag(ctx);
             }
@@ -400,9 +406,6 @@ impl Pane<'_> {
                     d.error(&format!("command log: {e}"));
                 }
             }
-            if self.log_page_command(ctx, command) {
-                return;
-            }
             if self.special_command(ctx, command) {
                 return;
             }
@@ -444,7 +447,6 @@ impl Pane<'_> {
                         self.switch_view(ctx, mode, "key");
                     }
                 }
-                Command::ViewMenu => self.toggle_menu(ctx),
                 Command::ToggleFilterBar => self.toggle_filter_bar(ctx),
                 Command::OpenTerminal => self.terminal_command(ctx),
                 _ => {}

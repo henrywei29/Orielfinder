@@ -267,7 +267,6 @@ fn demo_regions_commands_and_keyboard_cues() {
             demo.up,
             demo.refresh,
             demo.path,
-            demo.view,
             demo.content
         ]
     );

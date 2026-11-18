@@ -20,7 +20,7 @@ pub(crate) fn work(monitor: HMONITOR) -> MONITORINFO {
     }
     info
 }
-fn dpi(monitor: HMONITOR) -> f64 {
+pub(super) fn dpi(monitor: HMONITOR) -> f64 {
     let (mut x, mut y) = (96, 96);
     // SAFETY: query-only monitor DPI; initialized stack outputs, no retained pointers.
     unsafe {
@@ -76,6 +76,9 @@ pub fn size_for_thumb_bench(hwnd: HWND) -> Result<()> {
 }
 
 pub(crate) fn miller_resize_bounds(hwnd: HWND, dpi: f32) -> Option<(i32, i32, i32)> {
+    if super::FULLSCREEN.get() {
+        return None;
+    }
     // SAFETY: query only, own live HWND and initialized stack outputs.
     unsafe {
         if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
@@ -114,7 +117,14 @@ pub(crate) fn resize_miller_window(hwnd: HWND, width: i32) -> Result<()> {
 }
 
 pub fn restore(p: Option<Placement>) -> Option<(RECT, bool)> {
-    let p = p?;
+    restore_impl(p?, false)
+}
+
+pub(super) fn restore_visible(p: Option<Placement>) -> Option<(RECT, bool)> {
+    restore_impl(p?, true)
+}
+
+fn restore_impl(p: Placement, visible_only: bool) -> Option<(RECT, bool)> {
     // Screen origin remains in physical coordinates; offsets and dimensions are
     // DIPs. This avoids scaling the distance between monitors with different DPI.
     let hint = RECT {
@@ -128,6 +138,25 @@ pub fn restore(p: Option<Placement>) -> Option<(RECT, bool)> {
     let info = work(monitor);
     let scale = dpi(monitor);
     let w = info.rcWork;
+    if visible_only {
+        let left = w
+            .left
+            .saturating_add(((p.x - w.left as f64) * scale).round() as i32);
+        let top = w
+            .top
+            .saturating_add(((p.y - w.top as f64) * scale).round() as i32);
+        let saved = RECT {
+            left,
+            top,
+            right: left.saturating_add(((p.width * scale).round() as i32).max(1)),
+            bottom: top.saturating_add(((p.height * scale).round() as i32).max(1)),
+        };
+        // SAFETY: stack rectangle; query only. No intersection means the
+        // saved window is off-screen (e.g. the monitor was disconnected).
+        if unsafe { MonitorFromRect(&saved, MONITOR_DEFAULTTONULL) }.is_invalid() {
+            return None;
+        }
+    }
     let dip_work = [
         w.left as f64,
         w.top as f64,

@@ -121,6 +121,15 @@ impl Pane<'_> {
         if !self.s.visible {
             return;
         }
+        if self.s.log_page.open {
+            if let Some(rect) = ctx.ui.rects.get(ctx.ui.content) {
+                let scale = ctx.g.dpi().max(96.0) / 96.0;
+                self.s.log_page.rect =
+                    [rect.left, rect.top, rect.right, rect.bottom].map(|v| v as f32 / scale);
+                self.s.log_page.clamp_scroll();
+            }
+            return;
+        }
         if let Some(r) = ctx.ui.rects.get(ctx.ui.content) {
             let rect = [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32];
             let scale = ctx.g.dpi().max(96.0) / 96.0;
@@ -141,19 +150,6 @@ impl Pane<'_> {
                     .home_page
                     .layout(rect, ctx.g.dpi() as u32, self.s.metrics);
             }
-        }
-        if let (Some(c), Some(s)) = (
-            ctx.ui.rects.get(ctx.ui.content),
-            ctx.ui.rects.get(ctx.ui.status),
-        ) {
-            let scale = ctx.g.dpi().max(96.0) / 96.0;
-            self.s.log_page.rect = [
-                c.left as f32 / scale,
-                c.top as f32 / scale,
-                c.right as f32 / scale,
-                s.bottom as f32 / scale,
-            ];
-            self.s.log_page.clamp_scroll();
         }
         if let (Some(c), Some(s)) = (
             ctx.ui.rects.get(ctx.ui.content),
@@ -185,19 +181,17 @@ impl Pane<'_> {
         self.draw_overlays(frame);
     }
     fn draw_main(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
+        if self.s.log_page.open {
+            self.s
+                .log_page
+                .draw(frame, ui.input.keyboard_cues && ui.input.active);
+            return;
+        }
         self.prepare_fallback_icons(frame);
         let editing = ui.input.focused == Some(ui.path);
         let list_focus =
             ui.input.focused == Some(ui.content) && ui.input.active && ui.input.keyboard_cues;
         self.s.address.draw(frame, ui, editing);
-        if self.s.log_page.open {
-            self.s
-                .log_page
-                .draw(frame, ui.input.keyboard_cues && ui.input.active);
-            self.s.menu.draw(frame);
-            self.s.address.draw_tooltip(frame, ui, client);
-            return;
-        }
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::Home {
                 self.s.home_page.draw(frame, list_focus);
@@ -223,6 +217,10 @@ impl Pane<'_> {
         self.s.address.draw_tooltip(frame, ui, client);
     }
     pub(crate) fn draw_fallback(&self, frame: &Frame<'_>, active: bool) {
+        if self.s.log_page.open {
+            self.s.log_page.draw(frame, false);
+            return;
+        }
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::Home {
                 self.s.home_page.draw(frame, false);

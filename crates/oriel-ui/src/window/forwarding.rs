@@ -92,7 +92,7 @@ impl App {
             .unwrap_or_else(|| format!("{special:?}"));
         match (path, special) {
             (Some(path), _) => {
-                // The active folder view (Home / bin / log → the default view).
+                // The active folder view (Home / bin → the default view).
                 let view = Some(self.win.active().views.mode).filter(|v| v.is_folder_view());
                 self.tab_request(tabs::TabRequest::OpenForwarded {
                     path: path.clone(),

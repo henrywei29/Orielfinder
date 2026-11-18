@@ -86,8 +86,37 @@ pub(super) fn edit_focus(mouse: bool) {
 }
 
 pub(super) fn execute(command: Command) {
+    use crate::command_bar::BarHit;
+    if let Some(hwnd) = with_app(|a| a.tool.map(|_| a.hwnd)).flatten() {
+        match command {
+            Command::Back => post_close(hwnd),
+            Command::Refresh => {
+                with_app(|a| a.with_pane(|p, ctx| p.reload_action_log(ctx)));
+            }
+            _ => {}
+        }
+        return;
+    }
+    let dropdown = match command {
+        Command::ViewMenu => Some(BarHit::ViewDropdown),
+        Command::NewMenu => Some(BarHit::NewDropdown),
+        Command::SortMenu => Some(BarHit::SortDropdown),
+        _ => None,
+    };
+    if let Some(hit) = dropdown {
+        if let Some(hwnd) = with_app(|a| a.hwnd) {
+            command_bar::activate(hwnd, hit, true);
+        }
+        return;
+    }
     if command != Command::Rename {
         rename::finish(false, false);
+    }
+    if command == Command::ToggleFullscreen {
+        if let Some(hwnd) = with_app(|a| a.hwnd) {
+            fullscreen::toggle_fullscreen(hwnd);
+        }
+        return;
     }
     if command == Command::Rename {
         let main = with_app(|a| a.hwnd);
@@ -130,6 +159,9 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
             shift: GetKeyState(VK_SHIFT.0 as i32) < 0,
         }
     };
+    if let Some(handled) = tool::key(hwnd, chord) {
+        return handled;
+    }
     if tab_strip::key(hwnd, chord) {
         return true;
     }
@@ -161,7 +193,9 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
         return true;
     }
     let decision = with_app(|a| {
-        let handled = a.with_pane(|p, ctx| p.browse_key(ctx, chord));
+        let fullscreen =
+            chord.vk == VK_F11.0 && a.ui.command(chord) == Some(Command::ToggleFullscreen);
+        let handled = !fullscreen && a.with_pane(|p, ctx| p.browse_key(ctx, chord));
         let command = if handled { None } else { a.ui.command(chord) };
         a.suppressed_char.key_down(
             hwnd.0 as usize,
@@ -175,6 +209,9 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     let Some((handled, command)) = decision else {
         return false;
     };
+    if command == Some(Command::ToggleFullscreen) && lp.0 & (1 << 30) != 0 {
+        return true; // One toggle per physical F11 press.
+    }
     // An EDIT (address bar, filter) keeps its own Ctrl+C / X / V / Z / Y and Delete.
     let main = with_app(|a| a.hwnd);
     if command.as_ref().is_some_and(Command::text_sensitive) && main.is_some_and(|m| m != hwnd) {

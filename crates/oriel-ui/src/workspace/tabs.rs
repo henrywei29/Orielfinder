@@ -9,7 +9,6 @@ pub enum TabKind {
     Folder,
     Home,
     Bin,
-    Log,
 }
 
 /// Transfer/session input only; the live pane remains the owner of browse state.
@@ -129,12 +128,7 @@ pub fn cycle(active: usize, n: usize, back: bool) -> Option<usize> {
         Some((active + 1) % n)
     }
 }
-pub fn log_index(kinds: impl IntoIterator<Item = TabKind>) -> Option<usize> {
-    kinds.into_iter().position(|k| k == TabKind::Log)
-}
-pub fn needs_home_before_close(kind: TabKind, n: usize) -> bool {
-    kind == TabKind::Log && n == 1
-}
+
 pub fn new_tab_targets(selected: impl IntoIterator<Item = (PathBuf, bool)>) -> Vec<PathBuf> {
     selected
         .into_iter()

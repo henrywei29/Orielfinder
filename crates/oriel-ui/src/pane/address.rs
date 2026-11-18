@@ -37,7 +37,7 @@ mod tests {
         assert_eq!(bar.hit(bar.rect[2] - 2.0, y), Hit::Empty);
         let layout = std::ptr::from_ref(&bar.pieces[0].text);
         bar.prepare(&engine, path, &ui, true, &EN).unwrap();
-        assert_eq!(bar.icons.len(), 5);
+        assert_eq!(bar.icons.len(), 4);
         assert_eq!(std::ptr::from_ref(&bar.pieces[0].text), layout);
         // Keep the 320-DIP workspace used by this breadcrumb truncation case.
         let left = ui.rects.get(ui.content).unwrap().left;
@@ -94,8 +94,6 @@ pub struct AddressBar {
     pub pressed: Option<usize>,
     pub tooltip_visible: bool,
     tooltip: Option<(ElementId, TextLayout)>,
-    /// Tooltip of the view drop-down button (current view name + shortcuts).
-    pub view_label: String,
 }
 impl AddressBar {
     pub fn prepare(
@@ -224,8 +222,8 @@ impl AddressBar {
             self.location = location;
         }
         if after_first_frame && self.icons.is_empty() {
-            // Back, Forward, Up, Refresh, View (Segoe Fluent / MDL2 "ViewAll").
-            self.icons = [0xE72B, 0xE72A, 0xE74A, 0xE72C, 0xE8A9]
+            // Back, Forward, Up, Refresh (Segoe Fluent / MDL2).
+            self.icons = [0xE72B, 0xE72A, 0xE74A, 0xE72C]
                 .iter()
                 .map(|&glyph| engine.layout(&[glyph], 28.0, 28.0, TextStyle::Icon, false))
                 .collect::<Result<_, _>>()?;
@@ -238,16 +236,11 @@ impl AddressBar {
             self.tooltip = None;
         }
         if self.tooltip_visible && self.tooltip.is_none() {
-            if let Some((i, id)) = [ui.back, ui.forward, ui.up, ui.refresh, ui.view]
+            if let Some((id, label)) = [ui.back, ui.forward, ui.up, ui.refresh]
                 .into_iter()
-                .enumerate()
-                .find(|(_, id)| Some(*id) == hovered)
+                .zip(strings.navigation)
+                .find(|(id, _)| Some(*id) == hovered)
             {
-                let label = strings
-                    .navigation
-                    .get(i)
-                    .copied()
-                    .unwrap_or(self.view_label.as_str());
                 self.tooltip = Some((id, layout(label, 360.0, 28.0)?));
             }
         }
@@ -306,7 +299,7 @@ impl AddressBar {
     }
     pub fn draw(&self, frame: &Frame<'_>, ui: &Demo, editing: bool) {
         let scale = self.dpi.max(96) as f32 / 96.0;
-        for (i, id) in [ui.back, ui.forward, ui.up, ui.refresh, ui.view]
+        for (i, id) in [ui.back, ui.forward, ui.up, ui.refresh]
             .into_iter()
             .enumerate()
         {

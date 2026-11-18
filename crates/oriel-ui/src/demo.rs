@@ -16,14 +16,13 @@ pub struct Demo {
     pub input: Input,
     pub sidebar: ElementId,
     pub splitter: ElementId,
+    pub command_bar: ElementId,
     pub toolbar: ElementId,
     pub path: ElementId,
     pub back: ElementId,
     pub forward: ElementId,
     pub up: ElementId,
     pub refresh: ElementId,
-    /// View drop-down button at the right end of the nav bar.
-    pub view: ElementId,
     pub content: ElementId,
     /// 28-DIP status bar region below the list (02 §8.1), drawn by the window.
     pub status: ElementId,
@@ -70,6 +69,16 @@ impl Demo {
             Kind::Container,
             Layout {
                 height: Size::Fixed(40.0),
+                ..Layout::default()
+            },
+            "",
+        );
+        let command_bar = insert(
+            &mut tree,
+            main,
+            Kind::Container,
+            Layout {
+                height: Size::Fixed(crate::command_bar::ROW_HEIGHT),
                 ..Layout::default()
             },
             "",
@@ -135,17 +144,6 @@ impl Demo {
             },
             "",
         );
-        let view = insert(
-            &mut tree,
-            toolbar,
-            Kind::Button,
-            Layout {
-                width: Size::Fixed(28.0),
-                height: Size::Fixed(28.0),
-                ..Layout::default()
-            },
-            "",
-        );
         let content = insert(&mut tree, main, Kind::Placeholder, Layout::default(), "");
         let status = insert(
             &mut tree,
@@ -165,6 +163,7 @@ impl Demo {
             ("Alt+Left", Command::Back),
             ("Alt+Right", Command::Forward),
             ("F5", Command::Refresh),
+            ("F11", Command::ToggleFullscreen),
             ("F2", Command::Rename),
             ("Ctrl+Z", Command::Undo),
             ("Ctrl+Y", Command::Redo),
@@ -191,6 +190,9 @@ impl Demo {
             ("Ctrl+2", Command::SwitchView(2)),
             ("Ctrl+3", Command::SwitchView(3)),
             ("Ctrl+4", Command::SwitchView(4)),
+            ("Alt+Down", Command::ViewMenu),
+            ("Alt+Shift+N", Command::NewMenu),
+            ("Alt+Shift+S", Command::SortMenu),
         ] {
             if let Ok(chord) = key.parse() {
                 keymap.bind(Scope::Global, chord, command);
@@ -220,9 +222,6 @@ impl Demo {
             (up, "Space", Command::Up),
             (refresh, "Enter", Command::Refresh),
             (refresh, "Space", Command::Refresh),
-            (view, "Enter", Command::ViewMenu),
-            (view, "Space", Command::ViewMenu),
-            (view, "Alt+Down", Command::ViewMenu),
         ] {
             if let Ok(chord) = key.parse() {
                 keymap.bind(Scope::Element(id), chord, command);
@@ -234,13 +233,13 @@ impl Demo {
             input: Input::default(),
             sidebar,
             splitter,
+            command_bar,
             toolbar,
             path,
             back,
             forward,
             up,
             refresh,
-            view,
             content,
             status,
             keymap,
@@ -258,6 +257,20 @@ impl Demo {
         }
         if let Some(splitter) = self.tree.get_mut(self.splitter) {
             splitter.visible = width.is_some();
+        }
+    }
+    pub(crate) fn set_tool_window(&mut self) {
+        self.set_sidebar(None);
+        self.set_command_bar(false);
+        for id in [self.toolbar, self.status] {
+            if let Some(element) = self.tree.get_mut(id) {
+                element.visible = false;
+            }
+        }
+    }
+    pub fn set_command_bar(&mut self, visible: bool) {
+        if let Some(bar) = self.tree.get_mut(self.command_bar) {
+            bar.visible = visible;
         }
     }
     pub fn resize(&mut self, size: (i32, i32), dpi: u32) {
@@ -282,8 +295,6 @@ impl Demo {
             Some(Command::Up)
         } else if id == self.refresh {
             Some(Command::Refresh)
-        } else if id == self.view {
-            Some(Command::ViewMenu)
         } else {
             None
         }

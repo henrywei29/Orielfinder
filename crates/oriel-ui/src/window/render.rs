@@ -8,10 +8,20 @@ impl App {
         self.dirty = false;
         let frame_started = std::time::Instant::now();
         let list_drawable = self.with_pane(|p, ctx| p.prepare_details(ctx));
-        self.with_pane(|p, ctx| p.prepare_navigation(ctx));
-        self.with_pane(|p, ctx| p.prepare_overlays(ctx));
-        self.prepare_tab_strip();
-        self.prepare_sidebar();
+        if let Some(kind) = self.tool {
+            if let Some(engine) = self.text.as_ref().filter(|_| self.tool_caption.is_none()) {
+                match tool::Caption::new(engine, kind) {
+                    Ok(caption) => self.tool_caption = Some(caption),
+                    Err(e) => error(&self.diag, &format!("tool caption: {e}")),
+                }
+            }
+        } else {
+            self.with_pane(|p, ctx| p.prepare_navigation(ctx));
+            self.with_pane(|p, ctx| p.prepare_overlays(ctx));
+            self.prepare_tab_strip();
+            self.prepare_sidebar();
+            self.prepare_command_bar();
+        }
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
         let hover = self.hover;
@@ -27,8 +37,11 @@ impl App {
         let prep_cpu = frame_started.elapsed();
         let active_index = self.win.panes.active_tab;
         let active_kind = self.win.active().tab_kind();
-        let sidebar_tooltip = !self.strip_blocked();
+        let sidebar_tooltip = self.tool.is_none() && !self.strip_blocked();
         let sidebar = &self.sidebar;
+        let command_bar = &self.command_bar;
+        let bar = self.bar_layout();
+        let first_frame = self.first_frame;
         let pane = Pane {
             s: self.win.panes.active_mut(),
             w: &mut self.win.services,
@@ -42,12 +55,24 @@ impl App {
         let strip = &self.tabs;
         match self.g.draw(
             |frame| {
-                sidebar.draw(frame, geometry, dpi);
+                if self.tool.is_none() {
+                    sidebar.draw(frame, geometry, dpi);
+                }
                 paint_caption(frame, geometry, hover, pressed, zoomed, dpi);
                 frame.display_list(&display_list);
-                tab_strip::draw_tab_strip(frame, strip, active_index, active_kind);
+                if self.tool.is_none() {
+                    command_bar.draw(frame, &bar, dpi / 96.0, first_frame);
+                    tab_strip::draw_tab_strip(frame, strip, active_index, active_kind);
+                } else if let Some(title) = &self.tool_caption {
+                    title.draw(frame, geometry.buttons[0].left as f32 * 96.0 / dpi);
+                }
                 pane.draw(frame, ui, client);
-                tab_strip::draw_tab_tooltip(frame, strip, client[0]);
+                if sidebar_tooltip {
+                    command_bar.draw_tooltip(frame, &bar, client);
+                }
+                if self.tool.is_none() {
+                    tab_strip::draw_tab_tooltip(frame, strip, client[0]);
+                }
                 if sidebar_tooltip {
                     sidebar.draw_tooltip(frame, client);
                 }
@@ -72,9 +97,8 @@ impl App {
                     self.first_frame_at = Some(std::time::Instant::now());
                     record_at(&self.diag, "first_frame", presented, &[]);
                     invalidate(self.hwnd);
-                    // SAFETY: deferred creation keeps EDIT/IME/font DLLs off first_frame.
-                    unsafe {
-                        let _ = PostMessageW(self.hwnd, WM_CREATE_EDIT, WPARAM(0), LPARAM(0));
+                    if self.tool.is_none() {
+                        let _ = platform::post(self.hwnd, WM_CREATE_EDIT);
                     }
                 }
                 if self.g.is_gpu() && !self.first_gpu_frame {
@@ -167,6 +191,7 @@ impl App {
                 let display_list = self.ui.display_list();
                 let active_index = self.win.panes.active_tab;
                 let active_kind = self.win.active().tab_kind();
+                let bar = self.bar_layout();
                 let pane = Pane {
                     s: self.win.panes.active_mut(),
                     w: &mut self.win.services,
@@ -178,7 +203,12 @@ impl App {
                             self.sidebar.draw(f, &self.geometry, dpi);
                             paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
                             f.display_list(&display_list);
-                            tab_strip::draw_tab_strip(f, &self.tabs, active_index, active_kind);
+                            self.command_bar.draw(f, &bar, dpi / 96.0, self.first_frame);
+                            if self.tool.is_none() {
+                                tab_strip::draw_tab_strip(f, &self.tabs, active_index, active_kind);
+                            } else if let Some(title) = &self.tool_caption {
+                                title.draw(f, self.geometry.buttons[0].left as f32 * 96.0 / dpi);
+                            }
                             pane.draw_fallback(f, self.ui.input.active);
                         },
                         false,

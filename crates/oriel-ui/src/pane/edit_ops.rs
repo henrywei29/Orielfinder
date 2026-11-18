@@ -58,6 +58,16 @@ pub fn capture(
     miller: Option<(usize, &[PathBuf])>,
     model: &model::FolderModel,
 ) -> Option<Target> {
+    let miller = miller.map(|(i, paths)| (i, paths.get(i).map(PathBuf::as_path)));
+    capture_target(pane, mode, miller, model)
+}
+
+/// Checks the same loaded target for a toolbar snapshot and a file command.
+fn target_column(
+    mode: ViewMode,
+    miller: Option<(usize, Option<&Path>)>,
+    model: &model::FolderModel,
+) -> Option<Option<usize>> {
     use crate::pane::state::Page;
     if !mode.is_folder_view() || model.listing.is_none() {
         return None;
@@ -68,15 +78,26 @@ pub fn capture(
     ) {
         return None;
     }
-    let (column, folder) = if mode == ViewMode::MillerColumns {
-        let (i, paths) = miller?;
-        let p = paths.get(i)?;
-        if !model::same_folder(p, &model.root) {
-            return None;
-        }
-        (Some(i), p.clone())
+    if mode == ViewMode::MillerColumns {
+        let (i, path) = miller?;
+        let path = path?;
+        (path == model.root || model::same_folder(path, &model.root)).then_some(Some(i))
     } else {
-        (None, model.root.clone())
+        Some(None)
+    }
+}
+
+fn capture_target(
+    pane: crate::workspace::PaneId,
+    mode: ViewMode,
+    miller: Option<(usize, Option<&Path>)>,
+    model: &model::FolderModel,
+) -> Option<Target> {
+    let column = target_column(mode, miller, model)?;
+    let folder = if column.is_some() {
+        miller?.1?.to_path_buf()
+    } else {
+        model.root.clone()
     };
     let mut items = vec![];
     let mut first_position = None;
@@ -233,22 +254,62 @@ pub(crate) struct EditState {
 impl Pane<'_> {
     /// The command target at trigger time; `None` when there is no clear target.
     pub(crate) fn file_target(&self, ctx: &PaneContext<'_>) -> Option<Target> {
-        if self.s.location != special::Location::Folder
-            || self.s.log_page.open
-            || ctx.ui.input.focused != Some(ctx.ui.content)
-        {
+        (ctx.ui.input.focused == Some(ctx.ui.content))
+            .then(|| self.toolbar_target())
+            .flatten()
+    }
+
+    fn target_miller_column(&self) -> Option<(usize, Option<&Path>)> {
+        self.in_miller().then(|| {
+            let i = self.s.views.miller.active_index();
+            (i, self.s.views.miller.path(i))
+        })
+    }
+
+    pub(crate) fn toolbar_target(&self) -> Option<Target> {
+        if self.s.location != special::Location::Folder {
             return None;
         }
-        let paths = self.s.views.miller.paths();
-        let miller = self
-            .in_miller()
-            .then_some((self.s.views.miller.active_index(), paths.as_slice()));
-        capture(
+        capture_target(
             self.s.id,
             self.s.views.mode,
-            miller,
+            self.target_miller_column(),
             self.interaction_model(),
         )
+    }
+
+    pub(crate) fn toolbar_input(
+        &self,
+        clip_seq: Option<u32>,
+        system_clip_has_files: bool,
+    ) -> crate::command_bar::ToolbarInput {
+        use crate::workspace::tabs::TabKind;
+        let tab_kind = self.s.tab_kind();
+        let view_mode = self.s.views.mode;
+        let model = self.interaction_model();
+        let has_target = tab_kind == TabKind::Folder
+            && target_column(view_mode, self.target_miller_column(), model).is_some();
+        // The model retains only displayed real item IDs; List's parent row
+        // lives in the view. A snapshot needs the count, not paths in view order.
+        let selected_count = if has_target {
+            model.selection.selected.len()
+        } else if tab_kind == TabKind::Bin {
+            self.s.recycle.selection.selected.len()
+        } else {
+            0
+        };
+        crate::command_bar::ToolbarInput {
+            tab_kind,
+            view_mode,
+            has_target,
+            selected_count,
+            internal_clip_has_paths: clip_seq.is_some()
+                && self.w.clip.sequence == clip_seq
+                && !self.w.clip.paths.is_empty(),
+            system_clip_has_files,
+            sort: self.s.model.effective_order(),
+            group_by: self.s.views.details.prefs().borrow().prefs.group_by,
+        }
     }
     /// Our internal clipboard state is gone (another write, e.g. copy path).
     pub(crate) fn clip_forget(&mut self) {
@@ -513,7 +574,9 @@ impl Pane<'_> {
         let Some(t) = self.file_target(ctx) else {
             return;
         };
-        let parent = t.folder.clone();
+        self.new_folder_at(ctx, t.folder);
+    }
+    pub(super) fn new_folder_at(&mut self, ctx: &mut PaneContext<'_>, parent: PathBuf) {
         let base_name = self.edit_strings().new_folder_name().to_string();
         let generation = self.interaction_model().listing_generation;
         if let Some(job) = self.start_job(
@@ -884,6 +947,46 @@ mod tests {
             ),
             None
         );
+    }
+    #[test]
+    fn toolbar_snapshot_tracks_selection_in_every_folder_view() {
+        let (_, results) = std::sync::mpsc::channel();
+        let wake = browse::Wake::default();
+        let load = browse::StartupLoad {
+            loader: oriel_fs::FolderLoader::new(|_| {}).unwrap(),
+            results,
+            wake: wake.clone(),
+            generation: 0,
+            path: r"D:\folder".into(),
+            initial_error: None,
+            fallback: None,
+        };
+        let mut owned = crate::pane::parts::OwnedPane::new(
+            &Default::default(),
+            &Settings::default(),
+            load,
+            wake.window,
+            PathBuf::new(),
+        );
+        let mut pane = owned.as_pane();
+        pane.s.model = model(r"D:\folder", &[("file.txt", false), ("child", true)]);
+        pane.show_miller_path(None, true, false);
+        for mode in oriel_core::view_mode::WHEEL_SEQUENCE {
+            pane.s.views.set_mode(mode);
+            let entries = pane.interaction_model().indices.clone();
+            for count in 0..=entries.len() {
+                let model = pane.interaction_model_mut();
+                model.selection.empty_click(false);
+                for id in &entries[..count] {
+                    model.selection.click(&entries, *id, true, false);
+                }
+                let input = pane.toolbar_input(None, false);
+                assert!(input.has_target, "{mode:?}");
+                assert_eq!(input.selected_count, count, "{mode:?}");
+                assert_eq!(pane.toolbar_target().unwrap().items.len(), count);
+                assert_eq!(crate::command_bar::toolbar_state(input).copy, count > 0);
+            }
+        }
     }
     #[test]
     fn cut_factor_only_for_cut_items() {

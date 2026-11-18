@@ -199,3 +199,166 @@ fn recount_column_after_a_child_folder_changed() {
     assert!(v.recount_column(&first));
     assert!(!v.recount_column(Path::new(r"C:\elsewhere")));
 }
+
+/// Two columns: `C:\` (2 folders, no vertical overflow) and `C:\first` with
+/// `rows` files (vertical overflow when `rows` is large).
+fn two_columns(rows: usize, dpi: u32, width_dip: f32) -> (Miller, FolderModel) {
+    let mut m = FolderModel::new(&crate::strings::EN);
+    m.root = r"C:\".into();
+    m.set_listing(listing(&[("first", 16), ("second", 16)]));
+    let mut v = Miller::default();
+    v.show_path(Path::new(r"C:\"), &mut m, None, true, false);
+    v.take_current_model(Path::new(r"C:\"), &mut m);
+    m.root = r"C:\first".into();
+    let names: Vec<String> = (0..rows).map(|i| format!("f{i:03}.txt")).collect();
+    let rows: Vec<(&str, u32)> = names.iter().map(|n| (n.as_str(), 0)).collect();
+    m.set_listing(listing(&rows));
+    v.show_path(
+        Path::new(r"C:\first"),
+        &mut m,
+        Some(Path::new(r"C:\")),
+        false,
+        false,
+    );
+    v.animations = false;
+    let s = dpi as f32 / 96.0;
+    v.layout(
+        &m,
+        [0., 0., width_dip * s, 400. * s],
+        dpi,
+        Metrics::default(),
+    );
+    (v, m)
+}
+
+#[test]
+fn vertical_wheel_scrolls_the_strip_sideways_unless_the_column_can_scroll() {
+    for dpi in [96, 144] {
+        let s = dpi as f32 / 96.0;
+        // Narrow strip: the columns overflow horizontally; column 1 overflows vertically.
+        let (mut v, m) = two_columns(200, dpi, 300.0);
+        let max = v.max_x();
+        assert!(max > 0.0, "the columns overflow the strip");
+        v.x.jump(0.0, max);
+        v.relayout(&m);
+        let c0 = v.columns[0].bounds;
+        let over_c0 = [(c0[0] + c0[2]) / 2.0, c0[1] + 10.0 * s];
+        // A notch down over the 2-row column scrolls right, a notch up back left.
+        v.wheel_point(&m, Some(over_c0), -120, false, 3, 0.0);
+        let right = v.x.position;
+        assert!(right > 0.0, "dpi {dpi}");
+        v.wheel_point(&m, Some(over_c0), 120, false, 3, 0.0);
+        assert_eq!(v.x.position, 0.0);
+        // Touchpad-sized deltas scroll proportionally less.
+        v.wheel_point(&m, Some(over_c0), -15, false, 3, 0.0);
+        assert!(v.x.position > 0.0 && v.x.position < right);
+        v.x.jump(0.0, max);
+        v.relayout(&m);
+        // Over the 200-row column: that column scrolls vertically, the strip stays.
+        let c1 = v.columns[1].bounds;
+        let over_c1 = [
+            (c1[0].max(0.0) + c1[2].min(300.0 * s)) / 2.0,
+            c1[1] + 10.0 * s,
+        ];
+        assert_eq!(v.column_at(over_c1), Some(1));
+        v.wheel_point(&m, Some(over_c1), -120, false, 3, 0.0);
+        assert_eq!(v.x.position, 0.0);
+        assert!(v.columns[1].y.position > 0.0);
+        // Tilt / Shift over the same column scroll sideways, clamped to the extent.
+        v.wheel_point(&m, Some(over_c1), -12000, true, 3, 0.0);
+        assert_eq!(v.x.position, v.max_x());
+        // Blank strip area with no column under it (horizontal bar row) scrolls sideways.
+        let below = [10.0 * s, 400.0 * s - 2.0];
+        assert_eq!(v.column_at(below), None);
+        v.wheel_point(&m, Some(below), 12000, false, 3, 0.0);
+        assert_eq!(v.x.position, 0.0);
+        // No point: the active column scrolls as before.
+        let before = v.columns[v.active_index()].y.position;
+        v.wheel_point(&m, None, -120, false, 3, 0.0);
+        assert_eq!(v.x.position, 0.0);
+        assert!(v.columns[v.active_index()].y.position >= before);
+    }
+}
+
+#[test]
+fn wheel_does_nothing_sideways_when_nothing_overflows() {
+    let (mut v, m) = two_columns(3, 144, 1200.0);
+    assert_eq!(v.max_x(), 0.0);
+    let c0 = v.columns[0].bounds;
+    v.wheel_point(&m, Some([c0[0] + 5.0, c0[1] + 5.0]), -120, false, 3, 0.0);
+    v.wheel_point(&m, Some([c0[0] + 5.0, c0[1] + 5.0]), -120, true, 3, 0.0);
+    assert_eq!(v.x.position, 0.0);
+    // Blank area right of the last column.
+    let right = [1150.0 * 1.5, 50.0];
+    assert_eq!(v.column_at(right), None);
+    v.wheel_point(&m, Some(right), -120, false, 3, 0.0);
+    assert_eq!(v.x.position, 0.0);
+}
+
+#[test]
+fn wheel_zone_setting_defaults_and_clamps() {
+    assert_eq!(wheel_zone_dip(None), 64.0);
+    assert_eq!(wheel_zone_dip(Some(100.0)), 100.0);
+    assert_eq!(wheel_zone_dip(Some(500.0)), 240.0);
+    assert_eq!(wheel_zone_dip(Some(-5.0)), 0.0);
+    assert_eq!(wheel_zone_dip(Some(f64::NAN)), 64.0);
+    let mut v = Miller::default();
+    let mut settings = Settings::default();
+    v.configure(&settings);
+    assert_eq!(v.wheel_zone, 64.0);
+    settings.set_number(WHEEL_ZONE_KEY, 120.0);
+    v.configure(&settings);
+    assert_eq!(v.wheel_zone, 120.0);
+}
+
+#[test]
+fn bottom_band_scrolls_the_strip_even_over_a_long_column() {
+    for dpi in [96, 144, 192] {
+        let s = dpi as f32 / 96.0;
+        let (mut v, m) = two_columns(200, dpi, 300.0);
+        let bottom = 400.0 * s;
+        // Zone hit test: default 64 DIP up from the bottom edge.
+        assert!(v.in_wheel_zone([20.0 * s, bottom - 1.0]));
+        assert!(v.in_wheel_zone([20.0 * s, bottom - 63.0 * s]));
+        assert!(!v.in_wheel_zone([20.0 * s, bottom - 65.0 * s]));
+        assert!(!v.in_wheel_zone([20.0 * s, bottom + 1.0]));
+        let max = v.max_x();
+        assert!(max > 0.0);
+        v.x.jump(0.0, max);
+        v.relayout(&m);
+        let c1 = v.columns[1].bounds;
+        let x1 = (c1[0].max(0.0) + c1[2].min(300.0 * s)) / 2.0;
+        // Inside the band over the 200-row column: the strip moves, the column does not.
+        let band = [x1, bottom - 30.0 * s];
+        assert_eq!(v.column_at(band), Some(1), "dpi {dpi}");
+        v.wheel_point(&m, Some(band), -120, false, 3, 0.0);
+        assert!(v.x.position > 0.0, "dpi {dpi}");
+        assert_eq!(v.columns[1].y.position, 0.0);
+        // Above the band the long column scrolls itself (M5.6c rule).
+        let x_before = v.x.position;
+        let above = [x1, bottom - 100.0 * s];
+        if v.column_at(above) == Some(1) {
+            v.wheel_point(&m, Some(above), -120, false, 3, 0.0);
+            assert_eq!(v.x.position, x_before);
+            assert!(v.columns[1].y.position > 0.0);
+        }
+        // Zone 0: only the horizontal scroll-bar row (10 DIP) counts.
+        v.wheel_zone = 0.0;
+        assert!(v.in_wheel_zone([20.0 * s, bottom - 5.0 * s]));
+        assert!(!v.in_wheel_zone([20.0 * s, bottom - 12.0 * s]));
+    }
+}
+
+#[test]
+fn bottom_band_leaves_long_columns_alone_when_nothing_overflows() {
+    let (mut v, m) = two_columns(200, 144, 1400.0);
+    assert_eq!(v.max_x(), 0.0);
+    let c1 = v.columns[1].bounds;
+    let band = [(c1[0] + c1[2]) / 2.0, 400.0 * 1.5 - 20.0];
+    v.wheel_point(&m, Some(band), -120, false, 3, 0.0);
+    assert_eq!(v.x.position, 0.0);
+    assert!(
+        v.columns[1].y.position > 0.0,
+        "no overflow: the column keeps its scroll"
+    );
+}

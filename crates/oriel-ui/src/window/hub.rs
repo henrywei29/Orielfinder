@@ -8,7 +8,7 @@
 //! on the network, in arrival order) and dispatched to the most recently
 //! activated main window by `PostMessage` with an owned payload in that
 //! window's inbox — never `SendMessage` across threads.
-use super::registry::{Registry, WindowNo};
+use super::registry::{Kind, OpenTool, Registry, ToolKind, WindowNo};
 use super::*;
 use crate::pane::special::Location;
 use oriel_core::{
@@ -388,12 +388,17 @@ pub(crate) fn reserve() -> WindowNo {
     HUB.get().map_or(1, |h| lock(&h.reg).reserve())
 }
 
-pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool) {
+pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> bool {
     if let Some(h) = HUB.get() {
         // SAFETY: thread id of the calling (owning) UI thread.
         let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        lock(&h.reg).register(no, hwnd.0 as isize, thread, primary);
+        let mut reg = lock(&h.reg);
+        if matches!(kind, Kind::Tool(_)) && reg.main_count() == 0 {
+            return false;
+        }
+        reg.register(no, hwnd.0 as isize, thread, primary, kind);
     }
+    true
 }
 
 pub(crate) fn activated(no: WindowNo) {
@@ -410,7 +415,100 @@ pub(crate) fn set_strip(no: WindowNo, strip: [i32; 4]) {
 
 pub(crate) fn closed(no: WindowNo) {
     if let Some(h) = HUB.get() {
-        lock(&h.reg).close(no);
+        let close = {
+            let mut reg = lock(&h.reg);
+            let main = is_main(&reg, no);
+            reg.close(no);
+            if main {
+                reg.tools_to_close_after_main_closed()
+            } else {
+                Vec::new()
+            }
+        };
+        close_tools(close);
+    }
+}
+
+fn is_main(reg: &Registry<Delivery>, no: WindowNo) -> bool {
+    reg.get(no).is_some_and(|entry| entry.kind == Kind::Main)
+}
+
+fn close_tools(hwnds: Vec<isize>) {
+    for hwnd in hwnds {
+        post_close(HWND(hwnd as *mut _));
+    }
+}
+
+pub(crate) fn open_tool(kind: ToolKind, opener: HWND) {
+    let started = Instant::now();
+    let Some(h) = HUB.get() else {
+        return;
+    };
+    let no = {
+        let mut reg = lock(&h.reg);
+        if reg.main_count() == 0 {
+            return;
+        }
+        match registry::open_tool(&reg, kind) {
+            OpenTool::Starting => return,
+            OpenTool::Activate(hwnd) => {
+                drop(reg);
+                let _ = platform::post(HWND(hwnd as *mut _), tool::WM_TOOL_ACTIVATE);
+                return;
+            }
+            OpenTool::Spawn => {
+                let no = reg.reserve();
+                reg.register(no, 0, 0, false, Kind::Tool(kind));
+                no
+            }
+        }
+    };
+    let spec = tool::ToolSpec::new(kind, opener, started);
+    let shared = h.shared.clone();
+    if let Err(error) = std::thread::Builder::new()
+        .name(format!("ui-tool-{no}"))
+        .spawn(move || startup::run_tool(no, spec, shared))
+    {
+        unregister(no);
+        hub_event(
+            "hub_error",
+            &[("step", "open_tool"), ("error", &error.to_string())],
+        );
+    }
+}
+
+fn tool_entry(kind: ToolKind) -> Option<registry::Entry> {
+    HUB.get().and_then(|h| lock(&h.reg).tool(kind))
+}
+
+pub(crate) fn open_in_main(path: PathBuf) {
+    submit(Delivery {
+        forward: Forward::Folder(path),
+        received: Instant::now(),
+    });
+}
+
+pub(crate) fn action_log_changed() {
+    if let Some(entry) = tool_entry(ToolKind::ActionLog).filter(|entry| entry.hwnd != 0) {
+        let _ = platform::post(HWND(entry.hwnd as *mut _), tool::WM_ACTION_LOG_CHANGED);
+    }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn test_log_window(step: &str, diag: &SharedDiagnostics) {
+    let entry = tool_entry(ToolKind::ActionLog);
+    let hwnd = entry.as_ref().map_or(0, |entry| entry.hwnd);
+    match step {
+        "state" => record(
+            diag,
+            "log_window",
+            &[
+                ("open", &entry.is_some().to_string()),
+                ("hwnd", &hwnd.to_string()),
+            ],
+        ),
+        "close" if hwnd != 0 => post_close(HWND(hwnd as *mut _)),
+        _ => {}
     }
 }
 
@@ -458,7 +556,18 @@ pub(crate) fn take_inbox(no: WindowNo) -> Vec<Delivery> {
 /// The window's thread finished its cleanup. The last one wakes the main thread.
 pub(crate) fn unregister(no: WindowNo) {
     if let Some(h) = HUB.get() {
-        let empty = lock(&h.reg).remove(no);
+        let (empty, close) = {
+            let mut reg = lock(&h.reg);
+            let main = is_main(&reg, no);
+            let empty = reg.remove(no);
+            let close = if main {
+                reg.tools_to_close_after_main_closed()
+            } else {
+                Vec::new()
+            };
+            (empty, close)
+        };
+        close_tools(close);
         lock(&h.inboxes).remove(&no);
         if empty {
             h.empty.notify_all();
@@ -487,7 +596,7 @@ pub(crate) fn spawn_window(spec: startup::WindowSpec) -> io::Result<WindowNo> {
         let no = reg.reserve();
         // Registered before the thread starts (no HWND yet, never a target):
         // closing every other window meanwhile cannot end the process under it.
-        reg.register(no, 0, 0, false);
+        reg.register(no, 0, 0, false, Kind::Main);
         no
     };
     std::thread::Builder::new()

@@ -100,7 +100,7 @@ impl Pane<'_> {
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         // Address bar / breadcrumb / typed-path navigation leaves the log page.
-        self.close_action_log(ctx);
+
         self.leave_special(ctx);
         self.cancel_miller_open(ctx);
         if !self.s.navigation.begin(path.clone(), child) {

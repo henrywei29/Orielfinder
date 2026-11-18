@@ -10,6 +10,27 @@ pub type WindowNo = u32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Main,
+    Tool(ToolKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolKind {
+    ActionLog,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenTool {
+    Spawn,
+    Activate(isize),
+    Starting,
+}
+
+pub fn open_tool<T>(registry: &Registry<T>, kind: ToolKind) -> OpenTool {
+    match registry.tool(kind) {
+        None => OpenTool::Spawn,
+        Some(entry) if entry.hwnd == 0 => OpenTool::Starting,
+        Some(entry) => OpenTool::Activate(entry.hwnd),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,15 +81,15 @@ impl<T> Registry<T> {
         no
     }
     /// Registers a created window as the most recently activated one.
-    pub fn register(&mut self, no: WindowNo, hwnd: isize, thread: u32, primary: bool) {
+    pub fn register(&mut self, no: WindowNo, hwnd: isize, thread: u32, primary: bool, kind: Kind) {
         self.clock += 1;
         self.entries.retain(|e| e.no != no);
         self.entries.push(Entry {
             no,
             hwnd,
             thread,
-            kind: Kind::Main,
-            primary,
+            kind,
+            primary: primary && kind == Kind::Main,
             activated: self.clock,
             strip: [0; 4],
             closed: false,
@@ -100,12 +121,33 @@ impl<T> Registry<T> {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
-    #[cfg(test)]
     pub fn get(&self, no: WindowNo) -> Option<&Entry> {
         self.entries.iter().find(|e| e.no == no)
     }
     pub fn open_count(&self) -> usize {
         self.entries.iter().filter(|e| !e.closed).count()
+    }
+    pub fn tool(&self, kind: ToolKind) -> Option<Entry> {
+        self.entries
+            .iter()
+            .find(|e| !e.closed && e.kind == Kind::Tool(kind))
+            .cloned()
+    }
+    pub fn main_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| !e.closed && e.kind == Kind::Main)
+            .count()
+    }
+    pub fn tools_to_close_after_main_closed(&self) -> Vec<isize> {
+        if self.main_count() != 0 {
+            return Vec::new();
+        }
+        self.entries
+            .iter()
+            .filter(|e| !e.closed && matches!(e.kind, Kind::Tool(_)) && e.hwnd != 0)
+            .map(|e| e.hwnd)
+            .collect()
     }
     /// Dispatch targets, most recently activated first (open main windows).
     pub fn targets(&self) -> Vec<Entry> {
@@ -194,12 +236,12 @@ mod tests {
         let b = r.reserve();
         let c = r.reserve();
         assert_eq!((a, b, c), (1, 2, 3));
-        r.register(a, 10, 1, true);
-        r.register(b, 20, 2, false);
+        r.register(a, 10, 1, true, Kind::Main);
+        r.register(b, 20, 2, false, Kind::Main);
         assert_eq!(r.most_recent().unwrap().no, b, "newest window is active");
         r.activated(a);
         assert_eq!(r.most_recent().unwrap().no, a);
-        r.register(c, 30, 3, false);
+        r.register(c, 30, 3, false, Kind::Main);
         assert_eq!(
             r.targets().iter().map(|e| e.no).collect::<Vec<_>>(),
             [3, 1, 2]
@@ -208,15 +250,15 @@ mod tests {
         assert!(!r.get(c).unwrap().primary);
         // A window without an HWND yet is never a target.
         let d = r.reserve();
-        r.register(d, 0, 4, false);
+        r.register(d, 0, 4, false, Kind::Main);
         assert_eq!(r.most_recent().unwrap().no, c);
     }
 
     #[test]
     fn closed_windows_are_skipped_and_the_last_removal_reports_empty() {
         let mut r = Registry::<u32>::default();
-        r.register(1, 10, 1, true);
-        r.register(2, 20, 2, false);
+        r.register(1, 10, 1, true, Kind::Main);
+        r.register(2, 20, 2, false, Kind::Main);
         r.close(2);
         assert_eq!(r.most_recent().unwrap().no, 1);
         assert_eq!(r.open_count(), 1);
@@ -231,7 +273,7 @@ mod tests {
     #[test]
     fn strip_rects_follow_their_window() {
         let mut r = Registry::<u32>::default();
-        r.register(1, 10, 1, true);
+        r.register(1, 10, 1, true, Kind::Main);
         r.set_strip(1, [8, 0, 500, 40]);
         r.set_strip(9, [1, 1, 1, 1]); // unknown window: ignored
         assert_eq!(r.get(1).unwrap().strip, [8, 0, 500, 40]);
@@ -240,9 +282,9 @@ mod tests {
     #[test]
     fn dock_target_lookup_uses_real_strips_skips_self_and_closed_and_prefers_recent() {
         let mut r = Registry::<u32>::default();
-        r.register(1, 10, 1, true);
-        r.register(2, 20, 2, false);
-        r.register(3, 30, 3, false);
+        r.register(1, 10, 1, true, Kind::Main);
+        r.register(2, 20, 2, false, Kind::Main);
+        r.register(3, 30, 3, false, Kind::Main);
         r.set_strip(1, [8, 0, 800, 60]);
         r.set_strip(2, [500, 30, 1300, 90]);
         r.set_strip(3, [2000, 0, 2600, 60]);
@@ -261,12 +303,12 @@ mod tests {
         assert!(r.window_at([1200, 40], 0).is_none());
         assert!(!r.is_open(2) && r.is_open(3));
         let d = r.reserve();
-        r.register(d, 0, 4, false);
+        r.register(d, 0, 4, false, Kind::Main);
         r.set_strip(d, [0, 0, 3000, 3000]);
         assert_eq!(r.window_at([2100, 10], 0).unwrap().no, 3);
         assert_eq!(r.hwnd_of(3), Some(30));
         assert_eq!(r.hwnd_of(d), None);
-        r.register(5, 50, 5, false);
+        r.register(5, 50, 5, false, Kind::Main);
         assert!(r.window_at([5, 5], 0).is_none(), "no strip published yet");
     }
 
@@ -294,5 +336,53 @@ mod tests {
         assert_eq!(drained.len(), QUEUE_LIMIT);
         assert_eq!(drained[0], 0);
         assert_eq!(*drained.last().unwrap(), QUEUE_LIMIT - 1);
+    }
+}
+
+#[cfg(test)]
+mod tool_tests {
+    use super::*;
+
+    #[test]
+    fn singleton_reservation_becomes_activatable_and_tools_are_never_targets() {
+        let mut r = Registry::<()>::default();
+        let main = r.reserve();
+        r.register(main, 10, 1, true, Kind::Main);
+        r.set_strip(main, [0, 0, 100, 100]);
+        let kind = ToolKind::ActionLog;
+        assert_eq!(open_tool(&r, kind), OpenTool::Spawn);
+        let tool = r.reserve();
+        r.register(tool, 0, 0, false, Kind::Tool(kind));
+        assert_eq!(r.tool(kind).unwrap().hwnd, 0);
+        assert_eq!(open_tool(&r, kind), OpenTool::Starting);
+        r.register(tool, 20, 2, false, Kind::Tool(kind));
+        r.set_strip(tool, [0, 0, 100, 100]);
+        r.activated(tool);
+        assert_eq!(open_tool(&r, kind), OpenTool::Activate(20));
+        assert_eq!(r.targets().len(), 1);
+        assert_eq!(r.most_recent().unwrap().no, main);
+        assert_eq!(r.window_at([50, 50], 0).unwrap().no, main);
+        assert!(r.window_at([50, 50], main).is_none());
+    }
+
+    #[test]
+    fn only_the_last_main_close_requests_tool_shutdown() {
+        let mut r = Registry::<()>::default();
+        r.register(1, 10, 1, true, Kind::Main);
+        r.register(2, 20, 2, false, Kind::Main);
+        r.register(3, 30, 3, false, Kind::Tool(ToolKind::ActionLog));
+        r.close(1);
+        assert_eq!(r.main_count(), 1);
+        assert!(r.tools_to_close_after_main_closed().is_empty());
+        r.remove(2);
+        assert_eq!(r.main_count(), 0);
+        assert_eq!(r.tools_to_close_after_main_closed(), [30]);
+        r.register(4, 40, 4, false, Kind::Main);
+        assert!(r.tools_to_close_after_main_closed().is_empty());
+        r.close(4);
+        assert_eq!(r.tools_to_close_after_main_closed(), [30]);
+        r.close(3);
+        assert!(r.tools_to_close_after_main_closed().is_empty());
+        assert_eq!(open_tool(&r, ToolKind::ActionLog), OpenTool::Spawn);
     }
 }

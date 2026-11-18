@@ -1,0 +1,227 @@
+//! Tool-window shell integration. The UI thread and frame belong to startup.
+use super::registry::ToolKind;
+use super::*;
+use oriel_render::{TextLayout, TextStyle};
+use std::time::Instant;
+
+thread_local! {
+    pub(super) static TOOL_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) const WM_TOOL_ACTIVATE: u32 = WM_APP + 50;
+pub(crate) const WM_ACTION_LOG_CHANGED: u32 = WM_APP + 51;
+pub(super) const WM_OPEN_ACTION_LOG: u32 = WM_APP + 52;
+/// Set only by the tool's own writer after its queued Clear succeeds.
+pub(crate) const LOG_CLEAR_WRITTEN: usize = 1;
+
+pub(super) struct ToolSpec {
+    pub kind: ToolKind,
+    pub started: Instant,
+    default_rect: Option<RECT>,
+}
+
+impl ToolSpec {
+    pub(super) fn new(kind: ToolKind, opener: HWND, started: Instant) -> Self {
+        // SAFETY: synchronous read of the opener's monitor on its UI thread.
+        let monitor = unsafe { MonitorFromWindow(opener, MONITOR_DEFAULTTONEAREST) };
+        let work = placement::work(monitor).rcWork;
+        let default_rect = (work.right > work.left && work.bottom > work.top)
+            .then(|| centred_rect(work, placement::dpi(monitor)));
+        Self {
+            kind,
+            started,
+            default_rect,
+        }
+    }
+
+    pub(super) fn placement(&self, settings: &Settings) -> Option<(RECT, bool)> {
+        placement::restore_visible(settings.placement_at(self.kind.placement_key()))
+            .or_else(|| self.default_rect.map(|rect| (rect, false)))
+    }
+}
+
+fn centred_rect(work: RECT, scale: f64) -> RECT {
+    let available_width = work.right - work.left;
+    let available_height = work.bottom - work.top;
+    let width = ((900.0 * scale).round() as i32).min(available_width);
+    let height = ((640.0 * scale).round() as i32).min(available_height);
+    let left = work.left + (available_width - width) / 2;
+    let top = work.top + (available_height - height) / 2;
+    RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
+impl ToolKind {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::ActionLog => browse::strings().log_title(),
+        }
+    }
+
+    pub(super) fn placement_key(self) -> &'static str {
+        match self {
+            Self::ActionLog => "ActionLogWindowPlacement",
+        }
+    }
+
+    pub(super) fn diagnostic_name(self) -> &'static str {
+        match self {
+            Self::ActionLog => "ActionLog",
+        }
+    }
+}
+
+pub(crate) fn request_action_log(hwnd: HWND) {
+    let _ = platform::post(hwnd, WM_OPEN_ACTION_LOG);
+}
+
+pub(super) fn activate(hwnd: HWND) {
+    let Some((kind, diag)) =
+        with_app(|a| a.tool.filter(|_| !a.closing).map(|k| (k, a.diag.clone()))).flatten()
+    else {
+        return;
+    };
+    bring_to_front(hwnd);
+    record(
+        &diag,
+        "tool_window_activated",
+        &[("kind", kind.diagnostic_name())],
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolKey {
+    Close,
+    Refresh,
+    Page,
+    Inert,
+}
+
+fn tool_key(key: KeyChord) -> ToolKey {
+    match (key.ctrl, key.alt, key.shift, key.vk) {
+        (false, false, false, 0x1b) | (true, false, false, 0x57) | (false, true, false, 0x25) => {
+            ToolKey::Close
+        }
+        (false, false, false, 0x74) => ToolKey::Refresh,
+        (false, false, false, 0x08 | 0x0d | 0x20..=0x28) => ToolKey::Page,
+        _ => ToolKey::Inert,
+    }
+}
+
+/// Return None for a main window so its ordinary key routing still runs.
+pub(super) fn key(hwnd: HWND, chord: KeyChord) -> Option<bool> {
+    let kind = with_app(|a| a.tool).flatten()?;
+    match (kind, tool_key(chord)) {
+        (_, ToolKey::Close) => post_close(hwnd),
+        (ToolKind::ActionLog, ToolKey::Refresh) => {
+            with_app(|a| a.with_pane(|p, ctx| p.reload_action_log(ctx)));
+        }
+        (ToolKind::ActionLog, ToolKey::Page) => {
+            with_app(|a| a.with_pane(|p, ctx| p.log_page_key(ctx, chord)));
+        }
+        (_, ToolKey::Inert) => {}
+    }
+    // Preserve the native caption/system commands (e.g. Alt+Space, Alt+F4).
+    Some(!(chord.alt && !chord.ctrl && matches!(chord.vk, 0x20 | 0x73 | 0x12)))
+}
+
+pub(super) struct Caption {
+    icon: TextLayout,
+    title: TextLayout,
+}
+
+impl Caption {
+    pub(super) fn new(engine: &TextEngine, kind: ToolKind) -> Result<Self> {
+        let glyph = match kind {
+            ToolKind::ActionLog => 0xE81C,
+        };
+        let title: Vec<_> = kind.title().encode_utf16().collect();
+        Ok(Self {
+            icon: engine.layout_sized(&[glyph], 18.0, 40.0, TextStyle::Icon, false, Some(16.0))?,
+            title: engine.layout(&title, 140.0, 40.0, TextStyle::Strong, false)?,
+        })
+    }
+
+    pub(super) fn draw(&self, frame: &Frame<'_>, width: f32) {
+        if width <= 14.0 {
+            return;
+        }
+        let color = crate::theme::TEXT;
+        frame.clip([0.0, 0.0, width, 40.0]);
+        frame.text_layout(&self.icon, [14.0, 0.0, 32.0, 40.0], color, 1.0);
+        if width > 42.0 {
+            frame.text_layout(&self.title, [42.0, 0.0, width, 40.0], color, 1.0);
+        }
+        frame.unclip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_placement_centres_and_clamps_at_each_dpi() {
+        let work = RECT {
+            left: -1800,
+            top: 48,
+            right: 0,
+            bottom: 1248,
+        };
+        for (dpi, width, height) in [(96, 900, 640), (144, 1350, 960), (192, 1800, 1200)] {
+            let r = centred_rect(work, dpi as f64 / 96.0);
+            assert_eq!(r.right - r.left, width);
+            assert_eq!(r.bottom - r.top, height);
+            assert_eq!(r.left, work.left + (1800 - width) / 2);
+            assert_eq!(r.top, work.top + (1200 - height) / 2);
+            let small = RECT {
+                right: -1100,
+                bottom: 500,
+                ..work
+            };
+            assert_eq!(centred_rect(small, dpi as f64 / 96.0), small);
+        }
+    }
+
+    #[test]
+    fn tool_shortcuts_close_refresh_or_stay_inert() {
+        for key in ["Esc", "Ctrl+W", "Alt+Left"] {
+            assert_eq!(tool_key(key.parse().unwrap()), ToolKey::Close);
+        }
+        assert_eq!(tool_key("F5".parse().unwrap()), ToolKey::Refresh);
+        for key in ["Ctrl+T", "Ctrl+N", "Ctrl+Tab", "F11", "Ctrl+L", "Alt+Down"] {
+            assert_eq!(tool_key(key.parse().unwrap()), ToolKey::Inert);
+        }
+        assert_eq!(tool_key("Enter".parse().unwrap()), ToolKey::Page);
+    }
+
+    #[test]
+    fn log_tool_layout_uses_the_entire_area_below_the_caption() {
+        for dpi in [96, 144, 192] {
+            let mut ui = Demo::new((900, 640), dpi);
+            ui.set_tool_window();
+            ui.resize((900, 640), dpi);
+            for id in [
+                ui.sidebar,
+                ui.splitter,
+                ui.command_bar,
+                ui.toolbar,
+                ui.path,
+                ui.status,
+            ] {
+                assert!(ui.rects.get(id).is_none());
+            }
+            let r = ui.rects.get(ui.content).unwrap();
+            let caption = caption_geometry(900, 640, dpi, 0);
+            assert_eq!(hit_test(&caption, 80, r.top / 2, false, &[]), Hit::Caption);
+            assert_eq!(
+                (r.left, r.top, r.right, r.bottom),
+                (0, 40 * dpi as i32 / 96, 900, 640)
+            );
+        }
+    }
+}

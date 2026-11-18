@@ -1,0 +1,307 @@
+use super::*;
+use crate::{demo::Demo, strings::EN};
+
+fn input(tab_kind: TabKind) -> ToolbarInput {
+    ToolbarInput {
+        tab_kind,
+        view_mode: ViewMode::Details,
+        has_target: tab_kind == TabKind::Folder,
+        selected_count: 0,
+        internal_clip_has_paths: false,
+        system_clip_has_files: false,
+        sort: SortOrder::default(),
+        group_by: GroupBy::None,
+    }
+}
+
+#[test]
+fn folder_actions_follow_target_and_selection() {
+    for (case, selected_count) in [("none", 0), ("file", 1), ("folder", 1), ("multi", 3)] {
+        for has_target in [false, true] {
+            let state = toolbar_state(ToolbarInput {
+                selected_count,
+                has_target,
+                ..input(TabKind::Folder)
+            });
+            assert!(state.view_enabled);
+            assert_eq!(state.active_view, Some(ViewHighlight::Details));
+            assert_eq!(state.checked_view, Some(ViewMode::Details));
+            for hit in [BarHit::Cut, BarHit::Copy, BarHit::Rename, BarHit::Delete] {
+                assert_eq!(
+                    state.enabled(hit),
+                    has_target && selected_count > 0,
+                    "{case}"
+                );
+            }
+            for hit in [BarHit::NewFolder, BarHit::NewDropdown, BarHit::SortDropdown] {
+                assert_eq!(state.enabled(hit), has_target);
+            }
+        }
+    }
+}
+
+#[test]
+fn paste_accepts_either_clipboard_source_on_a_loaded_target() {
+    for has_target in [false, true] {
+        for internal_clip_has_paths in [false, true] {
+            for system_clip_has_files in [false, true] {
+                let state = toolbar_state(ToolbarInput {
+                    has_target,
+                    internal_clip_has_paths,
+                    system_clip_has_files,
+                    ..input(TabKind::Folder)
+                });
+                assert_eq!(
+                    state.enabled(BarHit::Paste),
+                    has_target && (internal_clip_has_paths || system_clip_has_files)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn home_and_bin_have_distinct_actions() {
+    for (kind, mode) in [
+        (TabKind::Home, BarMode::FolderOrHome),
+        (TabKind::Bin, BarMode::RecycleBin),
+    ] {
+        for selected_count in [0, 2] {
+            let state = toolbar_state(ToolbarInput {
+                selected_count,
+                system_clip_has_files: true,
+                ..input(kind)
+            });
+            assert_eq!(state.mode, mode);
+            assert_eq!((state.active_view, state.checked_view), (None, None));
+            for hit in BarHit::ALL {
+                let expected = match hit {
+                    BarHit::DirectMiller
+                    | BarHit::DirectDetails
+                    | BarHit::DirectList
+                    | BarHit::DirectIcons
+                    | BarHit::ViewDropdown => kind == TabKind::Home,
+                    BarHit::BinRestore | BarHit::BinDeletePermanent => {
+                        kind == TabKind::Bin && selected_count > 0
+                    }
+                    BarHit::BinEmpty | BarHit::BinRefresh => kind == TabKind::Bin,
+                    _ => false,
+                };
+                assert_eq!(state.enabled(hit), expected, "{kind:?} / {hit:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_folder_view_highlights_its_direct_button() {
+    use ViewHighlight as H;
+    use ViewMode as V;
+    for (mode, expected) in [
+        (V::MillerColumns, Some(H::Miller)),
+        (V::Details, Some(H::Details)),
+        (V::List, Some(H::List)),
+        (V::IconExtraLarge, Some(H::Icons)),
+        (V::IconLarge, Some(H::Icons)),
+        (V::IconMedium, Some(H::Icons)),
+        (V::IconSmall, Some(H::Icons)),
+        (V::Home, None),
+        (V::Settings, None),
+        (V::RecycleBin, None),
+        (V::ActionLog, None),
+    ] {
+        assert_eq!(view_highlight(Location::Folder, mode), expected);
+        assert_eq!(view_highlight(Location::Home, mode), None);
+        assert_eq!(view_highlight(Location::RecycleBin, mode), None);
+    }
+}
+
+#[test]
+fn wide_bar_right_aligns_both_action_groups() {
+    for (mode, last, width) in [
+        (BarMode::FolderOrHome, BarHit::SortDropdown, 38.0),
+        (BarMode::RecycleBin, BarHit::BinRefresh, 28.0),
+    ] {
+        let bar = BarLayout::compute([206.0, 40.0, 900.0, 76.0], mode, 80.0);
+        assert_eq!((bar.scroll, bar.max_scroll), (0.0, 0.0));
+        assert_eq!(bar.rect(last), Some([892.0 - width, 44.0, 892.0, 72.0]));
+    }
+}
+
+#[test]
+fn narrow_bar_clamps_scroll_and_clips_hits() {
+    let rect = [200.0, 40.0, 400.0, 76.0];
+    let start = BarLayout::compute(rect, BarMode::FolderOrHome, -1.0);
+    assert_eq!((start.scroll, start.max_scroll), (0.0, 233.0));
+    assert_eq!(start.hit(210.0, 44.0), Some(BarHit::DirectMiller));
+    assert_eq!(
+        start.visible_rect(BarHit::NewFolder),
+        Some([361.0, 44.0, 389.0, 72.0])
+    );
+    assert_eq!(
+        start.visible_rect(BarHit::NewDropdown),
+        Some([389.0, 44.0, 400.0, 72.0])
+    );
+    assert_eq!(start.hit(400.0, 50.0), None);
+    let end = BarLayout::compute(rect, BarMode::FolderOrHome, 999.0);
+    assert_eq!(end.scroll, end.max_scroll);
+    assert_eq!(end.visible_rect(BarHit::DirectMiller), None);
+    assert_eq!(end.hit(380.0, 50.0), Some(BarHit::SortDropdown));
+    let bin = BarLayout::compute([0.0, 0.0, 80.0, 36.0], BarMode::RecycleBin, 100.0);
+    assert_eq!((bin.max_scroll, bin.scroll), (68.0, 68.0));
+    assert_eq!(bin.visible_rect(BarHit::BinRestore), None);
+    assert_eq!(bin.hit(71.0, 18.0), Some(BarHit::BinRefresh));
+    for (rect, mode) in [
+        ([0.0, 0.0, 0.0, 36.0], BarMode::FolderOrHome),
+        ([0.0, 36.0, 400.0, 0.0], BarMode::RecycleBin),
+    ] {
+        let bar = BarLayout::compute(rect, mode, 42.0);
+        assert_eq!((bar.scroll, bar.max_scroll), (0.0, 0.0));
+        assert!(BarHit::ALL.into_iter().all(|hit| bar.rect(hit).is_none()));
+    }
+}
+
+#[test]
+fn demo_command_bar_occupies_36_dip_in_the_main_column() {
+    for dpi in [96, 144, 192] {
+        let px = |dip| dip * dpi as i32 / 96;
+        let size = (px(900), px(600));
+        let mut demo = Demo::new(size, dpi);
+        let row = demo.rects.get(demo.command_bar).unwrap();
+        assert_eq!((row.left, row.top, row.bottom), (px(206), px(40), px(76)));
+        let bar = BarLayout::compute([206.0, 40.0, 900.0, 76.0], BarMode::FolderOrHome, 0.0);
+        assert_eq!(
+            bar.rect(BarHit::DirectMiller),
+            Some([216.0, 44.0, 244.0, 72.0])
+        );
+        assert_eq!(demo.rects.get(demo.content).unwrap().top, px(128));
+        demo.set_command_bar(false);
+        demo.resize(size, dpi);
+        assert!(demo.rects.get(demo.command_bar).is_none());
+        assert_eq!(demo.rects.get(demo.content).unwrap().top, px(92));
+    }
+}
+
+fn checked(nodes: &[cm::Node]) -> Vec<&cm::Cmd> {
+    nodes
+        .iter()
+        .flat_map(|node| match node {
+            cm::Node::Item {
+                cmd,
+                check: cm::Check::Radio,
+                ..
+            } => vec![cmd],
+            cm::Node::Sub { children, .. } => checked(children),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn view_dropdown_checks_the_exact_mode_including_icon_size() {
+    for mode in oriel_core::view_mode::WHEEL_SEQUENCE {
+        let nodes = view_dropdown_nodes(&EN, Some(mode));
+        assert_eq!(checked(&nodes), [&cm::Cmd::View(mode)]);
+        assert_eq!(nodes[2], cm::Node::Separator);
+        assert_eq!(nodes[4], cm::Node::Separator);
+        assert!(matches!(&nodes[5], cm::Node::Sub { label, children, .. }
+            if label == "Icons" && children.len() == 4));
+    }
+    assert!(checked(&view_dropdown_nodes(&EN, None)).is_empty());
+}
+
+#[test]
+fn sort_dropdown_checks_field_direction_and_group_and_uses_segoe_glyphs() {
+    for (column, glyph) in [
+        (SortColumn::Name, 0xE8C1),
+        (SortColumn::Modified, 0xE787),
+        (SortColumn::Size, 0xE7C6),
+        (SortColumn::Type, 0xE7C3),
+    ] {
+        assert_eq!(sort_field_glyph(column), glyph);
+        for (direction, arrow) in [
+            (SortDirection::Ascending, 0xE74A),
+            (SortDirection::Descending, 0xE74B),
+        ] {
+            assert_eq!(sort_dir_glyph(direction), arrow);
+            for group in GroupBy::ALL {
+                let nodes = sort_dropdown_nodes(&EN, SortOrder { column, direction }, group);
+                assert_eq!(
+                    checked(&nodes),
+                    [
+                        &cm::Cmd::Sort(column),
+                        &cm::Cmd::Direction(direction),
+                        &cm::Cmd::Group(group)
+                    ]
+                );
+                for (cmd, glyph) in [
+                    (cm::Cmd::Sort(column), glyph),
+                    (cm::Cmd::Direction(direction), arrow),
+                ] {
+                    assert!(nodes.iter().any(|n| matches!(n, cm::Node::Item { cmd: c, glyph: Some(g), .. } if *c == cmd && *g == glyph)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fullscreen_retains_normal_or_maximized_restore_state() {
+    for maximized in [false, true] {
+        let placement = Placement {
+            x: 20.0,
+            y: 60.0,
+            width: 900.0,
+            height: 600.0,
+            maximized,
+        };
+        let current = Some(Placement {
+            width: 1920.0,
+            height: 1080.0,
+            ..placement
+        });
+        let saved = SavedWindow {
+            style: 23,
+            ex_style: 44,
+            normal_rect: [20, 60, 920, 660],
+            maximized,
+            placement: Some(placement),
+        };
+        let mut state = FullscreenState::default();
+        assert_eq!(state.placement_for_save(current), current);
+        assert!(state.enter(saved));
+        assert!(state.is_active());
+        assert!(!state.enter(SavedWindow {
+            placement: None,
+            ..saved
+        }));
+        assert_eq!(state.placement_for_save(current), Some(placement));
+        assert_eq!(state.leave(), Some(saved));
+        assert_eq!(state.leave(), None);
+        assert!(!state.is_active());
+        assert_eq!(state.placement_for_save(current), current);
+        assert!(state.enter(SavedWindow {
+            placement: None,
+            ..saved
+        }));
+        assert_eq!(state.placement_for_save(current), None);
+    }
+}
+
+#[test]
+fn view_dropdown_opens_the_log_as_an_unchecked_command() {
+    for strings in [&crate::strings::EN, &crate::strings::ZH] {
+        let nodes = view_dropdown_nodes(strings, Some(ViewMode::Details));
+        assert!(matches!(
+            nodes.last(),
+            Some(Node::Item {
+                cmd: cm::Cmd::OpenActionLog,
+                label,
+                glyph: Some(0xE81C),
+                enabled: true,
+                check: cm::Check::None,
+                ..
+            }) if label == strings.log_title()
+        ));
+    }
+}

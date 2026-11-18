@@ -16,7 +16,7 @@ pub(crate) struct WindowSpec {
     /// it stays cloaked until placed and drawn, and never activates itself.
     pub follow: Option<Arc<tear::Follow>>,
     /// M5.4 tab transfer (tear-off / "move to new window"): the whole snapshot
-    /// (log tab kept, every pane of the workspace) instead of the Ctrl+N DTO.
+    /// (every pane of the workspace) instead of the Ctrl+N DTO.
     pub transfer: bool,
 }
 
@@ -27,7 +27,8 @@ struct Spec {
     icon_size: Option<oriel_core::view_mode::ViewMode>,
     started: Option<std::time::Instant>,
     follow: Option<Arc<tear::Follow>>,
-    /// Snapshot to complete after the first pane exists (log page / panes).
+    tool: Option<registry::ToolKind>,
+    /// Snapshot to complete after the first pane exists.
     transfer: Option<TabSnapshot>,
 }
 
@@ -75,6 +76,7 @@ pub fn run(
         started: None,
         follow: None,
         transfer: None,
+        tool: None,
     };
     let result =
         run_window(cli, diag.clone(), settings, &shared, load, spec).map_err(io::Error::other);
@@ -140,7 +142,7 @@ pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hu
             cli.start_location = Some(oriel_core::location::SpecialLocation::RecycleBin)
         }
         TabKind::Folder if folder.is_some() => cli.folder = folder.clone(),
-        // Home stays Home (and the Action Log opens a Home window).
+        // Home stays Home.
         _ => cli.start_location = Some(oriel_core::location::SpecialLocation::Home),
     }
     cli.view = tab.view.is_folder_view().then_some(tab.view);
@@ -156,6 +158,7 @@ pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hu
                 started: Some(spec.started),
                 follow: spec.follow,
                 transfer: spec.transfer.then(|| spec.tab.clone()),
+                tool: None,
             };
             run_window(&cli, diag.clone(), settings, &shared, load, spec)
         });
@@ -164,6 +167,41 @@ pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hu
     }
     ole_uninitialize(&diag, ole.is_ok());
     record(&diag, "window_thread_done", &[]);
+    if let Ok(mut d) = diag.try_borrow_mut() {
+        let _ = d.finish();
+    }
+    hub::unregister(no);
+}
+
+pub(super) fn run_tool(no: registry::WindowNo, spec: tool::ToolSpec, shared: hub::Shared) {
+    tool::TOOL_THREAD.set(true);
+    let mut d = Diagnostics::new(shared.log.clone(), shared.perf.clone(), shared.clock);
+    d.window = no;
+    let diag = Rc::new(RefCell::new(d));
+    // SAFETY: this tool's UI thread owns its OLE apartment until run_window returns.
+    let ole = unsafe { OleInitialize(None) };
+    if let Err(e) = &ole {
+        error(&diag, &format!("OleInitialize: {e}"));
+    }
+    let settings = shared.store.snapshot();
+    let kind = spec.kind;
+    let result = start_load(None).map_err(Error::from).and_then(|load| {
+        let spec = Spec {
+            no,
+            primary: false,
+            rect: spec.placement(&settings),
+            icon_size: None,
+            started: Some(spec.started),
+            follow: None,
+            transfer: None,
+            tool: Some(kind),
+        };
+        run_window(&Cli::default(), diag.clone(), settings, &shared, load, spec)
+    });
+    if let Err(e) = result {
+        error(&diag, &format!("tool window: {e}"));
+    }
+    ole_uninitialize(&diag, ole.is_ok());
     if let Ok(mut d) = diag.try_borrow_mut() {
         let _ = d.finish();
     }
@@ -295,6 +333,11 @@ fn run_window(
         )
     });
     let restored = spec.rect;
+    let (default_width, default_height) = if spec.tool.is_some() {
+        (900.0, 640.0)
+    } else {
+        (1120.0, 740.0)
+    };
     // SAFETY: module is borrowed for process lifetime; class buffer remains live
     // through the call. The class was registered once above.
     let hwnd = unsafe {
@@ -307,15 +350,17 @@ fn run_window(
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             restored.map_or(CW_USEDEFAULT, |p| p.0.left),
             restored.map_or(CW_USEDEFAULT, |p| p.0.top),
-            restored.map_or((1120.0 * scale) as i32, |p| p.0.right - p.0.left),
-            restored.map_or((740.0 * scale) as i32, |p| p.0.bottom - p.0.top),
+            restored.map_or((default_width * scale) as i32, |p| p.0.right - p.0.left),
+            restored.map_or((default_height * scale) as i32, |p| p.0.bottom - p.0.top),
             HWND::default(),
             HMENU::default(),
             hinst,
             None,
         )?
     };
-    hub::register(spec.no, hwnd, spec.primary);
+    if spec.tool.is_none() {
+        hub::register(spec.no, hwnd, spec.primary, registry::Kind::Main);
+    }
     record(
         &diag,
         "window_created",
@@ -337,6 +382,10 @@ fn run_window(
     }
     let mut cloaked = !spec.primary;
     let result = (|| -> Result<()> {
+        if let Some(tool) = spec.tool {
+            // SAFETY: own HWND and live string, no APP borrow across SetWindowTextW.
+            unsafe { SetWindowTextW(hwnd, &HSTRING::from(tool.title()))? };
+        }
         // SAFETY: immediate frame recalculation on the newly created HWND. No
         // application-state borrow is held while Windows re-enters NCCALCSIZE.
         unsafe {
@@ -382,10 +431,14 @@ fn run_window(
         // published, so every folder result posted afterwards carries it.
         let first = make_pane(cli.view, &settings, load, window_slot.clone());
         window_slot.store(hwnd.0 as isize, Ordering::Release);
-        let sidebar = sidebar::SidebarState::new(&settings);
+        let mut sidebar = sidebar::SidebarState::new(&settings);
+        sidebar.visible = spec.tool.is_none();
         let size = client_size(hwnd);
         let geometry = caption_geometry(size.0, size.1, g.dpi() as u32, 0);
-        let ui = Demo::new((geometry.width, geometry.height), g.dpi() as u32);
+        let mut ui = Demo::new((geometry.width, geometry.height), g.dpi() as u32);
+        if spec.tool.is_some() {
+            ui.set_tool_window();
+        }
         record(&diag, "ui_ready", &[]);
         let initial_path: Vec<u16> = first.load.path.as_os_str().encode_wide().collect();
         let mut services = crate::pane::Services::new(
@@ -395,11 +448,17 @@ fn run_window(
             window_slot.clone(),
             shared.paths.action_log(),
         );
-        services.window_new = spec.started;
+        services.window_new = if spec.tool.is_none() {
+            spec.started
+        } else {
+            None
+        };
         let mut app = App {
             hwnd,
             no: spec.no,
             primary: spec.primary,
+            tool: spec.tool,
+            tool_caption: None,
             store: shared.store.clone(),
             g,
             diag: diag.clone(),
@@ -408,6 +467,9 @@ fn run_window(
             win: WindowState::new(services, first),
             tabs: Default::default(),
             sidebar,
+            command_bar: Default::default(),
+            fullscreen: Default::default(),
+            fullscreen_placement: None,
             text: None,
             edit: None,
             filter_edit: None,
@@ -459,8 +521,6 @@ fn run_window(
                 if app.insert_snapshot_tab(tab, 1) && app.win.panes.tabs.len() == 2 {
                     app.close_tab(0);
                 }
-            } else if tab.kind == TabKind::Log {
-                app.with_pane(|p, ctx| p.show_action_log(ctx));
             }
         }
         if let Some(name) = &cli.select_name {
@@ -476,14 +536,28 @@ fn run_window(
         }
         // Clear the coalescing flag before draining: this also receives results
         // sent before HWND publication, when the callback could not post a wake.
-        app.with_pane(|p, ctx| p.poll_folder(ctx));
-        app.with_pane(|p, ctx| p.sync_navigation_buttons(ctx));
+        if spec.tool.is_none() {
+            app.with_pane(|p, ctx| p.poll_folder(ctx));
+            app.with_pane(|p, ctx| p.sync_navigation_buttons(ctx));
+        }
         crate::theme::set_high_contrast(platform::high_contrast_highlight());
         APP.with(|cell| {
             if let Ok(mut state) = cell.try_borrow_mut() {
                 *state = Some(app);
             }
         });
+        if let Some(kind) = spec.tool {
+            // Publish the HWND only after its App can handle messages, and
+            // before requesting entries, so changes since that read wake it.
+            if !hub::register(spec.no, hwnd, false, registry::Kind::Tool(kind)) {
+                return Ok(()); // The last main closed during tool startup.
+            }
+            match kind {
+                registry::ToolKind::ActionLog => {
+                    with_app(|a| a.with_pane(|p, ctx| p.show_action_log(ctx)));
+                }
+            }
+        }
         // A tear-off goes to the cursor's latest position before it shows.
         place_follower(hwnd, spec.follow.as_deref());
         // SAFETY: show without activation first; software EndDraw completes before
@@ -515,10 +589,23 @@ fn run_window(
                 record(&diag, "tab_tearoff", &[("ms", &format!("{ms:.3}"))]);
             }
         }
-        if !with_app(|a| a.first_frame).unwrap_or(false) {
+        let Some(first_frame_at) = with_app(|a| a.first_frame_at).flatten() else {
+            if spec.tool.is_some() && with_app(|a| a.closing).unwrap_or(false) {
+                return Ok(());
+            }
             return Err(Error::new(E_FAIL, "software first frame failed"));
-        }
-        if !spec.primary {
+        };
+        if let (Some(kind), Some(started)) = (spec.tool, spec.started) {
+            let ms = first_frame_at.duration_since(started).as_secs_f64() * 1000.0;
+            record(
+                &diag,
+                "tool_window_opened",
+                &[
+                    ("kind", kind.diagnostic_name()),
+                    ("ms", &format!("{ms:.3}")),
+                ],
+            );
+        } else if !spec.primary {
             // A Home / bin window has no folder listing: its first frame is it.
             with_app(|a| {
                 if a.win.active().location != crate::pane::special::Location::Folder {
@@ -599,6 +686,18 @@ fn run_window(
             }
             if got == 0 {
                 break;
+            }
+            if msg.hwnd != hwnd && msg.message == WM_KEYDOWN && msg.wParam.0 == VK_F11.0 as usize {
+                // SAFETY: read modifiers on this UI thread. Hosted EDITs keep
+                // their own key handling apart from the window's plain F11.
+                let plain = unsafe {
+                    GetKeyState(VK_CONTROL.0 as i32) >= 0
+                        && GetKeyState(VK_MENU.0 as i32) >= 0
+                        && GetKeyState(VK_SHIFT.0 as i32) >= 0
+                };
+                if plain && handle_key(hwnd, msg.message, msg.wParam, msg.lParam) {
+                    continue;
+                }
             }
             let rename_input = rename::pre_dispatch(&msg);
             // SAFETY: MSG was filled by GetMessageW and remains live through dispatch.

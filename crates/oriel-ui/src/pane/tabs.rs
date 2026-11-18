@@ -25,7 +25,7 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn middle_target(&self, ctx: &PaneContext<'_>, point: [f32; 2]) -> Option<PathBuf> {
-        if self.s.log_page.open || self.overlay_modal() || self.w.edit.dialog_open {
+        if self.overlay_modal() || self.w.edit.dialog_open {
             return None;
         }
         if self.s.location == special::Location::Home {
@@ -46,7 +46,7 @@ impl Pane<'_> {
     }
     #[cfg(not(feature = "release"))]
     pub(crate) fn middle_named(&mut self, name: &str) {
-        if self.s.location != special::Location::Folder || self.s.log_page.open {
+        if self.s.location != special::Location::Folder {
             return;
         }
         let model = self.interaction_model();

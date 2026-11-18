@@ -399,11 +399,10 @@ impl Pane<'_> {
             || self.w.edit.dialog_open
             || self.s.menu.is_open()
             || self.s.location != special::Location::Folder
-            || self.s.log_page.open
     }
     /// What lies under client point `p` (physical px).
     pub(crate) fn drop_spot(&self, ctx: &PaneContext<'_>, p: [f32; 2]) -> Spot {
-        if self.s.location != special::Location::Folder || self.s.log_page.open {
+        if self.s.location != special::Location::Folder {
             return Spot::Nothing;
         }
         let hit = crate::input::hit_test(&ctx.ui.tree, &ctx.ui.rects, p[0] as i32, p[1] as i32);

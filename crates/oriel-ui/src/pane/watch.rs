@@ -173,7 +173,6 @@ impl Pane<'_> {
     pub(crate) fn start_watch(&mut self, ctx: &mut PaneContext<'_>) {
         if !self.s.visible
             || self.s.location != super::special::Location::Folder
-            || self.s.log_page.open
             || !self.w.first_list_frame
             || self.s.navigation.loading.is_some()
             || self.s.model.listing.is_none()

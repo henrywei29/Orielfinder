@@ -299,7 +299,7 @@ pub(super) fn run_effects() {
                 Effect::Foreground(h) => {
                     let _ = SetForegroundWindow(h);
                 }
-                Effect::Move(h, p) => {
+                Effect::Move(h, p) if !FULLSCREEN.get() => {
                     let _ = SetWindowPos(
                         h,
                         HWND::default(),
@@ -310,6 +310,7 @@ pub(super) fn run_effects() {
                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
+                Effect::Move(_, _) => {}
                 Effect::Alpha(h, a) => {
                     set_alpha(h, a);
                     with_app(|app| changed(app, true));
@@ -372,7 +373,7 @@ impl App {
     ) {
         let r = window_rect(self.hwnd);
         // SAFETY: state query of the own window.
-        let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
+        let zoomed = FULLSCREEN.get() || unsafe { IsZoomed(self.hwnd).as_bool() };
         let mut drag = TabDrag::press(
             index,
             self.win.panes.tabs.len(),

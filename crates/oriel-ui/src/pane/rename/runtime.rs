@@ -81,7 +81,6 @@ impl Pane<'_> {
             return;
         }
         if ctx.ui.input.focused != Some(ctx.ui.content)
-            || self.s.log_page.open
             || self.s.menu.is_open()
             || self.s.navigation.loading.is_some()
         {
@@ -140,15 +139,34 @@ impl Pane<'_> {
             .action_log
             .get_or_insert_with(|| {
                 let window = self.w.window.clone();
-                Arc::new(ActionLog::new(self.w.action_log_path.clone(), move || {
-                    let raw = window.load(Ordering::Acquire);
-                    if raw != 0 {
-                        let _ = platform::post(
-                            windows::Win32::Foundation::HWND(raw as *mut _),
-                            WM_ACTION_LOG,
-                        );
-                    }
-                }))
+                let tool_window = self.s.log_page.open.then(|| window.clone());
+                Arc::new(ActionLog::with_change_hook(
+                    self.w.action_log_path.clone(),
+                    move || {
+                        let raw = window.load(Ordering::Acquire);
+                        if raw != 0 {
+                            let _ = platform::post(
+                                windows::Win32::Foundation::HWND(raw as *mut _),
+                                WM_ACTION_LOG,
+                            );
+                        }
+                    },
+                    move || {
+                        use crate::window::{hub, tool};
+                        hub::action_log_changed();
+                        // Only this window's Clear uses this worker's local receipt.
+                        if let Some(window) = &tool_window {
+                            let raw = window.load(Ordering::Acquire);
+                            if raw != 0 {
+                                let _ = platform::post_with(
+                                    windows::Win32::Foundation::HWND(raw as *mut _),
+                                    tool::WM_ACTION_LOG_CHANGED,
+                                    tool::LOG_CLEAR_WRITTEN,
+                                );
+                            }
+                        }
+                    },
+                ))
             })
             .clone()
     }

@@ -39,8 +39,11 @@ pub enum Command {
     ToggleExtensions,
     /// Ctrl+1..4 (03 §1.1 / §11.2): Miller, Details, List, last icon size.
     SwitchView(u8),
-    /// Opens / closes the nav bar view drop-down.
+    /// Opens the command-bar view drop-down.
     ViewMenu,
+    NewMenu,
+    SortMenu,
+    ToggleFullscreen,
     /// Ctrl+Shift+F (03 §11.2 `span.navigate.filterBar`, §3.4).
     ToggleFilterBar,
     /// Ctrl+` / Ctrl+' (09 shortcut table): terminal in the focused folder (M4.5).

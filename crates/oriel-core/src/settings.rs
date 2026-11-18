@@ -240,7 +240,10 @@ impl Settings {
         ))
     }
     pub fn placement(&self) -> Option<Placement> {
-        let p = self.values.get("placement")?;
+        self.placement_at("placement")
+    }
+    pub fn placement_at(&self, key: &str) -> Option<Placement> {
+        let p = self.values.get(key)?;
         let p = Placement {
             x: p.get("x")?.as_f64()?,
             y: p.get("y")?.as_f64()?,
@@ -257,9 +260,12 @@ impl Settings {
             .then_some(p)
     }
     pub fn set_placement(&mut self, p: Placement) {
+        self.set_placement_at("placement", p);
+    }
+    pub fn set_placement_at(&mut self, key: &str, p: Placement) {
         let placement = self
             .values
-            .entry("placement")
+            .entry(key)
             .or_insert_with(|| Value::Object(Map::new()));
         if !placement.is_object() {
             *placement = Value::Object(Map::new());
@@ -397,5 +403,39 @@ impl Settings {
             }
         }
         .map_err(io::Error::other)
+    }
+}
+
+#[cfg(test)]
+mod placement_key_tests {
+    use super::*;
+
+    #[test]
+    fn tool_placement_round_trips_independently_of_main_placement() {
+        let mut settings = Settings::default();
+        let main = Placement {
+            x: 0.0,
+            y: 0.0,
+            width: 1100.0,
+            height: 700.0,
+            maximized: false,
+        };
+        let tool = Placement {
+            x: -1200.5,
+            y: 100.0,
+            width: 900.0,
+            height: 640.0,
+            maximized: true,
+        };
+        let key = "ActionLogWindowPlacement";
+        assert!(settings.placement_at(key).is_none());
+        settings.set_placement(main);
+        settings.set_placement_at(key, tool);
+        assert_eq!(settings.placement(), Some(main));
+        assert_eq!(settings.placement_at(key), Some(tool));
+        assert_eq!(settings.values[key]["x"].as_f64(), Some(tool.x));
+        assert_eq!(settings.values[key]["maximized"].as_bool(), Some(true));
+        settings.set_placement_at(key, Placement { width: 0.0, ..tool });
+        assert!(settings.placement_at(key).is_none());
     }
 }

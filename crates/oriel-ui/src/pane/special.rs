@@ -50,25 +50,6 @@ pub enum Route {
     Leave(LeaveTo),
     Special(Action),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Entry {
-    Noop,
-    CloseLog,
-    Change { close_log: bool },
-}
-pub fn enter(current: Location, target: Location, log_open: bool) -> Entry {
-    if current == target {
-        if log_open {
-            Entry::CloseLog
-        } else {
-            Entry::Noop
-        }
-    } else {
-        Entry::Change {
-            close_log: log_open,
-        }
-    }
-}
 pub fn route_command(location: Location, command: &Command) -> Route {
     if location == Location::Folder {
         return Route::Pass;
@@ -102,7 +83,10 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::OpenActionLog
         | Command::Undo
         | Command::Redo
-        | Command::ViewMenu => Route::Pass,
+        | Command::ViewMenu
+        | Command::NewMenu
+        | Command::SortMenu
+        | Command::ToggleFullscreen => Route::Pass,
         // Edit commands act on folder views only.
         Command::Copy
         | Command::Cut
@@ -160,8 +144,8 @@ pub fn route_key(location: Location, key: KeyChord) -> Route {
         Route::Inert
     }
 }
-pub fn wheel_inert(location: Location, log_open: bool, ctrl: bool) -> bool {
-    ctrl && (location != Location::Folder || log_open)
+pub fn wheel_inert(location: Location, ctrl: bool) -> bool {
+    ctrl && location != Location::Folder
 }
 pub fn route_focused_key(location: Location, key: KeyChord, content_focused: bool) -> Route {
     match route_key(location, key) {
@@ -283,7 +267,7 @@ mod tests {
             assert_eq!(route_key(Location::RecycleBin, key(s)), Route::Pass);
         }
         for l in [Location::Home, Location::RecycleBin] {
-            assert!(wheel_inert(l, false, true));
+            assert!(wheel_inert(l, true));
             for (digit, mode) in [
                 (1, ViewMode::MillerColumns),
                 (2, ViewMode::Details),
@@ -305,17 +289,7 @@ mod tests {
             assert_eq!(route_command(l, &Command::SwitchView(9)), Route::Inert);
             assert_eq!(route_key(l, key("F5")), Route::Special(Action::Refresh));
         }
-        assert!(wheel_inert(Location::Folder, true, true));
-        assert!(!wheel_inert(Location::Folder, false, true));
-    }
-    #[test]
-    fn entry_closes_log_first_and_repeated_location_is_noop() {
-        assert_eq!(enter(Location::Home, Location::Home, false), Entry::Noop);
-        assert_eq!(enter(Location::Home, Location::Home, true), Entry::CloseLog);
-        assert_eq!(
-            enter(Location::Home, Location::RecycleBin, true),
-            Entry::Change { close_log: true }
-        );
+        assert!(!wheel_inert(Location::Folder, true));
     }
     #[test]
     fn card_keys_do_not_steal_toolbar_button_activation() {

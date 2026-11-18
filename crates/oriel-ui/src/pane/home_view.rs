@@ -34,12 +34,7 @@ impl Home {
 }
 impl Pane<'_> {
     pub(crate) fn enter_special(&mut self, ctx: &mut PaneContext<'_>, location: Location) {
-        let entry = enter(self.s.location, location, self.s.log_page.open);
-        if entry == Entry::Noop {
-            return;
-        }
-        self.close_action_log(ctx);
-        if entry == Entry::CloseLog {
+        if self.s.location == location {
             return;
         }
         self.finish_rename(ctx, false, false);
@@ -158,8 +153,7 @@ impl Pane<'_> {
                         Ok(())
                     }
                 })
-                .and_then(|_| self.s.menu.prepare(text, self.s.model.strings))
-                .and_then(|_| self.s.log_page.prepare(text, self.s.model.strings));
+                .and_then(|_| self.s.menu.prepare(text, self.s.model.strings));
             if self.s.location == Location::RecycleBin {
                 self.prepare_filter_bar(text);
             }
@@ -258,10 +252,7 @@ impl Pane<'_> {
         ctx.changed(dirty);
     }
     pub(crate) fn sync_home_timer(&self, ctx: &mut PaneContext<'_>) {
-        if self.s.location == Location::Home
-            && !self.s.log_page.open
-            && self.s.home_page.hover.animating()
-        {
+        if self.s.location == Location::Home && self.s.home_page.hover.animating() {
             platform::set_timer(ctx.hwnd, TIMER_HOME_HOVER, 16);
         } else {
             platform::kill_timer(ctx.hwnd, TIMER_HOME_HOVER);

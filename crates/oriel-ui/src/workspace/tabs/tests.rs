@@ -182,14 +182,3 @@ fn folders_drives_and_multiple_selection_keep_order_ignore_files() {
         vec![PathBuf::from("D:\\"), PathBuf::from("sub")]
     );
 }
-#[test]
-fn log_singleton_and_last_tab_home_rule() {
-    assert_eq!(
-        log_index([TabKind::Home, TabKind::Log, TabKind::Folder]),
-        Some(1)
-    );
-    assert_eq!(log_index([TabKind::Home]), None);
-    assert!(needs_home_before_close(TabKind::Log, 1));
-    assert!(!needs_home_before_close(TabKind::Log, 2));
-    assert!(!needs_home_before_close(TabKind::Home, 1));
-}

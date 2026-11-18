@@ -7,14 +7,6 @@ use oriel_core::view_mode::{Density, Metrics, ViewMode, KEY_DENSITY, KEY_ZOOM, M
 use oriel_fs::SortColumn;
 
 impl Pane<'_> {
-    pub(crate) fn view_label(&self) -> String {
-        let strings = browse::strings();
-        format!(
-            "{}: {}",
-            strings.view_button(),
-            strings.view_name(self.s.views.mode)
-        )
-    }
     fn menu_state(&self) -> MenuState {
         MenuState {
             mode: self.s.views.mode,
@@ -77,7 +69,6 @@ impl Pane<'_> {
         self.s.views.active_mut().selection_changed();
         self.layout(ctx);
         self.ensure_focus_visible();
-        self.s.address.view_label = self.view_label();
         self.s.address.tooltip_visible = false;
         if self.s.menu.is_open() {
             let state = self.menu_state();
@@ -142,6 +133,7 @@ impl Pane<'_> {
         }
         ctx.changed(true);
     }
+    #[cfg(not(feature = "release"))]
     pub(crate) fn toggle_menu(&mut self, ctx: &mut PaneContext<'_>) {
         if self.s.menu.is_open() {
             self.s.menu.close();
@@ -158,7 +150,7 @@ impl Pane<'_> {
             ]
         };
         let (Some(anchor), Some(content), Some(status)) = (
-            ctx.ui.rects.get(ctx.ui.view),
+            ctx.ui.rects.get(ctx.ui.command_bar),
             ctx.ui.rects.get(ctx.ui.content),
             ctx.ui.rects.get(ctx.ui.status),
         ) else {
@@ -200,7 +192,7 @@ impl Pane<'_> {
         match action {
             MenuAction::View(mode) => {
                 self.s.menu.close();
-                self.close_action_log(ctx);
+
                 self.switch_view(ctx, mode, "menu");
             }
             MenuAction::Density(density) => {

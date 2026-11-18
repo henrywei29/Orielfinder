@@ -7,26 +7,40 @@ pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let client_point = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point) }
         .as_bool()
         .then_some(point);
-    let delta = ((wp.0 >> 16) as u16) as i16;
-    let horizontal = msg == WM_MOUSEHWHEEL || wp.0 & 0x0004 != 0;
+    // SAFETY: plain key-state query on this UI thread.
+    let shift_down = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+    let input = wheel_input(msg, wp.0, shift_down);
     with_app(|a| {
         a.with_pane(|p, ctx| {
             p.hide_tooltip(ctx);
-            p.wheel(
-                ctx,
-                if msg == WM_MOUSEHWHEEL {
-                    delta.saturating_neg()
-                } else {
-                    delta
-                },
-                horizontal,
-                // MK_CONTROL is bit 3 of the low-word key-state flags.
-                wp.0 & 0x0008 != 0,
-                client_point,
-            );
+            p.wheel(ctx, input.delta, input.horizontal, input.ctrl, client_point);
         })
     });
     LRESULT(0)
+}
+/// A wheel message as the panes see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WheelInput {
+    /// Wheel delta, positive = up / left (tilt deltas are negated: tilt right
+    /// = positive `WM_MOUSEHWHEEL` = scroll right, like a vertical notch down).
+    pub delta: i16,
+    /// Tilt wheel / touchpad sideways swipe, or Shift + vertical wheel.
+    pub horizontal: bool,
+    pub ctrl: bool,
+}
+
+/// Decodes `WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL` as Windows delivers them: the
+/// signed delta in the high word of `wParam` (possibly sign-extended on x64),
+/// `MK_SHIFT` (0x4) / `MK_CONTROL` (0x8) in the low word. `shift_down` is the
+/// keyboard state, for drivers that synthesize wheel messages without MK flags.
+pub(super) fn wheel_input(msg: u32, wp: usize, shift_down: bool) -> WheelInput {
+    let delta = ((wp >> 16) as u16) as i16;
+    let tilt = msg == WM_MOUSEHWHEEL;
+    WheelInput {
+        delta: if tilt { delta.saturating_neg() } else { delta },
+        horizontal: tilt || wp & 0x0004 != 0 || shift_down,
+        ctrl: wp & 0x0008 != 0,
+    }
 }
 pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let point = screen_point(lp);
@@ -68,7 +82,7 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
     use crate::views::ViewMode::{Details, MillerColumns};
     if lp.0 as u16 != HTCLIENT as u16
         || !with_app(|a| {
-            !a.win.active().log_page.open
+            a.tool.is_none()
                 && !a.win.active().menu.is_open()
                 && match a.win.active().location {
                     crate::pane::special::Location::Folder => {
@@ -141,6 +155,9 @@ pub(super) fn pointer_down(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     LRESULT(0)
 }
 pub(super) fn pointer_up(hwnd: HWND, lp: LPARAM) -> LRESULT {
+    if tool::TOOL_THREAD.get() {
+        return LRESULT(0);
+    }
     let point = screen_point(lp);
     let command = with_app(|a| a.with_pane(|p, ctx| p.pointer_up(ctx, point))).flatten();
     // SAFETY: release only our capture, outside APP to permit CAPTURECHANGED.
@@ -267,5 +284,52 @@ pub(super) fn app_command(lp: LPARAM) -> bool {
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::*;
+
+    /// `wParam` as Windows builds it: delta in the high word, MK_* flags low.
+    fn wp(delta: i16, flags: u16) -> usize {
+        (((delta as u16 as u32) << 16) | flags as u32) as usize
+    }
+
+    #[test]
+    fn wheel_messages_decode_like_real_input() {
+        // Vertical notch down / up, no modifiers.
+        let down = wheel_input(WM_MOUSEWHEEL, wp(-120, 0), false);
+        assert_eq!(
+            down,
+            WheelInput {
+                delta: -120,
+                horizontal: false,
+                ctrl: false
+            }
+        );
+        assert_eq!(wheel_input(WM_MOUSEWHEEL, wp(120, 0), false).delta, 120);
+        // x64 may sign-extend wParam; the high word still decodes.
+        let extended = 0xFFFF_FFFF_0000_0000usize | wp(-120, 0);
+        assert_eq!(wheel_input(WM_MOUSEWHEEL, extended, false).delta, -120);
+        // Smooth / touchpad deltas pass through unchanged.
+        for d in [-15, 15, -30, 8] {
+            assert_eq!(wheel_input(WM_MOUSEWHEEL, wp(d, 0), false).delta, d);
+        }
+        // Shift: MK_SHIFT in wParam, or only the keyboard state.
+        assert!(wheel_input(WM_MOUSEWHEEL, wp(-120, 0x0004), false).horizontal);
+        assert!(wheel_input(WM_MOUSEWHEEL, wp(-120, 0), true).horizontal);
+        // Ctrl: MK_CONTROL.
+        assert!(wheel_input(WM_MOUSEWHEEL, wp(120, 0x0008), false).ctrl);
+        // Tilt right (+120) scrolls right like a notch down (-120); tilt left the opposite.
+        let right = wheel_input(WM_MOUSEHWHEEL, wp(120, 0), false);
+        assert_eq!((right.delta, right.horizontal), (-120, true));
+        let left = wheel_input(WM_MOUSEHWHEEL, wp(-30, 0), false);
+        assert_eq!((left.delta, left.horizontal), (30, true));
+        // i16::MIN does not overflow when negated.
+        assert_eq!(
+            wheel_input(WM_MOUSEHWHEEL, wp(i16::MIN, 0), false).delta,
+            i16::MAX
+        );
     }
 }
