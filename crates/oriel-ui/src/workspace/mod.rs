@@ -4,9 +4,11 @@
 //! [`PaneId`] (never reused in a process run) and the tab list. M5.1 runs one tab
 //! with a `Single` workspace; the `Classic` / `Multi` shapes are typed now so M5.2+
 //! only add UI. Generic over the pane type so routing is unit-tested with fake panes.
+pub mod drag;
 pub mod geometry;
 pub(crate) mod route;
 pub mod tabs;
+pub mod transfer;
 
 use std::sync::{
     atomic::{AtomicIsize, AtomicU32, Ordering},

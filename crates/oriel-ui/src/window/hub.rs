@@ -48,6 +48,11 @@ pub(crate) enum Forward {
         name: String,
     },
     Special(Location),
+    /// M5.4: a tab released over this window's strip at screen `point`.
+    Dock {
+        tab: crate::workspace::tabs::TabSnapshot,
+        point: [i32; 2],
+    },
 }
 
 #[derive(Debug)]
@@ -412,6 +417,35 @@ pub(crate) fn closed(no: WindowNo) {
 /// Open windows of the process (diagnostics / tests).
 pub(crate) fn open_windows() -> usize {
     HUB.get().map_or(0, |h| lock(&h.reg).open_count())
+}
+
+/// Dock target under a screen point: `(window number, HWND)` (M5.4).
+pub(crate) fn window_at(point: [i32; 2], exclude: WindowNo) -> Option<(WindowNo, isize)> {
+    HUB.get()
+        .and_then(|h| lock(&h.reg).window_at(point, exclude))
+        .map(|e| (e.no, e.hwnd))
+}
+
+/// An owned payload for one specific window (M5.4 dock): inbox + posted wake;
+/// `false` when that window is gone (the payload is dropped).
+pub(crate) fn deliver(no: WindowNo, forward: Forward) -> bool {
+    let Some(h) = HUB.get() else {
+        return false;
+    };
+    let Some(hwnd) = lock(&h.reg).hwnd_of(no) else {
+        return false;
+    };
+    lock(&h.inboxes).entry(no).or_default().push_back(Delivery {
+        forward,
+        received: Instant::now(),
+    });
+    // SAFETY: payload-free wake; the owned payload waits in the inbox.
+    let posted =
+        unsafe { PostMessageW(HWND(hwnd as *mut _), WM_FORWARD, WPARAM(0), LPARAM(0)) }.is_ok();
+    if !posted {
+        lock(&h.inboxes).get_mut(&no).and_then(VecDeque::pop_back);
+    }
+    posted
 }
 
 pub(crate) fn take_inbox(no: WindowNo) -> Vec<Delivery> {

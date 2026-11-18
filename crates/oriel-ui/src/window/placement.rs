@@ -9,7 +9,7 @@ use windows::{
     },
 };
 
-fn work(monitor: HMONITOR) -> MONITORINFO {
+pub(crate) fn work(monitor: HMONITOR) -> MONITORINFO {
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()

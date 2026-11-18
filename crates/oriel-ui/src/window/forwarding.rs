@@ -54,6 +54,10 @@ pub(super) fn drain_forwarded(hwnd: HWND) {
                 bring_to_front(hwnd);
                 with_app(|a| a.forward_tab(None, None, Some(location), received));
             }
+            // The dragging thread already brought this window to the front.
+            hub::Forward::Dock { tab, point } => {
+                with_app(|a| a.receive_dock(tab, point));
+            }
         }
     }
 }
@@ -137,7 +141,13 @@ impl App {
     pub(super) fn new_window(&mut self, started: std::time::Instant) {
         let tab = self.win.active().tab_snapshot();
         let rect = placement::new_window_bounds(self.hwnd);
-        match hub::spawn_window(startup::WindowSpec { tab, rect, started }) {
+        match hub::spawn_window(startup::WindowSpec {
+            tab,
+            rect,
+            started,
+            follow: None,
+            transfer: false,
+        }) {
             Ok(no) => record(
                 &self.diag,
                 "window_new_requested",

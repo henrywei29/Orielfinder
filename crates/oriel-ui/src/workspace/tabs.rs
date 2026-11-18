@@ -13,6 +13,8 @@ pub enum TabKind {
 }
 
 /// Transfer/session input only; the live pane remains the owner of browse state.
+/// `header` / `path` / `view` / `icon_size` / `kind` describe the active pane
+/// (legacy DTO); `panes` + `shape` carry the whole workspace (M5.4).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabSnapshot {
     pub header: String,
@@ -20,6 +22,19 @@ pub struct TabSnapshot {
     pub view: ViewMode,
     pub icon_size: u32,
     pub kind: TabKind,
+    pub panes: Vec<super::transfer::PaneSnapshot>,
+    pub shape: super::transfer::Shape,
+}
+impl TabSnapshot {
+    /// The active pane's part (what a one-pane window / Ctrl+N uses).
+    pub fn active_pane(&self) -> super::transfer::PaneSnapshot {
+        super::transfer::PaneSnapshot {
+            kind: self.kind,
+            path: self.path.clone(),
+            view: self.view,
+            icon_size: self.icon_size,
+        }
+    }
 }
 
 impl<P: HasId> Workspaces<P> {
@@ -32,6 +47,14 @@ impl<P: HasId> Workspaces<P> {
         }
         self.tabs.insert(index, Tab { id, workspace });
         id
+    }
+    /// Puts a detached tab (M5.4 tear-off cancel / dock back) back at `index`
+    /// (clamped) with its id and panes, and makes it active; returns its index.
+    pub fn restore_tab(&mut self, index: usize, tab: Tab) -> usize {
+        let index = index.min(self.tabs.len());
+        self.tabs.insert(index, tab);
+        self.active_tab = index;
+        index
     }
     pub fn remove_tab(&mut self, index: usize) -> Option<Tab> {
         if index >= self.tabs.len() {

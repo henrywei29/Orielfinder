@@ -2,7 +2,11 @@
 use super::*;
 use crate::{
     pane::{special::Location, PaneState},
-    workspace::{tabs::*, PaneId, TabId, Workspace},
+    workspace::{
+        tabs::*,
+        transfer::{icon_mode, plan, PaneSnapshot, Shape},
+        PaneId, TabId, Workspace,
+    },
 };
 use oriel_core::view_mode::ViewMode;
 use std::{path::PathBuf, time::Instant};
@@ -26,6 +30,8 @@ pub(crate) enum TabRequest {
     },
     /// Ctrl+N (M5.3): a new window from the active tab.
     NewWindow,
+    /// "Move to new window" (M5.4): the tab (whole workspace) moves to a new window.
+    MoveToNewWindow(usize),
     OpenLog,
     Close(Option<TabId>),
     ClosePane(PaneId),
@@ -61,6 +67,8 @@ pub(super) struct Controller {
     pub text: Vec<super::tab_strip::TabText>,
     pub glyphs: Option<super::tab_strip::Glyphs>,
     pub tooltip: Option<oriel_render::TextLayout>,
+    /// M5.4: tab drag across windows (drag, torn tab, dock ghost).
+    pub drag: super::tear::DragState,
     #[cfg(not(feature = "release"))]
     pub bench: Option<Bench>,
 }
@@ -93,12 +101,21 @@ impl PaneState {
             TabKind::Bin => self.model.strings.view_name(ViewMode::RecycleBin).into(),
             TabKind::Log => self.model.strings.view_name(ViewMode::ActionLog).into(),
         };
+        let view = self.views.mode;
+        let icon_size = self.prefs.icon_size.icon_pixel_size();
         TabSnapshot {
             header,
+            panes: vec![PaneSnapshot {
+                kind,
+                path: path.clone(),
+                view,
+                icon_size,
+            }],
             path,
-            view: self.views.mode,
-            icon_size: self.prefs.icon_size.icon_pixel_size(),
+            view,
+            icon_size,
             kind,
+            shape: Shape::Single,
         }
     }
 }
@@ -210,7 +227,7 @@ impl App {
     pub(super) fn log_tab_index(&self) -> Option<usize> {
         log_index((0..self.win.panes.tabs.len()).filter_map(|i| self.tab_kind(i)))
     }
-    fn deactivate_tabs(&mut self) {
+    pub(super) fn deactivate_tabs(&mut self) {
         for id in self.win.panes.visible() {
             self.on_pane(id, |p, ctx| p.deactivate_tab(ctx));
         }
@@ -234,7 +251,7 @@ impl App {
         }
         self.tabs.tooltip = None;
     }
-    fn finish_tab_activation(&mut self, focus: bool) {
+    pub(super) fn finish_tab_activation(&mut self, focus: bool) {
         self.cancel_tab_hover();
         self.ui.input.cancel_press();
         self.ui
@@ -268,15 +285,9 @@ impl App {
         self.finish_tab_activation(focus);
         self.tabs.paint_events.push(("tab_switch", start));
     }
-    fn new_tab(
-        &mut self,
-        location: Location,
-        path: Option<PathBuf>,
-        view: Option<ViewMode>,
-        insert: usize,
-        log: bool,
-    ) {
-        let started = Instant::now();
+    /// A fresh pane with its own loader (no request yet; the caller navigates it
+    /// once it sits in a tab).
+    fn create_pane(&mut self, path: Option<PathBuf>, view: Option<ViewMode>) -> Option<PaneState> {
         let wake = browse::Wake::for_window(self.window_slot.clone());
         let (tx, results) = mpsc::channel();
         let posted = wake.clone();
@@ -288,7 +299,7 @@ impl App {
             Ok(loader) => loader,
             Err(e) => {
                 error(&self.diag, &format!("tab loader: {e}"));
-                return;
+                return None;
             }
         };
         let load = browse::StartupLoad {
@@ -296,19 +307,19 @@ impl App {
             results,
             wake,
             generation: 0,
-            path: path.clone().unwrap_or_default(),
+            path: path.unwrap_or_default(),
             initial_error: None,
             fallback: None,
         };
-        let state = startup::make_pane(view, &self.settings, load, self.window_slot.clone());
-        // The loader has had no requests yet: make_pane assigned its id before
-        // the first request below. Its HWND lifetime slot belongs to the window.
-        self.deactivate_tabs();
-        let id = self.win.panes.insert(state);
-        let tab = self.win.panes.insert_tab(insert, Workspace::Single(id));
-        if let Some(index) = self.win.panes.tab_index(tab) {
-            self.win.panes.activate_tab(index);
-        }
+        Some(startup::make_pane(
+            view,
+            &self.settings,
+            load,
+            self.window_slot.clone(),
+        ))
+    }
+    /// First navigation of a pane that was just placed in the active tab.
+    fn start_pane(&mut self, id: PaneId, location: Location, path: Option<PathBuf>, log: bool) {
         self.on_pane(id, |p, ctx| {
             if let Some(path) = path {
                 // StartupLoad already names this folder; begin() deliberately
@@ -326,6 +337,28 @@ impl App {
                 p.show_action_log(ctx);
             }
         });
+    }
+    fn new_tab(
+        &mut self,
+        location: Location,
+        path: Option<PathBuf>,
+        view: Option<ViewMode>,
+        insert: usize,
+        log: bool,
+    ) {
+        let started = Instant::now();
+        let Some(state) = self.create_pane(path.clone(), view) else {
+            return;
+        };
+        // The loader has had no requests yet: make_pane assigned its id before
+        // the first request below. Its HWND lifetime slot belongs to the window.
+        self.deactivate_tabs();
+        let id = self.win.panes.insert(state);
+        let tab = self.win.panes.insert_tab(insert, Workspace::Single(id));
+        if let Some(index) = self.win.panes.tab_index(tab) {
+            self.win.panes.activate_tab(index);
+        }
+        self.start_pane(id, location, path, log);
         self.finish_tab_activation(true);
         self.tabs.paint_events.push((
             if location == Location::Folder {
@@ -335,6 +368,112 @@ impl App {
             },
             started,
         ));
+    }
+    /// The whole tab at `index` as a transfer snapshot (M5.4): the active pane's
+    /// legacy fields plus every pane (layout order) and the workspace shape.
+    pub(super) fn tab_transfer(&self, index: usize) -> Option<TabSnapshot> {
+        let tab = self.win.panes.tabs.get(index)?;
+        let mut snapshot = self.win.panes.get(tab.workspace.active())?.tab_snapshot();
+        let panes: Option<Vec<PaneSnapshot>> = tab
+            .workspace
+            .panes()
+            .into_iter()
+            .map(|id| {
+                self.win
+                    .panes
+                    .get(id)
+                    .map(|p| p.tab_snapshot().active_pane())
+            })
+            .collect();
+        snapshot.panes = panes?;
+        snapshot.shape = Shape::of(&tab.workspace);
+        Some(snapshot)
+    }
+    /// Builds a transferred tab at `index` and activates it (dock target / a
+    /// tear-off window). Home stays Home, bin -> bin; a log tab follows this
+    /// window's singleton rule (an existing log tab is activated instead).
+    pub(super) fn insert_snapshot_tab(&mut self, snapshot: &TabSnapshot, index: usize) -> bool {
+        let started = Instant::now();
+        let active = snapshot.active_pane();
+        let (panes, shape) = plan(&snapshot.panes, &snapshot.shape, &active);
+        if shape == Shape::Single && panes[0].kind == TabKind::Log {
+            if let Some(i) = self.log_tab_index() {
+                self.switch_tab(i, true);
+                return true;
+            }
+        }
+        let mut states = Vec::with_capacity(panes.len());
+        for p in &panes {
+            let path = (p.kind == TabKind::Folder)
+                .then(|| p.path.as_deref().map(PathBuf::from))
+                .flatten();
+            let view = p.view.is_folder_view().then_some(p.view);
+            match self.create_pane(path, view) {
+                Some(mut state) => {
+                    state.prefs.icon_size = icon_mode(p.icon_size);
+                    states.push(state);
+                }
+                // Loader threads exhausted: nothing is inserted (no half tab).
+                None => return false,
+            }
+        }
+        self.deactivate_tabs();
+        let ids: Vec<PaneId> = states
+            .into_iter()
+            .map(|s| self.win.panes.insert(s))
+            .collect();
+        let workspace = shape.build(&ids).unwrap_or(Workspace::Single(
+            ids[shape.active_index().min(ids.len() - 1)],
+        ));
+        let tab = self.win.panes.insert_tab(index, workspace);
+        if let Some(i) = self.win.panes.tab_index(tab) {
+            self.win.panes.activate_tab(i);
+        }
+        for (id, p) in ids.iter().zip(&panes) {
+            let (location, path) = match p.kind {
+                TabKind::Folder => match &p.path {
+                    Some(path) => (Location::Folder, Some(PathBuf::from(path))),
+                    None => (Location::Home, None),
+                },
+                TabKind::Bin => (Location::RecycleBin, None),
+                TabKind::Home | TabKind::Log => (Location::Home, None),
+            };
+            self.start_pane(*id, location, path, p.kind == TabKind::Log);
+        }
+        self.finish_tab_activation(true);
+        self.tabs.paint_events.push(("tab_insert", started));
+        true
+    }
+    /// "Move to new window" (02 §3.7): a tear-off without the drag; the new window
+    /// is placed like Ctrl+N (30 DIP offset) and carries the whole workspace.
+    pub(super) fn move_to_new_window(&mut self, index: usize) {
+        if self.win.panes.tabs.len() < 2 {
+            return;
+        }
+        let Some(tab) = self.tab_transfer(index) else {
+            return;
+        };
+        let rect = placement::new_window_bounds(self.hwnd);
+        match hub::spawn_window(startup::WindowSpec {
+            tab,
+            rect,
+            started: Instant::now(),
+            follow: None,
+            transfer: true,
+        }) {
+            Ok(no) => {
+                record(
+                    &self.diag,
+                    "tab_moved_to_window",
+                    &[
+                        ("index", &index.to_string()),
+                        ("new_window", &no.to_string()),
+                    ],
+                );
+                self.close_tab(index);
+            }
+            Err(e) => error(&self.diag, &format!("move to new window: {e}")),
+        }
     }
     pub(super) fn close_tab(&mut self, index: usize) {
         let start = Instant::now();
@@ -410,6 +549,7 @@ impl App {
                 false,
             ),
             TabRequest::NewWindow => self.new_window(Instant::now()),
+            TabRequest::MoveToNewWindow(index) => self.move_to_new_window(index),
             TabRequest::OpenLog => {
                 if let Some(index) = self.log_tab_index() {
                     self.switch_tab(index, true);
@@ -478,12 +618,7 @@ impl App {
                         index + 1,
                         false,
                     );
-                    self.win.active_mut().prefs.icon_size = match snapshot.icon_size {
-                        16 => ViewMode::IconSmall,
-                        96 => ViewMode::IconLarge,
-                        256 => ViewMode::IconExtraLarge,
-                        _ => ViewMode::IconMedium,
-                    };
+                    self.win.active_mut().prefs.icon_size = icon_mode(snapshot.icon_size);
                 }
             }
             TabRequest::Activate(i) => self.switch_tab(i, true),
@@ -614,7 +749,7 @@ pub(super) struct Bench {
 
 #[cfg(not(feature = "release"))]
 impl App {
-    fn tab_state_event(&self) {
+    pub(super) fn tab_state_event(&self) {
         let headers = self
             .win
             .panes
@@ -649,6 +784,7 @@ impl App {
             "dup" => i.map(TabRequest::Duplicate),
             "log" => Some(TabRequest::OpenLog),
             "window" => Some(TabRequest::NewWindow),
+            "movewin" => i.map(TabRequest::MoveToNewWindow),
             "move" => rest.split_once('>').and_then(|(a, b)| {
                 Some(TabRequest::Move {
                     from: a.parse().ok()?,

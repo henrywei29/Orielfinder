@@ -9,8 +9,15 @@ pub(crate) struct WindowSpec {
     pub tab: TabSnapshot,
     /// Physical bounds (`None` = default placement).
     pub rect: Option<RECT>,
-    /// Ctrl+N press / forwarded request receipt (`window_new`).
+    /// Ctrl+N press / forwarded request receipt (`window_new`); for a tear-off
+    /// the moment the cursor left the source (`tab_tearoff`).
     pub started: std::time::Instant,
+    /// M5.4 tear-off: the source drives this window's position until release;
+    /// it stays cloaked until placed and drawn, and never activates itself.
+    pub follow: Option<Arc<tear::Follow>>,
+    /// M5.4 tab transfer (tear-off / "move to new window"): the whole snapshot
+    /// (log tab kept, every pane of the workspace) instead of the Ctrl+N DTO.
+    pub transfer: bool,
 }
 
 struct Spec {
@@ -19,6 +26,9 @@ struct Spec {
     rect: Option<(RECT, bool)>,
     icon_size: Option<oriel_core::view_mode::ViewMode>,
     started: Option<std::time::Instant>,
+    follow: Option<Arc<tear::Follow>>,
+    /// Snapshot to complete after the first pane exists (log page / panes).
+    transfer: Option<TabSnapshot>,
 }
 
 /// Owns the Win32/OLE lifetime so app code requires no unsafe blocks. The
@@ -63,6 +73,8 @@ pub fn run(
         rect: restored,
         icon_size: None,
         started: None,
+        follow: None,
+        transfer: None,
     };
     let result =
         run_window(cli, diag.clone(), settings, &shared, load, spec).map_err(io::Error::other);
@@ -132,12 +144,7 @@ pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hu
         _ => cli.start_location = Some(oriel_core::location::SpecialLocation::Home),
     }
     cli.view = tab.view.is_folder_view().then_some(tab.view);
-    let icon_size = Some(match tab.icon_size {
-        16 => oriel_core::view_mode::ViewMode::IconSmall,
-        96 => oriel_core::view_mode::ViewMode::IconLarge,
-        256 => oriel_core::view_mode::ViewMode::IconExtraLarge,
-        _ => oriel_core::view_mode::ViewMode::IconMedium,
-    });
+    let icon_size = Some(crate::workspace::transfer::icon_mode(tab.icon_size));
     let result = start_load(folder.clone())
         .map_err(Error::from)
         .and_then(|load| {
@@ -147,6 +154,8 @@ pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hu
                 rect: spec.rect.map(|r| (r, false)),
                 icon_size,
                 started: Some(spec.started),
+                follow: spec.follow,
+                transfer: spec.transfer.then(|| spec.tab.clone()),
             };
             run_window(&cli, diag.clone(), settings, &shared, load, spec)
         });
@@ -228,6 +237,27 @@ fn register_class() -> Result<()> {
         .map_err(|e| Error::new(E_FAIL, e))
 }
 
+/// A tear-off window at the latest origin the drag asked for (own window,
+/// synchronous; on top of the source without taking activation).
+fn place_follower(hwnd: HWND, follow: Option<&tear::Follow>) {
+    let Some(follow) = follow else {
+        return;
+    };
+    let p = follow.origin();
+    // SAFETY: own live window on its own thread; no APP borrow is held.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            p[0],
+            p[1],
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
 fn cloak(hwnd: HWND, on: bool) {
     let value = i32::from(on);
     // SAFETY: attribute reads a stack i32 of the specified size synchronously.
@@ -294,6 +324,16 @@ fn run_window(
     if !spec.primary {
         // Composed but invisible until its first frame (no flash; 01 §防闪烁).
         cloak(hwnd, true);
+    }
+    if let Some(follow) = &spec.follow {
+        // Tear-off: no DWM show / move animation while it follows the cursor.
+        tear::disable_transitions(hwnd);
+        tear::set_follower(Some(follow.clone()));
+        let state = follow.set_hwnd(hwnd);
+        if state != tear::DRAGGING {
+            // The drag ended before this window existed.
+            let _ = platform::post_with(hwnd, tear::WM_DRAG_END, state as usize);
+        }
     }
     let mut cloaked = !spec.primary;
     let result = (|| -> Result<()> {
@@ -398,6 +438,7 @@ fn run_window(
             retention_rx: None,
             recovery_pending: false,
             render_suspended: false,
+            discard: false,
             #[cfg(not(feature = "release"))]
             inject_loss: false,
         };
@@ -407,6 +448,17 @@ fn run_window(
         }
         if let Some(size) = spec.icon_size {
             app.win.active_mut().prefs.icon_size = size;
+        }
+        if let Some(tab) = &spec.transfer {
+            if tab.panes.len() > 1 {
+                // A split workspace: rebuild every pane in a new tab, drop the
+                // provisional one-pane tab (M5.7 / M5.8 shapes).
+                if app.insert_snapshot_tab(tab, 1) && app.win.panes.tabs.len() == 2 {
+                    app.close_tab(0);
+                }
+            } else if tab.kind == TabKind::Log {
+                app.with_pane(|p, ctx| p.show_action_log(ctx));
+            }
         }
         if let Some(name) = &cli.select_name {
             // File / --select at a cold start: select the item once listed,
@@ -429,6 +481,8 @@ fn run_window(
                 *state = Some(app);
             }
         });
+        // A tear-off goes to the cursor's latest position before it shows.
+        place_follower(hwnd, spec.follow.as_deref());
         // SAFETY: show without activation first; software EndDraw completes before
         // any GPU worker is spawned or window activation loads input services.
         unsafe {
@@ -443,11 +497,20 @@ fn run_window(
         }
         record(&diag, "window_shown", &[]);
         with_app(|a| a.paint());
-        if cloaked {
+        let discarded = spec
+            .follow
+            .as_ref()
+            .is_some_and(|f| f.state() == tear::DISCARD);
+        if cloaked && !discarded {
+            place_follower(hwnd, spec.follow.as_deref());
             // Uncloak even when the first frame failed: never stuck invisible.
             cloak(hwnd, false);
             cloaked = false;
             record(&diag, "window_uncloaked", &[]);
+            if let (Some(_), Some(started)) = (&spec.follow, spec.started) {
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                record(&diag, "tab_tearoff", &[("ms", &format!("{ms:.3}"))]);
+            }
         }
         if !with_app(|a| a.first_frame).unwrap_or(false) {
             return Err(Error::new(E_FAIL, "software first frame failed"));
@@ -487,6 +550,7 @@ fn run_window(
             && !cli.scroll_bench
             && cli.nav_bench.is_empty()
             && cli.thumb_bench_ui.is_none()
+            && spec.follow.is_none()
         {
             // SAFETY: normal interactive launch only; automated startup/exit runs
             // remain unactivated and inject no input.

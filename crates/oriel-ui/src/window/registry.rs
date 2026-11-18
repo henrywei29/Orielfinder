@@ -122,6 +122,39 @@ impl<T> Registry<T> {
     pub fn most_recent(&self) -> Option<Entry> {
         self.targets().into_iter().next()
     }
+    /// HWND of an open, created window.
+    pub fn hwnd_of(&self, no: WindowNo) -> Option<isize> {
+        self.entries
+            .iter()
+            .find(|e| e.no == no && !e.closed && e.hwnd != 0)
+            .map(|e| e.hwnd)
+    }
+    #[cfg(test)]
+    pub fn is_open(&self, no: WindowNo) -> bool {
+        self.hwnd_of(no).is_some()
+    }
+    /// Dock target under a screen point (M5.4, fixes 02 #11): the open main
+    /// window whose real tab-strip rect contains it, `exclude` (the dragged
+    /// window) skipped; overlapping strips → the most recently activated.
+    pub fn window_at(&self, point: [i32; 2], exclude: WindowNo) -> Option<Entry> {
+        self.entries
+            .iter()
+            .filter(|e| {
+                let r = e.strip;
+                e.no != exclude
+                    && !e.closed
+                    && e.hwnd != 0
+                    && e.kind == Kind::Main
+                    && r[2] > r[0]
+                    && r[3] > r[1]
+                    && point[0] >= r[0]
+                    && point[0] < r[2]
+                    && point[1] >= r[1]
+                    && point[1] < r[3]
+            })
+            .max_by_key(|e| e.activated)
+            .cloned()
+    }
     pub fn is_ready(&self) -> bool {
         self.ready
     }
@@ -202,6 +235,39 @@ mod tests {
         r.set_strip(1, [8, 0, 500, 40]);
         r.set_strip(9, [1, 1, 1, 1]); // unknown window: ignored
         assert_eq!(r.get(1).unwrap().strip, [8, 0, 500, 40]);
+    }
+
+    #[test]
+    fn dock_target_lookup_uses_real_strips_skips_self_and_closed_and_prefers_recent() {
+        let mut r = Registry::<u32>::default();
+        r.register(1, 10, 1, true);
+        r.register(2, 20, 2, false);
+        r.register(3, 30, 3, false);
+        r.set_strip(1, [8, 0, 800, 60]);
+        r.set_strip(2, [500, 30, 1300, 90]);
+        r.set_strip(3, [2000, 0, 2600, 60]);
+        // Outside every strip (incl. the caption buttons right of a strip).
+        assert!(r.window_at([900, 10], 0).is_none());
+        assert!(r.window_at([100, 60], 0).is_none(), "bottom edge exclusive");
+        assert_eq!(r.window_at([100, 10], 0).unwrap().no, 1);
+        // Overlap of 1 and 2: the most recently activated (2) wins…
+        assert_eq!(r.window_at([600, 40], 0).unwrap().no, 2);
+        r.activated(1);
+        assert_eq!(r.window_at([600, 40], 0).unwrap().no, 1);
+        // …the dragged window itself is excluded.
+        assert_eq!(r.window_at([600, 40], 1).unwrap().no, 2);
+        // Closed windows and windows without HWND / strip are never targets.
+        r.close(2);
+        assert!(r.window_at([1200, 40], 0).is_none());
+        assert!(!r.is_open(2) && r.is_open(3));
+        let d = r.reserve();
+        r.register(d, 0, 4, false);
+        r.set_strip(d, [0, 0, 3000, 3000]);
+        assert_eq!(r.window_at([2100, 10], 0).unwrap().no, 3);
+        assert_eq!(r.hwnd_of(3), Some(30));
+        assert_eq!(r.hwnd_of(d), None);
+        r.register(5, 50, 5, false);
+        assert!(r.window_at([5, 5], 0).is_none(), "no strip published yet");
     }
 
     #[test]

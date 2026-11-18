@@ -113,13 +113,26 @@ pub(super) fn draw_tab_strip(
     let l = &tabs.layout;
     frame.line([l.viewport[0], 39.5], [l.viewport[2], 39.5], theme::BORDER);
     frame.clip(l.tab_viewport());
+    // Dock ghost (02 §3.8 step 8): neighbours from the insert index make room.
+    let ghost = tabs.drag.ghost;
+    if let Some(g) = ghost {
+        let x = l.viewport[0] - l.scroll + g.index as f32 * l.width;
+        let card = [x + 2.0, 8.0, x + g.width - 2.0, 40.0];
+        frame.rounded_fill_alpha(card, 8.0, theme::FOCUS, 0.15);
+        frame.rounded_outline_alpha(card, 8.0, 1.5, theme::FOCUS, 1.0);
+    }
+    let shift = |i: usize| match ghost {
+        Some(g) if i >= g.index => g.width,
+        _ => 0.0,
+    };
     for (i, r) in l.tabs.iter().copied().enumerate() {
+        let dx = shift(i);
+        let r = [r[0] + dx, r[1], r[2] + dx, r[3]];
         let active = i == active_index;
         let hot = tabs.hover.and_then(StripHit::index) == Some(i);
         let pressed = tabs.press.and_then(StripHit::index) == Some(i);
         let lifted = active && tabs.dragging;
-        let alpha = if lifted { 0.6 } else { 1.0 };
-        let dy = if lifted { -3.0 } else { 0.0 };
+        let (alpha, dy) = if lifted { tabs.drag.lift } else { (1.0, 0.0) };
         let card = [r[0] + 2.0, r[1] + dy, r[2] - 2.0, r[3] + dy];
         if active {
             frame.rounded_fill_alpha(card, 8.0, theme::TOOLBAR, alpha);
@@ -167,6 +180,8 @@ pub(super) fn draw_tab_strip(
             );
             if active || hot {
                 let mut close = l.closes[i];
+                close[0] += dx;
+                close[2] += dx;
                 close[1] += dy;
                 close[3] += dy;
                 if tabs.hover == Some(StripHit::Close(i)) {
@@ -196,9 +211,15 @@ pub(super) fn draw_tab_strip(
         }
     }
     frame.unclip();
+    let l_new = if l.max_scroll > 0.0 {
+        l.new
+    } else {
+        let dx = ghost.map_or(0.0, |g| g.width);
+        [l.new[0] + dx, l.new[1], l.new[2] + dx, l.new[3]]
+    };
     if tabs.hover == Some(StripHit::New) || tabs.press == Some(StripHit::New) {
         frame.rounded_fill(
-            l.new,
+            l_new,
             6.0,
             if tabs.press.is_some() {
                 theme::PRESSED
@@ -210,13 +231,13 @@ pub(super) fn draw_tab_strip(
     if let Some(g) = &tabs.glyphs {
         frame.text_layout(
             &g.new,
-            [l.new[0] + 11.0, l.new[1] + 1.0, l.new[2], l.new[3]],
+            [l_new[0] + 11.0, l_new[1] + 1.0, l_new[2], l_new[3]],
             theme::TEXT,
             1.0,
         );
     } else {
-        let cx = (l.new[0] + l.new[2]) / 2.0;
-        let cy = (l.new[1] + l.new[3]) / 2.0;
+        let cx = (l_new[0] + l_new[2]) / 2.0;
+        let cy = (l_new[1] + l_new[3]) / 2.0;
         frame.line([cx - 5.0, cy], [cx + 5.0, cy], theme::TEXT);
         frame.line([cx, cy - 5.0], [cx, cy + 5.0], theme::TEXT);
     }
@@ -299,8 +320,6 @@ impl App {
         }
         true
     }
-    /// M5.4 hooks the captured pointer leaving the client here.
-    fn on_tab_drag_left_window(&mut self, _point: [f32; 2]) {}
 }
 
 /// Intercept caption-client input before it reaches a pane.
@@ -402,32 +421,13 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 true
             }
             WM_MOUSEMOVE => {
-                if let Some(StripHit::Tab(index)) = a.tabs.press {
-                    if (p[0] - a.tabs.press_at[0]).hypot(p[1] - a.tabs.press_at[1]) >= 8.0 {
-                        a.tabs.dragging = true;
+                // M5.4 drag controller: reorder / tear-off / window move. A
+                // simulated (Dev hook) drag ignores real pointer input.
+                if let Some(simulated) = a.tabs.drag.drag.as_ref().map(|d| d.simulated) {
+                    if !simulated {
+                        a.drag_motion(p, super::tear::message_screen());
+                        return true;
                     }
-                    if a.tabs.dragging {
-                        if !contains(a.tabs.layout.viewport, p[0], p[1]) {
-                            a.on_tab_drag_left_window(p);
-                        }
-                        if p[0] < a.tabs.layout.viewport[0] + 18.0 {
-                            a.tabs.scroll -= 12.0;
-                        } else if p[0] > a.tabs.layout.tab_viewport()[2] - 18.0 {
-                            a.tabs.scroll += 12.0;
-                        }
-                        if let Some(to) = crate::workspace::geometry::tab_index_at(
-                            p[0] as f64,
-                            (a.tabs.layout.viewport[0] - a.tabs.scroll) as f64,
-                            a.tabs.layout.width as f64,
-                            a.win.panes.tabs.len(),
-                        ) {
-                            a.tab_request(TabRequest::Move { from: index, to });
-                            a.tabs.press = Some(StripHit::Tab(to));
-                        }
-                        a.layout_tabs(false);
-                        changed(a, true);
-                    }
-                    return true;
                 }
                 let was = a.tabs.hover.is_some();
                 if hit.is_some() && !was {
@@ -448,16 +448,28 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 let Some(hit) = hit else {
                     return false;
                 };
-                if let StripHit::Tab(i) = hit {
-                    a.tab_request(TabRequest::Activate(i));
+                if a.tabs.drag.drag.is_some() {
+                    return true;
                 }
                 a.tabs.press = Some(hit);
                 a.tabs.press_at = p;
-                capture = true;
+                if let StripHit::Tab(i) = hit {
+                    a.tab_request(TabRequest::Activate(i));
+                    // Captures through the drag effects (run below).
+                    a.drag_press(i, p, super::tear::message_screen(), false);
+                } else {
+                    capture = true;
+                }
                 changed(a, true);
                 true
             }
             WM_LBUTTONUP => {
+                if let Some(simulated) = a.tabs.drag.drag.as_ref().map(|d| d.simulated) {
+                    if !simulated {
+                        a.drag_release(super::tear::message_screen());
+                    }
+                    return true;
+                }
                 let Some(pressed) = a.tabs.press.take() else {
                     return false;
                 };
@@ -475,6 +487,10 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 true
             }
             WM_CAPTURECHANGED => {
+                if a.tabs.drag.drag.as_ref().is_some_and(|d| !d.simulated) {
+                    a.drag_capture_lost();
+                    return true;
+                }
                 let was = a.tabs.press.take().is_some() || a.tabs.dragging;
                 a.tabs.dragging = false;
                 a.tabs.middle = None;
@@ -540,6 +556,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             });
         }
     }
+    super::tear::run_effects();
     handled.then_some(LRESULT(0))
 }
 
@@ -558,7 +575,8 @@ fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usiz
             let enabled = match i {
                 0 | 1 => count > 1,
                 2 => index + 1 < count,
-                3 | 5 => false,
+                3 => count > 1,
+                5 => false,
                 _ => true,
             };
             let flags = MF_STRING | if enabled { MF_ENABLED } else { MF_GRAYED };
@@ -586,6 +604,7 @@ fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usiz
             1 => Some(TabRequest::Close(Some(id))),
             2 => Some(TabRequest::CloseOthers(index)),
             3 => Some(TabRequest::CloseRight(index)),
+            4 => Some(TabRequest::MoveToNewWindow(index)),
             5 => Some(TabRequest::Duplicate(index)),
             _ => None,
         };
@@ -599,6 +618,15 @@ fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usiz
 pub(super) fn key(hwnd: HWND, chord: KeyChord) -> bool {
     if chord.alt {
         return false;
+    }
+    // Esc during a tab drag cancels it (the tab returns to its old index).
+    if chord.vk == 0x1b
+        && !chord.ctrl
+        && !chord.shift
+        && with_app(|a| a.drag_escape(false)).unwrap_or(false)
+    {
+        super::tear::run_effects();
+        return true;
     }
     // Ctrl+T / W / N / Tab also from the address / filter EDIT.
     let global =

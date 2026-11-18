@@ -34,6 +34,7 @@ mod startup;
 mod state;
 mod tab_strip;
 pub(crate) mod tabs;
+mod tear;
 pub(crate) use platform::{close_pane, invalidate_pane};
 use state::WindowState;
 pub(crate) mod edit;
@@ -154,6 +155,8 @@ struct App {
     retention_rx: Option<mpsc::Receiver<io::Result<()>>>,
     recovery_pending: bool,
     render_suspended: bool,
+    /// Closed without saving settings (a discarded tear-off window).
+    discard: bool,
     #[cfg(not(feature = "release"))]
     inject_loss: bool,
 }
@@ -404,6 +407,9 @@ fn system_menu(hwnd: HWND, point: POINT) {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = tab_strip::message(hwnd, msg, wp, lp) {
+        return result;
+    }
+    if let Some(result) = tear::message(hwnd, msg, wp, lp) {
         return result;
     }
     if msg >= 0xc000 {
@@ -799,7 +805,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // the move ends (and on programmatic moves / size / DPI changes).
             with_app(|a| {
                 a.schedule_monitor(false);
-                if !a.in_size_move {
+                if !a.in_size_move && !a.drag_moving() {
                     a.publish_strip();
                 }
             });
@@ -906,7 +912,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     a.closing = true;
                 }
             });
-            if !with_app(|a| a.win.services.thumb_bench.is_some()).unwrap_or(false) {
+            if !with_app(|a| a.win.services.thumb_bench.is_some() || a.discard).unwrap_or(false) {
                 save_placement(hwnd);
             }
             // SAFETY: no state borrow held across destruction/re-entrant messages.
@@ -920,6 +926,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 a.closing = true;
                 a.window_slot.store(0, Ordering::Release);
                 hub::closed(a.no);
+                a.drag_window_closing();
             });
             // RevokeDragDrop + release of the drop target (before OleUninitialize).
             drag::revoke();
