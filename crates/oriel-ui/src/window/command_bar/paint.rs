@@ -8,6 +8,8 @@ use crate::{
 use oriel_fs::{SortColumn, SortDirection};
 use oriel_render::{TextLayout, TextStyle};
 
+pub(super) const SPLIT_GLYPH: u16 = 0xE89A;
+
 pub(super) struct Glyphs {
     dpi: u32,
     layouts: Vec<(u16, TextLayout)>,
@@ -36,6 +38,8 @@ fn glyph(hit: BarHit) -> (u16, f32, f32) {
         BarHit::BinEmpty => (0xE894, 28.0, 16.0),
         BarHit::BinRefresh => (0xE72C, 28.0, 16.0),
         BarHit::SortDropdown => (0, 0.0, 0.0),
+        // Segoe "TwoPage" (two columns) for RemixIcon ri-layout-column-fill.
+        BarHit::Split => (SPLIT_GLYPH, 28.0, 16.0),
     };
     (code, width, size)
 }
@@ -101,6 +105,16 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
         BarHit::BinDeletePermanent => (strings.cmd(&Cmd::Bin(BinAction::Delete)), "Delete"),
         BarHit::BinEmpty => (strings.cmd(&Cmd::Bin(BinAction::Empty)), ""),
         BarHit::BinRefresh => (strings.cmd(&Cmd::Bin(BinAction::Refresh)), "F5"),
+        // The correct key (fixes 05 #1: legacy showed Ctrl+Shift+S).
+        BarHit::Split => (
+            if strings.zh() {
+                "拆分视图"
+            } else {
+                "Split view"
+            }
+            .into(),
+            "Ctrl+Shift+E",
+        ),
     };
     if shortcut.is_empty() {
         text
@@ -169,7 +183,11 @@ impl CommandBarState {
         }
         frame.clip(bar.viewport);
         let px = 1.0 / scale;
-        frame.fill([l, b - px, r, b], theme::BORDER);
+        // 02 §7.1: bottom border only for a single pane (split: the pane headers
+        // draw their own).
+        if !self.state.split {
+            frame.fill([l, b - px, r, b], theme::BORDER);
+        }
         if let Some(pill) = bar.pill {
             let color = if first_frame {
                 theme::BUTTON
@@ -204,9 +222,10 @@ impl CommandBarState {
             BarHit::DirectIcons => Some(ViewHighlight::Icons),
             _ => None,
         };
-        let active = highlight.is_some() && highlight == self.state.active_view;
+        let active = (highlight.is_some() && highlight == self.state.active_view)
+            || (hit == BarHit::Split && self.state.split);
         let enabled = self.state.enabled(hit);
-        let bg = if active {
+        let bg = if active && hit != BarHit::Split {
             Some(theme::SELECTION)
         } else if enabled && self.press == Some(hit) && self.hover == Some(hit) {
             Some(theme::PRESSED)

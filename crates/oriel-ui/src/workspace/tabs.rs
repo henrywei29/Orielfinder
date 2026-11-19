@@ -44,7 +44,7 @@ impl<P: HasId> Workspaces<P> {
         if index <= self.active_tab && !self.tabs.is_empty() {
             self.active_tab += 1;
         }
-        self.tabs.insert(index, Tab { id, workspace });
+        self.tabs.insert(index, Tab::new(id, workspace));
         id
     }
     /// Puts a detached tab (M5.4 tear-off cancel / dock back) back at `index`

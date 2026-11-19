@@ -11,9 +11,13 @@ pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let shift_down = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
     let input = wheel_input(msg, wp.0, shift_down);
     with_app(|a| {
-        a.with_pane(|p, ctx| {
-            p.hide_tooltip(ctx);
-            p.wheel(ctx, input.delta, input.horizontal, input.ctrl, client_point);
+        // The pane under the pointer scrolls (M5.7); it does not become active.
+        let target = client_point.and_then(|p| a.pointer_pane(p));
+        state::routed(target, || {
+            a.with_pane(|p, ctx| {
+                p.hide_tooltip(ctx);
+                p.wheel(ctx, input.delta, input.horizontal, input.ctrl, client_point);
+            })
         })
     });
     LRESULT(0)
@@ -45,9 +49,15 @@ pub(super) fn wheel_input(msg: u32, wp: usize, shift_down: bool) -> WheelInput {
 pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let point = screen_point(lp);
     let (track, width) = with_app(|a| {
-        a.with_pane(|p, ctx| {
-            let track = p.mouse_move(ctx, point);
-            (track, p.s.views.miller.take_outer_resize())
+        // Hover goes to the pane under the pointer; a captured drag stays with
+        // the active pane, where its press started (M5.7).
+        let target = a.pointer_pane(point);
+        a.hover_pane(target);
+        state::routed(target, || {
+            a.with_pane(|p, ctx| {
+                let track = p.mouse_move(ctx, point);
+                (track, p.s.views.miller.take_outer_resize())
+            })
         })
     })
     .unwrap_or_default();
@@ -105,16 +115,22 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
     }
     let grip = with_app(|a| {
         let (x, y) = (p.x as f32, p.y as f32);
-        if a.win.active().location == crate::pane::special::Location::RecycleBin {
-            let scale = a.g.dpi().max(96.0) / 96.0;
-            a.win
-                .active_mut()
-                .recycle
-                .over_divider(x / scale, y / scale)
-        } else if a.win.active().views.mode == Details {
-            a.win.active_mut().views.details.resize_cursor(x, y)
-        } else {
-            a.win.active_mut().views.miller.grip_at([x, y]).is_some()
+        // The pane under the cursor (M5.7), else the active one.
+        let id = a.pointer_pane(p).unwrap_or_else(|| a.win.panes.active_id());
+        let scale = a.g.dpi().max(96.0) / 96.0;
+        let Some(pane) = a.win.panes.get_mut(id) else {
+            return false;
+        };
+        match pane.location {
+            crate::pane::special::Location::RecycleBin => {
+                pane.recycle.over_divider(x / scale, y / scale)
+            }
+            crate::pane::special::Location::Home => false,
+            crate::pane::special::Location::Folder => match pane.views.mode {
+                Details => pane.views.details.resize_cursor(x, y),
+                MillerColumns => pane.views.miller.grip_at([x, y]).is_some(),
+                _ => false,
+            },
         }
     })
     .unwrap_or(false);
@@ -131,7 +147,12 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
 }
 
 pub(super) fn mouse_leave() -> LRESULT {
-    with_app(|a| a.with_pane(|p, ctx| p.mouse_leave(ctx)));
+    with_app(|a| {
+        if let Some(hover) = a.split.hover_pane.take() {
+            a.on_pane(hover, |p, ctx| p.mouse_leave(ctx));
+        }
+        a.with_pane(|p, ctx| p.mouse_leave(ctx))
+    });
     LRESULT(0)
 }
 pub(super) fn pointer_down(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -139,6 +160,8 @@ pub(super) fn pointer_down(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     let point = screen_point(lp);
     // A second-press notification outside the list keeps default processing.
     let decision = with_app(|a| {
+        // A press anywhere in a pane (blank area too) activates it (M5.7).
+        a.press_activates(point);
         a.with_pane(|p, ctx| p.pointer_down(ctx, point, wp.0, msg == WM_LBUTTONDBLCLK))
     });
     if msg == WM_LBUTTONDBLCLK && !decision.is_some_and(|v| v.is_some()) {
@@ -179,7 +202,19 @@ pub(super) fn right_up(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     let point = screen_point(lp);
     // MK_SHIFT in the message's own key state.
     let shift = wp.0 & 0x0004 != 0;
-    let decision = with_app(|a| a.with_pane(|p, ctx| p.right_up(ctx, point, shift)));
+    // A right click in another pane commits an open rename like a blur, then
+    // activates that pane (its menu acts on it, M5.7).
+    if with_app(|a| {
+        a.ui.split().is_some() && a.pane_at(point.x, point.y) != Some(a.win.panes.active_id())
+    })
+    .unwrap_or(false)
+    {
+        rename::finish(false, false);
+    }
+    let decision = with_app(|a| {
+        a.press_activates(point);
+        a.with_pane(|p, ctx| p.right_up(ctx, point, shift))
+    });
     match decision {
         Some(crate::pane::menus::RightUp::Menu(popup)) => {
             rename::finish(false, false);

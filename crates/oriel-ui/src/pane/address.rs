@@ -297,12 +297,9 @@ impl AddressBar {
             .then(|| self.segments.get(index).map(|s| s.path.clone()))
             .flatten()
     }
-    pub fn draw(&self, frame: &Frame<'_>, ui: &Demo, editing: bool) {
+    pub fn draw(&self, frame: &Frame<'_>, ui: &Demo, bank: &crate::demo::Bank, editing: bool) {
         let scale = self.dpi.max(96) as f32 / 96.0;
-        for (i, id) in [ui.back, ui.forward, ui.up, ui.refresh]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, id) in bank.nav().into_iter().enumerate() {
             if let (Some(layout), Some(r)) = (self.icons.get(i), ui.rects.get(id)) {
                 let enabled = ui.tree.get(id).is_some_and(|e| e.enabled);
                 frame.text_layout(
@@ -372,6 +369,7 @@ impl AddressBar {
         frame.unclip();
     }
     pub fn draw_tooltip(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
+        // `tooltip.0` is the hovered element itself, so any bank's rect works.
         let Some((id, layout)) = &self.tooltip else {
             return;
         };

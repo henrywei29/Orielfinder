@@ -91,6 +91,18 @@ pub(crate) struct PaneState {
     pub(crate) marquee: crate::views::marquee::Marquee,
     pub(crate) marquee_timer: bool,
     pub(crate) marquee_cancel_generation: u64,
+    /// Per-pane planning keys of the shared icon / thumbnail services (M5.7):
+    /// with two visible panes a window-wide key would make both re-plan (and
+    /// rescan their listings) every frame.
+    pub(crate) plan: PlanKeys,
+}
+#[derive(Default)]
+pub(crate) struct PlanKeys {
+    /// Listing whose distinct extensions were already planned for type names.
+    pub(crate) typed_listing: (usize, u64),
+    pub(crate) icons: Option<(usize, usize, u64, u64, u64)>,
+    /// Listing already scanned for worker-only thumbnail types.
+    pub(crate) thumbs_scanned: Option<Arc<oriel_fs::FolderListing>>,
 }
 
 impl Services {
@@ -192,6 +204,7 @@ impl PaneState {
         model.show_hidden = settings.bool_value("showHiddenFiles").unwrap_or(false);
         model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
         Self {
+            plan: PlanKeys::default(),
             id,
             visible: true,
             location: special::Location::Folder,

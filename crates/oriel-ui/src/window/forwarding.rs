@@ -139,14 +139,22 @@ impl App {
     /// the active tab's active pane (path / view / icon size; Home stays Home),
     /// the source's size, offset 30 DIP, clamped to the work area.
     pub(super) fn new_window(&mut self, started: std::time::Instant) {
-        let tab = self.win.active().tab_snapshot();
+        // The whole active tab (M5.7: a classic split opens split in the new
+        // window too); the source tab stays.
+        let multi = self.win.panes.visible().len() > 1;
+        let tab = if multi {
+            self.tab_transfer(self.win.panes.active_tab)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| self.win.active().tab_snapshot());
         let rect = placement::new_window_bounds(self.hwnd);
         match hub::spawn_window(startup::WindowSpec {
             tab,
             rect,
             started,
             follow: None,
-            transfer: false,
+            transfer: multi,
         }) {
             Ok(no) => record(
                 &self.diag,

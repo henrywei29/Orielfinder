@@ -11,6 +11,7 @@ fn input(tab_kind: TabKind) -> ToolbarInput {
         system_clip_has_files: false,
         sort: SortOrder::default(),
         group_by: GroupBy::None,
+        split: false,
     }
 }
 
@@ -85,6 +86,8 @@ fn home_and_bin_have_distinct_actions() {
                         kind == TabKind::Bin && selected_count > 0
                     }
                     BarHit::BinEmpty | BarHit::BinRefresh => kind == TabKind::Bin,
+                    // Home can split (05: only the bin refuses).
+                    BarHit::Split => kind == TabKind::Home,
                     _ => false,
                 };
                 assert_eq!(state.enabled(hit), expected, "{kind:?} / {hit:?}");
@@ -119,10 +122,10 @@ fn every_folder_view_highlights_its_direct_button() {
 #[test]
 fn wide_bar_right_aligns_both_action_groups() {
     for (mode, last, width) in [
-        (BarMode::FolderOrHome, BarHit::SortDropdown, 38.0),
+        (BarMode::FolderOrHome, BarHit::Split, 28.0),
         (BarMode::RecycleBin, BarHit::BinRefresh, 28.0),
     ] {
-        let bar = BarLayout::compute([206.0, 40.0, 900.0, 76.0], mode, 80.0);
+        let bar = BarLayout::compute([206.0, 40.0, 900.0, 76.0], mode, 80.0, false);
         assert_eq!((bar.scroll, bar.max_scroll), (0.0, 0.0));
         assert_eq!(bar.rect(last), Some([892.0 - width, 44.0, 892.0, 72.0]));
     }
@@ -131,8 +134,8 @@ fn wide_bar_right_aligns_both_action_groups() {
 #[test]
 fn narrow_bar_clamps_scroll_and_clips_hits() {
     let rect = [200.0, 40.0, 400.0, 76.0];
-    let start = BarLayout::compute(rect, BarMode::FolderOrHome, -1.0);
-    assert_eq!((start.scroll, start.max_scroll), (0.0, 233.0));
+    let start = BarLayout::compute(rect, BarMode::FolderOrHome, -1.0, false);
+    assert_eq!((start.scroll, start.max_scroll), (0.0, 270.0));
     assert_eq!(start.hit(210.0, 44.0), Some(BarHit::DirectMiller));
     assert_eq!(
         start.visible_rect(BarHit::NewFolder),
@@ -143,11 +146,12 @@ fn narrow_bar_clamps_scroll_and_clips_hits() {
         Some([389.0, 44.0, 400.0, 72.0])
     );
     assert_eq!(start.hit(400.0, 50.0), None);
-    let end = BarLayout::compute(rect, BarMode::FolderOrHome, 999.0);
+    let end = BarLayout::compute(rect, BarMode::FolderOrHome, 999.0, false);
     assert_eq!(end.scroll, end.max_scroll);
     assert_eq!(end.visible_rect(BarHit::DirectMiller), None);
-    assert_eq!(end.hit(380.0, 50.0), Some(BarHit::SortDropdown));
-    let bin = BarLayout::compute([0.0, 0.0, 80.0, 36.0], BarMode::RecycleBin, 100.0);
+    assert_eq!(end.hit(380.0, 50.0), Some(BarHit::Split));
+    assert_eq!(end.hit(340.0, 50.0), Some(BarHit::SortDropdown));
+    let bin = BarLayout::compute([0.0, 0.0, 80.0, 36.0], BarMode::RecycleBin, 100.0, false);
     assert_eq!((bin.max_scroll, bin.scroll), (68.0, 68.0));
     assert_eq!(bin.visible_rect(BarHit::BinRestore), None);
     assert_eq!(bin.hit(71.0, 18.0), Some(BarHit::BinRefresh));
@@ -155,7 +159,7 @@ fn narrow_bar_clamps_scroll_and_clips_hits() {
         ([0.0, 0.0, 0.0, 36.0], BarMode::FolderOrHome),
         ([0.0, 36.0, 400.0, 0.0], BarMode::RecycleBin),
     ] {
-        let bar = BarLayout::compute(rect, mode, 42.0);
+        let bar = BarLayout::compute(rect, mode, 42.0, false);
         assert_eq!((bar.scroll, bar.max_scroll), (0.0, 0.0));
         assert!(BarHit::ALL.into_iter().all(|hit| bar.rect(hit).is_none()));
     }
@@ -169,7 +173,12 @@ fn demo_command_bar_occupies_36_dip_in_the_main_column() {
         let mut demo = Demo::new(size, dpi);
         let row = demo.rects.get(demo.command_bar).unwrap();
         assert_eq!((row.left, row.top, row.bottom), (px(206), px(40), px(76)));
-        let bar = BarLayout::compute([206.0, 40.0, 900.0, 76.0], BarMode::FolderOrHome, 0.0);
+        let bar = BarLayout::compute(
+            [206.0, 40.0, 900.0, 76.0],
+            BarMode::FolderOrHome,
+            0.0,
+            false,
+        );
         assert_eq!(
             bar.rect(BarHit::DirectMiller),
             Some([216.0, 44.0, 244.0, 72.0])
@@ -304,4 +313,37 @@ fn view_dropdown_opens_the_log_as_an_unchecked_command() {
             }) if label == strings.log_title()
         ));
     }
+}
+
+#[test]
+fn split_bar_drops_view_and_sort_dropdowns_keeps_the_split_button() {
+    let split = BarLayout::compute([206.0, 40.0, 900.0, 76.0], BarMode::FolderOrHome, 0.0, true);
+    assert_eq!(split.rect(BarHit::ViewDropdown), None);
+    assert_eq!(split.rect(BarHit::SortDropdown), None);
+    assert_eq!(split.rect(BarHit::Split), Some([864.0, 44.0, 892.0, 72.0]));
+    // Pill: four direct view buttons only; new folder follows it.
+    assert_eq!(
+        split.pill,
+        Some([214.0, 44.0, 214.0 + 4.0 + 4.0 * 28.0, 72.0])
+    );
+    assert_eq!(
+        split.rect(BarHit::NewFolder).map(|r| r[0]),
+        Some(214.0 + 116.0 + 13.0)
+    );
+    // The bin has no split button.
+    let bin = BarLayout::compute([0.0, 0.0, 900.0, 36.0], BarMode::RecycleBin, 0.0, true);
+    assert_eq!(bin.rect(BarHit::Split), None);
+    // State: split hides view ▼ / sort ▼ and is lit; the bin cannot split.
+    let on = toolbar_state(ToolbarInput {
+        split: true,
+        ..input(TabKind::Folder)
+    });
+    assert!(on.split && on.enabled(BarHit::Split));
+    assert!(!on.enabled(BarHit::ViewDropdown) && !on.enabled(BarHit::SortDropdown));
+    assert!(on.enabled(BarHit::DirectDetails));
+    assert!(!toolbar_state(input(TabKind::Bin)).enabled(BarHit::Split));
+    assert!(toolbar_state(input(TabKind::Home)).enabled(BarHit::Split));
+    let nodes = sort_dropdown_nodes_without_group(&EN, SortOrder::default());
+    assert_eq!(nodes.len(), 7, "4 fields, separator, 2 directions");
+    assert!(!nodes.iter().any(|n| matches!(n, Node::Sub { .. })));
 }

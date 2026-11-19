@@ -48,6 +48,13 @@ pub enum Command {
     ToggleFilterBar,
     /// Ctrl+` / Ctrl+' (09 shortcut table): terminal in the focused folder (M4.5).
     OpenTerminal,
+    /// Ctrl+Shift+E / command-bar split button (05 §ToggleSplitView, M5.7).
+    ToggleSplit,
+    /// Classic split pane header (05 §经典分割窗格头部): copy this pane's path,
+    /// open its sort / view drop-down.
+    PaneCopyPath,
+    PaneSortMenu,
+    PaneViewMenu,
 }
 impl Command {
     /// Commands an EDIT (address bar, filter, rename) handles itself when it has

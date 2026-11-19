@@ -36,6 +36,14 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{Error, Result};
 
+/// The high bits above the pane-local generation hold the request owner.
+pub const OWNER_SHIFT: u32 = 40;
+
+/// Extracts the request owner. Untagged generations belong to owner 0.
+pub fn owner_of(generation: u64) -> u64 {
+    generation >> OWNER_SHIFT
+}
+
 /// Exact output dimensions, clamped to 1..=256 (the largest system image list).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct IconSize(u32);
@@ -445,9 +453,14 @@ impl IconService {
         if queue.stopped {
             return;
         }
-        queue.replace(visible, prefetch);
+        queue.replace(owner_of(generation), visible, prefetch);
         drop(queue);
         self.shared.changed.notify_all();
+    }
+
+    /// Drops queued visible and prefetch icons for owners outside `owners`.
+    pub fn retain_owners(&self, owners: &[u64]) {
+        lock(&self.shared.queue).retain_owners(owners);
     }
 
     fn urgent(&self, job: Job) {

@@ -118,34 +118,75 @@ pub(crate) fn set_timer(hwnd: HWND, id: usize, ms: u32) -> usize {
         return 0;
     }
     // SAFETY: pane timers are UI-thread window timers with no callback pointer.
-    unsafe { SetTimer(hwnd, id, ms, None) }
+    unsafe { SetTimer(hwnd, pane_timer_id(id), ms, None) }
 }
 pub(crate) fn kill_timer(hwnd: HWND, id: usize) {
     if !pane_timer_allowed(id) {
         return;
     }
+    let encoded = pane_timer_id(id);
+    // SAFETY: stops only the specified window timers; no synchronous dispatch.
+    unsafe {
+        let _ = KillTimer(hwnd, encoded);
+        // A pane timer armed from window code (e.g. the filter EDIT's debounce)
+        // has the raw id: stop that one too (the pre-M5.7 shared-id behaviour).
+        if encoded != id {
+            let _ = KillTimer(hwnd, id);
+        }
+    }
+}
+/// Stops pane `pane`'s instance of a pane timer from window code.
+pub(crate) fn kill_pane_timer(hwnd: HWND, id: usize, pane: crate::workspace::PaneId) {
     // SAFETY: stops only the specified window timer; no synchronous dispatch.
     unsafe {
-        let _ = KillTimer(hwnd, id);
+        let _ = KillTimer(hwnd, encode_timer(id, pane));
     }
 }
 
-thread_local! { static PANE_VISIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) }; }
-pub(crate) fn pane_timers<R>(visible: bool, f: impl FnOnce() -> R) -> R {
-    PANE_VISIBLE.with(|v| {
-        let old = v.replace(visible);
+// The pane a pane-code call runs for: timers it arms are only allowed while it
+// is visible, and (M5.7) carry its id so two visible panes' animations, delays
+// and debounces never fire into each other (`decode_timer` in the wndproc).
+thread_local! {
+    static PANE_TIMERS: std::cell::Cell<(bool, u32)> = const { std::cell::Cell::new((true, 0)) };
+}
+pub(crate) fn pane_timers<R>(
+    visible: bool,
+    pane: crate::workspace::PaneId,
+    f: impl FnOnce() -> R,
+) -> R {
+    PANE_TIMERS.with(|v| {
+        let old = v.replace((visible, pane.0));
         let result = f();
         v.set(old);
         result
     })
 }
-fn pane_timer_allowed(id: usize) -> bool {
-    // Window services/bench/prewarm timers remain independent of pane results.
+const PANE_SHIFT: u32 = 32;
+pub(crate) fn encode_timer(id: usize, pane: crate::workspace::PaneId) -> usize {
+    id | ((pane.0 as usize) << PANE_SHIFT)
+}
+/// A `WM_TIMER` id → (base id, the pane that armed it).
+pub(crate) fn decode_timer(raw: usize) -> (usize, Option<crate::workspace::PaneId>) {
+    (
+        raw & ((1usize << PANE_SHIFT) - 1),
+        crate::workspace::PaneId::from_wparam(raw >> PANE_SHIFT),
+    )
+}
+fn pane_timer_id(id: usize) -> usize {
+    let (_, pane) = PANE_TIMERS.with(|v| v.get());
+    if is_pane_timer(id) && pane != 0 {
+        encode_timer(id, crate::workspace::PaneId(pane))
+    } else {
+        id
+    }
+}
+/// Pane-owned timers (window services / bench / prewarm timers are not).
+pub(crate) fn is_pane_timer(id: usize) -> bool {
     use crate::pane::{
         browse, drag, filter_bar, home_view, marquee, miller, recycle_view, rename, TIMER_LOADING,
         TIMER_TOOLTIP,
     };
-    !matches!(
+    matches!(
         id,
         browse::TIMER_SCROLL
             | TIMER_LOADING
@@ -159,7 +200,10 @@ fn pane_timer_allowed(id: usize) -> bool {
             | recycle_view::TIMER_BIN_SCROLL
             | drag::TIMER_SPRING
             | drag::TIMER_DRAG_SCROLL
-    ) || PANE_VISIBLE.with(|v| v.get())
+    )
+}
+fn pane_timer_allowed(id: usize) -> bool {
+    !is_pane_timer(id) || PANE_TIMERS.with(|v| v.get().0)
 }
 pub(crate) fn wheel_lines() -> u32 {
     let mut lines = 3u32;
@@ -257,7 +301,7 @@ mod tests {
     #[test]
     fn hidden_pane_results_cannot_arm_or_kill_visible_pane_timers() {
         assert!(pane_timer_allowed(crate::pane::TIMER_LOADING));
-        pane_timers(false, || {
+        pane_timers(false, crate::workspace::PaneId(3), || {
             for id in [
                 crate::pane::TIMER_LOADING,
                 crate::pane::TIMER_TOOLTIP,
@@ -273,9 +317,26 @@ mod tests {
             ] {
                 assert!(pane_timer_allowed(id));
             }
-            pane_timers(true, || {
-                assert!(pane_timer_allowed(crate::pane::TIMER_LOADING))
+            pane_timers(true, crate::workspace::PaneId(4), || {
+                assert!(pane_timer_allowed(crate::pane::TIMER_LOADING));
+                // Pane timers carry the pane; window timers stay raw.
+                let id = pane_timer_id(crate::pane::TIMER_LOADING);
+                assert_eq!(
+                    decode_timer(id),
+                    (
+                        crate::pane::TIMER_LOADING,
+                        Some(crate::workspace::PaneId(4))
+                    )
+                );
+                assert_eq!(
+                    pane_timer_id(crate::pane::menus::TIMER_PREWARM),
+                    crate::pane::menus::TIMER_PREWARM
+                );
             });
+            assert_eq!(
+                decode_timer(crate::pane::TIMER_LOADING),
+                (crate::pane::TIMER_LOADING, None)
+            );
             assert!(!pane_timer_allowed(crate::pane::TIMER_LOADING));
         });
         assert!(pane_timer_allowed(crate::pane::TIMER_LOADING));

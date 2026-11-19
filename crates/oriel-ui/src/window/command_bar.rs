@@ -44,6 +44,7 @@ impl Default for CommandBarState {
                 system_clip_has_files: false,
                 sort: Default::default(),
                 group_by: Default::default(),
+                split: false,
             }),
             scroll: 0.0,
             hover: None,
@@ -77,6 +78,7 @@ impl App {
             self.bar_viewport(),
             self.command_bar.state.mode,
             self.command_bar.scroll,
+            self.command_bar.state.split,
         )
     }
     pub(super) fn relayout_command_bar(&mut self) {
@@ -105,8 +107,13 @@ impl App {
         changed(self, true);
     }
     fn scroll_bar(&mut self, scroll: f32) {
-        let next =
-            BarLayout::compute(self.bar_viewport(), self.command_bar.state.mode, scroll).scroll;
+        let next = BarLayout::compute(
+            self.bar_viewport(),
+            self.command_bar.state.mode,
+            scroll,
+            self.command_bar.state.split,
+        )
+        .scroll;
         if self.command_bar.scroll != next {
             self.command_bar.scroll = next;
             self.command_bar.press = None;
@@ -125,15 +132,19 @@ impl App {
                 self.command_bar.clip_has_files = oriel_shell::clipboard::has_files();
             }
         }
-        let state = toolbar_state(
-            self.win
+        let split = self.ui.split().is_some();
+        let state = toolbar_state(crate::command_bar::ToolbarInput {
+            split,
+            ..self
+                .win
                 .active_pane()
-                .toolbar_input(self.command_bar.clip_seq, self.command_bar.clip_has_files),
-        );
+                .toolbar_input(self.command_bar.clip_seq, self.command_bar.clip_has_files)
+        });
         if state == self.command_bar.state {
             return;
         }
-        let mode_changed = state.mode != self.command_bar.state.mode;
+        let mode_changed = state.mode != self.command_bar.state.mode
+            || state.split != self.command_bar.state.split;
         self.command_bar.state = state;
         if mode_changed {
             self.command_bar.scroll = 0.0;
@@ -216,6 +227,7 @@ fn name(hit: BarHit) -> &'static str {
         BarHit::Rename => "rename",
         BarHit::Delete => "delete",
         BarHit::SortDropdown => "sort",
+        BarHit::Split => "split",
         BarHit::BinRestore => "restore",
         BarHit::BinDeletePermanent => "deleteperm",
         BarHit::BinEmpty => "empty",
@@ -246,6 +258,8 @@ fn apply(p: &mut Pane<'_>, ctx: &mut PaneContext<'_>, hit: BarHit) {
         BarHit::BinDeletePermanent => p.bin_action(ctx, BinAction::Delete),
         BarHit::BinEmpty => p.bin_action(ctx, BinAction::Empty),
         BarHit::BinRefresh => p.bin_action(ctx, BinAction::Refresh),
+        // Window-level (App::toggle_split), handled in `activate`.
+        BarHit::Split => {}
         BarHit::ViewDropdown | BarHit::NewDropdown | BarHit::SortDropdown => {}
     }
 }
@@ -282,6 +296,9 @@ pub(super) fn activate(hwnd: HWND, hit: BarHit, keyboard: bool) {
         if is_dropdown(hit) {
             a.clear_bar_hover();
             a.bar_popup(hit, keyboard)
+        } else if hit == BarHit::Split {
+            a.toggle_split();
+            None
         } else {
             a.with_pane(|p, ctx| apply(p, ctx, hit));
             None

@@ -40,6 +40,7 @@ pub mod selection;
 pub mod shell;
 pub(crate) mod sizes;
 pub mod special;
+pub(crate) mod split;
 pub mod state;
 pub mod status;
 mod tabs;
@@ -106,6 +107,9 @@ pub(crate) struct PaneContext<'a> {
     pub first_frame: bool,
     pub gpu_finished: bool,
     pub closing: bool,
+    /// This pane is the tab's active pane (M5.7: status bar, title, background
+    /// follow-ups that would take the focus only act for the active pane).
+    pub active: bool,
 }
 impl PaneContext<'_> {
     fn changed(&mut self, dirty: bool) {
@@ -151,8 +155,10 @@ impl Pane<'_> {
                     .layout(rect, ctx.g.dpi() as u32, self.s.metrics);
             }
         }
+        // Progress panel / toast / dialogs cover the whole pane host (both
+        // classic panes, M5.7); with one pane the host is its content.
         if let (Some(c), Some(s)) = (
-            ctx.ui.rects.get(ctx.ui.content),
+            ctx.ui.rects.get(ctx.ui.host),
             ctx.ui.rects.get(ctx.ui.status),
         ) {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
@@ -175,12 +181,16 @@ impl Pane<'_> {
         }
         self.rename_relayout(ctx);
     }
-    pub(crate) fn draw(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
-        self.draw_main(frame, ui, client);
-        // Progress panel, toast and modal dialogs sit above every page.
-        self.draw_overlays(frame);
-    }
-    fn draw_main(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
+    /// One pane with its own element bank (M5.7: both classic panes draw; the
+    /// window-level status bar only from the active pane).
+    pub(crate) fn draw_pane(
+        &self,
+        frame: &Frame<'_>,
+        ui: &Demo,
+        bank: &crate::demo::Bank,
+        client: [f32; 2],
+        active: bool,
+    ) {
         if self.s.log_page.open {
             self.s
                 .log_page
@@ -188,10 +198,10 @@ impl Pane<'_> {
             return;
         }
         self.prepare_fallback_icons(frame);
-        let editing = ui.input.focused == Some(ui.path);
+        let editing = ui.input.focused == Some(bank.path);
         let list_focus =
-            ui.input.focused == Some(ui.content) && ui.input.active && ui.input.keyboard_cues;
-        self.s.address.draw(frame, ui, editing);
+            ui.input.focused == Some(bank.content) && ui.input.active && ui.input.keyboard_cues;
+        self.s.address.draw(frame, ui, bank, editing);
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::Home {
                 self.s.home_page.draw(frame, list_focus);
@@ -199,7 +209,9 @@ impl Pane<'_> {
                 self.s.recycle.draw(frame, list_focus, ui.input.active);
                 self.draw_filter_bar(frame);
             }
-            self.w.status.draw(frame);
+            if active {
+                self.w.status.draw(frame);
+            }
             self.s.menu.draw(frame);
             self.s.address.draw_tooltip(frame, ui, client);
             return;
@@ -212,7 +224,9 @@ impl Pane<'_> {
         self.draw_rename_error(frame);
         self.draw_marquee(frame, frame.dpi_scale());
         self.draw_drop_highlight(frame);
-        self.w.status.draw(frame);
+        if active {
+            self.w.status.draw(frame);
+        }
         self.s.menu.draw(frame);
         self.s.address.draw_tooltip(frame, ui, client);
     }

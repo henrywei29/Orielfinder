@@ -4,6 +4,7 @@
 //! [`PaneId`] (never reused in a process run) and the tab list. M5.1 runs one tab
 //! with a `Single` workspace; the `Classic` / `Multi` shapes are typed now so M5.2+
 //! only add UI. Generic over the pane type so routing is unit-tested with fake panes.
+pub mod classic;
 pub mod drag;
 pub mod geometry;
 pub(crate) mod route;
@@ -185,6 +186,24 @@ pub struct TabId(pub u32);
 pub struct Tab {
     pub id: TabId,
     pub workspace: Workspace,
+    /// The classic right pane while the split is off (05 §关闭经典分割: "右
+    /// explorer 不销毁"), with the tab's ratio, for the next toggle (M5.7).
+    pub parked: Option<classic::Parked>,
+}
+impl Tab {
+    pub fn new(id: TabId, workspace: Workspace) -> Self {
+        Self {
+            id,
+            workspace,
+            parked: None,
+        }
+    }
+    /// Every pane the tab owns: the workspace's plus a parked right pane.
+    pub fn all_panes(&self) -> Vec<PaneId> {
+        let mut ids = self.workspace.panes();
+        ids.extend(self.parked.map(|p| p.right));
+        ids
+    }
 }
 
 /// Anything stored in the arena knows its own id.
@@ -205,10 +224,7 @@ impl<P: HasId> Workspaces<P> {
         let id = pane.pane_id();
         Self {
             panes: vec![pane],
-            tabs: vec![Tab {
-                id: TabId(1),
-                workspace: Workspace::Single(id),
-            }],
+            tabs: vec![Tab::new(TabId(1), Workspace::Single(id))],
             active_tab: 0,
             next_tab: 2,
         }
@@ -266,7 +282,7 @@ impl<P: HasId> Workspaces<P> {
     pub fn push_tab(&mut self, workspace: Workspace) -> TabId {
         let id = TabId(self.next_tab);
         self.next_tab += 1;
-        self.tabs.push(Tab { id, workspace });
+        self.tabs.push(Tab::new(id, workspace));
         id
     }
 }

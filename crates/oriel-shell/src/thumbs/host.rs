@@ -9,6 +9,7 @@
 use super::logic::Job;
 use super::pipe::{OwnedHandle, Pipe};
 use super::protocol::{self, ErrorCode, Gen, LineEvent, LineReader, Message};
+use crate::owner_of;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -218,7 +219,7 @@ struct State {
     thread_started: bool,
     stopping: bool,
     prewarm: bool,
-    generation: u64,
+    generations: HashMap<u64, u64>,
     pending: VecDeque<Pending>,
     slots: [Option<Live>; SLOTS],
     pool: PoolState,
@@ -231,6 +232,52 @@ struct State {
 type Delivery = (Job, WorkerOutcome);
 
 impl State {
+    fn replace(&mut self, generation: u64, keys: &HashSet<u64>) {
+        let owner = owner_of(generation);
+        let current = self.generations.entry(owner).or_default();
+        if generation < *current {
+            return;
+        }
+        if generation > *current {
+            *current = generation;
+            self.cancel_inflight(|job| {
+                owner_of(job.generation) == owner && job.generation < generation
+            });
+        }
+        self.pending.retain(|p| {
+            owner_of(p.job.generation) != owner
+                || (p.job.generation == generation && keys.contains(&p.job.request.key))
+        });
+    }
+
+    fn retain_owners(&mut self, owners: &[u64]) {
+        self.generations.retain(|owner, _| owners.contains(owner));
+        self.pending
+            .retain(|p| owners.contains(&owner_of(p.job.generation)));
+        self.cancel_inflight(|job| !owners.contains(&owner_of(job.generation)));
+    }
+
+    fn cancel_inflight(&mut self, stale: impl Fn(&Job) -> bool) {
+        for live in self.slots.iter_mut().flatten() {
+            let mut ids: Vec<_> = live
+                .inflight
+                .iter()
+                .map(|(&id, f)| (id, stale(&f.job)))
+                .collect();
+            ids.sort_unstable();
+            // A kept id splits the run. Gaps with no in-flight id can share a range.
+            for run in ids.split(|&(_, cancel)| !cancel) {
+                if let (Some(&(first, _)), Some(&(last, _))) = (run.first(), run.last()) {
+                    for &(id, _) in run {
+                        live.inflight.remove(&id);
+                    }
+                    self.cancels
+                        .push((live.worker.slot, live.worker.pid, first, last));
+                }
+            }
+        }
+    }
+
     fn occupied(&self) -> [bool; SLOTS] {
         std::array::from_fn(|s| self.slots[s].is_some())
     }
@@ -328,6 +375,9 @@ impl Host {
     /// the caller applies its fallback. Never blocks on I/O.
     pub fn submit(&self, job: Job) -> Result<(), Job> {
         let mut state = lock(&self.inner.state);
+        if state.generations.get(&owner_of(job.generation)) != Some(&job.generation) {
+            return Ok(()); // stale, including work popped before its owner was removed
+        }
         if state.stopping
             || state.pool.disabled
             || self.inner.config.cache_dir.is_none()
@@ -335,8 +385,8 @@ impl Host {
         {
             return Err(job);
         }
-        if job.generation < state.generation || state.tracked(&job) {
-            return Ok(()); // stale, or already pending / in flight
+        if state.tracked(&job) {
+            return Ok(()); // already pending / in flight
         }
         state.pending.push_back(Pending {
             job,
@@ -352,34 +402,15 @@ impl Host {
         Ok(())
     }
 
-    /// Batch replacement: pending requests not in `keys` are dropped; a newer generation also
-    /// drops older pending work and cancels older in-flight ids with `cancel-batch`.
+    /// Drops pending requests outside the owner's current batch. A newer generation also
+    /// cancels the owner's older in-flight ids with `cancel-batch`.
     pub fn replace(&self, generation: u64, keys: &HashSet<u64>) {
-        let mut state = lock(&self.inner.state);
-        let mut cancels = Vec::new();
-        if generation > state.generation {
-            state.generation = generation;
-            for live in state.slots.iter_mut().flatten() {
-                let old: Vec<u64> = live
-                    .inflight
-                    .iter()
-                    .filter(|(_, f)| f.job.generation < generation)
-                    .map(|(&id, _)| id)
-                    .collect();
-                if let (Some(&min_id), Some(&max_id)) = (old.iter().min(), old.iter().max()) {
-                    for id in &old {
-                        live.inflight.remove(id);
-                    }
-                    cancels.push((live.worker.slot, live.worker.pid, min_id, max_id));
-                }
-            }
-        }
-        let current = state.generation;
-        state
-            .pending
-            .retain(|p| p.job.generation == current && keys.contains(&p.job.request.key));
-        state.cancels.extend(cancels);
-        drop(state);
+        lock(&self.inner.state).replace(generation, keys);
+        self.inner.changed.notify_all();
+    }
+
+    pub fn retain_owners(&self, owners: &[u64]) {
+        lock(&self.inner.state).retain_owners(owners);
         self.inner.changed.notify_all();
     }
 
@@ -1003,6 +1034,152 @@ fn complete(inner: &Arc<Inner>, worker: &Arc<Worker>, id: u64, error: Option<Err
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::thumbs::{ThumbPriority, ThumbRequest, ThumbSize};
+
+    fn job(generation: u64, key: u64) -> Job {
+        Job {
+            generation,
+            size: ThumbSize::for_pixels(96),
+            request: ThumbRequest {
+                key,
+                path: "movie.mp4".into(),
+                file_size: 1,
+                modified: 0,
+                attributes: 0,
+                priority: ThumbPriority::Visible,
+            },
+            cache_key: [0; 20],
+            no_worker: false,
+            started: Instant::now(),
+        }
+    }
+
+    fn live(slot: usize, pid: u32, jobs: &[(u64, u64)]) -> Live {
+        fn event() -> OwnedHandle {
+            use windows::Win32::System::Threading::CreateEventW;
+
+            // SAFETY: anonymous event with no security attributes, transferred to OwnedHandle.
+            unsafe { OwnedHandle::new(CreateEventW(None, true, false, None).unwrap()).unwrap() }
+        }
+
+        Live {
+            // Stand-ins for the handles. These tests only mutate State and never use worker I/O.
+            worker: Arc::new(Worker {
+                slot,
+                pid,
+                process: event(),
+                pipe: Pipe::new(event()),
+                write: Mutex::new(()),
+            }),
+            warm: true,
+            inflight: jobs
+                .iter()
+                .map(|&(id, generation)| {
+                    (
+                        id,
+                        InFlight {
+                            job: job(generation, id),
+                            deadline: Instant::now() + WARM_TIMEOUT,
+                            retried: false,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn replace_cancels_only_stale_runs_of_the_owner() {
+        let a = (2 << crate::OWNER_SHIFT) | 3;
+        let b = (1 << crate::OWNER_SHIFT) | 7;
+        let mut state = State::default();
+        state.replace(a, &HashSet::new());
+        state.replace(b, &HashSet::new());
+        state.slots[0] = Some(live(0, 123, &[(5, a), (2, a), (3, b), (4, a), (1, a)]));
+        state.slots[1] = Some(live(1, 456, &[(6, a), (9, a), (10, b)]));
+        for (generation, key) in [(b, 11), (a, 12), (b, 13), (a + 1, 14), (a + 1, 15)] {
+            state.pending.push_back(Pending {
+                job: job(generation, key),
+                retried: false,
+            });
+        }
+
+        state.replace(a + 1, &HashSet::from([12, 14]));
+        state.replace(a, &HashSet::new());
+
+        assert_eq!(
+            state.cancels,
+            [(0, 123, 1, 2), (0, 123, 4, 5), (1, 456, 6, 9)]
+        );
+        let slot_0 = state.slots[0].as_ref().unwrap();
+        let slot_1 = state.slots[1].as_ref().unwrap();
+        assert_eq!(slot_0.inflight.keys().copied().collect::<Vec<_>>(), [3]);
+        assert_eq!(slot_1.inflight.keys().copied().collect::<Vec<_>>(), [10]);
+        let pending: Vec<_> = state.pending.iter().map(|p| p.job.request.key).collect();
+        assert_eq!(pending, [11, 13, 14]);
+        assert_eq!(state.generations, HashMap::from([(1, b), (2, a + 1)]));
+
+        state.replace(b, &HashSet::from([13]));
+        let pending: Vec<_> = state.pending.iter().map(|p| p.job.request.key).collect();
+        assert_eq!(pending, [13, 14]);
+        assert_eq!(state.cancels.len(), 3);
+        assert!(state.slots[0].as_ref().unwrap().inflight.contains_key(&3));
+    }
+
+    #[test]
+    fn retain_owners_cancels_exact_runs_and_forgets_generations() {
+        let a = (1 << crate::OWNER_SHIFT) | 3;
+        let b = (2 << crate::OWNER_SHIFT) | 7;
+        let mut state = State::default();
+        state.replace(a, &HashSet::new());
+        state.replace(b, &HashSet::new());
+        state.slots[0] = Some(live(0, 123, &[(7, a), (9, b), (11, a)]));
+        for (generation, key) in [(b, 12), (a, 13), (b, 14)] {
+            state.pending.push_back(Pending {
+                job: job(generation, key),
+                retried: false,
+            });
+        }
+
+        state.retain_owners(&[2]);
+
+        assert_eq!(state.cancels, [(0, 123, 7, 7), (0, 123, 11, 11)]);
+        let slot_0 = state.slots[0].as_ref().unwrap();
+        assert_eq!(slot_0.inflight.keys().copied().collect::<Vec<_>>(), [9]);
+        let pending: Vec<_> = state.pending.iter().map(|p| p.job.request.key).collect();
+        assert_eq!(pending, [12, 14]);
+        assert_eq!(state.generations, HashMap::from([(2, b)]));
+        state.replace(a - 1, &HashSet::new());
+        assert_eq!(state.generations.get(&1), Some(&(a - 1)));
+
+        state.retain_owners(&[]);
+        assert_eq!(state.cancels.last(), Some(&(0, 123, 9, 9)));
+        assert!(state.slots[0].as_ref().unwrap().inflight.is_empty());
+        assert!(state.pending.is_empty());
+        assert!(state.generations.is_empty());
+    }
+
+    #[test]
+    fn submit_drops_late_jobs_for_retired_owners() {
+        let host = Host::new(
+            HostConfig {
+                worker_exe: None,
+                cache_dir: None,
+                logs_dir: None,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(|_, _| {}),
+        );
+        let a = (1 << crate::OWNER_SHIFT) | 3;
+        let b = (2 << crate::OWNER_SHIFT) | 7;
+        host.replace(a, &HashSet::new());
+        host.replace(b, &HashSet::new());
+        host.retain_owners(&[2]);
+
+        assert!(host.submit(job(a, 1)).is_ok());
+        assert!(host.submit(job(b - 1, 2)).is_ok());
+        assert!(host.submit(job(b, 3)).is_err()); // Current job takes the unavailable route.
+    }
 
     #[test]
     fn backoff_1_3_10_and_disable_after_three_session_failures() {

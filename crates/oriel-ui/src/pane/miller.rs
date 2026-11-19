@@ -53,7 +53,7 @@ impl State {
 }
 
 impl Pane<'_> {
-    pub(super) fn in_miller(&self) -> bool {
+    pub(crate) fn in_miller(&self) -> bool {
         self.s.views.mode == ViewMode::MillerColumns
     }
 

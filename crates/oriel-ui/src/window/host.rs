@@ -118,6 +118,38 @@ pub(super) fn execute(command: Command) {
         }
         return;
     }
+    // Classic split (M5.7): toggle, F6 / Shift+F6 between panes, pane headers.
+    match command {
+        Command::ToggleSplit => {
+            with_app(|a| a.toggle_split());
+            return;
+        }
+        Command::CycleRegion(reverse) => {
+            if with_app(|a| a.cycle_pane(reverse)).unwrap_or(false) {
+                return;
+            }
+        }
+        Command::PaneCopyPath => {
+            with_app(|a| a.with_pane(|p, ctx| p.copy_pane_path(ctx)));
+            return;
+        }
+        Command::PaneSortMenu | Command::PaneViewMenu => {
+            let started = std::time::Instant::now();
+            let sort = command == Command::PaneSortMenu;
+            let popup = with_app(|a| {
+                let keyboard = a.ui.input.keyboard_cues;
+                let hwnd = a.hwnd;
+                a.with_pane(|p, ctx| p.header_popup(ctx, sort, keyboard))
+                    .map(|popup| (hwnd, popup))
+            })
+            .flatten();
+            if let Some((hwnd, popup)) = popup {
+                client::show_menu(hwnd, popup, started);
+            }
+            return;
+        }
+        _ => {}
+    }
     if command == Command::Rename {
         let main = with_app(|a| a.hwnd);
         // SAFETY: read-only focus query; F2 never renames from another EDIT/menu.

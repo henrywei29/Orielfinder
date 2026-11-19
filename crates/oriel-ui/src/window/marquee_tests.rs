@@ -102,6 +102,7 @@ fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
         first_frame: true,
         gpu_finished: false,
         closing: false,
+        active: true,
     };
     pane.as_pane().layout(&mut ctx);
     let body = pane.as_pane().view().body();

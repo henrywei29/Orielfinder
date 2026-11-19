@@ -1,5 +1,6 @@
 //! Pure routing, priority queue, EXIF mapping and byte-bounded LRU.
 use super::{disk::CacheKey, ThumbOutcome, ThumbPriority, ThumbRequest, ThumbSize};
+use crate::owner_of;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 const IMAGES: &[&str] = &[
@@ -182,7 +183,7 @@ impl Job {
 }
 #[derive(Default)]
 pub(super) struct Queue {
-    generation: Option<u64>,
+    generations: HashMap<u64, u64>,
     visible: VecDeque<Job>,
     prefetch: VecDeque<Job>,
     busy: HashSet<JobId>,
@@ -191,18 +192,21 @@ pub(super) struct Queue {
 impl Queue {
     /// Whether `accept(generation)` would succeed (no state change).
     pub fn can_accept(&self, generation: u64) -> bool {
-        !self.stopped && self.generation.is_none_or(|g| generation >= g)
+        !self.stopped
+            && self
+                .generations
+                .get(&owner_of(generation))
+                .is_none_or(|&current| generation >= current)
     }
     pub fn accept(&mut self, generation: u64) -> bool {
         if !self.can_accept(generation) {
             return false;
         }
-        self.generation = Some(generation);
+        self.generations.insert(owner_of(generation), generation);
         true
     }
-    pub fn replace(&mut self, jobs: Vec<Job>) {
-        self.visible.clear();
-        self.prefetch.clear();
+    pub fn replace(&mut self, owner: u64, jobs: Vec<Job>) {
+        self.retain_jobs(|queued| queued != owner);
         let mut seen = HashSet::new();
         for job in jobs {
             if self.busy.contains(&job.id()) || !seen.insert(job.id()) {
@@ -213,6 +217,14 @@ impl Queue {
                 ThumbPriority::Prefetch => self.prefetch.push_back(job),
             }
         }
+    }
+    pub fn retain_owners(&mut self, owners: &[u64]) {
+        self.retain_jobs(|owner| owners.contains(&owner));
+        self.generations.retain(|owner, _| owners.contains(owner));
+    }
+    fn retain_jobs(&mut self, keep: impl Fn(u64) -> bool) {
+        self.visible.retain(|job| keep(owner_of(job.generation)));
+        self.prefetch.retain(|job| keep(owner_of(job.generation)));
     }
     pub fn pop(&mut self) -> Option<Job> {
         let job = self
@@ -232,7 +244,8 @@ impl Queue {
     /// Re-queues a job whose worker route failed, ahead of other visible work, if its
     /// generation is still current.
     pub fn retry(&mut self, job: Job) {
-        if !self.stopped && self.generation == Some(job.generation) {
+        if !self.stopped && self.generations.get(&owner_of(job.generation)) == Some(&job.generation)
+        {
             self.visible.push_front(job);
         }
     }
@@ -490,13 +503,16 @@ mod tests {
         let mut q = Queue::default();
         assert!(q.can_accept(1) && q.accept(1));
         // The UI sends visible positions top-left first, then prefetch (above, below).
-        q.replace(vec![
-            job(1, 10, ThumbPriority::Visible),
-            job(1, 11, ThumbPriority::Visible),
-            job(1, 5, ThumbPriority::Prefetch),
-            job(1, 12, ThumbPriority::Visible),
-            job(1, 20, ThumbPriority::Prefetch),
-        ]);
+        q.replace(
+            0,
+            vec![
+                job(1, 10, ThumbPriority::Visible),
+                job(1, 11, ThumbPriority::Visible),
+                job(1, 5, ThumbPriority::Prefetch),
+                job(1, 12, ThumbPriority::Visible),
+                job(1, 20, ThumbPriority::Prefetch),
+            ],
+        );
         let mut order = vec![q.pop().unwrap().request.key];
         q.retry(job(1, 99, ThumbPriority::Visible));
         // A stale-generation retry is discarded.
@@ -514,25 +530,87 @@ mod tests {
     fn queue_replaces_both_priorities_preserves_busy_drops_old_generations() {
         let mut q = Queue::default();
         assert!(q.accept(1));
-        q.replace(vec![
-            job(1, 1, ThumbPriority::Prefetch),
-            job(1, 2, ThumbPriority::Visible),
-        ]);
+        q.replace(
+            0,
+            vec![
+                job(1, 1, ThumbPriority::Prefetch),
+                job(1, 2, ThumbPriority::Visible),
+            ],
+        );
         let busy = q.pop().unwrap();
         assert_eq!(busy.request.key, 2);
-        q.replace(vec![
-            job(1, 2, ThumbPriority::Visible),
-            job(1, 3, ThumbPriority::Prefetch),
-        ]);
+        q.replace(
+            0,
+            vec![
+                job(1, 2, ThumbPriority::Visible),
+                job(1, 3, ThumbPriority::Prefetch),
+            ],
+        );
         assert_eq!(q.pop().unwrap().request.key, 3);
         assert!(q.pop().is_none());
         q.finish(&busy);
         assert!(q.accept(2));
-        q.replace(vec![job(2, 4, ThumbPriority::Visible)]);
+        q.replace(0, vec![job(2, 4, ThumbPriority::Visible)]);
         assert!(!q.accept(1));
         assert_eq!(q.pop().unwrap().generation, 2);
         q.stop();
         assert!(!q.accept(3));
+    }
+    #[test]
+    fn generations_and_retries_are_scoped_to_owner() {
+        let mut q = Queue::default();
+        let a = (2 << crate::OWNER_SHIFT) | 5;
+        let b = (1 << crate::OWNER_SHIFT) | 1;
+        assert!(q.accept(a));
+        assert!(q.can_accept(b) && q.accept(b));
+        assert!(!q.can_accept(a - 1) && !q.accept(a - 1));
+
+        q.retry(job(a, 2, ThumbPriority::Visible));
+        assert_eq!(q.pop().unwrap().request.key, 2);
+        assert!(q.accept(a + 1));
+        q.retry(job(a, 3, ThumbPriority::Visible));
+        q.retry(job(b, 1, ThumbPriority::Visible));
+        assert_eq!(q.pop().unwrap().request.key, 1);
+        assert!(q.pop().is_none());
+    }
+    #[test]
+    fn batch_replacement_preserves_other_owners() {
+        use ThumbPriority::{Prefetch, Visible};
+        let mut q = Queue::default();
+        let a = (1 << crate::OWNER_SHIFT) | 3;
+        let b = (2 << crate::OWNER_SHIFT) | 7;
+        assert!(q.accept(a));
+        q.replace(1, vec![job(a, 1, Visible), job(a, 2, Prefetch)]);
+        assert!(q.accept(b));
+        q.replace(2, vec![job(b, 3, Visible), job(b, 4, Prefetch)]);
+        assert_eq!(q.pop().unwrap().request.key, 1);
+
+        q.replace(
+            1,
+            vec![job(a, 1, Visible), job(a, 5, Prefetch), job(a, 5, Prefetch)],
+        );
+        let order: Vec<_> = std::iter::from_fn(|| q.pop().map(|job| job.request.key)).collect();
+        assert_eq!(order, [3, 4, 5]);
+    }
+    #[test]
+    fn retaining_owners_drops_queued_jobs_and_forgets_generations() {
+        use ThumbPriority::{Prefetch, Visible};
+        let mut q = Queue::default();
+        let b = (1 << crate::OWNER_SHIFT) | 8;
+        assert!(q.accept(5) && q.accept(b));
+        q.replace(0, vec![job(5, 1, Visible), job(5, 2, Prefetch)]);
+        q.replace(1, vec![job(b, 3, Visible), job(b, 4, Prefetch)]);
+        q.retain_owners(&[1]);
+        q.retry(job(5, 5, Visible));
+        assert!(!q.can_accept(b - 1));
+        let order: Vec<_> = std::iter::from_fn(|| q.pop().map(|job| job.request.key)).collect();
+        assert_eq!(order, [3, 4]);
+        assert!(q.accept(4));
+
+        q.replace(0, vec![job(4, 6, Visible)]);
+        q.retain_owners(&[]);
+        assert!(q.pop().is_none());
+        assert!(q.accept(b - 1));
     }
     #[test]
     fn memory_accounts_pixels_recency_and_eviction_to_seventy_percent() {

@@ -13,10 +13,13 @@ pub(super) struct TabText {
     index: usize,
     snapshot: TabSnapshot,
     width: f32,
+    /// The tab shows the classic split: `E8A9` marker after the icon (02 §3.1).
+    split: bool,
     name: TextLayout,
 }
 pub(super) struct Glyphs {
     kinds: [TextLayout; 3],
+    split: TextLayout,
     close: TextLayout,
     new: TextLayout,
 }
@@ -41,6 +44,7 @@ impl App {
                         layout(0xE80F, 14.0, 20.0)?,
                         layout(0xE74D, 14.0, 20.0)?,
                     ],
+                    split: layout(0xE8A9, 12.0, 16.0)?,
                     close: layout(0xE711, 9.0, 24.0)?,
                     new: layout(0xE710, 12.0, 34.0)?,
                 })
@@ -59,6 +63,7 @@ impl App {
                 continue;
             };
             let snapshot = pane.tab_snapshot();
+            let split = matches!(tab.workspace, crate::workspace::Workspace::Classic { .. });
             if self.tabs.hover.and_then(StripHit::index) == Some(index)
                 && self
                     .tabs
@@ -72,17 +77,14 @@ impl App {
             if let Some(t) = self.tabs.text.iter_mut().find(|t| t.id == tab.id) {
                 t.index = index;
             }
-            if self
-                .tabs
-                .text
-                .iter()
-                .any(|t| t.id == tab.id && t.snapshot == snapshot && t.width == width)
-            {
+            if self.tabs.text.iter().any(|t| {
+                t.id == tab.id && t.snapshot == snapshot && t.width == width && t.split == split
+            }) {
                 continue;
             }
             match engine.layout_sized(
                 &snapshot.header.encode_utf16().collect::<Vec<_>>(),
-                (width - 62.0).max(1.0),
+                (width - 62.0 - if split { 16.0 } else { 0.0 }).max(1.0),
                 32.0,
                 TextStyle::Secondary,
                 false,
@@ -95,6 +97,7 @@ impl App {
                         index,
                         snapshot,
                         width,
+                        split,
                         name,
                     });
                 }
@@ -199,9 +202,19 @@ pub(super) fn draw_tab_strip(
         }
         {
             if let Some(t) = tabs.text.iter().find(|t| t.index == i) {
+                let mut x = r[0] + 32.0;
+                if let (true, Some(g)) = (t.split, &tabs.glyphs) {
+                    frame.text_layout(
+                        &g.split,
+                        [x - 4.0, r[1] + dy, x + 12.0, r[3] + dy],
+                        theme::TEXT,
+                        alpha * 0.8,
+                    );
+                    x += 16.0;
+                }
                 frame.text_layout(
                     &t.name,
-                    [r[0] + 32.0, r[1] + dy, r[2] - 30.0, r[3] + dy],
+                    [x, r[1] + dy, r[2] - 30.0, r[3] + dy],
                     theme::TEXT,
                     alpha,
                 );

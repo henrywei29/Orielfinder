@@ -451,6 +451,9 @@ impl Miller {
         }
     }
 
+    pub(crate) fn column_count(&self) -> usize {
+        self.columns.len()
+    }
     pub(crate) fn focus_column(
         &mut self,
         index: usize,

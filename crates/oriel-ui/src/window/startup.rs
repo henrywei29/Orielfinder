@@ -468,6 +468,7 @@ fn run_window(
             tabs: Default::default(),
             sidebar,
             command_bar: Default::default(),
+            split: Default::default(),
             fullscreen: Default::default(),
             fullscreen_placement: None,
             text: None,
@@ -514,13 +515,19 @@ fn run_window(
         if let Some(size) = spec.icon_size {
             app.win.active_mut().prefs.icon_size = size;
         }
+        // Dev perf only: `ORIEL_DEV_SPLIT=left|right` opens the classic split on
+        // the start folder in both panes before the first frame (M5.7 benches).
+        #[cfg(not(feature = "release"))]
+        if spec.tool.is_none() && spec.transfer.is_none() {
+            if let Some(side) = std::env::var_os("ORIEL_DEV_SPLIT") {
+                app.dev_split_start(side.to_string_lossy().eq_ignore_ascii_case("right"));
+            }
+        }
         if let Some(tab) = &spec.transfer {
             if tab.panes.len() > 1 {
-                // A split workspace: rebuild every pane in a new tab, drop the
-                // provisional one-pane tab (M5.7 / M5.8 shapes).
-                if app.insert_snapshot_tab(tab, 1) && app.win.panes.tabs.len() == 2 {
-                    app.close_tab(0);
-                }
+                // A split workspace (M5.7): the first pane is the snapshot's
+                // active pane; the others join it in the snapshot's shape.
+                app.adopt_snapshot_shape(tab);
             }
         }
         if let Some(name) = &cli.select_name {

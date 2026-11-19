@@ -135,6 +135,7 @@ impl Pane<'_> {
         self.s.filter_bar.focus = None;
         self.s.rename.restore_focus = None;
         self.w.shell.activate_pane();
+        self.s.plan.icons = None;
         self.layout(ctx);
         self.sync_navigation_buttons(ctx);
         if self.s.navigation.loading.is_some() {
@@ -219,34 +220,25 @@ impl App {
     pub(super) fn deactivate_tabs(&mut self) {
         for id in self.win.panes.visible() {
             self.on_pane(id, |p, ctx| p.deactivate_tab(ctx));
+            // All HWND pane timers of this pane are settled here (they carry the
+            // pane id, M5.7). Hidden result handlers cannot arm/kill these timers
+            // (platform::pane_timers), even after this switch.
+            self.kill_pane_timers(id);
         }
-        // All HWND pane timers are settled here. Hidden result handlers cannot
-        // arm/kill these timers (platform::pane_timers), even after this switch.
-        for timer in [
-            TIMER_LOADING,
-            TIMER_TOOLTIP,
-            browse::TIMER_SCROLL,
-            crate::pane::marquee::TIMER_MARQUEE,
-            crate::pane::miller::TIMER_MILLER_OPEN,
-            crate::pane::filter_bar::TIMER_FILTER,
-            crate::pane::filter_bar::TIMER_FILTER_NOTICE,
-            crate::pane::recycle_view::TIMER_BIN_SCROLL,
-            crate::pane::home_view::TIMER_HOME_HOVER,
-            crate::pane::rename::TIMER_RENAME_QUIET,
-            crate::pane::drag::TIMER_SPRING,
-            crate::pane::drag::TIMER_DRAG_SCROLL,
-        ] {
-            platform::kill_timer(self.hwnd, timer);
-        }
+        self.split.hover_pane = None;
         self.tabs.tooltip = None;
     }
     pub(super) fn finish_tab_activation(&mut self, focus: bool) {
         self.cancel_tab_hover();
         self.cancel_bar_press();
         self.ui.input.cancel_press();
+        // The new tab's shape (classic split or one pane) and its active bank.
+        self.ui.set_split(self.win.panes.split_ratio());
+        self.ui.select(self.slot_of(self.win.panes.active_id()));
         self.ui
             .input
             .focus(&self.ui.tree, Some(self.ui.content), false);
+        self.sync_service_owners();
         let ids = self.win.panes.visible();
         for id in ids {
             if let Some(pane) = self.win.panes.get_mut(id) {
@@ -254,6 +246,13 @@ impl App {
             }
             self.on_pane(id, |p, ctx| p.activate_tab_pane(ctx));
         }
+        // The active pane last: the window chrome (disk space, title) shows it.
+        let active = self.win.panes.active_id();
+        self.on_pane(active, |p, ctx| {
+            p.pane_activated(ctx, crate::pane::split::PaneFocus::Keep)
+        });
+        self.relayout_command_bar();
+        let _ = platform::post(self.hwnd, split::WM_PANE_SYNC);
         self.layout_tabs(true);
         self.sync_toolbar_state();
         self.tabs.focus_after_sync = focus;
@@ -278,7 +277,11 @@ impl App {
     }
     /// A fresh pane with its own loader (no request yet; the caller navigates it
     /// once it sits in a tab).
-    fn create_pane(&mut self, path: Option<PathBuf>, view: Option<ViewMode>) -> Option<PaneState> {
+    pub(super) fn create_pane(
+        &mut self,
+        path: Option<PathBuf>,
+        view: Option<ViewMode>,
+    ) -> Option<PaneState> {
         let wake = browse::Wake::for_window(self.window_slot.clone());
         let (tx, results) = mpsc::channel();
         let posted = wake.clone();
@@ -310,7 +313,7 @@ impl App {
         ))
     }
     /// First navigation of a pane that was just placed in the active tab.
-    fn start_pane(&mut self, id: PaneId, location: Location, path: Option<PathBuf>) {
+    pub(super) fn start_pane(&mut self, id: PaneId, location: Location, path: Option<PathBuf>) {
         self.on_pane(id, |p, ctx| {
             if let Some(path) = path {
                 // StartupLoad already names this folder; begin() deliberately
@@ -424,6 +427,71 @@ impl App {
         self.tabs.paint_events.push(("tab_insert", started));
         true
     }
+    /// A new window built from a multi-pane snapshot (M5.7, tear-off / "move to
+    /// new window" / Ctrl+N): its first pane already shows the snapshot's active
+    /// pane; the other panes are created and the tab takes the snapshot's shape
+    /// directly (no provisional second tab).
+    pub(super) fn adopt_snapshot_shape(&mut self, snapshot: &TabSnapshot) -> bool {
+        let active = snapshot.active_pane();
+        let (panes, shape) = plan(&snapshot.panes, &snapshot.shape, &active);
+        if panes.len() < 2 {
+            return false;
+        }
+        let first = self.win.panes.active_id();
+        let active_index = shape.active_index();
+        let mut ids = Vec::with_capacity(panes.len());
+        let mut fresh = Vec::new();
+        for (i, p) in panes.iter().enumerate() {
+            if i == active_index {
+                ids.push(first);
+                continue;
+            }
+            let path = (p.kind == TabKind::Folder)
+                .then(|| p.path.as_deref().map(PathBuf::from))
+                .flatten();
+            let view = p.view.is_folder_view().then_some(p.view);
+            let Some(mut state) = self.create_pane(path, view) else {
+                // Loader threads exhausted: keep the one-pane tab.
+                for (id, _) in fresh {
+                    self.on_pane(id, |p, ctx| p.shutdown_pane(ctx));
+                    self.win.panes.remove(id);
+                }
+                return false;
+            };
+            state.prefs.icon_size = icon_mode(p.icon_size);
+            let id = self.win.panes.insert(state);
+            ids.push(id);
+            fresh.push((id, p.clone()));
+        }
+        let Some(workspace) = shape.build(&ids) else {
+            for (id, _) in fresh {
+                self.on_pane(id, |p, ctx| p.shutdown_pane(ctx));
+                self.win.panes.remove(id);
+            }
+            return false;
+        };
+        self.deactivate_tabs();
+        let tab = self.win.panes.active_tab;
+        self.win.panes.tabs[tab].workspace = workspace;
+        for (id, p) in fresh {
+            let (location, path) = match p.kind {
+                TabKind::Folder => match &p.path {
+                    Some(path) => (Location::Folder, Some(PathBuf::from(path))),
+                    None => (Location::Home, None),
+                },
+                TabKind::Bin => (Location::RecycleBin, None),
+                TabKind::Home => (Location::Home, None),
+            };
+            self.start_pane(id, location, path);
+        }
+        self.finish_tab_activation(true);
+        record(
+            &self.diag,
+            "tab_shape_adopted",
+            &[("panes", &ids.len().to_string())],
+        );
+        true
+    }
     /// "Move to new window" (02 §3.7): a tear-off without the drag; the new window
     /// is placed like Ctrl+N (30 DIP offset) and carries the whole workspace.
     pub(super) fn move_to_new_window(&mut self, index: usize) {
@@ -481,7 +549,8 @@ impl App {
             self.deactivate_tabs();
         }
         if let Some(tab) = self.win.panes.tabs.get(index) {
-            for id in tab.workspace.panes() {
+            // Every pane of the tab, a parked classic right pane too (M5.7).
+            for id in tab.all_panes() {
                 self.on_pane(id, |p, ctx| p.shutdown_pane(ctx));
                 self.win.panes.remove(id);
             }
@@ -586,6 +655,8 @@ impl App {
             TabRequest::Test(step) => {
                 if let Some(step) = step.strip_prefix("side:") {
                     self.test_sidebar_step(step);
+                } else if let Some(step) = step.strip_prefix("split:") {
+                    self.test_split_step(step);
                 } else if let Some(step) = step.strip_prefix("logwin:") {
                     hub::test_log_window(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("bar:") {

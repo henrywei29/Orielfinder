@@ -201,9 +201,6 @@ pub(crate) struct Shell {
     poster: Poster,
     opening: HashMap<u64, String>,
     next_open: u64,
-    /// Listing whose distinct extensions were already planned for type names.
-    typed_listing: (usize, u64),
-    planned: Option<(usize, usize, u64, u64, u64)>,
     accepted: u64,
     /// Drained results by requesting pane (generation tag), untagged.
     inbox: crate::workspace::route::Inbox<ShellResult>,
@@ -212,7 +209,13 @@ impl Shell {
     pub(crate) fn activate_pane(&mut self) {
         self.disk = None;
         self.disk_generation += 1;
-        self.planned = None;
+    }
+    /// Drops queued icon work of panes that are no longer shown (M5.7: the
+    /// queue is per pane — owner = the pane tag of the generation).
+    pub(crate) fn retain_owners(&self, owners: &[u64]) {
+        if let Some(service) = &self.service {
+            service.retain_owners(owners);
+        }
     }
     pub(crate) fn new(window: Arc<AtomicIsize>) -> Self {
         let (sender, results) = mpsc::channel();
@@ -229,8 +232,6 @@ impl Shell {
             poster: Poster::new(window, WM_SHELL),
             opening: HashMap::new(),
             next_open: 0,
-            typed_listing: (0, 0),
-            planned: None,
             accepted: 0,
             inbox: Default::default(),
         }
@@ -429,8 +430,8 @@ impl Pane<'_> {
             Arc::as_ptr(&listing) as usize,
             self.s.model.tree.generation(),
         );
-        if self.w.shell.typed_listing != listing_id {
-            self.w.shell.typed_listing = listing_id;
+        if self.s.plan.typed_listing != listing_id {
+            self.s.plan.typed_listing = listing_id;
             let nested: Vec<_> = self.s.model.tree.listings().cloned().collect();
             let entries = listing
                 .entries
@@ -473,7 +474,7 @@ impl Pane<'_> {
                     batch,
                 );
             }
-            self.w.shell.planned = None;
+            self.s.plan.icons = None;
             return;
         }
         let range = self.s.views.active().visible_range(&self.s.model);
@@ -485,8 +486,8 @@ impl Pane<'_> {
             // Re-projection (inline tree, filter, grouping) changes the rows in range.
             self.s.model.text_generation,
         );
-        if self.w.shell.planned != Some(plan_key) {
-            self.w.shell.planned = Some(plan_key);
+        if self.s.plan.icons != Some(plan_key) {
+            self.s.plan.icons = Some(plan_key);
             let (tree, folder) = (&self.s.model.tree, self.s.navigation.current.as_path());
             let resolve = |id: u32| {
                 if id >= crate::pane::tree::BASE {
@@ -549,6 +550,10 @@ impl Pane<'_> {
         info
     }
     pub(crate) fn prepare_status(&mut self, ctx: &mut PaneContext<'_>) {
+        // The window's one status bar shows the active pane (M5.7).
+        if !ctx.active {
+            return;
+        }
         let Some(text) = &*ctx.text else {
             return;
         };

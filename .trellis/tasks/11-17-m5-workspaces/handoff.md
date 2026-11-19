@@ -1,11 +1,11 @@
 # Handoff — 11-17-m5-workspaces
 
 ## Current State
-- **TASK_ID:** 11-17-m5-workspaces            - **Updated:** 2026-11-18 (local)
+- **TASK_ID:** 11-17-m5-workspaces            - **Updated:** 2026-11-19 (local)
 - **Agent:** Antigravity (planner/reviewer) + Codex (code executor via `agent-to-codex`), continuing from Claude Code "M5 主区" (`local_6aa58124-…`). **Codex is ON** (user, 2026-11-17 "codex可以开始使用了"); GUI smoke and perf always re-run by the reviewer on the normal desktop token.
 - **Task & phase:** M5 tabs / multi-window / workspaces; status `in_progress`. Done + committed: M5.1 `a22061e`, M5.2
   `d0a25c4`, M5.3 `b0afe2e` (+ `99f9f3d` = handoff / m5.4-brief only, mislabelled message), M5.4 `18e8bc6`, M5.5 `3a6c4b8`.
-  M5.6 `aa7ef66` (command bar, F11, log tool window, Miller horizontal wheel + bottom band). **Next: M5.7 — on hold until the user says to start.**
+  M5.6 `aa7ef66` (command bar, F11, log tool window, Miller horizontal wheel + bottom band). M5.7 classic dual pane done + committed (user: "检查通过，提交"). Next: M5.8 (brief written, not started).
 - **Trellis sync rule (user, 2026-11-18):** after every step update this file's Current State + Checkpoint Log, `task.json`
   notes, and record a journal entry with `python ./.trellis/scripts/add_session.py` (no auto-commit), so another agent
   can take over.
@@ -25,8 +25,8 @@
 | M5.4 tear-off / dock | done in child "M5.4 拖出与停靠" (Claude wrote); user manual check passed in the child ("都验证了"); hub check.ps1 x2 green 649 / 1, 0 warnings; tab_tearoff median 39 ms, follow lag ~2-3 ms; `m5.4-notes.md`; **committed** (user: "提交并继续") |
 | M5.5 sidebar | done in child "M5.5 侧边栏" (Codex wrote, child reviewed + 2 small changes); hub check.ps1 x2 green 659 / 1, 0 warnings; perf = M5.4 (scroll p99 +0.13 ms); `m5.5-notes.md`; manual check passed (user: "检查通过，提交"); **committed `3a6c4b8`** |
 | M5.6 command bar + F11 (+ M5.6b / c / d) | done: Codex wrote (via Antigravity), Antigravity ran check / build / perf; child "M5.6 命令栏收尾" reviewed, smoke ok. M5.6b after the user's manual check: wheel = no bug (bar scrolls only on overflow, step rewritten); **Action Log = separate tool window (prd decision 21)**, log tab removed (Codex wrote, child reviewed + 2 test fixes incl. the m14 temp-dir race). M5.6c: Miller horizontal wheel (vertical notch over a non-overflowing column / blank strip area scrolls the strip sideways; tilt + Shift too), Claude wrote. Hub check.ps1: run 1 hit the pre-existing flaky `oriel-shell/tests/thumbs.rs::idle_shutdown_under_shared_app_budget` (45 ms), runs 2 + 3 green 683 / 1, 0 warnings (`D:/codex/m5-hub/check56c-*.log`). M5.6d: bottom horizontal-wheel band in Miller, setting `MillerHorizontalWheelZoneDip` default 64 DIP (Claude wrote); hub check.ps1 x2 green 686 / 1, 0 warnings (`D:/codex/m5-hub/check56d-*.log`). Manual folder `D:/codex/m5-manual56` (demo.cmd -> `app-m56d`) updated; manual check passed (user: "检查通过，提交"); **committed `aa7ef66`** (by the M5.6 child on the user's instruction there) |
-| M5.7 classic dual pane + routing | `m5.7-brief.md` written; **on hold** (user: "但不要做5.7先") |
-| M5.8 multi-pane tiled / floating + 05 #16 | pending |
+| M5.7 classic dual pane + routing | done in child "M5.7 经典双窗格" (`local_01eaca82-…`; Claude wrote oriel-ui before the Codex-global rule arrived, Codex wrote the `oriel-shell` per-pane icon / thumbnail queues). Child check.ps1 x2 green 700 / 1, 0 warnings; hub accepted on the child's report (no hub re-run, per the Codex-global rule) after a scope check (`thumbs.rs` still line endings only). 05 #16 classic acceptance automated + passed. Perf vs M5.6d: start 88.8 ms, WS 33.3 MB, scroll p99 single 1.18-1.22 / split 1.4-1.7 ms, right-pane nav warm p95 ~8.5 ms. Smoke put 3 own empty "新建文件夹" into the real Recycle Bin (undo of new folder). `m5.7-notes.md`; manual folder `D:/codex/m5-manual57`. manual check passed (user: "检查通过，提交"); **committed** (hub, M5.7 commit on top of `bb356b0`) |
+| M5.8 multi-pane tiled / floating + 05 #16 | brief `m5.8-brief.md` written; not started (waits for M5.7 commit + user go) |
 | M5.9 session, named workspaces, tray, jump list, autostart | pending |
 | M5.10 acceptance | pending |
 
@@ -70,3 +70,7 @@
 - 2026-11-18 M5 主区: user (screenshot of the Miller bottom band): "让鼠标只要在这个范围内就能左右滚动，最后要做在设置里可以控制高度" -> M5.6d: bottom horizontal-wheel zone, setting `MillerHorizontalWheelZoneDip` default 64 DIP (clamp 0-240), Settings UI in M9 (prd decision 19 updated); sent to child "M5.6 命令栏收尾".
 - 2026-11-18 M5 主区: M5.6d reviewed; hub check.ps1 x2 (`build/m56-target`): 686 / 1, 0 warnings. Asking user: re-check §4b (band) + commit.
 - 2026-11-18 M5 主区: user "检查通过，提交" -> M5.6 (a-d) already committed as `aa7ef66` by the M5.6 child (16:07, 67 files). Hub commits the Trellis sync (handoff, task.json, prd decision 21 + wheel-zone setting, m5.7-brief, journal). User: "但不要做5.7先" -> M5.7 on hold.
+- 2026-11-19 M5 主区: user "开始5.7吧" -> started child "M5.7 经典双窗格" on `bb356b0`.
+- 2026-11-19 M5 主区: user rule via 重写主区: "让codex全局写code继续运行" -> all code by Codex in every session; Claude briefs + accepts on Codex's report (re-check only on missing evidence / contradictions / env change / high risk); Claude takes over only when Codex quota runs out. Relayed to child "M5.7 经典双窗格"; future briefs say so.
+- 2026-11-19 M5 主区: M5.7 child finished (700 / 1 x2, 05 #16 passed, perf in budget). Hub scope check ok; accepted on report. Wrote m5.8-brief. Waiting for the user's manual check + commit approval.
+- 2026-11-19 M5 主区: user "检查通过，提交" -> hub commits M5.7 code + Trellis sync + m5.8-brief (thumbs.rs left unstaged). M5.8 not started until the user says so.

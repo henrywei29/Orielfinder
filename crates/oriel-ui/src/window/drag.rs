@@ -41,7 +41,10 @@ impl DropHandler for Handler {
                 return sidebar_feedback(a, bin && !paths.is_empty(), allowed);
             }
             a.sidebar_drop_hot(false);
-            let feedback = a.with_pane(|pane, ctx| pane.drag_enter(ctx, paths, p, keys, allowed));
+            let target = drop_target(a, p);
+            let feedback = state::routed(target, || {
+                a.with_pane(|pane, ctx| pane.drag_enter(ctx, paths, p, keys, allowed))
+            });
             if strip_hover(a, p) {
                 strip_refused()
             } else {
@@ -54,18 +57,24 @@ impl DropHandler for Handler {
         let p = self.client(point);
         with_app(|a| {
             if let Some(bin) = a.sidebar_drop_hit(p) {
+                clear_drop_pane(a);
                 a.with_pane(|pane, ctx| pane.drag_outside_pane(ctx));
                 return sidebar_feedback(a, bin, allowed);
             }
             a.sidebar_drop_hot(false);
+            let target = drop_target(a, p);
             if strip_hover(a, p) {
                 // Clear content highlight / spring timers, retain the OLE session.
-                a.with_pane(|pane, ctx| {
-                    let _ = pane.drag_over(ctx, p, keys, allowed);
+                state::routed(target, || {
+                    a.with_pane(|pane, ctx| {
+                        let _ = pane.drag_over(ctx, p, keys, allowed);
+                    })
                 });
                 strip_refused()
             } else {
-                a.with_pane(|pane, ctx| pane.drag_over(ctx, p, keys, allowed))
+                state::routed(target, || {
+                    a.with_pane(|pane, ctx| pane.drag_over(ctx, p, keys, allowed))
+                })
             }
         })
         .unwrap_or_else(Feedback::refused)
@@ -76,7 +85,11 @@ impl DropHandler for Handler {
             a.sidebar_drop_hot(false);
             a.cancel_tab_hover();
             a.tabs.ole_strip = false;
-            a.with_pane(|pane, ctx| pane.drag_leave(ctx, released));
+            let target = a.split.drop_pane;
+            clear_drop_pane(a);
+            state::routed(target, || {
+                a.with_pane(|pane, ctx| pane.drag_leave(ctx, released))
+            });
         });
     }
     fn drop_files(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> u32 {
@@ -92,9 +105,43 @@ impl DropHandler for Handler {
                 a.with_pane(|pane, ctx| pane.drag_leave(ctx, false));
                 return dnd::DROPEFFECT_NONE;
             }
-            a.with_pane(|pane, ctx| pane.drop_files(ctx, paths, p, keys, allowed))
+            // The destination is the pane under the drop point, captured now.
+            let target = drop_target(a, p);
+            clear_drop_pane(a);
+            state::routed(target, || {
+                a.with_pane(|pane, ctx| pane.drop_files(ctx, paths, p, keys, allowed))
+            })
         })
         .unwrap_or(dnd::DROPEFFECT_NONE)
+    }
+}
+
+/// The pane an OLE drag at client point `p` is over (M5.7): the drop goes to
+/// it; the pane it left clears its highlight / spring; the classic overlay
+/// follows it.
+fn drop_target(a: &mut App, p: [f32; 2]) -> Option<crate::workspace::PaneId> {
+    let point = POINT {
+        x: p[0] as i32,
+        y: p[1] as i32,
+    };
+    let target = if a.ui.split().is_some() {
+        a.pane_at(point.x, point.y)
+    } else {
+        None
+    };
+    let shown = target.filter(|_| a.ui.split().is_some());
+    if a.split.drop_pane != shown {
+        if let Some(old) = a.split.drop_pane {
+            a.on_pane(old, |pane, ctx| pane.drag_outside_pane(ctx));
+        }
+        a.split.drop_pane = shown;
+        changed(a, true);
+    }
+    target
+}
+fn clear_drop_pane(a: &mut App) {
+    if a.split.drop_pane.take().is_some() {
+        changed(a, true);
     }
 }
 

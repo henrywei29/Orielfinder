@@ -57,7 +57,9 @@ pub(crate) fn deliver<P: HasId>(
 /// Bits of a service generation that carry the requesting pane (the rest is the
 /// pane's own counter). Shared window-level services (icons, type names,
 /// thumbnails) echo the generation back, so results find their pane exactly.
-const TAG_SHIFT: u32 = 40;
+/// Shared with `oriel-shell`, whose icon / thumbnail queues are per owner
+/// (`generation >> OWNER_SHIFT` = the pane, M5.7).
+const TAG_SHIFT: u32 = oriel_shell::OWNER_SHIFT;
 const GENERATION_MASK: u64 = (1 << TAG_SHIFT) - 1;
 pub(crate) fn tag(pane: PaneId, generation: u64) -> u64 {
     (u64::from(pane.0) << TAG_SHIFT) | (generation & GENERATION_MASK)

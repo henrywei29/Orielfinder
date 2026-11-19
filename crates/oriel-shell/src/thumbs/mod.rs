@@ -556,9 +556,9 @@ impl ThumbnailService {
         Ok(Self { shared, exited })
     }
 
-    /// Replaces ALL pending work (visible + prefetch). In-flight work finishes. A higher
-    /// generation (folder / size change) drops older pending work and cancels older worker
-    /// requests. Memory-LRU hits are answered from this call: short mutex, hash lookup, Arc
+    /// Replaces the owner's pending work (visible + prefetch). In-process work finishes. A higher
+    /// generation (folder / size change) cancels that owner's older worker requests.
+    /// Memory-LRU hits are answered from this call: short mutex, hash lookup, Arc
     /// clone, one send per hit and one wake — no I/O and no COM on the caller's thread.
     /// Cache keys (SHA-1) are computed before any lock: the decode threads pop from the queue
     /// lock, which is held only for the generation check and the replacement.
@@ -601,10 +601,12 @@ impl ThumbnailService {
             if !queue.accept(generation) {
                 return;
             }
-            queue.replace(misses);
+            // Update the host before publishing the queue to the decode threads, and order
+            // both updates together with retain_owners.
+            self.shared.host().replace(generation, &keys);
+            queue.replace(crate::owner_of(generation), misses);
         }
         self.shared.changed.notify_all();
-        self.shared.host().replace(generation, &keys);
         let any = !hits.is_empty();
         for hit in hits {
             if self.shared.results.send(hit).is_err() {
@@ -614,6 +616,13 @@ impl ThumbnailService {
         if any {
             (self.shared.wake)();
         }
+    }
+
+    /// Drops queued work and cancels isolated worker requests for owners outside `owners`.
+    pub fn retain_owners(&self, owners: &[u64]) {
+        let mut queue = lock(&self.shared.queue);
+        queue.retain_owners(owners);
+        self.shared.host().retain_owners(owners);
     }
 
     /// Starts one isolated worker process in the background if none is running (call on
@@ -865,7 +874,7 @@ mod tests {
             started: Instant::now(),
         };
         lock(&state.queue).accept(1);
-        lock(&state.queue).replace(vec![job]);
+        lock(&state.queue).replace(0, vec![job]);
         let Next::Job(job) = state.next_for(None) else {
             panic!("queued job missing")
         };

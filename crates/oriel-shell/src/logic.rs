@@ -38,8 +38,8 @@ impl<K: PartialEq, V: Clone> Lru<K, V> {
 
 pub(crate) struct Queue<T> {
     pub(crate) urgent: VecDeque<T>,
-    visible: VecDeque<T>,
-    prefetch: VecDeque<T>,
+    visible: VecDeque<(u64, T)>,
+    prefetch: VecDeque<(u64, T)>,
     pub(crate) stopped: bool,
 }
 
@@ -55,18 +55,30 @@ impl<T> Default for Queue<T> {
 }
 
 impl<T> Queue<T> {
-    pub(crate) fn replace(&mut self, visible: Vec<T>, prefetch: Vec<T>) {
-        self.visible = visible.into();
-        self.prefetch = prefetch.into();
+    pub(crate) fn replace(&mut self, owner: u64, visible: Vec<T>, prefetch: Vec<T>) {
+        self.retain_batches(|queued| queued != owner);
+        self.visible
+            .extend(visible.into_iter().map(|job| (owner, job)));
+        self.prefetch
+            .extend(prefetch.into_iter().map(|job| (owner, job)));
+    }
+    pub(crate) fn retain_owners(&mut self, owners: &[u64]) {
+        self.retain_batches(|owner| owners.contains(&owner));
+    }
+    fn retain_batches(&mut self, keep: impl Fn(u64) -> bool) {
+        self.visible.retain(|(owner, _)| keep(*owner));
+        self.prefetch.retain(|(owner, _)| keep(*owner));
     }
     pub(crate) fn pop(&mut self) -> Option<T> {
         if self.stopped {
             return None;
         }
-        self.urgent
-            .pop_front()
-            .or_else(|| self.visible.pop_front())
-            .or_else(|| self.prefetch.pop_front())
+        self.urgent.pop_front().or_else(|| {
+            self.visible
+                .pop_front()
+                .or_else(|| self.prefetch.pop_front())
+                .map(|(_, job)| job)
+        })
     }
     pub(crate) fn stop(&mut self) {
         self.stopped = true;
@@ -103,8 +115,8 @@ mod tests {
     fn priority_and_replacement_preserve_urgent() {
         let mut q = Queue::default();
         q.urgent.extend([1, 2]);
-        q.replace(vec![3], vec![4]);
-        q.replace(vec![5, 6], vec![7]);
+        q.replace(0, vec![3], vec![4]);
+        q.replace(0, vec![5, 6], vec![7]);
         assert_eq!(
             (q.pop(), q.pop(), q.pop(), q.pop(), q.pop(), q.pop()),
             (Some(1), Some(2), Some(5), Some(6), Some(7), None)
@@ -112,10 +124,34 @@ mod tests {
     }
 
     #[test]
+    fn batches_preserve_other_owners_and_priority_order() {
+        let mut q = Queue::default();
+        q.replace(1, vec![10, 11], vec![12, 13]);
+        q.replace(2, vec![20, 21], vec![22, 23]);
+        assert_eq!(q.pop(), Some(10));
+        assert_eq!(q.pop(), Some(11));
+
+        q.replace(1, vec![14], vec![15]);
+        let order: Vec<_> = std::iter::from_fn(|| q.pop()).collect();
+        assert_eq!(order, [20, 21, 14, 22, 23, 15]);
+    }
+
+    #[test]
+    fn retaining_owners_preserves_urgent() {
+        let mut q = Queue::default();
+        q.urgent.push_back(1);
+        q.replace(1, vec![10], vec![11]);
+        q.replace(2, vec![20], vec![21]);
+        q.retain_owners(&[2]);
+        let order: Vec<_> = std::iter::from_fn(|| q.pop()).collect();
+        assert_eq!(order, [1, 20, 21]);
+    }
+
+    #[test]
     fn stop_discards_every_priority() {
         let mut q = Queue::default();
         q.urgent.push_back(1);
-        q.replace(vec![2], vec![3]);
+        q.replace(0, vec![2], vec![3]);
         q.stop();
         assert!(q.stopped);
         assert_eq!(q.pop(), None);

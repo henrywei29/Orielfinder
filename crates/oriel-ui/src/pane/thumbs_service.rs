@@ -12,7 +12,6 @@ pub(crate) struct Thumbs {
     sender: mpsc::Sender<ThumbResult>,
     results: mpsc::Receiver<ThumbResult>,
     poster: shell::Poster,
-    scanned: Option<Arc<oriel_fs::FolderListing>>,
     batch_started: Option<(u64, Instant)>,
     ready: Option<u64>,
     /// Drained results by requesting pane (generation tag), untagged.
@@ -24,6 +23,12 @@ impl Thumbs {
             .as_ref()
             .is_some_and(ThumbnailService::is_ready)
     }
+    /// Drops queued / in-flight thumbnail work of panes no longer shown (M5.7).
+    pub(crate) fn retain_owners(&self, owners: &[u64]) {
+        if let Some(service) = &self.service {
+            service.retain_owners(owners);
+        }
+    }
     pub(crate) fn new(window: Arc<AtomicIsize>) -> Self {
         let (sender, results) = mpsc::channel();
         Self {
@@ -31,7 +36,6 @@ impl Thumbs {
             sender,
             results,
             poster: shell::Poster::new(window, WM_THUMBS),
-            scanned: None,
             batch_started: None,
             ready: None,
             inbox: Default::default(),
@@ -198,7 +202,7 @@ impl Pane<'_> {
             ThumbSize::for_pixels((self.icon_area_dip() * ctx.g.dpi() / 96.0).round() as u32);
         self.s.model.thumbs.set_class(class);
         let Some(listing) = &self.s.model.listing else {
-            self.w.thumbs.scanned = None;
+            self.s.plan.thumbs_scanned = None;
             if let Some(batch) = self.s.model.thumbs.plan(&[], 0..0, [0, 0], |_| None) {
                 service.request_batch(
                     crate::workspace::route::tag(self.s.id, self.s.model.thumbs.generation),
@@ -212,13 +216,13 @@ impl Pane<'_> {
         // Diff-sync also resets the store's generation. Scan only once per
         // listing identity; pixel-class changes must not rescan a 25k folder.
         if !self
-            .w
-            .thumbs
-            .scanned
+            .s
+            .plan
+            .thumbs_scanned
             .as_ref()
             .is_some_and(|old| Arc::ptr_eq(old, listing))
         {
-            self.w.thumbs.scanned = Some(listing.clone());
+            self.s.plan.thumbs_scanned = Some(listing.clone());
             if listing
                 .entries
                 .iter()

@@ -7,6 +7,15 @@ impl App {
         }
         self.dirty = false;
         let frame_started = std::time::Instant::now();
+        // Every visible pane prepares (M5.7 classic split: the inactive pane
+        // first, so the active pane's window-level state — status — wins).
+        let active_id = self.win.panes.active_id();
+        let visible = self.win.panes.visible();
+        for &id in visible.iter().filter(|&&id| id != active_id) {
+            self.on_pane(id, |p, ctx| {
+                p.prepare_details(ctx);
+            });
+        }
         let list_drawable = self.with_pane(|p, ctx| p.prepare_details(ctx));
         if let Some(kind) = self.tool {
             if let Some(engine) = self.text.as_ref().filter(|_| self.tool_caption.is_none()) {
@@ -16,11 +25,14 @@ impl App {
                 }
             }
         } else {
-            self.with_pane(|p, ctx| p.prepare_navigation(ctx));
+            for &id in &visible {
+                self.on_pane(id, |p, ctx| p.prepare_navigation(ctx));
+            }
             self.with_pane(|p, ctx| p.prepare_overlays(ctx));
             self.prepare_tab_strip();
             self.prepare_sidebar();
             self.prepare_command_bar();
+            self.prepare_split();
         }
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
@@ -42,11 +54,15 @@ impl App {
         let command_bar = &self.command_bar;
         let bar = self.bar_layout();
         let first_frame = self.first_frame;
-        let pane = Pane {
-            s: self.win.panes.active_mut(),
-            w: &mut self.win.services,
-        };
-        let pane = &pane;
+        let chrome = self.split_chrome();
+        // (pane id, its bank) in layout order; the active pane draws the status
+        // bar and the window overlays.
+        let banks: Vec<_> = visible
+            .iter()
+            .map(|&id| (id, self.ui.bank(self.slot_of(id))))
+            .collect();
+        let split = &self.split;
+        let win = &mut self.win;
         let ui = &self.ui;
         let client = [
             geometry.width as f32 * 96.0 / dpi,
@@ -66,7 +82,26 @@ impl App {
                 } else if let Some(title) = &self.tool_caption {
                     title.draw(frame, geometry.buttons[0].left as f32 * 96.0 / dpi);
                 }
-                pane.draw(frame, ui, client);
+                for (id, bank) in &banks {
+                    if let Some(state) = win.panes.get_mut(*id) {
+                        let pane = Pane {
+                            s: state,
+                            w: &mut win.services,
+                        };
+                        pane.draw_pane(frame, ui, bank, client, *id == active_id);
+                    }
+                }
+                if let Some(chrome) = &chrome {
+                    split.draw_chrome(frame, chrome);
+                }
+                if let Some(state) = win.panes.get_mut(active_id) {
+                    let pane = Pane {
+                        s: state,
+                        w: &mut win.services,
+                    };
+                    // Progress panel, toast and modal dialogs sit above every pane.
+                    pane.draw_overlays(frame);
+                }
                 if sidebar_tooltip {
                     command_bar.draw_tooltip(frame, &bar, client);
                 }

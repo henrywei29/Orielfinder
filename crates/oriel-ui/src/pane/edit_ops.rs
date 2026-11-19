@@ -309,6 +309,8 @@ impl Pane<'_> {
             system_clip_has_files,
             sort: self.s.model.effective_order(),
             group_by: self.s.views.details.prefs().borrow().prefs.group_by,
+            // The window knows the tab's shape (`sync_toolbar_state`).
+            split: false,
         }
     }
     /// Our internal clipboard state is gone (another write, e.g. copy path).
@@ -316,7 +318,7 @@ impl Pane<'_> {
         self.w.clip.clear();
         self.w.clip.sequence = None;
     }
-    fn edit_strings(&self) -> &'static crate::strings::Strings {
+    pub(crate) fn edit_strings(&self) -> &'static crate::strings::Strings {
         self.s.model.strings
     }
     pub(crate) fn clip_copy(&mut self, ctx: &mut PaneContext<'_>, cut: bool) {

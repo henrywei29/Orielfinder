@@ -184,7 +184,7 @@ and `.trellis/tasks/11-15-m4-file-ops/m4-checklist.md` (every line marked M5).
 | M5.9 | Session restore, named workspaces, tray, jump list, recent folders, autostart (decisions 13–17) | M5.4, M5.8 |
 | M5.10 | Acceptance: `check.ps1` ×2, `build-dev.ps1`, paired perf vs `84f7fe0` (startup, nav, scroll, new window / tab / switch / tear-off / forwarded launch, memory), `m5-checklist.md` (01 / 02 / 05 + carried M3 / M4 items), §4.3 M5 manual list, §4.4 regression baseline, dev-plan staging | all |
 
-Each step: `m5.N-brief.md` (hub) → child session implements (Claude, no Codex) → self-review → `tools/check.ps1`
+Each step: `m5.N-brief.md` (hub) → child session implements (since 2026-11-19 all code by Codex, user: "让codex全局写code继续运行") → self-review → `tools/check.ps1`
 twice (0 warnings, no intermittent tests) → Dev build into `build\m5N-target` → real-app smoke with isolated
 `LOCALAPPDATA`, posted messages / Dev test hooks only (no real input, PrintWindow screenshots) → paired startup perf
 → `m5.N-notes.md` + `D:\codex\m5-manualN\demo.cmd` + Chinese manual steps → hub review + `check.ps1` ×2 → user

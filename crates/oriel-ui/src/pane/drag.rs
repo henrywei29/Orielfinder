@@ -256,6 +256,8 @@ pub(crate) struct Drag {
     pub(crate) source: bool,
     session: Option<Session>,
     pub(crate) highlight: Option<Highlight>,
+    /// The pane whose item `highlight` names (M5.7: two panes share `Drag`).
+    pub(crate) highlight_pane: Option<crate::workspace::PaneId>,
     spring: Spring,
     spring_timer: bool,
     /// Auto-scroll: the Miller column (or None = the view) and the point.
@@ -521,7 +523,8 @@ impl Pane<'_> {
                 }
             }
         };
-        if self.w.drag.highlight != highlight {
+        if self.w.drag.highlight != highlight || self.w.drag.highlight_pane != Some(self.s.id) {
+            self.w.drag.highlight_pane = Some(self.s.id);
             self.w.drag.highlight = highlight;
             ctx.changed(true);
         }
@@ -757,7 +760,12 @@ impl Pane<'_> {
     // ------------------------------------------------------------- drawing
     /// The hovered drop folder: accent tint + outline over its cell.
     pub(crate) fn draw_drop_highlight(&self, frame: &Frame<'_>) {
-        let Some(h) = self.w.drag.highlight else {
+        let Some(h) = self
+            .w
+            .drag
+            .highlight
+            .filter(|_| self.w.drag.highlight_pane == Some(self.s.id))
+        else {
             return;
         };
         let scale = frame.dpi_scale();
@@ -812,7 +820,7 @@ impl Pane<'_> {
     }
     /// Dev smoke: centre of a named item in any Miller column (deepest first).
     #[cfg(not(feature = "release"))]
-    fn test_miller_point(&self, name: &str) -> Option<[f32; 2]> {
+    pub(crate) fn test_miller_point(&self, name: &str) -> Option<[f32; 2]> {
         let name = name.trim().to_lowercase();
         let v = &self.s.views.miller;
         (0..v.paths().len()).rev().find_map(|column| {

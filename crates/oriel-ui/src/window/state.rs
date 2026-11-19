@@ -1,10 +1,26 @@
 //! Window-level state (M5.1): the window's services, its pane arena and tabs, and
 //! the routing of pane calls — active pane, a named pane (worker wake / captured
 //! command target), every pane (broadcasts) — plus delivery of the services'
-//! outbox after each call. One window, one tab, one pane for now.
+//! outbox after each call. M5.7: two visible panes (classic split) - each pane
+//! call selects that pane's element bank (`Demo::select`), and a message aimed
+//! at a pane (pointer over it, its timer) is routed with `routed`.
 use super::*;
+use crate::demo::Slot;
 use crate::pane::{PaneState, Services};
-use crate::workspace::{route, PaneId, Workspaces};
+use crate::workspace::{route, PaneId, Workspace, Workspaces};
+
+thread_local! {
+    /// The pane the current message is for (pointer under it / its timer);
+    /// `None` = the active pane. Read by `App::with_pane`.
+    static ROUTE: Cell<Option<PaneId>> = const { Cell::new(None) };
+}
+/// Runs `f` with `with_pane` aimed at `pane` (when it is a visible pane).
+pub(super) fn routed<R>(pane: Option<PaneId>, f: impl FnOnce() -> R) -> R {
+    let old = ROUTE.with(|r| r.replace(pane));
+    let result = f();
+    ROUTE.with(|r| r.set(old));
+    result
+}
 
 pub(super) struct WindowState {
     pub(super) services: Services,
@@ -47,8 +63,27 @@ macro_rules! pane_ctx {
             first_frame: $a.first_frame,
             gpu_finished: $a.gpu_finished,
             closing: $a.closing,
+            active: false,
         }
     };
+}
+
+/// Where pane `id` is shown in a tab's workspace (`None` = not shown).
+pub(super) fn slot_in(workspace: &Workspace, id: PaneId) -> Option<Slot> {
+    match workspace {
+        Workspace::Single(p) => (*p == id).then_some(Slot::Single),
+        Workspace::Classic { left, right, .. } => {
+            if *left == id {
+                Some(Slot::Left)
+            } else if *right == id {
+                Some(Slot::Right)
+            } else {
+                None
+            }
+        }
+        // M5.8 lays multi panes out; until then they use the single bank.
+        Workspace::Multi { .. } => None,
+    }
 }
 
 /// Work queued by window services may queue more (e.g. a refresh that selects);
@@ -56,19 +91,46 @@ macro_rules! pane_ctx {
 const OUTBOX_ROUNDS: usize = 8;
 
 impl App {
+    /// The element bank of pane `id` (single bank when it is not shown).
+    pub(super) fn slot_of(&self, id: PaneId) -> Slot {
+        slot_in(&self.win.panes.active_tab().workspace, id).unwrap_or(Slot::Single)
+    }
+    /// The pane `with_pane` runs on: the routed pane when it is visible, else
+    /// the active pane.
+    pub(super) fn routed_id(&self) -> PaneId {
+        ROUTE
+            .with(Cell::get)
+            .filter(|id| self.win.panes.visible().contains(id))
+            .unwrap_or_else(|| self.win.panes.active_id())
+    }
     pub(super) fn on_pane<R>(
         &mut self,
         id: PaneId,
         f: impl FnOnce(&mut Pane<'_>, &mut PaneContext<'_>) -> R,
     ) -> Option<R> {
-        let mut ctx = pane_ctx!(self);
-        let state = self.win.panes.get_mut(id)?;
-        let mut pane = Pane {
-            w: &mut self.win.services,
-            s: state,
+        let active = self.win.panes.active_id();
+        self.ui.select(self.slot_of(id));
+        let result = {
+            let mut ctx = pane_ctx!(self);
+            ctx.active = id == active;
+            match self.win.panes.get_mut(id) {
+                Some(state) => {
+                    let mut pane = Pane {
+                        w: &mut self.win.services,
+                        s: state,
+                    };
+                    let visible = pane.s.visible;
+                    Some(platform::pane_timers(visible, id, || {
+                        f(&mut pane, &mut ctx)
+                    }))
+                }
+                None => None,
+            }
         };
-        let visible = pane.s.visible;
-        Some(platform::pane_timers(visible, || f(&mut pane, &mut ctx)))
+        // Window code between pane calls sees the active pane's bank.
+        let now = self.win.panes.active_id();
+        self.ui.select(self.slot_of(now));
+        result
     }
     /// Delivers what window services queued for panes: follow-ups to the pane
     /// named at trigger time, refreshes to every pane; closed panes drop theirs.
@@ -78,16 +140,33 @@ impl App {
             if tasks.is_empty() {
                 return;
             }
+            let active = self.win.panes.active_id();
+            let slots: Vec<(PaneId, Slot)> = self
+                .win
+                .panes
+                .visible()
+                .into_iter()
+                .map(|id| (id, self.slot_of(id)))
+                .collect();
+            let back = self.slot_of(active);
             let mut ctx = pane_ctx!(self);
             let services = &mut self.win.services;
             let dropped = route::deliver(&mut self.win.panes, tasks, |state, task| {
                 let visible = state.visible;
+                let id = state.id;
+                let slot = slots
+                    .iter()
+                    .find(|(p, _)| *p == id)
+                    .map_or(Slot::Single, |s| s.1);
+                ctx.ui.select(slot);
+                ctx.active = id == active;
                 let mut pane = Pane {
                     w: &mut *services,
                     s: state,
                 };
-                platform::pane_timers(visible, || pane.run_task(&mut ctx, task));
+                platform::pane_timers(visible, id, || pane.run_task(&mut ctx, task));
             });
+            ctx.ui.select(back);
             if dropped > 0 {
                 record(
                     &self.diag,
@@ -98,18 +177,22 @@ impl App {
         }
         error(&self.diag, "pane outbox: too many rounds");
     }
-    /// Runs `f` on the active pane.
+    /// Runs `f` on the active pane (or the pane the message is routed to).
     pub(super) fn with_pane<R>(
         &mut self,
         f: impl FnOnce(&mut Pane<'_>, &mut PaneContext<'_>) -> R,
     ) -> R {
-        let id = self.win.panes.active_id();
+        let id = self.routed_id();
         let result = self.on_pane(id, f).expect("active pane is in the arena");
+        self.after_pane_call();
+        result
+    }
+    pub(super) fn after_pane_call(&mut self) {
         self.deliver_outbox();
         self.deliver_tab_requests();
         self.deliver_bin_changed();
+        self.follow_focus();
         self.sync_toolbar_state();
-        result
     }
     /// Runs `f` on pane `id`; `None` (nothing runs) when that pane is gone.
     pub(super) fn with_pane_id<R>(
@@ -118,10 +201,7 @@ impl App {
         f: impl FnOnce(&mut Pane<'_>, &mut PaneContext<'_>) -> R,
     ) -> Option<R> {
         let result = self.on_pane(id, f);
-        self.deliver_outbox();
-        self.deliver_tab_requests();
-        self.deliver_bin_changed();
-        self.sync_toolbar_state();
+        self.after_pane_call();
         result
     }
     /// A pane-owned worker's wake: `WPARAM` names the pane; dropped when gone.
@@ -138,10 +218,7 @@ impl App {
         for id in self.win.panes.ids() {
             self.on_pane(id, &mut f);
         }
-        self.deliver_outbox();
-        self.deliver_tab_requests();
-        self.deliver_bin_changed();
-        self.sync_toolbar_state();
+        self.after_pane_call();
     }
     fn deliver_bin_changed(&mut self) {
         if std::mem::take(&mut self.win.services.bin_changed) {
@@ -164,7 +241,16 @@ impl App {
             }
         }
     }
+    /// Browse prefs come from the active tab's left / only pane (legacy: the tab
+    /// pane; the right pane's view comes from `Tab2StartupViewMode`). The primary
+    /// also stores `RightPanePath` (05 §跨会话持久化; secondaries never write it).
     pub(super) fn store_browse_settings(&mut self) {
-        self.with_pane(|p, ctx| p.store_browse_settings(ctx.settings));
+        let left = self.win.panes.active_tab().workspace.panes()[0];
+        self.on_pane(left, |p, ctx| p.store_browse_settings(ctx.settings));
+        if self.primary {
+            if let Some(path) = self.right_pane_path() {
+                self.settings.set_string("RightPanePath", &path);
+            }
+        }
     }
 }

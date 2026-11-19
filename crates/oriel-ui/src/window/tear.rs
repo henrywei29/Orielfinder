@@ -700,7 +700,7 @@ impl App {
     }
 
     fn shutdown_detached(&mut self, tab: &Tab) {
-        for id in tab.workspace.panes() {
+        for id in tab.all_panes() {
             self.on_pane(id, |p, ctx| p.shutdown_pane(ctx));
             self.win.panes.remove(id);
         }

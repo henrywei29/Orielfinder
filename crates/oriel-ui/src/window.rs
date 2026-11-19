@@ -33,6 +33,7 @@ pub(crate) mod registry;
 mod rename;
 mod render;
 mod sidebar;
+mod split;
 mod startup;
 mod state;
 mod tab_strip;
@@ -130,6 +131,8 @@ struct App {
     tabs: tabs::Controller,
     sidebar: sidebar::SidebarState,
     command_bar: command_bar::CommandBarState,
+    /// Classic split (M5.7): divider drag, hover / drop pane, header glyphs.
+    split: split::SplitState,
     fullscreen: crate::command_bar::FullscreenState,
     fullscreen_placement: Option<WINDOWPLACEMENT>,
     text: Option<TextEngine>,
@@ -198,7 +201,11 @@ fn relayout(app: &mut App) {
         (app.geometry.width, app.geometry.height),
         app.g.dpi() as u32,
     );
-    app.with_pane(|p, ctx| p.layout(ctx));
+    // Every visible pane lays out in its own column (M5.7).
+    for id in app.win.panes.visible() {
+        app.on_pane(id, |p, ctx| p.layout(ctx));
+    }
+    app.after_pane_call();
     app.layout_tabs(true);
 }
 
@@ -243,7 +250,7 @@ fn save_placement(hwnd: HWND) {
         } else if a.primary {
             &["placement"]
         } else {
-            &["placement", "lastFolder"]
+            &["placement", "lastFolder", "RightPanePath"]
         };
         match a.store.save_merged(&mut a.settings, skip) {
             Ok(()) => record(
@@ -467,6 +474,28 @@ fn system_menu(hwnd: HWND, point: POINT) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_TIMER {
+        // M5.7: a pane timer carries the pane that armed it; it runs on that
+        // pane (dropped when the pane is gone or hidden).
+        if let (base, Some(pane)) = platform::decode_timer(wp.0) {
+            let live = with_app(|a| a.win.panes.visible().contains(&pane));
+            if live != Some(true) {
+                if live == Some(false) {
+                    // SAFETY: stops only this window's own (encoded) timer.
+                    let _ = unsafe { KillTimer(hwnd, wp.0) };
+                } else {
+                    // The App is busy (nested loop): try again on the next tick.
+                    return LRESULT(0);
+                }
+                return LRESULT(0);
+            }
+            // SAFETY: re-dispatch of the same message with the base timer id, on
+            // this window's UI thread, before any App borrow.
+            return state::routed(Some(pane), || unsafe {
+                wndproc(hwnd, msg, WPARAM(base), lp)
+            });
+        }
+    }
     if !tool::TOOL_THREAD.get() {
         if let Some(result) = sidebar::message(hwnd, msg, wp, lp) {
             return result;
@@ -478,6 +507,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return result;
         }
         if let Some(result) = command_bar::message(hwnd, msg, wp, lp) {
+            return result;
+        }
+        if let Some(result) = split::message(hwnd, msg, wp, lp) {
             return result;
         }
         if msg >= 0xc000 {

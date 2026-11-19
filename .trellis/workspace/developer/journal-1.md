@@ -748,3 +748,39 @@ Codex 完成 M5.6（统一工具栏第 0 行命令栏 + F11 全屏，crates/orie
 ### Next Steps
 
 - M5.7 经典双窗格：简报已写，等用户说开始
+
+
+## Session 23: M5.7 经典双窗格完成（未提交）
+<!-- trellis-session: v=2 fp=17f92511d4adffd0 -->
+
+**Date**: 2026-11-19
+**Task**: M5.7 经典双窗格完成（未提交）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M5.7 子会话完成经典双窗格与按窗格路由；check 700/1 x2；05 #16 经典部分自动验收通过；性能在预算内；待用户手动检查后提交。
+
+### Main Changes
+
+- 经典双窗格：Ctrl+Shift+E/拆分按钮、分隔线、每窗格头部、F6、按 PaneId 路由、每窗格计时器
+- oriel-shell 图标/缩略图按窗格分队列（Codex 写）
+- 拖出/Ctrl+N/移到新窗口带分割形状
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 子会话 check.ps1 x2 700 passed/1 ignored, 0 warnings；hub 按报告验收，范围检查通过
+- [OK] 冒烟：05 #16 经典验收通过；回收站留 3 个自建空文件夹
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户按 D:\codex\m5-manual57 手动检查，通过后提交
+- M5.8 多窗格（简报 m5.8-brief.md 已写）

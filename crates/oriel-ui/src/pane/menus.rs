@@ -295,6 +295,46 @@ impl Pane<'_> {
         ))
     }
 
+    /// Classic split pane header sort ▼ / view ▼ (05 §经典分割窗格头部; 02 §7.2:
+    /// the pane sort menu has no group submenu), anchored under the button.
+    pub(crate) fn header_popup(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        sort: bool,
+        keyboard: bool,
+    ) -> Option<Popup> {
+        use crate::command_bar;
+        let header = ctx.ui.current().header?;
+        let button = if sort { header.sort } else { header.view };
+        if !ctx.ui.tree.get(button).is_some_and(|e| e.enabled) {
+            return None;
+        }
+        let rect = ctx.ui.rects.get(button)?;
+        let strings = self.s.model.strings;
+        let state = command_bar::toolbar_state(self.toolbar_input(None, false));
+        let (kind, nodes) = if sort {
+            (
+                "pane_sort",
+                command_bar::sort_dropdown_nodes_without_group(strings, state.sort),
+            )
+        } else {
+            (
+                "pane_view",
+                command_bar::view_dropdown_nodes(strings, state.checked_view),
+            )
+        };
+        Some(self.popup(
+            nodes,
+            [rect.left, rect.bottom],
+            Origin::Toolbar {
+                pane: self.s.id,
+                folder: None,
+            },
+            kind,
+            keyboard,
+        ))
+    }
+
     /// Right button released in the client (`WM_RBUTTONUP`, physical client px).
     pub(crate) fn right_up(
         &mut self,
@@ -1299,6 +1339,10 @@ impl Pane<'_> {
     /// Client px of the centre of a named item of the focused folder / column.
     #[cfg(not(feature = "release"))]
     pub(crate) fn test_item_point(&mut self, name: &str) -> Option<[f32; 2]> {
+        if self.in_miller() {
+            // Any Miller column (M5.7 smoke: an item of an upper column).
+            return self.test_miller_point(name);
+        }
         let name = name.trim().to_lowercase();
         let (id, position) = {
             let m = self.interaction_model();

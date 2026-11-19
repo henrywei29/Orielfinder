@@ -504,6 +504,7 @@ impl Pane<'_> {
         if !self.s.visible {
             return;
         }
+        self.sync_header_buttons(ctx);
         if self.s.location != special::Location::Folder {
             ctx.ui.set_navigation(false, false, false, true);
             return;
