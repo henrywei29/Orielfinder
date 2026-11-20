@@ -8,6 +8,7 @@ use oriel_core::{
     log::Logger,
     paths::AppPaths,
     perf::{PerfWriter, ProcessClock},
+    session::{self, Startup, TabKind},
     settings::{Settings, SettingsStore},
 };
 use oriel_ui::window::{self, Diagnostics};
@@ -160,6 +161,14 @@ fn run() -> io::Result<ExitCode> {
     }
     let hub_us = hub_started.elapsed().as_micros().to_string();
     diagnostics.event("hub_started", &[("us", &hub_us)]);
+    #[cfg(not(feature = "release"))]
+    let dev_layout = std::env::var_os("ORIEL_DEV_SPLIT").is_some()
+        || std::env::var_os("ORIEL_DEV_MULTI").is_some();
+    #[cfg(feature = "release")]
+    let dev_layout = false;
+    let restore_started = std::time::Instant::now();
+    let decision = session::startup(&settings, &cli, dev_layout);
+
     // Startup folder: CLI path, else the last folder from settings (falling back to
     // the profile if it no longer loads), else USERPROFILE. Lexical only: no I/O.
     let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
@@ -184,8 +193,95 @@ fn run() -> io::Result<ExitCode> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .and_then(|p| resolve(&p).ok());
+    let mut session = None;
+    let mut restore_folder = false;
+    let mut special_start = false;
     let mut fallback = None;
-    let resolved = if let Some(target) = cli.thumb_bench_ui.clone() {
+    let resolution = match decision {
+        Startup::Restore(saved) => {
+            let tab = &saved.tabs[saved.active];
+            cli.view = tab.view.is_folder_view().then_some(tab.view);
+            cli.start_location = match tab.kind {
+                TabKind::Folder => None,
+                TabKind::Home => Some(oriel_core::location::SpecialLocation::Home),
+                TabKind::Bin => Some(oriel_core::location::SpecialLocation::RecycleBin),
+            };
+            restore_folder = tab.kind == TabKind::Folder;
+            special_start = !restore_folder;
+            let result = tab.path.as_deref().map_or_else(
+                || Ok(PathBuf::new()),
+                |path| resolve(std::path::Path::new(path)),
+            );
+            diagnostics.event(
+                "session_restored",
+                &[
+                    ("behaviour", "1"),
+                    ("source", "session"),
+                    ("tabs", &saved.tabs.len().to_string()),
+                    ("active", &saved.active.to_string()),
+                    ("us", &restore_started.elapsed().as_micros().to_string()),
+                ],
+            );
+            session = Some(saved);
+            Some(result)
+        }
+        Startup::Home { behaviour } => {
+            cli.start_location = Some(oriel_core::location::SpecialLocation::Home);
+            special_start = true;
+            diagnostics.event(
+                "session_restored",
+                &[
+                    ("behaviour", &behaviour.to_string()),
+                    ("source", "home"),
+                    ("tabs", "1"),
+                    ("active", "0"),
+                    ("us", &restore_started.elapsed().as_micros().to_string()),
+                ],
+            );
+            Some(Ok(PathBuf::new()))
+        }
+        Startup::Path { path, view } => {
+            cli.view = Some(view);
+            restore_folder = true;
+            let result = resolve(&path);
+            diagnostics.event(
+                "session_restored",
+                &[
+                    ("behaviour", "2"),
+                    ("source", "path"),
+                    ("tabs", "1"),
+                    ("active", "0"),
+                    ("us", &restore_started.elapsed().as_micros().to_string()),
+                ],
+            );
+            Some(result)
+        }
+        Startup::Fallback(reason) => {
+            diagnostics.event("session_restore_empty", &[("reason", reason.key())]);
+            diagnostics.event(
+                "session_restored",
+                &[
+                    ("behaviour", "1"),
+                    (
+                        "source",
+                        if last.is_some() {
+                            "lastFolder"
+                        } else {
+                            "profile"
+                        },
+                    ),
+                    ("tabs", "1"),
+                    ("active", "0"),
+                    ("us", &restore_started.elapsed().as_micros().to_string()),
+                ],
+            );
+            None
+        }
+        Startup::Explicit => None,
+    };
+    let resolved = if let Some(resolution) = resolution {
+        resolution
+    } else if let Some(target) = cli.thumb_bench_ui.clone() {
         let target = resolve(&target).map_err(io::Error::other)?;
         let parent = oriel_fs::parent(&target)
             .ok_or_else(|| io::Error::other("thumbnail benchmark folder needs a parent"))?;
@@ -224,7 +320,7 @@ fn run() -> io::Result<ExitCode> {
                 .and_then(resolve),
         }
     };
-    let initial_error = resolved.as_ref().err().cloned();
+    let mut initial_error = resolved.as_ref().err().cloned();
     let path = resolved.unwrap_or_default();
     let wake = window::browse::Wake::default();
     let callback_wake = wake.clone();
@@ -234,18 +330,23 @@ fn run() -> io::Result<ExitCode> {
             callback_wake.post();
         }
     })?;
-    let generation = if initial_error.is_none() {
+    let generation = if initial_error.is_none() && !special_start {
         // Retain hidden entries for in-memory filtering in Round 3; no UI I/O.
-        loader
-            .request(
-                path.clone(),
-                oriel_fs::LoadOptions {
-                    show_hidden: true,
-                    ..Default::default()
-                },
-                false,
-            )?
-            .generation
+        match loader.request(
+            path.clone(),
+            oriel_fs::LoadOptions {
+                show_hidden: true,
+                ..Default::default()
+            },
+            false,
+        ) {
+            Ok(ticket) => ticket.generation,
+            Err(error) if restore_folder => {
+                initial_error = Some(error.to_string());
+                0
+            }
+            Err(error) => return Err(error),
+        }
     } else {
         0
     };
@@ -258,14 +359,24 @@ fn run() -> io::Result<ExitCode> {
         initial_error,
         fallback,
     };
-    diagnostics.event("folder_load_requested", &[]);
+    if !special_start {
+        diagnostics.event("folder_load_requested", &[]);
+    }
     if let Err(error) = oriel_render::spawn_text_warmup() {
         diagnostics
             .log
             .warn(&format!("text warm-up unavailable: {error}"))?;
     }
     let diagnostics = Rc::new(RefCell::new(diagnostics));
-    let result = window::run(&cli, diagnostics.clone(), settings, shared, load);
+    let result = window::run(
+        &cli,
+        diagnostics.clone(),
+        settings,
+        shared,
+        load,
+        session,
+        restore_folder,
+    );
     drop(instance);
     if let Err(e) = &result {
         diagnostics

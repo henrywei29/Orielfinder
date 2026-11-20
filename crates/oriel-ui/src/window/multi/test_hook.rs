@@ -148,6 +148,7 @@ impl App {
         let tab = self.win.panes.active_tab();
         let workspace = &tab.workspace;
         let (shape, arrangement, columns, rows) = match workspace {
+            Workspace::Pending(_) => return,
             Workspace::Single(_) => ("single", "-", &[][..], &[][..]),
             Workspace::Classic { .. } => ("classic", "-", &[][..], &[][..]),
             Workspace::Multi {

@@ -64,12 +64,6 @@ pub enum SideHit {
     Workspace,
 }
 
-impl SideHit {
-    pub fn enabled(self) -> bool {
-        self != Self::Workspace
-    }
-}
-
 pub struct SidebarLayout {
     pub viewport: [f32; 4],
     pub header_line: Option<f32>,

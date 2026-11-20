@@ -86,11 +86,46 @@ impl StartupLoad {
 
 pub(crate) use crate::window::platform::{date, decimal, separator, strings, working_set};
 
+impl PaneState {
+    pub(crate) fn take_session_failure(&mut self) -> Option<special::Location> {
+        if self.session_load.take() != Some(self.load.generation) {
+            return None;
+        }
+        self.load.generation = 0;
+        self.navigation.fail();
+        Some(special::Location::Home)
+    }
+}
+
 impl Pane<'_> {
+    pub(crate) fn restore_home_if_needed(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        reason: &'static str,
+    ) -> bool {
+        let Some(location) = self.s.take_session_failure() else {
+            return false;
+        };
+        self.finish_loading(ctx);
+        if self.s.visible {
+            self.enter_special(ctx, location);
+        } else {
+            // Hidden results must not update the visible pane's focus/controls.
+            // Home's worker starts in prepare_special when this tab is shown.
+            self.s.location = location;
+        }
+        self.w.session_fallbacks.push((self.s.id, reason));
+        #[cfg(not(feature = "release"))]
+        self.apply_test_hook(ctx);
+        true
+    }
+
     pub(crate) fn poll_folder(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(message) = self.s.load.initial_error.take() {
             error(ctx.diag, &message);
-            self.s.model.set_error(message);
+            if !self.restore_home_if_needed(ctx, "invalid_path") {
+                self.s.model.set_error(message);
+            }
             *ctx.dirty = true;
         }
         let results: Vec<_> = self.s.load.drain().collect();
@@ -236,7 +271,7 @@ impl Pane<'_> {
                     Ok(bytes) => record(ctx.diag, "working_set", &[("bytes", &bytes.to_string())]),
                     Err(e) => error(ctx.diag, &format!("working set: {e}")),
                 }
-            } else {
+            } else if self.s.model.load_error {
                 record(ctx.diag, "load_error_shown", &[]);
             }
             if self.s.model.load_error && self.w.bench.is_some() {

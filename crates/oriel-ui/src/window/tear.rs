@@ -205,6 +205,12 @@ pub(super) struct DragState {
     pub effects: Vec<Effect>,
     hover_x: i32,
 }
+
+impl DragState {
+    pub(super) fn detached_panes(&self) -> impl Iterator<Item = crate::workspace::PaneId> + '_ {
+        self.torn.iter().flat_map(|torn| torn.tab.all_panes())
+    }
+}
 impl Default for DragState {
     fn default() -> Self {
         Self {
@@ -466,6 +472,9 @@ impl App {
         let Some(snapshot) = self.tab_transfer(index) else {
             return;
         };
+        if !self.ensure_tab_pane(index) || !self.ensure_tab_after_removal(index) {
+            return;
+        }
         let r = window_rect(self.hwnd);
         let size = [r.right - r.left, r.bottom - r.top];
         let dpi = self.g.dpi() as u32;

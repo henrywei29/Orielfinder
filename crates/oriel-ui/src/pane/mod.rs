@@ -102,6 +102,7 @@ pub(crate) struct PaneContext<'a> {
     pub ui: &'a mut Demo,
     pub text: &'a mut Option<TextEngine>,
     pub settings: &'a mut Settings,
+    pub store: Option<&'a oriel_core::settings::SettingsStore>,
     pub dirty: &'a mut bool,
     pub first_frame: bool,
     pub gpu_finished: bool,

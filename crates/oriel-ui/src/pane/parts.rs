@@ -42,6 +42,7 @@ pub(crate) struct Services {
     /// drained by the window after every pane call and routed by pane id.
     pub(crate) outbox: Vec<crate::workspace::route::PaneTask>,
     pub(crate) tab_requests: Vec<crate::window::tabs::TabRequest>,
+    pub(crate) session_fallbacks: Vec<(PaneId, &'static str)>,
     pub(crate) bin_changed: bool,
     /// The window's HWND slot (window-level wakes, `WPARAM` 0).
     pub(crate) window: Arc<AtomicIsize>,
@@ -78,6 +79,9 @@ pub(crate) struct PaneState {
     pub(crate) watch: watch::Watch,
     pub(crate) loading: crate::pane::state::Delay,
     pub(crate) load: browse::StartupLoad,
+    pub(crate) session_load: Option<u64>,
+    pub(crate) session_start: Option<oriel_core::session::TabRecord>,
+    pub(crate) lazy_started: Option<std::time::Instant>,
     pub(crate) filter_bar: filter_bar::FilterBar,
     pub(crate) rename: rename::State,
     /// Smart selection / rename waiting for this pane's next listing.
@@ -155,6 +159,7 @@ impl Services {
             tracking_client: false,
             outbox: Vec::new(),
             tab_requests: Vec::new(),
+            session_fallbacks: Vec::new(),
             bin_changed: false,
             window: window_slot,
             action_log: None,
@@ -238,6 +243,9 @@ impl PaneState {
             menu: Default::default(),
             navigation: crate::details::navigation::Navigation::new(load.path.clone()),
             address: Default::default(),
+            session_load: None,
+            session_start: None,
+            lazy_started: None,
             watch: watch::Watch::new(wake.clone()),
             loading: Default::default(),
             load,

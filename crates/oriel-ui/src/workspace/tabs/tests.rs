@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::PaneId;
+use crate::workspace::{geometry::Bounds, transfer::Shape, PaneId};
 struct P(PaneId);
 impl HasId for P {
     fn pane_id(&self) -> PaneId {
@@ -181,4 +181,174 @@ fn folders_drives_and_multiple_selection_keep_order_ignore_files() {
         ]),
         vec![PathBuf::from("D:\\"), PathBuf::from("sub")]
     );
+}
+#[test]
+fn restored_tabs_have_no_panes_until_the_factory_runs_once() {
+    use oriel_core::session::{Session, TabRecord};
+    let pending = TabRecord {
+        id: "legacy-id".into(),
+        header: "Saved folder".into(),
+        path: Some(r"D:\elsewhere".into()),
+        view: ViewMode::List,
+        icon_size: 96,
+        kind: TabKind::Folder,
+    };
+    let mut ws = Workspaces::single(P(PaneId(10)));
+    ws.install_session(Session {
+        tabs: vec![pending.clone(), pending.clone()],
+        active: 1,
+    });
+    assert_eq!(ws.active_tab, 1);
+    assert_eq!(ws.ids(), [PaneId(10)]);
+    assert!(ws.tabs[0].all_panes().is_empty());
+    assert!(!ws.activate_tab(0));
+    assert_eq!(
+        ws.tabs[0].session_record(|_| panic!("lazy record must bypass pane lookup")),
+        Some(pending.clone())
+    );
+    let mut calls = 0;
+    assert!(ws.materialize_tab(0, |record| {
+        calls += 1;
+        assert_eq!(record, &pending);
+        Some(P(PaneId(11)))
+    }));
+    assert!(!ws.materialize_tab(0, |_| panic!("factory called again")));
+    assert_eq!(calls, 1);
+    assert!(ws.activate_tab(0));
+    assert_eq!(ws.tabs[0].all_panes(), [PaneId(11)]);
+    assert_eq!(ws.ids(), [PaneId(10), PaneId(11)]);
+}
+
+#[test]
+fn session_record_projects_only_the_active_pane_of_a_shaped_tab() {
+    use crate::workspace::{Arrangement, Layout, MultiPane, Side};
+    for workspace in [
+        Workspace::Classic {
+            left: PaneId(1),
+            right: PaneId(2),
+            ratio: 0.5,
+            active: Side::Right,
+        },
+        Workspace::Multi {
+            panes: [PaneId(1), PaneId(2)]
+                .into_iter()
+                .map(|id| MultiPane {
+                    id,
+                    bounds: Bounds::new(0.0, 0.0, 100.0, 100.0),
+                    z: 0,
+                })
+                .collect(),
+            active: PaneId(2),
+            layout: Layout::Tiled,
+            arrangement: Arrangement::Grid,
+            col_weights: vec![],
+            row_weights: vec![],
+        },
+    ] {
+        let tab = Tab::new(TabId(5), workspace);
+        let record = tab
+            .session_record(|id| {
+                assert_eq!(id, PaneId(2));
+                Some(TabSnapshot {
+                    header: "right".into(),
+                    path: Some(r"D:\right".into()),
+                    view: ViewMode::Details,
+                    kind: TabKind::Folder,
+                    icon_size: 256,
+                    panes: Vec::new(),
+                    shape: Shape::Single,
+                    session_id: None,
+                    restore_folder: false,
+                })
+            })
+            .unwrap();
+        assert!(!record.id.is_empty());
+        assert_eq!(
+            (record.path.as_deref(), record.icon_size),
+            (Some(r"D:\right"), 256)
+        );
+    }
+}
+
+#[test]
+fn replacement_builds_only_the_clamped_active_tab_and_releases_all_old_panes() {
+    use crate::workspace::{classic::Parked, Arrangement, Layout, MultiPane, Side};
+    let multi = |ids: [u32; 2]| Workspace::Multi {
+        panes: ids
+            .map(|id| MultiPane {
+                id: PaneId(id),
+                bounds: Bounds::new(0.0, 0.0, 100.0, 100.0),
+                z: 0,
+            })
+            .into(),
+        active: PaneId(ids[0]),
+        layout: Layout::Tiled,
+        arrangement: Arrangement::Grid,
+        col_weights: vec![],
+        row_weights: vec![],
+    };
+    let mut w = Workspaces::single(P(PaneId(1)));
+    for id in 2..=9 {
+        w.insert(P(PaneId(id)));
+    }
+    w.push_tab(Workspace::Classic {
+        left: PaneId(2),
+        right: PaneId(3),
+        ratio: 0.5,
+        active: Side::Right,
+    });
+    w.push_tab(Workspace::Single(PaneId(4)));
+    w.tabs[2].parked = Some(Parked {
+        right: PaneId(5),
+        ratio: 0.5,
+    });
+    w.push_tab(multi([6, 7]));
+    w.push_tab(Workspace::Single(PaneId(8)));
+    w.tabs[4].parked_multi = Some(multi([8, 9]));
+
+    let record = TabRecord {
+        id: "saved".into(),
+        header: "Album".into(),
+        path: Some(r"D:\album".into()),
+        view: ViewMode::Details,
+        icon_size: 256,
+        kind: TabKind::Folder,
+    };
+    let session = Session {
+        tabs: vec![record.clone(), record.clone()],
+        active: 100,
+    };
+    let original = w.tabs.clone();
+    assert!(w
+        .replace_session(
+            Session {
+                tabs: vec![],
+                active: 0
+            },
+            |_| panic!("empty session loads a pane")
+        )
+        .is_none());
+    assert!(w.replace_session(session.clone(), |_| None).is_none());
+    assert_eq!(w.tabs, original);
+    let mut builds = 0;
+    let retired = w
+        .replace_session(session, |active| {
+            builds += 1;
+            assert_eq!((active.view, active.icon_size), (ViewMode::Details, 256));
+            Some(P(PaneId(10)))
+        })
+        .unwrap();
+    assert_eq!(builds, 1);
+    assert_eq!(w.active_tab, 1);
+    assert_eq!(w.active_id(), PaneId(10));
+    assert_eq!(w.tabs[0].workspace, Workspace::Pending(record));
+    let mut shutdowns = Vec::new();
+    for tab in retired {
+        tab.release_panes(|id| {
+            shutdowns.push(id);
+            w.remove(id).is_some()
+        });
+    }
+    assert_eq!(shutdowns, (1..=9).map(PaneId).collect::<Vec<_>>());
+    assert_eq!(w.ids(), [PaneId(10)]);
 }

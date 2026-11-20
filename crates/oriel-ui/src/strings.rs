@@ -2,7 +2,9 @@
 //! language once at window creation. Full localization is M9.
 mod menu;
 mod ops;
+mod workspaces;
 pub use ops::{file_size, speed, OpKind};
+pub(crate) use workspaces::WorkspaceNotice;
 pub struct Strings {
     /// Details column headers, indexed by `views::details::columns::Column`.
     pub headers: [&'static str; 8],
@@ -153,13 +155,6 @@ impl Strings {
     pub fn sidebar_workspaces(&self) -> &'static str {
         self.pick("工作区", "Workspaces")
     }
-    pub fn sidebar_workspace_tooltip(&self) -> String {
-        format!(
-            "{}{}",
-            self.sidebar_workspaces(),
-            self.pick("（暂未提供）", " (not available yet)")
-        )
-    }
     pub fn move_to_recycle_bin(&self) -> &'static str {
         self.pick("移动到回收站", "Move to Recycle Bin")
     }
@@ -174,7 +169,7 @@ impl Strings {
                 "关闭右侧标签",
                 "移到新窗口",
                 "复制标签",
-                "保存标签布局…",
+                self.workspace_save_item(),
             ]
         } else {
             [
@@ -183,7 +178,7 @@ impl Strings {
                 "Close tabs to the right",
                 "Move to new window",
                 "Duplicate tab",
-                "Save tab layout…",
+                self.workspace_save_item(),
             ]
         }
     }

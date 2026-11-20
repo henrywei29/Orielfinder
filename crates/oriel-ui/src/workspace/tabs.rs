@@ -1,15 +1,12 @@
 //! Live tab operations and caption layout. No Win32; all coordinates are DIP.
 use super::{geometry::tab_width, HasId, PaneId, Tab, TabId, Workspace, Workspaces};
 use crate::geometry::Rect;
-use oriel_core::view_mode::ViewMode;
+pub use oriel_core::session::TabKind;
+use oriel_core::{
+    session::{Session, TabRecord},
+    view_mode::ViewMode,
+};
 use std::{path::PathBuf, time::Duration};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TabKind {
-    Folder,
-    Home,
-    Bin,
-}
 
 /// Transfer/session input only; the live pane remains the owner of browse state.
 /// `header` / `path` / `view` / `icon_size` / `kind` describe the active pane
@@ -23,8 +20,26 @@ pub struct TabSnapshot {
     pub kind: TabKind,
     pub panes: Vec<super::transfer::PaneSnapshot>,
     pub shape: super::transfer::Shape,
+    pub(crate) session_id: Option<String>,
+    pub(crate) restore_folder: bool,
 }
 impl TabSnapshot {
+    pub(crate) fn from_record(record: &TabRecord) -> Self {
+        let mut snapshot = Self {
+            header: record.header.clone(),
+            path: record.path.clone(),
+            view: record.view,
+            icon_size: record.icon_size,
+            kind: record.kind,
+            panes: Vec::new(),
+            shape: super::transfer::Shape::Single,
+            session_id: Some(record.id.clone()),
+            restore_folder: record.kind == TabKind::Folder,
+        };
+        snapshot.panes.push(snapshot.active_pane());
+        snapshot
+    }
+
     /// The active pane's part (what a one-pane window / Ctrl+N uses).
     pub fn active_pane(&self) -> super::transfer::PaneSnapshot {
         super::transfer::PaneSnapshot {
@@ -38,8 +53,12 @@ impl TabSnapshot {
     /// Transfers the visible shape. A single tab's parked panes belong to
     /// the source tab's lifetime, including when a copy becomes a new window.
     pub fn capture(tab: &Tab, mut pane: impl FnMut(PaneId) -> Option<Self>) -> Option<Self> {
+        if let Workspace::Pending(record) = &tab.workspace {
+            return Some(Self::from_record(record));
+        }
         let active = tab.workspace.active();
         let mut snapshot = pane(active)?;
+        snapshot.session_id.clone_from(&tab.session_id);
         let active_pane = snapshot.active_pane();
         snapshot.panes = tab
             .workspace
@@ -57,7 +76,112 @@ impl TabSnapshot {
     }
 }
 
+impl Tab {
+    pub(crate) fn release_panes(&self, mut release: impl FnMut(PaneId) -> bool) -> usize {
+        self.all_panes()
+            .into_iter()
+            .filter(|id| release(*id))
+            .count()
+    }
+
+    pub(crate) fn session_record(
+        &self,
+        pane: impl FnOnce(PaneId) -> Option<TabSnapshot>,
+    ) -> Option<TabRecord> {
+        if let Workspace::Pending(record) = &self.workspace {
+            return Some(record.clone());
+        }
+        let snapshot = pane(self.workspace.active())?;
+        if matches!(snapshot.view, ViewMode::Settings | ViewMode::ActionLog) {
+            return None;
+        }
+        Some(TabRecord {
+            id: self.session_id.clone().unwrap_or_else(|| {
+                use std::{
+                    sync::OnceLock,
+                    time::{SystemTime, UNIX_EPOCH},
+                };
+                static RUN: OnceLock<String> = OnceLock::new();
+                let run = RUN.get_or_init(|| {
+                    format!(
+                        "{}-{}",
+                        std::process::id(),
+                        SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                    )
+                });
+                format!("{run}-{}", self.id.0)
+            }),
+            header: snapshot.header,
+            path: snapshot.path,
+            view: if snapshot.kind == TabKind::Folder {
+                snapshot.view
+            } else {
+                snapshot.kind.default_view()
+            },
+            icon_size: snapshot.icon_size,
+            kind: snapshot.kind,
+        })
+    }
+}
+
 impl<P: HasId> Workspaces<P> {
+    /// Install the cold-start tabs around the one already created pane.
+    pub(crate) fn install_session(&mut self, session: Session) {
+        self.swap_session(session, self.active_id());
+    }
+
+    pub(crate) fn replace_session(
+        &mut self,
+        mut session: Session,
+        build: impl FnOnce(&TabRecord) -> Option<P>,
+    ) -> Option<Vec<Tab>> {
+        session.active = session.active.min(session.tabs.len().saturating_sub(1));
+        let pane = build(session.tabs.get(session.active)?)?;
+        let id = self.insert(pane);
+        Some(self.swap_session(session, id))
+    }
+
+    fn swap_session(&mut self, session: Session, pane: PaneId) -> Vec<Tab> {
+        let mut tabs = Vec::with_capacity(session.tabs.len());
+        for (index, record) in session.tabs.into_iter().enumerate() {
+            let id = TabId(self.next_tab);
+            self.next_tab += 1;
+            let tab = if index == session.active {
+                let mut tab = Tab::new(id, Workspace::Single(pane));
+                tab.session_id = Some(record.id);
+                tab
+            } else {
+                Tab::new(id, Workspace::Pending(record))
+            };
+            tabs.push(tab);
+        }
+        self.active_tab = session.active;
+        std::mem::replace(&mut self.tabs, tabs)
+    }
+
+    pub(crate) fn materialize_tab(
+        &mut self,
+        index: usize,
+        build: impl FnOnce(&TabRecord) -> Option<P>,
+    ) -> bool {
+        let Some(Workspace::Pending(record)) = self.tabs.get(index).map(|tab| &tab.workspace)
+        else {
+            return false;
+        };
+        let Some(pane) = build(record) else {
+            return false;
+        };
+        let session_id = record.id.clone();
+        let id = self.insert(pane);
+        let tab = &mut self.tabs[index];
+        tab.workspace = Workspace::Single(id);
+        tab.session_id = Some(session_id);
+        true
+    }
+
     pub fn insert_tab(&mut self, index: usize, workspace: Workspace) -> TabId {
         let id = TabId(self.next_tab);
         self.next_tab += 1;
@@ -86,7 +210,12 @@ impl<P: HasId> Workspaces<P> {
         Some(tab)
     }
     pub fn activate_tab(&mut self, index: usize) -> bool {
-        if index >= self.tabs.len() || index == self.active_tab {
+        if index == self.active_tab
+            || self
+                .tabs
+                .get(index)
+                .is_none_or(|tab| matches!(tab.workspace, Workspace::Pending(_)))
+        {
             return false;
         }
         self.active_tab = index;

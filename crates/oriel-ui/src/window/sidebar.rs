@@ -148,6 +148,11 @@ impl App {
         self.g.dpi().max(96.0) / 96.0
     }
 
+    pub(super) fn workspace_anchor(&self) -> Option<[i32; 2]> {
+        let [left, _, _, bottom] = self.sidebar_layout().visible_rect(SideHit::Workspace)?;
+        Some([left, bottom].map(|dip| (dip * self.sidebar_scale()).round() as i32))
+    }
+
     pub(super) fn client_dimensions(&self) -> (i32, i32) {
         (self.geometry.width, self.geometry.height)
     }
@@ -206,7 +211,7 @@ impl App {
         if self.settings.can_save() {
             if let Err(e) = self
                 .store
-                .save_merged(&mut self.settings, &["placement", "lastFolder"])
+                .save_merged(&mut self.settings, super::session::WINDOW_PREFS_SKIP)
             {
                 error(&self.diag, &format!("sidebar settings: {e}"));
             }
@@ -260,7 +265,7 @@ impl App {
     }
 
     fn sidebar_click(&mut self, hit: SideHit, middle: bool) -> bool {
-        if !self.sidebar.visible || self.strip_blocked() || !hit.enabled() {
+        if !self.sidebar.visible || self.strip_blocked() {
             return false;
         }
         let target = match hit {
@@ -302,7 +307,10 @@ impl App {
                 tool::request_action_log(self.hwnd);
                 "log".into()
             }
-            SideHit::Workspace => return false,
+            SideHit::Workspace => {
+                super::workspaces::request(self.hwnd, super::workspaces::Entry::Sidebar);
+                "workspace".into()
+            }
         };
         record(&self.diag, "sidebar_click", &[("target", &target)]);
         !middle && matches!(hit, SideHit::Home | SideHit::Bin | SideHit::Drive(_))
@@ -408,8 +416,7 @@ impl App {
                 if splitter && !middle {
                     self.start_sidebar_resize(x);
                     effects.capture = true;
-                } else if let Some(hit) =
-                    hit.filter(|h| h.enabled() && (!middle || matches!(h, SideHit::Drive(_))))
+                } else if let Some(hit) = hit.filter(|h| !middle || matches!(h, SideHit::Drive(_)))
                 {
                     self.sidebar.press = Some(Press {
                         hit: Some(hit),
@@ -461,7 +468,7 @@ impl App {
             && self
                 .sidebar_layout()
                 .hit(point.x as f32 / scale, point.y as f32 / scale)
-                .is_some_and(SideHit::enabled))
+                .is_some())
         .then_some(IDC_HAND)
     }
 }

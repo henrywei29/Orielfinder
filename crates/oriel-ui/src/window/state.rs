@@ -59,6 +59,7 @@ macro_rules! pane_ctx {
             ui: &mut $a.ui,
             text: &mut $a.text,
             settings: &mut $a.settings,
+            store: Some(&$a.store),
             dirty: &mut $a.dirty,
             first_frame: $a.first_frame,
             gpu_finished: $a.gpu_finished,
@@ -71,6 +72,7 @@ macro_rules! pane_ctx {
 /// Where pane `id` is shown in a tab's workspace (`None` = not shown).
 pub(super) fn slot_in(workspace: &Workspace, id: PaneId) -> Option<Slot> {
     match workspace {
+        Workspace::Pending(_) => None,
         Workspace::Single(p) => (*p == id).then_some(Slot::Single),
         Workspace::Classic { left, right, .. } => {
             if *left == id {
@@ -191,6 +193,21 @@ impl App {
         result
     }
     pub(super) fn after_pane_call(&mut self) {
+        for (pane, reason) in std::mem::take(&mut self.win.services.session_fallbacks) {
+            if let Some(index) = self
+                .win
+                .panes
+                .tabs
+                .iter()
+                .position(|tab| tab.all_panes().contains(&pane))
+            {
+                record(
+                    &self.diag,
+                    "session_tab_fallback",
+                    &[("index", &index.to_string()), ("reason", reason)],
+                );
+            }
+        }
         self.deliver_outbox();
         self.deliver_tab_requests();
         self.deliver_bin_changed();

@@ -43,7 +43,7 @@ impl Shape {
     /// The shape of a live workspace (pane ids dropped, order kept).
     pub fn of(workspace: &Workspace) -> Shape {
         match workspace {
-            Workspace::Single(_) => Shape::Single,
+            Workspace::Pending(_) | Workspace::Single(_) => Shape::Single,
             Workspace::Classic { ratio, active, .. } => Shape::Classic {
                 ratio: *ratio,
                 active: *active,
@@ -248,6 +248,8 @@ mod tests {
             kind: TabKind::Folder,
             panes: vec![],
             shape: Shape::Single,
+            session_id: None,
+            restore_folder: false,
         }
     }
 

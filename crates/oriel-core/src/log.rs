@@ -140,6 +140,12 @@ pub fn install_global(logger: &Logger) {
     let _ = GLOBAL.set(logger.clone());
 }
 
+pub(crate) fn warn(message: &str) {
+    if let Some(log) = GLOBAL.get() {
+        let _ = log.clone().warn(message);
+    }
+}
+
 /// Crash reporting never blocks on a mutex held by the faulting thread.
 pub fn fatal(message: &str) {
     if let Some(log) = GLOBAL.get() {

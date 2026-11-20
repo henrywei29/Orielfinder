@@ -34,7 +34,10 @@ impl App {
             return;
         }
         settings.set_number(key, value);
-        if let Err(e) = self.store.save_merged(&mut settings, &[]) {
+        if let Err(e) = self
+            .store
+            .save_merged(&mut settings, session::WINDOW_PREFS_SKIP)
+        {
             error(&self.diag, &format!("workspace setting {key}: {e}"));
         }
     }

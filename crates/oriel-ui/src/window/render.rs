@@ -242,6 +242,7 @@ impl App {
                     self.first_gpu_frame = true;
                     record(&self.diag, "first_gpu_frame", &[]);
                 }
+                self.finish_lazy_frame(active_id, list_drawable);
                 self.list_frame_finished(
                     list_drawable,
                     crate::details::bench::Sample {

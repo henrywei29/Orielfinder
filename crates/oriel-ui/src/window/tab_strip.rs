@@ -79,11 +79,29 @@ impl App {
         self.tabs
             .text
             .retain(|t| self.win.panes.tabs.iter().any(|tab| tab.id == t.id));
+        let viewport = self.tabs.layout.tab_viewport();
         for (index, tab) in self.win.panes.tabs.iter().enumerate() {
-            let Some(pane) = self.win.panes.get(tab.workspace.active()) else {
+            if let Some(t) = self.tabs.text.iter_mut().find(|t| t.id == tab.id) {
+                t.index = index;
+            }
+            let shift = self
+                .tabs
+                .drag
+                .ghost
+                .filter(|ghost| index >= ghost.index)
+                .map_or(0.0, |ghost| ghost.width);
+            if self
+                .tabs
+                .layout
+                .tabs
+                .get(index)
+                .is_none_or(|rect| rect[2] + shift <= viewport[0] || rect[0] + shift >= viewport[2])
+            {
+                continue;
+            }
+            let Some(snapshot) = self.tab_snapshot_at(index) else {
                 continue;
             };
-            let snapshot = pane.tab_snapshot();
             let marker = match tab.workspace {
                 crate::workspace::Workspace::Classic { .. } => Some(TabMarker::Classic),
                 crate::workspace::Workspace::Multi { .. } => Some(TabMarker::Multi),
@@ -98,9 +116,6 @@ impl App {
             {
                 self.tabs.tooltip = None;
                 platform::set_timer(self.hwnd, TIMER_TOOLTIP, 600);
-            }
-            if let Some(t) = self.tabs.text.iter_mut().find(|t| t.id == tab.id) {
-                t.index = index;
             }
             if self.tabs.text.iter().any(|t| {
                 t.id == tab.id && t.snapshot == snapshot && t.width == width && t.marker == marker
@@ -139,7 +154,8 @@ pub(super) fn draw_tab_strip(
 ) {
     let l = &tabs.layout;
     frame.line([l.viewport[0], 39.5], [l.viewport[2], 39.5], theme::BORDER);
-    frame.clip(l.tab_viewport());
+    let viewport = l.tab_viewport();
+    frame.clip(viewport);
     // Dock ghost (02 §3.8 step 8): neighbours from the insert index make room.
     let ghost = tabs.drag.ghost;
     if let Some(g) = ghost {
@@ -155,6 +171,9 @@ pub(super) fn draw_tab_strip(
     for (i, r) in l.tabs.iter().copied().enumerate() {
         let dx = shift(i);
         let r = [r[0] + dx, r[1], r[2] + dx, r[3]];
+        if r[2] <= viewport[0] || r[0] >= viewport[2] {
+            continue;
+        }
         let active = i == active_index;
         let hot = tabs.hover.and_then(StripHit::index) == Some(i);
         let pressed = tabs.press.and_then(StripHit::index) == Some(i);
@@ -348,9 +367,8 @@ impl App {
         }
         let header = hit
             .index()
-            .and_then(|i| self.win.panes.tabs.get(i))
-            .and_then(|t| self.win.panes.get(t.workspace.active()))
-            .map(|p| p.tab_snapshot().header)
+            .and_then(|i| self.tab_snapshot_at(i))
+            .map(|tab| tab.header)
             .unwrap_or_else(|| browse::strings().new_tab().into());
         if let Some(engine) = &self.text {
             self.tabs.tooltip = engine
@@ -634,7 +652,6 @@ fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usiz
                 0 | 1 => count > 1,
                 2 => index + 1 < count,
                 3 => count > 1,
-                5 => false,
                 _ => true,
             };
             let flags = MF_STRING | if enabled { MF_ENABLED } else { MF_GRAYED };
@@ -654,6 +671,10 @@ fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usiz
         let _ = DestroyMenu(menu);
         cmd
     };
+    if command == 6 {
+        super::workspaces::request(hwnd, super::workspaces::Entry::Save);
+        return;
+    }
     with_app(|a| {
         let Some(index) = a.win.panes.tab_index(id) else {
             return;
@@ -676,6 +697,20 @@ fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usiz
 pub(super) fn key(hwnd: HWND, chord: KeyChord) -> bool {
     if chord.alt {
         return false;
+    }
+    if chord.ctrl && chord.shift {
+        use super::workspaces::Entry;
+        let entry = match chord.vk {
+            0x53 => Some(Entry::Save),
+            0x57 => Some(Entry::Keyboard),
+            _ => None,
+        };
+        if let Some(entry) = entry {
+            if let Some(owner) = with_app(|a| a.hwnd) {
+                super::workspaces::request(owner, entry);
+            }
+            return true;
+        }
     }
     // Esc during a tab drag cancels it (the tab returns to its old index).
     if chord.vk == 0x1b

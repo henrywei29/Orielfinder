@@ -24,6 +24,7 @@ pub fn toggle(tab: &Tab, in_bin: bool) -> Toggle {
         return Toggle::Refused;
     }
     match tab.workspace {
+        Workspace::Pending(_) => Toggle::Refused,
         Workspace::Multi { .. } => Toggle::Leave,
         Workspace::Single(_) if tab.parked_multi.is_some() => Toggle::Restore,
         Workspace::Single(_) => Toggle::Enter {
@@ -65,7 +66,7 @@ pub fn enter(tab: &mut Tab, layout: Layout, arrangement: Arrangement, right: Pan
     let (left, active) = match tab.workspace {
         Workspace::Single(left) => (left, right),
         Workspace::Classic { left, .. } => (left, tab.workspace.active()),
-        Workspace::Multi { .. } => return,
+        Workspace::Pending(_) | Workspace::Multi { .. } => return,
     };
     tab.parked = None;
     tab.workspace = pair(left, right, active, layout, arrangement);

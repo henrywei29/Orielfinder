@@ -1042,7 +1042,10 @@ impl Pane<'_> {
             (!v.is_empty() && v.iter().all(|p| safe(&p.to_string_lossy()))).then_some(v)
         };
         let (verb, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
-        if matches!(verb, "side" | "bar" | "logwin" | "split" | "multi") {
+        if matches!(
+            verb,
+            "side" | "bar" | "logwin" | "split" | "multi" | "session" | "recent" | "ws"
+        ) {
             self.w
                 .tab_requests
                 .push(crate::window::tabs::TabRequest::Test(step));

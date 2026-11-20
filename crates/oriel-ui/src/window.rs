@@ -33,6 +33,7 @@ mod recycle;
 pub(crate) mod registry;
 mod rename;
 mod render;
+mod session;
 mod sidebar;
 mod split;
 mod startup;
@@ -41,6 +42,7 @@ mod tab_strip;
 pub(crate) mod tabs;
 mod tear;
 pub(crate) mod tool;
+mod workspaces;
 pub(crate) use platform::{close_pane, invalidate_pane};
 use state::WindowState;
 pub(crate) mod edit;
@@ -228,50 +230,11 @@ fn save_placement(hwnd: HWND) {
             Ok(p) => Some(p),
             Err(e) => {
                 with_app(|a| error(&a.diag, &format!("capture placement: {e}")));
-                return;
+                None
             }
         }
     };
-    with_app(|a| {
-        if let Some(kind) = a.tool {
-            if let Some(placement) = current {
-                // A fresh snapshot has no other changes to merge from this window.
-                let mut settings = a.store.snapshot();
-                settings.set_placement_at(kind.placement_key(), placement);
-                if let Err(e) = a.store.save_merged(
-                    &mut settings,
-                    &["placement", "lastFolder", "TabsJson", "ActiveTabIndex"],
-                ) {
-                    error(&a.diag, &format!("tool placement save: {e}"));
-                }
-            }
-            return;
-        }
-        a.store_browse_settings();
-        let placement = a
-            .fullscreen
-            .placement_for_save(current)
-            .filter(|_| a.primary);
-        let skip: &[&str] = if let Some(p) = placement {
-            a.settings.set_placement(p);
-            &[]
-        } else if a.primary {
-            &["placement"]
-        } else {
-            &["placement", "lastFolder", "RightPanePath"]
-        };
-        match a.store.save_merged(&mut a.settings, skip) {
-            Ok(()) => record(
-                &a.diag,
-                "settings_saved",
-                &[(
-                    "placement",
-                    if placement.is_some() { "true" } else { "false" },
-                )],
-            ),
-            Err(e) => error(&a.diag, &format!("settings save: {e}")),
-        }
-    });
+    with_app(|a| a.merge_window_settings(current));
 }
 
 fn paint_caption(
@@ -526,7 +489,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
     }
+    #[cfg(not(feature = "release"))]
+    if msg == WM_MENUCHAR {
+        if let Some(result) = workspaces::menu_char(wp, lp) {
+            return result;
+        }
+    }
     match msg {
+        workspaces::WM_WORKSPACES => {
+            workspaces::handle(hwnd, wp);
+            return LRESULT(0);
+        }
         tool::WM_OPEN_ACTION_LOG => {
             if with_app(|a| a.tool.is_none() && !a.closing).unwrap_or(false) {
                 hub::open_tool(registry::ToolKind::ActionLog, hwnd);
@@ -783,7 +756,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         #[cfg(not(feature = "release"))]
         WM_TIMER if wp.0 == crate::pane::ops::TIMER_TEST_OPS => {
+            if workspaces::modal_open() {
+                return LRESULT(0);
+            }
             with_app(|a| a.with_pane(|p, ctx| p.test_ops_tick(ctx)));
+            workspaces::run_pending_test(hwnd);
             command_bar::run_pending_test(hwnd);
             multi::run_pending_test(hwnd);
             return LRESULT(0);

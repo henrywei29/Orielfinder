@@ -1,0 +1,404 @@
+use oriel_core::{
+    cli::Cli,
+    launch::Launch,
+    named_workspaces::{NamedWorkspaceStore, RenameResult},
+    session::{startup, EmptyReason, Session, Startup, TabKind, TabRecord},
+    settings::{Settings, SettingsStore},
+    view_mode::ViewMode,
+};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn fixture() -> PathBuf {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../build/m59a/tests")
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn tab(kind: TabKind, view: ViewMode, size: u32) -> TabRecord {
+    TabRecord {
+        id: "tab-a".into(),
+        header: "测试".into(),
+        path: (kind == TabKind::Folder).then(|| r"D:\fixture\folder".into()),
+        view,
+        icon_size: size,
+        kind,
+    }
+}
+
+#[test]
+fn records_keep_kind_and_pixel_size_and_reject_tool_views() {
+    for view in ViewMode::ALL {
+        for size in [16, 48, 96, 256] {
+            let kind = match view {
+                ViewMode::Home => TabKind::Home,
+                ViewMode::RecycleBin => TabKind::Bin,
+                _ => TabKind::Folder,
+            };
+            let record = tab(kind, view, size);
+            let expected = (!matches!(view, ViewMode::Settings | ViewMode::ActionLog))
+                .then_some(record.clone());
+            assert_eq!(TabRecord::parse(&record.to_json()), expected);
+        }
+    }
+    let legacy = TabRecord::parse(&json!({"id":"1","path":"D:\\work","viewMode":999})).unwrap();
+    assert_eq!(
+        (legacy.kind, legacy.view, legacy.icon_size),
+        (TabKind::Folder, ViewMode::MillerColumns, 48)
+    );
+    assert_eq!(
+        TabRecord::parse(&json!({"path":null,"viewMode":"bad"}))
+            .unwrap()
+            .view,
+        ViewMode::Home
+    );
+    assert_eq!(
+        TabRecord::parse(&json!({"kind":"bin","viewMode":1}))
+            .unwrap()
+            .view,
+        ViewMode::RecycleBin
+    );
+    assert!(TabRecord::parse(&json!({"kind":"folder","path":""})).is_none());
+}
+
+#[test]
+fn startup_respects_precedence_and_falls_back_from_unusable_sessions() {
+    let mut settings = Settings::default();
+    let cli = Cli::default();
+    assert_eq!(
+        startup(&settings, &cli, false),
+        Startup::Fallback(EmptyReason::Missing)
+    );
+    for (json, reason) in [
+        (json!([]), EmptyReason::Empty),
+        (json!("["), EmptyReason::Corrupt),
+        (json!([{"kind":"folder","path":""}]), EmptyReason::Empty),
+    ] {
+        settings.set_json("TabsJson", json);
+        assert_eq!(startup(&settings, &cli, false), Startup::Fallback(reason));
+    }
+    let mut session = Session {
+        tabs: vec![
+            tab(TabKind::Home, ViewMode::Home, 48),
+            tab(TabKind::Bin, ViewMode::RecycleBin, 96),
+        ],
+        active: 1,
+    };
+    session.write(&mut settings);
+    assert!(settings.json("TabsJson").unwrap().is_array());
+    settings.set_number("ActiveTabIndex", 99.0);
+    settings.set_number("Tab1StartupBehavior", 1.5);
+    assert_eq!(
+        startup(&settings, &cli, false),
+        Startup::Restore(session.clone())
+    );
+    settings.set_number("ActiveTabIndex", -1.0);
+    session.active = 0;
+    assert_eq!(startup(&settings, &cli, false), Startup::Restore(session));
+    let instrumentation = Cli {
+        exit_after_first_frame: true,
+        exit_after_ms: Some(100),
+        out: Some("out".into()),
+        ..Cli::default()
+    };
+    assert!(matches!(
+        startup(&settings, &instrumentation, false),
+        Startup::Restore(_)
+    ));
+    settings.set_number("Tab1StartupBehavior", 0.0);
+    assert_eq!(
+        startup(&settings, &cli, false),
+        Startup::Home { behaviour: 0 }
+    );
+    settings.set_number("Tab1StartupBehavior", 2.0);
+    assert_eq!(
+        startup(&settings, &cli, false),
+        Startup::Home { behaviour: 2 }
+    );
+    settings.set_string("Tab1StartupPath", r"\\unreachable\share\folder");
+    assert_eq!(
+        startup(&settings, &cli, false),
+        Startup::Path {
+            path: r"\\unreachable\share\folder".into(),
+            view: ViewMode::MillerColumns
+        }
+    );
+    settings.set_number("Tab1StartupViewMode", 8.0);
+    assert!(matches!(
+        startup(&settings, &cli, false),
+        Startup::Path {
+            view: ViewMode::List,
+            ..
+        }
+    ));
+    for cli in [
+        Cli {
+            launch: Launch::Missing("missing".into()),
+            ..Cli::default()
+        },
+        Cli {
+            launch: Launch::Home,
+            ..Cli::default()
+        },
+        Cli {
+            select_name: Some("file".into()),
+            ..Cli::default()
+        },
+        Cli {
+            scroll_bench: true,
+            ..Cli::default()
+        },
+        Cli {
+            nav_bench: vec!["bench".into()],
+            ..Cli::default()
+        },
+        Cli {
+            thumb_bench_ui: Some("bench".into()),
+            ..Cli::default()
+        },
+    ] {
+        assert_eq!(startup(&settings, &cli, false), Startup::Explicit);
+    }
+    assert_eq!(startup(&settings, &cli, true), Startup::Explicit);
+}
+
+#[test]
+fn recent_folders_merge_across_windows_and_notify_only_on_change() {
+    let store = SettingsStore::new(&Settings::default(), fixture().join("settings.json"));
+    let changes = store.subscribe_recent_folders();
+    for path in [
+        r"D:\",
+        "PC",
+        "xy",
+        "::home::",
+        "shell:RecycleBinFolder",
+        r"\\server\share\",
+    ] {
+        assert_eq!(store.note_recent_folder(Path::new(path)), None);
+    }
+    assert!(changes.try_recv().is_err());
+    for path in [r"D:\One", r"D:\Two", r"d:\ONE"] {
+        store.note_recent_folder(Path::new(path)).unwrap();
+    }
+    assert_eq!(
+        store.recent_folders(),
+        [PathBuf::from(r"d:\ONE"), PathBuf::from(r"D:\Two")]
+    );
+    changes.try_recv().unwrap();
+    assert_eq!(store.recent_folders_generation(), 3);
+    assert_eq!(store.note_recent_folder(Path::new(r"d:\ONE")), None);
+    std::thread::scope(|scope| {
+        for window in 0..2 {
+            let store = store.clone();
+            scope.spawn(move || {
+                for index in 0..9 {
+                    store.note_recent_folder(Path::new(&format!(r"D:\{window}\{index}")));
+                }
+            });
+        }
+    });
+    assert_eq!(store.recent_folders().len(), 20);
+    for window in 0..2 {
+        for index in 0..9 {
+            assert!(store
+                .recent_folders()
+                .contains(&PathBuf::from(format!(r"D:\{window}\{index}"))));
+        }
+    }
+    store.note_recent_folder(Path::new(r"D:\Newest")).unwrap();
+    let mut stale = store.snapshot();
+    stale.set_json("RecentFoldersJson", json!(["D:\\stale"]));
+    store
+        .save_merged(&mut stale, &["RecentFoldersJson"])
+        .unwrap();
+    let (saved, _) = Settings::load(store.path()).unwrap();
+    let array = saved.json("RecentFoldersJson").unwrap().as_array().unwrap();
+    assert_eq!(array.len(), 20);
+    assert_eq!(array[0], "D:\\Newest");
+    assert!(!array.contains(&json!("D:\\Two")));
+}
+
+#[test]
+fn named_workspace_store_round_trips_and_preserves_identity_on_overwrite() {
+    let dir = fixture();
+    let legacy = dir.join("workspaces.json");
+    fs::write(&legacy, b"legacy fixture").unwrap();
+    let store = NamedWorkspaceStore::new(&dir);
+    let session = Session {
+        tabs: vec![tab(TabKind::Folder, ViewMode::Details, 96)],
+        active: 0,
+    };
+    let first = store.save("Alpha", session.clone()).unwrap().unwrap();
+    let beta = store.save("Beta", session.clone()).unwrap().unwrap();
+    let overwrite = store.save("ALPHA", session).unwrap().unwrap();
+    assert_eq!(
+        (overwrite.id.as_str(), overwrite.created_at.as_str()),
+        (first.id.as_str(), first.created_at.as_str())
+    );
+    assert_eq!(store.find("alpha").unwrap().name, "ALPHA");
+    assert_eq!(store.list()[0].id, first.id);
+    assert_eq!(
+        store.rename(&first.id, "beta").unwrap(),
+        RenameResult::Conflict
+    );
+    assert_eq!(
+        store.rename(&first.id, "  ").unwrap(),
+        RenameResult::Ignored
+    );
+    assert_eq!(
+        store.rename(&first.id, "Gamma").unwrap(),
+        RenameResult::Renamed
+    );
+    assert_eq!(
+        store.rename(&first.id, " Gamma ").unwrap(),
+        RenameResult::Ignored
+    );
+    assert!(store.touch(&beta.id).unwrap());
+    assert_eq!(store.list()[0].id, beta.id);
+    assert!(store.delete(&beta.id).unwrap());
+    let text = fs::read_to_string(dir.join("named-workspaces.json")).unwrap();
+    assert!(text.starts_with("[\n  {"));
+    let value: Value = serde_json::from_str(&text).unwrap();
+    let item = value[0].as_object().unwrap();
+    for key in [
+        "id",
+        "name",
+        "tabs",
+        "activeTabIndex",
+        "createdAt",
+        "lastUsedAt",
+    ] {
+        assert!(item.contains_key(key));
+    }
+    assert_eq!(item.len(), 6);
+    assert!(item["createdAt"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(item["tabs"][0]["iconSize"], 96);
+    assert!(!dir.join("named-workspaces.json.tmp").exists());
+    assert_eq!(
+        NamedWorkspaceStore::new(&dir).find("Gamma").unwrap().id,
+        first.id
+    );
+    assert_eq!(fs::read(legacy).unwrap(), b"legacy fixture");
+}
+
+#[test]
+fn workspace_with_no_valid_tabs_does_not_hide_healthy_entries() {
+    let dir = fixture();
+    let store = NamedWorkspaceStore::new(&dir);
+    store
+        .save(
+            "Healthy",
+            Session {
+                tabs: vec![tab(TabKind::Folder, ViewMode::List, 96)],
+                active: 0,
+            },
+        )
+        .unwrap();
+    let file = dir.join("named-workspaces.json");
+    let mut entries: Vec<Value> = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    entries.push(json!({
+        "id": "empty", "name": "Empty", "activeTabIndex": 2,
+        "createdAt": "2026-01-01T00:00:00.000Z", "lastUsedAt": "2026-01-01T00:00:00.000Z",
+        "tabs": [{"kind": "folder", "path": ""}]
+    }));
+    fs::write(&file, serde_json::to_vec(&entries).unwrap()).unwrap();
+    let store = NamedWorkspaceStore::new(&dir);
+    assert_eq!(store.find("Healthy").unwrap().session.tabs[0].icon_size, 96);
+    assert!(store.find("Empty").unwrap().session.tabs.is_empty());
+    assert!(file.exists());
+}
+
+#[test]
+fn workspace_overwrite_requires_confirmation_for_the_current_identity() {
+    use oriel_core::named_workspaces::SaveResult;
+    let dir = fixture();
+    let store = NamedWorkspaceStore::new(&dir);
+    let session = Session {
+        tabs: vec![tab(TabKind::Home, ViewMode::Home, 48)],
+        active: 0,
+    };
+    assert_eq!(
+        store.save_confirmed("  ", &session, None).unwrap(),
+        SaveResult::Empty
+    );
+    let first = store.save("Alpha", session.clone()).unwrap().unwrap();
+    assert_eq!(
+        store.save_confirmed("ALPHA", &session, None).unwrap(),
+        SaveResult::Confirm(first.clone())
+    );
+    assert_eq!(store.find("Alpha").unwrap(), first);
+    let SaveResult::Saved {
+        entry,
+        overwrite: true,
+    } = store
+        .save_confirmed("ALPHA", &session, Some(&first.id))
+        .unwrap()
+    else {
+        panic!("confirmed overwrite was refused");
+    };
+    assert_eq!(
+        (entry.name.as_str(), &entry.id, &entry.created_at),
+        ("ALPHA", &first.id, &first.created_at)
+    );
+    store.delete(&first.id).unwrap();
+    assert_eq!(
+        store
+            .save_confirmed("ALPHA", &session, Some(&first.id))
+            .unwrap(),
+        SaveResult::Missing
+    );
+    assert!(store.find("ALPHA").is_none());
+    let replacement = store.save("Alpha", session.clone()).unwrap().unwrap();
+    assert_eq!(
+        store
+            .save_confirmed("ALPHA", &session, Some(&first.id))
+            .unwrap(),
+        SaveResult::Confirm(replacement)
+    );
+}
+
+#[test]
+fn bad_named_workspace_file_is_preserved_and_saving_recovers() {
+    let dir = fixture();
+    fs::write(dir.join("named-workspaces.json"), b"{broken").unwrap();
+    let store = NamedWorkspaceStore::new(&dir);
+    assert!(
+        dir.join("named-workspaces.json").exists(),
+        "construction is lazy"
+    );
+    assert!(store.list().is_empty());
+    let backup = fs::read_dir(&dir)
+        .unwrap()
+        .map(|item| item.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("named-workspaces.json.bad-")
+        })
+        .unwrap();
+    assert_eq!(fs::read(backup).unwrap(), b"{broken");
+    assert!(store
+        .save(
+            "Recovered",
+            Session {
+                tabs: vec![tab(TabKind::Home, ViewMode::Home, 48)],
+                active: 0
+            }
+        )
+        .unwrap()
+        .is_some());
+}

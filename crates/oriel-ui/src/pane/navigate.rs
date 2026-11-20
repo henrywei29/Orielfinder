@@ -229,6 +229,7 @@ impl Pane<'_> {
         }
         self.start_loading(ctx);
         self.s.load.fallback = None;
+        let restoring = self.s.session_load.take() == Some(0);
         let options = LoadOptions {
             show_hidden: true,
             sort: self.s.model.order,
@@ -241,6 +242,7 @@ impl Pane<'_> {
         {
             Ok(ticket) => {
                 self.s.load.generation = ticket.generation;
+                self.s.session_load = restoring.then_some(ticket.generation);
                 record(
                     ctx.diag,
                     "folder_load_requested",
@@ -252,6 +254,7 @@ impl Pane<'_> {
             }
             Err(e) => {
                 self.s.load.generation = 0;
+                self.s.session_load = restoring.then_some(0);
                 self.accept_error(ctx, path, oriel_fs::FsError::from_win32(1, false));
                 error(ctx.diag, &format!("folder request: {e}"));
                 *ctx.dirty = true;
@@ -278,6 +281,15 @@ impl Pane<'_> {
         let Some(commit) = self.s.navigation.commit(path.clone()) else {
             return;
         };
+        self.s.session_load = None;
+        if self.s.location == special::Location::Folder {
+            if let Some(count) = ctx.store.and_then(|store| store.note_recent_folder(&path)) {
+                #[cfg(not(feature = "release"))]
+                record(ctx.diag, "recent_changed", &[("count", &count.to_string())]);
+                #[cfg(feature = "release")]
+                let _ = count;
+            }
+        }
         if self.s.address.pending_path.as_ref() == Some(&path) {
             self.s.address.pending_path = None;
         }
@@ -407,6 +419,17 @@ impl Pane<'_> {
         path: PathBuf,
         e: oriel_fs::FsError,
     ) {
+        let reason = match e.kind {
+            oriel_fs::ErrorKind::FolderNotFound => "missing",
+            oriel_fs::ErrorKind::AccessDenied => "access_denied",
+            oriel_fs::ErrorKind::NetworkPathNotFound | oriel_fs::ErrorKind::NetworkDisconnected => {
+                "unreachable"
+            }
+            _ => "load_failed",
+        };
+        if self.restore_home_if_needed(ctx, reason) {
+            return;
+        }
         if self.s.address.pending_path.as_ref() == Some(&path) {
             self.s.address.pending_path = None;
             self.s.navigation.fail();

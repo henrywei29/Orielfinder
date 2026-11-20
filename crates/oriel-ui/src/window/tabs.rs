@@ -69,6 +69,8 @@ pub(super) struct Controller {
     pub drag: super::tear::DragState,
     #[cfg(not(feature = "release"))]
     pub bench: Option<Bench>,
+    #[cfg(not(feature = "release"))]
+    pub workspace_test: Option<String>,
 }
 
 impl PaneState {
@@ -80,6 +82,9 @@ impl PaneState {
         }
     }
     pub(crate) fn tab_snapshot(&self) -> TabSnapshot {
+        if let Some(record) = &self.session_start {
+            return TabSnapshot::from_record(record);
+        }
         let kind = self.tab_kind();
         let path = (kind == TabKind::Folder)
             .then(|| self.navigation.current.to_string_lossy().into_owned());
@@ -109,6 +114,8 @@ impl PaneState {
             icon_size,
             kind,
             shape: Shape::Single,
+            session_id: None,
+            restore_folder: self.session_load.is_some(),
         }
     }
 }
@@ -247,6 +254,7 @@ impl App {
             .input
             .focus(&self.ui.tree, Some(self.ui.content), false);
         self.sync_service_owners();
+        self.start_materialized_tab();
         let ids = self.win.panes.visible();
         for id in ids {
             if let Some(pane) = self.win.panes.get_mut(id) {
@@ -278,6 +286,9 @@ impl App {
             return;
         }
         let start = Instant::now();
+        if !self.ensure_tab_pane(index) {
+            return;
+        }
         self.deactivate_tabs();
         self.win.panes.activate_tab(index);
         self.finish_tab_activation(focus);
@@ -290,7 +301,17 @@ impl App {
         path: Option<PathBuf>,
         view: Option<ViewMode>,
     ) -> Option<PaneState> {
-        let wake = browse::Wake::for_window(self.window_slot.clone());
+        Self::build_pane(&self.window_slot, &self.settings, &self.diag, path, view)
+    }
+
+    fn build_pane(
+        window: &Arc<AtomicIsize>,
+        settings: &Settings,
+        diag: &SharedDiagnostics,
+        path: Option<PathBuf>,
+        view: Option<ViewMode>,
+    ) -> Option<PaneState> {
+        let wake = browse::Wake::for_window(window.clone());
         let (tx, results) = mpsc::channel();
         let posted = wake.clone();
         let loader = match oriel_fs::FolderLoader::new(move |result| {
@@ -300,7 +321,7 @@ impl App {
         }) {
             Ok(loader) => loader,
             Err(e) => {
-                error(&self.diag, &format!("tab loader: {e}"));
+                error(diag, &format!("tab loader: {e}"));
                 return None;
             }
         };
@@ -313,12 +334,104 @@ impl App {
             initial_error: None,
             fallback: None,
         };
-        Some(startup::make_pane(
-            view,
+        Some(startup::make_pane(view, settings, load, window.clone()))
+    }
+
+    pub(super) fn ensure_tab_pane(&mut self, index: usize) -> bool {
+        match self.win.panes.tabs.get(index).map(|tab| &tab.workspace) {
+            None => return false,
+            Some(Workspace::Pending(_)) => {}
+            Some(_) => return true,
+        }
+        self.win.panes.materialize_tab(index, |record| {
+            Self::build_record_pane(&self.window_slot, &self.settings, &self.diag, record)
+        })
+    }
+
+    fn build_record_pane(
+        window: &Arc<AtomicIsize>,
+        settings: &Settings,
+        diag: &SharedDiagnostics,
+        record: &oriel_core::session::TabRecord,
+    ) -> Option<PaneState> {
+        let mut pane = Self::build_pane(
+            window,
+            settings,
+            diag,
+            record.path.as_deref().map(PathBuf::from),
+            record.view.is_folder_view().then_some(record.view),
+        )?;
+        pane.prefs.icon_size = icon_mode(record.icon_size);
+        pane.visible = false;
+        pane.session_start = Some(record.clone());
+        Some(pane)
+    }
+
+    pub(super) fn restore_session(
+        &mut self,
+        session: oriel_core::session::Session,
+    ) -> Option<usize> {
+        let active = session.active.min(session.tabs.len().saturating_sub(1));
+        let pane = Self::build_record_pane(
+            &self.window_slot,
             &self.settings,
-            load,
-            self.window_slot.clone(),
-        ))
+            &self.diag,
+            session.tabs.get(active)?,
+        )?;
+        self.deactivate_tabs();
+        let retired = self.win.panes.replace_session(session, |_| Some(pane))?;
+        let released = retired.iter().map(|tab| self.release_tab_panes(tab)).sum();
+        self.finish_tab_activation(true);
+        Some(released)
+    }
+
+    fn release_tab_panes(&mut self, tab: &crate::workspace::Tab) -> usize {
+        tab.release_panes(|id| {
+            self.on_pane(id, |pane, ctx| pane.shutdown_pane(ctx));
+            self.win.panes.remove(id).is_some()
+        })
+    }
+
+    pub(super) fn ensure_tab_after_removal(&mut self, index: usize) -> bool {
+        index != self.win.panes.active_tab
+            || self.ensure_tab_pane(if index + 1 < self.win.panes.tabs.len() {
+                index + 1
+            } else {
+                index - 1
+            })
+    }
+
+    fn start_materialized_tab(&mut self) {
+        let pane = self.win.active_mut();
+        let Some(record) = pane.session_start.take() else {
+            return;
+        };
+        pane.visible = true;
+        pane.lazy_started = Some(Instant::now());
+        if record.kind == TabKind::Folder {
+            pane.session_load = Some(0);
+        }
+        let id = pane.id;
+        self.start_pane(id, location_of(record.kind), record.path.map(PathBuf::from));
+    }
+
+    pub(super) fn finish_lazy_frame(&mut self, id: PaneId, drawable: bool) {
+        if drawable {
+            let index = self.win.panes.active_tab;
+            if let Some(start) = self
+                .win
+                .panes
+                .get_mut(id)
+                .and_then(|pane| pane.lazy_started.take())
+            {
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                record(
+                    &self.diag,
+                    "tab_lazy_loaded",
+                    &[("index", &index.to_string()), ("ms", &format!("{ms:.3}"))],
+                );
+            }
+        }
     }
     /// First navigation of a pane that was just placed in the active tab.
     pub(super) fn start_pane(&mut self, id: PaneId, location: Location, path: Option<PathBuf>) {
@@ -375,6 +488,17 @@ impl App {
             self.win.panes.get(id).map(PaneState::tab_snapshot)
         })
     }
+
+    pub(super) fn tab_snapshot_at(&self, index: usize) -> Option<TabSnapshot> {
+        let tab = self.win.panes.tabs.get(index)?;
+        if let Workspace::Pending(record) = &tab.workspace {
+            return Some(TabSnapshot::from_record(record));
+        }
+        self.win
+            .panes
+            .get(tab.workspace.active())
+            .map(PaneState::tab_snapshot)
+    }
     /// Builds a transferred tab at `index` and activates it (dock target / a
     /// tear-off window). Home stays Home, bin -> bin.
     pub(super) fn insert_snapshot_tab(&mut self, snapshot: &TabSnapshot, index: usize) -> bool {
@@ -407,8 +531,11 @@ impl App {
         let tab = self.win.panes.insert_tab(index, workspace);
         if let Some(i) = self.win.panes.tab_index(tab) {
             self.win.panes.activate_tab(i);
+            self.win.panes.tabs[i]
+                .session_id
+                .clone_from(&snapshot.session_id);
         }
-        for (id, p) in ids.iter().zip(&panes) {
+        for (index, (id, p)) in ids.iter().zip(&panes).enumerate() {
             let (location, path) = match p.kind {
                 TabKind::Folder => match &p.path {
                     Some(path) => (Location::Folder, Some(PathBuf::from(path))),
@@ -417,6 +544,11 @@ impl App {
                 TabKind::Bin => (Location::RecycleBin, None),
                 TabKind::Home => (Location::Home, None),
             };
+            if index == shape.active_index() && snapshot.restore_folder {
+                if let Some(pane) = self.win.panes.get_mut(*id) {
+                    pane.session_load = Some(0);
+                }
+            }
             self.start_pane(*id, location, path);
         }
         let multi = matches!(shape, Shape::Multi { .. });
@@ -556,17 +688,15 @@ impl App {
             return;
         }
         let was_active = index == self.win.panes.active_tab;
+        if !self.ensure_tab_after_removal(index) {
+            return;
+        }
         if was_active {
             self.deactivate_tabs();
         }
-        if let Some(tab) = self.win.panes.tabs.get(index) {
-            // Every pane of the tab, a parked classic right pane too (M5.7).
-            for id in tab.all_panes() {
-                self.on_pane(id, |p, ctx| p.shutdown_pane(ctx));
-                self.win.panes.remove(id);
-            }
+        if let Some(tab) = self.win.panes.remove_tab(index) {
+            self.release_tab_panes(&tab);
         }
-        self.win.panes.remove_tab(index);
         self.cancel_tab_hover();
         if was_active {
             self.finish_tab_activation(true);
@@ -611,6 +741,10 @@ impl App {
             }
             TabRequest::CloseOthers(index) => {
                 if let Some(id) = self.win.panes.tabs.get(index).map(|t| t.id) {
+                    self.switch_tab(index, true);
+                    if self.win.panes.active_tab != index {
+                        return;
+                    }
                     for i in close_others(index, self.win.panes.tabs.len()).indices {
                         self.close_tab(i);
                     }
@@ -620,6 +754,12 @@ impl App {
                 }
             }
             TabRequest::CloseRight(index) => {
+                if self.win.panes.active_tab > index {
+                    self.switch_tab(index, true);
+                    if self.win.panes.active_tab != index {
+                        return;
+                    }
+                }
                 for i in
                     close_right(index, self.win.panes.active_tab, self.win.panes.tabs.len()).indices
                 {
@@ -627,21 +767,14 @@ impl App {
                 }
             }
             TabRequest::Duplicate(index) => {
-                if let Some(snapshot) = self
-                    .win
-                    .panes
-                    .tabs
-                    .get(index)
-                    .and_then(|t| self.win.panes.get(t.workspace.active()))
-                    .map(PaneState::tab_snapshot)
-                {
-                    let loc = match snapshot.kind {
-                        TabKind::Home => Location::Home,
-                        TabKind::Bin => Location::RecycleBin,
-                        _ => Location::Folder,
-                    };
+                if let Some(mut snapshot) = self.tab_snapshot_at(index) {
+                    if snapshot.session_id.is_some() || snapshot.restore_folder {
+                        snapshot.session_id = None;
+                        self.insert_snapshot_tab(&snapshot, index + 1);
+                        return;
+                    }
                     self.new_tab(
-                        loc,
+                        location_of(snapshot.kind),
                         snapshot.path.map(PathBuf::from),
                         Some(snapshot.view),
                         index + 1,
@@ -664,7 +797,12 @@ impl App {
             }
             #[cfg(not(feature = "release"))]
             TabRequest::Test(step) => {
-                if let Some(step) = step.strip_prefix("side:") {
+                if self.test_session_step(&step) {
+                    return;
+                }
+                if let Some(step) = step.strip_prefix("ws:") {
+                    self.tabs.workspace_test = Some(step.to_owned());
+                } else if let Some(step) = step.strip_prefix("side:") {
                     self.test_sidebar_step(step);
                 } else if let Some(step) = step.strip_prefix("split:") {
                     if step.starts_with("click-path:") {
@@ -705,7 +843,15 @@ impl App {
     pub(super) fn shutdown_panes(&mut self) {
         self.cancel_tab_hover();
         let active = self.win.panes.active_id();
-        for id in self.win.panes.ids() {
+        let ids: Vec<_> = self
+            .win
+            .panes
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.all_panes())
+            .chain(self.tabs.drag.detached_panes())
+            .collect();
+        for id in ids {
             if id == active {
                 self.on_pane(id, |p, ctx| p.shutdown(ctx));
             } else {
@@ -751,6 +897,14 @@ impl App {
         }
         #[cfg(not(feature = "release"))]
         self.tab_bench_frame();
+    }
+}
+
+fn location_of(kind: TabKind) -> Location {
+    match kind {
+        TabKind::Home => Location::Home,
+        TabKind::Bin => Location::RecycleBin,
+        TabKind::Folder => Location::Folder,
     }
 }
 
@@ -803,8 +957,8 @@ impl App {
             .panes
             .tabs
             .iter()
-            .filter_map(|t| self.win.panes.get(t.workspace.active()))
-            .map(|p| p.tab_snapshot().header)
+            .enumerate()
+            .filter_map(|(index, _)| self.tab_snapshot_at(index).map(|tab| tab.header))
             .collect::<Vec<_>>()
             .join("|");
         record(
@@ -826,7 +980,7 @@ impl App {
             "closeat" => i
                 .and_then(|i| self.win.panes.tabs.get(i))
                 .map(|t| TabRequest::Close(Some(t.id))),
-            "switch" => i.map(TabRequest::Activate),
+            "switch" | "activate" => i.map(TabRequest::Activate),
             "next" => Some(TabRequest::Cycle(false)),
             "prev" => Some(TabRequest::Cycle(true)),
             "dup" => i.map(TabRequest::Duplicate),
@@ -980,5 +1134,26 @@ mod tests {
         assert!(b.model.selection.selected.is_empty());
         assert_eq!(a.views.mode, ViewMode::List);
         assert_eq!(b.load.generation, 0);
+    }
+
+    #[test]
+    fn only_the_initial_restored_folder_generation_falls_back_to_home() {
+        let mut pane = pane(r"D:\missing\folder");
+        pane.load.generation = 7;
+        assert_eq!(pane.take_session_failure(), None);
+        pane.session_load = Some(6);
+        assert_eq!(pane.take_session_failure(), None);
+        assert_eq!(pane.load.generation, 7);
+
+        pane.session_load = Some(7);
+        pane.navigation.request(
+            pane.load.path.clone(),
+            crate::pane::navigation::NavigationKind::Refresh,
+            None,
+        );
+        assert_eq!(pane.take_session_failure(), Some(Location::Home));
+        assert!(pane.navigation.loading.is_none());
+        assert_eq!(pane.load.generation, 0);
+        assert_eq!(pane.take_session_failure(), None);
     }
 }

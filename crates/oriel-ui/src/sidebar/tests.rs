@@ -71,8 +71,6 @@ fn fixed_bars_and_groups_hit_only_when_shown() {
     assert_eq!(open.hit(10.0, 150.0), Some(Bin));
     assert_eq!(open.hit(10.0, 212.0), Some(Log));
     assert_eq!(open.hit(42.0, 212.0), Some(Workspace));
-    assert!(!Workspace.enabled());
-    assert!(Log.enabled());
 
     let closed = SidebarLayout::compute(200.0, 240.0, 0.0, false, ALL, 2);
     assert_eq!(closed.hit(10.0, 73.0), None);

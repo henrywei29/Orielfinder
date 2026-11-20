@@ -1,5 +1,6 @@
 use super::*;
 use crate::workspace::tabs::{TabKind, TabSnapshot};
+use oriel_core::session::Session;
 use std::path::PathBuf;
 
 /// How a window is created (M5.3): the primary (cold start, main thread) or a
@@ -30,6 +31,9 @@ struct Spec {
     tool: Option<registry::ToolKind>,
     /// Snapshot to complete after the first pane exists.
     transfer: Option<TabSnapshot>,
+    session: Option<Session>,
+    session_id: Option<String>,
+    restore_folder: bool,
 }
 
 /// Owns the Win32/OLE lifetime so app code requires no unsafe blocks. The
@@ -41,6 +45,8 @@ pub fn run(
     settings: Settings,
     shared: hub::Shared,
     load: browse::StartupLoad,
+    session: Option<Session>,
+    restore_folder: bool,
 ) -> io::Result<()> {
     // SAFETY: main UI thread, exactly one matching uninitialize on success.
     let ole = unsafe { OleInitialize(None) };
@@ -72,11 +78,17 @@ pub fn run(
         no,
         primary: true,
         rect: restored,
-        icon_size: None,
+        icon_size: session
+            .as_ref()
+            .and_then(|s| s.tabs.get(s.active))
+            .map(|record| crate::workspace::transfer::icon_mode(record.icon_size)),
         started: None,
         follow: None,
         transfer: None,
         tool: None,
+        session,
+        session_id: None,
+        restore_folder,
     };
     let result =
         run_window(cli, diag.clone(), settings, &shared, load, spec).map_err(io::Error::other);
@@ -159,6 +171,9 @@ pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hu
                 follow: spec.follow,
                 transfer: spec.transfer.then(|| spec.tab.clone()),
                 tool: None,
+                session: None,
+                session_id: spec.tab.session_id.clone(),
+                restore_folder: spec.tab.restore_folder,
             };
             run_window(&cli, diag.clone(), settings, &shared, load, spec)
         });
@@ -195,6 +210,9 @@ pub(super) fn run_tool(no: registry::WindowNo, spec: tool::ToolSpec, shared: hub
             follow: None,
             transfer: None,
             tool: Some(kind),
+            session: None,
+            session_id: None,
+            restore_folder: false,
         };
         run_window(&Cli::default(), diag.clone(), settings, &shared, load, spec)
     });
@@ -315,7 +333,7 @@ fn run_window(
     settings: Settings,
     shared: &hub::Shared,
     load: browse::StartupLoad,
-    spec: Spec,
+    mut spec: Spec,
 ) -> Result<()> {
     register_class()?;
     let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
@@ -429,7 +447,10 @@ fn run_window(
         let window_slot = load.wake.window.clone();
         // The first pane's id is named on its loader wake before the window slot is
         // published, so every folder result posted afterwards carries it.
-        let first = make_pane(cli.view, &settings, load, window_slot.clone());
+        let mut first = make_pane(cli.view, &settings, load, window_slot.clone());
+        if spec.restore_folder {
+            first.session_load = Some(first.load.generation);
+        }
         window_slot.store(hwnd.0 as isize, Ordering::Release);
         let mut sidebar = sidebar::SidebarState::new(&settings);
         sidebar.visible = spec.tool.is_none();
@@ -509,6 +530,11 @@ fn run_window(
             #[cfg(not(feature = "release"))]
             inject_loss: false,
         };
+        if let Some(session) = spec.session.take() {
+            app.win.panes.install_session(session);
+        } else {
+            app.win.panes.tabs[0].session_id = spec.session_id.take();
+        }
         app.relayout_shell(size);
         if let Some(location) = cli.start_location {
             app.with_pane(|p, ctx| p.enter_special(ctx, location.into()));
@@ -551,6 +577,12 @@ fn run_window(
         if spec.tool.is_none() {
             app.with_pane(|p, ctx| p.poll_folder(ctx));
             app.with_pane(|p, ctx| p.sync_navigation_buttons(ctx));
+        }
+        #[cfg(not(feature = "release"))]
+        if app.win.active().load.generation == 0
+            && app.win.active().location != crate::pane::special::Location::Folder
+        {
+            app.with_pane(|p, ctx| p.apply_test_hook(ctx));
         }
         crate::theme::set_high_contrast(platform::high_contrast_highlight());
         APP.with(|cell| {

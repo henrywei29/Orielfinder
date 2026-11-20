@@ -464,7 +464,7 @@ impl Demo {
     }
     pub fn set_workspace(&mut self, workspace: &mut Workspace) {
         match workspace {
-            Workspace::Single(_) => self.set_split(None),
+            Workspace::Pending(_) | Workspace::Single(_) => self.set_split(None),
             Workspace::Classic { ratio, .. } => self.set_split(Some(*ratio)),
             Workspace::Multi { panes, .. } => {
                 self.split = None;

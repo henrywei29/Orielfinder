@@ -117,6 +117,7 @@ pub struct MultiPane {
 /// What a tab shows (prd decision 3).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Workspace {
+    Pending(oriel_core::session::TabRecord),
     Single(PaneId),
     Classic {
         left: PaneId,
@@ -137,6 +138,7 @@ impl Workspace {
     /// The tab's active pane ("last pointer press / focus").
     pub fn active(&self) -> PaneId {
         match self {
+            Self::Pending(_) => PaneId::WINDOW,
             Self::Single(id) => *id,
             Self::Classic {
                 left,
@@ -156,6 +158,7 @@ impl Workspace {
     }
     pub fn pane_count(&self) -> usize {
         match self {
+            Self::Pending(_) => 0,
             Self::Single(_) => 1,
             Self::Classic { .. } => 2,
             Self::Multi { panes, .. } => panes.len(),
@@ -163,6 +166,7 @@ impl Workspace {
     }
     pub fn pane_at_index(&self, index: usize) -> Option<PaneId> {
         match self {
+            Self::Pending(_) => None,
             Self::Single(id) => (index == 0).then_some(*id),
             Self::Classic { left, right, .. } => [*left, *right].get(index).copied(),
             Self::Multi { panes, .. } => panes.get(index).map(|p| p.id),
@@ -174,6 +178,7 @@ impl Workspace {
     /// Makes `id` active when it belongs to this workspace (foreign ids ignored).
     pub fn activate(&mut self, id: PaneId) -> bool {
         match self {
+            Self::Pending(_) => false,
             Self::Single(own) => *own == id,
             Self::Classic {
                 left,
@@ -208,6 +213,7 @@ pub struct TabId(pub u32);
 pub struct Tab {
     pub id: TabId,
     pub workspace: Workspace,
+    pub(crate) session_id: Option<String>,
     /// The classic right pane while the split is off (05 §关闭经典分割: "右
     /// explorer 不销毁"), with the tab's ratio, for the next toggle (M5.7).
     pub parked: Option<classic::Parked>,
@@ -218,6 +224,7 @@ impl Tab {
         Self {
             id,
             workspace,
+            session_id: None,
             parked: None,
             parked_multi: None,
         }

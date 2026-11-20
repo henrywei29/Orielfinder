@@ -214,7 +214,7 @@ impl App {
                 };
                 [Some(drive_name(drive, strings)), size_text(drive, strings)]
             }
-            SideHit::Workspace => [Some(strings.sidebar_workspace_tooltip()), None],
+            SideHit::Workspace => [Some(strings.sidebar_workspaces().into()), None],
             _ => return,
         };
         let width = (self.geometry.width as f32 / self.sidebar_scale() - 16.0).min(440.0);
@@ -292,13 +292,13 @@ impl SidebarState {
                 self.draw_sidebar_row(frame, &layout, SideHit::Home, text.home.as_ref());
                 frame.unclip();
             }
-            for (item, glyph, alpha) in [
-                (SideHit::Log, &text.log, 1.0),
-                (SideHit::Workspace, &text.workspace, 0.4),
+            for (item, glyph) in [
+                (SideHit::Log, &text.log),
+                (SideHit::Workspace, &text.workspace),
             ] {
                 if let Some(rect) = layout.rect(item) {
                     self.draw_sidebar_background(frame, item, rect);
-                    frame.text_layout(glyph, rect, theme::TEXT, alpha);
+                    frame.text_layout(glyph, rect, theme::TEXT, 1.0);
                 }
             }
         }
@@ -306,9 +306,6 @@ impl SidebarState {
     }
 
     fn draw_sidebar_background(&self, frame: &Frame<'_>, item: SideHit, rect: [f32; 4]) {
-        if !item.enabled() {
-            return;
-        }
         let hover = self.hover == Some(item);
         let pressed = self.press.as_ref().is_some_and(|p| p.hit == Some(item));
         if hover || (item == SideHit::Bin && self.drop_hot) {

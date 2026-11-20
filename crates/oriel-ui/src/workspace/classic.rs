@@ -77,7 +77,7 @@ pub fn toggle(workspace: &Workspace, parked: Option<Parked>, active_in_bin: bool
             left: *left,
             right: *right,
         },
-        Workspace::Multi { .. } => Toggle::Refused,
+        Workspace::Pending(_) | Workspace::Multi { .. } => Toggle::Refused,
     }
 }
 

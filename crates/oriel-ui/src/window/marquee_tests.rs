@@ -98,6 +98,7 @@ fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
         ui: &mut ui,
         text: &mut text,
         settings: &mut settings,
+        store: None,
         dirty: &mut dirty,
         first_frame: true,
         gpu_finished: false,

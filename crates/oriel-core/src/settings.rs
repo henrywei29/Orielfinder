@@ -5,7 +5,8 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{mpsc, Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 use windows::{
@@ -97,17 +98,129 @@ impl Default for Settings {
 /// changed (one level into objects) under the lock and writes atomically.
 #[derive(Clone)]
 pub struct SettingsStore {
-    inner: std::sync::Arc<std::sync::Mutex<Settings>>,
-    path: std::path::PathBuf,
+    inner: Arc<Mutex<Settings>>,
+    recent: Arc<Mutex<RecentFolders>>,
+    named_workspaces: Arc<crate::named_workspaces::NamedWorkspaceStore>,
+    path: PathBuf,
 }
+
+pub const RECENT_FOLDERS: &str = "RecentFoldersJson";
+
+#[derive(Default)]
+struct RecentFolders {
+    entries: Vec<String>,
+    generation: u64,
+    listeners: Vec<Arc<mpsc::SyncSender<()>>>,
+}
+
+impl RecentFolders {
+    fn valid(path: &str) -> bool {
+        let path = Path::new(path);
+        path.as_os_str().len() > 3
+            && path.is_absolute()
+            && path.parent().is_some_and(|parent| parent != Path::new(""))
+    }
+
+    fn key(path: &str) -> String {
+        path.trim_end_matches(['\\', '/'])
+            .replace('/', "\\")
+            .to_lowercase()
+    }
+
+    fn load(value: Option<&Value>) -> Self {
+        let mut recent = Self::default();
+        let legacy = value
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok());
+        if let Some(entries) = legacy.as_ref().or(value).and_then(Value::as_array) {
+            for path in entries
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|p| Self::valid(p))
+            {
+                let key = Self::key(path);
+                if recent.entries.iter().all(|entry| Self::key(entry) != key) {
+                    recent.entries.push(path.into());
+                    if recent.entries.len() == 20 {
+                        break;
+                    }
+                }
+            }
+        }
+        recent
+    }
+}
+
 impl SettingsStore {
-    pub fn new(settings: &Settings, path: std::path::PathBuf) -> Self {
+    pub fn new(settings: &Settings, path: PathBuf) -> Self {
         let mut shared = settings.clone();
         shared.base = shared.values.clone();
         Self {
-            inner: std::sync::Arc::new(std::sync::Mutex::new(shared)),
+            inner: Arc::new(Mutex::new(shared)),
+            recent: Arc::new(Mutex::new(RecentFolders::load(
+                settings.json(RECENT_FOLDERS),
+            ))),
+            named_workspaces: Arc::new(crate::named_workspaces::NamedWorkspaceStore::new(
+                path.parent().unwrap_or_else(|| Path::new("")),
+            )),
             path,
         }
+    }
+
+    pub fn named_workspaces(&self) -> Arc<crate::named_workspaces::NamedWorkspaceStore> {
+        self.named_workspaces.clone()
+    }
+
+    pub fn recent_folders(&self) -> Vec<PathBuf> {
+        let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        recent.entries.iter().map(PathBuf::from).collect()
+    }
+
+    pub fn recent_folders_generation(&self) -> u64 {
+        self.recent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .generation
+    }
+
+    /// Coalesced wake-up. Read the generation and current list after receiving.
+    pub fn subscribe_recent_folders(&self) -> mpsc::Receiver<()> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.recent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .listeners
+            .push(Arc::new(tx));
+        rx
+    }
+
+    /// Called for a successful folder listing. No disk I/O or blocking send.
+    pub fn note_recent_folder(&self, path: &Path) -> Option<usize> {
+        let path = path.to_str().filter(|p| RecentFolders::valid(p))?;
+        let key = RecentFolders::key(path);
+        let (count, listeners) = {
+            let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+            if recent.entries.first().is_some_and(|entry| entry == path) {
+                return None;
+            }
+            recent
+                .entries
+                .retain(|entry| RecentFolders::key(entry) != key);
+            recent.entries.insert(0, path.into());
+            recent.entries.truncate(20);
+            recent.generation += 1;
+            (recent.entries.len(), recent.listeners.clone())
+        };
+        for sender in listeners {
+            if let Err(mpsc::TrySendError::Disconnected(())) = sender.try_send(()) {
+                self.recent
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .listeners
+                    .retain(|listener| !Arc::ptr_eq(listener, &sender));
+            }
+        }
+        Some(count)
     }
     /// A fresh snapshot for a new window (its base = the store now).
     pub fn snapshot(&self) -> Settings {
@@ -130,6 +243,12 @@ impl SettingsStore {
             ));
         }
         merge_changes(&mut shared.values, &window.base, &window.values, skip);
+        {
+            let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+            if recent.generation != 0 || shared.json(RECENT_FOLDERS).is_some() {
+                shared.set_json(RECENT_FOLDERS, serde_json::json!(recent.entries));
+            }
+        }
         shared.save(&self.path)?;
         // Re-base: keys this window skipped keep their local value.
         let mut next = shared.values.clone();
@@ -183,6 +302,14 @@ fn merge_changes(
 }
 
 impl Settings {
+    pub fn json(&self, key: &str) -> Option<&Value> {
+        self.values.get(key)
+    }
+
+    pub fn set_json(&mut self, key: &str, value: Value) {
+        self.values.insert(key.into(), value);
+    }
+
     /// Failed reads/backup renames degrade to defaults without granting permission
     /// to overwrite the unread file later in this session.
     pub fn from_load_result(result: io::Result<(Self, Option<String>)>) -> (Self, Option<String>) {
@@ -359,51 +486,57 @@ impl Settings {
             ));
         }
         self.values.entry("version").or_insert(1.into());
-        let temp = path.with_file_name("settings.json.tmp");
-        let mut file = OpenOptions::new()
-            .write(true)
-            // Exclude other writers and deny renaming while a write is live.
-            // A concurrent bypass instance reports a save error instead of
-            // truncating this temp or modifying an already-published file.
-            .share_mode(0)
-            .create(true)
-            .truncate(true)
-            .open(&temp)?;
-        file.write_all(&serde_json::to_vec(&self.values)?)?;
-        // SAFETY: borrowed handle of the live file, synchronous flush, no ownership transfer.
-        unsafe {
-            FlushFileBuffers(HANDLE(file.as_raw_handle())).map_err(io::Error::other)?;
-        }
-        drop(file);
-        let wide = |p: &Path| {
-            p.as_os_str()
-                .encode_wide()
-                .chain(Some(0))
-                .collect::<Vec<_>>()
-        };
-        let src = wide(&temp);
-        let dst = wide(path);
-        // SAFETY: NUL-terminated paths stay live through synchronous atomic replacement.
-        unsafe {
-            if path.exists() {
-                ReplaceFileW(
-                    PCWSTR(dst.as_ptr()),
-                    PCWSTR(src.as_ptr()),
-                    PCWSTR::null(),
-                    REPLACE_FILE_FLAGS(0),
-                    None,
-                    None,
-                )
-            } else {
-                MoveFileExW(
-                    PCWSTR(src.as_ptr()),
-                    PCWSTR(dst.as_ptr()),
-                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-                )
-            }
-        }
-        .map_err(io::Error::other)
+        write_atomic(path, &serde_json::to_vec(&self.values)?)
     }
+}
+
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let temp = path.with_file_name(name);
+    let mut file = OpenOptions::new()
+        .write(true)
+        // Exclude other writers and deny renaming while a write is live.
+        // A concurrent bypass instance reports a save error instead of
+        // truncating this temp or modifying an already-published file.
+        .share_mode(0)
+        .create(true)
+        .truncate(true)
+        .open(&temp)?;
+    file.write_all(bytes)?;
+    // SAFETY: borrowed handle of the live file, synchronous flush, no ownership transfer.
+    unsafe {
+        FlushFileBuffers(HANDLE(file.as_raw_handle())).map_err(io::Error::other)?;
+    }
+    drop(file);
+    let wide = |p: &Path| {
+        p.as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>()
+    };
+    let src = wide(&temp);
+    let dst = wide(path);
+    // SAFETY: NUL-terminated paths stay live through synchronous atomic replacement.
+    unsafe {
+        if path.exists() {
+            ReplaceFileW(
+                PCWSTR(dst.as_ptr()),
+                PCWSTR(src.as_ptr()),
+                PCWSTR::null(),
+                REPLACE_FILE_FLAGS(0),
+                None,
+                None,
+            )
+        } else {
+            MoveFileExW(
+                PCWSTR(src.as_ptr()),
+                PCWSTR(dst.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+    }
+    .map_err(io::Error::other)
 }
 
 #[cfg(test)]
