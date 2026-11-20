@@ -20,6 +20,7 @@ impl Pane<'_> {
     /// active pane, so this pane's filter bar closes like on a tab switch.
     pub(crate) fn pane_deactivated(&mut self, ctx: &mut PaneContext<'_>) {
         self.hide_tooltip(ctx);
+        self.s.address.clear_error();
         self.close_filter_bar(ctx);
         self.clear_home_hover(ctx);
         if self.s.menu.is_open() {

@@ -25,6 +25,7 @@ mod host;
 pub mod hub;
 #[cfg(test)]
 mod marquee_tests;
+mod multi;
 mod path_display;
 pub(crate) mod platform;
 mod popup;
@@ -137,6 +138,7 @@ struct App {
     fullscreen_placement: Option<WINDOWPLACEMENT>,
     text: Option<TextEngine>,
     edit: Option<edit::EditHost>,
+    edit_owner: Option<crate::workspace::PaneId>,
     /// Filter bar EDIT (03 §3.4), created on first use.
     filter_edit: Option<edit::EditHost>,
     rename_edit: Option<edit::EditHost>,
@@ -201,6 +203,12 @@ fn relayout(app: &mut App) {
         (app.geometry.width, app.geometry.height),
         app.g.dpi() as u32,
     );
+    app.ui
+        .layout_multi(&mut app.win.panes.tabs[app.win.panes.active_tab].workspace);
+    layout_visible_panes(app);
+}
+
+fn layout_visible_panes(app: &mut App) {
     // Every visible pane lays out in its own column (M5.7).
     for id in app.win.panes.visible() {
         app.on_pane(id, |p, ctx| p.layout(ctx));
@@ -777,6 +785,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER if wp.0 == crate::pane::ops::TIMER_TEST_OPS => {
             with_app(|a| a.with_pane(|p, ctx| p.test_ops_tick(ctx)));
             command_bar::run_pending_test(hwnd);
+            multi::run_pending_test(hwnd);
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
+        multi::WM_TEST_CLICK_DONE => {
+            with_app(|a| a.log_multi_state());
             return LRESULT(0);
         }
         crate::pane::home_view::WM_HOME => {
@@ -874,9 +888,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_CONTEXTMENU if lp.0 == -1 && !tool::TOOL_THREAD.get() && client::content_focused() => {
             return client::keyboard_menu(hwnd)
         }
-        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             crate::theme::set_high_contrast(platform::high_contrast_highlight());
-            with_app(|a| changed(a, true));
+            with_app(|a| {
+                if let Some(accent) = &mut a.split.multi_accent {
+                    if let Some(current) = platform::colorization_accent() {
+                        *accent = current;
+                    }
+                }
+                changed(a, true);
+            });
+        }
+        WM_DWMCOLORIZATIONCOLORCHANGED => {
+            with_app(|a| {
+                if let Some(accent) = &mut a.split.multi_accent {
+                    *accent = wp.0 as u32 & 0x00ff_ffff;
+                    changed(a, true);
+                }
+            });
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();

@@ -267,6 +267,11 @@ impl Pane<'_> {
                 command_bar::sort_dropdown_nodes(strings, state.sort, state.group_by),
                 None,
             ),
+            BarHit::Arrangement => (
+                "multi_arrangement",
+                command_bar::arrangement_nodes(strings, state.multi?.arrangement?),
+                None,
+            ),
             BarHit::NewDropdown => {
                 let folder = self.toolbar_target()?.folder;
                 if self.w.menus.entries.is_none() {
@@ -304,8 +309,20 @@ impl Pane<'_> {
         keyboard: bool,
     ) -> Option<Popup> {
         use crate::command_bar;
-        let header = ctx.ui.current().header?;
-        let button = if sort { header.sort } else { header.view };
+        let bank = ctx.ui.current();
+        let button = if let Some(header) = bank.multi {
+            if sort {
+                return None;
+            }
+            header.view
+        } else {
+            let header = bank.header?;
+            if sort {
+                header.sort
+            } else {
+                header.view
+            }
+        };
         if !ctx.ui.tree.get(button).is_some_and(|e| e.enabled) {
             return None;
         }
@@ -316,6 +333,11 @@ impl Pane<'_> {
             (
                 "pane_sort",
                 command_bar::sort_dropdown_nodes_without_group(strings, state.sort),
+            )
+        } else if bank.multi.is_some() {
+            (
+                "pane_view",
+                command_bar::pane_view_nodes(strings, state.checked_view),
             )
         } else {
             (
@@ -346,7 +368,7 @@ impl Pane<'_> {
             return RightUp::Handled;
         }
         let (x, y) = (point.x as f32, point.y as f32);
-        let hit = crate::input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+        let hit = ctx.ui.hit_test(point.x, point.y);
         if self.s.location == special::Location::Folder
             && self.s.views.mode == crate::views::ViewMode::Details
             && self.s.views.details.header_contains(x, y)

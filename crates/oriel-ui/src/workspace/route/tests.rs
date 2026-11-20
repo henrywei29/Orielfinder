@@ -8,6 +8,8 @@ use crate::workspace::{MultiPane, Workspace};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod fairness;
+
 struct Fake {
     id: PaneId,
     folder: PathBuf,
@@ -52,11 +54,13 @@ fn workspaces(panes: Vec<Fake>) -> Workspaces<Fake> {
     let mut multi = vec![MultiPane {
         id: first_id,
         bounds: crate::workspace::geometry::floating_initial(1),
+        z: 0,
     }];
     for (n, p) in it.enumerate() {
         multi.push(MultiPane {
             id: ws.insert(p),
             bounds: crate::workspace::geometry::floating_initial(n + 2),
+            z: n as i32 + 1,
         });
     }
     ws.tabs[0].workspace = Workspace::Multi {
@@ -117,6 +121,29 @@ fn target_from_pane_a_stays_in_pane_a_after_b_becomes_active() {
         ws.get(b).unwrap().selected.is_empty(),
         "never the active pane"
     );
+}
+
+#[test]
+fn miller_column_target_survives_activation_of_the_third_pane() {
+    let a = PaneId(11);
+    let mut ws = workspaces(vec![
+        fake(11, r"C:\a\child"),
+        fake(12, r"C:\b"),
+        fake(13, r"C:\c"),
+    ]);
+    let upper = listed(r"C:\a");
+    let paths = [PathBuf::from(r"C:\a"), PathBuf::from(r"C:\a\child")];
+    let target = capture(a, ViewMode::MillerColumns, Some((0, &paths)), &upper).unwrap();
+    assert_eq!(
+        (target.pane, target.folder.as_path()),
+        (a, Path::new(r"C:\a"))
+    );
+    assert!(ws.activate(PaneId(13)));
+    let task = select(target.pane, &target.folder, "new");
+    assert_eq!(deliver(&mut ws, vec![task], apply), 0);
+    assert_eq!(ws.get(a).unwrap().selected, [PathBuf::from(r"C:\a\new")]);
+    assert!(ws.get(PaneId(12)).unwrap().selected.is_empty());
+    assert!(ws.get(PaneId(13)).unwrap().selected.is_empty());
 }
 
 #[test]

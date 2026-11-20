@@ -12,6 +12,83 @@ fn input(tab_kind: TabKind) -> ToolbarInput {
         sort: SortOrder::default(),
         group_by: GroupBy::None,
         split: false,
+        multi: None,
+    }
+}
+
+#[test]
+fn multi_keeps_active_pane_controls_and_scrolls_to_the_split_button() {
+    let tiled = MultiToolbar {
+        arrangement: Some(Arrangement::Grid),
+        add_enabled: true,
+    };
+    let state = toolbar_state(ToolbarInput {
+        split: true,
+        multi: Some(tiled),
+        ..input(TabKind::Folder)
+    });
+    assert!(state.split);
+    for hit in [
+        BarHit::ViewDropdown,
+        BarHit::SortDropdown,
+        BarHit::AddPane,
+        BarHit::Arrangement,
+        BarHit::Split,
+    ] {
+        assert!(state.enabled(hit));
+    }
+    let rect = [0.0, 0.0, 260.0, 36.0];
+    let start = BarLayout::with_workspace(rect, state.mode, 0.0, state.split, state.multi);
+    assert!(start.max_scroll > 0.0);
+    assert!(start.visible_rect(BarHit::AddPane).is_some());
+    let end = BarLayout::with_workspace(rect, state.mode, f32::MAX, state.split, state.multi);
+    let split = end.visible_rect(BarHit::Split).unwrap();
+    assert_eq!(end.hit(split[0] + 2.0, split[1] + 2.0), Some(BarHit::Split));
+    let floating = MultiToolbar {
+        arrangement: None,
+        add_enabled: false,
+    };
+    let state = toolbar_state(ToolbarInput {
+        split: true,
+        multi: Some(floating),
+        ..input(TabKind::Folder)
+    });
+    assert!(!state.enabled(BarHit::AddPane));
+    assert!(!state.enabled(BarHit::Arrangement));
+    let bar = BarLayout::with_workspace(rect, state.mode, 0.0, state.split, state.multi);
+    assert!(bar.rect(BarHit::AddPane).is_some());
+    assert!(bar.rect(BarHit::Arrangement).is_none());
+}
+
+#[test]
+fn workspace_radio_menus_have_one_choice_and_home_has_no_view_check() {
+    for strings in [&crate::strings::EN, &crate::strings::ZH] {
+        let choices = arrangement_nodes(strings, Arrangement::Vertical);
+        assert_eq!(choices.len(), 3);
+        assert!(matches!(&choices[1], Node::Item {
+            cmd: Cmd::Arrange(Arrangement::Vertical), check: Check::Radio, label, ..
+        } if label == strings.pane_arrangement(Arrangement::Vertical)));
+        let checked = |nodes: &[Node]| {
+            nodes
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item,
+                        Node::Item {
+                            check: Check::Radio,
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        assert_eq!(checked(&choices), 1);
+        assert_eq!(pane_view_nodes(strings, None).len(), 4);
+        assert_eq!(checked(&pane_view_nodes(strings, None)), 0);
+        assert_eq!(
+            checked(&pane_view_nodes(strings, Some(ViewMode::IconSmall))),
+            1
+        );
     }
 }
 

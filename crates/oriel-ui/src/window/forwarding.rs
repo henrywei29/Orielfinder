@@ -141,8 +141,11 @@ impl App {
     pub(super) fn new_window(&mut self, started: std::time::Instant) {
         // The whole active tab (M5.7: a classic split opens split in the new
         // window too); the source tab stays.
-        let multi = self.win.panes.visible().len() > 1;
-        let tab = if multi {
+        let transfer = !matches!(
+            self.win.panes.active_tab().workspace,
+            crate::workspace::Workspace::Single(_)
+        );
+        let tab = if transfer {
             self.tab_transfer(self.win.panes.active_tab)
         } else {
             None
@@ -154,7 +157,7 @@ impl App {
             rect,
             started,
             follow: None,
-            transfer: multi,
+            transfer,
         }) {
             Ok(no) => record(
                 &self.diag,

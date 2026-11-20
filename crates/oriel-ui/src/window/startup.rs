@@ -473,6 +473,7 @@ fn run_window(
             fullscreen_placement: None,
             text: None,
             edit: None,
+            edit_owner: None,
             filter_edit: None,
             rename_edit: None,
             batch_edits: Vec::new(),
@@ -519,16 +520,20 @@ fn run_window(
         // the start folder in both panes before the first frame (M5.7 benches).
         #[cfg(not(feature = "release"))]
         if spec.tool.is_none() && spec.transfer.is_none() {
-            if let Some(side) = std::env::var_os("ORIEL_DEV_SPLIT") {
+            if let Some(count) = std::env::var("ORIEL_DEV_MULTI")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|n| (2..=crate::workspace::multi::LIMIT).contains(n))
+            {
+                app.dev_multi_start(count);
+            } else if let Some(side) = std::env::var_os("ORIEL_DEV_SPLIT") {
                 app.dev_split_start(side.to_string_lossy().eq_ignore_ascii_case("right"));
             }
         }
         if let Some(tab) = &spec.transfer {
-            if tab.panes.len() > 1 {
-                // A split workspace (M5.7): the first pane is the snapshot's
-                // active pane; the others join it in the snapshot's shape.
-                app.adopt_snapshot_shape(tab);
-            }
+            // The first pane is the snapshot's active pane; the others join
+            // it in the snapshot's shape.
+            app.adopt_snapshot_shape(tab);
         }
         if let Some(name) = &cli.select_name {
             // File / --select at a cold start: select the item once listed,

@@ -260,6 +260,15 @@ pub(crate) fn high_contrast_highlight() -> Option<u32> {
         (color << 8).swap_bytes()
     })
 }
+/// DWM's current colorization accent, with the ARGB alpha byte removed.
+pub(super) fn colorization_accent() -> Option<u32> {
+    let mut argb = 0;
+    let mut opaque = windows::Win32::Foundation::BOOL::default();
+    // SAFETY: both writable stack outputs remain valid through the query.
+    unsafe { windows::Win32::Graphics::Dwm::DwmGetColorizationColor(&mut argb, &mut opaque) }
+        .ok()
+        .map(|()| argb & 0x00ff_ffff)
+}
 pub(crate) fn search_modifiers() -> bool {
     // SAFETY: inspect only the current thread's modifier state.
     unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 || GetKeyState(VK_MENU.0 as i32) < 0 }

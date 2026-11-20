@@ -20,6 +20,39 @@ pub(super) struct Tooltip {
     text: TextLayout,
 }
 
+pub(super) struct WorkspaceLabels {
+    dpi: u32,
+    zh: bool,
+    add: TextLayout,
+    arrangements: [TextLayout; 3],
+}
+
+impl WorkspaceLabels {
+    fn new(engine: &TextEngine, dpi: u32, strings: &Strings) -> Result<Self> {
+        use crate::workspace::Arrangement::*;
+        let layout = |label: &str, width| {
+            engine.layout_sized(
+                &label.encode_utf16().collect::<Vec<_>>(),
+                width,
+                28.0,
+                TextStyle::Name,
+                false,
+                Some(12.0),
+            )
+        };
+        Ok(Self {
+            dpi,
+            zh: strings.zh(),
+            add: layout(strings.add_pane(), 72.0)?,
+            arrangements: [
+                layout(strings.pane_arrangement(Horizontal), 72.0)?,
+                layout(strings.pane_arrangement(Vertical), 72.0)?,
+                layout(strings.pane_arrangement(Grid), 72.0)?,
+            ],
+        })
+    }
+}
+
 fn glyph(hit: BarHit) -> (u16, f32, f32) {
     let (code, width, size) = match hit {
         BarHit::DirectMiller => (0xF0E2, 28.0, 14.0),
@@ -37,7 +70,7 @@ fn glyph(hit: BarHit) -> (u16, f32, f32) {
         BarHit::BinRestore => (0xE845, 28.0, 16.0),
         BarHit::BinEmpty => (0xE894, 28.0, 16.0),
         BarHit::BinRefresh => (0xE72C, 28.0, 16.0),
-        BarHit::SortDropdown => (0, 0.0, 0.0),
+        BarHit::SortDropdown | BarHit::AddPane | BarHit::Arrangement => (0, 0.0, 0.0),
         // Segoe "TwoPage" (two columns) for RemixIcon ri-layout-column-fill.
         BarHit::Split => (SPLIT_GLYPH, 28.0, 16.0),
     };
@@ -58,7 +91,12 @@ impl Glyphs {
         let mut layouts = Vec::new();
         for (code, width, size) in BarHit::ALL
             .into_iter()
-            .filter(|&h| h != BarHit::SortDropdown)
+            .filter(|h| {
+                !matches!(
+                    h,
+                    BarHit::SortDropdown | BarHit::AddPane | BarHit::Arrangement
+                )
+            })
             .map(glyph)
             .chain(sort_fields)
             .chain(sort_directions)
@@ -95,6 +133,8 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
         BarHit::ViewDropdown => (strings.sub(SubKind::View), "Alt+Down"),
         BarHit::NewDropdown => (strings.sub(SubKind::New), "Alt+Shift+N"),
         BarHit::SortDropdown => (strings.sub(SubKind::Sort), "Alt+Shift+S"),
+        BarHit::AddPane => (strings.add_pane().into(), ""),
+        BarHit::Arrangement => (strings.arrangement_tooltip().into(), ""),
         BarHit::NewFolder => (strings.cmd(&Cmd::NewFolder), "Ctrl+Shift+N"),
         BarHit::Cut => (strings.cmd(&Cmd::Cut), "Ctrl+X"),
         BarHit::Copy => (strings.cmd(&Cmd::Copy), "Ctrl+C"),
@@ -126,6 +166,22 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
 impl App {
     pub(in crate::window) fn prepare_command_bar(&mut self) {
         let dpi = self.ui.dpi();
+        if self.first_frame && self.command_bar.state.multi.is_some() {
+            let strings = self.win.active().model.strings;
+            if self
+                .command_bar
+                .workspace_labels
+                .as_ref()
+                .is_none_or(|labels| labels.dpi != dpi || labels.zh != strings.zh())
+            {
+                if let Some(engine) = &self.text {
+                    match WorkspaceLabels::new(engine, dpi, strings) {
+                        Ok(labels) => self.command_bar.workspace_labels = Some(labels),
+                        Err(e) => error(&self.diag, &format!("workspace toolbar layouts: {e}")),
+                    }
+                }
+            }
+        }
         if !self.first_frame
             || self
                 .command_bar
@@ -245,7 +301,23 @@ impl CommandBarState {
             theme::TEXT
         };
         let opacity = if enabled { 1.0 } else { 0.4 };
-        if hit == BarHit::SortDropdown {
+        if matches!(hit, BarHit::AddPane | BarHit::Arrangement) {
+            let Some(labels) = &self.workspace_labels else {
+                return;
+            };
+            let [l, t, r, b] = rect;
+            if hit == BarHit::AddPane {
+                frame.text_layout(&labels.add, [l + 8.0, t, r - 6.0, b], color, opacity);
+            } else if let Some(value) = self.state.multi.and_then(|m| m.arrangement) {
+                frame.text_layout(
+                    &labels.arrangements[usize::from(value.setting())],
+                    [l + 8.0, t, r - 24.0, b],
+                    color,
+                    opacity,
+                );
+                glyphs.draw(frame, 0xE70D, [r - 24.0, t, r, b], color, opacity);
+            }
+        } else if hit == BarHit::SortDropdown {
             let [x, t, r, b] = rect;
             glyphs.draw(
                 frame,

@@ -30,6 +30,7 @@ pub enum Cmd {
     /// ShellNew entry by index into the cached scan.
     NewFile(usize),
     View(ViewMode),
+    Arrange(crate::workspace::Arrangement),
     OpenActionLog,
     Sort(SortColumn),
     Direction(SortDirection),

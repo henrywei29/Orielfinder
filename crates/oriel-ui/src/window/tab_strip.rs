@@ -13,13 +13,18 @@ pub(super) struct TabText {
     index: usize,
     snapshot: TabSnapshot,
     width: f32,
-    /// The tab shows the classic split: `E8A9` marker after the icon (02 §3.1).
-    split: bool,
+    marker: Option<TabMarker>,
     name: TextLayout,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabMarker {
+    Classic,
+    Multi,
 }
 pub(super) struct Glyphs {
     kinds: [TextLayout; 3],
     split: TextLayout,
+    multi: Option<TextLayout>,
     close: TextLayout,
     new: TextLayout,
 }
@@ -45,6 +50,7 @@ impl App {
                         layout(0xE74D, 14.0, 20.0)?,
                     ],
                     split: layout(0xE8A9, 12.0, 16.0)?,
+                    multi: None,
                     close: layout(0xE711, 9.0, 24.0)?,
                     new: layout(0xE710, 12.0, 34.0)?,
                 })
@@ -52,6 +58,21 @@ impl App {
             match glyphs {
                 Ok(g) => self.tabs.glyphs = Some(g),
                 Err(e) => error(&self.diag, &format!("tab glyphs: {e}")),
+            }
+        }
+        if let Some(glyphs) = self.tabs.glyphs.as_mut().filter(|g| g.multi.is_none()) {
+            if self
+                .win
+                .panes
+                .tabs
+                .iter()
+                .any(|tab| matches!(tab.workspace, crate::workspace::Workspace::Multi { .. }))
+            {
+                match engine.layout_sized(&[0xF0E2], 16.0, 32.0, TextStyle::Icon, false, Some(12.0))
+                {
+                    Ok(layout) => glyphs.multi = Some(layout),
+                    Err(e) => error(&self.diag, &format!("multi tab marker: {e}")),
+                }
             }
         }
         let width = self.tabs.layout.width;
@@ -63,7 +84,11 @@ impl App {
                 continue;
             };
             let snapshot = pane.tab_snapshot();
-            let split = matches!(tab.workspace, crate::workspace::Workspace::Classic { .. });
+            let marker = match tab.workspace {
+                crate::workspace::Workspace::Classic { .. } => Some(TabMarker::Classic),
+                crate::workspace::Workspace::Multi { .. } => Some(TabMarker::Multi),
+                _ => None,
+            };
             if self.tabs.hover.and_then(StripHit::index) == Some(index)
                 && self
                     .tabs
@@ -78,13 +103,13 @@ impl App {
                 t.index = index;
             }
             if self.tabs.text.iter().any(|t| {
-                t.id == tab.id && t.snapshot == snapshot && t.width == width && t.split == split
+                t.id == tab.id && t.snapshot == snapshot && t.width == width && t.marker == marker
             }) {
                 continue;
             }
             match engine.layout_sized(
                 &snapshot.header.encode_utf16().collect::<Vec<_>>(),
-                (width - 62.0 - if split { 16.0 } else { 0.0 }).max(1.0),
+                (width - 62.0 - if marker.is_some() { 16.0 } else { 0.0 }).max(1.0),
                 32.0,
                 TextStyle::Secondary,
                 false,
@@ -97,7 +122,7 @@ impl App {
                         index,
                         snapshot,
                         width,
-                        split,
+                        marker,
                         name,
                     });
                 }
@@ -203,13 +228,19 @@ pub(super) fn draw_tab_strip(
         {
             if let Some(t) = tabs.text.iter().find(|t| t.index == i) {
                 let mut x = r[0] + 32.0;
-                if let (true, Some(g)) = (t.split, &tabs.glyphs) {
-                    frame.text_layout(
-                        &g.split,
-                        [x - 4.0, r[1] + dy, x + 12.0, r[3] + dy],
-                        theme::TEXT,
-                        alpha * 0.8,
-                    );
+                if let Some(marker) = t.marker {
+                    let layout = tabs.glyphs.as_ref().and_then(|g| match marker {
+                        TabMarker::Classic => Some(&g.split),
+                        TabMarker::Multi => g.multi.as_ref(),
+                    });
+                    if let Some(layout) = layout {
+                        frame.text_layout(
+                            layout,
+                            [x - 4.0, r[1] + dy, x + 12.0, r[3] + dy],
+                            theme::TEXT,
+                            alpha * 0.8,
+                        );
+                    }
                     x += 16.0;
                 }
                 frame.text_layout(
@@ -391,7 +422,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
     }
     if msg == WM_RBUTTONUP {
         let menu = with_app(|a| {
-            if a.strip_blocked() {
+            if a.strip_blocked() || a.split_dragging() {
                 None
             } else {
                 a.strip_hit(point).and_then(StripHit::index).and_then(|i| {
@@ -411,14 +442,22 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
         return None;
     }
     // Rename native text is mirrored before a tab action, outside APP.
-    if msg == WM_LBUTTONDOWN && with_app(|a| a.strip_hit(point).is_some()).unwrap_or(false) {
+    if (msg == WM_LBUTTONDOWN && with_app(|a| a.strip_hit(point).is_some()).unwrap_or(false))
+        || (msg == WM_MBUTTONDOWN
+            && with_app(|a| {
+                a.ui.is_floating()
+                    && a.pane_at(point.x, point.y)
+                        .is_some_and(|id| id != a.win.panes.active_id())
+            })
+            .unwrap_or(false))
+    {
         rename::finish(false, false);
     }
     let mut capture = false;
     let mut release = false;
     let mut track = false;
     let handled = with_app(|a| {
-        if a.strip_blocked() {
+        if a.strip_blocked() || a.split_dragging() {
             return false;
         }
         let p = a.strip_point(point);
@@ -520,6 +559,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             WM_MBUTTONDOWN => {
                 a.tabs.middle = hit;
                 a.tabs.item_middle = if hit.is_none() {
+                    if a.ui.is_floating() {
+                        a.press_activates(point);
+                    }
                     a.with_pane(|pane, ctx| {
                         pane.middle_target(ctx, [point.x as f32, point.y as f32])
                     })

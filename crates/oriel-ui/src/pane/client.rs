@@ -1,6 +1,5 @@
 //! Client input decisions for one pane; native focus/capture stays in window.
 use super::*;
-use crate::input;
 impl Pane<'_> {
     pub(crate) fn mouse_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
         if self.overlay_move(ctx, point) {
@@ -20,7 +19,7 @@ impl Pane<'_> {
         if self.w.drag.press.is_some() && self.drag_move(ctx, point) {
             return !std::mem::replace(&mut self.w.tracking_client, true);
         }
-        let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+        let hit = ctx.ui.hover_test(point.x, point.y);
         if self.marquee_pending() {
             if self.s.marquee_cancel_generation != ctx.ui.input.cancel_generation {
                 self.finish_marquee(ctx);
@@ -87,10 +86,7 @@ impl Pane<'_> {
         double: bool,
     ) -> Option<bool> {
         if self.s.log_page.open {
-            if !double
-                && input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y)
-                    == Some(ctx.ui.content)
-            {
+            if !double && ctx.ui.hit_test(point.x, point.y) == Some(ctx.ui.content) {
                 let scale = ctx.g.dpi().max(96.0) / 96.0;
                 ctx.ui
                     .input
@@ -156,8 +152,8 @@ impl Pane<'_> {
             ctx.changed(true);
             return false;
         }
-        let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
-        if hit == Some(ctx.ui.path) {
+        let hit = ctx.ui.hit_test(point.x, point.y);
+        if hit == Some(ctx.ui.path) && ctx.ui.current().multi.is_none() {
             let scale = ctx.g.dpi() / 96.0;
             match self
                 .s
@@ -284,7 +280,7 @@ impl Pane<'_> {
             ctx.changed(true);
             return None;
         }
-        let hit = input::hit_test(&ctx.ui.tree, &ctx.ui.rects, point.x, point.y);
+        let hit = ctx.ui.hit_test(point.x, point.y);
         let dirty = ctx.ui.input.pressed.is_some();
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::Home {

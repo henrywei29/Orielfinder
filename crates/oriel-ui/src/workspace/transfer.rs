@@ -34,6 +34,8 @@ pub enum Shape {
         row_weights: Vec<f64>,
         /// Floating bounds per pane (layout order).
         bounds: Vec<Bounds>,
+        /// Floating stacking rank per pane (layout order).
+        z: Vec<i32>,
     },
 }
 
@@ -60,6 +62,7 @@ impl Shape {
                 col_weights: col_weights.clone(),
                 row_weights: row_weights.clone(),
                 bounds: panes.iter().map(|p| p.bounds).collect(),
+                z: panes.iter().map(|p| p.z).collect(),
             },
         }
     }
@@ -82,7 +85,7 @@ impl Shape {
     /// The workspace for freshly built panes `ids` (layout order); `None` when
     /// the count does not match (the receiver then falls back to one pane).
     pub fn build(&self, ids: &[PaneId]) -> Option<Workspace> {
-        if ids.len() != self.pane_count() || ids.is_empty() {
+        if ids.len() != self.pane_count() || ids.is_empty() || ids.len() > super::multi::LIMIT {
             return None;
         }
         Some(match self {
@@ -99,14 +102,17 @@ impl Shape {
                 col_weights,
                 row_weights,
                 bounds,
+                z,
                 ..
             } => Workspace::Multi {
                 panes: ids
                     .iter()
                     .zip(bounds)
-                    .map(|(id, b)| MultiPane {
+                    .enumerate()
+                    .map(|(index, (id, b))| MultiPane {
                         id: *id,
                         bounds: *b,
+                        z: z.get(index).copied().unwrap_or(index as i32),
                     })
                     .collect(),
                 active: ids[self.active_index()],
@@ -126,7 +132,8 @@ pub fn plan(
     shape: &Shape,
     active: &PaneSnapshot,
 ) -> (Vec<PaneSnapshot>, Shape) {
-    if !panes.is_empty() && panes.len() == shape.pane_count() {
+    if !panes.is_empty() && panes.len() == shape.pane_count() && panes.len() <= super::multi::LIMIT
+    {
         (panes.to_vec(), shape.clone())
     } else {
         (vec![active.clone()], Shape::Single)
@@ -146,6 +153,7 @@ pub fn icon_mode(px: u32) -> ViewMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::{multi, tabs::TabSnapshot, Tab, TabId};
     fn ids(n: u32) -> Vec<PaneId> {
         (10..10 + n).map(PaneId).collect()
     }
@@ -184,36 +192,81 @@ mod tests {
         assert_eq!(s.active_index(), 1);
     }
     #[test]
-    fn multi_round_trip_keeps_weights_layout_and_floating_bounds() {
-        let i = ids(3);
-        let w = Workspace::Multi {
-            panes: vec![
-                MultiPane {
-                    id: i[0],
-                    bounds: Bounds::new(0.0, 0.0, 400.0, 300.0),
-                },
-                MultiPane {
-                    id: i[1],
-                    bounds: Bounds::new(48.0, 48.0, 420.0, 300.0),
-                },
-                MultiPane {
-                    id: i[2],
-                    bounds: Bounds::new(-5.0, 900.5, 150.0, 120.0),
-                },
-            ],
-            active: i[1],
-            layout: Layout::Floating,
-            arrangement: Arrangement::Vertical,
-            col_weights: vec![1.0, 2.5],
-            row_weights: vec![0.25],
-        };
-        round_trip(w.clone());
-        if let Shape::Multi { active, bounds, .. } = Shape::of(&w) {
-            assert_eq!(active, 1);
-            assert_eq!(bounds[2], Bounds::new(-5.0, 900.5, 150.0, 120.0));
-        } else {
-            panic!("multi");
+    fn multi_round_trip_keeps_paths_views_order_weights_bounds_and_z() {
+        for (count, layout, active_index) in [
+            (3, Layout::Floating, 2),
+            (4, Layout::Tiled, 1),
+            (1, Layout::Floating, 0),
+        ] {
+            let i = ids(count);
+            let workspace = Workspace::Multi {
+                panes: i
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(j, &id)| MultiPane {
+                        id,
+                        bounds: Bounds::new(24.0 * j as f64, 47.0, 400.0 + j as f64, 300.0),
+                        z: ((j + count as usize - 1) % count as usize) as i32,
+                    })
+                    .collect(),
+                active: i[count as usize - 1 - active_index],
+                layout,
+                arrangement: Arrangement::Vertical,
+                col_weights: vec![1.0],
+                row_weights: (1..=count).map(f64::from).collect(),
+            };
+            round_trip(workspace.clone());
+            let tab = Tab::new(TabId(1), workspace);
+            let snapshot = TabSnapshot::capture(&tab, |id| Some(pane_snapshot(id))).unwrap();
+            let (panes, shape) = plan(&snapshot.panes, &snapshot.shape, &snapshot.active_pane());
+            assert_eq!(shape.active_index(), active_index);
+            assert_eq!(shape.pane_count(), count as usize);
+            assert_eq!(
+                panes,
+                i.iter()
+                    .rev()
+                    .map(|&id| pane_snapshot(id).active_pane())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(snapshot.active_pane(), panes[active_index]);
         }
+    }
+
+    fn pane_snapshot(id: PaneId) -> TabSnapshot {
+        let view = [
+            ViewMode::MillerColumns,
+            ViewMode::Details,
+            ViewMode::List,
+            ViewMode::IconLarge,
+        ][id.0 as usize % 4];
+        TabSnapshot {
+            header: id.0.to_string(),
+            path: Some(format!(r"D:\fixture\{}", id.0)),
+            view,
+            icon_size: view.icon_pixel_size(),
+            kind: TabKind::Folder,
+            panes: vec![],
+            shape: Shape::Single,
+        }
+    }
+
+    #[test]
+    fn single_transfer_keeps_its_parked_multi_state_in_the_source_tab() {
+        let mut tab = Tab::new(TabId(1), Workspace::Single(PaneId(1)));
+        multi::enter(&mut tab, Layout::Floating, Arrangement::Grid, PaneId(2));
+        multi::add(&mut tab.workspace, PaneId(3));
+        let before = tab.workspace.clone();
+        multi::leave(&mut tab);
+        let snapshot = TabSnapshot::capture(&tab, |id| {
+            assert_eq!(id, PaneId(3));
+            Some(pane_snapshot(id))
+        })
+        .unwrap();
+        assert_eq!(snapshot.shape, Shape::Single);
+        assert_eq!(snapshot.panes, [pane_snapshot(PaneId(3)).active_pane()]);
+        multi::restore(&mut tab);
+        assert_eq!(tab.workspace, before);
     }
     #[test]
     fn mismatched_pane_count_builds_nothing_and_plans_one_pane() {

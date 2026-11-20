@@ -7,10 +7,11 @@
 use super::*;
 use crate::{
     demo::Slot,
-    pane::{special::Location, split::PaneFocus},
+    pane::{special::Location, split::PaneFocus, PaneState},
     theme,
     workspace::{
         classic::{self, DividerDrag, RightStart, Toggle},
+        multi::{Edge, PaneDrag},
         PaneId,
     },
 };
@@ -30,17 +31,25 @@ pub(super) struct SplitState {
     glyphs: Option<Glyphs>,
     /// While the split opens / closes, focus moves are part of the transition
     /// (the focus rule must not activate a pane meanwhile).
-    transition: bool,
+    pub(super) transition: bool,
+    pub(super) layout_mode: Option<classic::LayoutMode>,
+    pub(super) multi_divider: crate::workspace::multi::DividerDrag,
+    pub(super) pane_drag: Option<PaneDrag>,
+    pub(super) multi_accent: Option<u32>,
+    #[cfg(not(feature = "release"))]
+    pub(super) pending_multi_test: Option<String>,
 }
 
 struct Glyphs {
     dpi: u32,
+    multi: bool,
     layouts: Vec<(u16, TextLayout)>,
 }
 /// Header glyphs: copy path, sort fields, view modes.
 const HEADER_GLYPHS: [u16; 10] = [
     0xE8C8, 0xE8C1, 0xE787, 0xE7C6, 0xE7C3, 0xF0E2, 0xE8EF, 0xE80A, 0xE91B, 0xE80F,
 ];
+const MULTI_HEADER_GLYPHS: [u16; 3] = [0xE700, 0xE70D, 0xE711];
 fn view_glyph(location: Location, mode: crate::views::ViewMode) -> u16 {
     use crate::views::ViewMode::*;
     match (location, mode) {
@@ -59,7 +68,7 @@ fn first_drive() -> Option<PathBuf> {
         .map(|d| PathBuf::from(format!("{}\\", d.trim_end_matches('\\'))))
         .filter(|p| p.is_dir())
 }
-fn profile() -> Option<PathBuf> {
+pub(super) fn profile() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
@@ -72,14 +81,17 @@ impl App {
         let slot = self.ui.slot_at(x, y)?;
         self.win
             .panes
-            .visible()
-            .into_iter()
+            .active_tab()
+            .workspace
+            .pane_ids()
             .find(|id| self.slot_of(*id) == slot)
     }
     /// The pane pointer input goes to: the active pane while it holds the
     /// capture (a press started there), else the pane under the pointer.
     pub(super) fn pointer_pane(&self, point: POINT) -> Option<PaneId> {
-        self.ui.split()?;
+        if !self.ui.has_headers() {
+            return None;
+        }
         // SAFETY: capture query only.
         if unsafe { GetCapture() } == self.hwnd {
             return None;
@@ -97,7 +109,7 @@ impl App {
     }
     /// Keyboard focus moved into another pane's elements → it becomes active.
     pub(super) fn follow_focus(&mut self) {
-        if self.ui.split().is_none() || self.split.transition {
+        if !self.ui.has_headers() || self.split.transition {
             return;
         }
         let Some(slot) = self.ui.input.focused.and_then(|f| self.ui.slot_of(f)) else {
@@ -106,19 +118,21 @@ impl App {
         if self.slot_of(self.win.panes.active_id()) == slot {
             return;
         }
-        if let Some(id) = self
+        let id = self
             .win
             .panes
-            .visible()
-            .into_iter()
-            .find(|id| self.slot_of(*id) == slot)
-        {
+            .active_tab()
+            .workspace
+            .pane_ids()
+            .find(|id| self.slot_of(*id) == slot);
+        if let Some(id) = id {
             self.activate_pane(id, false);
         }
     }
     /// Makes `id` the tab's active pane ("last pointer press / focus").
     pub(super) fn activate_pane(&mut self, id: PaneId, focus: bool) -> bool {
         let old = self.win.panes.active_id();
+        self.raise_floating_pane(id);
         if id == old {
             if focus {
                 self.on_pane(id, |p, ctx| p.focus_pane_content(ctx));
@@ -145,6 +159,13 @@ impl App {
         }
         self.on_pane(old, |p, ctx| p.pane_deactivated(ctx));
         self.on_pane(id, |p, ctx| p.pane_activated(ctx, focus));
+        self.log_pane_activation(id);
+        self.sync_toolbar_state();
+        let _ = platform::post(self.hwnd, WM_PANE_SYNC);
+        changed(self, true);
+        true
+    }
+    pub(super) fn log_pane_activation(&self, id: PaneId) {
         record(
             &self.diag,
             "pane_activated",
@@ -153,28 +174,34 @@ impl App {
                 ("slot", &format!("{:?}", self.slot_of(id))),
             ],
         );
-        self.sync_toolbar_state();
-        let _ = platform::post(self.hwnd, WM_PANE_SYNC);
-        changed(self, true);
-        true
     }
     /// A pointer press anywhere in a pane (blank area too) activates it, unless
     /// a modal overlay owns the press.
     pub(super) fn press_activates(&mut self, point: POINT) {
-        if self.ui.split().is_none() || self.win.active_pane().overlay_modal() {
+        if !self.ui.has_headers()
+            || self.win.active_pane().overlay_modal()
+            || (self.ui.is_floating() && self.win.active().menu.is_open())
+            || self.ui.multi_divider_hit(point.x, point.y).is_some()
+        {
             return;
         }
         if let Some(id) = self.pane_at(point.x, point.y) {
             self.activate_pane(id, false);
         }
     }
-    /// F6 / Shift+F6 in split: the other pane becomes active and focused.
+    /// F6 / Shift+F6 switches panes, staying in the address boxes during an edit.
     pub(super) fn cycle_pane(&mut self, reverse: bool) -> bool {
-        if self.ui.split().is_none() {
+        if !self.ui.has_headers() {
             return false;
         }
         if let Some(id) = self.win.panes.cycle_pane(reverse) {
-            self.activate_pane(id, true);
+            let editing = self.ui.input.focused == Some(self.ui.path);
+            if self.activate_pane(id, !editing) && editing {
+                self.on_pane(id, |p, ctx| {
+                    ctx.changed(p.s.address.clear_error());
+                    p.execute(ctx, &Command::FocusPath, true);
+                });
+            }
         }
         true
     }
@@ -200,21 +227,17 @@ impl App {
     }
     /// The shared icon / thumbnail services keep work of visible panes only.
     pub(super) fn sync_service_owners(&mut self) {
-        let owners: Vec<u64> = self
-            .win
-            .panes
-            .visible()
-            .iter()
-            .map(|id| u64::from(id.0))
-            .collect();
+        let owners =
+            crate::workspace::route::service_owners(&self.win.panes.active_tab().workspace);
         self.win.services.shell.retain_owners(&owners);
         self.win.services.thumbs.retain_owners(&owners);
     }
     /// Layout after the split / ratio changed: the shell rows, then every
     /// visible pane in its own column.
     pub(super) fn apply_split_layout(&mut self) {
-        self.ui.set_split(self.win.panes.split_ratio());
-        relayout(self);
+        self.ui
+            .set_workspace(&mut self.win.panes.tabs[self.win.panes.active_tab].workspace);
+        layout_visible_panes(self);
         for id in self.win.panes.visible() {
             self.on_pane(id, |p, _| p.reveal_miller());
         }
@@ -227,8 +250,12 @@ impl App {
         if self.tool.is_some() || self.closing {
             return;
         }
-        let mode =
-            classic::LayoutMode::from_setting(self.settings.number_value("MultiPaneLayoutMode"));
+        let mode = self.stored_layout_mode();
+        self.apply_layout_setting(mode);
+        if let Some(layout) = mode.layout() {
+            self.toggle_multi(layout);
+            return;
+        }
         let tab = self.win.panes.active_tab();
         let in_bin = self.win.active().location == Location::RecycleBin;
         match classic::toggle(&tab.workspace, tab.parked, in_bin) {
@@ -248,23 +275,10 @@ impl App {
         let (right, start) = match reuse {
             Some(id) => (id, None),
             None => {
-                let start = classic::right_start(
-                    self.settings.number_value("Tab2StartupBehavior"),
-                    self.settings.string_value("Tab2StartupPath"),
-                    self.settings.string_value("RightPanePath"),
-                    |p| p.is_dir(),
-                    first_drive(),
-                    profile(),
-                );
-                let view = classic::right_view(self.settings.number_value("Tab2StartupViewMode"));
-                let path = match &start {
-                    RightStart::Folder(p) => Some(p.clone()),
-                    RightStart::Home => None,
-                };
-                let Some(state) = self.create_pane(path, Some(view)) else {
+                let Some((id, start)) = self.create_right_pane() else {
                     return;
                 };
-                (self.win.panes.insert(state), Some(start))
+                (id, Some(start))
             }
         };
         if !self.win.panes.open_classic(right, ratio) {
@@ -276,10 +290,7 @@ impl App {
         }
         self.apply_split_layout();
         if let Some(start) = start {
-            match start {
-                RightStart::Folder(path) => self.start_pane(right, Location::Folder, Some(path)),
-                RightStart::Home => self.start_pane(right, Location::Home, None),
-            }
+            self.start_right_pane(right, start);
         }
         self.on_pane(right, |p, ctx| p.activate_tab_pane(ctx));
         self.on_pane(left, |p, ctx| {
@@ -289,6 +300,29 @@ impl App {
         });
         self.on_pane(right, |p, ctx| p.pane_activated(ctx, PaneFocus::Pane));
         self.after_split_change(true, started, mode);
+    }
+    pub(super) fn create_right_pane(&mut self) -> Option<(PaneId, RightStart)> {
+        let start = classic::right_start(
+            self.settings.number_value("Tab2StartupBehavior"),
+            self.settings.string_value("Tab2StartupPath"),
+            self.settings.string_value("RightPanePath"),
+            |p| p.is_dir(),
+            first_drive(),
+            profile(),
+        );
+        let view = classic::right_view(self.settings.number_value("Tab2StartupViewMode"));
+        let path = match &start {
+            RightStart::Folder(p) => Some(p.clone()),
+            RightStart::Home => None,
+        };
+        let state = self.create_pane(path, Some(view))?;
+        Some((self.win.panes.insert(state), start))
+    }
+    pub(super) fn start_right_pane(&mut self, id: PaneId, start: RightStart) {
+        match start {
+            RightStart::Folder(path) => self.start_pane(id, Location::Folder, Some(path)),
+            RightStart::Home => self.start_pane(id, Location::Home, None),
+        }
     }
     fn close_split(&mut self, left: PaneId, right: PaneId) {
         let started = Instant::now();
@@ -345,8 +379,27 @@ impl App {
     }
 
     // ---- divider drag (05 §拖动分隔条) ----
-    fn divider_press(&mut self, point: POINT) -> bool {
-        if !self.ui.divider_hit(point.x, point.y) || self.strip_blocked() {
+    pub(super) fn divider_press(&mut self, point: POINT) -> bool {
+        if self.strip_blocked() {
+            return false;
+        }
+        if let Some(d) = self.ui.multi_divider_hit(point.x, point.y) {
+            let Some(host) = self.ui.rects.get(self.ui.host) else {
+                return false;
+            };
+            let scale = f64::from(self.ui.dpi().max(96)) / 96.0;
+            let available = d.axis.coordinate(
+                f64::from(host.right - host.left),
+                f64::from(host.bottom - host.top),
+            );
+            return self.split.multi_divider.begin(
+                self.win.panes.active_tab(),
+                d,
+                d.axis.coordinate(f64::from(point.x), f64::from(point.y)) / scale,
+                available / scale,
+            );
+        }
+        if !self.ui.divider_hit(point.x, point.y) {
             return false;
         }
         let (Some(l), Some(r)) = (
@@ -365,12 +418,28 @@ impl App {
         );
         self.split.divider.is_some()
     }
-    fn divider_move(&mut self, x: i32) {
+    pub(super) fn divider_move(&mut self, point: POINT) {
+        if self.split.pane_drag.is_some() {
+            self.update_pane_drag(point);
+            return;
+        }
+        if let Some(d) = self.split.multi_divider.divider() {
+            let scale = f64::from(self.ui.dpi().max(96)) / 96.0;
+            let tab = &mut self.win.panes.tabs[self.win.panes.active_tab];
+            if self.split.multi_divider.update(
+                tab,
+                d.axis.coordinate(f64::from(point.x), f64::from(point.y)) / scale,
+            ) {
+                self.apply_split_layout();
+                changed(self, true);
+            }
+            return;
+        }
         let Some(drag) = self.split.divider else {
             return;
         };
         let tab = self.win.panes.active_tab().id;
-        let Some(ratio) = drag.ratio_at(tab, f64::from(x)) else {
+        let Some(ratio) = drag.ratio_at(tab, f64::from(point.x)) else {
             return;
         };
         if self.win.panes.split_ratio() != Some(ratio) && self.win.panes.set_split_ratio(tab, ratio)
@@ -379,9 +448,21 @@ impl App {
             changed(self, true);
         }
     }
-    fn divider_end(&mut self, x: Option<i32>) {
-        if let Some(x) = x {
-            self.divider_move(x);
+    pub(super) fn divider_end(&mut self, point: Option<POINT>) {
+        if let Some(point) = point {
+            self.divider_move(point);
+        }
+        self.end_pane_drag(point);
+        if let Some(d) = self.split.multi_divider.end() {
+            record(
+                &self.diag,
+                "multi_divider",
+                &[
+                    ("axis", d.axis.name()),
+                    ("index", &d.index.to_string()),
+                    ("capture_lost", &point.is_none().to_string()),
+                ],
+            );
         }
         if let Some(drag) = self.split.divider.take() {
             record(
@@ -403,19 +484,38 @@ impl App {
             );
         }
     }
+    pub(super) fn split_dragging(&self) -> bool {
+        self.split.divider.is_some()
+            || self.split.multi_divider.divider().is_some()
+            || self.split.pane_drag.is_some()
+    }
 
     // ---- chrome ----
     pub(super) fn prepare_split(&mut self) {
         let dpi = self.ui.dpi();
-        if self.ui.split().is_none()
+        let multi = matches!(
+            self.win.panes.active_tab().workspace,
+            crate::workspace::Workspace::Multi { .. }
+        );
+        if multi && self.split.multi_accent.is_none() {
+            self.split.multi_accent = Some(platform::colorization_accent().unwrap_or(theme::FOCUS));
+        }
+        if !self.ui.has_headers()
             || !self.first_frame
-            || self.split.glyphs.as_ref().is_some_and(|g| g.dpi == dpi)
+            || self
+                .split
+                .glyphs
+                .as_ref()
+                .is_some_and(|g| g.dpi == dpi && (!multi || g.multi))
         {
             return;
         }
         let Some(engine) = &self.text else { return };
         let mut layouts = Vec::new();
-        for code in HEADER_GLYPHS {
+        for code in HEADER_GLYPHS
+            .into_iter()
+            .chain(MULTI_HEADER_GLYPHS.into_iter().filter(|_| multi))
+        {
             match engine.layout_sized(&[code], 26.0, 26.0, TextStyle::Icon, false, Some(12.0)) {
                 Ok(l) => layouts.push((code, l)),
                 Err(e) => {
@@ -424,7 +524,11 @@ impl App {
                 }
             }
         }
-        self.split.glyphs = Some(Glyphs { dpi, layouts });
+        self.split.glyphs = Some(Glyphs {
+            dpi,
+            multi,
+            layouts,
+        });
     }
     /// What the split chrome needs, captured before drawing.
     pub(super) fn split_chrome(&self) -> Option<Chrome> {
@@ -471,6 +575,94 @@ impl App {
 }
 
 impl SplitState {
+    fn workspace_accent(&self) -> u32 {
+        theme::marquee_highlight()
+            .or(self.multi_accent)
+            .unwrap_or(theme::FOCUS)
+    }
+
+    pub(super) fn draw_multi_pane_chrome(
+        &self,
+        frame: &Frame<'_>,
+        ui: &crate::demo::Demo,
+        bank: crate::demo::Bank,
+        rect: [f32; 4],
+        state: &PaneState,
+        active: bool,
+    ) {
+        let Some(h) = bank.multi else { return };
+        let accent = self.workspace_accent();
+        let [l, t, r, b] = rect;
+        let px = 1.0 / frame.dpi_scale();
+        if let Some(row) = ui.rects.get(h.row) {
+            let [_, _, _, bottom] = ui.dip_rect(row);
+            frame.fill([l, bottom - px, r, bottom], theme::BORDER);
+        }
+        if let Some(glyphs) = &self.glyphs {
+            let draw = |id, code, rect| {
+                if let Some((_, layout)) = glyphs.layouts.iter().find(|(c, _)| *c == code) {
+                    let opacity = if ui.tree.get(id).is_some_and(|e| e.enabled) {
+                        1.0
+                    } else {
+                        0.4
+                    };
+                    frame.text_layout(layout, rect, theme::TEXT, opacity);
+                }
+            };
+            for (id, code) in [(h.grip, 0xE700), (h.close, 0xE711)] {
+                if let Some(r) = ui.rects.get(id) {
+                    draw(id, code, ui.dip_rect(r));
+                }
+            }
+            if let Some(r) = ui.rects.get(h.view) {
+                let [l, t, r, b] = ui.dip_rect(r);
+                let middle = (l + r) * 0.5;
+                if state.location == Location::Folder {
+                    draw(
+                        h.view,
+                        view_glyph(state.location, state.views.mode),
+                        [l, t, middle + 3.0, b],
+                    );
+                }
+                draw(h.view, 0xE70D, [middle, t, r, b]);
+            }
+        }
+        if self.drop_pane == Some(state.id) && r - l > 8.0 && b - t > 8.0 {
+            frame.rounded_fill_alpha([l + 4.0, t + 4.0, r - 4.0, b - 4.0], 4.0, accent, 0.05);
+        }
+        let color = if active { accent } else { theme::BORDER };
+        for edge in [
+            [l, t, r, t + px],
+            [l, b - px, r, b],
+            [l, t, l + px, b],
+            [r - px, t, r, b],
+        ] {
+            frame.fill(edge, color);
+        }
+        if ui.is_floating() {
+            let grip = crate::workspace::multi::RESIZE_CORNER as f32;
+            frame.fill([(r - grip).max(l), b - px, r, b], theme::TEXT_TERTIARY);
+            frame.fill([r - px, (b - grip).max(t), r, b], theme::TEXT_TERTIARY);
+        }
+    }
+
+    pub(super) fn draw_multi_dividers(&self, frame: &Frame<'_>, ui: &crate::demo::Demo) {
+        let Some(host) = ui.rects.get(ui.host) else {
+            return;
+        };
+        let [l, t, r, b] = ui.dip_rect(host);
+        let scale = frame.dpi_scale();
+        let px = 1.0 / scale;
+        for divider in ui.multi_dividers() {
+            let pos = (divider.at as f32 * scale).round() / scale;
+            let rect = match divider.axis {
+                crate::workspace::multi::Axis::Column => [l + pos, t, l + pos + px, b],
+                crate::workspace::multi::Axis::Row => [l, t + pos, r, t + pos + px],
+            };
+            frame.rounded_fill_alpha(rect, 0.0, self.workspace_accent(), 0.45);
+        }
+    }
+
     pub(super) fn draw_chrome(&self, frame: &Frame<'_>, chrome: &Chrome) {
         if let Some(d) = chrome.divider {
             // AccentDim: the accent at reduced opacity over the chrome colour.
@@ -528,9 +720,24 @@ pub(super) struct Chrome {
 pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     match msg {
         WM_PANE_SYNC => {
-            update_edit_layout();
+            let cancelled = with_app(|a| {
+                if a.split.capturing && !a.split_dragging() {
+                    a.split.capturing = false;
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+            // SAFETY: a transition ended our gesture; release outside the APP borrow.
+            if cancelled && unsafe { GetCapture() } == hwnd {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
             filter::sync();
             sync_focus(false);
+            update_edit_layout();
             Some(LRESULT(0))
         }
         WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => {
@@ -541,27 +748,66 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             {
                 return None;
             }
-            let over = with_app(|a| {
-                a.split.divider.is_some() || (a.ui.divider_hit(p.x, p.y) && !a.strip_blocked())
+            let cursor = with_app(|a| {
+                use crate::workspace::multi::Axis;
+                let divider_cursor = |axis| match axis {
+                    Axis::Column => IDC_SIZEWE,
+                    Axis::Row => IDC_SIZENS,
+                };
+                let resize_cursor = |edge| match edge {
+                    Edge::W | Edge::E => IDC_SIZEWE,
+                    Edge::N | Edge::S => IDC_SIZENS,
+                    Edge::Nw | Edge::Se => IDC_SIZENWSE,
+                    Edge::Ne | Edge::Sw => IDC_SIZENESW,
+                };
+                if let Some(drag) = a.split.pane_drag {
+                    return Some(
+                        drag.floating
+                            .and_then(|f| f.edge)
+                            .map_or(IDC_SIZEALL, resize_cursor),
+                    );
+                }
+                if let Some(d) = a.split.multi_divider.divider() {
+                    Some(divider_cursor(d.axis))
+                } else if a.split.divider.is_some() {
+                    Some(IDC_SIZEWE)
+                } else if a.strip_blocked() {
+                    None
+                } else {
+                    a.ui.multi_divider_hit(p.x, p.y)
+                        .map(|d| divider_cursor(d.axis))
+                        .or_else(|| a.ui.divider_hit(p.x, p.y).then_some(IDC_SIZEWE))
+                        .or_else(|| {
+                            a.pane_drag_at(p)
+                                .map(|(_, edge)| edge.map_or(IDC_SIZEALL, resize_cursor))
+                        })
+                }
             })
-            .unwrap_or(false);
-            if !over {
-                return None;
-            }
+            .flatten()?;
             // SAFETY: shared system cursor; no ownership transfer.
             unsafe {
-                SetCursor(LoadCursorW(None, IDC_SIZEWE).ok()?);
+                SetCursor(LoadCursorW(None, cursor).ok()?);
             }
             Some(LRESULT(1))
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let point = screen_point(lp);
-            let pressed = with_app(|a| a.divider_press(point)).unwrap_or(false);
-            if !pressed {
+            let (divider, pane) = with_app(|a| {
+                let divider = a.divider_press(point);
+                (divider, !divider && a.pane_drag_at(point).is_some())
+            })
+            .unwrap_or_default();
+            if !divider && !pane {
                 return None;
             }
             // Double-click does nothing more (no reset, 05 §拖动分隔条).
             rename::finish(false, false);
+            if pane {
+                if !with_app(|a| a.begin_pane_drag(point)).unwrap_or(false) {
+                    return None;
+                }
+                sync_focus(false);
+            }
             with_app(|a| a.split.capturing = true);
             // SAFETY: capture for our own window, outside the APP borrow.
             unsafe {
@@ -575,16 +821,24 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             }
             Some(LRESULT(0))
         }
-        WM_MOUSEMOVE if with_app(|a| a.split.divider.is_some()).unwrap_or(false) => {
-            let x = screen_point(lp).x;
-            with_app(|a| a.divider_move(x));
+        WM_RBUTTONDOWN | WM_XBUTTONDOWN => {
+            let point = screen_point(lp);
+            if with_app(|a| a.ui.is_floating() && a.pane_at(point.x, point.y).is_some())
+                .unwrap_or(false)
+            {
+                rename::finish(false, false);
+                with_app(|a| a.press_activates(point));
+            }
+            None
+        }
+        WM_MOUSEMOVE if with_app(|a| a.split_dragging()).unwrap_or(false) => {
+            with_app(|a| a.divider_move(screen_point(lp)));
             Some(LRESULT(0))
         }
-        WM_LBUTTONUP if with_app(|a| a.split.divider.is_some()).unwrap_or(false) => {
-            let x = screen_point(lp).x;
+        WM_LBUTTONUP if with_app(|a| a.split_dragging()).unwrap_or(false) => {
             with_app(|a| {
                 a.split.capturing = false;
-                a.divider_end(Some(x));
+                a.divider_end(Some(screen_point(lp)));
             });
             // SAFETY: release only our own capture, outside APP.
             unsafe {
@@ -596,7 +850,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
         }
         WM_CAPTURECHANGED => {
             let owned = with_app(|a| {
-                let owned = a.split.capturing || a.split.divider.is_some();
+                let owned = a.split.capturing || a.split_dragging();
                 a.split.capturing = false;
                 a.divider_end(None);
                 owned
@@ -687,8 +941,14 @@ impl App {
                         y: (d.top + d.bottom) / 2,
                     };
                     if self.divider_press(start) {
-                        self.divider_move(start.x + dx / 2);
-                        self.divider_end(Some(start.x + dx));
+                        self.divider_move(POINT {
+                            x: start.x + dx / 2,
+                            ..start
+                        });
+                        self.divider_end(Some(POINT {
+                            x: start.x + dx,
+                            ..start
+                        }));
                     }
                 }
             }
@@ -704,17 +964,7 @@ impl App {
             "column" => {
                 // `column:2` = index 2, `column:-2` = second from the right.
                 if let Ok(i) = rest.parse::<isize>() {
-                    self.with_pane(|p, ctx| {
-                        if p.in_miller() {
-                            let n = p.s.views.miller.column_count() as isize;
-                            let i = if i < 0 { n + i } else { i }.max(0) as usize;
-                            p.s.views.miller.focus_column(i, &mut p.s.model, false);
-                            ctx.ui
-                                .input
-                                .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
-                            *ctx.dirty = true;
-                        }
-                    });
+                    self.focus_test_miller_column(i);
                 }
             }
             "header" => {
@@ -761,6 +1011,19 @@ impl App {
             _ => {}
         }
         self.log_split_state();
+    }
+    pub(super) fn focus_test_miller_column(&mut self, index: isize) {
+        self.with_pane(|p, ctx| {
+            if p.in_miller() {
+                let count = p.s.views.miller.column_count() as isize;
+                let index = if index < 0 { count + index } else { index }.max(0) as usize;
+                p.s.views.miller.focus_column(index, &mut p.s.model, false);
+                ctx.ui
+                    .input
+                    .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                ctx.changed(true);
+            }
+        });
     }
     fn log_split_state(&self) {
         let describe = |id: Option<PaneId>| {

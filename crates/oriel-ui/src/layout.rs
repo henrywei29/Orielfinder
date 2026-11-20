@@ -33,6 +33,9 @@ impl Rects {
     pub fn get(&self, id: ElementId) -> Option<Rect> {
         self.0.get(&id).copied()
     }
+    pub(crate) fn set(&mut self, id: ElementId, rect: Rect) {
+        self.0.insert(id, rect);
+    }
 }
 
 pub fn layout(tree: &Tree, client_size_px: (i32, i32), dpi: u32) -> Rects {

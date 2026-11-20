@@ -28,6 +28,7 @@ pub(super) struct CommandBarState {
     clip_has_files: bool,
     tooltip: Option<paint::Tooltip>,
     glyphs: Option<paint::Glyphs>,
+    workspace_labels: Option<paint::WorkspaceLabels>,
     #[cfg(not(feature = "release"))]
     pub(super) pending_test: Option<String>,
 }
@@ -45,6 +46,7 @@ impl Default for CommandBarState {
                 sort: Default::default(),
                 group_by: Default::default(),
                 split: false,
+                multi: None,
             }),
             scroll: 0.0,
             hover: None,
@@ -55,6 +57,7 @@ impl Default for CommandBarState {
             clip_has_files: false,
             tooltip: None,
             glyphs: None,
+            workspace_labels: None,
             #[cfg(not(feature = "release"))]
             pending_test: None,
         }
@@ -74,11 +77,12 @@ impl App {
             })
     }
     pub(super) fn bar_layout(&self) -> BarLayout {
-        BarLayout::compute(
+        BarLayout::with_workspace(
             self.bar_viewport(),
             self.command_bar.state.mode,
             self.command_bar.scroll,
             self.command_bar.state.split,
+            self.command_bar.state.multi,
         )
     }
     pub(super) fn relayout_command_bar(&mut self) {
@@ -107,11 +111,12 @@ impl App {
         changed(self, true);
     }
     fn scroll_bar(&mut self, scroll: f32) {
-        let next = BarLayout::compute(
+        let next = BarLayout::with_workspace(
             self.bar_viewport(),
             self.command_bar.state.mode,
             scroll,
             self.command_bar.state.split,
+            self.command_bar.state.multi,
         )
         .scroll;
         if self.command_bar.scroll != next {
@@ -132,9 +137,23 @@ impl App {
                 self.command_bar.clip_has_files = oriel_shell::clipboard::has_files();
             }
         }
-        let split = self.ui.split().is_some();
+        use crate::workspace::{Layout, Workspace};
+        let split = self.ui.has_headers();
+        let multi = match &self.win.panes.active_tab().workspace {
+            Workspace::Multi {
+                panes,
+                layout,
+                arrangement,
+                ..
+            } => Some(crate::command_bar::MultiToolbar {
+                arrangement: (*layout == Layout::Tiled).then_some(*arrangement),
+                add_enabled: panes.len() < crate::workspace::multi::LIMIT,
+            }),
+            _ => None,
+        };
         let state = toolbar_state(crate::command_bar::ToolbarInput {
             split,
+            multi,
             ..self
                 .win
                 .active_pane()
@@ -144,7 +163,13 @@ impl App {
             return;
         }
         let mode_changed = state.mode != self.command_bar.state.mode
-            || state.split != self.command_bar.state.split;
+            || state.split != self.command_bar.state.split
+            || state.multi.map(|m| m.arrangement.is_some())
+                != self
+                    .command_bar
+                    .state
+                    .multi
+                    .map(|m| m.arrangement.is_some());
         self.command_bar.state = state;
         if mode_changed {
             self.command_bar.scroll = 0.0;
@@ -228,6 +253,8 @@ fn name(hit: BarHit) -> &'static str {
         BarHit::Delete => "delete",
         BarHit::SortDropdown => "sort",
         BarHit::Split => "split",
+        BarHit::AddPane => "addpane",
+        BarHit::Arrangement => "arrangement",
         BarHit::BinRestore => "restore",
         BarHit::BinDeletePermanent => "deleteperm",
         BarHit::BinEmpty => "empty",
@@ -238,7 +265,7 @@ fn name(hit: BarHit) -> &'static str {
 fn is_dropdown(hit: BarHit) -> bool {
     matches!(
         hit,
-        BarHit::ViewDropdown | BarHit::NewDropdown | BarHit::SortDropdown
+        BarHit::ViewDropdown | BarHit::NewDropdown | BarHit::SortDropdown | BarHit::Arrangement
     )
 }
 
@@ -259,8 +286,9 @@ fn apply(p: &mut Pane<'_>, ctx: &mut PaneContext<'_>, hit: BarHit) {
         BarHit::BinEmpty => p.bin_action(ctx, BinAction::Empty),
         BarHit::BinRefresh => p.bin_action(ctx, BinAction::Refresh),
         // Window-level (App::toggle_split), handled in `activate`.
-        BarHit::Split => {}
-        BarHit::ViewDropdown | BarHit::NewDropdown | BarHit::SortDropdown => {}
+        BarHit::Split | BarHit::AddPane => {}
+        BarHit::ViewDropdown | BarHit::NewDropdown | BarHit::SortDropdown | BarHit::Arrangement => {
+        }
     }
 }
 
@@ -298,6 +326,9 @@ pub(super) fn activate(hwnd: HWND, hit: BarHit, keyboard: bool) {
             a.bar_popup(hit, keyboard)
         } else if hit == BarHit::Split {
             a.toggle_split();
+            None
+        } else if hit == BarHit::AddPane {
+            a.add_multi_pane();
             None
         } else {
             a.with_pane(|p, ctx| apply(p, ctx, hit));

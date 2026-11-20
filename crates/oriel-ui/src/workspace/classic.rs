@@ -16,8 +16,7 @@ pub struct Parked {
 }
 
 /// `MultiPaneLayoutMode` (05 §布局模式总览): 0 Classic (default), 1 Tiled,
-/// 2 Floating; clamped. M5.7 reads it; Tiled / Floating arrive in M5.8 (until
-/// then the toggle still opens the classic split).
+/// 2 Floating; clamped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum LayoutMode {
     #[default]
@@ -34,6 +33,20 @@ impl LayoutMode {
             1 => Self::Tiled,
             2 => Self::Floating,
             _ => Self::Classic,
+        }
+    }
+    pub const fn setting(self) -> u8 {
+        match self {
+            Self::Classic => 0,
+            Self::Tiled => 1,
+            Self::Floating => 2,
+        }
+    }
+    pub const fn layout(self) -> Option<super::Layout> {
+        match self {
+            Self::Classic => None,
+            Self::Tiled => Some(super::Layout::Tiled),
+            Self::Floating => Some(super::Layout::Floating),
         }
     }
 }
@@ -119,19 +132,17 @@ impl<P: HasId> Workspaces<P> {
     }
     /// The visible pane after `id` in layout order (F6 / Shift+F6).
     pub fn cycle_pane(&self, reverse: bool) -> Option<PaneId> {
-        let panes = self.visible();
-        if panes.len() < 2 {
+        let workspace = &self.active_tab().workspace;
+        let n = workspace.pane_count();
+        if n < 2 {
             return None;
         }
-        let i = panes.iter().position(|p| *p == self.active_id())?;
-        let n = panes.len();
-        Some(
-            panes[if reverse {
-                (i + n - 1) % n
-            } else {
-                (i + 1) % n
-            }],
-        )
+        let i = workspace.pane_ids().position(|p| p == self.active_id())?;
+        workspace.pane_at_index(if reverse {
+            (i + n - 1) % n
+        } else {
+            (i + 1) % n
+        })
     }
 }
 

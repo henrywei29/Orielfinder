@@ -81,8 +81,9 @@ pub(super) fn slot_in(workspace: &Workspace, id: PaneId) -> Option<Slot> {
                 None
             }
         }
-        // M5.8 lays multi panes out; until then they use the single bank.
-        Workspace::Multi { .. } => None,
+        Workspace::Multi { panes, .. } => {
+            panes.iter().position(|pane| pane.id == id).map(Slot::Multi)
+        }
     }
 }
 
@@ -93,14 +94,16 @@ const OUTBOX_ROUNDS: usize = 8;
 impl App {
     /// The element bank of pane `id` (single bank when it is not shown).
     pub(super) fn slot_of(&self, id: PaneId) -> Slot {
-        slot_in(&self.win.panes.active_tab().workspace, id).unwrap_or(Slot::Single)
+        slot_in(&self.win.panes.active_tab().workspace, id)
+            .filter(|slot| self.ui.has_bank(*slot))
+            .unwrap_or(Slot::Single)
     }
     /// The pane `with_pane` runs on: the routed pane when it is visible, else
     /// the active pane.
     pub(super) fn routed_id(&self) -> PaneId {
         ROUTE
             .with(Cell::get)
-            .filter(|id| self.win.panes.visible().contains(id))
+            .filter(|id| slot_in(&self.win.panes.active_tab().workspace, *id).is_some())
             .unwrap_or_else(|| self.win.panes.active_id())
     }
     pub(super) fn on_pane<R>(

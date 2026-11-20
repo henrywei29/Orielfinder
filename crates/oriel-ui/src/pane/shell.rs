@@ -310,7 +310,7 @@ impl Pane<'_> {
     }
     /// Disk free/total for the current folder's volume, off the UI thread.
     pub(crate) fn request_disk(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
-        if !self.s.visible {
+        if !ctx.active || !self.s.visible {
             return;
         }
         self.w.shell.disk_generation += 1;

@@ -27,6 +27,7 @@ impl Labels for Strings {
             Cmd::NewFolder => self.pick("新建文件夹", "New folder"),
             Cmd::NewFile(_) => self.pick("新建", "New"),
             Cmd::View(mode) => self.view_name(*mode),
+            Cmd::Arrange(arrangement) => self.pane_arrangement(*arrangement),
             Cmd::OpenActionLog => self.log_title(),
             Cmd::Sort(column) => match column {
                 SortColumn::Name => self.pick("名称", "Name"),

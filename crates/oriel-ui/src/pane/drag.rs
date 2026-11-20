@@ -407,7 +407,7 @@ impl Pane<'_> {
         if self.s.location != special::Location::Folder {
             return Spot::Nothing;
         }
-        let hit = crate::input::hit_test(&ctx.ui.tree, &ctx.ui.rects, p[0] as i32, p[1] as i32);
+        let hit = ctx.ui.hit_test(p[0] as i32, p[1] as i32);
         if hit != Some(ctx.ui.content) {
             return Spot::Nothing;
         }

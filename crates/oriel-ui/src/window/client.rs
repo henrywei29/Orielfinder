@@ -12,7 +12,14 @@ pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let input = wheel_input(msg, wp.0, shift_down);
     with_app(|a| {
         // The pane under the pointer scrolls (M5.7); it does not become active.
-        let target = client_point.and_then(|p| a.pointer_pane(p));
+        let target = if a.ui.is_floating() && !a.win.active().menu.is_open() {
+            let Some(id) = client_point.and_then(|p| a.pane_at(p.x, p.y)) else {
+                return;
+            };
+            Some(id)
+        } else {
+            client_point.and_then(|p| a.pointer_pane(p))
+        };
         state::routed(target, || {
             a.with_pane(|p, ctx| {
                 p.hide_tooltip(ctx);
@@ -51,7 +58,11 @@ pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let (track, width) = with_app(|a| {
         // Hover goes to the pane under the pointer; a captured drag stays with
         // the active pane, where its press started (M5.7).
-        let target = a.pointer_pane(point);
+        let target = if a.ui.is_floating() && a.win.active().menu.is_open() {
+            None
+        } else {
+            a.pointer_pane(point)
+        };
         a.hover_pane(target);
         state::routed(target, || {
             a.with_pane(|p, ctx| {
@@ -91,18 +102,7 @@ pub(super) fn mouse_move(hwnd: HWND, lp: LPARAM) -> LRESULT {
 pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
     use crate::views::ViewMode::{Details, MillerColumns};
     if lp.0 as u16 != HTCLIENT as u16
-        || !with_app(|a| {
-            a.tool.is_none()
-                && !a.win.active().menu.is_open()
-                && match a.win.active().location {
-                    crate::pane::special::Location::Folder => {
-                        matches!(a.win.active().views.mode, MillerColumns | Details)
-                    }
-                    crate::pane::special::Location::RecycleBin => true,
-                    crate::pane::special::Location::Home => false,
-                }
-        })
-        .unwrap_or(false)
+        || !with_app(|a| a.tool.is_none() && !a.win.active().menu.is_open()).unwrap_or(false)
     {
         return false;
     }
@@ -116,7 +116,11 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
     let grip = with_app(|a| {
         let (x, y) = (p.x as f32, p.y as f32);
         // The pane under the cursor (M5.7), else the active one.
-        let id = a.pointer_pane(p).unwrap_or_else(|| a.win.panes.active_id());
+        let target = a.pointer_pane(p);
+        if a.ui.is_floating() && target.is_none() {
+            return false;
+        }
+        let id = target.unwrap_or_else(|| a.win.panes.active_id());
         let scale = a.g.dpi().max(96.0) / 96.0;
         let Some(pane) = a.win.panes.get_mut(id) else {
             return false;
@@ -162,7 +166,10 @@ pub(super) fn pointer_down(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     let decision = with_app(|a| {
         // A press anywhere in a pane (blank area too) activates it (M5.7).
         a.press_activates(point);
-        a.with_pane(|p, ctx| p.pointer_down(ctx, point, wp.0, msg == WM_LBUTTONDBLCLK))
+        a.with_pane(|p, ctx| {
+            ctx.changed(p.s.address.clear_error());
+            p.pointer_down(ctx, point, wp.0, msg == WM_LBUTTONDBLCLK)
+        })
     });
     if msg == WM_LBUTTONDBLCLK && !decision.is_some_and(|v| v.is_some()) {
         return default_proc(hwnd, msg, wp, lp);
@@ -200,19 +207,24 @@ pub(super) fn pointer_up(hwnd: HWND, lp: LPARAM) -> LRESULT {
 pub(super) fn right_up(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let started = std::time::Instant::now();
     let point = screen_point(lp);
+    if with_app(|a| a.ui.multi_divider_hit(point.x, point.y).is_some()).unwrap_or(false) {
+        return LRESULT(0);
+    }
     // MK_SHIFT in the message's own key state.
     let shift = wp.0 & 0x0004 != 0;
     // A right click in another pane commits an open rename like a blur, then
     // activates that pane (its menu acts on it, M5.7).
     if with_app(|a| {
-        a.ui.split().is_some() && a.pane_at(point.x, point.y) != Some(a.win.panes.active_id())
+        a.ui.has_headers() && a.pane_at(point.x, point.y) != Some(a.win.panes.active_id())
     })
     .unwrap_or(false)
     {
         rename::finish(false, false);
     }
     let decision = with_app(|a| {
-        a.press_activates(point);
+        if !a.ui.is_floating() || a.pane_at(point.x, point.y) != Some(a.win.panes.active_id()) {
+            a.press_activates(point);
+        }
         a.with_pane(|p, ctx| p.right_up(ctx, point, shift))
     });
     match decision {
@@ -235,6 +247,14 @@ pub(super) fn keyboard_menu(hwnd: HWND) -> LRESULT {
     LRESULT(0)
 }
 pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: std::time::Instant) {
+    use crate::pane::{context_menu::Cmd, menus::Origin};
+    let owner = with_app(|a| {
+        let pane = match &popup.origin {
+            Origin::Toolbar { pane, .. } => *pane,
+            _ => a.win.panes.active_id(),
+        };
+        (a.win.panes.active_tab().id, pane)
+    });
     let (cmd, shown) = popup::track(hwnd, &popup, started);
     let crate::pane::menus::Popup {
         origin,
@@ -257,7 +277,15 @@ pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: s
                 ],
             );
         }
-        a.with_pane(|p, ctx| p.menu_command(ctx, origin, point, cmd));
+        if let Some((tab, pane)) = owner {
+            if let Some(Cmd::Arrange(value)) = cmd {
+                if a.win.panes.active_tab().id == tab {
+                    a.arrange_multi(value);
+                }
+            } else {
+                a.with_pane_id(pane, |p, ctx| p.menu_command(ctx, origin, point, cmd));
+            }
+        }
     });
 }
 /// `WM_APP+36` Shell menu events / `+37` ShellNew results (an open 新建 submenu gets
@@ -298,12 +326,14 @@ pub(super) fn content_focused() -> bool {
     with_app(|a| a.ui.input.focused == Some(a.ui.content)).unwrap_or(false)
 }
 pub(super) fn edit_blur() -> LRESULT {
-    let edit = with_app(|a| a.edit.as_ref().map(|e| e.hwnd)).flatten();
+    let session = with_app(|a| Some((a.edit.as_ref()?.hwnd, a.edit_owner?))).flatten();
     // SAFETY: same-thread query after the subclass's posted blur.
     let focused = unsafe { GetFocus() };
-    if edit.is_some_and(|edit| focused != edit) {
-        with_app(|a| a.with_pane(|p, ctx| p.edit_blur(ctx, focused)));
-        sync_focus(false);
+    if let Some((edit, owner)) = session {
+        if focused != edit {
+            with_app(|a| a.with_pane_id(owner, |p, ctx| p.edit_blur(ctx, focused)));
+            sync_focus(false);
+        }
     }
     LRESULT(0)
 }

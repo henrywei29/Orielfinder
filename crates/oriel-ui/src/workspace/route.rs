@@ -2,7 +2,7 @@
 //! #16): a follow-up goes to the pane captured at trigger time — never to "the
 //! active pane at completion" — a refresh goes to every pane of the window (each
 //! pane reloads only what it shows), and work for a closed pane is dropped.
-use super::{HasId, PaneId, Workspaces};
+use super::{HasId, PaneId, Workspace, Workspaces};
 use std::path::PathBuf;
 
 /// Pane work queued by a window-level service (`Services::outbox`).
@@ -69,6 +69,10 @@ pub(crate) fn untag(tagged: u64) -> (PaneId, u64) {
         PaneId((tagged >> TAG_SHIFT) as u32),
         tagged & GENERATION_MASK,
     )
+}
+
+pub(crate) fn service_owners(workspace: &Workspace) -> Vec<u64> {
+    workspace.pane_ids().map(|id| u64::from(id.0)).collect()
 }
 
 /// Results of a window-level service sorted by pane; `PaneId::WINDOW` items are

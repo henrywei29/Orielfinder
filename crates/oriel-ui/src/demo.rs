@@ -1,7 +1,7 @@
 //! Toolbar and focus tree; the content slot is painted by the Details view.
 //!
-//! M5.7: the content area is a pane host — one column, or (classic split) left
-//! column, 1-px divider, right column. Each pane has a bank of elements
+//! The content area hosts single, classic, and multi-pane workspaces.
+//! Each pane has a bank of elements
 //! (nav buttons, path / breadcrumb, content); the window selects the bank of the
 //! pane it calls (`select`), so pane code keeps reading `ui.content` / `ui.path`.
 use crate::{
@@ -13,10 +13,15 @@ use crate::{
     theme,
     tree::{Element, ElementId, Kind, Tree},
     workspace::geometry::clamp_split_ratio,
+    workspace::Workspace,
 };
 use oriel_render::{DisplayList, DrawCmd};
 
+mod multi;
+use multi::MultiHost;
+
 pub const EDIT_FONT_DIP: f32 = 13.0;
+pub(crate) const MULTI_PATH_FONT_DIP: f32 = 11.0;
 /// Classic split pane header height (05 §经典分割窗格头部 / 02 §5.2).
 pub const HEADER_DIP: f32 = 32.0;
 /// Pane header buttons (02 §5.2: 26×26).
@@ -24,21 +29,13 @@ pub const HEADER_BUTTON_DIP: f32 = 26.0;
 /// Extra hit width on each side of the 1-px classic divider.
 pub const DIVIDER_GRAB_DIP: f32 = 3.0;
 
-/// Where a pane sits in the window (M5.7): the only pane, or a classic side.
+/// The pane's bank in the current layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     Single,
     Left,
     Right,
-}
-impl Slot {
-    fn index(self) -> usize {
-        match self {
-            Slot::Single => 0,
-            Slot::Left => 1,
-            Slot::Right => 2,
-        }
-    }
+    Multi(usize),
 }
 
 /// One pane's elements. The single bank uses the nav row; the split banks the
@@ -52,6 +49,14 @@ pub struct Bank {
     pub path: ElementId,
     pub content: ElementId,
     pub header: Option<HeaderIds>,
+    pub multi: Option<MultiHeaderIds>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MultiHeaderIds {
+    pub row: ElementId,
+    pub grip: ElementId,
+    pub view: ElementId,
+    pub close: ElementId,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeaderIds {
@@ -74,6 +79,9 @@ impl Bank {
             || self
                 .header
                 .is_some_and(|h| [h.row, h.copy, h.sort, h.view].contains(&id))
+            || self
+                .multi
+                .is_some_and(|h| [h.row, h.grip, h.view, h.close].contains(&id))
     }
     pub fn nav(&self) -> [ElementId; 4] {
         [self.back, self.forward, self.up, self.refresh]
@@ -102,7 +110,9 @@ pub struct Demo {
     pub host: ElementId,
     pub columns: [ElementId; 2],
     pub divider: ElementId,
-    banks: [Bank; 3],
+    single: Bank,
+    classic: [Bank; 2],
+    multi: MultiHost,
     /// `Some(ratio)` while the classic split is shown.
     split: Option<f64>,
     size: (i32, i32),
@@ -174,6 +184,7 @@ fn header_bank(tree: &mut Tree, column: ElementId, content: ElementId) -> Bank {
             sort,
             view,
         }),
+        multi: None,
     }
 }
 impl Demo {
@@ -296,9 +307,9 @@ impl Demo {
             path,
             content,
             header: None,
+            multi: None,
         };
-        let banks = [
-            single,
+        let classic = [
             Bank {
                 content,
                 ..left_bank_partial
@@ -365,35 +376,8 @@ impl Demo {
                 Command::OpenTerminal,
             );
         }
-        for bank in &banks {
-            let mut bindings = vec![
-                (bank.path, "Esc", Command::FocusContent),
-                (bank.path, "Enter", Command::SubmitPath),
-            ];
-            for (id, command) in [
-                (bank.back, Command::Back),
-                (bank.forward, Command::Forward),
-                (bank.up, Command::Up),
-                (bank.refresh, Command::Refresh),
-            ] {
-                bindings.push((id, "Enter", command.clone()));
-                bindings.push((id, "Space", command));
-            }
-            if let Some(h) = bank.header {
-                for (id, command) in [
-                    (h.copy, Command::PaneCopyPath),
-                    (h.sort, Command::PaneSortMenu),
-                    (h.view, Command::PaneViewMenu),
-                ] {
-                    bindings.push((id, "Enter", command.clone()));
-                    bindings.push((id, "Space", command));
-                }
-            }
-            for (id, key, command) in bindings {
-                if let Ok(chord) = key.parse() {
-                    keymap.bind(Scope::Element(id), chord, command);
-                }
-            }
+        for bank in [single].into_iter().chain(classic) {
+            bind_bank(&mut keymap, bank);
         }
         let mut demo = Self {
             rects: Rects::default(),
@@ -414,7 +398,9 @@ impl Demo {
             host,
             columns: [left, right],
             divider,
-            banks,
+            single,
+            classic,
+            multi: MultiHost::default(),
             split: None,
             size,
             keymap,
@@ -426,7 +412,18 @@ impl Demo {
     }
     /// The elements of the pane in `slot`.
     pub fn bank(&self, slot: Slot) -> Bank {
-        self.banks[slot.index()]
+        match slot {
+            Slot::Multi(index) => self.multi.banks[index].bank,
+            Slot::Single => self.single,
+            Slot::Left => self.classic[0],
+            Slot::Right => self.classic[1],
+        }
+    }
+    pub(crate) fn has_bank(&self, slot: Slot) -> bool {
+        match slot {
+            Slot::Multi(index) => index < self.multi.count,
+            _ => true,
+        }
     }
     /// The bank pane code currently sees.
     pub fn current(&self) -> Bank {
@@ -445,6 +442,12 @@ impl Demo {
     }
     /// The slot whose bank owns `id` (header or content of a shown pane).
     pub fn slot_of(&self, id: ElementId) -> Option<Slot> {
+        if self.multi.count != 0 {
+            return self.multi.banks[..self.multi.count]
+                .iter()
+                .position(|p| p.bank.contains(id))
+                .map(Slot::Multi);
+        }
         let slots: &[Slot] = if self.split.is_some() {
             &[Slot::Left, Slot::Right]
         } else {
@@ -456,19 +459,42 @@ impl Demo {
     pub fn split(&self) -> Option<f64> {
         self.split
     }
+    pub fn has_headers(&self) -> bool {
+        self.split.is_some() || self.multi.count != 0
+    }
+    pub fn set_workspace(&mut self, workspace: &mut Workspace) {
+        match workspace {
+            Workspace::Single(_) => self.set_split(None),
+            Workspace::Classic { ratio, .. } => self.set_split(Some(*ratio)),
+            Workspace::Multi { panes, .. } => {
+                self.split = None;
+                self.set_multi_count(panes.len());
+                self.set_classic_visibility();
+                self.relayout();
+                self.layout_multi(workspace);
+            }
+        }
+    }
     /// Shows / hides the classic split (M5.7): the single-pane nav row is hidden
     /// while split (05 §经典分割窗格头部), both pane headers, the divider and the
     /// right column are shown. `ratio` is the tab's split ratio.
-    pub fn set_split(&mut self, ratio: Option<f64>) {
+    fn set_split(&mut self, ratio: Option<f64>) {
         self.split = ratio;
-        let on = ratio.is_some();
+        self.set_multi_count(0);
+        self.set_classic_visibility();
+        self.relayout();
+    }
+    fn set_classic_visibility(&mut self) {
+        let on = self.split.is_some();
+        let multi = self.multi.count != 0;
         let headers = [
-            self.banks[1].header.map(|h| h.row),
-            self.banks[2].header.map(|h| h.row),
+            self.classic[0].header.map(|h| h.row),
+            self.classic[1].header.map(|h| h.row),
         ];
         for (id, visible) in [
-            (Some(self.toolbar), !on),
+            (Some(self.toolbar), !on && !multi),
             (Some(self.divider), on),
+            (Some(self.columns[0]), !multi),
             (Some(self.columns[1]), on),
             (headers[0], on),
             (headers[1], on),
@@ -485,11 +511,14 @@ impl Demo {
         // Focus on a now hidden element falls back to the left / single content.
         if let Some(f) = self.input.focused {
             if self.slot_of(f).is_none() {
-                let content = self.banks[0].content;
+                let content = if multi {
+                    self.multi.banks[0].bank.content
+                } else {
+                    self.single.content
+                };
                 self.input.focus(&self.tree, Some(content), false);
             }
         }
-        self.relayout();
     }
     pub fn set_sidebar(&mut self, width: Option<f32>) {
         if let Some(sidebar) = self.tree.get_mut(self.sidebar) {
@@ -546,10 +575,22 @@ impl Demo {
             Slot::Single => self.rects.get(self.host),
             Slot::Left => self.rects.get(self.columns[0]),
             Slot::Right => self.rects.get(self.columns[1]),
+            Slot::Multi(index) => self
+                .multi
+                .banks
+                .get(index)
+                .and_then(|p| self.rects.get(p.column)),
         }
     }
     /// The shown pane slot under a client point (px).
     pub fn slot_at(&self, x: i32, y: i32) -> Option<Slot> {
+        if self.multi.count != 0 {
+            return self
+                .multi
+                .draw_order()
+                .rev()
+                .find(|slot| self.column_rect(*slot).is_some_and(|r| r.contains(x, y)));
+        }
         let inside = |r: Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
         if self.split.is_none() {
             return self
@@ -579,7 +620,11 @@ impl Demo {
         self.keymap.dispatch(self.input.focused, chord)
     }
     pub fn button_command(&self, id: ElementId) -> Option<Command> {
-        if !self.tree.get(id).is_some_and(|e| e.enabled) {
+        if !self
+            .tree
+            .get(id)
+            .is_some_and(|e| e.enabled && e.kind == Kind::Button)
+        {
             return None;
         }
         if id == self.back {
@@ -597,6 +642,14 @@ impl Demo {
                 Some(Command::PaneSortMenu)
             } else if id == h.view {
                 Some(Command::PaneViewMenu)
+            } else {
+                None
+            }
+        } else if let Some(h) = self.current().multi {
+            if id == h.view {
+                Some(Command::PaneViewMenu)
+            } else if id == h.close {
+                Some(Command::ClosePane)
             } else {
                 None
             }
@@ -627,12 +680,14 @@ impl Demo {
         }
     }
     pub fn set_navigation(&mut self, back: bool, forward: bool, up: bool, refresh: bool) {
-        for (id, enabled) in [
+        let buttons = [
             (self.back, back),
             (self.forward, forward),
             (self.up, up),
             (self.refresh, refresh),
-        ] {
+        ];
+        let start = if self.current().multi.is_some() { 2 } else { 0 };
+        for &(id, enabled) in &buttons[start..] {
             if let Some(e) = self.tree.get_mut(id) {
                 e.enabled = enabled;
             }
@@ -670,16 +725,19 @@ impl Demo {
     pub fn display_list(&self) -> DisplayList {
         let mut out = DisplayList::default();
         let scale = 96.0 / self.dpi.max(96) as f32;
-        for (id, _) in self.tree.visible_order() {
+        self.tree.walk_visible(|id, _| {
+            if self.multi.banks.iter().any(|p| p.column == id) {
+                return false;
+            }
             let Some(e) = self.tree.get(id) else {
-                continue;
+                return false;
             };
             let Some(r) = self.rects.get(id) else {
-                continue;
+                return true;
             };
             // The first 40 DIPs belong exclusively to the frozen caption painter.
             if r.top as f32 * scale < 39.5 {
-                continue;
+                return true;
             }
             let rect = [
                 r.left as f32 * scale,
@@ -740,8 +798,37 @@ impl Demo {
                     color: theme::FOCUS,
                 });
             }
-        }
+            true
+        });
         out
+    }
+}
+
+fn bind_bank(keymap: &mut Keymap, bank: Bank) {
+    let mut bind = |id, key: &str, command| {
+        if let Ok(chord) = key.parse() {
+            keymap.bind(Scope::Element(id), chord, command);
+        }
+    };
+    bind(bank.path, "Esc", Command::FocusContent);
+    bind(bank.path, "Enter", Command::SubmitPath);
+    let mut button = |id, command: Command| {
+        bind(id, "Enter", command.clone());
+        bind(id, "Space", command);
+    };
+    button(bank.up, Command::Up);
+    button(bank.refresh, Command::Refresh);
+    if let Some(h) = bank.multi {
+        button(h.view, Command::PaneViewMenu);
+        button(h.close, Command::ClosePane);
+    } else {
+        button(bank.back, Command::Back);
+        button(bank.forward, Command::Forward);
+    }
+    if let Some(h) = bank.header {
+        button(h.copy, Command::PaneCopyPath);
+        button(h.sort, Command::PaneSortMenu);
+        button(h.view, Command::PaneViewMenu);
     }
 }
 

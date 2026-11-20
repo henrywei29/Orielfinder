@@ -311,6 +311,7 @@ impl Pane<'_> {
             group_by: self.s.views.details.prefs().borrow().prefs.group_by,
             // The window knows the tab's shape (`sync_toolbar_state`).
             split: false,
+            multi: None,
         }
     }
     /// Our internal clipboard state is gone (another write, e.g. copy path).

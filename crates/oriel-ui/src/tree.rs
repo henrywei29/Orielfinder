@@ -129,18 +129,31 @@ impl Tree {
     }
     /// Preorder of visible nodes, with ancestor enabled state propagated.
     pub fn visible_order(&self) -> Vec<(ElementId, bool)> {
-        fn visit(tree: &Tree, id: ElementId, enabled: bool, out: &mut Vec<(ElementId, bool)>) {
+        let mut out = Vec::new();
+        self.walk_visible(|id, enabled| {
+            out.push((id, enabled));
+            true
+        });
+        out
+    }
+    /// Returning false skips the children of this element.
+    pub(crate) fn walk_visible(&self, mut visitor: impl FnMut(ElementId, bool) -> bool) {
+        fn visit(
+            tree: &Tree,
+            id: ElementId,
+            enabled: bool,
+            visitor: &mut impl FnMut(ElementId, bool) -> bool,
+        ) {
             let Some(e) = tree.get(id).filter(|e| e.visible) else {
                 return;
             };
             let enabled = enabled && e.enabled;
-            out.push((id, enabled));
-            for child in e.children() {
-                visit(tree, *child, enabled, out);
+            if visitor(id, enabled) {
+                for child in e.children() {
+                    visit(tree, *child, enabled, visitor);
+                }
             }
         }
-        let mut out = Vec::new();
-        visit(self, self.root(), true, &mut out);
-        out
+        visit(self, self.root(), true, &mut visitor);
     }
 }

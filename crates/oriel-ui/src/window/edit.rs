@@ -166,10 +166,25 @@ pub(super) fn focus(hwnd: HWND, select_all: bool) {
         if GetFocus() != hwnd {
             let _ = SetFocus(hwnd);
         }
-        if select_all {
-            SendMessageW(hwnd, EM_SETSEL, WPARAM(0), LPARAM(-1));
-        }
     }
+    if select_all {
+        select(hwnd, 0, -1);
+    }
+}
+pub(super) fn select(hwnd: HWND, start: i32, end: i32) {
+    // SAFETY: UI-owned EDIT, scalar UTF-16 offsets, outside the APP borrow.
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_SETSEL,
+            WPARAM(start as usize),
+            LPARAM(end as isize),
+        )
+    };
+}
+pub(super) fn can_select_all(hwnd: HWND) -> bool {
+    // SAFETY: reads focus on the owning UI thread.
+    (unsafe { GetFocus() } == hwnd) && !composing(hwnd)
 }
 pub(super) fn text(hwnd: HWND) -> String {
     // SAFETY: UI-owned EDIT, bounded buffer includes room for terminating NUL.
@@ -192,6 +207,19 @@ pub(crate) fn composing(hwnd: HWND) -> bool {
         composing
     }
 }
+pub(super) fn cancel_composition(hwnd: HWND) {
+    // SAFETY: borrow and release this EDIT's own IME context on its UI thread.
+    // The notification can re-enter the EDIT, so the caller holds no APP borrow.
+    unsafe {
+        let context = ImmGetContext(hwnd);
+        if !context.is_invalid() {
+            if ImmGetCompositionStringW(context, GCS_COMPSTR, None, 0) > 0 {
+                let _ = ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            }
+            let _ = ImmReleaseContext(hwnd, context);
+        }
+    }
+}
 unsafe extern "system" fn subclass(
     hwnd: HWND,
     msg: u32,
@@ -203,11 +231,22 @@ unsafe extern "system" fn subclass(
     match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN if wp.0 != VK_PROCESSKEY.0 as usize => {
             // Composition Enter/Esc still belong to the native IME.
-            if !(matches!(wp.0, 13 | 27) && composing(hwnd)) && handle_key(hwnd, msg, wp, lp) {
+            let handled =
+                !(matches!(wp.0, 13 | 27) && composing(hwnd)) && handle_key(hwnd, msg, wp, lp);
+            #[cfg(not(feature = "release"))]
+            test_chord::capture(hwnd, msg, wp, handled);
+            if handled {
                 return LRESULT(0);
             }
         }
-        WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
+        WM_CHAR | WM_SYSCHAR => {
+            let suppressed = suppress_char(hwnd, msg, wp, lp);
+            #[cfg(not(feature = "release"))]
+            test_chord::capture(hwnd, msg, wp, suppressed);
+            if suppressed {
+                return LRESULT(0);
+            }
+        }
         WM_LBUTTONDOWN => edit_focus(true),
         WM_SETFOCUS => edit_focus(false),
         WM_KILLFOCUS => {
@@ -232,4 +271,69 @@ unsafe extern "system" fn subclass(
     // SAFETY: unchanged arguments on the EDIT's thread; all IME/PROCESSKEY
     // messages and unhandled keys reach the original control procedure.
     unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) use test_chord::{override_key as test_chord_override, send as send_test_chord};
+
+#[cfg(not(feature = "release"))]
+mod test_chord {
+    use super::*;
+    use crate::command::KeyChord;
+    use std::cell::Cell;
+
+    #[derive(Clone, Copy)]
+    struct TestMessage {
+        hwnd: HWND,
+        msg: u32,
+        wp: WPARAM,
+        handled: Option<bool>,
+    }
+
+    thread_local! {
+        static MESSAGE: Cell<Option<TestMessage>> = const { Cell::new(None) };
+    }
+
+    fn pending(hwnd: HWND, msg: u32, wp: WPARAM) -> Option<TestMessage> {
+        MESSAGE.get().filter(|test| {
+            test.hwnd == hwnd && test.msg == msg && test.wp == wp && test.handled.is_none()
+        })
+    }
+
+    pub(in crate::window) fn override_key(hwnd: HWND, msg: u32, wp: WPARAM) -> Option<KeyChord> {
+        (msg == WM_KEYDOWN && pending(hwnd, msg, wp).is_some()).then_some(KeyChord {
+            ctrl: true,
+            alt: false,
+            shift: false,
+            vk: wp.0 as u16,
+        })
+    }
+
+    pub(super) fn capture(hwnd: HWND, msg: u32, wp: WPARAM, handled: bool) {
+        if let Some(mut test) = pending(hwnd, msg, wp) {
+            test.handled = Some(handled);
+            MESSAGE.set(Some(test));
+        }
+    }
+
+    pub(in crate::window) fn send(hwnd: HWND, key: u8) -> Option<(bool, bool)> {
+        // SAFETY: query the scan code for this virtual key without altering input state.
+        let scan = unsafe { MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC) };
+        let lp = LPARAM(((scan << 16) | 1) as isize);
+        let send = |msg, wp| {
+            MESSAGE.set(Some(TestMessage {
+                hwnd,
+                msg,
+                wp,
+                handled: None,
+            }));
+            // SAFETY: synchronous messages to the visible UI-owned EDIT, outside APP.
+            unsafe { SendMessageW(hwnd, msg, wp, lp) };
+            MESSAGE.take()?.handled
+        };
+        let handled = send(WM_KEYDOWN, WPARAM(usize::from(key)))?;
+        let character = usize::from(key - b'A' + 1);
+        let suppressed = send(WM_CHAR, WPARAM(character))?;
+        Some((!handled, suppressed))
+    }
 }

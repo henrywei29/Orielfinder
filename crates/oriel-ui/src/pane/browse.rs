@@ -100,7 +100,9 @@ impl Pane<'_> {
                     self.accept_listing(ctx, result.path, listing, result.from_cache);
                 }
                 Err(error) => {
-                    crate::window::error(ctx.diag, &format!("folder load: {error}"));
+                    if self.s.address.pending_path.as_ref() != Some(&result.path) {
+                        crate::window::error(ctx.diag, &format!("folder load: {error}"));
+                    }
                     record(ctx.diag, "folder_load_failed", &[]);
                     if let Some(fallback) = self.s.load.fallback.take() {
                         // The remembered last folder is gone: open the profile instead.

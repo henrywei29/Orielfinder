@@ -72,7 +72,6 @@ use oriel_render::{Frame, Gfx, TextEngine};
 pub(crate) use parts::{PaneState, Services};
 use std::{
     io,
-    os::windows::ffi::OsStrExt,
     sync::{
         atomic::{AtomicIsize, Ordering},
         mpsc, Arc,
@@ -112,7 +111,7 @@ pub(crate) struct PaneContext<'a> {
     pub active: bool,
 }
 impl PaneContext<'_> {
-    fn changed(&mut self, dirty: bool) {
+    pub(crate) fn changed(&mut self, dirty: bool) {
         if dirty {
             *self.dirty = true;
             invalidate(self.hwnd);
@@ -190,6 +189,7 @@ impl Pane<'_> {
         bank: &crate::demo::Bank,
         client: [f32; 2],
         active: bool,
+        editing: bool,
     ) {
         if self.s.log_page.open {
             self.s
@@ -198,7 +198,6 @@ impl Pane<'_> {
             return;
         }
         self.prepare_fallback_icons(frame);
-        let editing = ui.input.focused == Some(bank.path);
         let list_focus =
             ui.input.focused == Some(bank.content) && ui.input.active && ui.input.keyboard_cues;
         self.s.address.draw(frame, ui, bank, editing);
@@ -209,11 +208,13 @@ impl Pane<'_> {
                 self.s.recycle.draw(frame, list_focus, ui.input.active);
                 self.draw_filter_bar(frame);
             }
-            if active {
+            if active && bank.multi.is_none() {
                 self.w.status.draw(frame);
             }
-            self.s.menu.draw(frame);
-            self.s.address.draw_tooltip(frame, ui, client);
+            if bank.multi.is_none() {
+                self.s.menu.draw(frame);
+                self.s.address.draw_tooltip(frame, ui, client);
+            }
             return;
         }
         self.s
@@ -224,11 +225,30 @@ impl Pane<'_> {
         self.draw_rename_error(frame);
         self.draw_marquee(frame, frame.dpi_scale());
         self.draw_drop_highlight(frame);
-        if active {
+        if active && bank.multi.is_none() {
             self.w.status.draw(frame);
         }
-        self.s.menu.draw(frame);
-        self.s.address.draw_tooltip(frame, ui, client);
+        if bank.multi.is_none() {
+            self.s.menu.draw(frame);
+            self.s.address.draw_tooltip(frame, ui, client);
+        }
+    }
+    pub(crate) fn draw_multi_overlays(
+        &self,
+        frame: &Frame<'_>,
+        ui: &Demo,
+        client: [f32; 2],
+        active: bool,
+        hovered: bool,
+    ) {
+        if active {
+            self.w.status.draw(frame);
+            self.s.address.draw_path_error(frame, client);
+            self.s.menu.draw(frame);
+        }
+        if hovered {
+            self.s.address.draw_tooltip(frame, ui, client);
+        }
     }
     pub(crate) fn draw_fallback(&self, frame: &Frame<'_>, active: bool) {
         if self.s.log_page.open {
@@ -279,20 +299,6 @@ impl Pane<'_> {
     }
     pub(crate) fn current_path(&self) -> &std::path::Path {
         &self.s.navigation.current
-    }
-    pub(crate) fn edit_path(&self) -> Vec<u16> {
-        if let Some(address) = self.s.location.address() {
-            return address.encode_utf16().chain(Some(0)).collect();
-        }
-        self.s
-            .navigation
-            .loading
-            .as_ref()
-            .unwrap_or(&self.s.navigation.current)
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect()
     }
     /// Window close, run on the active pane: window services plus this pane's
     /// workers (the window calls [`Self::shutdown_pane`] for every other pane).

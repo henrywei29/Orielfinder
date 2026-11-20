@@ -42,6 +42,76 @@ pub const EN: Strings = Strings {
     ],
     zh: false,
 };
+
+impl Strings {
+    pub(crate) fn pane_arrangement(&self, value: crate::workspace::Arrangement) -> &'static str {
+        use crate::workspace::Arrangement::*;
+        match (self.zh(), value) {
+            (true, Horizontal) => "水平",
+            (true, Vertical) => "垂直",
+            (true, Grid) => "网格",
+            (false, Horizontal) => "Horizontal",
+            (false, Vertical) => "Vertical",
+            (false, Grid) => "Grid",
+        }
+    }
+
+    pub(crate) fn add_pane(&self) -> &'static str {
+        if self.zh() {
+            "添加窗格"
+        } else {
+            "Add pane"
+        }
+    }
+
+    pub(crate) fn arrangement_tooltip(&self) -> &'static str {
+        if self.zh() {
+            "窗格排列"
+        } else {
+            "Arrange panes"
+        }
+    }
+
+    pub(crate) fn pane_grip(&self) -> &'static str {
+        if self.zh() {
+            "移动窗格"
+        } else {
+            "Move pane"
+        }
+    }
+
+    pub(crate) fn pane_view(&self) -> &'static str {
+        if self.zh() {
+            "窗格视图"
+        } else {
+            "Pane view"
+        }
+    }
+
+    pub(crate) fn pane_icon(&self) -> &'static str {
+        if self.zh() {
+            "图标"
+        } else {
+            "Icon"
+        }
+    }
+
+    pub(crate) fn close_pane(&self) -> &'static str {
+        if self.zh() {
+            "关闭窗格"
+        } else {
+            "Close pane"
+        }
+    }
+
+    pub(crate) fn pane_path_error(&self, path: &str) -> String {
+        if self.zh() {
+            format!("找不到文件夹：{path}")
+        } else {
+            format!("Folder not found: {path}")
+        }
+    }
+}
 pub const ZH: Strings = Strings {
     retry: "重试",
     headers: [

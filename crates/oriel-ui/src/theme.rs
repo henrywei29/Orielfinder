@@ -5,6 +5,7 @@ pub const SURFACE: u32 = 0xFFFFFF;
 pub const TOOLBAR: u32 = 0xF5F6F8;
 pub const SIDEBAR: u32 = 0xF3F5F9;
 pub const TEXT: u32 = 0x1F2937;
+pub const TEXT_TERTIARY: u32 = 0x8A8A92;
 pub const BUTTON: u32 = 0xE8ECF2;
 pub const HOVER: u32 = 0xDCE5F2;
 pub const PRESSED: u32 = 0xC8D8EE;

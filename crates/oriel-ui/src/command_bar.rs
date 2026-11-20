@@ -2,7 +2,7 @@
 use crate::{
     pane::{context_menu as cm, group::GroupBy, special::Location},
     strings::Strings,
-    workspace::tabs::TabKind,
+    workspace::{tabs::TabKind, Arrangement},
 };
 use cm::{Check, Cmd, Labels, Node, SubKind};
 use oriel_core::{settings::Placement, view_mode::ViewMode};
@@ -64,6 +64,8 @@ pub enum BarHit {
     SortDropdown,
     /// 05 §ToggleSplitView: classic split on / off (M5.7).
     Split,
+    AddPane,
+    Arrangement,
     BinRestore,
     BinDeletePermanent,
     BinEmpty,
@@ -71,7 +73,7 @@ pub enum BarHit {
 }
 
 impl BarHit {
-    pub(crate) const ALL: [Self; 18] = [
+    pub(crate) const ALL: [Self; 20] = [
         Self::DirectMiller,
         Self::DirectDetails,
         Self::DirectList,
@@ -86,6 +88,8 @@ impl BarHit {
         Self::Delete,
         Self::SortDropdown,
         Self::Split,
+        Self::AddPane,
+        Self::Arrangement,
         Self::BinRestore,
         Self::BinDeletePermanent,
         Self::BinEmpty,
@@ -103,8 +107,15 @@ pub struct ToolbarInput {
     pub system_clip_has_files: bool,
     pub sort: SortOrder,
     pub group_by: GroupBy,
-    /// The active tab shows the classic split (M5.7).
+    /// The active tab shows pane headers.
     pub split: bool,
+    pub multi: Option<MultiToolbar>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MultiToolbar {
+    pub arrangement: Option<Arrangement>,
+    pub add_enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,15 +138,15 @@ pub struct ToolbarState {
     pub bin_delete: bool,
     pub bin_empty: bool,
     pub bin_refresh: bool,
-    /// Split shown (accent split glyph, no bottom border, no view ▼ / sort ▼:
-    /// each pane header has its own, 02 §7.1 / §7.2).
+    /// A split or multi-pane workspace is shown (accent glyph, no bottom border).
     pub split: bool,
+    pub multi: Option<MultiToolbar>,
 }
 
 impl ToolbarState {
     pub fn enabled(&self, hit: BarHit) -> bool {
         match hit {
-            BarHit::ViewDropdown => self.view_enabled && !self.split,
+            BarHit::ViewDropdown => self.view_enabled && self.dropdowns(),
             BarHit::DirectMiller
             | BarHit::DirectDetails
             | BarHit::DirectList
@@ -147,13 +158,18 @@ impl ToolbarState {
             BarHit::Paste => self.paste,
             BarHit::Rename => self.rename,
             BarHit::Delete => self.delete,
-            BarHit::SortDropdown => self.sort_enabled && !self.split,
+            BarHit::SortDropdown => self.sort_enabled && self.dropdowns(),
             BarHit::Split => self.mode == BarMode::FolderOrHome,
+            BarHit::AddPane => self.multi.is_some_and(|m| m.add_enabled),
+            BarHit::Arrangement => self.multi.is_some_and(|m| m.arrangement.is_some()),
             BarHit::BinRestore => self.bin_restore,
             BarHit::BinDeletePermanent => self.bin_delete,
             BarHit::BinEmpty => self.bin_empty,
             BarHit::BinRefresh => self.bin_refresh,
         }
+    }
+    fn dropdowns(&self) -> bool {
+        !self.split || self.multi.is_some()
     }
 }
 
@@ -188,6 +204,7 @@ pub fn toolbar_state(input: ToolbarInput) -> ToolbarState {
         bin_empty: bin,
         bin_refresh: bin,
         split: input.split,
+        multi: input.multi.filter(|_| !bin),
     }
 }
 
@@ -208,6 +225,16 @@ impl BarLayout {
     /// `split`: the classic split is shown — no view ▼ / sort ▼ (each pane header
     /// has them, 02 §7.2); the split button sits at the right end (folder mode).
     pub fn compute(rect: [f32; 4], mode: BarMode, scroll: f32, split: bool) -> Self {
+        Self::with_workspace(rect, mode, scroll, split, None)
+    }
+
+    pub fn with_workspace(
+        rect: [f32; 4],
+        mode: BarMode,
+        scroll: f32,
+        split: bool,
+        multi: Option<MultiToolbar>,
+    ) -> Self {
         let mut layout = Self {
             viewport: rect,
             scroll: 0.0,
@@ -224,11 +251,19 @@ impl BarLayout {
         let top = mid_y - BTN_SIZE * 0.5;
         let button = |x, w| [x, top, x + w, top + BTN_SIZE];
         let separator = |x, h: f32| [x, mid_y - h * 0.5, x + 1.0, mid_y + h * 0.5];
-        let pill = 4.0 + BTN_SIZE * 4.0 + if split { 0.0 } else { DROP_BTN_WIDTH };
+        let dropdowns = !split || multi.is_some();
+        let pill = 4.0 + BTN_SIZE * 4.0 + if dropdowns { DROP_BTN_WIDTH } else { 0.0 };
         const NEW_DROP: f32 = 20.0;
-        let left_w = pill + 13.0 + BTN_SIZE + NEW_DROP + 9.0;
+        const ADD: f32 = 86.0;
+        const ARRANGE: f32 = 100.0;
+        let file_end = pill + 13.0 + BTN_SIZE + NEW_DROP;
+        let arrange = multi.is_some_and(|m| m.arrangement.is_some());
+        let left_w = file_end
+            + 9.0
+            + if multi.is_some() { ADD + 6.0 } else { 0.0 }
+            + if arrange { ARRANGE + 6.0 } else { 0.0 };
         const EDIT: f32 = BTN_SIZE * 5.0 + 2.0 * 4.0;
-        let sort = if split { 0.0 } else { 9.0 + SORT_BTN_WIDTH };
+        let sort = if dropdowns { 9.0 + SORT_BTN_WIDTH } else { 0.0 };
         let right_w = EDIT + sort + 9.0 + BTN_SIZE;
         const BIN: f32 = BTN_SIZE * 4.0 + 2.0 + 9.0 * 2.0;
         let folder = mode == BarMode::FolderOrHome;
@@ -259,7 +294,7 @@ impl BarLayout {
             {
                 put(hit, x + 2.0 + i as f32 * BTN_SIZE, BTN_SIZE);
             }
-            if !split {
+            if dropdowns {
                 put(
                     BarHit::ViewDropdown,
                     x + 2.0 + BTN_SIZE * 4.0,
@@ -269,6 +304,12 @@ impl BarLayout {
             layout.separators[0] = Some(separator(x + pill + 6.0, 18.0));
             put(BarHit::NewFolder, x + pill + 13.0, BTN_SIZE);
             put(BarHit::NewDropdown, x + pill + 13.0 + BTN_SIZE, NEW_DROP);
+            if multi.is_some() {
+                put(BarHit::AddPane, x + file_end + 6.0, ADD);
+            }
+            if arrange {
+                put(BarHit::Arrangement, x + file_end + ADD + 12.0, ARRANGE);
+            }
             layout.separators[1] = Some(separator(x + left_w - 5.0, 20.0));
             let x = if layout.max_scroll == 0.0 {
                 right - PADDING_X - right_w
@@ -288,7 +329,7 @@ impl BarLayout {
                 put(hit, x + i as f32 * (BTN_SIZE + 2.0), BTN_SIZE);
             }
             layout.separators[2] = Some(separator(x + EDIT + 4.0, 20.0));
-            if !split {
+            if dropdowns {
                 put(BarHit::SortDropdown, x + EDIT + 9.0, SORT_BTN_WIDTH);
                 layout.separators[3] = Some(separator(x + EDIT + sort + 4.0, 20.0));
             }
@@ -394,6 +435,39 @@ pub fn view_dropdown_nodes(strings: &Strings, checked: Option<ViewMode>) -> Vec<
             check: Check::None,
         },
     ]
+}
+
+pub(crate) fn pane_view_nodes(strings: &Strings, checked: Option<ViewMode>) -> Vec<Node> {
+    use ViewMode::*;
+    [
+        (MillerColumns, 'M', 0xF0E2),
+        (Details, 'D', 0xE8EF),
+        (List, 'L', 0xE80A),
+        (IconMedium, 'I', 0xE91B),
+    ]
+    .into_iter()
+    .map(|(mode, key, glyph)| {
+        let mut node = radio(
+            strings,
+            Cmd::View(mode),
+            key,
+            Some(glyph),
+            checked.is_some_and(|v| v == mode || (mode == IconMedium && v.is_icon())),
+        );
+        if let (IconMedium, Node::Item { label, .. }) = (mode, &mut node) {
+            *label = strings.pane_icon().into();
+        }
+        node
+    })
+    .collect()
+}
+
+pub(crate) fn arrangement_nodes(strings: &Strings, current: Arrangement) -> Vec<Node> {
+    use Arrangement::*;
+    [(Horizontal, 'H'), (Vertical, 'V'), (Grid, 'G')]
+        .into_iter()
+        .map(|(value, key)| radio(strings, Cmd::Arrange(value), key, None, current == value))
+        .collect()
 }
 
 /// The pane-header sort menu (02 §7.2: split panes have no group submenu).

@@ -994,6 +994,24 @@ impl Pane<'_> {
 }
 
 #[cfg(not(feature = "release"))]
+fn take_test_op(ops: &mut Vec<String>) -> Option<String> {
+    if ops.is_empty() {
+        return None;
+    }
+    let mut step = ops.remove(0);
+    // The CLI splits the ops list on '+', which also occurs inside this chord.
+    if step == "multi:edit-chord:ctrl"
+        && ops
+            .first()
+            .is_some_and(|key| matches!(key.as_str(), "a" | "c" | "v" | "x" | "z"))
+    {
+        step.push('+');
+        step.push_str(&ops.remove(0));
+    }
+    Some(step)
+}
+
+#[cfg(not(feature = "release"))]
 impl Pane<'_> {
     /// Dev smoke hook `ops=<step>+<step>…` (one step every 1.5 s, after startup):
     /// `copy:SRC,SRC>DEST`, `move:…`, `recycle:SRC,…`, `delete:SRC,…` (permanent),
@@ -1001,13 +1019,11 @@ impl Pane<'_> {
     /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under `D:\codex\` — anything
     /// else is ignored, so a typo can never touch user data.
     pub(crate) fn test_ops_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        let step = self.w.test_hook.as_mut().and_then(|h| {
-            if h.ops.is_empty() {
-                None
-            } else {
-                Some(h.ops.remove(0))
-            }
-        });
+        let step = self
+            .w
+            .test_hook
+            .as_mut()
+            .and_then(|h| take_test_op(&mut h.ops));
         let Some(step) = step else {
             platform::kill_timer(ctx.hwnd, TIMER_TEST_OPS);
             return;
@@ -1026,7 +1042,7 @@ impl Pane<'_> {
             (!v.is_empty() && v.iter().all(|p| safe(&p.to_string_lossy()))).then_some(v)
         };
         let (verb, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
-        if matches!(verb, "side" | "bar" | "logwin" | "split") {
+        if matches!(verb, "side" | "bar" | "logwin" | "split" | "multi") {
             self.w
                 .tab_requests
                 .push(crate::window::tabs::TabRequest::Test(step));
@@ -1183,6 +1199,28 @@ mod tests {
     use super::*;
     use crate::strings::ZH;
     use oriel_ops::{action_log::LogEntry, jobs::OpError};
+
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn edit_chords_survive_cli_op_separators() {
+        let cli = oriel_core::cli::Cli::parse([
+            "--test-hook".into(),
+            "ops=multi:edit-select:0:-1+multi:edit-chord:ctrl+v+multi:edit-chord:ctrl+c+multi:state"
+                .into(),
+        ])
+        .unwrap();
+        let mut ops = cli.test_hook.unwrap().ops;
+        for expected in [
+            "multi:edit-select:0:-1",
+            "multi:edit-chord:ctrl+v",
+            "multi:edit-chord:ctrl+c",
+            "multi:state",
+        ] {
+            assert_eq!(take_test_op(&mut ops).as_deref(), Some(expected));
+        }
+        assert_eq!(take_test_op(&mut ops), None);
+    }
+
     fn outcome(success: bool, cancelled: bool, errors: usize) -> Outcome {
         Outcome {
             success,

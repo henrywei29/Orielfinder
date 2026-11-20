@@ -218,6 +218,7 @@ impl App {
         }
     }
     pub(super) fn deactivate_tabs(&mut self) {
+        self.divider_end(None);
         for id in self.win.panes.visible() {
             self.on_pane(id, |p, ctx| p.deactivate_tab(ctx));
             // All HWND pane timers of this pane are settled here (they carry the
@@ -229,11 +230,18 @@ impl App {
         self.tabs.tooltip = None;
     }
     pub(super) fn finish_tab_activation(&mut self, focus: bool) {
+        self.finish_tab_activation_with_shape(focus, false);
+    }
+    fn finish_tab_activation_with_shape(&mut self, focus: bool, transferred_multi: bool) {
         self.cancel_tab_hover();
         self.cancel_bar_press();
         self.ui.input.cancel_press();
-        // The new tab's shape (classic split or one pane) and its active bank.
-        self.ui.set_split(self.win.panes.split_ratio());
+        if !transferred_multi {
+            let mode = self.stored_layout_mode();
+            self.reconcile_layout_setting(mode);
+        }
+        self.ui
+            .set_workspace(&mut self.win.panes.tabs[self.win.panes.active_tab].workspace);
         self.ui.select(self.slot_of(self.win.panes.active_id()));
         self.ui
             .input
@@ -363,21 +371,9 @@ impl App {
     /// legacy fields plus every pane (layout order) and the workspace shape.
     pub(super) fn tab_transfer(&self, index: usize) -> Option<TabSnapshot> {
         let tab = self.win.panes.tabs.get(index)?;
-        let mut snapshot = self.win.panes.get(tab.workspace.active())?.tab_snapshot();
-        let panes: Option<Vec<PaneSnapshot>> = tab
-            .workspace
-            .panes()
-            .into_iter()
-            .map(|id| {
-                self.win
-                    .panes
-                    .get(id)
-                    .map(|p| p.tab_snapshot().active_pane())
-            })
-            .collect();
-        snapshot.panes = panes?;
-        snapshot.shape = Shape::of(&tab.workspace);
-        Some(snapshot)
+        TabSnapshot::capture(tab, |id| {
+            self.win.panes.get(id).map(PaneState::tab_snapshot)
+        })
     }
     /// Builds a transferred tab at `index` and activates it (dock target / a
     /// tear-off window). Home stays Home, bin -> bin.
@@ -423,7 +419,11 @@ impl App {
             };
             self.start_pane(*id, location, path);
         }
-        self.finish_tab_activation(true);
+        let multi = matches!(shape, Shape::Multi { .. });
+        self.finish_tab_activation_with_shape(true, multi);
+        if multi {
+            self.log_adopted_shape(ids.len());
+        }
         self.tabs.paint_events.push(("tab_insert", started));
         true
     }
@@ -434,7 +434,7 @@ impl App {
     pub(super) fn adopt_snapshot_shape(&mut self, snapshot: &TabSnapshot) -> bool {
         let active = snapshot.active_pane();
         let (panes, shape) = plan(&snapshot.panes, &snapshot.shape, &active);
-        if panes.len() < 2 {
+        if matches!(shape, Shape::Single) {
             return false;
         }
         let first = self.win.panes.active_id();
@@ -484,13 +484,24 @@ impl App {
             };
             self.start_pane(id, location, path);
         }
-        self.finish_tab_activation(true);
+        self.finish_tab_activation_with_shape(true, matches!(shape, Shape::Multi { .. }));
+        self.log_adopted_shape(ids.len());
+        true
+    }
+
+    fn log_adopted_shape(&self, count: usize) {
         record(
             &self.diag,
             "tab_shape_adopted",
-            &[("panes", &ids.len().to_string())],
+            &[("panes", &count.to_string())],
         );
-        true
+        #[cfg(not(feature = "release"))]
+        if matches!(
+            self.win.panes.active_tab().workspace,
+            Workspace::Multi { .. }
+        ) {
+            self.log_multi_state();
+        }
     }
     /// "Move to new window" (02 §3.7): a tear-off without the drag; the new window
     /// is placed like Ctrl+N (30 DIP offset) and carries the whole workspace.
@@ -656,7 +667,13 @@ impl App {
                 if let Some(step) = step.strip_prefix("side:") {
                     self.test_sidebar_step(step);
                 } else if let Some(step) = step.strip_prefix("split:") {
-                    self.test_split_step(step);
+                    if step.starts_with("click-path:") {
+                        self.split.pending_multi_test = Some(step.to_owned());
+                    } else {
+                        self.test_split_step(step);
+                    }
+                } else if let Some(step) = step.strip_prefix("multi:") {
+                    self.split.pending_multi_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("logwin:") {
                     hub::test_log_window(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("bar:") {

@@ -94,8 +94,29 @@ pub struct AddressBar {
     pub pressed: Option<usize>,
     pub tooltip_visible: bool,
     tooltip: Option<(ElementId, TextLayout)>,
+    multi: bool,
+    path_text: Option<TextLayout>,
+    pub(crate) pending_path: Option<PathBuf>,
+    error: Option<PathError>,
 }
+
+struct PathError {
+    message: String,
+    text: Option<(f32, TextLayout)>,
+}
+
 impl AddressBar {
+    pub(crate) fn clear_error(&mut self) -> bool {
+        self.error.take().is_some()
+    }
+
+    pub(crate) fn set_error(&mut self, message: String) {
+        self.error = Some(PathError {
+            message,
+            text: None,
+        });
+    }
+
     pub fn prepare(
         &mut self,
         engine: &TextEngine,
@@ -136,8 +157,12 @@ impl AddressBar {
                 ]
             })
             .unwrap_or_default();
-        let path_changed =
-            self.path.as_deref() != Some(path) || self.dpi != dpi || self.location != location;
+        let bank = ui.current();
+        let multi = bank.multi.is_some();
+        let path_changed = self.path.as_deref() != Some(path)
+            || self.dpi != dpi
+            || self.location != location
+            || self.multi != multi;
         let layout = |label: &str, width: f32, height: f32| {
             engine.layout(
                 &label.encode_utf16().collect::<Vec<_>>(),
@@ -147,7 +172,29 @@ impl AddressBar {
                 false,
             )
         };
-        if path_changed {
+        if multi && (path_changed || self.rect != r) {
+            use std::os::windows::ffi::OsStrExt;
+            let label = if let Some(mode) = location.mode() {
+                strings.view_name(mode).encode_utf16().collect::<Vec<_>>()
+            } else {
+                path.as_os_str().encode_wide().collect::<Vec<_>>()
+            };
+            self.path_text = Some(engine.layout_sized(
+                &label,
+                (r[2] - r[0] - 8.0).max(1.0),
+                (r[3] - r[1]).max(1.0),
+                TextStyle::Name,
+                false,
+                Some(crate::demo::MULTI_PATH_FONT_DIP),
+            )?);
+            self.hovered = None;
+            self.pressed = None;
+            self.rect = r;
+            self.path = Some(path.to_path_buf());
+            self.dpi = dpi;
+            self.location = location;
+        }
+        if !multi && path_changed {
             self.segments = if let Some(mode) = location.mode() {
                 vec![Segment {
                     label: strings.view_name(mode).into(),
@@ -188,7 +235,7 @@ impl AddressBar {
                 .collect::<Result<_, _>>()?;
             self.separator = Some(layout("›", breadcrumb::SEPARATOR, 28.0)?);
         }
-        if path_changed || self.rect != r {
+        if !multi && (path_changed || self.rect != r) {
             self.pieces.clear();
             self.hovered = None;
             self.pressed = None;
@@ -221,6 +268,30 @@ impl AddressBar {
             self.dpi = dpi;
             self.location = location;
         }
+        self.multi = multi;
+        if let Some(error) = self
+            .error
+            .as_mut()
+            .filter(|_| multi || bank.header.is_some())
+        {
+            let width = ui
+                .rects
+                .get(ui.tree.root())
+                .map_or(320.0, |r| ((r.right - r.left) as f32 / scale).min(320.0));
+            if error.text.as_ref().is_none_or(|(w, _)| *w != width) {
+                error.text = Some((
+                    width,
+                    engine.layout_wrapped(
+                        &error.message.encode_utf16().collect::<Vec<_>>(),
+                        (width - 16.0).max(1.0),
+                        72.0,
+                        12.0,
+                        4,
+                        false,
+                    )?,
+                ));
+            }
+        }
         if after_first_frame && self.icons.is_empty() {
             // Back, Forward, Up, Refresh (Segoe Fluent / MDL2).
             self.icons = [0xE72B, 0xE72A, 0xE74A, 0xE72C]
@@ -231,17 +302,42 @@ impl AddressBar {
         let hovered = ui
             .input
             .hovered
-            .filter(|id| ui.tree.get(*id).is_some_and(|e| e.enabled));
+            .filter(|id| ui.tree.get(*id).is_some_and(|e| e.enabled || multi));
         if !self.tooltip_visible || self.tooltip.as_ref().map(|t| t.0) != hovered {
             self.tooltip = None;
         }
         if self.tooltip_visible && self.tooltip.is_none() {
-            if let Some((id, label)) = [ui.back, ui.forward, ui.up, ui.refresh]
-                .into_iter()
-                .zip(strings.navigation)
-                .find(|(id, _)| Some(*id) == hovered)
-            {
-                self.tooltip = Some((id, layout(label, 360.0, 28.0)?));
+            if let Some(id) = hovered {
+                let nav = bank.nav().into_iter().zip(strings.navigation);
+                let label = if let Some(h) = bank.multi {
+                    [
+                        (h.grip, strings.pane_grip()),
+                        (h.view, strings.pane_view()),
+                        (h.close, strings.close_pane()),
+                        (bank.up, strings.navigation[2]),
+                        (bank.refresh, strings.navigation[3]),
+                    ]
+                    .into_iter()
+                    .find_map(|(button, label)| (button == id).then_some(label))
+                } else {
+                    nav.into_iter()
+                        .find_map(|(button, label)| (button == id).then_some(label))
+                };
+                if let Some(label) = label {
+                    self.tooltip = Some((id, layout(label, 360.0, 28.0)?));
+                } else if multi && id == bank.path {
+                    let path = path.to_string_lossy();
+                    let label = if path.is_empty() {
+                        strings.view_name(
+                            self.location
+                                .mode()
+                                .unwrap_or(oriel_core::view_mode::ViewMode::Home),
+                        )
+                    } else {
+                        &path
+                    };
+                    self.tooltip = Some((id, layout(label, 360.0, 28.0)?));
+                }
             }
         }
         Ok(())
@@ -299,7 +395,8 @@ impl AddressBar {
     }
     pub fn draw(&self, frame: &Frame<'_>, ui: &Demo, bank: &crate::demo::Bank, editing: bool) {
         let scale = self.dpi.max(96) as f32 / 96.0;
-        for (i, id) in bank.nav().into_iter().enumerate() {
+        let start = if bank.multi.is_some() { 2 } else { 0 };
+        for (i, id) in bank.nav().into_iter().enumerate().skip(start) {
             if let (Some(layout), Some(r)) = (self.icons.get(i), ui.rects.get(id)) {
                 let enabled = ui.tree.get(id).is_some_and(|e| e.enabled);
                 frame.text_layout(
@@ -316,6 +413,15 @@ impl AddressBar {
             }
         }
         if editing {
+            return;
+        }
+        if bank.multi.is_some() {
+            if let Some(layout) = &self.path_text {
+                let [l, t, r, b] = self.rect;
+                frame.clip(self.rect);
+                frame.text_layout(layout, [l + 4.0, t, r, b], theme::TEXT, 1.0);
+                frame.unclip();
+            }
             return;
         }
         frame.clip(self.rect);
@@ -366,6 +472,31 @@ impl AddressBar {
                 }
             }
         }
+        frame.unclip();
+    }
+    pub(crate) fn draw_path_error(
+        &self,
+        frame: &Frame<'_>,
+        [client_width, client_height]: [f32; 2],
+    ) {
+        let Some((width, text)) = self.error.as_ref().and_then(|e| e.text.as_ref()) else {
+            return;
+        };
+        let x = self.rect[0].clamp(0.0, (client_width - width).max(0.0));
+        let y = self.rect[3] + 2.0;
+        let r = [
+            x,
+            y,
+            x + width,
+            (y + text.height() + 12.0).min(client_height),
+        ];
+        if r[3] <= y {
+            return;
+        }
+        frame.rounded_fill(r, 4.0, theme::SURFACE);
+        frame.rounded_outline(r, 4.0, 1.0, theme::BORDER);
+        frame.clip(r);
+        frame.text_layout(text, [x + 8.0, y + 6.0, r[2] - 8.0, r[3]], theme::TEXT, 1.0);
         frame.unclip();
     }
     pub fn draw_tooltip(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {

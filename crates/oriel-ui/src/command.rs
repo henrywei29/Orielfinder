@@ -55,6 +55,7 @@ pub enum Command {
     PaneCopyPath,
     PaneSortMenu,
     PaneViewMenu,
+    ClosePane,
 }
 impl Command {
     /// Commands an EDIT (address bar, filter, rename) handles itself when it has

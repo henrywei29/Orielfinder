@@ -7,6 +7,7 @@
 pub mod classic;
 pub mod drag;
 pub mod geometry;
+pub mod multi;
 pub(crate) mod route;
 pub mod tabs;
 pub mod transfer;
@@ -84,6 +85,13 @@ impl Arrangement {
             _ => Self::Grid,
         }
     }
+    pub const fn setting(self) -> u8 {
+        match self {
+            Self::Horizontal => 0,
+            Self::Vertical => 1,
+            Self::Grid => 2,
+        }
+    }
 }
 /// Multi-pane layout (spec 05 `MultiPaneLayoutMode` 1 / 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -103,6 +111,7 @@ pub enum Side {
 pub struct MultiPane {
     pub id: PaneId,
     pub bounds: geometry::Bounds,
+    pub z: i32,
 }
 
 /// What a tab shows (prd decision 3).
@@ -143,11 +152,24 @@ impl Workspace {
     }
     /// Every pane of the tab, in layout order.
     pub fn panes(&self) -> Vec<PaneId> {
+        self.pane_ids().collect()
+    }
+    pub fn pane_count(&self) -> usize {
         match self {
-            Self::Single(id) => vec![*id],
-            Self::Classic { left, right, .. } => vec![*left, *right],
-            Self::Multi { panes, .. } => panes.iter().map(|p| p.id).collect(),
+            Self::Single(_) => 1,
+            Self::Classic { .. } => 2,
+            Self::Multi { panes, .. } => panes.len(),
         }
+    }
+    pub fn pane_at_index(&self, index: usize) -> Option<PaneId> {
+        match self {
+            Self::Single(id) => (index == 0).then_some(*id),
+            Self::Classic { left, right, .. } => [*left, *right].get(index).copied(),
+            Self::Multi { panes, .. } => panes.get(index).map(|p| p.id),
+        }
+    }
+    pub fn pane_ids(&self) -> impl Iterator<Item = PaneId> + '_ {
+        (0..self.pane_count()).map(|index| self.pane_at_index(index).expect("pane index"))
     }
     /// Makes `id` active when it belongs to this workspace (foreign ids ignored).
     pub fn activate(&mut self, id: PaneId) -> bool {
@@ -189,6 +211,7 @@ pub struct Tab {
     /// The classic right pane while the split is off (05 §关闭经典分割: "右
     /// explorer 不销毁"), with the tab's ratio, for the next toggle (M5.7).
     pub parked: Option<classic::Parked>,
+    pub parked_multi: Option<Workspace>,
 }
 impl Tab {
     pub fn new(id: TabId, workspace: Workspace) -> Self {
@@ -196,12 +219,20 @@ impl Tab {
             id,
             workspace,
             parked: None,
+            parked_multi: None,
         }
     }
-    /// Every pane the tab owns: the workspace's plus a parked right pane.
+    /// Every pane the tab owns, including panes parked by either layout.
     pub fn all_panes(&self) -> Vec<PaneId> {
         let mut ids = self.workspace.panes();
         ids.extend(self.parked.map(|p| p.right));
+        if let Some(parked) = &self.parked_multi {
+            ids.extend(
+                parked
+                    .pane_ids()
+                    .filter(|id| *id != self.workspace.active()),
+            );
+        }
         ids
     }
 }

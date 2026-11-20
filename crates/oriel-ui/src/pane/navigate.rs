@@ -49,15 +49,22 @@ impl Pane<'_> {
     ) {
         if ctx.ui.input.hovered != hit {
             self.hide_tooltip(ctx);
+            let bank = ctx.ui.current();
             if hit.is_some_and(|id| {
-                [ctx.ui.back, ctx.ui.forward, ctx.ui.up, ctx.ui.refresh].contains(&id)
+                bank.multi.map_or_else(
+                    || bank.nav().contains(&id),
+                    |h| [bank.up, bank.refresh, bank.path, h.grip, h.view, h.close].contains(&id),
+                )
             }) {
                 // SAFETY: unique one-shot hover timer; killed by its handler.
                 platform::set_timer(ctx.hwnd, TIMER_TOOLTIP, 500);
             }
         }
         let scale = ctx.g.dpi() / 96.0;
-        let hovered = if hit == Some(ctx.ui.path) && ctx.ui.input.focused != Some(ctx.ui.path) {
+        let hovered = if ctx.ui.current().multi.is_none()
+            && hit == Some(ctx.ui.path)
+            && ctx.ui.input.focused != Some(ctx.ui.path)
+        {
             match self
                 .s
                 .address
@@ -73,6 +80,46 @@ impl Pane<'_> {
             self.s.address.hovered = hovered;
             *ctx.dirty = true;
         }
+    }
+    pub(crate) fn submit_path(&mut self, ctx: &mut PaneContext<'_>, input: &str) -> bool {
+        let bank = ctx.ui.current();
+        if bank.multi.is_none() && bank.header.is_none() {
+            return self.navigate_input(ctx, input);
+        }
+        let input = input.trim().trim_matches('"').trim();
+        if input.is_empty() {
+            return false;
+        }
+        self.s.address.clear_error();
+        let target = if bank.multi.is_some() {
+            address_input(input, &self.s.navigation.current).map(InputTarget::Folder)
+        } else {
+            input_target(input, &self.s.navigation.current)
+        };
+        match target {
+            Ok(InputTarget::Special(location)) => self.enter_special(ctx, location),
+            Ok(InputTarget::Folder(path)) => {
+                self.s.address.pending_path = Some(path.clone());
+                self.request_folder(ctx, path, None);
+                if self.s.address.pending_path != self.s.navigation.loading {
+                    self.s.address.pending_path = None;
+                }
+            }
+            Err(_) => self.show_path_error(ctx, input),
+        }
+        true
+    }
+
+    fn show_path_error(&mut self, ctx: &mut PaneContext<'_>, path: &str) {
+        self.s
+            .address
+            .set_error(self.s.model.strings.pane_path_error(path));
+        record(
+            ctx.diag,
+            "multi_path_error",
+            &[("pane", &self.s.id.0.to_string()), ("path", path)],
+        );
+        ctx.changed(true);
     }
     pub(crate) fn navigate_input(&mut self, ctx: &mut PaneContext<'_>, input: &str) -> bool {
         match input_target(input, &self.s.navigation.current) {
@@ -171,6 +218,9 @@ impl Pane<'_> {
         path: PathBuf,
         force_refresh: bool,
     ) {
+        if self.s.address.pending_path.as_ref() != Some(&path) {
+            self.s.address.pending_path = None;
+        }
         if self.s.navigation.pending_kind() != Some(NavigationKind::Refresh) {
             self.stop_watch(ctx, false);
             self.s.watch.abandoned = None;
@@ -228,7 +278,12 @@ impl Pane<'_> {
         let Some(commit) = self.s.navigation.commit(path.clone()) else {
             return;
         };
-        self.w.shell.message = None;
+        if self.s.address.pending_path.as_ref() == Some(&path) {
+            self.s.address.pending_path = None;
+        }
+        if ctx.active {
+            self.w.shell.message = None;
+        }
         self.finish_loading(ctx);
         let miller = self.in_miller();
         if miller {
@@ -352,6 +407,19 @@ impl Pane<'_> {
         path: PathBuf,
         e: oriel_fs::FsError,
     ) {
+        if self.s.address.pending_path.as_ref() == Some(&path) {
+            self.s.address.pending_path = None;
+            self.s.navigation.fail();
+            self.finish_loading(ctx);
+            if self.s.model.listing.is_some() {
+                self.schedule_watch(ctx);
+            }
+            self.sync_navigation_buttons(ctx);
+            self.post_path_display(ctx);
+            self.show_path_error(ctx, &path.to_string_lossy());
+            self.nav_failed(ctx);
+            return;
+        }
         if self.s.navigation.pending_kind() != Some(NavigationKind::Refresh) {
             self.save_view_state();
         }
@@ -362,8 +430,10 @@ impl Pane<'_> {
         }
         self.finish_loading(ctx);
         self.stop_watch(ctx, false);
-        self.w.shell.message = None;
-        self.w.shell.disk = None;
+        if ctx.active {
+            self.w.shell.message = None;
+            self.w.shell.disk = None;
+        }
         let opening = self.s.miller.open.take();
         if self.in_miller() {
             self.s

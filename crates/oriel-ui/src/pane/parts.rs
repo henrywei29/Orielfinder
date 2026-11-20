@@ -3,6 +3,7 @@
 //! by [`PaneId`] in the window's arena). [`super::Pane`] borrows one of each.
 use super::*;
 use crate::workspace::PaneId;
+use std::os::windows::ffi::OsStrExt;
 
 /// Window-level services shared by every pane of a window.
 pub(crate) struct Services {
@@ -164,6 +165,20 @@ impl Services {
 }
 
 impl PaneState {
+    pub(crate) fn edit_path(&self) -> Vec<u16> {
+        if let Some(address) = self.location.address() {
+            return address.encode_utf16().chain(Some(0)).collect();
+        }
+        self.navigation
+            .loading
+            .as_ref()
+            .unwrap_or(&self.navigation.current)
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
+    }
+
     /// `view_override`: a `--view` mode for this pane (the cold-start pane only).
     pub(crate) fn new(
         id: PaneId,

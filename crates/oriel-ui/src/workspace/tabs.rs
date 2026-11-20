@@ -1,5 +1,5 @@
 //! Live tab operations and caption layout. No Win32; all coordinates are DIP.
-use super::{geometry::tab_width, HasId, Tab, TabId, Workspace, Workspaces};
+use super::{geometry::tab_width, HasId, PaneId, Tab, TabId, Workspace, Workspaces};
 use crate::geometry::Rect;
 use oriel_core::view_mode::ViewMode;
 use std::{path::PathBuf, time::Duration};
@@ -33,6 +33,27 @@ impl TabSnapshot {
             view: self.view,
             icon_size: self.icon_size,
         }
+    }
+
+    /// Transfers the visible shape. A single tab's parked panes belong to
+    /// the source tab's lifetime, including when a copy becomes a new window.
+    pub fn capture(tab: &Tab, mut pane: impl FnMut(PaneId) -> Option<Self>) -> Option<Self> {
+        let active = tab.workspace.active();
+        let mut snapshot = pane(active)?;
+        let active_pane = snapshot.active_pane();
+        snapshot.panes = tab
+            .workspace
+            .pane_ids()
+            .map(|id| {
+                if id == active {
+                    Some(active_pane.clone())
+                } else {
+                    pane(id).map(|snapshot| snapshot.active_pane())
+                }
+            })
+            .collect::<Option<_>>()?;
+        snapshot.shape = super::transfer::Shape::of(&tab.workspace);
+        Some(snapshot)
     }
 }
 

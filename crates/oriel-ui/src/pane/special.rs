@@ -89,7 +89,8 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::ToggleFullscreen
         | Command::ToggleSplit
         | Command::PaneSortMenu
-        | Command::PaneViewMenu => Route::Pass,
+        | Command::PaneViewMenu
+        | Command::ClosePane => Route::Pass,
         Command::PaneCopyPath => Route::Inert,
         // Edit commands act on folder views only.
         Command::Copy

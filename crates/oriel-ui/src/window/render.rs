@@ -1,5 +1,88 @@
 use super::*;
+use crate::{
+    demo::{Bank, Demo, Slot},
+    theme,
+    workspace::{multi::LIMIT, PaneId, Workspace},
+};
+
+#[derive(Clone, Copy)]
+struct PanePaint {
+    id: PaneId,
+    bank: Bank,
+    clip: Option<[f32; 4]>,
+    editing: bool,
+}
+
+fn draw_panes(
+    frame: &Frame<'_>,
+    ui: &Demo,
+    split: &split::SplitState,
+    win: &mut WindowState,
+    panes: [Option<PanePaint>; LIMIT],
+    client: [f32; 2],
+    active_id: PaneId,
+) {
+    for PanePaint {
+        id,
+        bank,
+        clip,
+        editing,
+    } in panes.into_iter().flatten()
+    {
+        let Some(state) = win.panes.get_mut(id) else {
+            continue;
+        };
+        if let Some(rect) = clip {
+            frame.clip(rect);
+            frame.fill(rect, theme::SURFACE);
+            ui.draw_multi_bank(frame, bank);
+        }
+        let pane = Pane {
+            s: state,
+            w: &mut win.services,
+        };
+        let active = id == active_id;
+        pane.draw_pane(frame, ui, &bank, client, active, editing);
+        if let Some(rect) = clip {
+            split.draw_multi_pane_chrome(frame, ui, bank, rect, pane.s, active);
+            frame.unclip();
+        }
+    }
+}
+
 impl App {
+    /// Snapshot in paint order. A floating workspace uses its stored z-order.
+    fn pane_paint_order(&self) -> [Option<PanePaint>; LIMIT] {
+        let mut out = [None; LIMIT];
+        let workspace = &self.win.panes.active_tab().workspace;
+        if matches!(workspace, Workspace::Multi { .. }) {
+            for (entry, slot) in out.iter_mut().zip(self.ui.multi_draw_order()) {
+                let Slot::Multi(index) = slot else { continue };
+                if let Some((id, rect)) = workspace
+                    .pane_at_index(index)
+                    .zip(self.ui.column_rect(slot))
+                {
+                    *entry = Some(PanePaint {
+                        id,
+                        bank: self.ui.bank(slot),
+                        clip: Some(self.ui.dip_rect(rect)),
+                        editing: self.edit_owner == Some(id),
+                    });
+                }
+            }
+        } else {
+            for (entry, id) in out.iter_mut().zip(workspace.pane_ids()) {
+                *entry = Some(PanePaint {
+                    id,
+                    bank: self.ui.bank(self.slot_of(id)),
+                    clip: None,
+                    editing: self.edit_owner == Some(id),
+                });
+            }
+        }
+        out
+    }
+
     pub(super) fn paint(&mut self) {
         if self.closing || self.render_suspended {
             self.dirty = false;
@@ -10,13 +93,18 @@ impl App {
         // Every visible pane prepares (M5.7 classic split: the inactive pane
         // first, so the active pane's window-level state — status — wins).
         let active_id = self.win.panes.active_id();
-        let visible = self.win.panes.visible();
-        for &id in visible.iter().filter(|&&id| id != active_id) {
+        let visible: [_; LIMIT] =
+            std::array::from_fn(|index| self.win.panes.active_tab().workspace.pane_at_index(index));
+        for id in visible.into_iter().flatten().filter(|&id| id != active_id) {
             self.on_pane(id, |p, ctx| {
                 p.prepare_details(ctx);
             });
         }
         let list_drawable = self.with_pane(|p, ctx| p.prepare_details(ctx));
+        // A loader result can deliver a tab request during preparation.
+        let active_id = self.win.panes.active_id();
+        let visible: [_; LIMIT] =
+            std::array::from_fn(|index| self.win.panes.active_tab().workspace.pane_at_index(index));
         if let Some(kind) = self.tool {
             if let Some(engine) = self.text.as_ref().filter(|_| self.tool_caption.is_none()) {
                 match tool::Caption::new(engine, kind) {
@@ -25,7 +113,7 @@ impl App {
                 }
             }
         } else {
-            for &id in &visible {
+            for id in visible.into_iter().flatten() {
                 self.on_pane(id, |p, ctx| p.prepare_navigation(ctx));
             }
             self.with_pane(|p, ctx| p.prepare_overlays(ctx));
@@ -55,12 +143,11 @@ impl App {
         let bar = self.bar_layout();
         let first_frame = self.first_frame;
         let chrome = self.split_chrome();
-        // (pane id, its bank) in layout order; the active pane draws the status
-        // bar and the window overlays.
-        let banks: Vec<_> = visible
-            .iter()
-            .map(|&id| (id, self.ui.bank(self.slot_of(id))))
-            .collect();
+        let banks = self.pane_paint_order();
+        let multi = matches!(
+            self.win.panes.active_tab().workspace,
+            Workspace::Multi { .. }
+        );
         let split = &self.split;
         let win = &mut self.win;
         let ui = &self.ui;
@@ -82,17 +169,21 @@ impl App {
                 } else if let Some(title) = &self.tool_caption {
                     title.draw(frame, geometry.buttons[0].left as f32 * 96.0 / dpi);
                 }
-                for (id, bank) in &banks {
-                    if let Some(state) = win.panes.get_mut(*id) {
-                        let pane = Pane {
-                            s: state,
-                            w: &mut win.services,
-                        };
-                        pane.draw_pane(frame, ui, bank, client, *id == active_id);
-                    }
-                }
+                draw_panes(frame, ui, split, win, banks, client, active_id);
                 if let Some(chrome) = &chrome {
                     split.draw_chrome(frame, chrome);
+                }
+                if multi {
+                    split.draw_multi_dividers(frame, ui);
+                    if let Some(id) = split.hover_pane.filter(|&id| id != active_id) {
+                        if let Some(state) = win.panes.get_mut(id) {
+                            let pane = Pane {
+                                s: state,
+                                w: &mut win.services,
+                            };
+                            pane.draw_multi_overlays(frame, ui, client, false, true);
+                        }
+                    }
                 }
                 if let Some(state) = win.panes.get_mut(active_id) {
                     let pane = Pane {
@@ -100,6 +191,17 @@ impl App {
                         w: &mut win.services,
                     };
                     // Progress panel, toast and modal dialogs sit above every pane.
+                    if multi {
+                        pane.draw_multi_overlays(
+                            frame,
+                            ui,
+                            client,
+                            true,
+                            split.hover_pane == Some(active_id),
+                        );
+                    } else if ui.has_headers() {
+                        pane.s.address.draw_path_error(frame, client);
+                    }
                     pane.draw_overlays(frame);
                 }
                 if sidebar_tooltip {
@@ -227,10 +329,19 @@ impl App {
                 let active_index = self.win.panes.active_tab;
                 let active_kind = self.win.active().tab_kind();
                 let bar = self.bar_layout();
-                let pane = Pane {
-                    s: self.win.panes.active_mut(),
-                    w: &mut self.win.services,
-                };
+                let multi = matches!(
+                    self.win.panes.active_tab().workspace,
+                    Workspace::Multi { .. }
+                );
+                let banks = multi.then(|| self.pane_paint_order());
+                let client = [
+                    self.geometry.width as f32 * 96.0 / dpi,
+                    self.geometry.height as f32 * 96.0 / dpi,
+                ];
+                let active_id = self.win.panes.active_id();
+                let ui = &self.ui;
+                let split = &self.split;
+                let win = &mut self.win;
                 let fallback = self
                     .g
                     .draw(
@@ -244,7 +355,17 @@ impl App {
                             } else if let Some(title) = &self.tool_caption {
                                 title.draw(f, self.geometry.buttons[0].left as f32 * 96.0 / dpi);
                             }
-                            pane.draw_fallback(f, self.ui.input.active);
+                            if let Some(banks) = banks {
+                                draw_panes(f, ui, split, win, banks, client, active_id);
+                                split.draw_multi_dividers(f, ui);
+                                win.services.status.draw(f);
+                            } else {
+                                let pane = Pane {
+                                    s: win.panes.active_mut(),
+                                    w: &mut win.services,
+                                };
+                                pane.draw_fallback(f, ui.input.active);
+                            }
                         },
                         false,
                     )

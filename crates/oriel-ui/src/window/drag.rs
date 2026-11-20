@@ -124,17 +124,16 @@ fn drop_target(a: &mut App, p: [f32; 2]) -> Option<crate::workspace::PaneId> {
         x: p[0] as i32,
         y: p[1] as i32,
     };
-    let target = if a.ui.split().is_some() {
+    let target = if a.ui.has_headers() {
         a.pane_at(point.x, point.y)
     } else {
         None
     };
-    let shown = target.filter(|_| a.ui.split().is_some());
-    if a.split.drop_pane != shown {
+    if a.split.drop_pane != target {
         if let Some(old) = a.split.drop_pane {
             a.on_pane(old, |pane, ctx| pane.drag_outside_pane(ctx));
         }
-        a.split.drop_pane = shown;
+        a.split.drop_pane = target;
         changed(a, true);
     }
     target
