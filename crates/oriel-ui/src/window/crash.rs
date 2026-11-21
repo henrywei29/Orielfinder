@@ -210,6 +210,7 @@ fn write_dump(r: &Reporter) {
 }
 
 fn report(exception: *mut EXCEPTION_POINTERS) {
+    let _ = super::tray::remove();
     let Some(r) = REPORTER.get() else { return };
     if r.started.swap(true, Ordering::AcqRel) {
         return;

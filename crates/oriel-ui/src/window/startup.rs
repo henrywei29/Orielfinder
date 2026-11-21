@@ -103,12 +103,37 @@ pub fn run(
         );
     }
     hub::wait_empty();
+    if let Some(elapsed) = tray::remove() {
+        record(
+            &diag,
+            "tray_removed",
+            &[("us", &elapsed.as_micros().to_string())],
+        );
+    }
     record(&diag, "shutdown_done", &[]);
     if let Ok(mut d) = diag.try_borrow_mut() {
         d.log.info("shutdown")?;
         d.finish()?;
     }
     result
+}
+
+/// Establishes the taskbar identity before creating any window.
+pub fn set_app_user_model_id(diag: &mut Diagnostics) {
+    use oriel_core::identity::{effective_app_user_model_id, instance_scope};
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+    let id = HSTRING::from(effective_app_user_model_id(instance_scope().as_deref()));
+    let started = std::time::Instant::now();
+    // SAFETY: the identity is a live, NUL-terminated string.
+    let result = unsafe { SetCurrentProcessExplicitAppUserModelID(&id) };
+    diag.event(
+        "aumid_set",
+        &[("us", &started.elapsed().as_micros().to_string())],
+    );
+    if let Err(error) = result {
+        diag.error(&format!("AppUserModelID: {error}"));
+    }
 }
 
 fn ole_uninitialize(diag: &SharedDiagnostics, initialized: bool) {
@@ -314,16 +339,32 @@ fn place_follower(hwnd: HWND, follow: Option<&tear::Follow>) {
     }
 }
 
-fn cloak(hwnd: HWND, on: bool) {
+fn cloak(hwnd: HWND, on: bool) -> bool {
     let value = i32::from(on);
     // SAFETY: attribute reads a stack i32 of the specified size synchronously.
     unsafe {
-        let _ = DwmSetWindowAttribute(
+        DwmSetWindowAttribute(
             hwnd,
             DWMWA_CLOAK,
             &value as *const _ as *const _,
             std::mem::size_of::<i32>() as u32,
-        );
+        )
+        .is_ok()
+    }
+}
+
+fn initial_window_style_and_show(
+    startup: bool,
+    maximized: bool,
+) -> (WINDOW_STYLE, SHOW_WINDOW_CMD) {
+    let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+    match (startup, maximized) {
+        // Create the window hidden and maximized. SW_SHOWNA preserves that state
+        // through the cloaked first frame and tray restore. Minimizing it lets
+        // Windows remember to restore it maximized from the taskbar.
+        (true, true) => (style | WS_MAXIMIZE, SW_SHOWNA),
+        (false, true) => (style, SW_SHOWMAXIMIZED),
+        (_, false) => (style, SW_SHOWNOACTIVATE),
     }
 }
 
@@ -351,6 +392,9 @@ fn run_window(
         )
     });
     let restored = spec.rect;
+    let startup = spec.primary && cli.startup;
+    let (window_style, initial_show) =
+        initial_window_style_and_show(startup, restored.is_some_and(|p| p.1));
     let (default_width, default_height) = if spec.tool.is_some() {
         (900.0, 640.0)
     } else {
@@ -365,7 +409,7 @@ fn run_window(
             WINDOW_EX_STYLE::default(),
             PCWSTR(class.as_ptr()),
             &HSTRING::from(title.as_deref().unwrap_or(CURRENT.display_name)),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            window_style,
             restored.map_or(CW_USEDEFAULT, |p| p.0.left),
             restored.map_or(CW_USEDEFAULT, |p| p.0.top),
             restored.map_or((default_width * scale) as i32, |p| p.0.right - p.0.left),
@@ -378,15 +422,19 @@ fn run_window(
     };
     if spec.tool.is_none() {
         hub::register(spec.no, hwnd, spec.primary, registry::Kind::Main);
+        if startup {
+            hub::set_hidden(spec.no, true);
+        }
     }
     record(
         &diag,
         "window_created",
         &[("hwnd", &(hwnd.0 as isize).to_string())],
     );
-    if !spec.primary {
+    let mut cloaked = false;
+    if !spec.primary || startup {
         // Composed but invisible until its first frame (no flash; 01 §防闪烁).
-        cloak(hwnd, true);
+        cloaked = cloak(hwnd, true);
     }
     if let Some(follow) = &spec.follow {
         // Tear-off: no DWM show / move animation while it follows the cursor.
@@ -398,7 +446,6 @@ fn run_window(
             let _ = platform::post_with(hwnd, tear::WM_DRAG_END, state as usize);
         }
     }
-    let mut cloaked = !spec.primary;
     let result = (|| -> Result<()> {
         if let Some(tool) = spec.tool {
             // SAFETY: own HWND and live string, no APP borrow across SetWindowTextW.
@@ -510,6 +557,8 @@ fn run_window(
             pressed: None,
             dirty: true,
             closing: false,
+            startup_pending: startup,
+            tray_placement: None,
             first_frame: false,
             first_frame_at: None,
             gpu_waiting: false,
@@ -606,15 +655,10 @@ fn run_window(
         place_follower(hwnd, spec.follow.as_deref());
         // SAFETY: show without activation first; software EndDraw completes before
         // any GPU worker is spawned or window activation loads input services.
-        unsafe {
-            let _ = ShowWindow(
-                hwnd,
-                if restored.is_some_and(|p| p.1) {
-                    SW_SHOWMAXIMIZED
-                } else {
-                    SW_SHOWNOACTIVATE
-                },
-            );
+        if !startup || cloaked {
+            unsafe {
+                let _ = ShowWindow(hwnd, initial_show);
+            }
         }
         record(&diag, "window_shown", &[]);
         with_app(|a| a.paint());
@@ -623,6 +667,12 @@ fn run_window(
             .as_ref()
             .is_some_and(|f| f.state() == tear::DISCARD);
         if cloaked && !discarded {
+            if startup {
+                // SAFETY: keep the window hidden before lifting the DWM cloak.
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            }
             place_follower(hwnd, spec.follow.as_deref());
             // Uncloak even when the first frame failed: never stuck invisible.
             cloak(hwnd, false);
@@ -661,6 +711,11 @@ fn run_window(
             });
         }
         if spec.primary {
+            let requested = hub::request_tray(startup.then_some(hwnd));
+            if startup && !requested {
+                tray::finish_startup(hwnd, false);
+            }
+            jump_list::start(cli, shared, first_frame_at);
             if let Err(e) = crash::start_worker() {
                 error(&diag, &format!("crash dump worker: {e}"));
             }
@@ -679,7 +734,8 @@ fn run_window(
             }
         });
         // SAFETY: no state borrow is held across activation and focus re-entrancy.
-        if !cli.exit_after_first_frame
+        if !startup
+            && !cli.exit_after_first_frame
             && cli.exit_after_ms.is_none()
             && !cli.scroll_bench
             && cli.nav_bench.is_empty()
@@ -705,7 +761,7 @@ fn run_window(
             })
         {
             if delay == 0 {
-                post_close(hwnd);
+                let _ = platform::post_with(hwnd, WM_CLOSE, CLOSE_FORCED);
             } else {
                 // SAFETY: own UI window and unique timer ID; no callback pointer.
                 if unsafe {
@@ -829,5 +885,24 @@ fn start_retention(app: &mut App) {
         }) {
         Ok(_) => app.retention_rx = Some(rx),
         Err(e) => error(&app.diag, &format!("retention worker: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_keeps_maximized_placement_without_an_activating_show() {
+        for (startup, maximized, style_maximized, show) in [
+            (true, true, true, SW_SHOWNA),
+            (true, false, false, SW_SHOWNOACTIVATE),
+            (false, true, false, SW_SHOWMAXIMIZED),
+            (false, false, false, SW_SHOWNOACTIVATE),
+        ] {
+            let (style, actual_show) = initial_window_style_and_show(startup, maximized);
+            assert_eq!(style.contains(WS_MAXIMIZE), style_maximized);
+            assert_eq!(actual_show, show);
+        }
     }
 }

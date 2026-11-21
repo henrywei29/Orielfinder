@@ -1,6 +1,6 @@
 //! Pure process-wide window registry and activation queue (M5.3, prd decision
 //! 2): window numbers, most-recently-activated dispatch target, primary flag,
-//! tab-strip rects (M5.4 docking), closed flag, and the queue of forwarded
+//! session owner, tab-strip rects (M5.4 docking), and the queue of forwarded
 //! requests that arrive before the primary window is ready (in order, with a
 //! safety valve). No Win32 here; `hub.rs` owns the locking and the messages.
 use std::collections::VecDeque;
@@ -46,6 +46,34 @@ pub struct Entry {
     /// Tab-strip viewport in screen pixels `[left, top, right, bottom]`.
     pub strip: [i32; 4],
     pub closed: bool,
+    pub hidden: bool,
+    closing: bool,
+}
+
+impl Entry {
+    fn open_main(&self) -> bool {
+        self.kind == Kind::Main && self.hwnd != 0 && !self.closed && !self.closing
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseToTray {
+    Hide,
+    Close,
+}
+
+pub(super) fn close_to_tray(
+    setting: bool,
+    available: bool,
+    exiting: bool,
+    kind: Kind,
+    other_visible: usize,
+) -> CloseToTray {
+    if setting && available && !exiting && kind == Kind::Main && other_visible == 0 {
+        CloseToTray::Hide
+    } else {
+        CloseToTray::Close
+    }
 }
 
 /// Requests held before the primary window is ready are bounded; the oldest
@@ -58,6 +86,8 @@ pub struct Registry<T> {
     next_no: WindowNo,
     clock: u64,
     ready: bool,
+    session_owner: Option<WindowNo>,
+    pub(super) exiting: bool,
     queue: VecDeque<T>,
 }
 
@@ -68,6 +98,8 @@ impl<T> Default for Registry<T> {
             next_no: 1,
             clock: 0,
             ready: false,
+            session_owner: None,
+            exiting: false,
             queue: VecDeque::new(),
         }
     }
@@ -82,6 +114,10 @@ impl<T> Registry<T> {
     }
     /// Registers a created window as the most recently activated one.
     pub fn register(&mut self, no: WindowNo, hwnd: isize, thread: u32, primary: bool, kind: Kind) {
+        let primary = primary && kind == Kind::Main;
+        if primary {
+            self.session_owner = Some(no);
+        }
         self.clock += 1;
         self.entries.retain(|e| e.no != no);
         self.entries.push(Entry {
@@ -89,10 +125,12 @@ impl<T> Registry<T> {
             hwnd,
             thread,
             kind,
-            primary: primary && kind == Kind::Main,
+            primary,
             activated: self.clock,
             strip: [0; 4],
             closed: false,
+            hidden: false,
+            closing: false,
         });
     }
     pub fn activated(&mut self, no: WindowNo) {
@@ -107,16 +145,69 @@ impl<T> Registry<T> {
             e.strip = strip;
         }
     }
-    /// The window is being destroyed: never a dispatch target again.
-    pub fn close(&mut self, no: WindowNo) {
+    pub(super) fn set_hidden(&mut self, no: WindowNo, hidden: bool) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.no == no) {
+            entry.hidden = hidden;
+        }
+    }
+    pub(super) fn session_owner(&self) -> Option<WindowNo> {
+        self.session_owner
+    }
+
+    fn transfer_session_owner(&mut self, from: WindowNo) -> Option<WindowNo> {
+        if self.session_owner != Some(from) {
+            return None;
+        }
+        self.session_owner = if self.exiting {
+            None
+        } else {
+            self.entries
+                .iter()
+                .filter(|e| e.open_main())
+                .max_by_key(|e| e.activated)
+                .map(|e| e.no)
+        };
+        self.session_owner
+    }
+
+    /// Reserve this close under the registry lock so simultaneous closes
+    /// agree on the last visible main window.
+    pub(super) fn begin_close(
+        &mut self,
+        no: WindowNo,
+        setting: bool,
+        available: bool,
+    ) -> CloseToTray {
+        let other_visible = self
+            .entries
+            .iter()
+            .filter(|e| e.no != no && !e.hidden && e.open_main())
+            .count();
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.no == no && !e.closed && !e.closing)
+        else {
+            return CloseToTray::Close;
+        };
+        let answer = close_to_tray(setting, available, self.exiting, entry.kind, other_visible);
+        match answer {
+            CloseToTray::Hide => entry.hidden = true,
+            CloseToTray::Close => entry.closing = true,
+        }
+        answer
+    }
+    /// The window finished saving before destruction. Only now hand off ownership.
+    pub(super) fn close(&mut self, no: WindowNo) -> Option<WindowNo> {
         if let Some(e) = self.entries.iter_mut().find(|e| e.no == no) {
             e.closed = true;
         }
+        self.transfer_session_owner(no)
     }
-    /// The window's thread finished its cleanup; `true` when none is left.
-    pub fn remove(&mut self, no: WindowNo) -> bool {
+    /// Return whether cleanup left the registry empty and any fallback transfer.
+    pub(super) fn remove(&mut self, no: WindowNo) -> (bool, Option<WindowNo>) {
         self.entries.retain(|e| e.no != no);
-        self.entries.is_empty()
+        (self.entries.is_empty(), self.transfer_session_owner(no))
     }
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -154,7 +245,7 @@ impl<T> Registry<T> {
         let mut open: Vec<_> = self
             .entries
             .iter()
-            .filter(|e| !e.closed && e.kind == Kind::Main && e.hwnd != 0)
+            .filter(|e| e.open_main())
             .cloned()
             .collect();
         open.sort_by_key(|e| std::cmp::Reverse(e.activated));
@@ -185,6 +276,8 @@ impl<T> Registry<T> {
                 let r = e.strip;
                 e.no != exclude
                     && !e.closed
+                    && !e.closing
+                    && !e.hidden
                     && e.hwnd != 0
                     && e.kind == Kind::Main
                     && r[2] > r[0]
@@ -255,6 +348,66 @@ mod tests {
     }
 
     #[test]
+    fn session_owner_transfers_after_the_closing_owner_can_save() {
+        let mut r = Registry::<()>::default();
+        let primary = r.reserve();
+        let secondary = r.reserve();
+        r.register(primary, 10, 1, true, Kind::Main);
+        r.register(secondary, 20, 2, false, Kind::Main);
+        assert_eq!(r.session_owner(), Some(1));
+        assert_eq!(r.begin_close(primary, true, true), CloseToTray::Close);
+        assert_eq!(r.session_owner(), Some(primary));
+        assert_eq!(r.close(primary), Some(secondary));
+        assert_eq!(r.session_owner(), Some(secondary));
+        r.register(3, 30, 3, false, Kind::Tool(ToolKind::ActionLog));
+        r.register(4, 0, 4, false, Kind::Main);
+        assert_eq!(r.close(secondary), None);
+        assert_eq!(r.session_owner(), None);
+    }
+
+    #[test]
+    fn session_owner_transfer_uses_activation_and_includes_hidden_main_windows() {
+        let mut r = Registry::<()>::default();
+        r.register(1, 10, 1, true, Kind::Main);
+        r.register(2, 20, 2, false, Kind::Main);
+        r.register(3, 30, 3, false, Kind::Main);
+        r.register(4, 40, 4, false, Kind::Tool(ToolKind::ActionLog));
+        r.activated(2);
+        r.set_hidden(2, true);
+        r.activated(4);
+        assert_eq!(r.remove(1), (false, Some(2)));
+        assert_eq!(r.session_owner(), Some(2));
+    }
+
+    #[test]
+    fn session_owner_transfer_skips_closing_windows_and_ignores_non_owner_closes() {
+        let mut r = Registry::<()>::default();
+        r.register(1, 10, 1, true, Kind::Main);
+        r.register(2, 20, 2, false, Kind::Main);
+        r.register(3, 30, 3, false, Kind::Main);
+        r.register(4, 40, 4, false, Kind::Main);
+        assert_eq!(r.begin_close(4, true, true), CloseToTray::Close);
+        assert_eq!(r.close(3), None);
+        assert_eq!(r.session_owner(), Some(1));
+        assert_eq!(r.close(1), Some(2));
+        assert_eq!(r.session_owner(), Some(2));
+    }
+
+    #[test]
+    fn session_owner_stays_on_hide_and_does_not_transfer_during_exit() {
+        let mut r = Registry::<()>::default();
+        r.register(1, 10, 1, true, Kind::Main);
+        assert_eq!(r.begin_close(1, true, true), CloseToTray::Hide);
+        assert_eq!(r.session_owner(), Some(1));
+        r.register(2, 20, 2, false, Kind::Main);
+        r.exiting = true;
+        assert_eq!(r.begin_close(1, true, true), CloseToTray::Close);
+        assert_eq!(r.session_owner(), Some(1));
+        assert_eq!(r.close(1), None);
+        assert_eq!(r.session_owner(), None);
+    }
+
+    #[test]
     fn closed_windows_are_skipped_and_the_last_removal_reports_empty() {
         let mut r = Registry::<u32>::default();
         r.register(1, 10, 1, true, Kind::Main);
@@ -265,8 +418,8 @@ mod tests {
         // The primary closes first: the secondary keeps the process alive.
         r.close(1);
         assert!(r.most_recent().is_none());
-        assert!(!r.remove(1));
-        assert!(r.remove(2));
+        assert_eq!(r.remove(1), (false, None));
+        assert_eq!(r.remove(2), (true, None));
         assert!(r.is_empty());
     }
 

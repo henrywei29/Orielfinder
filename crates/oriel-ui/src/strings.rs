@@ -46,6 +46,28 @@ pub const EN: Strings = Strings {
 };
 
 impl Strings {
+    pub(crate) fn tray_menu(&self) -> [&'static str; 2] {
+        if self.zh() {
+            ["显示(&S)", "退出(&X)"]
+        } else {
+            ["&Show", "E&xit"]
+        }
+    }
+    pub(crate) fn recent_folders_category(&self) -> &'static str {
+        if self.zh() {
+            "最近的文件夹"
+        } else {
+            "Recent folders"
+        }
+    }
+    pub(crate) fn jump_list_new_window(&self) -> &'static str {
+        if self.zh() {
+            "新窗口"
+        } else {
+            "New window"
+        }
+    }
+
     pub(crate) fn pane_arrangement(&self, value: crate::workspace::Arrangement) -> &'static str {
         use crate::workspace::Arrangement::*;
         match (self.zh(), value) {

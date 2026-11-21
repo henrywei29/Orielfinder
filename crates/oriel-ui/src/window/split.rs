@@ -361,7 +361,7 @@ impl App {
         );
         changed(self, true);
     }
-    /// `RightPanePath` for the primary's settings save: the active tab's right
+    /// `RightPanePath` for the session owner's settings save: the active tab's right
     /// pane (shown or parked), else any tab's, when it shows a folder.
     pub(super) fn right_pane_path(&self) -> Option<String> {
         let right_of = |t: &crate::workspace::Tab| match &t.workspace {

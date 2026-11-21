@@ -1044,7 +1044,17 @@ impl Pane<'_> {
         let (verb, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
         if matches!(
             verb,
-            "side" | "bar" | "logwin" | "split" | "multi" | "session" | "recent" | "ws"
+            "side"
+                | "bar"
+                | "logwin"
+                | "split"
+                | "multi"
+                | "session"
+                | "recent"
+                | "ws"
+                | "tray"
+                | "jump"
+                | "autostart"
         ) {
             self.w
                 .tab_requests

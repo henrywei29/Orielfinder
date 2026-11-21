@@ -3,6 +3,8 @@
 #[derive(Debug)]
 pub struct Identity {
     pub display_name: &'static str,
+    pub app_user_model_id: &'static str,
+    pub run_value_name: &'static str,
     pub exe_name: &'static str,
     pub thumbs_exe_name: &'static str,
     pub data_dir_name: &'static str,
@@ -15,6 +17,8 @@ pub struct Identity {
 
 pub const DEV: Identity = Identity {
     display_name: "OrielFolder Dev",
+    app_user_model_id: "OrielFolder.Dev",
+    run_value_name: "OrielFolderDev",
     exe_name: "OrielFolderDev.exe",
     thumbs_exe_name: "OrielFolderDev.Thumbs.exe",
     data_dir_name: "OrielFolderDev",
@@ -26,6 +30,8 @@ pub const DEV: Identity = Identity {
 
 pub const RELEASE: Identity = Identity {
     display_name: "OrielFolder",
+    app_user_model_id: "OrielFolder",
+    run_value_name: "OrielFolder",
     exe_name: "OrielFolder.exe",
     thumbs_exe_name: "OrielFolder.Thumbs.exe",
     data_dir_name: "OrielFolder",
@@ -69,11 +75,54 @@ pub fn scoped(name: &str, scope: Option<&str>) -> String {
     }
 }
 
+pub fn effective_app_user_model_id(scope: Option<&str>) -> String {
+    scoped(
+        CURRENT.app_user_model_id,
+        scope.filter(|s| !cfg!(feature = "release") && valid_scope(s)),
+    )
+}
+
+/// Extra arguments for a self-launch, including the separating leading space.
+/// The raw launch tokenizer treats quotes as delimiters and has no escapes.
+pub fn self_launch_args(
+    scope: Option<&str>,
+    localappdata: Option<&std::path::Path>,
+) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+
+    let Some(scope) = scope.filter(|_| !cfg!(feature = "release")) else {
+        return Ok(String::new());
+    };
+    if !valid_scope(scope) {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid Dev scope"));
+    }
+    let mut args = format!(" --dev-scope {scope}");
+    if let Some(dir) = localappdata {
+        let dir = valid_dev_data_dir(dir)
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid Dev LOCALAPPDATA"))?;
+        if dir.contains([' ', '\t']) {
+            args.push_str(&format!(" --dev-localappdata \"{dir}\""));
+        } else {
+            args.push_str(&format!(" --dev-localappdata {dir}"));
+        }
+    }
+    Ok(args)
+}
+
+pub(crate) fn valid_dev_data_dir(dir: &std::path::Path) -> Option<&str> {
+    dir.is_absolute()
+        .then(|| dir.to_str())
+        .flatten()
+        .filter(|s| !s.contains(['"', '\0']))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn dev_and_release_identities_differ_in_every_process_wide_name() {
+        assert_ne!(DEV.app_user_model_id, RELEASE.app_user_model_id);
+        assert_ne!(DEV.run_value_name, RELEASE.run_value_name);
         assert_ne!(DEV.mutex_name, RELEASE.mutex_name);
         assert_ne!(DEV.window_class, RELEASE.window_class);
         assert_ne!(DEV.hub_class, RELEASE.hub_class);

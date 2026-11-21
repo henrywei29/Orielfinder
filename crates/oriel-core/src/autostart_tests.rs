@@ -1,0 +1,97 @@
+use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct TestKey(HSTRING);
+
+impl Drop for TestKey {
+    fn drop(&mut self) {
+        // SAFETY: the unique fixture is the only subtree this test deletes.
+        let result = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &self.0) };
+        if !std::thread::panicking() && !absent(result) {
+            result.ok().expect("delete autostart fixture");
+        }
+    }
+}
+
+fn set_fixture_value(path: &str, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) {
+    // SAFETY: every caller passes a path inside this test's unique HKCU fixture.
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(path),
+            &HSTRING::from(name),
+            kind.0,
+            Some(data.as_ptr().cast()),
+            data.len() as u32,
+        )
+    }
+    .ok()
+    .unwrap_or_else(|error| panic!("write isolated registry fixture {path}: {error}"));
+}
+
+#[test]
+fn isolated_registry_state_and_run_value_round_trip() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let base = format!(
+        r"Software\OrielFolderDevTest\m59b-{}-{unique}",
+        std::process::id()
+    );
+    let _cleanup = TestKey(HSTRING::from(base.as_str()));
+    let keys = RunKeys {
+        run: format!(r"{base}\Run"),
+        approved: format!(r"{base}\StartupApproved\Run"),
+        policy_hkcu: format!(r"{base}\UserPolicy"),
+        policy_hklm: Some((HKEY_CURRENT_USER, format!(r"{base}\MachinePolicy"))),
+    };
+    let exe = std::env::current_exe().unwrap();
+    let args = r#" --dev-scope test59 --dev-localappdata "D:\isolated profile""#;
+    assert_eq!(keys.state(true).state, State::Disabled);
+    keys.disable().unwrap();
+
+    let unrelated = "OtherValue";
+    set_fixture_value(&keys.run, unrelated, REG_BINARY, &[4]);
+    set_fixture_value(&keys.run, CURRENT.run_value_name, REG_SZ, &[b'x', 0, 0, 0]);
+    assert_eq!(keys.state(true).state, State::Enabled);
+    keys.enable(&exe, args).unwrap();
+    let status = keys.state(true);
+    assert_eq!(status.state, State::Enabled);
+    assert_eq!(status.command, Some(run_command(&exe, args).unwrap()));
+
+    set_fixture_value(&keys.approved, CURRENT.run_value_name, REG_BINARY, &[0x06]);
+    assert_eq!(keys.state(true).state, State::Enabled);
+    set_fixture_value(&keys.approved, CURRENT.run_value_name, REG_BINARY, &[0x03]);
+    assert_eq!(keys.state(true).state, State::DisabledByUser);
+    assert_eq!(
+        keys.enable(&exe, args).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(keys.state(true).command, status.command);
+
+    let (_, machine) = keys.policy_hklm.as_ref().unwrap();
+    set_fixture_value(
+        &format!(r"{machine}\Run"),
+        CURRENT.run_value_name,
+        REG_SZ,
+        &[b'x', 0, 0, 0],
+    );
+    assert_eq!(keys.state(true).state, State::EnabledByPolicy);
+    set_fixture_value(
+        &keys.policy_hkcu,
+        "DisableCurrentUserRun",
+        REG_DWORD,
+        &1u32.to_le_bytes(),
+    );
+    assert_eq!(keys.state(true).state, State::DisabledByPolicy);
+    assert_eq!(keys.state(false).state, State::Unavailable);
+
+    keys.disable().unwrap();
+    keys.disable().unwrap();
+    assert!(keys.state(true).command.is_none());
+    assert_eq!(
+        read_value(HKEY_CURRENT_USER, &keys.run, unrelated, RRF_RT_REG_BINARY).unwrap(),
+        Some(vec![4])
+    );
+}

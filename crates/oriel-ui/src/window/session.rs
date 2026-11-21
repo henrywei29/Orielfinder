@@ -6,21 +6,19 @@ use oriel_core::{
 };
 use std::time::Instant;
 
-pub(super) const WINDOW_PREFS_SKIP: &[&str] =
-    &["placement", "lastFolder", TABS, ACTIVE, RECENT_FOLDERS];
+const SESSION_KEYS: &[&str] = &["placement", "lastFolder", "RightPanePath", TABS, ACTIVE];
+pub(super) const WINDOW_PREFS_SKIP: &[&str] = &[
+    "placement",
+    "lastFolder",
+    "RightPanePath",
+    TABS,
+    ACTIVE,
+    RECENT_FOLDERS,
+];
 
-fn save_skip(primary: bool, tool: bool, placement: bool) -> &'static [&'static str] {
-    if tool {
+fn save_skip(owner: bool, placement: bool) -> &'static [&'static str] {
+    if !owner {
         WINDOW_PREFS_SKIP
-    } else if !primary {
-        &[
-            "placement",
-            "lastFolder",
-            "RightPanePath",
-            TABS,
-            ACTIVE,
-            RECENT_FOLDERS,
-        ]
     } else if !placement {
         &["placement", RECENT_FOLDERS]
     } else {
@@ -46,29 +44,33 @@ impl App {
         Session { tabs, active }
     }
 
-    pub(super) fn merge_window_settings(&mut self, current: Option<Placement>) {
+    pub(super) fn merge_window_settings(&mut self, current: Option<Placement>) -> bool {
         if let Some(kind) = self.tool {
-            if let Some(placement) = current {
-                let mut settings = self.store.snapshot();
-                settings.set_placement_at(kind.placement_key(), placement);
-                if let Err(e) = self
-                    .store
-                    .save_merged(&mut settings, save_skip(false, true, true))
-                {
-                    error(&self.diag, &format!("tool placement save: {e}"));
-                }
-            }
-            return;
+            let Some(placement) = current else {
+                return false;
+            };
+            let mut settings = self.store.snapshot();
+            settings.set_placement_at(kind.placement_key(), placement);
+            return self
+                .store
+                .save_merged(&mut settings, WINDOW_PREFS_SKIP)
+                .inspect_err(|e| error(&self.diag, &format!("tool placement save: {e}")))
+                .is_ok();
         }
-        self.store_browse_settings();
+        let owner = hub::is_session_owner(self.no);
+        if owner {
+            self.store
+                .refresh_merge_keys(&mut self.settings, SESSION_KEYS);
+        }
+        self.store_browse_settings(owner);
         let placement = self
             .fullscreen
             .placement_for_save(current)
-            .filter(|_| self.primary);
+            .filter(|_| owner);
         if let Some(placement) = placement {
             self.settings.set_placement(placement);
         }
-        let session = self.primary.then(|| {
+        let session = owner.then(|| {
             let started = Instant::now();
             let session = self.session_snapshot();
             session.write(&mut self.settings);
@@ -78,7 +80,7 @@ impl App {
                 started.elapsed().as_micros(),
             )
         });
-        let skip = save_skip(self.primary, false, placement.is_some());
+        let skip = save_skip(owner, placement.is_some());
         match self.store.save_merged(&mut self.settings, skip) {
             Ok(()) => {
                 record(
@@ -100,8 +102,12 @@ impl App {
                         ],
                     );
                 }
+                true
             }
-            Err(e) => error(&self.diag, &format!("settings save: {e}")),
+            Err(e) => {
+                error(&self.diag, &format!("settings save: {e}"));
+                false
+            }
         }
     }
 
@@ -110,6 +116,9 @@ impl App {
         let mut fields = Vec::new();
         let event = match step {
             "session:state" => {
+                if let Some(owner) = hub::session_owner() {
+                    fields.push(("owner".into(), owner.to_string()));
+                }
                 fields.push(("tabs".into(), self.win.panes.tabs.len().to_string()));
                 fields.push(("active".into(), self.win.panes.active_tab.to_string()));
                 for (index, tab) in self.win.panes.tabs.iter().enumerate() {
@@ -139,7 +148,7 @@ impl App {
                 "session_state"
             }
             "session:save" => {
-                if self.primary && self.tool.is_none() {
+                if hub::is_session_owner(self.no) {
                     self.merge_window_settings(None);
                     return true;
                 }

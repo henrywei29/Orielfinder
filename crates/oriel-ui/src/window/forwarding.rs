@@ -34,8 +34,12 @@ pub(super) fn drain_forwarded(hwnd: HWND) {
     for delivery in hub::take_inbox(no) {
         let hub::Delivery { forward, received } = delivery;
         match forward {
-            hub::Forward::Activate => {
-                bring_to_front(hwnd);
+            hub::Forward::Activate | hub::Forward::ActivateAllIfHidden => {
+                if !matches!(forward, hub::Forward::ActivateAllIfHidden)
+                    || !hub::show_if_all_hidden()
+                {
+                    bring_to_front(hwnd);
+                }
                 with_app(|a| record(&a.diag, "forward_activated", &[]));
             }
             // --new-window: only a new window; this one is not activated.
@@ -62,17 +66,34 @@ pub(super) fn drain_forwarded(hwnd: HWND) {
     }
 }
 
-/// Restore if minimized, show if hidden (tray, later), then foreground. The
-/// second process already allowed us to take the foreground.
+/// The second process already allowed us to take the foreground.
 pub(super) fn bring_to_front(hwnd: HWND) {
+    show_window(hwnd, true);
+}
+
+pub(super) fn show_window(hwnd: HWND, foreground: bool) {
+    let Some(no) = with_app(|a| {
+        a.startup_pending = false;
+        a.no
+    }) else {
+        return;
+    };
     // SAFETY: own window; no APP borrow is held across these re-entrant calls.
     unsafe {
-        if IsIconic(hwnd).as_bool() {
+        if IsIconic(hwnd).as_bool() && foreground {
             let _ = ShowWindow(hwnd, SW_RESTORE);
+        } else if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         } else if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
         }
-        let _ = SetForegroundWindow(hwnd);
+        if IsWindowVisible(hwnd).as_bool() {
+            with_app(|a| a.tray_placement = None);
+            hub::set_hidden(no, false);
+        }
+        if foreground {
+            let _ = SetForegroundWindow(hwnd);
+        }
     }
 }
 

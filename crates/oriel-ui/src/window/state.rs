@@ -262,12 +262,12 @@ impl App {
         }
     }
     /// Browse prefs come from the active tab's left / only pane (legacy: the tab
-    /// pane; the right pane's view comes from `Tab2StartupViewMode`). The primary
-    /// also stores `RightPanePath` (05 §跨会话持久化; secondaries never write it).
-    pub(super) fn store_browse_settings(&mut self) {
+    /// pane; the right pane's view comes from `Tab2StartupViewMode`). The session
+    /// owner also stores `RightPanePath` (05 §跨会话持久化).
+    pub(super) fn store_browse_settings(&mut self, session_owner: bool) {
         let left = self.win.panes.active_tab().workspace.panes()[0];
         self.on_pane(left, |p, ctx| p.store_browse_settings(ctx.settings));
-        if self.primary {
+        if session_owner {
             if let Some(path) = self.right_pane_path() {
                 self.settings.set_string("RightPanePath", &path);
             }

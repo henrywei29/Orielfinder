@@ -53,6 +53,13 @@ pub struct Cli {
     pub exit_after_first_frame: bool,
     pub mica: bool,
     pub new_instance: bool,
+    pub startup: bool,
+    #[cfg(not(feature = "release"))]
+    pub dev_scope: Option<String>,
+    #[cfg(not(feature = "release"))]
+    pub dev_localappdata: Option<PathBuf>,
+    #[cfg(not(feature = "release"))]
+    pub dev_autostart: Option<crate::autostart::Action>,
     pub scroll_bench: bool,
     pub scroll_frames: Option<usize>,
     pub scroll_speed: Option<f64>,
@@ -231,6 +238,33 @@ impl Cli {
                 Some("--exit-after-first-frame") => cli.exit_after_first_frame = true,
                 Some("--mica") => cli.mica = true,
                 Some("--new-instance") => cli.new_instance = true,
+                Some("--startup") => cli.startup = true,
+                #[cfg(not(feature = "release"))]
+                Some("--dev-scope") => {
+                    let scope = args
+                        .next()
+                        .and_then(|v| v.into_string().ok())
+                        .filter(|s| crate::identity::valid_scope(s))
+                        .ok_or("--dev-scope requires a valid instance scope")?;
+                    cli.dev_scope = Some(scope);
+                }
+                #[cfg(not(feature = "release"))]
+                Some("--dev-localappdata") => {
+                    let dir = args
+                        .next()
+                        .map(PathBuf::from)
+                        .filter(|p| crate::identity::valid_dev_data_dir(p).is_some())
+                        .ok_or("--dev-localappdata requires an absolute path without quotes")?;
+                    cli.dev_localappdata = Some(dir);
+                }
+                #[cfg(not(feature = "release"))]
+                Some("--dev-autostart") => {
+                    let action = args
+                        .next()
+                        .and_then(|v| crate::autostart::Action::parse(v.to_str()?))
+                        .ok_or("--dev-autostart requires on, off or state")?;
+                    cli.dev_autostart = Some(action);
+                }
                 #[cfg(not(feature = "release"))]
                 Some("--crash-test") => {
                     let kind = args.next().ok_or("--crash-test requires panic or av")?;

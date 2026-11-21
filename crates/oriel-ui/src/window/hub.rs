@@ -8,7 +8,7 @@
 //! on the network, in arrival order) and dispatched to the most recently
 //! activated main window by `PostMessage` with an owned payload in that
 //! window's inbox — never `SendMessage` across threads.
-use super::registry::{Kind, OpenTool, Registry, ToolKind, WindowNo};
+use super::registry::{CloseToTray, Kind, OpenTool, Registry, ToolKind, WindowNo};
 use super::*;
 use crate::pane::special::Location;
 use oriel_core::{
@@ -37,8 +37,10 @@ pub struct Shared {
 /// A resolved forwarded request for a window thread.
 #[derive(Debug)]
 pub(crate) enum Forward {
-    /// Bring to front (no target, This PC, a missing path).
+    /// Bring one window to the front (This PC or a missing path).
     Activate,
+    /// A plain launch also restores every window when all are in the tray.
+    ActivateAllIfHidden,
     /// `--new-window`: a new window; the receiving window is not activated.
     NewWindow,
     Folder(PathBuf),
@@ -69,12 +71,16 @@ struct Hub {
     inboxes: Mutex<HashMap<WindowNo, VecDeque<Delivery>>>,
     probe: Mutex<Option<mpsc::Sender<(Instant, Request)>>>,
     hwnd: AtomicIsize,
+    tray_init: Mutex<Option<isize>>,
+    #[cfg(not(feature = "release"))]
+    autostart_actions: Mutex<VecDeque<oriel_core::autostart::Action>>,
     diag: Mutex<Diagnostics>,
 }
 
 static HUB: OnceLock<Hub> = OnceLock::new();
 
 const WM_HUB_VALVE: usize = 1;
+const HUB_UNAVAILABLE: isize = -1;
 /// Safety valve: queued requests are replayed even if the primary never reports ready.
 const VALVE_MS: u32 = 15_000;
 
@@ -84,7 +90,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn hub_event(event: &str, fields: &[(&str, &str)]) {
+pub(super) fn hub_event(event: &str, fields: &[(&str, &str)]) {
     if let Some(h) = HUB.get() {
         lock(&h.diag).event(event, fields);
     }
@@ -112,6 +118,9 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             inboxes: Mutex::new(HashMap::new()),
             probe: Mutex::new(None),
             hwnd: AtomicIsize::new(0),
+            tray_init: Mutex::new(None),
+            #[cfg(not(feature = "release"))]
+            autostart_actions: Mutex::new(VecDeque::new()),
             diag: Mutex::new(diag),
         })
         .is_err()
@@ -122,6 +131,7 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
         .name("oriel-hub".into())
         .spawn(move || hub_thread(owner))
         .map(|_| ())
+        .inspect_err(|_| tray_hub_unavailable())
 }
 
 pub fn shared() -> Option<Shared> {
@@ -135,6 +145,7 @@ fn hub_thread(owner: bool) {
     // message-only (HWND_MESSAGE), owned by this thread until process exit.
     let hwnd = unsafe {
         let Ok(module) = GetModuleHandleW(None) else {
+            tray_hub_unavailable();
             return;
         };
         let wc = WNDCLASSEXW {
@@ -146,6 +157,7 @@ fn hub_thread(owner: bool) {
         };
         if RegisterClassExW(&wc) == 0 {
             hub_event("hub_error", &[("step", "register_class")]);
+            tray_hub_unavailable();
             return;
         }
         match CreateWindowExW(
@@ -165,6 +177,7 @@ fn hub_thread(owner: bool) {
             Ok(hwnd) => hwnd,
             Err(_) => {
                 hub_event("hub_error", &[("step", "create_window")]);
+                tray_hub_unavailable();
                 return;
             }
         }
@@ -184,6 +197,7 @@ fn hub_thread(owner: bool) {
         SetTimer(hwnd, WM_HUB_VALVE, VALVE_MS, None);
     }
     hub_event("hub_ready", &[]);
+    initialize_pending_tray();
     let mut msg = MSG::default();
     // SAFETY: stack MSG, blocking loop of the hub thread; it lives until exit.
     unsafe {
@@ -196,6 +210,15 @@ fn hub_thread(owner: bool) {
 
 unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        tray::WM_TRAY_INIT => {
+            initialize_pending_tray();
+            LRESULT(0)
+        }
+        #[cfg(not(feature = "release"))]
+        tray::WM_AUTOSTART_TEST => {
+            drain_autostart_actions();
+            LRESULT(0)
+        }
         WM_COPYDATA => {
             let received = Instant::now();
             if lp.0 == 0 {
@@ -282,7 +305,7 @@ pub(crate) fn resolve(request: &Request, probe: &mut dyn FnMut(&str) -> Probe) -
             .map(|(parent, name)| Forward::Select { parent, name })
     };
     Some(match request.kind {
-        RequestKind::Activate => Forward::Activate,
+        RequestKind::Activate => Forward::ActivateAllIfHidden,
         RequestKind::NewWindow => Forward::NewWindow,
         RequestKind::Open => {
             if text.eq_ignore_ascii_case(oriel_core::location::HOME_ADDRESS) {
@@ -397,6 +420,9 @@ pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> b
             return false;
         }
         reg.register(no, hwnd.0 as isize, thread, primary, kind);
+        if reg.exiting && kind == Kind::Main {
+            post_close(hwnd);
+        }
     }
     true
 }
@@ -413,18 +439,37 @@ pub(crate) fn set_strip(no: WindowNo, strip: [i32; 4]) {
     }
 }
 
+pub(super) fn session_owner() -> Option<WindowNo> {
+    HUB.get().and_then(|h| lock(&h.reg).session_owner())
+}
+
+pub(super) fn is_session_owner(no: WindowNo) -> bool {
+    session_owner() == Some(no)
+}
+
+fn report_session_owner_transfer(from: WindowNo, successor: Option<WindowNo>) {
+    if let Some(window) = successor {
+        hub_event(
+            "session_owner",
+            &[("window", &window.to_string()), ("from", &from.to_string())],
+        );
+    }
+}
+
 pub(crate) fn closed(no: WindowNo) {
     if let Some(h) = HUB.get() {
-        let close = {
+        let (close, successor) = {
             let mut reg = lock(&h.reg);
             let main = is_main(&reg, no);
-            reg.close(no);
-            if main {
+            let successor = reg.close(no);
+            let close = if main {
                 reg.tools_to_close_after_main_closed()
             } else {
                 Vec::new()
-            }
+            };
+            (close, successor)
         };
+        report_session_owner_transfer(no, successor);
         close_tools(close);
     }
 }
@@ -446,7 +491,7 @@ pub(crate) fn open_tool(kind: ToolKind, opener: HWND) {
     };
     let no = {
         let mut reg = lock(&h.reg);
-        if reg.main_count() == 0 {
+        if reg.exiting || reg.main_count() == 0 {
             return;
         }
         match registry::open_tool(&reg, kind) {
@@ -512,6 +557,156 @@ pub(super) fn test_log_window(step: &str, diag: &SharedDiagnostics) {
     }
 }
 
+/// Called after the primary's first frame. A request made before the hub's
+/// HWND is published is consumed when that HWND becomes available.
+pub(super) fn request_tray(startup: Option<HWND>) -> bool {
+    let Some(h) = HUB.get() else { return false };
+    *lock(&h.tray_init) = Some(startup.map_or(0, |hwnd| hwnd.0 as isize));
+    match h.hwnd.load(Ordering::Acquire) {
+        HUB_UNAVAILABLE => false,
+        0 => true,
+        raw => platform::post(HWND(raw as *mut _), tray::WM_TRAY_INIT).is_ok(),
+    }
+}
+
+fn tray_hub_unavailable() {
+    if let Some(h) = HUB.get() {
+        h.hwnd.store(HUB_UNAVAILABLE, Ordering::Release);
+        if let Some(raw) = lock(&h.tray_init).take().filter(|&raw| raw != 0) {
+            let _ = platform::post(HWND(raw as *mut _), tray::WM_TRAY_STARTUP);
+        }
+    }
+}
+
+fn initialize_pending_tray() {
+    let Some(h) = HUB.get() else { return };
+    let Some(startup) = lock(&h.tray_init).take() else {
+        return;
+    };
+    let setting = h.shared.store.minimize_to_tray();
+    let available = setting && tray::initialize();
+    if startup != 0 {
+        let mode = tray::startup_mode(setting, available);
+        let _ = platform::post_with(
+            HWND(startup as *mut _),
+            tray::WM_TRAY_STARTUP,
+            usize::from(mode == tray::StartupMode::Tray),
+        );
+    }
+}
+
+pub(super) fn set_hidden(no: WindowNo, hidden: bool) {
+    if let Some(h) = HUB.get() {
+        lock(&h.reg).set_hidden(no, hidden);
+    }
+}
+
+pub(super) fn begin_close(no: WindowNo, allow_tray: bool) -> CloseToTray {
+    let Some(h) = HUB.get() else {
+        return CloseToTray::Close;
+    };
+    let available = allow_tray && tray::available();
+    let setting = available && h.shared.store.minimize_to_tray();
+    let mut registry = lock(&h.reg);
+    // Recheck under the same lock used to find windows if a re-add fails.
+    registry.begin_close(no, setting, available && tray::available())
+}
+
+fn post_show_hidden(activate: bool, only_if_all_hidden: bool) -> bool {
+    let Some(h) = HUB.get() else { return false };
+    let targets = {
+        let reg = lock(&h.reg);
+        if reg.exiting {
+            return false;
+        }
+        reg.targets()
+    };
+    if only_if_all_hidden && targets.iter().any(|e| !e.hidden) {
+        return false;
+    }
+    let mut windows = 0;
+    for entry in targets.into_iter().filter(|e| e.hidden) {
+        let foreground = usize::from(activate && windows == 0);
+        if platform::post_with(HWND(entry.hwnd as *mut _), tray::WM_TRAY_SHOW, foreground).is_ok() {
+            windows += 1;
+        }
+    }
+    if windows != 0 {
+        hub_event("tray_show", &[("windows", &windows.to_string())]);
+    }
+    windows != 0
+}
+
+pub(super) fn show_hidden(activate: bool) {
+    post_show_hidden(activate, false);
+}
+
+pub(super) fn show_if_all_hidden() -> bool {
+    post_show_hidden(true, true)
+}
+
+pub(super) fn exit_from_tray() {
+    let Some(h) = HUB.get() else { return };
+    let (targets, no_main) = {
+        let mut reg = lock(&h.reg);
+        reg.exiting = true;
+        (reg.targets(), reg.main_count() == 0)
+    };
+    for target in targets {
+        post_close(HWND(target.hwnd as *mut _));
+    }
+    if no_main {
+        if let Some(us) = tray::remove() {
+            hub_event("tray_removed", &[("us", &us.as_micros().to_string())]);
+        }
+    }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn tray_counts() -> (usize, usize) {
+    let targets = HUB.get().map_or_else(Vec::new, |h| lock(&h.reg).targets());
+    let hidden = targets.iter().filter(|e| e.hidden).count();
+    (hidden, targets.len() - hidden)
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn close_active_main() {
+    let target = HUB
+        .get()
+        .and_then(|h| lock(&h.reg).targets().into_iter().next());
+    if let Some(target) = target {
+        post_close(HWND(target.hwnd as *mut _));
+    }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn test_autostart(step: &str) {
+    let Some(h) = HUB.get() else { return };
+    let Some(action) = oriel_core::autostart::Action::parse(step) else {
+        return;
+    };
+    let raw = h.hwnd.load(Ordering::Acquire);
+    if raw != 0 && raw != HUB_UNAVAILABLE {
+        // Only the in-process Dev flag can supply actions. The posted message
+        // is a wake, with no authority to choose a registry operation.
+        let mut actions = lock(&h.autostart_actions);
+        actions.push_back(action);
+        if platform::post(HWND(raw as *mut _), tray::WM_AUTOSTART_TEST).is_err() {
+            actions.pop_back();
+        }
+    }
+}
+
+#[cfg(not(feature = "release"))]
+fn drain_autostart_actions() {
+    if let Some(h) = HUB.get() {
+        let actions = std::mem::take(&mut *lock(&h.autostart_actions));
+        for action in actions {
+            let _ = run_autostart_action(action, &mut lock(&h.diag));
+        }
+    }
+}
+
 /// Open windows of the process (diagnostics / tests).
 pub(crate) fn open_windows() -> usize {
     HUB.get().map_or(0, |h| lock(&h.reg).open_count())
@@ -556,17 +751,18 @@ pub(crate) fn take_inbox(no: WindowNo) -> Vec<Delivery> {
 /// The window's thread finished its cleanup. The last one wakes the main thread.
 pub(crate) fn unregister(no: WindowNo) {
     if let Some(h) = HUB.get() {
-        let (empty, close) = {
+        let (empty, close, successor) = {
             let mut reg = lock(&h.reg);
             let main = is_main(&reg, no);
-            let empty = reg.remove(no);
+            let (empty, successor) = reg.remove(no);
             let close = if main {
                 reg.tools_to_close_after_main_closed()
             } else {
                 Vec::new()
             };
-            (empty, close)
+            (empty, close, successor)
         };
+        report_session_owner_transfer(no, successor);
         close_tools(close);
         lock(&h.inboxes).remove(&no);
         if empty {
@@ -593,6 +789,9 @@ pub(crate) fn spawn_window(spec: startup::WindowSpec) -> io::Result<WindowNo> {
         .ok_or_else(|| io::Error::other("hub not started"))?;
     let no = {
         let mut reg = lock(&h.reg);
+        if reg.exiting {
+            return Err(io::Error::other("process is exiting"));
+        }
         let no = reg.reserve();
         // Registered before the thread starts (no HWND yet, never a target):
         // closing every other window meanwhile cannot end the process under it.
@@ -670,7 +869,7 @@ mod tests {
         assert!(resolve(&req(RequestKind::Select, r"Q:\x\y"), &mut probe).is_none());
         assert!(matches!(
             resolve(&Request::activate(), &mut probe),
-            Some(Forward::Activate)
+            Some(Forward::ActivateAllIfHidden)
         ));
         assert!(matches!(
             resolve(&req(RequestKind::NewWindow, ""), &mut probe),

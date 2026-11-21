@@ -1,5 +1,6 @@
 //! Shared identity, paths, diagnostics and command-line parsing without UI dependencies.
 
+pub mod autostart;
 pub mod cli;
 pub mod crash_files;
 pub mod identity;

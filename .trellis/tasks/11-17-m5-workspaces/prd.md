@@ -126,6 +126,9 @@ and `.trellis/tasks/11-15-m4-file-ops/m4-checklist.md` (every line marked M5).
     tabs of the primary window with their own view modes and the active index (fixes 01 #2 / 02 #1); only the active
     tab loads before the first frame, the others on first activation. Split / multi-pane state is not restored at
     startup (legacy design, 05 §持久化). Saved in `settings.json` (`TabsJson`-equivalent array + `ActiveTabIndex`).
+    **Amended 2026-11-21 (M5.9b, after the user's manual check):** the session owner starts as the primary window and
+    is handed to the most recently used main window when the owner really closes while others remain (hide-to-tray /
+    退出 do not transfer); closing a non-owner window still writes nothing (01 #1 stays fixed).
 14. **Named workspaces** (05 §命名工作区, 02 §6.9): stored in the rewrite's own `named-workspaces.json` (legacy schema:
     id / name / tabs / activeTabIndex / createdAt / lastUsedAt; camelCase, indented, temp + atomic replace) — the
     legacy `workspaces.json` is never touched (import = M9, D2). Menu from the sidebar button / Ctrl+Shift+W /
@@ -181,7 +184,8 @@ and `.trellis/tasks/11-15-m4-file-ops/m4-checklist.md` (every line marked M5).
 | M5.6 | Command bar row 0 + F11 (decision 9) | M5.5 |
 | M5.7 | Classic dual pane + routing + overlays (decisions 10, 12) | M5.6 |
 | M5.8 | Multi-pane tiled / floating (decision 11) + 05 #16 acceptance across 2–4 panes | M5.7 |
-| M5.9 | Session restore, named workspaces, tray, jump list, recent folders, autostart (decisions 13–17) | M5.4, M5.8 |
+| M5.9a | Session restore, recent folders, named workspaces (decisions 13, 14, 16 data part) | M5.4, M5.8 |
+| M5.9b | Tray, jump list, autostart (decisions 15, 16, 17) | M5.9a |
 | M5.10 | Acceptance: `check.ps1` ×2, `build-dev.ps1`, paired perf vs `84f7fe0` (startup, nav, scroll, new window / tab / switch / tear-off / forwarded launch, memory), `m5-checklist.md` (01 / 02 / 05 + carried M3 / M4 items), §4.3 M5 manual list, §4.4 regression baseline, dev-plan staging | all |
 
 Each step: `m5.N-brief.md` (hub) → child session implements (since 2026-11-19 all code by Codex, user: "让codex全局写code继续运行") → self-review → `tools/check.ps1`

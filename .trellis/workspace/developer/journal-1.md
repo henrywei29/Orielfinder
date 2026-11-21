@@ -784,3 +784,142 @@ M5.7 子会话完成经典双窗格与按窗格路由；check 700/1 x2；05 #16 
 
 - 用户按 D:\codex\m5-manual57 手动检查，通过后提交
 - M5.8 多窗格（简报 m5.8-brief.md 已写）
+
+
+## Session 24: M5.8 多窗格完成（d2a180a），M5.9 拆分
+<!-- trellis-session: v=2 fp=0932b60dac295d28 -->
+
+**Date**: 2026-11-20
+**Task**: M5.8 多窗格完成（d2a180a），M5.9 拆分
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M5.8 子会话完成平铺/浮动多窗格与 05 #16 全套验收，用户手动检查后由子会话提交 d2a180a；hub 同步 Trellis，把 M5.9 拆为 9a/9b，并开始 M5.9a。
+
+### Main Changes
+
+- 多窗格：平铺 H/V/Grid、浮动、分隔条、拖动重排、添加/关闭（上限 4）、路径框
+- 修复 M4.3 起地址栏 Ctrl+C/V 失效
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `d2a180a` | feat(m5.8): 多窗格工作区（平铺/浮动）与 91 §05 #16 全套验收 |
+
+### Testing
+
+- [OK] check.ps1 x2 727/1；05 #16 2/3/4 平铺+浮动通过；性能与 M5.7 持平
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- M5.9a 会话恢复/最近文件夹/命名工作区（子会话）
+- M5.9b 托盘/跳转列表/自启
+
+
+## Session 25: M5.9a 会话与工作区完成（9d7d2eb），开始 M5.9b
+<!-- trellis-session: v=2 fp=be08a87e13824bb0 -->
+
+**Date**: 2026-11-20
+**Task**: M5.9a 会话与工作区完成（9d7d2eb），开始 M5.9b
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M5.9a 子会话完成会话恢复（惰性标签）、最近文件夹、命名工作区，用户手动检查后由子会话提交 9d7d2eb；hub 同步 Trellis，写 M5.9b 简报并开始 M5.9b。
+
+### Main Changes
+
+- 会话：仅主窗口保存，恢复全部标签，只先加载活动标签
+- 最近文件夹 RecentFoldersJson；命名工作区 named-workspaces.json
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9d7d2eb` | feat(m5.9a): 会话恢复（惰性标签）、最近文件夹与命名工作区 |
+
+### Testing
+
+- [OK] check.ps1 x2 742/1；性能与 M5.8 持平（恢复 1/5/20 标签相同）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- M5.9b 托盘/跳转列表/自启（子会话）
+- M5.10 验收
+
+
+## Session 26: M5.9b 托盘与自启完成（未提交）
+<!-- trellis-session: v=2 fp=269c9be574b4cefb -->
+
+**Date**: 2026-11-20
+**Task**: M5.9b 托盘与自启完成（未提交）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M5.9b 子会话完成托盘、跳转列表、开机自启（Codex 写，子会话逐行审注册表/身份改动）；check 757/1 x2；性能在预算内，关闭到退出多约 7 ms 待查；待用户手动检查后提交。
+
+### Main Changes
+
+- 托盘：hub 拥有，关闭最后窗口隐藏并保存会话，显示/退出菜单，TaskbarCreated 重加
+- 跳转列表：AUMID OrielFolder.Dev，最近 10 个文件夹 + 新窗口，后台重建，不在关闭时构建
+- 开机自启：仅 HKCU Run OrielFolderDev，6 种状态，--startup 进托盘或最小化
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] check.ps1 x2 757/1；冒烟全部通过；hub 确认无残留 Run 值/测试键
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户按 D:\codex\m5-manual59b 手动检查（最后运行 autostart-off.cmd）后提交
+- M5.10 验收
+
+
+## Session 27: M5.9b 托盘与自启提交（含会话保存权交接）
+<!-- trellis-session: v=2 fp=64904935d24e9064 -->
+
+**Date**: 2026-11-21
+**Task**: M5.9b 托盘与自启提交（含会话保存权交接）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+用户手动检查发现先关主窗口后标签丢失；子会话让 Codex 加入会话保存权交接（761/1 x2）。用户复测通过，hub 提交 M5.9b 与全部待提交的 Trellis 文件。PRD 第 13 条补充交接规则。
+
+### Main Changes
+
+- 会话保存权：主窗口真正关闭且仍有其它主窗口时交给最近使用的窗口
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] check.ps1 x2 761/1；新冒烟 owner alpha->gamma
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- M5.10 验收简报与子会话

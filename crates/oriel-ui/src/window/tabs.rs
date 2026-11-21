@@ -673,7 +673,7 @@ impl App {
             return;
         }
         if n == 1 {
-            post_close(self.hwnd);
+            let _ = platform::post_with(self.hwnd, WM_CLOSE, CLOSE_LAST_TAB);
             record(
                 &self.diag,
                 "tab_close",
@@ -706,6 +706,18 @@ impl App {
         }
         self.tabs.paint_events.push(("tab_close", start));
     }
+    pub(super) fn replace_last_tab_with_home(&mut self) -> bool {
+        if self.win.panes.tabs.len() != 1 {
+            return true;
+        }
+        self.new_tab(Location::Home, None, None, 1);
+        if self.win.panes.tabs.len() != 2 {
+            return false;
+        }
+        self.close_tab(0);
+        true
+    }
+
     pub(super) fn tab_request(&mut self, request: TabRequest) {
         if self.closing || self.tool.is_some() {
             return;
@@ -812,6 +824,12 @@ impl App {
                     }
                 } else if let Some(step) = step.strip_prefix("multi:") {
                     self.split.pending_multi_test = Some(step.to_owned());
+                } else if let Some(step) = step.strip_prefix("tray:") {
+                    tray::test_step(step, &self.diag);
+                } else if let Some(step) = step.strip_prefix("autostart:") {
+                    hub::test_autostart(step);
+                } else if let Some(step) = step.strip_prefix("jump:") {
+                    jump_list::test_step(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("logwin:") {
                     hub::test_log_window(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("bar:") {

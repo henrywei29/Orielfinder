@@ -83,6 +83,8 @@ fn launch_in(scope: &str, base: &std::path::Path, extra: &[&str]) -> BoundedChil
     BoundedChild(
         Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
             .env("LOCALAPPDATA", base)
+            // No-target launches fall back to USERPROFILE when the fixture has no settings.
+            .env("USERPROFILE", base)
             .env("ORIEL_INSTANCE_SCOPE", scope)
             .arg("--out")
             .arg(base.join("perf.jsonl"))
@@ -253,8 +255,10 @@ fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() 
     assert!(other.wait().unwrap().success());
 }
 
-/// `--new-window` from a second process: one process, two windows; closing in
-/// either order exits with code 0 and only the primary writes placement.
+/// `--new-window` from a second process adds a window to the existing process.
+/// Closing the primary first transfers session ownership to the secondary, so
+/// both save placement when they close. Closing the secondary first leaves the
+/// primary as the only window that saves placement. Both orders exit with code 0.
 fn new_window_then_close(primary_first: bool) {
     let scope = scope(if primary_first { "pf" } else { "sf" });
     let a = temp("nw-primary");
@@ -291,13 +295,35 @@ fn new_window_then_close(primary_first: bool) {
     let status = first.wait().unwrap();
     let log = perf(&a);
     assert!(status.success(), "{status}: {log}");
-    assert_eq!(
-        log.matches(r#""event":"settings_saved","#).count(),
-        2,
-        "{log}"
-    );
-    assert_eq!(log.matches(r#""placement":"true""#).count(), 1, "{log}");
-    assert_eq!(log.matches(r#""placement":"false""#).count(), 1, "{log}");
+    let saves: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains(r#""event":"settings_saved","#))
+        .collect();
+    assert_eq!(saves.len(), 2, "{log}");
+    let (primary_save, secondary_save) = if primary_first {
+        (saves[0], saves[1])
+    } else {
+        (saves[1], saves[0])
+    };
+    // The primary's events omit the window field.
+    assert!(!primary_save.contains(r#""window":"#), "{log}");
+    assert!(primary_save.contains(r#""placement":"true""#), "{log}");
+    assert!(secondary_save.contains(r#""window":"2""#), "{log}");
+
+    let mut transfers = log
+        .lines()
+        .filter(|line| line.contains(r#""event":"session_owner","#));
+    if primary_first {
+        assert!(secondary_save.contains(r#""placement":"true""#), "{log}");
+        let transfer = transfers
+            .next()
+            .unwrap_or_else(|| panic!("session_owner missing: {log}"));
+        assert!(transfer.contains(r#""window":"2""#), "{log}");
+        assert!(transfer.contains(r#""from":"1""#), "{log}");
+    } else {
+        assert!(secondary_save.contains(r#""placement":"false""#), "{log}");
+    }
+    assert!(transfers.next().is_none(), "{log}");
     assert!(log.contains("shutdown_done"));
 }
 

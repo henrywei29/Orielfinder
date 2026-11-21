@@ -35,8 +35,25 @@ fn run() -> io::Result<ExitCode> {
         &window::instance::command_line(),
         &window::instance::shell_folder,
     );
-    let (instance, mutex_warning) =
-        window::instance::Instance::acquire(parsed.as_ref().map_or(true, |cli| cli.new_instance));
+    #[cfg(not(feature = "release"))]
+    if let Ok(cli) = &parsed {
+        // The process is still single-threaded. Apply overrides before any
+        // identity-scoped handles or data paths are opened.
+        if let Some(scope) = &cli.dev_scope {
+            std::env::set_var("ORIEL_INSTANCE_SCOPE", scope);
+        }
+        if let Some(dir) = &cli.dev_localappdata {
+            std::env::set_var("LOCALAPPDATA", dir);
+        }
+    }
+    let bypass = parsed.as_ref().map_or(true, |cli| {
+        #[cfg(not(feature = "release"))]
+        if cli.dev_autostart.is_some() {
+            return true;
+        }
+        cli.new_instance
+    });
+    let (instance, mutex_warning) = window::instance::Instance::acquire(bypass);
     let mutex_checked = clock.elapsed();
     // Preserve file diagnostics even if parsing fails before/after --out.
     let out = match &parsed {
@@ -81,6 +98,29 @@ fn run() -> io::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
+    #[cfg(not(feature = "release"))]
+    if let Some(action) = cli.dev_autostart {
+        use std::io::Write;
+        let result = window::run_autostart_action(action, &mut diagnostics);
+        match result {
+            Ok(result) => {
+                let _ = writeln!(io::stdout().lock(), "{result}");
+                diagnostics.finish()?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Err(error) => {
+                let _ = writeln!(io::stderr().lock(), "{error}");
+                diagnostics.finish()?;
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+    }
+    if cli.startup && instance.existing() {
+        diagnostics.event("startup_forward_skipped", &[]);
+        diagnostics.log.info("startup_forward_skipped")?;
+        diagnostics.finish()?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Launch::Delegate(arg) = &cli.launch {
         // Other `::{CLSID}` / unresolvable `shell:`: Explorer, no window, no
         // activation of a running instance (01 §参数完整表).
@@ -121,7 +161,11 @@ fn run() -> io::Result<ExitCode> {
             kind: RequestKind::NewWindow,
             path: Vec::new(),
         },
-        Launch::None | Launch::ThisPc | Launch::Delegate(_) => Request::activate(),
+        Launch::ThisPc => Request {
+            kind: RequestKind::Open,
+            path: wide(oriel_core::launch::THIS_PC_CLSID),
+        },
+        Launch::None | Launch::Delegate(_) => Request::activate(),
     };
     let forwarded = instance.forward(&request).map_err(io::Error::other);
     match forwarded {
@@ -138,6 +182,7 @@ fn run() -> io::Result<ExitCode> {
         }
         Ok(false) => {}
     }
+    window::set_app_user_model_id(&mut diagnostics);
     let (settings, warning) = Settings::from_load_result(Settings::load(&paths.settings()));
     if let Some(warning) = warning {
         diagnostics.log.warn(&warning)?;

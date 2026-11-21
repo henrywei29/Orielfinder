@@ -109,6 +109,7 @@ fn startup_respects_precedence_and_falls_back_from_unusable_sessions() {
     session.active = 0;
     assert_eq!(startup(&settings, &cli, false), Startup::Restore(session));
     let instrumentation = Cli {
+        startup: true,
         exit_after_first_frame: true,
         exit_after_ms: Some(100),
         out: Some("out".into()),

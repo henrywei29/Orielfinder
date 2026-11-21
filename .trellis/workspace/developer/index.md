@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 23
-- **Last Active**: 2026-11-19
+- **Total Sessions**: 27
+- **Last Active**: 2026-11-21
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~786 | Active |
+| `journal-1.md` | ~925 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,10 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 27 | 2026-11-21 | M5.9b 托盘与自启提交（含会话保存权交接） | - | `rewrite/v2` |
+| 26 | 2026-11-20 | M5.9b 托盘与自启完成（未提交） | - | `rewrite/v2` |
+| 25 | 2026-11-20 | M5.9a 会话与工作区完成（9d7d2eb），开始 M5.9b | `9d7d2eb` | `rewrite/v2` |
+| 24 | 2026-11-20 | M5.8 多窗格完成（d2a180a），M5.9 拆分 | `d2a180a` | `rewrite/v2` |
 | 23 | 2026-11-19 | M5.7 经典双窗格完成（未提交） | - | `rewrite/v2` |
 | 22 | 2026-11-18 | [Claude Code] M5.6 命令栏 + F11 + 日志独立窗口 + Miller 横向滚轮（M5 主区收尾） | `aa7ef66` | `rewrite/v2` |
 | 21 | 2026-11-18 | [Antigravity + Codex] M5.6 命令栏与 F11 全屏代码实现及 check.ps1 验证 | - | `rewrite/v2` |

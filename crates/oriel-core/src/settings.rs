@@ -185,13 +185,20 @@ impl SettingsStore {
 
     /// Coalesced wake-up. Read the generation and current list after receiving.
     pub fn subscribe_recent_folders(&self) -> mpsc::Receiver<()> {
+        self.subscribe_recent_folders_with_trigger().1
+    }
+
+    /// The sender can also wake this subscriber for an explicit rebuild.
+    pub fn subscribe_recent_folders_with_trigger(
+        &self,
+    ) -> (mpsc::SyncSender<()>, mpsc::Receiver<()>) {
         let (tx, rx) = mpsc::sync_channel(1);
         self.recent
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .listeners
-            .push(Arc::new(tx));
-        rx
+            .push(Arc::new(tx.clone()));
+        (tx, rx)
     }
 
     /// Called for a successful folder listing. No disk I/O or blocking send.
@@ -222,6 +229,14 @@ impl SettingsStore {
         }
         Some(count)
     }
+    pub fn minimize_to_tray(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .bool_value("MinimizeToTray")
+            .unwrap_or(false)
+    }
+
     /// A fresh snapshot for a new window (its base = the store now).
     pub fn snapshot(&self) -> Settings {
         let shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -232,6 +247,21 @@ impl SettingsStore {
     pub fn path(&self) -> &Path {
         &self.path
     }
+    /// Refresh selected values and their merge base before capturing new
+    /// values for keys whose ownership can change between windows.
+    pub fn refresh_merge_keys(&self, window: &mut Settings, keys: &[&str]) {
+        let shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for &key in keys {
+            if let Some(value) = shared.values.get(key) {
+                window.values.insert(key.into(), value.clone());
+                window.base.insert(key.into(), value.clone());
+            } else {
+                window.values.remove(key);
+                window.base.remove(key);
+            }
+        }
+    }
+
     /// Merge the keys `window` changed since its base (except `skip`) into the
     /// store and write it; afterwards the window sees the other windows' keys.
     pub fn save_merged(&self, window: &mut Settings, skip: &[&str]) -> io::Result<()> {

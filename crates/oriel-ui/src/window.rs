@@ -9,7 +9,11 @@
 //! carry the pane id in WPARAM and run on that pane (dropped when it is gone);
 //! shared services sort results by pane (`window::state`).
 
+#[cfg(not(feature = "release"))]
+mod autostart_hook;
 mod batch;
+#[cfg(not(feature = "release"))]
+pub use autostart_hook::run_autostart_action;
 mod crash;
 pub use crate::pane::browse;
 pub use crash::install as install_crash_hooks;
@@ -23,6 +27,9 @@ mod fullscreen;
 mod gpu_start;
 mod host;
 pub mod hub;
+mod jump_list;
+#[cfg(test)]
+mod jump_list_tests;
 #[cfg(test)]
 mod marquee_tests;
 mod multi;
@@ -42,6 +49,9 @@ mod tab_strip;
 pub(crate) mod tabs;
 mod tear;
 pub(crate) mod tool;
+mod tray;
+#[cfg(test)]
+mod tray_tests;
 mod workspaces;
 pub(crate) use platform::{close_pane, invalidate_pane};
 use state::WindowState;
@@ -58,7 +68,7 @@ pub use diagnostics::{debug_error, Diagnostics};
 pub(crate) use diagnostics::{error, record, record_at, SharedDiagnostics};
 use forwarding::*;
 use host::*;
-pub use startup::run;
+pub use startup::{run, set_app_user_model_id};
 
 use crate::geometry::{
     caption_geometry, caption_geometry_with, hit_test, CaptionGeometry, Hit, Rect,
@@ -111,6 +121,8 @@ const WM_CREATE_EDIT: u32 = WM_APP + 5;
 const WM_EDIT_BLUR: u32 = WM_APP + 12;
 // +6 = owned forwarding queue; +7 = explicit Dev crash trigger.
 const WM_FORWARD: u32 = WM_APP + 6;
+const CLOSE_LAST_TAB: usize = 1;
+const CLOSE_FORCED: usize = 2;
 #[cfg(not(feature = "release"))]
 const WM_CRASH: u32 = WM_APP + 7;
 const TIMER_EXIT: usize = 1;
@@ -158,6 +170,8 @@ struct App {
     pressed: Option<Hit>,
     dirty: bool,
     closing: bool,
+    startup_pending: bool,
+    tray_placement: Option<oriel_core::settings::Placement>,
     first_frame: bool,
     first_frame_at: Option<std::time::Instant>,
     gpu_waiting: bool,
@@ -219,22 +233,67 @@ fn layout_visible_panes(app: &mut App) {
     app.layout_tabs(true);
 }
 
-fn save_placement(hwnd: HWND) {
-    if !with_app(|a| a.settings.can_save()).unwrap_or(false) {
-        return;
+fn capture_for_save(hwnd: HWND) -> Option<oriel_core::settings::Placement> {
+    if FULLSCREEN.get() || !with_app(|a| a.settings.can_save()).unwrap_or(false) {
+        return None;
     }
-    let current = if FULLSCREEN.get() {
-        None
-    } else {
-        match placement::capture(hwnd) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                with_app(|a| error(&a.diag, &format!("capture placement: {e}")));
-                None
-            }
+    match placement::capture(hwnd) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            with_app(|a| error(&a.diag, &format!("capture placement: {e}")));
+            None
         }
-    };
-    with_app(|a| a.merge_window_settings(current));
+    }
+}
+
+fn save_placement(hwnd: HWND) {
+    let current = with_app(|a| a.tray_placement)
+        .flatten()
+        .or_else(|| capture_for_save(hwnd));
+    with_app(|a| {
+        if a.settings.can_save() {
+            a.merge_window_settings(current);
+        }
+    });
+}
+
+fn hide_to_tray(hwnd: HWND, replace_last_tab: bool) -> bool {
+    // Capture before hiding, so a maximized window's placement is retained.
+    let current = capture_for_save(hwnd);
+    // SAFETY: own HWND and no app borrow across ShowWindow.
+    if unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        IsWindowVisible(hwnd).as_bool()
+    } {
+        return false;
+    }
+    with_app(|a| {
+        if replace_last_tab && !a.replace_last_tab_with_home() {
+            return false;
+        }
+        a.tray_placement = current;
+        let saved = hub::is_session_owner(a.no)
+            && a.settings.can_save()
+            && a.merge_window_settings(current);
+        // Diagnostics automatically tags secondary windows.
+        let primary = a.primary.to_string();
+        let saved = saved.to_string();
+        if a.primary {
+            record(
+                &a.diag,
+                "close_to_tray",
+                &[("window", "1"), ("primary", &primary), ("saved", &saved)],
+            );
+        } else {
+            record(
+                &a.diag,
+                "close_to_tray",
+                &[("primary", &primary), ("saved", &saved)],
+            );
+        }
+        true
+    })
+    .unwrap_or(false)
 }
 
 fn paint_caption(
@@ -525,6 +584,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if delivered.is_none() {
                 let _ = platform::post_with(hwnd, msg, wp.0);
             }
+            return LRESULT(0);
+        }
+        tray::WM_TRAY_SHOW => {
+            if !tool::TOOL_THREAD.get() {
+                show_window(hwnd, wp.0 != 0);
+            }
+            return LRESULT(0);
+        }
+        tray::WM_TRAY_STARTUP => {
+            tray::finish_startup(hwnd, wp.0 != 0);
             return LRESULT(0);
         }
         WM_FORWARD => {
@@ -1020,7 +1089,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             unsafe {
                 let _ = KillTimer(hwnd, TIMER_EXIT);
             }
-            post_close(hwnd);
+            let _ = platform::post_with(hwnd, WM_CLOSE, CLOSE_FORCED);
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == TIMER_TOOLTIP => {
@@ -1075,6 +1144,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CLOSE => {
             rename::cancel();
+            if let Some((no, allow_tray)) = with_app(|a| {
+                (
+                    a.no,
+                    wp.0 != CLOSE_FORCED
+                        && !a.discard
+                        && !a.exit_after_first_frame
+                        && a.win.services.thumb_bench.is_none(),
+                )
+            }) {
+                if hub::begin_close(no, allow_tray) == registry::CloseToTray::Hide {
+                    if hide_to_tray(hwnd, wp.0 == CLOSE_LAST_TAB) {
+                        return LRESULT(0);
+                    }
+                    hub::begin_close(no, false);
+                }
+            }
             with_app(|a| {
                 if !a.closing {
                     record(&a.diag, "close_requested", &[]);
@@ -1084,6 +1169,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if !with_app(|a| a.win.services.thumb_bench.is_some() || a.discard).unwrap_or(false) {
                 save_placement(hwnd);
             }
+            // WM_DESTROY hands off session ownership after the save.
             // SAFETY: no state borrow held across destruction/re-entrant messages.
             unsafe {
                 let _ = DestroyWindow(hwnd);

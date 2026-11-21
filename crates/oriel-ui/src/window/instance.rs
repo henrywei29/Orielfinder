@@ -53,6 +53,9 @@ impl Instance {
     pub fn owner(&self) -> bool {
         self.handle.is_some() && !self.existing
     }
+    pub fn existing(&self) -> bool {
+        self.existing
+    }
     fn from_mutex_result(result: Result<(HANDLE, bool)>) -> (Self, Option<String>) {
         match result {
             Ok((handle, existing)) => (
