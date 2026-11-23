@@ -3,7 +3,7 @@
   "name": "m5-workspaces",
   "title": "M5 标签页、多窗口、工作区",
   "description": "Rewrite M5 per docs/development-plan.md: tabs (new/close/duplicate/reorder/tear-off/dock), multi-window (one UI thread per window), single instance + forwarding to new tab, sidebar + toolbar of 02, classic dual pane and multi-pane (tiled 2x2 / floating) with per-pane command routing (91 05-16), session restore, named workspaces, tray, jump list, autostart (Dev identity). Budgets unchanged; new window / new tab / tab switch targets in prd.md.",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "developer",
   "assignee": "developer",
   "createdAt": "2026-11-17",
-  "completedAt": null,
+  "completedAt": "2026-11-23",
   "branch": "rewrite/v2",
   "base_branch": "rewrite/v2",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "M5 steps: M5.1 a22061e 窗格拆分; M5.2 d0a25c4 标签页; M5.3 b0afe2e 多窗口 (99f9f3d 为提交说明误标的交接/简报记录); M5.4 18e8bc6 拖出与停靠; M5.5 3a6c4b8 侧边栏 (已提交，用户手动检查通过); M5.6 aa7ef66 命令栏+F11+日志独立窗口+Miller 横向滚轮（用户手动检查通过）; M5.7 经典双窗格 已提交（用户手动检查通过）; M5.8 d2a180a 多窗格（子会话提交，用户手动检查通过）; M5.9a 9d7d2eb 会话恢复/最近文件夹/命名工作区（子会话提交，用户手动检查通过）; M5.9b 托盘/跳转列表/自启 + 会话保存权交接 已提交（用户手动复测通过）; 下一步 M5.10 验收",
+  "notes": "M5 steps: M5.1 a22061e 窗格拆分; M5.2 d0a25c4 标签页; M5.3 b0afe2e 多窗口 (99f9f3d 为提交说明误标的交接/简报记录); M5.4 18e8bc6 拖出与停靠; M5.5 3a6c4b8 侧边栏 (已提交，用户手动检查通过); M5.6 aa7ef66 命令栏+F11+日志独立窗口+Miller 横向滚轮（用户手动检查通过）; M5.7 经典双窗格 已提交（用户手动检查通过）; M5.8 d2a180a 多窗格（子会话提交，用户手动检查通过）; M5.9a 9d7d2eb 会话恢复/最近文件夹/命名工作区（子会话提交，用户手动检查通过）; M5.9b 托盘/跳转列表/自启 + 会话保存权交接 已提交（用户手动复测通过）; M5.10 194d53a 验收（用户手动验收通过，开发规划已安装 M5 ✅）; M5.11 退出耗时修复 跳过（Codex 改动已还原，用户：跳过退出耗时，直接收尾）; M5 已关闭，规范已写入 .trellis/spec/rust/windows-and-workspaces.md; 遗留：退出耗时风险、+8 ms、6 个未分配项",
   "meta": {}
 }

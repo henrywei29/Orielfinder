@@ -923,3 +923,72 @@ M5.9b 子会话完成托盘、跳转列表、开机自启（Codex 写，子会�
 ### Next Steps
 
 - M5.10 验收简报与子会话
+
+
+## Session 28: M5 验收通过（194d53a）
+<!-- trellis-session: v=2 fp=ad84457935700936 -->
+
+**Date**: 2026-11-23
+**Task**: M5 验收通过（194d53a）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能全部在预算内（退出耗时有一次 220.8 ms 超出，主要为旧有问题），清单 01/02/05 与 M3/M4 延后项逐项记录；用户手动验收通过并安装了开发规划更新（M5 ✅，M6 可以开工）。
+
+### Main Changes
+
+- m5-checklist.md 与 m5.10-notes.md（子会话提交 194d53a）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `194d53a` | docs(m5.10): M5 验收——check.ps1 连续两次全绿（761 / 1，0 警告）；与 84f7fe0 配对的性能全部达标（冷启动 129–136 ms、恢复 10 个标签 126 ms、Ctrl+N 49–58 ms、--new-window 94 ms、转发启动 53 / 49 ms、新标签 ≤9 ms、标签切换 p95 ≤15 ms、拖出 54 ms、每窗口 +25–29 MB、10 个标签 108 MB、关闭一个窗口其他窗口 ≤6 ms、2×2 窗格内导航与滚动在预算内）；退出时间分析（M5.9b 起系统清理阶段 +8 ms 原因未确认；用过的窗口关闭 94–166 ms，托盘退出 20 次中 1 次 221 ms 记为风险）；会话保存权 6 种场景通过；清单 01 / 02 / 05 及 M3 / M4 延后项逐项记录（m5-checklist.md）；用户手动验收通过，开发规划已由用户安装更新 |
+
+### Testing
+
+- [OK] check.ps1 x2 761/1；会话保存权 6 种场景通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 决定是否先做退出耗时修复步（M5.11）
+- 把 M5 契约写入 .trellis/spec；分配 6 个未归属清单项；检查 Codex 沙箱写入问题
+
+
+## Session 29: M5 收尾：跳过 M5.11，规范写入，任务关闭
+<!-- trellis-session: v=2 fp=7cfab21d84a4bb68 -->
+
+**Date**: 2026-11-23
+**Task**: M5 收尾：跳过 M5.11，规范写入，任务关闭
+**Branch**: `rewrite/v2`
+
+### Summary
+
+用户决定跳过退出耗时修复（M5.11 的 Codex 改动已还原，代码与 194d53a 一致）并直接收尾。hub 把 M5 契约写入 .trellis/spec/rust/windows-and-workspaces.md，更新 index/threading/identity，关闭 M5 任务并提交 Trellis 收尾。
+
+### Main Changes
+
+- 新增规范 windows-and-workspaces.md：每窗口一线程、进程 hub、会话保存权、窗格路由、标签快照、WM_APP 编号、Dev 开关、退出规则
+- M5 任务 status=completed；PRD 验收勾选，保留退出耗时例外
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 无代码改动；crates 与 194d53a 一致
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- M6（开发规划已标为可以开工）
+- 遗留：退出耗时风险、+8 ms、6 个未分配清单项

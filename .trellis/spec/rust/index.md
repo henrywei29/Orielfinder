@@ -28,6 +28,7 @@ no `log` / `tracing` crate.
 | [Threading](./threading.md) | UI thread owns state and does no I/O; worker threads, channels, generations, `PostMessageW` wake-ups |
 | [Error Handling](./error-handling.md) | `io::Result` / `windows::core::Result` at boundaries, no panics in the wndproc, `panic = "abort"`, crash dumps (M1.4) |
 | [Logging & Perf](./logging-and-perf.md) | `Logger` API, per-launch files and retention, `ProcessClock`, `PerfWriter` JSON lines, event names, budgets |
+| [Windows, Tabs & Workspaces](./windows-and-workspaces.md) | M5 contracts: thread per window, process hub + registry, session owner, pane routing / command-target capture, tab snapshot, `WM_APP` id table, Dev-only switches, exit rule |
 | [Identity & Data](./identity-and-data.md) | Dev / release identity table, `release` feature (default off), data dirs, Dev-only rule |
 | [Testing & Verification](./testing-and-verification.md) | `tools/check.ps1`, clippy `-D warnings`, unit tests for pure logic, perf runs, manual regression baseline, honest reporting |
 
@@ -44,6 +45,8 @@ no `log` / `tracing` crate.
       calls go into `oriel-render`, `oriel-shell` or `oriel-ui::window` only.
 - [ ] If the code runs on more than one thread or posts back to the window, read [Threading](./threading.md).
 - [ ] If it calls COM / OLE / Shell or touches the window procedure, read [Unsafe & COM](./unsafe-and-com.md).
+- [ ] If it touches windows, tabs, panes, commands, the session or a `WM_APP` / timer id, read
+      [Windows, Tabs & Workspaces](./windows-and-workspaces.md).
 - [ ] If it adds anything identity-scoped (names, mutexes, registry keys, data files), read
       [Identity & Data](./identity-and-data.md) and add the item to **both** `DEV` and `RELEASE`.
 - [ ] If it is on the startup, shutdown or per-frame path, know the budget it must stay within

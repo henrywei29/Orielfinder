@@ -5,6 +5,8 @@
 
 ## The UI thread
 
+- Since M5 there is **one UI thread per top-level window** (plus the process hub thread); everything below applies
+  to each window thread — see [Windows, Tabs & Workspaces](./windows-and-workspaces.md).
 - The UI thread runs the message loop, owns **all** app state (element tree, layout, selection, caches of text
   layouts and bitmaps, `Gfx`) and is the only thread that touches the HWND and the D2D device context.
 - It does **no blocking I/O**: no file reads/writes beyond the buffered log (see below), no directory enumeration,
@@ -24,6 +26,8 @@
 | Icons (1 STA) | After the first frame | |
 | Thumbnails (4 STA, `THREAD_PRIORITY_BELOW_NORMAL`) | After the first frame | Queue replaced via `set(key_gen, px, items)` |
 | Shell STA (with pump), file ops, watcher, folder size / search | Later milestones | Bounded concurrency |
+| Process hub (`oriel-hub`, message-only window) | Before the first window | Registry, forwarding, tray, jump list; see [Windows, Tabs & Workspaces](./windows-and-workspaces.md) |
+| Jump-list builder (STA) | After the first frame, on recent-folder changes (coalesced) | Never at close |
 
 - Name every thread (`std::thread::Builder::new().name("gpu-init".into())`) so dumps and logs are readable.
 - Nothing heavy starts before the first frame (GPU driver load holds the loader lock and delays `d2d1.dll`).

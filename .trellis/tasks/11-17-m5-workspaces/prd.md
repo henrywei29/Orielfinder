@@ -187,6 +187,7 @@ and `.trellis/tasks/11-15-m4-file-ops/m4-checklist.md` (every line marked M5).
 | M5.9a | Session restore, recent folders, named workspaces (decisions 13, 14, 16 data part) | M5.4, M5.8 |
 | M5.9b | Tray, jump list, autostart (decisions 15, 16, 17) | M5.9a |
 | M5.10 | Acceptance: `check.ps1` ×2, `build-dev.ps1`, paired perf vs `84f7fe0` (startup, nav, scroll, new window / tab / switch / tear-off / forwarded launch, memory), `m5-checklist.md` (01 / 02 / 05 + carried M3 / M4 items), §4.3 M5 manual list, §4.4 regression baseline, dev-plan staging | all |
+| M5.11 | Exit-time fix after acceptance (user 2026-11-23) — **skipped**: Codex rounds 1–4 reverted (worker signal-and-abandon barely helped; most time is the window's own GPU / `App` teardown); user: "跳过退出耗时，直接收尾". Risk carried forward. | M5.10 |
 
 Each step: `m5.N-brief.md` (hub) → child session implements (since 2026-11-19 all code by Codex, user: "让codex全局写code继续运行") → self-review → `tools/check.ps1`
 twice (0 warnings, no intermittent tests) → Dev build into `build\m5N-target` → real-app smoke with isolated
@@ -206,10 +207,10 @@ approval → commit by explicit path.
 
 ## Acceptance
 
-- [ ] Budgets above (paired vs `84f7fe0`, same settings, normal desktop token).
-- [ ] `tools/check.ps1` green twice, 0 warnings.
-- [ ] Manual §4.3 M5: tabs new / close / reorder / tear-off / dock back; dual pane and 2×2; 91 05-16 command-target
+- [x] Budgets above (paired vs `84f7fe0`, same settings, normal desktop token) — M5.10; **exception kept open**: one tray-on 退出 at 220.8 ms of 20 (M5.11 fix attempt reverted, user: "跳过退出耗时，直接收尾").
+- [x] `tools/check.ps1` green twice, 0 warnings.
+- [x] Manual §4.3 M5: tabs new / close / reorder / tear-off / dock back; dual pane and 2×2; 91 05-16 command-target
       acceptance in a multi-pane tab; close and reopen restores the session; minimise to tray; second launch forwards
       the path to the running instance.
-- [ ] Regression baseline §4.4 1–10; M2–M4 behaviour unchanged.
-- [ ] 01 / 02 / 05 recorded done / deferred / n/a in `m5-checklist.md`, plus every carried M3 / M4 item.
+- [x] Regression baseline §4.4 1–10; M2–M4 behaviour unchanged.
+- [x] 01 / 02 / 05 recorded done / deferred / n/a in `m5-checklist.md`, plus every carried M3 / M4 item.

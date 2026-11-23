@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 27
-- **Last Active**: 2026-11-21
+- **Total Sessions**: 29
+- **Last Active**: 2026-11-23
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~925 | Active |
+| `journal-1.md` | ~994 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,8 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 29 | 2026-11-23 | M5 收尾：跳过 M5.11，规范写入，任务关闭 | - | `rewrite/v2` |
+| 28 | 2026-11-23 | M5 验收通过（194d53a） | `194d53a` | `rewrite/v2` |
 | 27 | 2026-11-21 | M5.9b 托盘与自启提交（含会话保存权交接） | - | `rewrite/v2` |
 | 26 | 2026-11-20 | M5.9b 托盘与自启完成（未提交） | - | `rewrite/v2` |
 | 25 | 2026-11-20 | M5.9a 会话与工作区完成（9d7d2eb），开始 M5.9b | `9d7d2eb` | `rewrite/v2` |

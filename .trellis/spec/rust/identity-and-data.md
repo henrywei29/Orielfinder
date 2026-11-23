@@ -13,6 +13,11 @@
 | `mutex_name` (single instance, M1.4) | `Local\OrielFolderDev.SingleInstance.v1` | `Local\OrielFolder.SingleInstance.v1` |
 | `window_class` | `OrielFolderDev.Main` | `OrielFolder.Main` |
 | `registered_messages` | `OrielFolderDev.Listary.GetCurrentFolder.v1` | `OrielFolder.Listary.GetCurrentFolder.v1` |
+| `hub_class` (M5.3) | `OrielFolderDev.Hub.v1` | `OrielFolder.Hub.v1` |
+| `display_name` (tray tooltip, M5.9b) | `OrielFolder Dev` | `OrielFolder` |
+| `app_user_model_id` (jump list, M5.9b) | `OrielFolder.Dev` | `OrielFolder` |
+| `run_value_name` (HKCU `Run`, autostart, M5.9b) | `OrielFolderDev` | `OrielFolder` |
+| `thumbs_exe_name` | `OrielFolderDev.Thumbs.exe` | `OrielFolder.Thumbs.exe` |
 
 ```rust
 #[cfg(not(feature = "release"))]
