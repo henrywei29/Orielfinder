@@ -31,7 +31,7 @@ pub use thumbs::{ItemProfile, ProfileKind, Stages};
 
 use logic::{Lru, Queue};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{Error, Result};
@@ -401,7 +401,107 @@ pub struct IconService {
     exited: Mutex<mpsc::Receiver<()>>,
 }
 
+/// Shared M2.2 caches handed to a preview worker before it initializes COM.
+#[derive(Clone)]
+pub struct PreviewAssets(Arc<Shared>);
+
+/// Thread-local Shell/WIC client sharing the existing icon and type-name caches.
+pub struct PreviewShell {
+    shared: Arc<Shared>,
+    native: Option<native::Native>,
+    images: Option<thumbs::wic::Native>,
+    _apartment: native::Apartment,
+}
+
+/// Preview-panel image: top-down premultiplied BGRA (`stride * height` bytes) and the
+/// displayed (EXIF-oriented) size of the original. `original` is the bitmap size for a
+/// cached Shell thumbnail, whose source size is unknown.
+pub struct PreviewImage {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub pixels: Arc<[u8]>,
+    pub original: [u32; 2],
+    pub orientation: u16,
+}
+
+impl PreviewAssets {
+    pub fn open(self) -> Result<PreviewShell> {
+        Ok(PreviewShell {
+            shared: self.0,
+            native: None,
+            images: None,
+            _apartment: native::Apartment::initialize()?,
+        })
+    }
+}
+
+impl PreviewShell {
+    pub fn type_name(&self, ext: Option<&str>) -> Result<String> {
+        self.shared.caches.name(ext.map(extension))
+    }
+
+    pub fn icon(&mut self, source: IconSource, size: IconSize) -> Result<IconBitmap> {
+        let native = match &mut self.native {
+            Some(native) => native,
+            slot @ None => slot.insert(native::Native::new()?),
+        };
+        self.shared.caches.icon(native, source, size)
+    }
+
+    fn images(&mut self) -> Result<&thumbs::wic::Native> {
+        Ok(match &mut self.images {
+            Some(images) => images,
+            slot @ None => slot.insert(thumbs::wic::Native::preview()?),
+        })
+    }
+
+    /// WIC decode of frame 0 (EXIF applied) fitted into `bound` displayed pixels and
+    /// `max_pixels`, never upscaled. Reads the file; never use it for cloud placeholders.
+    pub fn decode_image(
+        &mut self,
+        path: &Path,
+        bound: [u32; 2],
+        max_pixels: u64,
+    ) -> Result<PreviewImage> {
+        let decoded = self.images()?.decode_preview(path, bound, max_pixels)?;
+        Ok(PreviewImage {
+            width: decoded.bitmap.width,
+            height: decoded.bitmap.height,
+            stride: decoded.bitmap.stride,
+            pixels: decoded.bitmap.pixels,
+            original: decoded.original,
+            orientation: decoded.orientation,
+        })
+    }
+
+    /// Shell thumbnail (at most 512 px). `cached_only` never generates one, so a cloud
+    /// placeholder is never downloaded.
+    pub fn thumbnail_image(
+        &mut self,
+        path: &Path,
+        pixels: u32,
+        cached_only: bool,
+    ) -> Result<PreviewImage> {
+        let bitmap =
+            self.images()?
+                .shell(path, thumbs::ThumbSize::for_pixels(pixels), cached_only)?;
+        Ok(PreviewImage {
+            width: bitmap.width,
+            height: bitmap.height,
+            stride: bitmap.stride,
+            original: [bitmap.width, bitmap.height],
+            pixels: bitmap.pixels,
+            orientation: 1,
+        })
+    }
+}
+
 impl IconService {
+    pub fn preview_assets(&self) -> PreviewAssets {
+        PreviewAssets(self.shared.clone())
+    }
+
     /// Starts exactly two named STA workers. Thread-spawn failures are synchronous
     /// I/O errors; apartment/WIC failures arrive as WorkerError and request errors.
     pub fn start(

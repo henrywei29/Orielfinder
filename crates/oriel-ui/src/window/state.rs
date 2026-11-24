@@ -27,6 +27,11 @@ pub(super) struct WindowState {
     pub(super) panes: Workspaces<PaneState>,
     pub(super) preview_slots: [Option<PaneId>; 2],
     pub(super) preview_timer: Option<u64>,
+    pub(super) preview_theme: Option<bool>,
+    pub(super) preview_theme_override: bool,
+    pub(super) preview_selection_drag: Option<PaneId>,
+    /// Middle-button pan of a preview image: pane and last pointer (DIP).
+    pub(super) preview_pan: Option<(PaneId, [f32; 2])>,
     pub(super) preview_drag: Option<preview::Drag>,
     pub(super) preview_header_press: Option<PaneId>,
     #[cfg(not(feature = "release"))]
@@ -39,6 +44,10 @@ impl WindowState {
             panes: Workspaces::single(first),
             preview_slots: [None; 2],
             preview_timer: None,
+            preview_theme: None,
+            preview_theme_override: false,
+            preview_selection_drag: None,
+            preview_pan: None,
             preview_drag: None,
             preview_header_press: None,
             #[cfg(not(feature = "release"))]

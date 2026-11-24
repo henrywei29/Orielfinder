@@ -15,12 +15,12 @@
   "branch": "rewrite/v2",
   "base_branch": "rewrite/v2",
   "worktree_path": null,
-  "commit": null,
+  "commit": "d6eaf05",
   "pr_url": null,
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "M6.1 D4 spike done (child local_17df7b00, Codex 7 rounds, no product code; m6.1-notes.md). D4 decided by the user 2026-11-24: PDFium in a separate host process + native D2D reader, Office COM worker with warm instance -> PDF, Windows.Media.Ocr; no WebView2 / lopdf / preview handlers. prd.md updated (D4 section, M6.6-M6.9, PDF/Office budgets); m6.2-brief.md written; M6 Trellis files uncommitted, waiting for the user's approval, then M6.2. | M6.2 panel framework done in child local_e212be09 (Codex 3 rounds); hub check.ps1 x2 green 773/0/1, 0 warnings; perf in budget (one 303 ms close->exit outlier = risk); uncommitted, waiting for the user's manual check (D:/codex/m6-manual62).",
+  "notes": "M6.1 D4 spike done (child local_17df7b00, Codex 7 rounds, no product code; m6.1-notes.md). D4 decided by the user 2026-11-24: PDFium in a separate host process + native D2D reader, Office COM worker with warm instance -> PDF, Windows.Media.Ocr; no WebView2 / lopdf / preview handlers. prd.md updated (D4 section, M6.6-M6.9, PDF/Office budgets); m6.2-brief.md written; M6 Trellis files uncommitted, waiting for the user's approval, then M6.2. | M6.2 panel framework done in child local_e212be09 (Codex 3 rounds); hub check.ps1 x2 green 773/0/1, 0 warnings; perf in budget (one 303 ms close->exit outlier = risk); uncommitted, waiting for the user's manual check (D:/codex/m6-manual62). | M6.2 committed d6eaf05 (user manual check passed); M6.3 native renderers started in child local_8b697bcc (brief m6.3-brief.md). | M6.3 done in child local_8b697bcc (Codex round 1, then Codex quota out -> Claude wrote round 2 + fixes; encrypted-ZIP text by Codex after the user's manual check); hub check.ps1 x2 green 790/0/1, 0 warnings; perf in budget; uncommitted, waiting for the user's commit approval.",
   "meta": {}
 }

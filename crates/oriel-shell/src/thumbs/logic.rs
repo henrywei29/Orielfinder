@@ -86,6 +86,38 @@ pub(super) fn orientation(value: u16) -> u32 {
         _ => 0,
     }
 }
+/// Preview-panel decode size: oriented (width, height) fitted inside `bound` and `max_pixels`,
+/// never upscaled. Returns (oriented w, oriented h, stored w, stored h) like `fit`.
+pub(super) fn preview_fit(
+    width: u32,
+    height: u32,
+    bound: [u32; 2],
+    max_pixels: u64,
+    orientation: u16,
+) -> Option<(u32, u32, u32, u32)> {
+    if width == 0 || height == 0 || bound[0] == 0 || bound[1] == 0 || max_pixels == 0 {
+        return None;
+    }
+    let swap = (5..=8).contains(&orientation);
+    let (ow, oh) = if swap {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let area = f64::from(ow) * f64::from(oh);
+    let scale = (f64::from(bound[0]) / f64::from(ow))
+        .min(f64::from(bound[1]) / f64::from(oh))
+        .min((max_pixels as f64 / area).sqrt())
+        .min(1.0);
+    let (mut tw, mut th) = (
+        ((f64::from(ow) * scale).floor() as u32).max(1),
+        ((f64::from(oh) * scale).floor() as u32).max(1),
+    );
+    tw = tw.min(ow);
+    th = th.min(oh);
+    let (sw, sh) = if swap { (th, tw) } else { (tw, th) };
+    Some((tw, th, sw, sh))
+}
 pub(super) fn fit(
     width: u32,
     height: u32,
@@ -338,6 +370,26 @@ impl Memory {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    #[test]
+    fn preview_fit_bounds_box_and_pixels_without_upscaling() {
+        assert_eq!(
+            preview_fit(6000, 4000, [540, 960], 16_000_000, 1),
+            Some((540, 360, 540, 360))
+        );
+        // Orientation 6 swaps the displayed box, the stored target stays unrotated.
+        assert_eq!(
+            preview_fit(1200, 800, [540, 960], 16_000_000, 6),
+            Some((540, 810, 810, 540))
+        );
+        assert_eq!(
+            preview_fit(320, 200, [540, 960], 16_000_000, 1),
+            Some((320, 200, 320, 200))
+        );
+        let (w, h, _, _) = preview_fit(6000, 4000, [100_000, 100_000], 16_000_000, 1).unwrap();
+        assert!(u64::from(w) * u64::from(h) <= 16_000_000 && w >= 4890);
+        assert_eq!(preview_fit(0, 10, [10, 10], 10, 1), None);
+        assert_eq!(preview_fit(10, 10, [0, 10], 10, 1), None);
+    }
     #[test]
     fn heif_selection_never_upscales_crops_or_changes_aspect() {
         let thumbs = [(320, 240, false), (80, 60, false), (160, 120, false)];

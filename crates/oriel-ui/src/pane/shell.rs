@@ -286,6 +286,10 @@ impl Shell {
     pub(crate) fn discard(&mut self, pane: crate::workspace::PaneId) {
         self.inbox.discard(pane);
     }
+    pub(crate) fn preview_assets(&self) -> Option<oriel_shell::PreviewAssets> {
+        self.service.as_ref().map(IconService::preview_assets)
+    }
+
     pub(crate) fn take_service(&mut self) -> Option<IconService> {
         self.service.take()
     }

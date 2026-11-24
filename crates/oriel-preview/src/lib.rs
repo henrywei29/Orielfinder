@@ -1,6 +1,16 @@
 //! Pure selection, classification and metadata rules for Preview.
 use std::path::Path;
 
+pub mod archive;
+pub mod encoding;
+pub mod font;
+pub mod hex;
+pub mod highlight;
+pub mod zoom;
+
+#[cfg(test)]
+mod native_tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreviewType {
     None,

@@ -1056,6 +1056,7 @@ impl Pane<'_> {
                 | "tray"
                 | "jump"
                 | "autostart"
+                | "theme"
         ) {
             self.w
                 .tab_requests

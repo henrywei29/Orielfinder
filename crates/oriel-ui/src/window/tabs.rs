@@ -837,6 +837,8 @@ impl App {
                     self.command_bar.pending_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("preview:") {
                     self.test_preview_step(step);
+                } else if let Some(theme) = step.strip_prefix("theme:") {
+                    self.test_preview_theme(theme);
                 } else {
                     self.test_tab_step(&step);
                 }

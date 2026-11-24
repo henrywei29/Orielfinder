@@ -27,7 +27,7 @@ pub mod pipe;
 pub mod protocol;
 #[doc(hidden)]
 pub mod psd;
-mod wic;
+pub(crate) mod wic;
 mod writer;
 
 use crate::{lock, native::Apartment};

@@ -1,7 +1,7 @@
 //! UI-thread graphics resources. WM_APP + 2 wakes the shell after deferred GPU creation.
 
 mod text;
-pub use text::{spawn_text_warmup, TextEngine, TextLayout, TextStyle};
+pub use text::{spawn_text_warmup, PrivateFont, TextEngine, TextLayout, TextStyle};
 
 use std::sync::{
     atomic::{AtomicIsize, Ordering},
@@ -767,6 +767,9 @@ pub struct Frame<'a> {
     upload_count: &'a Cell<u32>,
     upload_deferred: &'a Cell<bool>,
 }
+/// Brushes for DirectWrite drawing effects on one device context and frame.
+pub struct TextEffects<const N: usize>([Option<ID2D1SolidColorBrush>; N]);
+
 impl Frame<'_> {
     /// Rubber band inside the caller's body clip. A system Highlight color
     /// enables an opaque stroke with no fill.
@@ -1014,6 +1017,52 @@ impl Frame<'_> {
             self.brush.SetOpacity(1.0);
         }
     }
+    pub fn text_effects<const N: usize>(&self, colors: [u32; N]) -> TextEffects<N> {
+        // SAFETY: each brush is created by this frame's live device context.
+        TextEffects(
+            colors.map(|color| unsafe { self.dc.CreateSolidColorBrush(&rgb(color), None).ok() }),
+        )
+    }
+
+    pub fn text_layout_with_effects<const N: usize>(
+        &self,
+        layout: &TextLayout,
+        origin: [f32; 2],
+        color: u32,
+        effects: &TextEffects<N>,
+        ranges: impl Iterator<Item = (std::ops::Range<usize>, usize)> + Clone,
+    ) {
+        use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE;
+        for (range, index) in ranges.clone() {
+            if let Some(Some(brush)) = effects.0.get(index) {
+                // SAFETY: each effect is an ID2D1Brush owned by this frame's device.
+                let _ = unsafe {
+                    layout.raw.SetDrawingEffect(
+                        brush,
+                        DWRITE_TEXT_RANGE {
+                            startPosition: range.start as u32,
+                            length: range.len() as u32,
+                        },
+                    )
+                };
+            }
+        }
+        self.text_layout(layout, [origin[0], origin[1], 0.0, 0.0], color, 1.0);
+        for (range, _) in ranges {
+            // SAFETY: clear retained brush references before the frame ends,
+            // so the cached layout survives a D2D device or theme change.
+            let _ = unsafe {
+                layout.raw.SetDrawingEffect(
+                    None::<&windows::core::IUnknown>,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: range.start as u32,
+                        length: range.len() as u32,
+                    },
+                )
+            };
+        }
+    }
+
     pub fn display_list(&self, list: &DisplayList) {
         for command in &list.0 {
             match command {

@@ -1,0 +1,606 @@
+//! Image viewer (fit / zoom / pan, lazy high-resolution decode) and the font sample card.
+//! The geometry is `oriel_preview::zoom::View`, shared with Quick Look (M6.5).
+use super::payload::{ImageBitmap, ImageSource, Payload, HIRES_PIXELS};
+use super::*;
+use crate::{strings::Strings, theme};
+
+use oriel_render::{PrivateFont, TextLayout, TextStyle};
+
+/// Zoom bar under the image (− / 适应 / 1:1 / + and the zoom percentage).
+pub(super) const BAR: f32 = 32.0;
+const BUTTON_WIDTHS: [f32; 4] = [28.0, 44.0, 36.0, 28.0];
+const BUTTON_HEIGHT: f32 = 24.0;
+const MIN_HEIGHT: f32 = 120.0;
+
+#[derive(Default)]
+pub(super) enum HiRes {
+    #[default]
+    None,
+    Pending,
+    Ready(ImageBitmap),
+    Failed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ZoomAction {
+    Out,
+    Fit,
+    Actual,
+    In,
+}
+
+impl ZoomAction {
+    const ALL: [Self; 4] = [Self::Out, Self::Fit, Self::Actual, Self::In];
+
+    #[cfg(not(feature = "release"))]
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "out" => Self::Out,
+            "fit" => Self::Fit,
+            "1:1" | "actual" => Self::Actual,
+            "in" => Self::In,
+            _ => return None,
+        })
+    }
+}
+
+pub(super) struct ImageLabels {
+    percent: u32,
+    label: Option<TextLayout>,
+    buttons: [Option<TextLayout>; 4],
+}
+
+pub(super) struct FontBlock {
+    width: f32,
+    private: Option<PrivateFont>,
+    loaded: bool,
+    /// Shown in the badge line; kept for the Dev `preview_state` fields.
+    #[cfg_attr(feature = "release", allow(dead_code))]
+    family: String,
+    #[cfg_attr(feature = "release", allow(dead_code))]
+    faces: u32,
+    /// (layout, left, top, secondary colour?) relative to the type area.
+    lines: Vec<(TextLayout, f32, f32, bool)>,
+    separators: Vec<f32>,
+    pub height: f32,
+}
+
+fn surface(dark: bool) -> (u32, u32, u32) {
+    if dark {
+        (0x252A32, 0xE7ECF3, 0xAEB6C2)
+    } else {
+        (theme::ZEBRA, theme::TEXT, theme::TEXT_TERTIARY)
+    }
+}
+
+fn inside([left, top, right, bottom]: [f32; 4], [x, y]: [f32; 2]) -> bool {
+    (left..right).contains(&x) && (top..bottom).contains(&y)
+}
+
+impl State {
+    fn image_payload(&self) -> Option<&payload::ImagePayload> {
+        match &self.result.as_ref()?.payload {
+            Payload::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
+    /// Image area inside the type area, above the zoom bar.
+    pub(super) fn image_viewport(&self) -> Option<[f32; 4]> {
+        self.image_payload()?;
+        let [left, top, right, bottom] = self.type_rect()?;
+        Some([
+            left + 1.0,
+            top + 1.0,
+            right - 1.0,
+            (bottom - BAR).max(top + 2.0),
+        ])
+    }
+
+    fn image_buttons(&self) -> Option<[[f32; 4]; 4]> {
+        let [_, _, right, bottom] = self.type_rect().filter(|_| self.image_view.is_some())?;
+        let top = bottom - BAR + (BAR - BUTTON_HEIGHT) / 2.0;
+        let mut x = right - 6.0;
+        let mut rects = [[0.0; 4]; 4];
+        for (i, width) in BUTTON_WIDTHS.iter().enumerate().rev() {
+            rects[i] = [x - width, top, x, top + BUTTON_HEIGHT];
+            x -= width + 4.0;
+        }
+        Some(rects)
+    }
+
+    pub(super) fn image_button_at(&self, point: [f32; 2]) -> Option<ZoomAction> {
+        let rects = self.image_buttons()?;
+        (0..4)
+            .find(|&i| inside(rects[i], point))
+            .map(|i| ZoomAction::ALL[i])
+    }
+
+    pub(super) fn in_image(&self, point: [f32; 2]) -> bool {
+        self.image_viewport()
+            .is_some_and(|rect| inside(rect, point))
+    }
+
+    /// Type-area height for an image: the fitted image plus the zoom bar, bounded by
+    /// the space above the metadata table.
+    pub(super) fn image_card_height(&self, available: f32) -> f32 {
+        let (Some(image), Some([left, _, right, _])) = (self.image_payload(), self.rect) else {
+            return MIN_HEIGHT;
+        };
+        let width = (right - left - 2.0 * 12.0 - 2.0).max(1.0);
+        let natural = image.original.map(|side| side.max(1) as f32);
+        let scale = (width / natural[0]).min(1.0);
+        (natural[1] * scale + BAR + 2.0).clamp(MIN_HEIGHT, available.max(MIN_HEIGHT + 40.0))
+    }
+
+    pub(super) fn sync_image_view(&mut self) {
+        if let (Some(viewport), Some(view)) = (self.image_viewport(), self.image_view.as_mut()) {
+            view.set_viewport(viewport);
+        }
+    }
+
+    pub(super) fn zoom_image(&mut self, action: ZoomAction, anchor: Option<[f32; 2]>) -> bool {
+        self.sync_image_view();
+        let Some(view) = self.image_view.as_mut() else {
+            return false;
+        };
+        match action {
+            ZoomAction::Out => view.step(false, anchor),
+            ZoomAction::In => view.step(true, anchor),
+            ZoomAction::Fit => view.reset(),
+            ZoomAction::Actual => view.zoom_to(1.0, anchor),
+        }
+        self.zoom_at = Some(Instant::now());
+        true
+    }
+
+    pub(super) fn pan_image(&mut self, delta: [f32; 2]) -> bool {
+        self.sync_image_view();
+        let Some(view) = self.image_view.as_mut() else {
+            return false;
+        };
+        view.pan(delta);
+        self.zoom_at = Some(Instant::now());
+        true
+    }
+
+    /// Path to decode at high resolution when the fit-size bitmap is visibly too coarse.
+    fn hires_wanted(&self, dpi_scale: f32) -> Option<PathBuf> {
+        let image = self.image_payload()?;
+        let view = self.image_view.as_ref()?;
+        (image.source == ImageSource::Decoded
+            && matches!(self.hires, HiRes::None)
+            && view.wants_more_pixels(
+                [image.bitmap.width, image.bitmap.height],
+                dpi_scale,
+                HIRES_PIXELS,
+            ))
+        .then(|| image.path.clone())
+    }
+
+    fn shown_bitmap(&self) -> Option<&ImageBitmap> {
+        match &self.hires {
+            HiRes::Ready(bitmap) => Some(bitmap),
+            _ => self.image_payload().map(|image| &image.bitmap),
+        }
+    }
+
+    pub(super) fn prepare_image_labels(&mut self, engine: &TextEngine, strings: &Strings) {
+        let Some(view) = &self.image_view else {
+            return;
+        };
+        let percent = (view.scale() * 1000.0).round() as u32;
+        if self
+            .image_labels
+            .as_ref()
+            .is_some_and(|l| l.percent == percent)
+        {
+            return;
+        }
+        let shape = |text: &str, width: f32, style| {
+            let units: Vec<_> = text.encode_utf16().collect();
+            engine
+                .layout(&units, width, BUTTON_HEIGHT, style, false)
+                .ok()
+        };
+        let tenths = percent % 10;
+        let label = if percent < 100 && tenths != 0 {
+            format!("{}.{}%", percent / 10, tenths)
+        } else {
+            format!("{}%", (percent + 5) / 10)
+        };
+        let buttons = match self.image_labels.take() {
+            Some(labels) => labels.buttons,
+            None => {
+                let texts = ["\u{2212}", strings.preview_zoom_fit(), "1:1", "+"];
+                std::array::from_fn(|i| {
+                    let layout = shape(texts[i], BUTTON_WIDTHS[i], TextStyle::Name);
+                    if let Some(layout) = &layout {
+                        let _ = layout.center();
+                    }
+                    layout
+                })
+            }
+        };
+        self.image_labels = Some(ImageLabels {
+            percent,
+            label: shape(&label, 72.0, TextStyle::Secondary),
+            buttons,
+        });
+    }
+
+    pub(super) fn draw_image(&self, frame: &Frame<'_>, rect: [f32; 4]) {
+        let (fill, ink, secondary) = surface(self.dark);
+        frame.rounded_fill(rect, 8.0, fill);
+        let (Some(view), Some(viewport), Some(bitmap)) = (
+            self.image_view.as_ref(),
+            self.image_viewport(),
+            self.shown_bitmap(),
+        ) else {
+            return;
+        };
+        // The view was synced in `prepare`; scrolling the panel only moves the viewport.
+        let mut view = *view;
+        view.set_viewport(viewport);
+        frame.clip(viewport);
+        frame.bitmap(
+            view.dest(),
+            bitmap.width,
+            bitmap.height,
+            bitmap.stride,
+            &bitmap.pixels,
+            1.0,
+        );
+        frame.unclip();
+        let Some(labels) = &self.image_labels else {
+            return;
+        };
+        let bar_top = rect[3] - BAR;
+        if let Some(label) = &labels.label {
+            let top = bar_top + (BAR - BUTTON_HEIGHT) / 2.0;
+            frame.text_layout(
+                label,
+                [rect[0] + 10.0, top, rect[0] + 82.0, top + BUTTON_HEIGHT],
+                secondary,
+                1.0,
+            );
+        }
+        if let Some(buttons) = self.image_buttons() {
+            for (button, layout) in buttons.iter().zip(&labels.buttons) {
+                frame.rounded_fill(
+                    *button,
+                    4.0,
+                    if self.dark { 0x343B46 } else { theme::BUTTON },
+                );
+                if let Some(layout) = layout {
+                    frame.text_layout(layout, *button, ink, 1.0);
+                }
+            }
+        }
+    }
+
+    /// Builds the font samples for `width` (panel width); the private face is loaded once
+    /// per result from the worker's bytes, which are then released.
+    pub(super) fn prepare_font(&mut self, engine: &TextEngine, strings: &Strings, width: f32) {
+        let Some(result) = self.result.as_mut() else {
+            return;
+        };
+        let Payload::Font(font) = &mut result.payload else {
+            return;
+        };
+        if self.font.as_ref().is_some_and(|block| block.width == width) {
+            return;
+        }
+        let parsed = font.info.as_ref().map(|info| info.family.clone());
+        let (private, loaded) = match self.font.take() {
+            Some(block) => (block.private, block.loaded),
+            None => {
+                let private = font
+                    .bytes
+                    .take()
+                    .and_then(|bytes| engine.private_font(&bytes, parsed.as_deref()).ok());
+                let loaded = private.is_some();
+                (private, loaded)
+            }
+        };
+        let family = parsed
+            .clone()
+            .or_else(|| private.as_ref().map(PrivateFont::family))
+            .unwrap_or_else(|| result.name.clone());
+        let faces = font
+            .info
+            .as_ref()
+            .map(|info| info.faces)
+            .or_else(|| private.as_ref().map(PrivateFont::faces))
+            .unwrap_or(1);
+        let inner = (width - 2.0 * 12.0 - 24.0).max(40.0);
+        let mut lines = Vec::new();
+        let mut separators = Vec::new();
+        let mut top = 10.0;
+        let mut push = |text: &str,
+                        size: f32,
+                        face: bool,
+                        centered: bool,
+                        secondary: bool,
+                        top: &mut f32,
+                        gap: f32| {
+            let units: Vec<_> = text.encode_utf16().collect();
+            let face = private.as_ref().filter(|_| face);
+            if let Ok(layout) = engine.sample_layout(&units, inner, size, face, centered) {
+                let height = layout.height();
+                lines.push((layout, 12.0, *top, secondary));
+                *top += height + gap;
+            }
+        };
+        let faces_text = if faces > 1 {
+            format!(" ({faces})")
+        } else {
+            String::new()
+        };
+        push(
+            &format!("{} \u{00b7} {family}{faces_text}", font.badge),
+            11.0,
+            false,
+            true,
+            true,
+            &mut top,
+            8.0,
+        );
+        if !loaded {
+            push(
+                strings.preview_font_fallback(),
+                11.0,
+                false,
+                true,
+                true,
+                &mut top,
+                8.0,
+            );
+        }
+        push(
+            "AaBbCcDdEeFfGgHhIiJjKk",
+            24.0,
+            true,
+            true,
+            false,
+            &mut top,
+            8.0,
+        );
+        push(
+            "0123456789 !@#$%^&*()",
+            18.0,
+            true,
+            true,
+            true,
+            &mut top,
+            8.0,
+        );
+        separators.push(top);
+        top += 9.0;
+        push(
+            "다람쥐 헌 쳇바퀴에 타고파",
+            20.0,
+            true,
+            true,
+            false,
+            &mut top,
+            8.0,
+        );
+        push(
+            "The quick brown fox jumps over the lazy dog",
+            14.0,
+            true,
+            true,
+            true,
+            &mut top,
+            8.0,
+        );
+        separators.push(top);
+        top += 9.0;
+        for (size, secondary) in [(12.0, true), (16.0, true), (24.0, false), (36.0, false)] {
+            push(
+                &format!("{size}px - Preview"),
+                size,
+                true,
+                false,
+                secondary,
+                &mut top,
+                4.0,
+            );
+        }
+        self.font = Some(FontBlock {
+            width,
+            private,
+            loaded,
+            family,
+            faces,
+            lines,
+            separators,
+            height: top + 8.0,
+        });
+    }
+
+    pub(super) fn draw_font(&self, frame: &Frame<'_>, rect: [f32; 4]) {
+        let Some(block) = &self.font else {
+            return;
+        };
+        let (fill, ink, secondary) = surface(self.dark);
+        frame.rounded_fill(rect, 8.0, fill);
+        frame.clip(rect);
+        let px = 1.0 / frame.dpi_scale();
+        for y in &block.separators {
+            let y = rect[1] + y + 4.0;
+            frame.fill([rect[0] + 12.0, y, rect[2] - 12.0, y + px], theme::BORDER);
+        }
+        for (layout, left, top, dim) in &block.lines {
+            let x = rect[0] + left;
+            let y = rect[1] + top;
+            frame.text_layout(
+                layout,
+                [x, y, rect[2] - 12.0, y + layout.height()],
+                if *dim { secondary } else { ink },
+                1.0,
+            );
+        }
+        frame.unclip();
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn image_fields(&self) -> Vec<(&'static str, String)> {
+        let mut fields = Vec::new();
+        if let (Some(image), Some(view)) = (self.image_payload(), self.image_view.as_ref()) {
+            let shown = self.shown_bitmap();
+            fields.extend([
+                (
+                    "image_decoded",
+                    format!("{}x{}", image.bitmap.width, image.bitmap.height),
+                ),
+                (
+                    "image_original",
+                    format!("{}x{}", image.original[0], image.original[1]),
+                ),
+                ("image_orientation", image.orientation.to_string()),
+                (
+                    "image_source",
+                    match image.source {
+                        ImageSource::Decoded => "decoded",
+                        ImageSource::Thumbnail => "thumbnail",
+                    }
+                    .into(),
+                ),
+                ("image_zoom", format!("{:.2}", view.scale() * 100.0)),
+                ("image_fitted", view.fitted().to_string()),
+                ("image_offset", format!("{:?}", view.offset())),
+                ("image_dest", format!("{:?}", view.dest())),
+                ("image_viewport", format!("{:?}", view.viewport())),
+                (
+                    "image_hires",
+                    match &self.hires {
+                        HiRes::None => "none",
+                        HiRes::Pending => "pending",
+                        HiRes::Ready(_) => "ready",
+                        HiRes::Failed => "failed",
+                    }
+                    .into(),
+                ),
+                (
+                    "image_shown",
+                    shown.map_or_else(String::new, |b| format!("{}x{}", b.width, b.height)),
+                ),
+                ("image_interpolation", "linear".into()),
+            ]);
+        }
+        if let Some(block) = &self.font {
+            fields.extend([
+                ("font_private", block.loaded.to_string()),
+                ("font_family", block.family.clone()),
+                ("font_faces", block.faces.to_string()),
+                (
+                    "font_private_family",
+                    block
+                        .private
+                        .as_ref()
+                        .map_or_else(String::new, PrivateFont::family),
+                ),
+                ("font_block_height", format!("{:.1}", block.height)),
+            ]);
+        }
+        fields
+    }
+}
+
+impl App {
+    pub(super) fn preview_zoom(
+        &mut self,
+        id: PaneId,
+        action: ZoomAction,
+        anchor: Option<[f32; 2]>,
+    ) -> bool {
+        let zoomed = self
+            .win
+            .panes
+            .get_mut(id)
+            .is_some_and(|pane| pane.preview.zoom_image(action, anchor));
+        if zoomed {
+            self.request_hires(id);
+            changed(self, true);
+        }
+        zoomed
+    }
+
+    pub(super) fn preview_pan(&mut self, id: PaneId, delta: [f32; 2]) -> bool {
+        let panned = self
+            .win
+            .panes
+            .get_mut(id)
+            .is_some_and(|pane| pane.preview.pan_image(delta));
+        if panned {
+            changed(self, true);
+        }
+        panned
+    }
+
+    /// Wheel over the image with exactly the configured modifier zooms at the cursor.
+    pub(super) fn preview_wheel_zoom(
+        &mut self,
+        id: PaneId,
+        point: [f32; 2],
+        delta: i16,
+        modifiers: [bool; 3],
+    ) -> bool {
+        let Some(pane) = self.win.panes.get(id) else {
+            return false;
+        };
+        let p = &pane.preview;
+        if delta == 0
+            || !p.in_image(point)
+            || !oriel_preview::zoom::zoom_modifier(
+                p.zoom_modifier,
+                modifiers[0],
+                modifiers[1],
+                modifiers[2],
+            )
+        {
+            return false;
+        }
+        let action = if delta > 0 {
+            ZoomAction::In
+        } else {
+            ZoomAction::Out
+        };
+        self.preview_zoom(id, action, Some(point));
+        true
+    }
+
+    fn request_hires(&mut self, id: PaneId) {
+        let dpi_scale = self.g.dpi().max(96.0) / 96.0;
+        let Some(pane) = self.win.panes.get(id) else {
+            return;
+        };
+        let Some(path) = pane.preview.hires_wanted(dpi_scale) else {
+            return;
+        };
+        let Some(generation) = pane.preview.result.as_ref().map(|r| r.request.generation) else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let request = worker::HiResRequest {
+            pane: id,
+            generation,
+            path,
+            cancel: cancel.clone(),
+        };
+        let assets = self.win.services.shell.preview_assets();
+        if self
+            .win
+            .services
+            .preview
+            .send_hires(&self.window_slot, assets, request)
+        {
+            if let Some(pane) = self.win.panes.get_mut(id) {
+                pane.preview.hires = HiRes::Pending;
+                pane.preview.hires_cancel = Some(cancel);
+            }
+        }
+    }
+}

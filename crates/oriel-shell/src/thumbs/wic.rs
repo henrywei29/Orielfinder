@@ -17,13 +17,23 @@ use windows::Win32::UI::Shell::{
     SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
 };
 
-pub(super) struct Native {
+pub(crate) struct Native {
     wic: IWICImagingFactory,
     /// Last parent folder item (nul-free UTF-16 path): items of one folder are parsed relative
     /// to it instead of from the desktop each time (M3.3b profile: the full parse was ~85 % of a
     /// Windows-cache lookup).
     parent: std::cell::RefCell<Option<(Vec<u16>, IShellItem)>>,
     hevc: RefCell<Option<hevc::Decoder>>,
+    /// Largest side `pbgra` copies: 1024 for thumbnails, `PREVIEW_SIDE` for the preview panel.
+    limit: u32,
+}
+/// Longest side of a preview-panel decode (the pixel cap bounds the memory).
+pub(crate) const PREVIEW_SIDE: u32 = 16_384;
+/// Preview-panel decode: premultiplied BGRA plus the oriented original size.
+pub(crate) struct PreviewDecode {
+    pub bitmap: ThumbBitmap,
+    pub original: [u32; 2],
+    pub orientation: u16,
 }
 struct Bitmap(HBITMAP);
 impl Drop for Bitmap {
@@ -56,6 +66,77 @@ impl Native {
             wic,
             parent: std::cell::RefCell::new(None),
             hevc: RefCell::new(None),
+            limit: 1024,
+        })
+    }
+    /// For the preview worker: same decoders, larger copy limit, thread priority unchanged.
+    pub(crate) fn preview() -> Result<Self> {
+        // SAFETY: caller initialized this worker's STA. Factory lives/drops in this STA.
+        let wic = unsafe {
+            CoCreateInstance(
+                &CLSID_WICImagingFactory,
+                None::<&windows::core::IUnknown>,
+                CLSCTX_INPROC_SERVER,
+            )?
+        };
+        Ok(Self {
+            wic,
+            parent: std::cell::RefCell::new(None),
+            hevc: RefCell::new(None),
+            limit: PREVIEW_SIDE,
+        })
+    }
+    /// Frame 0 with EXIF orientation applied, fitted inside `bound` (displayed pixels) and
+    /// `max_pixels`, never upscaled. JPEG uses the DCT reduction like thumbnails.
+    pub(crate) fn decode_preview(
+        &self,
+        path: &Path,
+        bound: [u32; 2],
+        max_pixels: u64,
+    ) -> Result<PreviewDecode> {
+        let path = wide(path)?;
+        // SAFETY: live nul-terminated path, current STA; decoder owned locally.
+        let decoder = unsafe {
+            self.wic.CreateDecoderFromFilename(
+                PCWSTR(path.as_ptr()),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )?
+        };
+        // SAFETY: frame zero intentionally freezes GIFs; decoder stays live.
+        let frame = unsafe { decoder.GetFrame(0)? };
+        let (mut w, mut h) = (0, 0);
+        // SAFETY: live frame and initialized outputs.
+        unsafe {
+            frame.GetSize(&mut w, &mut h)?;
+        }
+        let orient = exif(&frame);
+        let (_, _, sw, sh) = logic::preview_fit(w, h, bound, max_pixels, orient)
+            .ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        let mut source: IWICBitmapSource = frame.cast()?;
+        if let Ok(transform) = frame.cast::<IWICBitmapSourceTransform>() {
+            // Unsupported/failed DCT optimization still allows normal WIC decoding.
+            if let Ok(Some(reduced)) = self.reduce(&transform, w, h, sw, sh) {
+                source = reduced;
+            }
+        }
+        let bitmap = self.finish_frame(
+            source,
+            sw,
+            sh,
+            logic::orientation(orient),
+            &mut Stages::default(),
+        )?;
+        let original = if (5..=8).contains(&orient) {
+            [h, w]
+        } else {
+            [w, h]
+        };
+        Ok(PreviewDecode {
+            bitmap,
+            original,
+            orientation: orient,
         })
     }
     pub fn prewarm(&self) {
@@ -88,11 +169,11 @@ impl Native {
         unsafe {
             converter.GetSize(&mut width, &mut height)?;
         }
-        if !(1..=1024).contains(&width) || !(1..=1024).contains(&height) {
+        if !(1..=self.limit).contains(&width) || !(1..=self.limit).contains(&height) {
             return Err(Error::from_hresult(E_FAIL));
         }
         let stride = width * 4;
-        let mut pixels = vec![0; (stride * height) as usize];
+        let mut pixels = vec![0; stride as usize * height as usize];
         // SAFETY: bounded exact stride*height allocation; null rect means the whole image.
         unsafe {
             converter.CopyPixels(std::ptr::null(), stride, &mut pixels)?;
@@ -438,6 +519,17 @@ impl Native {
             source = self.scale(&source, sw, sh)?;
         }
         if bits != 0 {
+            if self.limit > 1024 {
+                // A 90° flip-rotator pulls the source column by column, re-running the
+                // scaler / JPEG decode per strip (2.3 s for a panel-size EXIF-6 photo).
+                // Preview sizes materialize the scaled pixels once first.
+                // SAFETY: per-STA factory; the cached bitmap owns a copy of the pixels.
+                source = unsafe {
+                    self.wic
+                        .CreateBitmapFromSource(&source, WICBitmapCacheOnLoad)?
+                }
+                .cast()?;
+            }
             // SAFETY: per-STA factory, live scaled source and known WIC transform bits.
             let rotator = unsafe { self.wic.CreateBitmapFlipRotator()? };
             // SAFETY: rotator retains the source, all interfaces drop on the same STA.

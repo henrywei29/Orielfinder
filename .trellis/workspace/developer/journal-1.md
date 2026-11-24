@@ -1056,3 +1056,35 @@ M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能�
 ### Next Steps
 
 - 用户按 D:/codex/m6-manual62/手动检查步骤.md 检查，批准后提交，再开 M6.3
+
+
+## Session 32: M6.3 原生预览渲染完成（待提交）
+<!-- trellis-session: v=2 fp=01fa72847a361a49 -->
+
+**Date**: 2026-11-24
+**Task**: M6.3 原生预览渲染完成（待提交）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.3：Codex 写第 1 轮（纯逻辑、工作线程负载、文本/高亮/Hex/ZIP/哈希/图标）后额度用完，第 2 轮与修复由 Claude 接手写（图片查看器与延迟高清、WIC 解码、DirectWrite 私有字体、字体卡片、ANSI 代码页、ZIP 读取、主题钩子）；用户手动检查后要求加密 ZIP 单独提示（Codex 写）。主区 check.ps1 两遍 790/0/1、0 警告。性能 vs d6eaf05：冷启动不变、按住↓ p99 ≤3.05 ms 中间项 0 请求、各类型 preview_ready 6–44 ms（24 MP JPEG 24–31 ms）、缩放 1.2–5 ms、大图 +2.3–2.8 MB、关闭→退出 ≤119 ms。
+
+### Main Changes
+
+- crates/oriel-preview (encoding/highlight/hex/font/archive/zoom), crates/oriel-ui window/preview/*, crates/oriel-shell (WIC preview decode, PreviewShell), crates/oriel-render (private_font), oriel-ui Cargo features (BCrypt, Registry)
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] check.ps1 x2 绿 790/0/1，0 警告（D:/codex/m6-hub/check63-*.log）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户确认后提交 M6.3，再写 M6.4 媒体简报

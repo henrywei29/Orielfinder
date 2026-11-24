@@ -11,6 +11,16 @@ impl App {
         self.win.preview_wait
     }
 
+    pub(in crate::window) fn test_preview_theme(&mut self, arg: &str) {
+        let dark = match arg {
+            "light" => false,
+            "dark" => true,
+            _ => return,
+        };
+        self.win.preview_theme_override = true;
+        self.set_preview_dark(dark);
+    }
+
     pub(in crate::window) fn test_preview_step(&mut self, step: &str) {
         let id = self.win.panes.active_id();
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
@@ -39,7 +49,81 @@ impl App {
                     self.resize_preview(id, right - left - dx as f32 / scale);
                 }
             }
+            "scroll" => {
+                if let Some(dy) = arg.parse::<f32>().ok().filter(|n| n.is_finite()) {
+                    let scrolled = self.win.active_mut().preview.card_scroll(dy, false);
+                    changed(self, scrolled);
+                }
+            }
+            "zoom" => {
+                if let Some(action) = image::ZoomAction::parse(arg) {
+                    let zoomed = self.preview_zoom(id, action, None);
+                    record(
+                        &self.diag,
+                        "preview_zoom",
+                        &[("action", arg), ("zoomed", &zoomed.to_string())],
+                    );
+                }
+            }
+            // wheel:<delta>:<mods>:<x>:<y>, mods = none | ctrl | alt | shift joined by ',' ('+' separates ops),
+            // (x, y) in DIP relative to the image viewport's top-left corner.
+            "wheel" => {
+                let parts: Vec<_> = arg.split(':').collect();
+                let viewport = self.win.active().preview.image_viewport();
+                if let ([delta, mods, x, y], Some(viewport)) = (parts.as_slice(), viewport) {
+                    let (Ok(delta), Ok(x), Ok(y)) =
+                        (delta.parse::<i16>(), x.parse::<f32>(), y.parse::<f32>())
+                    else {
+                        return;
+                    };
+                    let modifiers =
+                        ["ctrl", "alt", "shift"].map(|m| mods.split(',').any(|k| k == m));
+                    let point = [viewport[0] + x, viewport[1] + y];
+                    let zoomed = self.preview_wheel_zoom(id, point, delta, modifiers);
+                    if !zoomed {
+                        // Same fallback as real input: the panel / card scrolls.
+                        let p = &mut self.win.active_mut().preview;
+                        p.scroll -= f32::from(delta) * 0.5;
+                        p.clamp_scroll();
+                        changed(self, true);
+                    }
+                    record(
+                        &self.diag,
+                        "preview_wheel",
+                        &[("mods", mods), ("zoomed", &zoomed.to_string())],
+                    );
+                }
+            }
+            "pan" => {
+                if let Some((dx, dy)) = arg.split_once(':') {
+                    if let (Ok(dx), Ok(dy)) = (dx.parse::<f32>(), dy.parse::<f32>()) {
+                        self.preview_pan(id, [dx, dy]);
+                    }
+                }
+            }
+            "select-all" => {
+                self.focus_preview(id, None);
+                let selected = self.win.active_mut().preview.select_text_all();
+                changed(self, selected);
+            }
+            "hash-copy" => {
+                let copied = self.copy_preview_hash(id);
+                record(
+                    &self.diag,
+                    "preview_hash_copy",
+                    &[("copied", &copied.to_string())],
+                );
+            }
             "copy" => {
+                if self.win.active().preview.text_focused {
+                    let copied = self.copy_preview();
+                    record(
+                        &self.diag,
+                        "preview_copy",
+                        &[("copied", &copied.to_string())],
+                    );
+                    return;
+                }
                 let row = self.win.active().preview.focused_row.or_else(|| {
                     // Dev steps cannot inject input; pick the first displayed value.
                     self.win.active().preview.result.as_ref().map(|_| 0)
@@ -173,7 +257,113 @@ impl App {
                         .filter_map(|(i, label)| p.value(i).map(|value| (label, value))),
                 );
             }
+            let renderer = if id == self.win.panes.active_id() {
+                renderer_fields(p, result)
+            } else {
+                Vec::new()
+            };
+            fields.extend(renderer.iter().map(|(key, value)| (*key, value.as_str())));
             record(&self.diag, "preview_state", &fields);
         }
     }
+}
+
+fn renderer_fields(
+    preview: &State,
+    result: Option<&worker::PreviewResult>,
+) -> Vec<(&'static str, String)> {
+    let hash = result.map_or(&HashState::Off, |r| &r.hash);
+    let (hash_state, hash_value) = match hash {
+        HashState::Off => ("off", ""),
+        HashState::Running => ("running", ""),
+        HashState::Done(value) => ("done", value.as_str()),
+        HashState::TooLarge => ("too_large", ""),
+        HashState::Hidden => ("hidden", ""),
+    };
+    let mut fields = vec![
+        (
+            "payload",
+            result.map_or("none", |r| r.payload.kind()).into(),
+        ),
+        (
+            "type_name",
+            result.map_or("", |r| r.values[0].as_str()).into(),
+        ),
+        (
+            "header_icon",
+            result.is_some_and(|r| r.icon.is_some()).to_string(),
+        ),
+        ("hash_state", hash_state.into()),
+        ("hash_value", hash_value.into()),
+        (
+            "hash_copied",
+            preview.hash_copied_until.is_some().to_string(),
+        ),
+        (
+            "highlight_scheme",
+            if preview.dark { "dark" } else { "light" }.into(),
+        ),
+        (
+            "type_area_rect",
+            preview
+                .type_rect()
+                .map_or_else(String::new, |rect| format!("{rect:?}")),
+        ),
+        ("zoom_modifier", preview.zoom_modifier.to_string()),
+    ];
+    match result.map(|r| &r.payload) {
+        Some(Payload::Text(text)) => fields.extend([
+            ("text_encoding", text.encoding.name().into()),
+            ("text_code_page", text.encoding.code_page().to_string()),
+            ("text_chars", text.chars.to_string()),
+            ("text_truncated", text.truncated.to_string()),
+            (
+                "highlight_language",
+                text.language.map_or("", |language| language.name()).into(),
+            ),
+            ("highlight_spans", text.spans.len().to_string()),
+        ]),
+        Some(Payload::Hex(hex)) => fields.push(("hex_lines", hex.lines.join("\n"))),
+        Some(Payload::Archive(archive)) => {
+            fields.push(("archive_file_size", archive.file_size.to_string()));
+            if let Some(listing) = &archive.listing {
+                fields.extend([
+                    ("archive_files", listing.files.to_string()),
+                    ("archive_folders", listing.folders.to_string()),
+                    ("archive_compressed", listing.compressed.to_string()),
+                    ("archive_original", listing.original.to_string()),
+                    (
+                        "archive_first_rows",
+                        listing
+                            .rows
+                            .iter()
+                            .take(8)
+                            .map(|r| {
+                                format!(
+                                    "{}{} {}",
+                                    "  ".repeat(r.depth),
+                                    r.name,
+                                    r.children
+                                        .map_or_else(|| r.size.to_string(), |n| format!("({n})"))
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    ),
+                ]);
+            }
+        }
+        Some(Payload::Font(font)) => {
+            if let Some(info) = &font.info {
+                fields.extend([
+                    ("font_parsed_family", info.family.clone()),
+                    ("font_parsed_faces", info.faces.to_string()),
+                ]);
+            }
+            fields.push(("font_badge", font.badge.clone()));
+        }
+        _ => (),
+    }
+    fields.extend(preview.image_fields());
+    fields
 }

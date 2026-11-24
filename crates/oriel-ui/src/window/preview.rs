@@ -9,14 +9,21 @@ use crate::{
 use oriel_preview::{Debounce, Selection, Surface, Visibility};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 
+mod ansi;
+mod hash;
+mod image;
 mod panel;
+mod payload;
+mod viewport;
 pub(super) use panel::{message, Drag};
+use payload::{HashState, Payload, Update};
 #[cfg(not(feature = "release"))]
 mod test_hook;
 mod worker;
 pub(crate) use worker::Worker;
 pub(super) const WM_PREVIEW_READY: u32 = WM_APP + 61;
 pub(super) const TIMER_PREVIEW: usize = 30;
+pub(super) const TIMER_HASH_COPY: usize = 33;
 pub(super) const PREVIEW_GLYPH: u16 = 0xE8A0;
 
 const LEFT_WIDTH: &str = "LeftPreviewWidth";
@@ -48,6 +55,8 @@ struct Source {
     text: u64,
     show_hidden: bool,
     show_hex: bool,
+    show_hash: bool,
+    icon_size: oriel_shell::IconSize,
 }
 
 pub(crate) struct State {
@@ -66,6 +75,22 @@ pub(crate) struct State {
     focused: bool,
     focused_row: Option<usize>,
     layouts: Option<panel::Layouts>,
+    viewport: viewport::Viewport,
+    pending_highlight: Option<Vec<payload::ColorSpan>>,
+    text_focused: bool,
+    hash_copied_until: Option<u64>,
+    zoom_modifier: u8,
+    dark: bool,
+    image_view: Option<oriel_preview::zoom::View>,
+    hires: image::HiRes,
+    hires_cancel: Option<Arc<AtomicBool>>,
+    image_labels: Option<image::ImageLabels>,
+    /// Zoom / pan input waiting for its frame (`preview_zoom_frame`).
+    zoom_at: Option<Instant>,
+    font: Option<image::FontBlock>,
+    /// Pixel buffers of dropped images; the renderer's bitmap cache only sweeps past 1024
+    /// entries, so `prepare_preview` releases these device bitmaps explicitly.
+    retired: Vec<Arc<[u8]>>,
 }
 
 impl State {
@@ -86,6 +111,19 @@ impl State {
             focused: false,
             focused_row: None,
             layouts: None,
+            viewport: viewport::Viewport::default(),
+            pending_highlight: None,
+            text_focused: false,
+            hash_copied_until: None,
+            zoom_modifier: 0,
+            dark: false,
+            image_view: None,
+            hires: image::HiRes::None,
+            hires_cancel: None,
+            image_labels: None,
+            zoom_at: None,
+            font: None,
+            retired: Vec::new(),
         }
     }
 
@@ -95,6 +133,7 @@ impl State {
     }
 
     fn clear_content(&mut self) {
+        self.retire_pixels();
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -104,13 +143,46 @@ impl State {
             self.layouts = None;
         }
         self.pending_paint = false;
+        self.pending_highlight = None;
+        self.viewport = viewport::Viewport::default();
+        self.hash_copied_until = None;
         self.scroll = 0.0;
+        self.release_image();
         self.blur();
+    }
+
+    /// Queues the shown image's pixel buffers (fit and high-resolution) for release.
+    fn retire_pixels(&mut self) {
+        if let Some(Payload::Image(image)) = self.result.as_ref().map(|r| &r.payload) {
+            self.retired.push(image.bitmap.pixels.clone());
+        }
+        if let image::HiRes::Ready(bitmap) = &self.hires {
+            self.retired.push(bitmap.pixels.clone());
+        }
+    }
+
+    /// Drops the image / font resources of the previous result (the high-resolution
+    /// decode is released on every selection change — working-set budget).
+    fn release_image(&mut self) {
+        if let Some(cancel) = self.hires_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        self.image_view = None;
+        self.hires = image::HiRes::None;
+        self.zoom_at = None;
+        self.font = None;
+    }
+
+    fn highlight(&mut self, spans: Vec<payload::ColorSpan>) {
+        if let Some(Payload::Text(text)) = self.result.as_mut().map(|result| &mut result.payload) {
+            text.spans = spans;
+        }
     }
 
     pub fn blur(&mut self) {
         self.focused = false;
         self.focused_row = None;
+        self.text_focused = false;
     }
 
     pub fn visible(&self) -> bool {
@@ -142,7 +214,7 @@ impl State {
 
 impl Drop for State {
     fn drop(&mut self) {
-        if let Some(cancel) = &self.cancel {
+        for cancel in [&self.cancel, &self.hires_cancel].into_iter().flatten() {
             cancel.store(true, Ordering::Release);
         }
     }
@@ -202,13 +274,20 @@ impl Pane<'_> {
         let request_model = model.filter(|m| m.listing.is_some()).filter(|_| {
             matches!(visibility, Visibility::Item | Visibility::CurrentFolder) && ctx.first_frame
         });
+        state.zoom_modifier = match ctx.settings.number_value("PreviewZoomModifier") {
+            Some(1.0) => 1,
+            Some(2.0) => 2,
+            _ => 0,
+        };
         let source = request_model.map(|m| Source {
             column,
             row,
             listing: m.listing_generation,
             text: m.text_generation,
-            show_hidden: m.show_hidden,
+            show_hidden: selection != Selection::File && m.show_hidden,
             show_hex: ctx.settings.bool_value("ShowHexPreview").unwrap_or(false),
+            show_hash: ctx.settings.bool_value("ShowFileHash").unwrap_or(false),
+            icon_size: oriel_shell::IconSize::from_scale(f64::from(ctx.g.dpi()) / 96.0),
         });
         if state.source != source || request_model.is_some_and(|m| state.root != m.root) {
             state.clear_content();
@@ -285,16 +364,21 @@ impl App {
             if !slots.contains(&Some(id)) {
                 if let Some(pane) = self.win.panes.get_mut(id) {
                     pane.preview.clear();
+                    for pixels in std::mem::take(&mut pane.preview.retired) {
+                        self.g.release_bitmap(&pixels);
+                    }
                     pane.preview.visibility = Visibility::Inert;
                     pane.preview.rect = None;
                 }
             }
         }
         self.win.preview_slots = slots;
+        let dark = self.win.preview_theme.unwrap_or(false);
         for id in slots.into_iter().flatten() {
             let surface = self.preview_surface(id);
             let slot = self.slot_of(id);
             self.on_pane(id, |pane, ctx| {
+                pane.s.preview.dark = dark;
                 let resized = pane.sync_preview(ctx, surface, now);
                 if resized {
                     pane.layout(ctx);
@@ -310,6 +394,24 @@ impl App {
     }
 
     pub(super) fn prepare_preview(&mut self) {
+        if self.first_frame
+            && self.win.preview_theme.is_none()
+            && self.win.preview_slots.into_iter().flatten().any(|id| {
+                self.win
+                    .panes
+                    .get(id)
+                    .is_some_and(|pane| pane.preview.target.is_some())
+            })
+        {
+            self.refresh_preview_theme();
+        }
+        for id in self.win.preview_slots.into_iter().flatten() {
+            if let Some(pane) = self.win.panes.get_mut(id) {
+                for pixels in std::mem::take(&mut pane.preview.retired) {
+                    self.g.release_bitmap(&pixels);
+                }
+            }
+        }
         if let Some(engine) = self.text.as_ref() {
             for id in self.win.preview_slots.into_iter().flatten() {
                 if let Some(pane) = self.win.panes.get_mut(id) {
@@ -333,7 +435,7 @@ impl App {
             .filter_map(|id| self.win.panes.get(id))
             .filter_map(|pane| {
                 let preview = &pane.preview;
-                if preview.cancel.is_some() {
+                if preview.cancel.is_some() && preview.result.is_none() {
                     Some(
                         self.win
                             .preview_timer
@@ -375,23 +477,41 @@ impl App {
                 continue;
             };
             let p = &mut pane.preview;
-            repaint |= p.cancel.is_some();
+            repaint |= p.cancel.is_some() && p.result.is_none();
             let Some(generation) = p.debounce.fire(now) else {
                 continue;
             };
-            let Some(target) = p.target.clone() else {
+            let (Some(target), Some(source)) = (p.target.clone(), p.source) else {
                 continue;
             };
             let cancel = Arc::new(AtomicBool::new(false));
+            // First image decode at the panel's fit size (device pixels, never upscaled).
+            let scale = self.g.dpi().max(96.0) / 96.0;
+            let image_box = p.rect.map_or([1024, 1024], |[left, top, right, bottom]| {
+                [
+                    ((right - left - 26.0).max(64.0) * scale).ceil() as u32,
+                    ((bottom - top).max(64.0) * scale).ceil() as u32,
+                ]
+            });
             let request = worker::Request {
                 pane: id,
                 generation,
                 target,
-                show_hex: p.source.is_some_and(|source| source.show_hex),
+                show_hex: source.show_hex,
+                show_hash: source.show_hash,
+                icon_size: source.icon_size,
+                image_box,
+                strings: pane.model.strings,
                 cancel: cancel.clone(),
                 started: Instant::now(),
             };
-            if self.win.services.preview.send(&self.window_slot, request) {
+            let assets = self.win.services.shell.preview_assets();
+            if self
+                .win
+                .services
+                .preview
+                .send(&self.window_slot, assets, request)
+            {
                 p.cancel = Some(cancel);
                 #[cfg(not(feature = "release"))]
                 if let Some(bench) = &mut self.hold_bench {
@@ -420,8 +540,8 @@ impl App {
         }
         self.refresh_preview_inputs();
         let mut repaint = false;
-        while let Some(mut result) = self.win.services.preview.receive() {
-            let id = result.request.pane;
+        while let Some(message) = self.win.services.preview.receive() {
+            let id = message.pane;
             if !self.win.preview_slots.contains(&Some(id)) {
                 continue;
             }
@@ -429,33 +549,48 @@ impl App {
                 continue;
             };
             let p = &mut pane.preview;
-            if p.debounce.accepts(result.request.generation)
-                && p.cancel
-                    .as_ref()
-                    .is_some_and(|cancel| Arc::ptr_eq(cancel, &result.request.cancel))
+            let owner = match message.update {
+                Update::HiRes(_) => p.hires_cancel.as_ref(),
+                _ => p.cancel.as_ref(),
+            };
+            if !p.debounce.accepts(message.generation)
+                || !owner.is_some_and(|cancel| Arc::ptr_eq(cancel, &message.cancel))
             {
-                p.cancel = None;
-                let ext: Vec<_> = result
-                    .path
-                    .extension()
-                    .into_iter()
-                    .flat_map(OsStrExt::encode_wide)
-                    .collect();
-                result.values[0] = pane
-                    .model
-                    .strings
-                    .file_type(&ext, result.request.target.folder);
-                p.result = Some(result);
-                p.layouts = None;
-                p.pending_paint = true;
-                repaint = true;
+                continue;
             }
+            match message.update {
+                Update::Loaded(result) => {
+                    p.retire_pixels();
+                    p.release_image();
+                    if let Payload::Image(image) = &result.payload {
+                        p.image_view = Some(oriel_preview::zoom::View::new(image.original));
+                    }
+                    p.result = Some(*result);
+                    p.layouts = None;
+                    p.pending_paint = true;
+                }
+                Update::HiRes(bitmap) => {
+                    p.hires_cancel = None;
+                    p.hires = bitmap.map_or(image::HiRes::Failed, image::HiRes::Ready);
+                }
+                Update::Highlight(spans) if p.pending_paint => p.pending_highlight = Some(spans),
+                Update::Highlight(spans) => p.highlight(spans),
+                Update::Hash(hash) => {
+                    if let Some(result) = &mut p.result {
+                        result.hash = hash;
+                        p.layouts = None;
+                    }
+                }
+                Update::Finished => p.cancel = None,
+            }
+            repaint = true;
         }
         self.arm_preview_timer();
         changed(self, repaint);
     }
 
     pub(super) fn preview_painted(&mut self) {
+        let mut repaint = false;
         for id in self.win.preview_slots.into_iter().flatten() {
             let Some(pane) = self.win.panes.get_mut(id) else {
                 continue;
@@ -476,10 +611,24 @@ impl App {
                             ("pane", &id.0.to_string()),
                             ("gen", &r.request.generation.to_string()),
                             ("type", &kind),
+                            ("payload", r.payload.kind()),
                             ("ms", &ms),
                         ],
                     );
                 }
+            }
+            if !p.pending_paint {
+                if let Some(spans) = p.pending_highlight.take() {
+                    p.highlight(spans);
+                    repaint = true;
+                }
+            }
+            if let Some(started) = p.zoom_at.take() {
+                record(
+                    &self.diag,
+                    "preview_zoom_frame",
+                    &[("pane", &id.0.to_string()), ("ms", &elapsed_ms(started))],
+                );
             }
             if let Some(started) = p.toggle_at.take() {
                 record(
@@ -494,6 +643,43 @@ impl App {
                 );
             }
         }
+        changed(self, repaint);
+    }
+
+    pub(super) fn refresh_preview_theme(&mut self) {
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        if !self.first_frame || self.win.preview_theme_override {
+            return;
+        }
+        let mut light = 1u32;
+        let mut size = 4;
+        // SAFETY: registry lookup is read-only and the output is one DWORD.
+        let _ = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                windows::core::w!(
+                    "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+                ),
+                windows::core::w!("AppsUseLightTheme"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&mut light as *mut u32).cast()),
+                Some(&mut size),
+            )
+        };
+        self.set_preview_dark(light == 0);
+    }
+
+    fn set_preview_dark(&mut self, dark: bool) {
+        if self.win.preview_theme.replace(dark) == Some(dark) {
+            return;
+        }
+        for id in self.win.preview_slots.into_iter().flatten() {
+            if let Some(pane) = self.win.panes.get_mut(id) {
+                pane.preview.dark = dark;
+            }
+        }
+        changed(self, true);
     }
 
     pub(super) fn toggle_preview(&mut self, id: PaneId) {

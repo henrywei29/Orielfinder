@@ -9,7 +9,7 @@
 //! carry the pane id in WPARAM and run on that pane (dropped when it is gone);
 //! shared services sort results by pane (`window::state`).
 //! +61 = preview results, timer 30 = preview debounce/progress (window-wide).
-//! Timers 31/32 = Dev hold benchmark keys/frames (window-wide).
+//! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy feedback.
 
 #[cfg(not(feature = "release"))]
 mod autostart_hook;
@@ -781,6 +781,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             return LRESULT(0);
         }
+        WM_TIMER if wp.0 == preview::TIMER_HASH_COPY => {
+            with_app(|a| a.preview_hash_tick());
+            return LRESULT(0);
+        }
         WM_TIMER if wp.0 == preview::TIMER_PREVIEW => {
             with_app(|a| a.preview_tick());
             return LRESULT(0);
@@ -962,6 +966,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             crate::theme::set_high_contrast(platform::high_contrast_highlight());
             with_app(|a| {
+                a.refresh_preview_theme();
                 if let Some(accent) = &mut a.split.multi_accent {
                     if let Some(current) = platform::colorization_accent() {
                         *accent = current;

@@ -1,7 +1,9 @@
+use super::payload::{HashState, Payload, Update, WorkerMessage};
 use super::*;
 use oriel_preview::{Facts, PreviewType, SNIFF_BYTES};
+use oriel_shell::{IconSize, IconSource, PreviewAssets, PreviewShell};
 use std::{
-    io::Read,
+    io::{self, Read, Seek, SeekFrom},
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
@@ -30,22 +32,32 @@ pub(crate) struct Target {
     pub show_hidden: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Request {
     pub pane: PaneId,
     pub generation: u64,
     pub target: Target,
     pub show_hex: bool,
+    pub show_hash: bool,
+    pub icon_size: IconSize,
+    /// Type-area box in device pixels for the first (fit-size) image decode.
+    pub image_box: [u32; 2],
+    pub strings: &'static crate::strings::Strings,
     pub cancel: Arc<AtomicBool>,
     pub started: Instant,
 }
 
 pub(crate) struct PreviewResult {
     pub request: Request,
+    #[cfg(not(feature = "release"))]
     pub path: PathBuf,
     pub name: String,
     detected: PreviewType,
     pub facts: Facts,
     pub folder_count: Option<usize>,
+    pub payload: Payload,
+    pub hash: HashState,
+    pub icon: Option<oriel_shell::IconBitmap>,
     pub values: [String; 8],
 }
 
@@ -55,12 +67,25 @@ impl PreviewResult {
     }
 }
 
+/// Zooming past fit: decode the same image at up to 16 MP for the current result.
+pub(crate) struct HiResRequest {
+    pub pane: PaneId,
+    pub generation: u64,
+    pub path: PathBuf,
+    pub cancel: Arc<AtomicBool>,
+}
+
+enum Job {
+    Preview(Request),
+    HiRes(HiResRequest),
+}
+
 #[derive(Default)]
 pub(crate) struct Worker(Option<Running>);
 
 struct Running {
-    input: mpsc::Sender<Request>,
-    output: mpsc::Receiver<PreviewResult>,
+    input: mpsc::Sender<Job>,
+    output: mpsc::Receiver<WorkerMessage>,
     stop: Arc<AtomicBool>,
 }
 
@@ -72,29 +97,125 @@ impl Drop for Running {
 }
 
 impl Worker {
-    pub fn send(&mut self, window: &Arc<std::sync::atomic::AtomicIsize>, request: Request) -> bool {
+    pub fn send(
+        &mut self,
+        window: &Arc<std::sync::atomic::AtomicIsize>,
+        assets: Option<PreviewAssets>,
+        request: Request,
+    ) -> bool {
+        self.submit(window, assets, Job::Preview(request))
+    }
+
+    pub fn send_hires(
+        &mut self,
+        window: &Arc<std::sync::atomic::AtomicIsize>,
+        assets: Option<PreviewAssets>,
+        request: HiResRequest,
+    ) -> bool {
+        self.submit(window, assets, Job::HiRes(request))
+    }
+
+    fn submit(
+        &mut self,
+        window: &Arc<std::sync::atomic::AtomicIsize>,
+        assets: Option<PreviewAssets>,
+        job: Job,
+    ) -> bool {
         if self.0.is_none() {
-            let (input, queue) = mpsc::channel::<Request>();
+            let (input, queue) = mpsc::channel::<Job>();
             let (result, output) = mpsc::channel();
             let (stop, live_window) = (Arc::new(AtomicBool::new(false)), window.clone());
             let stopping = stop.clone();
             let spawn = std::thread::Builder::new()
                 .name("preview".into())
                 .spawn(move || {
-                    while let Ok(request) = queue.recv() {
+                    let mut shell = assets.and_then(|assets| assets.open().ok());
+                    while let Ok(job) = queue.recv() {
                         if stopping.load(Ordering::Acquire) {
                             break;
                         }
-                        let Some(loaded) = load(request, &stopping) else {
+                        let request = match job {
+                            Job::Preview(request) => request,
+                            Job::HiRes(hires) => {
+                                if stopping.load(Ordering::Acquire)
+                                    || hires.cancel.load(Ordering::Acquire)
+                                {
+                                    continue;
+                                }
+                                let bitmap = payload::load_hires(shell.as_mut(), &hires.path);
+                                if stopping.load(Ordering::Acquire)
+                                    || hires.cancel.load(Ordering::Acquire)
+                                    || result
+                                        .send(WorkerMessage {
+                                            pane: hires.pane,
+                                            generation: hires.generation,
+                                            cancel: hires.cancel.clone(),
+                                            update: Update::HiRes(bitmap),
+                                        })
+                                        .is_err()
+                                {
+                                    continue;
+                                }
+                                let raw = live_window.load(Ordering::Acquire);
+                                if raw != 0 && !stopping.load(Ordering::Acquire) {
+                                    let _ = platform::post(HWND(raw as *mut _), WM_PREVIEW_READY);
+                                }
+                                continue;
+                            }
+                        };
+                        let cancelled = || {
+                            stopping.load(Ordering::Acquire)
+                                || request.cancel.load(Ordering::Acquire)
+                        };
+                        let send = |update| {
+                            if cancelled() {
+                                return false;
+                            }
+                            if result
+                                .send(WorkerMessage {
+                                    pane: request.pane,
+                                    generation: request.generation,
+                                    cancel: request.cancel.clone(),
+                                    update,
+                                })
+                                .is_err()
+                            {
+                                return false;
+                            }
+                            let raw = live_window.load(Ordering::Acquire);
+                            if raw != 0 && !stopping.load(Ordering::Acquire) {
+                                // A closing HWND no longer needs worker results.
+                                let _ = platform::post(HWND(raw as *mut _), WM_PREVIEW_READY);
+                            }
+                            true
+                        };
+                        let Some(mut loaded) = load(&request, &cancelled, shell.as_mut()) else {
                             continue;
                         };
-                        if result.send(loaded).is_err() {
-                            break;
+                        let highlight = if let Payload::Text(text) = &mut loaded.payload {
+                            if text.chars <= 5_000 {
+                                text.spans = payload::highlights(&text.document, text.language);
+                                None
+                            } else {
+                                Some((text.document.clone(), text.language))
+                            }
+                        } else {
+                            None
+                        };
+                        let hash_path = (loaded.hash == HashState::Running)
+                            .then(|| request.target.path.clone());
+                        if !send(Update::Loaded(Box::new(loaded))) {
+                            continue;
                         }
-                        let raw = live_window.load(Ordering::Acquire);
-                        if raw != 0 && !stopping.load(Ordering::Acquire) {
-                            let _ = platform::post(HWND(raw as *mut _), WM_PREVIEW_READY);
+                        if let Some((document, language)) = highlight {
+                            if !cancelled() && language.is_some() {
+                                send(Update::Highlight(payload::highlights(&document, language)));
+                            }
                         }
+                        if let Some(path) = hash_path.filter(|_| !cancelled()) {
+                            send(Update::Hash(super::hash::compute(&path, &cancelled)));
+                        }
+                        send(Update::Finished);
                     }
                 });
             if spawn.is_err() {
@@ -108,10 +229,10 @@ impl Worker {
         }
         self.0
             .as_ref()
-            .is_some_and(|worker| worker.input.send(request).is_ok())
+            .is_some_and(|worker| worker.input.send(job).is_ok())
     }
 
-    pub fn receive(&self) -> Option<PreviewResult> {
+    pub(super) fn receive(&self) -> Option<WorkerMessage> {
         self.0.as_ref()?.output.try_recv().ok()
     }
 
@@ -120,8 +241,11 @@ impl Worker {
     }
 }
 
-fn load(request: Request, stopping: &AtomicBool) -> Option<PreviewResult> {
-    let cancelled = || stopping.load(Ordering::Acquire) || request.cancel.load(Ordering::Acquire);
+fn load(
+    request: &Request,
+    cancelled: &impl Fn() -> bool,
+    mut shell: Option<&mut PreviewShell>,
+) -> Option<PreviewResult> {
     if cancelled() {
         return None;
     }
@@ -129,7 +253,10 @@ fn load(request: Request, stopping: &AtomicBool) -> Option<PreviewResult> {
     let source = &target.path;
     let mut path = source.clone();
     let mut metadata = std::fs::symlink_metadata(source).ok();
-    let mut facts = path_facts(source, metadata.as_ref(), request.show_hex);
+    let original_facts = path_facts(source, metadata.as_ref(), request.show_hex);
+    let original_size = metadata.as_ref().map(MetadataExt::file_size);
+    let original_attributes = metadata.as_ref().map_or(0, MetadataExt::file_attributes);
+    let mut facts = original_facts;
     if !target.folder
         && facts.may_sniff()
         && !cancelled()
@@ -148,34 +275,116 @@ fn load(request: Request, stopping: &AtomicBool) -> Option<PreviewResult> {
             }
         }
     }
-    let detected = oriel_preview::detect(&path, target.folder, || {
+    let mut detected = oriel_preview::detect(&path, target.folder, || {
         facts.may_sniff() && !cancelled() && sniff(&path)
     });
+    // Spec 08 §4 intro: images over 100 MB show the Generic info card.
+    if facts.effective(detected) == PreviewType::Image
+        && metadata
+            .as_ref()
+            .is_some_and(|meta| meta.file_size() > super::hash::LIMIT)
+    {
+        detected = PreviewType::Generic;
+    }
     let mut values: [String; 8] = Default::default();
-    if let Some(meta) = metadata {
+    if let Some(meta) = &metadata {
         if !target.folder {
             values[1] = oriel_preview::format_size(meta.file_size());
         }
         values[2] = date(meta.creation_time());
         values[3] = date(meta.last_write_time());
     }
+    let extension = source.extension().map(|ext| ext.to_string_lossy());
+    values[0] = shell
+        .as_ref()
+        .and_then(|shell| {
+            if target.folder || extension.is_some() {
+                shell
+                    .type_name(extension.as_deref().filter(|_| !target.folder))
+                    .ok()
+                    .filter(|name| !name.is_empty())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| {
+            let wide: Vec<_> = source
+                .extension()
+                .into_iter()
+                .flat_map(OsStrExt::encode_wide)
+                .collect();
+            request.strings.file_type(&wide, target.folder)
+        });
     let name = source
         .file_name()
         .unwrap_or(source.as_os_str())
         .to_string_lossy()
         .into_owned();
     let folder_count = (target.folder && !facts.cloud && !facts.symlink && !cancelled())
-        .then(|| count_items(&path, target.show_hidden, &cancelled));
+        .then(|| count_items(&path, target.show_hidden, cancelled));
     if cancelled() {
         return None;
     }
+    let size = metadata.as_ref().map(MetadataExt::file_size);
+    let payload = payload::load(
+        &path,
+        facts,
+        detected,
+        size,
+        request.strings,
+        cancelled,
+        shell.as_deref_mut(),
+        request.image_box,
+    );
+    // Spec 08 §4.1: the resolution row shows `宽 x 高` of the (oriented) original; a
+    // cached thumbnail does not know the original size.
+    if let Payload::Image(image) = &payload {
+        if image.source == payload::ImageSource::Decoded {
+            values[4] = format!("{} x {}", image.original[0], image.original[1]);
+        }
+    }
+    let hash = if !request.show_hash {
+        HashState::Off
+    } else if target.folder
+        || original_facts.cloud
+        || original_facts.network
+        || original_facts.unc
+        || original_facts.symlink
+    {
+        HashState::Hidden
+    } else if original_size.is_some_and(|size| size > super::hash::LIMIT) {
+        HashState::TooLarge
+    } else {
+        HashState::Running
+    };
+    let icon = if cancelled() {
+        None
+    } else {
+        shell.as_mut().and_then(|shell| {
+            let source = if original_facts.may_sniff() {
+                IconSource::Path {
+                    path: source.clone(),
+                    attributes: original_attributes,
+                }
+            } else if target.folder {
+                IconSource::Folder
+            } else {
+                IconSource::extension(extension.as_deref().unwrap_or_default())
+            };
+            shell.icon(source, request.icon_size).ok()
+        })
+    };
     Some(PreviewResult {
-        request,
+        request: request.clone(),
+        #[cfg(not(feature = "release"))]
         path,
         name,
         detected,
         facts,
         folder_count,
+        payload,
+        hash,
+        icon,
         values,
     })
 }
@@ -218,17 +427,47 @@ fn path_facts(path: &Path, meta: Option<&std::fs::Metadata>, hex: bool) -> Facts
     facts
 }
 
-fn sniff(path: &Path) -> bool {
-    std::fs::OpenOptions::new()
+pub(super) const CHUNK: usize = 64 * 1024;
+
+pub(super) fn open_file(path: &Path, share: u32) -> io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
         .read(true)
-        .share_mode(1 | 2 | 4)
+        .share_mode(share)
         .custom_flags((FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT).0)
-        .open(path)
+        .open(path)?;
+    // Recheck the opened handle in case the file changed after stat.
+    if file.metadata()?.file_attributes() & (CLOUD | REPARSE) != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "placeholder or reparse point",
+        ));
+    }
+    Ok(file)
+}
+
+pub(super) struct CancelReader<'a, F> {
+    pub file: std::fs::File,
+    pub cancelled: &'a F,
+}
+impl<F: Fn() -> bool> Read for CancelReader<'_, F> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if (self.cancelled)() {
+            // read_exact retries Interrupted, so report cancellation as an Other error.
+            return Err(io::Error::other("preview cancelled"));
+        }
+        let len = buffer.len().min(CHUNK);
+        self.file.read(&mut buffer[..len])
+    }
+}
+impl<F> Seek for CancelReader<'_, F> {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.file.seek(position)
+    }
+}
+
+fn sniff(path: &Path) -> bool {
+    open_file(path, 1 | 2 | 4)
         .and_then(|file| {
-            // Recheck the actual handle in case the entry changed after stat.
-            if file.metadata()?.file_attributes() & (CLOUD | REPARSE) != 0 {
-                return Ok(false);
-            }
             let mut bytes = Vec::with_capacity(SNIFF_BYTES);
             file.take(SNIFF_BYTES as u64).read_to_end(&mut bytes)?;
             Ok(oriel_preview::looks_like_text(&bytes))

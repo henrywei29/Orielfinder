@@ -1,5 +1,11 @@
 //! Device-independent DirectWrite layouts with the system collection and fallback.
-use windows::{core::*, Win32::Graphics::DirectWrite::*};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::{E_FAIL, E_INVALIDARG},
+        Graphics::DirectWrite::*,
+    },
+};
 
 #[derive(Clone)]
 pub struct TextLayout {
@@ -26,6 +32,58 @@ impl TextLayout {
         // SAFETY: UI-thread layout owned by this value; alignment only.
         unsafe { self.raw.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER) }
     }
+    pub fn hit_position(&self, [x, y]: [f32; 2]) -> Option<usize> {
+        use windows::Win32::Foundation::BOOL;
+        let mut trailing = BOOL::default();
+        let mut inside = BOOL::default();
+        let mut metrics = DWRITE_HIT_TEST_METRICS::default();
+        // SAFETY: the text layout and output values are live on the UI thread.
+        unsafe {
+            self.raw
+                .HitTestPoint(x, y, &mut trailing, &mut inside, &mut metrics)
+                .ok()?;
+        }
+        Some(
+            metrics.textPosition as usize
+                + if trailing.as_bool() {
+                    metrics.length as usize
+                } else {
+                    0
+                },
+        )
+    }
+
+    pub fn selection_rects(&self, start: usize, length: usize) -> Vec<[f32; 4]> {
+        let mut count = 0;
+        // SAFETY: the first call queries the required length. The second
+        // writes at most that many metrics into an initialized slice.
+        unsafe {
+            let _ =
+                self.raw
+                    .HitTestTextRange(start as u32, length as u32, 0.0, 0.0, None, &mut count);
+            let mut metrics = vec![DWRITE_HIT_TEST_METRICS::default(); count as usize];
+            if self
+                .raw
+                .HitTestTextRange(
+                    start as u32,
+                    length as u32,
+                    0.0,
+                    0.0,
+                    Some(&mut metrics),
+                    &mut count,
+                )
+                .is_err()
+            {
+                return Vec::new();
+            }
+            metrics.truncate(count as usize);
+            metrics
+                .into_iter()
+                .map(|m| [m.left, m.top, m.left + m.width, m.top + m.height])
+                .collect()
+        }
+    }
+
     fn new(raw: IDWriteTextLayout, m: DWRITE_TEXT_METRICS, height: f32) -> Self {
         Self {
             raw,
@@ -42,6 +100,34 @@ pub struct TextEngine {
     icon: [std::cell::OnceCell<IDWriteTextFormat>; 3],
     /// Semibold formats created on first use (dialog title 15, strong 13).
     strong: [std::cell::OnceCell<IDWriteTextFormat>; 2],
+    preview_mono: std::cell::OnceCell<IDWriteTextFormat>,
+    /// In-memory loader for privately loaded preview fonts, registered on first use.
+    memory_fonts: std::cell::OnceCell<IDWriteInMemoryFontFileLoader>,
+}
+/// A font file loaded privately (never installed) for the font preview.
+pub struct PrivateFont {
+    collection: IDWriteFontCollection,
+    /// Nul-terminated family name inside `collection`.
+    family: Vec<u16>,
+    faces: u32,
+}
+impl PrivateFont {
+    pub fn family(&self) -> String {
+        String::from_utf16_lossy(self.family.strip_suffix(&[0]).unwrap_or(&self.family))
+    }
+    /// Faces DirectWrite found in the file (a `.ttc` has several).
+    pub fn faces(&self) -> u32 {
+        self.faces
+    }
+}
+impl Drop for TextEngine {
+    fn drop(&mut self) {
+        if let Some(loader) = self.memory_fonts.get() {
+            // SAFETY: the loader was registered on this factory by `private_font`;
+            // font files created from it keep their own references.
+            let _ = unsafe { self.factory.UnregisterFontFileLoader(loader) };
+        }
+    }
 }
 #[derive(Clone, Copy)]
 pub enum TextStyle {
@@ -111,6 +197,8 @@ impl TextEngine {
                 ellipsis,
                 icon: std::array::from_fn(|_| std::cell::OnceCell::new()),
                 strong: std::array::from_fn(|_| std::cell::OnceCell::new()),
+                preview_mono: Default::default(),
+                memory_fonts: Default::default(),
             })
         }
     }
@@ -177,6 +265,179 @@ impl TextEngine {
             Ok(TextLayout::new(layout, metrics, height.max(1.0)))
         }
     }
+    /// Shape one logical preview row. The caller clips and virtualizes rows.
+    pub fn preview_layout(
+        &self,
+        units: &[u16],
+        width: f32,
+        mono: bool,
+        wrap: bool,
+    ) -> Result<TextLayout> {
+        // SAFETY: the cached format and resulting layout belong to this UI thread.
+        unsafe {
+            let format = if mono {
+                if self.preview_mono.get().is_none() {
+                    let format = self.factory.CreateTextFormat(
+                        w!("Consolas"),
+                        None::<&IDWriteFontCollection>,
+                        DWRITE_FONT_WEIGHT_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL,
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        11.0,
+                        w!(""),
+                    )?;
+                    let _ = self.preview_mono.set(format);
+                }
+                self.preview_mono.get().unwrap_or(&self.formats[1])
+            } else {
+                &self.formats[1]
+            };
+            let layout = self
+                .factory
+                .CreateTextLayout(units, format, width.max(1.0), 0.0)?;
+            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            layout.SetWordWrapping(if wrap {
+                DWRITE_WORD_WRAPPING_WRAP
+            } else {
+                DWRITE_WORD_WRAPPING_NO_WRAP
+            })?;
+            let line_height = if mono { 16.0 } else { 20.0 };
+            layout.SetLineSpacing(
+                DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                line_height,
+                line_height * 0.8,
+            )?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok(TextLayout::new(
+                layout,
+                metrics,
+                metrics.height.max(line_height),
+            ))
+        }
+    }
+
+    /// Loads `bytes` (TTF / OTF / TTC, or WOFF / WOFF2 unpacked by DirectWrite) into a
+    /// private collection. DirectWrite copies the data; nothing is installed. `family`
+    /// selects that family when the file has several, else the first is used.
+    pub fn private_font(&self, bytes: &[u8], family: Option<&str>) -> Result<PrivateFont> {
+        let len = u32::try_from(bytes.len()).map_err(|_| Error::from(E_INVALIDARG))?;
+        if len == 0 {
+            return Err(Error::from(E_INVALIDARG));
+        }
+        // SAFETY: UI-thread factory; `bytes` outlives every synchronous call that reads it
+        // (the in-memory reference copies the data because no owner object is passed).
+        unsafe {
+            let factory: IDWriteFactory5 = self.factory.cast()?;
+            let unpacked;
+            let data: &[u8] = match factory.AnalyzeContainerType(bytes.as_ptr().cast(), len) {
+                container @ (DWRITE_CONTAINER_TYPE_WOFF | DWRITE_CONTAINER_TYPE_WOFF2) => {
+                    let stream = factory.UnpackFontFile(container, bytes.as_ptr().cast(), len)?;
+                    let size = stream.GetFileSize()?;
+                    if size == 0 || size > 256 * 1024 * 1024 {
+                        return Err(Error::from(E_INVALIDARG));
+                    }
+                    let (mut start, mut context) = (std::ptr::null_mut(), std::ptr::null_mut());
+                    stream.ReadFileFragment(&mut start, 0, size, &mut context)?;
+                    unpacked =
+                        std::slice::from_raw_parts(start.cast::<u8>(), size as usize).to_vec();
+                    stream.ReleaseFileFragment(context);
+                    &unpacked
+                }
+                _ => bytes,
+            };
+            let loader = match self.memory_fonts.get() {
+                Some(loader) => loader,
+                None => {
+                    let loader = factory.CreateInMemoryFontFileLoader()?;
+                    self.factory.RegisterFontFileLoader(&loader)?;
+                    self.memory_fonts.get_or_init(|| loader)
+                }
+            };
+            let file = loader.CreateInMemoryFontFileReference(
+                &self.factory,
+                data.as_ptr().cast(),
+                data.len() as u32,
+                None::<&IUnknown>,
+            )?;
+            let builder = factory.CreateFontSetBuilder()?;
+            builder.AddFontFile(&file)?;
+            let set = builder.CreateFontSet()?;
+            let faces = set.GetFontCount();
+            let collection: IDWriteFontCollection =
+                factory.CreateFontCollectionFromFontSet(&set)?.cast()?;
+            if collection.GetFontFamilyCount() == 0 || faces == 0 {
+                return Err(Error::from(E_FAIL));
+            }
+            let mut index = 0;
+            if let Some(name) = family.filter(|name| !name.is_empty()) {
+                let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+                let (mut found, mut exists) = (0, windows::Win32::Foundation::BOOL(0));
+                collection.FindFamilyName(PCWSTR(wide.as_ptr()), &mut found, &mut exists)?;
+                if exists.as_bool() {
+                    index = found;
+                }
+            }
+            let names = collection.GetFontFamily(index)?.GetFamilyNames()?;
+            let length = names.GetStringLength(0)?;
+            let mut name = vec![0u16; length as usize + 1];
+            names.GetString(0, &mut name)?;
+            Ok(PrivateFont {
+                collection,
+                family: name,
+                faces,
+            })
+        }
+    }
+
+    /// One wrapped sample line of the font preview: `font` (or Segoe UI) at `size` DIP.
+    pub fn sample_layout(
+        &self,
+        text: &[u16],
+        width: f32,
+        size: f32,
+        font: Option<&PrivateFont>,
+        centered: bool,
+    ) -> Result<TextLayout> {
+        // SAFETY: UI-thread factory; the format keeps its own collection reference.
+        unsafe {
+            let format = match font {
+                Some(font) => self.factory.CreateTextFormat(
+                    PCWSTR(font.family.as_ptr()),
+                    &font.collection,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!(""),
+                )?,
+                None => self.factory.CreateTextFormat(
+                    w!("Segoe UI"),
+                    None::<&IDWriteFontCollection>,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!(""),
+                )?,
+            };
+            let layout = self
+                .factory
+                .CreateTextLayout(text, &format, width.max(1.0), 0.0)?;
+            layout.SetTextAlignment(if centered {
+                DWRITE_TEXT_ALIGNMENT_CENTER
+            } else {
+                DWRITE_TEXT_ALIGNMENT_LEADING
+            })?;
+            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok(TextLayout::new(layout, metrics, metrics.height.max(1.0)))
+        }
+    }
+
     /// Wrapped, line-limited icon label using the existing name format. No new
     /// format is created; fixed line spacing also bounds the trailing ellipsis.
     pub fn layout_wrapped(
@@ -396,6 +657,24 @@ pub fn spawn_text_warmup() -> std::io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn private_fonts_load_from_memory_and_reject_garbage() {
+        let engine = TextEngine::new().unwrap();
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+        let bytes = std::fs::read(format!(r"{windir}\Fonts\segoeui.ttf")).unwrap();
+        let font = engine.private_font(&bytes, None).unwrap();
+        assert_eq!(font.family(), "Segoe UI");
+        assert!(font.faces() >= 1);
+        let sample: Vec<u16> = "AaBbCc 다람쥐".encode_utf16().collect();
+        let layout = engine
+            .sample_layout(&sample, 200.0, 24.0, Some(&font), true)
+            .unwrap();
+        assert!(layout.height() > 20.0);
+        // A second load reuses the registered loader.
+        assert!(engine.private_font(&bytes, Some("Segoe UI")).is_ok());
+        assert!(engine.private_font(&[0, 1, 0, 0, 0, 0], None).is_err());
+        assert!(engine.private_font(&[], None).is_err());
+    }
+    #[test]
     fn wrapped_labels_have_a_bounded_box_alignment_and_trailing_ellipsis() {
         let engine = TextEngine::new().unwrap();
         let text: Vec<_> =
@@ -450,6 +729,19 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn preview_text_wraps_and_hit_tests_in_utf16() {
+        let engine = TextEngine::new().unwrap();
+        let units: Vec<_> = "abc 中文 abc abc abc abc".encode_utf16().collect();
+        let wrapped = engine.preview_layout(&units, 52.0, true, true).unwrap();
+        let unwrapped = engine.preview_layout(&units, 52.0, true, false).unwrap();
+        assert!(wrapped.height() > 16.0);
+        assert_eq!(unwrapped.height(), 16.0);
+        assert!(unwrapped.width() > 52.0);
+        assert_eq!(wrapped.hit_position([0.0, 0.0]), Some(0));
+        assert!(!wrapped.selection_rects(0, units.len()).is_empty());
+    }
+
     #[test]
     fn system_fallback_shapes_cjk_emoji_and_trims_without_wrapping() {
         let engine = TextEngine::new().unwrap();
