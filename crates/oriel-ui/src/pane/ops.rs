@@ -1046,6 +1046,7 @@ impl Pane<'_> {
             verb,
             "side"
                 | "bar"
+                | "preview"
                 | "logwin"
                 | "split"
                 | "multi"

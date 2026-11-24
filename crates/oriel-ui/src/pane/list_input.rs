@@ -4,6 +4,25 @@ use crate::pane::selection::Move;
 use crate::window::platform::equal_prefix;
 
 impl Pane<'_> {
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn hold_select_first(&mut self, ctx: &mut PaneContext<'_>) -> bool {
+        let model = self.interaction_model_mut();
+        let Some(&first) = model.indices.first() else {
+            return false;
+        };
+        model.selection.click(&model.indices, first, false, false);
+        self.s.views.active_mut().selection_changed();
+        self.ensure_focus_visible();
+        ctx.ui.input.focus(&ctx.ui.tree, Some(ctx.ui.content), true);
+        ctx.changed(true);
+        true
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn hold_selected_index(&self) -> Option<usize> {
+        self.interaction_model().focus_position()
+    }
+
     pub(crate) fn browse_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
         if self.overlay_key(ctx, chord) {
             return true;

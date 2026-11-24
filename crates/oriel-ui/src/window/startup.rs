@@ -578,6 +578,8 @@ fn run_window(
             discard: false,
             #[cfg(not(feature = "release"))]
             inject_loss: false,
+            #[cfg(not(feature = "release"))]
+            hold_bench: cli.hold_bench.map(super::hold_bench::Run::new),
         };
         if let Some(session) = spec.session.take() {
             app.win.panes.install_session(session);
@@ -733,11 +735,16 @@ fn run_window(
                 start_retention(a);
             }
         });
+        #[cfg(not(feature = "release"))]
+        let holding_bench = cli.hold_bench.is_some();
+        #[cfg(feature = "release")]
+        let holding_bench = false;
         // SAFETY: no state borrow is held across activation and focus re-entrancy.
         if !startup
             && !cli.exit_after_first_frame
             && cli.exit_after_ms.is_none()
             && !cli.scroll_bench
+            && !holding_bench
             && cli.nav_bench.is_empty()
             && cli.thumb_bench_ui.is_none()
             && spec.follow.is_none()

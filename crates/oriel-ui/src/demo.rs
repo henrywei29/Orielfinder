@@ -64,6 +64,7 @@ pub struct HeaderIds {
     pub copy: ElementId,
     pub sort: ElementId,
     pub view: ElementId,
+    pub preview: ElementId,
 }
 impl Bank {
     pub fn contains(&self, id: ElementId) -> bool {
@@ -78,7 +79,7 @@ impl Bank {
         .contains(&id)
             || self
                 .header
-                .is_some_and(|h| [h.row, h.copy, h.sort, h.view].contains(&id))
+                .is_some_and(|h| [h.row, h.copy, h.sort, h.view, h.preview].contains(&id))
             || self
                 .multi
                 .is_some_and(|h| [h.row, h.grip, h.view, h.close].contains(&id))
@@ -171,6 +172,7 @@ fn header_bank(tree: &mut Tree, column: ElementId, content: ElementId) -> Bank {
     let copy = button(tree);
     let sort = button(tree);
     let view = button(tree);
+    let preview = button(tree);
     Bank {
         back,
         forward,
@@ -183,6 +185,7 @@ fn header_bank(tree: &mut Tree, column: ElementId, content: ElementId) -> Bank {
             copy,
             sort,
             view,
+            preview,
         }),
         multi: None,
     }
@@ -642,6 +645,8 @@ impl Demo {
                 Some(Command::PaneSortMenu)
             } else if id == h.view {
                 Some(Command::PaneViewMenu)
+            } else if id == h.preview {
+                Some(Command::TogglePreview)
             } else {
                 None
             }
@@ -655,6 +660,15 @@ impl Demo {
             }
         } else {
             None
+        }
+    }
+    pub(crate) fn set_preview_button(&mut self, enabled: bool) {
+        if let Some(button) = self
+            .current()
+            .header
+            .and_then(|h| self.tree.get_mut(h.preview))
+        {
+            button.enabled = enabled;
         }
     }
     /// Enables the current bank's header copy / sort / view buttons (split only).
@@ -812,6 +826,9 @@ fn bind_bank(keymap: &mut Keymap, bank: Bank) {
     };
     bind(bank.path, "Esc", Command::FocusContent);
     bind(bank.path, "Enter", Command::SubmitPath);
+    for id in [bank.content, bank.path].into_iter().chain(bank.nav()) {
+        bind(id, "Ctrl+Shift+P", Command::TogglePreview);
+    }
     let mut button = |id, command: Command| {
         bind(id, "Enter", command.clone());
         bind(id, "Space", command);
@@ -829,6 +846,12 @@ fn bind_bank(keymap: &mut Keymap, bank: Bank) {
         button(h.copy, Command::PaneCopyPath);
         button(h.sort, Command::PaneSortMenu);
         button(h.view, Command::PaneViewMenu);
+    }
+    if let Some(h) = bank.header {
+        button(h.preview, Command::TogglePreview);
+        for id in [h.copy, h.sort, h.view, h.preview] {
+            bind(id, "Ctrl+Shift+P", Command::TogglePreview);
+        }
     }
 }
 

@@ -391,6 +391,34 @@ pub fn create_shortcut(target: &Path, lnk: &Path, working_dir: &Path) -> windows
     }
     Ok(())
 }
+
+/// Reads the stored filesystem target without Resolve (no UI, search, or link repair).
+/// Call on a background thread and check the shortcut's attributes before loading it.
+pub fn shortcut_target(path: &Path) -> windows::core::Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::{
+        Storage::FileSystem::WIN32_FIND_DATAW, System::Com::STGM_READ, UI::Shell::SLGP_RAWPATH,
+    };
+    let _apartment = Apartment::initialize()?;
+    let path = wide_path(path)?;
+    let mut target = vec![0u16; 32_768];
+    // SAFETY: the STA only uses local interfaces and live UTF-16 buffers.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let persist: IPersistFile = link.cast()?;
+        persist.Load(PCWSTR(path.as_ptr()), STGM_READ)?;
+        link.GetPath(
+            &mut target,
+            std::ptr::null_mut::<WIN32_FIND_DATAW>(),
+            SLGP_RAWPATH.0 as u32,
+        )?;
+    }
+    let end = target
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(target.len());
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(&target[..end])))
+}
 pub(crate) fn wide_path(path: &Path) -> windows::core::Result<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
     let path = std::path::absolute(path).map_err(|e| {

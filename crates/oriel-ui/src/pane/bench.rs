@@ -4,7 +4,12 @@ use std::time::{Duration, Instant};
 pub struct Bench {
     frames: usize,
     pub speed: f64,
-    pub cpu: Vec<f64>,
+    samples: FrameSamples,
+    pub started: bool,
+}
+
+pub(crate) struct FrameSamples {
+    cpu: Vec<f64>,
     prepare: Vec<f64>,
     draw: Vec<f64>,
     refresh_samples: Vec<f64>,
@@ -12,7 +17,6 @@ pub struct Bench {
     previous_sample: Sample,
     misses: Vec<Miss>,
     max_layouts_created: usize,
-    pub started: bool,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
@@ -56,6 +60,37 @@ impl Bench {
         Self {
             frames,
             speed,
+            samples: FrameSamples::new(frames),
+            started: false,
+        }
+    }
+    pub fn warmed(&self) -> bool {
+        self.samples.warmed()
+    }
+    pub fn step_dip(&self) -> f32 {
+        let direction = if self.samples.cpu.len() < self.frames / 2 {
+            1.0
+        } else {
+            -1.0
+        };
+        (direction * self.speed * self.samples.refresh_ms() / 1000.0) as f32
+    }
+    pub fn sample(&mut self, sample: Sample, now: Instant) -> Option<Report> {
+        if self.samples.warmed() {
+            self.samples.sample(sample, now);
+            if self.samples.cpu.len() >= self.frames {
+                return Some(self.samples.report());
+            }
+        } else {
+            self.samples.warmup(sample, now);
+        }
+        None
+    }
+}
+
+impl FrameSamples {
+    pub(crate) fn new(frames: usize) -> Self {
+        Self {
             cpu: Vec::with_capacity(frames),
             prepare: Vec::with_capacity(frames),
             draw: Vec::with_capacity(frames),
@@ -64,35 +99,32 @@ impl Bench {
             previous_sample: Sample::default(),
             misses: Vec::new(),
             max_layouts_created: 0,
-            started: false,
         }
     }
-    pub fn warmed(&self) -> bool {
+    pub(crate) fn warmed(&self) -> bool {
         self.refresh_samples.len() == 32
-    }
-    pub fn step_dip(&self) -> f32 {
-        let direction = if self.cpu.len() < self.frames / 2 {
-            1.0
-        } else {
-            -1.0
-        };
-        (direction * self.speed * self.refresh_ms() / 1000.0) as f32
     }
     fn refresh_ms(&self) -> f64 {
         percentile(&self.refresh_samples, 0.5)
     }
-    pub fn sample(&mut self, sample: Sample, now: Instant) -> Option<Report> {
+    pub(crate) fn warmup(&mut self, sample: Sample, now: Instant) {
+        if !self.warmed() {
+            if let Some(previous) = self.previous.replace(now) {
+                self.refresh_samples.push(ms(now.duration_since(previous)));
+            }
+            self.previous_sample = sample;
+        }
+    }
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn reset_interval(&mut self) {
+        self.previous = None;
+    }
+    pub(crate) fn sample(&mut self, sample: Sample, now: Instant) {
         let interval = self
             .previous
             .replace(now)
-            .map(|t| now.duration_since(t).as_secs_f64() * 1000.0);
+            .map(|t| ms(now.duration_since(t)));
         let previous = std::mem::replace(&mut self.previous_sample, sample);
-        if self.refresh_samples.len() < 32 {
-            if let Some(value) = interval {
-                self.refresh_samples.push(value);
-            }
-            return None;
-        }
         let refresh = self.refresh_ms();
         if let Some(interval) = interval {
             if interval > refresh * 1.5 {
@@ -104,14 +136,14 @@ impl Bench {
                 });
             }
         }
-        self.cpu.push(sample.cpu.as_secs_f64() * 1000.0);
-        self.prepare.push(sample.prepare.as_secs_f64() * 1000.0);
-        self.draw.push(sample.draw.as_secs_f64() * 1000.0);
+        self.cpu.push(ms(sample.cpu));
+        self.prepare.push(ms(sample.prepare));
+        self.draw.push(ms(sample.draw));
         self.max_layouts_created = self.max_layouts_created.max(sample.layouts_created);
-        if self.cpu.len() < self.frames {
-            return None;
-        }
-        Some(Report {
+    }
+    pub(crate) fn report(&mut self) -> Report {
+        let refresh = self.refresh_ms();
+        Report {
             frames: self.cpu.len(),
             p50: percentile(&self.cpu, 0.5),
             p99: percentile(&self.cpu, 0.99),
@@ -131,11 +163,15 @@ impl Bench {
             missed_prior_over_refresh: self
                 .misses
                 .iter()
-                .filter(|m| m.previous.cpu.as_secs_f64() * 1000.0 >= refresh)
+                .filter(|m| ms(m.previous.cpu) >= refresh)
                 .count(),
             misses: std::mem::take(&mut self.misses),
-        })
+        }
     }
+}
+
+fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
 }
 #[cfg(test)]
 mod tests {

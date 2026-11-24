@@ -13,6 +13,7 @@ oriel-render.workspace = true
 oriel-fs = { path = "../oriel-fs" }
 oriel-shell = { path = "../oriel-shell" }
 oriel-ops = { path = "../oriel-ops" }
+oriel-preview = { path = "../oriel-preview" }
 
 [dependencies.windows]
 workspace = true

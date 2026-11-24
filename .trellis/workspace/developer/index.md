@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 30
+- **Total Sessions**: 31
 - **Last Active**: 2026-11-24
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1026 | Active |
+| `journal-1.md` | ~1058 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 31 | 2026-11-24 | M6.2 预览面板框架完成（待用户手动检查） | - | `rewrite/v2` |
 | 30 | 2026-11-24 | M6.1 D4 验证完成（PDF/Office 方案） | - | `rewrite/v2` |
 | 29 | 2026-11-23 | M5 收尾：跳过 M5.11，规范写入，任务关闭 | - | `rewrite/v2` |
 | 28 | 2026-11-23 | M5 验收通过（194d53a） | `194d53a` | `rewrite/v2` |

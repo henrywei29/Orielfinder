@@ -11,6 +11,9 @@ pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let shift_down = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
     let input = wheel_input(msg, wp.0, shift_down);
     with_app(|a| {
+        if client_point.is_some_and(|point| a.preview_wheel(point, input)) {
+            return;
+        }
         // The pane under the pointer scrolls (M5.7); it does not become active.
         let target = if a.ui.is_floating() && !a.win.active().menu.is_open() {
             let Some(id) = client_point.and_then(|p| a.pane_at(p.x, p.y)) else {
@@ -164,6 +167,7 @@ pub(super) fn pointer_down(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     let point = screen_point(lp);
     // A second-press notification outside the list keeps default processing.
     let decision = with_app(|a| {
+        a.blur_preview();
         // A press anywhere in a pane (blank area too) activates it (M5.7).
         a.press_activates(point);
         a.with_pane(|p, ctx| {
@@ -222,6 +226,7 @@ pub(super) fn right_up(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         rename::finish(false, false);
     }
     let decision = with_app(|a| {
+        a.blur_preview();
         if !a.ui.is_floating() || a.pane_at(point.x, point.y) != Some(a.win.panes.active_id()) {
             a.press_activates(point);
         }

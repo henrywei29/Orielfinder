@@ -46,8 +46,18 @@ struct Glyphs {
     layouts: Vec<(u16, TextLayout)>,
 }
 /// Header glyphs: copy path, sort fields, view modes.
-const HEADER_GLYPHS: [u16; 10] = [
-    0xE8C8, 0xE8C1, 0xE787, 0xE7C6, 0xE7C3, 0xF0E2, 0xE8EF, 0xE80A, 0xE91B, 0xE80F,
+const HEADER_GLYPHS: [u16; 11] = [
+    0xE8C8,
+    0xE8C1,
+    0xE787,
+    0xE7C6,
+    0xE7C3,
+    0xF0E2,
+    0xE8EF,
+    0xE80A,
+    0xE91B,
+    0xE80F,
+    preview::PREVIEW_GLYPH,
 ];
 const MULTI_HEADER_GLYPHS: [u16; 3] = [0xE700, 0xE70D, 0xE711];
 fn view_glyph(location: Location, mode: crate::views::ViewMode) -> u16 {
@@ -284,6 +294,7 @@ impl App {
         if !self.win.panes.open_classic(right, ratio) {
             return;
         }
+        self.split_preview(left, right, true);
         self.split.transition = true;
         if let Some(pane) = self.win.panes.get_mut(right) {
             pane.visible = true;
@@ -331,6 +342,7 @@ impl App {
         if self.win.panes.close_classic().is_none() {
             return;
         }
+        self.split_preview(left, right, false);
         self.split.transition = true;
         self.apply_split_layout();
         self.on_pane(left, |p, ctx| {
@@ -550,16 +562,28 @@ impl App {
                 header: rect(h.row),
                 column: self.ui.column_rect(slot).map(dip),
                 buttons: [
-                    (rect(h.copy), 0xE8C8, enabled(h.copy)),
+                    (rect(h.copy), 0xE8C8, enabled(h.copy), theme::TEXT),
                     (
                         rect(h.sort),
                         crate::command_bar::sort_field_glyph(state.model.effective_order().column),
                         enabled(h.sort),
+                        theme::TEXT,
                     ),
                     (
                         rect(h.view),
                         view_glyph(state.location, state.views.mode),
                         enabled(h.view),
+                        theme::TEXT,
+                    ),
+                    (
+                        rect(h.preview),
+                        preview::PREVIEW_GLYPH,
+                        enabled(h.preview),
+                        if enabled(h.preview) && state.preview.enabled {
+                            theme::FOCUS
+                        } else {
+                            theme::TEXT_TERTIARY
+                        },
                     ),
                 ],
                 active: id == active,
@@ -673,16 +697,11 @@ impl SplitState {
                 frame.fill([l, b - chrome.px, r, b], theme::BORDER);
             }
             if let Some(glyphs) = &self.glyphs {
-                for (rect, code, enabled) in p.buttons {
+                for (rect, code, enabled, color) in p.buttons {
                     if let (Some(rect), Some((_, layout))) =
                         (rect, glyphs.layouts.iter().find(|(c, _)| *c == code))
                     {
-                        frame.text_layout(
-                            layout,
-                            rect,
-                            theme::TEXT,
-                            if enabled { 1.0 } else { 0.4 },
-                        );
+                        frame.text_layout(layout, rect, color, if enabled { 1.0 } else { 0.4 });
                     }
                 }
             }
@@ -705,7 +724,7 @@ impl SplitState {
 pub(super) struct PaneChrome {
     header: Option<[f32; 4]>,
     column: Option<[f32; 4]>,
-    buttons: [(Option<[f32; 4]>, u16, bool); 3],
+    buttons: [(Option<[f32; 4]>, u16, bool, u32); 4],
     active: bool,
     drop: bool,
 }
@@ -882,6 +901,7 @@ impl App {
         if !self.win.panes.open_classic(right, classic::DEFAULT_RATIO) {
             return;
         }
+        self.split_preview(left, right, true);
         self.split.transition = true;
         self.apply_split_layout();
         self.start_pane(right, Location::Folder, Some(path));

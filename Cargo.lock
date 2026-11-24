@@ -86,6 +86,7 @@ dependencies = [
  "oriel-core",
  "oriel-fs",
  "oriel-ops",
+ "oriel-preview",
  "oriel-render",
  "oriel-shell",
  "windows",

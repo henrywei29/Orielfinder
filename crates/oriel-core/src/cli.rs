@@ -36,6 +36,13 @@ pub struct TestHook {
     pub ops: Vec<String>,
 }
 
+#[cfg(not(feature = "release"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HoldBench {
+    pub steps: usize,
+    pub interval_ms: u32,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Cli {
     pub nav_bench: Vec<PathBuf>,
@@ -63,6 +70,8 @@ pub struct Cli {
     pub scroll_bench: bool,
     pub scroll_frames: Option<usize>,
     pub scroll_speed: Option<f64>,
+    #[cfg(not(feature = "release"))]
+    pub hold_bench: Option<HoldBench>,
     /// `--view <details|list|miller|0..10>`: view for this run only (benchmarks); never persisted.
     pub view: Option<crate::view_mode::ViewMode>,
     #[cfg(not(feature = "release"))]
@@ -103,6 +112,8 @@ impl Cli {
         let mut positional_tail = true;
         let mut new_window = false;
         let mut select: Option<Option<String>> = None;
+        #[cfg(not(feature = "release"))]
+        let (mut hold_folder, mut hold_steps, mut hold_interval) = (None, None, None);
         let mut args = tokens.into_iter().peekable();
         while let Some(arg) = args.next() {
             if arg.to_string_lossy().starts_with('-') && !positional.is_empty() {
@@ -174,6 +185,40 @@ impl Cli {
                         }
                     }
                     cli.test_hook = Some(hook);
+                }
+                #[cfg(not(feature = "release"))]
+                Some(flag @ ("--hold-bench" | "--hold-steps" | "--hold-interval-ms")) => {
+                    let value = args
+                        .next()
+                        .filter(|v| !v.is_empty() && !v.to_string_lossy().starts_with('-'))
+                        .ok_or_else(|| format!("{flag} requires a value"))?;
+                    match flag {
+                        "--hold-bench" => {
+                            if hold_folder.replace(PathBuf::from(value)).is_some() {
+                                return Err("--hold-bench specified twice".into());
+                            }
+                        }
+                        "--hold-steps" => {
+                            hold_steps = Some(
+                                value
+                                    .to_str()
+                                    .and_then(|s| s.parse::<usize>().ok())
+                                    .filter(|&n| n > 0)
+                                    .ok_or("--hold-steps requires a positive integer")?,
+                            );
+                        }
+                        _ => {
+                            hold_interval = Some(
+                                value
+                                    .to_str()
+                                    .and_then(|s| s.parse::<i32>().ok())
+                                    .filter(|&n| n > 0)
+                                    .ok_or(
+                                        "--hold-interval-ms requires an integer in 1..=2147483647",
+                                    )? as u32,
+                            );
+                        }
+                    }
                 }
                 Some(
                     "--out" | "--exit-after-ms" | "--scroll-bench" | "--scroll-frames"
@@ -287,6 +332,32 @@ impl Cli {
         }
         if cli.scroll_bench && !positional.is_empty() {
             return Err("only one folder is accepted".into());
+        }
+        #[cfg(not(feature = "release"))]
+        if let Some(folder) = hold_folder {
+            if cli.out.is_none()
+                || !positional.is_empty()
+                || new_window
+                || select.is_some()
+                || cli.scroll_bench
+                || !cli.nav_bench.is_empty()
+                || cli.thumb_bench_ui.is_some()
+                || cli.exit_after_first_frame
+                || cli.exit_after_ms.is_some()
+                || cli.startup
+                || cli.dev_autostart.is_some()
+                || cli.crash_test.is_some()
+            {
+                return Err("--hold-bench requires --out and its own folder; cannot combine with other benches, launch targets or exit flags".into());
+            }
+            cli.folder = Some(folder);
+            cli.new_instance = true;
+            cli.hold_bench = Some(HoldBench {
+                steps: hold_steps.unwrap_or(300),
+                interval_ms: hold_interval.unwrap_or(33),
+            });
+        } else if hold_steps.is_some() || hold_interval.is_some() {
+            return Err("--hold-steps and --hold-interval-ms require --hold-bench".into());
         }
         // Whole-tail fallback (rule 5): the raw text from the first positional
         // token to the end, valid only while no flag follows that token.

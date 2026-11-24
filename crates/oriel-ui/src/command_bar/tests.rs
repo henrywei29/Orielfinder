@@ -212,7 +212,7 @@ fn wide_bar_right_aligns_both_action_groups() {
 fn narrow_bar_clamps_scroll_and_clips_hits() {
     let rect = [200.0, 40.0, 400.0, 76.0];
     let start = BarLayout::compute(rect, BarMode::FolderOrHome, -1.0, false);
-    assert_eq!((start.scroll, start.max_scroll), (0.0, 270.0));
+    assert_eq!((start.scroll, start.max_scroll), (0.0, 300.0));
     assert_eq!(start.hit(210.0, 44.0), Some(BarHit::DirectMiller));
     assert_eq!(
         start.visible_rect(BarHit::NewFolder),
@@ -398,6 +398,10 @@ fn split_bar_drops_view_and_sort_dropdowns_keeps_the_split_button() {
     assert_eq!(split.rect(BarHit::ViewDropdown), None);
     assert_eq!(split.rect(BarHit::SortDropdown), None);
     assert_eq!(split.rect(BarHit::Split), Some([864.0, 44.0, 892.0, 72.0]));
+    assert_eq!(
+        split.rect(BarHit::Preview),
+        Some([677.0, 44.0, 705.0, 72.0])
+    );
     // Pill: four direct view buttons only; new folder follows it.
     assert_eq!(
         split.pill,
@@ -410,6 +414,7 @@ fn split_bar_drops_view_and_sort_dropdowns_keeps_the_split_button() {
     // The bin has no split button.
     let bin = BarLayout::compute([0.0, 0.0, 900.0, 36.0], BarMode::RecycleBin, 0.0, true);
     assert_eq!(bin.rect(BarHit::Split), None);
+    assert_eq!(bin.rect(BarHit::Preview), None);
     // State: split hides view ▼ / sort ▼ and is lit; the bin cannot split.
     let on = toolbar_state(ToolbarInput {
         split: true,

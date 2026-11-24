@@ -144,6 +144,62 @@ fn scroll_bench_requires_evidence_and_accepts_bounded_frame_count() {
 }
 
 #[test]
+#[cfg(not(feature = "release"))]
+fn hold_bench_has_defaults_and_runs_in_its_own_instance() {
+    let cli = parse(&["--hold-bench", "D:\\folder", "--out", "D:\\out.jsonl"]).unwrap();
+    let hold = cli.hold_bench.unwrap();
+    assert_eq!((hold.steps, hold.interval_ms), (300, 33));
+    assert_eq!(cli.folder, Some(PathBuf::from("D:\\folder")));
+    assert!(cli.new_instance);
+
+    let cli = parse(&[
+        "--hold-steps",
+        "1",
+        "--hold-bench",
+        "D:\\folder",
+        "--out",
+        "D:\\out.jsonl",
+        "--hold-interval-ms",
+        "60",
+        "--view",
+        "list",
+    ])
+    .unwrap();
+    let hold = cli.hold_bench.unwrap();
+    assert_eq!((hold.steps, hold.interval_ms), (1, 60));
+    assert_eq!(cli.view, Some(oriel_core::view_mode::ViewMode::List));
+}
+
+#[test]
+#[cfg(not(feature = "release"))]
+fn hold_bench_requires_evidence_and_exclusive_folder_and_timing_options() {
+    let base = ["--hold-bench", "D:\\folder", "--out", "D:\\out.jsonl"];
+    for suffix in [
+        &["--hold-steps", "0"][..],
+        &["--hold-interval-ms", "0"],
+        &["--hold-interval-ms", "2147483648"],
+        &["--scroll-bench", "D:\\other"],
+        &["--exit-after-first-frame"],
+        &["--exit-after-ms", "5"],
+        &["D:\\other"],
+        &["--select", "D:\\other"],
+    ] {
+        assert!(parse(&[&base[..], suffix].concat()).is_err(), "{suffix:?}");
+    }
+    assert!(parse(&base[..2]).is_err());
+    assert!(parse(&["--hold-steps", "1"]).is_err());
+    assert!(parse(&["--hold-interval-ms", "33"]).is_err());
+}
+
+#[test]
+#[cfg(feature = "release")]
+fn release_rejects_hold_bench_flags() {
+    assert!(parse(&["--hold-bench", "D:\\folder", "--out", "D:\\out.jsonl"]).is_err());
+    assert!(parse(&["--hold-steps", "1"]).is_err());
+    assert!(parse(&["--hold-interval-ms", "33"]).is_err());
+}
+
+#[test]
 fn scroll_speed_is_positive_finite_and_requires_the_benchmark() {
     let cli = parse(&[
         "--scroll-bench",

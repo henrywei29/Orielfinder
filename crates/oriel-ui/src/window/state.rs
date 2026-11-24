@@ -25,12 +25,24 @@ pub(super) fn routed<R>(pane: Option<PaneId>, f: impl FnOnce() -> R) -> R {
 pub(super) struct WindowState {
     pub(super) services: Services,
     pub(super) panes: Workspaces<PaneState>,
+    pub(super) preview_slots: [Option<PaneId>; 2],
+    pub(super) preview_timer: Option<u64>,
+    pub(super) preview_drag: Option<preview::Drag>,
+    pub(super) preview_header_press: Option<PaneId>,
+    #[cfg(not(feature = "release"))]
+    pub(super) preview_wait: bool,
 }
 impl WindowState {
     pub(super) fn new(services: Services, first: PaneState) -> Self {
         Self {
             services,
             panes: Workspaces::single(first),
+            preview_slots: [None; 2],
+            preview_timer: None,
+            preview_drag: None,
+            preview_header_press: None,
+            #[cfg(not(feature = "release"))]
+            preview_wait: false,
         }
     }
     /// The active pane's state (the one accessor for "the current pane").

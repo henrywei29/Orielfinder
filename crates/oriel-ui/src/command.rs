@@ -50,6 +50,7 @@ pub enum Command {
     OpenTerminal,
     /// Ctrl+Shift+E / command-bar split button (05 §ToggleSplitView, M5.7).
     ToggleSplit,
+    TogglePreview,
     /// Classic split pane header (05 §经典分割窗格头部): copy this pane's path,
     /// open its sort / view drop-down.
     PaneCopyPath,

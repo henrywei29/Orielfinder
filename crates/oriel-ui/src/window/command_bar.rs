@@ -151,7 +151,7 @@ impl App {
             }),
             _ => None,
         };
-        let state = toolbar_state(crate::command_bar::ToolbarInput {
+        let mut state = toolbar_state(crate::command_bar::ToolbarInput {
             split,
             multi,
             ..self
@@ -159,6 +159,8 @@ impl App {
                 .active_pane()
                 .toolbar_input(self.command_bar.clip_seq, self.command_bar.clip_has_files)
         });
+        state.preview_enabled &= !self.win.active().log_page.open;
+        state.preview_on = state.preview_enabled && self.win.active().preview.enabled;
         if state == self.command_bar.state {
             return;
         }
@@ -227,6 +229,7 @@ impl App {
         }
     }
     fn focus_bar_target(&mut self, keyboard: bool) {
+        self.blur_preview();
         if self.ui.input.focused != Some(self.ui.content) {
             let dirty = self
                 .ui
@@ -253,6 +256,7 @@ fn name(hit: BarHit) -> &'static str {
         BarHit::Delete => "delete",
         BarHit::SortDropdown => "sort",
         BarHit::Split => "split",
+        BarHit::Preview => "preview",
         BarHit::AddPane => "addpane",
         BarHit::Arrangement => "arrangement",
         BarHit::BinRestore => "restore",
@@ -286,7 +290,7 @@ fn apply(p: &mut Pane<'_>, ctx: &mut PaneContext<'_>, hit: BarHit) {
         BarHit::BinEmpty => p.bin_action(ctx, BinAction::Empty),
         BarHit::BinRefresh => p.bin_action(ctx, BinAction::Refresh),
         // Window-level (App::toggle_split), handled in `activate`.
-        BarHit::Split | BarHit::AddPane => {}
+        BarHit::Split | BarHit::Preview | BarHit::AddPane => {}
         BarHit::ViewDropdown | BarHit::NewDropdown | BarHit::SortDropdown | BarHit::Arrangement => {
         }
     }
@@ -326,6 +330,9 @@ pub(super) fn activate(hwnd: HWND, hit: BarHit, keyboard: bool) {
             a.bar_popup(hit, keyboard)
         } else if hit == BarHit::Split {
             a.toggle_split();
+            None
+        } else if hit == BarHit::Preview {
+            a.toggle_preview(a.win.panes.active_id());
             None
         } else if hit == BarHit::AddPane {
             a.add_multi_pane();

@@ -125,6 +125,12 @@ pub(super) fn edit_focus(mouse: bool) {
 
 pub(super) fn execute(command: Command) {
     use crate::command_bar::BarHit;
+    if matches!(
+        command,
+        Command::FocusPath | Command::FocusContent | Command::Tab(_) | Command::CycleRegion(_)
+    ) {
+        with_app(|a| a.blur_preview());
+    }
     if let Some(hwnd) = with_app(|a| a.tool.map(|_| a.hwnd)).flatten() {
         match command {
             Command::Back => post_close(hwnd),
@@ -158,6 +164,10 @@ pub(super) fn execute(command: Command) {
     }
     // Classic split (M5.7): toggle, F6 / Shift+F6 between panes, pane headers.
     match command {
+        Command::TogglePreview => {
+            with_app(|a| a.toggle_preview(a.win.panes.active_id()));
+            return;
+        }
         Command::ToggleSplit => {
             with_app(|a| a.toggle_split());
             return;
@@ -323,6 +333,10 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
         return true;
     }
     let decision = with_app(|a| {
+        if hwnd == a.hwnd && a.preview_key(chord) {
+            queue_char(a, true);
+            return (true, None);
+        }
         let fullscreen =
             chord.vk == VK_F11.0 && a.ui.command(chord) == Some(Command::ToggleFullscreen);
         let handled = !fullscreen && a.with_pane(|p, ctx| p.browse_key(ctx, chord));
@@ -334,8 +348,12 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     let Some((handled, command)) = decision else {
         return false;
     };
-    if command == Some(Command::ToggleFullscreen) && lp.0 & (1 << 30) != 0 {
-        return true; // One toggle per physical F11 press.
+    if matches!(
+        command,
+        Some(Command::ToggleFullscreen | Command::TogglePreview)
+    ) && lp.0 & (1 << 30) != 0
+    {
+        return true; // One toggle per physical press.
     }
     if let Some(command) = command {
         execute(command);

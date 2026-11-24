@@ -64,6 +64,7 @@ pub enum BarHit {
     SortDropdown,
     /// 05 §ToggleSplitView: classic split on / off (M5.7).
     Split,
+    Preview,
     AddPane,
     Arrangement,
     BinRestore,
@@ -73,7 +74,7 @@ pub enum BarHit {
 }
 
 impl BarHit {
-    pub(crate) const ALL: [Self; 20] = [
+    pub(crate) const ALL: [Self; 21] = [
         Self::DirectMiller,
         Self::DirectDetails,
         Self::DirectList,
@@ -88,6 +89,7 @@ impl BarHit {
         Self::Delete,
         Self::SortDropdown,
         Self::Split,
+        Self::Preview,
         Self::AddPane,
         Self::Arrangement,
         Self::BinRestore,
@@ -140,6 +142,8 @@ pub struct ToolbarState {
     pub bin_refresh: bool,
     /// A split or multi-pane workspace is shown (accent glyph, no bottom border).
     pub split: bool,
+    pub preview_enabled: bool,
+    pub preview_on: bool,
     pub multi: Option<MultiToolbar>,
 }
 
@@ -160,6 +164,7 @@ impl ToolbarState {
             BarHit::Delete => self.delete,
             BarHit::SortDropdown => self.sort_enabled && self.dropdowns(),
             BarHit::Split => self.mode == BarMode::FolderOrHome,
+            BarHit::Preview => self.preview_enabled,
             BarHit::AddPane => self.multi.is_some_and(|m| m.add_enabled),
             BarHit::Arrangement => self.multi.is_some_and(|m| m.arrangement.is_some()),
             BarHit::BinRestore => self.bin_restore,
@@ -204,6 +209,8 @@ pub fn toolbar_state(input: ToolbarInput) -> ToolbarState {
         bin_empty: bin,
         bin_refresh: bin,
         split: input.split,
+        preview_enabled: input.tab_kind == TabKind::Folder && input.multi.is_none(),
+        preview_on: false,
         multi: input.multi.filter(|_| !bin),
     }
 }
@@ -264,7 +271,8 @@ impl BarLayout {
             + if arrange { ARRANGE + 6.0 } else { 0.0 };
         const EDIT: f32 = BTN_SIZE * 5.0 + 2.0 * 4.0;
         let sort = if dropdowns { 9.0 + SORT_BTN_WIDTH } else { 0.0 };
-        let right_w = EDIT + sort + 9.0 + BTN_SIZE;
+        let preview_w = if multi.is_none() { BTN_SIZE + 2.0 } else { 0.0 };
+        let right_w = EDIT + sort + 9.0 + BTN_SIZE + preview_w;
         const BIN: f32 = BTN_SIZE * 4.0 + 2.0 + 9.0 * 2.0;
         let folder = mode == BarMode::FolderOrHome;
         let width = 2.0 * PADDING_X
@@ -316,6 +324,10 @@ impl BarLayout {
             } else {
                 x + left_w + MIN_GAP
             };
+            if multi.is_none() {
+                put(BarHit::Preview, x, BTN_SIZE);
+            }
+            let x = x + preview_w;
             for (i, hit) in [
                 BarHit::Cut,
                 BarHit::Copy,

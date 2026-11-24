@@ -135,6 +135,7 @@ impl Pane<'_> {
         self.stop_watch(ctx, false);
         self.clear_miller_watchers();
         self.drag_cancel_press();
+        self.s.preview.clear();
         self.s.visible = false;
     }
     pub(crate) fn activate_tab_pane(&mut self, ctx: &mut PaneContext<'_>) {
@@ -834,6 +835,8 @@ impl App {
                     hub::test_log_window(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("bar:") {
                     self.command_bar.pending_test = Some(step.to_owned());
+                } else if let Some(step) = step.strip_prefix("preview:") {
+                    self.test_preview_step(step);
                 } else {
                     self.test_tab_step(&step);
                 }

@@ -73,6 +73,7 @@ fn glyph(hit: BarHit) -> (u16, f32, f32) {
         BarHit::SortDropdown | BarHit::AddPane | BarHit::Arrangement => (0, 0.0, 0.0),
         // Segoe "TwoPage" (two columns) for RemixIcon ri-layout-column-fill.
         BarHit::Split => (SPLIT_GLYPH, 28.0, 16.0),
+        BarHit::Preview => (preview::PREVIEW_GLYPH, 28.0, 16.0),
     };
     (code, width, size)
 }
@@ -133,6 +134,7 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
         BarHit::ViewDropdown => (strings.sub(SubKind::View), "Alt+Down"),
         BarHit::NewDropdown => (strings.sub(SubKind::New), "Alt+Shift+N"),
         BarHit::SortDropdown => (strings.sub(SubKind::Sort), "Alt+Shift+S"),
+        BarHit::Preview => (strings.preview_toggle().into(), "Ctrl+Shift+P"),
         BarHit::AddPane => (strings.add_pane().into(), ""),
         BarHit::Arrangement => (strings.arrangement_tooltip().into(), ""),
         BarHit::NewFolder => (strings.cmd(&Cmd::NewFolder), "Ctrl+Shift+N"),
@@ -279,7 +281,8 @@ impl CommandBarState {
             _ => None,
         };
         let active = (highlight.is_some() && highlight == self.state.active_view)
-            || (hit == BarHit::Split && self.state.split);
+            || (hit == BarHit::Split && self.state.split)
+            || (hit == BarHit::Preview && self.state.preview_on);
         let enabled = self.state.enabled(hit);
         let bg = if active && hit != BarHit::Split {
             Some(theme::SELECTION)
@@ -295,6 +298,8 @@ impl CommandBarState {
         }
         let color = if active {
             theme::FOCUS
+        } else if hit == BarHit::Preview {
+            theme::TEXT_TERTIARY
         } else if hit == BarHit::BinEmpty {
             0xC42B1C
         } else {

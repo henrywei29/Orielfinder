@@ -2,6 +2,7 @@
 //! language once at window creation. Full localization is M9.
 mod menu;
 mod ops;
+mod preview;
 mod workspaces;
 pub use ops::{file_size, speed, OpKind};
 pub(crate) use workspaces::WorkspaceNotice;

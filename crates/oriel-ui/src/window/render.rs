@@ -90,6 +90,7 @@ impl App {
         }
         self.dirty = false;
         let frame_started = std::time::Instant::now();
+        self.refresh_preview_inputs();
         // Every visible pane prepares (M5.7 classic split: the inactive pane
         // first, so the active pane's window-level state — status — wins).
         let active_id = self.win.panes.active_id();
@@ -121,6 +122,7 @@ impl App {
             self.prepare_sidebar();
             self.prepare_command_bar();
             self.prepare_split();
+            self.prepare_preview();
         }
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
@@ -238,22 +240,21 @@ impl App {
                         let _ = platform::post(self.hwnd, WM_CREATE_EDIT);
                     }
                 }
+                self.preview_painted();
                 if self.g.is_gpu() && !self.first_gpu_frame {
                     self.first_gpu_frame = true;
                     record(&self.diag, "first_gpu_frame", &[]);
                 }
                 self.finish_lazy_frame(active_id, list_drawable);
-                self.list_frame_finished(
-                    list_drawable,
-                    crate::details::bench::Sample {
-                        cpu: prep_cpu + self.g.submission_cpu,
-                        prepare: prepare_cpu,
-                        draw: self.g.submission_cpu,
-                        layouts_created: self.win.active().views.active().layouts_created(),
-                    },
-                    frame_started,
-                    presented,
-                );
+                let sample = crate::details::bench::Sample {
+                    cpu: prep_cpu + self.g.submission_cpu,
+                    prepare: prepare_cpu,
+                    draw: self.g.submission_cpu,
+                    layouts_created: self.win.active().views.active().layouts_created(),
+                };
+                self.list_frame_finished(list_drawable, sample, frame_started, presented);
+                #[cfg(not(feature = "release"))]
+                self.hold_frame(list_drawable, sample, frame_started);
                 self.tab_frame_finished();
             }
             Err(failure) => {
@@ -270,6 +271,8 @@ impl App {
         }
     }
     pub(super) fn handle_device_error(&mut self, failure: DrawError) {
+        #[cfg(not(feature = "release"))]
+        self.abort_hold_on_render_error();
         let hr = format!("0x{:08X}", failure.error.code().0 as u32);
         let removed = self.g.removed_reason();
         record(
@@ -316,6 +319,8 @@ impl App {
                 invalidate(self.hwnd);
             }
             Err(e) => {
+                #[cfg(not(feature = "release"))]
+                self.abort_hold_on_render_error();
                 error(
                     &self.diag,
                     &format!(

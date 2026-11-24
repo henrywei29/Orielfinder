@@ -138,6 +138,7 @@ impl Pane<'_> {
             let rect = [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32];
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             if self.s.location == special::Location::Folder {
+                let rect = self.preview_list_rect(ctx, rect, scale);
                 let rect = self.filter_layout(ctx.hwnd, rect, scale);
                 let (model, metrics) = (&self.s.model, self.s.metrics);
                 self.s
@@ -226,6 +227,7 @@ impl Pane<'_> {
         self.draw_rename_error(frame);
         self.draw_marquee(frame, frame.dpi_scale());
         self.draw_drop_highlight(frame);
+        self.s.preview.draw(frame, self.s.model.strings);
         if active && bank.multi.is_none() {
             self.w.status.draw(frame);
         }

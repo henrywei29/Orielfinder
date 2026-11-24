@@ -8,6 +8,8 @@
 //! M5.1: wakes of pane-owned workers (+8, +13, +14, +17, +18, +21, +25, +27, +28)
 //! carry the pane id in WPARAM and run on that pane (dropped when it is gone);
 //! shared services sort results by pane (`window::state`).
+//! +61 = preview results, timer 30 = preview debounce/progress (window-wide).
+//! Timers 31/32 = Dev hold benchmark keys/frames (window-wide).
 
 #[cfg(not(feature = "release"))]
 mod autostart_hook;
@@ -25,6 +27,8 @@ mod filter;
 mod forwarding;
 mod fullscreen;
 mod gpu_start;
+#[cfg(not(feature = "release"))]
+mod hold_bench;
 mod host;
 pub mod hub;
 mod jump_list;
@@ -36,6 +40,7 @@ mod multi;
 mod path_display;
 pub(crate) mod platform;
 mod popup;
+pub(crate) mod preview;
 mod recycle;
 pub(crate) mod registry;
 mod rename;
@@ -192,6 +197,8 @@ struct App {
     discard: bool,
     #[cfg(not(feature = "release"))]
     inject_loss: bool,
+    #[cfg(not(feature = "release"))]
+    hold_bench: Option<hold_bench::Run>,
 }
 thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
 // Separate from APP: NC hit tests can arrive while a pane/menu borrows it.
@@ -542,6 +549,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         if let Some(result) = split::message(hwnd, msg, wp, lp) {
             return result;
         }
+        if let Some(result) = preview::message(hwnd, msg, lp) {
+            return result;
+        }
         if msg >= 0xc000 {
             if let Some(reply) = listary_reply(msg) {
                 return reply;
@@ -765,6 +775,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.with_wake(wp, |p, ctx| p.poll_folder(ctx)));
             return LRESULT(0);
         }
+        preview::WM_PREVIEW_READY => {
+            if with_app(|a| a.preview_ready()).is_none() {
+                let _ = platform::post(hwnd, msg);
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == preview::TIMER_PREVIEW => {
+            with_app(|a| a.preview_tick());
+            return LRESULT(0);
+        }
         crate::pane::miller::WM_MILLER => {
             with_app(|a| a.with_wake(wp, |p, ctx| p.poll_miller(ctx)));
             return LRESULT(0);
@@ -825,7 +845,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         #[cfg(not(feature = "release"))]
         WM_TIMER if wp.0 == crate::pane::ops::TIMER_TEST_OPS => {
-            if workspaces::modal_open() {
+            if workspaces::modal_open() || with_app(|a| a.preview_waiting()).unwrap_or(true) {
                 return LRESULT(0);
             }
             with_app(|a| a.with_pane(|p, ctx| p.test_ops_tick(ctx)));
@@ -891,6 +911,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         browse::WM_BENCH => {
+            #[cfg(not(feature = "release"))]
+            if wp.0 == hold_bench::FRAME_WAKE {
+                hold_bench::frame_tick(hwnd);
+                return LRESULT(0);
+            }
             with_app(|a| a.with_pane(|p, ctx| p.bench_tick(ctx)));
             return LRESULT(0);
         }
@@ -1142,6 +1167,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.start_gpu_if_ready());
             return LRESULT(0);
         }
+        #[cfg(not(feature = "release"))]
+        WM_TIMER if wp.0 == hold_bench::TIMER_KEYS => {
+            hold_bench::key_tick(hwnd);
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
+        WM_TIMER if wp.0 == hold_bench::TIMER_FRAMES => {
+            with_app(|a| {
+                a.dirty |= a
+                    .hold_bench
+                    .as_ref()
+                    .is_some_and(hold_bench::Run::driving_frames);
+            });
+            return LRESULT(0);
+        }
         WM_CLOSE => {
             rename::cancel();
             if let Some((no, allow_tray)) = with_app(|a| {
@@ -1164,6 +1204,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if !a.closing {
                     record(&a.diag, "close_requested", &[]);
                     a.closing = true;
+                    a.win.services.preview.abandon();
                 }
             });
             if !with_app(|a| a.win.services.thumb_bench.is_some() || a.discard).unwrap_or(false) {
@@ -1179,6 +1220,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_DESTROY => {
             with_app(|a| {
                 a.closing = true;
+                a.win.services.preview.abandon();
                 a.sidebar.close(&a.window_slot);
                 hub::closed(a.no);
                 if let Some(kind) = a.tool {

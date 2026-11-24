@@ -1024,3 +1024,35 @@ M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能�
 ### Next Steps
 
 - 用户批准后提交 M6 Trellis 文件，再开 M6.2 预览面板框架
+
+
+## Session 31: M6.2 预览面板框架完成（待用户手动检查）
+<!-- trellis-session: v=2 fp=41f811de3204d814 -->
+
+**Date**: 2026-11-24
+**Task**: M6.2 预览面板框架完成（待用户手动检查）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.2（Codex 3 轮写码）：oriel-preview 纯逻辑（类型表/嗅探/门控/格式化/可见性/分屏/宽度/防抖）、每窗口预览工作线程（不 join）、每窗格预览列（2 px 分隔条、最小 320、记住最后非零宽度）、Ctrl+Shift+P/命令栏/窗格头按钮、分屏进出规则、Miller 收起、回收站/主页/多窗格不预览、元数据表可复制。主区 check.ps1 两遍 773/0/1、0 警告。性能 vs f48051e：冷启动 +2–4 ms（≤150）、工作集 +0.15 MB、开关 2.5–3.8 ms、选中→显示 4.6–15.6 ms、按住↓ p99 ≤2.01 ms 且中间项 0 次请求；关闭→退出带请求在途中位 124–136 ms，一次 303 ms 离群记为风险。
+
+### Main Changes
+
+- crates/oriel-preview, crates/oriel-ui (window/preview*, command bar, split, tabs, strings), crates/oriel-shell/src/fileops.rs (.lnk 目标), crates/oriel-core/src/cli.rs (--hold-bench), tools/perf/hold.ps1, Cargo.lock
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] check.ps1 x2 绿 773/0/1，0 警告（D:/codex/m6-hub/check62-*.log）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户按 D:/codex/m6-manual62/手动检查步骤.md 检查，批准后提交，再开 M6.3
