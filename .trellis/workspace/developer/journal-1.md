@@ -992,3 +992,35 @@ M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能�
 
 - M6（开发规划已标为可以开工）
 - 遗留：退出耗时风险、+8 ms、6 个未分配清单项
+
+
+## Session 30: M6.1 D4 验证完成（PDF/Office 方案）
+<!-- trellis-session: v=2 fp=ae47c368a00aae3b -->
+
+**Date**: 2026-11-24
+**Task**: M6.1 D4 验证完成（PDF/Office 方案）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.1（Codex 写原型 7 轮，Claude 桌面实测）：WebView2+pdf.js 冷 957 ms/+360 MB；Windows.Data.Pdf 104/13 ms 无文字层；系统预览处理程序慢且不可控；Office COM 首次 2-5 s、热实例 0.2-0.35 s；PDFium 进程内 22/5 ms，独立宿主进程预启动后 12.8/5.1 ms、宿主 13.6 MB、Low-IL 可用、崩溃可重启。用户定 D4：PDFium（独立宿主进程）+ 原生 D2D 阅读器，Office COM 热实例 → PDF，OCR 用 Windows.Media.Ocr，不用 WebView2/lopdf/预览处理程序。无正式代码。PRD 已写入 D4 与 M6.6–M6.9 调整，m6.2-brief.md 已写。
+
+### Main Changes
+
+- .trellis/tasks/11-23-m6-preview/{prd.md,m6.1-notes.md,m6.2-brief.md,handoff.md,task.json}
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 无（原型步骤，未跑 check.ps1）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户批准后提交 M6 Trellis 文件，再开 M6.2 预览面板框架

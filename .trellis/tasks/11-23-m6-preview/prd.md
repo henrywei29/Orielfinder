@@ -1,0 +1,172 @@
+# M6 — Preview pane and Quick Look
+
+## Goal
+
+On top of M5 (`f48051e`): the per-pane preview panel (incl. the M5-deferred "split preview" items), preview type
+detection, every preview type of chapter 08 (image, text + syntax highlighting, Markdown / CSV, PDF, Office, media,
+hex, font, archive list, folder info), the Space Quick Look window, PDF annotation / redaction / export, OCR text
+layer — implemented according to the **D4** decision (PDF / Office approach), which the first step settles by a small
+spike. Plus every item M3 / M5 deferred to M6.
+
+Sources of truth: `docs/development-plan.md` §2 D4, §3 M6, §4.2, §4.3 M6, §4.4; `docs/rewrite-architecture.md`
+ADR-012; `docs/spec/08-preview.md` (whole chapter, 40-item checklist, 22 known issues), `05-workspaces.md` (split
+preview), `02-window-shell.md` (preview toggle in the command bar / pane headers); `90-checklist.md` §08;
+`91-known-issues.md` §08 (+ §05 #5, #11, #14); `.trellis/spec/rust/` (esp. `windows-and-workspaces.md`,
+`threading.md`, `unsafe-and-com.md`, `identity-and-data.md`), `.trellis/spec/project/rewrite-target-architecture.md`.
+Carried items: `.trellis/tasks/11-17-m5-workspaces/m5-checklist.md` (split preview ×4, preview buttons, panel width,
+split open / close preview rules), `.trellis/tasks/11-12-m3-views/m3-checklist.md` (Space → Quick Look, Space as
+type-ahead when Quick Look is off, settings / log mode hides the preview). Legacy reference (read-only):
+`legacy/v1/src/OrielFolder/OrielFolder/{Services/PreviewService.cs, ViewModels/PreviewPanelViewModel.cs,
+ViewModels/QuickLookViewModel.cs, Views/QuickLookWindow.xaml.cs, Views/DocumentPreviewView*.cs,
+Services/OfficeDocumentPreviewService.cs, Services/PreviewAnnotationExportService.cs, Services/OcrService.cs,
+Assets/PdfViewer/}`, `legacy/v1/src/OrielFolder/OrielFolder.DocumentPreview.Worker/Program.cs`.
+
+## Budgets (exit criteria)
+
+| Metric | Target |
+|---|---|
+| Cold start → list, close → exit (code 0), first-frame working set | unchanged (≤ 150 ms, ≤ 200 ms, ≤ 150 MB) **with the preview panel on** (`DefaultPreviewEnabled` = true is the default): the panel paints its empty / placeholder state in the first frame; no preview load, no WebView2, no Media Foundation before the first frame |
+| Panel toggle (Ctrl+Shift+P / button) | next frame shows / hides the panel (≤ 16 ms); never a stall of the list |
+| Selection → preview painted (after the 200 ms debounce, warm file) | text / hex / font / folder / archive list ≤ 50 ms; image fitting the panel ≤ 100 ms (≤ 250 ms for a 24 MP JPEG) |
+| Holding ↓ through a 5k folder with the panel on | scroll / frame p99 ≤ 4 ms unchanged; intermediate items never load (debounce + cancel) |
+| Quick Look (Space → window visible with content, warm image / text) | ≤ 150 ms; ← / → switch ≤ 100 ms (no debounce) |
+| PDF first page visible (PDFium host pre-spawned) | panel ≤ 50 ms, Quick Look 1600 px ≤ 80 ms, page change ≤ 30 ms (M6.1: 12.8 / 32 / 5 ms); UI stall ≤ 16 ms; host spawned only after the first frame |
+| Office → first page | first conversion ≤ 6 s with 5-step progress; later documents with the warm instance ≤ 0.6 s; Office never started before an Office file is selected |
+| Working set | panel with native types ≤ +30 MB over the same folder without panel; out-of-process engines (WebView2, Office, prevhost) reported separately |
+| Close → exit with panel + Quick Look + document viewer open | ≤ 200 ms (workers / engines signalled and abandoned, never joined — M5 exit-rule) |
+| Window drag, scroll, nav budgets | unchanged (§4.2) |
+
+## D4 — decided (user, 2026-11-24, in the M6.1 child: "就跟着你说的来吧"; evidence `m6.1-notes.md`)
+
+- **PDF — PDFium for everything** (panel, Quick Look, text selection, annotations, export / flatten, redaction):
+  `pdfium.dll` chromium/8138 (bblanchon/pdfium-binaries, BSD-3 + bundled third-party licences, 7.8 MB, sha256
+  verified in M6.1, kept at `D:\codex\m6-d4-pdfium\`), Rust binding `pdfium-render` 0.9.5 (`default-features = false`,
+  feature `pdfium_8125`, DLL loaded from an explicit absolute path). Hosted in a **separate long-lived host process**
+  (new bin crate, like `oriel-thumbhost`): pre-spawned **after the first frame**, owns PDFium on one thread, PDF bytes
+  in a read-only shared section (the host never opens user files), BGRA pixels into a shared section, named pipe with
+  length-prefixed messages, `KILL_ON_JOB_CLOSE` Job object, Low integrity, crash → detect via the process handle +
+  respawn, quit by event (never joined). Measured: page 1 at panel width 12.8 ms first / 5.1 ms warm, 1600 px 32 / 13
+  ms, host 13.6 MB idle, UI stall < 8 ms, close → exit unchanged. In-process on a dedicated thread only as fallback.
+- **Reader UI drawn natively in D2D** (zoom, page nav, thumbnails, selection from PDFium char boxes, annotation tools);
+  the legacy pdf.js viewer is not ported. **No WebView2, no lopdf, no system preview handlers, no hayro.**
+- **Office**: COM worker process → PDF (legacy rules: private copy, private proven-ours instance, macros off, never
+  attach to / quit / kill a user's Office; `IMessageFilter` + PowerPoint ownership busy-retry from M6.1), keeping one
+  **warm** proven-ours Office instance after the first conversion (next documents 0.2–0.35 s; first 2–5 s with the
+  5-step progress), idle-timeout Quit under the ownership checks; then PDFium. Whether to keep the strict "refuse if
+  that Office app is already running" guard is decided in M6.7.
+- **OCR**: `Windows.Media.Ocr` (user-profile language; zh-Hans-CN + en-GB here, ~0.4 s / page) only for pages where
+  PDFium finds no text, and for images.
+- To record in dev plan §2 D4 + ADR-012 via the M6.10 staging (main checkout is read-only).
+- Shipping `pdfium.dll` + licences: where it lives in the repo / build output (vendored binary vs. fetched by a
+  script with a pinned hash) is decided in the M6.6 brief with the user.
+
+## Decisions for M6 (hub, 2026-11-23 — proposals, confirmed or changed by the user at the go)
+
+1. **D4 first (M6.1, spike only, no product code).** — done; see "D4 — decided" above. A throwaway prototype under `oriel-v2\build\m6-d4-spike\`
+   (git-ignored) measures, inside a plain Win32 + D2D window like ours: (A) WebView2 hosted in a child HWND with the
+   legacy pdf.js viewer (copied from `legacy/v1/.../Assets/PdfViewer`, Apache-2.0); (B) `Windows.Data.Pdf` rendering
+   pages into D2D bitmaps; (C) system preview handlers (`IPreviewHandler`: Office previewers, the Edge PDF handler)
+   hosted in a child HWND; (D) Office → PDF through COM in a separate worker process (legacy approach, Office is
+   installed on this machine). Output: a comparison table (first paint cold / warm, UI-thread blocking, memory incl.
+   child processes, close / exit cost, focus / keyboard, dark theme, text selection, crash isolation, new
+   dependencies, licence, size) and a recommendation per need (panel PDF, Quick Look PDF, Office, annotation +
+   export, OCR layer). **The user decides D4**; M6.6–M6.9 are re-briefed from that decision.
+2. **Native first.** Everything that is not a document (image, text, highlighting, Markdown, CSV, hex, font, archive
+   list, folder info, metadata, media controls) is drawn with our D2D / DirectWrite renderer — no WebView2 for them.
+   Markdown is rendered natively (fixes 08 #13: no remote loads, no link navigation, no `javascript:`).
+3. **Where the code lives.** Pure logic in `oriel-preview` (type table + sniffing, encoding detection, highlighting
+   tokenizer — linear time, no backtracking regex, so the 800 ms probe of legacy is unnecessary —, hex formatting,
+   font `name` table, ZIP central-directory listing, Markdown → blocks, CSV parse, size / date formatting, middle
+   ellipsis, sibling-list / navigation rules, Quick Look geometry, annotation validation). Win32 / COM / WinRT
+   (WIC, DirectWrite font loading, Media Foundation, BCrypt SHA-256, OCR, PDF, WebView2, preview handlers) in
+   `oriel-render` / `oriel-shell` / `oriel-ui::window` per `crate-boundaries.md`. New third-party crates only with
+   the user's approval (D4 will name candidates such as `webview2-com`).
+4. **Threading.** One preview worker per window (generation-tagged requests, cancel on newer selection, results
+   carry `PaneId` + generation and are dropped when stale — the M5.1 rule). No file I/O on the UI thread, including
+   sniffing (legacy sniffed synchronously, 08 §3.3). Network / UNC / optical / cloud-placeholder / symlink paths are
+   never sniffed; cloud placeholders only show cached thumbnails / media (never trigger a download).
+5. **Panel model (M5 decision 18 carried).** Per pane in single and classic dual pane: preview column on the pane's
+   right, 2 px splitter, width `max(320, saved)`; Ctrl+Shift+P and the command-bar button act on the active pane, the
+   pane-header button acts on its pane; start state = `DefaultPreviewEnabled` (default true); entering the split
+   closes both, leaving it restores the left to the default and closes the right; Miller collapses the column while
+   no file is selected (state unchanged); Details / List / Icon preview the current folder when nothing is selected
+   (subject to `PreviewShowFolderInfo`, default false); inert in the Recycle Bin, Home and settings / log modes.
+   **Multi-pane: no preview** (legacy 05 #11; unchanged unless the user asks). Width is saved as the last non-zero
+   width (fixes 91 §05 #14 / 08 width loss), not "the column at close".
+6. **Settings read now, UI in M9**: `DefaultPreviewEnabled`, `EnableQuickLook`, `PreviewShowFolderInfo`,
+   `PreviewZoomModifier`, `ShowHexPreview`, `ShowFileHash`, `PreviewLabelPresetsJson`, `PreviewToolbarOrderJson`,
+   panel widths — all in the M5 settings store (`settings.json`, merge-on-save). Command-palette toggles → M7.
+7. **Quick Look** is a top-level window per main window, created on that window's UI thread (shares its services,
+   no cross-thread selection sync), custom 32 px caption with close only (M5 frame code; Snap Layouts irrelevant),
+   80 % of the main window, min 500 × 400, centred, shown in Alt+Tab, not topmost, Mica where the main window uses it.
+   Space toggles (Space is type-ahead when `EnableQuickLook` is off), Esc in either window closes it, ← / → (and ↑ / ↓
+   for non-scrolling content) walk the view's visible order and sync the main selection both ways, Delete /
+   Shift+Delete go through the M4 operation pipeline (undo-able, confirm per settings). Actions per 08 §9.5
+   (extract → M8; "open terminal" uses the M4 / M5 terminal command if present, else hidden). Rotation save is lossless
+   where possible (JPEG: EXIF orientation; PNG / BMP / TIFF / GIF re-encoded losslessly); formats without a matching
+   encoder hide "save" (fixes 08 #10), failures show a toast; the refresh targets the rotated file (fixes 08 #11).
+   `.lnk` handled like the panel (fixes 08 #7).
+8. **Caches and outputs (Dev identity).** Preview snapshots under `<root>\preview-cache-v2\{GUID}` where `<root>` =
+   `D:\codex\OrielFolderDev` when `D:\codex` exists, else `%LOCALAPPDATA%\<data_dir_name>` — a **new folder name** so
+   the legacy Dev `preview-cache` (which exists in `D:\codex\OrielFolderDev`) is never read, written or cleaned.
+   Each request deletes only its own GUID folder (legacy safety rules: direct child, valid GUID, no reparse points,
+   only known file names); a startup sweep after the first frame removes only stale valid-GUID folders of
+   `preview-cache-v2` (fixes 08 #20). Annotation exports go to `marked-files` beside it, never overwritten.
+   Release paths go into the identity table (both `DEV` and `RELEASE`).
+9. **Moved out of M6** (recorded in the checklist): preview of entries inside archives and the archive formats other
+   than ZIP → M8 (archive engine); Git "last commit" block → M8 (Git integration, `ShowGitIntegration`); settings UI
+   and localization of preview strings → M9 (strings go through `strings.rs` now, zh / en); command palette → M7.
+10. **Known issues to fix while porting** (only where it is free or the spec marks it as a bug): 08 #4 (Space / Esc in
+    the panel's viewer do nothing → hand them to the list), #5 (enabled state written but not read → do not write
+    dead keys), #6 / #7 (Quick Look uses resolved paths), #9 (folder count follows "show hidden"), #10 / #11
+    (rotation), #13 (Markdown sandbox → native), #14 (theme change re-colours highlighting / Markdown), #19 (font
+    preview loads the file privately via DirectWrite, `.ttc` faces), #20 (cache sweep), #21 (cloud gate on the
+    resolved target), #22 (Quick Look archive "more" line). #2 / #3 (annotations not persisted, no preset editor) and
+    #12 (animated GIF) stay as in legacy unless the user asks.
+
+## Steps (one writer at a time in `D:\project\Orielfolder\oriel-v2`; each step = its own child session; **all code by Codex**)
+
+| Step | Scope | Depends on |
+|---|---|---|
+| M6.1 | **D4 spike** (decision 1): prototype in `build\m6-d4-spike\`, measurements on the normal desktop, comparison + recommendation; no product code. User decides D4 | M5 |
+| M6.2 | **Panel framework** (decisions 4, 5, 6): per-pane preview column + splitter + width save, toggles (Ctrl+Shift+P, command-bar button, pane-header button), split open / close rules, Miller collapse, Recycle Bin / Home / log inert, preview worker with debounce 200 ms + cancel + generations, type detection table + sniffing + gates (`.lnk`, cloud, network, hex setting), panel layout (icon + name, type area, metadata table — type / size / created / modified / resolution / duration / artist / album, empty rows hidden, values selectable / copyable), empty state, Generic fallback, folder info (`PreviewShowFolderInfo`, honours "show hidden") | M6.1 (no D4 dependency; ordering only) |
+| M6.3 | **Native renderers**: image (WIC on the worker, EXIF orientation, fit, 0.25–8 zoom, − / 100 % / +, modifier + wheel per `PreviewZoomModifier`, middle-drag pan), text (UTF-8 / system ANSI detection, ≤ 30000 chars + truncation note, read while another process writes), syntax highlighting (08 §4.2 map, light / dark, first 10000 chars), hex (`ShowHexPreview`, 512 bytes), font (private load, samples), archive list (ZIP central directory; other formats per legacy message), SHA-256 (`ShowFileHash`, > 100 MB text, copy ✓ 1.5 s) | M6.2 |
+| M6.4 | **Media**: Media Foundation playback in the panel (centre play button, bottom bar pause / progress / time, stop on any selection change / panel close), metadata (duration, bitrate, resolution, artist, album) via the property system; Quick Look variant with transport controls | M6.3 |
+| M6.5 | **Quick Look window** (decision 7): window, open / close, geometry, title ellipsis, info-card vs content mode, sibling list + navigation + selection sync, nav buttons, `n / total`, delete, actions, folder async size, native Markdown + CSV (200 rows), rotation + save, theme sync; document types show the panel's placeholder until M6.6 | M6.3 (M6.4 for media) |
+| M6.6 | **PDF viewer (PDFium host process + native reader)**: new host bin crate (pipe protocol, shared sections, Job object, Low-IL, pre-spawn after first frame, crash respawn, signal-and-abandon at exit), `pdfium.dll` shipping, private snapshot + preview-cache-v2 + cleanup + sweep (decision 8), native D2D reader: page nav, thumbnails, zoom 0.1–400 % / fit width / 1:1, modifier + wheel, pan, text selection + copy from char boxes, panel + Quick Look, ← / → / Space / Esc, theme | M6.5, D4 |
+| M6.7 | **Office preview** (COM worker → PDF → PDFium): doc / docx / xls / xlsx / ppt / pptx, OOXML external-link check, private copy only, 100 MB limit, 5-step progress texts, 45 s timeout, one conversion at a time, warm proven-ours instance + idle Quit, in-process reuse (≤ 4 idle), failure texts | M6.6 |
+| M6.8 | **Annotation, redaction, export** (PDFium edit / save / flatten; native D2D tools): 10 tools, 5 presets + custom colour, width 1–24, per-tool opacity, undo, label presets dropdown, toolbar group reorder (`PreviewToolbarOrderJson`), export PDF to `marked-files` (`{name}_标记.pdf`, `(2)`…, never overwrite, masked pages rasterized to image pages), copy image with annotations + rotation; masked text not selectable; images annotated in the same native viewer | M6.6 |
+| M6.9 | **OCR**: `Windows.Media.Ocr` (user-profile language, Chinese first), auto for PDF pages without PDFium text and for images, current page only, transparent selectable layer, masked words skipped, "no OCR language" message | M6.6 (M6.8 for masking) |
+| M6.10 | **Acceptance**: `check.ps1` ×2, Dev build, paired perf vs `f48051e` (startup with panel on, toggle, selection → preview per type, held-↓ scroll, Quick Look open / switch, PDF / Office first paint, memory, close → exit with everything open), `m6-checklist.md` (08 ×40 + carried M3 / M5 items + moved items), §4.3 M6 manual list, §4.4 regression baseline, dev-plan staging under `D:\codex\m6-plan-staging\` with a hash-checked install script for the user | all |
+
+Each step: `m6.N-brief.md` (hub) → child session (`start_session` user_asked, fresh, no worktree, title
+"M6.N <简短中文名>") → Codex writes all code (`/codex:rescue`) → child reviews on Codex's report → `tools/check.ps1`
+twice (0 warnings) → Dev build into `build\m6N-target` → real-app smoke with isolated `LOCALAPPDATA` + private
+`ORIEL_INSTANCE_SCOPE`, Dev hooks / posted messages only, PrintWindow screenshots → perf on the normal desktop →
+`m6.N-notes.md` + `D:\codex\m6-manualN\demo.cmd` + Chinese manual steps → hub: `check.ps1` ×2, Trellis sync
+(`task.json`, `add_session.py`, `handoff.md`), Chinese report to the user → commit only after the user's explicit
+approval.
+
+## Safety
+
+- Codex writes all code; Claude plans / briefs / accepts; Claude writes only when Codex's quota is exhausted (say so).
+- Temp / test files only under `D:\codex\m6-*` or `oriel-v2\build\`; `D:\project\09` and
+  `D:\project\Orielfolder\测试文件夹` read-only; isolated `LOCALAPPDATA` for automated runs; never the legacy
+  `action_log.json`, `ThumbCache\`, `Logs\Span_Debug_*`, nor the legacy `D:\codex\OrielFolderDev\preview-cache`.
+- Office automation: only private instances on private copies (legacy rules: never kill / quit a user's Office, never
+  open the original file, macros disabled); WebView2 / preview handlers: no network, no navigation outside our
+  virtual hosts, no downloads, no permissions.
+- Real Recycle Bin only for our own items, never emptied. Dev identity only; no file associations, no HKLM.
+- Never move the user's cursor, no real input; PrintWindow of our own windows only.
+- Main checkout `D:\project\Orielfolder\Orielfolder` read-only: doc changes go to `D:\codex\<name>-staging\` with a
+  hash-checked install script the user runs. Never stage `crates/oriel-shell/tests/thumbs.rs` (line endings only).
+
+## Acceptance
+
+- [ ] D4 decided by the user and recorded (dev plan §2, ADR-012) — M6.1.
+- [ ] Budgets above (paired vs `f48051e`, same settings, normal desktop token).
+- [ ] `tools/check.ps1` green twice, 0 warnings.
+- [ ] Manual §4.3 M6: every preview type; Space opens / closes Quick Look; PDF annotation and export; Office files
+      (Office installed); panel toggle never stalls the main window.
+- [ ] Regression baseline §4.4 1–10; M2–M5 behaviour unchanged.
+- [ ] 08 ×40 recorded done / moved / n/a in `m6-checklist.md`, plus every carried M3 / M5 item.
