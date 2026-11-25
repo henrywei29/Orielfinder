@@ -43,6 +43,7 @@ pub(crate) struct Request {
     pub icon_size: IconSize,
     /// Type-area box in device pixels for the first (fit-size) image decode.
     pub image_box: [u32; 2],
+    pub pdf_dpi: f32,
     pub strings: &'static crate::strings::Strings,
     pub cancel: Arc<AtomicBool>,
     pub started: Instant,
@@ -177,6 +178,15 @@ impl Worker {
                             if cancelled() {
                                 return false;
                             }
+                            let wake = match &update {
+                                Update::Loaded(result)
+                                    if matches!(result.payload, Payload::Pdf(_)) =>
+                                {
+                                    super::pdf::WM_PDF_READY
+                                }
+                                Update::PdfDrawing => super::pdf::WM_PDF_READY,
+                                _ => WM_PREVIEW_READY,
+                            };
                             if result
                                 .send(WorkerMessage {
                                     pane: request.pane,
@@ -191,12 +201,14 @@ impl Worker {
                             let raw = live_window.load(Ordering::Acquire);
                             if raw != 0 && !stopping.load(Ordering::Acquire) {
                                 // A closing HWND no longer needs worker results.
-                                let _ = platform::post(HWND(raw as *mut _), WM_PREVIEW_READY);
+                                let _ = platform::post(HWND(raw as *mut _), wake);
                             }
                             true
                         };
                         let Some((mut loaded, pending_media)) =
-                            load(&request, &cancelled, shell.as_mut())
+                            load(&request, &cancelled, shell.as_mut(), &live_window, || {
+                                send(Update::PdfDrawing);
+                            })
                         else {
                             continue;
                         };
@@ -281,6 +293,8 @@ fn load(
     request: &Request,
     cancelled: &impl Fn() -> bool,
     mut shell: Option<&mut PreviewShell>,
+    window: &Arc<std::sync::atomic::AtomicIsize>,
+    drawing: impl FnOnce(),
 ) -> Option<(PreviewResult, Option<MediaProperties>)> {
     if cancelled() {
         return None;
@@ -363,7 +377,11 @@ fn load(
     }
     let size = metadata.as_ref().map(MetadataExt::file_size);
     let mut pending_media = None;
-    let payload = if detected == PreviewType::Media {
+    let payload = if facts.effective(detected) == PreviewType::Pdf {
+        Payload::Pdf(Some(Box::new(super::pdf::load(
+            request, &path, window, cancelled, drawing,
+        ))))
+    } else if detected == PreviewType::Media {
         let (media, pending) = super::load_media(
             &path,
             facts,

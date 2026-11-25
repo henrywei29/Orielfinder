@@ -85,6 +85,7 @@ impl State {
             return CARD;
         };
         match self.result.as_ref().map(|r| &r.payload) {
+            Some(Payload::Pdf(_)) => self.available_height(rect).max(84.0),
             Some(Payload::Image(_)) => self.image_card_height(self.available_height(rect)),
             Some(Payload::Media(media)) => self.player.as_ref().map_or(CARD, |player| {
                 player.card_height(media, rect[2] - rect[0] - 2.0 * PAD, self.scale())
@@ -565,14 +566,18 @@ impl State {
             }
         } else {
             if visual_changed {
-                layouts.name = shape(
-                    strings.preview_empty(),
-                    inner,
-                    24.0 * s,
-                    TextStyle::Message,
-                    12.0,
-                    s,
-                );
+                let drawing;
+                let name = if pdf::loading(self.target.as_ref()) {
+                    if self.pdf_drawing {
+                        drawing = strings.pdf_drawing(1);
+                        &drawing
+                    } else {
+                        strings.pdf_loading()
+                    }
+                } else {
+                    strings.preview_empty()
+                };
+                layouts.name = shape(name, inner, 24.0 * s, TextStyle::Message, 12.0, s);
                 layouts.icon = shape(
                     "\u{e8a5}",
                     42.0 * s,
@@ -776,6 +781,12 @@ impl State {
             return;
         }
         match payload {
+            Payload::Pdf(_) => {
+                if let Some(reader) = &self.pdf {
+                    reader.draw(frame, pdf::Palette::panel(self.dark));
+                }
+                return;
+            }
             Payload::Image(_) => return self.draw_image(frame, rect),
             Payload::Font(_) if self.font.is_some() => return self.draw_font(frame, rect),
             Payload::Media(media) => {
@@ -915,6 +926,15 @@ impl App {
             return false;
         }
         if !chord.alt && !chord.shift {
+            let p = &mut self.win.active_mut().preview;
+            if !chord.ctrl && p.focused_card == Some(ScrollArea::Type) {
+                let stamp = p.start_input(&self.diag, InputKind::Key);
+                if p.pdf.as_mut().is_some_and(|reader| reader.key(chord.vk)) {
+                    p.queue_input(stamp);
+                    changed(self, true);
+                    return true;
+                }
+            }
             if let Some((axis, action, panel_only)) = key_scroll(chord.vk, chord.ctrl) {
                 let p = &mut self.win.active_mut().preview;
                 let stamp = p.start_input(&self.diag, InputKind::Key);
@@ -1004,6 +1024,29 @@ impl App {
         // SAFETY: plain key-state queries on this UI thread.
         let modifiers =
             unsafe { [VK_CONTROL, VK_MENU, VK_SHIFT].map(|key| GetKeyState(i32::from(key.0)) < 0) };
+        if let Some(pane) = self.win.panes.get_mut(id) {
+            let p = &mut pane.preview;
+            let stamp = p.start_input(&self.diag, InputKind::Scroll);
+            if let Some(reader) = p.pdf.as_mut().filter(|reader| reader.contains(point)) {
+                if !input.tilt
+                    && oriel_preview::zoom::zoom_modifier(
+                        p.zoom_modifier,
+                        modifiers[0],
+                        modifiers[1],
+                        modifiers[2],
+                    )
+                {
+                    reader.zoom(pdf::Zoom::Wheel(f32::from(input.delta) / 120.), Some(point));
+                } else if input.horizontal {
+                    reader.pan([-f32::from(input.delta) * 0.5, 0.]);
+                } else {
+                    reader.pan([0., -f32::from(input.delta) * 0.5]);
+                }
+                p.queue_input(stamp);
+                changed(self, true);
+                return true;
+            }
+        }
         // Shift can also be configured as the image zoom modifier. In that case
         // a vertical wheel with that modifier still zooms; a native tilt never does.
         if (!input.horizontal || (modifiers[2] && !input.tilt))
@@ -1260,6 +1303,21 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     return Some(false);
                 }
                 let preview = &pane.preview;
+                if let Some(control) = preview
+                    .pdf
+                    .as_ref()
+                    .and_then(|reader| reader.control_at(dip))
+                {
+                    a.focus_preview(id, None);
+                    let p = &mut a.win.active_mut().preview;
+                    let stamp = p.start_input(&a.diag, InputKind::Drag);
+                    p.focused_card = Some(ScrollArea::Type);
+                    if let Some(reader) = &mut p.pdf {
+                        reader.control(control);
+                    }
+                    p.queue_input(stamp);
+                    return Some(false);
+                }
                 if let Some((area, bar)) = preview.scroll_bar_at(dip) {
                     let i = usize::from(!bar.horizontal);
                     let grab = if inside(bar.thumb, dip) {
@@ -1340,7 +1398,14 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             let panning = with_app(|a| {
                 let (id, dip, grip) = a.preview_hit(point)?;
                 let pane = a.win.panes.get(id)?;
-                (!grip && pane.preview.in_image(dip)).then(|| {
+                (!grip
+                    && (pane.preview.in_image(dip)
+                        || pane
+                            .preview
+                            .pdf
+                            .as_ref()
+                            .is_some_and(|reader| reader.contains(dip))))
+                .then(|| {
                     a.win.preview_pan = Some((id, dip));
                 })
             })
@@ -1375,6 +1440,16 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                 let point = screen_point(lp);
                 let dip = [point.x as f32 / scale, point.y as f32 / scale];
                 a.win.preview_pan = Some((id, dip));
+                if let Some(pane) = a.win.panes.get_mut(id) {
+                    let p = &mut pane.preview;
+                    let stamp = p.start_input(&a.diag, InputKind::Drag);
+                    if let Some(reader) = &mut p.pdf {
+                        reader.pan([last[0] - dip[0], last[1] - dip[1]]);
+                        p.queue_input(stamp);
+                        changed(a, true);
+                        return Some(());
+                    }
+                }
                 a.preview_pan(id, [dip[0] - last[0], dip[1] - last[1]]);
                 Some(())
             });

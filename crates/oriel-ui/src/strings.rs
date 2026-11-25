@@ -47,6 +47,62 @@ pub const EN: Strings = Strings {
 };
 
 impl Strings {
+    pub(crate) fn pdf_loading(&self) -> &'static str {
+        if self.zh {
+            "正在读取文档…"
+        } else {
+            "Reading document…"
+        }
+    }
+
+    pub(crate) fn pdf_drawing(&self, page: usize) -> String {
+        if self.zh {
+            format!("正在绘制第 {page} 页")
+        } else {
+            format!("Rendering page {page}")
+        }
+    }
+
+    pub(crate) fn pdf_reloading(&self) -> &'static str {
+        if self.zh {
+            "重新加载…"
+        } else {
+            "Reloading…"
+        }
+    }
+
+    pub(crate) fn pdf_too_large(&self) -> &'static str {
+        if self.zh {
+            "文档超过 100 MB 预览大小限制。"
+        } else {
+            "This document exceeds the 100 MB preview limit."
+        }
+    }
+
+    pub(crate) fn pdf_corrupt(&self) -> &'static str {
+        if self.zh {
+            "无法显示此 PDF，文件可能受密码保护或已损坏。"
+        } else {
+            "This PDF could not be displayed. It may be password protected or corrupt."
+        }
+    }
+
+    pub(crate) fn pdf_unavailable(&self) -> &'static str {
+        if self.zh {
+            "PDF 预览组件不可用。"
+        } else {
+            "The PDF preview component is unavailable."
+        }
+    }
+
+    pub(crate) fn pdf_pages(&self) -> &'static str {
+        if self.zh {
+            "页面"
+        } else {
+            "Pages"
+        }
+    }
+
     pub(crate) fn quick_look_title_with_name(&self, name: &str) -> String {
         if self.zh() {
             format!("快速查看 — {name}")

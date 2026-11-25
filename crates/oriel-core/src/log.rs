@@ -140,7 +140,8 @@ pub fn install_global(logger: &Logger) {
     let _ = GLOBAL.set(logger.clone());
 }
 
-pub(crate) fn warn(message: &str) {
+/// Writes to the current process logger when one has been installed.
+pub fn warn(message: &str) {
     if let Some(log) = GLOBAL.get() {
         let _ = log.clone().warn(message);
     }

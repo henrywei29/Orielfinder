@@ -115,7 +115,13 @@ impl Window {
             margin,
             CAPTION + 4.0,
             (w - margin).max(margin + 1.0),
-            (h - INFO_BAR).max(CAPTION + 5.0),
+            (h - INFO_BAR
+                - if self.kind() == PreviewType::Pdf {
+                    26.0
+                } else {
+                    0.0
+                })
+            .max(CAPTION + 5.0),
         ]
     }
 
@@ -281,7 +287,15 @@ impl Window {
             }
             Some(layout)
         };
-        let placeholder = if result.is_none() {
+        let drawing;
+        let placeholder = if result.is_none() && self.kind() == PreviewType::Pdf {
+            if self.state.pdf_drawing {
+                drawing = self.strings.pdf_drawing(1);
+                &drawing
+            } else {
+                self.strings.pdf_loading()
+            }
+        } else if result.is_none() {
             self.strings.loading
         } else {
             self.strings.preview_type(self.kind())
@@ -375,6 +389,15 @@ impl Window {
             self.chrome = Some(self.prepare_chrome());
         }
         self.state.rect = Some(rect);
+        if let Some(reader) = &mut self.state.pdf {
+            reader.prepare(
+                (rect, Some([l, b, r, h - INFO_BAR])),
+                1.,
+                &self.gfx,
+                &self.text,
+                self.strings,
+            );
+        }
         if let Some(view) = &mut self.state.image_view {
             view.set_viewport(rect);
         }
@@ -470,6 +493,11 @@ impl Window {
         ) {
             Ok(()) => {
                 self.recovering = false;
+                if let Some(reader) = &mut self.state.pdf {
+                    if reader.painted(&self.diag, "quicklook") {
+                        invalidate(self.hwnd);
+                    }
+                }
                 #[cfg(not(feature = "release"))]
                 self.painted(content_drawn);
                 if self.gfx.upload_deferred() {
@@ -655,6 +683,18 @@ impl Visuals<'_> {
 
     fn content(&self, frame: &Frame<'_>) -> bool {
         let p = self.palette;
+        if let Some(reader) = &self.state.pdf {
+            return reader.draw(
+                frame,
+                pdf::Palette {
+                    surround: p.zebra,
+                    chrome: p.layer,
+                    border: p.border,
+                    ink: p.ink,
+                    accent: p.link,
+                },
+            );
+        }
         let [l, t, r, b] = self.rect;
         let payload = self.state.result.as_ref().map(|result| &result.payload);
         frame.clip(self.rect);

@@ -1,6 +1,39 @@
 //! Dev hooks for the Quick Look smoke (`ql:` steps of the ops runner) and its timing events.
 use super::*;
 
+impl Window {
+    pub(super) fn test_pdf_step(&mut self, verb: &str, arg: &str) {
+        let Some(reader) = &mut self.state.pdf else {
+            return;
+        };
+        match verb {
+            "pdf-page" => {
+                let Some(page) = arg.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) else {
+                    return;
+                };
+                reader.jump(page);
+            }
+            "pdf-zoom" if reader.zoom_arg(arg) => {}
+            "pdf-thumbs" => reader.toggle_thumbs(),
+            "pdf-select" => {
+                let mut parts = arg.split(':').map(str::parse::<usize>);
+                if let (Some(Ok(page)), Some(Ok(from)), Some(Ok(to)), None) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                {
+                    if let Some(page) = page.checked_sub(1) {
+                        reader.select(page, from, Some(to));
+                    }
+                }
+            }
+            "pdf-select-all" => reader.select(reader.page(), 0, None),
+            "pdf-copy" => reader.copy(self.hwnd, &self.diag),
+            _ => return,
+        }
+        self.input(InputKind::Key);
+        invalidate(self.hwnd);
+    }
+}
+
 impl App {
     /// The ops runner holds its next step while a `ql:wait` load is in flight.
     pub(in crate::window) fn quick_look_waiting(&mut self) -> bool {
@@ -8,13 +41,26 @@ impl App {
             return false;
         };
         if window.wait {
-            window.wait = !window.closing && (window.busy || window.paint_at.is_some());
+            window.wait = !window.closing
+                && (window.busy
+                    || window.paint_at.is_some()
+                    || window
+                        .state
+                        .pdf
+                        .as_ref()
+                        .is_some_and(|reader| reader.busy_for_hook()));
         }
         window.wait
     }
 
     pub(in crate::window) fn test_quick_look_step(&mut self, step: &str) {
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
+        if verb.starts_with("pdf-") {
+            if let Some(window) = &mut self.win.quick_look {
+                window.test_pdf_step(verb, arg);
+            }
+            return;
+        }
         match verb {
             "open" => self.open_quick_look(Instant::now()),
             "toggle" => match &mut self.win.quick_look {
@@ -96,6 +142,9 @@ impl App {
             record(&self.diag, "quicklook_state", &[("open", "false")]);
             return;
         };
+        if let Some(reader) = &window.state.pdf {
+            reader.log_state(&window.diag, "quicklook");
+        }
         let mut rect = RECT::default();
         // SAFETY: synchronous read of our own HWND's screen rectangle.
         unsafe {

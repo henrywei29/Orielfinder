@@ -1,4 +1,47 @@
 use super::*;
+
+impl App {
+    pub(in crate::window) fn test_pdf_step(&mut self, step: &str) {
+        let id = self.win.panes.active_id();
+        let p = &mut self.win.active_mut().preview;
+        let stamp = p.start_input(&self.diag, InputKind::Key);
+        let Some(reader) = &mut p.pdf else {
+            return;
+        };
+        let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
+        match verb {
+            "page" => {
+                let Some(page) = arg.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) else {
+                    return;
+                };
+                reader.jump(page);
+            }
+            "zoom" if reader.zoom_arg(arg) => {}
+            "state" => {
+                reader.log_state(&self.diag, &id.0.to_string());
+                return;
+            }
+            _ => return,
+        }
+        p.queue_input(stamp);
+        changed(self, true);
+    }
+
+    pub(in crate::window) fn test_pdf_host_step(&mut self, step: &str) {
+        let Some(host) = oriel_shell::pdf::PdfHost::existing() else {
+            return;
+        };
+        match step {
+            "crash" => {
+                if let Err(error) = host.kill_host_for_test() {
+                    record(&self.diag, "pdf_host", &[("error", &format!("{error:?}"))]);
+                }
+            }
+            "state" => pdf::log_host(host, &self.diag, true),
+            _ => {}
+        }
+    }
+}
 use oriel_preview::panel::Axis;
 
 impl App {

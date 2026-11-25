@@ -103,6 +103,7 @@ pub fn run(
         );
     }
     hub::wait_empty();
+    oriel_shell::pdf::PdfHost::shutdown_global();
     if let Some(elapsed) = tray::remove() {
         record(
             &diag,

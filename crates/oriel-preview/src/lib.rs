@@ -11,6 +11,7 @@ pub mod highlight;
 pub mod markdown;
 pub mod media;
 pub mod panel;
+pub mod pdf;
 pub mod quicklook;
 pub mod zoom;
 

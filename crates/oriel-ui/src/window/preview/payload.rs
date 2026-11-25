@@ -43,6 +43,7 @@ pub(super) enum Update {
     /// Zoom past fit: the larger decode (None = failed).
     HiRes(Option<ImageBitmap>),
     Finished,
+    PdfDrawing,
 }
 
 pub(crate) enum Payload {
@@ -56,6 +57,7 @@ pub(crate) enum Payload {
     Media(MediaPayload),
     Markdown(MarkdownPayload),
     Csv(oriel_preview::csv::Table, bool),
+    Pdf(Option<Box<Result<super::pdf::Loaded, oriel_shell::pdf::PdfError>>>),
 }
 
 impl Payload {
@@ -71,6 +73,7 @@ impl Payload {
             Self::Media(_) => "media",
             Self::Markdown(_) => "markdown",
             Self::Csv(..) => "csv",
+            Self::Pdf(_) => "pdf",
         }
     }
 

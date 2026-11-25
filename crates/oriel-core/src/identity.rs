@@ -7,6 +7,8 @@ pub struct Identity {
     pub run_value_name: &'static str,
     pub exe_name: &'static str,
     pub thumbs_exe_name: &'static str,
+    pub pdfhost_exe_name: &'static str,
+    pub preview_cache_dir_name: &'static str,
     pub data_dir_name: &'static str,
     pub mutex_name: &'static str,
     pub window_class: &'static str,
@@ -21,6 +23,8 @@ pub const DEV: Identity = Identity {
     run_value_name: "OrielFolderDev",
     exe_name: "OrielFolderDev.exe",
     thumbs_exe_name: "OrielFolderDev.Thumbs.exe",
+    pdfhost_exe_name: "OrielFolderDev.PdfHost.exe",
+    preview_cache_dir_name: "preview-cache-v2",
     data_dir_name: "OrielFolderDev",
     mutex_name: "Local\\OrielFolderDev.SingleInstance.v1",
     window_class: "OrielFolderDev.Main",
@@ -34,6 +38,8 @@ pub const RELEASE: Identity = Identity {
     run_value_name: "OrielFolder",
     exe_name: "OrielFolder.exe",
     thumbs_exe_name: "OrielFolder.Thumbs.exe",
+    pdfhost_exe_name: "OrielFolder.PdfHost.exe",
+    preview_cache_dir_name: "preview-cache-v2",
     data_dir_name: "OrielFolder",
     mutex_name: "Local\\OrielFolder.SingleInstance.v1",
     window_class: "OrielFolder.Main",
@@ -45,6 +51,24 @@ pub const RELEASE: Identity = Identity {
 pub const CURRENT: &Identity = &DEV;
 #[cfg(feature = "release")]
 pub const CURRENT: &Identity = &RELEASE;
+
+impl Identity {
+    /// Takes a verified Dev scratch directory and the caller's isolation decision.
+    /// The result includes the identity-specific data directory and the v2 leaf.
+    pub fn preview_cache_root(
+        &self,
+        local_app_data: &std::path::Path,
+        dev_scratch: Option<&std::path::Path>,
+        isolated_local_app_data: bool,
+    ) -> std::path::PathBuf {
+        let base = match dev_scratch {
+            Some(path) if self.exe_name == DEV.exe_name && !isolated_local_app_data => path,
+            _ => local_app_data,
+        };
+        base.join(self.data_dir_name)
+            .join(self.preview_cache_dir_name)
+    }
+}
 
 /// Dev-only instance scope (`ORIEL_INSTANCE_SCOPE`, letters / digits / `-` / `_`,
 /// ≤ 32): suffixes the single-instance mutex and the hub class so tests, smokes
@@ -128,6 +152,30 @@ mod tests {
         assert_ne!(DEV.hub_class, RELEASE.hub_class);
         assert_ne!(DEV.hub_class, DEV.window_class);
         assert_ne!(DEV.registered_messages, RELEASE.registered_messages);
+        assert_ne!(DEV.pdfhost_exe_name, RELEASE.pdfhost_exe_name);
+        assert_eq!(DEV.preview_cache_dir_name, RELEASE.preview_cache_dir_name);
+    }
+    #[test]
+    fn cache_root_prefers_isolated_dev_and_release_local_app_data() {
+        use std::path::Path;
+        let local = Path::new(r"D:\smoke\local");
+        let scratch = Path::new(r"D:\codex");
+        assert_eq!(
+            DEV.preview_cache_root(local, Some(scratch), false),
+            scratch.join(r"OrielFolderDev\preview-cache-v2")
+        );
+        assert_eq!(
+            DEV.preview_cache_root(local, Some(scratch), true),
+            local.join(r"OrielFolderDev\preview-cache-v2")
+        );
+        assert_eq!(
+            DEV.preview_cache_root(local, None, false),
+            local.join(r"OrielFolderDev\preview-cache-v2")
+        );
+        assert_eq!(
+            RELEASE.preview_cache_root(local, Some(scratch), false),
+            local.join(r"OrielFolder\preview-cache-v2")
+        );
     }
     #[test]
     fn instance_scope_suffixes_names_and_rejects_odd_values() {

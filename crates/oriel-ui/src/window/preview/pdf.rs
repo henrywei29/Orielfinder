@@ -1,0 +1,1414 @@
+//! Native PDF reader shared by the panel and Quick Look. WM_APP + 66 wakes the
+//! owning HWND; document handles and graphics resources never cross UI owners.
+use super::{panel::inside, worker::Request, *};
+use crate::strings::Strings;
+use oriel_preview::pdf::{self as core, Caret, Layout, Selection, TextChar, ThumbnailLru};
+use oriel_render::{Frame, TextLayout, TextStyle};
+use oriel_shell::{
+    pdf::{
+        snapshot, DocHandle, ErrorCode, Event, Output, Owner, PdfError, PdfHost, Rotation, Source,
+        Ticket,
+    },
+    IconBitmap,
+};
+use std::{cell::Cell, collections::HashMap, result::Result, sync::mpsc};
+
+pub(in crate::window) const WM_PDF_READY: u32 = WM_APP + 66;
+const THUMB_WIDTH: f32 = 104.;
+const SIDEBAR_WIDTH: f32 = 150.;
+const SIDEBAR_TITLE: f32 = 28.;
+
+pub(crate) struct Loaded {
+    session: Session,
+    layout: Layout,
+    first: Image,
+    open_time: Duration,
+    render_time: Duration,
+}
+
+struct Session {
+    host: &'static PdfHost,
+    doc: Option<DocHandle>,
+    events: mpsc::Receiver<Event>,
+    posted: Arc<AtomicBool>,
+}
+
+impl Session {
+    fn doc(&self) -> &DocHandle {
+        self.doc.as_ref().expect("live PDF session")
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(doc) = self.doc.take() {
+            self.host.cancel_owner(doc.owner());
+            self.host.close(doc);
+        }
+    }
+}
+
+pub(super) fn load(
+    request: &Request,
+    path: &std::path::Path,
+    window: &Arc<std::sync::atomic::AtomicIsize>,
+    cancelled: &impl Fn() -> bool,
+    drawing: impl FnOnce(),
+) -> Result<Loaded, PdfError> {
+    let root = snapshot::cache_root().map_err(PdfError::Source)?;
+    let snapshot = snapshot::Snapshot::create(&root, path).map_err(|error| match error {
+        snapshot::SnapshotError::TooLarge => PdfError::Document(ErrorCode::TooLarge),
+        snapshot::SnapshotError::Empty => PdfError::Document(ErrorCode::Corrupt),
+        snapshot::SnapshotError::Io(error) => PdfError::Source(error),
+    })?;
+    let hwnd = window.load(Ordering::Acquire);
+    if hwnd == 0 || cancelled() {
+        return Err(PdfError::HostUnavailable);
+    }
+    let host = PdfHost::global().map_err(|_| PdfError::HostUnavailable)?;
+    let owner = Owner {
+        window: hwnd,
+        pane: u64::from(request.pane.0),
+        generation: request.generation,
+    };
+    let (tx, events) = mpsc::channel();
+    let posted = Arc::new(AtomicBool::new(false));
+    let callback_posted = posted.clone();
+    let window = window.clone();
+    let start = Instant::now();
+    let doc = host.open(
+        Source::Snapshot(snapshot),
+        owner,
+        Arc::new(move |event| {
+            if window.load(Ordering::Acquire) == hwnd
+                && tx.send(event).is_ok()
+                && !callback_posted.swap(true, Ordering::AcqRel)
+            {
+                let _ = platform::post(HWND(hwnd as *mut _), WM_PDF_READY);
+            }
+        }),
+    )?;
+    let session = Session {
+        host,
+        doc: Some(doc),
+        events,
+        posted,
+    };
+    let mut ticket = session.doc().open_ticket();
+    let await_result = |ticket| loop {
+        if cancelled() {
+            break Err(PdfError::HostUnavailable);
+        }
+        match session.events.recv_timeout(Duration::from_millis(20)) {
+            Ok(event) if event.ticket == Some(ticket) => break event.result,
+            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break Err(PdfError::HostUnavailable),
+        }
+    };
+    let pages = loop {
+        match await_result(ticket) {
+            Ok(Output::Opened { pages }) if !pages.is_empty() => break pages,
+            Err(PdfError::HostLost) => ticket = host.reopen(session.doc())?,
+            Err(error) => return Err(error),
+            _ => return Err(PdfError::Document(ErrorCode::Corrupt)),
+        }
+    };
+    let open_time = start.elapsed();
+    let size = request.image_box.map(|px| px as f32 / request.pdf_dpi);
+    let layout = Layout::new(pages, size);
+    let bound = core::render_bound(layout.sizes()[0], layout.zoom(), request.pdf_dpi);
+    drawing();
+    let start = Instant::now();
+    let mut ticket = host.render(session.doc(), 0, bound, Rotation::R0)?;
+    let bitmap = loop {
+        match await_result(ticket) {
+            Ok(Output::Rendered { bitmap, .. }) => break bitmap,
+            Err(PdfError::HostLost) => {
+                ticket = host.render(session.doc(), 0, bound, Rotation::R0)?
+            }
+            Err(error) => return Err(error),
+            _ => return Err(PdfError::Document(ErrorCode::Corrupt)),
+        }
+    };
+    Ok(Loaded {
+        session,
+        layout,
+        first: Image { bound, bitmap },
+        open_time,
+        render_time: start.elapsed(),
+    })
+}
+
+pub(super) fn loading(target: Option<&worker::Target>) -> bool {
+    target.is_some_and(|target| {
+        oriel_preview::detect(&target.path, target.folder, || false)
+            == oriel_preview::PreviewType::Pdf
+    })
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Zoom {
+    Fit,
+    Actual,
+    In,
+    Out,
+    #[cfg(not(feature = "release"))]
+    Percent(f32),
+    Wheel(f32),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Control {
+    Previous,
+    Page,
+    Next,
+    Out,
+    Percent,
+    In,
+    Fit,
+    Actual,
+    Thumbs,
+}
+
+impl Control {
+    fn label(self, page: usize, pages: usize, zoom: f32, quick: bool) -> String {
+        match self {
+            Self::Previous => "‹".into(),
+            Self::Page if quick => format!("{}", page + 1),
+            Self::Page => format!("{} / {pages}", page + 1),
+            Self::Next => "›".into(),
+            Self::Out => "−".into(),
+            Self::Percent => core::percent(zoom),
+            Self::In => "+".into(),
+            Self::Fit => "↔".into(),
+            Self::Actual => "1:1".into(),
+            Self::Thumbs => "▤".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Palette {
+    pub surround: u32,
+    pub chrome: u32,
+    pub border: u32,
+    pub ink: u32,
+    pub accent: u32,
+}
+
+impl Palette {
+    pub(super) fn panel(dark: bool) -> Self {
+        if dark {
+            Self {
+                surround: 0x202020,
+                chrome: 0x303030,
+                border: 0x535353,
+                ink: 0xE4E4E4,
+                accent: 0x529FFF,
+            }
+        } else {
+            Self {
+                surround: 0xE9E9E9,
+                chrome: 0xFAFAFA,
+                border: 0xB6B6B6,
+                ink: 0x222222,
+                accent: 0x166CCE,
+            }
+        }
+    }
+}
+
+struct Label {
+    text: String,
+    rect: [f32; 4],
+    layout: Option<TextLayout>,
+}
+
+impl Label {
+    fn new(engine: &TextEngine, text: String, rect: [f32; 4], font: f32) -> Self {
+        let units: Vec<_> = text.encode_utf16().collect();
+        let layout = engine
+            .layout_sized(
+                &units,
+                width(rect),
+                height(rect),
+                TextStyle::Name,
+                false,
+                Some(font),
+            )
+            .ok();
+        Self { text, rect, layout }
+    }
+
+    fn draw(&self, frame: &Frame<'_>, color: u32) {
+        if let Some(layout) = &self.layout {
+            frame.text_layout(layout, self.rect, color, 1.);
+        }
+    }
+
+    fn status(engine: &TextEngine, text: String, rect: [f32; 4]) -> Self {
+        let units: Vec<_> = text.encode_utf16().collect();
+        let layout = engine
+            .preview_layout_scaled(&units, width(rect) - 12., false, true, 12. / 11.)
+            .ok();
+        Self { text, rect, layout }
+    }
+}
+
+struct Image {
+    bound: [u32; 2],
+    bitmap: IconBitmap,
+}
+
+struct Render {
+    ticket: Ticket,
+    page: usize,
+    bound: [u32; 2],
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for Render {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+pub(super) struct Reader {
+    session: Option<Session>,
+    layout: Layout,
+    rect: [f32; 4],
+    body: [f32; 4],
+    bar: [f32; 4],
+    dpi: f32,
+    quick: bool,
+    controls: Vec<(Control, Label)>,
+    total: Option<Label>,
+    status: Option<Label>,
+    error: Option<PdfError>,
+    images: HashMap<usize, Image>,
+    old: HashMap<usize, IconBitmap>,
+    render: Option<Render>,
+    reopen: Option<Ticket>,
+    recovery: Option<Instant>,
+    recovered_bitmap: Option<usize>,
+    thumb_layout: Option<Layout>,
+    thumb_title: Option<Label>,
+    thumbs: HashMap<usize, Image>,
+    thumb_lru: ThumbnailLru,
+    thumb_render: Option<Render>,
+    text: HashMap<usize, Vec<TextChar>>,
+    text_request: Option<(usize, Ticket)>,
+    select_when_ready: Option<(usize, usize, Option<usize>)>,
+    drag_when_ready: Option<(Caret, [f32; 2])>,
+    selection: Option<Selection>,
+    copy_pending: bool,
+    started: Instant,
+    first_time: Option<(Duration, Duration)>,
+    first_upload: Cell<Option<Duration>>,
+    drawn: Cell<Option<usize>>,
+    change: Option<(usize, Instant)>,
+}
+
+impl Reader {
+    pub(super) fn new(result: Result<Loaded, PdfError>, request: &Request) -> Self {
+        let (session, layout, first, first_time, error) = match result {
+            Ok(Loaded {
+                session,
+                layout,
+                first,
+                open_time,
+                render_time,
+            }) => (
+                Some(session),
+                layout,
+                HashMap::from([(0, first)]),
+                Some((open_time, render_time)),
+                None,
+            ),
+            Err(error) => (
+                None,
+                Layout::new(Vec::new(), [1.; 2]),
+                HashMap::new(),
+                None,
+                Some(error),
+            ),
+        };
+        Self {
+            session,
+            layout,
+            images: first,
+            first_time,
+            error,
+            rect: [0.; 4],
+            body: [0.; 4],
+            bar: [0.; 4],
+            dpi: request.pdf_dpi,
+            quick: request.quick_look,
+            controls: Vec::new(),
+            total: None,
+            status: None,
+            old: HashMap::new(),
+            render: None,
+            reopen: None,
+            recovery: None,
+            recovered_bitmap: None,
+            thumb_layout: None,
+            thumb_title: None,
+            thumbs: HashMap::new(),
+            thumb_lru: ThumbnailLru::default(),
+            thumb_render: None,
+            text: HashMap::new(),
+            text_request: None,
+            select_when_ready: None,
+            drag_when_ready: None,
+            selection: None,
+            copy_pending: false,
+            #[cfg(not(feature = "release"))]
+            started: request.selected_at,
+            #[cfg(feature = "release")]
+            started: request.started,
+            first_upload: Cell::new(None),
+            drawn: Cell::new(None),
+            change: None,
+        }
+    }
+
+    pub(super) fn page(&self) -> usize {
+        self.layout.current()
+    }
+    pub(super) fn pages(&self) -> usize {
+        self.layout.sizes().len()
+    }
+    pub(super) fn contains(&self, point: [f32; 2]) -> bool {
+        inside(self.body, point)
+    }
+    pub(super) fn control_at(&self, point: [f32; 2]) -> Option<Control> {
+        self.controls
+            .iter()
+            .find(|(_, label)| inside(label.rect, point))
+            .map(|(control, _)| *control)
+    }
+    pub(super) fn control_rect(&self, control: Control) -> Option<[f32; 4]> {
+        self.controls
+            .iter()
+            .find(|(c, _)| *c == control)
+            .map(|(_, label)| label.rect)
+    }
+
+    pub(super) fn pixels(&self) -> impl Iterator<Item = &Arc<[u8]>> {
+        self.images
+            .values()
+            .chain(self.thumbs.values())
+            .map(|image| &image.bitmap.pixels)
+            .chain(self.old.values().map(|image| &image.pixels))
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        bounds: ([f32; 4], Option<[f32; 4]>),
+        scale: f32,
+        gfx: &Gfx,
+        engine: &TextEngine,
+        strings: &Strings,
+    ) {
+        let (rect, bar) = bounds;
+        self.rect = rect;
+        self.dpi = gfx.dpi() / 96.;
+        self.body = rect;
+        self.bar = bar.unwrap_or_else(|| {
+            let top = (rect[3] - 25. * scale).max(rect[1]);
+            self.body[3] = top;
+            [rect[0], top, rect[2], rect[3]]
+        });
+        if let Some(layout) = &mut self.thumb_layout {
+            self.body[0] += SIDEBAR_WIDTH;
+            layout.resize([SIDEBAR_WIDTH, (height(self.body) - SIDEBAR_TITLE).max(1.)]);
+        }
+        let old_page = self.page();
+        self.layout.resize([width(self.body), height(self.body)]);
+        if old_page != self.page() {
+            self.changed_page(old_page);
+        }
+        self.prepare_controls(scale, engine);
+        let current = self.page();
+        let text = if let Some(error) = &self.error {
+            Some(error_text(strings, error).to_owned())
+        } else if self.recovery.is_some() {
+            Some(strings.pdf_reloading().to_owned())
+        } else if !self.images.contains_key(&current) {
+            Some(strings.pdf_drawing(current + 1))
+        } else {
+            None
+        };
+        let status_rect = [
+            self.body[0] + 8.,
+            self.body[1] + 8.,
+            (self.body[0] + if self.error.is_some() { 390. } else { 174. }).min(self.body[2] - 4.),
+            self.body[1] + if self.error.is_some() { 62. } else { 34. },
+        ];
+        if self
+            .status
+            .as_ref()
+            .map(|label| (label.text.as_str(), label.rect))
+            != text.as_deref().map(|s| (s, status_rect))
+        {
+            self.status = text.map(|s| Label::status(engine, s, status_rect));
+        }
+        let above = [
+            self.rect[0] + 12.,
+            self.rect[1] + 2.,
+            self.body[0],
+            self.rect[1] + SIDEBAR_TITLE,
+        ];
+        if self.thumb_layout.is_some() {
+            if self
+                .thumb_title
+                .as_ref()
+                .is_none_or(|label| label.rect != above)
+            {
+                self.thumb_title = Some(Label::new(engine, strings.pdf_pages().into(), above, 12.));
+            }
+        } else {
+            self.thumb_title = None;
+        }
+        self.old.retain(|page, old| {
+            let ready = self
+                .images
+                .get(page)
+                .is_some_and(|image| gfx.bitmap_cached(&image.bitmap.pixels));
+            if ready {
+                gfx.release_bitmap(&old.pixels);
+            }
+            !ready
+        });
+        self.schedule(gfx);
+    }
+
+    fn prepare_controls(&mut self, scale: f32, engine: &TextEngine) {
+        if self.pages() == 0 {
+            self.controls.clear();
+            self.total = None;
+            return;
+        }
+        use Control::*;
+        let digits = (self.pages().ilog10() + 1) as f32;
+        let edit_width = (digits * 8. + 10.).max(30.);
+        let total = format!("/ {}", self.pages());
+        let buttons: &[(Control, f32)] = if self.quick {
+            &[
+                (Previous, 24.),
+                (Page, edit_width + digits * 7. + 16.),
+                (Next, 24.),
+                (Out, 25.),
+                (Percent, 51.),
+                (In, 25.),
+                (Fit, 26.),
+                (Actual, 27.),
+                (Thumbs, 26.),
+            ]
+        } else {
+            &[
+                (Page, (digits * 14. + 22.).max(59.)),
+                (Out, 24.),
+                (Percent, 44.),
+                (In, 24.),
+                (Fit, 24.),
+                (Actual, 29.),
+            ]
+        };
+        let total_width = buttons.iter().map(|(_, w)| w).sum::<f32>();
+        let scale = scale.min(width(self.bar) / total_width);
+        let mut x = self.bar[2] - total_width * scale;
+        let mut labels = Vec::with_capacity(buttons.len());
+        let page = self.page();
+        for (index, &(control, w)) in buttons.iter().enumerate() {
+            let r = [x, self.bar[1], x + w * scale, self.bar[3]];
+            x = r[2];
+            let s = control.label(page, self.pages(), self.layout.zoom(), self.quick);
+            let text_rect = if control == Page && self.quick {
+                [r[0] + 2., r[1] + 1., r[0] + edit_width * scale, r[3] - 1.]
+            } else {
+                r
+            };
+            let previous = self
+                .controls
+                .get_mut(index)
+                .filter(|(_, label)| label.rect == text_rect && label.text == s);
+            let label = previous.map_or_else(
+                || Label::new(engine, s, text_rect, (12. * scale).max(8.)),
+                |(_, label)| Label {
+                    text: std::mem::take(&mut label.text),
+                    rect: text_rect,
+                    layout: label.layout.take(),
+                },
+            );
+            if control == Page && self.quick {
+                let r = [text_rect[2], text_rect[1], r[2], text_rect[3]];
+                if self
+                    .total
+                    .as_ref()
+                    .is_none_or(|label| label.text != total || label.rect != r)
+                {
+                    self.total = Some(Label::new(engine, total.clone(), r, (11. * scale).max(8.)));
+                }
+            }
+            labels.push((control, label));
+        }
+        self.controls = labels;
+    }
+
+    fn schedule(&mut self, gfx: &Gfx) {
+        let keep = self.layout.prefetch();
+        self.images.retain(|page, image| {
+            if !keep.contains(page) {
+                gfx.release_bitmap(&image.bitmap.pixels);
+            }
+            keep.contains(page)
+        });
+        self.old.retain(|page, image| {
+            if !keep.contains(page) {
+                gfx.release_bitmap(&image.pixels);
+            }
+            keep.contains(page)
+        });
+        if self.error.is_some() || self.reopen.is_some() {
+            return;
+        }
+        let Some(session) = &self.session else { return };
+        let visible = self.layout.visible();
+        let current = self.page();
+        let Some(&current_size) = self.layout.sizes().get(current) else {
+            return;
+        };
+        let bound = |page: usize| {
+            core::render_bound(self.layout.sizes()[page], self.layout.zoom(), self.dpi)
+        };
+        let missing_current = self
+            .images
+            .get(&current)
+            .is_none_or(|image| image.bound != bound(current));
+        if self.render.as_ref().is_some_and(|r| {
+            !keep.contains(&r.page)
+                || bound(r.page) != r.bound
+                || (missing_current && visible.contains(&current) && !visible.contains(&r.page))
+        }) {
+            self.render = None;
+        }
+        if self.render.is_none() {
+            let force = self.recovery.is_some() && self.recovered_bitmap != Some(current);
+            let next = if force {
+                Some(current)
+            } else {
+                core::near_first(visible.clone(), current)
+                    .into_iter()
+                    .chain(
+                        core::near_first(keep, current)
+                            .into_iter()
+                            .filter(|page| !visible.contains(page)),
+                    )
+                    .find(|page| {
+                        self.images
+                            .get(page)
+                            .is_none_or(|image| image.bound != bound(*page))
+                    })
+            };
+            if let Some(page) = next {
+                let bound = if page == current {
+                    core::render_bound(current_size, self.layout.zoom(), self.dpi)
+                } else {
+                    bound(page)
+                };
+                self.render = request_render(session, page, bound)
+                    .map_err(|error| self.error = Some(error))
+                    .ok();
+            }
+        }
+        if let Some(layout) = &self.thumb_layout {
+            let visible = layout.visible();
+            let bound = |page: usize| {
+                core::fit_page(
+                    self.layout.sizes()[page],
+                    [(THUMB_WIDTH * self.dpi).round() as u32, core::MAX_SIDE],
+                    Rotation::R0,
+                )
+                .unwrap_or([1; 2])
+            };
+            if self
+                .thumb_render
+                .as_ref()
+                .is_some_and(|r| !visible.contains(&r.page) || r.bound != bound(r.page))
+            {
+                self.thumb_render = None;
+            }
+            if self.thumb_render.is_none()
+                && self
+                    .render
+                    .as_ref()
+                    .is_none_or(|r| self.images.contains_key(&r.page))
+            {
+                for page in visible.clone() {
+                    if self.thumbs.contains_key(&page) {
+                        self.thumb_lru.touch(page);
+                    }
+                }
+                if let Some(page) = core::near_first(visible, current)
+                    .into_iter()
+                    .take(core::THUMB_LIMIT)
+                    .find(|page| {
+                        self.thumbs
+                            .get(page)
+                            .is_none_or(|image| image.bound != bound(*page))
+                    })
+                {
+                    self.thumb_render = request_render(session, page, bound(page)).ok();
+                }
+            }
+        } else {
+            self.thumb_render = None;
+            self.thumbs
+                .drain()
+                .for_each(|(_, image)| gfx.release_bitmap(&image.bitmap.pixels));
+            self.thumb_lru = ThumbnailLru::default();
+        }
+    }
+
+    pub(super) fn receive(&mut self, gfx: &Gfx) -> bool {
+        let mut changed = false;
+        loop {
+            let event = self.session.as_ref().and_then(|session| {
+                session.posted.store(false, Ordering::Release);
+                session.events.try_recv().ok().filter(|event| {
+                    event.owner == session.doc().owner() && event.doc_id == session.doc().id()
+                })
+            });
+            let Some(event) = event else {
+                break;
+            };
+            changed |= self.event(event, gfx);
+        }
+        changed
+    }
+
+    fn event(&mut self, event: Event, gfx: &Gfx) -> bool {
+        let ticket = event.ticket;
+        let main = self
+            .render
+            .as_ref()
+            .is_some_and(|r| Some(r.ticket) == ticket);
+        let thumb = self
+            .thumb_render
+            .as_ref()
+            .is_some_and(|r| Some(r.ticket) == ticket);
+        let text = self.text_request.is_some_and(|(_, t)| Some(t) == ticket);
+        let reopen = ticket.is_some() && ticket == self.reopen;
+        match event.result {
+            Err(PdfError::HostLost) if self.error.is_none() => {
+                if self.reopen.is_none() || reopen {
+                    self.render = None;
+                    self.thumb_render = None;
+                    self.text_request = None;
+                    self.recovery.get_or_insert(event.at);
+                    self.recovered_bitmap = None;
+                    for image in self.images.values_mut() {
+                        image.bound = [0; 2];
+                    }
+                    if let Some(session) = &self.session {
+                        match session.host.reopen(session.doc()) {
+                            Ok(ticket) => self.reopen = Some(ticket),
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
+                }
+            }
+            Err(error @ (PdfError::HostUnavailable | PdfError::Document(ErrorCode::Corrupt))) => {
+                self.render = None;
+                self.thumb_render = None;
+                self.reopen = None;
+                self.error = Some(error);
+            }
+            Err(error) if main || reopen => {
+                self.render = None;
+                self.reopen = None;
+                self.error = Some(error);
+            }
+            Ok(Output::Opened { .. }) if reopen => {
+                self.reopen = None;
+            }
+            Ok(Output::Rendered { page, bitmap, .. }) if main => {
+                let Some(Render {
+                    page: wanted,
+                    bound,
+                    ..
+                }) = self.render.take()
+                else {
+                    return false;
+                };
+                if page as usize != wanted {
+                    return false;
+                }
+                if let Some(image) = self.images.insert(wanted, Image { bitmap, bound }) {
+                    if gfx.bitmap_cached(&image.bitmap.pixels) || !self.old.contains_key(&wanted) {
+                        if let Some(old) = self.old.insert(wanted, image.bitmap) {
+                            gfx.release_bitmap(&old.pixels);
+                        }
+                    } else {
+                        gfx.release_bitmap(&image.bitmap.pixels);
+                    }
+                }
+                if self.recovery.is_some() {
+                    self.recovered_bitmap = Some(wanted);
+                }
+            }
+            Ok(Output::Rendered { page, bitmap, .. }) if thumb => {
+                let Some(Render { bound, .. }) = self.thumb_render.take() else {
+                    return false;
+                };
+                let page = page as usize;
+                if let Some(evicted) = self.thumb_lru.touch(page) {
+                    if let Some(image) = self.thumbs.remove(&evicted) {
+                        gfx.release_bitmap(&image.bitmap.pixels);
+                    }
+                }
+                if let Some(old) = self.thumbs.insert(page, Image { bitmap, bound }) {
+                    gfx.release_bitmap(&old.bitmap.pixels);
+                }
+            }
+            Err(_) if thumb => {
+                self.thumb_render = None;
+            }
+            Ok(Output::Text { page, mut chars }) if text => {
+                self.text_request = None;
+                core::top_down(&mut chars, self.layout.sizes()[page as usize][1]);
+                self.text.insert(page as usize, chars);
+                self.resolve_selection();
+            }
+            Err(_) if text => {
+                if let Some((page, _)) = self.text_request.take() {
+                    self.text.insert(page, Vec::new());
+                    self.resolve_selection();
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn jump(&mut self, page: usize) {
+        if page >= self.pages() {
+            return;
+        }
+        let old = self.page();
+        self.layout.jump(page);
+        self.changed_page(old);
+        if let Some(thumbs) = &mut self.thumb_layout {
+            if !thumbs.visible().contains(&page) {
+                thumbs.jump(page);
+            }
+        }
+    }
+
+    fn changed_page(&mut self, old: usize) {
+        let page = self.page();
+        if page != old {
+            self.change = Some((page, Instant::now()));
+            if let Some(thumbs) = &mut self.thumb_layout {
+                if !thumbs.visible().contains(&page) {
+                    thumbs.jump(page);
+                }
+            }
+        }
+    }
+
+    pub(super) fn pan(&mut self, delta: [f32; 2]) {
+        let old = self.page();
+        self.layout.pan(delta);
+        self.changed_page(old);
+    }
+
+    pub(super) fn key(&mut self, vk: u16) -> bool {
+        if self.pages() == 0 {
+            return false;
+        }
+        match vk {
+            0x21 => self.jump(self.page().saturating_sub(1)),
+            0x22 => self.jump((self.page() + 1).min(self.pages() - 1)),
+            0x23 => self.jump(self.pages() - 1),
+            0x24 => self.jump(0),
+            0x26 => self.pan([0., -48.]),
+            0x28 => self.pan([0., 48.]),
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn zoom(&mut self, zoom: Zoom, anchor: Option<[f32; 2]>) {
+        let anchor =
+            anchor.map_or_else(|| self.layout.centre(), |point| relative(self.body, point));
+        let old = self.page();
+        let factor = self.layout.zoom();
+        match zoom {
+            Zoom::Fit => self.layout.fit_width(),
+            Zoom::Actual => self.layout.set_zoom(1., anchor),
+            Zoom::In => self.layout.set_zoom(factor * core::BUTTON_STEP, anchor),
+            Zoom::Out => self.layout.set_zoom(factor / core::BUTTON_STEP, anchor),
+            #[cfg(not(feature = "release"))]
+            Zoom::Percent(percent) => self.layout.set_zoom(percent / 100., anchor),
+            Zoom::Wheel(notches) => self
+                .layout
+                .set_zoom(factor * core::WHEEL_STEP.powf(notches), anchor),
+        }
+        self.changed_page(old);
+    }
+
+    pub(super) fn control(&mut self, control: Control) {
+        match control {
+            Control::Previous => self.key(0x21),
+            Control::Next => self.key(0x22),
+            Control::Out => {
+                self.zoom(Zoom::Out, None);
+                true
+            }
+            Control::In => {
+                self.zoom(Zoom::In, None);
+                true
+            }
+            Control::Fit | Control::Percent => {
+                self.zoom(Zoom::Fit, None);
+                true
+            }
+            Control::Actual => {
+                self.zoom(Zoom::Actual, None);
+                true
+            }
+            Control::Thumbs => {
+                self.toggle_thumbs();
+                true
+            }
+            Control::Page => false,
+        };
+    }
+
+    pub(super) fn toggle_thumbs(&mut self) {
+        if self.thumb_layout.take().is_none() && self.pages() > 0 {
+            let sizes = self
+                .layout
+                .sizes()
+                .iter()
+                .map(|[w, h]| [THUMB_WIDTH, (THUMB_WIDTH * h / w).clamp(12., 360.)])
+                .collect();
+            let mut layout = Layout::new(
+                sizes,
+                [SIDEBAR_WIDTH, (height(self.rect) - SIDEBAR_TITLE).max(1.)],
+            );
+            layout.set_zoom(1., layout.centre());
+            layout.jump(self.page());
+            self.thumb_layout = Some(layout);
+        }
+    }
+
+    fn thumb_rect(&self) -> [f32; 4] {
+        [
+            self.rect[0],
+            self.rect[1] + SIDEBAR_TITLE,
+            self.body[0],
+            self.body[3],
+        ]
+    }
+
+    pub(super) fn thumb_at(&self, point: [f32; 2]) -> Option<usize> {
+        let rect = self.thumb_rect();
+        self.thumb_layout
+            .as_ref()
+            .filter(|_| inside(rect, point))?
+            .page_at(relative(rect, point))
+    }
+
+    pub(super) fn scroll_thumbs(&mut self, point: [f32; 2], delta: f32) -> bool {
+        if !inside(self.thumb_rect(), point) {
+            return false;
+        }
+        self.thumb_layout.as_mut().is_some_and(|layout| {
+            layout.pan([0., delta]);
+            true
+        })
+    }
+
+    fn text_at(&self, point: [f32; 2]) -> Option<(usize, [f32; 2])> {
+        let point = relative(self.body, point);
+        let page = self.layout.page_at(point)?;
+        Some((page, self.layout.page_point(page, point)))
+    }
+
+    fn request_text(&mut self, page: usize) {
+        if self.text.contains_key(&page)
+            || self.text_request.is_some()
+            || self.reopen.is_some()
+            || self.error.is_some()
+        {
+            return;
+        }
+        if let Some(session) = &self.session {
+            if let Ok(ticket) = session.host.text(session.doc(), page as u32) {
+                self.text_request = Some((page, ticket));
+            }
+        }
+    }
+
+    pub(super) fn hover_text(&mut self, point: [f32; 2]) -> bool {
+        if !self.contains(point) {
+            return false;
+        }
+        let Some((page, [x, y])) = self.text_at(point) else {
+            return false;
+        };
+        self.request_text(page);
+        self.text.get(&page).is_some_and(|chars| {
+            chars
+                .iter()
+                .any(|ch| ch.bounds.is_some_and(|bounds| inside(bounds, [x, y])))
+        })
+    }
+
+    pub(super) fn fetching_at(&self, point: [f32; 2]) -> bool {
+        self.error.is_none()
+            && self
+                .text_at(point)
+                .is_some_and(|(page, _)| !self.text.contains_key(&page))
+    }
+
+    pub(super) fn begin_selection(&mut self, point: [f32; 2]) -> Option<Caret> {
+        self.selection = None;
+        self.select_when_ready = None;
+        self.drag_when_ready = None;
+        self.copy_pending = false;
+        if !self.hover_text(point) {
+            return None;
+        }
+        let (page, point) = self.text_at(point)?;
+        let index = core::caret(self.text.get(&page)?, point)?;
+        let caret = Caret { page, index };
+        self.selection = Some(Selection::new(caret, caret));
+        Some(caret)
+    }
+
+    pub(super) fn drag_selection(&mut self, start: Caret, point: [f32; 2]) {
+        let p = relative(self.body, point);
+        let Some(page) = self.layout.nearest_page(p[1]) else {
+            return;
+        };
+        let on_page = self.layout.page_point(page, p);
+        if let Some(chars) = self.text.get(&page) {
+            self.drag_when_ready = None;
+            if let Some(index) = core::caret(chars, on_page) {
+                self.selection = Some(Selection::new(start, Caret { page, index }));
+            } else if page != start.page {
+                self.selection = Some(Selection::new(start, Caret { page, index: 0 }));
+            }
+        } else {
+            self.drag_when_ready = Some((start, point));
+            self.request_text(page);
+        }
+    }
+
+    pub(super) fn select(&mut self, page: usize, from: usize, to: Option<usize>) {
+        if page >= self.pages() {
+            return;
+        }
+        self.drag_when_ready = None;
+        self.selection = None;
+        self.copy_pending = false;
+        self.select_when_ready = Some((page, from, to));
+        self.resolve_selection();
+    }
+
+    fn resolve_selection(&mut self) {
+        if let Some((page, from, to)) = self.select_when_ready {
+            if let Some(chars) = self.text.get(&page) {
+                let count = chars.len();
+                self.selection = (count > 0).then(|| {
+                    Selection::new(
+                        Caret {
+                            page,
+                            index: from.min(count),
+                        },
+                        Caret {
+                            page,
+                            index: to.unwrap_or(count).min(count),
+                        },
+                    )
+                });
+                self.select_when_ready = None;
+            } else {
+                self.request_text(page);
+            }
+        }
+        if let Some((start, point)) = self.drag_when_ready {
+            self.drag_selection(start, point);
+        }
+    }
+
+    pub(super) fn copy(&mut self, hwnd: HWND, diag: &SharedDiagnostics) {
+        self.copy_pending = true;
+        self.finish_copy(hwnd, diag);
+    }
+
+    pub(super) fn finish_copy(&mut self, hwnd: HWND, diag: &SharedDiagnostics) {
+        if self.error.is_some() {
+            self.copy_pending = false;
+            return;
+        }
+        if !self.copy_pending || self.select_when_ready.is_some() || self.drag_when_ready.is_some()
+        {
+            return;
+        }
+        let Some(selection) = self.selection else {
+            self.copy_pending = false;
+            return;
+        };
+        let range = selection.start.page..=selection.end.page;
+        if let Some(page) = range.clone().find(|page| !self.text.contains_key(page)) {
+            self.request_text(page);
+            return;
+        }
+        self.copy_pending = false;
+        let copy = range
+            .filter_map(|page| {
+                let chars = self.text.get(&page)?;
+                let text = core::copy_chars(&chars[selection.on_page(page, chars.len())]);
+                (!text.is_empty()).then_some(text)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !copy.is_empty() && oriel_shell::clipboard::set_text(hwnd.0 as isize, &copy).is_ok() {
+            record(
+                diag,
+                "pdf_copy",
+                &[("chars", &copy.chars().count().to_string())],
+            );
+        }
+    }
+
+    pub(super) fn draw(&self, frame: &Frame<'_>, palette: Palette) -> bool {
+        self.drawn.set(None);
+        let mut drew = false;
+        frame.fill(self.rect, palette.surround);
+        frame.clip(self.body);
+        let current = self.page();
+        let mut pages = self.layout.visible();
+        if pages.contains(&current) {
+            drew |= self.draw_page(frame, palette, current);
+        }
+        for page in pages.by_ref().filter(|page| *page != current) {
+            drew |= self.draw_page(frame, palette, page);
+        }
+        if let Some(status) = &self.status {
+            frame.rounded_fill(status.rect, 5., palette.chrome);
+            status.draw(frame, palette.ink);
+        }
+        frame.unclip();
+        if let Some(thumbs) = &self.thumb_layout {
+            let rect = self.thumb_rect();
+            frame.fill([rect[0], self.rect[1], rect[2], rect[3]], palette.chrome);
+            if let Some(title) = &self.thumb_title {
+                title.draw(frame, palette.ink);
+            }
+            frame.clip(rect);
+            for page in core::near_first(thumbs.visible(), current) {
+                let mut pos = translate(rect, thumbs.rect(page));
+                if let Some(image) = self.thumbs.get(&page) {
+                    let aspect = image.bitmap.height as f32 / image.bitmap.width as f32;
+                    let w = width(pos).min(height(pos) / aspect);
+                    let x = (pos[0] + pos[2] - w) / 2.;
+                    pos[0] = x;
+                    pos[2] = x + w;
+                }
+                page_frame(
+                    frame,
+                    pos,
+                    if page == current {
+                        palette.accent
+                    } else {
+                        palette.border
+                    },
+                );
+                if let Some(image) = self.thumbs.get(&page) {
+                    draw_bitmap(frame, pos, &image.bitmap);
+                }
+            }
+            frame.unclip();
+        }
+        if !self.controls.is_empty() {
+            frame.fill(self.bar, palette.chrome);
+            for (control, label) in &self.controls {
+                if (*control == Control::Thumbs && self.thumb_layout.is_some())
+                    || (*control == Control::Page && self.quick)
+                {
+                    frame.rounded_fill(label.rect, 3., palette.surround);
+                }
+                label.draw(frame, palette.ink);
+            }
+            if let Some(total) = &self.total {
+                total.draw(frame, palette.ink);
+            }
+        }
+        drew || self.error.is_some()
+    }
+
+    fn draw_page(&self, frame: &Frame<'_>, palette: Palette, page: usize) -> bool {
+        let current = self.page();
+        let pos = translate(self.body, self.layout.rect(page));
+        page_frame(frame, pos, palette.border);
+        let mut presented = false;
+        if let Some(image) = self.images.get(&page) {
+            let created = Instant::now();
+            presented = draw_bitmap(frame, pos, &image.bitmap);
+            if presented && page == current {
+                self.drawn.set(Some(page));
+                if self.first_time.is_some() && self.first_upload.get().is_none() {
+                    self.first_upload.set(Some(created.elapsed()));
+                }
+            }
+        }
+        if !presented {
+            if let Some(image) = self.old.get(&page) {
+                presented = draw_bitmap(frame, pos, image);
+            }
+        }
+        if let (Some(selection), Some(chars)) = (self.selection, self.text.get(&page)) {
+            let zoom = self.layout.zoom();
+            for [l, t, r, b] in chars[selection.on_page(page, chars.len())]
+                .iter()
+                .filter_map(|ch| ch.bounds)
+            {
+                frame.rounded_fill_alpha(
+                    [
+                        pos[0] + l * zoom,
+                        pos[1] + t * zoom,
+                        pos[0] + r * zoom,
+                        pos[1] + b * zoom,
+                    ],
+                    0.,
+                    palette.accent,
+                    0.30,
+                );
+            }
+        }
+        presented
+    }
+
+    pub(super) fn painted(&mut self, diag: &SharedDiagnostics, pane: &str) -> bool {
+        let Some(page) = self.drawn.take() else {
+            return false;
+        };
+        let mut repaint = false;
+        let ms = |time: Duration| format!("{:.3}", time.as_secs_f64() * 1000.);
+        if let (Some((open, render)), Some(upload)) =
+            (self.first_time.take(), self.first_upload.take())
+        {
+            record(
+                diag,
+                "pdf_first_page",
+                &[
+                    ("pane", pane),
+                    ("ms", &ms(self.started.elapsed())),
+                    ("open_ms", &ms(open)),
+                    ("render_ms", &ms(render)),
+                    ("upload_ms", &ms(upload)),
+                    ("pages", &self.pages().to_string()),
+                ],
+            );
+            if let Some(session) = &self.session {
+                log_host(session.host, diag, false);
+            }
+        }
+        if let Some((_, started)) = self.change.take_if(|(wanted, _)| *wanted == page) {
+            record(
+                diag,
+                "pdf_page_change",
+                &[
+                    ("pane", pane),
+                    ("ms", &ms(started.elapsed())),
+                    ("page", &(page + 1).to_string()),
+                ],
+            );
+        }
+        if self.recovered_bitmap == Some(page) {
+            if let Some(started) = self.recovery.take() {
+                record(
+                    diag,
+                    "pdf_recovered",
+                    &[("pane", pane), ("ms", &ms(started.elapsed()))],
+                );
+                if let Some(session) = &self.session {
+                    log_host(session.host, diag, false);
+                }
+                repaint = true;
+            }
+            self.recovered_bitmap = None;
+        }
+        repaint
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn busy_for_hook(&self) -> bool {
+        self.error.is_none()
+            && (self.change.is_some()
+                || self.recovery.is_some()
+                || self.select_when_ready.is_some()
+                || self.copy_pending)
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn log_state(&self, diag: &SharedDiagnostics, pane: &str) {
+        let selection_len = self.selection.map_or(0, |selection| {
+            self.text
+                .iter()
+                .map(|(&page, chars)| selection.on_page(page, chars.len()).len())
+                .sum::<usize>()
+        });
+        record(
+            diag,
+            "pdf_state",
+            &[
+                ("pane", pane),
+                (
+                    "page",
+                    &if self.pages() > 0 {
+                        (self.page() + 1).to_string()
+                    } else {
+                        "0".into()
+                    },
+                ),
+                ("pages", &self.pages().to_string()),
+                ("zoom", &self.layout.zoom().to_string()),
+                ("thumbs", &self.thumbs.len().to_string()),
+                ("selection_len", &selection_len.to_string()),
+                (
+                    "bitmaps",
+                    &(self.images.len() + self.old.len() + self.thumbs.len()).to_string(),
+                ),
+                ("text_pages", &self.text.len().to_string()),
+            ],
+        );
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn zoom_arg(&mut self, arg: &str) -> bool {
+        let zoom = match arg {
+            "fit" => Zoom::Fit,
+            "1:1" => Zoom::Actual,
+            "in" => Zoom::In,
+            "out" => Zoom::Out,
+            _ => match arg.trim_end_matches('%').parse::<f32>() {
+                Ok(n) if n.is_finite() => Zoom::Percent(n),
+                _ => return false,
+            },
+        };
+        self.zoom(zoom, None);
+        true
+    }
+}
+
+fn request_render(session: &Session, page: usize, bound: [u32; 2]) -> Result<Render, PdfError> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let ticket =
+        session
+            .host
+            .render_cancellable(session.doc(), page as u32, bound, cancel.clone())?;
+    Ok(Render {
+        ticket,
+        page,
+        bound,
+        cancel,
+    })
+}
+
+fn error_text(strings: &Strings, error: &PdfError) -> &'static str {
+    match error {
+        PdfError::Document(ErrorCode::TooLarge) => strings.pdf_too_large(),
+        PdfError::HostUnavailable | PdfError::HostLost => strings.pdf_unavailable(),
+        _ => strings.pdf_corrupt(),
+    }
+}
+
+fn page_frame(frame: &Frame<'_>, r: [f32; 4], border: u32) {
+    let px = 1. / frame.dpi_scale();
+    frame.rounded_fill_alpha(
+        [r[0] + 2., r[1] + 2., r[2] + 3., r[3] + 4.],
+        0.,
+        0x101010,
+        0.2,
+    );
+    frame.fill([r[0] - px, r[1] - px, r[2] + px, r[3] + px], border);
+    frame.fill(r, 0xFFFFFF);
+}
+
+fn draw_bitmap(frame: &Frame<'_>, rect: [f32; 4], bitmap: &IconBitmap) -> bool {
+    frame.bitmap(
+        rect,
+        bitmap.width,
+        bitmap.height,
+        bitmap.stride,
+        &bitmap.pixels,
+        1.,
+    )
+}
+
+fn width(r: [f32; 4]) -> f32 {
+    (r[2] - r[0]).max(1.)
+}
+fn height(r: [f32; 4]) -> f32 {
+    (r[3] - r[1]).max(1.)
+}
+fn relative(r: [f32; 4], p: [f32; 2]) -> [f32; 2] {
+    [p[0] - r[0], p[1] - r[1]]
+}
+fn translate(r: [f32; 4], [l, t, right, b]: [f32; 4]) -> [f32; 4] {
+    [r[0] + l, r[1] + t, r[0] + right, r[1] + b]
+}
+
+pub(in crate::window) fn prewarm() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("oriel-pdf-prewarm".into())
+            .spawn(|| {
+                let host = PdfHost::global().ok();
+                if let Some(host) = host {
+                    let _ = host.prespawn();
+                }
+                if let Ok(root) = snapshot::cache_root() {
+                    if let Err(error) = snapshot::sweep_stale(&root) {
+                        oriel_core::log::warn(&format!("pdf snapshot sweep: {error}"));
+                    }
+                }
+                if let Some(host) = host {
+                    let deadline = Instant::now() + core::CONTROL_TIMEOUT * 2;
+                    while host.pid().is_none() && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    host_state(host, false, |fields| hub::hub_event("pdf_host", fields));
+                }
+            });
+    });
+}
+
+pub(super) fn log_host(host: &PdfHost, diag: &SharedDiagnostics, force: bool) {
+    host_state(host, force, |fields| record(diag, "pdf_host", fields));
+}
+
+fn host_state(host: &PdfHost, force: bool, emit: impl FnOnce(&[(&str, &str)])) {
+    use std::sync::atomic::AtomicU64;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let c = host.counters();
+    let pid = host.pid().unwrap_or(0);
+    if force || (pid != 0 && LAST.fetch_max(c.spawns, Ordering::Relaxed) < c.spawns) {
+        emit(&[
+            ("spawn_ms", &c.last_spawn_ms.to_string()),
+            ("ready_ms", &c.last_ready_ms.to_string()),
+            ("pid", &pid.to_string()),
+            ("rid", &c.integrity_rid.to_string()),
+            ("deaths", &c.deaths.to_string()),
+        ]);
+    }
+}

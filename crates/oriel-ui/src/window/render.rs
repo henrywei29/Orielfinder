@@ -238,6 +238,7 @@ impl App {
                     record_at(&self.diag, "first_frame", presented, &[]);
                     invalidate(self.hwnd);
                     if self.tool.is_none() {
+                        preview::pdf::prewarm();
                         let _ = platform::post(self.hwnd, WM_CREATE_EDIT);
                     }
                 }

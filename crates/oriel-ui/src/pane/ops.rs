@@ -1016,6 +1016,7 @@ impl Pane<'_> {
     /// Dev smoke hook `ops=<step>+<step>…` (one step every 1.5 s, after startup):
     /// `copy:SRC,SRC>DEST`, `move:…`, `recycle:SRC,…`, `delete:SRC,…` (permanent),
     /// `newfolder:PARENT`, `undo`, `redo`, `answer:<replace|keep|skip>[!all]`,
+    /// `pdf:<step>`, `pdfhost:<step>`,
     /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under `D:\codex\` — anything
     /// else is ignored, so a typo can never touch user data.
     pub(crate) fn test_ops_tick(&mut self, ctx: &mut PaneContext<'_>) {
@@ -1047,6 +1048,8 @@ impl Pane<'_> {
             "side"
                 | "bar"
                 | "preview"
+                | "pdf"
+                | "pdfhost"
                 | "ql"
                 | "logwin"
                 | "split"

@@ -1,0 +1,534 @@
+use super::section::owned;
+use crate::thumbs::pipe::OwnedHandle;
+use oriel_preview::pdf::{Frame, Message, CONTROL_TIMEOUT, OPEN_TIMEOUT, PAGE_TIMEOUT};
+use std::{
+    io::{self, Read, Write},
+    os::windows::ffi::OsStrExt,
+    path::Path,
+    sync::Arc,
+    time::Instant,
+};
+use windows::{
+    core::{Error, Result, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::*,
+        Security::{Authorization::*, *},
+        Storage::FileSystem::*,
+        System::{Com::CoCreateGuid, JobObjects::*, Pipes::*, Threading::*, IO::*},
+    },
+};
+
+const SE_GROUP_INTEGRITY: u32 = 0x20;
+pub(super) const LOW_RID: u32 = 4096;
+pub(super) const MEDIUM_RID: u32 = 8192;
+
+fn raw(h: &OwnedHandle) -> HANDLE {
+    h.raw()
+}
+
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+pub(super) fn event(manual: bool) -> io::Result<OwnedHandle> {
+    // SAFETY: creates an unnamed, initially unsignaled event.
+    Ok(owned(unsafe {
+        CreateEventW(None, manual, false, PCWSTR::null())?
+    }))
+}
+
+pub(super) fn signal(handle: &OwnedHandle) {
+    // SAFETY: borrowed event remains live.
+    let _ = unsafe { SetEvent(raw(handle)) };
+}
+
+pub(super) fn wait(handles: &[HANDLE], millis: u32) -> WAIT_EVENT {
+    // SAFETY: call sites hold all referenced handles throughout the wait.
+    unsafe { WaitForMultipleObjects(handles, false, millis) }
+}
+
+fn pipe_pair() -> Result<(OwnedHandle, OwnedHandle)> {
+    let descriptor = user_pipe_descriptor()?;
+    let security = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0 .0,
+        bInheritHandle: false.into(),
+    };
+    // SAFETY: CoCreateGuid supplies a unique per-spawn pipe name.
+    let nonce = unsafe { CoCreateGuid()? }.to_u128();
+    let name = format!(
+        r"\\.\pipe\oriel-pdfhost-{}-{nonce:032x}",
+        std::process::id()
+    );
+    let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+    let name = PCWSTR(name.as_ptr());
+    // SAFETY: descriptor and name are live. The child gets only the connected client end.
+    unsafe {
+        let server = CreateNamedPipeW(
+            name,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+            PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            65536,
+            65536,
+            0,
+            Some(&security),
+        );
+        if server == INVALID_HANDLE_VALUE {
+            return Err(Error::from_win32());
+        }
+        let server = owned(server);
+        let client = owned(CreateFileW(
+            name,
+            (GENERIC_READ | GENERIC_WRITE).0,
+            FILE_SHARE_MODE(0),
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )?);
+        // A client connected before ConnectNamedPipe. Read/write are already valid
+        // in this state, so no outstanding connection operation is necessary.
+        Ok((server, client))
+    }
+}
+
+pub(super) struct Spawned {
+    pub connection: Connection,
+    pub job: OwnedHandle,
+    pub pid: u32,
+}
+
+fn job() -> Result<OwnedHandle> {
+    // SAFETY: new job is privately owned and the limit structure matches the information class.
+    unsafe {
+        let job = owned(CreateJobObjectW(None, PCWSTR::null())?);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
+            | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | JOB_OBJECT_LIMIT_JOB_MEMORY;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        limits.JobMemoryLimit = 1024 * 1024 * 1024;
+        SetInformationJobObject(
+            raw(&job),
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            size_of_val(&limits) as u32,
+        )?;
+        Ok(job)
+    }
+}
+
+pub(super) fn spawn(
+    exe: &Path,
+    quit: Arc<OwnedHandle>,
+    allow_test: bool,
+    medium: bool,
+) -> io::Result<Spawned> {
+    let low = if medium {
+        if integrity_rid(&token(TOKEN_QUERY)?)? != MEDIUM_RID {
+            return Err(io::Error::other(
+                "PDF host fallback requires a medium-integrity parent",
+            ));
+        }
+        None
+    } else {
+        Some(low_token().map_err(|error| io::Error::other(LowLaunch(error)))?)
+    };
+    let (pipe, client) = pipe_pair()?;
+    let client = inherited(&client, 0, DUPLICATE_SAME_ACCESS)?;
+    let stop = inherited(&quit, SYNCHRONIZE.0, DUPLICATE_HANDLE_OPTIONS(0))?;
+    // SAFETY: the new real handle to the parent process carries only SYNCHRONIZE.
+    let parent = owned(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, true, std::process::id())? });
+    let handles = [raw(&client), raw(&stop), raw(&parent)];
+    let attrs = Attributes::new(&handles)?;
+    let mut startup = STARTUPINFOEXW::default();
+    startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+    startup.lpAttributeList = attrs.list;
+    let image = wide(exe);
+    let mut command = std::ffi::OsString::from("\"");
+    command.push(exe);
+    command.push(format!(
+        "\" {} {} {}",
+        handles[0].0 as usize, handles[1].0 as usize, handles[2].0 as usize
+    ));
+    if allow_test {
+        command.push(" --allow-test-commands");
+    }
+    let mut command = wide(Path::new(&command));
+    let job = job()?;
+    let done = event(true)?;
+    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW;
+    let mut info = PROCESS_INFORMATION::default();
+    // SAFETY: live buffers and initialized handle whitelist. The child cannot run
+    // before assignment to the configured job. Creation is on the IO thread.
+    unsafe {
+        if let Some(low) = low.as_ref() {
+            CreateProcessAsUserW(
+                raw(low),
+                PCWSTR(image.as_ptr()),
+                PWSTR(command.as_mut_ptr()),
+                None,
+                None,
+                true,
+                flags,
+                None,
+                PCWSTR::null(),
+                &startup.StartupInfo,
+                &mut info,
+            )
+            .map_err(|error| io::Error::other(LowLaunch(error.to_string())))?;
+        } else {
+            CreateProcessW(
+                PCWSTR(image.as_ptr()),
+                PWSTR(command.as_mut_ptr()),
+                None,
+                None,
+                true,
+                flags,
+                None,
+                PCWSTR::null(),
+                &startup.StartupInfo,
+                &mut info,
+            )?;
+        }
+        let process = owned(info.hProcess);
+        let thread = owned(info.hThread);
+        let result = AssignProcessToJobObject(raw(&job), raw(&process)).and_then(|()| {
+            if ResumeThread(raw(&thread)) == u32::MAX {
+                Err(Error::from_win32())
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(error) = result {
+            let _ = TerminateProcess(raw(&process), 1);
+            return Err(error.into());
+        }
+        Ok(Spawned {
+            connection: Connection {
+                pipe,
+                process,
+                quit,
+                done,
+                deadline: Instant::now() + CONTROL_TIMEOUT,
+            },
+            job,
+            pid: info.dwProcessId,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct LowLaunch(String);
+
+impl std::fmt::Display for LowLaunch {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(out)
+    }
+}
+impl std::error::Error for LowLaunch {}
+
+pub(super) struct Connection {
+    pipe: OwnedHandle,
+    process: OwnedHandle,
+    quit: Arc<OwnedHandle>,
+    done: OwnedHandle,
+    deadline: Instant,
+}
+
+impl Connection {
+    pub(super) fn process(&self) -> HANDLE {
+        raw(&self.process)
+    }
+
+    pub(super) fn duplicate(&self, section: HANDLE, rights: u32) -> io::Result<u64> {
+        // SAFETY: live parent section and child process. Only the child owns the new handle.
+        unsafe {
+            let mut remote = HANDLE::default();
+            DuplicateHandle(
+                GetCurrentProcess(),
+                section,
+                self.process(),
+                &mut remote,
+                rights,
+                false,
+                DUPLICATE_HANDLE_OPTIONS(0),
+            )?;
+            Ok(remote.0 as usize as u64)
+        }
+    }
+
+    pub(super) fn exchange(&mut self, req_id: u64, message: Message) -> io::Result<Message> {
+        self.deadline = Instant::now()
+            + match message {
+                Message::Open { .. } => OPEN_TIMEOUT,
+                Message::Render { .. } | Message::Text { .. } => PAGE_TIMEOUT,
+                _ => CONTROL_TIMEOUT,
+            };
+        Frame { req_id, message }.write_to(&mut *self)?;
+        let reply = Frame::read_from(&mut *self)?;
+        if reply.req_id != req_id {
+            return Err(io::Error::other("wrong PDF host reply ID"));
+        }
+        Ok(reply.message)
+    }
+
+    fn transfer(
+        &self,
+        start: impl FnOnce(HANDLE, &mut OVERLAPPED) -> Result<()>,
+    ) -> io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(self.timeout());
+        }
+        let pipe = raw(&self.pipe);
+        let done = raw(&self.done);
+        let mut op = OVERLAPPED {
+            hEvent: done,
+            ..Default::default()
+        };
+        let mut transferred = 0;
+        // SAFETY: this reusable event has no pending operation when transfer starts.
+        unsafe {
+            ResetEvent(done)?;
+        }
+        if let Err(error) = start(pipe, &mut op) {
+            if error.code() != ERROR_IO_PENDING.to_hresult() {
+                return Err(error.into());
+            }
+            let millis = remaining.as_nanos().div_ceil(1_000_000) as u32;
+            let ready = wait(&[raw(&self.quit), self.process(), done], millis);
+            if ready.0 != WAIT_OBJECT_0.0 + 2 {
+                let timed_out = (ready == WAIT_TIMEOUT).then(|| self.timeout());
+                // SAFETY: cancel only our operation, then drain it before the caller's
+                // buffer and OVERLAPPED can go out of scope.
+                unsafe {
+                    let _ = CancelIoEx(pipe, Some(&op));
+                    let _ = GetOverlappedResult(pipe, &op, &mut transferred, true);
+                }
+                if let Some(error) = timed_out {
+                    return Err(error);
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "PDF host stopped",
+                ));
+            }
+        }
+        // SAFETY: the operation completed synchronously or its event was signaled.
+        unsafe {
+            GetOverlappedResult(pipe, &op, &mut transferred, false)?;
+        }
+        Ok(transferred as usize)
+    }
+
+    fn timeout(&self) -> io::Error {
+        // SAFETY: this handle retains the child created for this connection.
+        let _ = unsafe { TerminateProcess(self.process(), 1) };
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "PDF host exchange deadline expired",
+        )
+    }
+}
+
+pub(super) fn kill_job(job: &OwnedHandle) -> io::Result<()> {
+    // SAFETY: only the process-owned PDF host job is passed here.
+    unsafe { TerminateJobObject(raw(job), 1).map_err(Into::into) }
+}
+
+impl Read for Connection {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.transfer(|pipe, op| {
+            // SAFETY: transfer reaps completion before returning the caller's buffer.
+            unsafe { ReadFile(pipe, Some(buf), None, Some(op)) }
+        })
+    }
+}
+
+impl Write for Connection {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.transfer(|pipe, op| {
+            // SAFETY: transfer reaps completion before returning the caller's buffer.
+            unsafe { WriteFile(pipe, Some(buf), None, Some(op)) }
+        })
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn inherited(
+    handle: &OwnedHandle,
+    access: u32,
+    options: DUPLICATE_HANDLE_OPTIONS,
+) -> Result<OwnedHandle> {
+    // SAFETY: the handle belongs to this process and the duplicate has independent ownership.
+    unsafe {
+        let current = GetCurrentProcess();
+        let mut duplicate = HANDLE::default();
+        DuplicateHandle(
+            current,
+            raw(handle),
+            current,
+            &mut duplicate,
+            access,
+            true,
+            options,
+        )?;
+        Ok(owned(duplicate))
+    }
+}
+
+fn token(access: TOKEN_ACCESS_MASK) -> Result<OwnedHandle> {
+    // SAFETY: OpenProcessToken initializes a uniquely owned output handle on success.
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), access, &mut token)?;
+        Ok(owned(token))
+    }
+}
+
+fn token_info(token: &OwnedHandle, class: TOKEN_INFORMATION_CLASS) -> Result<Vec<usize>> {
+    let mut size = 0;
+    // SAFETY: the first call asks for the size, then aligned storage holds the output and SID.
+    unsafe {
+        let sizing = GetTokenInformation(raw(token), class, None, 0, &mut size);
+        if size == 0 {
+            sizing?;
+            return Err(Error::from_win32());
+        }
+        let mut data = vec![0_usize; (size as usize).div_ceil(size_of::<usize>())];
+        GetTokenInformation(
+            raw(token),
+            class,
+            Some(data.as_mut_ptr().cast()),
+            size,
+            &mut size,
+        )?;
+        Ok(data)
+    }
+}
+
+fn integrity_rid(token: &OwnedHandle) -> Result<u32> {
+    let info = token_info(token, TokenIntegrityLevel)?;
+    // SAFETY: GetTokenInformation returned a mandatory label and SID in the aligned buffer.
+    unsafe {
+        let sid = (*info.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let last = u32::from(*GetSidSubAuthorityCount(sid)) - 1;
+        Ok(*GetSidSubAuthority(sid, last))
+    }
+}
+
+struct Local(HLOCAL);
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        // SAFETY: the conversion API allocated this object with LocalAlloc.
+        let _ = unsafe { LocalFree(self.0) };
+    }
+}
+
+fn user_pipe_descriptor() -> Result<Local> {
+    let info = token_info(&token(TOKEN_QUERY)?, TokenUser)?;
+    // SAFETY: the token buffer and converted string stay live until the descriptor is built.
+    unsafe {
+        let sid = (*info.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+        let mut sid_text = PWSTR::null();
+        ConvertSidToStringSidW(sid, &mut sid_text)?;
+        let _sid_text = Local(HLOCAL(sid_text.0.cast()));
+        let dacl = format!("D:P(A;;GA;;;{})", sid_text.to_string()?);
+        let dacl: Vec<_> = dacl.encode_utf16().chain([0]).collect();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(dacl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            None,
+        )?;
+        Ok(Local(HLOCAL(descriptor.0)))
+    }
+}
+
+fn low_token() -> std::result::Result<OwnedHandle, String> {
+    let current = token(TOKEN_DUPLICATE).map_err(|e| format!("OpenProcessToken: {e}"))?;
+    // SAFETY: the SID storage is aligned and lives through SetTokenInformation.
+    unsafe {
+        let mut low = HANDLE::default();
+        DuplicateTokenEx(
+            raw(&current),
+            TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT,
+            None,
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut low,
+        )
+        .map_err(|e| format!("DuplicateTokenEx: {e}"))?;
+        let low = owned(low);
+        let mut sid = [0_u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(4)];
+        let mut sid_len = size_of_val(&sid) as u32;
+        let sid = PSID(sid.as_mut_ptr().cast());
+        CreateWellKnownSid(WinLowLabelSid, PSID::default(), sid, &mut sid_len)
+            .map_err(|e| format!("CreateWellKnownSid: {e}"))?;
+        let label = TOKEN_MANDATORY_LABEL {
+            Label: SID_AND_ATTRIBUTES {
+                Sid: sid,
+                Attributes: SE_GROUP_INTEGRITY,
+            },
+        };
+        SetTokenInformation(
+            raw(&low),
+            TokenIntegrityLevel,
+            (&label as *const TOKEN_MANDATORY_LABEL).cast(),
+            size_of::<TOKEN_MANDATORY_LABEL>() as u32 + sid_len,
+        )
+        .map_err(|e| format!("SetTokenInformation(TokenIntegrityLevel): {e}"))?;
+        Ok(low)
+    }
+}
+
+struct Attributes {
+    list: LPPROC_THREAD_ATTRIBUTE_LIST,
+    _storage: Vec<usize>,
+}
+
+impl Attributes {
+    fn new(handles: &[HANDLE]) -> Result<Self> {
+        // SAFETY: aligned storage is pinned by its Vec allocation; the handle slice lives
+        // through CreateProcess at the caller.
+        unsafe {
+            let mut size = 0;
+            let _ = InitializeProcThreadAttributeList(
+                LPPROC_THREAD_ATTRIBUTE_LIST::default(),
+                1,
+                0,
+                &mut size,
+            );
+            let mut storage = vec![0_usize; size.div_ceil(size_of::<usize>())];
+            let list = LPPROC_THREAD_ATTRIBUTE_LIST(storage.as_mut_ptr().cast());
+            InitializeProcThreadAttributeList(list, 1, 0, &mut size)?;
+            let attrs = Self {
+                list,
+                _storage: storage,
+            };
+            UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                Some(handles.as_ptr().cast()),
+                size_of_val(handles),
+                None,
+                None,
+            )?;
+            Ok(attrs)
+        }
+    }
+}
+
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        // SAFETY: this initialized list is backed by live storage until Drop returns.
+        unsafe { DeleteProcThreadAttributeList(self.list) };
+    }
+}

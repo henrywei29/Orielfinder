@@ -10,6 +10,9 @@ pub(super) enum Drag {
     Text(usize),
     Pan([f32; 2]),
     Seek,
+    PdfPan([f32; 2]),
+    PdfSelect(oriel_preview::pdf::Caret),
+    PdfProbe { start: [f32; 2], last: [f32; 2] },
 }
 
 fn geometry_rect(r: RECT) -> rules::Rect {
@@ -133,6 +136,7 @@ impl Window {
             hover: None,
             pressed: None,
             drag: None,
+            pdf_edit: None,
             play_pending: false,
             recovering: false,
             toast: None,
@@ -178,6 +182,9 @@ impl Window {
     }
 
     fn pointer_down(&mut self, point: [f32; 2], middle: bool) -> bool {
+        if let Some(capture) = self.pdf_pointer_down(point, middle) {
+            return capture;
+        }
         if middle {
             self.drag = self.state.image_view.as_ref().map(|_| Drag::Pan(point));
             return self.drag.is_some();
@@ -205,6 +212,9 @@ impl Window {
     }
 
     fn pointer_move(&mut self, point: [f32; 2]) {
+        if self.pdf_pointer_move(point) {
+            return;
+        }
         let hover = self.button_at(point);
         let mut dirty = hover != self.hover;
         self.hover = hover;
@@ -233,7 +243,7 @@ impl Window {
                     dirty = true;
                 }
             }
-            None => {}
+            None | Some(Drag::PdfPan(_) | Drag::PdfSelect(_) | Drag::PdfProbe { .. }) => {}
         }
         if dirty {
             self.input(InputKind::Drag);
@@ -241,7 +251,10 @@ impl Window {
         }
     }
 
-    fn wheel(&mut self, point: [f32; 2], delta: f32, horizontal: bool) {
+    fn wheel(&mut self, point: [f32; 2], delta: f32, horizontal: bool, tilt: bool) {
+        if self.pdf_wheel(point, delta, horizontal, tilt) {
+            return;
+        }
         if let Some(view) = &mut self.state.image_view {
             view.step(delta > 0.0, Some(point));
             self.input(InputKind::Scroll);
@@ -270,6 +283,9 @@ impl Window {
     }
 
     fn text_key(&mut self, key: usize) {
+        if self.pdf_ctrl_key(key) {
+            return;
+        }
         let Some(Payload::Text(text)) = self.state.result.as_ref().map(|r| &r.payload) else {
             return;
         };
@@ -288,7 +304,7 @@ impl Window {
     }
 }
 
-fn window<R>(hwnd: HWND, f: impl FnOnce(&mut Window) -> R) -> Option<R> {
+pub(super) fn window<R>(hwnd: HWND, f: impl FnOnce(&mut Window) -> R) -> Option<R> {
     with_app(|app| {
         app.win
             .quick_look
@@ -398,6 +414,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SIZE if wp.0 as u32 != SIZE_MINIMIZED => {
             window(hwnd, |window| {
+                window.cancel_pdf_edit();
                 let (w, h) = client_size(hwnd);
                 if w > 0 && h > 0 {
                     if let Err(error) = window.gfx.resize(w as u32, h as u32) {
@@ -428,6 +445,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_PREVIEW_READY => {
             window(hwnd, Window::receive);
+        }
+        pdf::WM_PDF_READY => {
+            window(hwnd, Window::receive_pdf);
+        }
+        WM_COMMAND if wp.0 == usize::from(pdf_reader::CANCEL_EDIT) => {
+            pdf_reader::finish_edit(hwnd, HWND(lp.0 as *mut _), false);
         }
         WM_PREVIEW_MEDIA => {
             window(hwnd, |window| {
@@ -486,6 +509,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return default_proc(hwnd, msg, wp, lp);
         }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+            if msg == WM_LBUTTONDOWN && pdf_reader::try_start_edit(hwnd, point(hwnd, lp, false)) {
+                return LRESULT(0);
+            }
             if window(hwnd, |window| {
                 window.pointer_down(point(hwnd, lp, false), msg == WM_MBUTTONDOWN)
             }) == Some(true)
@@ -544,8 +570,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     point(hwnd, lp, true),
                     delta,
                     shifted || msg == WM_MOUSEHWHEEL,
+                    msg == WM_MOUSEHWHEEL,
                 )
             });
+        }
+        WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => {
+            if pdf_reader::set_cursor(hwnd) {
+                return LRESULT(1);
+            }
+            return default_proc(hwnd, msg, wp, lp);
         }
         WM_ERASEBKGND => return LRESULT(1),
         _ => return default_proc(hwnd, msg, wp, lp),

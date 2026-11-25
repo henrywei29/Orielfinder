@@ -785,6 +785,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             return LRESULT(0);
         }
+        preview::pdf::WM_PDF_READY => {
+            if with_app(|a| a.preview_pdf_ready()).is_none() {
+                let _ = platform::post(hwnd, msg);
+            }
+            return LRESULT(0);
+        }
         preview::WM_PREVIEW_MEDIA => {
             if with_app(|a| a.preview_media_ready()).is_none() {
                 let _ = platform::post(hwnd, msg);

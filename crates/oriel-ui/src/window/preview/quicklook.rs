@@ -10,6 +10,7 @@ use oriel_preview::{
 mod actions;
 mod native;
 mod paint;
+mod pdf_reader;
 #[cfg(not(feature = "release"))]
 mod test_hook;
 
@@ -116,6 +117,7 @@ pub(in crate::window) struct Window {
     hover: Option<paint::Button>,
     pressed: Option<paint::Button>,
     drag: Option<native::Drag>,
+    pdf_edit: Option<edit::EditHost>,
     play_pending: bool,
     recovering: bool,
     toast: Option<&'static str>,
@@ -250,6 +252,9 @@ impl App {
             return;
         };
         let action = rules::key_action(key, window.kind());
+        if window.pdf_key(key) {
+            return;
+        }
         match action {
             KeyAction::Close => window.request_close(),
             KeyAction::Scroll(scroll) => {
@@ -314,6 +319,12 @@ fn close_now(destroy: bool) {
     {
         let started = Instant::now();
         window.retire();
+        if let Some(edit) = window.pdf_edit.take() {
+            // SAFETY: the EDIT belongs to this window and no App borrow is held.
+            unsafe {
+                let _ = DestroyWindow(edit.hwnd);
+            }
+        }
         let retired = started.elapsed();
         window.slot.store(0, Ordering::Release);
         window.worker.abandon();
@@ -378,6 +389,7 @@ impl Window {
     }
 
     fn retire(&mut self) {
+        self.cancel_pdf_edit();
         self.state.stop_media(&self.gfx);
         if let Some(result) = &self.state.result {
             if let Some(icon) = &result.icon {
@@ -421,6 +433,7 @@ impl Window {
             quick_look: true,
             icon_size: oriel_shell::IconSize::new((72.0 * dpi).round() as u32),
             image_box,
+            pdf_dpi: dpi,
             strings: self.strings,
             cancel: cancel.clone(),
             started,
@@ -456,7 +469,8 @@ impl Window {
                 continue;
             }
             match message.update {
-                Update::Loaded(result) => {
+                Update::Loaded(mut result) => {
+                    self.state.take_pdf(&mut result);
                     if let Payload::Image(image) = &result.payload {
                         self.state.image_view = Some(View::new(image.original));
                     }
@@ -484,9 +498,27 @@ impl Window {
                     }
                 }
                 Update::Hash(_) | Update::HiRes(_) => {}
+                Update::PdfDrawing => {
+                    self.state.pdf_drawing = true;
+                    self.chrome = None;
+                }
             }
         }
         invalidate(self.hwnd);
+    }
+
+    fn receive_pdf(&mut self) {
+        if self.closing {
+            return;
+        }
+        self.receive();
+        if let Some(reader) = &mut self.state.pdf {
+            if reader.receive(&self.gfx) {
+                reader.finish_copy(self.hwnd, &self.diag);
+                self.resolve_pdf_drag();
+                invalidate(self.hwnd);
+            }
+        }
     }
 
     fn media_details(&mut self, details: MediaDetails) {

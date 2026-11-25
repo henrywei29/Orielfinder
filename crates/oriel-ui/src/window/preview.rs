@@ -16,6 +16,7 @@ pub(crate) mod media;
 pub(crate) mod media_engine;
 mod panel;
 mod payload;
+pub(super) mod pdf;
 pub(super) mod quicklook;
 mod viewport;
 pub(super) use panel::{message, Drag, ScrollDrag};
@@ -30,6 +31,14 @@ pub(crate) const WM_PREVIEW_MEDIA: u32 = WM_APP + 62;
 pub(super) const TIMER_PREVIEW: usize = 30;
 pub(super) const TIMER_HASH_COPY: usize = 33;
 pub(super) const PREVIEW_GLYPH: u16 = 0xE8A0;
+
+fn zoom_modifier(settings: &Settings) -> u8 {
+    match settings.number_value("PreviewZoomModifier") {
+        Some(1.0) => 1,
+        Some(2.0) => 2,
+        _ => 0,
+    }
+}
 
 const LEFT_WIDTH: &str = "LeftPreviewWidth";
 const RIGHT_WIDTH: &str = "RightPreviewWidth";
@@ -142,6 +151,8 @@ pub(crate) struct State {
     input_frame: Option<InputFrame>,
     font: Option<image::FontBlock>,
     player: Option<Box<media::PlayerView>>,
+    pdf: Option<Box<pdf::Reader>>,
+    pdf_drawing: bool,
     /// Pixel buffers of dropped images; the renderer's bitmap cache only sweeps past 1024
     /// entries, so `prepare_preview` releases these device bitmaps explicitly.
     retired: Vec<Arc<[u8]>>,
@@ -176,7 +187,7 @@ impl State {
             pending_highlight: None,
             text_focused: false,
             hash_copied_until: None,
-            zoom_modifier: 0,
+            zoom_modifier: zoom_modifier(settings),
             dark: false,
             image_view: None,
             hires: image::HiRes::None,
@@ -186,6 +197,8 @@ impl State {
             input_frame: None,
             font: None,
             player: None,
+            pdf: None,
+            pdf_drawing: false,
             retired: Vec::new(),
         }
     }
@@ -217,6 +230,10 @@ impl State {
     fn clear_content(&mut self) {
         self.retire_pixels();
         self.player = None;
+        if pdf::loading(self.target.as_ref()) || self.pdf_drawing {
+            self.layouts = None;
+        }
+        self.pdf_drawing = false;
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -242,6 +259,9 @@ impl State {
 
     /// Queues the shown image's pixel buffers (fit and high-resolution) for release.
     fn retire_pixels(&mut self) {
+        if let Some(reader) = self.pdf.take() {
+            self.retired.extend(reader.pixels().cloned());
+        }
         match self.result.as_ref().map(|r| &r.payload) {
             Some(Payload::Image(image)) => self.retired.push(image.bitmap.pixels.clone()),
             Some(Payload::Media(media)) => {
@@ -271,6 +291,30 @@ impl State {
     fn highlight(&mut self, spans: Vec<payload::ColorSpan>) {
         if let Some(Payload::Text(text)) = self.result.as_mut().map(|result| &mut result.payload) {
             text.spans = spans;
+        }
+    }
+
+    fn take_pdf(&mut self, result: &mut worker::PreviewResult) {
+        if let Payload::Pdf(loaded) = &mut result.payload {
+            self.pdf = loaded
+                .take()
+                .map(|loaded| Box::new(pdf::Reader::new(*loaded, &result.request)));
+        }
+    }
+
+    pub(crate) fn close_pdf(&mut self, gfx: &Gfx) {
+        if self.pdf.is_some() || self.pdf_drawing || pdf::loading(self.target.as_ref()) {
+            if let Some(cancel) = self.cancel.take() {
+                cancel.store(true, Ordering::Release);
+            }
+        }
+        if let Some(reader) = self.pdf.take() {
+            for pixels in reader.pixels() {
+                gfx.release_bitmap(pixels);
+            }
+        }
+        for pixels in self.retired.drain(..) {
+            gfx.release_bitmap(&pixels);
         }
     }
 
@@ -309,7 +353,13 @@ impl State {
     #[cfg(not(feature = "release"))]
     fn busy(&self) -> bool {
         self.rect.is_some()
-            && (self.debounce.deadline().is_some() || self.cancel.is_some() || self.pending_paint)
+            && (self.debounce.deadline().is_some()
+                || self.cancel.is_some()
+                || self.pending_paint
+                || self
+                    .pdf
+                    .as_ref()
+                    .is_some_and(|reader| reader.busy_for_hook()))
     }
 }
 
@@ -375,11 +425,7 @@ impl Pane<'_> {
         let request_model = model.filter(|m| m.listing.is_some()).filter(|_| {
             matches!(visibility, Visibility::Item | Visibility::CurrentFolder) && ctx.first_frame
         });
-        state.zoom_modifier = match ctx.settings.number_value("PreviewZoomModifier") {
-            Some(1.0) => 1,
-            Some(2.0) => 2,
-            _ => 0,
-        };
+        state.zoom_modifier = zoom_modifier(ctx.settings);
         let source = request_model.map(|m| Source {
             column,
             row,
@@ -404,6 +450,9 @@ impl Pane<'_> {
                     folder: selection != Selection::File,
                     show_hidden: m.show_hidden,
                 });
+                if pdf::loading(state.target.as_ref()) {
+                    state.layouts = None;
+                }
             }
             state.debounce.change(now, state.target.is_some());
             #[cfg(not(feature = "release"))]
@@ -523,6 +572,11 @@ impl App {
                     pane.preview
                         .prepare_media(&self.g, engine, pane.model.strings);
                     pane.preview.prepare(engine, pane.model.strings);
+                    let rect = pane.preview.type_rect();
+                    let scale = pane.preview.scale();
+                    if let (Some(reader), Some(rect)) = (pane.preview.pdf.as_mut(), rect) {
+                        reader.prepare((rect, None), scale, &self.g, engine, pane.model.strings);
+                    }
                 }
             }
         }
@@ -609,6 +663,7 @@ impl App {
                 quick_look: false,
                 icon_size: source.icon_size,
                 image_box,
+                pdf_dpi: self.g.dpi() / 96.0,
                 strings: pane.model.strings,
                 cancel: cancel.clone(),
                 started: Instant::now(),
@@ -669,9 +724,10 @@ impl App {
                 continue;
             }
             match message.update {
-                Update::Loaded(result) => {
+                Update::Loaded(mut result) => {
                     p.retire_pixels();
                     p.release_image();
+                    p.take_pdf(&mut result);
                     if let Payload::Image(image) = &result.payload {
                         p.image_view = Some(oriel_preview::zoom::View::new(image.original));
                     }
@@ -710,11 +766,34 @@ impl App {
                     }
                 }
                 Update::FolderSize(_) => (),
+                Update::PdfDrawing => {
+                    p.pdf_drawing = true;
+                    p.layouts = None;
+                }
                 Update::Finished => p.cancel = None,
             }
             repaint = true;
         }
         self.arm_preview_timer();
+        changed(self, repaint);
+    }
+
+    pub(super) fn preview_pdf_ready(&mut self) {
+        self.preview_ready();
+        if self.closing {
+            return;
+        }
+        let mut repaint = false;
+        for id in self.win.preview_slots.into_iter().flatten() {
+            if let Some(reader) = self
+                .win
+                .panes
+                .get_mut(id)
+                .and_then(|pane| pane.preview.pdf.as_mut())
+            {
+                repaint |= reader.receive(&self.g);
+            }
+        }
         changed(self, repaint);
     }
 
@@ -828,6 +907,9 @@ impl App {
                 continue;
             };
             let p = &mut pane.preview;
+            if let Some(reader) = &mut p.pdf {
+                repaint |= reader.painted(&self.diag, &id.0.to_string());
+            }
             if let Some(input) = p.input_frame.take().filter(|_| p.rect.is_some()) {
                 if let Some(elapsed) = presented.checked_sub(input.started) {
                     record(

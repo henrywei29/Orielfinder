@@ -337,6 +337,7 @@ impl Pane<'_> {
     }
     /// This pane's own workers (home, bin, rename, Miller, loader, watchers, sizes).
     pub(crate) fn shutdown_pane(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.preview.close_pdf(ctx.g);
         self.s.log_page.close();
         self.clear_home_hover(ctx);
         self.s.home.shutdown();

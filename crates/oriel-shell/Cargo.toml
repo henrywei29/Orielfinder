@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 oriel-core.workspace = true
+oriel-preview = { path = "../oriel-preview" }
 serde_json.workspace = true
 windows-core.workspace = true
 
@@ -18,6 +19,7 @@ features = [
     "Win32_Graphics_Gdi",
     "Win32_Media_MediaFoundation",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_EnhancedStorage",
