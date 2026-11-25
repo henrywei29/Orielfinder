@@ -59,18 +59,21 @@ impl ToolKind {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::ActionLog => browse::strings().log_title(),
+            Self::QuickLook => "Quick Look",
         }
     }
 
     pub(super) fn placement_key(self) -> &'static str {
         match self {
             Self::ActionLog => "ActionLogWindowPlacement",
+            Self::QuickLook => unreachable!("Quick Look has no saved placement"),
         }
     }
 
     pub(super) fn diagnostic_name(self) -> &'static str {
         match self {
             Self::ActionLog => "ActionLog",
+            Self::QuickLook => "QuickLook",
         }
     }
 }
@@ -123,10 +126,21 @@ pub(super) fn key(hwnd: HWND, chord: KeyChord) -> Option<bool> {
         (ToolKind::ActionLog, ToolKey::Page) => {
             with_app(|a| a.with_pane(|p, ctx| p.log_page_key(ctx, chord)));
         }
-        (_, ToolKey::Inert) => {}
+        (_, ToolKey::Inert) | (ToolKind::QuickLook, _) => {}
     }
     // Preserve the native caption/system commands (e.g. Alt+Space, Alt+F4).
     Some(!(chord.alt && !chord.ctrl && matches!(chord.vk, 0x20 | 0x73 | 0x12)))
+}
+
+/// Physical-pixel geometry for the Quick Look caption and resize border.
+pub(super) fn quick_look_caption(width: i32, height: i32, dpi: u32) -> CaptionGeometry {
+    let mut geometry = caption_geometry(width, height, dpi, 0);
+    let title = ((32 * dpi + 48) / 96) as i32;
+    geometry.caption.bottom = title.min(geometry.height);
+    geometry.buttons[0] = Rect::new(0, 0, 0, 0);
+    geometry.buttons[1] = geometry.buttons[0];
+    geometry.buttons[2].bottom = geometry.caption.bottom;
+    geometry
 }
 
 pub(super) struct Caption {
@@ -138,6 +152,7 @@ impl Caption {
     pub(super) fn new(engine: &TextEngine, kind: ToolKind) -> Result<Self> {
         let glyph = match kind {
             ToolKind::ActionLog => 0xE81C,
+            ToolKind::QuickLook => 0xE8B7,
         };
         let title: Vec<_> = kind.title().encode_utf16().collect();
         Ok(Self {

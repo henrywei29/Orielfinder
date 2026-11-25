@@ -60,7 +60,9 @@ pub(super) fn confirm_delete(hwnd: HWND, wp: WPARAM) -> LRESULT {
     let Some((texts, pane)) = pending else {
         return LRESULT(0);
     };
-    let ok = task_dialog(hwnd, &texts).unwrap_or_else(|| message_box(hwnd, &texts));
+    // Delete from Quick Look (M6.5): the dialog belongs to the Quick Look window.
+    let owner = with_app(|a| a.quick_look_owner()).flatten().unwrap_or(hwnd);
+    let ok = task_dialog(owner, &texts).unwrap_or_else(|| message_box(owner, &texts));
     // The captured pane decides (M5.1); a pane closed meanwhile drops the delete.
     with_app(|a| {
         if a.with_pane_id(pane, |p, ctx| p.delete_confirmed(ctx, serial, ok))

@@ -31,9 +31,49 @@ impl TextLayout {
         self.bounds
     }
     /// Centre the text horizontally inside the layout box (button captions).
+    pub fn align_trailing(&self) -> Result<()> {
+        // SAFETY: changes alignment of a UI-thread layout.
+        unsafe { self.raw.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING) }
+    }
+
     pub fn center(&self) -> Result<()> {
         // SAFETY: UI-thread layout owned by this value; alignment only.
         unsafe { self.raw.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER) }
+    }
+
+    /// Set character formatting on a native rich-text span.
+    pub fn style_span(
+        &self,
+        range: std::ops::Range<usize>,
+        strong: bool,
+        italic: bool,
+        strike: bool,
+        mono: bool,
+        underline: bool,
+    ) -> Result<()> {
+        let range = DWRITE_TEXT_RANGE {
+            startPosition: range.start as u32,
+            length: range.len() as u32,
+        };
+        // SAFETY: all formatting changes apply to this UI-thread layout.
+        unsafe {
+            if strong {
+                self.raw.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
+            }
+            if italic {
+                self.raw.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
+            }
+            if strike {
+                self.raw.SetStrikethrough(true, range)?;
+            }
+            if mono {
+                self.raw.SetFontFamilyName(w!("Consolas"), range)?;
+            }
+            if underline {
+                self.raw.SetUnderline(true, range)?;
+            }
+        }
+        Ok(())
     }
 
     /// Change the available width without replacing the device-independent layout.

@@ -47,6 +47,39 @@ pub const EN: Strings = Strings {
 };
 
 impl Strings {
+    pub(crate) fn quick_look_title_with_name(&self, name: &str) -> String {
+        if self.zh() {
+            format!("快速查看 — {name}")
+        } else {
+            format!("Quick Look — {name}")
+        }
+    }
+
+    pub(crate) fn quick_look_csv_footer(
+        &self,
+        footer: oriel_preview::csv::Footer,
+        truncated: bool,
+    ) -> String {
+        let count = footer.total;
+        let shown = footer.displayed;
+        match (self.zh(), footer.has_more, truncated) {
+            (true, true, _) => format!("… {count}+ 行（仅显示前 {shown} 行）"),
+            (false, true, _) => format!("… {count}+ rows (showing first {shown})"),
+            (true, false, true) => format!("{count}+ 行 · {}", self.preview_truncated()),
+            (false, false, true) => format!("{count}+ rows · {}", self.preview_truncated()),
+            (true, false, false) => format!("{count} 行"),
+            (false, false, false) => format!("{count} rows"),
+        }
+    }
+
+    pub(crate) fn quick_look_more_items(&self, count: usize) -> String {
+        if self.zh() {
+            format!("… 还有 {count} 项")
+        } else {
+            format!("… {count} more items")
+        }
+    }
+
     pub(crate) fn tray_menu(&self) -> [&'static str; 2] {
         if self.zh() {
             ["显示(&S)", "退出(&X)"]

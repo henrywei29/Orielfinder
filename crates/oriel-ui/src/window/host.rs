@@ -333,6 +333,10 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
         return true;
     }
     let decision = with_app(|a| {
+        if a.quick_look_key(hwnd, chord, lp.0 & (1 << 30) != 0) {
+            queue_char(a, true);
+            return (true, None);
+        }
         if hwnd == a.hwnd && a.preview_key(chord) {
             queue_char(a, true);
             return (true, None);

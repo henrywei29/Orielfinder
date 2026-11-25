@@ -37,6 +37,8 @@ pub(super) enum Update {
     Loaded(Box<PreviewResult>),
     Highlight(Vec<ColorSpan>),
     MediaDetails(Box<MediaDetails>),
+    /// Quick Look folder card: recursive size (after `Loaded`).
+    FolderSize(oriel_preview::quicklook::FolderSize),
     Hash(HashState),
     /// Zoom past fit: the larger decode (None = failed).
     HiRes(Option<ImageBitmap>),
@@ -52,6 +54,8 @@ pub(crate) enum Payload {
     Image(ImagePayload),
     Font(FontPayload),
     Media(MediaPayload),
+    Markdown(MarkdownPayload),
+    Csv(oriel_preview::csv::Table, bool),
 }
 
 impl Payload {
@@ -65,6 +69,8 @@ impl Payload {
             Self::Image(_) => "image",
             Self::Font(_) => "font",
             Self::Media(_) => "media",
+            Self::Markdown(_) => "markdown",
+            Self::Csv(..) => "csv",
         }
     }
 
@@ -74,6 +80,58 @@ impl Payload {
             Self::Hex(hex) => Some(&hex.document),
             Self::Archive(archive) => Some(&archive.document),
             _ => None,
+        }
+    }
+}
+
+pub(crate) struct MarkdownPayload {
+    pub blocks: Vec<oriel_preview::markdown::Block>,
+    pub code_spans: Vec<Vec<ColorSpan>>,
+    pub truncated: bool,
+}
+
+impl MarkdownPayload {
+    fn new(text: &str, truncated: bool) -> Self {
+        use oriel_preview::markdown::Block;
+        fn collect(blocks: &[Block], out: &mut Vec<Vec<ColorSpan>>) {
+            for block in blocks {
+                match block {
+                    Block::Code { language, text } => {
+                        let language = language.as_deref().and_then(|language| {
+                            Language::from_extension(match language.to_ascii_lowercase().as_str() {
+                                "csharp" | "c#" => "cs",
+                                "rust" => "rs",
+                                "python" => "py",
+                                "bash" | "shell" | "zsh" => "sh",
+                                "golang" => "go",
+                                "kotlin" => "kt",
+                                "ruby" => "rb",
+                                "c++" => "cpp",
+                                "javascript" => "js",
+                                "typescript" => "ts",
+                                "powershell" => "ps1",
+                                alias => alias,
+                            })
+                        });
+                        out.push(color_spans(text, language));
+                    }
+                    Block::Quote(blocks) => collect(blocks, out),
+                    Block::List { items, .. } => {
+                        for item in items {
+                            collect(item, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let blocks = oriel_preview::markdown::parse(text);
+        let mut code_spans = Vec::new();
+        collect(&blocks, &mut code_spans);
+        Self {
+            blocks,
+            code_spans,
+            truncated,
         }
     }
 }
@@ -346,15 +404,19 @@ impl HashState {
 }
 
 pub(super) fn highlights(document: &Document, language: Option<Language>) -> Vec<ColorSpan> {
-    let Some(language) = language else {
-        return Vec::new();
-    };
     let text: String = char::decode_utf16(document.units.iter().copied())
         .take(HIGHLIGHT_LIMIT)
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
+    color_spans(&text, language)
+}
+
+fn color_spans(text: &str, language: Option<Language>) -> Vec<ColorSpan> {
+    let Some(language) = language else {
+        return Vec::new();
+    };
     let mut start = 0;
-    tokenize(language, &text, HIGHLIGHT_LIMIT)
+    tokenize(language, text, HIGHLIGHT_LIMIT)
         .into_iter()
         .filter_map(|span| {
             let end = start
@@ -381,6 +443,7 @@ pub(super) fn load(
     cancelled: &impl Fn() -> bool,
     shell: Option<&mut PreviewShell>,
     image_box: [u32; 2],
+    quick_look: bool,
 ) -> Payload {
     let kind = facts.effective(detected);
     let ext = path
@@ -423,7 +486,7 @@ pub(super) fn load(
     let size = reader.file.metadata().map_or(0, |meta| meta.len());
     match kind {
         PreviewType::Text | PreviewType::Markdown | PreviewType::Csv => {
-            load_text(reader, size, ext, strings).map_or(Payload::Blank, Payload::Text)
+            load_text(reader, size, ext, strings, quick_look, kind).unwrap_or(Payload::Blank)
         }
         PreviewType::HexBinary => {
             let mut bytes = Vec::with_capacity(HEX_LIMIT);
@@ -456,7 +519,13 @@ pub(super) fn load(
             cancelled,
         ) {
             Ok(listing) => {
-                let text = strings.preview_archive(&listing, size);
+                let mut text = strings.preview_archive(&listing, size);
+                let remaining =
+                    (listing.files + listing.folders).saturating_sub(listing.rows.len());
+                if quick_look && remaining > 0 {
+                    text.push('\n');
+                    text.push_str(&strings.quick_look_more_items(remaining));
+                }
                 Payload::Archive(ArchivePayload {
                     document: Document::from_text(&text, false),
                     #[cfg(not(feature = "release"))]
@@ -553,7 +622,14 @@ fn archive_error(strings: &Strings, file_size: u64, message: &str) -> Payload {
     })
 }
 
-fn load_text(reader: impl Read, size: u64, ext: &str, strings: &Strings) -> Option<TextPayload> {
+fn load_text(
+    reader: impl Read,
+    size: u64,
+    ext: &str,
+    strings: &Strings,
+    quick_look: bool,
+    kind: PreviewType,
+) -> Option<Payload> {
     // Each Unicode scalar occupies at most four input bytes in supported encodings.
     let max_bytes = (TEXT_LIMIT + 1) * 4 + 4;
     let mut bytes = Vec::with_capacity(ENCODING_PROBE_BYTES);
@@ -580,12 +656,26 @@ fn load_text(reader: impl Read, size: u64, ext: &str, strings: &Strings) -> Opti
             (chars, truncated) = truncate_text(&mut text);
         }
     }
+    if quick_look {
+        match kind {
+            PreviewType::Markdown => {
+                return Some(Payload::Markdown(MarkdownPayload::new(&text, truncated)));
+            }
+            PreviewType::Csv => {
+                return Some(Payload::Csv(
+                    oriel_preview::csv::parse(&text, ext),
+                    truncated,
+                ));
+            }
+            _ => {}
+        }
+    }
     if truncated {
         text.push_str("\n\n");
         text.push_str(strings.preview_truncated());
     }
     let document = Arc::new(Document::from_text(&text, true));
-    Some(TextPayload {
+    Some(Payload::Text(TextPayload {
         document,
         #[cfg(not(feature = "release"))]
         encoding,
@@ -594,5 +684,5 @@ fn load_text(reader: impl Read, size: u64, ext: &str, strings: &Strings) -> Opti
         truncated,
         language: Language::from_extension(ext),
         spans: Vec::new(),
-    })
+    }))
 }

@@ -814,6 +814,47 @@ impl Frame<'_> {
     ) -> bool {
         self.bitmap_region(r, [width, height, stride], pixels, opacity, None)
     }
+    /// Applies a clockwise quarter-turn around the center of the destination.
+    /// The caller supplies the oriented bounds.
+    pub fn bitmap_quarter_turn(
+        &self,
+        r: [f32; 4],
+        dimensions: [u32; 3],
+        pixels: &Arc<[u8]>,
+        turns: u8,
+    ) -> bool {
+        use windows::Foundation::Numerics::Matrix3x2;
+        let (a, b) = match turns % 4 {
+            0 => return self.bitmap_region(r, dimensions, pixels, 1.0, None),
+            1 => (0.0, 1.0),
+            2 => (-1.0, 0.0),
+            _ => (0.0, -1.0),
+        };
+        let (x, y) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+        let (mut w, mut h) = ((r[2] - r[0]) * 0.5, (r[3] - r[1]) * 0.5);
+        if !turns.is_multiple_of(2) {
+            std::mem::swap(&mut w, &mut h);
+        }
+        let mut previous = Matrix3x2::default();
+        // SAFETY: this UI-thread frame owns the transform for the duration of
+        // the bitmap draw. Clipping was set in the caller's coordinates.
+        unsafe {
+            self.dc.GetTransform(&mut previous);
+            self.dc.SetTransform(&Matrix3x2 {
+                M11: a,
+                M12: b,
+                M21: -b,
+                M22: a,
+                M31: x - a * x + b * y,
+                M32: y - b * x - a * y,
+            });
+        }
+        let drawn = self.bitmap_region([x - w, y - h, x + w, y + h], dimensions, pixels, 1.0, None);
+        // SAFETY: restore the transform before the next draw on this frame.
+        unsafe { self.dc.SetTransform(&previous) };
+        drawn
+    }
+
     /// Optional source rectangle is in source pixels (bitmap DPI is 96).
     pub fn bitmap_region(
         &self,

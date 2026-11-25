@@ -759,6 +759,40 @@ impl Pane<'_> {
         self.w.menus.actions.insert(id, kind);
         self.w.menus.shell().run(id, action);
     }
+    /// Quick Look actions that leave the window (08 §9.5) on its current item.
+    pub(crate) fn quick_look_command(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        command: QuickLookCommand,
+        path: &Path,
+        folder: bool,
+    ) {
+        match command {
+            QuickLookCommand::Open if folder => {
+                self.request_folder(ctx, path.to_path_buf(), None);
+            }
+            QuickLookCommand::Open => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.open_file(ctx, name, path.to_path_buf());
+            }
+            QuickLookCommand::OpenWith => {
+                self.run_shell(Action::OpenWith(path.to_path_buf()), ActionKind::Other)
+            }
+            QuickLookCommand::Properties => {
+                if let Err(e) =
+                    oriel_shell::fileops::properties(ctx.hwnd.0 as isize, &[path.to_path_buf()])
+                {
+                    error(ctx.diag, &format!("properties: {e}"));
+                }
+            }
+            QuickLookCommand::NewTab => self.open_path_tab(path.to_path_buf()),
+            QuickLookCommand::Terminal => self.open_terminal(ctx, path),
+        }
+        ctx.changed(true);
+    }
     fn copy_plain_paths(&mut self, ctx: &mut PaneContext<'_>, paths: &[PathBuf]) {
         if paths.is_empty() {
             return;
@@ -1384,4 +1418,14 @@ impl Pane<'_> {
             body[1] + (cell[1] + cell[3]) * 0.5 - scroll[1],
         ])
     }
+}
+
+/// Quick Look actions handed to the pane (they close Quick Look).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QuickLookCommand {
+    Open,
+    OpenWith,
+    Properties,
+    NewTab,
+    Terminal,
 }

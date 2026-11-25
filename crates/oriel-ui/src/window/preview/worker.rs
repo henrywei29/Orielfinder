@@ -39,6 +39,7 @@ pub(crate) struct Request {
     pub target: Target,
     pub show_hex: bool,
     pub show_hash: bool,
+    pub quick_look: bool,
     pub icon_size: IconSize,
     /// Type-area box in device pixels for the first (fit-size) image decode.
     pub image_box: [u32; 2],
@@ -51,12 +52,13 @@ pub(crate) struct Request {
 
 pub(crate) struct PreviewResult {
     pub request: Request,
-    #[cfg(not(feature = "release"))]
+    /// Resolved path (`.lnk` target); Quick Look rotation save / folder size use it.
     pub path: PathBuf,
     pub name: String,
     detected: PreviewType,
     pub facts: Facts,
     pub folder_count: Option<usize>,
+    pub folder_size: Option<oriel_preview::quicklook::FolderSize>,
     pub payload: Payload,
     pub hash: HashState,
     pub icon: Option<oriel_shell::IconBitmap>,
@@ -199,7 +201,7 @@ impl Worker {
                             continue;
                         };
                         let highlight = if let Payload::Text(text) = &mut loaded.payload {
-                            if text.chars <= 5_000 {
+                            if request.quick_look || text.chars <= 5_000 {
                                 text.spans = payload::highlights(&text.document, text.language);
                                 None
                             } else {
@@ -216,8 +218,23 @@ impl Worker {
                             }
                             _ => None,
                         };
+                        // Quick Look folder card: the recursive size follows the card
+                        // (capped, cancellable) so the card itself paints at once.
+                        let folder_size = (request.quick_look
+                            && request.target.folder
+                            && loaded.facts.may_sniff()
+                            && !loaded.facts.cloud
+                            && !loaded.facts.symlink)
+                            .then(|| loaded.path.clone());
                         if !send(Update::Loaded(Box::new(loaded))) {
                             continue;
+                        }
+                        if let Some(path) = folder_size {
+                            if let Some(size) =
+                                quick_look_folder(&path, request.target.show_hidden, &cancelled)
+                            {
+                                send(Update::FolderSize(size));
+                            }
                         }
                         if let Some((path, kind, props)) = media.filter(|_| !cancelled()) {
                             if let Some(shell) = &shell {
@@ -367,6 +384,7 @@ fn load(
             cancelled,
             shell.as_deref_mut(),
             request.image_box,
+            request.quick_look,
         )
     };
     // Spec 08 §4.1: the resolution row shows `宽 x 高` of the (oriented) original; a
@@ -413,12 +431,12 @@ fn load(
     Some((
         PreviewResult {
             request: request.clone(),
-            #[cfg(not(feature = "release"))]
             path,
             name,
             detected,
             facts,
             folder_count,
+            folder_size: None,
             payload,
             hash,
             icon,
@@ -428,6 +446,56 @@ fn load(
         },
         pending_media,
     ))
+}
+
+fn quick_look_folder(
+    path: &Path,
+    show_hidden: bool,
+    cancelled: &impl Fn() -> bool,
+) -> Option<oriel_preview::quicklook::FolderSize> {
+    use oriel_preview::quicklook::{folder_scan_capped, FolderSize};
+    const HIDDEN: u32 = 2;
+    let start = Instant::now();
+    let mut stack = vec![std::fs::read_dir(path).ok()?];
+    let mut entries = 0;
+    let mut bytes = 0u64;
+    let mut incomplete = false;
+    while let Some(dir) = stack.last_mut() {
+        if cancelled() {
+            return None;
+        }
+        let Some(entry) = dir.next() else {
+            stack.pop();
+            continue;
+        };
+        if folder_scan_capped(entries, start.elapsed()) {
+            return Some(FolderSize::AtLeast(bytes));
+        }
+        entries += 1;
+        let Ok(entry) = entry else {
+            incomplete = true;
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            incomplete = true;
+            continue;
+        };
+        let attributes = meta.file_attributes();
+        if !show_hidden && attributes & HIDDEN != 0 {
+            continue;
+        }
+        if attributes & (CLOUD | REPARSE) != 0 {
+            incomplete = true;
+        } else if meta.is_dir() {
+            match std::fs::read_dir(entry.path()) {
+                Ok(children) => stack.push(children),
+                Err(_) => incomplete = true,
+            }
+        } else {
+            bytes = bytes.saturating_add(meta.file_size());
+        }
+    }
+    Some(FolderSize::from_scan(bytes, incomplete))
 }
 
 fn path_facts(path: &Path, meta: Option<&std::fs::Metadata>, hex: bool) -> Facts {

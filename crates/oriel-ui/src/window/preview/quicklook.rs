@@ -1,0 +1,544 @@
+//! Quick Look is a lifetime tool of its main HWND, on the same UI thread.
+use super::{media::Action, payload::MediaDetails, worker::Target, *};
+use crate::{pane::model::FolderModel, strings::Strings};
+use oriel_preview::{
+    quicklook::{self as rules, Key, KeyAction, Rotation, Siblings},
+    zoom::View,
+    PreviewType,
+};
+
+mod actions;
+mod native;
+mod paint;
+#[cfg(not(feature = "release"))]
+mod test_hook;
+
+struct SelectionSource<'a> {
+    pane: PaneId,
+    column: Option<usize>,
+    model: &'a FolderModel,
+    row: u32,
+}
+
+impl<'a> SelectionSource<'a> {
+    fn current(app: &'a App) -> Option<Self> {
+        let state = app.win.active();
+        if state.location != Location::Folder || state.navigation.loading.is_some() {
+            return None;
+        }
+        let selected = |model: &FolderModel| {
+            model
+                .selection
+                .focus
+                .filter(|id| model.selection.selected.contains(id))
+                .or_else(|| model.selected_items().next())
+        };
+        let (column, model, row) = if state.views.mode == ViewMode::MillerColumns {
+            let miller = &state.views.miller;
+            (0..miller.column_count()).rev().find_map(|column| {
+                let model = miller.model_at(&state.model, column)?;
+                Some((Some(column), model, selected(model)?))
+            })?
+        } else {
+            (None, &state.model, selected(&state.model)?)
+        };
+        Some(Self {
+            pane: state.id,
+            column,
+            model,
+            row,
+        })
+    }
+
+    fn stamp(&self) -> SelectionStamp {
+        SelectionStamp {
+            pane: self.pane,
+            column: self.column,
+            listing: self.model.listing_generation,
+            text: self.model.text_generation,
+            row: self.row,
+            show_hidden: self.model.show_hidden,
+        }
+    }
+
+    fn snapshot(&self) -> Option<Selected> {
+        let model = self.model;
+        Some(Selected {
+            stamp: self.stamp(),
+            siblings: Siblings::new(model.position(self.row)?, model.indices.len())?,
+            target: Target {
+                path: model.path_of(self.row)?,
+                folder: model.entry(self.row)?.is_dir(),
+                show_hidden: model.show_hidden,
+            },
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SelectionStamp {
+    pane: PaneId,
+    column: Option<usize>,
+    listing: u64,
+    text: u64,
+    row: u32,
+    show_hidden: bool,
+}
+
+struct Selected {
+    stamp: SelectionStamp,
+    target: Target,
+    siblings: Siblings,
+}
+
+pub(in crate::window) struct Window {
+    hwnd: HWND,
+    no: registry::WindowNo,
+    slot: Arc<AtomicIsize>,
+    gfx: Gfx,
+    gpu: Option<GpuReceiver>,
+    diag: SharedDiagnostics,
+    text: TextEngine,
+    strings: &'static Strings,
+    theme: paint::Palette,
+    logo: Arc<[u8]>,
+    worker: Worker,
+    media_worker: media_engine::Worker,
+    selection: Selected,
+    generation: u64,
+    state: State,
+    document: paint::Document,
+    chrome: Option<paint::Chrome>,
+    rotation: Rotation,
+    busy: bool,
+    closing: bool,
+    active: bool,
+    hover: Option<paint::Button>,
+    pressed: Option<paint::Button>,
+    drag: Option<native::Drag>,
+    play_pending: bool,
+    recovering: bool,
+    toast: Option<&'static str>,
+    saving: Option<actions::Saving>,
+    /// Delete in flight: keep showing the old item while nothing is selected.
+    hold_until: Option<Instant>,
+    tip: Option<(actions::Act, oriel_render::TextLayout)>,
+    #[cfg(not(feature = "release"))]
+    wait: bool,
+    #[cfg(not(feature = "release"))]
+    first_content: bool,
+    #[cfg(not(feature = "release"))]
+    paint_at: Option<Instant>,
+}
+
+impl App {
+    pub(in crate::window) fn quick_look_key(
+        &mut self,
+        hwnd: HWND,
+        chord: KeyChord,
+        repeat: bool,
+    ) -> bool {
+        if self.tool.is_some() || chord.ctrl || chord.alt || chord.shift {
+            return false;
+        }
+        if chord.vk == VK_ESCAPE.0 {
+            if let Some(window) = &mut self.win.quick_look {
+                window.request_close();
+                return true;
+            }
+            return false;
+        }
+        if chord.vk != VK_SPACE.0
+            || hwnd != self.hwnd
+            || self.ui.input.focused != Some(self.ui.content)
+            || !self.settings.bool_value("EnableQuickLook").unwrap_or(true)
+            || edit::composing(hwnd)
+            || self.with_pane(|p, _| p.overlay_modal() || p.s.menu.is_open())
+        {
+            return false;
+        }
+        if !repeat {
+            if let Some(window) = &mut self.win.quick_look {
+                window.request_close();
+            } else {
+                self.open_quick_look(Instant::now());
+            }
+        }
+        true
+    }
+
+    fn open_quick_look(&mut self, started: Instant) {
+        if self.closing
+            || self.tool.is_some()
+            || self.win.quick_look.is_some()
+            || !self.settings.bool_value("EnableQuickLook").unwrap_or(true)
+        {
+            return;
+        }
+        let Some(selected) = SelectionSource::current(self).and_then(|source| source.snapshot())
+        else {
+            return;
+        };
+        match Window::new(self, selected, started) {
+            Ok(window) => {
+                let hwnd = window.hwnd;
+                self.win.quick_look = Some(Box::new(window));
+                let _ = platform::post(hwnd, native::WM_SHOW_QUICK_LOOK);
+            }
+            Err(e) => error(&self.diag, &format!("Quick Look open: {e}")),
+        }
+    }
+
+    pub(in crate::window) fn sync_quick_look(&mut self) {
+        let Some(window) = self
+            .win
+            .quick_look
+            .as_ref()
+            .filter(|window| !window.closing)
+        else {
+            return;
+        };
+        let source = SelectionSource::current(self);
+        if source
+            .as_ref()
+            .is_some_and(|source| source.stamp() == window.selection.stamp)
+        {
+            return;
+        }
+        let selected = source.and_then(|source| source.snapshot());
+        let window = self.win.quick_look.as_mut().unwrap();
+        if selected.is_none() && window.holding() {
+            return;
+        }
+        if let Some(selected) = selected {
+            let changed = window.selection.stamp.pane != selected.stamp.pane
+                || window.selection.target.path != selected.target.path
+                || window.selection.target.folder != selected.target.folder
+                || window.selection.target.show_hidden != selected.target.show_hidden;
+            window.selection = selected;
+            window.chrome = None;
+            if changed {
+                window.release_hold();
+                window.load(
+                    self.win.services.shell.preview_assets(),
+                    self.settings.bool_value("ShowHexPreview").unwrap_or(false),
+                    Instant::now(),
+                );
+            }
+            invalidate(window.hwnd);
+        } else {
+            window.request_close();
+        }
+    }
+
+    pub(in crate::window) fn quick_look_theme(&mut self, dark: bool) {
+        if let Some(window) = &mut self.win.quick_look {
+            window.theme = paint::Palette::new(dark);
+            window.state.dark = dark;
+            invalidate(window.hwnd);
+        }
+    }
+
+    fn quick_look_command(&mut self, key: Key) {
+        self.sync_quick_look();
+        let Some(window) = self
+            .win
+            .quick_look
+            .as_mut()
+            .filter(|window| !window.closing)
+        else {
+            return;
+        };
+        let action = rules::key_action(key, window.kind());
+        match action {
+            KeyAction::Close => window.request_close(),
+            KeyAction::Scroll(scroll) => {
+                window.scroll(oriel_preview::panel::Axis::Vertical, scroll, InputKind::Key)
+            }
+            KeyAction::Previous | KeyAction::Next => {
+                let siblings = window.selection.siblings;
+                let index = if action == KeyAction::Previous {
+                    siblings.previous()
+                } else {
+                    siblings.next()
+                };
+                if let Some(index) = index {
+                    self.quick_look_select(index);
+                }
+            }
+        }
+    }
+
+    fn quick_look_select(&mut self, index: usize) {
+        let Some(source) = SelectionSource::current(self) else {
+            return;
+        };
+        let Some(&id) = source.model.indices.get(index) else {
+            return;
+        };
+        let column = source.column;
+        let state = self.win.active_mut();
+        if let Some(column) = column {
+            if let Some(model) = state.views.miller.model_at_mut(&mut state.model, column) {
+                model.selection.click(&model.indices, id, false, false);
+            }
+        } else {
+            let model = &mut state.model;
+            model.selection.click(&model.indices, id, false, false);
+            state.views.active_mut().selection_changed();
+        }
+        self.sync_quick_look();
+        changed(self, true);
+    }
+}
+
+pub(in crate::window) fn close() {
+    close_now(true);
+}
+
+/// The main window is closing (exit or tray): release everything now, but leave the
+/// HWND's `DestroyWindow` (~15 ms of DWM teardown) to a posted message that is skipped
+/// when the whole window is going away — the process exit removes it (M5 exit rule).
+pub(in crate::window) fn close_with_main() {
+    close_now(false);
+}
+
+fn close_now(destroy: bool) {
+    if let Some((mut window, diag)) = with_app(|app| {
+        app.win
+            .quick_look
+            .take()
+            .map(|window| (window, app.diag.clone()))
+    })
+    .flatten()
+    {
+        let started = Instant::now();
+        window.retire();
+        let retired = started.elapsed();
+        window.slot.store(0, Ordering::Release);
+        window.worker.abandon();
+        window.media_worker.abandon();
+        window.gpu = None;
+        let hwnd = window.hwnd;
+        let no = window.no;
+        let abandoned = started.elapsed();
+        drop(window);
+        let dropped = started.elapsed();
+        if destroy {
+            // SAFETY: this is an app-owned HWND on the main UI thread. No borrow
+            // of App survives across destruction.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        } else {
+            let _ = platform::post(hwnd, native::WM_QUICK_LOOK_DESTROY);
+        }
+        hub::closed(no);
+        hub::unregister(no);
+        let ms = |d: Duration| format!("{:.3}", d.as_secs_f64() * 1000.0);
+        record(
+            &diag,
+            "quicklook_closed",
+            &[
+                ("retire_ms", &ms(retired)),
+                ("abandon_ms", &ms(abandoned)),
+                ("drop_ms", &ms(dropped)),
+                ("ms", &ms(started.elapsed())),
+            ],
+        );
+    }
+}
+
+impl Window {
+    fn request_close(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            let _ = platform::post(self.hwnd, WM_CLOSE);
+        }
+    }
+
+    fn kind(&self) -> PreviewType {
+        self.state.result.as_ref().map_or_else(
+            || {
+                oriel_preview::detect(
+                    &self.selection.target.path,
+                    self.selection.target.folder,
+                    || false,
+                )
+            },
+            worker::PreviewResult::kind,
+        )
+    }
+
+    fn info_mode(&self) -> bool {
+        matches!(
+            self.kind(),
+            PreviewType::Folder | PreviewType::Generic | PreviewType::None
+        )
+    }
+
+    fn retire(&mut self) {
+        self.state.stop_media(&self.gfx);
+        if let Some(result) = &self.state.result {
+            if let Some(icon) = &result.icon {
+                self.gfx.release_bitmap(&icon.pixels);
+            }
+        }
+        self.state.clear();
+        for pixels in self.state.retired.drain(..) {
+            self.gfx.release_bitmap(&pixels);
+        }
+        self.state.rect = None;
+        self.document = paint::Document::default();
+        self.chrome = None;
+        self.rotation = Rotation::default();
+        self.play_pending = false;
+        self.drag = None;
+        self.pressed = None;
+    }
+
+    fn load(
+        &mut self,
+        assets: Option<oriel_shell::PreviewAssets>,
+        show_hex: bool,
+        started: Instant,
+    ) {
+        self.retire();
+        self.generation = self.generation.wrapping_add(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let rect = self.content();
+        let dpi = self.gfx.dpi() / 96.0;
+        let image_box = [
+            ((rect[2] - rect[0]) * dpi).ceil().max(1.0) as u32,
+            ((rect[3] - rect[1]) * dpi).ceil().max(1.0) as u32,
+        ];
+        let request = worker::Request {
+            pane: self.selection.stamp.pane,
+            generation: self.generation,
+            target: self.selection.target.clone(),
+            show_hex,
+            show_hash: false,
+            quick_look: true,
+            icon_size: oriel_shell::IconSize::new((72.0 * dpi).round() as u32),
+            image_box,
+            strings: self.strings,
+            cancel: cancel.clone(),
+            started,
+            #[cfg(not(feature = "release"))]
+            selected_at: started,
+        };
+        self.busy = self.worker.send(&self.slot, assets, request);
+        self.state.cancel = self.busy.then_some(cancel);
+        #[cfg(not(feature = "release"))]
+        {
+            self.paint_at = Some(started);
+        }
+        let title = self.title();
+        let title: Vec<_> = title.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: title is NUL-terminated; this class delegates WM_SETTEXT to
+        // DefWindowProc and owns its title on this thread.
+        unsafe {
+            let _ = SetWindowTextW(self.hwnd, PCWSTR(title.as_ptr()));
+        }
+        invalidate(self.hwnd);
+    }
+
+    fn receive(&mut self) {
+        while let Some(message) = self.worker.receive() {
+            if self.closing
+                || message.generation != self.generation
+                || !self
+                    .state
+                    .cancel
+                    .as_ref()
+                    .is_some_and(|cancel| Arc::ptr_eq(cancel, &message.cancel))
+            {
+                continue;
+            }
+            match message.update {
+                Update::Loaded(result) => {
+                    if let Payload::Image(image) = &result.payload {
+                        self.state.image_view = Some(View::new(image.original));
+                    }
+                    if matches!(result.payload, Payload::Media(_)) {
+                        self.state.player =
+                            Some(Box::new(media::PlayerView::new(media::Options {
+                                seekable: true,
+                                max_height: 2160.0,
+                                frame_bound: [3840, 2160],
+                            })));
+                    }
+                    self.state.result = Some(*result);
+                    self.chrome = None;
+                }
+                Update::MediaDetails(details) => self.media_details(*details),
+                Update::Highlight(spans) => self.state.highlight(spans),
+                Update::Finished => {
+                    self.busy = false;
+                    self.state.cancel = None;
+                }
+                Update::FolderSize(size) => {
+                    if let Some(result) = &mut self.state.result {
+                        result.folder_size = Some(size);
+                        self.chrome = None;
+                    }
+                }
+                Update::Hash(_) | Update::HiRes(_) => {}
+            }
+        }
+        invalidate(self.hwnd);
+    }
+
+    fn media_details(&mut self, details: MediaDetails) {
+        if let Some(result) = &mut self.state.result {
+            if let Payload::Media(media) = &mut result.payload {
+                media.resolution = details.resolution;
+                for (dest, value) in result.values[4..].iter_mut().zip(details.values) {
+                    *dest = value;
+                }
+                self.chrome = None;
+            }
+        }
+    }
+
+    fn media_action(&mut self, action: Action) {
+        if let (Some(player), Some(Payload::Media(media))) = (
+            &mut self.state.player,
+            self.state.result.as_ref().map(|result| &result.payload),
+        ) {
+            if matches!(action, Action::Play)
+                && media.kind == oriel_preview::media::Kind::Video
+                && !self.gfx.is_gpu()
+                && self.gpu.is_some()
+            {
+                self.play_pending = true;
+            } else {
+                player.action(
+                    action,
+                    media,
+                    &mut self.media_worker,
+                    &self.gfx,
+                    &self.slot,
+                    false,
+                );
+            }
+            invalidate(self.hwnd);
+        }
+    }
+
+    fn input(&mut self, kind: InputKind) {
+        let input = self.state.start_input(&self.diag, kind);
+        self.state.queue_input(input);
+    }
+
+    fn rotate(&mut self) {
+        let Some(Payload::Image(image)) = self.state.result.as_ref().map(|r| &r.payload) else {
+            return;
+        };
+        let natural = image.original;
+        self.input(InputKind::Key);
+        self.rotation = Rotation::new(self.rotation.quarter_turns() + 1);
+        self.state.image_view = Some(View::new(self.rotation.oriented_size(natural)));
+        invalidate(self.hwnd);
+    }
+}

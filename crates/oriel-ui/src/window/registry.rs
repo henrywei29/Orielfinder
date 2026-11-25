@@ -16,6 +16,7 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolKind {
     ActionLog,
+    QuickLook,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

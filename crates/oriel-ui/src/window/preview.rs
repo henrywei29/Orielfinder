@@ -16,6 +16,7 @@ pub(crate) mod media;
 pub(crate) mod media_engine;
 mod panel;
 mod payload;
+pub(super) mod quicklook;
 mod viewport;
 pub(super) use panel::{message, Drag, ScrollDrag};
 pub(crate) use payload::{load_media, MediaPayload};
@@ -605,6 +606,7 @@ impl App {
                 target,
                 show_hex: source.show_hex,
                 show_hash: source.show_hash,
+                quick_look: false,
                 icon_size: source.icon_size,
                 image_box,
                 strings: pane.model.strings,
@@ -707,6 +709,7 @@ impl App {
                         p.layouts = None;
                     }
                 }
+                Update::FolderSize(_) => (),
                 Update::Finished => p.cancel = None,
             }
             repaint = true;
@@ -985,6 +988,7 @@ impl App {
                 pane.preview.dark = dark;
             }
         }
+        self.quick_look_theme(dark);
         changed(self, true);
     }
 

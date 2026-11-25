@@ -1047,6 +1047,7 @@ impl Pane<'_> {
             "side"
                 | "bar"
                 | "preview"
+                | "ql"
                 | "logwin"
                 | "split"
                 | "multi"

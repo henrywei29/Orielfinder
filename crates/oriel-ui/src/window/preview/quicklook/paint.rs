@@ -1,0 +1,754 @@
+use super::actions::Act;
+use super::*;
+use oriel_preview::{
+    panel::{overflow, Axis, Scroll},
+    quicklook::FolderSize,
+};
+use oriel_render::{TextLayout, TextStyle};
+
+#[path = "document.rs"]
+mod document;
+pub(super) use document::Document;
+
+const CAPTION: f32 = 32.0;
+const INFO_BAR: f32 = 70.0;
+const ACTION_SIZE: f32 = 30.0;
+const ACTION_STEP: f32 = 34.0;
+const TOAST_WIDTH: f32 = 360.0;
+const BUTTON_SIDE: f32 = 36.0;
+
+#[derive(Clone, Copy)]
+pub(super) struct Palette {
+    pub background: u32,
+    pub ink: u32,
+    pub subtle: u32,
+    pub border: u32,
+    pub layer: u32,
+    pub zebra: u32,
+    pub link: u32,
+    pub dark: bool,
+}
+
+impl Palette {
+    pub(super) fn new(dark: bool) -> Self {
+        if dark {
+            Self {
+                background: 0x1E1E1E,
+                ink: 0xD4D4D4,
+                subtle: 0xA8A8A8,
+                border: 0x494949,
+                layer: 0x2D2D2D,
+                zebra: 0x252525,
+                link: 0x4FC3F7,
+                dark,
+            }
+        } else {
+            Self {
+                background: 0xFFFFFF,
+                ink: 0x1E1E1E,
+                subtle: 0x595959,
+                border: 0xD3D3D3,
+                layer: 0xF5F5F5,
+                zebra: 0xFAFAFA,
+                link: 0x0366D6,
+                dark,
+            }
+        }
+    }
+
+    fn close_ink(self, active: bool) -> u32 {
+        match (self.dark, active) {
+            (true, true) => 0xFFFFFF,
+            (false, true) => 0,
+            (true, false) => 0x787878,
+            (false, false) => 0x8C8C8C,
+        }
+    }
+
+    fn close_alpha(self, pressed: bool) -> f32 {
+        match (self.dark, pressed) {
+            (true, true) => 0.20,
+            (true, false) => 0.15,
+            (false, true) => 0.40,
+            (false, false) => 0.20,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Button {
+    Close,
+    Previous,
+    Next,
+    Action(Act),
+}
+
+pub(super) struct Chrome {
+    title: Option<TextLayout>,
+    name: Option<TextLayout>,
+    metadata: Option<TextLayout>,
+    count: Option<TextLayout>,
+    placeholder: Option<TextLayout>,
+    icon: Option<TextLayout>,
+    glyphs: Vec<(Act, Option<TextLayout>)>,
+    toast: Option<TextLayout>,
+    folder_details: Option<TextLayout>,
+    folder_type: Option<TextLayout>,
+    folder_date: Option<TextLayout>,
+}
+
+impl Window {
+    fn size(&self) -> [f32; 2] {
+        let (width, height) = client_size(self.hwnd);
+        let dip = 96.0 / self.gfx.dpi();
+        [width as f32 * dip, height as f32 * dip]
+    }
+
+    pub(super) fn content(&self) -> [f32; 4] {
+        let [w, h] = self.size();
+        let margin = if self.selection.siblings.show_buttons() {
+            BUTTON_SIDE + 8.0
+        } else {
+            8.0
+        };
+        [
+            margin,
+            CAPTION + 4.0,
+            (w - margin).max(margin + 1.0),
+            (h - INFO_BAR).max(CAPTION + 5.0),
+        ]
+    }
+
+    pub(super) fn title(&self) -> String {
+        self.strings
+            .quick_look_title_with_name(&rules::title_name(&self.name()))
+    }
+
+    pub(super) fn name(&self) -> std::borrow::Cow<'_, str> {
+        let path = &self.selection.target.path;
+        path.file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+    }
+
+    fn button_rect(&self, button: Button) -> [f32; 4] {
+        let [width, height] = self.size();
+        let content = self.content();
+        let top = (content[1] + content[3] - 60.0) * 0.5;
+        match button {
+            Button::Close => {
+                let (w, h) = client_size(self.hwnd);
+                let r = tool::quick_look_caption(w, h, self.gfx.dpi() as u32).buttons[2];
+                let dip = 96.0 / self.gfx.dpi();
+                [
+                    r.left as f32 * dip,
+                    0.0,
+                    r.right as f32 * dip,
+                    r.bottom as f32 * dip,
+                ]
+            }
+            Button::Previous => [0.0, top, BUTTON_SIDE, top + 60.0],
+            Button::Next => [width - BUTTON_SIDE, top, width, top + 60.0],
+            Button::Action(act) => self.action_rect(act, height),
+        }
+    }
+
+    /// Info card top (icon … action row, 230 DIP tall, centred in the content area).
+    fn card_top(&self) -> f32 {
+        let [_, t, _, b] = self.content();
+        t + ((b - t - 230.0) * 0.5).max(0.0)
+    }
+
+    /// Action row: bottom bar (content mode) or centred under the info card.
+    fn action_rect(&self, act: Act, height: f32) -> [f32; 4] {
+        let actions = self.actions();
+        let i = actions.iter().position(|&a| a == act).unwrap_or(0) as f32;
+        if self.info_mode() {
+            let [l, _, r, _] = self.content();
+            let row = actions.len() as f32 * ACTION_STEP - 4.0;
+            let x = (l + r - row) * 0.5 + i * ACTION_STEP;
+            let y = self.card_top() + 194.0;
+            [x, y, x + ACTION_SIZE, y + ACTION_SIZE]
+        } else {
+            let x = 12.0 + i * ACTION_STEP;
+            let y = height - ACTION_SIZE - 3.0;
+            [x, y, x + ACTION_SIZE, y + ACTION_SIZE]
+        }
+    }
+
+    fn buttons(&self) -> Vec<Button> {
+        let mut buttons = vec![Button::Close, Button::Previous, Button::Next];
+        buttons.extend(self.actions().into_iter().map(Button::Action));
+        buttons
+    }
+
+    fn enabled(&self, button: Button) -> bool {
+        match button {
+            Button::Close => true,
+            Button::Previous => self.selection.siblings.previous().is_some(),
+            Button::Next => self.selection.siblings.next().is_some(),
+            Button::Action(act) => self.act_enabled(act),
+        }
+    }
+
+    pub(super) fn button_at(&self, point: [f32; 2]) -> Option<Button> {
+        self.buttons()
+            .into_iter()
+            .filter(|&button| {
+                !matches!(button, Button::Previous | Button::Next)
+                    || self.selection.siblings.show_buttons()
+            })
+            .find(|&button| self.enabled(button) && panel::inside(self.button_rect(button), point))
+    }
+
+    pub(super) fn scroll(&mut self, axis: Axis, action: Scroll, input: InputKind) {
+        let [l, t, r, b] = self.content();
+        let moved = match self.state.result.as_ref().map(|result| &result.payload) {
+            Some(Payload::Markdown(_) | Payload::Csv(..)) => {
+                self.document.scroll(axis, action, [r - l, b - t])
+            }
+            Some(payload) if payload.document().is_some() => {
+                self.state.viewport.scroll(axis, action)
+            }
+            Some(Payload::Font(_)) if axis == Axis::Vertical => {
+                let max = self
+                    .state
+                    .font
+                    .as_ref()
+                    .map_or(0.0, |font| overflow(font.height, b - t));
+                let next = action.offset(self.state.scroll, max, b - t, 20.0);
+                let changed = next != self.state.scroll;
+                self.state.scroll = next;
+                changed
+            }
+            _ => false,
+        };
+        if moved {
+            self.input(input);
+            invalidate(self.hwnd);
+        }
+    }
+
+    fn prepare_chrome(&self) -> Chrome {
+        let [width, _] = self.size();
+        let [left, _, right, _] = self.content();
+        let inner = right - left - 16.0;
+        let result = self.state.result.as_ref();
+        let siblings = self.selection.siblings;
+        let count = format!("{} / {}", siblings.index() + 1, siblings.total());
+        let info = self.info_mode();
+        let values = result.map(|r| &r.values);
+        let labels = values.map_or_else(String::new, |v| {
+            [0, 1, 4, 5, 3]
+                .into_iter()
+                .map(|index| v[index].as_str())
+                .filter(|v| !v.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        });
+        let details = result.map_or_else(String::new, |r| {
+            let size = match r.folder_size {
+                Some(FolderSize::Exact(size)) => oriel_preview::format_size(size),
+                Some(FolderSize::AtLeast(size)) => {
+                    format!("≥ {}", oriel_preview::format_size(size))
+                }
+                None => r.values[1].clone(),
+            };
+            let count = r
+                .folder_count
+                .map(|count| self.strings.preview_item_count(count));
+            [Some(size), count]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        });
+        let shape = |text: &str, w, h, style, size, centered| {
+            let layout = self
+                .text
+                .layout_sized(
+                    &text.encode_utf16().collect::<Vec<_>>(),
+                    w,
+                    h,
+                    style,
+                    false,
+                    Some(size),
+                )
+                .ok()?;
+            if centered {
+                let _ = layout.center();
+            }
+            Some(layout)
+        };
+        let placeholder = if result.is_none() {
+            self.strings.loading
+        } else {
+            self.strings.preview_type(self.kind())
+        };
+        let name = self.name();
+        Chrome {
+            title: shape(
+                &self.title(),
+                width - 84.0,
+                CAPTION,
+                TextStyle::Name,
+                12.0,
+                false,
+            ),
+            name: shape(
+                &name,
+                if info { inner } else { width - 110.0 },
+                if info { 32.0 } else { 20.0 },
+                TextStyle::Strong,
+                if info { 20.0 } else { 13.0 },
+                info,
+            ),
+            metadata: shape(
+                &labels,
+                width - 24.0,
+                18.0,
+                TextStyle::Secondary,
+                12.0,
+                false,
+            ),
+            count: shape(&count, 88.0, 20.0, TextStyle::Secondary, 12.0, true),
+            placeholder: shape(
+                placeholder,
+                inner - 20.0,
+                28.0,
+                TextStyle::Name,
+                13.0,
+                false,
+            ),
+            icon: shape(
+                if self.selection.target.folder {
+                    "\u{e8b7}"
+                } else {
+                    "\u{e7c3}"
+                },
+                inner,
+                80.0,
+                TextStyle::Icon,
+                60.0,
+                true,
+            ),
+            glyphs: self
+                .actions()
+                .into_iter()
+                .map(|act| {
+                    let glyph = shape(
+                        act.glyph(),
+                        ACTION_SIZE,
+                        ACTION_SIZE,
+                        TextStyle::Icon,
+                        16.0,
+                        true,
+                    );
+                    (act, glyph)
+                })
+                .collect(),
+            toast: self
+                .toast
+                .and_then(|text| shape(text, TOAST_WIDTH, 36.0, TextStyle::Name, 13.0, true)),
+            folder_details: shape(&details, inner, 24.0, TextStyle::Secondary, 14.0, true),
+            folder_type: values
+                .and_then(|v| shape(&v[0], inner, 22.0, TextStyle::Secondary, 13.0, true)),
+            folder_date: values
+                .and_then(|v| shape(&v[3], inner, 22.0, TextStyle::Secondary, 13.0, true)),
+        }
+    }
+
+    pub(super) fn paint(&mut self) {
+        if self.closing {
+            return;
+        }
+        let [w, h] = self.size();
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let rect = self.content();
+        let [l, t, r, b] = rect;
+        let width = r - l;
+        let height = b - t;
+        if self.chrome.is_none() {
+            self.chrome = Some(self.prepare_chrome());
+        }
+        self.state.rect = Some(rect);
+        if let Some(view) = &mut self.state.image_view {
+            view.set_viewport(rect);
+        }
+        if let Some(result) = &self.state.result {
+            match &result.payload {
+                Payload::Markdown(markdown) => self.document.prepare_markdown(
+                    &self.text,
+                    markdown,
+                    self.strings,
+                    [width, height],
+                ),
+                Payload::Csv(table, truncated) => self.document.prepare_csv(
+                    &self.text,
+                    table,
+                    *truncated,
+                    self.strings,
+                    [width, height],
+                ),
+                payload if payload.document().is_some() => self.state.viewport.prepare(
+                    &self.text,
+                    payload.document().unwrap(),
+                    [(width - 16.0).max(1.0), (height - 16.0).max(1.0)],
+                    !matches!(payload, Payload::Archive(_)),
+                    matches!(payload, Payload::Text(_)),
+                    if matches!(payload, Payload::Text(_)) {
+                        12.0 / 11.0
+                    } else {
+                        1.0
+                    },
+                ),
+                _ => {}
+            }
+        }
+        self.state.prepare_font(&self.text, self.strings, width);
+        if let Some(font) = &self.state.font {
+            self.state.scroll = self.state.scroll.min(overflow(font.height, height));
+        }
+        if let Some(player) = &mut self.state.player {
+            player.prepare(&self.gfx, &self.text, self.strings, width, 1.0);
+        }
+        // Explicit split borrow keeps the renderer and every retained layout
+        // confined to this HWND's UI thread.
+        if let Some(Button::Action(act)) = self.hover {
+            if self.tip.as_ref().is_none_or(|(tip, _)| *tip != act) {
+                let units: Vec<u16> = act.tip(self.strings).encode_utf16().collect();
+                self.tip = self
+                    .text
+                    .layout_sized(&units, 240.0, 24.0, TextStyle::Name, false, Some(12.0))
+                    .ok()
+                    .map(|layout| (act, layout));
+            }
+        }
+        let chrome = self.chrome.as_ref().unwrap();
+        let buttons: Vec<_> = self
+            .buttons()
+            .into_iter()
+            .map(|button| (button, self.button_rect(button), self.enabled(button)))
+            .collect();
+        let tip = match self.hover {
+            Some(Button::Action(act)) => self
+                .tip
+                .as_ref()
+                .filter(|(tip, _)| *tip == act)
+                .map(|(_, layout)| (layout, self.button_rect(Button::Action(act)))),
+            _ => None,
+        };
+        let visuals = Visuals {
+            chrome,
+            buttons,
+            rect,
+            width: w,
+            height: h,
+            palette: self.theme,
+            logo: &self.logo,
+            hover: self.hover,
+            pressed: self.pressed,
+            active: self.active,
+            document: &self.document,
+            state: &self.state,
+            busy: self.busy,
+            info: self.info_mode(),
+            rotation: self.rotation,
+            nav: self.selection.siblings.show_buttons(),
+            tip,
+            card_top: self.card_top(),
+        };
+        let mut content_drawn = false;
+        match self.gfx.draw(
+            |frame| {
+                content_drawn = visuals.draw(frame);
+            },
+            false,
+        ) {
+            Ok(()) => {
+                self.recovering = false;
+                #[cfg(not(feature = "release"))]
+                self.painted(content_drawn);
+                if self.gfx.upload_deferred() {
+                    invalidate(self.hwnd);
+                }
+            }
+            Err(error) => self.draw_error(error),
+        }
+    }
+
+    pub(super) fn draw_error(&mut self, failure: DrawError) {
+        if self.recovering {
+            return;
+        }
+        self.recovering = true;
+        error(
+            &self.diag,
+            &format!("Quick Look {}: {}", failure.source, failure.error),
+        );
+        self.state.stop_media(&self.gfx);
+        // SAFETY: read the monitor of this owned HWND.
+        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let _ = self.gfx.recover(monitor);
+        invalidate(self.hwnd);
+    }
+}
+
+struct Visuals<'a> {
+    chrome: &'a Chrome,
+    buttons: Vec<(Button, [f32; 4], bool)>,
+    rect: [f32; 4],
+    width: f32,
+    height: f32,
+    palette: Palette,
+    logo: &'a Arc<[u8]>,
+    hover: Option<Button>,
+    pressed: Option<Button>,
+    active: bool,
+    document: &'a Document,
+    state: &'a State,
+    busy: bool,
+    info: bool,
+    rotation: Rotation,
+    nav: bool,
+    tip: Option<(&'a TextLayout, [f32; 4])>,
+    card_top: f32,
+}
+
+fn label(frame: &Frame<'_>, layout: &Option<TextLayout>, rect: [f32; 4], color: u32) {
+    if let Some(layout) = layout {
+        frame.text_layout(layout, rect, color, 1.0);
+    }
+}
+
+impl Visuals<'_> {
+    fn draw(&self, frame: &Frame<'_>) -> bool {
+        let [w, h] = [self.width, self.height];
+        let p = self.palette;
+        let px = 1.0 / frame.dpi_scale();
+        frame.fill([0.0, 0.0, w, h], p.background);
+        frame.bitmap([12.0, 9.0, 26.0, 23.0], 14, 14, 56, self.logo, 1.0);
+        label(
+            frame,
+            &self.chrome.title,
+            [34.0, 0.0, w - 48.0, CAPTION],
+            p.ink,
+        );
+        frame.fill([0.0, CAPTION - px, w, CAPTION], p.border);
+        if self.busy && self.state.result.is_none() {
+            frame.fill([0.0, CAPTION, w, CAPTION + 2.0], p.layer);
+            frame.fill([0.0, CAPTION, w * 0.25, CAPTION + 2.0], p.link);
+        }
+
+        let drawn = if self.info && self.state.result.is_some() {
+            self.info_card(frame)
+        } else {
+            self.content(frame)
+        };
+
+        let bar = h - INFO_BAR;
+        frame.fill([0.0, bar, w, h], p.layer);
+        frame.fill([0.0, bar, w, bar + px], p.border);
+        if !self.info {
+            label(
+                frame,
+                &self.chrome.name,
+                [12.0, bar, w - 98.0, bar + 20.0],
+                p.ink,
+            );
+            label(
+                frame,
+                &self.chrome.metadata,
+                [12.0, bar + 20.0, w - 12.0, bar + 38.0],
+                p.subtle,
+            );
+        }
+        label(
+            frame,
+            &self.chrome.count,
+            [w - 92.0, bar, w - 4.0, bar + 20.0],
+            p.subtle,
+        );
+        for &(button, rect, enabled) in &self.buttons {
+            if matches!(button, Button::Previous | Button::Next) && !self.nav {
+                continue;
+            }
+            self.button(frame, button, rect, enabled);
+        }
+        if let Some((tip, [l, t, _, _])) = self.tip {
+            let width = tip.width() + 16.0;
+            let left = l.min(w - width - 4.0).max(4.0);
+            let r = [left, t - 30.0, left + width, t - 4.0];
+            frame.rounded_fill(r, 4.0, p.background);
+            frame.outline(r, p.border);
+            frame.text_layout(tip, [r[0] + 8.0, r[1] + 4.0, r[2], r[3]], p.ink, 1.0);
+        }
+        if let Some(toast) = &self.chrome.toast {
+            let [l, _, r, b] = self.rect;
+            let x = (l + r) * 0.5;
+            let width = (toast.width() + 32.0).min(TOAST_WIDTH);
+            let rect = [x - width * 0.5, b - 52.0, x + width * 0.5, b - 16.0];
+            frame.rounded_fill_alpha(rect, 8.0, p.ink, 0.88);
+            frame.text_layout(
+                toast,
+                [
+                    x - TOAST_WIDTH * 0.5,
+                    rect[1] + 8.0,
+                    x + TOAST_WIDTH * 0.5,
+                    rect[3],
+                ],
+                p.background,
+                1.0,
+            );
+        }
+        drawn
+    }
+
+    fn info_card(&self, frame: &Frame<'_>) -> bool {
+        let [l, _, r, _] = self.rect;
+        let x = (l + r) * 0.5;
+        let y = self.card_top;
+        frame.clip(self.rect);
+        let result = self.state.result.as_ref().unwrap();
+        let icon_drawn = if let Some(icon) = &result.icon {
+            frame.bitmap(
+                [x - 36.0, y + 4.0, x + 36.0, y + 76.0],
+                icon.width,
+                icon.height,
+                icon.stride,
+                &icon.pixels,
+                1.0,
+            )
+        } else {
+            label(
+                frame,
+                &self.chrome.icon,
+                [l + 8.0, y, r - 8.0, y + 80.0],
+                self.palette.link,
+            );
+            true
+        };
+        label(
+            frame,
+            &self.chrome.name,
+            [l + 8.0, y + 80.0, r - 8.0, y + 112.0],
+            self.palette.ink,
+        );
+        for (offset, line) in [
+            (112.0, &self.chrome.folder_details),
+            (136.0, &self.chrome.folder_type),
+            (158.0, &self.chrome.folder_date),
+        ] {
+            label(
+                frame,
+                line,
+                [l + 8.0, y + offset, r - 8.0, y + offset + 24.0],
+                self.palette.subtle,
+            );
+        }
+        frame.unclip();
+        icon_drawn
+    }
+
+    fn content(&self, frame: &Frame<'_>) -> bool {
+        let p = self.palette;
+        let [l, t, r, b] = self.rect;
+        let payload = self.state.result.as_ref().map(|result| &result.payload);
+        frame.clip(self.rect);
+        let drawn = match payload {
+            Some(Payload::Image(image)) => {
+                let view = self.state.image_view.as_ref().unwrap();
+                let bitmap = &image.bitmap;
+                frame.bitmap_quarter_turn(
+                    view.dest(),
+                    [bitmap.width, bitmap.height, bitmap.stride],
+                    &bitmap.pixels,
+                    self.rotation.quarter_turns(),
+                )
+            }
+            Some(Payload::Markdown(_) | Payload::Csv(..)) => {
+                self.document.draw(frame, self.rect, p);
+                true
+            }
+            Some(payload) if payload.document().is_some() => {
+                self.state
+                    .viewport
+                    .draw(frame, payload, self.rect, p.dark, true);
+                true
+            }
+            Some(Payload::Font(_)) if self.state.font.is_some() => {
+                self.state
+                    .draw_font(frame, [l, t - self.state.scroll, r, b]);
+                true
+            }
+            Some(Payload::Media(media)) => {
+                if let Some(player) = &self.state.player {
+                    player.draw(frame, media, self.rect);
+                }
+                true
+            }
+            _ => {
+                frame.rounded_fill([l + 8.0, t + 8.0, r - 8.0, t + 56.0], 8.0, p.layer);
+                label(
+                    frame,
+                    &self.chrome.placeholder,
+                    [l + 18.0, t + 18.0, r - 18.0, t + 46.0],
+                    p.ink,
+                );
+                payload.is_some()
+            }
+        };
+        frame.unclip();
+        drawn
+    }
+
+    fn button(&self, frame: &Frame<'_>, button: Button, rect: [f32; 4], enabled: bool) {
+        let p = self.palette;
+        let [l, t, r, b] = rect;
+        let [x, y] = [(l + r) * 0.5, (t + b) * 0.5];
+        let hover = self.hover == Some(button);
+        let pressed = hover && self.pressed == Some(button);
+        match button {
+            Button::Close => {
+                let fill = if p.dark { 0xffffff } else { 0 };
+                if hover {
+                    frame.rounded_fill_alpha(rect, 0.0, fill, p.close_alpha(pressed));
+                }
+                let ink = p.close_ink(self.active);
+                frame.line([x - 5.0, y - 5.0], [x + 5.0, y + 5.0], ink);
+                frame.line([x - 5.0, y + 5.0], [x + 5.0, y - 5.0], ink);
+            }
+            Button::Action(act) => {
+                if hover && enabled {
+                    frame.rounded_fill_alpha(rect, 8.0, p.ink, if pressed { 0.16 } else { 0.08 });
+                }
+                let glyph = self.chrome.glyphs.iter().find(|(a, _)| *a == act);
+                if let Some((_, Some(glyph))) = glyph {
+                    let ink = if enabled { p.ink } else { p.border };
+                    frame.text_layout(glyph, rect, ink, 1.0);
+                }
+            }
+            Button::Previous | Button::Next => {
+                let back = button == Button::Previous;
+                let d = if back { -1.0 } else { 1.0 };
+                frame.rounded_fill(
+                    rect,
+                    6.0,
+                    if pressed {
+                        p.border
+                    } else if hover {
+                        p.zebra
+                    } else {
+                        p.layer
+                    },
+                );
+                let ink = if enabled { p.ink } else { p.border };
+                frame.line([x - 4.0 * d, y - 7.0], [x + 4.0 * d, y], ink);
+                frame.line([x + 4.0 * d, y], [x - 4.0 * d, y + 7.0], ink);
+            }
+        }
+    }
+}

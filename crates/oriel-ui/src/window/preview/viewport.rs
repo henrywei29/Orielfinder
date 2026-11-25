@@ -70,20 +70,7 @@ impl State {
         let Payload::Text(text) = &self.result.as_ref()?.payload else {
             return None;
         };
-        let y = y - rect[1] - INSET;
-        let row = self
-            .viewport
-            .rows
-            .iter()
-            .find(|row| y < row.top + row.height)
-            .or_else(|| self.viewport.rows.back())?;
-        let range = &text.document.lines[row.index];
-        let pos = row
-            .layout
-            .as_ref()
-            .and_then(|layout| layout.hit_position([x - rect[0] - INSET, y - row.top]))
-            .unwrap_or(0);
-        Some(range.start + pos.min(range.len()))
+        self.viewport.text_position(&text.document, rect, [x, y])
     }
 
     pub(super) fn select_text_all(&mut self) -> bool {
@@ -102,15 +89,55 @@ impl State {
         let Payload::Text(text) = &self.result.as_ref()?.payload else {
             return None;
         };
-        let range = self.viewport.selected()?;
-        Some(String::from_utf16_lossy(text.document.units.get(range)?))
+        self.viewport.selected_text(&text.document)
     }
 
     pub(super) fn draw_viewport(&self, frame: &Frame<'_>, payload: &Payload, rect: [f32; 4]) {
+        self.viewport
+            .draw(frame, payload, rect, self.dark, self.text_focused);
+    }
+}
+
+impl Viewport {
+    pub(super) fn text_position(
+        &self,
+        document: &Document,
+        rect: [f32; 4],
+        [x, y]: [f32; 2],
+    ) -> Option<usize> {
+        let y = y - rect[1] - INSET;
+        let row = self
+            .rows
+            .iter()
+            .find(|row| y < row.top + row.height)
+            .or_else(|| self.rows.back())?;
+        let range = &document.lines[row.index];
+        let pos = row
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.hit_position([x - rect[0] - INSET, y - row.top]))
+            .unwrap_or(0);
+        Some(range.start + pos.min(range.len()))
+    }
+
+    pub(super) fn selected_text(&self, document: &Document) -> Option<String> {
+        Some(String::from_utf16_lossy(
+            document.units.get(self.selected()?)?,
+        ))
+    }
+
+    pub(super) fn draw(
+        &self,
+        frame: &Frame<'_>,
+        payload: &Payload,
+        rect: [f32; 4],
+        dark: bool,
+        text_focused: bool,
+    ) {
         let Some(document) = payload.document() else {
             return;
         };
-        let viewport = &self.viewport;
+        let viewport = self;
         let clip = [
             rect[0] + INSET,
             rect[1] + INSET,
@@ -120,7 +147,7 @@ impl State {
         if clip[0] >= clip[2] || clip[1] >= clip[3] {
             return;
         }
-        let (surface, ink, selection, palette) = if self.dark {
+        let (surface, ink, selection, palette) = if dark {
             (
                 0x252A32,
                 0xE7ECF3,
@@ -147,7 +174,7 @@ impl State {
             _ => &[],
         };
         let effects = (!spans.is_empty()).then(|| frame.text_effects(palette));
-        let selected = self.text_focused.then(|| viewport.selected()).flatten();
+        let selected = text_focused.then(|| viewport.selected()).flatten();
         frame.rounded_fill(rect, 8.0, surface);
         frame.clip(clip);
         for row in &viewport.rows {
@@ -231,7 +258,7 @@ impl Viewport {
         };
     }
 
-    fn scroll(&mut self, axis: Axis, action: Scroll) -> bool {
+    pub(super) fn scroll(&mut self, axis: Axis, action: Scroll) -> bool {
         if axis == Axis::Horizontal {
             let old = self.horizontal;
             self.horizontal = action.offset(old, self.horizontal_max(), self.size[0], self.line);
@@ -253,7 +280,7 @@ impl Viewport {
         (a != b).then_some(a.min(b)..a.max(b))
     }
 
-    fn prepare(
+    pub(super) fn prepare(
         &mut self,
         engine: &TextEngine,
         document: &Document,

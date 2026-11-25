@@ -2,16 +2,24 @@
 use std::path::Path;
 
 pub mod archive;
+pub mod csv;
 pub mod encoding;
+pub mod exif;
 pub mod font;
 pub mod hex;
 pub mod highlight;
+pub mod markdown;
 pub mod media;
 pub mod panel;
+pub mod quicklook;
 pub mod zoom;
 
 #[cfg(test)]
+mod exif_tests;
+#[cfg(test)]
 mod native_tests;
+#[cfg(test)]
+mod quicklook_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreviewType {

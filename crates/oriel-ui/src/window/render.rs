@@ -102,6 +102,7 @@ impl App {
             });
         }
         let list_drawable = self.with_pane(|p, ctx| p.prepare_details(ctx));
+        self.sync_quick_look();
         // A loader result can deliver a tab request during preparation.
         let active_id = self.win.panes.active_id();
         let visible: [_; LIMIT] =

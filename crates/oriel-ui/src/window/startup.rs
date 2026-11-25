@@ -653,6 +653,7 @@ fn run_window(
                 return Ok(()); // The last main closed during tool startup.
             }
             match kind {
+                registry::ToolKind::QuickLook => unreachable!("Quick Look uses the main UI thread"),
                 registry::ToolKind::ActionLog => {
                     with_app(|a| a.with_pane(|p, ctx| p.show_action_log(ctx)));
                 }

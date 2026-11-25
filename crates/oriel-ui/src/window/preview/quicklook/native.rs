@@ -1,0 +1,554 @@
+use super::*;
+use oriel_preview::panel::{Axis, Scroll};
+
+pub(super) const WM_SHOW_QUICK_LOOK: u32 = WM_APP + 63;
+/// Deferred `DestroyWindow` after the main window closed (`close_with_main`).
+pub(super) const WM_QUICK_LOOK_DESTROY: u32 = WM_APP + 65;
+
+#[derive(Clone, Copy)]
+pub(super) enum Drag {
+    Text(usize),
+    Pan([f32; 2]),
+    Seek,
+}
+
+fn geometry_rect(r: RECT) -> rules::Rect {
+    rules::Rect {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+impl Window {
+    pub(super) fn new(app: &App, selection: Selected, started: Instant) -> Result<Self> {
+        let text = TextEngine::new()?;
+        let strings = browse::strings();
+        // SAFETY: all pointers are live for the synchronous calls. The HWND is
+        // initially hidden and has its own class and no persistent placement.
+        let (hwnd, dpi, monitor) = unsafe {
+            let monitor = MonitorFromWindow(app.hwnd, MONITOR_DEFAULTTONEAREST);
+            let work = placement::work(monitor).rcWork;
+            let dpi = GetDpiForWindow(app.hwnd).max(96);
+            let mut main = RECT::default();
+            let main = GetWindowRect(app.hwnd, &mut main)
+                .ok()
+                .map(|_| geometry_rect(main));
+            // Use the same monitor DPI as the opener. Convert the initial
+            // geometry to DIP before applying the physical-pixel size rules.
+            let scale = f64::from(dpi) / 96.0;
+            let anchor = main.map(|mut rect| {
+                let width = (f64::from(rect.right - rect.left) / scale).round() as i32;
+                let height = (f64::from(rect.bottom - rect.top) / scale).round() as i32;
+                rect.left += (rect.right - rect.left - width) / 2;
+                rect.top += (rect.bottom - rect.top - height) / 2;
+                rect.right = rect.left + width;
+                rect.bottom = rect.top + height;
+                rect
+            });
+            let rect = rules::window_rect(anchor, geometry_rect(work), scale);
+            let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+            let name = CURRENT.window_class.replace(".Main", ".QuickLook");
+            let class: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
+            let icon = HICON(GetClassLongPtrW(app.hwnd, GCLP_HICON) as *mut _);
+            let registered = RegisterClassW(&WNDCLASSW {
+                hInstance: instance,
+                lpszClassName: PCWSTR(class.as_ptr()),
+                lpfnWndProc: Some(wndproc),
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                hIcon: icon,
+                ..Default::default()
+            });
+            if registered == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+                return Err(Error::from_win32());
+            }
+            let hwnd = CreateWindowExW(
+                WS_EX_APPWINDOW,
+                PCWSTR(class.as_ptr()),
+                w!("Quick Look"),
+                WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_CLIPCHILDREN,
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                None,
+                None,
+                instance,
+                None,
+            )?;
+            (hwnd, dpi, monitor)
+        };
+        // SAFETY: graphics creation and subsequent drawings stay on this UI thread.
+        let gfx = match unsafe { Gfx::new_soft(hwnd, dpi, |_| {}) } {
+            Ok(gfx) => gfx,
+            Err(error) => {
+                // SAFETY: this still-hidden window has no App state associated with it.
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                return Err(error);
+            }
+        };
+        let no = hub::reserve();
+        if !hub::register(
+            no,
+            hwnd,
+            false,
+            registry::Kind::Tool(registry::ToolKind::QuickLook),
+        ) {
+            // SAFETY: the same hidden HWND is still owned by the creating thread.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            return Err(Error::from(E_ABORT));
+        }
+        let slot = Arc::new(AtomicIsize::new(hwnd.0 as isize));
+        let gpu = spawn_gpu_init(monitor.0 as isize, slot.clone()).ok();
+        let dark = app.win.preview_theme.unwrap_or(false);
+        let mut state = State::new(&app.settings);
+        state.dark = dark;
+        let mut window = Self {
+            hwnd,
+            no,
+            slot,
+            gfx,
+            gpu,
+            text,
+            strings,
+            state,
+            selection,
+            diag: app.diag.clone(),
+            theme: paint::Palette::new(dark),
+            logo: Arc::from(&include_bytes!("logo.bgra")[..]),
+            worker: Worker::default(),
+            media_worker: media_engine::Worker::default(),
+            generation: 0,
+            document: paint::Document::default(),
+            chrome: None,
+            rotation: Rotation::default(),
+            busy: false,
+            closing: false,
+            active: true,
+            hover: None,
+            pressed: None,
+            drag: None,
+            play_pending: false,
+            recovering: false,
+            toast: None,
+            saving: None,
+            hold_until: None,
+            tip: None,
+            #[cfg(not(feature = "release"))]
+            wait: false,
+            #[cfg(not(feature = "release"))]
+            first_content: true,
+            #[cfg(not(feature = "release"))]
+            paint_at: None,
+        };
+        window.load(
+            app.win.services.shell.preview_assets(),
+            app.settings.bool_value("ShowHexPreview").unwrap_or(false),
+            started,
+        );
+        Ok(window)
+    }
+
+    fn gpu_ready(&mut self) {
+        let Some(gpu) = self.gpu.take() else {
+            return;
+        };
+        match gpu.try_recv() {
+            Ok(Ok(device)) => {
+                if let Err(error) = self.gfx.upgrade(device) {
+                    super::error(&self.diag, &format!("Quick Look GPU upgrade: {error}"));
+                }
+            }
+            Ok(Err(error)) => super::error(&self.diag, &format!("Quick Look GPU: {error}")),
+            Err(mpsc::TryRecvError::Empty) => {
+                self.gpu = Some(gpu);
+                return;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {}
+        }
+        if std::mem::take(&mut self.play_pending) {
+            self.media_action(Action::Play);
+        }
+        invalidate(self.hwnd);
+    }
+
+    fn pointer_down(&mut self, point: [f32; 2], middle: bool) -> bool {
+        if middle {
+            self.drag = self.state.image_view.as_ref().map(|_| Drag::Pan(point));
+            return self.drag.is_some();
+        }
+        self.pressed = self.button_at(point);
+        if self.pressed.is_none() {
+            if let Some(action) = self
+                .state
+                .player
+                .as_ref()
+                .and_then(|player| player.control_at(self.content(), point))
+            {
+                self.media_action(action);
+                if matches!(action, Action::Seek(_)) {
+                    self.drag = Some(Drag::Seek);
+                }
+            } else if let Some(pos) = self.text_position(point) {
+                self.state.viewport.selection = Some((pos, pos));
+                self.drag = Some(Drag::Text(pos));
+            }
+        }
+        self.input(InputKind::Drag);
+        invalidate(self.hwnd);
+        self.pressed.is_some() || self.drag.is_some()
+    }
+
+    fn pointer_move(&mut self, point: [f32; 2]) {
+        let hover = self.button_at(point);
+        let mut dirty = hover != self.hover;
+        self.hover = hover;
+        match self.drag {
+            Some(Drag::Text(start)) => {
+                if let Some(end) = self.text_position(point) {
+                    self.state.viewport.selection = Some((start, end));
+                    dirty = true;
+                }
+            }
+            Some(Drag::Pan(previous)) => {
+                if let Some(view) = &mut self.state.image_view {
+                    view.pan([point[0] - previous[0], point[1] - previous[1]]);
+                    self.drag = Some(Drag::Pan(point));
+                    dirty = true;
+                }
+            }
+            Some(Drag::Seek) => {
+                if let Some(action) = self
+                    .state
+                    .player
+                    .as_ref()
+                    .and_then(|player| player.seek_at(self.content(), point[0]))
+                {
+                    self.media_action(action);
+                    dirty = true;
+                }
+            }
+            None => {}
+        }
+        if dirty {
+            self.input(InputKind::Drag);
+            invalidate(self.hwnd);
+        }
+    }
+
+    fn wheel(&mut self, point: [f32; 2], delta: f32, horizontal: bool) {
+        if let Some(view) = &mut self.state.image_view {
+            view.step(delta > 0.0, Some(point));
+            self.input(InputKind::Scroll);
+            invalidate(self.hwnd);
+        } else {
+            let (axis, delta, input) = if horizontal {
+                (Axis::Horizontal, delta, InputKind::HScroll)
+            } else {
+                (Axis::Vertical, -delta, InputKind::Scroll)
+            };
+            self.scroll(axis, Scroll::Delta(delta * 48.0), input);
+        }
+    }
+
+    fn text_position(&self, point: [f32; 2]) -> Option<usize> {
+        let Payload::Text(text) = &self.state.result.as_ref()?.payload else {
+            return None;
+        };
+        let rect = self.content();
+        if self.drag.is_none() && !panel::inside(rect, point) {
+            return None;
+        }
+        self.state
+            .viewport
+            .text_position(&text.document, rect, point)
+    }
+
+    fn text_key(&mut self, key: usize) {
+        let Some(Payload::Text(text)) = self.state.result.as_ref().map(|r| &r.payload) else {
+            return;
+        };
+        match key {
+            0x41 => {
+                self.state.viewport.selection = Some((0, text.document.units.len()));
+                invalidate(self.hwnd);
+            }
+            0x43 => {
+                if let Some(text) = self.state.viewport.selected_text(&text.document) {
+                    let _ = oriel_shell::clipboard::set_text(self.hwnd.0 as isize, &text);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn window<R>(hwnd: HWND, f: impl FnOnce(&mut Window) -> R) -> Option<R> {
+    with_app(|app| {
+        app.win
+            .quick_look
+            .as_mut()
+            .filter(|window| window.hwnd == hwnd)
+            .map(|window| f(window))
+    })
+    .flatten()
+}
+
+fn key(vk: usize) -> Option<Key> {
+    Some(match vk {
+        0x25 => Key::Left,
+        0x27 => Key::Right,
+        0x26 => Key::Up,
+        0x28 => Key::Down,
+        0x21 => Key::PageUp,
+        0x22 => Key::PageDown,
+        0x24 => Key::Home,
+        0x23 => Key::End,
+        0x20 => Key::Space,
+        0x1b => Key::Escape,
+        _ => return None,
+    })
+}
+
+fn point(hwnd: HWND, lp: LPARAM, screen: bool) -> [f32; 2] {
+    let mut p = screen_point(lp);
+    // SAFETY: conversion and DPI queries on this app-owned HWND.
+    let dpi = unsafe {
+        if screen {
+            let _ = ScreenToClient(hwnd, &mut p);
+        }
+        GetDpiForWindow(hwnd).max(96)
+    };
+    [
+        p.x as f32 * 96.0 / dpi as f32,
+        p.y as f32 * 96.0 / dpi as f32,
+    ]
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_SHOW_QUICK_LOOK => {
+            // SAFETY: begin visibility outside any App borrow.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            }
+            invalidate(hwnd);
+        }
+        WM_QUICK_LOOK_DESTROY => {
+            // Main closed to the tray: destroy now. Main exiting (`closing`, or the App is
+            // already gone): skip — the process exit takes the window with it.
+            if with_app(|app| !app.closing).unwrap_or(false) {
+                // SAFETY: our own detached HWND; no App state refers to it any more.
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+            }
+        }
+        WM_CLOSE => {
+            if window(hwnd, |_| ()).is_some() {
+                close();
+            }
+        }
+        WM_NCCALCSIZE => {}
+        WM_NCHITTEST => {
+            let mut point = screen_point(lp);
+            // SAFETY: local point, HWND is valid for the callback.
+            let dpi = unsafe {
+                let _ = ScreenToClient(hwnd, &mut point);
+                GetDpiForWindow(hwnd).max(96)
+            };
+            let (w, h) = client_size(hwnd);
+            let geometry = tool::quick_look_caption(w, h, dpi);
+            let hit = hit_test(&geometry, point.x, point.y, false, &[]);
+            // Use client input for the painted close button.
+            return LRESULT(native_hit(if hit == Hit::Close { Hit::Client } else { hit }) as isize);
+        }
+        WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTCAPTION => {}
+        WM_GETMINMAXINFO => {
+            // SAFETY: lParam is the system-owned writable MINMAXINFO for this call.
+            unsafe {
+                let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let area = placement::work(monitor).rcWork;
+                let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+                let info = &mut *(lp.0 as *mut MINMAXINFO);
+                info.ptMinTrackSize.x = (500 * dpi / 96).min(area.right - area.left);
+                info.ptMinTrackSize.y = (400 * dpi / 96).min(area.bottom - area.top);
+            }
+        }
+        WM_DPICHANGED => {
+            window(hwnd, |window| window.gfx.set_dpi((wp.0 & 0xffff) as u32));
+            // SAFETY: use the suggested screen rect outside the App borrow.
+            unsafe {
+                let r = *(lp.0 as *const RECT);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+        WM_SIZE if wp.0 as u32 != SIZE_MINIMIZED => {
+            window(hwnd, |window| {
+                let (w, h) = client_size(hwnd);
+                if w > 0 && h > 0 {
+                    if let Err(error) = window.gfx.resize(w as u32, h as u32) {
+                        window.draw_error(DrawError {
+                            source: "resize",
+                            error,
+                        });
+                    }
+                    window.chrome = None;
+                    invalidate(hwnd);
+                }
+            });
+        }
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            // SAFETY: balanced paint validation, Gfx acquires its own drawing DC.
+            unsafe {
+                let _ = BeginPaint(hwnd, &mut paint);
+                let _ = EndPaint(hwnd, &paint);
+            }
+            window(hwnd, Window::paint);
+        }
+        WM_ACTIVATE => {
+            window(hwnd, |window| {
+                window.active = (wp.0 & 0xffff) != WA_INACTIVE as usize;
+                invalidate(hwnd);
+            });
+        }
+        WM_PREVIEW_READY => {
+            window(hwnd, Window::receive);
+        }
+        WM_PREVIEW_MEDIA => {
+            window(hwnd, |window| {
+                window.media_worker.acknowledge();
+                invalidate(hwnd);
+            });
+        }
+        WM_APP_GPU => {
+            window(hwnd, Window::gpu_ready);
+        }
+        WM_KEYDOWN => {
+            // SAFETY: only reads the native keyboard modifier state.
+            let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 };
+            if ctrl {
+                window(hwnd, |window| window.text_key(wp.0));
+            } else if let Some(key) = key(wp.0) {
+                let repeat = lp.0 & (1 << 30) != 0;
+                if !repeat || !matches!(key, Key::Escape | Key::Space) {
+                    with_app(|app| app.quick_look_command(key));
+                }
+            } else if wp.0 == VK_DELETE.0 as usize && lp.0 & (1 << 30) == 0 {
+                // SAFETY: only reads the native keyboard modifier state.
+                let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
+                with_app(|app| app.quick_look_delete(shift));
+            } else if wp.0 == b'R' as usize && lp.0 & (1 << 30) == 0 {
+                with_app(|app| app.quick_look_act(actions::Act::Rotate));
+            }
+        }
+        WM_TIMER if wp.0 == actions::TIMER_TOAST => {
+            window(hwnd, Window::toast_expired);
+        }
+        WM_TIMER if wp.0 == actions::TIMER_HOLD => {
+            with_app(|app| app.quick_look_hold_expired());
+        }
+        actions::WM_QUICK_LOOK_SAVED => {
+            with_app(|app| app.quick_look_saved());
+        }
+        WM_MOUSEMOVE => {
+            window(hwnd, |window| window.pointer_move(point(hwnd, lp, false)));
+            // SAFETY: request one client leave notification for this app-owned HWND.
+            unsafe {
+                let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                });
+            }
+        }
+        WM_MOUSELEAVE | WM_NCMOUSEMOVE => {
+            window(hwnd, |window| {
+                if window.hover.take().is_some() {
+                    invalidate(hwnd);
+                }
+            });
+            return default_proc(hwnd, msg, wp, lp);
+        }
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+            if window(hwnd, |window| {
+                window.pointer_down(point(hwnd, lp, false), msg == WM_MBUTTONDOWN)
+            }) == Some(true)
+            {
+                // SAFETY: capture/release outside the borrowed state.
+                unsafe {
+                    SetCapture(hwnd);
+                }
+            }
+        }
+        WM_LBUTTONUP | WM_MBUTTONUP => {
+            let button = window(hwnd, |window| {
+                window.pointer_move(point(hwnd, lp, false));
+                window.drag = None;
+                invalidate(hwnd);
+                window
+                    .pressed
+                    .take()
+                    .filter(|button| Some(*button) == window.hover)
+            })
+            .flatten();
+            // SAFETY: release only our capture, which may send WM_CAPTURECHANGED.
+            unsafe {
+                if GetCapture() == hwnd {
+                    let _ = ReleaseCapture();
+                }
+            }
+            match button {
+                Some(paint::Button::Close) => close(),
+                Some(paint::Button::Previous | paint::Button::Next) => {
+                    let key = if button == Some(paint::Button::Previous) {
+                        Key::Left
+                    } else {
+                        Key::Right
+                    };
+                    with_app(|app| app.quick_look_command(key));
+                }
+                Some(paint::Button::Action(act)) => {
+                    with_app(|app| app.quick_look_act(act));
+                }
+                None => {}
+            }
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            window(hwnd, |window| {
+                window.drag = None;
+                window.pressed = None;
+                invalidate(hwnd);
+            });
+        }
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let delta = ((wp.0 >> 16) as i16) as f32 / WHEEL_DELTA as f32;
+            let shifted = wp.0 & 4 != 0;
+            window(hwnd, |window| {
+                window.wheel(
+                    point(hwnd, lp, true),
+                    delta,
+                    shifted || msg == WM_MOUSEHWHEEL,
+                )
+            });
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        _ => return default_proc(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}

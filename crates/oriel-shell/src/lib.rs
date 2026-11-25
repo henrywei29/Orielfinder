@@ -15,6 +15,7 @@ mod media;
 mod native;
 pub use media::MediaProperties;
 pub mod recycle;
+pub mod rotate;
 pub mod shellnew;
 pub use home::{
     DriveInfo, DriveKind, FavoritesSource, HomeData, HomeEvent, HomeService, QuickFolder,

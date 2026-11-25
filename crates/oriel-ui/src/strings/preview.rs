@@ -237,6 +237,57 @@ impl Strings {
         }
     }
 
+    /// Quick Look action tooltips (08 §9.5): rotate, save rotation, copy text, copy path,
+    /// open, open with, properties, open in new tab, open terminal.
+    pub(crate) fn quick_look_tips(&self) -> [&'static str; 9] {
+        if self.zh() {
+            [
+                "旋转",
+                "保存旋转",
+                "复制文本",
+                "复制路径",
+                "用默认程序打开",
+                "打开方式",
+                "属性",
+                "在新标签页打开",
+                "打开终端",
+            ]
+        } else {
+            [
+                "Rotate",
+                "Save rotation",
+                "Copy text",
+                "Copy path",
+                "Open",
+                "Open with",
+                "Properties",
+                "Open in new tab",
+                "Open terminal",
+            ]
+        }
+    }
+
+    /// Quick Look toasts: rotation saved, rotation failed, text copied, path copied, copy failed.
+    pub(crate) fn quick_look_toasts(&self) -> [&'static str; 5] {
+        if self.zh() {
+            [
+                "旋转已保存",
+                "保存旋转失败",
+                "已复制文本",
+                "已复制路径",
+                "复制失败",
+            ]
+        } else {
+            [
+                "Rotation saved",
+                "Could not save the rotation",
+                "Text copied",
+                "Path copied",
+                "Copy failed",
+            ]
+        }
+    }
+
     pub(crate) fn preview_type(&self, kind: PreviewType) -> &'static str {
         use PreviewType::*;
         let (en, zh) = match kind {

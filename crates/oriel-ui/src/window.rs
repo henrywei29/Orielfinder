@@ -859,7 +859,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         #[cfg(not(feature = "release"))]
         WM_TIMER if wp.0 == crate::pane::ops::TIMER_TEST_OPS => {
-            if workspaces::modal_open() || with_app(|a| a.preview_waiting()).unwrap_or(true) {
+            if workspaces::modal_open()
+                || with_app(|a| a.preview_waiting() || a.quick_look_waiting()).unwrap_or(true)
+            {
                 return LRESULT(0);
             }
             with_app(|a| a.with_pane(|p, ctx| p.test_ops_tick(ctx)));
@@ -1198,6 +1200,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_CLOSE => {
+            preview::quicklook::close_with_main();
             rename::cancel();
             if let Some((no, allow_tray)) = with_app(|a| {
                 (
@@ -1235,6 +1238,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_DESTROY => {
+            preview::quicklook::close_with_main();
             with_app(|a| {
                 a.closing = true;
                 a.stop_preview_media();
