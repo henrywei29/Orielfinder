@@ -71,6 +71,8 @@ pub struct Cli {
     pub scroll_frames: Option<usize>,
     pub scroll_speed: Option<f64>,
     #[cfg(not(feature = "release"))]
+    pub bench_play: Option<OsString>,
+    #[cfg(not(feature = "release"))]
     pub hold_bench: Option<HoldBench>,
     /// `--view <details|list|miller|0..10>`: view for this run only (benchmarks); never persisted.
     pub view: Option<crate::view_mode::ViewMode>,
@@ -280,6 +282,17 @@ impl Cli {
                         );
                     }
                 }
+                #[cfg(not(feature = "release"))]
+                Some("--bench-play") => {
+                    let name = args.next().filter(|name| {
+                        let mut parts = Path::new(name).components();
+                        matches!(parts.next(), Some(std::path::Component::Normal(part)) if part == name)
+                            && parts.next().is_none()
+                    }).ok_or("--bench-play requires one file name")?;
+                    if cli.bench_play.replace(name).is_some() {
+                        return Err("--bench-play specified twice".into());
+                    }
+                }
                 Some("--exit-after-first-frame") => cli.exit_after_first_frame = true,
                 Some("--mica") => cli.mica = true,
                 Some("--new-instance") => cli.new_instance = true,
@@ -439,6 +452,12 @@ impl Cli {
             return Err(
                 "--scroll-bench requires --out and cannot be combined with exit flags".into(),
             );
+        }
+        #[cfg(not(feature = "release"))]
+        if cli.bench_play.is_some()
+            && (!cli.scroll_bench || cli.folder.is_none() || cli.test_hook.is_some())
+        {
+            return Err("--bench-play requires a folder scroll bench without a test hook".into());
         }
         if cli.scroll_frames.is_some() && !cli.scroll_bench {
             return Err("--scroll-frames requires --scroll-bench".into());

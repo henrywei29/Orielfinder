@@ -240,7 +240,7 @@ impl App {
                         let _ = platform::post(self.hwnd, WM_CREATE_EDIT);
                     }
                 }
-                self.preview_painted();
+                let media_frame = self.preview_painted(prep_cpu + self.g.submission_cpu);
                 if self.g.is_gpu() && !self.first_gpu_frame {
                     self.first_gpu_frame = true;
                     record(&self.diag, "first_gpu_frame", &[]);
@@ -252,7 +252,13 @@ impl App {
                     draw: self.g.submission_cpu,
                     layouts_created: self.win.active().views.active().layouts_created(),
                 };
-                self.list_frame_finished(list_drawable, sample, frame_started, presented);
+                self.list_frame_finished(
+                    list_drawable,
+                    sample,
+                    frame_started,
+                    presented,
+                    media_frame,
+                );
                 #[cfg(not(feature = "release"))]
                 self.hold_frame(list_drawable, sample, frame_started);
                 self.tab_frame_finished();

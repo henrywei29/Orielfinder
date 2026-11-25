@@ -2,6 +2,39 @@ use super::Strings;
 use oriel_preview::PreviewType;
 
 impl Strings {
+    pub(crate) fn preview_media_loading(&self) -> &'static str {
+        if self.zh() {
+            "正在打开媒体…"
+        } else {
+            "Opening media…"
+        }
+    }
+
+    pub(crate) fn preview_media_error(
+        &self,
+        problem: crate::window::preview::media_engine::Problem,
+    ) -> &'static str {
+        use crate::window::preview::media_engine::Problem::*;
+        let (zh, en) = match problem {
+            Unsupported => (
+                "不支持的媒体格式或缺少解码器",
+                "Unsupported media or missing codec",
+            ),
+            AudioDevice => ("音频设备不可用", "Audio device unavailable"),
+            File => ("文件无法读取或正被占用", "File unavailable or in use"),
+            Empty => ("媒体文件为空", "Media file is empty"),
+            Graphics => (
+                "视频预览所需的图形设备不可用",
+                "Graphics device unavailable for video",
+            ),
+            Playback => ("无法播放媒体", "Cannot play media"),
+        };
+        if self.zh() {
+            zh
+        } else {
+            en
+        }
+    }
     pub(crate) fn preview_toggle(&self) -> &'static str {
         if self.zh() {
             "预览面板"
@@ -36,7 +69,7 @@ impl Strings {
         }
     }
 
-    pub(crate) fn preview_rows(&self) -> [&'static str; 8] {
+    pub(crate) fn preview_rows(&self) -> [&'static str; 9] {
         if self.zh() {
             [
                 "类型",
@@ -47,6 +80,7 @@ impl Strings {
                 "时长",
                 "艺术家",
                 "专辑",
+                "码率",
             ]
         } else {
             [
@@ -58,6 +92,7 @@ impl Strings {
                 "Duration",
                 "Artist",
                 "Album",
+                "Bitrate",
             ]
         }
     }

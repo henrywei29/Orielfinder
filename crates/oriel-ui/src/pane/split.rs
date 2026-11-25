@@ -19,6 +19,7 @@ impl Pane<'_> {
     /// (view menu, tooltip, hover). The window's one filter EDIT follows the
     /// active pane, so this pane's filter bar closes like on a tab switch.
     pub(crate) fn pane_deactivated(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.preview.stop_media(ctx.g);
         self.s.preview.blur();
         self.hide_tooltip(ctx);
         self.s.address.clear_error();

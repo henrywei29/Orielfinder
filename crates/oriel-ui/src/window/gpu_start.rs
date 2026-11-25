@@ -67,6 +67,7 @@ impl App {
         sample: crate::pane::bench::Sample,
         start: std::time::Instant,
         presented: Duration,
+        media_frame: Option<Duration>,
     ) {
         self.with_pane(|p, ctx| p.list_frame_finished(ctx, drawable, presented));
         if self.gpu_waiting {
@@ -81,7 +82,13 @@ impl App {
         {
             super::post_close(self.hwnd);
         }
-        self.with_pane(|p, ctx| p.finish_benches(ctx, drawable, sample, start, presented));
+        #[cfg(not(feature = "release"))]
+        if drawable && self.gpu_finished && !self.prepare_media_scroll() {
+            return;
+        }
+        self.with_pane(|p, ctx| {
+            p.finish_benches(ctx, drawable, sample, start, presented, media_frame)
+        });
     }
 }
 #[cfg(test)]

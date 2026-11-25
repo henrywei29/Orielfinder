@@ -105,6 +105,7 @@ impl Run {
 
     fn report(&mut self, diag: &SharedDiagnostics) {
         let frame = self.frames.report();
+        let (mf_started, _, media_engines) = preview::media_engine::diagnostics();
         let (kind, ready_ms) = self
             .preview
             .ready
@@ -127,6 +128,8 @@ impl Run {
                     &self.preview.during.to_string(),
                 ),
                 ("preview_requests_after", &self.preview.after.to_string()),
+                ("preview_mf_started", &mf_started.to_string()),
+                ("preview_media_engines_created", &media_engines.to_string()),
                 ("preview_ready_type", kind),
                 ("preview_ready_ms", ready_ms),
                 (

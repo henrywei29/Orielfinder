@@ -1,6 +1,7 @@
 //! UI-thread graphics resources. WM_APP + 2 wakes the shell after deferred GPU creation.
 
 mod text;
+pub mod video;
 pub use text::{spawn_text_warmup, PrivateFont, TextEngine, TextLayout, TextStyle};
 
 use std::sync::{

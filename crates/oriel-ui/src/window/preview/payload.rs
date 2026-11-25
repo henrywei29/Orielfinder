@@ -13,7 +13,7 @@ use oriel_preview::{
     highlight::{tokenize, Kind, Language, HIGHLIGHT_LIMIT},
     Facts, PreviewType,
 };
-use oriel_shell::{PreviewImage, PreviewShell};
+use oriel_shell::{MediaProperties, PreviewImage, PreviewShell};
 use std::{
     io::Read,
     ops::Range,
@@ -36,6 +36,7 @@ pub(super) struct WorkerMessage {
 pub(super) enum Update {
     Loaded(Box<PreviewResult>),
     Highlight(Vec<ColorSpan>),
+    MediaDetails(Box<MediaDetails>),
     Hash(HashState),
     /// Zoom past fit: the larger decode (None = failed).
     HiRes(Option<ImageBitmap>),
@@ -50,6 +51,7 @@ pub(crate) enum Payload {
     Archive(ArchivePayload),
     Image(ImagePayload),
     Font(FontPayload),
+    Media(MediaPayload),
 }
 
 impl Payload {
@@ -62,6 +64,7 @@ impl Payload {
             Self::Archive(_) => "archive",
             Self::Image(_) => "image",
             Self::Font(_) => "font",
+            Self::Media(_) => "media",
         }
     }
 
@@ -106,6 +109,151 @@ pub(crate) struct ImageBitmap {
     pub height: u32,
     pub stride: u32,
     pub pixels: Arc<[u8]>,
+}
+
+pub(crate) struct MediaPayload {
+    pub path: PathBuf,
+    pub kind: oriel_preview::media::Kind,
+    pub resolution: [u32; 2],
+    pub poster: Option<ImageBitmap>,
+    #[cfg(not(feature = "release"))]
+    pub fast_properties_time: std::time::Duration,
+    #[cfg(not(feature = "release"))]
+    pub fast_open_time: std::time::Duration,
+    #[cfg(not(feature = "release"))]
+    pub poster_time: std::time::Duration,
+}
+
+pub(crate) fn load_media(
+    path: &Path,
+    facts: Facts,
+    shell: Option<&mut PreviewShell>,
+    image_box: [u32; 2],
+    cancelled: &impl Fn() -> bool,
+    values: &mut [String; 9],
+) -> (MediaPayload, Option<MediaProperties>) {
+    use oriel_preview::media::{self, Kind};
+    let mut shell = shell;
+    #[cfg(not(feature = "release"))]
+    let started = std::time::Instant::now();
+    #[cfg(not(feature = "release"))]
+    let mut fast_open_time = Default::default();
+    let props = shell
+        .as_ref()
+        .filter(|_| !cancelled())
+        .and_then(|shell| {
+            shell
+                .fast_media_properties(
+                    path,
+                    |mime| media::kind(path, mime) == Kind::Video,
+                    #[cfg(not(feature = "release"))]
+                    Some(&mut fast_open_time),
+                    #[cfg(feature = "release")]
+                    None,
+                )
+                .ok()
+        })
+        .unwrap_or_default();
+    #[cfg(not(feature = "release"))]
+    let fast_properties_time = started.elapsed();
+    let kind = media::kind(path, &props.content_type);
+    values[4..].clone_from_slice(&media_values(kind, &props));
+    #[cfg(not(feature = "release"))]
+    let started = std::time::Instant::now();
+    let poster = shell.as_mut().filter(|_| !cancelled()).and_then(|shell| {
+        let pixels = image_box[0].max(image_box[1]);
+        let extension = path.extension().unwrap_or_default();
+        if kind == Kind::Audio && extension.eq_ignore_ascii_case("mp3") && facts.may_sniff() {
+            if let Ok(cover) = shell.mp3_cover(path, pixels) {
+                return cover.as_ref().map(ImageBitmap::from_preview);
+            }
+        }
+        let cached =
+            kind == Kind::Video || !facts.may_sniff() || extension.eq_ignore_ascii_case("wav");
+        shell
+            .thumbnail_image(path, pixels, cached)
+            .ok()
+            .as_ref()
+            .map(ImageBitmap::from_preview)
+    });
+    let payload = MediaPayload {
+        path: path.into(),
+        kind,
+        resolution: props.resolution,
+        poster,
+        #[cfg(not(feature = "release"))]
+        fast_properties_time,
+        #[cfg(not(feature = "release"))]
+        fast_open_time,
+        #[cfg(not(feature = "release"))]
+        poster_time: started.elapsed(),
+    };
+    let pending = facts.may_sniff() && props.needs_handler(kind == Kind::Video) && shell.is_some();
+    (payload, pending.then_some(props))
+}
+
+pub(super) struct MediaDetails {
+    pub values: [String; 5],
+    pub resolution: [u32; 2],
+    #[cfg(not(feature = "release"))]
+    pub handler_time: std::time::Duration,
+    #[cfg(not(feature = "release"))]
+    pub handler_open_time: std::time::Duration,
+}
+
+pub(super) fn finish_media_details(
+    shell: &PreviewShell,
+    path: &Path,
+    kind: oriel_preview::media::Kind,
+    mut props: MediaProperties,
+) -> MediaDetails {
+    #[cfg(not(feature = "release"))]
+    let started = std::time::Instant::now();
+    #[cfg(not(feature = "release"))]
+    let mut handler_open_time = Default::default();
+    shell.fill_media_properties(
+        path,
+        kind == oriel_preview::media::Kind::Video,
+        &mut props,
+        #[cfg(not(feature = "release"))]
+        Some(&mut handler_open_time),
+        #[cfg(feature = "release")]
+        None,
+    );
+    MediaDetails {
+        values: media_values(kind, &props),
+        resolution: props.resolution,
+        #[cfg(not(feature = "release"))]
+        handler_time: started.elapsed(),
+        #[cfg(not(feature = "release"))]
+        handler_open_time,
+    }
+}
+
+fn media_values(kind: oriel_preview::media::Kind, props: &MediaProperties) -> [String; 5] {
+    use oriel_preview::media::{self, Kind};
+    let mut values: [String; 5] = Default::default();
+    let bitrate = match kind {
+        Kind::Video => {
+            let [w, h] = props.resolution;
+            if w > 0 && h > 0 {
+                values[0] = format!("{w} x {h}");
+            }
+            props.video_bitrate
+        }
+        Kind::Audio => {
+            values[2].clone_from(&props.artist);
+            values[3].clone_from(&props.album);
+            props.audio_bitrate
+        }
+    };
+    if props.duration_100ns > 0 {
+        values[1] = media::duration_label(props.duration_100ns / 10_000_000);
+    }
+    if bitrate > 0 {
+        values[4] = format!("{} kbps", (u64::from(bitrate) + 500) / 1000);
+    }
+    values
 }
 
 impl ImageBitmap {

@@ -15,7 +15,7 @@ pub(super) struct Layouts {
     icon: Option<TextLayout>,
     card: Option<TextLayout>,
     count: Option<TextLayout>,
-    rows: [Option<(TextLayout, TextLayout)>; 8],
+    rows: [Option<(TextLayout, TextLayout)>; 9],
     hash: Option<(TextLayout, TextLayout)>,
     hash_icons: Option<(TextLayout, TextLayout)>,
 }
@@ -54,6 +54,9 @@ impl State {
         };
         match self.result.as_ref().map(|r| &r.payload) {
             Some(Payload::Image(_)) => self.image_card_height(self.available_height(rect)),
+            Some(Payload::Media(media)) => self.player.as_ref().map_or(CARD, |player| {
+                player.card_height(media, rect[2] - rect[0] - 2.0 * PAD)
+            }),
             Some(Payload::Font(_)) => self.font.as_ref().map_or(CARD, |font| font.height),
             Some(payload) if payload.document().is_some() => {
                 self.available_height(rect).clamp(84.0, 640.0)
@@ -363,6 +366,12 @@ impl State {
         match payload {
             Payload::Image(_) => return self.draw_image(frame, rect),
             Payload::Font(_) if self.font.is_some() => return self.draw_font(frame, rect),
+            Payload::Media(media) => {
+                if let Some(player) = &self.player {
+                    player.draw(frame, media, rect);
+                }
+                return;
+            }
             _ => (),
         }
         let Some(card) = &layout.card else { return };
@@ -658,27 +667,43 @@ impl App {
     }
 }
 
-fn inside([left, top, right, bottom]: [f32; 4], [x, y]: [f32; 2]) -> bool {
+pub(super) fn inside([left, top, right, bottom]: [f32; 4], [x, y]: [f32; 2]) -> bool {
     (left..right).contains(&x) && (top..bottom).contains(&y)
 }
 
 pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRESULT> {
     match msg {
         WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => {
-            let grip = with_app(|a| a.win.preview_drag.is_some()).unwrap_or(false) || {
+            let cursor = if with_app(|a| a.win.preview_drag.is_some()).unwrap_or(false) {
+                Some(IDC_SIZEWE)
+            } else {
                 let mut point = POINT::default();
                 // SAFETY: query-only cursor and coordinate conversion.
-                (unsafe {
+                let valid = unsafe {
                     GetCursorPos(&mut point).is_ok() && ScreenToClient(hwnd, &mut point).as_bool()
-                }) && with_app(|a| a.preview_hit(point).is_some_and(|(_, _, grip)| grip))
-                    .unwrap_or(false)
-            };
-            if !grip {
-                return None;
-            }
+                };
+                valid
+                    .then(|| {
+                        with_app(|a| {
+                            let (id, dip, grip) = a.preview_hit(point)?;
+                            if grip {
+                                Some(IDC_SIZEWE)
+                            } else {
+                                a.win
+                                    .panes
+                                    .get(id)?
+                                    .preview
+                                    .media_hit(dip)
+                                    .map(|_| IDC_HAND)
+                            }
+                        })
+                        .flatten()
+                    })
+                    .flatten()
+            }?;
             // SAFETY: system-owned cursor.
             unsafe {
-                SetCursor(LoadCursorW(None, IDC_SIZEWE).ok()?);
+                SetCursor(LoadCursorW(None, cursor).ok()?);
             }
             Some(LRESULT(1))
         }
@@ -715,6 +740,11 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     return Some(false);
                 }
                 let preview = &pane.preview;
+                if let Some(action) = preview.media_hit(dip) {
+                    a.focus_preview(id, None);
+                    a.preview_media_action(id, action);
+                    return Some(false);
+                }
                 if let Some(action) = preview.image_button_at(dip) {
                     a.focus_preview(id, None);
                     a.preview_zoom(id, action, None);

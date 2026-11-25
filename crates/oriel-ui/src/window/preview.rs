@@ -12,16 +12,20 @@ use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 mod ansi;
 mod hash;
 mod image;
+pub(crate) mod media;
+pub(crate) mod media_engine;
 mod panel;
 mod payload;
 mod viewport;
 pub(super) use panel::{message, Drag};
+pub(crate) use payload::{load_media, MediaPayload};
 use payload::{HashState, Payload, Update};
 #[cfg(not(feature = "release"))]
 mod test_hook;
 mod worker;
 pub(crate) use worker::Worker;
 pub(super) const WM_PREVIEW_READY: u32 = WM_APP + 61;
+pub(crate) const WM_PREVIEW_MEDIA: u32 = WM_APP + 62;
 pub(super) const TIMER_PREVIEW: usize = 30;
 pub(super) const TIMER_HASH_COPY: usize = 33;
 pub(super) const PREVIEW_GLYPH: u16 = 0xE8A0;
@@ -59,6 +63,15 @@ struct Source {
     icon_size: oriel_shell::IconSize,
 }
 
+#[cfg(not(feature = "release"))]
+pub(super) enum MediaScroll {
+    Select(std::ffi::OsString),
+    Poster,
+    FirstFrame,
+    Scrolling,
+    Failed,
+}
+
 pub(crate) struct State {
     pub enabled: bool,
     visibility: Visibility,
@@ -69,6 +82,10 @@ pub(crate) struct State {
     cancel: Option<Arc<AtomicBool>>,
     result: Option<worker::PreviewResult>,
     pending_paint: bool,
+    #[cfg(not(feature = "release"))]
+    media_details_timing: Option<(Duration, Duration)>,
+    #[cfg(not(feature = "release"))]
+    selected_at: Option<Instant>,
     toggle_at: Option<Instant>,
     rect: Option<[f32; 4]>,
     scroll: f32,
@@ -88,6 +105,7 @@ pub(crate) struct State {
     /// Zoom / pan input waiting for its frame (`preview_zoom_frame`).
     zoom_at: Option<Instant>,
     font: Option<image::FontBlock>,
+    player: Option<Box<media::PlayerView>>,
     /// Pixel buffers of dropped images; the renderer's bitmap cache only sweeps past 1024
     /// entries, so `prepare_preview` releases these device bitmaps explicitly.
     retired: Vec<Arc<[u8]>>,
@@ -105,6 +123,10 @@ impl State {
             cancel: None,
             result: None,
             pending_paint: false,
+            #[cfg(not(feature = "release"))]
+            media_details_timing: None,
+            #[cfg(not(feature = "release"))]
+            selected_at: None,
             toggle_at: None,
             rect: None,
             scroll: 0.0,
@@ -123,6 +145,7 @@ impl State {
             image_labels: None,
             zoom_at: None,
             font: None,
+            player: None,
             retired: Vec::new(),
         }
     }
@@ -134,6 +157,7 @@ impl State {
 
     fn clear_content(&mut self) {
         self.retire_pixels();
+        self.player = None;
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -143,6 +167,10 @@ impl State {
             self.layouts = None;
         }
         self.pending_paint = false;
+        #[cfg(not(feature = "release"))]
+        {
+            self.media_details_timing = None;
+        }
         self.pending_highlight = None;
         self.viewport = viewport::Viewport::default();
         self.hash_copied_until = None;
@@ -153,8 +181,14 @@ impl State {
 
     /// Queues the shown image's pixel buffers (fit and high-resolution) for release.
     fn retire_pixels(&mut self) {
-        if let Some(Payload::Image(image)) = self.result.as_ref().map(|r| &r.payload) {
-            self.retired.push(image.bitmap.pixels.clone());
+        match self.result.as_ref().map(|r| &r.payload) {
+            Some(Payload::Image(image)) => self.retired.push(image.bitmap.pixels.clone()),
+            Some(Payload::Media(media)) => {
+                if let Some(poster) = &media.poster {
+                    self.retired.push(poster.pixels.clone());
+                }
+            }
+            _ => (),
         }
         if let image::HiRes::Ready(bitmap) = &self.hires {
             self.retired.push(bitmap.pixels.clone());
@@ -305,6 +339,10 @@ impl Pane<'_> {
                 });
             }
             state.debounce.change(now, state.target.is_some());
+            #[cfg(not(feature = "release"))]
+            {
+                state.selected_at = state.target.is_some().then(Instant::now);
+            }
             ctx.changed(true);
         }
         resized
@@ -415,6 +453,8 @@ impl App {
         if let Some(engine) = self.text.as_ref() {
             for id in self.win.preview_slots.into_iter().flatten() {
                 if let Some(pane) = self.win.panes.get_mut(id) {
+                    pane.preview
+                        .prepare_media(&self.g, engine, pane.model.strings);
                     pane.preview.prepare(engine, pane.model.strings);
                 }
             }
@@ -504,6 +544,8 @@ impl App {
                 strings: pane.model.strings,
                 cancel: cancel.clone(),
                 started: Instant::now(),
+                #[cfg(not(feature = "release"))]
+                selected_at: p.selected_at.unwrap_or_else(Instant::now),
             };
             let assets = self.win.services.shell.preview_assets();
             if self
@@ -565,9 +607,27 @@ impl App {
                     if let Payload::Image(image) = &result.payload {
                         p.image_view = Some(oriel_preview::zoom::View::new(image.original));
                     }
+                    p.player = matches!(&result.payload, Payload::Media(_))
+                        .then(|| Box::new(media::PlayerView::new(media::Options::PANEL)));
                     p.result = Some(*result);
                     p.layouts = None;
                     p.pending_paint = true;
+                }
+                Update::MediaDetails(details) => {
+                    if let Some(result) = &mut p.result {
+                        if let Payload::Media(media) = &mut result.payload {
+                            media.resolution = details.resolution;
+                            for (dest, value) in result.values[4..].iter_mut().zip(details.values) {
+                                *dest = value;
+                            }
+                            p.layouts = None;
+                            #[cfg(not(feature = "release"))]
+                            {
+                                p.media_details_timing =
+                                    Some((details.handler_time, details.handler_open_time));
+                            }
+                        }
+                    }
                 }
                 Update::HiRes(bitmap) => {
                     p.hires_cancel = None;
@@ -589,13 +649,134 @@ impl App {
         changed(self, repaint);
     }
 
-    pub(super) fn preview_painted(&mut self) {
+    #[cfg(not(feature = "release"))]
+    pub(super) fn prepare_media_scroll(&mut self) -> bool {
+        use oriel_preview::media::{Kind, Phase};
+        use std::os::windows::ffi::OsStrExt;
+        let Some(stage) = self.media_scroll.as_ref() else {
+            return true;
+        };
+        let id = self.win.panes.active_id();
+        let failure = match stage {
+            MediaScroll::Select(name) => {
+                let pane = self.win.active_mut();
+                if pane.navigation.loading.is_some() || pane.model.listing.is_none() {
+                    return false;
+                }
+                let m = &mut pane.model;
+                let row = m.indices.iter().copied().find(|&id| {
+                    m.entry(id).is_some_and(|entry| {
+                        !entry.is_dir() && entry.name().iter().copied().eq(name.encode_wide())
+                    })
+                });
+                if let Some(row) = row {
+                    m.selection.click(&m.indices, row, false, false);
+                    pane.preview.enabled = true;
+                    self.media_scroll = Some(MediaScroll::Poster);
+                    self.refresh_preview_inputs();
+                    self.arm_preview_timer();
+                    changed(self, true);
+                    return false;
+                }
+                "file_not_found"
+            }
+            MediaScroll::Poster => {
+                let p = &self.win.active().preview;
+                if let Some(result) = &p.result {
+                    if matches!(&result.payload, Payload::Media(media) if media.kind == Kind::Video)
+                    {
+                        if self.g.is_gpu() {
+                            self.media_scroll = Some(MediaScroll::FirstFrame);
+                            self.preview_media_action(id, media::Action::Play);
+                            return false;
+                        }
+                        "gpu_unavailable"
+                    } else {
+                        "not_video"
+                    }
+                } else {
+                    return false;
+                }
+            }
+            MediaScroll::FirstFrame => {
+                let state = self
+                    .win
+                    .active()
+                    .preview
+                    .player
+                    .as_deref()
+                    .map(media::PlayerView::scroll_state);
+                match state {
+                    Some((Phase::Playing, true)) => {
+                        self.media_scroll = Some(MediaScroll::Scrolling);
+                        return true;
+                    }
+                    Some((Phase::Error | Phase::Ended, _)) | None => "playback_failed",
+                    _ => return false,
+                }
+            }
+            MediaScroll::Scrolling => {
+                let playing = self
+                    .win
+                    .active()
+                    .preview
+                    .player
+                    .as_ref()
+                    .is_some_and(|player| player.scroll_state().0 == Phase::Playing);
+                if playing {
+                    return true;
+                }
+                "playback_stopped_during_scroll"
+            }
+            MediaScroll::Failed => return false,
+        };
+        self.media_scroll = Some(MediaScroll::Failed);
+        record(
+            &self.diag,
+            "scroll_bench_media_failed",
+            &[("reason", failure)],
+        );
+        post_close(self.hwnd);
+        false
+    }
+
+    pub(super) fn preview_painted(&mut self, window_cpu: Duration) -> Option<Duration> {
+        #[cfg(not(feature = "release"))]
+        let mut media_frame = None;
+        #[cfg(feature = "release")]
+        let media_frame = None;
+        #[cfg(not(feature = "release"))]
+        let active = self.win.panes.active_id();
+        #[cfg(feature = "release")]
+        let _ = window_cpu;
         let mut repaint = false;
         for id in self.win.preview_slots.into_iter().flatten() {
             let Some(pane) = self.win.panes.get_mut(id) else {
                 continue;
             };
             let p = &mut pane.preview;
+            #[cfg(not(feature = "release"))]
+            if let Some(player) = p.player.as_mut() {
+                if player.take_poster_paint() {
+                    if let Some(r) = &p.result {
+                        record(
+                            &self.diag,
+                            "preview_media_poster",
+                            &[
+                                ("pane", &id.0.to_string()),
+                                ("gen", &r.request.generation.to_string()),
+                                ("after_debounce_ms", &elapsed_ms(r.request.started)),
+                                ("selection_ms", &elapsed_ms(r.request.selected_at)),
+                                ("ws_bytes", &media_engine::working_set().to_string()),
+                            ],
+                        );
+                    }
+                }
+                let sample = player.painted(&self.diag, window_cpu);
+                if id == active {
+                    media_frame = sample;
+                }
+            }
             if p.rect.is_some() && p.layouts.is_some() && std::mem::take(&mut p.pending_paint) {
                 if let Some(r) = &p.result {
                     let kind = format!("{:?}", r.kind());
@@ -604,15 +785,55 @@ impl App {
                     if let Some(bench) = &mut self.hold_bench {
                         bench.preview_ready(id, r.request.generation, &kind, &ms);
                     }
+                    let pane = id.0.to_string();
+                    let generation = r.request.generation.to_string();
+                    let fields = [
+                        ("pane", pane.as_str()),
+                        ("gen", generation.as_str()),
+                        ("type", kind.as_str()),
+                        ("payload", r.payload.kind()),
+                        ("ms", ms.as_str()),
+                    ];
+                    #[cfg(not(feature = "release"))]
+                    if let Payload::Media(media) = &r.payload {
+                        let delta = |d: Duration| format!("{:.3}", d.as_secs_f64() * 1000.0);
+                        let mut fields = fields.to_vec();
+                        let properties = delta(media.fast_properties_time);
+                        let fast_open = delta(media.fast_open_time);
+                        let poster = delta(media.poster_time);
+                        let icon = delta(r.icon_time);
+                        fields.extend([
+                            ("properties_fast_ms", properties.as_str()),
+                            ("properties_fast_open_ms", fast_open.as_str()),
+                            ("thumbnail_ms", poster.as_str()),
+                            ("icon_ms", icon.as_str()),
+                        ]);
+                        record(&self.diag, "preview_ready", &fields);
+                    } else {
+                        record(&self.diag, "preview_ready", &fields);
+                    }
+                    #[cfg(feature = "release")]
+                    record(&self.diag, "preview_ready", &fields);
+                }
+            }
+            #[cfg(not(feature = "release"))]
+            if p.rect.is_some() && p.layouts.is_some() {
+                if let (Some((read, open)), Some(r)) = (p.media_details_timing.take(), &p.result) {
                     record(
                         &self.diag,
-                        "preview_ready",
+                        "preview_media_metadata_ready",
                         &[
                             ("pane", &id.0.to_string()),
                             ("gen", &r.request.generation.to_string()),
-                            ("type", &kind),
-                            ("payload", r.payload.kind()),
-                            ("ms", &ms),
+                            ("ms", &elapsed_ms(r.request.started)),
+                            (
+                                "properties_handler_ms",
+                                &format!("{:.3}", read.as_secs_f64() * 1000.0),
+                            ),
+                            (
+                                "properties_handler_open_ms",
+                                &format!("{:.3}", open.as_secs_f64() * 1000.0),
+                            ),
                         ],
                     );
                 }
@@ -644,6 +865,7 @@ impl App {
             }
         }
         changed(self, repaint);
+        media_frame
     }
 
     pub(super) fn refresh_preview_theme(&mut self) {

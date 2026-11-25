@@ -11,7 +11,9 @@ pub mod dragdrop;
 pub mod fileops;
 pub mod home;
 mod logic;
+mod media;
 mod native;
+pub use media::MediaProperties;
 pub mod recycle;
 pub mod shellnew;
 pub use home::{

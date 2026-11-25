@@ -1,7 +1,7 @@
 use super::payload::{HashState, Payload, Update, WorkerMessage};
 use super::*;
 use oriel_preview::{Facts, PreviewType, SNIFF_BYTES};
-use oriel_shell::{IconSize, IconSource, PreviewAssets, PreviewShell};
+use oriel_shell::{IconSize, IconSource, MediaProperties, PreviewAssets, PreviewShell};
 use std::{
     io::{self, Read, Seek, SeekFrom},
     os::windows::{
@@ -45,6 +45,8 @@ pub(crate) struct Request {
     pub strings: &'static crate::strings::Strings,
     pub cancel: Arc<AtomicBool>,
     pub started: Instant,
+    #[cfg(not(feature = "release"))]
+    pub selected_at: Instant,
 }
 
 pub(crate) struct PreviewResult {
@@ -58,7 +60,9 @@ pub(crate) struct PreviewResult {
     pub payload: Payload,
     pub hash: HashState,
     pub icon: Option<oriel_shell::IconBitmap>,
-    pub values: [String; 8],
+    #[cfg(not(feature = "release"))]
+    pub icon_time: Duration,
+    pub values: [String; 9],
 }
 
 impl PreviewResult {
@@ -189,7 +193,9 @@ impl Worker {
                             }
                             true
                         };
-                        let Some(mut loaded) = load(&request, &cancelled, shell.as_mut()) else {
+                        let Some((mut loaded, pending_media)) =
+                            load(&request, &cancelled, shell.as_mut())
+                        else {
                             continue;
                         };
                         let highlight = if let Payload::Text(text) = &mut loaded.payload {
@@ -204,8 +210,21 @@ impl Worker {
                         };
                         let hash_path = (loaded.hash == HashState::Running)
                             .then(|| request.target.path.clone());
+                        let media = match &loaded.payload {
+                            Payload::Media(media) => {
+                                pending_media.map(|props| (media.path.clone(), media.kind, props))
+                            }
+                            _ => None,
+                        };
                         if !send(Update::Loaded(Box::new(loaded))) {
                             continue;
+                        }
+                        if let Some((path, kind, props)) = media.filter(|_| !cancelled()) {
+                            if let Some(shell) = &shell {
+                                send(Update::MediaDetails(Box::new(
+                                    payload::finish_media_details(shell, &path, kind, props),
+                                )));
+                            }
                         }
                         if let Some((document, language)) = highlight {
                             if !cancelled() && language.is_some() {
@@ -245,7 +264,7 @@ fn load(
     request: &Request,
     cancelled: &impl Fn() -> bool,
     mut shell: Option<&mut PreviewShell>,
-) -> Option<PreviewResult> {
+) -> Option<(PreviewResult, Option<MediaProperties>)> {
     if cancelled() {
         return None;
     }
@@ -286,7 +305,7 @@ fn load(
     {
         detected = PreviewType::Generic;
     }
-    let mut values: [String; 8] = Default::default();
+    let mut values: [String; 9] = Default::default();
     if let Some(meta) = &metadata {
         if !target.folder {
             values[1] = oriel_preview::format_size(meta.file_size());
@@ -326,16 +345,30 @@ fn load(
         return None;
     }
     let size = metadata.as_ref().map(MetadataExt::file_size);
-    let payload = payload::load(
-        &path,
-        facts,
-        detected,
-        size,
-        request.strings,
-        cancelled,
-        shell.as_deref_mut(),
-        request.image_box,
-    );
+    let mut pending_media = None;
+    let payload = if detected == PreviewType::Media {
+        let (media, pending) = super::load_media(
+            &path,
+            facts,
+            shell.as_deref_mut(),
+            request.image_box,
+            cancelled,
+            &mut values,
+        );
+        pending_media = pending;
+        Payload::Media(media)
+    } else {
+        payload::load(
+            &path,
+            facts,
+            detected,
+            size,
+            request.strings,
+            cancelled,
+            shell.as_deref_mut(),
+            request.image_box,
+        )
+    };
     // Spec 08 §4.1: the resolution row shows `宽 x 高` of the (oriented) original; a
     // cached thumbnail does not know the original size.
     if let Payload::Image(image) = &payload {
@@ -343,7 +376,8 @@ fn load(
             values[4] = format!("{} x {}", image.original[0], image.original[1]);
         }
     }
-    let hash = if !request.show_hash {
+    // Media selection stays metadata/poster-only even when file hashing is enabled.
+    let hash = if !request.show_hash || detected == PreviewType::Media {
         HashState::Off
     } else if target.folder
         || original_facts.cloud
@@ -357,6 +391,8 @@ fn load(
     } else {
         HashState::Running
     };
+    #[cfg(not(feature = "release"))]
+    let icon_started = Instant::now();
     let icon = if cancelled() {
         None
     } else {
@@ -374,19 +410,24 @@ fn load(
             shell.icon(source, request.icon_size).ok()
         })
     };
-    Some(PreviewResult {
-        request: request.clone(),
-        #[cfg(not(feature = "release"))]
-        path,
-        name,
-        detected,
-        facts,
-        folder_count,
-        payload,
-        hash,
-        icon,
-        values,
-    })
+    Some((
+        PreviewResult {
+            request: request.clone(),
+            #[cfg(not(feature = "release"))]
+            path,
+            name,
+            detected,
+            facts,
+            folder_count,
+            payload,
+            hash,
+            icon,
+            #[cfg(not(feature = "release"))]
+            icon_time: icon_started.elapsed(),
+            values,
+        },
+        pending_media,
+    ))
 }
 
 fn path_facts(path: &Path, meta: Option<&std::fs::Metadata>, hex: bool) -> Facts {

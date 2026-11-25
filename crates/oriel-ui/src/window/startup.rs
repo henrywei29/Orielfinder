@@ -580,6 +580,11 @@ fn run_window(
             inject_loss: false,
             #[cfg(not(feature = "release"))]
             hold_bench: cli.hold_bench.map(super::hold_bench::Run::new),
+            #[cfg(not(feature = "release"))]
+            media_scroll: cli
+                .bench_play
+                .clone()
+                .map(super::preview::MediaScroll::Select),
         };
         if let Some(session) = spec.session.take() {
             app.win.panes.install_session(session);

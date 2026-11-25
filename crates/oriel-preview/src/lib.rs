@@ -6,6 +6,7 @@ pub mod encoding;
 pub mod font;
 pub mod hex;
 pub mod highlight;
+pub mod media;
 pub mod zoom;
 
 #[cfg(test)]

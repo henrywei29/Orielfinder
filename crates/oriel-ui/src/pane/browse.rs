@@ -286,6 +286,7 @@ impl Pane<'_> {
         sample: crate::pane::bench::Sample,
         start: std::time::Instant,
         presented: std::time::Duration,
+        media_frame: Option<std::time::Duration>,
     ) {
         self.thumb_bench_frame(ctx, presented);
         self.nav_frame(ctx, presented);
@@ -333,7 +334,9 @@ impl Pane<'_> {
                     ],
                 );
             }
-            if std::mem::take(&mut self.w.bench_frame) {
+            let scroll_tick = std::mem::take(&mut self.w.bench_frame);
+            bench.record_media(media_frame, scroll_tick);
+            if scroll_tick {
                 if let Some(report) = bench.sample(sample, start) {
                     // Emit attribution after sampling is complete, so file flushes
                     // cannot create additional misses inside the measured run.
@@ -391,6 +394,8 @@ impl Pane<'_> {
                             ("max_ms", &format!("{:.3}", report.max)),
                             ("missed", &report.missed.to_string()),
                             ("mode", mode),
+                            ("media_frames_drawn", &report.media_frames.to_string()),
+                            ("media_ui_p99_ms", &format!("{:.3}", report.media_p99)),
                             ("view", &self.s.views.mode.value().to_string()),
                             ("speed_dip_per_s", &bench.speed.to_string()),
                             ("refresh_ms", &format!("{:.3}", report.refresh_ms)),

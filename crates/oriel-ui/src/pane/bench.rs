@@ -5,6 +5,7 @@ pub struct Bench {
     frames: usize,
     pub speed: f64,
     samples: FrameSamples,
+    media_ui: Vec<f64>,
     pub started: bool,
 }
 
@@ -34,6 +35,8 @@ pub struct Miss {
 pub struct Report {
     pub frames: usize,
     pub p50: f64,
+    pub media_frames: usize,
+    pub media_p99: f64,
     pub p99: f64,
     pub max: f64,
     pub missed: usize,
@@ -61,6 +64,7 @@ impl Bench {
             frames,
             speed,
             samples: FrameSamples::new(frames),
+            media_ui: Vec::new(),
             started: false,
         }
     }
@@ -75,11 +79,19 @@ impl Bench {
         };
         (direction * self.speed * self.samples.refresh_ms() / 1000.0) as f32
     }
+    pub fn record_media(&mut self, media: Option<Duration>, scroll_tick: bool) {
+        if self.samples.warmed() && (scroll_tick || !self.samples.cpu.is_empty()) {
+            self.media_ui.extend(media.map(ms));
+        }
+    }
     pub fn sample(&mut self, sample: Sample, now: Instant) -> Option<Report> {
         if self.samples.warmed() {
             self.samples.sample(sample, now);
             if self.samples.cpu.len() >= self.frames {
-                return Some(self.samples.report());
+                let mut report = self.samples.report();
+                report.media_frames = self.media_ui.len();
+                report.media_p99 = percentile(&self.media_ui, 0.99);
+                return Some(report);
             }
         } else {
             self.samples.warmup(sample, now);
@@ -144,6 +156,8 @@ impl FrameSamples {
     pub(crate) fn report(&mut self) -> Report {
         let refresh = self.refresh_ms();
         Report {
+            media_frames: 0,
+            media_p99: 0.0,
             frames: self.cpu.len(),
             p50: percentile(&self.cpu, 0.5),
             p99: percentile(&self.cpu, 0.99),

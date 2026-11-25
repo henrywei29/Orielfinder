@@ -30,6 +30,14 @@ impl App {
             _ => "",
         };
         match verb {
+            "play" => self.preview_media_action(id, media::Action::Play),
+            "pause" => self.preview_media_action(id, media::Action::Pause),
+            "seek-to" => {
+                if let Some(seconds) = arg.parse::<f64>().ok().filter(|time| time.is_finite()) {
+                    self.preview_media_action(id, media::Action::Seek(seconds));
+                }
+            }
+            "player-state" => self.test_player_state(),
             "toggle" => self.toggle_preview(id),
             "header" => {
                 let workspace = &self.win.panes.active_tab().workspace;
@@ -170,6 +178,53 @@ impl App {
             }
             _ => (),
         }
+    }
+
+    fn test_player_state(&mut self) {
+        self.refresh_preview_inputs();
+        let pane = self.win.active_mut();
+        let p = &mut pane.preview;
+        let (started, live, created) = media_engine::diagnostics();
+        let mut fields = vec![
+            ("mf_started", started.to_string()),
+            ("live_engines", live.to_string()),
+            ("engines_created", created.to_string()),
+        ];
+        fields.extend(p.player.as_mut().map_or_else(
+            || {
+                vec![
+                    ("player_state", "poster".into()),
+                    ("frames_drawn", "0".into()),
+                ]
+            },
+            |player| player.diagnostic_fields(pane.model.strings),
+        ));
+        fields.extend(p.result.iter().flat_map(|result| {
+            [
+                "file_type",
+                "size",
+                "created",
+                "modified",
+                "resolution",
+                "duration",
+                "artist",
+                "album",
+                "bitrate",
+            ]
+            .into_iter()
+            .zip(result.values.iter().cloned())
+        }));
+        if let Some(media) = p.media() {
+            fields.extend([
+                ("media_kind", format!("{:?}", media.kind)),
+                ("media_has_poster", media.poster.is_some().to_string()),
+            ]);
+        }
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        record(&self.diag, "preview_media_state", &fields);
     }
 
     fn log_preview_state(&self) {
@@ -362,6 +417,10 @@ fn renderer_fields(
             }
             fields.push(("font_badge", font.badge.clone()));
         }
+        Some(Payload::Media(media)) => fields.extend([
+            ("media_kind", format!("{:?}", media.kind)),
+            ("media_has_poster", media.poster.is_some().to_string()),
+        ]),
         _ => (),
     }
     fields.extend(preview.image_fields());

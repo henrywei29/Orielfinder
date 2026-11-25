@@ -9,6 +9,7 @@
 //! carry the pane id in WPARAM and run on that pane (dropped when it is gone);
 //! shared services sort results by pane (`window::state`).
 //! +61 = preview results, timer 30 = preview debounce/progress (window-wide).
+//! +62 = media state/frame/release wake, paced on the player thread (no HWND timer).
 //! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy feedback.
 
 #[cfg(not(feature = "release"))]
@@ -199,6 +200,8 @@ struct App {
     inject_loss: bool,
     #[cfg(not(feature = "release"))]
     hold_bench: Option<hold_bench::Run>,
+    #[cfg(not(feature = "release"))]
+    media_scroll: Option<preview::MediaScroll>,
 }
 thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
 // Separate from APP: NC hit tests can arrive while a pane/menu borrows it.
@@ -275,6 +278,7 @@ fn hide_to_tray(hwnd: HWND, replace_last_tab: bool) -> bool {
         return false;
     }
     with_app(|a| {
+        a.stop_preview_media();
         if replace_last_tab && !a.replace_last_tab_with_home() {
             return false;
         }
@@ -781,6 +785,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             return LRESULT(0);
         }
+        preview::WM_PREVIEW_MEDIA => {
+            if with_app(|a| a.preview_media_ready()).is_none() {
+                let _ = platform::post(hwnd, msg);
+            }
+            return LRESULT(0);
+        }
         WM_TIMER if wp.0 == preview::TIMER_HASH_COPY => {
             with_app(|a| a.preview_hash_tick());
             return LRESULT(0);
@@ -1209,6 +1219,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if !a.closing {
                     record(&a.diag, "close_requested", &[]);
                     a.closing = true;
+                    a.stop_preview_media();
+                    a.win.media_worker.abandon();
                     a.win.services.preview.abandon();
                 }
             });
@@ -1225,6 +1237,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_DESTROY => {
             with_app(|a| {
                 a.closing = true;
+                a.stop_preview_media();
+                a.win.media_worker.abandon();
                 a.win.services.preview.abandon();
                 a.sidebar.close(&a.window_slot);
                 hub::closed(a.no);

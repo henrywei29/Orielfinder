@@ -135,6 +135,7 @@ impl Pane<'_> {
         self.stop_watch(ctx, false);
         self.clear_miller_watchers();
         self.drag_cancel_press();
+        self.s.preview.stop_media(ctx.g);
         self.s.preview.clear();
         self.s.visible = false;
     }
