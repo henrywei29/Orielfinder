@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 32
-- **Last Active**: 2026-11-24
+- **Total Sessions**: 34
+- **Last Active**: 2026-11-25
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1090 | Active |
+| `journal-1.md` | ~1156 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,8 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 34 | 2026-11-25 | M6.4b 预览面板缩窄与双向滚动完成（待提交） | - | `rewrite/v2` |
+| 33 | 2026-11-25 | M6.4 音视频预览完成（子会话已提交 bf34945） | `bf34945` | `rewrite/v2` |
 | 32 | 2026-11-24 | M6.3 原生预览渲染完成（待提交） | - | `rewrite/v2` |
 | 31 | 2026-11-24 | M6.2 预览面板框架完成（待用户手动检查） | - | `rewrite/v2` |
 | 30 | 2026-11-24 | M6.1 D4 验证完成（PDF/Office 方案） | - | `rewrite/v2` |

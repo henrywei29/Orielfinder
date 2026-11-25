@@ -34,6 +34,7 @@ pub(super) struct WindowState {
     /// Middle-button pan of a preview image: pane and last pointer (DIP).
     pub(super) preview_pan: Option<(PaneId, [f32; 2])>,
     pub(super) preview_drag: Option<preview::Drag>,
+    pub(super) preview_scroll_drag: Option<preview::ScrollDrag>,
     pub(super) preview_header_press: Option<PaneId>,
     #[cfg(not(feature = "release"))]
     pub(super) preview_wait: bool,
@@ -51,6 +52,7 @@ impl WindowState {
             preview_selection_drag: None,
             preview_pan: None,
             preview_drag: None,
+            preview_scroll_drag: None,
             preview_header_press: None,
             #[cfg(not(feature = "release"))]
             preview_wait: false,

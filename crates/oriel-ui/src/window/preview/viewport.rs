@@ -3,7 +3,10 @@ use super::{
     Frame, State, TextEngine,
 };
 use crate::theme;
-use oriel_preview::highlight::Kind;
+use oriel_preview::{
+    highlight::Kind,
+    panel::{overflow, text_scale, Axis, Scroll},
+};
 use oriel_render::TextLayout;
 use std::{collections::VecDeque, ops::Range};
 
@@ -13,12 +16,17 @@ pub(super) const INSET: f32 = 8.0;
 pub(super) struct Viewport {
     first: usize,
     offset: f32,
-    horizontal: f32,
+    pub(super) horizontal: f32,
     widest: f32,
-    size: [f32; 2],
+    pub(super) size: [f32; 2],
+    scale: f32,
+    line: f32,
+    line_count: usize,
+    at_end: bool,
     rows: VecDeque<Row>,
     pub selection: Option<(usize, usize)>,
-    pub scroll: f32,
+    scroll: f32,
+    seek: Option<f32>,
 }
 
 struct Row {
@@ -49,23 +57,12 @@ impl State {
             size,
             !matches!(payload, Payload::Archive(_)),
             matches!(payload, Payload::Text(_)),
+            text_scale(self.scale()),
         );
     }
 
-    pub(super) fn card_scroll(&mut self, amount: f32, horizontal: bool) -> bool {
-        let Some(payload) = self.result.as_ref().map(|r| &r.payload) else {
-            return false;
-        };
-        if payload.document().is_none() || (horizontal && matches!(payload, Payload::Text(_))) {
-            return false;
-        }
-        if horizontal {
-            self.viewport.horizontal = (self.viewport.horizontal + amount)
-                .clamp(0.0, (self.viewport.widest - self.viewport.size[0]).max(0.0));
-        } else {
-            self.viewport.scroll = (self.viewport.scroll + amount).clamp(-2048.0, 2048.0);
-        }
-        true
+    pub(super) fn document_scroll(&mut self, axis: Axis, action: Scroll) -> bool {
+        self.viewport.scroll(axis, action)
     }
 
     pub(super) fn text_position(&self, [x, y]: [f32; 2]) -> Option<usize> {
@@ -190,6 +187,10 @@ impl State {
                         ))
                     });
                 frame.text_layout_with_effects(layout, [x, y], ink, effects, ranges);
+            } else if matches!(payload, Payload::Archive(_))
+                && (viewport.horizontal != 0.0 || layout.width() > viewport.size[0])
+            {
+                frame.text_layout_clipped_x(layout, [x, y], [clip[0], clip[2]], ink);
             } else {
                 frame.text_layout(layout, [x, y, clip[2], clip[3]], ink, 1.0);
             }
@@ -199,6 +200,54 @@ impl State {
 }
 
 impl Viewport {
+    pub(super) fn horizontal_max(&self) -> f32 {
+        overflow(self.widest, self.size[0])
+    }
+
+    pub(super) fn vertical_offset(&self) -> f32 {
+        // Logical row position, interpolated over that row's wrapped height.
+        self.rows.front().map_or(0.0, |row| {
+            (row.index as f32 + self.offset / row.height) * self.line
+        })
+    }
+
+    pub(super) fn vertical_metrics(&self) -> Option<(f32, f32, f32)> {
+        let last = self.rows.back()?;
+        let offset = self.vertical_offset();
+        let end = (last.index as f32 + ((self.size[1] - last.top) / last.height).clamp(0.0, 1.0))
+            * self.line;
+        let visible = end - offset;
+        let max = overflow(self.line_count as f32 * self.line, visible);
+        Some((offset.min(max), max, visible))
+    }
+
+    pub(super) fn seek_vertical(&mut self, offset: f32, max: f32) {
+        self.scroll = 0.0;
+        self.seek = if offset >= max {
+            self.scroll = f32::INFINITY;
+            None
+        } else {
+            Some(offset / self.line)
+        };
+    }
+
+    fn scroll(&mut self, axis: Axis, action: Scroll) -> bool {
+        if axis == Axis::Horizontal {
+            let old = self.horizontal;
+            self.horizontal = action.offset(old, self.horizontal_max(), self.size[0], self.line);
+            return old != self.horizontal;
+        }
+        let at_start = self.first == 0 && self.offset <= 0.001;
+        if self.rows.is_empty() || !action.can_scroll(at_start, self.at_end) {
+            return false;
+        }
+        self.scroll = match action {
+            Scroll::Delta(n) => n.clamp(-2048.0, 2048.0),
+            _ => action.distance(self.size[1], self.line),
+        };
+        self.scroll != 0.0
+    }
+
     fn selected(&self) -> Option<Range<usize>> {
         let (a, b) = self.selection?;
         (a != b).then_some(a.min(b)..a.max(b))
@@ -211,11 +260,19 @@ impl Viewport {
         size: [f32; 2],
         mono: bool,
         wrap: bool,
+        scale: f32,
     ) {
-        if self.size == size && self.scroll == 0.0 && !self.rows.is_empty() {
+        if document.lines.is_empty()
+            || (self.size == size
+                && self.scale == scale
+                && self.scroll == 0.0
+                && self.seek.is_none()
+                && !self.rows.is_empty())
+        {
             return;
         }
-        let mut cache = if self.size[0] == size[0] {
+        let reflow = wrap && self.size[0] != size[0];
+        let mut cache = if self.scale == scale {
             std::mem::take(&mut self.rows)
         } else {
             self.rows.clear();
@@ -223,19 +280,40 @@ impl Viewport {
             VecDeque::new()
         };
         self.size = size;
+        self.scale = scale;
+        let line = (if mono { 16.0 } else { 20.0 }) * scale;
+        self.line = line;
+        self.line_count = document.lines.len();
+        let first_cached = cache.front().map_or(0, |row| row.index);
         let mut shape = |index: usize| {
-            if let Some(cached) = cache.iter().position(|row| row.index == index) {
-                if let Some(row) = cache.remove(cached) {
+            if let Some(cached) = index
+                .checked_sub(first_cached)
+                .and_then(|i| cache.get_mut(i))
+            {
+                if cached.index == index {
+                    let mut row = Row {
+                        index,
+                        layout: cached.layout.take(),
+                        height: cached.height,
+                        top: 0.0,
+                    };
+                    cached.index = usize::MAX;
+                    if let Some(layout) = row.layout.as_mut().filter(|_| reflow) {
+                        let _ = layout.reflow(size[0], line);
+                        row.height = layout.height();
+                    }
                     return row;
                 }
             }
             let units = &document.units[document.lines[index].clone()];
             let layout = (!units.is_empty())
-                .then(|| engine.preview_layout(units, size[0], mono, wrap).ok())
+                .then(|| {
+                    engine
+                        .preview_layout_scaled(units, size[0], mono, wrap, scale)
+                        .ok()
+                })
                 .flatten();
-            let height = layout
-                .as_ref()
-                .map_or(if mono { 16.0 } else { 20.0 }, TextLayout::height);
+            let height = layout.as_ref().map_or(line, TextLayout::height);
             Row {
                 index,
                 layout,
@@ -243,8 +321,35 @@ impl Viewport {
                 top: 0.0,
             }
         };
+        let scroll = std::mem::take(&mut self.scroll);
+        let last = document.lines.len() - 1;
+        let seek = self.seek.take();
+        if let Some(position) = seek {
+            self.first = (position as usize).min(last);
+            self.offset = 0.0;
+        } else if !wrap {
+            let max = overflow(document.lines.len() as f32 * line, size[1]);
+            let position = Scroll::Delta(scroll).offset(
+                self.first as f32 * line + self.offset,
+                max,
+                size[1],
+                line,
+            );
+            self.first = ((position / line) as usize).min(last);
+            self.offset = (position - self.first as f32 * line).max(0.0);
+        } else if scroll == f32::NEG_INFINITY {
+            self.first = 0;
+            self.offset = 0.0;
+        } else if scroll == f32::INFINITY {
+            self.first = last;
+            self.offset = f32::MAX;
+        } else {
+            self.offset += scroll;
+        }
         let mut row = shape(self.first);
-        self.offset += std::mem::take(&mut self.scroll);
+        if let Some(position) = seek {
+            self.offset = position.fract() * row.height;
+        }
         while self.offset >= row.height && self.first + 1 < document.lines.len() {
             self.offset -= row.height;
             self.first += 1;
@@ -255,7 +360,7 @@ impl Viewport {
             row = shape(self.first);
             self.offset += row.height;
         }
-        self.offset = self.offset.clamp(0.0, (row.height - 1.0).max(0.0));
+        self.offset = self.offset.clamp(0.0, row.height);
 
         let mut top = -self.offset;
         row.top = top;
@@ -289,11 +394,20 @@ impl Viewport {
             self.offset = -(first_top + adjust);
         }
 
-        for row in &self.rows {
-            if let Some(layout) = &row.layout {
-                self.widest = self.widest.max(layout.width());
+        self.at_end = self
+            .rows
+            .back()
+            .is_some_and(|row| row.index == last && row.top + row.height <= size[1] + 0.001);
+        if !wrap {
+            for row in &mut self.rows {
+                if let Some(layout) = &mut row.layout {
+                    self.widest = self.widest.max(layout.width());
+                    if !mono && layout.width() > size[0] {
+                        layout.cache_visible_glyphs(engine);
+                    }
+                }
             }
         }
-        self.horizontal = self.horizontal.min((self.widest - size[0]).max(0.0));
+        self.horizontal = self.horizontal.min(self.horizontal_max());
     }
 }

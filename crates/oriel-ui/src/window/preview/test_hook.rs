@@ -1,4 +1,5 @@
 use super::*;
+use oriel_preview::panel::Axis;
 
 impl App {
     pub(in crate::window) fn preview_waiting(&mut self) -> bool {
@@ -24,11 +25,6 @@ impl App {
     pub(in crate::window) fn test_preview_step(&mut self, step: &str) {
         let id = self.win.panes.active_id();
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
-        let key = match arg {
-            "space" => "Space",
-            "esc" => "Esc",
-            _ => "",
-        };
         match verb {
             "play" => self.preview_media_action(id, media::Action::Play),
             "pause" => self.preview_media_action(id, media::Action::Pause),
@@ -54,13 +50,27 @@ impl App {
                     (arg.parse::<i32>(), self.win.active().preview.rect)
                 {
                     let scale = self.g.dpi().max(96.0) / 96.0;
-                    self.resize_preview(id, right - left - dx as f32 / scale);
+                    self.resize_preview(
+                        id,
+                        (right - left - dx as f32 / scale).max(oriel_preview::panel::MIN_WIDTH),
+                        InputKind::Drag,
+                    );
                 }
             }
-            "scroll" => {
-                if let Some(dy) = arg.parse::<f32>().ok().filter(|n| n.is_finite()) {
-                    let scrolled = self.win.active_mut().preview.card_scroll(dy, false);
-                    changed(self, scrolled);
+            "width" => {
+                if let Some(width) = arg.parse::<f32>().ok().filter(|n| n.is_finite()) {
+                    self.resize_preview(id, width, InputKind::Width);
+                    self.prepare_preview();
+                }
+            }
+            "scroll" | "hscroll" => {
+                if let Some(amount) = arg.parse::<f32>().ok().filter(|n| n.is_finite()) {
+                    let axis = if verb == "hscroll" {
+                        Axis::Horizontal
+                    } else {
+                        Axis::Vertical
+                    };
+                    self.preview_scroll_hook(id, axis, amount);
                 }
             }
             "zoom" => {
@@ -89,11 +99,12 @@ impl App {
                     let point = [viewport[0] + x, viewport[1] + y];
                     let zoomed = self.preview_wheel_zoom(id, point, delta, modifiers);
                     if !zoomed {
-                        // Same fallback as real input: the panel / card scrolls.
-                        let p = &mut self.win.active_mut().preview;
-                        p.scroll -= f32::from(delta) * 0.5;
-                        p.clamp_scroll();
-                        changed(self, true);
+                        let axis = if modifiers[2] {
+                            Axis::Horizontal
+                        } else {
+                            Axis::Vertical
+                        };
+                        self.scroll_preview_at(id, point, axis, -f32::from(delta) * 0.5);
                     }
                     record(
                         &self.diag,
@@ -146,10 +157,9 @@ impl App {
                     &[("copied", &copied.to_string())],
                 );
             }
-            "key" if !key.is_empty() && self.win.active().preview.visible() => {
-                let row = self.win.active().preview.focused_row;
-                self.focus_preview(id, row);
-                if let Ok(chord) = key.parse() {
+            "key" if self.win.active().preview.rect.is_some() => {
+                if let Some(chord) = preview_test_key(arg) {
+                    self.focus_preview_for_hook(id);
                     let handled = self.preview_key(chord);
                     record(
                         &self.diag,
@@ -248,7 +258,7 @@ impl App {
                 Surface::Multi => "multi",
                 _ => "",
             };
-            let visible = inert.is_empty() && p.visible();
+            let visible = inert.is_empty() && p.rect.is_some();
             let result = visible.then_some(p.result.as_ref()).flatten();
             let width = p.rect.filter(|_| visible).map_or(0.0, |r| r[2] - r[0]);
             let saved = oriel_preview::width(
@@ -299,9 +309,16 @@ impl App {
                 ),
                 ("focused", if p.focused { "true" } else { "false" }),
             ];
+            let scale = p.scale().to_string();
             let width = width.to_string();
             let saved = saved.to_string();
-            fields.extend([("width", width.as_str()), ("saved_width", saved.as_str())]);
+            let scroll = p.scroll_fields();
+            fields.extend([
+                ("width", width.as_str()),
+                ("saved_width", saved.as_str()),
+                ("scale", scale.as_str()),
+            ]);
+            fields.extend(scroll.iter().map(|(key, value)| (*key, value.as_str())));
             if result.is_some() {
                 fields.extend(
                     pane.model
@@ -321,6 +338,32 @@ impl App {
             record(&self.diag, "preview_state", &fields);
         }
     }
+}
+
+fn preview_test_key(name: &str) -> Option<KeyChord> {
+    let name = name.to_ascii_lowercase();
+    let (ctrl, name) = name
+        .strip_prefix("ctrl+")
+        .map_or((false, name.as_str()), |key| (true, key));
+    let vk = match name {
+        "esc" => 27,
+        "space" => 32,
+        "pageup" => 33,
+        "pagedown" => 34,
+        "end" => 35,
+        "home" => 36,
+        "left" => 37,
+        "up" => 38,
+        "right" => 39,
+        "down" => 40,
+        _ => return None,
+    };
+    (!ctrl || matches!(vk, 35 | 36)).then_some(KeyChord {
+        ctrl,
+        vk,
+        alt: false,
+        shift: false,
+    })
 }
 
 fn renderer_fields(

@@ -1,6 +1,10 @@
 use super::*;
+use crate::views::scroll::Bar;
 use crate::{strings::Strings, theme};
-use oriel_preview::PreviewType;
+use oriel_preview::{
+    panel::{key_scroll, overflow, scale, text_scale, Axis, Scroll, SPLITTER},
+    PreviewType,
+};
 use oriel_render::{TextLayout, TextStyle};
 
 const PAD: f32 = 12.0;
@@ -8,6 +12,28 @@ const CARD: f32 = 76.0;
 const ROW: f32 = 24.0;
 const LABEL: f32 = 72.0;
 const HASH_HEIGHT: f32 = 68.0;
+const BAR_THICKNESS: f32 = 5.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScrollArea {
+    Type,
+    Metadata,
+}
+
+fn scroll_input_kind(axis: Axis) -> InputKind {
+    match axis {
+        Axis::Horizontal => InputKind::HScroll,
+        Axis::Vertical => InputKind::Scroll,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::window) struct ScrollDrag {
+    id: PaneId,
+    area: Option<ScrollArea>,
+    axis: Axis,
+    grab: f32,
+}
 
 pub(super) struct Layouts {
     width: f32,
@@ -16,11 +42,17 @@ pub(super) struct Layouts {
     card: Option<TextLayout>,
     count: Option<TextLayout>,
     rows: [Option<(TextLayout, TextLayout)>; 9],
+    widest_value: f32,
     hash: Option<(TextLayout, TextLayout)>,
     hash_icons: Option<(TextLayout, TextLayout)>,
 }
 
 impl State {
+    pub(super) fn scale(&self) -> f32 {
+        self.rect
+            .map_or(1.0, |[left, _, right, _]| scale(right - left))
+    }
+
     fn has_card(&self) -> bool {
         self.result.as_ref().is_some_and(|r| {
             !matches!(r.kind(), PreviewType::None | PreviewType::Generic)
@@ -39,7 +71,7 @@ impl State {
         let hash = self.result.as_ref().is_some_and(|r| r.hash.visible());
         rect[3]
             - rect[1]
-            - 55.0
+            - 55.0 * self.scale()
             - PAD * 2.0
             - self.row_height()
             - if hash { HASH_HEIGHT } else { 0.0 }
@@ -55,28 +87,29 @@ impl State {
         match self.result.as_ref().map(|r| &r.payload) {
             Some(Payload::Image(_)) => self.image_card_height(self.available_height(rect)),
             Some(Payload::Media(media)) => self.player.as_ref().map_or(CARD, |player| {
-                player.card_height(media, rect[2] - rect[0] - 2.0 * PAD)
+                player.card_height(media, rect[2] - rect[0] - 2.0 * PAD, self.scale())
             }),
             Some(Payload::Font(_)) => self.font.as_ref().map_or(CARD, |font| font.height),
             Some(payload) if payload.document().is_some() => {
                 self.available_height(rect).clamp(84.0, 640.0)
             }
-            _ => CARD,
+            _ => CARD * self.scale(),
         }
     }
 
     fn rows_top(&self) -> f32 {
-        55.0 + if self.has_card() {
-            self.card_height() + PAD
-        } else {
-            0.0
-        }
+        55.0 * self.scale()
+            + if self.has_card() {
+                self.card_height() + PAD
+            } else {
+                0.0
+            }
     }
 
     pub(super) fn type_rect(&self) -> Option<[f32; 4]> {
         let [left, top, right, _] = self.rect?;
         let height = self.card_height();
-        let y = top - self.scroll + 42.0;
+        let y = top - self.scroll + 42.0 * self.scale();
         (height > 0.0).then_some([left + PAD, y, right - PAD, y + height])
     }
 
@@ -91,7 +124,12 @@ impl State {
         let [_, top, right, _] = self.rect?;
         let x = right - PAD;
         let y = top - self.scroll + self.hash_top() + 21.0;
-        Some([x - 28.0, y, x, y + 28.0])
+        let side = self.hash_button_side();
+        Some([x - side, y, x, y + side])
+    }
+
+    fn hash_button_side(&self) -> f32 {
+        (28.0 * self.scale()).max(20.0)
     }
 
     fn max_scroll(&self) -> f32 {
@@ -103,11 +141,243 @@ impl State {
         } else {
             0.0
         };
-        (self.rows_top() + self.row_height() + PAD + hash - (bottom - top)).max(0.0)
+        overflow(
+            self.rows_top() + self.row_height() + PAD + hash,
+            bottom - top,
+        )
     }
 
     pub(super) fn clamp_scroll(&mut self) {
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+
+    fn values_rect(&self) -> Option<[f32; 4]> {
+        let [left, top, right, _] = self.rect?;
+        let height = self.row_height();
+        let y = top - self.scroll + self.rows_top();
+        (height > 0.0).then_some([
+            left + PAD + LABEL * self.scale(),
+            y,
+            right - PAD,
+            y + height,
+        ])
+    }
+
+    fn metadata_max(&self) -> f32 {
+        self.values_rect()
+            .zip(self.layouts.as_ref())
+            .map_or(0.0, |(rect, layouts)| {
+                overflow(layouts.widest_value, rect[2] - rect[0])
+            })
+    }
+
+    pub(super) fn font_max(&self) -> f32 {
+        self.rect
+            .zip(self.font.as_ref())
+            .map_or(0.0, |(rect, font)| {
+                overflow(font.widest, rect[2] - rect[0] - 2.0 * PAD - 24.0)
+            })
+    }
+
+    fn image_scroll(&self, axis: Axis) -> Option<(f32, f32, f32)> {
+        let view = self.image_view.as_ref().filter(|view| !view.fitted())?;
+        let i = usize::from(axis == Axis::Vertical);
+        let viewport = view.viewport();
+        let dest = view.dest();
+        let visible = viewport[i + 2] - viewport[i];
+        let max = overflow(dest[i + 2] - dest[i], visible);
+        Some(((viewport[i] - dest[i]).clamp(0.0, max), max, visible))
+    }
+
+    fn horizontal_scroll(&self, area: ScrollArea) -> (f32, f32) {
+        if area == ScrollArea::Metadata {
+            (self.metadata_x, self.metadata_max())
+        } else if self.font.is_some() {
+            (self.font_x, self.font_max())
+        } else if let Some((offset, max, _)) = self.image_scroll(Axis::Horizontal) {
+            (offset, max)
+        } else {
+            (self.viewport.horizontal, self.viewport.horizontal_max())
+        }
+    }
+
+    fn horizontal_bar(&self, area: ScrollArea) -> Option<(Bar, f32)> {
+        let (offset, max) = self.horizontal_scroll(area);
+        if max <= 0.0 {
+            return None;
+        }
+        let [l, _, r, b] = match area {
+            ScrollArea::Metadata => {
+                let [l, t, r, b] = self.values_rect()?;
+                [l, t, r, b + BAR_THICKNESS]
+            }
+            ScrollArea::Type if self.image_view.is_some() => self.image_viewport()?,
+            ScrollArea::Type => {
+                let [l, t, r, b] = self.type_rect()?;
+                let inset = if self.font.is_some() {
+                    12.0
+                } else {
+                    super::viewport::INSET
+                };
+                [l + inset, t, r - inset, b - 1.0]
+            }
+        };
+        let visible = r - l;
+        let track = [l, b - BAR_THICKNESS, r, b];
+        Some((
+            Bar::new(track, true, visible, visible + max, offset, 18.0),
+            max,
+        ))
+    }
+
+    fn vertical_bar(&self, area: Option<ScrollArea>) -> Option<(Bar, f32, f32)> {
+        // The reference-width panel has no vertical scrollbar chrome.
+        if self.scale() == 1.0 {
+            return None;
+        }
+        let (rect, (offset, max, visible)) = match area {
+            None => {
+                let rect = self.rect?;
+                (rect, (self.scroll, self.max_scroll(), rect[3] - rect[1]))
+            }
+            Some(ScrollArea::Type) if self.image_view.is_some() => {
+                (self.image_viewport()?, self.image_scroll(Axis::Vertical)?)
+            }
+            Some(ScrollArea::Type) => (self.type_rect()?, self.viewport.vertical_metrics()?),
+            Some(ScrollArea::Metadata) => return None,
+        };
+        let [_, t, r, b] = rect;
+        if max <= 0.001 || b - t <= 2.0 * BAR_THICKNESS {
+            return None;
+        }
+        let track = [
+            r - BAR_THICKNESS - 1.0,
+            t + 1.0,
+            r - 1.0,
+            b - BAR_THICKNESS - 1.0,
+        ];
+        Some((
+            Bar::new(track, false, visible, visible + max, offset, 18.0),
+            max,
+            offset,
+        ))
+    }
+
+    fn scroll_bar_at(&self, point: [f32; 2]) -> Option<(Option<ScrollArea>, Bar)> {
+        [ScrollArea::Type, ScrollArea::Metadata]
+            .into_iter()
+            .find_map(|area| {
+                let (bar, _) = self.horizontal_bar(area)?;
+                inside(bar.track, point).then_some((Some(area), bar))
+            })
+            .or_else(|| {
+                [Some(ScrollArea::Type), None].into_iter().find_map(|area| {
+                    let (bar, _, _) = self.vertical_bar(area)?;
+                    inside(bar.track, point).then_some((area, bar))
+                })
+            })
+    }
+
+    fn card_at(&self, point: [f32; 2]) -> Option<ScrollArea> {
+        if self.values_rect().is_some_and(|rect| inside(rect, point)) {
+            Some(ScrollArea::Metadata)
+        } else if self.image_view.is_some() {
+            self.in_image(point).then_some(ScrollArea::Type)
+        } else {
+            self.type_rect()
+                .is_some_and(|rect| inside(rect, point))
+                .then_some(ScrollArea::Type)
+        }
+    }
+
+    fn card_scroll(&mut self, area: ScrollArea, axis: Axis, action: Scroll) -> bool {
+        if area == ScrollArea::Metadata || (axis == Axis::Horizontal && self.font.is_some()) {
+            if axis != Axis::Horizontal {
+                return false;
+            }
+            let (old, max) = self.horizontal_scroll(area);
+            let next = action.offset(old, max, 0.0, ROW);
+            if area == ScrollArea::Metadata {
+                self.metadata_x = next;
+            } else {
+                self.font_x = next;
+            }
+            return old != next;
+        }
+        if let Some((old, max, visible)) = self.image_scroll(axis) {
+            let delta = old - action.offset(old, max, visible, ROW);
+            if delta == 0.0 {
+                return false;
+            }
+            let pan = if axis == Axis::Horizontal {
+                [delta, 0.0]
+            } else {
+                [0.0, delta]
+            };
+            return self.pan_image(pan);
+        }
+        self.document_scroll(axis, action)
+    }
+
+    fn scroll_input(
+        &mut self,
+        area: Option<ScrollArea>,
+        axis: Axis,
+        action: Scroll,
+        engine: Option<&TextEngine>,
+    ) -> bool {
+        if let Some(area) = area {
+            if self.card_scroll(area, axis, action) {
+                if axis == Axis::Vertical {
+                    if let Some(engine) = engine {
+                        self.prepare_viewport(engine);
+                    }
+                }
+                return true;
+            }
+        }
+        if axis == Axis::Horizontal {
+            return false;
+        }
+        let old = self.scroll;
+        let visible = self.rect.map_or(0.0, |rect| rect[3] - rect[1]);
+        self.scroll = action.offset(old, self.max_scroll(), visible, ROW);
+        old != self.scroll
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn scroll_fields(&self) -> [(&'static str, String); 7] {
+        let area = self
+            .focused_card
+            .or_else(|| self.type_rect().map(|_| ScrollArea::Type))
+            .unwrap_or(ScrollArea::Metadata);
+        let (h_offset, h_overflow) = self.horizontal_scroll(area);
+        let v_offset = if area == ScrollArea::Type {
+            self.image_scroll(Axis::Vertical)
+                .map_or_else(|| self.viewport.vertical_offset(), |(offset, _, _)| offset)
+        } else {
+            0.0
+        };
+        [
+            (
+                "scroll_area",
+                if area == ScrollArea::Type {
+                    "type"
+                } else {
+                    "metadata"
+                }
+                .into(),
+            ),
+            ("h_offset", h_offset.to_string()),
+            ("v_offset", v_offset.to_string()),
+            ("h_overflow", (h_overflow > 0.0).to_string()),
+            ("metadata_h_offset", self.metadata_x.to_string()),
+            (
+                "metadata_h_overflow",
+                (self.metadata_max() > 0.0).to_string(),
+            ),
+            ("panel_scroll", self.scroll.to_string()),
+        ]
     }
 
     pub(super) fn prepare(&mut self, engine: &TextEngine, strings: &Strings) {
@@ -116,6 +386,7 @@ impl State {
         };
         let width = right - left;
         self.prepare_font(engine, strings, width);
+        self.font_x = self.font_x.min(self.font_max());
         self.clamp_scroll();
         self.prepare_viewport(engine);
         self.sync_image_view();
@@ -123,38 +394,71 @@ impl State {
         if self.layouts.as_ref().is_some_and(|l| l.width == width) {
             return;
         }
-        let shape = |text: &str, width: f32, height: f32, style| {
+        let s = self.scale();
+        let reading = text_scale(s);
+        let shape = |text: &str, width: f32, height: f32, style, font, factor| {
             let units: Vec<_> = text.encode_utf16().collect();
             engine
-                .layout(&units, width.max(1.0), height, style, false)
+                .layout_sized(
+                    &units,
+                    width,
+                    height,
+                    style,
+                    false,
+                    (factor != 1.0).then_some(font * factor),
+                )
                 .ok()
         };
         let inner = (width - PAD * 2.0).max(1.0);
-        let mut layouts = Layouts {
+        let previous = self.layouts.as_ref().map(|l| scale(l.width));
+        let mut layouts = self.layouts.take().unwrap_or_else(|| Layouts {
             width,
             name: None,
             icon: None,
             card: None,
             count: None,
             rows: std::array::from_fn(|_| None),
+            widest_value: 0.0,
             hash: None,
             hash_icons: None,
-        };
+        });
+        layouts.width = width;
+        let visual_changed = previous != Some(s);
+        let reading_changed = previous.map(text_scale) != Some(reading);
         if let Some(result) = &self.result {
-            layouts.name = shape(&result.name, inner - 28.0, 26.0, TextStyle::Name);
-            layouts.icon = shape(
-                if result.request.target.folder {
-                    "\u{e8b7}"
-                } else {
-                    "\u{e7c3}"
-                },
-                22.0,
-                26.0,
-                TextStyle::Icon,
-            );
-            let kind = strings.preview_type(result.kind());
-            if self.has_card() {
-                layouts.card = shape(kind, inner - 20.0, 24.0, TextStyle::Name);
+            if visual_changed {
+                layouts.name = shape(
+                    &result.name,
+                    inner - 28.0 * s,
+                    26.0 * s,
+                    TextStyle::Name,
+                    13.0,
+                    s,
+                );
+                layouts.icon = shape(
+                    if result.request.target.folder {
+                        "\u{e8b7}"
+                    } else {
+                        "\u{e7c3}"
+                    },
+                    22.0 * s,
+                    26.0 * s,
+                    TextStyle::Icon,
+                    16.0,
+                    s,
+                );
+            } else if let Some(name) = &layouts.name {
+                let _ = name.set_width(inner - 28.0 * s);
+            }
+            if self.has_card() && visual_changed {
+                layouts.card = shape(
+                    strings.preview_type(result.kind()),
+                    inner - 20.0 * s,
+                    24.0 * s,
+                    TextStyle::Name,
+                    13.0,
+                    s,
+                );
                 if let Some(info) = match &result.payload {
                     Payload::Font(font) => font.info.as_ref(),
                     _ => None,
@@ -164,16 +468,36 @@ impl State {
                     } else {
                         info.family.clone()
                     };
-                    layouts.count = shape(&family, inner - 20.0, 24.0, TextStyle::Secondary);
+                    layouts.count = shape(
+                        &family,
+                        inner - 20.0 * s,
+                        24.0 * s,
+                        TextStyle::Secondary,
+                        12.0,
+                        s,
+                    );
                 } else if result.kind() == PreviewType::Font {
-                    layouts.count = shape(&result.name, inner - 20.0, 24.0, TextStyle::Secondary);
+                    layouts.count = shape(
+                        &result.name,
+                        inner - 20.0 * s,
+                        24.0 * s,
+                        TextStyle::Secondary,
+                        12.0,
+                        s,
+                    );
                 } else if let Some(count) = result.folder_count {
                     layouts.count = shape(
                         &strings.preview_item_count(count),
-                        inner - 20.0,
-                        24.0,
+                        inner - 20.0 * s,
+                        24.0 * s,
                         TextStyle::Secondary,
+                        12.0,
+                        s,
                     );
+                }
+            } else {
+                for layout in [&layouts.card, &layouts.count].into_iter().flatten() {
+                    let _ = layout.set_width(inner - 20.0 * s);
                 }
             }
             let hash_value = match &result.hash {
@@ -184,39 +508,93 @@ impl State {
             };
             if let Some(value) = hash_value {
                 let has_button = matches!(result.hash, HashState::Done(_));
-                let body_width = if has_button { inner - 33.0 } else { inner };
-                let units: Vec<_> = value.encode_utf16().collect();
-                layouts.hash = shape("SHA256", inner, 20.0, TextStyle::Strong)
-                    .zip(engine.preview_layout(&units, body_width, true, true).ok());
-                if has_button {
-                    layouts.hash_icons = shape("\u{e8c8}", 28.0, 28.0, TextStyle::Icon).zip(shape(
-                        "\u{e73e}",
-                        28.0,
-                        28.0,
-                        TextStyle::Icon,
-                    ));
+                let side = self.hash_button_side();
+                let body_width = if has_button {
+                    inner - side - 5.0 * s
+                } else {
+                    inner
+                };
+                if reading_changed {
+                    let units: Vec<_> = value.encode_utf16().collect();
+                    layouts.hash = shape("SHA256", inner, 20.0, TextStyle::Strong, 13.0, reading)
+                        .zip(
+                            engine
+                                .preview_layout_scaled(&units, body_width, true, true, reading)
+                                .ok(),
+                        );
+                } else if let Some((label, body)) = &layouts.hash {
+                    let _ = label.set_width(inner);
+                    let _ = body.set_width(body_width);
+                }
+                if has_button && visual_changed {
+                    let icon = |glyph| shape(glyph, side, side, TextStyle::Icon, 16.0, s);
+                    layouts.hash_icons = icon("\u{e8c8}").zip(icon("\u{e73e}"));
                     if let Some((copy, check)) = &layouts.hash_icons {
                         let _ = copy.center();
                         let _ = check.center();
                     }
                 }
             }
-            for (i, label) in strings.preview_rows().into_iter().enumerate() {
-                let value = &result.values[i];
-                if !value.is_empty() {
-                    layouts.rows[i] = shape(label, LABEL, ROW, TextStyle::Secondary).zip(shape(
-                        value,
-                        inner - LABEL,
-                        ROW,
-                        TextStyle::Name,
-                    ));
+            if reading_changed {
+                layouts.widest_value = 0.0;
+                for (i, label) in strings.preview_rows().into_iter().enumerate() {
+                    let value = &result.values[i];
+                    if !value.is_empty() {
+                        let value = shape(
+                            value,
+                            inner - LABEL * s,
+                            ROW,
+                            TextStyle::Name,
+                            13.0,
+                            reading,
+                        )
+                        .and_then(|mut value| {
+                            value.untrimmed(ROW).ok()?;
+                            layouts.widest_value = layouts.widest_value.max(value.width());
+                            Some(value)
+                        });
+                        layouts.rows[i] =
+                            shape(label, LABEL * s, ROW, TextStyle::Secondary, 12.0, reading)
+                                .zip(value);
+                    }
+                }
+            } else if visual_changed {
+                for (label, _) in layouts.rows.iter().flatten() {
+                    let _ = label.set_width(LABEL * s);
                 }
             }
         } else {
-            layouts.name = shape(strings.preview_empty(), inner, 24.0, TextStyle::Message);
-            layouts.icon = shape("\u{e8a5}", 42.0, 40.0, TextStyle::EmptyIcon);
+            if visual_changed {
+                layouts.name = shape(
+                    strings.preview_empty(),
+                    inner,
+                    24.0 * s,
+                    TextStyle::Message,
+                    12.0,
+                    s,
+                );
+                layouts.icon = shape(
+                    "\u{e8a5}",
+                    42.0 * s,
+                    40.0 * s,
+                    TextStyle::EmptyIcon,
+                    24.0,
+                    s,
+                );
+            } else if let Some(name) = &layouts.name {
+                let _ = name.set_width(inner);
+            }
+        }
+        for (_, value) in layouts.rows.iter_mut().flatten() {
+            if value.width() > inner - LABEL * s {
+                value.cache_visible_glyphs(engine);
+            }
         }
         self.layouts = Some(layouts);
+        if let Some(input) = &mut self.input_frame {
+            input.relayout |= previous.unwrap_or(input.initial_scale) != s;
+        }
+        self.metadata_x = self.metadata_x.min(self.metadata_max());
     }
 
     pub(crate) fn draw(&self, frame: &Frame<'_>, strings: &Strings) {
@@ -225,7 +603,8 @@ impl State {
         };
         let rect = [left, top, right, bottom];
         let px = 1.0 / frame.dpi_scale();
-        frame.fill([left - 2.0, top, left, bottom], theme::TOOLBAR);
+        let s = self.scale();
+        frame.fill([left - SPLITTER, top, left, bottom], theme::TOOLBAR);
         frame.fill(rect, theme::SURFACE);
         frame.fill([left, top, left + px, bottom], theme::BORDER);
         frame.clip(rect);
@@ -240,21 +619,27 @@ impl State {
                 let middle = (left + right) / 2.0;
                 text(
                     &layout.icon,
-                    [middle - 21.0, center - 34.0, middle + 21.0, center + 6.0],
+                    [
+                        middle - 21.0 * s,
+                        center - 34.0 * s,
+                        middle + 21.0 * s,
+                        center + 6.0 * s,
+                    ],
                     theme::TEXT_TERTIARY,
                 );
                 text(
                     &layout.name,
-                    [left + PAD, center + 8.0, right - PAD, center + 32.0],
+                    [left + PAD, center + 8.0 * s, right - PAD, center + 32.0 * s],
                     theme::TEXT_TERTIARY,
                 );
             } else if let Some(result) = &self.result {
                 let y = top - self.scroll;
                 let (l, r) = (left + PAD, right - PAD);
-                let icon_top = y + PAD + 5.0;
+                let header_top = y + PAD * s;
+                let icon_top = header_top + 5.0 * s;
                 if let Some(icon) = &result.icon {
                     frame.bitmap(
-                        [l, icon_top, l + 16.0, icon_top + 16.0],
+                        [l, icon_top, l + 16.0 * s, icon_top + 16.0 * s],
                         icon.width,
                         icon.height,
                         icon.stride,
@@ -264,13 +649,13 @@ impl State {
                 } else {
                     text(
                         &layout.icon,
-                        [l, y + PAD, l + 22.0, y + PAD + 26.0],
+                        [l, header_top, l + 22.0 * s, header_top + 26.0 * s],
                         theme::TEXT_TERTIARY,
                     );
                 }
                 text(
                     &layout.name,
-                    [l + 28.0, y + PAD, r, y + PAD + 26.0],
+                    [l + 28.0 * s, header_top, r, header_top + 26.0 * s],
                     theme::TEXT,
                 );
                 if let Some(rect) = self
@@ -283,18 +668,42 @@ impl State {
                 frame.fill([l, row_top - 5.0, r, row_top - 5.0 + px], theme::BORDER);
                 for (index, row) in layout.rows.iter().enumerate() {
                     let Some((label, value)) = row else { continue };
-                    let value_rect = [l + LABEL, row_top, r, row_top + ROW];
+                    let value_rect = [l + LABEL * s, row_top, r, row_top + ROW];
                     if self.focused_row == Some(index) {
                         frame.fill(value_rect, theme::SELECTION);
                     }
                     frame.text_layout(
                         label,
-                        [l, row_top, l + LABEL, row_top + ROW],
+                        [l, row_top, value_rect[0], row_top + ROW],
                         theme::TEXT_TERTIARY,
                         1.0,
                     );
-                    frame.text_layout(value, value_rect, theme::TEXT, 1.0);
+                    let clip = self.metadata_x != 0.0 || value.width() > r - value_rect[0];
+                    if clip {
+                        frame.clip(value_rect);
+                        frame.text_layout_clipped_x(
+                            value,
+                            [value_rect[0] - self.metadata_x, row_top],
+                            [value_rect[0], r],
+                            theme::TEXT,
+                        );
+                        frame.unclip();
+                    } else {
+                        frame.text_layout(value, value_rect, theme::TEXT, 1.0);
+                    }
                     row_top += ROW;
+                }
+                for area in [ScrollArea::Type, ScrollArea::Metadata] {
+                    if let Some((bar, _)) = self.horizontal_bar(area) {
+                        frame.fill(bar.track, 0xF4F6F9);
+                        frame.fill(bar.thumb, 0xA4A4AA);
+                    }
+                }
+                for area in [Some(ScrollArea::Type), None] {
+                    if let Some((bar, _, _)) = self.vertical_bar(area) {
+                        frame.fill(bar.track, 0xF4F6F9);
+                        frame.fill(bar.thumb, 0xA4A4AA);
+                    }
                 }
                 if let Some((label, value)) = &layout.hash {
                     let y = y + self.hash_top();
@@ -325,18 +734,21 @@ impl State {
             let y = (top + bottom) * 0.5;
             let x = (left + right) * 0.5;
             frame.outline(
-                [x - 15.0, y - 29.0, x + 15.0, y - 5.0],
+                [x - 15.0 * s, y - 29.0 * s, x + 15.0 * s, y - 5.0 * s],
                 theme::TEXT_TERTIARY,
             );
-            frame.fill([x + 5.0, y - 29.0, x + 6.0, y - 5.0], theme::TEXT_TERTIARY);
+            frame.fill(
+                [x + 5.0 * s, y - 29.0 * s, x + 6.0 * s, y - 5.0 * s],
+                theme::TEXT_TERTIARY,
+            );
             let label = strings.preview_empty();
             frame.display_list(&DisplayList(vec![DrawCmd::Text {
                 origin: [
-                    (x - label.chars().count() as f32 * 5.0).max(left + PAD),
-                    y + 8.0,
+                    (x - label.chars().count() as f32 * 5.0 * s).max(left + PAD),
+                    y + 8.0 * s,
                 ],
                 text: label.into(),
-                size: 13.0,
+                size: 13.0 * s,
                 color: theme::TEXT_TERTIARY,
             }]));
         }
@@ -376,17 +788,28 @@ impl State {
         }
         let Some(card) = &layout.card else { return };
         let [left, top, right, _] = rect;
-        frame.rounded_fill(rect, 8.0, theme::ZEBRA);
+        let s = self.scale();
+        frame.rounded_fill(rect, 8.0 * s, theme::ZEBRA);
         frame.text_layout(
             card,
-            [left + 10.0, top + 10.0, right - 10.0, top + 34.0],
+            [
+                left + 10.0 * s,
+                top + 10.0 * s,
+                right - 10.0 * s,
+                top + 34.0 * s,
+            ],
             theme::TEXT,
             1.0,
         );
         if let Some(count) = &layout.count {
             frame.text_layout(
                 count,
-                [left + 10.0, top + 35.0, right - 10.0, top + 59.0],
+                [
+                    left + 10.0 * s,
+                    top + 35.0 * s,
+                    right - 10.0 * s,
+                    top + 59.0 * s,
+                ],
                 theme::TEXT_TERTIARY,
                 1.0,
             );
@@ -395,7 +818,7 @@ impl State {
 
     fn row_at(&self, [x, y]: [f32; 2]) -> Option<usize> {
         let [left, top, right, _] = self.rect?;
-        if x < left + PAD + LABEL || x >= right - PAD {
+        if x < left + PAD + LABEL * self.scale() || x >= right - PAD {
             return None;
         }
         let offset = y - (top - self.scroll + self.rows_top());
@@ -457,7 +880,7 @@ impl App {
         let [l, t, r, b] = preview.rect.filter(|_| preview.visible())?;
         let scale = self.g.dpi().max(96.0) / 96.0;
         let [x, y] = [p.x as f32 / scale, p.y as f32 / scale];
-        if (l - 2.0..r).contains(&x) && (t..b).contains(&y) {
+        if (l - SPLITTER..r).contains(&x) && (t..b).contains(&y) {
             Some((id, [x, y], x < l))
         } else {
             None
@@ -481,6 +904,7 @@ impl App {
         if let Some(pane) = self.win.panes.get_mut(id) {
             pane.preview.focused = true;
             pane.preview.focused_row = row;
+            pane.preview.focused_card = row.map(|_| ScrollArea::Metadata);
             pane.preview.text_focused = false;
         }
         changed(self, true);
@@ -490,48 +914,40 @@ impl App {
         if !self.win.active().preview.focused || self.strip_blocked() || popup::is_open() {
             return false;
         }
+        if !chord.alt && !chord.shift {
+            if let Some((axis, action, panel_only)) = key_scroll(chord.vk, chord.ctrl) {
+                let p = &mut self.win.active_mut().preview;
+                let stamp = p.start_input(&self.diag, InputKind::Key);
+                let target = if panel_only { None } else { p.focused_card };
+                let moved = p.scroll_input(target, axis, action, self.text.as_ref());
+                if moved {
+                    p.queue_input(stamp);
+                }
+                changed(self, moved);
+                return true;
+            }
+        }
         match (chord.vk, chord.ctrl, chord.alt, chord.shift) {
             (27 | 32, false, false, false) => {
+                let p = &mut self.win.active_mut().preview;
+                let stamp = p.start_input(&self.diag, InputKind::Key);
+                p.queue_input(stamp);
                 self.blur_preview();
                 self.ui
                     .input
                     .focus(&self.ui.tree, Some(self.ui.content), true);
-                self.with_pane(|pane, ctx| {
-                    if !pane.browse_key(ctx, chord) && chord.vk == 32 {
-                        pane.list_character(ctx, usize::from(chord.vk));
-                    }
-                });
                 true
             }
             (65, true, false, false) if self.win.active().preview.text_focused => {
-                self.win.active_mut().preview.select_text_all();
+                let p = &mut self.win.active_mut().preview;
+                let stamp = p.start_input(&self.diag, InputKind::Key);
+                p.select_text_all();
+                p.queue_input(stamp);
                 changed(self, true);
                 true
             }
             (67, true, false, false) => {
                 self.copy_preview();
-                true
-            }
-            (37..=40 | 33 | 34, false, false, false) => {
-                let direction = if matches!(chord.vk, 37 | 38 | 33) {
-                    -1.0
-                } else {
-                    1.0
-                };
-                let p = &mut self.win.active_mut().preview;
-                let step = if matches!(chord.vk, 33 | 34) {
-                    p.rect.map_or(0.0, |r| r[3] - r[1])
-                } else {
-                    ROW
-                };
-                let horizontal = matches!(chord.vk, 37 | 39);
-                if (p.focused_row.is_some() || !p.card_scroll(direction * step, horizontal))
-                    && !horizontal
-                {
-                    p.scroll += direction * step;
-                    p.clamp_scroll();
-                }
-                changed(self, true);
                 true
             }
             _ => {
@@ -588,20 +1004,110 @@ impl App {
         // SAFETY: plain key-state queries on this UI thread.
         let modifiers =
             unsafe { [VK_CONTROL, VK_MENU, VK_SHIFT].map(|key| GetKeyState(i32::from(key.0)) < 0) };
-        if self.preview_wheel_zoom(id, point, input.delta, modifiers) {
+        // Shift can also be configured as the image zoom modifier. In that case
+        // a vertical wheel with that modifier still zooms; a native tilt never does.
+        if (!input.horizontal || (modifiers[2] && !input.tilt))
+            && self.preview_wheel_zoom(id, point, input.delta, modifiers)
+        {
             return true;
         }
+        let axis = if input.horizontal {
+            Axis::Horizontal
+        } else {
+            Axis::Vertical
+        };
+        self.scroll_preview_at(id, point, axis, -f32::from(input.delta) * 0.5);
+        true
+    }
+
+    pub(super) fn scroll_preview_at(
+        &mut self,
+        id: PaneId,
+        point: [f32; 2],
+        axis: Axis,
+        amount: f32,
+    ) {
         if let Some(pane) = self.win.panes.get_mut(id) {
             let p = &mut pane.preview;
-            let amount = -f32::from(input.delta) * 0.5;
-            let within = p.type_rect().is_some_and(|rect| inside(rect, point));
-            if !(within && p.card_scroll(amount, input.horizontal)) && !input.horizontal {
-                p.scroll += amount;
-                p.clamp_scroll();
+            let stamp = p.start_input(&self.diag, scroll_input_kind(axis));
+            let target = p
+                .card_at(point)
+                .or_else(|| p.scroll_bar_at(point).and_then(|(area, _)| area));
+            let moved = p.scroll_input(target, axis, Scroll::Delta(amount), self.text.as_ref());
+            if moved {
+                p.queue_input(stamp);
+            }
+            changed(self, moved);
+        }
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn preview_scroll_hook(&mut self, id: PaneId, axis: Axis, amount: f32) {
+        let p = &self.win.active().preview;
+        let rect = if axis == Axis::Horizontal && p.focused_card == Some(ScrollArea::Metadata) {
+            p.values_rect()
+        } else if p.image_view.is_some() {
+            p.image_viewport()
+        } else {
+            p.type_rect().or_else(|| p.values_rect()).or(p.rect)
+        };
+        if let Some([l, t, r, b]) = rect {
+            self.scroll_preview_at(id, [(l + r) / 2.0, (t + b) / 2.0], axis, amount);
+        }
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn focus_preview_for_hook(&mut self, id: PaneId) {
+        let p = &self.win.active().preview;
+        if !p.focused {
+            let target = p
+                .type_rect()
+                .map(|_| ScrollArea::Type)
+                .or_else(|| p.values_rect().map(|_| ScrollArea::Metadata));
+            self.focus_preview(id, None);
+            self.win.active_mut().preview.focused_card = target;
+        }
+    }
+
+    fn drag_preview_scrollbar(&mut self, drag: ScrollDrag, point: [f32; 2]) {
+        if let Some(pane) = self.win.panes.get_mut(drag.id) {
+            let p = &mut pane.preview;
+            let stamp = p.start_input(&self.diag, scroll_input_kind(drag.axis));
+            if drag.axis == Axis::Horizontal {
+                if let Some((area, (bar, max))) = drag
+                    .area
+                    .and_then(|area| p.horizontal_bar(area).map(|bar| (area, bar)))
+                {
+                    let offset = bar.drag_offset(point[0], drag.grab, max);
+                    let old = p.horizontal_scroll(area).0;
+                    let moved = p.card_scroll(area, drag.axis, Scroll::Delta(offset - old));
+                    if moved {
+                        p.queue_input(stamp);
+                    }
+                    changed(self, moved);
+                }
+            } else if let Some((bar, max, old)) = p.vertical_bar(drag.area) {
+                let offset = bar.drag_offset(point[1], drag.grab, max);
+                if offset == old {
+                    return;
+                }
+                if drag.area == Some(ScrollArea::Type) && p.image_view.is_none() {
+                    if let Some(engine) = &self.text {
+                        p.viewport.seek_vertical(offset, max);
+                        p.prepare_viewport(engine);
+                    }
+                } else {
+                    p.scroll_input(
+                        drag.area,
+                        drag.axis,
+                        Scroll::Delta(offset - old),
+                        self.text.as_ref(),
+                    );
+                }
+                p.queue_input(stamp);
+                changed(self, true);
             }
         }
-        changed(self, true);
-        true
     }
 
     pub(super) fn copy_preview_hash(&mut self, id: PaneId) -> bool {
@@ -659,7 +1165,15 @@ impl App {
                 p.viewport.selection = Some((start, end));
                 if let Some(rect) = p.type_rect() {
                     let outside = dip[1] - dip[1].clamp(rect[1], rect[3]);
-                    p.card_scroll(outside.clamp(-64.0, 64.0), false);
+                    if p.card_scroll(
+                        ScrollArea::Type,
+                        Axis::Vertical,
+                        Scroll::Delta(outside.clamp(-64.0, 64.0)),
+                    ) {
+                        if let Some(engine) = &self.text {
+                            p.prepare_viewport(engine);
+                        }
+                    }
                 }
                 changed(self, true);
             }
@@ -669,6 +1183,12 @@ impl App {
 
 pub(super) fn inside([left, top, right, bottom]: [f32; 4], [x, y]: [f32; 2]) -> bool {
     (left..right).contains(&x) && (top..bottom).contains(&y)
+}
+
+fn client_dip(app: &App, lp: LPARAM) -> [f32; 2] {
+    let point = screen_point(lp);
+    let dpi = app.g.dpi().max(96.0) / 96.0;
+    [point.x as f32 / dpi, point.y as f32 / dpi]
 }
 
 pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRESULT> {
@@ -727,7 +1247,7 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             }
             let (id, dip, grip) = with_app(|a| a.preview_hit(point)).flatten()?;
             rename::finish(false, false);
-            let select = with_app(|a| {
+            let capture = with_app(|a| {
                 let pane = a.win.panes.get(id)?;
                 if grip {
                     let [left, _, right, _] = pane.preview.rect?;
@@ -740,6 +1260,30 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     return Some(false);
                 }
                 let preview = &pane.preview;
+                if let Some((area, bar)) = preview.scroll_bar_at(dip) {
+                    let i = usize::from(!bar.horizontal);
+                    let grab = if inside(bar.thumb, dip) {
+                        dip[i] - bar.thumb[i]
+                    } else {
+                        (bar.thumb[i + 2] - bar.thumb[i]) / 2.0
+                    };
+                    let axis = if bar.horizontal {
+                        Axis::Horizontal
+                    } else {
+                        Axis::Vertical
+                    };
+                    let drag = ScrollDrag {
+                        id,
+                        area,
+                        axis,
+                        grab,
+                    };
+                    a.focus_preview(id, None);
+                    a.win.active_mut().preview.focused_card = area;
+                    a.win.preview_scroll_drag = Some(drag);
+                    a.drag_preview_scrollbar(drag, dip);
+                    return Some(true);
+                }
                 if let Some(action) = preview.media_hit(dip) {
                     a.focus_preview(id, None);
                     a.preview_media_action(id, action);
@@ -747,6 +1291,7 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                 }
                 if let Some(action) = preview.image_button_at(dip) {
                     a.focus_preview(id, None);
+                    a.win.active_mut().preview.focused_card = Some(ScrollArea::Type);
                     a.preview_zoom(id, action, None);
                     return Some(false);
                 }
@@ -755,7 +1300,9 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     .type_rect()
                     .filter(|rect| inside(*rect, dip))
                     .and_then(|_| preview.text_position(dip));
+                let target = preview.card_at(dip);
                 a.focus_preview(id, preview.row_at(dip));
+                a.win.active_mut().preview.focused_card = target;
                 if hash {
                     a.copy_preview_hash(id);
                 }
@@ -770,10 +1317,10 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             .flatten()
             .unwrap_or(false);
             sync_focus(false);
-            if select || !grip {
+            if capture || !grip {
                 edit::focus(hwnd, false);
             }
-            if grip || select {
+            if grip || capture {
                 // SAFETY: own HWND and no active App borrow across capture change.
                 unsafe {
                     SetCapture(hwnd);
@@ -781,6 +1328,7 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                 if unsafe { GetCapture() } != hwnd {
                     with_app(|a| {
                         a.win.preview_drag = None;
+                        a.win.preview_scroll_drag = None;
                         a.win.preview_selection_drag = None;
                     });
                 }
@@ -834,13 +1382,21 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
         }
         WM_MOUSEMOVE => {
             let drag = with_app(|a| {
+                if let Some(drag) = a.win.preview_scroll_drag {
+                    a.drag_preview_scrollbar(drag, client_dip(a, lp));
+                    return Some(());
+                }
                 if let Some(id) = a.win.preview_selection_drag {
                     a.preview_drag_text(id, screen_point(lp));
                     return Some(());
                 }
                 let drag = a.win.preview_drag?;
-                let x = screen_point(lp).x as f32 / (a.g.dpi().max(96.0) / 96.0);
-                a.resize_preview(drag.id, drag.width + drag.x - x);
+                let [x, _] = client_dip(a, lp);
+                a.resize_preview(
+                    drag.id,
+                    (drag.width + drag.x - x).max(oriel_preview::panel::MIN_WIDTH),
+                    InputKind::Drag,
+                );
                 Some(())
             })
             .flatten();
@@ -861,9 +1417,16 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                 } else if let Some(id) = a.win.preview_selection_drag.take() {
                     a.preview_drag_text(id, screen_point(lp));
                     true
+                } else if let Some(drag) = a.win.preview_scroll_drag.take() {
+                    a.drag_preview_scrollbar(drag, client_dip(a, lp));
+                    true
                 } else if let Some(drag) = a.win.preview_drag.take() {
-                    let x = screen_point(lp).x as f32 / (a.g.dpi().max(96.0) / 96.0);
-                    a.resize_preview(drag.id, drag.width + drag.x - x);
+                    let [x, _] = client_dip(a, lp);
+                    a.resize_preview(
+                        drag.id,
+                        (drag.width + drag.x - x).max(oriel_preview::panel::MIN_WIDTH),
+                        InputKind::Drag,
+                    );
                     true
                 } else {
                     false
@@ -886,6 +1449,7 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             with_app(|a| {
                 a.win.preview_pan = None;
                 a.win.preview_drag = None;
+                a.win.preview_scroll_drag = None;
                 a.win.preview_selection_drag = None;
                 a.win.preview_header_press = None;
             });

@@ -7,6 +7,7 @@ pub mod font;
 pub mod hex;
 pub mod highlight;
 pub mod media;
+pub mod panel;
 pub mod zoom;
 
 #[cfg(test)]
@@ -195,13 +196,17 @@ pub fn split_enabled(enter: bool, default: bool) -> [bool; 2] {
 
 pub fn width(saved: Option<f32>) -> f32 {
     saved
-        .filter(|width| width.is_finite())
-        .unwrap_or_default()
-        .max(320.0)
+        .filter(|width| width.is_finite() && *width != 0.0)
+        .unwrap_or(panel::REFERENCE_WIDTH)
+        .max(panel::MIN_WIDTH)
 }
 
 pub fn remember_width(saved: f32, shown: f32) -> f32 {
-    width(Some(if shown > 0.0 { shown } else { saved }))
+    width(Some(if shown.is_finite() && shown > 0.0 {
+        shown
+    } else {
+        saved
+    }))
 }
 
 pub const DEBOUNCE_MS: u64 = 200;

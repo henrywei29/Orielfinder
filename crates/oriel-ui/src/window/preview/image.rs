@@ -46,12 +46,14 @@ impl ZoomAction {
 
 pub(super) struct ImageLabels {
     percent: u32,
+    scale: f32,
     label: Option<TextLayout>,
     buttons: [Option<TextLayout>; 4],
 }
 
 pub(super) struct FontBlock {
     width: f32,
+    scale: f32,
     private: Option<PrivateFont>,
     loaded: bool,
     /// Shown in the badge line; kept for the Dev `preview_state` fields.
@@ -59,9 +61,10 @@ pub(super) struct FontBlock {
     family: String,
     #[cfg_attr(feature = "release", allow(dead_code))]
     faces: u32,
-    /// (layout, left, top, secondary colour?) relative to the type area.
-    lines: Vec<(TextLayout, f32, f32, bool)>,
-    separators: Vec<f32>,
+    lines: Vec<(TextLayout, f32, bool, f32)>,
+    separators: [f32; 2],
+    breaks: [usize; 2],
+    pub widest: f32,
     pub height: f32,
 }
 
@@ -93,18 +96,25 @@ impl State {
             left + 1.0,
             top + 1.0,
             right - 1.0,
-            (bottom - BAR).max(top + 2.0),
+            (bottom - self.image_bar_height()).max(top + 2.0),
         ])
+    }
+
+    fn image_bar_height(&self) -> f32 {
+        (BAR * self.scale()).max(24.0)
     }
 
     fn image_buttons(&self) -> Option<[[f32; 4]; 4]> {
         let [_, _, right, bottom] = self.type_rect().filter(|_| self.image_view.is_some())?;
-        let top = bottom - BAR + (BAR - BUTTON_HEIGHT) / 2.0;
-        let mut x = right - 6.0;
+        let s = self.scale();
+        let height = (BUTTON_HEIGHT * s).max(20.0);
+        let top = bottom - (self.image_bar_height() + height) / 2.0;
+        let mut x = right - 6.0 * s;
         let mut rects = [[0.0; 4]; 4];
         for (i, width) in BUTTON_WIDTHS.iter().enumerate().rev() {
-            rects[i] = [x - width, top, x, top + BUTTON_HEIGHT];
-            x -= width + 4.0;
+            let width = (width * s).max(20.0);
+            rects[i] = [x - width, top, x, top + height];
+            x -= width + 4.0 * s;
         }
         Some(rects)
     }
@@ -130,7 +140,9 @@ impl State {
         let width = (right - left - 2.0 * 12.0 - 2.0).max(1.0);
         let natural = image.original.map(|side| side.max(1) as f32);
         let scale = (width / natural[0]).min(1.0);
-        (natural[1] * scale + BAR + 2.0).clamp(MIN_HEIGHT, available.max(MIN_HEIGHT + 40.0))
+        let s = self.scale();
+        (natural[1] * scale + self.image_bar_height() + 2.0)
+            .clamp(MIN_HEIGHT * s, available.max((MIN_HEIGHT + 40.0) * s))
     }
 
     pub(super) fn sync_image_view(&mut self) {
@@ -189,18 +201,27 @@ impl State {
         let Some(view) = &self.image_view else {
             return;
         };
+        let s = self.scale();
         let percent = (view.scale() * 1000.0).round() as u32;
         if self
             .image_labels
             .as_ref()
-            .is_some_and(|l| l.percent == percent)
+            .is_some_and(|l| l.percent == percent && l.scale == s)
         {
             return;
         }
-        let shape = |text: &str, width: f32, style| {
+        let height = (BUTTON_HEIGHT * s).max(20.0);
+        let shape = |text: &str, width: f32, style, font| {
             let units: Vec<_> = text.encode_utf16().collect();
             engine
-                .layout(&units, width, BUTTON_HEIGHT, style, false)
+                .layout_sized(
+                    &units,
+                    width,
+                    height,
+                    style,
+                    false,
+                    (s != 1.0).then_some(font * s),
+                )
                 .ok()
         };
         let tenths = percent % 10;
@@ -209,12 +230,17 @@ impl State {
         } else {
             format!("{}%", (percent + 5) / 10)
         };
-        let buttons = match self.image_labels.take() {
+        let buttons = match self.image_labels.take().filter(|old| old.scale == s) {
             Some(labels) => labels.buttons,
             None => {
                 let texts = ["\u{2212}", strings.preview_zoom_fit(), "1:1", "+"];
                 std::array::from_fn(|i| {
-                    let layout = shape(texts[i], BUTTON_WIDTHS[i], TextStyle::Name);
+                    let layout = shape(
+                        texts[i],
+                        (BUTTON_WIDTHS[i] * s).max(20.0),
+                        TextStyle::Name,
+                        13.0,
+                    );
                     if let Some(layout) = &layout {
                         let _ = layout.center();
                     }
@@ -224,7 +250,8 @@ impl State {
         };
         self.image_labels = Some(ImageLabels {
             percent,
-            label: shape(&label, 72.0, TextStyle::Secondary),
+            scale: s,
+            label: shape(&label, 72.0 * s, TextStyle::Secondary, 12.0),
             buttons,
         });
     }
@@ -255,12 +282,13 @@ impl State {
         let Some(labels) = &self.image_labels else {
             return;
         };
-        let bar_top = rect[3] - BAR;
+        let s = self.scale();
         if let Some(label) = &labels.label {
-            let top = bar_top + (BAR - BUTTON_HEIGHT) / 2.0;
+            let height = (BUTTON_HEIGHT * s).max(20.0);
+            let top = rect[3] - (self.image_bar_height() + height) / 2.0;
             frame.text_layout(
                 label,
-                [rect[0] + 10.0, top, rect[0] + 82.0, top + BUTTON_HEIGHT],
+                [rect[0] + 10.0 * s, top, rect[0] + 82.0 * s, top + height],
                 secondary,
                 1.0,
             );
@@ -269,7 +297,7 @@ impl State {
             for (button, layout) in buttons.iter().zip(&labels.buttons) {
                 frame.rounded_fill(
                     *button,
-                    4.0,
+                    4.0 * s,
                     if self.dark { 0x343B46 } else { theme::BUTTON },
                 );
                 if let Some(layout) = layout {
@@ -282,13 +310,25 @@ impl State {
     /// Builds the font samples for `width` (panel width); the private face is loaded once
     /// per result from the worker's bytes, which are then released.
     pub(super) fn prepare_font(&mut self, engine: &TextEngine, strings: &Strings, width: f32) {
+        let s = self.scale();
         let Some(result) = self.result.as_mut() else {
             return;
         };
         let Payload::Font(font) = &mut result.payload else {
             return;
         };
-        if self.font.as_ref().is_some_and(|block| block.width == width) {
+        let inner = (width - 2.0 * 12.0 - 24.0).max(40.0);
+        if let Some(block) = self.font.as_mut().filter(|block| block.scale == s) {
+            if block.width != width {
+                block.width = width;
+                for (layout, _, _, _) in &mut block.lines {
+                    let _ = layout.reflow(inner, 1.0);
+                    if layout.width() > inner {
+                        layout.cache_visible_glyphs(engine);
+                    }
+                }
+                block.position_lines();
+            }
             return;
         }
         let parsed = font.info.as_ref().map(|info| info.family.clone());
@@ -313,23 +353,24 @@ impl State {
             .map(|info| info.faces)
             .or_else(|| private.as_ref().map(PrivateFont::faces))
             .unwrap_or(1);
-        let inner = (width - 2.0 * 12.0 - 24.0).max(40.0);
         let mut lines = Vec::new();
-        let mut separators = Vec::new();
-        let mut top = 10.0;
-        let mut push = |text: &str,
-                        size: f32,
-                        face: bool,
-                        centered: bool,
-                        secondary: bool,
-                        top: &mut f32,
-                        gap: f32| {
+        let push = |lines: &mut Vec<_>,
+                    text: &str,
+                    size: f32,
+                    face: bool,
+                    centered: bool,
+                    secondary: bool,
+                    gap: f32| {
             let units: Vec<_> = text.encode_utf16().collect();
             let face = private.as_ref().filter(|_| face);
-            if let Ok(layout) = engine.sample_layout(&units, inner, size, face, centered) {
-                let height = layout.height();
-                lines.push((layout, 12.0, *top, secondary));
-                *top += height + gap;
+            if let Ok(mut layout) = engine.sample_layout(&units, inner, size * s, face, centered) {
+                if s < 1.0 && layout.untrimmed(1.0).is_ok() {
+                    let _ = layout.set_width(inner.max(layout.width()));
+                }
+                if layout.width() > inner {
+                    layout.cache_visible_glyphs(engine);
+                }
+                lines.push((layout, 0.0, secondary, gap));
             }
         };
         let faces_text = if faces > 1 {
@@ -338,86 +379,89 @@ impl State {
             String::new()
         };
         push(
+            &mut lines,
             &format!("{} \u{00b7} {family}{faces_text}", font.badge),
             11.0,
             false,
             true,
             true,
-            &mut top,
             8.0,
         );
         if !loaded {
             push(
+                &mut lines,
                 strings.preview_font_fallback(),
                 11.0,
                 false,
                 true,
                 true,
-                &mut top,
                 8.0,
             );
         }
         push(
+            &mut lines,
             "AaBbCcDdEeFfGgHhIiJjKk",
             24.0,
             true,
             true,
             false,
-            &mut top,
             8.0,
         );
         push(
+            &mut lines,
             "0123456789 !@#$%^&*()",
             18.0,
             true,
             true,
             true,
-            &mut top,
             8.0,
         );
-        separators.push(top);
-        top += 9.0;
+        let first_break = lines.len();
         push(
+            &mut lines,
             "다람쥐 헌 쳇바퀴에 타고파",
             20.0,
             true,
             true,
             false,
-            &mut top,
             8.0,
         );
         push(
+            &mut lines,
             "The quick brown fox jumps over the lazy dog",
             14.0,
             true,
             true,
             true,
-            &mut top,
             8.0,
         );
-        separators.push(top);
-        top += 9.0;
+        let second_break = lines.len();
         for (size, secondary) in [(12.0, true), (16.0, true), (24.0, false), (36.0, false)] {
             push(
+                &mut lines,
                 &format!("{size}px - Preview"),
                 size,
                 true,
                 false,
                 secondary,
-                &mut top,
                 4.0,
             );
         }
-        self.font = Some(FontBlock {
+        let mut block = FontBlock {
             width,
+            scale: s,
             private,
             loaded,
             family,
             faces,
             lines,
-            separators,
-            height: top + 8.0,
-        });
+            separators: [0.0; 2],
+            breaks: [first_break, second_break],
+            widest: 0.0,
+            height: 0.0,
+        };
+        block.position_lines();
+        self.font = Some(block);
     }
 
     pub(super) fn draw_font(&self, frame: &Frame<'_>, rect: [f32; 4]) {
@@ -428,19 +472,36 @@ impl State {
         frame.rounded_fill(rect, 8.0, fill);
         frame.clip(rect);
         let px = 1.0 / frame.dpi_scale();
-        for y in &block.separators {
-            let y = rect[1] + y + 4.0;
+        for y in block.separators {
+            let y = rect[1] + y + 4.0 * block.scale;
             frame.fill([rect[0] + 12.0, y, rect[2] - 12.0, y + px], theme::BORDER);
         }
-        for (layout, left, top, dim) in &block.lines {
-            let x = rect[0] + left;
+        let scrolling = self.font_max() > 0.0;
+        if scrolling {
+            frame.clip([rect[0] + 12.0, rect[1], rect[2] - 12.0, rect[3]]);
+        }
+        for (layout, top, dim, _) in &block.lines {
+            let x = rect[0] + 12.0 - self.font_x;
             let y = rect[1] + top;
-            frame.text_layout(
-                layout,
-                [x, y, rect[2] - 12.0, y + layout.height()],
-                if *dim { secondary } else { ink },
-                1.0,
-            );
+            let color = if *dim { secondary } else { ink };
+            if scrolling {
+                frame.text_layout_clipped_x(
+                    layout,
+                    [x, y],
+                    [rect[0] + 12.0, rect[2] - 12.0],
+                    color,
+                );
+            } else {
+                frame.text_layout(
+                    layout,
+                    [x, y, rect[2] - 12.0, y + layout.height()],
+                    color,
+                    1.0,
+                );
+            }
+        }
+        if scrolling {
+            frame.unclip();
         }
         frame.unclip();
     }
@@ -506,6 +567,25 @@ impl State {
             ]);
         }
         fields
+    }
+}
+
+impl FontBlock {
+    fn position_lines(&mut self) {
+        let mut top = 10.0 * self.scale;
+        self.widest = 0.0;
+        for (i, (layout, y, _, gap)) in self.lines.iter_mut().enumerate() {
+            for (after, separator) in self.breaks.into_iter().zip(&mut self.separators) {
+                if i == after {
+                    *separator = top;
+                    top += 9.0 * self.scale;
+                }
+            }
+            *y = top;
+            top += layout.height() + *gap * self.scale;
+            self.widest = self.widest.max(layout.width());
+        }
+        self.height = top + 8.0 * self.scale;
     }
 }
 

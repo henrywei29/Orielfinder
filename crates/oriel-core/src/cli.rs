@@ -176,7 +176,22 @@ impl Cli {
                         } else if action == "home" {
                             hook.home = true;
                         } else if let Some(steps) = action.strip_prefix("ops=") {
-                            hook.ops = steps.split('+').map(str::to_owned).collect();
+                            hook.ops.clear();
+                            let mut steps = steps.split('+').peekable();
+                            while let Some(step) = steps.next() {
+                                let mut step = step.to_owned();
+                                // '+' also belongs to the Ctrl+Home / Ctrl+End preview chords.
+                                if step.eq_ignore_ascii_case("preview:key:ctrl")
+                                    && steps.peek().is_some_and(|key| {
+                                        key.eq_ignore_ascii_case("home")
+                                            || key.eq_ignore_ascii_case("end")
+                                    })
+                                {
+                                    step.push('+');
+                                    step.push_str(steps.next().unwrap_or_default());
+                                }
+                                hook.ops.push(step);
+                            }
                         } else if let Some(spec) = action.strip_prefix("bin_act=") {
                             hook.bin_act = Some(spec.into());
                         } else if let Some(n) = action.strip_prefix("bin_fake=") {

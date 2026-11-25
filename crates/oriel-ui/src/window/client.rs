@@ -40,6 +40,8 @@ pub(super) struct WheelInput {
     pub delta: i16,
     /// Tilt wheel / touchpad sideways swipe, or Shift + vertical wheel.
     pub horizontal: bool,
+    /// Native horizontal wheel message rather than Shift + vertical wheel.
+    pub tilt: bool,
     pub ctrl: bool,
 }
 
@@ -53,6 +55,7 @@ pub(super) fn wheel_input(msg: u32, wp: usize, shift_down: bool) -> WheelInput {
     WheelInput {
         delta: if tilt { delta.saturating_neg() } else { delta },
         horizontal: tilt || wp & 0x0004 != 0 || shift_down,
+        tilt,
         ctrl: wp & 0x0008 != 0,
     }
 }
@@ -375,6 +378,7 @@ mod wheel_tests {
             WheelInput {
                 delta: -120,
                 horizontal: false,
+                tilt: false,
                 ctrl: false
             }
         );

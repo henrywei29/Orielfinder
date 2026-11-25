@@ -172,9 +172,11 @@ fn split_restores_default_and_hidden_width_is_retained() {
     assert_eq!(split_enabled(true, true), [false, false]);
     assert_eq!(split_enabled(false, true), [true, false]);
     assert_eq!(split_enabled(false, false), [false, false]);
-    assert_eq!(width(Some(35.0)), 320.0);
+    assert_eq!(width(Some(35.0)), 160.0);
     assert_eq!(width(Option::None), 320.0);
     assert_eq!(width(Some(420.0)), 420.0);
+    assert_eq!(width(Some(200.0)), 200.0);
+    assert_eq!(remember_width(200.0, 0.0), 200.0);
     assert_eq!(remember_width(420.0, 0.0), 420.0);
     assert_eq!(remember_width(420.0, 460.0), 460.0);
 }
@@ -192,4 +194,74 @@ fn injected_time_debounces_only_the_final_selection_and_invalidates_on_clear() {
     preview.change(401, false);
     assert!(!preview.accepts(second));
     assert_eq!(preview.fire(1000), Option::None);
+}
+
+#[test]
+fn preview_width_reserves_the_full_list_and_splitter() {
+    use crate::panel::clamp_width;
+
+    assert_eq!(clamp_width(100.0, 800.0), 160.0);
+    assert_eq!(clamp_width(480.0, 500.0), 298.0);
+    assert_eq!(clamp_width(320.0, 362.0), 160.0);
+    assert_eq!(clamp_width(320.0, 361.0), 0.0);
+}
+
+#[test]
+fn preview_scale_preserves_the_reference_and_floors_reading_sizes() {
+    use crate::panel::{scale, text_scale};
+
+    for (width, proportional, reading) in [
+        (120.0, 0.5, 0.85),
+        (160.0, 0.5, 0.85),
+        (240.0, 0.75, 0.85),
+        (288.0, 0.9, 0.9),
+        (320.0, 1.0, 1.0),
+        (600.0, 1.0, 1.0),
+    ] {
+        assert_eq!(scale(width), proportional);
+        assert_eq!(text_scale(scale(width)), reading);
+    }
+}
+
+#[test]
+fn preview_scroll_pages_and_chains_only_on_the_next_input_at_an_end() {
+    use crate::panel::{overflow, page_size, Scroll::*};
+
+    assert_eq!(overflow(220.0, 220.0), 0.0);
+    assert_eq!(overflow(100.0, 220.0), 0.0);
+    assert_eq!(overflow(240.0, 220.0), 20.0);
+    assert_eq!(page_size(120.0, 16.0), 104.0);
+    assert_eq!(page_size(12.0, 16.0), 0.0);
+    assert_eq!(Page(1.0).offset(20.0, 240.0, 120.0, 16.0), 124.0);
+    assert_eq!(Line(-1.0).offset(7.0, 240.0, 120.0, 16.0), 0.0);
+    assert_eq!(Start.offset(88.0, 240.0, 120.0, 16.0), 0.0);
+    assert_eq!(End.offset(88.0, 240.0, 120.0, 16.0), 240.0);
+    let action = Delta(60.0);
+    assert!(action.can_scroll(false, false));
+    assert_eq!(action.offset(235.0, 240.0, 120.0, 16.0), 240.0);
+    assert!(!action.can_scroll(false, true));
+    assert!(!Start.can_scroll(true, false));
+    assert!(Page(-1.0).can_scroll(false, true));
+}
+
+#[test]
+fn preview_navigation_keys_map_to_axis_action_and_scope() {
+    use crate::panel::{key_scroll, Axis::*, Scroll::*};
+
+    for (vk, ctrl, expected) in [
+        (38, false, Some((Vertical, Line(-1.0), false))),
+        (40, false, Some((Vertical, Line(1.0), false))),
+        (33, false, Some((Vertical, Page(-1.0), false))),
+        (34, false, Some((Vertical, Page(1.0), false))),
+        (36, false, Some((Vertical, Start, false))),
+        (35, false, Some((Vertical, End, false))),
+        (36, true, Some((Vertical, Start, true))),
+        (35, true, Some((Vertical, End, true))),
+        (37, false, Some((Horizontal, Line(-1.0), false))),
+        (39, false, Some((Horizontal, Line(1.0), false))),
+        (39, true, Option::None),
+        (32, false, Option::None),
+    ] {
+        assert_eq!(key_scroll(vk, ctrl), expected);
+    }
 }

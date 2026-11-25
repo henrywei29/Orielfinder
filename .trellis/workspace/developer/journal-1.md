@@ -1088,3 +1088,69 @@ M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能�
 ### Next Steps
 
 - 用户确认后提交 M6.3，再写 M6.4 媒体简报
+
+
+## Session 33: M6.4 音视频预览完成（子会话已提交 bf34945）
+<!-- trellis-session: v=2 fp=1902019b4c7f0aa9 -->
+
+**Date**: 2026-11-25
+**Task**: M6.4 音视频预览完成（子会话已提交 bf34945）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.4（Codex 4 轮）：属性系统元数据、封面优先、点播放才在播放器线程启动 Media Foundation（帧服务器模式、独立 D3D 设备 + 共享纹理）、换选中即释放、退出不等待、Quick Look 可复用 PlayerView。check.ps1 两遍 799 绿、0 警告。达标：冷启动/工作集/退出不变、播放中关闭→退出 188 ms、按住↓ 0 引擎、播放中滚动 p99 ≤2.06 ms。未达标并记为风险：音频起播 300–530 ms（预算 200）、带音轨首帧 440–590 ms（预算 300）、停止后残留 +22–30 MB（预算 10）。用户在子会话里手动检查后让子会话提交。
+
+### Main Changes
+
+- crates/oriel-preview (media), crates/oriel-ui window/preview/{media,media_engine,...}, crates/oriel-render (video.rs)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `bf34945` | feat(m6.4): 音视频预览——属性系统元数据、封面优先、点播放才启动 Media Foundation 的播放器与 Quick Look 可复用组件 |
+
+### Testing
+
+- [OK] check.ps1 x2 绿 799，0 警告（子会话）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- M6.4b：预览面板可缩窄、内容等比缩小、双向滚动
+
+
+## Session 34: M6.4b 预览面板缩窄与双向滚动完成（待提交）
+<!-- trellis-session: v=2 fp=1723c6d5be62c502 -->
+
+**Date**: 2026-11-25
+**Task**: M6.4b 预览面板缩窄与双向滚动完成（待提交）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.4b（Codex 3 轮）：面板最小 160 DIP、列表至少 200、窄于 320 时按 s=clamp(w/320,0.5,1) 等比缩放（文本类字号下限 0.85、超出裁切）、横向滚动条与 Shift/倾斜滚轮、方向键/PageUp/PageDown/Home/End 翻页、内层卡片到面板的链式滚动；≥320 外观与 bf34945 像素一致。子会话 check.ps1 两遍 807 绿、0 警告；冷启动/工作集/退出/按住↓ 不变；输入→画面 2–4 ms。用户确认左右翻页即内容左右滚动。正式版后 bug：长文件名压缩包拖宽/滚轮一帧 20–33 ms（PR-4）、160 DIP 时标题文件名偏小（PR-5）。新规则：同一里程碑内不重复测试，复测全部放 M6.10。
+
+### Main Changes
+
+- crates/oriel-preview (panel.rs 宽度/缩放/滚动规则), crates/oriel-render (visible_text.rs), crates/oriel-ui window/preview/*, oriel-core cli
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 子会话 check.ps1 x2 绿 807/0/1；主区按新规则不复跑
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户批准后提交 M6.4b，开 M6.5 Quick Look

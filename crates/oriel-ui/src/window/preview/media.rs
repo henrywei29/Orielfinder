@@ -29,6 +29,7 @@ pub(crate) enum Action {
 
 pub(crate) struct PlayerView {
     options: Options,
+    scale: f32,
     bitmap: Option<VideoBitmap>,
     card_bound: Option<[u32; 2]>,
     current: Snapshot,
@@ -55,6 +56,7 @@ impl PlayerView {
     pub fn new(options: Options) -> Self {
         Self {
             options,
+            scale: 1.0,
             bitmap: None,
             card_bound: None,
             binding: None,
@@ -81,16 +83,16 @@ impl PlayerView {
         }
     }
 
-    pub fn card_height(&self, media: &MediaPayload, width: f32) -> f32 {
+    pub fn card_height(&self, media: &MediaPayload, width: f32, scale: f32) -> f32 {
         let [w, h] = match media.kind {
-            Kind::Audio => return 156.0_f32.min(self.options.max_height),
+            Kind::Audio => return 156.0_f32.min(self.options.max_height) * scale,
             Kind::Video if !media.resolution.contains(&0) => media.resolution,
             Kind::Video => media
                 .poster
                 .as_ref()
                 .map_or([16, 9], |p| [p.width, p.height]),
         };
-        (width * h as f32 / w as f32).clamp(96.0, self.options.max_height.max(96.0))
+        (width * h as f32 / w as f32).clamp(96.0 * scale, self.options.max_height.max(96.0) * scale)
     }
 
     pub fn action(
@@ -156,22 +158,31 @@ impl PlayerView {
         };
     }
 
-    fn center(rect: [f32; 4]) -> [f32; 4] {
+    fn center(&self, rect: [f32; 4]) -> [f32; 4] {
         let [l, t, r, b] = rect;
         let (x, y) = ((l + r) * 0.5, (t + b) * 0.5);
-        [x - 24.0, y - 24.0, x + 24.0, y + 24.0]
+        let half = 24.0 * self.scale;
+        [x - half, y - half, x + half, y + half]
     }
 
-    fn transport(rect: [f32; 4]) -> [f32; 4] {
-        [rect[0] + 6.0, rect[3] - 34.0, rect[0] + 34.0, rect[3] - 6.0]
+    fn transport(&self, rect: [f32; 4]) -> [f32; 4] {
+        let s = self.scale;
+        let side = (28.0 * s).max(20.0);
+        let x = rect[0] + 6.0 * s;
+        let y = rect[3] - 6.0 * s;
+        [x, y - side, x + side, y]
     }
 
-    fn progress_rect(rect: [f32; 4]) -> [f32; 4] {
+    fn progress_rect(&self, rect: [f32; 4]) -> [f32; 4] {
+        let s = self.scale;
+        let transport = self.transport(rect);
+        let middle = (transport[1] + transport[3]) / 2.0;
+        let half = (11.0 * s).max(10.0);
         [
-            rect[0] + 43.0,
-            rect[3] - 31.0,
-            rect[2] - 75.0,
-            rect[3] - 9.0,
+            transport[2] + 9.0 * s,
+            middle - half,
+            rect[2] - 75.0 * s,
+            middle + half,
         ]
     }
 
@@ -182,17 +193,17 @@ impl PlayerView {
 
     pub fn control_at(&self, rect: [f32; 4], point: [f32; 2]) -> Option<Action> {
         if self.bar_visible() {
-            if inside(Self::transport(rect), point) {
+            if inside(self.transport(rect), point) {
                 return Some(if self.current.phase == Phase::Playing {
                     Action::Pause
                 } else {
                     Action::Play
                 });
             }
-            if inside(Self::progress_rect(rect), point) {
+            if inside(self.progress_rect(rect), point) {
                 return self.seek_at(rect, point[0]);
             }
-        } else if self.current.phase != Phase::Loading && inside(Self::center(rect), point) {
+        } else if self.current.phase != Phase::Loading && inside(self.center(rect), point) {
             return Some(Action::Play);
         }
         None
@@ -200,12 +211,19 @@ impl PlayerView {
 
     /// For a captured seek gesture; x may move outside the track while dragging.
     pub fn seek_at(&self, rect: [f32; 4], x: f32) -> Option<Action> {
-        let [left, _, right, _] = Self::progress_rect(rect);
+        let [left, _, right, _] = self.progress_rect(rect);
         (self.options.seekable && self.current.duration > 0.0 && right > left)
             .then(|| Action::Seek(media::seek_time(x, left, right, self.current.duration)))
     }
 
-    pub fn prepare(&mut self, gfx: &Gfx, text: &TextEngine, strings: &Strings, width: f32) {
+    pub fn prepare(
+        &mut self,
+        gfx: &Gfx,
+        text: &TextEngine,
+        strings: &Strings,
+        width: f32,
+        scale: f32,
+    ) {
         #[cfg(not(feature = "release"))]
         let started = Instant::now();
         #[cfg(not(feature = "release"))]
@@ -216,17 +234,26 @@ impl PlayerView {
         if let Some(binding) = &self.binding {
             binding.update(&mut self.current);
         }
-        let scale = gfx.dpi().max(96.0) / 96.0;
-        let pixels = |dips: f32, cap: u32| ((dips * scale).ceil() as u32).clamp(1, cap.max(1));
-        self.card_bound = Some([
-            pixels(width, self.options.frame_bound[0]),
-            pixels(self.options.max_height, self.options.frame_bound[1]),
-        ]);
+        if self.scale != scale {
+            self.scale = scale;
+            self.controls = None;
+            self.label = None;
+            self.message = None;
+        }
+        // Keep the frame bound stable while resizing an existing player.
+        if self.binding.is_none() {
+            let dpi = gfx.dpi().max(96.0) / 96.0;
+            let pixels = |dips: f32, cap: u32| ((dips * dpi).ceil() as u32).clamp(1, cap.max(1));
+            self.card_bound = Some([
+                pixels(width, self.options.frame_bound[0]),
+                pixels(self.options.max_height * scale, self.options.frame_bound[1]),
+            ]);
+        }
         if self.prepare_frame(gfx).is_err() {
             self.fail(Problem::Graphics);
         }
         if self.controls.is_none() {
-            self.controls = Controls::new(text);
+            self.controls = Controls::new(text, scale);
         }
         if self.bar_visible() {
             let second = self.current.position as u64;
@@ -236,8 +263,15 @@ impl PlayerView {
                 .is_none_or(|(shown, _)| *shown != second)
             {
                 let label = media::time_label(second as f64);
-                self.label = shape(text, &label, 65.0, 28.0, TextStyle::Secondary, Some(11.0))
-                    .map(|layout| (second, layout));
+                self.label = shape(
+                    text,
+                    &label,
+                    65.0 * scale,
+                    28.0 * scale,
+                    TextStyle::Secondary,
+                    Some(11.0 * scale),
+                )
+                .map(|layout| (second, layout));
             }
         }
         let message = match self.current.phase {
@@ -252,17 +286,22 @@ impl PlayerView {
             if self
                 .message
                 .as_ref()
-                .is_none_or(|(old, w, _)| *old != message || *w != width)
+                .is_none_or(|(old, _, _)| *old != message)
             {
                 self.message = shape(
                     text,
                     message,
                     width - 16.0,
-                    30.0,
+                    30.0 * scale,
                     TextStyle::Secondary,
-                    None,
+                    (scale != 1.0).then_some(12.0 * scale),
                 )
                 .map(|layout| (message, width, layout));
+            } else if let Some((_, old_width, layout)) = &mut self.message {
+                if *old_width != width {
+                    let _ = layout.set_width(width - 16.0);
+                    *old_width = width;
+                }
             }
         } else {
             self.message = None;
@@ -303,19 +342,18 @@ impl PlayerView {
     pub fn draw(&self, frame: &Frame<'_>, media: &MediaPayload, rect: [f32; 4]) {
         #[cfg(not(feature = "release"))]
         let started = Instant::now();
+        let s = self.scale;
+        let max_height = self.options.max_height * s;
         frame.rounded_fill(rect, 8.0, 0x18181a);
         frame.clip(rect);
-        let drawn = self.bitmap.as_ref().filter(|video| {
-            frame.video(
-                video,
-                media::aspect_fit(video.size(), rect, self.options.max_height),
-            )
-        });
+        let drawn = self
+            .bitmap
+            .as_ref()
+            .filter(|video| frame.video(video, media::aspect_fit(video.size(), rect, max_height)));
         if drawn.is_none() {
-            let center = Self::center(rect);
+            let center = self.center(rect);
             let poster = media.poster.as_ref().map(|poster| {
-                let dest =
-                    media::aspect_fit([poster.width, poster.height], rect, self.options.max_height);
+                let dest = media::aspect_fit([poster.width, poster.height], rect, max_height);
                 frame.bitmap(
                     dest,
                     poster.width,
@@ -332,8 +370,13 @@ impl PlayerView {
                     } else {
                         &controls.video
                     };
-                    let y = (rect[1] + (rect[3] - rect[1]) * 0.17).min(center[1] - 24.0);
-                    frame.text_layout(glyph, [center[0], y, center[2], y + 32.0], 0xbababc, 1.0);
+                    let y = (rect[1] + (rect[3] - rect[1]) * 0.17).min(center[1] - 24.0 * s);
+                    frame.text_layout(
+                        glyph,
+                        [center[0], y, center[2], y + 32.0 * s],
+                        0xbababc,
+                        1.0,
+                    );
                 }
             }
             #[cfg(not(feature = "release"))]
@@ -345,49 +388,62 @@ impl PlayerView {
         if let Some(controls) = &self.controls {
             if self.bar_visible() {
                 let [l, _, r, b] = rect;
-                frame.rounded_fill_alpha([l, b - 40.0, r, b], 8.0, 0x111111, 0.88);
+                frame.rounded_fill_alpha(
+                    [l, b - (40.0 * s).max(26.0), r, b],
+                    8.0 * s,
+                    0x111111,
+                    0.88,
+                );
                 let glyph = if self.current.phase == Phase::Playing {
                     &controls.pause
                 } else {
                     &controls.play
                 };
-                button(frame, Self::transport(rect), glyph);
-                let [left, top, right, bottom] = Self::progress_rect(rect);
+                button(frame, self.transport(rect), glyph, s);
+                let [left, top, right, bottom] = self.progress_rect(rect);
                 if right > left {
                     let y = (top + bottom) / 2.0;
-                    frame.rounded_fill([left, y - 2.0, right, y + 2.0], 2.0, 0x77777a);
+                    let half = 2.0 * s;
+                    frame.rounded_fill([left, y - half, right, y + half], half, 0x77777a);
                     let x = left
                         + (right - left)
                             * media::progress(self.current.position, self.current.duration) as f32;
                     if x > left {
-                        frame.rounded_fill([left, y - 2.0, x, y + 2.0], 2.0, 0xf5f5f5);
+                        frame.rounded_fill([left, y - half, x, y + half], half, 0xf5f5f5);
                     }
                     if self.options.seekable {
                         frame.rounded_fill([x - 4.0, y - 4.0, x + 4.0, y + 4.0], 4.0, 0xf5f5f5);
                     }
                 }
                 if let Some((_, time)) = &self.label {
-                    frame.text_layout(time, [r - 68.0, b - 34.0, r - 3.0, b - 6.0], 0xffffff, 1.0);
+                    let transport = self.transport(rect);
+                    let y = (transport[1] + transport[3] - 28.0 * s) / 2.0;
+                    frame.text_layout(
+                        time,
+                        [r - 68.0 * s, y, r - 3.0 * s, y + 28.0 * s],
+                        0xffffff,
+                        1.0,
+                    );
                 }
             } else if self.current.phase != Phase::Loading {
-                button(frame, Self::center(rect), &controls.play);
+                button(frame, self.center(rect), &controls.play, s);
             }
         }
         if let Some((_, _, layout)) = &self.message {
             let y = if self.current.phase == Phase::Loading {
-                Self::center(rect)[1] + 9.0
+                self.center(rect)[1] + 9.0 * s
             } else {
-                rect[3] - 34.0
+                rect[3] - 34.0 * s
             };
             frame.rounded_fill_alpha(
-                [rect[0] + 4.0, y, rect[2] - 4.0, y + 30.0],
+                [rect[0] + 4.0, y, rect[2] - 4.0, y + 30.0 * s],
                 5.0,
                 0x111111,
                 0.9,
             );
             frame.text_layout(
                 layout,
-                [rect[0] + 8.0, y, rect[2] - 8.0, y + 30.0],
+                [rect[0] + 8.0, y, rect[2] - 8.0, y + 30.0 * s],
                 0xffffff,
                 1.0,
             );
@@ -404,9 +460,16 @@ impl PlayerView {
 }
 
 impl Controls {
-    fn new(text: &TextEngine) -> Option<Self> {
+    fn new(text: &TextEngine, scale: f32) -> Option<Self> {
         let icon = |glyph, width, height, size| {
-            shape(text, glyph, width, height, TextStyle::Icon, Some(size))
+            shape(
+                text,
+                glyph,
+                width * scale,
+                height * scale,
+                TextStyle::Icon,
+                Some(size * scale),
+            )
         };
         Some(Self {
             play: icon("\u{e768}", 24.0, 24.0, 14.0)?,
@@ -439,13 +502,18 @@ fn shape(
     Some(layout)
 }
 
-fn button(frame: &Frame<'_>, rect: [f32; 4], glyph: &TextLayout) {
+fn button(frame: &Frame<'_>, rect: [f32; 4], glyph: &TextLayout, scale: f32) {
     let [l, t, r, b] = rect;
     frame.rounded_fill_alpha(rect, (r - l) / 2.0, 0x222226, 0.88);
     let (x, y) = ((l + r) / 2.0, (t + b) / 2.0);
     frame.text_layout(
         glyph,
-        [x - 12.0, y - 12.0, x + 12.0, y + 12.0],
+        [
+            x - 12.0 * scale,
+            y - 12.0 * scale,
+            x + 12.0 * scale,
+            y + 12.0 * scale,
+        ],
         0xffffff,
         1.0,
     );
@@ -466,8 +534,9 @@ impl State {
         let Some([l, _, r, _]) = self.type_rect() else {
             return;
         };
+        let scale = self.scale();
         if let Some(player) = &mut self.player {
-            player.prepare(gfx, engine, strings, r - l);
+            player.prepare(gfx, engine, strings, r - l, scale);
         }
     }
 

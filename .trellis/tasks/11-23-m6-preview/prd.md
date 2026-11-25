@@ -139,6 +139,11 @@ Assets/PdfViewer/}`, `legacy/v1/src/OrielFolder/OrielFolder.DocumentPreview.Work
 | M6.9 | **OCR**: `Windows.Media.Ocr` (user-profile language, Chinese first), auto for PDF pages without PDFium text and for images, current page only, transparent selectable layer, masked words skipped, "no OCR language" message | M6.6 (M6.8 for masking) |
 | M6.10 | **Acceptance**: `check.ps1` ×2, Dev build, paired perf vs `f48051e` (startup with panel on, toggle, selection → preview per type, held-↓ scroll, Quick Look open / switch, PDF / Office first paint, memory, close → exit with everything open), `m6-checklist.md` (08 ×40 + carried M3 / M5 items + moved items), §4.3 M6 manual list, §4.4 regression baseline, dev-plan staging under `D:\codex\m6-plan-staging\` with a hash-checked install script for the user | all |
 
+**Test economy (user rule 2026-11-25)**: inside M6 nothing already tested is re-tested — each step verifies only
+what it changes (one green `check.ps1`; perf only for metrics the step can affect); the hub accepts on the child's
+report without re-running; every full re-run (paired perf of all metrics, regression baseline, checklist) happens once
+in M6.10.
+
 Each step: `m6.N-brief.md` (hub) → child session (`start_session` user_asked, fresh, no worktree, title
 "M6.N <简短中文名>") → Codex writes all code (`/codex:rescue`) → child reviews on Codex's report → `tools/check.ps1`
 twice (0 warnings) → Dev build into `build\m6N-target` → real-app smoke with isolated `LOCALAPPDATA` + private
@@ -146,6 +151,20 @@ twice (0 warnings) → Dev build into `build\m6N-target` → real-app smoke with
 `m6.N-notes.md` + `D:\codex\m6-manualN\demo.cmd` + Chinese manual steps → hub: `check.ps1` ×2, Trellis sync
 (`task.json`, `add_session.py`, `handoff.md`), Chinese report to the user → commit only after the user's explicit
 approval.
+
+## 正式版后 bug (post-release bugs)
+
+User rule 2026-11-25: any bug or budget miss that does not touch the foundation / framework (threading, exit, render,
+data model, crate boundaries, APIs other steps build on) is recorded here and fixed after release — not inside M6.
+Foundation / framework issues are still fixed in the step that finds them.
+
+| # | Step | Item | Measured vs budget | Planned fix |
+|---|---|---|---|---|
+| PR-1 | M6.4 | Play → audio starts slowly | 300–530 ms warm (cold 500–720) vs ≤ 200 ms | own WASAPI renderer fed by an MF Source Reader behind `PlayerView` (replaces the Media Engine audio path) |
+| PR-2 | M6.4 | Play → first video frame slow when the file has an audio track | 440–590 ms vs ≤ 300 ms (176 ms without audio) | same engine change as PR-1 |
+| PR-3 | M6.4 | Working set stays up after stopping playback | +22–30 MB (MP3 +11–13) vs ≤ +10 MB | same engine change as PR-1 (MF / decoder / audio DLL pages; no `MFShutdown` by exit rule) |
+| PR-4 | M6.4b | Archive card with long names: width drag / wheel frame slow | 20–33 ms (width < 320 up to 50) vs ≤ 16 ms (static redraw / keys 2–3 ms) | compare wheel vs key path; keep laid-out rows + glyph cache across width changes, relayout only on scale steps; defer relayout during splitter drag |
+| PR-5 | M6.4b | Header file name very small at 160 DIP | ~6.5 DIP at s = 0.5 | file-name font floor `max(s, 0.85)`, icon still × s |
 
 ## Safety
 

@@ -2,6 +2,7 @@
 
 mod text;
 pub mod video;
+mod visible_text;
 pub use text::{spawn_text_warmup, PrivateFont, TextEngine, TextLayout, TextStyle};
 
 use std::sync::{
@@ -1017,6 +1018,22 @@ impl Frame<'_> {
             );
             self.brush.SetOpacity(1.0);
         }
+    }
+
+    /// Draw against the caller's existing clip, submitting only intersecting glyphs.
+    pub fn text_layout_clipped_x(
+        &self,
+        layout: &TextLayout,
+        origin: [f32; 2],
+        clip: [f32; 2],
+        color: u32,
+    ) {
+        if let Some(glyphs) = &layout.visible_glyphs {
+            if glyphs.draw(self, origin, clip, color) {
+                return;
+            }
+        }
+        self.text_layout(layout, [origin[0], origin[1], 0.0, 0.0], color, 1.0);
     }
     pub fn text_effects<const N: usize>(&self, colors: [u32; N]) -> TextEffects<N> {
         // SAFETY: each brush is created by this frame's live device context.

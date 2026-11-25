@@ -17,7 +17,7 @@ pub(crate) mod media_engine;
 mod panel;
 mod payload;
 mod viewport;
-pub(super) use panel::{message, Drag};
+pub(super) use panel::{message, Drag, ScrollDrag};
 pub(crate) use payload::{load_media, MediaPayload};
 use payload::{HashState, Payload, Update};
 #[cfg(not(feature = "release"))]
@@ -72,6 +72,37 @@ pub(super) enum MediaScroll {
     Failed,
 }
 
+#[derive(Clone, Copy)]
+enum InputKind {
+    #[cfg(not(feature = "release"))]
+    Width,
+    Drag,
+    Scroll,
+    HScroll,
+    Key,
+}
+
+impl InputKind {
+    fn label(self) -> &'static str {
+        match self {
+            #[cfg(not(feature = "release"))]
+            Self::Width => "width",
+            Self::Drag => "drag",
+            Self::Scroll => "scroll",
+            Self::HScroll => "hscroll",
+            Self::Key => "key",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct InputFrame {
+    started: Duration,
+    kind: InputKind,
+    initial_scale: f32,
+    relayout: bool,
+}
+
 pub(crate) struct State {
     pub enabled: bool,
     visibility: Visibility,
@@ -89,7 +120,10 @@ pub(crate) struct State {
     toggle_at: Option<Instant>,
     rect: Option<[f32; 4]>,
     scroll: f32,
+    metadata_x: f32,
+    font_x: f32,
     focused: bool,
+    focused_card: Option<panel::ScrollArea>,
     focused_row: Option<usize>,
     layouts: Option<panel::Layouts>,
     viewport: viewport::Viewport,
@@ -104,6 +138,7 @@ pub(crate) struct State {
     image_labels: Option<image::ImageLabels>,
     /// Zoom / pan input waiting for its frame (`preview_zoom_frame`).
     zoom_at: Option<Instant>,
+    input_frame: Option<InputFrame>,
     font: Option<image::FontBlock>,
     player: Option<Box<media::PlayerView>>,
     /// Pixel buffers of dropped images; the renderer's bitmap cache only sweeps past 1024
@@ -130,7 +165,10 @@ impl State {
             toggle_at: None,
             rect: None,
             scroll: 0.0,
+            metadata_x: 0.0,
+            font_x: 0.0,
             focused: false,
+            focused_card: None,
             focused_row: None,
             layouts: None,
             viewport: viewport::Viewport::default(),
@@ -144,6 +182,7 @@ impl State {
             hires_cancel: None,
             image_labels: None,
             zoom_at: None,
+            input_frame: None,
             font: None,
             player: None,
             retired: Vec::new(),
@@ -151,8 +190,27 @@ impl State {
     }
 
     pub fn clear(&mut self) {
+        self.input_frame = None;
         self.clear_content();
         self.debounce.change(0, false);
+    }
+
+    fn start_input(&self, diag: &SharedDiagnostics, kind: InputKind) -> Option<InputFrame> {
+        if self.input_frame.is_some() {
+            return None;
+        }
+        let diag = diag.try_borrow().ok()?;
+        diag.perf.as_ref()?;
+        Some(InputFrame {
+            started: diag.clock.elapsed(),
+            kind,
+            initial_scale: self.scale(),
+            relayout: false,
+        })
+    }
+
+    fn queue_input(&mut self, input: Option<InputFrame>) {
+        self.input_frame = self.input_frame.or(input);
     }
 
     fn clear_content(&mut self) {
@@ -175,6 +233,8 @@ impl State {
         self.viewport = viewport::Viewport::default();
         self.hash_copied_until = None;
         self.scroll = 0.0;
+        self.metadata_x = 0.0;
+        self.font_x = 0.0;
         self.release_image();
         self.blur();
     }
@@ -215,6 +275,7 @@ impl State {
 
     pub fn blur(&mut self) {
         self.focused = false;
+        self.focused_card = None;
         self.focused_row = None;
         self.text_focused = false;
     }
@@ -230,19 +291,24 @@ impl State {
         }
         // Keep the saved width independent of the space available in a small pane.
         let width = oriel_preview::width(saved.map(|value| value as f32));
-        let total = rect[2] - rect[0];
-        let available = (total - 2.0 * scale).max(0.0);
-        let panel_width = (width * scale).min(available);
-        let x = rect[2] - panel_width;
-        self.rect = Some([x, rect[1], rect[2], rect[3]].map(|v| v / scale));
+        let panel_width = oriel_preview::panel::clamp_width(width, (rect[2] - rect[0]) / scale);
+        if panel_width == 0.0 {
+            self.rect = None;
+            self.blur();
+            return rect;
+        }
+        let x = rect[2] - panel_width * scale;
+        let right = rect[2] / scale;
+        self.rect = Some([right - panel_width, rect[1] / scale, right, rect[3] / scale]);
         self.clamp_scroll();
-        rect[2] = (x - 2.0 * scale).max(rect[0]);
+        rect[2] = x - oriel_preview::panel::SPLITTER * scale;
         rect
     }
 
     #[cfg(not(feature = "release"))]
     fn busy(&self) -> bool {
-        self.debounce.deadline().is_some() || self.cancel.is_some() || self.pending_paint
+        self.rect.is_some()
+            && (self.debounce.deadline().is_some() || self.cancel.is_some() || self.pending_paint)
     }
 }
 
@@ -740,7 +806,11 @@ impl App {
         false
     }
 
-    pub(super) fn preview_painted(&mut self, window_cpu: Duration) -> Option<Duration> {
+    pub(super) fn preview_painted(
+        &mut self,
+        window_cpu: Duration,
+        presented: Duration,
+    ) -> Option<Duration> {
         #[cfg(not(feature = "release"))]
         let mut media_frame = None;
         #[cfg(feature = "release")]
@@ -755,6 +825,20 @@ impl App {
                 continue;
             };
             let p = &mut pane.preview;
+            if let Some(input) = p.input_frame.take().filter(|_| p.rect.is_some()) {
+                if let Some(elapsed) = presented.checked_sub(input.started) {
+                    record(
+                        &self.diag,
+                        "preview_input_frame",
+                        &[
+                            ("pane", &id.0.to_string()),
+                            ("kind", input.kind.label()),
+                            ("ms", &format!("{:.3}", elapsed.as_secs_f64() * 1000.0)),
+                            ("relayout", if input.relayout { "true" } else { "false" }),
+                        ],
+                    );
+                }
+            }
             #[cfg(not(feature = "release"))]
             if let Some(player) = p.player.as_mut() {
                 if player.take_poster_paint() {
@@ -934,8 +1018,9 @@ impl App {
         self.arm_preview_timer();
     }
 
-    fn resize_preview(&mut self, id: PaneId, width: f32) {
-        if !self.preview_slots().contains(&Some(id))
+    fn resize_preview(&mut self, id: PaneId, width: f32, kind: InputKind) {
+        if width == 0.0
+            || !self.preview_slots().contains(&Some(id))
             || !self
                 .win
                 .panes
@@ -945,21 +1030,65 @@ impl App {
             return;
         }
         let key = width_key(self.slot_of(id));
-        let previous = self.settings.number_value(key);
-        let width = oriel_preview::remember_width(
-            oriel_preview::width(previous.map(|v| v as f32)),
-            width.max(320.0),
-        );
-        if previous == Some(f64::from(width)) {
-            return;
-        }
-        // The existing close path saves the window's dirty keys with save_merged.
-        self.settings.set_number(key, f64::from(width));
-        self.on_pane(id, |pane, ctx| pane.layout(ctx));
-        changed(self, true);
+        self.on_pane(id, |pane, ctx| {
+            let Some(rect) = ctx.ui.rects.get(ctx.ui.content) else {
+                return;
+            };
+            let dpi = ctx.g.dpi().max(96.0) / 96.0;
+            let previous = ctx.settings.number_value(key);
+            let saved = oriel_preview::width(previous.map(|v| v as f32));
+            let shown =
+                oriel_preview::panel::clamp_width(width, (rect.right - rect.left) as f32 / dpi);
+            let width = oriel_preview::remember_width(saved, shown);
+            if previous == Some(f64::from(width)) {
+                return;
+            }
+            let stamp = pane.s.preview.start_input(ctx.diag, kind);
+            pane.s.preview.queue_input(stamp);
+            // The existing close path merges the window's dirty width keys.
+            ctx.settings.set_number(key, f64::from(width));
+            pane.layout(ctx);
+            ctx.changed(true);
+        });
     }
 }
 
 fn elapsed_ms(started: Instant) -> String {
     format!("{:.3}", started.elapsed().as_secs_f64() * 1000.0)
+}
+
+#[cfg(test)]
+mod input_frame_tests {
+    use super::*;
+
+    #[test]
+    fn preview_input_frame_keeps_first_input_and_marks_scale_rebuilds() {
+        let mut pane = State::new(&Settings::default());
+        let engine = TextEngine::new().unwrap();
+        let stamp = |ms, kind, initial_scale| {
+            Some(InputFrame {
+                started: Duration::from_millis(ms),
+                kind,
+                initial_scale,
+                relayout: false,
+            })
+        };
+        pane.rect = Some([0.0, 0.0, 320.0, 400.0]);
+        pane.prepare(&engine, &crate::strings::EN);
+
+        pane.queue_input(stamp(10, InputKind::Drag, 1.0));
+        pane.rect = Some([0.0, 0.0, 400.0, 400.0]);
+        pane.prepare(&engine, &crate::strings::EN);
+        assert!(!pane.input_frame.unwrap().relayout);
+
+        pane.queue_input(stamp(12, InputKind::Scroll, 1.0));
+        pane.rect = Some([0.0, 0.0, 240.0, 400.0]);
+        pane.prepare(&engine, &crate::strings::EN);
+        pane.prepare(&engine, &crate::strings::EN);
+
+        let frame = pane.input_frame.take().unwrap();
+        assert_eq!(frame.started, Duration::from_millis(10));
+        assert!(matches!(frame.kind, InputKind::Drag));
+        assert!(frame.relayout);
+    }
 }

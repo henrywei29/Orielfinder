@@ -1,4 +1,6 @@
 //! Device-independent DirectWrite layouts with the system collection and fallback.
+use crate::visible_text::VisibleText;
+use std::rc::Rc;
 use windows::{
     core::*,
     Win32::{
@@ -13,6 +15,7 @@ pub struct TextLayout {
     bounds: [f32; 4],
     width: f32,
     height: f32,
+    pub(crate) visible_glyphs: Option<Rc<VisibleText>>,
 }
 impl TextLayout {
     /// The layout box height (DIP), for centring a line-limited label in a cell.
@@ -31,6 +34,45 @@ impl TextLayout {
     pub fn center(&self) -> Result<()> {
         // SAFETY: UI-thread layout owned by this value; alignment only.
         unsafe { self.raw.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER) }
+    }
+
+    /// Change the available width without replacing the device-independent layout.
+    pub fn set_width(&self, width: f32) -> Result<()> {
+        // SAFETY: the layout belongs to this UI thread.
+        unsafe { self.raw.SetMaxWidth(width.max(1.0)) }
+    }
+
+    /// Update the measured geometry when the width changes the line breaks.
+    pub fn reflow(&mut self, width: f32, min_height: f32) -> Result<()> {
+        self.set_width(width)?;
+        self.measure(min_height)
+    }
+
+    /// Measure a full single line. The caller supplies the viewport clip.
+    pub fn untrimmed(&mut self, min_height: f32) -> Result<()> {
+        // SAFETY: UI-thread layout, with no retained trimming sign.
+        unsafe {
+            self.raw.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            self.raw.SetTrimming(&DWRITE_TRIMMING::default(), None)?;
+        }
+        self.measure(min_height)
+    }
+
+    /// Keep the original shaping and full metrics for a horizontally clipped preview.
+    pub fn cache_visible_glyphs(&mut self, engine: &TextEngine) {
+        if self.visible_glyphs.is_none() {
+            self.visible_glyphs = VisibleText::new(&self.raw, &engine.factory)
+                .ok()
+                .map(Rc::new);
+        }
+    }
+
+    fn measure(&mut self, min_height: f32) -> Result<()> {
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        // SAFETY: the output is a live metrics struct on the layout's thread.
+        unsafe { self.raw.GetMetrics(&mut metrics)? };
+        *self = Self::new(self.raw.clone(), metrics, metrics.height.max(min_height));
+        Ok(())
     }
     pub fn hit_position(&self, [x, y]: [f32; 2]) -> Option<usize> {
         use windows::Win32::Foundation::BOOL;
@@ -90,6 +132,7 @@ impl TextLayout {
             bounds: [m.left, m.top, m.left + m.width, m.top + m.height],
             width: m.widthIncludingTrailingWhitespace,
             height,
+            visible_glyphs: None,
         }
     }
 }
@@ -273,6 +316,17 @@ impl TextEngine {
         mono: bool,
         wrap: bool,
     ) -> Result<TextLayout> {
+        self.preview_layout_scaled(units, width, mono, wrap, 1.0)
+    }
+
+    pub fn preview_layout_scaled(
+        &self,
+        units: &[u16],
+        width: f32,
+        mono: bool,
+        wrap: bool,
+        scale: f32,
+    ) -> Result<TextLayout> {
         // SAFETY: the cached format and resulting layout belong to this UI thread.
         unsafe {
             let format = if mono {
@@ -302,7 +356,16 @@ impl TextEngine {
             } else {
                 DWRITE_WORD_WRAPPING_NO_WRAP
             })?;
-            let line_height = if mono { 16.0 } else { 20.0 };
+            if scale != 1.0 {
+                layout.SetFontSize(
+                    (if mono { 11.0 } else { 12.0 }) * scale,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: units.len() as u32,
+                    },
+                )?;
+            }
+            let line_height = (if mono { 16.0 } else { 20.0 }) * scale;
             layout.SetLineSpacing(
                 DWRITE_LINE_SPACING_METHOD_UNIFORM,
                 line_height,

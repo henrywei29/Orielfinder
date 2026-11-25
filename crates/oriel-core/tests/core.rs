@@ -96,6 +96,25 @@ fn cli_rejects_unknown_flags_missing_values_and_extra_folders() {
     assert_eq!(cli.launch, oriel_core::launch::Launch::None);
 }
 
+#[cfg(not(feature = "release"))]
+#[test]
+fn preview_test_ops_preserve_ctrl_navigation_chords() {
+    let cli = parse(&[
+        "--test-hook",
+        "ops=preview:wait+preview:key:ctrl+home+preview:key:Ctrl+End+preview:state",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.test_hook.unwrap().ops,
+        [
+            "preview:wait",
+            "preview:key:ctrl+home",
+            "preview:key:Ctrl+End",
+            "preview:state"
+        ]
+    );
+}
+
 #[test]
 fn cli_preserves_non_unicode_windows_paths() {
     use std::os::windows::ffi::OsStringExt;
