@@ -210,9 +210,10 @@ fn real_host_opens_renders_extracts_and_recovers_with_retained_section() {
         chars.iter().filter_map(|c| c.unicode).collect::<String>(),
         "Hello PDF"
     );
-    let [l, b, r, t] = chars[0].bounds.unwrap();
+    // Wire v2: displayed points from the top-left (baseline 300 pt up a 400 pt page).
+    let [l, t, r, b] = chars[0].bounds.unwrap();
     assert!(
-        l >= 15.0 && l < r && b >= 280.0 && b < t && t < 340.0,
+        l >= 15.0 && l < r && t >= 50.0 && t < b && b <= 130.0,
         "{:?}",
         chars[0]
     );

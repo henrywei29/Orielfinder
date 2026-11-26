@@ -10,6 +10,8 @@ pub struct Identity {
     pub pdfhost_exe_name: &'static str,
     pub officehost_exe_name: &'static str,
     pub preview_cache_dir_name: &'static str,
+    /// Annotation exports (08 §6.5); never cleaned automatically.
+    pub marked_dir_name: &'static str,
     pub data_dir_name: &'static str,
     pub mutex_name: &'static str,
     pub window_class: &'static str,
@@ -27,6 +29,7 @@ pub const DEV: Identity = Identity {
     pdfhost_exe_name: "OrielFolderDev.PdfHost.exe",
     officehost_exe_name: "OrielFolderDev.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
+    marked_dir_name: "marked-files",
     data_dir_name: "OrielFolderDev",
     mutex_name: "Local\\OrielFolderDev.SingleInstance.v1",
     window_class: "OrielFolderDev.Main",
@@ -43,6 +46,7 @@ pub const RELEASE: Identity = Identity {
     pdfhost_exe_name: "OrielFolder.PdfHost.exe",
     officehost_exe_name: "OrielFolder.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
+    marked_dir_name: "marked-files",
     data_dir_name: "OrielFolder",
     mutex_name: "Local\\OrielFolder.SingleInstance.v1",
     window_class: "OrielFolder.Main",
@@ -70,6 +74,29 @@ impl Identity {
         };
         base.join(self.data_dir_name)
             .join(self.preview_cache_dir_name)
+    }
+}
+
+impl Identity {
+    /// `marked-files` root: release → `Documents\<data dir>`; Dev → `D:\codex\<data dir>`
+    /// when the scratch drive exists and the run is not isolated, the isolated
+    /// `LOCALAPPDATA\<data dir>` for isolated runs (smokes stay off the user's
+    /// Documents), else `Documents\<data dir>`.
+    pub fn marked_files_root(
+        &self,
+        documents: &std::path::Path,
+        local_app_data: &std::path::Path,
+        dev_scratch: Option<&std::path::Path>,
+        isolated_local_app_data: bool,
+    ) -> std::path::PathBuf {
+        let base = if self.exe_name != DEV.exe_name {
+            documents
+        } else if isolated_local_app_data {
+            local_app_data
+        } else {
+            dev_scratch.unwrap_or(documents)
+        };
+        base.join(self.data_dir_name).join(self.marked_dir_name)
     }
 }
 
@@ -158,6 +185,30 @@ mod tests {
         assert_ne!(DEV.pdfhost_exe_name, RELEASE.pdfhost_exe_name);
         assert_ne!(DEV.officehost_exe_name, RELEASE.officehost_exe_name);
         assert_eq!(DEV.preview_cache_dir_name, RELEASE.preview_cache_dir_name);
+        assert_eq!(DEV.marked_dir_name, RELEASE.marked_dir_name);
+    }
+    #[test]
+    fn marked_files_root_follows_identity_and_isolation() {
+        use std::path::Path;
+        let docs = Path::new(r"C:\Users\u\Documents");
+        let local = Path::new(r"D:\smoke\local");
+        let scratch = Path::new(r"D:\codex");
+        assert_eq!(
+            DEV.marked_files_root(docs, local, Some(scratch), false),
+            scratch.join(r"OrielFolderDev\marked-files")
+        );
+        assert_eq!(
+            DEV.marked_files_root(docs, local, Some(scratch), true),
+            local.join(r"OrielFolderDev\marked-files")
+        );
+        assert_eq!(
+            DEV.marked_files_root(docs, local, None, false),
+            docs.join(r"OrielFolderDev\marked-files")
+        );
+        assert_eq!(
+            RELEASE.marked_files_root(docs, local, Some(scratch), true),
+            docs.join(r"OrielFolder\marked-files")
+        );
     }
     #[test]
     fn cache_root_prefers_isolated_dev_and_release_local_app_data() {

@@ -2,12 +2,14 @@
 //! to the owner's HWND. Callbacks run on the IO worker and should enqueue the
 //! event and post the wake message promptly. The UI still checks generation
 //! before applying results already posted before cancellation.
+mod export;
 pub(crate) mod launch;
 mod section;
 pub mod snapshot;
 mod worker;
 
 use crate::{lock, thumbs::pipe::OwnedHandle};
+pub use export::{Export, PendingExport};
 pub use oriel_preview::pdf::{ErrorCode, Rotation, TextChar};
 use std::{
     collections::HashMap,
@@ -180,6 +182,7 @@ enum Command {
     Request(Arc<DocumentKey>, Ticket, Operation),
     Close(u64),
     Cancel,
+    Export(Box<export::ExportJob>),
     #[cfg(debug_assertions)]
     Crash,
 }

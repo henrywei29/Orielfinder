@@ -137,6 +137,7 @@ impl Window {
             pressed: None,
             drag: None,
             pdf_edit: None,
+            ink: ink::Ink::new(&app.settings),
             play_pending: false,
             recovering: false,
             toast: None,
@@ -181,7 +182,28 @@ impl Window {
         invalidate(self.hwnd);
     }
 
-    fn pointer_down(&mut self, point: [f32; 2], middle: bool) -> bool {
+    pub(super) fn pointer_down(&mut self, point: [f32; 2], middle: bool) -> bool {
+        if !middle {
+            if let Some(capture) = self.ink_pointer_down(point) {
+                return capture;
+            }
+            // Hand tool (panel open): left drag always pans, also over text.
+            if self.ink.open && self.ink.tool == oriel_preview::annotate::Tool::Pan {
+                let pan = match &self.state.pdf {
+                    Some(reader) => (reader.contains(point)
+                        && reader.control_at(point).is_none()
+                        && reader.thumb_at(point).is_none())
+                    .then_some(Drag::PdfPan(point)),
+                    None => self.state.image_view.as_ref().map(|_| Drag::Pan(point)),
+                };
+                if pan.is_some() {
+                    self.drag = pan;
+                    self.pressed = None;
+                    self.input(InputKind::Drag);
+                    return true;
+                }
+            }
+        }
         if let Some(capture) = self.pdf_pointer_down(point, middle) {
             return capture;
         }
@@ -211,7 +233,10 @@ impl Window {
         self.pressed.is_some() || self.drag.is_some()
     }
 
-    fn pointer_move(&mut self, point: [f32; 2]) {
+    pub(super) fn pointer_move(&mut self, point: [f32; 2]) {
+        if self.ink_pointer_move(point) {
+            return;
+        }
         if self.pdf_pointer_move(point) {
             return;
         }
@@ -302,6 +327,30 @@ impl Window {
             _ => {}
         }
     }
+}
+
+/// Crosshair over a page while a drawing tool is active, hand for the hand tool.
+fn ink_cursor(hwnd: HWND) -> bool {
+    let mut p = POINT::default();
+    // SAFETY: cursor / client position query; only system cursors are loaded.
+    unsafe {
+        if GetCursorPos(&mut p).is_err() || !ScreenToClient(hwnd, &mut p).as_bool() {
+            return false;
+        }
+        let cursor = window(hwnd, |view| {
+            let point = [
+                p.x as f32 * 96. / view.gfx.dpi(),
+                p.y as f32 * 96. / view.gfx.dpi(),
+            ];
+            view.ink_cursor(point)
+        })
+        .flatten();
+        if let Some(cursor) = cursor.and_then(|cursor| LoadCursorW(None, cursor).ok()) {
+            SetCursor(cursor);
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn window<R>(hwnd: HWND, f: impl FnOnce(&mut Window) -> R) -> Option<R> {
@@ -452,6 +501,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_COMMAND if wp.0 == usize::from(pdf_reader::CANCEL_EDIT) => {
             pdf_reader::finish_edit(hwnd, HWND(lp.0 as *mut _), false);
         }
+        WM_COMMAND
+            if [ink::CMD_LABEL, ink::CMD_PRESETS, ink::CMD_COLOR]
+                .iter()
+                .any(|cmd| wp.0 == usize::from(*cmd)) =>
+        {
+            ink::command(hwnd, wp.0 as u16, HWND(lp.0 as *mut _));
+        }
+        ink::WM_INK_READY => {
+            window(hwnd, Window::ink_ready);
+        }
         WM_PREVIEW_MEDIA => {
             window(hwnd, |window| {
                 window.media_worker.acknowledge();
@@ -509,7 +568,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return default_proc(hwnd, msg, wp, lp);
         }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
-            if msg == WM_LBUTTONDOWN && pdf_reader::try_start_edit(hwnd, point(hwnd, lp, false)) {
+            if msg == WM_LBUTTONDOWN
+                && (ink::try_start_label_edit(hwnd, point(hwnd, lp, false))
+                    || pdf_reader::try_start_edit(hwnd, point(hwnd, lp, false)))
+            {
                 return LRESULT(0);
             }
             if window(hwnd, |window| {
@@ -525,6 +587,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONUP | WM_MBUTTONUP => {
             let button = window(hwnd, |window| {
                 window.pointer_move(point(hwnd, lp, false));
+                if window.ink_pointer_up(point(hwnd, lp, false)) {
+                    window.pressed = None;
+                }
                 window.drag = None;
                 invalidate(hwnd);
                 window
@@ -539,6 +604,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     let _ = ReleaseCapture();
                 }
             }
+            with_app(|app| app.quick_look_ink_save());
             match button {
                 Some(paint::Button::Close) => close(),
                 Some(paint::Button::Previous | paint::Button::Next) => {
@@ -560,6 +626,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
             window(hwnd, |window| {
+                window.ink_cancel();
                 window.drag = None;
                 window.pressed = None;
                 invalidate(hwnd);
@@ -578,7 +645,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
         }
         WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => {
-            if pdf_reader::set_cursor(hwnd) {
+            if ink_cursor(hwnd) || pdf_reader::set_cursor(hwnd) {
                 return LRESULT(1);
             }
             return default_proc(hwnd, msg, wp, lp);

@@ -137,6 +137,13 @@ impl Mapping {
         })
     }
 
+    /// The whole mapping (input sections are written by the parent before transfer).
+    pub fn input(&self) -> &[u8] {
+        // SAFETY: the view is mapped for exactly len bytes and outlives the borrow;
+        // the parent finished writing before it transferred the handle.
+        unsafe { std::slice::from_raw_parts(self.address.Value.cast::<u8>(), self.len) }
+    }
+
     pub fn output(&mut self, range: Range<usize>) -> Option<&mut [u8]> {
         if !self.writable || range.start > range.end || range.end > self.len {
             return None;

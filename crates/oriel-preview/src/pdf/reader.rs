@@ -274,15 +274,6 @@ pub fn copy_chars(chars: &[TextChar]) -> String {
     out
 }
 
-/// PDFium reports points from the bottom edge. Reader coordinates start at the top.
-pub fn top_down(chars: &mut [TextChar], height: f32) {
-    for ch in chars {
-        if let Some([left, bottom, right, top]) = ch.bounds {
-            ch.bounds = Some([left, height - top, right, height - bottom]);
-        }
-    }
-}
-
 pub fn near_first(range: Range<usize>, current: usize) -> Vec<usize> {
     let mut pages: Vec<_> = range.collect();
     pages.sort_by_key(|page| page.abs_diff(current));

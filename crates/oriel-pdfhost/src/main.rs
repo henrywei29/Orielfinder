@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod export;
 mod transport;
 mod unicode;
 
@@ -23,6 +24,7 @@ struct Document<'a> {
 struct Session<'a> {
     documents: HashMap<u64, Document<'a>>,
     pixels: Option<(Mapping, u32)>,
+    exports: export::Exports<'a>,
 }
 
 impl<'a> Session<'a> {
@@ -127,6 +129,8 @@ impl<'a> Session<'a> {
                 let doc = self.documents.get_mut(&doc_id).ok_or(ErrorCode::Internal)?;
                 let index = page.try_into().map_err(|_| ErrorCode::Internal)?;
                 let page = doc.pdf.pages().get(index).map_err(|_| ErrorCode::Corrupt)?;
+                // v2: boxes in displayed-page points (crop box and /Rotate applied).
+                let frame = export::page_frame(&page).ok_or(ErrorCode::Corrupt)?;
                 let text = page.text().map_err(|_| ErrorCode::Internal)?;
                 let chars = text.chars();
                 let count = chars.len();
@@ -163,6 +167,10 @@ impl<'a> Session<'a> {
                             })
                             .filter(|[l, b, r, t]| {
                                 [l, b, r, t].into_iter().all(|v| v.is_finite()) && l <= r && b <= t
+                            })
+                            .map(|bounds| frame.char_box(bounds))
+                            .filter(|[l, t, r, b]| {
+                                [l, t, r, b].into_iter().all(|v| v.is_finite()) && l <= r && t <= b
                             });
                         TextChar {
                             unicode,
@@ -176,6 +184,64 @@ impl<'a> Session<'a> {
             }
             Close { doc_id } => {
                 self.documents.remove(&doc_id);
+                Ok(Ack)
+            }
+            ExportOpen {
+                export_id,
+                section,
+                section_len,
+                rebuild,
+            } => self
+                .exports
+                .open(library, export_id, section, section_len, rebuild)
+                .map(|pages| Opened { pages }),
+            ExportImage {
+                export_id,
+                section,
+                size,
+                page,
+            } => self
+                .exports
+                .image(library, export_id, section, size, page)
+                .map(|pages| Opened { pages }),
+            ExportAnnotate {
+                export_id,
+                page,
+                section,
+                len,
+            } => self
+                .exports
+                .annotate(export_id, page, section, len)
+                .map(|()| Ack),
+            ExportRender {
+                export_id,
+                page,
+                size,
+                section,
+            } => self
+                .exports
+                .render(export_id, page, size, section)
+                .map(|()| Ack),
+            ExportReplace {
+                export_id,
+                page,
+                size,
+                section,
+            } => self
+                .exports
+                .replace(export_id, page, size, section)
+                .map(|()| Ack),
+            ExportFlatten { export_id, page } => {
+                self.exports.flatten(export_id, page).map(|()| Ack)
+            }
+            ExportSave { export_id } => self.exports.save(export_id).map(|len| ExportSaved { len }),
+            ExportRead {
+                export_id,
+                section,
+                len,
+            } => self.exports.read(export_id, section, len).map(|()| Ack),
+            ExportClose { export_id } => {
+                self.exports.close(export_id);
                 Ok(Ack)
             }
             UnknownRequest(_) | Crash | Hang => Err(ErrorCode::Unsupported),

@@ -128,7 +128,7 @@ impl Window {
             Toast::PathCopied => texts[3],
             Toast::CopyFailed => texts[4],
         };
-        self.toast = Some(text);
+        self.toast = Some(text.into());
         self.chrome = None;
         // SAFETY: a plain window timer on this UI thread's own HWND.
         unsafe {

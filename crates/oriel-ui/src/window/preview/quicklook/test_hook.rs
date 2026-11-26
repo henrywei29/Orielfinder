@@ -44,6 +44,7 @@ impl App {
             window.wait = !window.closing
                 && (window.busy
                     || window.paint_at.is_some()
+                    || window.ink_waiting()
                     || window
                         .state
                         .pdf
@@ -55,6 +56,17 @@ impl App {
 
     pub(in crate::window) fn test_quick_look_step(&mut self, step: &str) {
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
+        if verb.starts_with("ink-") {
+            let save = self
+                .win
+                .quick_look
+                .as_mut()
+                .is_some_and(|window| window.test_ink_step(verb, arg));
+            if save {
+                self.quick_look_ink_save();
+            }
+            return;
+        }
         if verb.starts_with("pdf-") {
             if let Some(window) = &mut self.win.quick_look {
                 window.test_pdf_step(verb, arg);
@@ -219,7 +231,10 @@ impl App {
             ),
             ("dark", window.theme.dark.to_string()),
             ("gpu", window.gfx.is_gpu().to_string()),
-            ("toast", window.toast.unwrap_or_default().to_owned()),
+            (
+                "toast",
+                window.toast.as_deref().unwrap_or_default().to_owned(),
+            ),
             ("saving", window.saving.is_some().to_string()),
             (
                 "actions",

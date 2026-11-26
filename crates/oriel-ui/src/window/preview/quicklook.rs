@@ -8,6 +8,7 @@ use oriel_preview::{
 };
 
 mod actions;
+mod ink;
 mod native;
 mod paint;
 mod pdf_reader;
@@ -118,9 +119,10 @@ pub(in crate::window) struct Window {
     pressed: Option<paint::Button>,
     drag: Option<native::Drag>,
     pdf_edit: Option<edit::EditHost>,
+    ink: ink::Ink,
     play_pending: bool,
     recovering: bool,
-    toast: Option<&'static str>,
+    toast: Option<std::borrow::Cow<'static, str>>,
     saving: Option<actions::Saving>,
     /// Delete in flight: keep showing the old item while nothing is selected.
     hold_until: Option<Instant>,
@@ -261,6 +263,9 @@ impl App {
         else {
             return;
         };
+        if key == Key::Escape && window.ink_cancel() {
+            return;
+        }
         let action = rules::key_action(key, window.kind());
         if window.pdf_key(key) {
             return;
@@ -329,7 +334,10 @@ fn close_now(destroy: bool) {
     {
         let started = Instant::now();
         window.retire();
-        if let Some(edit) = window.pdf_edit.take() {
+        for edit in [window.pdf_edit.take(), window.ink.label_edit.take()]
+            .into_iter()
+            .flatten()
+        {
             // SAFETY: the EDIT belongs to this window and no App borrow is held.
             unsafe {
                 let _ = DestroyWindow(edit.hwnd);
@@ -400,6 +408,7 @@ impl Window {
 
     fn retire(&mut self) {
         self.cancel_pdf_edit();
+        self.ink.retire(&self.gfx);
         self.state.stop_media(&self.gfx);
         if let Some(result) = &self.state.result {
             if let Some(icon) = &result.icon {

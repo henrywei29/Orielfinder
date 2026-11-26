@@ -377,9 +377,14 @@ impl Window {
                     (act, glyph)
                 })
                 .collect(),
-            toast: self
-                .toast
-                .and_then(|text| shape(text, TOAST_WIDTH, 36.0, TextStyle::Name, 13.0, true)),
+            toast: self.toast.as_deref().and_then(|text| {
+                let width = if text.chars().count() > 24 {
+                    (inner - 16.0).clamp(TOAST_WIDTH, 760.0)
+                } else {
+                    TOAST_WIDTH
+                };
+                shape(text, width, 36.0, TextStyle::Name, 13.0, true)
+            }),
             folder_details: shape(&details, inner, 24.0, TextStyle::Secondary, 14.0, true),
             folder_type: values
                 .and_then(|v| shape(&v[0], inner, 22.0, TextStyle::Secondary, 13.0, true)),
@@ -416,6 +421,7 @@ impl Window {
         if let Some(view) = &mut self.state.image_view {
             view.set_viewport(rect);
         }
+        self.ink_prepare();
         if let Some(result) = &self.state.result {
             match &result.payload {
                 Payload::Markdown(markdown) => self.document.prepare_markdown(
@@ -479,7 +485,9 @@ impl Window {
                 .map(|(_, layout)| (layout, self.button_rect(Button::Action(act)))),
             _ => None,
         };
-        let visuals = Visuals {
+        let image_ink = self.ink_available() && self.state.pdf.is_none();
+        let mut visuals = Visuals {
+            image_ink,
             chrome,
             buttons,
             rect,
@@ -498,6 +506,7 @@ impl Window {
             nav: self.selection.siblings.show_buttons(),
             tip,
             card_top: self.card_top(),
+            ink: &mut self.ink,
         };
         let mut content_drawn = false;
         match self.gfx.draw(
@@ -541,6 +550,8 @@ impl Window {
 }
 
 struct Visuals<'a> {
+    ink: &'a mut ink::Ink,
+    image_ink: bool,
     chrome: &'a Chrome,
     buttons: Vec<(Button, [f32; 4], bool)>,
     rect: [f32; 4],
@@ -568,7 +579,7 @@ fn label(frame: &Frame<'_>, layout: &Option<TextLayout>, rect: [f32; 4], color: 
 }
 
 impl Visuals<'_> {
-    fn draw(&self, frame: &Frame<'_>) -> bool {
+    fn draw(&mut self, frame: &Frame<'_>) -> bool {
         let [w, h] = [self.width, self.height];
         let p = self.palette;
         let px = 1.0 / frame.dpi_scale();
@@ -621,6 +632,9 @@ impl Visuals<'_> {
             }
             self.button(frame, button, rect, enabled);
         }
+        if !self.info {
+            self.ink.draw_panel(frame, self.palette, self.image_ink);
+        }
         if let Some((tip, [l, t, _, _])) = self.tip {
             let width = tip.width() + 16.0;
             let left = l.min(w - width - 4.0).max(4.0);
@@ -632,15 +646,16 @@ impl Visuals<'_> {
         if let Some(toast) = &self.chrome.toast {
             let [l, _, r, b] = self.rect;
             let x = (l + r) * 0.5;
-            let width = (toast.width() + 32.0).min(TOAST_WIDTH);
+            let box_width = toast.max_width();
+            let width = (toast.width() + 32.0).min(box_width + 32.0);
             let rect = [x - width * 0.5, b - 52.0, x + width * 0.5, b - 16.0];
             frame.rounded_fill_alpha(rect, 8.0, p.ink, 0.88);
             frame.text_layout(
                 toast,
                 [
-                    x - TOAST_WIDTH * 0.5,
+                    x - box_width * 0.5,
                     rect[1] + 8.0,
-                    x + TOAST_WIDTH * 0.5,
+                    x + box_width * 0.5,
                     rect[3],
                 ],
                 p.background,
@@ -650,7 +665,7 @@ impl Visuals<'_> {
         drawn
     }
 
-    fn info_card(&self, frame: &Frame<'_>) -> bool {
+    fn info_card(&mut self, frame: &Frame<'_>) -> bool {
         let [l, _, r, _] = self.rect;
         let x = (l + r) * 0.5;
         let y = self.card_top;
@@ -696,9 +711,14 @@ impl Visuals<'_> {
         icon_drawn
     }
 
-    fn content(&self, frame: &Frame<'_>) -> bool {
+    fn content(&mut self, frame: &Frame<'_>) -> bool {
         let p = self.palette;
         if let Some(reader) = &self.state.pdf {
+            let ink = &mut *self.ink;
+            let mut overlay = |frame: &Frame<'_>, page: usize, pos: [f32; 4]| {
+                let base = reader.page_bitmap(page).map(|bitmap| &bitmap.pixels);
+                ink.draw_page(frame, page as u32, pos, 0, base);
+            };
             return reader.draw(
                 frame,
                 pdf::Palette {
@@ -708,6 +728,7 @@ impl Visuals<'_> {
                     ink: p.ink,
                     accent: p.link,
                 },
+                Some(&mut overlay),
             );
         }
         let [l, t, r, b] = self.rect;
@@ -721,12 +742,22 @@ impl Visuals<'_> {
             Some(Payload::Image(image)) => {
                 let view = self.state.image_view.as_ref().unwrap();
                 let bitmap = &image.bitmap;
-                frame.bitmap_quarter_turn(
+                let drawn = frame.bitmap_quarter_turn(
                     view.dest(),
                     [bitmap.width, bitmap.height, bitmap.stride],
                     &bitmap.pixels,
                     self.rotation.quarter_turns(),
-                )
+                );
+                if self.image_ink {
+                    self.ink.draw_page(
+                        frame,
+                        0,
+                        view.dest(),
+                        self.rotation.quarter_turns(),
+                        Some(&bitmap.pixels),
+                    );
+                }
+                drawn
             }
             Some(Payload::Markdown(_) | Payload::Csv(..)) => {
                 self.document.draw(frame, self.rect, p);

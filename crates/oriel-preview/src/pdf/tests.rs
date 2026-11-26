@@ -44,11 +44,6 @@ fn reader_selection_preserves_cjk_and_infers_line_breaks() {
     assert_eq!(caret(&chars, [17., 5.]), Some(2));
     assert_eq!(caret(&chars, [4., 17.]), Some(2));
     assert_eq!(copy_chars(&chars), "中文\n字");
-    let mut from_pdfium = chars.clone();
-    top_down(&mut from_pdfium, 100.);
-    assert_eq!(from_pdfium[0].bounds, Some([0., 90., 10., 100.]));
-    top_down(&mut from_pdfium, 100.);
-    assert_eq!(from_pdfium, chars);
     let range = Selection::new(Caret { page: 2, index: 1 }, Caret { page: 0, index: 2 });
     assert_eq!(range.on_page(0, 3), 2..3);
     assert_eq!(range.on_page(1, 3), 0..3);
@@ -219,6 +214,50 @@ fn framed_messages_and_unknown_requests_are_forward_compatible() {
         },
         Message::Ack,
         Message::Error(ErrorCode::Unsupported),
+        Message::ExportOpen {
+            export_id: 9,
+            section: 12,
+            section_len: MAX_PDF_BYTES,
+            rebuild: true,
+        },
+        Message::ExportImage {
+            export_id: 9,
+            section: 12,
+            size: [8000, 8000],
+            page: [6000., 6000.],
+        },
+        Message::ExportAnnotate {
+            export_id: 9,
+            page: 3,
+            section: 12,
+            len: 77,
+        },
+        Message::ExportRender {
+            export_id: 9,
+            page: 3,
+            size: [1190, 1684],
+            section: 12,
+        },
+        Message::ExportReplace {
+            export_id: 9,
+            page: 3,
+            size: [1190, 1684],
+            section: 12,
+        },
+        Message::ExportFlatten {
+            export_id: 9,
+            page: 0,
+        },
+        Message::ExportSave { export_id: 9 },
+        Message::ExportRead {
+            export_id: 9,
+            section: 12,
+            len: 4096,
+        },
+        Message::ExportClose { export_id: 9 },
+        Message::ExportSaved {
+            len: MAX_EXPORT_BYTES,
+        },
     ];
     for message in messages {
         assert_eq!(
@@ -229,14 +268,14 @@ fn framed_messages_and_unknown_requests_are_forward_compatible() {
             }
         );
     }
-    let mut bytes = packed(Message::UnknownRequest(12));
+    let mut bytes = packed(Message::UnknownRequest(0x100));
     bytes[0..4].copy_from_slice(&20u32.to_le_bytes());
     bytes.extend([4, 3, 2, 1]);
     bytes.extend(packed(Message::Close { doc_id: 8 }));
     let mut stream = bytes.as_slice();
     assert!(matches!(
         Frame::read_from(&mut stream).unwrap().message,
-        Message::UnknownRequest(12)
+        Message::UnknownRequest(0x100)
     ));
     assert!(matches!(
         Frame::read_from(&mut stream).unwrap().message,
@@ -247,13 +286,13 @@ fn framed_messages_and_unknown_requests_are_forward_compatible() {
 
 #[test]
 fn rejects_bad_headers_lengths_and_payloads() {
-    for (offset, value) in [(4, b'X'), (8, 2), (9, 1), (11, 0xff)] {
+    for (offset, value) in [(4, b'X'), (8, 9), (9, 1), (11, 0xff)] {
         let mut bytes = packed(Message::Quit);
         bytes[offset] = value;
         assert!(Frame::read_from(bytes.as_slice()).is_err());
     }
     for claimed in [0, 15, 1024 * 1024 + 1, 8 * 1024 * 1024 + 1] {
-        let mut bytes = packed(Message::UnknownRequest(8));
+        let mut bytes = packed(Message::UnknownRequest(0x7000));
         bytes[0..4].copy_from_slice(&u32::to_le_bytes(claimed));
         assert_eq!(
             Frame::read_from(bytes.as_slice()).unwrap_err().kind(),

@@ -2,18 +2,23 @@
 //! owning HWND; document handles and graphics resources never cross UI owners.
 use super::{panel::inside, worker::Request, *};
 use crate::strings::Strings;
-use oriel_preview::pdf::{self as core, Caret, Layout, Selection, TextChar, ThumbnailLru};
+use oriel_preview::{
+    annotate::masks::{self, Mask},
+    pdf::{self as core, Caret, Layout, Selection, TextChar, ThumbnailLru},
+};
 use oriel_render::{Frame, TextLayout, TextStyle};
 use oriel_shell::{
     pdf::{
-        snapshot, DocHandle, ErrorCode, Event, Output, Owner, PdfError, PdfHost, Rotation, Source,
-        Ticket,
+        snapshot, DocHandle, ErrorCode, Event, Output, Owner, PdfError, PdfHost, PendingExport,
+        Rotation, Source, Ticket,
     },
     IconBitmap,
 };
 use std::{cell::Cell, collections::HashMap, result::Result, sync::mpsc};
 
 pub(in crate::window) const WM_PDF_READY: u32 = WM_APP + 66;
+/// Paints annotations over one drawn page (page index, page rect in DIP).
+pub(super) type PageOverlay<'a> = dyn FnMut(&Frame<'_>, usize, [f32; 4]) + 'a;
 const THUMB_WIDTH: f32 = 104.;
 const SIDEBAR_WIDTH: f32 = 150.;
 const SIDEBAR_TITLE: f32 = 28.;
@@ -321,7 +326,10 @@ pub(super) struct Reader {
     thumbs: HashMap<usize, Image>,
     thumb_lru: ThumbnailLru,
     thumb_render: Option<Render>,
+    /// Selectable text: `raw_text` minus characters under masks (M6.8).
     text: HashMap<usize, Vec<TextChar>>,
+    raw_text: HashMap<usize, Vec<TextChar>>,
+    masks: HashMap<usize, Vec<Mask>>,
     text_request: Option<(usize, Ticket)>,
     select_when_ready: Option<(usize, usize, Option<usize>)>,
     drag_when_ready: Option<(Caret, [f32; 2])>,
@@ -383,6 +391,8 @@ impl Reader {
             thumb_lru: ThumbnailLru::default(),
             thumb_render: None,
             text: HashMap::new(),
+            raw_text: HashMap::new(),
+            masks: HashMap::new(),
             text_request: None,
             select_when_ready: None,
             drag_when_ready: None,
@@ -801,21 +811,104 @@ impl Reader {
             Err(_) if thumb => {
                 self.thumb_render = None;
             }
-            Ok(Output::Text { page, mut chars }) if text => {
+            Ok(Output::Text { page, chars }) if text => {
                 self.text_request = None;
-                core::top_down(&mut chars, self.layout.sizes()[page as usize][1]);
-                self.text.insert(page as usize, chars);
+                // Wire v2: boxes are already displayed-page points from the top-left.
+                self.raw_text.insert(page as usize, chars);
+                self.apply_masks(page as usize);
                 self.resolve_selection();
             }
             Err(_) if text => {
                 if let Some((page, _)) = self.text_request.take() {
-                    self.text.insert(page, Vec::new());
+                    self.raw_text.insert(page, Vec::new());
+                    self.apply_masks(page);
                     self.resolve_selection();
                 }
             }
             _ => return false,
         }
         true
+    }
+
+    /// Masks of one page (fractions); hidden characters keep their index but lose
+    /// their text and box, so they can be neither hit, selected nor copied.
+    pub(super) fn set_masks(&mut self, page: usize, masks: Vec<Mask>) {
+        if masks.is_empty() {
+            self.masks.remove(&page);
+        } else {
+            self.masks.insert(page, masks);
+        }
+        self.apply_masks(page);
+    }
+
+    fn apply_masks(&mut self, page: usize) {
+        let Some(raw) = self.raw_text.get(&page) else {
+            return;
+        };
+        let size = self.layout.sizes().get(page).copied().unwrap_or([1.; 2]);
+        let mut chars = raw.clone();
+        if let Some(page_masks) = self.masks.get(&page) {
+            for ch in &mut chars {
+                let hidden = ch.bounds.is_some_and(|[l, t, r, b]| {
+                    masks::hidden(
+                        page_masks,
+                        [l / size[0], t / size[1], r / size[0], b / size[1]],
+                    )
+                });
+                if hidden {
+                    ch.unicode = None;
+                    ch.bounds = None;
+                }
+            }
+        }
+        self.text.insert(page, chars);
+    }
+
+    /// Displayed page size in points.
+    pub(super) fn page_size(&self, page: usize) -> Option<[f32; 2]> {
+        self.layout.sizes().get(page).copied()
+    }
+
+    /// Visible page rectangles (DIP) of the main view.
+    pub(super) fn page_rects(&self) -> Vec<(usize, [f32; 4])> {
+        self.layout
+            .visible()
+            .map(|page| (page, translate(self.body, self.layout.rect(page))))
+            .collect()
+    }
+
+    /// Page under a point and the point as page fractions (unclamped during drags).
+    pub(super) fn page_fraction(
+        &self,
+        point: [f32; 2],
+        page: Option<usize>,
+    ) -> Option<(usize, [f32; 2])> {
+        let local = relative(self.body, point);
+        let page = match page {
+            Some(page) => page,
+            None => {
+                if !self.contains(point) {
+                    return None;
+                }
+                self.layout.page_at(local)?
+            }
+        };
+        let [l, t, r, b] = translate(self.body, self.layout.rect(page));
+        Some((page, [(point[0] - l) / (r - l), (point[1] - t) / (b - t)]))
+    }
+
+    pub(super) fn body(&self) -> [f32; 4] {
+        self.body
+    }
+
+    /// The current main bitmap of a page (exact for the current zoom).
+    pub(super) fn page_bitmap(&self, page: usize) -> Option<&IconBitmap> {
+        self.images.get(&page).map(|image| &image.bitmap)
+    }
+
+    pub(super) fn begin_export(&self, rebuild: bool) -> Result<PendingExport, PdfError> {
+        let session = self.session.as_ref().ok_or(PdfError::HostUnavailable)?;
+        session.host.begin_export(session.doc(), rebuild)
     }
 
     pub(super) fn jump(&mut self, page: usize) {
@@ -1035,6 +1128,13 @@ impl Reader {
         }
     }
 
+    pub(super) fn clear_selection(&mut self) {
+        self.selection = None;
+        self.select_when_ready = None;
+        self.drag_when_ready = None;
+        self.copy_pending = false;
+    }
+
     pub(super) fn select(&mut self, page: usize, from: usize, to: Option<usize>) {
         if page >= self.pages() {
             return;
@@ -1113,7 +1213,13 @@ impl Reader {
         }
     }
 
-    pub(super) fn draw(&self, frame: &Frame<'_>, palette: Palette) -> bool {
+    /// `overlay` paints annotations on each drawn page (Quick Look ink).
+    pub(super) fn draw(
+        &self,
+        frame: &Frame<'_>,
+        palette: Palette,
+        mut overlay: Option<&mut PageOverlay<'_>>,
+    ) -> bool {
         self.drawn.set(None);
         let mut drew = false;
         frame.fill(self.rect, palette.surround);
@@ -1121,10 +1227,10 @@ impl Reader {
         let current = self.page();
         let mut pages = self.layout.visible();
         if pages.contains(&current) {
-            drew |= self.draw_page(frame, palette, current);
+            drew |= self.draw_page(frame, palette, current, &mut overlay);
         }
         for page in pages.by_ref().filter(|page| *page != current) {
-            drew |= self.draw_page(frame, palette, page);
+            drew |= self.draw_page(frame, palette, page, &mut overlay);
         }
         if let Some(status) = &self.status {
             frame.rounded_fill(status.rect, 5., palette.chrome);
@@ -1179,7 +1285,13 @@ impl Reader {
         drew || self.error.is_some()
     }
 
-    fn draw_page(&self, frame: &Frame<'_>, palette: Palette, page: usize) -> bool {
+    fn draw_page(
+        &self,
+        frame: &Frame<'_>,
+        palette: Palette,
+        page: usize,
+        overlay: &mut Option<&mut PageOverlay<'_>>,
+    ) -> bool {
         let current = self.page();
         let pos = translate(self.body, self.layout.rect(page));
         page_frame(frame, pos, palette.border);
@@ -1198,6 +1310,9 @@ impl Reader {
             if let Some(image) = self.old.get(&page) {
                 presented = draw_bitmap(frame, pos, image);
             }
+        }
+        if let Some(overlay) = overlay {
+            overlay(frame, page, pos);
         }
         if let (Some(selection), Some(chars)) = (self.selection, self.text.get(&page)) {
             let zoom = self.layout.zoom();

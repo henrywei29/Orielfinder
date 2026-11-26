@@ -1,5 +1,6 @@
 //! One UI string table (English + Simplified Chinese); callers choose the user UI
 //! language once at window creation. Full localization is M9.
+mod ink;
 mod menu;
 mod office;
 mod ops;

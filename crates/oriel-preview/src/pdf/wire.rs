@@ -1,12 +1,20 @@
-//! Wire v1: u32 body length, then "OPDF", u16 version, u16 opcode, u64
+//! Wire v2: u32 body length, then "OPDF", u16 version, u16 opcode, u64
 //! request ID and the opcode payload. All integers and IEEE f32s are LE.
 //! The high opcode bit denotes a reply. Unknown request opcodes can be
 //! answered with Unsupported after consuming the bounded frame.
-use super::{pixel_bytes, slot_range, valid_page_size, Rotation, MAX_PAGES, MAX_PDF_BYTES};
+//!
+//! v2 (M6.8): `TextReply` boxes are displayed-page points from the top-left corner
+//! (crop box and `/Rotate` applied by the host) instead of raw user space; export
+//! opcodes 8–16 (`Export*`) and the `ExportSaved` reply were added.
+use super::{
+    image_bytes, pixel_bytes, slot_range, valid_page_size, Rotation, MAX_EXPORT_BYTES, MAX_PAGES,
+    MAX_PDF_BYTES,
+};
+use crate::annotate::vector::MAX_BYTES as MAX_VECTOR_BYTES;
 use std::io::{self, Read, Write};
 
 const MAGIC: [u8; 4] = *b"OPDF";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const HEADER: usize = 16;
 const MAX_FRAME: usize = 1024 * 1024;
 const MAX_TEXT_FRAME: usize = 8 * MAX_FRAME;
@@ -27,7 +35,8 @@ pub enum ErrorCode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextChar {
     pub unicode: Option<char>,
-    /// Left, bottom, right, top in unrotated PDF page points.
+    /// Left, top, right, bottom in displayed-page points from the top-left corner
+    /// (wire v2: crop box and page rotation applied by the host).
     pub bounds: Option<[f32; 4]>,
     pub generated: bool,
     pub unicode_error: bool,
@@ -61,6 +70,60 @@ pub enum Message {
     Quit,
     Crash,
     Hang,
+    /// Loads a private copy of the PDF in the section. `rebuild` = new document with
+    /// the pages imported (metadata / attachments dropped; required for `ExportReplace`).
+    ExportOpen {
+        export_id: u64,
+        section: u64,
+        section_len: u32,
+        rebuild: bool,
+    },
+    /// New one-page document showing a straight-alpha BGRA image (`size` px) on a
+    /// page of `page` points.
+    ExportImage {
+        export_id: u64,
+        section: u64,
+        size: [u32; 2],
+        page: [f32; 2],
+    },
+    /// Adds `annotate::vector` items (section bytes) as page objects.
+    ExportAnnotate {
+        export_id: u64,
+        page: u32,
+        section: u64,
+        len: u32,
+    },
+    /// Renders a page of the export document into a writable BGRA section.
+    ExportRender {
+        export_id: u64,
+        page: u32,
+        size: [u32; 2],
+        section: u64,
+    },
+    /// Replaces a page with an image-only page (rebuilt documents only).
+    ExportReplace {
+        export_id: u64,
+        page: u32,
+        size: [u32; 2],
+        section: u64,
+    },
+    ExportFlatten {
+        export_id: u64,
+        page: u32,
+    },
+    /// Serialises the document inside the host; replies `ExportSaved`.
+    ExportSave {
+        export_id: u64,
+    },
+    /// Copies the saved bytes into a writable section of exactly `len` bytes.
+    ExportRead {
+        export_id: u64,
+        section: u64,
+        len: u32,
+    },
+    ExportClose {
+        export_id: u64,
+    },
     UnknownRequest(u16),
     Ready {
         integrity_rid: u32,
@@ -82,6 +145,9 @@ pub enum Message {
     },
     Ack,
     Error(ErrorCode),
+    ExportSaved {
+        len: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -174,7 +240,112 @@ impl Frame {
             Quit => 6,
             Crash => 7,
             Hang => 0x7ffe,
-            UnknownRequest(op @ (0 | 8..=0x7ffd | 0x7fff)) => *op,
+            ExportOpen {
+                export_id,
+                section,
+                section_len,
+                rebuild,
+            } => {
+                if !valid_handle(*section) || !(1..=MAX_PDF_BYTES).contains(section_len) {
+                    return Err(invalid());
+                }
+                payload.extend(export_id.to_le_bytes());
+                payload.extend(section.to_le_bytes());
+                payload.extend(section_len.to_le_bytes());
+                payload.push(u8::from(*rebuild));
+                8
+            }
+            ExportImage {
+                export_id,
+                section,
+                size,
+                page,
+            } => {
+                if !valid_handle(*section)
+                    || image_bytes(*size).is_none()
+                    || !valid_page_size(*page)
+                {
+                    return Err(invalid());
+                }
+                payload.extend(export_id.to_le_bytes());
+                payload.extend(section.to_le_bytes());
+                size.iter().for_each(|v| payload.extend(v.to_le_bytes()));
+                page.iter().for_each(|v| payload.extend(v.to_le_bytes()));
+                9
+            }
+            ExportAnnotate {
+                export_id,
+                page,
+                section,
+                len,
+            } => {
+                if *page >= MAX_PAGES
+                    || !valid_handle(*section)
+                    || !(1..=MAX_VECTOR_BYTES as u32).contains(len)
+                {
+                    return Err(invalid());
+                }
+                payload.extend(export_id.to_le_bytes());
+                payload.extend(page.to_le_bytes());
+                payload.extend(section.to_le_bytes());
+                payload.extend(len.to_le_bytes());
+                10
+            }
+            ExportRender {
+                export_id,
+                page,
+                size,
+                section,
+            }
+            | ExportReplace {
+                export_id,
+                page,
+                size,
+                section,
+            } => {
+                if *page >= MAX_PAGES || pixel_bytes(*size).is_none() || !valid_handle(*section) {
+                    return Err(invalid());
+                }
+                payload.extend(export_id.to_le_bytes());
+                payload.extend(page.to_le_bytes());
+                size.iter().for_each(|v| payload.extend(v.to_le_bytes()));
+                payload.extend(section.to_le_bytes());
+                if matches!(self.message, ExportRender { .. }) {
+                    11
+                } else {
+                    12
+                }
+            }
+            ExportFlatten { export_id, page } => {
+                if *page >= MAX_PAGES {
+                    return Err(invalid());
+                }
+                payload.extend(export_id.to_le_bytes());
+                payload.extend(page.to_le_bytes());
+                13
+            }
+            ExportSave { export_id } => {
+                payload.extend(export_id.to_le_bytes());
+                14
+            }
+            ExportRead {
+                export_id,
+                section,
+                len,
+            } => {
+                if !valid_handle(*section) || !(1..=MAX_EXPORT_BYTES).contains(len) {
+                    return Err(invalid());
+                }
+                payload.extend(export_id.to_le_bytes());
+                payload.extend(section.to_le_bytes());
+                payload.extend(len.to_le_bytes());
+                15
+            }
+            ExportClose { export_id } => {
+                payload.extend(export_id.to_le_bytes());
+                16
+            }
+            UnknownRequest(op @ (0 | 17..=0x7ffd | 0x7fff)) => *op,
             UnknownRequest(_) => return Err(invalid()),
             Ready { integrity_rid } => {
                 payload.extend(integrity_rid.to_le_bytes());
@@ -236,6 +407,13 @@ impl Frame {
             Error(code) => {
                 payload.push(*code as u8);
                 0x8007
+            }
+            ExportSaved { len } => {
+                if !(1..=MAX_EXPORT_BYTES).contains(len) {
+                    return Err(invalid());
+                }
+                payload.extend(len.to_le_bytes());
+                0x8009
             }
         };
         let len = HEADER + payload.len();
@@ -335,7 +513,112 @@ impl Frame {
             6 => Quit,
             7 => Crash,
             0x7ffe => Hang,
-            0 | 8..=0x7fff => {
+            8 => {
+                let export_id = u64::from_le_bytes(take(&mut p)?);
+                let section = u64::from_le_bytes(take(&mut p)?);
+                let section_len = take_u32(&mut p)?;
+                let [rebuild] = take(&mut p)?;
+                if !valid_handle(section)
+                    || !(1..=MAX_PDF_BYTES).contains(&section_len)
+                    || rebuild > 1
+                {
+                    return Err(invalid());
+                }
+                ExportOpen {
+                    export_id,
+                    section,
+                    section_len,
+                    rebuild: rebuild == 1,
+                }
+            }
+            9 => {
+                let export_id = u64::from_le_bytes(take(&mut p)?);
+                let section = u64::from_le_bytes(take(&mut p)?);
+                let size = [take_u32(&mut p)?, take_u32(&mut p)?];
+                let page = [
+                    f32::from_le_bytes(take(&mut p)?),
+                    f32::from_le_bytes(take(&mut p)?),
+                ];
+                if !valid_handle(section) || image_bytes(size).is_none() || !valid_page_size(page) {
+                    return Err(invalid());
+                }
+                ExportImage {
+                    export_id,
+                    section,
+                    size,
+                    page,
+                }
+            }
+            10 => {
+                let export_id = u64::from_le_bytes(take(&mut p)?);
+                let page = take_u32(&mut p)?;
+                let section = u64::from_le_bytes(take(&mut p)?);
+                let len = take_u32(&mut p)?;
+                if page >= MAX_PAGES
+                    || !valid_handle(section)
+                    || !(1..=MAX_VECTOR_BYTES as u32).contains(&len)
+                {
+                    return Err(invalid());
+                }
+                ExportAnnotate {
+                    export_id,
+                    page,
+                    section,
+                    len,
+                }
+            }
+            11 | 12 => {
+                let export_id = u64::from_le_bytes(take(&mut p)?);
+                let page = take_u32(&mut p)?;
+                let size = [take_u32(&mut p)?, take_u32(&mut p)?];
+                let section = u64::from_le_bytes(take(&mut p)?);
+                if page >= MAX_PAGES || pixel_bytes(size).is_none() || !valid_handle(section) {
+                    return Err(invalid());
+                }
+                if op == 11 {
+                    ExportRender {
+                        export_id,
+                        page,
+                        size,
+                        section,
+                    }
+                } else {
+                    ExportReplace {
+                        export_id,
+                        page,
+                        size,
+                        section,
+                    }
+                }
+            }
+            13 => {
+                let export_id = u64::from_le_bytes(take(&mut p)?);
+                let page = take_u32(&mut p)?;
+                if page >= MAX_PAGES {
+                    return Err(invalid());
+                }
+                ExportFlatten { export_id, page }
+            }
+            14 => ExportSave {
+                export_id: u64::from_le_bytes(take(&mut p)?),
+            },
+            15 => {
+                let export_id = u64::from_le_bytes(take(&mut p)?);
+                let section = u64::from_le_bytes(take(&mut p)?);
+                let len = take_u32(&mut p)?;
+                if !valid_handle(section) || !(1..=MAX_EXPORT_BYTES).contains(&len) {
+                    return Err(invalid());
+                }
+                ExportRead {
+                    export_id,
+                    section,
+                    len,
+                }
+            }
+            16 => ExportClose {
+                export_id: u64::from_le_bytes(take(&mut p)?),
+            },
+            0 | 17..=0x7fff => {
                 p = &[];
                 UnknownRequest(op)
             }
@@ -407,6 +690,13 @@ impl Frame {
                 TextReply { chars }
             }
             0x8006 => Ack,
+            0x8009 => {
+                let len = take_u32(&mut p)?;
+                if !(1..=MAX_EXPORT_BYTES).contains(&len) {
+                    return Err(invalid());
+                }
+                ExportSaved { len }
+            }
             0x8007 => Error(match take::<1>(&mut p)?[0] {
                 1 => ErrorCode::Password,
                 2 => ErrorCode::Corrupt,
@@ -422,6 +712,10 @@ impl Frame {
         }
         Ok(Self { req_id, message })
     }
+}
+
+fn take_u32(slice: &mut &[u8]) -> io::Result<u32> {
+    Ok(u32::from_le_bytes(take(slice)?))
 }
 
 fn take<const N: usize>(slice: &mut &[u8]) -> io::Result<[u8; N]> {

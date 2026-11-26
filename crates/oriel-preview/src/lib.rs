@@ -1,6 +1,7 @@
 //! Pure selection, classification and metadata rules for Preview.
 use std::path::Path;
 
+pub mod annotate;
 pub mod archive;
 pub mod csv;
 pub mod encoding;

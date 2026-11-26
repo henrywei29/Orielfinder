@@ -26,6 +26,11 @@ impl TextLayout {
     pub fn width(&self) -> f32 {
         self.width
     }
+    /// The layout box width (DIP) it was created with.
+    pub fn max_width(&self) -> f32 {
+        // SAFETY: plain getter on a layout owned by this value.
+        unsafe { self.raw.GetMaxWidth() }
+    }
     /// Actual shaped text bounds relative to the layout origin (DIP).
     pub fn bounds(&self) -> [f32; 4] {
         self.bounds

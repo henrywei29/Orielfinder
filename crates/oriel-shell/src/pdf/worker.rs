@@ -1,4 +1,5 @@
 use super::{
+    export::{ExportJob, ExportOp, ExportReply},
     launch::{self, Connection, LOW_RID, MEDIUM_RID},
     section::{Section, View},
     snapshot::{Snapshot, SourceId},
@@ -209,6 +210,7 @@ impl Worker {
                 }
             }
             Command::Close(id) => self.close(id),
+            Command::Export(job) => self.export(*job),
             Command::Cancel => {
                 let ids: Vec<_> = self
                     .documents
@@ -383,6 +385,122 @@ impl Worker {
                 pixels: copy.into(),
             },
         })
+    }
+
+    fn export(&mut self, job: ExportJob) {
+        let ExportJob { id, op, reply } = job;
+        let closing = matches!(op, ExportOp::Close);
+        if closing && self.transport.is_none() {
+            return;
+        }
+        let result = self.export_step(id, op);
+        let result = match result {
+            Ok(reply) => Ok(reply),
+            Err(Failure::Public(error)) => Err(error),
+            Err(Failure::Broken(error)) => Err(self.lost(Some(error), None)),
+        };
+        if let Some(reply) = reply {
+            let _ = reply.send(result);
+        }
+    }
+
+    fn export_step(&mut self, export_id: u64, op: ExportOp) -> Result<ExportReply, Failure> {
+        let public = |e: io::Error| Failure::Public(PdfError::Source(e));
+        if !matches!(op, ExportOp::Close) {
+            self.ensure_host()?;
+        }
+        let rw = (FILE_MAP_READ | FILE_MAP_WRITE).0;
+        let message = match op {
+            ExportOp::Open { doc, rebuild } => {
+                let source = self
+                    .documents
+                    .get(&doc)
+                    .map(|doc| doc.source.section().raw())
+                    .ok_or(Failure::Public(PdfError::HostUnavailable))?;
+                let len = self
+                    .documents
+                    .get(&doc)
+                    .map_or(0, |doc| doc.source.section().len());
+                let section = self.connection()?.duplicate(source, FILE_MAP_READ.0)?;
+                Message::ExportOpen {
+                    export_id,
+                    section,
+                    section_len: len,
+                    rebuild,
+                }
+            }
+            ExportOp::Image { pixels, size, page } => {
+                let section = self.connection()?.duplicate(pixels.raw(), rw)?;
+                Message::ExportImage {
+                    export_id,
+                    section,
+                    size,
+                    page,
+                }
+            }
+            ExportOp::Annotate { page, data } => {
+                let section = self.connection()?.duplicate(data.raw(), FILE_MAP_READ.0)?;
+                Message::ExportAnnotate {
+                    export_id,
+                    page,
+                    section,
+                    len: data.len(),
+                }
+            }
+            ExportOp::Render { page, size } => {
+                let bytes = pixel_bytes(size).ok_or(Failure::Public(PdfError::InvalidSize))?;
+                let output = Section::new(bytes).map_err(public)?;
+                let section = self.connection()?.duplicate(output.raw(), rw)?;
+                match self.exchange(Message::ExportRender {
+                    export_id,
+                    page,
+                    size,
+                    section,
+                })? {
+                    Message::Ack => {}
+                    _ => return Err(unexpected()),
+                }
+                let view = output.map(false).map_err(public)?;
+                let pixels = view.copy(0..bytes as usize).ok_or_else(unexpected)?;
+                return Ok(ExportReply::Bytes(pixels));
+            }
+            ExportOp::Replace { page, size, pixels } => {
+                let section = self.connection()?.duplicate(pixels.raw(), rw)?;
+                Message::ExportReplace {
+                    export_id,
+                    page,
+                    size,
+                    section,
+                }
+            }
+            ExportOp::Flatten { page } => Message::ExportFlatten { export_id, page },
+            ExportOp::Save => {
+                let Message::ExportSaved { len } =
+                    self.exchange(Message::ExportSave { export_id })?
+                else {
+                    return Err(unexpected());
+                };
+                let output = Section::new(len).map_err(public)?;
+                let section = self.connection()?.duplicate(output.raw(), rw)?;
+                match self.exchange(Message::ExportRead {
+                    export_id,
+                    section,
+                    len,
+                })? {
+                    Message::Ack => {}
+                    _ => return Err(unexpected()),
+                }
+                let view = output.map(false).map_err(public)?;
+                let bytes = view.copy(0..len as usize).ok_or_else(unexpected)?;
+                return Ok(ExportReply::Bytes(bytes));
+            }
+            ExportOp::Close => Message::ExportClose { export_id },
+        };
+        match self.exchange(message)? {
+            Message::Opened { pages } => Ok(ExportReply::Opened(pages)),
+            Message::Ack => Ok(ExportReply::Done),
+            _ => Err(unexpected()),
+        }
     }
 
     fn open_section(&mut self, doc_id: u64, section: &Section) -> Result<Vec<[f32; 2]>, Failure> {

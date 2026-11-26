@@ -15,6 +15,13 @@ pub const STALE_AFTER: Duration = Duration::from_secs(600);
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
 pub const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
+/// Export steps (open / annotate / render / replace / save / read one document).
+pub const EXPORT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Exported image pages (`ExportImage`): larger than a render, still bounded.
+pub const MAX_IMAGE_SIDE: u32 = 32_768;
+pub const MAX_IMAGE_PIXELS: u32 = 64_000_000;
+/// Largest saved export the host hands back (`ExportSaved` / `ExportRead`).
+pub const MAX_EXPORT_BYTES: u32 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u16)]
@@ -31,6 +38,15 @@ pub fn pixel_bytes([w, h]: [u32; 2]) -> Option<u32> {
     }
     let pixels = w * h;
     (pixels <= MAX_PIXELS).then_some(pixels * 4)
+}
+
+/// Straight-alpha BGRA bytes of an exported image page.
+pub fn image_bytes([w, h]: [u32; 2]) -> Option<u32> {
+    if !(1..=MAX_IMAGE_SIDE).contains(&w) || !(1..=MAX_IMAGE_SIDE).contains(&h) {
+        return None;
+    }
+    let pixels = u64::from(w) * u64::from(h);
+    (pixels <= u64::from(MAX_IMAGE_PIXELS)).then_some(pixels as u32 * 4)
 }
 
 pub fn slot_range(slot: u8, capacity: u32, bytes: u32) -> Option<Range<usize>> {

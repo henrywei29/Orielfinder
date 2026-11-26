@@ -83,7 +83,7 @@ fn cache_shares_jobs_invalidates_and_evicts_four_idle_lru() {
     assert!(c.request(a.clone()).1);
     assert!(c.start(&a));
     assert_eq!(c.release(&a), Some(Phase::Started));
-    assert_eq!(c.finish(&a, Some(0)), vec![]);
+    assert_eq!(c.finish(&a, Some(0)), Vec::<u32>::new());
     assert_eq!(c.get(&a), Some(&0));
     for i in 1..=5 {
         let k = key(&format!("C:\\{i}.doc"), 1);

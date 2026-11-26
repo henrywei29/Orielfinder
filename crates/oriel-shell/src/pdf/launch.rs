@@ -1,6 +1,8 @@
 use super::section::owned;
 use crate::thumbs::pipe::OwnedHandle;
-use oriel_preview::pdf::{Frame, Message, CONTROL_TIMEOUT, OPEN_TIMEOUT, PAGE_TIMEOUT};
+use oriel_preview::pdf::{
+    Frame, Message, CONTROL_TIMEOUT, EXPORT_TIMEOUT, OPEN_TIMEOUT, PAGE_TIMEOUT,
+};
 use std::{
     io::{self, Read, Write},
     os::windows::ffi::OsStrExt,
@@ -251,6 +253,14 @@ impl Connection {
             + match message {
                 Message::Open { .. } => OPEN_TIMEOUT,
                 Message::Render { .. } | Message::Text { .. } => PAGE_TIMEOUT,
+                Message::ExportOpen { .. }
+                | Message::ExportImage { .. }
+                | Message::ExportAnnotate { .. }
+                | Message::ExportRender { .. }
+                | Message::ExportReplace { .. }
+                | Message::ExportFlatten { .. }
+                | Message::ExportSave { .. }
+                | Message::ExportRead { .. } => EXPORT_TIMEOUT,
                 _ => CONTROL_TIMEOUT,
             };
         Frame { req_id, message }.write_to(&mut *self)?;

@@ -800,7 +800,7 @@ impl State {
         match payload {
             Payload::Pdf(_) => {
                 if let Some(reader) = &self.pdf {
-                    reader.draw(frame, pdf::Palette::panel(self.dark));
+                    reader.draw(frame, pdf::Palette::panel(self.dark), None);
                 }
                 return;
             }

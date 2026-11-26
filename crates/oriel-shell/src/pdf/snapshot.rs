@@ -27,7 +27,8 @@ use windows::Win32::{
     },
     System::Com::{CoCreateGuid, CoTaskMemFree},
     UI::Shell::{
-        FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT, KF_FLAG_DONT_VERIFY,
+        FOLDERID_Documents, FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+        KF_FLAG_DONT_VERIFY,
     },
 };
 
@@ -252,6 +253,21 @@ impl Drop for Staging {
 /// Resolves the cache root on a worker. A scope or a differing/ambiguous known
 /// folder keeps Dev on the supplied LOCALAPPDATA, including smoke environments.
 pub fn cache_root() -> io::Result<PathBuf> {
+    let (local, scratch, isolated) = data_roots()?;
+    Ok(identity::CURRENT.preview_cache_root(&local, scratch.as_deref(), isolated))
+}
+
+/// `marked-files` for annotation exports (same isolation rule as the cache; release and
+/// non-scratch Dev use the user's Documents). Resolve on a worker.
+pub fn marked_files_root() -> io::Result<PathBuf> {
+    let (local, scratch, isolated) = data_roots()?;
+    let documents = known_folder(&FOLDERID_Documents)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| refusal("missing Documents folder"))?;
+    Ok(identity::CURRENT.marked_files_root(&documents, &local, scratch.as_deref(), isolated))
+}
+
+fn data_roots() -> io::Result<(PathBuf, Option<PathBuf>, bool)> {
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -261,24 +277,16 @@ pub fn cache_root() -> io::Result<PathBuf> {
     let isolated = !dev
         || identity::instance_scope().is_some()
         || std::env::args_os().any(|arg| arg == "--dev-localappdata")
-        || known_local_app_data()
+        || known_folder(&FOLDERID_LocalAppData)
             .is_none_or(|known| !known.as_os_str().eq_ignore_ascii_case(local.as_os_str()));
-    Ok(identity::CURRENT.preview_cache_root(
-        &local,
-        (dev && !isolated && scratch.is_dir()).then_some(scratch),
-        isolated,
-    ))
+    let scratch = (dev && !isolated && scratch.is_dir()).then(|| scratch.to_path_buf());
+    Ok((local, scratch, isolated))
 }
 
-fn known_local_app_data() -> Option<PathBuf> {
+fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     // SAFETY: Shell returns a COM-allocated string, released after copying it.
     unsafe {
-        let raw = SHGetKnownFolderPath(
-            &FOLDERID_LocalAppData,
-            KF_FLAG_DEFAULT | KF_FLAG_DONT_VERIFY,
-            None,
-        )
-        .ok()?;
+        let raw = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT | KF_FLAG_DONT_VERIFY, None).ok()?;
         let path = std::ffi::OsString::from_wide(raw.as_wide());
         CoTaskMemFree(Some(raw.0.cast()));
         Some(path.into())
