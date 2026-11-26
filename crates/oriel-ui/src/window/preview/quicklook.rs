@@ -8,6 +8,7 @@ use oriel_preview::{
 };
 
 mod actions;
+mod image_text;
 mod ink;
 mod native;
 mod paint;
@@ -120,6 +121,8 @@ pub(in crate::window) struct Window {
     drag: Option<native::Drag>,
     pdf_edit: Option<edit::EditHost>,
     ink: ink::Ink,
+    /// OCR text layer of the shown image (M6.9).
+    image_text: Option<image_text::ImageText>,
     play_pending: bool,
     recovering: bool,
     toast: Option<std::borrow::Cow<'static, str>>,
@@ -408,6 +411,7 @@ impl Window {
 
     fn retire(&mut self) {
         self.cancel_pdf_edit();
+        self.image_text = None;
         self.ink.retire(&self.gfx);
         self.state.stop_media(&self.gfx);
         if let Some(result) = &self.state.result {
@@ -498,6 +502,9 @@ impl Window {
                     }
                     if let Payload::Image(image) = &result.payload {
                         self.state.image_view = Some(View::new(image.original));
+                        if image.source == payload::ImageSource::Decoded {
+                            self.start_image_text(image.path.clone(), image.original);
+                        }
                     }
                     if matches!(result.payload, Payload::Media(_)) {
                         self.state.player =
@@ -548,7 +555,11 @@ impl Window {
                 self.resolve_pdf_drag();
                 invalidate(self.hwnd);
             }
+            if let Some(notice) = self.state.pdf.as_mut().and_then(|r| r.take_ocr(&self.diag)) {
+                self.ocr_toast(notice);
+            }
         }
+        self.receive_image_text();
     }
 
     fn media_details(&mut self, details: MediaDetails) {

@@ -14,7 +14,7 @@ pub(super) const WM_QUICK_LOOK_SAVED: u32 = WM_APP + 64;
 /// Timers on the Quick Look HWND (its own id space): toast expiry, delete hold.
 pub(super) const TIMER_TOAST: usize = 1;
 pub(super) const TIMER_HOLD: usize = 2;
-const TOAST_MS: u32 = 1200;
+pub(super) const TOAST_MS: u32 = 1200;
 /// After Delete the item is gone before the pane re-selects the next one; keep the
 /// window open (showing the old item) for at most this long while nothing is selected.
 const DELETE_HOLD: Duration = Duration::from_secs(3);

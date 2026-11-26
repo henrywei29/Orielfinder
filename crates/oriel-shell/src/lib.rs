@@ -14,6 +14,7 @@ mod logic;
 pub mod marked;
 mod media;
 mod native;
+pub mod ocr;
 pub use media::MediaProperties;
 pub mod office;
 pub mod pdf;

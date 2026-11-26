@@ -94,6 +94,8 @@ pub(super) struct Chrome {
     icon: Option<TextLayout>,
     glyphs: Vec<(Act, Option<TextLayout>)>,
     toast: Option<TextLayout>,
+    /// "Recognizing text…" over an image (M6.9).
+    ocr_status: Option<TextLayout>,
     folder_details: Option<TextLayout>,
     folder_type: Option<TextLayout>,
     folder_date: Option<TextLayout>,
@@ -385,6 +387,19 @@ impl Window {
                 };
                 shape(text, width, 36.0, TextStyle::Name, 13.0, true)
             }),
+            ocr_status: self
+                .image_text_busy()
+                .then(|| {
+                    shape(
+                        self.strings.ocr_running(),
+                        150.0,
+                        22.0,
+                        TextStyle::Name,
+                        12.0,
+                        false,
+                    )
+                })
+                .flatten(),
             folder_details: shape(&details, inner, 24.0, TextStyle::Secondary, 14.0, true),
             folder_type: values
                 .and_then(|v| shape(&v[0], inner, 22.0, TextStyle::Secondary, 13.0, true)),
@@ -471,6 +486,7 @@ impl Window {
                     .map(|layout| (act, layout));
             }
         }
+        let image_selection = self.image_text_selection();
         let chrome = self.chrome.as_ref().unwrap();
         let buttons: Vec<_> = self
             .buttons()
@@ -488,6 +504,7 @@ impl Window {
         let image_ink = self.ink_available() && self.state.pdf.is_none();
         let mut visuals = Visuals {
             image_ink,
+            image_selection,
             chrome,
             buttons,
             rect,
@@ -552,6 +569,8 @@ impl Window {
 struct Visuals<'a> {
     ink: &'a mut ink::Ink,
     image_ink: bool,
+    /// Selected OCR boxes of the image (unrotated fractions).
+    image_selection: Vec<[f32; 4]>,
     chrome: &'a Chrome,
     buttons: Vec<(Button, [f32; 4], bool)>,
     rect: [f32; 4],
@@ -756,6 +775,19 @@ impl Visuals<'_> {
                         self.rotation.quarter_turns(),
                         Some(&bitmap.pixels),
                     );
+                }
+                for &fraction in &self.image_selection {
+                    let r = image_text::shown_rect(
+                        fraction,
+                        self.rotation.quarter_turns(),
+                        view.dest(),
+                    );
+                    frame.rounded_fill_alpha(r, 0.0, p.link, 0.30);
+                }
+                if let Some(status) = &self.chrome.ocr_status {
+                    let r = [l + 8.0, t + 8.0, l + 24.0 + status.width(), t + 34.0];
+                    frame.rounded_fill(r, 5.0, p.layer);
+                    frame.text_layout(status, [r[0] + 8.0, r[1] + 4.0, r[2], r[3]], p.ink, 1.0);
                 }
                 drawn
             }

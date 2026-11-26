@@ -1,9 +1,10 @@
 //! Native PDF reader shared by the panel and Quick Look. WM_APP + 66 wakes the
 //! owning HWND; document handles and graphics resources never cross UI owners.
-use super::{panel::inside, worker::Request, *};
+use super::{ocr, panel::inside, worker::Request, *};
 use crate::strings::Strings;
 use oriel_preview::{
     annotate::masks::{self, Mask},
+    ocr::{self as ocr_rules, Notice},
     pdf::{self as core, Caret, Layout, Selection, TextChar, ThumbnailLru},
 };
 use oriel_render::{Frame, TextLayout, TextStyle};
@@ -335,6 +336,10 @@ pub(super) struct Reader {
     drag_when_ready: Option<(Caret, [f32; 2])>,
     selection: Option<Selection>,
     copy_pending: bool,
+    /// OCR text layer (Quick Look only, 08 §8.2): text-less pages of this document.
+    ocr: Option<ocr::Client>,
+    /// The host render feeding the active OCR job.
+    ocr_render: Option<(u64, Render)>,
     started: Instant,
     first_time: Option<(Duration, Duration)>,
     first_upload: Cell<Option<Duration>>,
@@ -344,6 +349,11 @@ pub(super) struct Reader {
 
 impl Reader {
     pub(super) fn new(result: Result<Loaded, PdfError>, request: &Request) -> Self {
+        let quick_owner = |session: &Session| {
+            request
+                .quick_look
+                .then(|| ocr::Client::new(session.doc().owner().window))
+        };
         let (session, layout, first, first_time, error) = match result {
             Ok(Loaded {
                 session,
@@ -367,6 +377,8 @@ impl Reader {
             ),
         };
         Self {
+            ocr: session.as_ref().and_then(quick_owner),
+            ocr_render: None,
             session,
             layout,
             images: first,
@@ -472,6 +484,8 @@ impl Reader {
             Some(strings.pdf_reloading().to_owned())
         } else if !self.images.contains_key(&current) {
             Some(strings.pdf_drawing(current + 1))
+        } else if self.ocr.as_ref().is_some_and(|ocr| ocr.busy_on(current)) {
+            Some(strings.ocr_running().to_owned())
         } else {
             None
         };
@@ -658,6 +672,8 @@ impl Reader {
                     .ok();
             }
         }
+        self.schedule_ocr(current);
+        let Some(session) = &self.session else { return };
         if let Some(layout) = &self.thumb_layout {
             let visible = layout.visible();
             let bound = |page: usize| {
@@ -721,7 +737,73 @@ impl Reader {
             };
             changed |= self.event(event, gfx);
         }
+        let done = self
+            .ocr
+            .as_mut()
+            .map(ocr::Client::drain)
+            .unwrap_or_default();
+        for done in done {
+            let size = self.layout.sizes().get(done.page).copied();
+            self.set_page_text(done.page, ocr::chars(&done, size.unwrap_or([1.; 2])));
+            changed = true;
+        }
         changed
+    }
+
+    /// Stores a page's text (PDFium or OCR) and re-derives the selectable characters.
+    fn set_page_text(&mut self, page: usize, chars: Vec<TextChar>) {
+        self.raw_text.insert(page, chars);
+        self.apply_masks(page);
+        self.resolve_selection();
+    }
+
+    /// Quick Look: ask PDFium for the current page's text once it is shown; a text-less
+    /// page then gets an OCR render (2 px / pt) and a job on the `oriel-ocr` worker.
+    /// Turning to another page cancels the running job (newest page wins).
+    fn schedule_ocr(&mut self, current: usize) {
+        if self.ocr.is_none() || self.error.is_some() || self.reopen.is_some() {
+            return;
+        }
+        let shown = self.images.contains_key(&current);
+        let waiting = self
+            .ocr
+            .as_ref()
+            .is_some_and(|ocr| ocr.pages.waiting(current));
+        if shown && !waiting && !self.raw_text.contains_key(&current) {
+            self.request_text(current);
+        }
+        let Some(ocr) = &mut self.ocr else { return };
+        let step = ocr.pages.step(current, shown);
+        if let Some(job) = step.cancel {
+            if self.ocr_render.as_ref().is_some_and(|(j, _)| *j == job) {
+                self.ocr_render = None;
+            }
+            ocr.cancel(job);
+        }
+        let Some((job, page)) = step.start else {
+            return;
+        };
+        ocr.started(job);
+        let render = self.session.as_ref().and_then(|session| {
+            let size = *self.layout.sizes().get(page)?;
+            let bound = ocr_rules::page_bound(size, oriel_shell::ocr::max_side())?;
+            request_render(session, page, bound).ok()
+        });
+        match render {
+            Some(render) => self.ocr_render = Some((job, render)),
+            None => {
+                if let Some(page) = ocr.fail(job, ocr_rules::OcrError::InvalidPage) {
+                    self.set_page_text(page, Vec::new());
+                }
+            }
+        }
+    }
+
+    /// OCR failure notice and log lines since the last call (Quick Look toast).
+    pub(super) fn take_ocr(&mut self, diag: &SharedDiagnostics) -> Option<Notice> {
+        let ocr = self.ocr.as_mut()?;
+        ocr.flush_log(diag, "pdf");
+        ocr.take_notice()
     }
 
     fn event(&mut self, event: Event, gfx: &Gfx) -> bool {
@@ -735,6 +817,10 @@ impl Reader {
             .as_ref()
             .is_some_and(|r| Some(r.ticket) == ticket);
         let text = self.text_request.is_some_and(|(_, t)| Some(t) == ticket);
+        let ocr_render = self
+            .ocr_render
+            .as_ref()
+            .is_some_and(|(_, r)| Some(r.ticket) == ticket);
         let reopen = ticket.is_some() && ticket == self.reopen;
         match event.result {
             Err(PdfError::HostLost) if self.error.is_none() => {
@@ -742,6 +828,11 @@ impl Reader {
                     self.render = None;
                     self.thumb_render = None;
                     self.text_request = None;
+                    if self.ocr_render.take().is_some() {
+                        if let Some(ocr) = &mut self.ocr {
+                            ocr.pages.interrupt();
+                        }
+                    }
                     self.recovery.get_or_insert(event.at);
                     self.recovered_bitmap = None;
                     for image in self.images.values_mut() {
@@ -811,12 +902,37 @@ impl Reader {
             Err(_) if thumb => {
                 self.thumb_render = None;
             }
+            Ok(Output::Rendered { bitmap, .. }) if ocr_render => {
+                let Some((job, _render)) = self.ocr_render.take() else {
+                    return false;
+                };
+                let input = oriel_shell::ocr::Input::Pixels {
+                    size: [bitmap.width, bitmap.height],
+                    stride: bitmap.stride,
+                    pixels: bitmap.pixels,
+                };
+                if let Some(page) = self.ocr.as_mut().and_then(|ocr| ocr.submit(job, input)) {
+                    self.set_page_text(page, Vec::new());
+                }
+            }
+            Err(_) if ocr_render => {
+                let failed = self.ocr_render.take().and_then(|(job, _render)| {
+                    let ocr = self.ocr.as_mut()?;
+                    ocr.fail(job, ocr_rules::OcrError::InvalidPage)
+                });
+                if let Some(page) = failed {
+                    self.set_page_text(page, Vec::new());
+                }
+            }
             Ok(Output::Text { page, chars }) if text => {
                 self.text_request = None;
-                // Wire v2: boxes are already displayed-page points from the top-left.
-                self.raw_text.insert(page as usize, chars);
-                self.apply_masks(page as usize);
-                self.resolve_selection();
+                let page = page as usize;
+                match &mut self.ocr {
+                    // Scanned page: stays "fetching" until its OCR text arrives.
+                    Some(ocr) if ocr_rules::textless(&chars) => ocr.pages.flag(page),
+                    // Wire v2: boxes are already displayed-page points from the top-left.
+                    _ => self.set_page_text(page, chars),
+                }
             }
             Err(_) if text => {
                 if let Some((page, _)) = self.text_request.take() {
@@ -846,22 +962,9 @@ impl Reader {
             return;
         };
         let size = self.layout.sizes().get(page).copied().unwrap_or([1.; 2]);
-        let mut chars = raw.clone();
-        if let Some(page_masks) = self.masks.get(&page) {
-            for ch in &mut chars {
-                let hidden = ch.bounds.is_some_and(|[l, t, r, b]| {
-                    masks::hidden(
-                        page_masks,
-                        [l / size[0], t / size[1], r / size[0], b / size[1]],
-                    )
-                });
-                if hidden {
-                    ch.unicode = None;
-                    ch.bounds = None;
-                }
-            }
-        }
-        self.text.insert(page, chars);
+        let page_masks = self.masks.get(&page).map_or(&[][..], Vec::as_slice);
+        self.text
+            .insert(page, masks::mask_chars(raw, size, page_masks));
     }
 
     /// Displayed page size in points.
@@ -1059,6 +1162,7 @@ impl Reader {
 
     fn request_text(&mut self, page: usize) {
         if self.text.contains_key(&page)
+            || self.ocr.as_ref().is_some_and(|ocr| ocr.pages.waiting(page))
             || self.text_request.is_some()
             || self.reopen.is_some()
             || self.error.is_some()
@@ -1395,7 +1499,11 @@ impl Reader {
             && (self.change.is_some()
                 || self.recovery.is_some()
                 || self.select_when_ready.is_some()
-                || self.copy_pending)
+                || self.copy_pending
+                || self
+                    .ocr
+                    .as_ref()
+                    .is_some_and(|ocr| ocr.pages.active().is_some()))
     }
 
     #[cfg(not(feature = "release"))]
@@ -1428,6 +1536,15 @@ impl Reader {
                     &(self.images.len() + self.old.len() + self.thumbs.len()).to_string(),
                 ),
                 ("text_pages", &self.text.len().to_string()),
+                (
+                    "ocr_active",
+                    &self
+                        .ocr
+                        .as_ref()
+                        .and_then(|ocr| ocr.pages.active())
+                        .map_or(0, |(_, page)| page + 1)
+                        .to_string(),
+                ),
             ],
         );
     }

@@ -12,7 +12,12 @@ pub(super) enum Drag {
     Seek,
     PdfPan([f32; 2]),
     PdfSelect(oriel_preview::pdf::Caret),
-    PdfProbe { start: [f32; 2], last: [f32; 2] },
+    PdfProbe {
+        start: [f32; 2],
+        last: [f32; 2],
+    },
+    /// Text selection on an image's OCR layer (M6.9).
+    ImageSelect(oriel_preview::pdf::Caret),
 }
 
 fn geometry_rect(r: RECT) -> rules::Rect {
@@ -138,6 +143,7 @@ impl Window {
             drag: None,
             pdf_edit: None,
             ink: ink::Ink::new(&app.settings),
+            image_text: None,
             play_pending: false,
             recovering: false,
             toast: None,
@@ -207,6 +213,11 @@ impl Window {
         if let Some(capture) = self.pdf_pointer_down(point, middle) {
             return capture;
         }
+        if !middle {
+            if let Some(capture) = self.image_text_down(point) {
+                return capture;
+            }
+        }
         if middle {
             self.drag = self.state.image_view.as_ref().map(|_| Drag::Pan(point));
             return self.drag.is_some();
@@ -268,6 +279,7 @@ impl Window {
                     dirty = true;
                 }
             }
+            Some(Drag::ImageSelect(start)) => self.image_text_drag(start, point),
             None | Some(Drag::PdfPan(_) | Drag::PdfSelect(_) | Drag::PdfProbe { .. }) => {}
         }
         if dirty {
@@ -308,7 +320,7 @@ impl Window {
     }
 
     fn text_key(&mut self, key: usize) {
-        if self.pdf_ctrl_key(key) {
+        if self.pdf_ctrl_key(key) || self.image_text_key(key) {
             return;
         }
         let Some(Payload::Text(text)) = self.state.result.as_ref().map(|r| &r.payload) else {
@@ -348,6 +360,28 @@ fn ink_cursor(hwnd: HWND) -> bool {
         if let Some(cursor) = cursor.and_then(|cursor| LoadCursorW(None, cursor).ok()) {
             SetCursor(cursor);
             return true;
+        }
+    }
+    false
+}
+
+/// I-beam over an image's recognised text.
+fn image_text_cursor(hwnd: HWND) -> bool {
+    let mut p = POINT::default();
+    // SAFETY: cursor / client position query; only system cursors are loaded.
+    unsafe {
+        if GetCursorPos(&mut p).is_err() || !ScreenToClient(hwnd, &mut p).as_bool() {
+            return false;
+        }
+        let hit = window(hwnd, |view| {
+            let dip = 96. / view.gfx.dpi();
+            view.image_text_cursor([p.x as f32 * dip, p.y as f32 * dip])
+        });
+        if hit == Some(true) {
+            if let Ok(cursor) = LoadCursorW(None, IDC_IBEAM) {
+                SetCursor(cursor);
+                return true;
+            }
         }
     }
     false
@@ -645,7 +679,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
         }
         WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => {
-            if ink_cursor(hwnd) || pdf_reader::set_cursor(hwnd) {
+            if ink_cursor(hwnd) || pdf_reader::set_cursor(hwnd) || image_text_cursor(hwnd) {
                 return LRESULT(1);
             }
             return default_proc(hwnd, msg, wp, lp);

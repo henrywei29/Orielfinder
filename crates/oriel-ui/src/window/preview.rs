@@ -14,6 +14,7 @@ mod hash;
 mod image;
 pub(crate) mod media;
 pub(crate) mod media_engine;
+mod ocr;
 mod office;
 mod panel;
 mod payload;

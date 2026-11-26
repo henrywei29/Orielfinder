@@ -253,7 +253,8 @@ pub fn copy_chars(chars: &[TextChar]) -> String {
             continue;
         };
         if matches!(c, '\r' | '\n') {
-            if !out.ends_with('\n') {
+            // No leading / doubled newlines (masked or empty lines leave only separators).
+            if !out.is_empty() && !out.ends_with('\n') {
                 out.push('\n');
             }
             previous = None;
@@ -270,6 +271,9 @@ pub fn copy_chars(chars: &[TextChar]) -> String {
             previous = Some(bounds);
         }
         out.push(c);
+    }
+    if out.ends_with('\n') {
+        out.pop();
     }
     out
 }

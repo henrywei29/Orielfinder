@@ -390,13 +390,19 @@ impl Ink {
     }
 
     fn push_masks(&self, page: u32, reader: &mut pdf::Reader) {
+        if self.sheet().is_some() {
+            reader.set_masks(page as usize, self.page_masks(page));
+        }
+    }
+
+    /// Mosaic / redaction masks of a page of the bound document (images: page 0).
+    pub(super) fn page_masks(&self, page: u32) -> Vec<masks::Mask> {
         let Some(sheet) = self.sheet() else {
-            return;
+            return Vec::new();
         };
         let aspect = self.aspect(page);
         // Brush radius is a width fraction: its height fraction is radius / aspect.
-        let masks = masks::page_masks(sheet.on_page(page), 1.0 / aspect.max(f32::MIN_POSITIVE));
-        reader.set_masks(page as usize, masks);
+        masks::page_masks(sheet.on_page(page), 1.0 / aspect.max(f32::MIN_POSITIVE))
     }
 
     pub(super) fn begin(&mut self, page: u32, point: [f32; 2]) {
@@ -761,7 +767,11 @@ impl Window {
     }
 
     /// The page under `point` as fractions (images: before the Quick Look rotation).
-    fn ink_surface(&self, point: [f32; 2], page: Option<u32>) -> Option<(u32, [f32; 2])> {
+    pub(super) fn ink_surface(
+        &self,
+        point: [f32; 2],
+        page: Option<u32>,
+    ) -> Option<(u32, [f32; 2])> {
         if let Some(reader) = &self.state.pdf {
             return reader
                 .page_fraction(point, page.map(|p| p as usize))
@@ -1078,7 +1088,7 @@ impl Window {
         }
     }
 
-    fn ink_toast(&mut self, text: std::borrow::Cow<'static, str>, ms: u32) {
+    pub(super) fn ink_toast(&mut self, text: std::borrow::Cow<'static, str>, ms: u32) {
         self.toast = Some(text);
         self.chrome = None;
         // SAFETY: a plain window timer on this UI thread's own HWND.

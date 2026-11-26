@@ -45,6 +45,7 @@ impl App {
                 && (window.busy
                     || window.paint_at.is_some()
                     || window.ink_waiting()
+                    || window.image_text_busy()
                     || window
                         .state
                         .pdf
@@ -144,6 +145,15 @@ impl App {
                 self.quick_look_waiting();
             }
             "state" => self.log_quick_look_state(),
+            // M6.9: force the OCR language lookup to fail (Dev identity only).
+            "ocr-no-language" => {
+                oriel_shell::ocr::force_no_language_for_test(arg != "0");
+            }
+            "ocr-select-all" | "ocr-copy" => {
+                if let Some(window) = &mut self.win.quick_look {
+                    window.image_text_key(if verb == "ocr-copy" { 0x43 } else { 0x41 });
+                }
+            }
             _ => (),
         }
     }
@@ -248,6 +258,9 @@ impl App {
         ];
         if let Some(player) = window.state.player.as_mut() {
             fields.extend(player.diagnostic_fields(window.strings));
+        }
+        if let Some(text) = window.image_text_state() {
+            fields.extend(text);
         }
         let fields: Vec<_> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
         record(&self.diag, "quicklook_state", &fields);

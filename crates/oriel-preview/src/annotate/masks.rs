@@ -55,3 +55,28 @@ pub fn hidden(masks: &[Mask], bounds: [f32; 4]) -> bool {
         Mask::Brush(segments) => segments.iter().any(|s| overlaps(*s, bounds)),
     })
 }
+
+/// Characters (PDFium or OCR, boxes in displayed-page points of a `page`-sized page)
+/// with every character under a mask blanked: it keeps its index but loses its text and
+/// box, so it can be neither hit, selected nor copied.
+pub fn mask_chars(
+    chars: &[crate::pdf::TextChar],
+    page: [f32; 2],
+    masks: &[Mask],
+) -> Vec<crate::pdf::TextChar> {
+    let mut out = chars.to_vec();
+    if masks.is_empty() {
+        return out;
+    }
+    let [w, h] = page.map(|v| if v > 0.0 { v } else { 1.0 });
+    for ch in &mut out {
+        if ch
+            .bounds
+            .is_some_and(|[l, t, r, b]| hidden(masks, [l / w, t / h, r / w, b / h]))
+        {
+            ch.unicode = None;
+            ch.bounds = None;
+        }
+    }
+    out
+}

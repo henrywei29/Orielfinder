@@ -13,6 +13,13 @@ windows-core.workspace = true
 workspace = true
 features = [
     "implement",
+    # M6.9 OCR (oriel-ocr worker): Windows.Media.Ocr + SoftwareBitmap + IBuffer.
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
     "Win32_NetworkManagement_WNet",
     "Win32_Foundation",
     "Win32_Graphics_Imaging",
