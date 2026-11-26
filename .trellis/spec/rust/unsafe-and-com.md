@@ -125,3 +125,11 @@ if let Some(app) = app {
     unsafe { app.shutdown() };
 }
 ```
+
+## Office automation pattern (M6.7, `oriel-officehost`)
+
+STA thread with a message pump; `CoRegisterMessageFilter` (retry rejected / busy calls, bounded); late-bound
+`IDispatch` (no PIAs); `AutomationSecurity = 3` before opening; only private copies; instance ownership proven (Word /
+Excel SingleUse → new PID; PowerPoint MultiUse → launched with `/automation` by us + busy-retry proof); Quit only an
+instance that is proven ours, empty, invisible and not user-controlled; **never terminate any Office process**; a
+running user PowerPoint is never attached to (the request fails).

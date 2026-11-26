@@ -13,9 +13,10 @@
 | `oriel-fs` | lib | Enumeration (`FindFirstFileExW`), sort keys (`LCMapStringEx`), folder cache, watcher, path routing (local / archive / FTP / SFTP / WSL) | empty until M2 |
 | `oriel-shell` | lib | System icons, thumbnails, context menu, ShellNew, OLE drag-drop, clipboard, Shell items | empty until M2/M4 |
 | `oriel-ops` | lib | File operations, undo, conflict handling, progress, cancellation | empty until M4 |
-| `oriel-preview` | lib | Preview pane / Quick Look renderers | empty until M6 |
+| `oriel-preview` | lib | Preview logic (M6): type table / sniffing / gates, encoding, highlighting, hex, font `name`, ZIP listing, zoom / scroll / panel rules, media maths, Quick Look geometry, Markdown / CSV, PDF wire protocol + reader layout + selection + cache rules (`oriel-preview::pdf`) — pure, no Win32 | M6 |
 | `oriel-core` | lib | Identity, paths, logging, perf clock + JSON lines, CLI parsing; later models, settings, localisation, error types | M1.1 done |
 | `oriel-thumbhost` | bin | Isolated thumbnail process for third-party handlers (JobObject-bound to the main process) | `fn main() {}` placeholder |
+| `oriel-pdfhost` | bin `OrielFolderDev.PdfHost.exe` | Isolated PDFium host process (M6.6): Low integrity, Job-bound (`KILL_ON_JOB_CLOSE`), never opens user files (PDF bytes via read-only shared sections), pixels via shared sections, named pipe (current user), protocol from `oriel-preview::pdf::wire`; loads `pdfium.dll` from next to its exe | M6.6 |
 
 Placeholder crates contain only a one-line `//!` doc comment (e.g. `//! OrielFolder render layer; implementation
 follows in a later milestone.`). Do not add speculative modules to them; add code when the milestone needs it.
@@ -30,7 +31,24 @@ oriel-app ──► oriel-ui ─┐
           ├─► oriel-ops     │
           └─► oriel-preview ┘
 oriel-thumbhost ──► oriel-core (and oriel-shell's thumbnail code when it exists)
+oriel-pdfhost ──► oriel-core, oriel-preview (protocol only), pdfium-render
+oriel-shell ──► oriel-preview (one-way: PDF protocol / cache rules; shell owns the Win32 client)
 ```
+
+Third-party approved for the PDF path (D4, M6.1): `pdfium-render =0.9.5` (`default-features = false`, `pdfium_8125`;
+pulls `libloading`) — only in `oriel-pdfhost`; `vendor/pdfium-8138/x64/pdfium.dll` (BSD-3 + bundled licences,
+`SHA256SUMS`) is copied next to the exe by `tools/build-dev.ps1` (packaging in M10).
+
+Where PDF code goes: wire protocol / reader layout / selection / cache rules → `oriel-preview::pdf`; host client,
+process spawn, sections, snapshots → `oriel-shell::pdf`; reader drawing / input → `oriel-ui::window::preview::pdf`;
+PDFium calls → `oriel-pdfhost` only (never PDFium in the app process).
+
+**`oriel-officehost`** (M6.7, bin `OrielFolderDev.OfficeHost.exe`): Office → PDF via COM automation — medium IL, one
+STA with message pump, late-bound `IDispatch`, `IMessageFilter`, only proven-ours private instances (warm, 120 s idle
+Quit), never terminates Office, not in a Job (exits itself on parent death). `oriel-officehost ──► oriel-core,
+oriel-preview, windows` (dev-dep `oriel-shell` for desktop tests). OOXML checks and progress / reuse rules →
+`oriel-preview::office` (pure; `miniz_oxide =0.8.9` + `adler2` = the first compression dependency, for reading OOXML
+parts); Office client → `oriel-shell::office`; Office work never on `oriel-pdf-io`.
 
 - Arrows point from dependant to dependency. Only `oriel-app` sees everything.
 - `oriel-ui` may depend on `oriel-render` (it draws through it). Feature crates (`fs`, `shell`, `ops`, `preview`)

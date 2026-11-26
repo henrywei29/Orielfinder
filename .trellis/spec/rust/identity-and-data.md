@@ -18,6 +18,9 @@
 | `app_user_model_id` (jump list, M5.9b) | `OrielFolder.Dev` | `OrielFolder` |
 | `run_value_name` (HKCU `Run`, autostart, M5.9b) | `OrielFolderDev` | `OrielFolder` |
 | `thumbs_exe_name` | `OrielFolderDev.Thumbs.exe` | `OrielFolder.Thumbs.exe` |
+| `pdfhost_exe_name` (M6.6) | `OrielFolderDev.PdfHost.exe` | `OrielFolder.PdfHost.exe` |
+| `preview_cache_dir_name` (M6.6) | `preview-cache-v2` | `preview-cache-v2` |
+| `officehost_exe_name` (M6.7) | `OrielFolderDev.OfficeHost.exe` | `OrielFolder.OfficeHost.exe` |
 
 ```rust
 #[cfg(not(feature = "release"))]
@@ -86,3 +89,14 @@ let dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("OrielFolderDev");
 let name = HSTRING::from(oriel_core::identity::CURRENT.mutex_name);
 let paths = oriel_core::paths::AppPaths::new()?;
 ```
+
+## Preview cache and PDF host (M6.6)
+
+- Preview cache root: Dev, `D:\codex` exists and the run is not isolated → `D:\codex\<data_dir_name>\preview-cache-v2`;
+  otherwise `%LOCALAPPDATA%\<data_dir_name>\preview-cache-v2`; release always under `%LOCALAPPDATA%`. One `{GUID}`
+  folder per document; deletion only of our own direct-child valid-GUID folders without reparse points and with only
+  allow-listed leaf names; stale-folder sweep after the first frame. The legacy `preview-cache` folder is **never** read,
+  written or cleaned.
+- Leaf allowlist in a `{GUID}` folder (M6.7): `source.pdf|doc|docx|xls|xlsx|ppt|pptx`, `preview.pending.pdf`,
+  `preview.pdf`. Office pipe `\\.\pipe\oriel-officehost-<pid>-<guid>` (current user only).
+- `pdfium.dll`, `<pdfhost_exe_name>` and `<officehost_exe_name>` must sit next to the main exe (Dev: `tools/build-dev.ps1`; release packaging M10).

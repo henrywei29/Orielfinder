@@ -1154,3 +1154,101 @@ M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能�
 ### Next Steps
 
 - 用户批准后提交 M6.4b，开 M6.5 Quick Look
+
+
+## Session 35: M6.5 Quick Look 窗口完成（待提交）
+<!-- trellis-session: v=2 fp=035919ae60ac9bfc -->
+
+**Date**: 2026-11-25
+**Task**: M6.5 Quick Look 窗口完成（待提交）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.5：Codex 写第 1 轮与第 2 轮大部分（纯逻辑、窗口、绘制、Markdown/CSV），额度用完后 Claude 接手（编译修复、钩子、动作按钮、toast、延迟销毁等）。check.ps1 绿、0 警告。Quick Look 性能：打开 图片 86.7 / 文本 67.5 ms，切换 14.5 / 10.2 ms，输入→帧 2.6 ms，播放中关闭→退出 134 ms（p90 186）。冒烟：19 种样例、按键、选中同步、删除→下一项、JPEG 只改方向标记且扫描数据不变、PNG/BMP/GIF 无损重编码、媒体、主题切换。正式版后 bug QL-1..8 记为 PR-6..13。按新规则主区不复跑。
+
+### Main Changes
+
+- crates/oriel-preview (quicklook 纯逻辑、markdown、csv)、crates/oriel-ui window/quicklook*、oriel-shell (WIC 旋转保存)
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 子会话 check.ps1 绿，0 警告
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户批准后提交 M6.5；M6.6 PDFium 宿主进程（需定 pdfium.dll 放置方式）
+
+
+## Session 36: M6.6 PDF 阅读器完成（子会话已提交 638da7b）
+<!-- trellis-session: v=2 fp=0610c65af501b884 -->
+
+**Date**: 2026-11-25
+**Task**: M6.6 PDF 阅读器完成（子会话已提交 638da7b）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.6（Codex 3 轮）：oriel-pdfhost 低权限宿主进程（RID 4096、Job、只读共享内存、命名管道仅当前用户、看门狗与坏文档隔离、崩溃重启、退出只发信号）、preview-cache-v2 私有快照（旧 preview-cache 未碰）、面板与 Quick Look 原生阅读器（翻页、缩放、缩略图、选字复制）、pdfium.dll 放 vendor/pdfium-8138/x64/。check 846 绿、0 警告。性能：面板首页 15.5 ms、Quick Look 切到 PDF 22–34 ms、翻页 ≤23 ms、宿主空闲 9.2 MB、崩溃恢复 ~75 ms、关闭→退出 117 ms。用户批准后子会话提交。主区按子会话清单更新了规范（crate-boundaries/identity-and-data/windows-and-workspaces/threading）。正式版后 bug PR-14..18。
+
+### Main Changes
+
+- .trellis/spec/rust/{crate-boundaries,identity-and-data,windows-and-workspaces,threading}.md, prd/handoff/task.json
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `638da7b` | feat(m6.6): PDF 阅读器——PDFium 低权限宿主进程、私有快照与 preview-cache-v2、面板与 Quick Look 原生阅读器 |
+
+### Testing
+
+- [OK] 子会话 check.ps1 846/0/1，0 警告
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- M6.7 Office 预览
+
+
+## Session 37: M6.7 Office 预览完成（待用户检查 / 提交）
+<!-- trellis-session: v=2 fp=6e283b680f0bfe66 -->
+
+**Date**: 2026-11-25
+**Task**: M6.7 Office 预览完成（待用户检查 / 提交）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.7（Codex 4 轮，之后 Codex 额度用完至 11-28）：oriel-officehost（中等权限 STA、IDispatch、IMessageFilter、只用证明是自己的私有实例、热实例 120 s 空闲退出、父进程消失自退）、私有快照、OOXML 外链检查（miniz_oxide）、5 步进度、45 s 超时、复用 ≤4、面板与 Quick Look 接入 PDFium 阅读器。check 861 绿；真实 Office 与冒烟通过。首次 2.3–4.4 s，热实例 0.63–0.99 s 未达 0.6（PR-19）。主区更新规范，记 PR-19..25。
+
+### Main Changes
+
+- crates/oriel-officehost, oriel-preview::office, oriel-shell::office, oriel-ui, tools/build-dev.ps1, Cargo.toml member, .trellis/spec/rust
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 子会话 check.ps1 861/0/4、真实 Office 测试与冒烟通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户检查后提交 M6.7；M6.8 批注与导出

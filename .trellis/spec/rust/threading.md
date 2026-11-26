@@ -28,6 +28,11 @@
 | Shell STA (with pump), file ops, watcher, folder size / search | Later milestones | Bounded concurrency |
 | Process hub (`oriel-hub`, message-only window) | Before the first window | Registry, forwarding, tray, jump list; see [Windows, Tabs & Workspaces](./windows-and-workspaces.md) |
 | Jump-list builder (STA) | After the first frame, on recent-folder changes (coalesced) | Never at close |
+| Preview worker (one per window, M6.2) | Lazily on the first preview request | Generation + `PaneId` tagged requests, cancel flag; payload loading, snapshots |
+| Media player (one MTA per window, M6.4) | On the first Play | Owns all `IMFMediaEngine` calls; posts `WM_APP + 62` |
+| `oriel-pdf-io` (one per process, M6.6) | First PDF request | Owns the PDF host pipe; results via callback → `PostMessage`; never PDFium in the app process |
+| `oriel-pdf-prewarm` (short-lived, M6.6) | After the first frame | Prespawns the PDF host, sweeps stale `preview-cache-v2` folders |
+| `office-client`, `office-snapshot` (M6.7) | First Office request | Client pipe to the Office host; private snapshot + OOXML check; never on `oriel-pdf-io` |
 
 - Name every thread (`std::thread::Builder::new().name("gpu-init".into())`) so dumps and logs are readable.
 - Nothing heavy starts before the first frame (GPU driver load holds the loader lock and delays `d2d1.dll`).

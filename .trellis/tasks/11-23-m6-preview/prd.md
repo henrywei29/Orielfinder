@@ -165,6 +165,26 @@ Foundation / framework issues are still fixed in the step that finds them.
 | PR-3 | M6.4 | Working set stays up after stopping playback | +22–30 MB (MP3 +11–13) vs ≤ +10 MB | same engine change as PR-1 (MF / decoder / audio DLL pages; no `MFShutdown` by exit rule) |
 | PR-4 | M6.4b | Archive card with long names: width drag / wheel frame slow | 20–33 ms (width < 320 up to 50) vs ≤ 16 ms (static redraw / keys 2–3 ms) | compare wheel vs key path; keep laid-out rows + glyph cache across width changes, relayout only on scale steps; defer relayout during splitter drag |
 | PR-5 | M6.4b | Header file name very small at 160 DIP | ~6.5 DIP at s = 0.5 | file-name font floor `max(s, 0.85)`, icon still × s |
+| PR-6 | M6.5 | Quick Look info-card mode still paints the empty bottom bar (only `n / total`) | visual | move `n / total` into the card, skip the bar |
+| PR-7 | M6.5 | `quicklook_state` video frame / UI-frame stats stay 0 | diagnostics only | call the player frame bookkeeping from Quick Look paint |
+| PR-8 | M6.5 | Rotation save of TIFF with EXIF orientation ≠ 1 rotates raw pixels | rare files | re-encode from the oriented source or reset the tag |
+| PR-9 | M6.5 | Lossless re-encode drops PNG text / ICC / DPI chunks and TIFF tags | metadata only | copy metadata with `IWICMetadataQueryWriter` |
+| PR-10 | M6.5 | Animated GIF / multi-page TIFF: save rotation shows then fails (toast) | refused safely | probe frame count on the worker, hide the button |
+| PR-11 | M6.5 | Quick Look "open" on a folder navigates the main pane (legacy opened Explorer) | decision | confirm with the user |
+| PR-12 | M6.5 | "Copy text" missing for Markdown / CSV | missing | keep raw text in those payloads |
+| PR-13 | M6.5 | Quick Look tooltips appear instantly | visual | reuse the main window tooltip timer |
+| PR-14 | M6.6 | Quick Look thumbnails sidebar does not follow a page jump | visual | scroll the thumbs to the current page on page change |
+| PR-15 | M6.6 | Space → Quick Look on a PDF 78 ms median (window ~67 ms + page) | PDF part 15–30 ms; only over 80 ms if the window counts | pre-create the Quick Look window / Gfx hidden after idle |
+| PR-16 | M6.6 | Panel has no PDF thumbnails / text selection (Quick Look has) | scope | reuse the Quick Look selection path in the panel |
+| PR-17 | M6.6 | Quick Look close drops its D3D device on the UI thread (~22 ms) | > 16 ms stall at close | drop the Gfx in the deferred-destroy message / background |
+| PR-18 | M6.6 | PDF host working set stays ~35 MB after rendering (private 3 MB) | info | EmptyWorkingSet after idle or recycle the host |
+| PR-19 | M6.7 | Office warm instance → first page 0.63–0.99 s | vs ≤ 0.6 s (request → PDF 0.40–0.77 s) | configure Office once per instance, cache ownership proof, event-driven pipes, skip duplicate OOXML check, pre-start on Office selection |
+| PR-20 | M6.7 | User PowerPoint running → generic failure text | UX | specific text 'PowerPoint 正在运行，请关闭后重试' + retry |
+| PR-21 | M6.7 | Close → exit with a conversion running: 1 of 6 at 282 ms | median 153 vs 200 | compare in the M6.10 paired exit run |
+| PR-22 | M6.7 | UI stall probe max 19 ms (3 / 1400 > 16) during conversions | external probe | confirm with an in-process frame-time metric |
+| PR-23 | M6.7 | Several warm Office apps gone 3.2–7.9 s after app exit | not orphaned | quit idle instances earlier on window close / shorter idle for 2nd–3rd app |
+| PR-24 | M6.7 | Office progress card lacks the icon / name header | cosmetic | reuse the reader header |
+| PR-25 | M6.7 | Conversion folder in flight at exit stays until the next-start sweep | by design | — |
 
 ## Safety
 
