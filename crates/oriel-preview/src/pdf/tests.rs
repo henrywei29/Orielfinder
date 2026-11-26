@@ -144,6 +144,22 @@ fn cache_rules_are_exact_and_age_based() {
             .join(path.file_name().unwrap())
     ));
     assert!(cache_leaf("source.pdf", false, false));
+    for leaf in [
+        "source.doc",
+        "source.docx",
+        "source.xls",
+        "source.xlsx",
+        "source.ppt",
+        "source.pptx",
+        "preview.pending.pdf",
+        "preview.pdf",
+    ] {
+        assert!(cache_leaf(leaf, false, false));
+        assert!(!cache_leaf(leaf, true, false));
+        assert!(!cache_leaf(leaf, false, true));
+    }
+    assert!(!cache_leaf("source.docm", false, false));
+    assert!(!cache_leaf("office-owner.json", false, false));
     assert!(!cache_leaf("source.pdf", true, false));
     assert!(!cache_leaf("source.pdf", false, true));
     assert!(!cache_leaf("unrecognized.pdf", false, false));

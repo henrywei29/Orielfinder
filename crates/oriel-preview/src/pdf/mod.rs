@@ -76,7 +76,20 @@ pub fn cache_child(root: &Path, path: &Path) -> bool {
 
 /// Expand this exact allowlist when another snapshot producer is added.
 pub fn cache_leaf(name: &str, directory: bool, reparse: bool) -> bool {
-    !directory && !reparse && name == "source.pdf"
+    !directory
+        && !reparse
+        && matches!(
+            name,
+            "source.pdf"
+                | "source.doc"
+                | "source.docx"
+                | "source.xls"
+                | "source.xlsx"
+                | "source.ppt"
+                | "source.pptx"
+                | "preview.pending.pdf"
+                | "preview.pdf"
+        )
 }
 
 pub fn stale_snapshot(live: bool, age: Option<Duration>) -> bool {

@@ -45,6 +45,7 @@ pub(super) struct Layouts {
     widest_value: f32,
     hash: Option<(TextLayout, TextLayout)>,
     hash_icons: Option<(TextLayout, TextLayout)>,
+    office: Option<office::Card>,
 }
 
 impl State {
@@ -422,8 +423,12 @@ impl State {
             widest_value: 0.0,
             hash: None,
             hash_icons: None,
+            office: None,
         });
         layouts.width = width;
+        layouts.office = self
+            .office
+            .and_then(|status| office::Card::new(engine, strings, width, status));
         let visual_changed = previous != Some(s);
         let reading_changed = previous.map(text_scale) != Some(reading);
         if let Some(result) = &self.result {
@@ -612,6 +617,18 @@ impl State {
         frame.fill([left - SPLITTER, top, left, bottom], theme::TOOLBAR);
         frame.fill(rect, theme::SURFACE);
         frame.fill([left, top, left + px, bottom], theme::BORDER);
+        if let Some(card) = self
+            .layouts
+            .as_ref()
+            .and_then(|layout| layout.office.as_ref())
+        {
+            card.draw(
+                frame,
+                rect,
+                [theme::ZEBRA, theme::TEXT, theme::BORDER, theme::FOCUS],
+            );
+            return;
+        }
         frame.clip(rect);
         if let Some(layout) = &self.layouts {
             let text = |layout: &Option<TextLayout>, rect, color| {
@@ -1252,12 +1269,9 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                             if grip {
                                 Some(IDC_SIZEWE)
                             } else {
-                                a.win
-                                    .panes
-                                    .get(id)?
-                                    .preview
-                                    .media_hit(dip)
-                                    .map(|_| IDC_HAND)
+                                let preview = &a.win.panes.get(id)?.preview;
+                                (preview.office_retry_at(dip) || preview.media_hit(dip).is_some())
+                                    .then_some(IDC_HAND)
                             }
                         })
                         .flatten()
@@ -1303,6 +1317,11 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     return Some(false);
                 }
                 let preview = &pane.preview;
+                if preview.office_retry_at(dip) {
+                    a.focus_preview(id, None);
+                    a.retry_office_preview(id);
+                    return Some(false);
+                }
                 if let Some(control) = preview
                     .pdf
                     .as_ref()
@@ -1580,5 +1599,13 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             Some(LRESULT(0))
         }
         _ => None,
+    }
+}
+
+impl State {
+    fn office_retry_at(&self, point: [f32; 2]) -> bool {
+        self.rect
+            .and_then(|area| self.layouts.as_ref()?.office.as_ref()?.retry_rect(area))
+            .is_some_and(|button| inside(button, point))
     }
 }

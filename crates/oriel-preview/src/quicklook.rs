@@ -152,8 +152,11 @@ pub enum KeyAction {
 pub fn key_action(key: Key, kind: PreviewType) -> KeyAction {
     use Key::*;
     use KeyAction::{Close, Next, Previous};
-    use PreviewType::{Archive, Csv, HexBinary, Markdown, Pdf, Text};
-    let scrolling = matches!(kind, Text | HexBinary | Markdown | Csv | Archive | Pdf);
+    use PreviewType::{Archive, Csv, HexBinary, Markdown, Office, Pdf, Text};
+    let scrolling = matches!(
+        kind,
+        Text | HexBinary | Markdown | Csv | Archive | Pdf | Office
+    );
     KeyAction::Scroll(match key {
         Left => return Previous,
         Right => return Next,

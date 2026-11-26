@@ -552,6 +552,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 Some(paint::Button::Action(act)) => {
                     with_app(|app| app.quick_look_act(act));
                 }
+                Some(paint::Button::RetryOffice) => {
+                    with_app(|app| app.retry_quick_look_office());
+                }
                 None => {}
             }
         }

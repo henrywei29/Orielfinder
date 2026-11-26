@@ -26,11 +26,19 @@ pub(crate) struct Loaded {
     render_time: Duration,
 }
 
+impl Loaded {
+    pub(super) fn with_office(mut self, pdf: oriel_shell::office::PreviewPdf) -> Self {
+        self.session._office = Some(pdf);
+        self
+    }
+}
+
 struct Session {
     host: &'static PdfHost,
     doc: Option<DocHandle>,
     events: mpsc::Receiver<Event>,
     posted: Arc<AtomicBool>,
+    _office: Option<oriel_shell::office::PreviewPdf>,
 }
 
 impl Session {
@@ -61,6 +69,22 @@ pub(super) fn load(
         snapshot::SnapshotError::Empty => PdfError::Document(ErrorCode::Corrupt),
         snapshot::SnapshotError::Io(error) => PdfError::Source(error),
     })?;
+    load_source(
+        request,
+        Source::Snapshot(snapshot),
+        window,
+        cancelled,
+        drawing,
+    )
+}
+
+pub(super) fn load_source(
+    request: &Request,
+    source: Source,
+    window: &Arc<std::sync::atomic::AtomicIsize>,
+    cancelled: &impl Fn() -> bool,
+    drawing: impl FnOnce(),
+) -> Result<Loaded, PdfError> {
     let hwnd = window.load(Ordering::Acquire);
     if hwnd == 0 || cancelled() {
         return Err(PdfError::HostUnavailable);
@@ -77,7 +101,7 @@ pub(super) fn load(
     let window = window.clone();
     let start = Instant::now();
     let doc = host.open(
-        Source::Snapshot(snapshot),
+        source,
         owner,
         Arc::new(move |event| {
             if window.load(Ordering::Acquire) == hwnd
@@ -93,6 +117,7 @@ pub(super) fn load(
         doc: Some(doc),
         events,
         posted,
+        _office: None,
     };
     let mut ticket = session.doc().open_ticket();
     let await_result = |ticket| loop {

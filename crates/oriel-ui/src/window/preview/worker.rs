@@ -206,9 +206,7 @@ impl Worker {
                             true
                         };
                         let Some((mut loaded, pending_media)) =
-                            load(&request, &cancelled, shell.as_mut(), &live_window, || {
-                                send(Update::PdfDrawing);
-                            })
+                            load(&request, &cancelled, shell.as_mut(), &live_window, &send)
                         else {
                             continue;
                         };
@@ -294,7 +292,7 @@ fn load(
     cancelled: &impl Fn() -> bool,
     mut shell: Option<&mut PreviewShell>,
     window: &Arc<std::sync::atomic::AtomicIsize>,
-    drawing: impl FnOnce(),
+    send: &impl Fn(Update) -> bool,
 ) -> Option<(PreviewResult, Option<MediaProperties>)> {
     if cancelled() {
         return None;
@@ -377,10 +375,22 @@ fn load(
     }
     let size = metadata.as_ref().map(MetadataExt::file_size);
     let mut pending_media = None;
-    let payload = if facts.effective(detected) == PreviewType::Pdf {
+    let effective = facts.effective(detected);
+    let payload = if effective == PreviewType::Pdf {
         Payload::Pdf(Some(Box::new(super::pdf::load(
-            request, &path, window, cancelled, drawing,
+            request,
+            &path,
+            window,
+            cancelled,
+            || {
+                send(Update::PdfDrawing);
+            },
         ))))
+    } else if effective == PreviewType::Office {
+        super::office::load(request, &path, window, cancelled, send)
+            .map_or(Payload::Blank, |loaded| {
+                Payload::Pdf(Some(Box::new(loaded)))
+            })
     } else if detected == PreviewType::Media {
         let (media, pending) = super::load_media(
             &path,

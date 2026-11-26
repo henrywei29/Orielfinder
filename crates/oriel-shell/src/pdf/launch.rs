@@ -48,12 +48,6 @@ pub(super) fn wait(handles: &[HANDLE], millis: u32) -> WAIT_EVENT {
 }
 
 fn pipe_pair() -> Result<(OwnedHandle, OwnedHandle)> {
-    let descriptor = user_pipe_descriptor()?;
-    let security = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor.0 .0,
-        bInheritHandle: false.into(),
-    };
     // SAFETY: CoCreateGuid supplies a unique per-spawn pipe name.
     let nonce = unsafe { CoCreateGuid()? }.to_u128();
     let name = format!(
@@ -62,22 +56,14 @@ fn pipe_pair() -> Result<(OwnedHandle, OwnedHandle)> {
     );
     let name: Vec<_> = name.encode_utf16().chain([0]).collect();
     let name = PCWSTR(name.as_ptr());
-    // SAFETY: descriptor and name are live. The child gets only the connected client end.
+    let server = current_user_pipe(
+        name,
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        NAMED_PIPE_MODE(0),
+        65536,
+    )?;
+    // SAFETY: The name is live. The child gets only the connected client end.
     unsafe {
-        let server = CreateNamedPipeW(
-            name,
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-            PIPE_REJECT_REMOTE_CLIENTS,
-            1,
-            65536,
-            65536,
-            0,
-            Some(&security),
-        );
-        if server == INVALID_HANDLE_VALUE {
-            return Err(Error::from_win32());
-        }
-        let server = owned(server);
         let client = owned(CreateFileW(
             name,
             (GENERIC_READ | GENERIC_WRITE).0,
@@ -449,6 +435,37 @@ fn user_pipe_descriptor() -> Result<Local> {
         )?;
         Ok(Local(HLOCAL(descriptor.0)))
     }
+}
+
+pub(crate) fn current_user_pipe(
+    name: PCWSTR,
+    access: FILE_FLAGS_AND_ATTRIBUTES,
+    mode: NAMED_PIPE_MODE,
+    buffer: u32,
+) -> Result<OwnedHandle> {
+    let descriptor = user_pipe_descriptor()?;
+    let security = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0 .0,
+        bInheritHandle: false.into(),
+    };
+    // SAFETY: The caller borrows a live name and the security descriptor outlives this call.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            name,
+            access | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            mode | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            buffer,
+            buffer,
+            0,
+            Some(&security),
+        )
+    };
+    if pipe == INVALID_HANDLE_VALUE {
+        return Err(Error::from_win32());
+    }
+    Ok(owned(pipe))
 }
 
 fn low_token() -> std::result::Result<OwnedHandle, String> {

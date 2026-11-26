@@ -241,6 +241,16 @@ impl App {
         }
     }
 
+    fn retry_quick_look_office(&mut self) {
+        if let Some(window) = &mut self.win.quick_look {
+            window.load(
+                self.win.services.shell.preview_assets(),
+                self.settings.bool_value("ShowHexPreview").unwrap_or(false),
+                Instant::now(),
+            );
+        }
+    }
+
     fn quick_look_command(&mut self, key: Key) {
         self.sync_quick_look();
         let Some(window) = self
@@ -416,6 +426,9 @@ impl Window {
         started: Instant,
     ) {
         self.retire();
+        if !self.selection.target.folder && office::format(&self.selection.target.path).is_some() {
+            self.state.office = Some(office::Status::pending());
+        }
         self.generation = self.generation.wrapping_add(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let rect = self.content();
@@ -471,6 +484,9 @@ impl Window {
             match message.update {
                 Update::Loaded(mut result) => {
                     self.state.take_pdf(&mut result);
+                    if !matches!(self.state.office, Some(office::Status::Failed(..))) {
+                        self.state.office = None;
+                    }
                     if let Payload::Image(image) = &result.payload {
                         self.state.image_view = Some(View::new(image.original));
                     }
@@ -501,6 +517,11 @@ impl Window {
                 Update::PdfDrawing => {
                     self.state.pdf_drawing = true;
                     self.chrome = None;
+                }
+                Update::Office(notice) => {
+                    if notice.apply(&mut self.state.office, &self.diag, "ql") {
+                        self.chrome = None;
+                    }
                 }
             }
         }

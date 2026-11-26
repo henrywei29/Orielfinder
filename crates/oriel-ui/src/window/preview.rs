@@ -14,6 +14,7 @@ mod hash;
 mod image;
 pub(crate) mod media;
 pub(crate) mod media_engine;
+mod office;
 mod panel;
 mod payload;
 pub(super) mod pdf;
@@ -153,6 +154,7 @@ pub(crate) struct State {
     player: Option<Box<media::PlayerView>>,
     pdf: Option<Box<pdf::Reader>>,
     pdf_drawing: bool,
+    office: Option<office::Status>,
     /// Pixel buffers of dropped images; the renderer's bitmap cache only sweeps past 1024
     /// entries, so `prepare_preview` releases these device bitmaps explicitly.
     retired: Vec<Arc<[u8]>>,
@@ -199,6 +201,7 @@ impl State {
             player: None,
             pdf: None,
             pdf_drawing: false,
+            office: None,
             retired: Vec::new(),
         }
     }
@@ -234,6 +237,7 @@ impl State {
             self.layouts = None;
         }
         self.pdf_drawing = false;
+        self.office = None;
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -303,7 +307,11 @@ impl State {
     }
 
     pub(crate) fn close_pdf(&mut self, gfx: &Gfx) {
-        if self.pdf.is_some() || self.pdf_drawing || pdf::loading(self.target.as_ref()) {
+        if self.pdf.is_some()
+            || self.pdf_drawing
+            || self.office.is_some()
+            || pdf::loading(self.target.as_ref())
+        {
             if let Some(cancel) = self.cancel.take() {
                 cancel.store(true, Ordering::Release);
             }
@@ -453,6 +461,14 @@ impl Pane<'_> {
                 if pdf::loading(state.target.as_ref()) {
                     state.layouts = None;
                 }
+                if state
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| !target.folder && office::format(&target.path).is_some())
+                {
+                    state.office = Some(office::Status::pending());
+                    state.layouts = None;
+                }
             }
             state.debounce.change(now, state.target.is_some());
             #[cfg(not(feature = "release"))]
@@ -506,6 +522,22 @@ impl App {
     fn preview_now(&self) -> u64 {
         self.first_frame_at
             .map_or(0, |started| started.elapsed().as_millis() as u64)
+    }
+
+    fn retry_office_preview(&mut self, id: PaneId) {
+        let now = self.preview_now();
+        if let Some(pane) = self.win.panes.get_mut(id) {
+            let p = &mut pane.preview;
+            if let Some(cancel) = p.cancel.take() {
+                cancel.store(true, Ordering::Release);
+            }
+            p.result = None;
+            p.office = Some(office::Status::pending());
+            p.layouts = None;
+            p.debounce.change(now, p.target.is_some());
+        }
+        self.arm_preview_timer();
+        changed(self, true);
     }
 
     pub(super) fn refresh_preview_inputs(&mut self) {
@@ -596,7 +628,8 @@ impl App {
             .filter_map(|id| self.win.panes.get(id))
             .filter_map(|pane| {
                 let preview = &pane.preview;
-                if preview.cancel.is_some() && preview.result.is_none() {
+                if preview.cancel.is_some() && preview.result.is_none() && preview.office.is_none()
+                {
                     Some(
                         self.win
                             .preview_timer
@@ -728,6 +761,9 @@ impl App {
                     p.retire_pixels();
                     p.release_image();
                     p.take_pdf(&mut result);
+                    if !matches!(p.office, Some(office::Status::Failed(..))) {
+                        p.office = None;
+                    }
                     if let Payload::Image(image) = &result.payload {
                         p.image_view = Some(oriel_preview::zoom::View::new(image.original));
                     }
@@ -769,6 +805,11 @@ impl App {
                 Update::PdfDrawing => {
                     p.pdf_drawing = true;
                     p.layouts = None;
+                }
+                Update::Office(notice) => {
+                    if notice.apply(&mut p.office, &self.diag, &id.0.to_string()) {
+                        p.layouts = None;
+                    }
                 }
                 Update::Finished => p.cancel = None,
             }

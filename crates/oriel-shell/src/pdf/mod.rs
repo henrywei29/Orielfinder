@@ -2,7 +2,7 @@
 //! to the owner's HWND. Callbacks run on the IO worker and should enqueue the
 //! event and post the wake message promptly. The UI still checks generation
 //! before applying results already posted before cancellation.
-mod launch;
+pub(crate) mod launch;
 mod section;
 pub mod snapshot;
 mod worker;

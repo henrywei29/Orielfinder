@@ -77,12 +77,12 @@ fn keys_route_vertical_input_by_content_type() {
     use PreviewType::*;
     for (kinds, up, down) in [
         (
-            &[Text, HexBinary, Markdown, Csv, Archive, Pdf][..],
+            &[Text, HexBinary, Markdown, Csv, Archive, Pdf, Office][..],
             Scroll(crate::panel::Scroll::Line(-1.0)),
             Scroll(crate::panel::Scroll::Line(1.0)),
         ),
         (
-            &[None, Image, Folder, Media, Font, Generic, Office][..],
+            &[None, Image, Folder, Media, Font, Generic][..],
             Previous,
             Next,
         ),

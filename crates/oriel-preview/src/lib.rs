@@ -10,6 +10,7 @@ pub mod hex;
 pub mod highlight;
 pub mod markdown;
 pub mod media;
+pub mod office;
 pub mod panel;
 pub mod pdf;
 pub mod quicklook;

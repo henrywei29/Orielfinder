@@ -41,6 +41,33 @@ impl App {
             _ => {}
         }
     }
+
+    pub(in crate::window) fn test_office_step(&mut self, step: &str) {
+        if let Some(ms) = step.strip_prefix("delay:").and_then(|arg| arg.parse().ok()) {
+            if let Ok(host) = oriel_shell::office::OfficeHost::global() {
+                host.delay_next(ms);
+            }
+        }
+    }
+
+    pub(in crate::window) fn test_office_host_state(&mut self) {
+        let Some(host) = oriel_shell::office::OfficeHost::existing() else {
+            record(&self.diag, "office_host", &[("pid", "0"), ("owned", "[]")]);
+            return;
+        };
+        host.state(|state| {
+            let (pid, owned) = state.map_or((0, Vec::new()), |state| (state.pid, state.owned));
+            let owned = owned
+                .into_iter()
+                .map(|(app, pid)| format!(r#"{{"app":"{}","pid":{pid}}}"#, app.label()))
+                .collect::<Vec<_>>()
+                .join(",");
+            hub::hub_event(
+                "office_host",
+                &[("pid", &pid.to_string()), ("owned", &format!("[{owned}]"))],
+            );
+        });
+    }
 }
 use oriel_preview::panel::Axis;
 

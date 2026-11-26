@@ -81,6 +81,7 @@ pub(super) enum Button {
     Previous,
     Next,
     Action(Act),
+    RetryOffice,
 }
 
 pub(super) struct Chrome {
@@ -89,6 +90,7 @@ pub(super) struct Chrome {
     metadata: Option<TextLayout>,
     count: Option<TextLayout>,
     placeholder: Option<TextLayout>,
+    office: Option<office::Card>,
     icon: Option<TextLayout>,
     glyphs: Vec<(Act, Option<TextLayout>)>,
     toast: Option<TextLayout>,
@@ -116,7 +118,7 @@ impl Window {
             CAPTION + 4.0,
             (w - margin).max(margin + 1.0),
             (h - INFO_BAR
-                - if self.kind() == PreviewType::Pdf {
+                - if matches!(self.kind(), PreviewType::Pdf | PreviewType::Office) {
                     26.0
                 } else {
                     0.0
@@ -156,6 +158,11 @@ impl Window {
             Button::Previous => [0.0, top, BUTTON_SIDE, top + 60.0],
             Button::Next => [width - BUTTON_SIDE, top, width, top + 60.0],
             Button::Action(act) => self.action_rect(act, height),
+            Button::RetryOffice => self
+                .chrome
+                .as_ref()
+                .and_then(|chrome| chrome.office.as_ref()?.retry_rect(content))
+                .unwrap_or_default(),
         }
     }
 
@@ -185,6 +192,9 @@ impl Window {
     fn buttons(&self) -> Vec<Button> {
         let mut buttons = vec![Button::Close, Button::Previous, Button::Next];
         buttons.extend(self.actions().into_iter().map(Button::Action));
+        if self.state.office.is_some_and(office::Status::retry) {
+            buttons.push(Button::RetryOffice);
+        }
         buttons
     }
 
@@ -194,6 +204,7 @@ impl Window {
             Button::Previous => self.selection.siblings.previous().is_some(),
             Button::Next => self.selection.siblings.next().is_some(),
             Button::Action(act) => self.act_enabled(act),
+            Button::RetryOffice => self.state.office.is_some_and(office::Status::retry),
         }
     }
 
@@ -302,6 +313,10 @@ impl Window {
         };
         let name = self.name();
         Chrome {
+            office: self
+                .state
+                .office
+                .and_then(|status| office::Card::new(&self.text, self.strings, inner, status)),
             title: shape(
                 &self.title(),
                 width - 84.0,
@@ -566,7 +581,7 @@ impl Visuals<'_> {
             p.ink,
         );
         frame.fill([0.0, CAPTION - px, w, CAPTION], p.border);
-        if self.busy && self.state.result.is_none() {
+        if self.busy && self.state.result.is_none() && self.state.office.is_none() {
             frame.fill([0.0, CAPTION, w, CAPTION + 2.0], p.layer);
             frame.fill([0.0, CAPTION, w * 0.25, CAPTION + 2.0], p.link);
         }
@@ -696,6 +711,10 @@ impl Visuals<'_> {
             );
         }
         let [l, t, r, b] = self.rect;
+        if let Some(card) = &self.chrome.office {
+            card.draw(frame, self.rect, [p.layer, p.ink, p.border, p.link]);
+            return false;
+        }
         let payload = self.state.result.as_ref().map(|result| &result.payload);
         frame.clip(self.rect);
         let drawn = match payload {
@@ -752,6 +771,7 @@ impl Visuals<'_> {
         let hover = self.hover == Some(button);
         let pressed = hover && self.pressed == Some(button);
         match button {
+            Button::RetryOffice => {}
             Button::Close => {
                 let fill = if p.dark { 0xffffff } else { 0 };
                 if hover {

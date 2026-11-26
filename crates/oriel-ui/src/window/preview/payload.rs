@@ -44,6 +44,7 @@ pub(super) enum Update {
     HiRes(Option<ImageBitmap>),
     Finished,
     PdfDrawing,
+    Office(super::office::Notice),
 }
 
 pub(crate) enum Payload {

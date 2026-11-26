@@ -11,6 +11,7 @@ members = [
     "crates/oriel-core",
     "crates/oriel-thumbhost",
     "crates/oriel-pdfhost",
+    "crates/oriel-officehost",
 ]
 
 [workspace.package]

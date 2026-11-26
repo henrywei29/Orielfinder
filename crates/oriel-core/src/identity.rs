@@ -8,6 +8,7 @@ pub struct Identity {
     pub exe_name: &'static str,
     pub thumbs_exe_name: &'static str,
     pub pdfhost_exe_name: &'static str,
+    pub officehost_exe_name: &'static str,
     pub preview_cache_dir_name: &'static str,
     pub data_dir_name: &'static str,
     pub mutex_name: &'static str,
@@ -24,6 +25,7 @@ pub const DEV: Identity = Identity {
     exe_name: "OrielFolderDev.exe",
     thumbs_exe_name: "OrielFolderDev.Thumbs.exe",
     pdfhost_exe_name: "OrielFolderDev.PdfHost.exe",
+    officehost_exe_name: "OrielFolderDev.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
     data_dir_name: "OrielFolderDev",
     mutex_name: "Local\\OrielFolderDev.SingleInstance.v1",
@@ -39,6 +41,7 @@ pub const RELEASE: Identity = Identity {
     exe_name: "OrielFolder.exe",
     thumbs_exe_name: "OrielFolder.Thumbs.exe",
     pdfhost_exe_name: "OrielFolder.PdfHost.exe",
+    officehost_exe_name: "OrielFolder.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
     data_dir_name: "OrielFolder",
     mutex_name: "Local\\OrielFolder.SingleInstance.v1",
@@ -153,6 +156,7 @@ mod tests {
         assert_ne!(DEV.hub_class, DEV.window_class);
         assert_ne!(DEV.registered_messages, RELEASE.registered_messages);
         assert_ne!(DEV.pdfhost_exe_name, RELEASE.pdfhost_exe_name);
+        assert_ne!(DEV.officehost_exe_name, RELEASE.officehost_exe_name);
         assert_eq!(DEV.preview_cache_dir_name, RELEASE.preview_cache_dir_name);
     }
     #[test]

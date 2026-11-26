@@ -1,24 +1,27 @@
-//! Snapshot creation, release and sweep are synchronous worker-thread operations.
+//! Snapshot creation and sweeping run on workers. Shutdown may release finished
+//! Office snapshots on the calling thread.
 use super::section::Section;
 use oriel_core::identity;
 use oriel_preview::pdf::{cache_child, cache_leaf, stale_snapshot, MAX_PDF_BYTES};
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Seek},
+    io::{self, Read, Seek, Write},
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
     path::{Component, Path, PathBuf},
     sync::Mutex,
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 use windows::Win32::{
     Foundation::HANDLE,
     Storage::FileSystem::{
-        FileDispositionInfo, FileIdInfo, GetFileInformationByHandleEx, SetFileInformationByHandle,
-        DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FileDispositionInfo, FileDispositionInfoEx, FileIdInfo, GetFileInformationByHandleEx,
+        SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+        FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
         FILE_SHARE_READ, FILE_SHARE_WRITE,
     },
@@ -37,8 +40,7 @@ pub(super) struct SourceId(DirectoryId, u64, u64);
 static LIVE: Mutex<Option<HashSet<DirectoryId>>> = Mutex::new(None);
 
 pub struct Snapshot {
-    dir: PathBuf,
-    id: DirectoryId,
+    staging: Staging,
     section: Section,
     source_id: Option<SourceId>,
 }
@@ -58,7 +60,7 @@ impl From<io::Error> for SnapshotError {
 
 impl Snapshot {
     pub fn directory(&self) -> &Path {
-        &self.dir
+        self.staging.directory()
     }
     pub fn len(&self) -> u32 {
         self.section.len()
@@ -74,12 +76,6 @@ impl Snapshot {
     }
 
     pub fn create(root: &Path, source: &Path) -> Result<Self, SnapshotError> {
-        if root
-            .file_name()
-            .is_none_or(|name| name != identity::CURRENT.preview_cache_dir_name)
-        {
-            return Err(refusal("invalid preview cache root").into());
-        }
         let mut input = OpenOptions::new()
             .read(true)
             .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
@@ -92,23 +88,15 @@ impl Snapshot {
             .ok()
             .map(|id| SourceId(id, metadata.last_write_time(), metadata.len()));
 
-        let _parents = pin_directory_chain(root, true)?;
-        // SAFETY: CoCreateGuid initializes a value and requires no COM apartment.
-        let guid = unsafe { CoCreateGuid() }.map_err(io::Error::other)?;
-        let dir = root.join(format!("{:032x}", guid.to_u128()));
-        fs::create_dir(&dir)?;
-        let mut cleanup = PendingDirectory(None);
-        let dir_guard = open_checked(&dir, false, true)?;
-        let id = directory_id(&dir_guard)?;
-        cleanup.0 = Some((dir.clone(), id));
+        let (staging, _pins) = Staging::create(root)?;
         let mut output = OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
             .share_mode(0)
-            .open(dir.join("source.pdf"))?;
+            .open(staging.directory().join("source.pdf"))?;
         let len = io::copy(
-            &mut input.by_ref().take(u64::from(MAX_PDF_BYTES) + 1),
+            &mut Read::by_ref(&mut input).take(u64::from(MAX_PDF_BYTES) + 1),
             &mut output,
         )?;
         drop(input);
@@ -121,33 +109,140 @@ impl Snapshot {
 
         output.rewind()?;
         let section = Section::from_reader(output, len as u32)?;
-        crate::lock(&LIVE)
-            .get_or_insert_with(HashSet::new)
-            .insert(id);
-        // Disarm the failure cleanup. Snapshot now owns the directory.
-        cleanup.0 = None;
         Ok(Self {
-            dir,
-            id,
+            staging,
             section,
             source_id,
         })
     }
 }
 
-struct PendingDirectory(Option<(PathBuf, DirectoryId)>);
+pub(crate) struct Staging {
+    dir: PathBuf,
+    id: DirectoryId,
+    abandoned: bool,
+}
 
-impl Drop for PendingDirectory {
-    fn drop(&mut self) {
-        if let Some((dir, id)) = self.0.as_ref() {
-            cleanup(dir, *id);
+impl Staging {
+    fn create(root: &Path) -> io::Result<(Self, Vec<File>)> {
+        if root
+            .file_name()
+            .is_none_or(|name| name != identity::CURRENT.preview_cache_dir_name)
+        {
+            return Err(refusal("invalid preview cache root"));
         }
+        let mut pins = pin_directory_chain(root, true)?;
+        // SAFETY: CoCreateGuid initializes a value and requires no COM apartment.
+        let guid = unsafe { CoCreateGuid() }.map_err(io::Error::other)?;
+        let dir = root.join(format!("{:032x}", guid.to_u128()));
+        fs::create_dir(&dir)?;
+        let guard = open_checked(&dir, false, true)?;
+        let id = directory_id(&guard)?;
+        pins.push(guard);
+        crate::lock(&LIVE)
+            .get_or_insert_with(HashSet::new)
+            .insert(id);
+        Ok((
+            Self {
+                dir,
+                id,
+                abandoned: false,
+            },
+            pins,
+        ))
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(crate) fn open_converted_pdf(&self) -> io::Result<File> {
+        let pins = pin_directory_chain(&self.dir, false)?;
+        let directory = pins
+            .last()
+            .ok_or_else(|| refusal("missing snapshot directory"))?;
+        if directory_id(directory)? != self.id {
+            return Err(refusal("snapshot directory was replaced"));
+        }
+        OpenOptions::new()
+            .read(true)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(self.dir.join("preview.pdf"))
+    }
+
+    pub(crate) fn unlink_open_converted_pdf(&self) -> io::Result<()> {
+        cleanup_checked(&self.dir, self.id, true)
+    }
+
+    pub(crate) fn abandon(mut self) {
+        // Release the live marker without deleting the directory.
+        self.abandoned = true;
+    }
+
+    pub(crate) fn copy_office(
+        root: &Path,
+        source: &Path,
+        format: oriel_preview::office::Format,
+        cancelled: impl Fn() -> bool,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<(Self, File), SnapshotError> {
+        let mut input = OpenOptions::new()
+            .read(true)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(source)?;
+        let meta = input.metadata()?;
+        if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(refusal("unexpected Office source type or reparse point").into());
+        }
+        let limit = u64::from(MAX_PDF_BYTES);
+        let total = meta.len();
+        if total > limit {
+            return Err(SnapshotError::TooLarge);
+        }
+        let (staging, _pins) = Self::create(root)?;
+        let mut output = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(staging.dir.join(format.leaf()))?;
+        let mut buffer = vec![0; 80 * 1024];
+        let mut copied = 0;
+        let mut last = Instant::now();
+        progress(0, total);
+        loop {
+            if cancelled() {
+                return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+            }
+            let count = input.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            copied += count as u64;
+            if copied > limit {
+                return Err(SnapshotError::TooLarge);
+            }
+            output.write_all(&buffer[..count])?;
+            if last.elapsed() >= Duration::from_millis(100) {
+                progress(copied, total);
+                last = Instant::now();
+            }
+        }
+        if copied == 0 {
+            return Err(SnapshotError::Empty);
+        }
+        progress(copied, total);
+        Ok((staging, output))
     }
 }
 
-impl Drop for Snapshot {
+impl Drop for Staging {
     fn drop(&mut self) {
-        cleanup(&self.dir, self.id);
+        if !self.abandoned {
+            cleanup(&self.dir, self.id);
+        }
         if let Some(live) = crate::lock(&LIVE).as_mut() {
             live.remove(&self.id);
         }
@@ -194,6 +289,10 @@ use std::os::windows::ffi::OsStringExt;
 /// Sweeps direct valid GUID children at least ten minutes old. Live snapshots in
 /// this process are skipped. The caller supplies the v2 root, never a parent root.
 pub fn sweep_stale(root: &Path) -> io::Result<usize> {
+    sweep_stale_at(root, SystemTime::now())
+}
+
+pub(crate) fn sweep_stale_at(root: &Path, now: SystemTime) -> io::Result<usize> {
     if root
         .file_name()
         .is_none_or(|name| name != identity::CURRENT.preview_cache_dir_name)
@@ -204,7 +303,6 @@ pub fn sweep_stale(root: &Path) -> io::Result<usize> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
         other => other?,
     };
-    let now = SystemTime::now();
     let mut count = 0;
     for entry in fs::read_dir(root)? {
         let path = entry?.path();
@@ -234,7 +332,7 @@ pub fn sweep_stale(root: &Path) -> io::Result<usize> {
             .as_ref()
             .is_some_and(|set| set.contains(&id));
         if stale_snapshot(live, age) {
-            match delete_checked(&path, dir) {
+            match delete_checked(&path, dir, false) {
                 Ok(()) => count += 1,
                 Err(error) => warn(&error),
             }
@@ -244,23 +342,24 @@ pub fn sweep_stale(root: &Path) -> io::Result<usize> {
 }
 
 fn cleanup(dir: &Path, expected: DirectoryId) {
-    let result = (|| {
-        let root = dir
-            .parent()
-            .filter(|root| cache_child(root, dir))
-            .ok_or_else(|| refusal("not a v2 cache GUID child"))?;
-        let _parents = pin_directory_chain(root, false)?;
-        let pinned = open_checked(dir, true, true)?;
-        if directory_id(&pinned)? != expected {
-            return Err(refusal("snapshot directory was replaced"));
-        }
-        delete_checked(dir, pinned)
-    })();
-    if let Err(e) = result {
+    if let Err(e) = cleanup_checked(dir, expected, false) {
         if e.kind() != io::ErrorKind::NotFound {
             warn(&e);
         }
     }
+}
+
+fn cleanup_checked(dir: &Path, expected: DirectoryId, unlink_open_pdf: bool) -> io::Result<()> {
+    let root = dir
+        .parent()
+        .filter(|root| cache_child(root, dir))
+        .ok_or_else(|| refusal("not a v2 cache GUID child"))?;
+    let _parents = pin_directory_chain(root, false)?;
+    let pinned = open_checked(dir, true, true)?;
+    if directory_id(&pinned)? != expected {
+        return Err(refusal("snapshot directory was replaced"));
+    }
+    delete_checked(dir, pinned, unlink_open_pdf)
 }
 
 fn directory_id(file: &File) -> io::Result<DirectoryId> {
@@ -328,25 +427,51 @@ fn open_checked(path: &Path, delete: bool, directory: bool) -> io::Result<File> 
     Ok(file)
 }
 
-fn delete_checked(path: &Path, directory: File) -> io::Result<()> {
+fn delete_checked(path: &Path, directory: File, unlink_open_pdf: bool) -> io::Result<()> {
     let mut leaves = Vec::new();
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         let reparse = entry.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
-        if !entry
-            .file_name()
+        let leaf = entry.file_name();
+        if !leaf
             .to_str()
             .is_some_and(|name| cache_leaf(name, kind.is_dir(), reparse))
         {
             return Err(refusal("unexpected preview cache entry"));
         }
-        leaves.push(open_checked(&entry.path(), true, false)?);
+        leaves.push((
+            open_checked(&entry.path(), true, false)?,
+            unlink_open_pdf && leaf == "preview.pdf",
+        ));
     }
-    for leaf in leaves {
-        mark_deleted(leaf)?;
+    for (leaf, unlink) in leaves {
+        if unlink {
+            unlink_open_file(leaf)?;
+        } else {
+            mark_deleted(leaf)?;
+        }
     }
     mark_deleted(directory)
+}
+
+fn unlink_open_file(file: File) -> io::Result<()> {
+    let disposition = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
+            FILE_DISPOSITION_FLAG_DELETE.0 | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0,
+        ),
+    };
+    // SAFETY: The allowlisted leaf is pinned by this delete handle. Closing it
+    // removes the name while readers with an existing handle retain the data.
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileDispositionInfoEx,
+            (&disposition as *const FILE_DISPOSITION_INFO_EX).cast(),
+            size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )?;
+    }
+    Ok(())
 }
 
 fn mark_deleted(file: File) -> io::Result<()> {

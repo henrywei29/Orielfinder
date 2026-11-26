@@ -842,6 +842,10 @@ impl App {
                     self.test_pdf_step(step);
                 } else if let Some(step) = step.strip_prefix("pdfhost:") {
                     self.test_pdf_host_step(step);
+                } else if let Some(step) = step.strip_prefix("office:") {
+                    self.test_office_step(step);
+                } else if step == "officehost:state" {
+                    self.test_office_host_state();
                 } else if let Some(step) = step.strip_prefix("ql:") {
                     self.test_quick_look_step(step);
                 } else if let Some(theme) = step.strip_prefix("theme:") {
