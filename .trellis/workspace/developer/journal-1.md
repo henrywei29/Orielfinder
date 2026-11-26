@@ -1252,3 +1252,37 @@ M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能�
 ### Next Steps
 
 - 用户检查后提交 M6.7；M6.8 批注与导出
+
+
+## Session 38: M6.8 批注与导出完成（子会话已提交 8fca816）
+<!-- trellis-session: v=2 fp=803de1fc9fb27e07 -->
+
+**Date**: 2026-11-26
+**Task**: M6.8 批注与导出完成（子会话已提交 8fca816）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.8（Codex 额度用完，Claude 写）：Quick Look 10 种原生批注工具（预设、粗细、按工具不透明度、撤销、常用标签、分组排序）、遮挡文字不可选、PDFium 宿主协议 v2 导出（矢量批注、马赛克/遮挡页栅格化、另存到共享内存）、图片复制与导出、marked-files 输出不覆盖。check 890 绿。性能：500 笔划时输入→帧 5.7 ms、导出 10 页 22–39 ms、含栅格页 70–99 ms、复制 24 MP 图片 0.7 s。主区更新规范，记 PR-26..33。
+
+### Main Changes
+
+- oriel-preview::annotate, oriel-render::ink, oriel-shell::{marked,pdf::export}, oriel-pdfhost v2, oriel-ui quicklook ink, .trellis/spec/rust
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8fca816` | feat(m6.8): 批注与导出——Quick Look 10 种原生批注工具、遮挡文字不可选、PDFium 宿主导出（矢量 / 遮挡页栅格化）、图片复制与导出 |
+
+### Testing
+
+- [OK] 子会话 check.ps1 890/0/4
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- M6.9 OCR（Claude 写）

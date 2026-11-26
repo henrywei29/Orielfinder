@@ -33,6 +33,8 @@
 | `oriel-pdf-io` (one per process, M6.6) | First PDF request | Owns the PDF host pipe; results via callback → `PostMessage`; never PDFium in the app process |
 | `oriel-pdf-prewarm` (short-lived, M6.6) | After the first frame | Prespawns the PDF host, sweeps stale `preview-cache-v2` folders |
 | `office-client`, `office-snapshot` (M6.7) | First Office request | Client pipe to the Office host; private snapshot + OOXML check; never on `oriel-pdf-io` |
+| `oriel-ink-burn` (per Quick Look window, M6.8) | First mosaic / burn | Newest job per page wins; abandoned at exit |
+| `oriel-ink-export` (per copy / export, M6.8) | On copy / export, one at a time | Writes the clipboard (no owner) / the `marked-files` output; abandoned at exit |
 
 - Name every thread (`std::thread::Builder::new().name("gpu-init".into())`) so dumps and logs are readable.
 - Nothing heavy starts before the first frame (GPU driver load holds the loader lock and delays `d2d1.dll`).

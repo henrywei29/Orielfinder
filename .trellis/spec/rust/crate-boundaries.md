@@ -50,6 +50,14 @@ oriel-preview, windows` (dev-dep `oriel-shell` for desktop tests). OOXML checks 
 `oriel-preview::office` (pure; `miniz_oxide =0.8.9` + `adler2` = the first compression dependency, for reading OOXML
 parts); Office client → `oriel-shell::office`; Office work never on `oriel-pdf-io`.
 
+Annotation (M6.8): model / validation / masks → `oriel-preview::annotate` (pure, `serde_json`); marks, burn and glyph
+outlines → `oriel-render::ink` (enables `Win32_Graphics_Imaging` + `Win32_System_Com` for the WIC burn target);
+output naming / writing → `oriel-shell::marked`, PDF export client → `oriel-shell::pdf::export`; colour dialog in
+`oriel-ui` (`Win32_UI_Controls_Dialogs`). Annotation burning never happens in the PDF host. PDF host protocol **v2**
+(M6.8): `TextReply` boxes in displayed points (top-left); export opcodes 8–16 + reply `0x8009`; `EXPORT_TIMEOUT`
+60 s; image export ≤ 32 768 px a side / 64 MP; saved export ≤ 1 GiB; annotate sections read-only, image / replace /
+render / read sections read-write.
+
 - Arrows point from dependant to dependency. Only `oriel-app` sees everything.
 - `oriel-ui` may depend on `oriel-render` (it draws through it). Feature crates (`fs`, `shell`, `ops`, `preview`)
   must **not** depend on `oriel-ui` or `oriel-app`; they return data, the app turns it into UI.

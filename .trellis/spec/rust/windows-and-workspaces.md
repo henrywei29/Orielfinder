@@ -62,7 +62,8 @@
 
 - `WM_APP + 1 … + 60` are all taken across the crates (M5 ended at `+60`: tray / startup / Dev autostart are `+56..60`).
   M6: `+61` preview results, `+62` preview media, `+63` Quick Look show, `+64` rotation saved, `+65` Quick Look deferred
-  destroy, `+66` `WM_PDF_READY` (main window and Quick Look HWND). Panel timers 30–33; Quick Look HWND timers 1–2.
+  destroy, `+66` `WM_PDF_READY` (main window and Quick Look HWND), `+67` `WM_INK_READY` (Quick Look HWND; Quick Look
+  `WM_COMMAND` ids 105–107). Panel timers 30–33; Quick Look HWND timers 1–2.
   Before adding one, `grep -rn "WM_APP *+" crates` and take the next free number; note it in the owning module comment.
 - `WM_CLOSE` `wParam`: `0` ordinary close, `1` "last tab closed", `2` forced close. Use `0` unless you mean the others.
 - With `MinimizeToTray` on, `WM_CLOSE` on the last visible main window **hides** it; automation must exit through the

@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 37
-- **Last Active**: 2026-11-25
+- **Total Sessions**: 38
+- **Last Active**: 2026-11-26
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1254 | Active |
+| `journal-1.md` | ~1288 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 38 | 2026-11-26 | M6.8 批注与导出完成（子会话已提交 8fca816） | `8fca816` | `rewrite/v2` |
 | 37 | 2026-11-25 | M6.7 Office 预览完成（待用户检查 / 提交） | - | `rewrite/v2` |
 | 36 | 2026-11-25 | M6.6 PDF 阅读器完成（子会话已提交 638da7b） | `638da7b` | `rewrite/v2` |
 | 35 | 2026-11-25 | M6.5 Quick Look 窗口完成（待提交） | - | `rewrite/v2` |

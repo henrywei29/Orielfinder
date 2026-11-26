@@ -185,6 +185,14 @@ Foundation / framework issues are still fixed in the step that finds them.
 | PR-23 | M6.7 | Several warm Office apps gone 3.2–7.9 s after app exit | not orphaned | quit idle instances earlier on window close / shorter idle for 2nd–3rd app |
 | PR-24 | M6.7 | Office progress card lacks the icon / name header | cosmetic | reuse the reader header |
 | PR-25 | M6.7 | Conversion folder in flight at exit stays until the next-start sweep | by design | — |
+| PR-26 | M6.8 | Mosaic recompute grows with zoom (50 ms at 2239 px, 88–101 ms at 2751 px) | budget met at 1600 px | burn only the visible part or cap the composite near 1600 px |
+| PR-27 | M6.8 | Black placeholder for one recompute after each mosaic stroke / zoom step | visual | keep the previous composite until the new one arrives |
+| PR-28 | M6.8 | A redaction being dragged hides text only after release | minor | include the draft in `push_masks` |
+| PR-29 | M6.8 | Long "已导出：…" paths ellipsized; no open-folder action | UX | two-line toast + reveal button |
+| PR-30 | M6.8 | Tool panel clipped in a minimum-size Quick Look | visual | scroll / two columns below 420 DIP |
+| PR-31 | M6.8 | Text marks: DirectWrite preview vs GDI outlines in export (sub-pixel) | cosmetic | one outline source |
+| PR-32 | M6.8 | Annotations only in memory per Quick Look window; no preset editor (08 #2 / #3) | as legacy | decide with the user |
+| PR-33 | M6.8 | No Ctrl+Z for annotation undo | — | Ctrl+Z while the panel is open |
 
 ## Safety
 

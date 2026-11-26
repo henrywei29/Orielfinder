@@ -21,6 +21,7 @@
 | `pdfhost_exe_name` (M6.6) | `OrielFolderDev.PdfHost.exe` | `OrielFolder.PdfHost.exe` |
 | `preview_cache_dir_name` (M6.6) | `preview-cache-v2` | `preview-cache-v2` |
 | `officehost_exe_name` (M6.7) | `OrielFolderDev.OfficeHost.exe` | `OrielFolder.OfficeHost.exe` |
+| `marked_dir_name` (M6.8) | `marked-files` | `marked-files` |
 
 ```rust
 #[cfg(not(feature = "release"))]
@@ -100,3 +101,9 @@ let paths = oriel_core::paths::AppPaths::new()?;
 - Leaf allowlist in a `{GUID}` folder (M6.7): `source.pdf|doc|docx|xls|xlsx|ppt|pptx`, `preview.pending.pdf`,
   `preview.pdf`. Office pipe `\\.\pipe\oriel-officehost-<pid>-<guid>` (current user only).
 - `pdfium.dll`, `<pdfhost_exe_name>` and `<officehost_exe_name>` must sit next to the main exe (Dev: `tools/build-dev.ps1`; release packaging M10).
+
+## Annotation exports (M6.8)
+
+`marked_files_root`: release → `Documents\<data_dir_name>\marked-files`; Dev isolated run → under the isolated
+`LOCALAPPDATA`; Dev with `D:\codex` → `D:\codex\OrielFolderDev\marked-files`; else `Documents\OrielFolderDev\marked-files`.
+Never cleaned. Files are created with `CREATE_NEW` only (`{stem}_标记.pdf`, `(2)`, `(3)`…), never overwritten.
