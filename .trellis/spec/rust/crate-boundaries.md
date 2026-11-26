@@ -58,6 +58,9 @@ output naming / writing → `oriel-shell::marked`, PDF export client → `oriel-
 60 s; image export ≤ 32 768 px a side / 64 MP; saved export ≤ 1 GiB; annotate sections read-only, image / replace /
 render / read sections read-write.
 
+OCR (M6.9): rules → `oriel-preview::ocr` (+ `annotate::masks::mask_chars`); WinRT worker → `oriel-shell::ocr`;
+client and image text layer → `oriel-ui` (`preview/ocr.rs`, `quicklook/image_text.rs`). Quick Look only.
+
 - Arrows point from dependant to dependency. Only `oriel-app` sees everything.
 - `oriel-ui` may depend on `oriel-render` (it draws through it). Feature crates (`fs`, `shell`, `ops`, `preview`)
   must **not** depend on `oriel-ui` or `oriel-app`; they return data, the app turns it into UI.

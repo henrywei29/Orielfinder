@@ -193,6 +193,12 @@ Foundation / framework issues are still fixed in the step that finds them.
 | PR-31 | M6.8 | Text marks: DirectWrite preview vs GDI outlines in export (sub-pixel) | cosmetic | one outline source |
 | PR-32 | M6.8 | Annotations only in memory per Quick Look window; no preset editor (08 #2 / #3) | as legacy | decide with the user |
 | PR-33 | M6.8 | No Ctrl+Z for annotation undo | — | Ctrl+Z while the panel is open |
+| PR-34 | M6.9 | Dense scanned page (~520 words) OCR ~1.0 s | vs ≤ 600 ms (166-word page 0.36 s) | lower px / pt for large text or keep the status visible |
+| PR-35 | M6.9 | Panel reader has no OCR / selection (Quick Look only) | scope | with PR-16 |
+| PR-36 | M6.9 | OcrTextPanel (识别文字 + 复制全部) not implemented | 08 §8.3 optional | — |
+| PR-37 | M6.9 | Huge images downscaled to 4096 px for OCR | tiny text may be missed | tile or use MaxImageDimension |
+| PR-38 | M6.9 | Selection into a not-yet-recognised non-current page waits until it becomes current | per 08 §8.2 | prefetch neighbour page |
+| PR-39 | M6.9 | Test flakes: rename-worker temp dirs never cleaned (PID reuse → NameTaken); shell 90 ms shutdown assert under load | pre-existing (M5) | uniquify / clean fixture dirs; relax timing assert |
 
 ## Safety
 

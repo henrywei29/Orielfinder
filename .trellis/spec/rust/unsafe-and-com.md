@@ -133,3 +133,8 @@ STA thread with a message pump; `CoRegisterMessageFilter` (retry rejected / busy
 Excel SingleUse → new PID; PowerPoint MultiUse → launched with `/automation` by us + busy-retry proof); Quit only an
 instance that is proven ours, empty, invisible and not user-controlled; **never terminate any Office process**; a
 running user PowerPoint is never attached to (the request fails).
+
+## OCR (M6.9)
+
+`oriel-ocr` is an MTA thread (`CoInitializeEx(COINIT_MULTITHREADED)`, never uninitialised) that owns all
+`Windows.Media.Ocr` calls. WinRT runs only in the app process, never in the Low-IL hosts.

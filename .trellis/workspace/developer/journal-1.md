@@ -1286,3 +1286,35 @@ M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能�
 ### Next Steps
 
 - M6.9 OCR（Claude 写）
+
+
+## Session 39: M6.9 OCR 文字层完成（待用户检查 / 提交）
+<!-- trellis-session: v=2 fp=c119e67efe968dd2 -->
+
+**Date**: 2026-11-26
+**Task**: M6.9 OCR 文字层完成（待用户检查 / 提交）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.9（Claude 写）：Windows.Media.Ocr 服务（oriel-ocr MTA 线程、中文优先、当前页、可取消、退出不等待），Quick Look 里扫描 PDF / Office 页和图片自动生成可选文字层，遮挡词不可复制，失败提示。check 905 绿。OCR 中位 364 ms（预算 600），UI 卡顿最大 7.9 ms，OCR 进行中退出 141–160 ms。主区更新规范，记 PR-34..39。
+
+### Main Changes
+
+- oriel-preview::ocr, oriel-shell::ocr, oriel-ui preview/ocr + quicklook/image_text, .trellis/spec/rust
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 子会话 check.ps1 905/0/x，0 警告
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户检查后提交 M6.9，然后 M6.10 总验收
