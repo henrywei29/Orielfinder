@@ -84,3 +84,4 @@ Non-foundation bugs / misses are recorded here and fixed after release, not in t
 - 2026-11-26 M6 主区: Trellis / spec sync for M6.8 committed `b7851b4`; child "M6.9 OCR 文字层" (`local_111f9ac3-3f31-4e0e-b12f-e78d5f2d8c28`) started.
 - 2026-11-26 M6 主区: M6.9 accepted on the child's report (no re-run). Spec updated (`threading`, `unsafe-and-com`, `crate-boundaries`); PR-34..39. Next: M6.10 acceptance (paired perf of everything vs `f48051e`, 08 checklist, regression baseline, dev-plan staging) after the user's approval.
 - 2026-11-26 M6 主区: M6.9 = `424bad7` (child commit). User "先只提交" → hub committed the M6.9 Trellis / spec sync; M6.10 not started yet (waiting for the user's go).
+- 2026-11-26 M6 主区: user asked whether M6.10 fixes bugs (no — acceptance only) and to hand the post-release list to another agent → new Trellis task `11-26-m6-post-release-bugs` (planning, not started; PR-1..39 + batches; starts after M6.10 or in a separate worktree the user provides).

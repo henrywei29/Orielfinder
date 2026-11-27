@@ -154,6 +154,10 @@ approval.
 
 ## 正式版后 bug (post-release bugs)
 
+**Moved 2026-11-26** (user: "把现有给正式版的bug放去trellis，我想让其他agent来做") to its own task
+`.trellis/tasks/11-26-m6-post-release-bugs/` for another agent; M6.10 stays acceptance-only. New items found in
+M6.10 go there too. The table below is kept as the M6 record.
+
 User rule 2026-11-25: any bug or budget miss that does not touch the foundation / framework (threading, exit, render,
 data model, crate boundaries, APIs other steps build on) is recorded here and fixed after release — not inside M6.
 Foundation / framework issues are still fixed in the step that finds them.
