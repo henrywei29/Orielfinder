@@ -126,16 +126,26 @@ pub(in crate::window) struct Window {
     play_pending: bool,
     recovering: bool,
     toast: Option<std::borrow::Cow<'static, str>>,
+    /// Exported file behind the shown toast (PR-29 reveal button).
+    toast_reveal: Option<std::path::PathBuf>,
     saving: Option<actions::Saving>,
     /// Delete in flight: keep showing the old item while nothing is selected.
     hold_until: Option<Instant>,
     tip: Option<(actions::Act, oriel_render::TextLayout)>,
+    /// What the pending / shown tooltip belongs to (PR-13 hover delay).
+    tip_target: (Option<actions::Act>, Option<ink::Hit>),
     #[cfg(not(feature = "release"))]
     wait: bool,
     #[cfg(not(feature = "release"))]
     first_content: bool,
     #[cfg(not(feature = "release"))]
     paint_at: Option<Instant>,
+    /// Dev: worker result arrival, splitting Space → content into load / paint.
+    #[cfg(not(feature = "release"))]
+    loaded_at: Option<Instant>,
+    /// Dev: last frame's (prepare, draw + present) ms.
+    #[cfg(not(feature = "release"))]
+    paint_split: (f64, f64),
 }
 
 impl App {
@@ -189,6 +199,8 @@ impl App {
         match Window::new(self, selected, started) {
             Ok(window) => {
                 let hwnd = window.hwnd;
+                // PR-41: one player at a time — the panel's video stops when Quick Look opens.
+                self.stop_preview_media();
                 self.win.quick_look = Some(Box::new(window));
                 let _ = platform::post(hwnd, native::WM_SHOW_QUICK_LOOK);
             }
@@ -516,6 +528,10 @@ impl Window {
                     }
                     self.state.result = Some(*result);
                     self.chrome = None;
+                    #[cfg(not(feature = "release"))]
+                    {
+                        self.loaded_at = Some(Instant::now());
+                    }
                 }
                 Update::MediaDetails(details) => self.media_details(*details),
                 Update::Highlight(spans) => self.state.highlight(spans),

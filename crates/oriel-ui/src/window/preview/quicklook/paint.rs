@@ -82,6 +82,8 @@ pub(super) enum Button {
     Next,
     Action(Act),
     RetryOffice,
+    /// "Show in folder" on the export toast (PR-29).
+    Reveal,
 }
 
 pub(super) struct Chrome {
@@ -94,6 +96,8 @@ pub(super) struct Chrome {
     icon: Option<TextLayout>,
     glyphs: Vec<(Act, Option<TextLayout>)>,
     toast: Option<TextLayout>,
+    /// Reveal button label when the toast is an export result (PR-29).
+    reveal: Option<TextLayout>,
     /// "Recognizing text…" over an image (M6.9).
     ocr_status: Option<TextLayout>,
     folder_details: Option<TextLayout>,
@@ -165,6 +169,13 @@ impl Window {
                 .as_ref()
                 .and_then(|chrome| chrome.office.as_ref()?.retry_rect(content))
                 .unwrap_or_default(),
+            Button::Reveal => self
+                .chrome
+                .as_ref()
+                .and_then(|chrome| {
+                    toast_geometry(content, chrome.toast.as_ref()?, chrome.reveal.as_ref()).2
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -192,7 +203,12 @@ impl Window {
     }
 
     fn buttons(&self) -> Vec<Button> {
-        let mut buttons = vec![Button::Close, Button::Previous, Button::Next];
+        // The toast floats over everything else: its button is hit-tested first.
+        let mut buttons = Vec::with_capacity(12);
+        if self.toast_reveal.is_some() {
+            buttons.push(Button::Reveal);
+        }
+        buttons.extend([Button::Close, Button::Previous, Button::Next]);
         buttons.extend(self.actions().into_iter().map(Button::Action));
         if self.state.office.is_some_and(office::Status::retry) {
             buttons.push(Button::RetryOffice);
@@ -207,6 +223,7 @@ impl Window {
             Button::Next => self.selection.siblings.next().is_some(),
             Button::Action(act) => self.act_enabled(act),
             Button::RetryOffice => self.state.office.is_some_and(office::Status::retry),
+            Button::Reveal => self.toast_reveal.is_some(),
         }
     }
 
@@ -380,12 +397,31 @@ impl Window {
                 })
                 .collect(),
             toast: self.toast.as_deref().and_then(|text| {
+                if self.toast_reveal.is_some() {
+                    // PR-29: the whole path on up to two lines, left of the button.
+                    let width = (inner - 16.0 - 160.0).clamp(220.0, 600.0);
+                    let units: Vec<u16> = text.encode_utf16().collect();
+                    return self
+                        .text
+                        .layout_wrapped(&units, width, 13.0 * 1.2 * 2.0, 13.0, 2, false)
+                        .ok();
+                }
                 let width = if text.chars().count() > 24 {
                     (inner - 16.0).clamp(TOAST_WIDTH, 760.0)
                 } else {
                     TOAST_WIDTH
                 };
                 shape(text, width, 36.0, TextStyle::Name, 13.0, true)
+            }),
+            reveal: self.toast_reveal.as_ref().and_then(|_| {
+                shape(
+                    self.strings.ink_reveal(),
+                    160.0,
+                    28.0,
+                    TextStyle::Name,
+                    12.5,
+                    false,
+                )
             }),
             ocr_status: self
                 .image_text_busy()
@@ -412,6 +448,8 @@ impl Window {
         if self.closing {
             return;
         }
+        #[cfg(not(feature = "release"))]
+        let paint_started = Instant::now();
         let [w, h] = self.size();
         if w <= 0.0 || h <= 0.0 {
             return;
@@ -445,7 +483,7 @@ impl Window {
                     self.strings,
                     [width, height],
                 ),
-                Payload::Csv(table, truncated) => self.document.prepare_csv(
+                Payload::Csv(table, truncated, _) => self.document.prepare_csv(
                     &self.text,
                     table,
                     *truncated,
@@ -494,7 +532,7 @@ impl Window {
             .map(|button| (button, self.button_rect(button), self.enabled(button)))
             .collect();
         let tip = match self.hover {
-            Some(Button::Action(act)) => self
+            Some(Button::Action(act)) if self.ink.tip_ready => self
                 .tip
                 .as_ref()
                 .filter(|(tip, _)| *tip == act)
@@ -526,6 +564,8 @@ impl Window {
             ink: &mut self.ink,
         };
         let mut content_drawn = false;
+        #[cfg(not(feature = "release"))]
+        let draw_started = Instant::now();
         match self.gfx.draw(
             |frame| {
                 content_drawn = visuals.draw(frame);
@@ -540,7 +580,12 @@ impl Window {
                     }
                 }
                 #[cfg(not(feature = "release"))]
-                self.painted(content_drawn);
+                {
+                    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+                    self.paint_split =
+                        (ms(draw_started - paint_started), ms(draw_started.elapsed()));
+                    self.painted(content_drawn);
+                }
                 if self.gfx.upload_deferred() {
                     invalidate(self.hwnd);
                 }
@@ -622,29 +667,41 @@ impl Visuals<'_> {
             self.content(frame)
         };
 
-        let bar = h - INFO_BAR;
-        frame.fill([0.0, bar, w, h], p.layer);
-        frame.fill([0.0, bar, w, bar + px], p.border);
-        if !self.info {
+        if self.info && self.state.result.is_some() {
+            // PR-6 (08 §9.4): the info card has no bottom bar; `n / total` sits under its action row.
+            let x = (self.rect[0] + self.rect[2]) * 0.5;
+            let y = self.card_top + 232.0;
             label(
                 frame,
-                &self.chrome.name,
-                [12.0, bar, w - 98.0, bar + 20.0],
-                p.ink,
+                &self.chrome.count,
+                [x - 44.0, y, x + 44.0, y + 20.0],
+                p.subtle,
             );
+        } else {
+            let bar = h - INFO_BAR;
+            frame.fill([0.0, bar, w, h], p.layer);
+            frame.fill([0.0, bar, w, bar + px], p.border);
+            if !self.info {
+                label(
+                    frame,
+                    &self.chrome.name,
+                    [12.0, bar, w - 98.0, bar + 20.0],
+                    p.ink,
+                );
+                label(
+                    frame,
+                    &self.chrome.metadata,
+                    [12.0, bar + 20.0, w - 12.0, bar + 38.0],
+                    p.subtle,
+                );
+            }
             label(
                 frame,
-                &self.chrome.metadata,
-                [12.0, bar + 20.0, w - 12.0, bar + 38.0],
+                &self.chrome.count,
+                [w - 92.0, bar, w - 4.0, bar + 20.0],
                 p.subtle,
             );
         }
-        label(
-            frame,
-            &self.chrome.count,
-            [w - 92.0, bar, w - 4.0, bar + 20.0],
-            p.subtle,
-        );
         for &(button, rect, enabled) in &self.buttons {
             if matches!(button, Button::Previous | Button::Next) && !self.nav {
                 continue;
@@ -663,23 +720,29 @@ impl Visuals<'_> {
             frame.text_layout(tip, [r[0] + 8.0, r[1] + 4.0, r[2], r[3]], p.ink, 1.0);
         }
         if let Some(toast) = &self.chrome.toast {
-            let [l, _, r, b] = self.rect;
-            let x = (l + r) * 0.5;
-            let box_width = toast.max_width();
-            let width = (toast.width() + 32.0).min(box_width + 32.0);
-            let rect = [x - width * 0.5, b - 52.0, x + width * 0.5, b - 16.0];
+            let reveal = self.chrome.reveal.as_ref();
+            let (rect, text, button) = toast_geometry(self.rect, toast, reveal);
             frame.rounded_fill_alpha(rect, 8.0, p.ink, 0.88);
-            frame.text_layout(
-                toast,
-                [
-                    x - box_width * 0.5,
-                    rect[1] + 8.0,
-                    x + box_width * 0.5,
-                    rect[3],
-                ],
-                p.background,
-                1.0,
-            );
+            frame.text_layout(toast, text, p.background, 1.0);
+            if let (Some(label), Some(button)) = (reveal, button) {
+                let hover = self.hover == Some(Button::Reveal);
+                let pressed = hover && self.pressed == Some(Button::Reveal);
+                let alpha = if pressed {
+                    0.36
+                } else if hover {
+                    0.26
+                } else {
+                    0.16
+                };
+                frame.rounded_fill_alpha(button, 4.0, p.background, alpha);
+                let top = (button[1] + button[3] - label.height()) * 0.5;
+                frame.text_layout(
+                    label,
+                    [button[0] + 10.0, top, button[2], button[3]],
+                    p.background,
+                    1.0,
+                );
+            }
         }
         drawn
     }
@@ -834,7 +897,7 @@ impl Visuals<'_> {
         let hover = self.hover == Some(button);
         let pressed = hover && self.pressed == Some(button);
         match button {
-            Button::RetryOffice => {}
+            Button::RetryOffice | Button::Reveal => {}
             Button::Close => {
                 let fill = if p.dark { 0xffffff } else { 0 };
                 if hover {
@@ -874,4 +937,51 @@ impl Visuals<'_> {
             }
         }
     }
+}
+
+/// Toast box, text box and (export toast, PR-29) reveal button rect, bottom-centred
+/// in the content area. Shared by painting and hit-testing.
+fn toast_geometry(
+    content: [f32; 4],
+    toast: &TextLayout,
+    reveal: Option<&TextLayout>,
+) -> ([f32; 4], [f32; 4], Option<[f32; 4]>) {
+    let [l, _, r, b] = content;
+    let x = (l + r) * 0.5;
+    let Some(label) = reveal else {
+        let box_width = toast.max_width();
+        let width = (toast.width() + 32.0).min(box_width + 32.0);
+        let rect = [x - width * 0.5, b - 52.0, x + width * 0.5, b - 16.0];
+        let text = [
+            x - box_width * 0.5,
+            rect[1] + 8.0,
+            x + box_width * 0.5,
+            rect[3],
+        ];
+        return (rect, text, None);
+    };
+    let button_width = label.width() + 20.0;
+    let text_width = toast.width().min(toast.max_width());
+    let width = 16.0 + text_width + 12.0 + button_width + 8.0;
+    let height = toast.height().max(20.0) + 16.0;
+    let rect = [
+        x - width * 0.5,
+        b - 16.0 - height,
+        x + width * 0.5,
+        b - 16.0,
+    ];
+    let text = [
+        rect[0] + 16.0,
+        rect[1] + 8.0,
+        rect[0] + 16.0 + toast.max_width(),
+        rect[3],
+    ];
+    let middle = (rect[1] + rect[3]) * 0.5;
+    let button = [
+        rect[2] - 8.0 - button_width,
+        middle - 14.0,
+        rect[2] - 8.0,
+        middle + 14.0,
+    ];
+    (rect, text, Some(button))
 }

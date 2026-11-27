@@ -1021,11 +1021,6 @@ impl Reader {
         let old = self.page();
         self.layout.jump(page);
         self.changed_page(old);
-        if let Some(thumbs) = &mut self.thumb_layout {
-            if !thumbs.visible().contains(&page) {
-                thumbs.jump(page);
-            }
-        }
     }
 
     fn changed_page(&mut self, old: usize) {
@@ -1033,9 +1028,7 @@ impl Reader {
         if page != old {
             self.change = Some((page, Instant::now()));
             if let Some(thumbs) = &mut self.thumb_layout {
-                if !thumbs.visible().contains(&page) {
-                    thumbs.jump(page);
-                }
+                thumbs.reveal(page);
             }
         }
     }

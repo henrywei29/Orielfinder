@@ -147,15 +147,21 @@ impl Window {
             play_pending: false,
             recovering: false,
             toast: None,
+            toast_reveal: None,
             saving: None,
             hold_until: None,
             tip: None,
+            tip_target: (None, None),
             #[cfg(not(feature = "release"))]
             wait: false,
             #[cfg(not(feature = "release"))]
             first_content: true,
             #[cfg(not(feature = "release"))]
             paint_at: None,
+            #[cfg(not(feature = "release"))]
+            loaded_at: None,
+            #[cfg(not(feature = "release"))]
+            paint_split: (0.0, 0.0),
         };
         window.load(
             app.win.services.shell.preview_assets(),
@@ -171,9 +177,24 @@ impl Window {
         };
         match gpu.try_recv() {
             Ok(Ok(device)) => {
+                #[cfg(not(feature = "release"))]
+                let started = Instant::now();
                 if let Err(error) = self.gfx.upgrade(device) {
                     super::error(&self.diag, &format!("Quick Look GPU upgrade: {error}"));
                 }
+                #[cfg(not(feature = "release"))]
+                record(
+                    &self.diag,
+                    "quicklook_gpu",
+                    &[
+                        (
+                            "upgrade_ms",
+                            &format!("{:.3}", started.elapsed().as_secs_f64() * 1000.0),
+                        ),
+                        ("content", &self.state.result.is_some().to_string()),
+                        ("pending", &self.paint_at.is_some().to_string()),
+                    ],
+                );
             }
             Ok(Err(error)) => super::error(&self.diag, &format!("Quick Look GPU: {error}")),
             Err(mpsc::TryRecvError::Empty) => {
@@ -289,6 +310,9 @@ impl Window {
     }
 
     fn wheel(&mut self, point: [f32; 2], delta: f32, horizontal: bool, tilt: bool) {
+        if !horizontal && self.ink_panel_wheel(point, delta) {
+            return;
+        }
         if self.pdf_wheel(point, delta, horizontal, tilt) {
             return;
         }
@@ -320,6 +344,13 @@ impl Window {
     }
 
     fn text_key(&mut self, key: usize) {
+        // PR-33: Ctrl+Z undoes the last annotation while the annotation panel is open.
+        if key == 0x5A {
+            if self.ink.open && self.ink.undo(self.state.pdf.as_deref_mut()) {
+                invalidate(self.hwnd);
+            }
+            return;
+        }
         if self.pdf_ctrl_key(key) || self.image_text_key(key) {
             return;
         }
@@ -575,6 +606,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER if wp.0 == actions::TIMER_TOAST => {
             window(hwnd, Window::toast_expired);
         }
+        WM_TIMER if wp.0 == actions::TIMER_TIP => {
+            window(hwnd, Window::tip_expired);
+        }
         WM_TIMER if wp.0 == actions::TIMER_HOLD => {
             with_app(|app| app.quick_look_hold_expired());
         }
@@ -582,7 +616,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|app| app.quick_look_saved());
         }
         WM_MOUSEMOVE => {
-            window(hwnd, |window| window.pointer_move(point(hwnd, lp, false)));
+            window(hwnd, |window| {
+                window.pointer_move(point(hwnd, lp, false));
+                window.refresh_tip();
+            });
             // SAFETY: request one client leave notification for this app-owned HWND.
             unsafe {
                 let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
@@ -598,6 +635,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if window.hover.take().is_some() {
                     invalidate(hwnd);
                 }
+                window.ink.hover = None;
+                window.refresh_tip();
             });
             return default_proc(hwnd, msg, wp, lp);
         }
@@ -654,6 +693,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 Some(paint::Button::RetryOffice) => {
                     with_app(|app| app.retry_quick_look_office());
+                }
+                Some(paint::Button::Reveal) => {
+                    with_app(|app| app.quick_look_reveal_export());
                 }
                 None => {}
             }

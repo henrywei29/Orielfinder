@@ -21,6 +21,7 @@ pub(super) const CMD_LABEL: u16 = 105;
 pub(super) const CMD_PRESETS: u16 = 106;
 pub(super) const CMD_COLOR: u16 = 107;
 const TOAST_EXPORT_MS: u32 = 4000;
+const TOAST_REVEAL_MS: u32 = 6000;
 
 /// Page-width units (x ∈ [0, 1], y ∈ [0, aspect]) for one annotation.
 pub(super) fn mark(item: &Annotation, aspect: f32) -> InkMark {
@@ -103,6 +104,8 @@ struct Composite {
     key: (usize, u64),
     pixels: Arc<[u8]>,
     size: [u32; 2],
+    /// Marks burned into it (the page's first `marks` entries).
+    marks: usize,
 }
 
 /// A page bitmap under the ink: page, pixels, [width, height, stride].
@@ -122,6 +125,7 @@ struct BurnDone {
     key: (usize, u64),
     pixels: Option<Vec<u8>>,
     size: [u32; 2],
+    marks: usize,
     ms: f64,
 }
 
@@ -181,6 +185,7 @@ impl Burner {
             key: job.key,
             pixels: ok.then_some(pixels),
             size: job.size,
+            marks: job.marks.len(),
             ms: started.elapsed().as_secs_f64() * 1000.0,
         })?;
         let hwnd = slot.load(Ordering::Acquire);
@@ -234,9 +239,13 @@ pub(super) struct Ink {
     task: Option<Task>,
     pub drag: Option<Drag>,
     pub hover: Option<Hit>,
+    /// PR-13: tooltips (Quick Look buttons and this panel) appear only after the hover delay.
+    pub tip_ready: bool,
     pub label_edit: Option<edit::EditHost>,
     /// Toolbar order waiting for the App to save it (`PreviewToolbarOrderJson`).
     pub save_order: Option<String>,
+    /// PR-30: rows scrolled out of a panel taller than the window.
+    pub panel_scroll: f32,
     layout: Option<panel::Layout>,
     texts: panel::Texts,
     custom_colors: [u32; 16],
@@ -268,8 +277,10 @@ impl Ink {
             task: None,
             drag: None,
             hover: None,
+            tip_ready: false,
             label_edit: None,
             save_order: None,
+            panel_scroll: 0.0,
             layout: None,
             texts: panel::Texts::default(),
             custom_colors: [0xFFFFFF; 16],
@@ -389,6 +400,12 @@ impl Ink {
             .unwrap_or(1.0)
     }
 
+    fn draft_masks(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|(draft, _)| draft.tool.mask())
+    }
+
     fn push_masks(&self, page: u32, reader: &mut pdf::Reader) {
         if self.sheet().is_some() {
             reader.set_masks(page as usize, self.page_masks(page));
@@ -401,8 +418,17 @@ impl Ink {
             return Vec::new();
         };
         let aspect = self.aspect(page);
+        // PR-28: a redaction / mosaic being dragged already hides the text under it.
+        let draft = self
+            .draft
+            .as_ref()
+            .map(|(draft, _)| draft)
+            .filter(|draft| draft.page == page && draft.tool.mask());
         // Brush radius is a width fraction: its height fraction is radius / aspect.
-        masks::page_masks(sheet.on_page(page), 1.0 / aspect.max(f32::MIN_POSITIVE))
+        masks::page_masks(
+            sheet.on_page(page).chain(draft),
+            1.0 / aspect.max(f32::MIN_POSITIVE),
+        )
     }
 
     pub(super) fn begin(&mut self, page: u32, point: [f32; 2]) {
@@ -552,6 +578,7 @@ impl Ink {
                         key: done.key,
                         pixels: pixels.into(),
                         size: done.size,
+                        marks: done.marks,
                     },
                 ) {
                     gfx.release_bitmap(&old.pixels);
@@ -581,13 +608,15 @@ impl Ink {
         let origin = [centre[0] - w * 0.5, centre[1] - h * 0.5];
         let rotation = (!turns.is_multiple_of(4)).then_some((turns, centre));
         if let Some(page_ink) = self.pages.get_mut(&page) {
-            let composite = page_ink.last_mosaic.and_then(|last| {
-                let base = base?;
-                let key = (Arc::as_ptr(base) as *const u8 as usize, page_ink.revision);
+            // PR-27: until the new composite arrives (after a stroke or a zoom step) the previous
+            // one stays on screen (scaled), so mosaics never flash the black placeholder. Marks it
+            // does not contain are drawn on top as usual.
+            let composite = page_ink.last_mosaic.and_then(|_| {
+                base?;
                 self.composites
                     .get(&page)
-                    .filter(|c| c.key == key)
-                    .map(|c| (c, last + 1))
+                    .filter(|c| c.marks <= page_ink.marks.len())
+                    .map(|c| (c, c.marks))
             });
             let skip = match composite {
                 Some((composite, skip)) => {
@@ -726,7 +755,9 @@ impl Window {
         if self.ink_available() {
             let anchor = self.ink_anchor();
             let image = self.ink_image();
-            self.ink.layout(anchor, image, &self.text, self.strings);
+            let limit = client_size(self.hwnd).1 as f32 * 96.0 / self.gfx.dpi() - 8.0;
+            self.ink
+                .layout(anchor, limit, image, &self.text, self.strings);
         }
         let mut bases = Vec::new();
         if let Some(reader) = &self.state.pdf {
@@ -749,6 +780,28 @@ impl Window {
 
     pub(super) fn ink_available(&self) -> bool {
         self.ink.doc.is_some()
+    }
+
+    /// PR-30: the wheel over a panel taller than the window scrolls the panel (not
+    /// while the inline label EDIT is placed over it).
+    pub(super) fn ink_panel_wheel(&mut self, point: [f32; 2], delta: f32) -> bool {
+        if !self.ink.open || !self.ink_available() {
+            return false;
+        }
+        let Some(layout) = &self.ink.layout else {
+            return false;
+        };
+        if !layout.inside(point) {
+            return false;
+        }
+        if layout.scroll_max > 0.0 && self.ink.label_edit.is_none() {
+            let next = (self.ink.panel_scroll - delta * 40.0).clamp(0.0, layout.scroll_max);
+            if next != self.ink.panel_scroll {
+                self.ink.panel_scroll = next;
+                invalidate(self.hwnd);
+            }
+        }
+        true
     }
 
     fn ink_image(&self) -> bool {
@@ -831,6 +884,11 @@ impl Window {
                 let page = self.ink.draft.as_ref().map(|(d, _)| d.page);
                 if let Some((_, fraction)) = self.ink_surface(point, page) {
                     self.ink.extend(fraction);
+                    if let (Some(page), Some(reader)) = (page, self.state.pdf.as_deref_mut()) {
+                        if self.ink.draft_masks() {
+                            self.ink.push_masks(page, reader);
+                        }
+                    }
                     self.input(InputKind::Drag);
                     invalidate(self.hwnd);
                 }
@@ -1090,6 +1148,7 @@ impl Window {
 
     pub(super) fn ink_toast(&mut self, text: std::borrow::Cow<'static, str>, ms: u32) {
         self.toast = Some(text);
+        self.toast_reveal = None;
         self.chrome = None;
         // SAFETY: a plain window timer on this UI thread's own HWND.
         unsafe {
@@ -1122,7 +1181,9 @@ impl Window {
                             ("path", &shown),
                         ],
                     );
-                    self.ink_toast(self.strings.ink_exported(&shown).into(), TOAST_EXPORT_MS);
+                    // PR-29: two-line path + "show in folder" (set after ink_toast resets it).
+                    self.ink_toast(self.strings.ink_exported(&shown).into(), TOAST_REVEAL_MS);
+                    self.toast_reveal = Some(path);
                 }
                 task::Outcome::Copied { ms, size } => {
                     record(

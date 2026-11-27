@@ -433,13 +433,15 @@ impl State {
         let reading_changed = previous.map(text_scale) != Some(reading);
         if let Some(result) = &self.result {
             if visual_changed {
+                // PR-5: the file name keeps the reading floor (≥ 0.85) so it stays legible
+                // at 160 DIP; the icon still scales with the panel.
                 layouts.name = shape(
                     &result.name,
                     inner - 28.0 * s,
                     26.0 * s,
                     TextStyle::Name,
                     13.0,
-                    s,
+                    reading,
                 );
                 layouts.icon = shape(
                     if result.request.target.folder {
@@ -617,17 +619,26 @@ impl State {
         frame.fill([left - SPLITTER, top, left, bottom], theme::TOOLBAR);
         frame.fill(rect, theme::SURFACE);
         frame.fill([left, top, left + px, bottom], theme::BORDER);
-        if let Some(card) = self
-            .layouts
-            .as_ref()
-            .and_then(|layout| layout.office.as_ref())
-        {
-            card.draw(
-                frame,
-                rect,
-                [theme::ZEBRA, theme::TEXT, theme::BORDER, theme::FOCUS],
-            );
-            return;
+        if let Some(layout) = &self.layouts {
+            if let Some(card) = &layout.office {
+                // PR-24: the reader's header (icon + file name) stays above the progress card.
+                if let Some(result) = &self.result {
+                    frame.clip(rect);
+                    self.draw_header(
+                        frame,
+                        layout,
+                        result,
+                        [left + PAD, top + PAD * s, right - PAD],
+                    );
+                    frame.unclip();
+                }
+                card.draw(
+                    frame,
+                    self.office_area().unwrap_or(rect),
+                    [theme::ZEBRA, theme::TEXT, theme::BORDER, theme::FOCUS],
+                );
+                return;
+            }
         }
         frame.clip(rect);
         if let Some(layout) = &self.layouts {
@@ -657,29 +668,7 @@ impl State {
             } else if let Some(result) = &self.result {
                 let y = top - self.scroll;
                 let (l, r) = (left + PAD, right - PAD);
-                let header_top = y + PAD * s;
-                let icon_top = header_top + 5.0 * s;
-                if let Some(icon) = &result.icon {
-                    frame.bitmap(
-                        [l, icon_top, l + 16.0 * s, icon_top + 16.0 * s],
-                        icon.width,
-                        icon.height,
-                        icon.stride,
-                        &icon.pixels,
-                        1.0,
-                    );
-                } else {
-                    text(
-                        &layout.icon,
-                        [l, header_top, l + 22.0 * s, header_top + 26.0 * s],
-                        theme::TEXT_TERTIARY,
-                    );
-                }
-                text(
-                    &layout.name,
-                    [l + 28.0 * s, header_top, r, header_top + 26.0 * s],
-                    theme::TEXT,
-                );
+                self.draw_header(frame, layout, result, [l, y + PAD * s, r]);
                 if let Some(rect) = self
                     .type_rect()
                     .filter(|rect| rect[1] < bottom && rect[3] > top)
@@ -1603,8 +1592,56 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
 }
 
 impl State {
+    /// Icon + file name row at `[left, top, right]` (shared by the preview and the Office card).
+    fn draw_header(
+        &self,
+        frame: &Frame<'_>,
+        layout: &Layouts,
+        result: &super::worker::PreviewResult,
+        [l, header_top, r]: [f32; 3],
+    ) {
+        let s = self.scale();
+        let icon_top = header_top + 5.0 * s;
+        if let Some(icon) = &result.icon {
+            frame.bitmap(
+                [l, icon_top, l + 16.0 * s, icon_top + 16.0 * s],
+                icon.width,
+                icon.height,
+                icon.stride,
+                &icon.pixels,
+                1.0,
+            );
+        } else if let Some(glyph) = &layout.icon {
+            frame.text_layout(
+                glyph,
+                [l, header_top, l + 22.0 * s, header_top + 26.0 * s],
+                theme::TEXT_TERTIARY,
+                1.0,
+            );
+        }
+        if let Some(name) = &layout.name {
+            frame.text_layout(
+                name,
+                [l + 28.0 * s, header_top, r, header_top + 26.0 * s],
+                theme::TEXT,
+                1.0,
+            );
+        }
+    }
+
+    /// Area of the Office progress card: below the header when a result is shown.
+    fn office_area(&self) -> Option<[f32; 4]> {
+        let [l, t, r, b] = self.rect?;
+        let offset = if self.result.is_some() {
+            (PAD + 26.0) * self.scale() + 4.0
+        } else {
+            0.0
+        };
+        Some([l, (t + offset).min(b), r, b])
+    }
+
     fn office_retry_at(&self, point: [f32; 2]) -> bool {
-        self.rect
+        self.office_area()
             .and_then(|area| self.layouts.as_ref()?.office.as_ref()?.retry_rect(area))
             .is_some_and(|button| inside(button, point))
     }

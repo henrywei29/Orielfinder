@@ -245,6 +245,7 @@ impl App {
                 "toast",
                 window.toast.as_deref().unwrap_or_default().to_owned(),
             ),
+            ("toast_reveal", window.toast_reveal.is_some().to_string()),
             ("saving", window.saving.is_some().to_string()),
             (
                 "actions",
@@ -283,7 +284,25 @@ impl Window {
                 } else {
                     "quicklook_switch"
                 };
-                record(&self.diag, event, &[("ms", &ms), ("kind", kind)]);
+                let load = self.loaded_at.take().map_or(String::new(), |at| {
+                    format!("{:.3}", at.duration_since(started).as_secs_f64() * 1000.0)
+                });
+                let icon = self.state.result.as_ref().map_or(String::new(), |r| {
+                    format!("{:.3}", r.icon_time.as_secs_f64() * 1000.0)
+                });
+                let (prepare, draw) = self.paint_split;
+                record(
+                    &self.diag,
+                    event,
+                    &[
+                        ("ms", &ms),
+                        ("kind", kind),
+                        ("load_ms", &load),
+                        ("icon_ms", &icon),
+                        ("prepare_ms", &format!("{prepare:.3}")),
+                        ("draw_ms", &format!("{draw:.3}")),
+                    ],
+                );
             }
         }
         if let Some(input) = self.state.input_frame.take() {

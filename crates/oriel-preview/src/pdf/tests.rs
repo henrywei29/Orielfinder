@@ -26,6 +26,27 @@ fn reader_fit_zoom_anchor_visible_area_and_prefetch() {
 }
 
 #[test]
+fn reveal_scrolls_the_least_to_show_a_whole_page() {
+    // Thumbnail column: 6 pages of 100 pt, viewport 250 pt tall.
+    let mut layout = Layout::new(vec![[100., 100.]; 6], [112., 250.]);
+    let visible = |l: &Layout, p: usize| {
+        let [_, t, _, b] = l.rect(p);
+        t >= 0. && b <= 250.
+    };
+    assert!(!layout.reveal(0));
+    // Page 2 is partly visible at the bottom: reveal scrolls just enough.
+    assert!(!visible(&layout, 2));
+    assert!(layout.reveal(2));
+    assert!(visible(&layout, 2) && visible(&layout, 1));
+    // Far page, then back up to the first one.
+    assert!(layout.reveal(5));
+    assert!(visible(&layout, 5));
+    assert!(layout.reveal(0));
+    assert!(visible(&layout, 0));
+    assert!(!layout.reveal(0));
+}
+
+#[test]
 fn reader_selection_preserves_cjk_and_infers_line_breaks() {
     let chars: Vec<_> = [
         ('中', [0., 0., 10., 10.]),

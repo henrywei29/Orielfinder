@@ -162,6 +162,23 @@ impl Layout {
             .map_or_else(|| self.index_at_height(self.offset[1]), |(page, _)| page)
     }
 
+    /// Scrolls the least distance that shows the whole page (PR-14: the thumbnail of the
+    /// current page must not stay half outside the sidebar). Returns whether it moved.
+    pub fn reveal(&mut self, page: usize) -> bool {
+        let (Some(&top), Some(size)) = (self.tops.get(page), self.sizes.get(page)) else {
+            return false;
+        };
+        let bottom = top + size[1] * self.zoom;
+        let before = self.offset[1];
+        if top - GAP / 2. < self.offset[1] {
+            self.offset[1] = top - GAP / 2.;
+        } else if bottom + GAP / 2. > self.offset[1] + self.viewport[1] {
+            self.offset[1] = bottom + GAP / 2. - self.viewport[1];
+        }
+        self.pan([0.; 2]);
+        self.offset[1] != before
+    }
+
     pub fn jump(&mut self, page: usize) {
         if let Some(top) = self.tops.get(page) {
             self.offset[1] = top - GAP / 2.;

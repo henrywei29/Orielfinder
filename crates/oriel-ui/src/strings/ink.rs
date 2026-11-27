@@ -117,4 +117,13 @@ impl Strings {
             format!("Exported: {path}")
         }
     }
+
+    /// PR-29: button on the export toast.
+    pub(crate) fn ink_reveal(&self) -> &'static str {
+        if self.zh {
+            "打开所在文件夹"
+        } else {
+            "Show in folder"
+        }
+    }
 }

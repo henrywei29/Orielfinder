@@ -754,6 +754,10 @@ impl Pane<'_> {
             Origin::Toolbar { .. } => {}
         }
     }
+    /// Explorer with these items selected (Quick Look export toast, PR-29).
+    pub(crate) fn reveal_paths(&mut self, paths: Vec<PathBuf>) {
+        self.run_shell(Action::Reveal(paths), ActionKind::Other);
+    }
     fn run_shell(&mut self, action: Action, kind: ActionKind) {
         let id = self.w.menus.id();
         self.w.menus.actions.insert(id, kind);

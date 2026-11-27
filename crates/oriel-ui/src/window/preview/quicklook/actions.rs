@@ -14,6 +14,9 @@ pub(super) const WM_QUICK_LOOK_SAVED: u32 = WM_APP + 64;
 /// Timers on the Quick Look HWND (its own id space): toast expiry, delete hold.
 pub(super) const TIMER_TOAST: usize = 1;
 pub(super) const TIMER_HOLD: usize = 2;
+/// PR-13: tooltip hover delay (same 600 ms as the main window's command bar).
+pub(super) const TIMER_TIP: usize = 3;
+const TIP_MS: u32 = 600;
 pub(super) const TOAST_MS: u32 = 1200;
 /// After Delete the item is gone before the pane re-selects the next one; keep the
 /// window open (showing the old item) for at most this long while nothing is selected.
@@ -96,7 +99,9 @@ impl Window {
                     actions.push(Act::SaveRotation);
                 }
             }
-            Payload::Text(_) => actions.push(Act::CopyText),
+            Payload::Text(_) | Payload::Markdown(_) | Payload::Csv(..) => {
+                actions.push(Act::CopyText)
+            }
             _ => (),
         }
         let info = self.info_mode();
@@ -129,6 +134,7 @@ impl Window {
             Toast::CopyFailed => texts[4],
         };
         self.toast = Some(text.into());
+        self.toast_reveal = None;
         self.chrome = None;
         // SAFETY: a plain window timer on this UI thread's own HWND.
         unsafe {
@@ -137,11 +143,52 @@ impl Window {
         invalidate(self.hwnd);
     }
 
+    /// Restarts the hover delay whenever the hovered button / panel control changes.
+    pub(super) fn refresh_tip(&mut self) {
+        let target = (
+            match self.hover {
+                Some(paint::Button::Action(act)) => Some(act),
+                _ => None,
+            },
+            self.ink.hover,
+        );
+        if target == self.tip_target {
+            return;
+        }
+        self.tip_target = target;
+        let shown = std::mem::take(&mut self.ink.tip_ready);
+        // SAFETY: own HWND, own timer id.
+        unsafe {
+            let _ = KillTimer(self.hwnd, TIMER_TIP);
+            if target.0.is_some() || target.1.is_some() {
+                SetTimer(self.hwnd, TIMER_TIP, TIP_MS, None);
+            }
+        }
+        if shown {
+            invalidate(self.hwnd);
+        }
+    }
+
+    pub(super) fn tip_expired(&mut self) {
+        // SAFETY: own HWND, own timer id.
+        unsafe {
+            let _ = KillTimer(self.hwnd, TIMER_TIP);
+        }
+        self.ink.tip_ready = true;
+        invalidate(self.hwnd);
+    }
+
     pub(super) fn toast_expired(&mut self) {
+        // PR-29: the export toast stays while the pointer is on its reveal button
+        // (the timer keeps running and re-checks).
+        if self.toast_reveal.is_some() && self.hover == Some(paint::Button::Reveal) {
+            return;
+        }
         // SAFETY: own HWND, own timer id.
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_TOAST);
         }
+        self.toast_reveal = None;
         if self.toast.take().is_some() {
             self.chrome = None;
             invalidate(self.hwnd);
@@ -160,11 +207,13 @@ impl Window {
     }
 
     fn copy_text(&mut self) {
-        let Some(Payload::Text(text)) = self.state.result.as_ref().map(|r| &r.payload) else {
-            return;
+        // PR-12: Markdown / CSV copy their source text.
+        let text = match self.state.result.as_ref().map(|r| &r.payload) {
+            Some(Payload::Text(text)) => String::from_utf16_lossy(&text.document.units),
+            Some(Payload::Markdown(markdown)) => markdown.raw.clone(),
+            Some(Payload::Csv(_, _, raw)) => raw.clone(),
+            _ => return,
         };
-        let units = &text.document.units;
-        let text = String::from_utf16_lossy(units);
         self.copy(&text, Toast::TextCopied);
     }
 
@@ -249,6 +298,25 @@ impl Window {
 }
 
 impl App {
+    /// PR-29: Explorer with the exported PDF selected; Quick Look stays open.
+    pub(super) fn quick_look_reveal_export(&mut self) {
+        let Some(path) = self
+            .win
+            .quick_look
+            .as_ref()
+            .filter(|w| !w.closing)
+            .and_then(|w| w.toast_reveal.clone())
+        else {
+            return;
+        };
+        record(
+            &self.diag,
+            "quicklook_action",
+            &[("action", "RevealExport")],
+        );
+        self.with_pane(|p, _| p.reveal_paths(vec![path]));
+    }
+
     pub(super) fn quick_look_act(&mut self, act: Act) {
         self.sync_quick_look();
         let Some(window) = self.win.quick_look.as_mut().filter(|w| !w.closing) else {

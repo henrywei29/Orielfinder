@@ -57,7 +57,8 @@ pub(crate) enum Payload {
     Font(FontPayload),
     Media(MediaPayload),
     Markdown(MarkdownPayload),
-    Csv(oriel_preview::csv::Table, bool),
+    /// Table, truncated, raw text (PR-12: Quick Look "copy text").
+    Csv(oriel_preview::csv::Table, bool, String),
     Pdf(Option<Box<Result<super::pdf::Loaded, oriel_shell::pdf::PdfError>>>),
 }
 
@@ -92,6 +93,8 @@ pub(crate) struct MarkdownPayload {
     pub blocks: Vec<oriel_preview::markdown::Block>,
     pub code_spans: Vec<Vec<ColorSpan>>,
     pub truncated: bool,
+    /// Source text for Quick Look "copy text" (PR-12).
+    pub raw: String,
 }
 
 impl MarkdownPayload {
@@ -136,6 +139,7 @@ impl MarkdownPayload {
             blocks,
             code_spans,
             truncated,
+            raw: text.to_owned(),
         }
     }
 }
@@ -669,6 +673,7 @@ fn load_text(
                 return Some(Payload::Csv(
                     oriel_preview::csv::parse(&text, ext),
                     truncated,
+                    text,
                 ));
             }
             _ => {}

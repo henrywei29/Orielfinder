@@ -64,6 +64,9 @@ pub(super) struct Layout {
     rows: Vec<(Group, [f32; 4])>,
     gear: [f32; 4],
     status: [f32; 4],
+    /// PR-30: how far the rows can scroll when the window is shorter than the panel.
+    pub(super) scroll_max: f32,
+    offset: f32,
 }
 
 fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
@@ -71,21 +74,26 @@ fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
 }
 
 impl Layout {
-    /// `anchor` = top-right corner; the panel opens leftwards under the toggle.
-    fn new(anchor: [f32; 2], order: &[Group]) -> Self {
+    /// `anchor` = top-right corner; the panel opens leftwards under the toggle and
+    /// ends above `limit` (window bottom), scrolling by `scroll` when it does not fit.
+    fn new(anchor: [f32; 2], order: &[Group], limit: f32, scroll: f32) -> Self {
         let [right, y] = anchor;
         let toggle = [right - TOGGLE, y, right, y + TOGGLE];
         let x = right - PANEL_W;
         let top = y + TOGGLE + 6.0;
+        let full = PAD + order.len() as f32 * ROW_H + FOOTER + PAD * 0.5;
+        let room = (limit - top).max(ROW_H * 2.0);
+        let scroll_max = (full - room).max(0.0);
+        let offset = scroll.clamp(0.0, scroll_max);
         let rows: Vec<_> = order
             .iter()
             .enumerate()
             .map(|(i, &group)| {
-                let t = top + PAD + i as f32 * ROW_H;
+                let t = top + PAD + i as f32 * ROW_H - offset;
                 (group, [x + PAD, t, x + PANEL_W - PAD, t + ROW_H])
             })
             .collect();
-        let bottom = top + PAD + rows.len() as f32 * ROW_H;
+        let bottom = top + PAD + rows.len() as f32 * ROW_H - offset;
         let gear = [
             x + PAD,
             bottom + 2.0,
@@ -95,10 +103,12 @@ impl Layout {
         let status = [gear[2] + 6.0, gear[1], x + PANEL_W - PAD, gear[3]];
         Self {
             toggle,
-            panel: [x, top, x + PANEL_W, bottom + FOOTER + PAD * 0.5],
+            panel: [x, top, x + PANEL_W, top + full.min(room)],
             rows,
             gear,
             status,
+            scroll_max,
+            offset,
         }
     }
 
@@ -258,12 +268,15 @@ impl Ink {
     pub(in crate::window::preview::quicklook) fn layout(
         &mut self,
         anchor: [f32; 2],
+        limit: f32,
         image: bool,
         engine: &TextEngine,
         strings: &Strings,
     ) {
         let _ = image;
-        self.layout = Some(Layout::new(anchor, &self.order));
+        let layout = Layout::new(anchor, &self.order, limit, self.panel_scroll);
+        self.panel_scroll = layout.offset;
+        self.layout = Some(layout);
         let tip = self.hover.and_then(|hit| {
             Some(match hit {
                 Hit::Toggle => strings.ink_text(0),
@@ -367,6 +380,13 @@ impl Ink {
         frame.rounded_shadow(layout.panel, 10.0, 10.0, 0.2);
         frame.rounded_fill(layout.panel, 10.0, palette.background);
         frame.rounded_outline(layout.panel, 10.0, 1.0, palette.border);
+        // PR-30: rows scrolled out of a short panel stay inside its border.
+        frame.clip([
+            layout.panel[0],
+            layout.panel[1] + 1.0,
+            layout.panel[2],
+            layout.panel[3] - 1.0,
+        ]);
         let dragged = match &self.drag {
             Some(Drag::Group {
                 group, moved: true, ..
@@ -415,6 +435,14 @@ impl Ink {
         if let Some(status) = &self.texts.status {
             frame.text_layout(status, layout.status, palette.subtle, 1.0);
         }
+        if layout.scroll_max > 0.0 {
+            let [_, t, r, b] = layout.panel;
+            let room = b - t - 8.0;
+            let thumb = (room * room / (room + layout.scroll_max)).max(16.0);
+            let y = t + 4.0 + (room - thumb) * layout.offset / layout.scroll_max;
+            frame.rounded_fill_alpha([r - 6.0, y, r - 3.0, y + thumb], 1.5, palette.ink, 0.3);
+        }
+        frame.unclip();
         self.draw_tip(frame, layout, palette, image);
     }
 
@@ -428,7 +456,7 @@ impl Ink {
         let Some((hit, tip)) = &self.texts.tip else {
             return;
         };
-        if self.hover != Some(*hit) || self.drag.is_some() {
+        if !self.tip_ready || self.hover != Some(*hit) || self.drag.is_some() {
             return;
         }
         let anchor = match hit {
