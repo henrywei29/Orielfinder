@@ -77,13 +77,17 @@ impl Window {
     }
 
     fn can_save_rotation(&self) -> bool {
-        self.image_path().is_some_and(|path| {
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default();
-            rotation_save(ext) != RotationSave::Hidden
-        })
+        let single_frame = self.state.result.as_ref().is_some_and(
+            |result| matches!(&result.payload, Payload::Image(image) if image.single_frame),
+        );
+        single_frame
+            && self.image_path().is_some_and(|path| {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default();
+                rotation_save(ext) != RotationSave::Hidden
+            })
     }
 
     /// Buttons for the current item, in display order.

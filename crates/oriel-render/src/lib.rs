@@ -1060,7 +1060,11 @@ impl Frame<'_> {
                 D2D_POINT_2F { x: r[0], y: r[1] },
                 &layout.raw,
                 self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                if layout.monochrome {
+                    D2D1_DRAW_TEXT_OPTIONS_NONE
+                } else {
+                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT
+                },
             );
             self.brush.SetOpacity(1.0);
         }

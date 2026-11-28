@@ -34,7 +34,9 @@ unsafe_op_in_unsafe_fn = "warn"
 all = "warn"
 
 [profile.release]
-opt-level = 3
+# PR-40: size-optimised code. The antivirus scans the exe on every start (cost grows with
+# file size): 5.64 -> 3.87 MB, main_entered 54 -> 45 ms; hot paths equal within noise (M6 post-release).
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"

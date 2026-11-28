@@ -16,8 +16,16 @@ pub struct TextLayout {
     width: f32,
     height: f32,
     pub(crate) visible_glyphs: Option<Rc<VisibleText>>,
+    /// Draw colour-font glyphs (emoji) with their monochrome outlines in the text colour.
+    pub(crate) monochrome: bool,
 }
 impl TextLayout {
+    /// Colour emoji cost 0.5–1 ms per line per frame in D2D; app-generated listings that
+    /// use 📁 / 📄 as icons draw them as plain outlines instead (PR-44).
+    pub fn set_monochrome(&mut self) {
+        self.monochrome = true;
+        self.visible_glyphs = None;
+    }
     /// The layout box height (DIP), for centring a line-limited label in a cell.
     pub fn height(&self) -> f32 {
         self.height
@@ -105,7 +113,8 @@ impl TextLayout {
 
     /// Keep the original shaping and full metrics for a horizontally clipped preview.
     pub fn cache_visible_glyphs(&mut self, engine: &TextEngine) {
-        if self.visible_glyphs.is_none() {
+        // The glyph-run path always translates colour glyphs.
+        if self.visible_glyphs.is_none() && !self.monochrome {
             self.visible_glyphs = VisibleText::new(&self.raw, &engine.factory)
                 .ok()
                 .map(Rc::new);
@@ -178,6 +187,7 @@ impl TextLayout {
             width: m.widthIncludingTrailingWhitespace,
             height,
             visible_glyphs: None,
+            monochrome: false,
         }
     }
 }

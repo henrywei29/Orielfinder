@@ -349,6 +349,9 @@ pub(crate) struct ImagePayload {
     pub orientation: u16,
     pub source: ImageSource,
     pub path: PathBuf,
+    /// False for animated GIF / multi-page TIFF (or an unreadable frame count): Quick Look
+    /// hides "save rotation", which re-encodes a single frame only (PR-10).
+    pub single_frame: bool,
 }
 
 pub(crate) struct FontPayload {
@@ -362,6 +365,8 @@ pub(crate) struct FontPayload {
 pub(crate) struct Document {
     pub units: Vec<u16>,
     pub lines: Vec<Range<usize>>,
+    /// App-generated listing whose 📁 / 📄 are icons: drawn monochrome (PR-44).
+    pub icons: bool,
 }
 
 impl Document {
@@ -387,7 +392,11 @@ impl Document {
             i += 1;
         }
         lines.push(start..units.len());
-        Self { units, lines }
+        Self {
+            units,
+            lines,
+            icons: false,
+        }
     }
 }
 
@@ -535,7 +544,10 @@ pub(super) fn load(
                     text.push_str(&strings.quick_look_more_items(remaining));
                 }
                 Payload::Archive(ArchivePayload {
-                    document: Document::from_text(&text, false),
+                    document: Document {
+                        icons: true,
+                        ..Document::from_text(&text, false)
+                    },
                     #[cfg(not(feature = "release"))]
                     listing: Some(listing),
                     #[cfg(not(feature = "release"))]
@@ -595,12 +607,19 @@ fn load_image(
             Err(_) => thumbnail(shell, false),
         }
     };
+    // Header / directory only, and only for the containers that can hold several frames.
+    let multi_frame_container = ["gif", "tif", "tiff"]
+        .iter()
+        .any(|e| ext.eq_ignore_ascii_case(e));
     match image {
         Some((image, source)) => Payload::Image(ImagePayload {
             bitmap: ImageBitmap::from_preview(&image),
             original: image.original,
             #[cfg(not(feature = "release"))]
             orientation: image.orientation,
+            single_frame: !multi_frame_container
+                || source != ImageSource::Decoded
+                || oriel_shell::rotate::frame_count(path).is_ok_and(|count| count == 1),
             source,
             path: path.to_path_buf(),
         }),

@@ -335,9 +335,13 @@ impl Viewport {
             let units = &document.units[document.lines[index].clone()];
             let layout = (!units.is_empty())
                 .then(|| {
-                    engine
+                    let mut layout = engine
                         .preview_layout_scaled(units, size[0], mono, wrap, scale)
-                        .ok()
+                        .ok()?;
+                    if document.icons {
+                        layout.set_monochrome();
+                    }
+                    Some(layout)
                 })
                 .flatten();
             let height = layout.as_ref().map_or(line, TextLayout::height);
