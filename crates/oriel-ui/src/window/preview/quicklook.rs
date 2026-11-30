@@ -16,6 +16,19 @@ mod pdf_reader;
 #[cfg(not(feature = "release"))]
 mod test_hook;
 
+/// Main HWND: open outside the App borrow, including native creation and positioning.
+pub(in crate::window) const WM_OPEN_QUICK_LOOK: u32 = WM_APP + 63;
+pub(in crate::window) const TIMER_QUICK_LOOK_PREWARM: usize = 34;
+
+/// The hidden native shell owns only resources that can be reused across opens.
+pub(in crate::window) struct ParkedQuickLook {
+    hwnd: HWND,
+    gfx: Gfx,
+    gpu: Option<GpuReceiver>,
+    gpu_slot: Arc<AtomicIsize>,
+    text: TextEngine,
+}
+
 struct SelectionSource<'a> {
     pane: PaneId,
     column: Option<usize>,
@@ -94,12 +107,18 @@ struct Selected {
     siblings: Siblings,
 }
 
+pub(in crate::window) struct OpenRequest {
+    selected: Selected,
+    started: Instant,
+}
+
 pub(in crate::window) struct Window {
     hwnd: HWND,
     no: registry::WindowNo,
     slot: Arc<AtomicIsize>,
     gfx: Gfx,
     gpu: Option<GpuReceiver>,
+    gpu_slot: Arc<AtomicIsize>,
     diag: SharedDiagnostics,
     text: TextEngine,
     strings: &'static Strings,
@@ -163,7 +182,7 @@ impl App {
                 window.request_close();
                 return true;
             }
-            return false;
+            return self.quick_look_requested.take().is_some();
         }
         if chord.vk != VK_SPACE.0
             || hwnd != self.hwnd
@@ -177,7 +196,7 @@ impl App {
         if !repeat {
             if let Some(window) = &mut self.win.quick_look {
                 window.request_close();
-            } else {
+            } else if self.quick_look_requested.take().is_none() {
                 self.open_quick_look(Instant::now());
             }
         }
@@ -185,26 +204,31 @@ impl App {
     }
 
     fn open_quick_look(&mut self, started: Instant) {
-        if self.closing
-            || self.tool.is_some()
-            || self.win.quick_look.is_some()
-            || !self.settings.bool_value("EnableQuickLook").unwrap_or(true)
-        {
+        if !self.can_open_quick_look() || self.quick_look_requested.is_some() {
             return;
         }
         let Some(selected) = SelectionSource::current(self).and_then(|source| source.snapshot())
         else {
             return;
         };
-        match Window::new(self, selected, started) {
-            Ok(window) => {
-                let hwnd = window.hwnd;
-                // PR-41: one player at a time — the panel's video stops when Quick Look opens.
-                self.stop_preview_media();
-                self.win.quick_look = Some(Box::new(window));
-                let _ = platform::post(hwnd, native::WM_SHOW_QUICK_LOOK);
-            }
-            Err(e) => error(&self.diag, &format!("Quick Look open: {e}")),
+        if platform::post(self.hwnd, WM_OPEN_QUICK_LOOK).is_ok() {
+            self.quick_look_requested = Some(OpenRequest { selected, started });
+        }
+    }
+
+    fn can_open_quick_look(&self) -> bool {
+        !self.closing
+            && self.tool.is_none()
+            && self.win.quick_look.is_none()
+            && self.settings.bool_value("EnableQuickLook").unwrap_or(true)
+    }
+
+    pub(in crate::window) fn arm_quick_look_prewarm(&self) {
+        if self.prewarm_quick_look && self.can_open_quick_look() && self.parked_quick_look.is_none()
+        {
+            // SAFETY: set a one-shot timer on this live main HWND. No shell is
+            // made until the low-priority WM_TIMER arrives after the first GPU frame.
+            unsafe { SetTimer(self.hwnd, TIMER_QUICK_LOOK_PREWARM, 1500, None) };
         }
     }
 
@@ -327,73 +351,250 @@ impl App {
     }
 }
 
-pub(in crate::window) fn close() {
-    close_now(true);
-}
-
-/// The main window is closing (exit or tray): release everything now, but leave the
-/// HWND's `DestroyWindow` (~15 ms of DWM teardown) to a posted message that is skipped
-/// when the whole window is going away — the process exit removes it (M5 exit rule).
-pub(in crate::window) fn close_with_main() {
-    close_now(false);
-}
-
-fn close_now(destroy: bool) {
-    if let Some((mut window, diag)) = with_app(|app| {
-        app.win
-            .quick_look
-            .take()
-            .map(|window| (window, app.diag.clone()))
-    })
-    .flatten()
-    {
-        let started = Instant::now();
-        window.retire();
-        for edit in [window.pdf_edit.take(), window.ink.label_edit.take()]
-            .into_iter()
-            .flatten()
-        {
-            // SAFETY: the EDIT belongs to this window and no App borrow is held.
-            unsafe {
-                let _ = DestroyWindow(edit.hwnd);
-            }
+pub(in crate::window) fn prewarm(hwnd: HWND) {
+    // SAFETY: stop this window's own one-shot timer and query visibility.
+    if !unsafe {
+        let _ = KillTimer(hwnd, TIMER_QUICK_LOOK_PREWARM);
+        IsWindowVisible(hwnd).as_bool()
+    } {
+        return;
+    }
+    let eligible = with_app(|app| {
+        app.prewarm_quick_look
+            && app.first_gpu_frame
+            && app.can_open_quick_look()
+            && app.quick_look_requested.is_none()
+            && app.parked_quick_look.is_none()
+    });
+    if eligible == Some(true) {
+        if let Ok(shell) = ParkedQuickLook::new(hwnd) {
+            park(shell);
         }
-        let retired = started.elapsed();
-        window.slot.store(0, Ordering::Release);
-        window.worker.abandon();
-        window.media_worker.abandon();
-        window.gpu = None;
-        let hwnd = window.hwnd;
-        let no = window.no;
-        let abandoned = started.elapsed();
-        drop(window);
-        let dropped = started.elapsed();
-        if destroy {
-            // SAFETY: this is an app-owned HWND on the main UI thread. No borrow
-            // of App survives across destruction.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
-        } else {
-            let _ = platform::post(hwnd, native::WM_QUICK_LOOK_DESTROY);
-        }
-        hub::closed(no);
-        hub::unregister(no);
-        let ms = |d: Duration| format!("{:.3}", d.as_secs_f64() * 1000.0);
-        record(
-            &diag,
-            "quicklook_closed",
-            &[
-                ("retire_ms", &ms(retired)),
-                ("abandon_ms", &ms(abandoned)),
-                ("drop_ms", &ms(dropped)),
-                ("ms", &ms(started.elapsed())),
-            ],
-        );
     }
 }
 
+pub(in crate::window) fn open_requested(main: HWND) {
+    let Some((OpenRequest { selected, started }, parked, diag)) = with_app(|app| {
+        let request = app.quick_look_requested.take()?;
+        if !app.can_open_quick_look() {
+            return None;
+        }
+        Some((request, app.parked_quick_look.take(), app.diag.clone()))
+    })
+    .flatten() else {
+        return;
+    };
+    let shell = match parked {
+        Some(mut shell) => match shell.reposition(main) {
+            Ok(()) => Ok(shell),
+            Err(failure) => {
+                error(&diag, &format!("Quick Look reposition: {failure}"));
+                shell.dispose(true);
+                ParkedQuickLook::new(main)
+            }
+        },
+        None => ParkedQuickLook::new(main),
+    };
+    let mut shell = match shell {
+        Ok(shell) => shell,
+        Err(failure) => {
+            error(&diag, &format!("Quick Look open: {failure}"));
+            return;
+        }
+    };
+    let hwnd = shell.hwnd;
+    let no = hub::reserve();
+    if !hub::register(
+        no,
+        hwnd,
+        false,
+        registry::Kind::Tool(registry::ToolKind::QuickLook),
+    ) {
+        shell.dispose(true);
+        return;
+    }
+    shell.start_gpu();
+    let mut shell = Some(shell);
+    let Some((mut window, assets, show_hex)) = with_app(|app| {
+        if !app.can_open_quick_look() {
+            return None;
+        }
+        // PR-41: the panel's player stops when Quick Look opens.
+        app.stop_preview_media();
+        Some((
+            Window::new(app, selected, no, shell.take()?),
+            app.win.services.shell.preview_assets(),
+            app.settings.bool_value("ShowHexPreview").unwrap_or(false),
+        ))
+    })
+    .flatten() else {
+        hub::closed(no);
+        hub::unregister(no);
+        if let Some(shell) = shell {
+            shell.dispose(true);
+        }
+        return;
+    };
+    window.load(assets, show_hex, started);
+    let mut window = Some(Box::new(window));
+    with_app(|app| {
+        if app.can_open_quick_look() {
+            app.win.quick_look = window.take();
+        }
+    });
+    if let Some(window) = window {
+        close_window(*window, false, true);
+        return;
+    }
+    // SAFETY: the open tool belongs to this thread. Drop the App borrow before
+    // visibility and activation messages reach either window.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+    }
+    // A GPU initialized while parked didn't have a live wake slot.
+    let _ = platform::post(hwnd, WM_APP_GPU);
+    invalidate(hwnd);
+}
+
+impl ParkedQuickLook {
+    fn dispose(self, destroy: bool) {
+        self.gpu_slot.store(0, Ordering::Release);
+        self.gfx.shutdown_quick_look(self.gpu);
+        if destroy && platform::post(self.hwnd, native::WM_QUICK_LOOK_DESTROY).is_err() {
+            // SAFETY: this detached HWND still belongs to the calling UI thread.
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
+fn park(shell: ParkedQuickLook) {
+    let mut shell = Some(shell);
+    let exiting = with_app(|app| {
+        if app.can_open_quick_look() && app.parked_quick_look.is_none() {
+            app.parked_quick_look = shell.take();
+        }
+        app.closing
+    })
+    .unwrap_or(true);
+    if let Some(shell) = shell {
+        shell.dispose(!exiting);
+    }
+}
+
+pub(in crate::window) fn close() {
+    if let Some((window, closing)) = with_app(|app| {
+        app.win
+            .quick_look
+            .take()
+            .map(|window| (window, app.closing))
+    })
+    .flatten()
+    {
+        close_window(*window, !closing, !closing);
+    }
+}
+
+/// The main UI thread is exiting or going to the tray. Only the tray path
+/// needs deferred HWND destruction; thread exit removes any detached HWND.
+pub(in crate::window) fn close_with_main(main: HWND, to_tray: bool) {
+    // SAFETY: stop the timer on this thread's main HWND.
+    unsafe {
+        let _ = KillTimer(main, TIMER_QUICK_LOOK_PREWARM);
+    }
+    if let Some((window, parked)) = with_app(|app| {
+        app.quick_look_requested = None;
+        (app.win.quick_look.take(), app.parked_quick_look.take())
+    }) {
+        if let Some(window) = window {
+            close_window(*window, false, to_tray);
+        }
+        if let Some(shell) = parked {
+            shell.dispose(to_tray);
+        }
+    }
+}
+
+fn close_window(mut window: Window, reuse: bool, destroy: bool) {
+    let started = Instant::now();
+    let diag = window.diag.clone();
+    window.slot.store(0, Ordering::Release);
+    window.gpu_slot.store(0, Ordering::Release);
+    window.retire();
+    for edit in [window.pdf_edit.take(), window.ink.label_edit.take()]
+        .into_iter()
+        .flatten()
+    {
+        // SAFETY: the EDIT belongs to this window and no App borrow is held.
+        unsafe {
+            let _ = DestroyWindow(edit.hwnd);
+        }
+    }
+    let retired = started.elapsed();
+    window.worker.abandon();
+    window.media_worker.abandon();
+    hub::closed(window.no);
+    hub::unregister(window.no);
+    let abandoned = started.elapsed();
+    let hwnd = window.hwnd;
+    // SAFETY: the detached tool is owned by this thread. Release only its capture
+    // and stop its timers before hiding it, with no borrow across re-entrancy.
+    let normal = unsafe {
+        for timer in [
+            actions::TIMER_TOAST,
+            actions::TIMER_TIP,
+            actions::TIMER_HOLD,
+        ] {
+            let _ = KillTimer(hwnd, timer);
+        }
+        if GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool()
+    };
+    let drop_started = Instant::now();
+    let recovering = window.recovering;
+    let shell = window.into_shell();
+    if reuse && normal && !recovering {
+        park(shell);
+    } else {
+        shell.dispose(destroy);
+    }
+    let ms = |d: Duration| format!("{:.3}", d.as_secs_f64() * 1000.0);
+    record(
+        &diag,
+        "quicklook_closed",
+        &[
+            ("retire_ms", &ms(retired)),
+            ("abandon_ms", &ms(abandoned)),
+            ("drop_ms", &ms(drop_started.elapsed())),
+            ("ms", &ms(started.elapsed())),
+        ],
+    );
+}
+
 impl Window {
+    fn into_shell(self) -> ParkedQuickLook {
+        let Self {
+            hwnd,
+            mut gfx,
+            gpu,
+            gpu_slot,
+            text,
+            ..
+        } = self;
+        gfx.clear_bitmaps();
+        ParkedQuickLook {
+            hwnd,
+            gfx,
+            gpu,
+            gpu_slot,
+            text,
+        }
+    }
+
     fn request_close(&mut self) {
         if !self.closing {
             self.closing = true;

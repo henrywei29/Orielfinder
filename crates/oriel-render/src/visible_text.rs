@@ -87,8 +87,9 @@ impl VisibleText {
         origin: [f32; 2],
         clip: [f32; 2],
         ink: u32,
+        monochrome: bool,
     ) -> bool {
-        let color = if self.has_color {
+        let color = if self.has_color && !monochrome {
             if let Ok(dc) = frame.dc.cast::<ID2D1DeviceContext7>() {
                 ColorDraw::Native(dc)
             } else if let (Some(factory), Ok(dc)) =

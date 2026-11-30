@@ -300,12 +300,19 @@ impl Worker {
 fn opaque(pixels: &[u8], [w, h]: [u32; 2], stride: u32) -> Option<Vec<u8>> {
     let row = w as usize * 4;
     let stride = stride as usize;
-    if stride < row || pixels.len() < stride * (h as usize - 1) + row {
+    if w == 0 || h == 0 || stride < row || pixels.len() < stride * (h as usize - 1) + row {
         return None;
     }
     let mut out = Vec::with_capacity(row * h as usize);
-    for y in 0..h as usize {
-        for px in pixels[y * stride..y * stride + row].as_chunks::<4>().0 {
+    for source in pixels.chunks(stride).take(h as usize) {
+        let source = &source[..row];
+        let (colors, _) = source.as_chunks::<4>();
+        // Most PDF rows are already opaque; keep their BGRA bytes as rendered.
+        if colors.iter().all(|px| px[3] == 255) {
+            out.extend_from_slice(source);
+            continue;
+        }
+        for px in colors {
             let white = 255 - px[3];
             out.extend_from_slice(&[
                 px[0].saturating_add(white),
@@ -383,6 +390,15 @@ fn words(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opaque_rows_copy_color_and_skip_stride_padding() {
+        let pixels = [5, 10, 20, 255, 0, 0, 0, 0, 30, 40, 50, 255];
+        assert_eq!(
+            opaque(&pixels, [1, 2], 8).unwrap(),
+            [5, 10, 20, 255, 30, 40, 50, 255]
+        );
+    }
+
     use super::opaque;
 
     #[test]

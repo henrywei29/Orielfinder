@@ -567,6 +567,11 @@ fn run_window(
             first_frame_at: None,
             gpu_waiting: false,
             first_gpu_frame: false,
+            prewarm_quick_look: !cli.exit_after_first_frame
+                && cli.exit_after_ms.is_none()
+                && !cli.scroll_bench,
+            parked_quick_look: None,
+            quick_look_requested: None,
             exit_after_first_frame: cli.exit_after_first_frame,
             monitor,
             monitor_posted: false,

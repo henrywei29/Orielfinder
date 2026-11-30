@@ -113,6 +113,43 @@ fn exited(process: &OwnedHandle, timeout: u32) {
 }
 
 #[test]
+fn cold_host_starts_during_preparation_and_wakes_for_state_and_quit() {
+    let scratch = Scratch::new();
+    let input = scratch.0.join("protected.docx");
+    fs::write(&input, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1").unwrap();
+    let client = client(&scratch.0);
+    let (tx, rx) = mpsc::channel();
+    client
+        .request(
+            input,
+            Format::Docx,
+            Arc::new(AtomicBool::new(false)),
+            move |event| {
+                let _ = tx.send(event);
+            },
+        )
+        .unwrap();
+    let mut host_pid = None;
+    loop {
+        match rx.recv_timeout(Duration::from_secs(8)).unwrap() {
+            Event::Spawned { pid, .. } => host_pid = Some(pid),
+            Event::Failed(reason) => {
+                assert_eq!(reason, oriel_preview::office::Failure::Convert);
+                break;
+            }
+            Event::Progress(_) => {}
+            Event::Ready { .. } => panic!("protected input should fail before activation"),
+        }
+    }
+    let state = state(&client);
+    assert_eq!(Some(state.pid), host_pid);
+    assert!(state.owned.is_empty());
+    let host = process(state.pid);
+    client.shutdown();
+    exited(&host, 2_000);
+}
+
+#[test]
 #[ignore = "requires installed desktop Word, Excel and PowerPoint with no existing PowerPoint process"]
 fn real_office_pdf_warm_reuse_and_idle_quit() {
     let scratch = Scratch::new();

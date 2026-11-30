@@ -477,15 +477,26 @@ impl Reader {
             self.changed_page(old_page);
         }
         self.prepare_controls(scale, engine);
+        self.old.retain(|page, old| {
+            let ready = self
+                .images
+                .get(page)
+                .is_some_and(|image| gfx.bitmap_cached(&image.bitmap.pixels));
+            if ready {
+                gfx.release_bitmap(&old.pixels);
+            }
+            !ready
+        });
+        self.schedule(gfx);
         let current = self.page();
         let text = if let Some(error) = &self.error {
             Some(error_text(strings, error).to_owned())
         } else if self.recovery.is_some() {
             Some(strings.pdf_reloading().to_owned())
-        } else if !self.images.contains_key(&current) {
-            Some(strings.pdf_drawing(current + 1))
         } else if self.ocr.as_ref().is_some_and(|ocr| ocr.busy_on(current)) {
             Some(strings.ocr_running().to_owned())
+        } else if !self.images.contains_key(&current) {
+            Some(strings.pdf_drawing(current + 1))
         } else {
             None
         };
@@ -520,17 +531,6 @@ impl Reader {
         } else {
             self.thumb_title = None;
         }
-        self.old.retain(|page, old| {
-            let ready = self
-                .images
-                .get(page)
-                .is_some_and(|image| gfx.bitmap_cached(&image.bitmap.pixels));
-            if ready {
-                gfx.release_bitmap(&old.pixels);
-            }
-            !ready
-        });
-        self.schedule(gfx);
     }
 
     fn prepare_controls(&mut self, scale: f32, engine: &TextEngine) {
@@ -758,7 +758,7 @@ impl Reader {
     }
 
     /// Quick Look: ask PDFium for the current page's text once it is shown; a text-less
-    /// page then gets an OCR render (2 px / pt) and a job on the `oriel-ocr` worker.
+    /// page then gets a bounded OCR render and a job on the `oriel-ocr` worker.
     /// Turning to another page cancels the running job (newest page wins).
     fn schedule_ocr(&mut self, current: usize) {
         if self.ocr.is_none() || self.error.is_some() || self.reopen.is_some() {

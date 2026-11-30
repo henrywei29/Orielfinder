@@ -622,6 +622,8 @@ impl App {
                 if let Some(pane) = self.win.panes.get_mut(id) {
                     pane.preview
                         .prepare_media(&self.g, engine, pane.model.strings);
+                    pane.preview.viewport.hold_archive_scale =
+                        self.win.preview_drag.is_some_and(|drag| drag.id == id);
                     pane.preview.prepare(engine, pane.model.strings);
                     let rect = pane.preview.type_rect();
                     let scale = pane.preview.scale();

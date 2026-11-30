@@ -251,6 +251,7 @@ impl App {
                 if self.g.is_gpu() && !self.first_gpu_frame {
                     self.first_gpu_frame = true;
                     record(&self.diag, "first_gpu_frame", &[]);
+                    self.arm_quick_look_prewarm();
                 }
                 self.finish_lazy_frame(active_id, list_drawable);
                 let sample = crate::details::bench::Sample {

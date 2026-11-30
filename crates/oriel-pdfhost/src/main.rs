@@ -9,9 +9,18 @@ use oriel_preview::pdf::{
     MAX_TEXT_CHARS,
 };
 use pdfium_render::prelude::*;
-use std::{collections::HashMap, fs::File, io, os::windows::io::OwnedHandle, process::ExitCode};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io,
+    os::windows::io::OwnedHandle,
+    process::ExitCode,
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant},
+};
 use transport::{integrity_rid, Mapping, PdfBytes};
 use unicode::UnicodeMap;
+use windows::Win32::System::{ProcessStatus::K32EmptyWorkingSet, Threading::GetCurrentProcess};
 
 struct Document<'a> {
     pdf: PdfDocument<'a>,
@@ -274,8 +283,56 @@ fn find_page<'a>(
         .map_err(|_| ErrorCode::Corrupt)
 }
 
+#[derive(Default)]
+struct IdleTrim {
+    deadline: Mutex<Option<Instant>>,
+    changed: Condvar,
+}
+
+impl IdleTrim {
+    fn start() -> Option<Arc<Self>> {
+        let idle = Arc::new(Self::default());
+        let worker = idle.clone();
+        // Detached for the life of the host. Quit and pipe EOF never wait for it.
+        std::thread::Builder::new()
+            .name("pdf-idle-trim".into())
+            .spawn(move || worker.run())
+            .ok()?;
+        Some(idle)
+    }
+
+    fn set(&self, deadline: Option<Instant>) {
+        *self.deadline.lock().unwrap_or_else(|e| e.into_inner()) = deadline;
+        self.changed.notify_one();
+    }
+
+    fn run(&self) {
+        let mut deadline = self.deadline.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            deadline = self
+                .changed
+                .wait_while(deadline, |deadline| deadline.is_none())
+                .unwrap_or_else(|e| e.into_inner());
+            let remaining = deadline.unwrap_or_else(Instant::now) - Instant::now();
+            if remaining.is_zero() {
+                // Hold the lock so a request cannot start during the trim.
+                // SAFETY: GetCurrentProcess returns a borrowed pseudo-handle to this host.
+                let _ = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) };
+                *deadline = None;
+            } else {
+                deadline = self
+                    .changed
+                    .wait_timeout(deadline, remaining)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            }
+        }
+    }
+}
+
 fn serve(mut pipe: File, library: &Pdfium, allow_test: bool) -> io::Result<()> {
     let mut session = Session::default();
+    let idle = IdleTrim::start();
     loop {
         let frame = Frame::read_from(&mut pipe)?;
         let message = match frame.message {
@@ -287,18 +344,28 @@ fn serve(mut pipe: File, library: &Pdfium, allow_test: bool) -> io::Result<()> {
                 .write_to(&mut pipe)
             }
             Message::Crash if allow_test => std::process::abort(),
-            Message::Hang if allow_test => loop {
-                std::thread::park();
-            },
-            message => session
-                .request(message, library)
-                .unwrap_or_else(Message::Error),
+            message => {
+                if let Some(idle) = &idle {
+                    idle.set(None);
+                }
+                if allow_test && message == Message::Hang {
+                    loop {
+                        std::thread::park();
+                    }
+                }
+                session
+                    .request(message, library)
+                    .unwrap_or_else(Message::Error)
+            }
         };
         Frame {
             req_id: frame.req_id,
             message,
         }
         .write_to(&mut pipe)?;
+        if let Some(idle) = &idle {
+            idle.set(Some(Instant::now() + Duration::from_secs(5)));
+        }
     }
 }
 

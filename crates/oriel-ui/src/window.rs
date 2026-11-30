@@ -182,6 +182,9 @@ struct App {
     first_frame_at: Option<std::time::Instant>,
     gpu_waiting: bool,
     first_gpu_frame: bool,
+    prewarm_quick_look: bool,
+    parked_quick_look: Option<preview::quicklook::ParkedQuickLook>,
+    quick_look_requested: Option<preview::quicklook::OpenRequest>,
     exit_after_first_frame: bool,
     monitor: HMONITOR,
     monitor_posted: bool,
@@ -1220,8 +1223,15 @@ unsafe extern "system" fn dispatch_window_message(
             });
             return LRESULT(0);
         }
+        preview::quicklook::WM_OPEN_QUICK_LOOK => {
+            preview::quicklook::open_requested(hwnd);
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == preview::quicklook::TIMER_QUICK_LOOK_PREWARM => {
+            preview::quicklook::prewarm(hwnd);
+            return LRESULT(0);
+        }
         WM_CLOSE => {
-            preview::quicklook::close_with_main();
             rename::cancel();
             if let Some((no, allow_tray)) = with_app(|a| {
                 (
@@ -1233,6 +1243,7 @@ unsafe extern "system" fn dispatch_window_message(
                 )
             }) {
                 if hub::begin_close(no, allow_tray) == registry::CloseToTray::Hide {
+                    preview::quicklook::close_with_main(hwnd, true);
                     if hide_to_tray(hwnd, wp.0 == CLOSE_LAST_TAB) {
                         return LRESULT(0);
                     }
@@ -1248,6 +1259,7 @@ unsafe extern "system" fn dispatch_window_message(
                     a.win.services.preview.abandon();
                 }
             });
+            preview::quicklook::close_with_main(hwnd, false);
             if !with_app(|a| a.win.services.thumb_bench.is_some() || a.discard).unwrap_or(false) {
                 save_placement(hwnd);
             }
@@ -1259,7 +1271,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_DESTROY => {
-            preview::quicklook::close_with_main();
+            preview::quicklook::close_with_main(hwnd, false);
             with_app(|a| {
                 a.closing = true;
                 a.stop_preview_media();

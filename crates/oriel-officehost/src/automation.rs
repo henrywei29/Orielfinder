@@ -270,7 +270,6 @@ impl Owner {
     }
 
     fn verify_powerpoint(&self, object: &Object) -> Result<()> {
-        self.sole_powerpoint()?;
         let pid = match object.integer("HWND") {
             Ok(hwnd) => window_pid(HWND(hwnd as isize as *mut _)),
             Err(error) if matches!(error.code(), DISP_E_MEMBERNOTFOUND | DISP_E_UNKNOWNNAME) => {
@@ -379,6 +378,7 @@ fn verify_new(app: App, pid: u32, prior: &[u32]) -> Result<Owner> {
 pub struct Session<'a> {
     owner: Owner,
     object: Object,
+    collection: Object,
     apartment: &'a Apartment,
 }
 
@@ -392,7 +392,7 @@ impl<'a> Session<'a> {
     }
 
     fn activate(app: App, apartment: &'a Apartment, prior: &[u32]) -> Result<Self> {
-        let (_, progid, collection) = info(app);
+        let (_, progid, collection_name) = info(app);
         let registration = HSTRING::from(read_registration(&format!("{progid}\\CLSID"))?);
         // SAFETY: Parse a read-only registration value without invoking CLSIDFromProgID.
         let clsid = unsafe { CLSIDFromString(&registration) }?;
@@ -412,19 +412,24 @@ impl<'a> Session<'a> {
         };
         // SAFETY: The local-server COM object remains on the initialized STA.
         let object = Object(unsafe { CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER) }?);
-        let owner = match app {
+        let (owner, collection) = match app {
             App::PowerPoint => {
                 let owner = powerpoint.ok_or_else(|| error("missing PowerPoint proof"))?;
-                apartment
-                    .filter
-                    .retry_powerpoint_proof(|| owner.verify_powerpoint(&object))?;
-                owner
+                apartment.filter.retry_powerpoint_proof(|| {
+                    owner.sole_powerpoint()?;
+                    owner.verify_powerpoint(&object)
+                })?;
+                (owner, object.object(collection_name)?)
             }
-            App::Excel => verify_new(app, dispatch_pid(&object, "Hwnd")?, prior)?,
+            App::Excel => (
+                verify_new(app, dispatch_pid(&object, "Hwnd")?, prior)?,
+                object.object(collection_name)?,
+            ),
             App::Word => {
                 // Get the HWND of exactly the blank we added. Avoid application-wide settings
                 // changes until ownership is proven.
-                let blank = object.object(collection)?.method("Add", vec![])?;
+                let collection = object.object(collection_name)?;
+                let blank = collection.method("Add", vec![])?;
                 let proof = (|| {
                     let window = blank.object("Windows")?.item("Item", vec![1.into()])?;
                     verify_new(app, dispatch_pid(&window, "Hwnd")?, prior)
@@ -432,16 +437,23 @@ impl<'a> Session<'a> {
                 let close = blank.call("Close", vec![0.into()]);
                 let owner = proof?;
                 close?;
-                owner
+                (owner, collection)
             }
         };
         let session = Self {
             owner,
             object,
+            collection,
             apartment,
         };
         if !session.safe_to_reuse() {
             return Err(error("Office instance is not private and idle"));
+        }
+        if let Err(error) = session.configure() {
+            if session.safe_to_reuse() {
+                session.quit();
+            }
+            return Err(error);
         }
         Ok(session)
     }
@@ -468,9 +480,7 @@ impl<'a> Session<'a> {
     pub fn safe_to_reuse(&self) -> bool {
         self.apartment.filter.without_com_retries(|| {
             let check = || {
-                if !self.still_owned()
-                    || self.object.object(info(self.app()).2)?.integer("Count")? != 0
-                {
+                if self.collection.integer("Count")? != 0 {
                     return Ok(false);
                 }
                 let private = if self.app() == App::PowerPoint {
@@ -478,6 +488,7 @@ impl<'a> Session<'a> {
                 } else {
                     !self.object.boolean("Visible")? && !self.object.boolean("UserControl")?
                 };
+                // Recheck PID and, for PowerPoint, exclusivity after the COM property reads.
                 Ok::<_, Error>(private && self.still_owned())
             };
             check().unwrap_or(false)
@@ -497,7 +508,6 @@ impl<'a> Session<'a> {
     }
 
     fn configure(&self) -> Result<()> {
-        self.object.set("AutomationSecurity", 3)?;
         match self.app() {
             App::Word => {
                 self.object.set("Visible", false)?;
@@ -507,6 +517,8 @@ impl<'a> Session<'a> {
                     "UpdateLinksAtOpen",
                     "UpdateFieldsAtPrint",
                     "UpdateLinksAtPrint",
+                    "CheckSpellingAsYouType",
+                    "CheckGrammarAsYouType",
                 ] {
                     options.set(name, false)?;
                 }
@@ -517,6 +529,7 @@ impl<'a> Session<'a> {
                     "DisplayAlerts",
                     "EnableEvents",
                     "AskToUpdateLinks",
+                    "ScreenUpdating",
                 ] {
                     self.object.set(name, false)?;
                 }
@@ -531,10 +544,8 @@ impl<'a> Session<'a> {
         input: &Input,
         mut progress: impl FnMut(Message) -> io::Result<()>,
     ) -> std::result::Result<(), Failure> {
-        self.configure().map_err(|_| Failure::Convert)?;
-        let collection = self
-            .object
-            .object(info(self.app()).2)
+        self.object
+            .set("AutomationSecurity", 3)
             .map_err(|_| Failure::Convert)?;
         let source = path(&input.source).map_err(|_| Failure::Convert)?;
         let pending = path(&input.pending).map_err(|_| Failure::Convert)?;
@@ -575,7 +586,8 @@ impl<'a> Session<'a> {
             ],
             App::PowerPoint => vec![source, (-1).into(), (-1).into(), 0.into()],
         };
-        let document = collection
+        let document = self
+            .collection
             .method("Open", args)
             .map_err(|_| Failure::Convert)?;
         let exported = progress(Message::Exporting)
@@ -588,7 +600,7 @@ impl<'a> Session<'a> {
                             pending,
                             17.into(),
                             false.into(),
-                            missing(),
+                            1.into(), // wdExportOptimizeForOnScreen
                             missing(),
                             missing(),
                             missing(),

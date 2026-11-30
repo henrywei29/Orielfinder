@@ -8,7 +8,10 @@ use oriel_preview::{
     panel::{overflow, text_scale, Axis, Scroll},
 };
 use oriel_render::TextLayout;
-use std::{collections::VecDeque, ops::Range};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    ops::Range,
+};
 
 pub(super) const INSET: f32 = 8.0;
 
@@ -24,6 +27,9 @@ pub(super) struct Viewport {
     line_count: usize,
     at_end: bool,
     rows: VecDeque<Row>,
+    // Keep recently visible archive rows around the viewport for wheel reversals.
+    nearby_archive_rows: BTreeMap<usize, Row>,
+    pub(super) hold_archive_scale: bool,
     pub selection: Option<(usize, usize)>,
     scroll: f32,
     seek: Option<f32>,
@@ -289,6 +295,11 @@ impl Viewport {
         wrap: bool,
         scale: f32,
     ) {
+        let scale = if document.icons && self.hold_archive_scale && self.scale > 0.0 {
+            self.scale
+        } else {
+            scale
+        };
         if document.lines.is_empty()
             || (self.size == size
                 && self.scale == scale
@@ -303,6 +314,7 @@ impl Viewport {
             std::mem::take(&mut self.rows)
         } else {
             self.rows.clear();
+            self.nearby_archive_rows.clear();
             self.widest = 0.0;
             VecDeque::new()
         };
@@ -312,6 +324,7 @@ impl Viewport {
         self.line = line;
         self.line_count = document.lines.len();
         let first_cached = cache.front().map_or(0, |row| row.index);
+        let mut nearby = std::mem::take(&mut self.nearby_archive_rows);
         let mut shape = |index: usize| {
             if let Some(cached) = index
                 .checked_sub(first_cached)
@@ -331,6 +344,9 @@ impl Viewport {
                     }
                     return row;
                 }
+            }
+            if let Some(row) = nearby.remove(&index) {
+                return row;
             }
             let units = &document.units[document.lines[index].clone()];
             let layout = (!units.is_empty())
@@ -429,6 +445,19 @@ impl Viewport {
             .rows
             .back()
             .is_some_and(|row| row.index == last && row.top + row.height <= size[1] + 0.001);
+        if document.icons {
+            const NEARBY: usize = 16;
+            let end = self.rows.back().map_or(self.first, |row| row.index);
+            let keep = self.first.saturating_sub(NEARBY)..=end.saturating_add(NEARBY);
+            nearby.retain(|index, _| keep.contains(index));
+            nearby.extend(
+                cache
+                    .into_iter()
+                    .filter(|row| keep.contains(&row.index))
+                    .map(|row| (row.index, row)),
+            );
+            self.nearby_archive_rows = nearby;
+        }
         if !wrap {
             for row in &mut self.rows {
                 if let Some(layout) = &mut row.layout {
@@ -440,5 +469,42 @@ impl Viewport {
             }
         }
         self.horizontal = self.horizontal.min(self.horizontal_max());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_rows_survive_width_changes_and_wheel_reversals_at_the_same_scale() {
+        let engine = TextEngine::new().unwrap();
+        let name: Vec<_> = "📄 Long archive filename "
+            .repeat(8)
+            .encode_utf16()
+            .collect();
+        let len = name.len();
+        let document = Document {
+            units: name.repeat(64),
+            lines: (0..64).map(|i| i * len..(i + 1) * len).collect(),
+            icons: true,
+        };
+        let mut view = Viewport::default();
+        view.prepare(&engine, &document, [320.0, 120.0], false, false, 1.0);
+        view.prepare(&engine, &document, [280.0, 120.0], false, false, 1.0);
+        assert_eq!(view.rows[0].layout.as_ref().unwrap().max_width(), 320.0);
+
+        assert!(view.scroll(Axis::Vertical, Scroll::Delta(60.0)));
+        view.hold_archive_scale = true;
+        view.prepare(&engine, &document, [250.0, 120.0], false, false, 0.85);
+        assert_eq!(view.scale, 1.0);
+        assert!(view.scroll(Axis::Vertical, Scroll::Delta(-60.0)));
+        view.prepare(&engine, &document, [250.0, 120.0], false, false, 0.85);
+        assert_eq!(view.rows[0].layout.as_ref().unwrap().max_width(), 320.0);
+
+        view.hold_archive_scale = false;
+        view.prepare(&engine, &document, [250.0, 120.0], false, false, 0.85);
+        assert_eq!(view.rows[0].layout.as_ref().unwrap().max_width(), 250.0);
+        assert!(view.nearby_archive_rows.is_empty());
     }
 }

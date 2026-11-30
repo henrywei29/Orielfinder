@@ -24,7 +24,6 @@ impl TextLayout {
     /// use 📁 / 📄 as icons draw them as plain outlines instead (PR-44).
     pub fn set_monochrome(&mut self) {
         self.monochrome = true;
-        self.visible_glyphs = None;
     }
     /// The layout box height (DIP), for centring a line-limited label in a cell.
     pub fn height(&self) -> f32 {
@@ -95,6 +94,13 @@ impl TextLayout {
         unsafe { self.raw.SetMaxWidth(width.max(1.0)) }
     }
 
+    /// Resize a trimmed label's box while keeping its text and formatting.
+    pub fn set_box(&self, width: f32, height: f32) -> Result<()> {
+        self.set_width(width)?;
+        // SAFETY: the layout belongs to this UI thread.
+        unsafe { self.raw.SetMaxHeight(height.max(1.0)) }
+    }
+
     /// Update the measured geometry when the width changes the line breaks.
     pub fn reflow(&mut self, width: f32, min_height: f32) -> Result<()> {
         self.set_width(width)?;
@@ -113,8 +119,7 @@ impl TextLayout {
 
     /// Keep the original shaping and full metrics for a horizontally clipped preview.
     pub fn cache_visible_glyphs(&mut self, engine: &TextEngine) {
-        // The glyph-run path always translates colour glyphs.
-        if self.visible_glyphs.is_none() && !self.monochrome {
+        if self.visible_glyphs.is_none() {
             self.visible_glyphs = VisibleText::new(&self.raw, &engine.factory)
                 .ok()
                 .map(Rc::new);
@@ -773,6 +778,22 @@ pub fn spawn_text_warmup() -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn monochrome_archive_layout_keeps_its_visible_glyphs() {
+        let engine = TextEngine::new().unwrap();
+        let units: Vec<_> = "📄 a long archive name "
+            .repeat(12)
+            .encode_utf16()
+            .collect();
+        let mut layout = engine.preview_layout(&units, 120.0, false, false).unwrap();
+        layout.set_monochrome();
+        layout.cache_visible_glyphs(&engine);
+        assert!(layout.visible_glyphs.is_some());
+        let before = layout.visible_glyphs.clone().unwrap();
+        layout.set_monochrome();
+        assert!(Rc::ptr_eq(&before, layout.visible_glyphs.as_ref().unwrap()));
+    }
+
     use super::*;
     #[test]
     fn private_fonts_load_from_memory_and_reject_garbage() {

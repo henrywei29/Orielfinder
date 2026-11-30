@@ -1,5 +1,5 @@
 use oriel_preview::{
-    office::{check_package, App, Failure, Format, Package},
+    office::{check_package, wire::SnapshotDigest, App, Failure, Format, Package},
     pdf::{cache_child, MAX_PDF_BYTES},
 };
 use std::{
@@ -13,6 +13,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::HANDLE,
+    Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE},
     Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
@@ -24,27 +25,26 @@ pub struct Input {
     pub source: PathBuf,
     pub pending: PathBuf,
     _pins: Vec<File>,
+    source_pin: File,
 }
 
 impl Input {
-    pub fn open(root: &Path, source: PathBuf, pending: PathBuf, app: App) -> Result<Self, Failure> {
-        let (input, file, format) =
+    pub fn open(
+        root: &Path,
+        source: PathBuf,
+        pending: PathBuf,
+        app: App,
+        verified_digest: Option<SnapshotDigest>,
+    ) -> Result<Self, Failure> {
+        let (input, format, size) =
             Self::pin(root, source, pending, app).map_err(|_| Failure::Access)?;
-        // The Shell rewrites hyperlinks first. Check the exact read-pinned
-        // bytes again at the last trust boundary before Office sees them.
         if format.modern() {
-            let mut bytes = Vec::new();
-            file.take(u64::from(MAX_PDF_BYTES) + 1)
+            let mut bytes = Vec::with_capacity(size);
+            (&input.source_pin)
+                .take(u64::from(MAX_PDF_BYTES) + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|_| Failure::Access)?;
-            if bytes.len() > MAX_PDF_BYTES as usize {
-                return Err(Failure::Unsafe);
-            }
-            match check_package(&bytes) {
-                Package::Clean => {}
-                Package::Protected => return Err(Failure::Convert),
-                Package::Rewritten(_) | Package::Unsafe => return Err(Failure::Unsafe),
-            }
+            check_snapshot(&bytes, verified_digest)?;
         }
         Ok(input)
     }
@@ -54,7 +54,7 @@ impl Input {
         source: PathBuf,
         pending: PathBuf,
         app: App,
-    ) -> io::Result<(Self, File, Format)> {
+    ) -> io::Result<(Self, Format, usize)> {
         let dir = validated_paths(root, &source, &pending, app).ok_or_else(invalid)?;
         let format = source
             .extension()
@@ -63,12 +63,13 @@ impl Input {
             .ok_or_else(invalid)?;
         let mut ancestors = dir.ancestors().collect::<Vec<_>>();
         ancestors.reverse();
-        let mut pins = Vec::with_capacity(ancestors.len() + 1);
+        let mut pins = Vec::with_capacity(ancestors.len());
         for path in ancestors {
             pins.push(pin(path, true)?);
         }
         let copied = pin(&source, false)?;
-        if copied.metadata()?.len() > u64::from(MAX_PDF_BYTES) {
+        let size = copied.metadata()?.len();
+        if size > u64::from(MAX_PDF_BYTES) {
             return Err(invalid());
         }
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -77,8 +78,6 @@ impl Input {
         if info.nNumberOfLinks != 1 {
             return Err(invalid());
         }
-        let read = copied.try_clone()?;
-        pins.push(copied);
         for path in [&pending, &pending.with_file_name("preview.pdf")] {
             match fs::symlink_metadata(path) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -91,9 +90,10 @@ impl Input {
                 source,
                 pending,
                 _pins: pins,
+                source_pin: copied,
             },
-            read,
             format,
+            size as usize,
         ))
     }
 
@@ -124,6 +124,30 @@ impl Input {
         }
         Ok(())
     }
+}
+
+fn check_snapshot(bytes: &[u8], verified_digest: Option<SnapshotDigest>) -> Result<(), Failure> {
+    if bytes.len() > MAX_PDF_BYTES as usize {
+        return Err(Failure::Unsafe);
+    }
+    // The connected Shell checked the final bytes. Only skip the ZIP walk if
+    // the read-pinned private copy still matches them.
+    if verified_digest.is_some_and(|expected| digest(bytes) == Some(expected)) {
+        return Ok(());
+    }
+    match check_package(bytes) {
+        Package::Clean => Ok(()),
+        Package::Protected => Err(Failure::Convert),
+        Package::Rewritten(_) | Package::Unsafe => Err(Failure::Unsafe),
+    }
+}
+
+fn digest(bytes: &[u8]) -> Option<SnapshotDigest> {
+    let mut digest = [0; 32];
+    // SAFETY: The Windows SHA-256 pseudo-handle is borrowed and both slices
+    // stay live through this one-shot call. The input length is bounded above.
+    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, &mut digest) };
+    (status.0 >= 0).then_some(digest)
 }
 
 fn validated_paths<'a>(root: &Path, source: &'a Path, output: &Path, app: App) -> Option<&'a Path> {
@@ -190,13 +214,16 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let source = dir.join("source.docx");
         fs::write(&source, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).unwrap();
-        let result = Input::open(
-            &root,
-            source.clone(),
-            dir.join("preview.pending.pdf"),
-            App::Word,
-        );
-        assert!(matches!(result, Err(Failure::Convert)));
+        for hint in [None, digest(b"different checked bytes")] {
+            let result = Input::open(
+                &root,
+                source.clone(),
+                dir.join("preview.pending.pdf"),
+                App::Word,
+                hint,
+            );
+            assert!(matches!(result, Err(Failure::Convert)));
+        }
         fs::remove_file(source).unwrap();
         fs::remove_dir(dir).unwrap();
         fs::remove_dir(root).unwrap();

@@ -1,8 +1,7 @@
 use super::*;
 use oriel_preview::panel::{Axis, Scroll};
 
-pub(super) const WM_SHOW_QUICK_LOOK: u32 = WM_APP + 63;
-/// Deferred `DestroyWindow` after the main window closed (`close_with_main`).
+/// Deferred `DestroyWindow` for an unparkable shell or a main window hidden to the tray.
 pub(super) const WM_QUICK_LOOK_DESTROY: u32 = WM_APP + 65;
 
 #[derive(Clone, Copy)]
@@ -29,37 +28,43 @@ fn geometry_rect(r: RECT) -> rules::Rect {
     }
 }
 
-impl Window {
-    pub(super) fn new(app: &App, selection: Selected, started: Instant) -> Result<Self> {
+fn shell_placement(main: HWND) -> (rules::Rect, u32) {
+    let mut main_rect = RECT::default();
+    // SAFETY: read-only queries on the live main HWND, with a local RECT.
+    let (work, dpi, anchor) = unsafe {
+        let monitor = MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST);
+        let work = placement::work(monitor).rcWork;
+        let dpi = GetDpiForWindow(main).max(96);
+        let anchor = GetWindowRect(main, &mut main_rect)
+            .ok()
+            .map(|_| geometry_rect(main_rect));
+        (work, dpi, anchor)
+    };
+    // Convert the opener's geometry to DIP before applying the pixel size rules.
+    let scale = f64::from(dpi) / 96.0;
+    let anchor = anchor.map(|mut rect| {
+        let width = (f64::from(rect.right - rect.left) / scale).round() as i32;
+        let height = (f64::from(rect.bottom - rect.top) / scale).round() as i32;
+        rect.left += (rect.right - rect.left - width) / 2;
+        rect.top += (rect.bottom - rect.top - height) / 2;
+        rect.right = rect.left + width;
+        rect.bottom = rect.top + height;
+        rect
+    });
+    (rules::window_rect(anchor, geometry_rect(work), scale), dpi)
+}
+
+impl ParkedQuickLook {
+    pub(super) fn new(main: HWND) -> Result<Self> {
         let text = TextEngine::new()?;
-        let strings = browse::strings();
-        // SAFETY: all pointers are live for the synchronous calls. The HWND is
-        // initially hidden and has its own class and no persistent placement.
-        let (hwnd, dpi, monitor) = unsafe {
-            let monitor = MonitorFromWindow(app.hwnd, MONITOR_DEFAULTTONEAREST);
-            let work = placement::work(monitor).rcWork;
-            let dpi = GetDpiForWindow(app.hwnd).max(96);
-            let mut main = RECT::default();
-            let main = GetWindowRect(app.hwnd, &mut main)
-                .ok()
-                .map(|_| geometry_rect(main));
-            // Use the same monitor DPI as the opener. Convert the initial
-            // geometry to DIP before applying the physical-pixel size rules.
-            let scale = f64::from(dpi) / 96.0;
-            let anchor = main.map(|mut rect| {
-                let width = (f64::from(rect.right - rect.left) / scale).round() as i32;
-                let height = (f64::from(rect.bottom - rect.top) / scale).round() as i32;
-                rect.left += (rect.right - rect.left - width) / 2;
-                rect.top += (rect.bottom - rect.top - height) / 2;
-                rect.right = rect.left + width;
-                rect.bottom = rect.top + height;
-                rect
-            });
-            let rect = rules::window_rect(anchor, geometry_rect(work), scale);
+        let (rect, dpi) = shell_placement(main);
+        // SAFETY: all pointers are live for the synchronous calls. No App
+        // borrow is held; the tool is initially hidden and has no persistent placement.
+        let hwnd = unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
             let name = CURRENT.window_class.replace(".Main", ".QuickLook");
             let class: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
-            let icon = HICON(GetClassLongPtrW(app.hwnd, GCLP_HICON) as *mut _);
+            let icon = HICON(GetClassLongPtrW(main, GCLP_HICON) as *mut _);
             let registered = RegisterClassW(&WNDCLASSW {
                 hInstance: instance,
                 lpszClassName: PCWSTR(class.as_ptr()),
@@ -71,7 +76,7 @@ impl Window {
             if registered == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return Err(Error::from_win32());
             }
-            let hwnd = CreateWindowExW(
+            CreateWindowExW(
                 WS_EX_APPWINDOW,
                 PCWSTR(class.as_ptr()),
                 w!("Quick Look"),
@@ -84,11 +89,10 @@ impl Window {
                 None,
                 instance,
                 None,
-            )?;
-            (hwnd, dpi, monitor)
+            )?
         };
         // SAFETY: graphics creation and subsequent drawings stay on this UI thread.
-        let gfx = match unsafe { Gfx::new_soft(hwnd, dpi, |_| {}) } {
+        let gfx = match unsafe { Gfx::new_quick_look(hwnd, dpi) } {
             Ok(gfx) => gfx,
             Err(error) => {
                 // SAFETY: this still-hidden window has no App state associated with it.
@@ -98,32 +102,77 @@ impl Window {
                 return Err(error);
             }
         };
-        let no = hub::reserve();
-        if !hub::register(
-            no,
+        Ok(Self {
             hwnd,
-            false,
-            registry::Kind::Tool(registry::ToolKind::QuickLook),
-        ) {
-            // SAFETY: the same hidden HWND is still owned by the creating thread.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
-            return Err(Error::from(E_ABORT));
+            gfx,
+            gpu: None,
+            gpu_slot: Arc::new(AtomicIsize::new(0)),
+            text,
+        })
+    }
+
+    pub(super) fn reposition(&mut self, main: HWND) -> Result<()> {
+        let (rect, _) = shell_placement(main);
+        let before = client_size(self.hwnd);
+        // SAFETY: the detached tool is still hidden and belongs to this thread.
+        // SetWindowPos can re-enter its wndproc, with no App borrow held.
+        let dpi = unsafe {
+            SetWindowPos(
+                self.hwnd,
+                None,
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )?;
+            GetDpiForWindow(self.hwnd)
+        };
+        self.gfx.set_dpi(dpi);
+        let (w, h) = client_size(self.hwnd);
+        if (w, h) != before && w > 0 && h > 0 {
+            self.gfx.resize(w as u32, h as u32)?;
         }
+        Ok(())
+    }
+
+    pub(super) fn start_gpu(&mut self) {
+        self.gpu_slot.store(self.hwnd.0 as isize, Ordering::Release);
+        if self.gpu.is_none() && !self.gfx.is_gpu() {
+            // SAFETY: read the monitor of the live tool after positioning it.
+            let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+            self.gpu = spawn_gpu_init(monitor.0 as isize, self.gpu_slot.clone()).ok();
+        }
+    }
+}
+
+impl Window {
+    pub(super) fn new(
+        app: &App,
+        selection: Selected,
+        no: registry::WindowNo,
+        shell: ParkedQuickLook,
+    ) -> Self {
+        let ParkedQuickLook {
+            hwnd,
+            gfx,
+            gpu,
+            gpu_slot,
+            text,
+        } = shell;
         let slot = Arc::new(AtomicIsize::new(hwnd.0 as isize));
-        let gpu = spawn_gpu_init(monitor.0 as isize, slot.clone()).ok();
         let dark = app.win.preview_theme.unwrap_or(false);
         let mut state = State::new(&app.settings);
         state.dark = dark;
-        let mut window = Self {
+        Self {
             hwnd,
             no,
             slot,
             gfx,
             gpu,
+            gpu_slot,
             text,
-            strings,
+            strings: browse::strings(),
             state,
             selection,
             diag: app.diag.clone(),
@@ -162,13 +211,7 @@ impl Window {
             loaded_at: None,
             #[cfg(not(feature = "release"))]
             paint_split: (0.0, 0.0),
-        };
-        window.load(
-            app.win.services.shell.preview_assets(),
-            app.settings.bool_value("ShowHexPreview").unwrap_or(false),
-            started,
-        );
-        Ok(window)
+        }
     }
 
     fn gpu_ready(&mut self) {
@@ -429,6 +472,19 @@ pub(super) fn window<R>(hwnd: HWND, f: impl FnOnce(&mut Window) -> R) -> Option<
     .flatten()
 }
 
+fn with_open_app(hwnd: HWND, f: impl FnOnce(&mut App)) {
+    with_app(|app| {
+        if app
+            .win
+            .quick_look
+            .as_ref()
+            .is_some_and(|window| window.hwnd == hwnd && !window.closing)
+        {
+            f(app);
+        }
+    });
+}
+
 fn key(vk: usize) -> Option<Key> {
     Some(match vk {
         0x25 => Key::Left,
@@ -462,13 +518,6 @@ fn point(hwnd: HWND, lp: LPARAM, screen: bool) -> [f32; 2] {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_SHOW_QUICK_LOOK => {
-            // SAFETY: begin visibility outside any App borrow.
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-            }
-            invalidate(hwnd);
-        }
         WM_QUICK_LOOK_DESTROY => {
             // Main closed to the tray: destroy now. Main exiting (`closing`, or the App is
             // already gone): skip — the process exit takes the window with it.
@@ -511,7 +560,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_DPICHANGED => {
-            window(hwnd, |window| window.gfx.set_dpi((wp.0 & 0xffff) as u32));
+            if window(hwnd, |window| window.gfx.set_dpi((wp.0 & 0xffff) as u32)).is_none() {
+                // Repositioning a detached shell sets its DPI explicitly.
+                return LRESULT(0);
+            }
             // SAFETY: use the suggested screen rect outside the App borrow.
             unsafe {
                 let r = *(lp.0 as *const RECT);
@@ -593,14 +645,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             } else if let Some(key) = key(wp.0) {
                 let repeat = lp.0 & (1 << 30) != 0;
                 if !repeat || !matches!(key, Key::Escape | Key::Space) {
-                    with_app(|app| app.quick_look_command(key));
+                    with_open_app(hwnd, |app| app.quick_look_command(key));
                 }
             } else if wp.0 == VK_DELETE.0 as usize && lp.0 & (1 << 30) == 0 {
                 // SAFETY: only reads the native keyboard modifier state.
                 let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
-                with_app(|app| app.quick_look_delete(shift));
+                with_open_app(hwnd, |app| app.quick_look_delete(shift));
             } else if wp.0 == b'R' as usize && lp.0 & (1 << 30) == 0 {
-                with_app(|app| app.quick_look_act(actions::Act::Rotate));
+                with_open_app(hwnd, |app| app.quick_look_act(actions::Act::Rotate));
             }
         }
         WM_TIMER if wp.0 == actions::TIMER_TOAST => {
@@ -610,10 +662,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             window(hwnd, Window::tip_expired);
         }
         WM_TIMER if wp.0 == actions::TIMER_HOLD => {
-            with_app(|app| app.quick_look_hold_expired());
+            with_open_app(hwnd, App::quick_look_hold_expired);
         }
         actions::WM_QUICK_LOOK_SAVED => {
-            with_app(|app| app.quick_look_saved());
+            with_open_app(hwnd, App::quick_look_saved);
         }
         WM_MOUSEMOVE => {
             window(hwnd, |window| {
@@ -677,7 +729,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     let _ = ReleaseCapture();
                 }
             }
-            with_app(|app| app.quick_look_ink_save());
+            with_open_app(hwnd, App::quick_look_ink_save);
             match button {
                 Some(paint::Button::Close) => close(),
                 Some(paint::Button::Previous | paint::Button::Next) => {
@@ -686,16 +738,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     } else {
                         Key::Right
                     };
-                    with_app(|app| app.quick_look_command(key));
+                    with_open_app(hwnd, |app| app.quick_look_command(key));
                 }
                 Some(paint::Button::Action(act)) => {
-                    with_app(|app| app.quick_look_act(act));
+                    with_open_app(hwnd, |app| app.quick_look_act(act));
                 }
                 Some(paint::Button::RetryOffice) => {
-                    with_app(|app| app.retry_quick_look_office());
+                    with_open_app(hwnd, App::retry_quick_look_office);
                 }
                 Some(paint::Button::Reveal) => {
-                    with_app(|app| app.quick_look_reveal_export());
+                    with_open_app(hwnd, App::quick_look_reveal_export);
                 }
                 None => {}
             }

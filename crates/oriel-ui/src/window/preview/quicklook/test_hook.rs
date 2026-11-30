@@ -38,7 +38,7 @@ impl App {
     /// The ops runner holds its next step while a `ql:wait` load is in flight.
     pub(in crate::window) fn quick_look_waiting(&mut self) -> bool {
         let Some(window) = self.win.quick_look.as_mut() else {
-            return false;
+            return self.quick_look_requested.is_some();
         };
         if window.wait {
             window.wait = !window.closing
@@ -78,9 +78,13 @@ impl App {
             "open" => self.open_quick_look(Instant::now()),
             "toggle" => match &mut self.win.quick_look {
                 Some(window) => window.request_close(),
-                None => self.open_quick_look(Instant::now()),
+                None if self.quick_look_requested.take().is_none() => {
+                    self.open_quick_look(Instant::now());
+                }
+                None => {}
             },
             "close" => {
+                self.quick_look_requested = None;
                 if let Some(window) = &mut self.win.quick_look {
                     window.request_close();
                 }

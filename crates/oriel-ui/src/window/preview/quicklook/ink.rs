@@ -171,20 +171,14 @@ impl Burner {
         slot: &Arc<AtomicIsize>,
     ) -> std::result::Result<(), mpsc::SendError<BurnDone>> {
         let started = Instant::now();
-        let [w, h] = job.size;
-        let row = (w * 4) as usize;
-        let mut pixels = Vec::with_capacity(row * h as usize);
-        for y in 0..h as usize {
-            let from = y * job.stride as usize;
-            pixels.extend_from_slice(job.base.get(from..from + row).unwrap_or(&[]));
-        }
-        let ok = pixels.len() == row * h as usize
-            && oriel_render::burn(&mut pixels, job.size, &job.marks).is_ok();
+        let (pixels, size) =
+            oriel_render::burn_preview(&job.base, job.size, job.stride, &job.marks)
+                .map_or((None, job.size), |(pixels, size)| (Some(pixels), size));
         done.send(BurnDone {
             page: job.page,
             key: job.key,
-            pixels: ok.then_some(pixels),
-            size: job.size,
+            pixels,
+            size,
             marks: job.marks.len(),
             ms: started.elapsed().as_secs_f64() * 1000.0,
         })?;

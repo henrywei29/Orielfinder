@@ -3,8 +3,12 @@ use super::{App, Failure};
 use std::io::{self, Read, Write};
 
 pub const MAX_PATH: usize = 32_767;
-pub const MAX_BODY: usize = 18 + 4 * MAX_PATH;
+pub const MAX_BODY: usize = 51 + 4 * MAX_PATH;
 pub const HEADER: usize = 8;
+const MAGIC: &[u8; 4] = b"OFH2";
+
+/// SHA-256 of the checked (and, if necessary, rewritten) private snapshot.
+pub type SnapshotDigest = [u8; 32];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Frame {
@@ -19,6 +23,7 @@ pub enum Message {
         source: Vec<u16>,
         output: Vec<u16>,
         delay_ms: u32,
+        verified_digest: Option<SnapshotDigest>,
     },
     Quit,
     State,
@@ -42,7 +47,7 @@ fn invalid() -> io::Error {
 
 pub fn frame_size(header: &[u8; HEADER]) -> io::Result<usize> {
     let len = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if &header[..4] != b"OFH1" || !(9..=MAX_BODY).contains(&len) {
+    if &header[..4] != MAGIC || !(9..=MAX_BODY).contains(&len) {
         return Err(invalid());
     }
     Ok(HEADER + len)
@@ -50,7 +55,8 @@ pub fn frame_size(header: &[u8; HEADER]) -> io::Result<usize> {
 
 impl Frame {
     pub fn write_to(&self, mut out: impl Write) -> io::Result<()> {
-        let mut data = b"OFH1\0\0\0\0".to_vec();
+        let mut data = vec![0; HEADER];
+        data[..4].copy_from_slice(MAGIC);
         data.extend(self.job.to_le_bytes());
         use Message::*;
         let kind = match &self.message {
@@ -59,6 +65,7 @@ impl Frame {
                 source,
                 output,
                 delay_ms,
+                verified_digest,
             } => {
                 data.extend([1, *app as u8]);
                 data.extend(delay_ms.to_le_bytes());
@@ -68,6 +75,10 @@ impl Frame {
                     }
                     data.extend((path.len() as u16).to_le_bytes());
                     data.extend(path.iter().flat_map(|unit| unit.to_le_bytes()));
+                }
+                data.push(u8::from(verified_digest.is_some()));
+                if let Some(digest) = verified_digest {
+                    data.extend(digest);
                 }
                 None
             }
@@ -122,6 +133,11 @@ impl Frame {
                 delay_ms: u32::from_le_bytes(array(&mut data)?),
                 source: path(&mut data)?,
                 output: path(&mut data)?,
+                verified_digest: match byte(&mut data)? {
+                    0 => None,
+                    1 => Some(array(&mut data)?),
+                    _ => return Err(invalid()),
+                },
             },
             2 => Message::Quit,
             3 => Message::State,
@@ -211,6 +227,14 @@ mod tests {
                 source: vec![65; MAX_PATH],
                 output: vec![0xD800; MAX_PATH],
                 delay_ms: 42,
+                verified_digest: Some([0xAB; 32]),
+            },
+            Message::Convert {
+                app: App::Excel,
+                source: vec![65],
+                output: vec![66],
+                delay_ms: 0,
+                verified_digest: None,
             },
             Message::Quit,
             Message::State,
@@ -235,7 +259,7 @@ mod tests {
 
     #[test]
     fn rejects_excess_length_and_invalid_paths() {
-        let mut header = *b"OFH1\0\0\0\0";
+        let mut header = *b"OFH2\0\0\0\0";
         header[4..].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(frame_size(&header).is_err());
         for source in [vec![], vec![0], vec![1; MAX_PATH + 1]] {
@@ -246,9 +270,33 @@ mod tests {
                     source,
                     output: vec![65],
                     delay_ms: 0,
+                    verified_digest: None,
                 },
             };
             assert!(frame.write_to(Vec::new()).is_err());
         }
+    }
+
+    #[test]
+    fn rejects_old_protocol_and_invalid_digest_tag() {
+        let frame = Frame {
+            job: 1,
+            message: Message::Convert {
+                app: App::Word,
+                source: vec![65],
+                output: vec![66],
+                delay_ms: 0,
+                verified_digest: None,
+            },
+        };
+        let mut bytes = Vec::new();
+        frame.write_to(&mut bytes).unwrap();
+        bytes[3] = b'1';
+        assert!(Frame::read_from(bytes.as_slice()).is_err());
+        bytes[3] = b'2';
+        *bytes.last_mut().unwrap() = 2;
+        assert!(Frame::read_from(bytes.as_slice()).is_err());
+        *bytes.last_mut().unwrap() = 1;
+        assert!(Frame::read_from(bytes.as_slice()).is_err());
     }
 }

@@ -439,7 +439,13 @@ impl State {
         let visual_changed = previous != Some(s);
         let reading_changed = previous.map(text_scale) != Some(reading);
         if let Some(result) = &self.result {
-            if visual_changed {
+            let archive = matches!(result.payload, Payload::Archive(_));
+            let name_changed = if archive {
+                reading_changed
+            } else {
+                visual_changed
+            };
+            if name_changed {
                 // PR-5: the file name keeps the reading floor (≥ 0.85) so it stays legible
                 // at 160 DIP; the icon still scales with the panel.
                 layouts.name = shape(
@@ -450,6 +456,10 @@ impl State {
                     13.0,
                     reading,
                 );
+            } else if let Some(name) = &layouts.name {
+                let _ = name.set_box(inner - 28.0 * s, 26.0 * s);
+            }
+            if visual_changed && (!archive || result.icon.is_none()) {
                 layouts.icon = shape(
                     if result.request.target.folder {
                         "\u{e8b7}"
@@ -462,10 +472,8 @@ impl State {
                     16.0,
                     s,
                 );
-            } else if let Some(name) = &layouts.name {
-                let _ = name.set_width(inner - 28.0 * s);
             }
-            if self.has_card() && visual_changed {
+            if !archive && self.has_card() && visual_changed {
                 layouts.card = shape(
                     strings.preview_type(result.kind()),
                     inner - 20.0 * s,
@@ -1517,6 +1525,9 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                         (drag.width + drag.x - x).max(oriel_preview::panel::MIN_WIDTH),
                         InputKind::Drag,
                     );
+                    // The final width can match the last move. Present once
+                    // more so archive text adopts the settled reading scale.
+                    changed(a, true);
                     true
                 } else {
                     false
@@ -1538,7 +1549,8 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
         WM_CAPTURECHANGED | WM_CANCELMODE => {
             with_app(|a| {
                 a.win.preview_pan = None;
-                a.win.preview_drag = None;
+                let splitter = a.win.preview_drag.take().is_some();
+                changed(a, splitter);
                 a.win.preview_scroll_drag = None;
                 a.win.preview_selection_drag = None;
                 a.win.preview_header_press = None;

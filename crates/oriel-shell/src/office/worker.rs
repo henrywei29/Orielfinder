@@ -7,13 +7,14 @@ use oriel_core::identity;
 use oriel_preview::{
     office::{
         check_package, timed_out,
-        wire::{Frame, Message},
+        wire::{Frame, Message, SnapshotDigest},
         Cache, Failure, Format, Key, Package, Phase, Progress, Stage,
     },
     pdf::MAX_PDF_BYTES,
 };
 use std::{
     collections::{HashMap, VecDeque},
+    ffi::c_void,
     fs::{self, File},
     io::{self, Read, Seek, Write},
     os::windows::{ffi::OsStrExt, fs::MetadataExt},
@@ -24,9 +25,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+use windows::Win32::{Foundation::NTSTATUS, Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT};
 
-const POLL: Duration = Duration::from_millis(20);
+const RPC_POLL: Duration = Duration::from_millis(2);
 const EXPORT_POLL: Duration = Duration::from_millis(100);
 type StateReply = Box<dyn FnOnce(Option<State>) + Send>;
 
@@ -61,12 +62,14 @@ struct Task {
     progress: Progress,
     recipients: Vec<Subscriber>,
     cancel_prep: Arc<AtomicBool>,
+    startup_failed: bool,
 }
 
 pub(super) struct Prepared {
     staging: Arc<StagedPdf>,
     copy: Duration,
     check: Duration,
+    verified_digest: Option<SnapshotDigest>,
 }
 
 struct Preparation {
@@ -215,12 +218,12 @@ fn prepare_job(
     let copy_time = start.elapsed();
     progress(Stage::Checking);
     let start = Instant::now();
-    if job.format.modern() && !cancelled() {
+    let verified_digest = if job.format.modern() && !cancelled() {
         let mut input = Vec::new();
         copy.rewind().map_err(|_| Failure::Access)?;
         copy.read_to_end(&mut input).map_err(|_| Failure::Access)?;
         match check_package(&input) {
-            Package::Clean => {}
+            Package::Clean => snapshot_digest(&input),
             Package::Rewritten(bytes) => {
                 if bytes.len() > MAX_PDF_BYTES as usize {
                     return Err(Failure::TooLarge);
@@ -229,11 +232,14 @@ fn prepare_job(
                     .and_then(|()| copy.write_all(&bytes))
                     .and_then(|()| copy.set_len(bytes.len() as u64))
                     .map_err(|_| Failure::Access)?;
+                snapshot_digest(&bytes)
             }
             Package::Protected => return Err(Failure::Convert),
             Package::Unsafe => return Err(Failure::Unsafe),
         }
-    }
+    } else {
+        None
+    };
     Ok(Prepared {
         staging: Arc::new(StagedPdf {
             folder: Arc::new(StagedFolder::new(staging)),
@@ -242,7 +248,41 @@ fn prepare_job(
         }),
         copy: copy_time,
         check: start.elapsed(),
+        verified_digest,
     })
+}
+
+// The rest of oriel-shell does not need the generated Cryptography module.
+#[link(name = "bcrypt")]
+extern "system" {
+    fn BCryptHash(
+        algorithm: *mut c_void,
+        secret: *const u8,
+        secret_len: u32,
+        input: *const u8,
+        input_len: u32,
+        output: *mut u8,
+        output_len: u32,
+    ) -> NTSTATUS;
+}
+
+fn snapshot_digest(bytes: &[u8]) -> Option<SnapshotDigest> {
+    const BCRYPT_SHA256_ALG_HANDLE: *mut c_void = 0x41_usize as *mut c_void;
+    let mut digest = [0; 32];
+    // SAFETY: CNG owns the SHA-256 pseudo-handle. The byte slices are live
+    // for the entire call and their lengths fit in u32 (snapshot size cap).
+    let status = unsafe {
+        BCryptHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            std::ptr::null(),
+            0,
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            digest.as_mut_ptr(),
+            digest.len() as u32,
+        )
+    };
+    (status.0 >= 0).then_some(digest)
 }
 
 pub(super) fn resolve_source(source: PathBuf) -> Result<(Key, PathBuf), Failure> {
@@ -443,10 +483,22 @@ fn read_pdf(file: File) -> io::Result<Vec<u8>> {
 impl Worker {
     fn run(mut self, messages: mpsc::Receiver<Command>) {
         while !self.stop.load(Ordering::Acquire) {
-            match messages.recv_timeout(POLL) {
-                Ok(command) => self.command(command),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            let command = if self.active.is_some() || self.queried.is_some() {
+                match messages.recv_timeout(RPC_POLL) {
+                    Ok(command) => Some(command),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else if self.ready.is_empty() {
+                match messages.recv() {
+                    Ok(command) => Some(command),
+                    Err(_) => break,
+                }
+            } else {
+                messages.try_recv().ok()
+            };
+            if let Some(command) = command {
+                self.command(command);
             }
             for command in messages.try_iter().take(31) {
                 self.command(command);
@@ -565,6 +617,7 @@ impl Worker {
                 progress,
                 recipients: vec![recipient],
                 cancel_prep: cancel_prep.clone(),
+                startup_failed: false,
             },
         );
         if self
@@ -579,6 +632,12 @@ impl Worker {
             .is_err()
         {
             self.fail(id, Failure::Access);
+        } else if self.host.is_none() && self.start_host(id).is_err() {
+            // Let preparation report any snapshot error first, as when the
+            // worker used to start the host only after preparation completed.
+            if let Some(task) = self.tasks.get_mut(&id) {
+                task.startup_failed = true;
+            }
         }
     }
 
@@ -648,21 +707,40 @@ impl Worker {
         }
     }
 
+    fn start_host(&mut self, id: u64) -> io::Result<()> {
+        let started = Instant::now();
+        let (exe, root) = paths(&self.paths)?;
+        let host = Connection::spawn(exe, root, || self.stop.load(Ordering::Acquire))?;
+        let pid = host.pid();
+        self.host = Some(host);
+        self.notify(id, || Event::Spawned {
+            pid,
+            elapsed: started.elapsed(),
+        });
+        self.idle_dirty = self.idle.is_some();
+        if let Err(error) = self.apply_idle() {
+            self.lost(Failure::HostLost);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn apply_idle(&mut self) -> io::Result<()> {
+        if let (Some(host), Some(ms)) = (&self.host, self.idle) {
+            if self.idle_dirty {
+                host.send(0, Message::TestIdle(ms))?;
+                self.idle_dirty = false;
+            }
+        }
+        Ok(())
+    }
+
     fn dispatch(&mut self) {
         if self.queried.is_some() {
             return;
         }
-        if self.host.is_some() && self.idle_dirty {
-            self.idle_dirty = false;
-            if let Some(ms) = self.idle {
-                if self
-                    .host
-                    .as_ref()
-                    .is_some_and(|host| host.send(0, Message::TestIdle(ms)).is_err())
-                {
-                    self.lost(Failure::HostLost);
-                }
-            }
+        if self.apply_idle().is_err() {
+            self.lost(Failure::HostLost);
         }
         if !self.state.is_empty() {
             if let Some(host) = &self.host {
@@ -678,40 +756,12 @@ impl Worker {
         let Some((id, prepared)) = self.ready.pop_front() else {
             return;
         };
-        if !self.tasks.contains_key(&id) {
+        let Some(task) = self.tasks.get(&id) else {
             return;
-        }
-        if self.host.is_none() {
-            let started = Instant::now();
-            let host = paths(&self.paths).and_then(|(exe, root)| {
-                Connection::spawn(exe, root, || self.stop.load(Ordering::Acquire))
-            });
-            match host {
-                Ok(host) => {
-                    let pid = host.pid();
-                    self.host = Some(host);
-                    self.notify(id, || Event::Spawned {
-                        pid,
-                        elapsed: started.elapsed(),
-                    });
-                    if let Some(ms) = self.idle {
-                        if self
-                            .host
-                            .as_ref()
-                            .is_some_and(|host| host.send(0, Message::TestIdle(ms)).is_err())
-                        {
-                            self.lost(Failure::HostLost);
-                            self.fail(id, Failure::HostLost);
-                            return;
-                        }
-                        self.idle_dirty = false;
-                    }
-                }
-                Err(_) => {
-                    self.fail(id, Failure::HostLost);
-                    return;
-                }
-            }
+        };
+        if self.host.is_none() && (task.startup_failed || self.start_host(id).is_err()) {
+            self.fail(id, Failure::HostLost);
+            return;
         }
         self.prune();
         let Some(task) = self.tasks.get(&id) else {
@@ -734,6 +784,7 @@ impl Worker {
                 .encode_wide()
                 .collect(),
             delay_ms: self.delay.swap(0, Ordering::AcqRel),
+            verified_digest: prepared.verified_digest,
         };
         self.progress(id, Stage::Converting);
         self.active = Some(Active {

@@ -5,8 +5,8 @@ mod text;
 pub mod video;
 mod visible_text;
 pub use ink::{
-    burn, parse_icon, pixelate, rotate_quarter, text_outline, unpremultiply, InkCache, InkMark,
-    InkShape, OutlineOp,
+    burn, burn_preview, parse_icon, pixelate, rotate_quarter, text_outline, unpremultiply,
+    InkCache, InkMark, InkShape, OutlineOp,
 };
 pub use text::{spawn_text_warmup, PrivateFont, TextEngine, TextLayout, TextStyle};
 
@@ -203,7 +203,7 @@ struct Resources {
     d3d: Option<ID3D11Device>,
 }
 impl Resources {
-    fn release(&mut self) {
+    fn release_target(&mut self) {
         // SAFETY: all resources are owned and used on the UI thread. Unbind before
         // dropping every back-buffer reference; no render-time clones are retained.
         unsafe {
@@ -221,6 +221,10 @@ impl Resources {
         drop(self.dc.take());
         drop(self.soft.take());
         drop(self.swap.take());
+    }
+
+    fn release(&mut self) {
+        self.release_target();
         drop(self.d2d.take());
         drop(self.d3d.take());
     }
@@ -231,11 +235,23 @@ impl Drop for Resources {
     }
 }
 
+struct DeviceRelease {
+    _d2d: Option<ID2D1Device>,
+    _d3d: Option<ID3D11Device>,
+    _factory: ID2D1Factory1,
+}
+
+// SAFETY: The factory was created MULTI_THREADED and its ID2D1Device is
+// free-threaded. ID3D11Device was created without SINGLETHREADED. These native
+// interfaces require no COM apartment. Targets and contexts stay on the UI thread.
+unsafe impl Send for DeviceRelease {}
+
 pub struct Gfx {
     hwnd: HWND,
     dpi: f32,
     resources: Resources,
     factory: Option<ID2D1Factory1>,
+    threaded_factory: bool,
     write: Option<IDWriteFactory>,
     format: Option<IDWriteTextFormat>,
     placeholder: Option<Placeholder>,
@@ -364,11 +380,32 @@ impl Gfx {
     /// # Safety
     /// `hwnd` must be a live window owned by the calling UI thread. All methods
     /// and destruction must stay on that thread, before OLE is uninitialized.
-    pub unsafe fn new_soft(hwnd: HWND, dpi: u32, mut record: impl FnMut(&str)) -> Result<Self> {
-        // SAFETY: caller guarantees UI ownership. Returned COM objects stay here.
+    pub unsafe fn new_soft(hwnd: HWND, dpi: u32, record: impl FnMut(&str)) -> Result<Self> {
+        Self::new_soft_with_factory(hwnd, dpi, false, record)
+    }
+
+    /// Create the software target for a Quick Look shell with asynchronous device release.
+    ///
+    /// # Safety
+    /// The HWND must belong to this UI thread. Drawing and target teardown stay on it.
+    pub unsafe fn new_quick_look(hwnd: HWND, dpi: u32) -> Result<Self> {
+        Self::new_soft_with_factory(hwnd, dpi, true, |_| {})
+    }
+
+    fn new_soft_with_factory(
+        hwnd: HWND,
+        dpi: u32,
+        threaded_factory: bool,
+        mut record: impl FnMut(&str),
+    ) -> Result<Self> {
+        let factory_type = if threaded_factory {
+            D2D1_FACTORY_TYPE_MULTI_THREADED
+        } else {
+            D2D1_FACTORY_TYPE_SINGLE_THREADED
+        };
+        // SAFETY: the factory is used on its creating thread until target teardown.
         let factory = unsafe {
-            let factory: ID2D1Factory1 =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let factory: ID2D1Factory1 = D2D1CreateFactory(factory_type, None)?;
             factory
         };
         record("d2d_factory_ready");
@@ -399,6 +436,7 @@ impl Gfx {
             dpi: dpi as f32,
             resources,
             factory: Some(factory),
+            threaded_factory,
             write: Some(write),
             format: Some(format),
             placeholder: Some(placeholder),
@@ -698,6 +736,31 @@ impl Gfx {
 
     pub fn shutdown(mut self) {
         self.release();
+    }
+
+    /// Releases the HWND target immediately and detaches the free-threaded
+    /// devices. The optional GPU receiver can contain another initialized device.
+    pub fn shutdown_quick_look(mut self, gpu: Option<GpuReceiver>) {
+        self.clear_bitmaps();
+        self.resources.release_target();
+        let devices = if self.threaded_factory {
+            self.factory.take().map(|factory| DeviceRelease {
+                _d2d: self.resources.d2d.take(),
+                _d3d: self.resources.d3d.take(),
+                _factory: factory,
+            })
+        } else {
+            None
+        };
+        if devices.is_some() || gpu.is_some() {
+            let _ = std::thread::Builder::new()
+                .name("oriel-gfx-drop".into())
+                .spawn(move || drop((devices, gpu)));
+        }
+    }
+
+    pub fn clear_bitmaps(&mut self) {
+        self.bitmaps.get_mut().clear();
     }
     fn release(&mut self) {
         self.bitmaps.get_mut().clear();
@@ -1079,7 +1142,7 @@ impl Frame<'_> {
         color: u32,
     ) {
         if let Some(glyphs) = &layout.visible_glyphs {
-            if glyphs.draw(self, origin, clip, color) {
+            if glyphs.draw(self, origin, clip, color, layout.monochrome) {
                 return;
             }
         }

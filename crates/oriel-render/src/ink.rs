@@ -599,11 +599,82 @@ unsafe impl Send for ID2D1Factory1Holder {}
 // SAFETY: as above.
 unsafe impl Sync for ID2D1Factory1Holder {}
 
+const PREVIEW_MAX_SIDE: u32 = 1600;
+
+fn preview_size(size: [u32; 2]) -> [u32; 2] {
+    let side = size[0].max(size[1]);
+    size.map(|n| {
+        (u64::from(n) * u64::from(side.min(PREVIEW_MAX_SIDE)) / u64::from(side.max(1))).max(1)
+            as u32
+    })
+}
+
+fn mosaic_block(width: u32) -> u32 {
+    (f64::from(width) * 0.012).ceil().max(8.0) as u32
+}
+
+fn preview_block([w, h]: [u32; 2]) -> u32 {
+    let side = f64::from(w.max(h));
+    let reference_width = (f64::from(w) * f64::from(PREVIEW_MAX_SIDE) / side)
+        .floor()
+        .max(1.0) as u32;
+    (f64::from(mosaic_block(reference_width)) * side / f64::from(PREVIEW_MAX_SIDE))
+        .round()
+        .max(1.0) as u32
+}
+
+/// Builds the interactive mosaic composite. Marks are already in page-width units.
+/// The capped bitmap and its block grid are scaled to the page during drawing.
+pub fn burn_preview(
+    pixels: &[u8],
+    size: [u32; 2],
+    stride: u32,
+    marks: &[InkMark],
+) -> Result<(Vec<u8>, [u32; 2])> {
+    let [w, h] = size;
+    let invalid = || Error::from(E_INVALIDARG);
+    let row = w.checked_mul(4).ok_or_else(invalid)?;
+    let len = stride.checked_mul(h).ok_or_else(invalid)? as usize;
+    if size.contains(&0) || row > stride || pixels.len() < len {
+        return Err(invalid());
+    }
+    let pixels = &pixels[..len];
+    let bound = preview_size(size);
+    let mut packed = if size == bound {
+        let mut packed = Vec::with_capacity(row as usize * h as usize);
+        for source in pixels.chunks_exact(stride as usize) {
+            packed.extend_from_slice(&source[..row as usize]);
+        }
+        packed
+    } else {
+        let _com = Com::init();
+        let wic = wic()?;
+        let pitch = bound[0] * 4;
+        let mut scaled = vec![0; (pitch * bound[1]) as usize];
+        // SAFETY: the local WIC source copies the validated pixels. The scaler
+        // and its packed output buffer are used on this thread and dropped here.
+        unsafe {
+            let source =
+                wic.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppPBGRA, stride, pixels)?;
+            let scaler = wic.CreateBitmapScaler()?;
+            scaler.Initialize(&source, bound[0], bound[1], WICBitmapInterpolationModeFant)?;
+            scaler.CopyPixels(std::ptr::null(), pitch, &mut scaled)?;
+        }
+        scaled
+    };
+    burn_with_block(&mut packed, bound, marks, preview_block(bound))?;
+    Ok((packed, bound))
+}
+
 /// Burns `marks` (page-width units) into premultiplied BGRA `pixels` (`size`, stride
 /// `width × 4`) in order: vectors and redactions with D2D on a WIC bitmap, mosaics as
 /// block averages of the pixels so far (legacy: whole block averaged, written inside
 /// the shape only). Redactions are aliased so no partially covered pixel survives.
 pub fn burn(pixels: &mut [u8], size: [u32; 2], marks: &[InkMark]) -> Result<()> {
+    burn_with_block(pixels, size, marks, mosaic_block(size[0]))
+}
+
+fn burn_with_block(pixels: &mut [u8], size: [u32; 2], marks: &[InkMark], block: u32) -> Result<()> {
     let [w, h] = size;
     let stride = w * 4;
     if pixels.len() != (stride * h) as usize || marks.is_empty() {
@@ -689,7 +760,6 @@ pub fn burn(pixels: &mut [u8], size: [u32; 2], marks: &[InkMark]) -> Result<()> 
                     let mut data = std::ptr::null_mut();
                     lock.GetDataPointer(&mut len, &mut data)?;
                     let buffer = std::slice::from_raw_parts_mut(data, len as usize);
-                    let block = (f64::from(w) * 0.012).ceil().max(8.0) as u32;
                     pixelate(buffer, size, stride as usize, block, &mask, bounds);
                     drop(lock);
                 }
@@ -727,8 +797,19 @@ unsafe fn shape_mask(
     shape: &InkShape,
     scale: f32,
 ) -> Result<Option<(Vec<bool>, [u32; 4])>> {
+    let clamp = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
     let (lo, hi, pad) = match shape {
-        InkShape::Rect([l, t, r, b]) => ([*l, *t], [*r, *b], 0.0),
+        InkShape::Rect([l, t, r, b]) => {
+            // Select exactly the pixels whose centres are inside the rectangle.
+            let first = |v: f32, side| clamp((v * scale - 0.5).ceil(), side);
+            let end = |v: f32, side| clamp((v * scale - 0.5).floor() + 1.0, side);
+            let [x0, y0] = [first(*l, size[0]), first(*t, size[1])];
+            let [x1, y1] = [end(*r, size[0]), end(*b, size[1])];
+            return Ok((x1 > x0 && y1 > y0).then(|| {
+                let len = (x1 - x0) as usize * (y1 - y0) as usize;
+                (vec![true; len], [x0, y0, x1, y1])
+            }));
+        }
         InkShape::Brush { points, radius } => {
             let lo = points
                 .iter()
@@ -739,7 +820,6 @@ unsafe fn shape_mask(
             (lo, hi, *radius)
         }
     };
-    let clamp = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
     let x0 = clamp(((lo[0] - pad) * scale).floor(), size[0]);
     let y0 = clamp(((lo[1] - pad) * scale).floor(), size[1]);
     let x1 = clamp(((hi[0] + pad) * scale).ceil() + 1.0, size[0]);
@@ -748,18 +828,6 @@ unsafe fn shape_mask(
         return Ok(None);
     }
     let [mw, mh] = [x1 - x0, y1 - y0];
-    if let InkShape::Rect([l, t, r, b]) = shape {
-        // Exact pixel rectangle: every pixel whose centre lies inside.
-        let inside = |v: u32, lo: f32, hi: f32| {
-            let c = v as f32 + 0.5;
-            c >= lo * scale && c <= hi * scale
-        };
-        let mask = (0..mh)
-            .flat_map(|y| (0..mw).map(move |x| (x, y)))
-            .map(|(x, y)| inside(x0 + x, *l, *r) && inside(y0 + y, *t, *b))
-            .collect();
-        return Ok(Some((mask, [x0, y0, x1, y1])));
-    }
     // SAFETY: a private WIC bitmap and render target, released before returning.
     unsafe {
         let bitmap = wic.CreateBitmap(
@@ -844,20 +912,27 @@ pub fn pixelate(
             let right = (bx + block).min(size[0]);
             let mut sum = [0u64; 4];
             for y in by..bottom {
-                for x in bx..right {
-                    let i = y as usize * stride + x as usize * 4;
-                    for c in 0..4 {
-                        sum[c] += u64::from(pixels[i + c]);
-                    }
+                let row = y as usize * stride;
+                let pixels = &pixels[row + bx as usize * 4..row + right as usize * 4];
+                for &[b, g, r, a] in pixels.as_chunks::<4>().0 {
+                    sum[0] += u64::from(b);
+                    sum[1] += u64::from(g);
+                    sum[2] += u64::from(r);
+                    sum[3] += u64::from(a);
                 }
             }
             let count = u64::from((right - bx) * (bottom - by)).max(1);
             let average = sum.map(|v| (v / count) as u8);
+            let left = bx.max(x0) as usize;
+            let end = right.min(x1) as usize;
             for y in by.max(y0)..bottom.min(y1) {
-                for x in bx.max(x0)..right.min(x1) {
-                    if mask[(y - y0) as usize * mw + (x - x0) as usize] {
-                        let i = y as usize * stride + x as usize * 4;
-                        pixels[i..i + 4].copy_from_slice(&average);
+                let row = y as usize * stride;
+                let mask_row = (y - y0) as usize * mw;
+                let mask = &mask[mask_row + left - x0 as usize..mask_row + end - x0 as usize];
+                let pixels = &mut pixels[row + left * 4..row + end * 4];
+                for (pixel, &inside) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
+                    if inside {
+                        *pixel = average;
                     }
                 }
             }
@@ -1010,6 +1085,53 @@ pub fn text_outline(text: &str, origin: [f32; 2], size: f32) -> Result<Vec<Outli
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mosaic_rectangle_writes_only_inclusive_pixel_centres() {
+        let mut pixels = vec![255; 10 * 10 * 4];
+        for pixel in pixels.as_chunks_mut::<4>().0.iter_mut().step_by(2) {
+            pixel[..3].fill(0);
+        }
+        let marks = [InkMark::Mosaic(InkShape::Rect([0.05, 0.15, 0.25, 0.35]))];
+        burn(&mut pixels, [10, 10], &marks).unwrap();
+        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % 10, i / 10);
+            let shade = if x <= 2 && (1..=3).contains(&y) {
+                127
+            } else if x % 2 == 0 {
+                0
+            } else {
+                255
+            };
+            assert_eq!(*pixel, [shade, shade, shade, 255], "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn preview_burn_caps_dimensions_and_keeps_marks_in_page_space() {
+        assert_eq!(preview_size([2752, 1376]), [1600, 800]);
+        assert_eq!(preview_size([1376, 2752]), [800, 1600]);
+        assert_eq!(preview_size([400, 800]), [400, 800]);
+        assert_eq!(preview_block([800, 1600]), 10);
+        assert_eq!(preview_block([400, 800]), 5);
+        let size = [1800, 900];
+        let stride = size[0] * 4 + 8;
+        let source = vec![255; (stride * size[1]) as usize];
+        let marks = [
+            InkMark::Mosaic(InkShape::Rect([0.0, 0.0, 0.25, 0.25])),
+            InkMark::Redact(InkShape::Rect([0.5, 0.1, 0.75, 0.4])),
+        ];
+        let (pixels, [w, h]) = burn_preview(&source, size, stride, &marks).unwrap();
+        assert_eq!([w, h], [1600, 800]);
+        assert_eq!(pixels.len(), (w * h * 4) as usize);
+        let at = |x, y| {
+            let start = ((y * w + x) * 4) as usize;
+            &pixels[start..start + 4]
+        };
+        assert_eq!(at(900, 400), &[0x11, 0x11, 0x11, 255]);
+        assert_eq!(at(700, 400), &[255; 4]);
+        assert!(burn_preview(&source[..source.len() - 1], size, stride, &marks).is_err());
+    }
+
     use super::*;
 
     #[test]
