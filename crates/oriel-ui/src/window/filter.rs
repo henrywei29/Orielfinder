@@ -6,7 +6,7 @@ use super::*;
 use crate::pane::filter_bar::{DEBOUNCE_MS, FILTER_EDIT_ID, TIMER_FILTER};
 pub(super) use crate::pane::filter_bar::{WM_FILTER_KEY, WM_FILTER_SYNC};
 use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT},
+    Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN},
     Shell::{DefSubclassProc, RemoveWindowSubclass},
 };
 
@@ -14,10 +14,12 @@ const EN_CHANGE: usize = 0x0300;
 /// WM_FILTER_KEY payloads.
 const KEY_CLOSE: usize = 27;
 const KEY_LIST: usize = 13;
-const KEY_TOGGLE: usize = 70;
 
 /// WM_FILTER_SYNC: create / move / show / hide the EDIT to match the pane.
 pub(super) fn sync() -> LRESULT {
+    if with_app(|a| a.help.is_some()).unwrap_or(false) {
+        return LRESULT(0);
+    }
     let snapshot = with_app(|a| {
         let scale = a.g.dpi().max(96.0) / 96.0;
         (
@@ -98,7 +100,7 @@ pub(super) fn apply() -> LRESULT {
 /// A key the EDIT handed to the window (posted, so no re-entrancy).
 pub(super) fn key(wp: WPARAM) -> LRESULT {
     match wp.0 {
-        KEY_CLOSE | KEY_TOGGLE => {
+        KEY_CLOSE => {
             with_app(|a| a.with_pane(|p, ctx| p.close_filter_bar(ctx)));
         }
         KEY_LIST => {
@@ -120,9 +122,6 @@ unsafe extern "system" fn subclass(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    if tab_strip::edit_key(hwnd, msg, wp) {
-        return LRESULT(0);
-    }
     let post = |key: usize| {
         // SAFETY: payload-free post to our own parent window.
         unsafe {
@@ -135,18 +134,11 @@ unsafe extern "system" fn subclass(
         }
     };
     match msg {
+        WM_KEYDOWN | WM_SYSKEYDOWN if handle_key(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_KEYDOWN if !edit::composing(hwnd) => {
-            // SAFETY: reads this thread's modifier state only.
-            let (ctrl, shift) = unsafe {
-                (
-                    GetKeyState(VK_CONTROL.0 as i32) < 0,
-                    GetKeyState(VK_SHIFT.0 as i32) < 0,
-                )
-            };
             let key = match wp.0 as u16 {
                 k if k == VK_ESCAPE.0 => Some(KEY_CLOSE),
                 k if k == VK_RETURN.0 || k == VK_DOWN.0 => Some(KEY_LIST),
-                0x46 if ctrl && shift => Some(KEY_TOGGLE),
                 _ => None,
             };
             if let Some(key) = key {
@@ -155,6 +147,7 @@ unsafe extern "system" fn subclass(
             }
         }
         // Single-line EDITs beep on Enter / Esc characters; they were handled above.
+        WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_CHAR if matches!(wp.0, 13 | 27) => return LRESULT(0),
         WM_NCDESTROY => {
             // SAFETY: remove our exact callback before forwarding final destruction.

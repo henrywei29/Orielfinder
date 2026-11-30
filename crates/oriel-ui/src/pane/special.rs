@@ -1,5 +1,7 @@
 //! Pure location transitions and special-page input policy.
-use crate::command::{Command, KeyChord};
+use crate::command::Command;
+#[cfg(test)]
+use crate::command::KeyChord;
 use oriel_core::{location::SpecialLocation, view_mode::ViewMode};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,7 +65,10 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::Rename
         | Command::ToggleHidden
         | Command::ToggleExtensions
-        | Command::ToggleFilterBar => Route::Inert,
+        | Command::ToggleFilterBar
+        | Command::SelectAll
+        | Command::EqualizeColumns
+        | Command::AutoFitColumns => Route::Inert,
         Command::Refresh => Route::Special(Action::Refresh),
         Command::OpenHome => Route::Special(Action::Enter(Location::Home)),
         Command::OpenRecycleBin => Route::Special(Action::Enter(Location::RecycleBin)),
@@ -90,7 +95,19 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::ToggleSplit
         | Command::PaneSortMenu
         | Command::PaneViewMenu
-        | Command::ClosePane => Route::Pass,
+        | Command::ClosePane
+        | Command::NewTab
+        | Command::CloseTab
+        | Command::CycleTab(_)
+        | Command::OpenSelectedTabs
+        | Command::NewWindow
+        | Command::SaveWorkspace
+        | Command::OpenWorkspace
+        | Command::ToggleHelp
+        | Command::QuickLook
+        | Command::Setting(_)
+        | Command::Unavailable
+        | Command::NoAction => Route::Pass,
         Command::PaneCopyPath | Command::TogglePreview => Route::Inert,
         // Edit commands act on folder views only.
         Command::Copy
@@ -108,6 +125,7 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::OpenTerminal => Route::Inert,
     }
 }
+#[cfg(test)]
 pub fn route_key(location: Location, key: KeyChord) -> Route {
     if location == Location::Folder {
         return Route::Pass;
@@ -152,6 +170,7 @@ pub fn route_key(location: Location, key: KeyChord) -> Route {
 pub fn wheel_inert(location: Location, ctrl: bool) -> bool {
     ctrl && location != Location::Folder
 }
+#[cfg(test)]
 pub fn route_focused_key(location: Location, key: KeyChord, content_focused: bool) -> Route {
     match route_key(location, key) {
         Route::Special(Action::CardKey(_)) if !content_focused => Route::Pass,

@@ -47,6 +47,9 @@ pub(super) fn update_edit_layout() {
 
 pub(super) fn sync_focus(select_all: bool) {
     let snapshot = with_app(|a| {
+        if a.help.is_some() {
+            return None;
+        }
         let edit = a.edit.as_ref()?.hwnd;
         let focused = (a.ui.input.focused == Some(a.ui.path)).then(|| a.win.panes.active_id());
         let previous = a.edit_owner;
@@ -140,6 +143,43 @@ pub(super) fn execute(command: Command) {
             _ => {}
         }
         return;
+    }
+    let tab = match command {
+        Command::NewTab => Some(tabs::TabRequest::NewHome),
+        Command::CloseTab => Some(tabs::TabRequest::Close(None)),
+        Command::CycleTab(reverse) => Some(tabs::TabRequest::Cycle(reverse)),
+        Command::NewWindow => Some(tabs::TabRequest::NewWindow),
+        _ => None,
+    };
+    if let Some(request) = tab {
+        rename::finish(false, false);
+        with_app(|a| a.tab_request(request));
+        return;
+    }
+    match command {
+        Command::SaveWorkspace | Command::OpenWorkspace => {
+            let entry = if command == Command::SaveWorkspace {
+                workspaces::Entry::Save
+            } else {
+                workspaces::Entry::Keyboard
+            };
+            if let Some(owner) = with_app(|a| a.hwnd) {
+                workspaces::request(owner, entry);
+            }
+            return;
+        }
+        Command::ToggleHelp => {
+            help::toggle();
+            return;
+        }
+        Command::OpenSelectedTabs => {
+            with_app(|a| a.with_pane(|p, ctx| p.open_selected_tabs(ctx)));
+            return;
+        }
+        Command::FocusPath => {
+            with_app(|a| a.with_pane(|p, ctx| p.leave_home_for_address(ctx)));
+        }
+        _ => {}
     }
     let dropdown = match command {
         Command::ViewMenu => Some(BarHit::ViewDropdown),
@@ -252,18 +292,8 @@ pub(super) fn execute(command: Command) {
     }
 }
 
-fn key_dispatch(
-    from_edit: bool,
-    handled: bool,
-    command: Option<Command>,
-) -> (bool, Option<Command>) {
-    // The native EDIT implements clipboard shortcuts on the translated character.
-    let command = command.filter(|command| !(from_edit && command.text_sensitive()));
-    (handled || command.is_some(), command)
-}
-
 pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
-    if wp.0 == VK_PROCESSKEY.0 as usize || wp.0 == VK_APPS.0 as usize {
+    if wp.0 == VK_APPS.0 as usize {
         // VK_APPS: DefWindowProc sends WM_CONTEXTMENU (lParam == -1), the app menu.
         return false;
     }
@@ -278,17 +308,48 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     };
     #[cfg(not(feature = "release"))]
     let chord = edit::test_chord_override(hwnd, msg, wp).unwrap_or(chord);
-    if let Some(handled) = tool::key(hwnd, chord) {
-        return handled;
-    }
-    if tab_strip::key(hwnd, chord) {
+    dispatch_chord(hwnd, chord, Some((msg, lp)))
+}
+
+pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, LPARAM)>) -> bool {
+    if help::dismiss() {
         return true;
     }
-    if rename::intercept_key(wp) {
+    let from_edit = with_app(|a| hwnd != a.hwnd).unwrap_or(false);
+    let lp = native.map_or(LPARAM(0), |(_, lp)| lp);
+    let queue_char = |a: &mut App, suppress| {
+        if let Some((msg, lp)) = native {
+            a.suppressed_char.key_down(
+                hwnd.0 as usize,
+                msg == WM_SYSKEYDOWN,
+                (lp.0 as u32) & 0x01FF0000,
+                chord,
+                suppress,
+            );
+        }
+    };
+    if from_edit && chord.shift_slash() {
+        with_app(|a| queue_char(a, true));
+        edit::insert_question_mark(hwnd);
+        return true;
+    }
+    if from_edit
+        && chord.ctrl
+        && !chord.alt
+        && !chord.shift
+        && chord.vk == u16::from(b'A')
+        && edit::can_select_all(hwnd)
+    {
+        with_app(|a| queue_char(a, true));
+        edit::select(hwnd, 0, -1);
+        return true;
+    }
+    if chord.bare(27) && with_app(|a| a.drag_escape(false)).unwrap_or(false) {
+        tear::run_effects();
         return true;
     }
     #[cfg(not(feature = "release"))]
-    if chord.ctrl && chord.shift && matches!(chord.vk, 0x7a | 0x7b) {
+    if native.is_some() && chord.ctrl && chord.shift && matches!(chord.vk, 0x7a | 0x7b) {
         // SAFETY: defer intentional crash until outside the input callback/EDIT subclass.
         unsafe {
             let _ = PostMessageW(
@@ -301,7 +362,7 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
         return true;
     }
     #[cfg(not(feature = "release"))]
-    if chord.ctrl && chord.vk == VK_F9.0 {
+    if native.is_some() && chord.ctrl && chord.vk == VK_F9.0 {
         with_app(|a| {
             if a.g.is_gpu() {
                 a.inject_loss = true;
@@ -311,60 +372,89 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
         });
         return true;
     }
-    let queue_char = |a: &mut App, suppress| {
-        a.suppressed_char.key_down(
-            hwnd.0 as usize,
-            msg == WM_SYSKEYDOWN,
-            (lp.0 as u32) & 0x01FF0000,
-            chord,
-            suppress,
-        );
-    };
-    // Use explicit select-all like the other single-line editors.
-    if chord.vk == b'A' as u16
-        && chord.ctrl
-        && !chord.alt
-        && !chord.shift
-        && with_app(|a| a.edit.as_ref().is_some_and(|edit| edit.hwnd == hwnd)).unwrap_or(false)
-        && edit::can_select_all(hwnd)
-    {
-        with_app(|a| queue_char(a, true));
-        edit::select(hwnd, 0, -1);
+    let repeat = lp.0 & (1 << 30) != 0;
+    let recording = hub::recording_shortcut();
+    let scan = ((lp.0 as u32 >> 16) & 0xff) as u8;
+    let resolved = with_app(|a| {
+        (!recording && !a.strip_blocked() && !workspaces::modal_open() && !popup::is_open())
+            .then(|| a.resolve_shortcut(chord, scan))
+            .flatten()
+    })
+    .flatten();
+    if let Some(handled) = tool::key(hwnd, chord, resolved) {
+        return handled;
+    }
+    if !from_edit && rename::intercept_key(WPARAM(usize::from(chord.vk))) {
         return true;
     }
     let decision = with_app(|a| {
-        if a.quick_look_key(hwnd, chord, lp.0 & (1 << 30) != 0) {
-            queue_char(a, true);
-            return (true, None);
+        if from_edit
+            && crate::command::protected_in_edit(chord, resolved.map(|entry| &entry.command))
+        {
+            queue_char(a, false);
+            return (false, None, None);
         }
-        if hwnd == a.hwnd && a.preview_key(chord) {
+        let menu_or_overlay = a.with_pane(|p, _| p.overlay_modal() || p.s.menu.is_open());
+        let entry = resolved.filter(|_| !menu_or_overlay);
+        if !from_edit && a.preview_key(chord, entry.map(|entry| &entry.command)) {
             queue_char(a, true);
-            return (true, None);
+            return (true, None, None);
         }
-        let fullscreen =
-            chord.vk == VK_F11.0 && a.ui.command(chord) == Some(Command::ToggleFullscreen);
-        let handled = !fullscreen && a.with_pane(|p, ctx| p.browse_key(ctx, chord));
-        let command = if handled { None } else { a.ui.command(chord) };
-        let (suppress, command) = key_dispatch(hwnd != a.hwnd, handled, command);
-        queue_char(a, suppress);
-        (handled, command)
+        let entry =
+            if let Some(shortcut) = entry.filter(|entry| entry.command == Command::QuickLook) {
+                if a.quick_look_key(hwnd, chord, repeat, true) {
+                    if !repeat {
+                        shortcuts::record_dispatch(a, shortcut, chord);
+                    }
+                    queue_char(a, true);
+                    return (true, None, None);
+                }
+                None
+            } else {
+                entry
+            };
+        if !from_edit {
+            if a.quick_look_key(hwnd, chord, repeat, false) {
+                queue_char(a, true);
+                return (true, None, None);
+            }
+            if entry.is_none() && a.with_pane(|p, ctx| p.browse_key(ctx, chord)) {
+                queue_char(a, true);
+                return (true, None, None);
+            }
+        }
+        let address_window = a.edit.as_ref().is_some_and(|edit| edit.hwnd == hwnd);
+        let local = if entry.is_none() && !menu_or_overlay && (!from_edit || address_window) {
+            a.ui.command(chord).or_else(|| {
+                (chord.vk == 9 && !chord.ctrl && !chord.alt).then_some(Command::Tab(chord.shift))
+            })
+        } else {
+            None
+        };
+        let handled = entry.is_some() || local.is_some();
+        queue_char(a, handled);
+        (handled, entry, local)
     });
-    let Some((handled, command)) = decision else {
+    let Some((handled, entry, local)) = decision else {
         return false;
     };
-    if matches!(
-        command,
-        Some(Command::ToggleFullscreen | Command::TogglePreview)
-    ) && lp.0 & (1 << 30) != 0
-    {
-        return true; // One toggle per physical press.
-    }
-    if let Some(command) = command {
+    if let Some(entry) = entry {
+        if !(repeat
+            && matches!(
+                entry.command,
+                Command::ToggleFullscreen
+                    | Command::TogglePreview
+                    | Command::ToggleHelp
+                    | Command::Setting(_)
+            ))
+        {
+            with_app(|a| shortcuts::record_dispatch(a, entry, chord));
+            shortcuts::execute_entry(entry);
+        }
+    } else if let Some(command) = local {
         execute(command);
-        true
-    } else {
-        handled
     }
+    handled
 }
 
 pub(super) fn suppress_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
@@ -374,6 +464,10 @@ pub(super) fn suppress_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> boo
     if with_app(|a| a.win.active_mut().rename.enter.character(wp.0)).unwrap_or(false) {
         return true;
     }
+    suppress_translated_char(hwnd, msg, wp, lp)
+}
+
+pub(super) fn suppress_translated_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     with_app(|a| {
         a.suppressed_char.take_char(
             hwnd.0 as usize,
@@ -441,55 +535,6 @@ pub(super) fn create_edit() {
 #[cfg(test)]
 mod path_edit_tests {
     use super::*;
-
-    #[test]
-    fn text_shortcuts_route_both_messages_to_the_same_owner() {
-        let ui = crate::demo::Demo::new((1200, 800), 96);
-        for (shortcut, character, command) in [
-            ("Ctrl+C", 0x03, Command::Copy),
-            ("Ctrl+V", 0x16, Command::Paste),
-            ("Ctrl+X", 0x18, Command::Cut),
-            ("Ctrl+Z", 0x1a, Command::Undo),
-            ("Ctrl+Y", 0x19, Command::Redo),
-        ] {
-            let chord = shortcut.parse().unwrap();
-            assert_eq!(ui.command(chord), Some(command.clone()));
-            for from_edit in [true, false] {
-                let (suppress, dispatched) = key_dispatch(from_edit, false, ui.command(chord));
-                assert_eq!(dispatched, (!from_edit).then_some(command.clone()));
-                let mut pending = input::CharSuppression::default();
-                pending.key_down(1, false, 0, chord, suppress);
-                assert_eq!(
-                    pending.take_char(1, false, 0, character),
-                    !from_edit,
-                    "{shortcut}, from_edit={from_edit}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn non_text_edit_shortcuts_keep_existing_routes() {
-        let ui = crate::demo::Demo::new((1200, 800), 96);
-        for (shortcut, expected, char_suppressed) in [
-            ("F6", Command::CycleRegion(false), false),
-            ("Ctrl+Shift+E", Command::ToggleSplit, true),
-        ] {
-            let chord = shortcut.parse().unwrap();
-            let (suppress, command) = key_dispatch(true, false, ui.command(chord));
-            assert_eq!(command, Some(expected));
-            let mut pending = input::CharSuppression::default();
-            pending.key_down(1, false, 0, chord, suppress);
-            assert_eq!(pending.take_char(1, false, 0, 5), char_suppressed);
-        }
-        assert_eq!(key_dispatch(true, true, None), (true, None));
-        assert_eq!(key_dispatch(true, false, None), (false, None));
-        let delete = ui.command("Delete".parse().unwrap());
-        assert_eq!(delete, Some(Command::Delete));
-        assert_eq!(key_dispatch(true, false, delete), (false, None));
-        let backspace = ui.command("Backspace".parse().unwrap());
-        assert_eq!(backspace, None);
-    }
 
     #[test]
     fn moving_a_visible_edit_reloads_the_new_panes_path() {

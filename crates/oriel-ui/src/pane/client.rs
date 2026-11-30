@@ -402,7 +402,7 @@ impl Pane<'_> {
                     d.error(&format!("command log: {e}"));
                 }
             }
-            if self.special_command(ctx, command) {
+            if self.bin_shortcut(ctx, command) || self.special_command(ctx, command) {
                 return;
             }
             match command {
@@ -433,6 +433,9 @@ impl Pane<'_> {
                 Command::DeletePermanent => self.delete_selection(ctx, true),
                 Command::NewFolder => self.new_folder(ctx),
                 Command::Duplicate => self.duplicate(ctx),
+                Command::SelectAll => self.select_all_shortcut(ctx),
+                Command::EqualizeColumns => self.width_shortcut(ctx, true),
+                Command::AutoFitColumns => self.width_shortcut(ctx, false),
                 Command::SelectNone => self.select_none(ctx),
                 Command::InvertSelection => self.invert_selection(ctx),
                 Command::Properties => self.properties(ctx),

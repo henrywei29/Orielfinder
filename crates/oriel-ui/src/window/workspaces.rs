@@ -24,7 +24,6 @@ pub(super) enum Entry {
 
 thread_local! { static MODAL: Cell<bool> = const { Cell::new(false) }; }
 
-#[cfg(not(feature = "release"))]
 pub(super) fn modal_open() -> bool {
     MODAL.get()
 }
@@ -125,7 +124,11 @@ impl MenuModel {
         Self {
             title: strings.sidebar_workspaces(),
             empty,
-            save: format!("{}\tCtrl+Shift+S", strings.workspace_save_item()),
+            save: hub::bindings().with_shortcut(
+                strings.workspace_save_item(),
+                "span.workspace.save",
+                "\t",
+            ),
             verbs: strings.workspace_menu_actions(),
             rows,
         }

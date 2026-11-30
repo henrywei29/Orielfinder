@@ -71,6 +71,8 @@ pub(super) struct Controller {
     pub bench: Option<Bench>,
     #[cfg(not(feature = "release"))]
     pub workspace_test: Option<String>,
+    #[cfg(not(feature = "release"))]
+    pub shortcut_test: Option<String>,
 }
 
 impl PaneState {
@@ -814,7 +816,9 @@ impl App {
                 if self.test_session_step(&step) {
                     return;
                 }
-                if let Some(step) = step.strip_prefix("ws:") {
+                if shortcuts::test_op(&step) {
+                    self.tabs.shortcut_test = Some(step);
+                } else if let Some(step) = step.strip_prefix("ws:") {
                     self.tabs.workspace_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("side:") {
                     self.test_sidebar_step(step);

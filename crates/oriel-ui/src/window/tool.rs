@@ -104,21 +104,31 @@ enum ToolKey {
     Inert,
 }
 
-fn tool_key(key: KeyChord) -> ToolKey {
+fn tool_key(key: KeyChord, command: Option<&Command>) -> ToolKey {
+    match command {
+        Some(Command::CloseTab | Command::Back) => return ToolKey::Close,
+        Some(Command::Refresh) => return ToolKey::Refresh,
+        _ => {}
+    }
     match (key.ctrl, key.alt, key.shift, key.vk) {
-        (false, false, false, 0x1b) | (true, false, false, 0x57) | (false, true, false, 0x25) => {
-            ToolKey::Close
-        }
-        (false, false, false, 0x74) => ToolKey::Refresh,
+        (false, false, false, 0x1b) => ToolKey::Close,
         (false, false, false, 0x08 | 0x0d | 0x20..=0x28) => ToolKey::Page,
         _ => ToolKey::Inert,
     }
 }
 
 /// Return None for a main window so its ordinary key routing still runs.
-pub(super) fn key(hwnd: HWND, chord: KeyChord) -> Option<bool> {
+pub(super) fn key(
+    hwnd: HWND,
+    chord: KeyChord,
+    entry: Option<&crate::command::CommandEntry>,
+) -> Option<bool> {
     let kind = with_app(|a| a.tool).flatten()?;
-    match (kind, tool_key(chord)) {
+    let action = tool_key(chord, entry.map(|entry| &entry.command));
+    if let Some(entry) = entry.filter(|_| matches!(action, ToolKey::Close | ToolKey::Refresh)) {
+        with_app(|a| shortcuts::record_dispatch(a, entry, chord));
+    }
+    match (kind, action) {
         (_, ToolKey::Close) => post_close(hwnd),
         (ToolKind::ActionLog, ToolKey::Refresh) => {
             with_app(|a| a.with_pane(|p, ctx| p.reload_action_log(ctx)));
@@ -205,13 +215,38 @@ mod tests {
     #[test]
     fn tool_shortcuts_close_refresh_or_stay_inert() {
         for key in ["Esc", "Ctrl+W", "Alt+Left"] {
-            assert_eq!(tool_key(key.parse().unwrap()), ToolKey::Close);
+            assert_eq!(
+                tool_key(
+                    key.parse().unwrap(),
+                    crate::command::ShortcutIndex::new(
+                        &crate::command::Bindings::default(),
+                        |_, _, _| {}
+                    )
+                    .resolve(key.parse().unwrap(), 0)
+                    .map(|e| &e.command)
+                ),
+                ToolKey::Close
+            );
         }
-        assert_eq!(tool_key("F5".parse().unwrap()), ToolKey::Refresh);
+        assert_eq!(
+            tool_key("F5".parse().unwrap(), Some(&Command::Refresh)),
+            ToolKey::Refresh
+        );
         for key in ["Ctrl+T", "Ctrl+N", "Ctrl+Tab", "F11", "Ctrl+L", "Alt+Down"] {
-            assert_eq!(tool_key(key.parse().unwrap()), ToolKey::Inert);
+            assert_eq!(
+                tool_key(
+                    key.parse().unwrap(),
+                    crate::command::ShortcutIndex::new(
+                        &crate::command::Bindings::default(),
+                        |_, _, _| {}
+                    )
+                    .resolve(key.parse().unwrap(), 0)
+                    .map(|e| &e.command)
+                ),
+                ToolKey::Inert
+            );
         }
-        assert_eq!(tool_key("Enter".parse().unwrap()), ToolKey::Page);
+        assert_eq!(tool_key("Enter".parse().unwrap(), None), ToolKey::Page);
     }
 
     #[test]

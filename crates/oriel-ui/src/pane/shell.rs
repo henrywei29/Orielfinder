@@ -572,7 +572,9 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn toggle_hidden(&mut self, ctx: &mut PaneContext<'_>) {
-        let show = !self.s.model.show_hidden;
+        self.apply_hidden(ctx, !self.s.model.show_hidden);
+    }
+    pub(crate) fn apply_hidden(&mut self, ctx: &mut PaneContext<'_>, show: bool) {
         if self.s.model.set_show_hidden(show) {
             self.ensure_focus_visible();
         }
@@ -586,7 +588,9 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     pub(crate) fn toggle_extensions(&mut self, ctx: &mut PaneContext<'_>) {
-        let show = !self.s.model.show_file_extensions();
+        self.apply_extensions(ctx, !self.s.model.show_file_extensions());
+    }
+    pub(crate) fn apply_extensions(&mut self, ctx: &mut PaneContext<'_>, show: bool) {
         self.s.model.set_show_file_extensions(show);
         self.sync_miller_options();
         ctx.settings.set_bool("showFileExtensions", show);

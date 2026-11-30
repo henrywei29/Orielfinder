@@ -369,7 +369,12 @@ impl App {
             .index()
             .and_then(|i| self.tab_snapshot_at(i))
             .map(|tab| tab.header)
-            .unwrap_or_else(|| browse::strings().new_tab().into());
+            .unwrap_or_else(|| {
+                let text = browse::strings().new_tab();
+                hub::bindings()
+                    .first_text("span.tab.new")
+                    .map_or_else(|| text.to_owned(), |key| format!("{text} ({key})"))
+            });
         if let Some(engine) = &self.text {
             self.tabs.tooltip = engine
                 .layout(
@@ -691,87 +696,4 @@ fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usiz
             a.tab_request(r);
         }
     });
-}
-
-/// Called before rename/pane key handling, including from hosted EDITs.
-pub(super) fn key(hwnd: HWND, chord: KeyChord) -> bool {
-    if chord.alt {
-        return false;
-    }
-    if chord.ctrl && chord.shift {
-        use super::workspaces::Entry;
-        let entry = match chord.vk {
-            0x53 => Some(Entry::Save),
-            0x57 => Some(Entry::Keyboard),
-            _ => None,
-        };
-        if let Some(entry) = entry {
-            if let Some(owner) = with_app(|a| a.hwnd) {
-                super::workspaces::request(owner, entry);
-            }
-            return true;
-        }
-    }
-    // Esc during a tab drag cancels it (the tab returns to its old index).
-    if chord.vk == 0x1b
-        && !chord.ctrl
-        && !chord.shift
-        && with_app(|a| a.drag_escape(false)).unwrap_or(false)
-    {
-        super::tear::run_effects();
-        return true;
-    }
-    // Ctrl+T / W / N / Tab also from the address / filter EDIT.
-    let global =
-        chord.ctrl && (matches!(chord.vk, 0x54 | 0x57 | 0x4e) && !chord.shift || chord.vk == 0x09);
-    let main = with_app(|a| a.hwnd);
-    let local = main == Some(hwnd);
-    if !global && !local {
-        return false;
-    }
-    let request = if chord.ctrl {
-        match chord.vk {
-            0x54 if !chord.shift => Some(TabRequest::NewHome),
-            0x57 if !chord.shift => Some(TabRequest::Close(None)),
-            0x4e if !chord.shift => Some(TabRequest::NewWindow),
-            0x09 => Some(TabRequest::Cycle(chord.shift)),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    if request.is_some() {
-        rename::finish(false, false);
-    }
-    with_app(|a| {
-        if a.strip_blocked() {
-            return global;
-        }
-        if let Some(request) = request {
-            a.tab_request(request);
-            return true;
-        }
-        if local && chord.ctrl && !chord.shift && chord.vk == 0x0d {
-            a.with_pane(|p, ctx| p.open_selected_tabs(ctx));
-            return true;
-        }
-        false
-    })
-    .unwrap_or(false)
-}
-
-pub(super) fn edit_key(hwnd: HWND, msg: u32, wp: WPARAM) -> bool {
-    if !matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) {
-        return false;
-    }
-    // SAFETY: reads this UI thread's modifier state without moving/injecting input.
-    let chord = unsafe {
-        KeyChord {
-            vk: wp.0 as u16,
-            ctrl: GetKeyState(VK_CONTROL.0 as i32) < 0,
-            shift: GetKeyState(VK_SHIFT.0 as i32) < 0,
-            alt: GetKeyState(VK_MENU.0 as i32) < 0,
-        }
-    };
-    key(hwnd, chord)
 }

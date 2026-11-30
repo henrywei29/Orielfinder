@@ -292,6 +292,10 @@ fn toolbar_buttons_and_bindings_skip_disabled_and_keep_the_list_origin() {
         let r = d.rects.get(id).unwrap();
         assert_eq!((r.right - r.left, r.bottom - r.top), (28, 28));
     }
+    let shortcuts = oriel_ui::command::ShortcutIndex::new(
+        &oriel_ui::command::Bindings::default(),
+        |_, _, _| {},
+    );
     for (key, command) in [
         ("Alt+Left", Command::Back),
         ("Alt+Right", Command::Forward),
@@ -301,13 +305,18 @@ fn toolbar_buttons_and_bindings_skip_disabled_and_keep_the_list_origin() {
         ("Ctrl+1", Command::SwitchView(1)),
         ("Ctrl+4", Command::SwitchView(4)),
     ] {
-        assert_eq!(d.command(key.parse().unwrap()), Some(command));
+        assert_eq!(
+            shortcuts
+                .resolve(key.parse().unwrap(), 0)
+                .map(|entry| &entry.command),
+            Some(&command)
+        );
     }
     d.input.focus(&d.tree, Some(d.up), true);
     d.set_navigation(false, false, false, true);
     assert_eq!(d.input.focused, Some(d.content));
     assert_eq!(d.button_command(d.back), None);
-    for key in ["Left", "Right", "Up", "Down", "Backspace"] {
+    for key in ["Left", "Right", "Up", "Down", "Back"] {
         assert_eq!(
             key.parse::<oriel_ui::command::KeyChord>()
                 .unwrap()

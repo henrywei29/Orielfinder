@@ -240,7 +240,8 @@ impl Builder<'_> {
                     Some(ext) => format!("{label}|newfile:{ext}"),
                     None => label.clone(),
                 });
-                text = wide(&cm::menu_text(label, *key, *shortcut, self.zh));
+                let binding = shortcut.and_then(|id| super::hub::bindings().first_text(id));
+                text = wide(&cm::menu_text(label, *key, binding.as_deref(), self.zh));
                 let bitmap = self.icon(*glyph, icon.as_deref());
                 info.fMask = MIIM_ID | MIIM_STRING | MIIM_STATE | MIIM_FTYPE;
                 info.fType = if *check == Check::Radio {

@@ -23,8 +23,7 @@ impl CharSuppression {
         // TranslateMessage appends its character to the queue, so another
         // keydown can be dispatched before that character. Keep each identity.
         if handled
-            && (matches!(chord.vk, 9 | 13 | 27 | 32)
-                || ((65..=90).contains(&chord.vk) && (chord.ctrl || chord.alt)))
+            && matches!(chord.vk, 8 | 9 | 13 | 27 | 32 | 48..=57 | 65..=90 | 96..=111 | 186..=192 | 219..=222)
         {
             self.pending.push_back((source, system, scan));
         }

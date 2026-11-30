@@ -10,6 +10,7 @@ use super::{
     special::Location,
     status, Pane, PaneContext,
 };
+use crate::command::Command;
 use crate::{
     command::KeyChord,
     window::{platform, record},
@@ -128,7 +129,6 @@ pub(crate) enum BinKey {
     Properties,
     /// Delete / Shift+Delete: permanent delete (confirmed).
     Delete,
-    /// Ctrl+Z: restore selected (not undo).
     Restore,
     SelectAll,
     /// Ctrl+C / X / V, Left / Right, the menu keys: nothing.
@@ -142,12 +142,17 @@ pub(crate) enum BinKey {
 /// None = not a bin key (Ctrl+1–4, Ctrl+L, F5, F6, Tab, Alt… reach the routing).
 pub(crate) fn key_action(chord: KeyChord) -> Option<BinKey> {
     let plain = !chord.ctrl && !chord.alt;
+    #[cfg(test)]
     let ctrl_only = chord.ctrl && !chord.alt && !chord.shift;
     Some(match chord.vk {
         0x0D if plain && !chord.shift => BinKey::Properties,
+        #[cfg(test)]
         0x2E if plain => BinKey::Delete,
+        #[cfg(test)]
         0x5A if ctrl_only => BinKey::Restore,
+        #[cfg(test)]
         0x41 if ctrl_only => BinKey::SelectAll,
+        #[cfg(test)]
         0x43 | 0x58 | 0x56 if chord.ctrl && !chord.alt => BinKey::Swallow,
         0x1B if plain && !chord.shift => BinKey::ClearFilter,
         0x20 if !chord.alt => BinKey::Space,
@@ -493,7 +498,39 @@ impl Pane<'_> {
     /// Keys with the list focused (04 key table). None = not a bin key (the
     /// special-location routing decides: Ctrl+1–4, Ctrl+L, F5, F6, Tab, Alt…).
     pub(crate) fn bin_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> Option<bool> {
-        let action = key_action(chord)?;
+        self.handle_bin_key(ctx, key_action(chord)?, chord)
+    }
+
+    pub(crate) fn bin_shortcut(&mut self, ctx: &mut PaneContext<'_>, command: &Command) -> bool {
+        if !self.in_bin() {
+            return false;
+        }
+        let action = match command {
+            Command::Delete | Command::DeletePermanent => BinKey::Delete,
+            Command::Undo => BinKey::Restore,
+            Command::SelectAll => BinKey::SelectAll,
+            Command::Copy | Command::Cut | Command::Paste => BinKey::Swallow,
+            _ => return false,
+        };
+        self.handle_bin_key(
+            ctx,
+            action,
+            KeyChord {
+                vk: 0,
+                ctrl: false,
+                shift: false,
+                alt: false,
+            },
+        )
+        .unwrap_or(false)
+    }
+
+    fn handle_bin_key(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        action: BinKey,
+        chord: KeyChord,
+    ) -> Option<bool> {
         let handled = match action {
             BinKey::Properties => {
                 self.bin_properties(ctx);

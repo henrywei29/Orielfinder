@@ -157,7 +157,7 @@ impl Cli {
                         .and_then(|v| v.into_string().ok())
                         .ok_or("--test-hook requires UTF-8 actions")?;
                     let mut hook = TestHook::default();
-                    for action in value.split(';') {
+                    for action in test_hook_actions(&value) {
                         if let Some(name) = action.strip_prefix("select=") {
                             hook.select = Some(name.into());
                         } else if let Some(ms) = action.strip_prefix("refresh_after_ms=") {
@@ -529,6 +529,37 @@ fn parse_view(value: &str) -> Option<crate::view_mode::ViewMode> {
         "xlarge" => Some(ViewMode::IconExtraLarge),
         v => v.parse::<i64>().ok().and_then(ViewMode::from_i64),
     }
+}
+
+#[cfg(not(feature = "release"))]
+fn test_hook_actions(value: &str) -> impl Iterator<Item = &str> {
+    let mut input = Some(value);
+    std::iter::from_fn(move || {
+        let remaining = input.take()?;
+        let separator = remaining.match_indices(';').find(|&(index, _)| {
+            let prefix = &remaining[..index];
+            let chord = prefix
+                .strip_prefix("ops=")
+                .and_then(|ops| ops.rsplit_once("key:").map(|(_, chord)| chord));
+            !chord.is_some_and(|chord| {
+                chord.is_empty()
+                    || chord.strip_suffix('+').is_some_and(|modifiers| {
+                        modifiers.split('+').all(|modifier| {
+                            ["ctrl", "control", "shift", "alt"]
+                                .iter()
+                                .any(|name| modifier.eq_ignore_ascii_case(name))
+                        })
+                    })
+            })
+        });
+        if let Some((index, _)) = separator {
+            let action = &remaining[..index];
+            input = Some(&remaining[index + 1..]);
+            Some(action)
+        } else {
+            Some(remaining)
+        }
+    })
 }
 
 #[cfg(test)]

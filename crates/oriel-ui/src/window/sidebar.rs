@@ -198,8 +198,10 @@ impl App {
             self.sidebar.hover = hit;
             self.sidebar.tooltip = None;
             platform::kill_timer(self.hwnd, TIMER_TOOLTIP);
-            if matches!(hit, Some(SideHit::Drive(_) | SideHit::Workspace))
-                && !self.sidebar.owns_pointer()
+            if matches!(
+                hit,
+                Some(SideHit::Drive(_) | SideHit::Workspace | SideHit::Help)
+            ) && !self.sidebar.owns_pointer()
             {
                 platform::set_timer(self.hwnd, TIMER_TOOLTIP, TOOLTIP_MS);
             }
@@ -264,6 +266,18 @@ impl App {
         }
     }
 
+    pub(super) fn refresh_sidebar_shortcut(&mut self) {
+        let flag = |key| self.settings.bool_value(key).unwrap_or(true);
+        self.sidebar.show = Show {
+            home: flag("SidebarShowHome"),
+            drives: flag("SidebarShowLocalDrives"),
+            bin: flag("SidebarShowRecycleBin"),
+        };
+        self.sidebar.text = None;
+        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+        changed(self, true);
+    }
+
     fn sidebar_click(&mut self, hit: SideHit, middle: bool) -> bool {
         if !self.sidebar.visible || self.strip_blocked() {
             return false;
@@ -302,6 +316,10 @@ impl App {
                 self.clear_sidebar_hover();
                 changed(self, true);
                 "toggle".into()
+            }
+            SideHit::Help => {
+                self.open_help();
+                "help".into()
             }
             SideHit::Log => {
                 tool::request_action_log(self.hwnd);
@@ -546,6 +564,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 rename::finish(false, false);
                 if with_app(|a| a.sidebar_click(hit, middle)).unwrap_or(false) {
                     sync_focus(false);
+                }
+                if hit == SideHit::Help {
+                    help::hide_pending_editors();
                 }
             }
             if let Some((hit @ SideHit::Drive(_), at)) = effects.popup {

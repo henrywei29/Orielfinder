@@ -999,6 +999,17 @@ fn take_test_op(ops: &mut Vec<String>) -> Option<String> {
         return None;
     }
     let mut step = ops.remove(0);
+    if step.starts_with("key:") {
+        while step.rsplit([':', '+']).next().is_some_and(|part| {
+            ["ctrl", "control", "shift", "alt"]
+                .iter()
+                .any(|modifier| part.eq_ignore_ascii_case(modifier))
+        }) && ops.first().is_some_and(|next| !next.contains(':'))
+        {
+            step.push('+');
+            step.push_str(&ops.remove(0));
+        }
+    }
     // The CLI splits the ops list on '+', which also occurs inside this chord.
     if step == "multi:edit-chord:ctrl"
         && ops
@@ -1068,6 +1079,11 @@ impl Pane<'_> {
                 | "jump"
                 | "autostart"
                 | "theme"
+                | "key"
+                | "focus"
+                | "edit"
+                | "help"
+                | "bindings"
         ) {
             self.w
                 .tab_requests
@@ -1245,6 +1261,29 @@ mod tests {
             assert_eq!(take_test_op(&mut ops).as_deref(), Some(expected));
         }
         assert_eq!(take_test_op(&mut ops), None);
+    }
+
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn shortcut_hook_keeps_modifiers_and_ops_separate() {
+        let cli = oriel_core::cli::Cli::parse([
+            "--test-hook".into(),
+            "ops=focus:address+key:Ctrl+Shift+=+key:Shift+/+key:F1+key:Ctrl+;+edit:state+help:state+bindings:state".into(),
+        ]).unwrap();
+        let mut ops = cli.test_hook.unwrap().ops;
+        for expected in [
+            "focus:address",
+            "key:Ctrl+Shift+=",
+            "key:Shift+/",
+            "key:F1",
+            "key:Ctrl+;",
+            "edit:state",
+            "help:state",
+            "bindings:state",
+        ] {
+            assert_eq!(take_test_op(&mut ops).as_deref(), Some(expected));
+        }
+        assert!(ops.is_empty());
     }
 
     fn outcome(success: bool, cancelled: bool, errors: usize) -> Outcome {

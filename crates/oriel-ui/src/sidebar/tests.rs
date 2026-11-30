@@ -69,8 +69,9 @@ fn fixed_bars_and_groups_hit_only_when_shown() {
     assert_eq!(open.hit(10.0, 99.0), Some(Drive(1)));
     assert_eq!(open.hit(10.0, 125.0), None);
     assert_eq!(open.hit(10.0, 150.0), Some(Bin));
-    assert_eq!(open.hit(10.0, 212.0), Some(Log));
-    assert_eq!(open.hit(42.0, 212.0), Some(Workspace));
+    assert_eq!(open.hit(10.0, 212.0), Some(Help));
+    assert_eq!(open.hit(42.0, 212.0), Some(Log));
+    assert_eq!(open.hit(74.0, 212.0), Some(Workspace));
 
     let closed = SidebarLayout::compute(200.0, 240.0, 0.0, false, ALL, 2);
     assert_eq!(closed.hit(10.0, 73.0), None);
@@ -110,7 +111,8 @@ fn viewport_clips_hit_and_scroll_survives_drive_changes() {
     assert_eq!(old.hit(10.0, 48.0), None);
     assert_eq!(old.hit(10.0, 49.0), Some(Drive(1)));
     assert_eq!(old.hit(10.0, 127.0), None);
-    assert_eq!(old.hit(10.0, 132.0), Some(Log));
+    assert_eq!(old.hit(10.0, 132.0), Some(Help));
+    assert_eq!(old.hit(42.0, 132.0), Some(Log));
     assert_eq!(keep_scroll(old.scroll, &layout(0.0, 7)), 70.0);
     let removed = layout(0.0, 1);
     assert_eq!(keep_scroll(old.scroll, &removed), 33.0);

@@ -60,6 +60,7 @@ pub enum SideHit {
     GroupToggle,
     Drive(usize),
     Bin,
+    Help,
     Log,
     Workspace,
 }
@@ -123,8 +124,9 @@ impl SidebarLayout {
             GroupToggle if self.show.drives => Some(row(top, 24.0)),
             Drive(i) if i < self.drive_rows => Some(row(top + 24.0 + i as f32 * 26.0, 26.0)),
             Bin if self.show.bin => Some(row(self.group_line.map_or(top, |y| y + 13.0), 36.0)),
-            Log => Some(button(8.0)),
-            Workspace => Some(button(40.0)),
+            Help => Some(button(8.0)),
+            Log => Some(button(40.0)),
+            Workspace => Some(button(72.0)),
             _ => None,
         }
     }
@@ -146,7 +148,7 @@ impl SidebarLayout {
     pub fn hit(&self, x: f32, y: f32) -> Option<SideHit> {
         use SideHit::*;
         let drive = ((y - (self.viewport[1] - self.scroll + 24.0)) / 26.0).floor() as usize;
-        [Home, GroupToggle, Drive(drive), Bin, Log, Workspace]
+        [Home, GroupToggle, Drive(drive), Bin, Help, Log, Workspace]
             .into_iter()
             .find(|&item| {
                 self.visible_rect(item)

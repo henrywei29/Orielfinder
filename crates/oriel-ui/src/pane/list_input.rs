@@ -23,6 +23,18 @@ impl Pane<'_> {
         self.interaction_model().focus_position()
     }
 
+    pub(crate) fn select_all_shortcut(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.in_miller() {
+            let model = self.s.views.miller.active_model_mut(&mut self.s.model);
+            model.selection.select_all(&model.indices);
+            self.cancel_miller_open(ctx);
+            self.cancel_miller_load(ctx, None);
+        } else {
+            self.s.views.active_mut().select_all(&mut self.s.model);
+        }
+        ctx.ui.input.keyboard_cues = true;
+        ctx.changed(true);
+    }
     pub(crate) fn browse_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
         if self.overlay_key(ctx, chord) {
             return true;
@@ -41,10 +53,6 @@ impl Pane<'_> {
         }
         if self.s.location != special::Location::Folder {
             return self.special_key(ctx, chord);
-        }
-        if chord.alt && !chord.ctrl && chord.vk == 0x26 {
-            self.navigate_parent(ctx);
-            return true;
         }
         if ctx.ui.input.focused != Some(ctx.ui.content) {
             return false;
@@ -92,8 +100,6 @@ impl Pane<'_> {
             if !view.key_move(model, movement, chord.ctrl, chord.shift) {
                 return false;
             }
-        } else if chord.ctrl && !chord.shift && chord.vk == 0x41 {
-            view.select_all(model);
         } else if chord.ctrl && chord.vk == 0x20 {
             model.typeahead.clear();
             model.selection.space(true);

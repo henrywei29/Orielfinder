@@ -24,6 +24,7 @@ pub(super) struct Text {
     drives: Vec<RowText>,
     bin: Option<RowText>,
     badge: Option<TextLayout>,
+    help: TextLayout,
     log: TextLayout,
     workspace: TextLayout,
 }
@@ -165,6 +166,7 @@ impl Text {
             drives,
             bin,
             badge,
+            help: button(0xE897)?,
             log: button(0xE81C)?,
             workspace: button(0xE737)?,
         })
@@ -214,7 +216,21 @@ impl App {
                 };
                 [Some(drive_name(drive, strings)), size_text(drive, strings)]
             }
-            SideHit::Workspace => [Some(strings.sidebar_workspaces().into()), None],
+            SideHit::Workspace | SideHit::Help => {
+                let (label, id) = if hit == SideHit::Help {
+                    (
+                        strings.pick("快捷键帮助", "Keyboard shortcuts"),
+                        "span.window.help",
+                    )
+                } else {
+                    (strings.sidebar_workspaces(), "span.workspace.open")
+                };
+                let bindings = hub::bindings();
+                let text = bindings
+                    .first_text(id)
+                    .map_or_else(|| label.to_owned(), |key| format!("{label} ({key})"));
+                [Some(text), None]
+            }
             _ => return,
         };
         let width = (self.geometry.width as f32 / self.sidebar_scale() - 16.0).min(440.0);
@@ -293,6 +309,7 @@ impl SidebarState {
                 frame.unclip();
             }
             for (item, glyph) in [
+                (SideHit::Help, &text.help),
                 (SideHit::Log, &text.log),
                 (SideHit::Workspace, &text.workspace),
             ] {

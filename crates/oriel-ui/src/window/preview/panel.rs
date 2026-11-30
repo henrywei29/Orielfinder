@@ -974,7 +974,11 @@ impl App {
         changed(self, true);
     }
 
-    pub(in crate::window) fn preview_key(&mut self, chord: KeyChord) -> bool {
+    pub(in crate::window) fn preview_key(
+        &mut self,
+        chord: KeyChord,
+        command: Option<&Command>,
+    ) -> bool {
         if !self.win.active().preview.focused || self.strip_blocked() || popup::is_open() {
             return false;
         }
@@ -1059,16 +1063,14 @@ impl App {
             _ => {
                 // Preserve window shortcuts and leave the panel when they change focus.
                 if matches!(chord.vk, 9 | 117)
-                    || self.ui.command(chord).is_some_and(|cmd| {
+                    || command.is_some_and(|cmd| {
                         matches!(cmd, Command::FocusPath | Command::FocusContent)
                     })
                 {
                     self.blur_preview();
                     false
                 } else {
-                    self.ui
-                        .command(chord)
-                        .is_none_or(|cmd| cmd.text_sensitive() || cmd == Command::Rename)
+                    command.is_none_or(Command::text_sensitive)
                 }
             }
         }

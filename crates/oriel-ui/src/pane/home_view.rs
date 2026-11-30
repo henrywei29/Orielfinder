@@ -207,43 +207,24 @@ impl Pane<'_> {
             }
         }
     }
+    pub(crate) fn leave_home_for_address(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.location == Location::Home {
+            self.leave_special_view(ctx, oriel_core::view_mode::ViewMode::MillerColumns, "key");
+        }
+    }
+
     pub(crate) fn special_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
-        // While an EDIT has focus, its normal typing/IME stays native.
-        let address_chord =
-            (chord.ctrl && chord.vk == 0x4c) || (chord.alt && chord.vk == 0x44) || chord.vk == 0x73;
-        if ctx.ui.input.focused == Some(ctx.ui.path) && !address_chord {
+        if ctx.ui.input.focused != Some(ctx.ui.content) {
             return false;
         }
-        if self.s.location == Location::RecycleBin && ctx.ui.input.focused == Some(ctx.ui.content) {
-            if let Some(handled) = self.bin_key(ctx, chord) {
-                return handled;
-            }
+        if self.s.location == Location::RecycleBin {
+            return self.bin_key(ctx, chord).unwrap_or(false);
         }
-        match route_focused_key(
-            self.s.location,
-            chord,
-            ctx.ui.input.focused == Some(ctx.ui.content),
-        ) {
-            Route::Pass => false,
-            Route::Inert => true,
-            Route::Leave(LeaveTo::FolderView(mode)) => {
-                let address = chord.ctrl && chord.vk == 0x4c;
-                let mode = if (0x31..=0x34).contains(&chord.vk) {
-                    self.s
-                        .prefs
-                        .shortcut((chord.vk - 0x30) as u8)
-                        .unwrap_or(mode)
-                } else {
-                    mode
-                };
-                self.leave_special_view(ctx, mode, "key");
-                !address // Ctrl+L continues to the global FocusPath / native EDIT.
-            }
-            Route::Special(action) => {
-                self.special_action(ctx, action);
-                true
-            }
+        if !chord.ctrl && !chord.alt && matches!(chord.vk, 13 | 32 | 33..=40) {
+            self.special_action(ctx, Action::CardKey(chord.vk));
+            return true;
         }
+        false
     }
     pub(crate) fn clear_home_hover(&mut self, ctx: &mut PaneContext<'_>) {
         let dirty = self.s.home_page.hover.shadow.is_some();

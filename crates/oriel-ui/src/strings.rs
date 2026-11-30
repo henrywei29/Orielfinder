@@ -6,6 +6,7 @@ mod ocr;
 mod office;
 mod ops;
 mod preview;
+mod shortcuts;
 mod workspaces;
 pub use ops::{file_size, speed, OpKind};
 pub(crate) use workspaces::WorkspaceNotice;
@@ -274,7 +275,7 @@ impl Strings {
         self.pick("移动到回收站", "Move to Recycle Bin")
     }
     pub fn new_tab(&self) -> &'static str {
-        self.pick("新建标签 (Ctrl+T)", "New tab (Ctrl+T)")
+        self.pick("新建标签", "New tab")
     }
     pub fn tab_menu(&self) -> [&'static str; 6] {
         if self.zh {

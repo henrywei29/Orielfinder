@@ -532,6 +532,8 @@ fn run_window(
             tool: spec.tool,
             tool_caption: None,
             store: shared.store.clone(),
+            shortcuts: None,
+            help: None,
             g,
             diag: diag.clone(),
             geometry,
@@ -812,17 +814,8 @@ fn run_window(
             if got == 0 {
                 break;
             }
-            if msg.hwnd != hwnd && msg.message == WM_KEYDOWN && msg.wParam.0 == VK_F11.0 as usize {
-                // SAFETY: read modifiers on this UI thread. Hosted EDITs keep
-                // their own key handling apart from the window's plain F11.
-                let plain = unsafe {
-                    GetKeyState(VK_CONTROL.0 as i32) >= 0
-                        && GetKeyState(VK_MENU.0 as i32) >= 0
-                        && GetKeyState(VK_SHIFT.0 as i32) >= 0
-                };
-                if plain && handle_key(hwnd, msg.message, msg.wParam, msg.lParam) {
-                    continue;
-                }
+            if help::dismiss_message(&msg) {
+                continue;
             }
             let rename_input = rename::pre_dispatch(&msg);
             // SAFETY: MSG was filled by GetMessageW and remains live through dispatch.

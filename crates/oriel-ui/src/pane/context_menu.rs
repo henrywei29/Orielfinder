@@ -220,17 +220,29 @@ pub fn file_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
     }
     nodes.extend([
         Node::Separator,
-        shortcut(item(labels, Cmd::Cut, Some('X'), Some(CUT)), "Ctrl+X"),
-        shortcut(item(labels, Cmd::Copy, Some('C'), Some(COPY)), "Ctrl+C"),
+        shortcut(
+            item(labels, Cmd::Cut, Some('X'), Some(CUT)),
+            "span.edit.cut",
+        ),
+        shortcut(
+            item(labels, Cmd::Copy, Some('C'), Some(COPY)),
+            "span.edit.copy",
+        ),
         // ExtractHere / ExtractTo / CompressToZip: M8 (hidden).
-        shortcut(item(labels, Cmd::Delete, Some('D'), Some(DELETE)), "Delete"),
-        shortcut(item(labels, Cmd::Rename, Some('M'), Some(RENAME)), "F2"),
+        shortcut(
+            item(labels, Cmd::Delete, Some('D'), Some(DELETE)),
+            "span.edit.delete",
+        ),
+        shortcut(
+            item(labels, Cmd::Rename, Some('M'), Some(RENAME)),
+            "span.edit.rename",
+        ),
         Node::Separator,
         item(labels, Cmd::CopyPath, Some('H'), Some(LINK)),
         item(labels, Cmd::OpenInExplorer, Some('L'), Some(EXPLORER)),
         shortcut(
             item(labels, Cmd::Properties, Some('R'), Some(INFO)),
-            "Alt+Enter",
+            "span.window.properties",
         ),
         Node::Separator,
         item(labels, Cmd::ShellMenu, None, Some(MORE)),
@@ -247,23 +259,38 @@ pub fn folder_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
         item(labels, Cmd::OpenInNewTab, None, Some(OPEN)),
         item(labels, Cmd::OpenTerminal, Some('E'), Some(TERMINAL)),
         Node::Separator,
-        shortcut(item(labels, Cmd::Cut, Some('X'), Some(CUT)), "Ctrl+X"),
-        shortcut(item(labels, Cmd::Copy, Some('C'), Some(COPY)), "Ctrl+C"),
+        shortcut(
+            item(labels, Cmd::Cut, Some('X'), Some(CUT)),
+            "span.edit.cut",
+        ),
+        shortcut(
+            item(labels, Cmd::Copy, Some('C'), Some(COPY)),
+            "span.edit.copy",
+        ),
         // Paste goes into this folder: one folder only, and only with files on the clipboard.
         enabled(
-            shortcut(item(labels, Cmd::Paste, Some('V'), Some(PASTE)), "Ctrl+V"),
+            shortcut(
+                item(labels, Cmd::Paste, Some('V'), Some(PASTE)),
+                "span.edit.paste",
+            ),
             info.paste && single,
         ),
         // CompressToZip: M8 (hidden).
-        shortcut(item(labels, Cmd::Delete, Some('D'), Some(DELETE)), "Delete"),
-        shortcut(item(labels, Cmd::Rename, Some('M'), Some(RENAME)), "F2"),
+        shortcut(
+            item(labels, Cmd::Delete, Some('D'), Some(DELETE)),
+            "span.edit.delete",
+        ),
+        shortcut(
+            item(labels, Cmd::Rename, Some('M'), Some(RENAME)),
+            "span.edit.rename",
+        ),
         // Add to / remove from favorites: M7 (hidden).
         Node::Separator,
         item(labels, Cmd::CopyPath, Some('H'), Some(LINK)),
         item(labels, Cmd::OpenInExplorer, Some('L'), Some(EXPLORER)),
         shortcut(
             item(labels, Cmd::Properties, Some('R'), Some(INFO)),
-            "Alt+Enter",
+            "span.window.properties",
         ),
         Node::Separator,
         item(labels, Cmd::ShellMenu, None, Some(MORE)),
@@ -307,7 +334,7 @@ pub fn new_submenu(labels: &dyn Labels, state: ShellNewState<'_>) -> Vec<Node> {
     let mut nodes = vec![
         shortcut(
             item(labels, Cmd::NewFolder, Some('F'), Some(glyph::FOLDER)),
-            "Ctrl+Shift+N",
+            "span.edit.newFolder",
         ),
         Node::Separator,
     ];
@@ -389,20 +416,26 @@ pub fn blank_menu(labels: &dyn Labels, info: &BlankInfo<'_>) -> Vec<Node> {
     .map(|&(g, k)| radio(item(labels, Cmd::Group(g), Some(k), None), info.group == g))
     .collect();
     let select = vec![
-        shortcut(item(labels, Cmd::SelectAll, Some('A'), None), "Ctrl+A"),
+        shortcut(
+            item(labels, Cmd::SelectAll, Some('A'), None),
+            "span.selection.selectAll",
+        ),
         shortcut(
             item(labels, Cmd::SelectNone, Some('N'), None),
-            "Ctrl+Shift+A",
+            "span.selection.selectNone",
         ),
         shortcut(
             item(labels, Cmd::InvertSelection, Some('I'), None),
-            "Ctrl+I",
+            "span.selection.invert",
         ),
     ];
     tidy(vec![
         sub(SubKind::New, 'W', NEW, new_submenu(labels, info.shellnew)),
         enabled(
-            shortcut(item(labels, Cmd::Paste, Some('V'), Some(PASTE)), "Ctrl+V"),
+            shortcut(
+                item(labels, Cmd::Paste, Some('V'), Some(PASTE)),
+                "span.edit.paste",
+            ),
             info.paste,
         ),
         Node::Separator,
@@ -411,13 +444,19 @@ pub fn blank_menu(labels: &dyn Labels, info: &BlankInfo<'_>) -> Vec<Node> {
         sub(SubKind::Group, 'G', GROUP, group),
         sub(SubKind::Select, 'S', SELECT, select),
         Node::Separator,
-        shortcut(item(labels, Cmd::Refresh, Some('F'), Some(REFRESH)), "F5"),
-        shortcut(item(labels, Cmd::Undo, Some('Z'), Some(UNDO)), "Ctrl+Z"),
+        shortcut(
+            item(labels, Cmd::Refresh, Some('F'), Some(REFRESH)),
+            "span.view.refresh",
+        ),
+        shortcut(
+            item(labels, Cmd::Undo, Some('Z'), Some(UNDO)),
+            "span.edit.undo",
+        ),
         Node::Separator,
         item(labels, Cmd::OpenTerminal, Some('E'), Some(TERMINAL)),
         shortcut(
             item(labels, Cmd::Properties, Some('P'), Some(INFO)),
-            "Alt+Enter",
+            "span.window.properties",
         ),
         Node::Separator,
         item(labels, Cmd::ShellMenu, None, Some(MORE)),

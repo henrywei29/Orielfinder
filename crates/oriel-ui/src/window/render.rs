@@ -124,6 +124,7 @@ impl App {
             self.prepare_command_bar();
             self.prepare_split();
             self.prepare_preview();
+            self.prepare_help();
         }
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
@@ -216,10 +217,16 @@ impl App {
                 if sidebar_tooltip {
                     sidebar.draw_tooltip(frame, client);
                 }
+                if let Some(help) = &self.help {
+                    help.draw(frame, client);
+                }
             },
             inject,
         ) {
             Ok(()) => {
+                if let Some(help) = &mut self.help {
+                    help.painted(&self.diag);
+                }
                 let presented = self
                     .diag
                     .try_borrow()

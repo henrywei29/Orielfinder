@@ -1,0 +1,519 @@
+use super::*;
+use crate::{
+    command::{entry, Bindings},
+    strings::Strings,
+    theme,
+};
+use oriel_render::{TextLayout, TextStyle};
+
+const HELP_COMMAND: &str = "span.window.help";
+
+enum Row {
+    Fixed(&'static str, &'static str, &'static str),
+    Command(&'static str),
+    Pair(&'static str, &'static str, &'static str, &'static str),
+}
+
+impl Row {
+    fn text(&self, bindings: &Bindings) -> String {
+        let keys = |id| {
+            let keys: Vec<_> = bindings.keys(id).iter().map(ToString::to_string).collect();
+            if keys.is_empty() {
+                "—".into()
+            } else {
+                keys.join(", ")
+            }
+        };
+        match *self {
+            Self::Fixed(keys, _, _) => keys.into(),
+            Self::Command(id) => keys(id),
+            Self::Pair(a, b, _, _) => format!("{} / {}", keys(a), keys(b)),
+        }
+    }
+
+    fn label(&self, strings: &Strings) -> &'static str {
+        match *self {
+            Self::Fixed(_, zh, en) | Self::Pair(_, _, zh, en) => strings.pick(zh, en),
+            Self::Command(id) => entry(id).map_or(id, |entry| entry.display_name(strings)),
+        }
+    }
+}
+
+use Row::{Command as Cmd, Fixed, Pair};
+
+struct Group {
+    title: (&'static str, &'static str),
+    rows: &'static [Row],
+}
+
+const GROUPS: [Group; 5] = [
+    Group {
+        title: ("导航", "Navigation"),
+        rows: &[
+            Fixed("← →", "在列之间移动", "Move between columns"),
+            Fixed("Enter", "打开文件或文件夹", "Open file or folder"),
+            Fixed("Backspace", "返回上一级", "Go to parent folder"),
+            Fixed(
+                "Home / End",
+                "跳到列表开头 / 末尾",
+                "Go to first / last item",
+            ),
+            Pair(
+                "span.navigate.back",
+                "span.navigate.forward",
+                "后退 / 前进",
+                "Back / Forward",
+            ),
+            Cmd("span.navigate.up"),
+            Cmd("span.navigate.addressBar"),
+            Cmd("span.navigate.search"),
+            Cmd("span.quickLook.toggle"),
+            Cmd("span.navigate.filterBar"),
+        ],
+    },
+    Group {
+        title: ("编辑", "Edit"),
+        rows: &[
+            Cmd("span.edit.copy"),
+            Cmd("span.edit.copyAsPath"),
+            Cmd("span.edit.cut"),
+            Cmd("span.edit.paste"),
+            Cmd("span.edit.pasteAsShortcut"),
+            Cmd("span.edit.duplicate"),
+            Cmd("span.edit.rename"),
+            Cmd("span.edit.delete"),
+            Cmd("span.edit.permanentDelete"),
+            Cmd("span.edit.newFolder"),
+            Pair(
+                "span.edit.undo",
+                "span.edit.redo",
+                "撤销 / 重做",
+                "Undo / Redo",
+            ),
+        ],
+    },
+    Group {
+        title: ("视图", "View"),
+        rows: &[
+            Cmd("span.view.miller"),
+            Cmd("span.view.details"),
+            Cmd("span.view.list"),
+            Cmd("span.view.icon"),
+            Cmd("span.view.splitView"),
+            Cmd("span.view.preview"),
+            Cmd("span.view.switchPane"),
+            Cmd("span.view.equalizeColumns"),
+            Cmd("span.view.autoFitColumns"),
+            Cmd("span.view.refresh"),
+            Cmd("span.view.toggleHidden"),
+            Cmd("span.view.toggleExtensions"),
+            Cmd("span.view.fullscreen"),
+        ],
+    },
+    Group {
+        title: ("选择", "Selection"),
+        rows: &[
+            Cmd("span.selection.selectAll"),
+            Cmd("span.selection.selectNone"),
+            Cmd("span.selection.invert"),
+        ],
+    },
+    Group {
+        title: ("窗口与标签页", "Window & tabs"),
+        rows: &[
+            Cmd("span.tab.new"),
+            Cmd("span.tab.close"),
+            Pair(
+                "span.tab.next",
+                "span.tab.prev",
+                "下一个 / 上一个标签页",
+                "Next / Previous tab",
+            ),
+            Cmd("span.tab.openSelectedInNew"),
+            Cmd("span.window.new"),
+            Cmd("span.window.terminal"),
+            Cmd("span.window.settings"),
+            Cmd("span.window.properties"),
+            Pair(
+                HELP_COMMAND,
+                "span.help.open",
+                "快捷键帮助",
+                "Keyboard shortcuts",
+            ),
+        ],
+    },
+];
+
+struct Line {
+    rect: [f32; 4],
+    text_rect: [f32; 4],
+    layout: TextLayout,
+    badge: bool,
+}
+
+struct Layout {
+    client: [f32; 2],
+    card: [f32; 4],
+    lines: Vec<Line>,
+}
+
+pub(super) struct Overlay {
+    layout: Option<Layout>,
+    editors: Vec<HWND>,
+    focus: HWND,
+    editors_hidden: bool,
+    opened: Option<std::time::Instant>,
+}
+
+impl Layout {
+    fn new(
+        engine: &TextEngine,
+        client: [f32; 2],
+        bindings: &Bindings,
+        strings: &Strings,
+    ) -> Result<Self> {
+        let [width, height] = client;
+        let w = (width - 80.0).max(width * 0.88).min(width).min(1020.0);
+        let h = (height - 40.0).max(height * 0.9).min(height).min(648.0);
+        let scale = (w / 960.0).min(h / 648.0).clamp(0.25, 1.0);
+        let x = (width - w) / 2.0;
+        let y = (height - h) / 2.0;
+        let left = x + 24.0 * scale;
+        let right = x + w - 24.0 * scale;
+        let top = y + 20.0 * scale;
+        let gap = 28.0 * scale;
+        let col = ((right - left - 2.0 * gap) / 3.0).max(1.0);
+        let row_h = 21.0 * scale;
+        let second = top + 36.0 * scale + 20.0 * scale + 13.0 * row_h + 16.0 * scale;
+        let mut lines = Vec::new();
+        let line = |text: &str, mut rect: [f32; 4], style, size: f32, badge| -> Result<Line> {
+            let mut layout = engine.layout_sized(
+                &text.encode_utf16().collect::<Vec<_>>(),
+                (rect[2] - rect[0]).max(1.0),
+                (rect[3] - rect[1]).max(1.0),
+                style,
+                false,
+                Some(size * scale),
+            )?;
+            let mut text_rect = rect;
+            if badge {
+                // Measure the shaped key string before fitting its padded box.
+                layout.untrimmed(0.0)?;
+                let padding_x = 6.0 * scale;
+                let padding_y = 3.0 * scale;
+                let width = (layout.width().ceil() + 2.0 * padding_x).max(36.0 * scale);
+                rect[2] = rect[0] + width;
+                rect[3] = rect[1] + layout.height() + 2.0 * padding_y;
+                text_rect = [
+                    rect[0] + padding_x,
+                    rect[1] + padding_y,
+                    rect[2] - padding_x,
+                    rect[3] - padding_y,
+                ];
+                layout.set_box(text_rect[2] - text_rect[0], text_rect[3] - text_rect[1])?;
+                layout.center()?;
+            }
+            Ok(Line {
+                rect,
+                text_rect,
+                layout,
+                badge,
+            })
+        };
+        lines.push(line(
+            strings.pick("快捷键", "Keyboard shortcuts"),
+            [left, top, right, top + 28.0 * scale],
+            TextStyle::Strong,
+            18.0,
+            false,
+        )?);
+        for (i, group) in GROUPS.iter().enumerate() {
+            let left = left + (i % 3) as f32 * (col + gap);
+            let right = left + col;
+            let mut top = if i < 3 { top + 36.0 * scale } else { second };
+            lines.push(line(
+                strings.pick(group.title.0, group.title.1),
+                [left, top, right, top + 20.0 * scale],
+                TextStyle::Strong,
+                13.0,
+                false,
+            )?);
+            top += 20.0 * scale;
+            let mut badges = Vec::with_capacity(group.rows.len());
+            for row in group.rows {
+                badges.push(line(
+                    &row.text(bindings),
+                    [left, top, right, top + 18.0 * scale],
+                    TextStyle::Secondary,
+                    11.0,
+                    true,
+                )?);
+                top += row_h;
+            }
+            let description_x = badges
+                .iter()
+                .map(|badge| badge.rect[2])
+                .fold(left, f32::max)
+                + 8.0 * scale;
+            for (row, mut badge) in group.rows.iter().zip(badges) {
+                let offset = (description_x - 8.0 * scale - badge.rect[2]) / 2.0;
+                badge.rect[0] += offset;
+                badge.rect[2] += offset;
+                badge.text_rect[0] += offset;
+                badge.text_rect[2] += offset;
+                let top = badge.rect[1];
+                lines.push(badge);
+                lines.push(line(
+                    row.label(strings),
+                    [description_x, top, right, top + 18.0 * scale],
+                    TextStyle::Secondary,
+                    12.0,
+                    false,
+                )?);
+            }
+        }
+        let bottom = y + h - 20.0 * scale;
+        lines.push(line(
+            strings.pick("按任意键或点击关闭", "Press any key or click to close"),
+            [left, bottom - 18.0 * scale, right, bottom],
+            TextStyle::Secondary,
+            12.0,
+            false,
+        )?);
+        Ok(Self {
+            client,
+            card: [x, y, x + w, y + h],
+            lines,
+        })
+    }
+}
+
+impl Overlay {
+    pub(super) fn draw(&self, frame: &Frame<'_>, [w, h]: [f32; 2]) {
+        frame.rounded_fill_alpha([0.0, 0.0, w, h], 0.0, 0, 128.0 / 255.0);
+        let Some(layout) = &self.layout else { return };
+        frame.rounded_fill(layout.card, 12.0, theme::SURFACE);
+        frame.rounded_outline(layout.card, 12.0, 1.0, theme::BORDER);
+        for line in &layout.lines {
+            let rect = line.rect;
+            if line.badge {
+                frame.rounded_fill(rect, 8.0, theme::BUTTON);
+                frame.rounded_outline(rect, 8.0, 1.0, theme::BORDER);
+            }
+            frame.text_layout(&line.layout, line.text_rect, theme::TEXT, 1.0);
+        }
+    }
+
+    pub(super) fn painted(&mut self, diag: &SharedDiagnostics) {
+        if self.layout.is_some() {
+            if let Some(opened) = self.opened.take() {
+                record(
+                    diag,
+                    "help_painted",
+                    &[(
+                        "ms",
+                        &format!("{:.3}", opened.elapsed().as_secs_f64() * 1000.0),
+                    )],
+                );
+            }
+        }
+    }
+}
+
+impl App {
+    pub(super) fn refresh_help(&mut self) {
+        if let Some(help) = &mut self.help {
+            help.layout = None;
+        }
+    }
+
+    pub(super) fn prepare_help(&mut self) {
+        let Some(help) = &mut self.help else { return };
+        let dpi = self.g.dpi();
+        let client = [
+            self.geometry.width as f32 * 96.0 / dpi,
+            self.geometry.height as f32 * 96.0 / dpi,
+        ];
+        if help
+            .layout
+            .as_ref()
+            .is_some_and(|layout| layout.client == client)
+        {
+            return;
+        }
+        if let Some(engine) = &self.text {
+            match Layout::new(
+                engine,
+                client,
+                &hub::bindings(),
+                self.win.active().model.strings,
+            ) {
+                Ok(layout) => help.layout = Some(layout),
+                Err(err) => error(&self.diag, &format!("help layout: {err}")),
+            }
+        }
+    }
+}
+
+pub(super) fn toggle() {
+    if dismiss() {
+        return;
+    }
+    with_app(|a| a.open_help());
+    hide_pending_editors();
+}
+
+impl App {
+    pub(super) fn open_help(&mut self) {
+        if self.help.is_some() || self.strip_blocked() {
+            return;
+        }
+        // SAFETY: only queries visibility and focus on this UI thread.
+        let (editors, focus): (Vec<_>, _) = unsafe {
+            (
+                [
+                    self.edit.as_ref(),
+                    self.filter_edit.as_ref(),
+                    self.rename_edit.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|e| e.hwnd)
+                .filter(|&hwnd| IsWindowVisible(hwnd).as_bool())
+                .collect(),
+                GetFocus(),
+            )
+        };
+        self.help = Some(Box::new(Overlay {
+            layout: None,
+            editors,
+            focus,
+            editors_hidden: false,
+            opened: Some(std::time::Instant::now()),
+        }));
+        record(&self.diag, "help_open", &[]);
+        changed(self, true);
+    }
+}
+
+pub(super) fn hide_pending_editors() {
+    let editors = with_app(|a| {
+        let help = a.help.as_mut()?;
+        if std::mem::replace(&mut help.editors_hidden, true) {
+            return None;
+        }
+        Some(help.editors.clone())
+    })
+    .flatten()
+    .unwrap_or_default();
+    for hwnd in editors {
+        // SAFETY: our live EDIT; the App borrow is released before native visibility changes.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+pub(super) fn dismiss() -> bool {
+    let Some(help) = with_app(|a| {
+        let help = a.help.take()?;
+        changed(a, true);
+        Some(help)
+    })
+    .flatten() else {
+        return false;
+    };
+    for hwnd in help.editors {
+        // SAFETY: this UI thread owns these EDITs; a child may have closed between frames.
+        unsafe {
+            if IsWindow(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNA);
+                if hwnd == help.focus {
+                    edit::focus(hwnd, false);
+                }
+            }
+        }
+    }
+    true
+}
+
+pub(super) fn dismiss_message(msg: &MSG) -> bool {
+    match msg.message {
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP
+        | WM_NCLBUTTONUP | WM_NCRBUTTONUP | WM_NCMBUTTONUP => dismiss(),
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN
+        | WM_NCMBUTTONDOWN => with_app(|a| a.help.is_some()).unwrap_or(false),
+        _ => false,
+    }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn log_state(a: &App) {
+    let bindings = hub::bindings();
+    let rows: Vec<_> = a
+        .help
+        .as_ref()
+        .into_iter()
+        .flat_map(|_| GROUPS.iter())
+        .flat_map(|group| {
+            group.rows.iter().map(|row| {
+                let label = match *row {
+                    Cmd(id) | Pair(id, _, _, _) => id,
+                    Fixed(id, _, _) => id,
+                };
+                (label, row.text(&bindings))
+            })
+        })
+        .collect();
+    let mut fields = vec![("open", if a.help.is_some() { "true" } else { "false" })];
+    fields.extend(rows.iter().map(|(id, keys)| (*id, keys.as_str())));
+    record(&a.diag, "help_state", &fields);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::strings::{EN, ZH};
+
+    #[test]
+    fn help_labels_lead_and_badges_fit_center_with_aligned_descriptions() {
+        let engine = TextEngine::new().unwrap();
+        for strings in [&ZH, &EN] {
+            for dpi in [96.0, 144.0] {
+                let client = [1280.0 * dpi / 96.0, 900.0 * dpi / 96.0].map(|px| px * 96.0 / dpi);
+                let layout = Layout::new(&engine, client, &Bindings::default(), strings).unwrap();
+                let mut index = 1;
+                assert!(layout.lines[0].layout.bounds()[0].abs() < 0.01);
+                for group in GROUPS {
+                    let group_left = layout.lines[index].rect[0];
+                    assert!(layout.lines[index].layout.bounds()[0].abs() < 0.01);
+                    index += 1;
+                    let mut description_x = None;
+                    let mut widest = 0.0_f32;
+                    for row in group.rows {
+                        let badge = &layout.lines[index];
+                        let description = &layout.lines[index + 1];
+                        let width = badge.rect[2] - badge.rect[0];
+                        widest = widest.max(width);
+                        assert!(
+                            (width - (badge.layout.width().ceil() + 12.0).max(36.0)).abs() < 0.01
+                        );
+                        let expected = description_x.get_or_insert(description.rect[0]);
+                        assert!((description.rect[0] - *expected).abs() < 0.01);
+                        assert!(description.layout.bounds()[0].abs() < 0.01);
+                        let glyphs = badge.layout.selection_rects(
+                            0,
+                            row.text(&Bindings::default()).encode_utf16().count(),
+                        );
+                        let left = glyphs.iter().map(|r| r[0]).fold(f32::INFINITY, f32::min);
+                        let right = glyphs.iter().map(|r| r[2]).fold(0.0_f32, f32::max);
+                        assert!((left + right - badge.layout.max_width()).abs() < 0.1);
+                        index += 2;
+                    }
+                    assert!((description_x.unwrap() - group_left - widest - 8.0).abs() < 0.01);
+                }
+                assert!(layout.lines.last().unwrap().layout.bounds()[0].abs() < 0.01);
+            }
+        }
+    }
+}

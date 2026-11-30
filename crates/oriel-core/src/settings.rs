@@ -104,6 +104,61 @@ pub struct SettingsStore {
     path: PathBuf,
 }
 
+pub const KEY_BINDINGS_JSON: &str = "KeyBindingsJson";
+
+pub mod key_bindings_json {
+    use serde_json::Value;
+    use std::io;
+
+    pub fn decode(json: &str) -> io::Result<Vec<(String, Vec<String>)>> {
+        if json.is_empty() {
+            return Ok(Vec::new());
+        }
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid shortcut overrides");
+        let doc: Value = serde_json::from_str(json)?;
+        if doc.get("version").and_then(Value::as_u64) != Some(1) {
+            return Err(invalid());
+        }
+        doc.get("overrides")
+            .and_then(Value::as_array)
+            .ok_or_else(invalid)?
+            .iter()
+            .map(|row| {
+                let id = row
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let keys = match row.get("keys") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::Array(keys)) => keys
+                        .iter()
+                        .map(|key| key.as_str().map(str::to_owned).ok_or_else(invalid))
+                        .collect::<io::Result<_>>()?,
+                    _ => return Err(invalid()),
+                };
+                Ok((id.into(), keys))
+            })
+            .collect()
+    }
+
+    pub fn encode(overrides: &[(&str, Vec<String>)]) -> String {
+        if overrides.is_empty() {
+            return String::new();
+        }
+        let rows: Vec<_> = overrides
+            .iter()
+            .map(|(id, keys)| {
+                format!(
+                    "{{\"command\":{},\"keys\":{}}}",
+                    Value::from(*id),
+                    Value::from(keys.clone()),
+                )
+            })
+            .collect();
+        format!("{{\"version\":1,\"overrides\":[{}]}}", rows.join(","))
+    }
+}
+
 pub const RECENT_FOLDERS: &str = "RecentFoldersJson";
 
 #[derive(Default)]
@@ -243,6 +298,37 @@ impl SettingsStore {
         let mut s = shared.clone();
         s.base = s.values.clone();
         s
+    }
+
+    /// Read just the loaded shortcut value, without cloning window/session settings.
+    pub fn key_bindings_json(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .string_value(KEY_BINDINGS_JSON)
+            .map(str::to_owned)
+    }
+
+    /// Publish a shortcut preference against the process-wide settings atomically.
+    /// The caller schedules persistence off the UI thread.
+    pub fn edit_shortcut_preference<R>(&self, edit: impl FnOnce(&mut Settings) -> R) -> R {
+        edit(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Persist just the shortcut overrides. The store changes only on a successful write.
+    pub fn save_key_bindings_json(&self, json: &str) -> io::Result<()> {
+        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !shared.can_save() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "settings save disabled after failed load",
+            ));
+        }
+        let mut snapshot = shared.clone();
+        snapshot.set_string(KEY_BINDINGS_JSON, json);
+        snapshot.save(&self.path)?;
+        *shared = snapshot;
+        Ok(())
     }
     pub fn path(&self) -> &Path {
         &self.path

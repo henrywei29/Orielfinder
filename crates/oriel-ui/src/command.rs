@@ -1,6 +1,40 @@
 //! Chords contain virtual keys, independent of Win32; focused scope wins.
 use crate::tree::ElementId;
-use std::{collections::HashMap, fmt, str::FromStr};
+use std::collections::HashMap;
+
+mod bindings;
+mod chord;
+mod recorder;
+mod registry;
+#[cfg(test)]
+mod tests;
+
+pub use bindings::{protected_in_edit, Bindings, ShortcutIndex};
+pub use chord::KeyChord;
+pub use recorder::{check_conflict, BindingEditor, Conflict, RecordOutcome, Recorder};
+pub use registry::{entry, Category, CommandEntry, PALETTE_DEFAULT_KEY, REGISTRY};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingAction {
+    Toggle(&'static str, bool),
+    Density(&'static str),
+}
+
+impl SettingAction {
+    pub fn apply(self, settings: &mut oriel_core::settings::Settings) -> Option<bool> {
+        match self {
+            Self::Toggle(key, default) => {
+                let value = !settings.bool_value(key).unwrap_or(default);
+                settings.set_bool(key, value);
+                Some(value)
+            }
+            Self::Density(value) => {
+                settings.set_string(oriel_core::view_mode::KEY_DENSITY, value);
+                None
+            }
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     FocusPath,
@@ -57,6 +91,21 @@ pub enum Command {
     PaneSortMenu,
     PaneViewMenu,
     ClosePane,
+    SelectAll,
+    EqualizeColumns,
+    AutoFitColumns,
+    NewTab,
+    CloseTab,
+    CycleTab(bool),
+    OpenSelectedTabs,
+    NewWindow,
+    SaveWorkspace,
+    OpenWorkspace,
+    ToggleHelp,
+    QuickLook,
+    Setting(SettingAction),
+    Unavailable,
+    NoAction,
 }
 impl Command {
     /// Commands an EDIT (address bar, filter, rename) handles itself when it has
@@ -73,103 +122,14 @@ impl Command {
                 | Self::DeletePermanent
                 | Self::Undo
                 | Self::Redo
+                | Self::Rename
+                | Self::Duplicate
+                | Self::NewFolder
+                | Self::SelectAll
+                | Self::OpenSelectedTabs
                 | Self::SelectNone
                 | Self::InvertSelection
         )
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct KeyChord {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub vk: u16,
-}
-impl FromStr for KeyChord {
-    type Err = String;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let mut chord = Self {
-            ctrl: false,
-            alt: false,
-            shift: false,
-            vk: 0,
-        };
-        let mut parts = s.split('+').peekable();
-        while let Some(part) = parts.next() {
-            if parts.peek().is_some() {
-                let flag = match part {
-                    "Ctrl" => &mut chord.ctrl,
-                    "Alt" => &mut chord.alt,
-                    "Shift" => &mut chord.shift,
-                    _ => return Err(format!("Invalid modifier: {part}")),
-                };
-                if *flag {
-                    return Err(format!("Duplicate modifier: {part}"));
-                }
-                *flag = true;
-            } else {
-                chord.vk = match part {
-                    "Backspace" => 8,
-                    "Tab" => 9,
-                    "Enter" => 13,
-                    "Esc" => 27,
-                    "Space" => 32,
-                    "Delete" => 46,
-                    "Left" => 37,
-                    "Up" => 38,
-                    "Right" => 39,
-                    "Down" => 40,
-                    p if p.len() == 1
-                        && p.as_bytes()
-                            .first()
-                            .is_some_and(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) =>
-                    {
-                        u16::from(p.as_bytes().first().copied().unwrap_or(0))
-                    }
-                    p if p.starts_with('F') => p
-                        .get(1..)
-                        .and_then(|v| v.parse::<u16>().ok())
-                        .filter(|v| (1..=24).contains(v))
-                        .map(|v| 111 + v)
-                        .ok_or_else(|| format!("Invalid key: {p}"))?,
-                    _ => return Err(format!("Invalid key: {part}")),
-                };
-            }
-        }
-        if chord.vk == 0 {
-            return Err("Missing key".into());
-        }
-        Ok(chord)
-    }
-}
-impl fmt::Display for KeyChord {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (on, name) in [
-            (self.ctrl, "Ctrl+"),
-            (self.alt, "Alt+"),
-            (self.shift, "Shift+"),
-        ] {
-            if on {
-                f.write_str(name)?;
-            }
-        }
-        match self.vk {
-            8 => f.write_str("Backspace"),
-            9 => f.write_str("Tab"),
-            13 => f.write_str("Enter"),
-            27 => f.write_str("Esc"),
-            32 => f.write_str("Space"),
-            46 => f.write_str("Delete"),
-            37 => f.write_str("Left"),
-            38 => f.write_str("Up"),
-            39 => f.write_str("Right"),
-            40 => f.write_str("Down"),
-            112..=135 => write!(f, "F{}", self.vk - 111),
-            48..=57 | 65..=90 => {
-                write!(f, "{}", char::from_u32(u32::from(self.vk)).unwrap_or('?'))
-            }
-            _ => write!(f, "VK{}", self.vk),
-        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -79,12 +79,13 @@ impl App {
                     }
                 }
             }
-            "home" | "bin" | "toggle" | "log" | "drive" | "mid" => {
+            "home" | "bin" | "toggle" | "help" | "log" | "drive" | "mid" => {
                 let hit = match verb {
                     "home" => Some(SideHit::Home),
                     "bin" => Some(SideHit::Bin),
                     "toggle" => Some(SideHit::GroupToggle),
                     "log" => Some(SideHit::Log),
+                    "help" => Some(SideHit::Help),
                     _ => self.test_drive(arg),
                 };
                 if let Some(hit) = hit.filter(|&hit| self.sidebar_layout().rect(hit).is_some()) {

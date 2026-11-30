@@ -29,6 +29,7 @@ mod filter;
 mod forwarding;
 mod fullscreen;
 mod gpu_start;
+mod help;
 #[cfg(not(feature = "release"))]
 mod hold_bench;
 mod host;
@@ -48,6 +49,8 @@ pub(crate) mod registry;
 mod rename;
 mod render;
 mod session;
+mod shortcuts;
+pub use shortcuts::execute_command;
 mod sidebar;
 mod split;
 mod startup;
@@ -148,6 +151,8 @@ struct App {
     diag: SharedDiagnostics,
     geometry: CaptionGeometry,
     ui: Demo,
+    shortcuts: Option<(Arc<crate::command::Bindings>, crate::command::ShortcutIndex)>,
+    help: Option<Box<help::Overlay>>,
     /// Services, pane arena and tabs (M5.1).
     win: WindowState,
     tabs: tabs::Controller,
@@ -557,6 +562,15 @@ unsafe extern "system" fn dispatch_window_message(
             });
         }
     }
+    match msg {
+        WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP if help::dismiss() => return LRESULT(0),
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
+            if with_app(|a| a.help.is_some()).unwrap_or(false) =>
+        {
+            return LRESULT(0)
+        }
+        _ => {}
+    }
     if !tool::TOOL_THREAD.get() {
         if let Some(result) = sidebar::message(hwnd, msg, wp, lp) {
             return result;
@@ -752,11 +766,20 @@ unsafe extern "system" fn dispatch_window_message(
             });
         }
         WM_ERASEBKGND => return LRESULT(1),
+        shortcuts::WM_BINDINGS_CHANGED => {
+            with_app(|a| {
+                a.rebuild_shortcut_index();
+                a.refresh_help();
+                changed(a, true);
+            });
+            return LRESULT(0);
+        }
         WM_CREATE_EDIT => {
             if with_app(|a| a.tool.is_some()).unwrap_or(false) {
                 return LRESULT(0);
             }
             create_edit();
+            hub::preload_bindings();
             // After the first frame: another program's clipboard write clears our
             // cut state (`WM_CLIPBOARDUPDATE`, M4.3). Removed with the window.
             // SAFETY: own live window on its UI thread.
@@ -891,6 +914,8 @@ unsafe extern "system" fn dispatch_window_message(
                 return LRESULT(0);
             }
             with_app(|a| a.with_pane(|p, ctx| p.test_ops_tick(ctx)));
+            shortcuts::run_pending_test(hwnd);
+            help::hide_pending_editors();
             workspaces::run_pending_test(hwnd);
             command_bar::run_pending_test(hwnd);
             multi::run_pending_test(hwnd);
@@ -1147,21 +1172,6 @@ unsafe extern "system" fn dispatch_window_message(
         WM_RETENTION => {
             with_app(|a| a.poll_retention());
             return LRESULT(0);
-        }
-        #[cfg(not(feature = "release"))]
-        WM_KEYDOWN if wp.0 == VK_F9.0 as usize => {
-            // SAFETY: read keyboard modifier state only, never the real cursor.
-            if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 {
-                with_app(|a| {
-                    if a.g.is_gpu() {
-                        a.inject_loss = true;
-                        a.dirty = true;
-                        invalidate(hwnd);
-                        record(&a.diag, "inject_device_removed", &[]);
-                    }
-                });
-                return LRESULT(0);
-            }
         }
         WM_KEYDOWN | WM_SYSKEYDOWN if handle_key(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_TIMER if wp.0 == TIMER_EXIT => {

@@ -173,18 +173,19 @@ impl App {
         hwnd: HWND,
         chord: KeyChord,
         repeat: bool,
+        bound: bool,
     ) -> bool {
-        if self.tool.is_some() || chord.ctrl || chord.alt || chord.shift {
+        if self.tool.is_some() {
             return false;
         }
-        if chord.vk == VK_ESCAPE.0 {
+        if !bound && chord.bare(VK_ESCAPE.0) {
             if let Some(window) = &mut self.win.quick_look {
                 window.request_close();
                 return true;
             }
             return self.quick_look_requested.take().is_some();
         }
-        if chord.vk != VK_SPACE.0
+        if !bound
             || hwnd != self.hwnd
             || self.ui.input.focused != Some(self.ui.content)
             || !self.settings.bool_value("EnableQuickLook").unwrap_or(true)

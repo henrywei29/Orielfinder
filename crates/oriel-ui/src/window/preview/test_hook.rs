@@ -288,7 +288,8 @@ impl App {
             "key" if self.win.active().preview.rect.is_some() => {
                 if let Some(chord) = preview_test_key(arg) {
                     self.focus_preview_for_hook(id);
-                    let handled = self.preview_key(chord);
+                    let entry = self.resolve_shortcut(chord, 0);
+                    let handled = self.preview_key(chord, entry.map(|entry| &entry.command));
                     record(
                         &self.diag,
                         "preview_key",

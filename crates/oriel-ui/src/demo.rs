@@ -323,62 +323,6 @@ impl Demo {
             },
         ];
         let mut keymap = Keymap::default();
-        for (key, command) in [
-            ("Ctrl+L", Command::FocusPath),
-            ("Alt+D", Command::FocusPath),
-            ("F4", Command::FocusPath),
-            ("Alt+Left", Command::Back),
-            ("Alt+Right", Command::Forward),
-            ("F5", Command::Refresh),
-            ("F11", Command::ToggleFullscreen),
-            ("F2", Command::Rename),
-            ("Ctrl+Z", Command::Undo),
-            ("Ctrl+Y", Command::Redo),
-            ("Ctrl+C", Command::Copy),
-            ("Ctrl+X", Command::Cut),
-            ("Ctrl+V", Command::Paste),
-            ("Ctrl+Shift+V", Command::PasteShortcut),
-            ("Ctrl+Shift+C", Command::CopyPath),
-            ("Delete", Command::Delete),
-            ("Shift+Delete", Command::DeletePermanent),
-            ("Ctrl+Shift+N", Command::NewFolder),
-            ("Ctrl+Shift+E", Command::ToggleSplit),
-            ("Ctrl+D", Command::Duplicate),
-            ("Ctrl+Shift+A", Command::SelectNone),
-            ("Ctrl+I", Command::InvertSelection),
-            ("Alt+Enter", Command::Properties),
-            ("Tab", Command::Tab(false)),
-            ("Shift+Tab", Command::Tab(true)),
-            ("F6", Command::CycleRegion(false)),
-            ("Shift+F6", Command::CycleRegion(true)),
-            ("Ctrl+H", Command::ToggleHidden),
-            ("Ctrl+Shift+H", Command::ToggleExtensions),
-            ("Ctrl+Shift+F", Command::ToggleFilterBar),
-            ("Ctrl+1", Command::SwitchView(1)),
-            ("Ctrl+2", Command::SwitchView(2)),
-            ("Ctrl+3", Command::SwitchView(3)),
-            ("Ctrl+4", Command::SwitchView(4)),
-            ("Alt+Down", Command::ViewMenu),
-            ("Alt+Shift+N", Command::NewMenu),
-            ("Alt+Shift+S", Command::SortMenu),
-        ] {
-            if let Ok(chord) = key.parse() {
-                keymap.bind(Scope::Global, chord, command);
-            }
-        }
-        // Ctrl+` (VK_OEM_3) / Ctrl+' (VK_OEM_7): open in terminal (09 shortcut table).
-        for vk in [0xC0, 0xDE] {
-            keymap.bind(
-                Scope::Global,
-                KeyChord {
-                    ctrl: true,
-                    alt: false,
-                    shift: false,
-                    vk,
-                },
-                Command::OpenTerminal,
-            );
-        }
         for bank in [single].into_iter().chain(classic) {
             bind_bank(&mut keymap, bank);
         }
@@ -826,9 +770,6 @@ fn bind_bank(keymap: &mut Keymap, bank: Bank) {
     };
     bind(bank.path, "Esc", Command::FocusContent);
     bind(bank.path, "Enter", Command::SubmitPath);
-    for id in [bank.content, bank.path].into_iter().chain(bank.nav()) {
-        bind(id, "Ctrl+Shift+P", Command::TogglePreview);
-    }
     let mut button = |id, command: Command| {
         bind(id, "Enter", command.clone());
         bind(id, "Space", command);
@@ -849,9 +790,6 @@ fn bind_bank(keymap: &mut Keymap, bank: Bank) {
     }
     if let Some(h) = bank.header {
         button(h.preview, Command::TogglePreview);
-        for id in [h.copy, h.sort, h.view, h.preview] {
-            bind(id, "Ctrl+Shift+P", Command::TogglePreview);
-        }
     }
 }
 
@@ -952,10 +890,7 @@ mod tests {
             ui.command("Esc".parse().unwrap()),
             Some(Command::FocusContent)
         );
-        assert_eq!(
-            ui.command("Ctrl+Shift+E".parse().unwrap()),
-            Some(Command::ToggleSplit)
-        );
+        assert_eq!(ui.command("Ctrl+Shift+E".parse().unwrap()), None);
         ui.input
             .focus(&ui.tree, Some(right.header.unwrap().sort), true);
         assert_eq!(

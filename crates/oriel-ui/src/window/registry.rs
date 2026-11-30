@@ -241,6 +241,14 @@ impl<T> Registry<T> {
             .map(|e| e.hwnd)
             .collect()
     }
+    pub(super) fn shortcut_windows(&self) -> Vec<isize> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.hwnd != 0 && !entry.closing)
+            .map(|entry| entry.hwnd)
+            .collect()
+    }
+
     /// Dispatch targets, most recently activated first (open main windows).
     pub fn targets(&self) -> Vec<Entry> {
         let mut open: Vec<_> = self

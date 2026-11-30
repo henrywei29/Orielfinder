@@ -69,6 +69,9 @@ struct Hub {
     reg: Mutex<Registry<Delivery>>,
     empty: Condvar,
     inboxes: Mutex<HashMap<WindowNo, VecDeque<Delivery>>>,
+    bindings: Mutex<Option<Arc<crate::command::Bindings>>>,
+    bindings_save: Mutex<()>,
+    recording_shortcut: std::sync::atomic::AtomicBool,
     probe: Mutex<Option<mpsc::Sender<(Instant, Request)>>>,
     hwnd: AtomicIsize,
     tray_init: Mutex<Option<isize>>,
@@ -116,6 +119,9 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             reg: Mutex::new(Registry::default()),
             empty: Condvar::new(),
             inboxes: Mutex::new(HashMap::new()),
+            bindings: Mutex::new(None),
+            bindings_save: Mutex::new(()),
+            recording_shortcut: false.into(),
             probe: Mutex::new(None),
             hwnd: AtomicIsize::new(0),
             tray_init: Mutex::new(None),
@@ -132,6 +138,85 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
         .spawn(move || hub_thread(owner))
         .map(|_| ())
         .inspect_err(|_| tray_hub_unavailable())
+}
+
+/// The process-wide bindings, loaded lazily from the in-memory M5 store.
+pub fn bindings() -> Arc<crate::command::Bindings> {
+    let Some(h) = HUB.get() else {
+        return Arc::default();
+    };
+    let mut current = lock(&h.bindings);
+    if let Some(bindings) = &*current {
+        return bindings.clone();
+    }
+    let json = h.shared.store.key_bindings_json().unwrap_or_default();
+    let parsed = crate::command::Bindings::from_json(&json);
+    let cleared = parsed.is_err();
+    let bindings = parsed.unwrap_or_default();
+    let bindings = Arc::new(bindings);
+    *current = Some(bindings.clone());
+    if cleared {
+        let expected = bindings.clone();
+        if let Err(err) = std::thread::Builder::new()
+            .name("oriel-shortcut-settings".into())
+            .spawn(move || {
+                let _save = lock(&h.bindings_save);
+                let still_current = lock(&h.bindings)
+                    .as_ref()
+                    .is_some_and(|live| Arc::ptr_eq(live, &expected));
+                if still_current {
+                    if let Err(err) = h.shared.store.save_key_bindings_json("") {
+                        hub_event("shortcut_settings_error", &[("error", &err.to_string())]);
+                    }
+                }
+            })
+        {
+            hub_event("shortcut_settings_error", &[("error", &err.to_string())]);
+        }
+    }
+    bindings
+}
+
+pub(super) fn preload_bindings() {
+    if HUB.get().is_some_and(|h| {
+        h.shared
+            .store
+            .key_bindings_json()
+            .is_some_and(|json| !json.is_empty())
+    }) {
+        bindings();
+    }
+}
+
+/// Save a binding edit through the M5 store, then notify each UI thread.
+/// Call from a worker because the settings save can perform disk I/O.
+pub fn apply_and_save(bindings: &crate::command::Bindings) -> io::Result<()> {
+    let h = HUB
+        .get()
+        .ok_or_else(|| io::Error::other("hub is not running"))?;
+    let json = bindings.to_json();
+    let bindings = Arc::new(crate::command::Bindings::from_json(&json)?);
+    {
+        let _save = lock(&h.bindings_save);
+        h.shared.store.save_key_bindings_json(&json)?;
+        *lock(&h.bindings) = Some(bindings);
+    }
+    let windows = lock(&h.reg).shortcut_windows();
+    for hwnd in windows {
+        let _ = platform::post(HWND(hwnd as _), super::shortcuts::WM_BINDINGS_CHANGED);
+    }
+    Ok(())
+}
+
+pub fn set_recording_shortcut(recording: bool) {
+    if let Some(h) = HUB.get() {
+        h.recording_shortcut.store(recording, Ordering::Release);
+    }
+}
+
+pub fn recording_shortcut() -> bool {
+    HUB.get()
+        .is_some_and(|h| h.recording_shortcut.load(Ordering::Acquire))
 }
 
 pub fn shared() -> Option<Shared> {

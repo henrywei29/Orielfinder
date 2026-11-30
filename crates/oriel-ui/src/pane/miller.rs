@@ -287,6 +287,26 @@ impl Pane<'_> {
         }
     }
 
+    pub(crate) fn width_shortcut(&mut self, ctx: &mut PaneContext<'_>, equalize: bool) {
+        if !self.in_miller() {
+            return;
+        }
+        let view = &mut self.s.views.miller;
+        let strings = self.s.model.strings;
+        let message = if equalize {
+            view.equalize(&self.s.model);
+            strings.columns_equalized()
+        } else {
+            if let Some(text) = ctx.text.as_ref() {
+                if let Err(e) = view.fit_each(&self.s.model, text) {
+                    error(ctx.diag, &format!("Miller column autofit: {e}"));
+                }
+            }
+            strings.columns_autofit()
+        };
+        self.toast(ctx, message, super::toast::ToastKind::Success, None);
+        ctx.changed(true);
+    }
     pub(super) fn miller_key(&mut self, ctx: &mut PaneContext<'_>, chord: KeyChord) -> bool {
         let view = &mut self.s.views.miller;
         let index = view.active_index();
@@ -308,26 +328,6 @@ impl Pane<'_> {
                         self.miller_activate_row(ctx, id, true);
                     }
                 }
-            }
-            0xbb | 0x6b if chord.ctrl && chord.shift => {
-                view.equalize(&self.s.model);
-                let text = self.s.model.strings.columns_equalized();
-                self.toast(ctx, text, super::toast::ToastKind::Success, None);
-            }
-            0xbd | 0x6d if chord.ctrl && chord.shift => {
-                if let Some(text) = ctx.text.as_ref() {
-                    if let Err(e) = view.fit_each(&self.s.model, text) {
-                        error(ctx.diag, &format!("Miller column autofit: {e}"));
-                    }
-                }
-                let text = self.s.model.strings.columns_autofit();
-                self.toast(ctx, text, super::toast::ToastKind::Success, None);
-            }
-            0x41 if chord.ctrl && !chord.shift => {
-                let m = view.active_model_mut(&mut self.s.model);
-                m.selection.select_all(&m.indices);
-                self.cancel_miller_open(ctx);
-                self.cancel_miller_load(ctx, None);
             }
             0x20 if chord.ctrl => {
                 let m = view.active_model_mut(&mut self.s.model);

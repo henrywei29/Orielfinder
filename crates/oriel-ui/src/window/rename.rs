@@ -319,7 +319,10 @@ unsafe extern "system" fn subclass(
     _id: usize,
     data: usize,
 ) -> LRESULT {
-    if tab_strip::edit_key(hwnd, msg, wp) {
+    if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN)
+        && !(matches!(wp.0, 13 | 27) && edit::composing(hwnd))
+        && handle_key(hwnd, msg, wp, lp)
+    {
         return LRESULT(0);
     }
     let post = |key| {
@@ -334,6 +337,7 @@ unsafe extern "system" fn subclass(
         }
     };
     match msg {
+        WM_CHAR | WM_SYSCHAR if suppress_translated_char(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_KEYDOWN if !edit::composing(hwnd) => {
             // SAFETY: read this thread's modifier state only.
             if wp.0 == 0x41 && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 {

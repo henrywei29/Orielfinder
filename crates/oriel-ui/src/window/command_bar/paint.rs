@@ -127,26 +127,41 @@ impl Glyphs {
 
 fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
     let (text, shortcut) = match hit {
-        BarHit::DirectMiller => (strings.cmd(&Cmd::View(ViewMode::MillerColumns)), "Ctrl+1"),
-        BarHit::DirectDetails => (strings.cmd(&Cmd::View(ViewMode::Details)), "Ctrl+2"),
-        BarHit::DirectList => (strings.cmd(&Cmd::View(ViewMode::List)), "Ctrl+3"),
-        BarHit::DirectIcons => (if strings.zh() { "图标" } else { "Icons" }.into(), "Ctrl+4"),
-        BarHit::ViewDropdown => (strings.sub(SubKind::View), "Alt+Down"),
-        BarHit::NewDropdown => (strings.sub(SubKind::New), "Alt+Shift+N"),
-        BarHit::SortDropdown => (strings.sub(SubKind::Sort), "Alt+Shift+S"),
-        BarHit::Preview => (strings.preview_toggle().into(), "Ctrl+Shift+P"),
+        BarHit::DirectMiller => (
+            strings.cmd(&Cmd::View(ViewMode::MillerColumns)),
+            "span.view.miller",
+        ),
+        BarHit::DirectDetails => (
+            strings.cmd(&Cmd::View(ViewMode::Details)),
+            "span.view.details",
+        ),
+        BarHit::DirectList => (strings.cmd(&Cmd::View(ViewMode::List)), "span.view.list"),
+        BarHit::DirectIcons => (
+            if strings.zh() { "图标" } else { "Icons" }.into(),
+            "span.view.icon",
+        ),
+        BarHit::ViewDropdown => (strings.sub(SubKind::View), "span.view.menu"),
+        BarHit::NewDropdown => (strings.sub(SubKind::New), "span.edit.newMenu"),
+        BarHit::SortDropdown => (strings.sub(SubKind::Sort), "span.view.sortMenu"),
+        BarHit::Preview => (strings.preview_toggle().into(), "span.view.preview"),
         BarHit::AddPane => (strings.add_pane().into(), ""),
         BarHit::Arrangement => (strings.arrangement_tooltip().into(), ""),
-        BarHit::NewFolder => (strings.cmd(&Cmd::NewFolder), "Ctrl+Shift+N"),
-        BarHit::Cut => (strings.cmd(&Cmd::Cut), "Ctrl+X"),
-        BarHit::Copy => (strings.cmd(&Cmd::Copy), "Ctrl+C"),
-        BarHit::Paste => (strings.cmd(&Cmd::Paste), "Ctrl+V"),
-        BarHit::Rename => (strings.cmd(&Cmd::Rename), "F2"),
-        BarHit::Delete => (strings.cmd(&Cmd::Delete), "Delete"),
-        BarHit::BinRestore => (strings.cmd(&Cmd::Bin(BinAction::Restore)), "Ctrl+Z"),
-        BarHit::BinDeletePermanent => (strings.cmd(&Cmd::Bin(BinAction::Delete)), "Delete"),
+        BarHit::NewFolder => (strings.cmd(&Cmd::NewFolder), "span.edit.newFolder"),
+        BarHit::Cut => (strings.cmd(&Cmd::Cut), "span.edit.cut"),
+        BarHit::Copy => (strings.cmd(&Cmd::Copy), "span.edit.copy"),
+        BarHit::Paste => (strings.cmd(&Cmd::Paste), "span.edit.paste"),
+        BarHit::Rename => (strings.cmd(&Cmd::Rename), "span.edit.rename"),
+        BarHit::Delete => (strings.cmd(&Cmd::Delete), "span.edit.delete"),
+        BarHit::BinRestore => (strings.cmd(&Cmd::Bin(BinAction::Restore)), "span.edit.undo"),
+        BarHit::BinDeletePermanent => (
+            strings.cmd(&Cmd::Bin(BinAction::Delete)),
+            "span.edit.delete",
+        ),
         BarHit::BinEmpty => (strings.cmd(&Cmd::Bin(BinAction::Empty)), ""),
-        BarHit::BinRefresh => (strings.cmd(&Cmd::Bin(BinAction::Refresh)), "F5"),
+        BarHit::BinRefresh => (
+            strings.cmd(&Cmd::Bin(BinAction::Refresh)),
+            "span.view.refresh",
+        ),
         // The correct key (fixes 05 #1: legacy showed Ctrl+Shift+S).
         BarHit::Split => (
             if strings.zh() {
@@ -155,14 +170,12 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
                 "Split view"
             }
             .into(),
-            "Ctrl+Shift+E",
+            "span.view.splitView",
         ),
     };
-    if shortcut.is_empty() {
-        text
-    } else {
-        format!("{text} ({shortcut})")
-    }
+    super::super::hub::bindings()
+        .first_text(shortcut)
+        .map_or_else(|| text.clone(), |key| format!("{text} ({key})"))
 }
 
 impl App {

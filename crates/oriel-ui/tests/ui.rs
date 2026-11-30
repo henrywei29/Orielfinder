@@ -1,5 +1,5 @@
 use oriel_ui::{
-    command::{Command, KeyChord, Keymap, Scope},
+    command::{Bindings, Command, KeyChord, Keymap, Scope, ShortcutIndex},
     geometry::Rect,
     input::{focus_order, hit_test, CharSuppression, Input},
     layout::{layout, Axis, Layout, Size},
@@ -190,7 +190,7 @@ fn chords_round_trip_and_reject_invalid_strings() {
         "Tab",
         "Enter",
         "Space",
-        "Esc",
+        "Escape",
     ] {
         let chord: KeyChord = text.parse().unwrap();
         assert_eq!(chord.to_string(), text);
@@ -272,9 +272,12 @@ fn demo_regions_commands_and_keyboard_cues() {
     );
     assert_eq!(demo.input.focused, Some(demo.content));
     assert!(!demo.input.keyboard_cues);
+    let shortcuts = ShortcutIndex::new(&Bindings::default(), |_, _, _| {});
     assert_eq!(
-        demo.command("Ctrl+L".parse().unwrap()),
-        Some(Command::FocusPath)
+        shortcuts
+            .resolve("Ctrl+L".parse().unwrap(), 0)
+            .map(|entry| &entry.command),
+        Some(&Command::FocusPath)
     );
     demo.execute_focus(&Command::FocusPath);
     assert_eq!(demo.input.focused, Some(demo.path));

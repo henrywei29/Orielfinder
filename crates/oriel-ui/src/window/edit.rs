@@ -160,6 +160,18 @@ impl Drop for EditHost {
         }
     }
 }
+pub(super) fn insert_question_mark(hwnd: HWND) {
+    // SAFETY: the focused EDIT is owned by this UI thread and no App borrow is held.
+    unsafe {
+        SendMessageW(
+            hwnd,
+            windows::Win32::UI::Controls::EM_REPLACESEL,
+            WPARAM(1),
+            LPARAM(w!("?").as_ptr() as isize),
+        );
+    }
+}
+
 pub(super) fn focus(hwnd: HWND, select_all: bool) {
     // SAFETY: caller copied a live UI-owned HWND, releasing APP first.
     unsafe {
