@@ -1318,3 +1318,202 @@ M5.10 子会话完成 M5 验收：check 761/1 x2，与 84f7fe0 配对的性能�
 ### Next Steps
 
 - 用户检查后提交 M6.9，然后 M6.10 总验收
+
+
+## Session 40: M6.10 M6 总验收完成（待用户手动检查）
+<!-- trellis-session: v=2 fp=1af5c4fd027776f5 -->
+
+**Date**: 2026-11-27
+**Task**: M6.10 M6 总验收完成（待用户手动检查）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+子会话 M6.10（只测不改）：check.ps1 两遍 905 绿；与 f48051e 配对，除冷启动 149.3 ms（基线 139.0，压线，+10 ms 全在 main 之前：新静态导入 comdlg32/bcrypt/WinRT + exe 大 1.4 MB，PR-40）外全部达标，已知 PR-3 / PR-19 未变，PR-21 未复现；72 次退出全为 0、≤176 ms。清单 08：33✅/5◐/2⏭。暂存脚本已备好未运行。新增 PR-40..45。主区建议 M6.10b：延迟加载 comdlg32/bcrypt（实测 -4 ms）并写启动规则。
+
+### Main Changes
+
+- .trellis/tasks/11-23-m6-preview/{m6.10-notes,m6-checklist}.md, prd/handoff, post-release task
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 子会话 check.ps1 x2 905/0/6，0 警告
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户决定 M6.10b；用户手动检查 D:/codex/m6-manual610；运行暂存脚本；M6 收尾
+
+
+## Session 41: [Antigravity + Codex] 批次 F 提交与诊断批（PR-7/39/42/45）实现验证
+<!-- trellis-session: v=2 fp=973e4f22373372de -->
+
+**Date**: 2026-11-30
+**Task**: [Antigravity + Codex] 批次 F 提交与诊断批（PR-7/39/42/45）实现验证
+**Branch**: `rewrite/v2`
+
+### Summary
+
+排查确认沙箱下 0xC0000008 来自第三方输入法 wetype_tip_core.dll 对已关闭句柄调用 CancelIo 触发外层沙箱 StrictHandleCheck=0x3，非应用问题；全量 check 通过后提交批次 F（3adc2e1）。随后委派 Codex 完成诊断批 PR-7/39/42/45，完成全量 check 与进程内实测：PR-7 Quick Look 视频帧统计恢复正常，PR-39 测试抖动消除，PR-45 滚动基准支持并发 hook，PR-42（及 PR-22）进程内实测确认首卡绘制仅 0.14–0.23 ms、Office 广播仅 2–17 us、1200 帧并发冷启动 Word 滚动最大帧 4.92 ms（满足 ≤16 ms 预算）。
+
+### Main Changes
+
+- 提交批次 F 源码（3adc2e1）：PR-20 Office 占用分应用提示+重试、PR-23 次要热实例 20s 提前空闲退出
+- 诊断批（未提交，17 个源码/测试文件）：PR-7 Quick Look 视频帧与窗口 CPU 统计、PR-39 改名夹具独占目录+RAII 清理与 shell 500ms 退出余量、PR-45 scroll-bench 并发执行 test-hook、PR-42 Dev 专属 office_card_painted / ui_slow_msg / ui_office_msg 采样
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3adc2e1` | 正式版后 bug 批次 F：Office 占用提示与多热实例提前空闲退出 |
+
+### Testing
+
+- [OK] tools/check.ps1 全量通过（0 警告）；tools/build-dev.ps1 通过；D:/codex/m6-diag 进程内隔离实测通过且无残留进程
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 请用户确认是否提交诊断批源码，随后委派 Codex 执行性能批 C（PR-4/15/17+43/18/19/26/34）
+
+
+## Session 42: [Antigravity + Codex] 诊断批提交与性能批 C（PR-4/15/17+43/18/19/26/34）完成验证
+<!-- trellis-session: v=2 fp=0315b57e573e79a4 -->
+
+**Date**: 2026-11-30
+**Task**: [Antigravity + Codex] 诊断批提交与性能批 C（PR-4/15/17+43/18/19/26/34）完成验证
+**Branch**: `rewrite/v2`
+
+### Summary
+
+提交诊断批（b99cbad）后，按模块边界拆分为 C1 与 C2 委派 Codex 完成性能批 C 全部 7 个条目（27 个 crate 文件，未提交），通过全量 check.ps1 与 Release 实测：PR-4 长文件名压缩包滚轮 2.5ms/拖动 7.7ms/宽度 8.7ms；PR-15/17+43 Quick Look 首开 PDF 69.4ms、重开 22.2ms、主线程关闭释放 0.19ms；PR-18 PdfHost 空闲 5s 收缩至 0.07MB；PR-19 热 Office 转换降至 PPT 217ms / Excel 435ms / Word 452ms；PR-26 高倍缩放单马赛克 41.5ms；PR-34 保留 2px/pt 识别精度并持续显示识别状态。冷启动中位数 145.1ms、首帧内存 32.4MB 未退化。Codex 于 12:21 触发额度限制（14:24 恢复）。
+
+### Main Changes
+
+- 提交诊断批源码与测试文件（b99cbad，17 个文件）
+- C1（未提交，17 个文件）：单色可见字形缓存裁剪与压缩包行保留（PR-4）、Quick Look 隐藏壳驻留复用与后台线程释放设备（PR-15/17/43）、马赛克 1600px 预览合成上限（PR-26）、OCR 不透明行快速路径与状态持续显示（PR-34）
+- C2（未提交，10 个文件含新文件 pipe.rs）：PdfHost 5s 空闲 EmptyWorkingSet（PR-18）、OfficeHost 重叠管道唤醒 + 单次会话配置 + OFH2 SHA-256 免重复解压 + 并发预启动（PR-19）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b99cbad` | 正式版后 bug 诊断批：Quick Look 帧统计、测试防抖、scroll-bench hook 与 Office 耗时采样 |
+
+### Testing
+
+- [OK] tools/check.ps1 全量通过（0 警告）；tools/build-dev.ps1 通过；D:/codex/m6-bench-c 全项 Release 基准与冷启动复核通过；D:/codex/m6-manual-a 演示包及第 19-22 项已更新
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 请用户确认提交批次 C（27 个 crate 文件）；待 14:24 Codex 额度恢复后继续执行批次 E（PR-16/35）与批次 D（PR-1/2/3 WASAPI）
+
+
+## Session 43: M6 post-release Batch E (panel reader & live OCR parity)
+<!-- trellis-session: v=2 fp=1605a7e92408f370 -->
+
+**Date**: 2026-11-30
+**Task**: M6 post-release Batch E (panel reader & live OCR parity)
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Implemented and verified Batch E (PR-16 side-panel PDF/Office reader parity + PR-35 side-panel scanned PDF & image live OCR + notice) via Codex work account; tools/check.ps1 green.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 44: M6 post-release Batch D (WASAPI + MF Source Reader) & full task completion
+<!-- trellis-session: v=2 fp=43aac502d78b3b6c -->
+
+**Date**: 2026-11-30
+**Task**: M6 post-release Batch D (WASAPI + MF Source Reader) & full task completion
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Implemented and verified final Batch D (PR-1, PR-2, PR-3: WASAPI shared-mode audio + IMFSourceReader replacing IMFMediaEngine) via Codex work account; all PR-1..45 items in 11-26-m6-post-release-bugs verified green (tools/check.ps1 exit 0, 0 warnings); awaiting user approval to commit Batches C, E, and D.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 45: Commit M6 post-release Batches C, E, and D
+<!-- trellis-session: v=2 fp=3844f53f0294d21c -->
+
+**Date**: 2026-11-30
+**Task**: Commit M6 post-release Batches C, E, and D
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Committed verified Batches C, E, and D on rewrite/v2 per user approval; all PR-1..45 post-release items complete.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c74ec11` | 正式版后 bug 批次 C：长文件名压缩包、Quick Look 秒开秒关、PDF/Office 宿主提速与高倍马赛克优化 |
+| `913e840` | 正式版后 bug 批次 E：预览面板 PDF/Office 缩略图、页码输入、选区复制与扫描件/图片实时 OCR |
+| `4779175` | 正式版后 bug 批次 D：自研共享模式 WASAPI 音频渲染器与 IMFSourceReader 媒体引擎 |
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 46: M6 收尾（任务关闭）
+<!-- trellis-session: v=2 fp=b46affb6fcead58b -->
+
+**Date**: 2026-11-30
+**Task**: M6 收尾（任务关闭）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+用户：M6 现在收尾。M6.10 已提交 969f0e7（用户手动验收通过）；正式版后 PR-1..45 已由 Antigravity/Codex 与 M6.10 子会话全部修完并提交（bdc03d9..4779175），该任务 completed。核对了 Antigravity 的 Trellis 更新与 git 一致。补写规范：启动规则（不加首帧外的静态导入、opt-level s、加依赖就复测冷启动）、M6 性能事件、M6 测试钩子、不可信子进程模式、播放器与 Quick Look 预热线程。11-27 的暂存已由用户安装，之后开发规划又被修改，旧暂存作废；新两文件补丁放在 D:/codex/m6final-staging。M6 任务关闭。
+
+### Main Changes
+
+- .trellis/spec/rust/{threading,logging-and-perf,testing-and-verification,error-handling}.md, M6 prd/handoff/task.json, post-release task files (Antigravity)
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 无新测试（收尾文档）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户批准提交收尾文件；运行 install-m6final.ps1；M7

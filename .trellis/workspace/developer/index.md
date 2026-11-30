@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 39
-- **Last Active**: 2026-11-26
+- **Total Sessions**: 46
+- **Last Active**: 2026-11-30
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1320 | Active |
+| `journal-1.md` | ~1519 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,13 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 46 | 2026-11-30 | M6 收尾（任务关闭） | - | `rewrite/v2` |
+| 45 | 2026-11-30 | Commit M6 post-release Batches C, E, and D | `c74ec11`, `913e840`, `4779175` | `rewrite/v2` |
+| 44 | 2026-11-30 | M6 post-release Batch D (WASAPI + MF Source Reader) & full task completion | - | `rewrite/v2` |
+| 43 | 2026-11-30 | M6 post-release Batch E (panel reader & live OCR parity) | - | `rewrite/v2` |
+| 42 | 2026-11-30 | [Antigravity + Codex] 诊断批提交与性能批 C（PR-4/15/17+43/18/19/26/34）完成验证 | `b99cbad` | `rewrite/v2` |
+| 41 | 2026-11-30 | [Antigravity + Codex] 批次 F 提交与诊断批（PR-7/39/42/45）实现验证 | `3adc2e1` | `rewrite/v2` |
+| 40 | 2026-11-27 | M6.10 M6 总验收完成（待用户手动检查） | - | `rewrite/v2` |
 | 39 | 2026-11-26 | M6.9 OCR 文字层完成（待用户检查 / 提交） | - | `rewrite/v2` |
 | 38 | 2026-11-26 | M6.8 批注与导出完成（子会话已提交 8fca816） | `8fca816` | `rewrite/v2` |
 | 37 | 2026-11-25 | M6.7 Office 预览完成（待用户检查 / 提交） | - | `rewrite/v2` |

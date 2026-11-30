@@ -86,3 +86,16 @@ M1 exit needs items 1–4 and 9 (user, manual), 8 via Ctrl+F9, 10 via perf runs.
   "not run because…", and "manual items pending the user" are stated as such.
 - A failing test or a missed budget is reported with its output, not rounded away.
 - Agent-run checks never replace the user's manual baseline; mark those items "pending user".
+
+## M6 Dev hooks and switches (Dev identity only, rejected in release)
+
+`--test-hook "ops=…"` groups: `preview:*` (toggle, header, drag, width, wheel, zoom, pan, scroll, hscroll, key,
+select-all, hash-copy, play / pause / seek-to / player-state, wait, state), `ql:*` (open, close, toggle, next, prev, key,
+act, delete, rotate, play / pause / seek-to, ocr-select-all, ocr-copy, ocr-no-language, wait, state), `pdf:*` (page,
+zoom, select), `pdfhost:*` (state, kill), `office:delay:<ms>`, `officehost:state`, `theme:<light|dark>`. Switches:
+`ORIEL_DEV_PREVIEW=0|1`, `--hold-bench <folder>`, `--bench-play <file>`, `--scroll-bench` (runs hook ops during warm-up
+since `b99cbad`). Smoke helper scripts live under `D:\codex\m6-smoke6*\` (not in the repo).
+
+Within a milestone nothing already tested is re-tested; each step verifies what it changes, and the last step re-runs
+everything once — **except cold start, which is re-measured whenever a dependency or large module is added**
+(see `logging-and-perf.md` → Startup rule).

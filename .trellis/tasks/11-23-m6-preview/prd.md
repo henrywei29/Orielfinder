@@ -158,6 +158,10 @@ approval.
 `.trellis/tasks/11-26-m6-post-release-bugs/` for another agent; M6.10 stays acceptance-only. New items found in
 M6.10 go there too. The table below is kept as the M6 record.
 
+**Status at M6 close (2026-11-30): all PR-1..45 resolved** in task `11-26-m6-post-release-bugs` (batches A `bdc03d9`,
+B `325258c`, F `3adc2e1`, diagnostics `b99cbad`, C `c74ec11`, E `913e840`, D `4779175`; PR-21 not reproduced; PR-11 / PR-32
+decided by the user; PR-25 / 31 / 36 / 37 / 38 optional, skipped). See that task's `handoff.md` for numbers.
+
 User rule 2026-11-25: any bug or budget miss that does not touch the foundation / framework (threading, exit, render,
 data model, crate boundaries, APIs other steps build on) is recorded here and fixed after release — not inside M6.
 Foundation / framework issues are still fixed in the step that finds them.
@@ -203,6 +207,12 @@ Foundation / framework issues are still fixed in the step that finds them.
 | PR-37 | M6.9 | Huge images downscaled to 4096 px for OCR | tiny text may be missed | tile or use MaxImageDimension |
 | PR-38 | M6.9 | Selection into a not-yet-recognised non-current page waits until it becomes current | per 08 §8.2 | prefetch neighbour page |
 | PR-39 | M6.9 | Test flakes: rename-worker temp dirs never cleaned (PID reuse → NameTaken); shell 90 ms shutdown assert under load | pre-existing (M5) | uniquify / clean fixture dirs; relax timing assert |
+| PR-40 | M6.10 | Cold start +10 ms vs M5 end, all before `main()` (new static imports comdlg32 / bcrypt / WinRT api set + 1.4 MB larger exe) | 149.3 vs 139.0 ms (≤ 150; 2 of 6 passes over) | delay-load comdlg32 + bcrypt (measured −4 ms, linker only); ETW loader trace for the rest — **hub proposes a fix step M6.10b** |
+| PR-41 | M6.10 | Panel video keeps playing when Quick Look opens and plays the same file | two engines / audio streams | pause / stop the panel player when Quick Look opens or plays |
+| PR-42 | M6.10 | UI stalls during Office conversions (replaces PR-22) | probe max 16–29 ms vs idle 4 ms | in-process timing of the first progress-card paint; check Office broadcast messages |
+| PR-43 | M6.10 | Quick Look close D3D device drop on the UI thread (extends PR-17) | median 24.8, max 77.4 ms | as PR-17 |
+| PR-44 | M6.10 | Quick Look Space on a 6000-entry ZIP | 123–140 ms vs ≤ 150 | build only the visible rows first |
+| PR-45 | M6.10 | Tooling: `--scroll-bench` ignores `--test-hook` | — | allow hook ops during the scroll bench (Dev) |
 
 ## Safety
 
@@ -220,10 +230,10 @@ Foundation / framework issues are still fixed in the step that finds them.
 
 ## Acceptance
 
-- [ ] D4 decided by the user and recorded (dev plan §2, ADR-012) — M6.1.
-- [ ] Budgets above (paired vs `f48051e`, same settings, normal desktop token).
-- [ ] `tools/check.ps1` green twice, 0 warnings.
-- [ ] Manual §4.3 M6: every preview type; Space opens / closes Quick Look; PDF annotation and export; Office files
+- [x] D4 decided by the user and recorded (dev plan §2, ADR-012) — M6.1; docs installed by the user 2026-11-27.
+- [x] Budgets above (paired vs `f48051e`, same settings, normal desktop token) — M6.10; misses fixed by the post-release task (cold start 130–134 ms).
+- [x] `tools/check.ps1` green twice, 0 warnings — M6.10 (905 tests); green after every post-release batch.
+- [x] Manual §4.3 M6 (user, M6.10 + post-release manual lists): every preview type; Space opens / closes Quick Look; PDF annotation and export; Office files
       (Office installed); panel toggle never stalls the main window.
-- [ ] Regression baseline §4.4 1–10; M2–M5 behaviour unchanged.
-- [ ] 08 ×40 recorded done / moved / n/a in `m6-checklist.md`, plus every carried M3 / M5 item.
+- [x] Regression baseline §4.4 1–10; M2–M5 behaviour unchanged — M6.10.
+- [x] 08 ×40 recorded done / moved / n/a in `m6-checklist.md`, plus every carried M3 / M5 item — M6.10.

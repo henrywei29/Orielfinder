@@ -29,7 +29,9 @@
 | Process hub (`oriel-hub`, message-only window) | Before the first window | Registry, forwarding, tray, jump list; see [Windows, Tabs & Workspaces](./windows-and-workspaces.md) |
 | Jump-list builder (STA) | After the first frame, on recent-folder changes (coalesced) | Never at close |
 | Preview worker (one per window, M6.2) | Lazily on the first preview request | Generation + `PaneId` tagged requests, cancel flag; payload loading, snapshots |
-| Media player (one MTA per window, M6.4) | On the first Play | Owns all `IMFMediaEngine` calls; posts `WM_APP + 62` |
+| Media player (one MTA per window, M6.4; engine replaced in the M6 post-release fixes `4779175`) | On the first Play | Own shared-mode WASAPI audio renderer fed by an MF Source Reader (`MFSTARTUP_LITE`, no Media Engine, no second D3D device); posts `WM_APP + 62`; abandoned at exit |
+| Parked Quick Look shell (per main window, post-release `c74ec11`) | 1.5 s after the first GPU frame (idle) | Hidden Quick Look window kept warm (software target until first open) and reused across opens; never on the startup path |
+| PDF host idle trim (in `oriel-pdfhost`, post-release `c74ec11`) | After a render | `K32EmptyWorkingSet` after 5 s idle; no wake-ups once trimmed |
 | `oriel-pdf-io` (one per process, M6.6) | First PDF request | Owns the PDF host pipe; results via callback → `PostMessage`; never PDFium in the app process |
 | `oriel-pdf-prewarm` (short-lived, M6.6) | After the first frame | Prespawns the PDF host, sweeps stale `preview-cache-v2` folders |
 | `office-client`, `office-snapshot` (M6.7) | First Office request | Client pipe to the Office host; private snapshot + OOXML check; never on `oriel-pdf-io` |

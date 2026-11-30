@@ -38,7 +38,8 @@ rule, identity & data, logging & perf, testing). Feature spec: `docs/spec/08-pre
 | E — panel parity | PR-16, PR-35 | PDF thumbnails / text selection / OCR in the side panel (reuse the Quick Look reader paths) |
 | F — Office UX / exit | PR-20, PR-23 | Office ownership rules unchanged (never touch the user's Office) |
 | Diagnostics / tests | PR-7, PR-22, PR-39 | PR-39 = flaky tests (rename-worker temp dirs, shell 90 ms shutdown assert) |
-| Measure-first | PR-21 | close → exit with an Office conversion running; close if M6.10 shows it within budget |
+| Measure-first | PR-21 | **not reproduced in M6.10** (12 closes during a cold Word conversion, 77–134 ms) → close it |
+| Added by M6.10 | PR-40..45 | PR-40 may be fixed by M6.10b in the M6 task (check its handoff first); PR-22 superseded by PR-42; PR-43 extends PR-17 |
 | **Needs the user's decision** | PR-11 (Quick Look "open" on a folder: navigate the pane vs open Explorer), PR-32 (persist annotations? preset editor?) | ask before coding |
 | By design / optional | PR-25, PR-31, PR-36, PR-37, PR-38 | do only if the user wants them |
 
@@ -85,11 +86,17 @@ rule, identity & data, logging & perf, testing). Feature spec: `docs/spec/08-pre
 | PR-37 | M6.9 | Huge images downscaled to 4096 px for OCR | tiny text may be missed | tile or use MaxImageDimension |
 | PR-38 | M6.9 | Selection into a not-yet-recognised non-current page waits until it becomes current | per 08 §8.2 | prefetch neighbour page |
 | PR-39 | M6.9 | Test flakes: rename-worker temp dirs never cleaned (PID reuse → NameTaken); shell 90 ms shutdown assert under load | pre-existing (M5) | uniquify / clean fixture dirs; relax timing assert |
+| PR-40 | M6.10 | Cold start +10 ms vs M5 end, all before `main()` (new static imports comdlg32 / bcrypt / WinRT api set + 1.4 MB larger exe) | 149.3 vs 139.0 ms (≤ 150; 2 of 6 passes over) | delay-load comdlg32 + bcrypt (measured −4 ms, linker only); ETW loader trace for the rest — **hub proposes a fix step M6.10b** |
+| PR-41 | M6.10 | Panel video keeps playing when Quick Look opens and plays the same file | two engines / audio streams | pause / stop the panel player when Quick Look opens or plays |
+| PR-42 | M6.10 | UI stalls during Office conversions (replaces PR-22) | probe max 16–29 ms vs idle 4 ms | in-process timing of the first progress-card paint; check Office broadcast messages |
+| PR-43 | M6.10 | Quick Look close D3D device drop on the UI thread (extends PR-17) | median 24.8, max 77.4 ms | as PR-17 |
+| PR-44 | M6.10 | Quick Look Space on a 6000-entry ZIP | 123–140 ms vs ≤ 150 | build only the visible rows first |
+| PR-45 | M6.10 | Tooling: `--scroll-bench` ignores `--test-hook` | — | allow hook ops during the scroll bench (Dev) |
 
 ## Acceptance
 
-- [ ] Each fixed item: measured vs its budget (or visual check) recorded in `handoff.md`, one green `tools/check.ps1`,
+- [x] Each fixed item: measured vs its budget (or visual check) recorded in `handoff.md`, one green `tools/check.ps1`,
       0 warnings, manual-check steps for the user.
-- [ ] Decisions PR-11 / PR-32 asked and recorded.
-- [ ] Items closed without code (measure-first / by design) recorded with the reason.
-- [ ] Nothing in M6's foundation (host protocols, process lifetime, exit rule, cache safety) regressed.
+- [x] Decisions PR-11 / PR-32 asked and recorded.
+- [x] Items closed without code (measure-first / by design) recorded with the reason.
+- [x] Nothing in M6's foundation (host protocols, process lifetime, exit rule, cache safety) regressed.

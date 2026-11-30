@@ -88,3 +88,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     }
 }
 ```
+
+## Untrusted child processes (M6 PDF / Office hosts)
+
+A host process that parses untrusted files (PDFium) or drives a foreign COM server (Office) is treated as hostile:
+validate every reply (sizes, slots, page numbers, lengths) and kill the host on malformed data; a watchdog per exchange;
+poison a document that hangs / crashes the host so other documents keep working; respawn on demand; the host never opens
+user files (bytes via read-only sections) and runs at the lowest integrity it can; at exit only signal it (never wait).

@@ -108,3 +108,26 @@ Adopted by the user 2026-11-11 (`docs/development-plan.md` §4.2); a milestone i
 | Working set without thumbnails | ≤ 150 MB | | M2 |
 | Context menu | UI never blocks; warm ≤ 300 ms | | M4 |
 | Search first results | ≤ 200 ms | | M7 |
+
+## Startup rule (M6 close, 2026-11-30)
+
+M6 added +10 ms of cold start before `main()` without anyone noticing (the steps skipped re-measuring startup under the
+test-economy rule). Rules from now on:
+
+- **No new static DLL import for a feature that is not on the first-frame path.** Add it to the `/DELAYLOAD:` list in
+  `crates/oriel-app/build.rs` (today: comctl32, dbghelp, comdlg32, bcrypt, api-ms-win-core-winrt-l1-1-0, mfplat,
+  mfreadwrite, propsys, mpr) or load it on first use. Check with `dumpbin /imports` when adding a `windows` feature.
+- The release profile is `opt-level = "s"` (exe 5.6 → 3.9 MB; antivirus scans the exe at every start, cost grows with
+  size; hot paths equal within noise). Do not switch back without a paired cold-start run.
+- **Any step that adds a dependency, a crate feature or a large module re-measures cold start** (paired, alternating)
+  even under the test-economy rule. Watch `main_entered` (loader time) separately from `main → first list frame`.
+
+## M6 perf events (Dev, `--out`)
+
+`preview_request {pane, gen}`, `preview_ready {pane, gen, type, ms}` (request → first paint), `preview_toggle`,
+`preview_input_frame {pane|quicklook, ms}`, `preview_media_*` (`audio_started`, `first_frame`, `metadata_ready`,
+`state`), `quicklook_open {ms, kind, load_ms, icon_ms, prepare_ms, draw_ms}`, `quicklook_switch`, `quicklook_closed
+{retire_ms, abandon_ms, drop_ms, ms}`, `quicklook_gpu`, `pdf_first_page` (panel `ms` includes the 200 ms debounce),
+`pdf_page_change`, `pdf_host {spawn_ms, ready_ms, pid}`, `office_progress {pane, step}`, `office_ready {pane, ms, warm,
+app, copy_ms, check_ms, convert_ms}`, `office_failed {reason}`, `office_card_painted`, `ui_slow_msg` (> 8 ms),
+`ui_office_msg`, `ocr_done {surface, page, ms, recognize_ms, words}`, `ocr_failed`, `ink_*`, `hold_bench`.
