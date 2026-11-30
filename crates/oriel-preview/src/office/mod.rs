@@ -5,10 +5,23 @@ pub mod wire;
 
 pub use cache::{Cache, Key, Phase};
 pub use ooxml::{check_package, Package};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const TIMEOUT: Duration = Duration::from_secs(45);
 pub const IDLE: Duration = Duration::from_secs(120);
+/// PR-23: warm instances other than the most recently used one quit sooner, so app exit
+/// rarely has to quit (sequentially) more than one Office app.
+pub const SECONDARY_IDLE: Duration = Duration::from_secs(20);
+
+/// Idle limit of a warm session last used at `used` when the newest warm session was used
+/// at `newest`; `idle` is the primary limit (Dev hooks may shorten it).
+pub fn idle_limit(used: Instant, newest: Instant, idle: Duration) -> Duration {
+    if used >= newest {
+        idle
+    } else {
+        idle.min(SECONDARY_IDLE)
+    }
+}
 
 pub fn timed_out(elapsed: Duration) -> bool {
     elapsed >= TIMEOUT
@@ -97,6 +110,8 @@ pub enum Failure {
 pub enum FailureText {
     Modern,
     Legacy,
+    /// PR-20: the user's own instance of this app blocks a private one.
+    UserAppRunning(App),
     TooLarge,
     Unsafe,
     Access,
@@ -108,13 +123,14 @@ impl Failure {
             Self::TooLarge => FailureText::TooLarge,
             Self::Unsafe => FailureText::Unsafe,
             Self::Access => FailureText::Access,
+            Self::UserAppRunning => FailureText::UserAppRunning(format.app()),
             _ if format.modern() => FailureText::Modern,
             _ => FailureText::Legacy,
         }
     }
 
     pub fn retry(self) -> bool {
-        matches!(self, Self::Timeout | Self::HostLost)
+        matches!(self, Self::Timeout | Self::HostLost | Self::UserAppRunning)
     }
 
     pub fn code(self) -> &'static str {

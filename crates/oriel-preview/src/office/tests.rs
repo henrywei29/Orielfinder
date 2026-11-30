@@ -26,8 +26,8 @@ fn timeout_and_failure_selection() {
         (Failure::Convert, FailureText::Modern, FailureText::Legacy),
         (
             Failure::UserAppRunning,
-            FailureText::Modern,
-            FailureText::Legacy,
+            FailureText::UserAppRunning(App::Word),
+            FailureText::UserAppRunning(App::PowerPoint),
         ),
         (
             Failure::TooLarge,
@@ -42,7 +42,20 @@ fn timeout_and_failure_selection() {
     }
     assert!(Failure::HostLost.retry());
     assert!(Failure::Timeout.retry());
-    assert!(!Failure::UserAppRunning.retry());
+    assert!(Failure::UserAppRunning.retry());
+    assert!(!Failure::Convert.retry());
+}
+
+#[test]
+fn only_the_newest_warm_session_keeps_the_long_idle() {
+    let newest = Instant::now();
+    let older = newest - Duration::from_secs(5);
+    assert_eq!(idle_limit(newest, newest, IDLE), IDLE);
+    assert_eq!(idle_limit(older, newest, IDLE), SECONDARY_IDLE);
+    // A Dev test idle shorter than the secondary limit applies to every session.
+    let short = Duration::from_millis(500);
+    assert_eq!(idle_limit(older, newest, short), short);
+    assert_eq!(idle_limit(newest, newest, short), short);
 }
 
 #[test]

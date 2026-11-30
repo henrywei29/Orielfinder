@@ -1,5 +1,5 @@
 use super::Strings;
-use oriel_preview::office::{Detail, FailureText, Stage};
+use oriel_preview::office::{App, Detail, FailureText, Stage};
 
 impl Strings {
     pub(crate) fn office_progress(&self, stage: Stage) -> String {
@@ -36,6 +36,14 @@ impl Strings {
         use FailureText::*;
         match (self.zh, failure) {
             (_, TooLarge) => self.pdf_too_large(),
+            (true, UserAppRunning(App::Word)) => "Word 正在运行，请关闭后重试。",
+            (true, UserAppRunning(App::Excel)) => "Excel 正在运行，请关闭后重试。",
+            (true, UserAppRunning(App::PowerPoint)) => "PowerPoint 正在运行，请关闭后重试。",
+            (false, UserAppRunning(App::Word)) => "Word is running. Close it and try again.",
+            (false, UserAppRunning(App::Excel)) => "Excel is running. Close it and try again.",
+            (false, UserAppRunning(App::PowerPoint)) => {
+                "PowerPoint is running. Close it and try again."
+            }
             (true, Modern) => "Office 版式预览暂不可用。请确认已安装对应 Office 应用，或将文档副本另存为 PDF 后预览。",
             (true, Legacy) => "此旧版 Office 文档暂时无法安全转换。请关闭对应 Office 应用后重试，或将副本另存为 DOCX/XLSX/PPTX。",
             (true, Unsafe) => "文档包含外部资源或无法安全处理的链接，版式预览暂不可用。请将文档副本另存为 PDF 后预览。",
@@ -52,6 +60,18 @@ impl Strings {
 mod tests {
     use super::*;
     use crate::strings::{EN, ZH};
+
+    #[test]
+    fn user_app_running_names_the_app() {
+        assert_eq!(
+            ZH.office_failure(FailureText::UserAppRunning(App::PowerPoint)),
+            "PowerPoint 正在运行，请关闭后重试。"
+        );
+        assert_eq!(
+            EN.office_failure(FailureText::UserAppRunning(App::Word)),
+            "Word is running. Close it and try again."
+        );
+    }
 
     #[test]
     fn office_progress_uses_localized_steps_and_byte_details() {

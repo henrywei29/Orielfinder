@@ -8,7 +8,7 @@ mod snapshot;
 use automation::{Apartment, Session};
 use oriel_core::identity;
 use oriel_preview::office::{
-    retained,
+    idle_limit, retained,
     wire::{self, Frame, Message},
     Decision, Failure, IDLE,
 };
@@ -84,11 +84,12 @@ fn serve(mut pipe: File, parent: Process, root: PathBuf, apartment: &Apartment) 
         if parent.exited(0) != Some(false) {
             break Ok(());
         }
+        // PR-23: only the most recently used warm app keeps the full idle time.
+        let newest = sessions.iter().flatten().map(|(_, used)| *used).max();
         for slot in &mut sessions {
-            if slot
-                .as_ref()
-                .is_some_and(|(_, used)| used.elapsed() >= idle)
-            {
+            if slot.as_ref().is_some_and(|(_, used)| {
+                newest.is_some_and(|newest| used.elapsed() >= idle_limit(*used, newest, idle))
+            }) {
                 if let Some((session, _)) = slot.take() {
                     release(session);
                 }
