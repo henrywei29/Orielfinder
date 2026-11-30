@@ -10,7 +10,8 @@
 //! shared services sort results by pane (`window::state`).
 //! +61 = preview results, timer 30 = preview debounce/progress (window-wide).
 //! +62 = media state/frame/release wake, paced on the player thread (no HWND timer).
-//! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy feedback.
+//! +68 = Dev-only inline PDF page editor test hook.
+//! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy and OCR feedback.
 
 #[cfg(not(feature = "release"))]
 mod autostart_hook;
@@ -271,6 +272,7 @@ fn save_placement(hwnd: HWND) {
 }
 
 fn hide_to_tray(hwnd: HWND, replace_last_tab: bool) -> bool {
+    preview::pdf_edit::cancel(hwnd);
     // Capture before hiding, so a maximized window's placement is retained.
     let current = capture_for_save(hwnd);
     // SAFETY: own HWND and no app borrow across ShowWindow.
@@ -916,6 +918,15 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.with_pane(|p, ctx| p.bin_scroll_tick(ctx)));
             return LRESULT(0);
         }
+        WM_COMMAND if wp.0 == usize::from(preview::pdf_edit::PDF_PAGE_EDIT_ID) => {
+            preview::pdf_edit::finish(hwnd, HWND(lp.0 as *mut _), false);
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
+        preview::pdf_edit::WM_TEST_PDF_PAGE_EDIT => {
+            preview::pdf_edit::test_step(hwnd, wp.0, crate::workspace::PaneId(lp.0 as u32));
+            return LRESULT(0);
+        }
         WM_COMMAND if rename::is_change(wp) => return rename::changed_text(),
         WM_COMMAND if batch::is_change(wp) => return batch::changed(wp, lp),
         WM_TIMER if wp.0 == crate::pane::rename::TIMER_RENAME_QUIET => return rename::quiet_tick(),
@@ -1029,7 +1040,9 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.paint());
             return LRESULT(0);
         }
+        WM_SHOWWINDOW if wp.0 == 0 => preview::pdf_edit::cancel(hwnd),
         WM_SIZE => {
+            preview::pdf_edit::cancel(hwnd);
             if wp.0 as u32 != SIZE_MINIMIZED {
                 with_app(|a| {
                     a.relayout_shell(client_size(hwnd));
@@ -1052,6 +1065,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_DPICHANGED => {
+            preview::pdf_edit::cancel(hwnd);
             // SAFETY: Win32 supplies a suggested RECT valid for this callback; copy
             // before SetWindowPos can re-enter. State borrow is released first.
             let suggested = unsafe { *(lp.0 as *const RECT) };
@@ -1232,6 +1246,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_CLOSE => {
+            preview::pdf_edit::cancel(hwnd);
             rename::cancel();
             if let Some((no, allow_tray)) = with_app(|a| {
                 (
@@ -1271,6 +1286,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_DESTROY => {
+            preview::pdf_edit::cancel(hwnd);
             preview::quicklook::close_with_main(hwnd, false);
             with_app(|a| {
                 a.closing = true;

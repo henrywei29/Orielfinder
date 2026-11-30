@@ -3,20 +3,60 @@ use super::*;
 impl App {
     pub(in crate::window) fn test_pdf_step(&mut self, step: &str) {
         let id = self.win.panes.active_id();
+        let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
+        let edit_action = match verb {
+            "page-edit" => Some(0),
+            "page-edit-cancel" => Some(1),
+            "page-edit-commit" => arg
+                .parse::<usize>()
+                .ok()
+                .filter(|&page| (1..=999_999).contains(&page))
+                .map(|page| page + 1),
+            _ => None,
+        };
+        if let Some(action) = edit_action {
+            // SAFETY: defer this Dev-only native EDIT action beyond the App borrow.
+            unsafe {
+                let _ = PostMessageW(
+                    self.hwnd,
+                    pdf_edit::WM_TEST_PDF_PAGE_EDIT,
+                    WPARAM(action),
+                    LPARAM(id.0 as isize),
+                );
+            }
+            return;
+        }
+        if verb != "state" {
+            self.cancel_preview_pdf_edit();
+        }
         let p = &mut self.win.active_mut().preview;
         let stamp = p.start_input(&self.diag, InputKind::Key);
         let Some(reader) = &mut p.pdf else {
             return;
         };
-        let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
         match verb {
-            "page" => {
+            "page" | "thumb-jump" if verb == "page" || reader.thumbs_open() => {
                 let Some(page) = arg.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) else {
                     return;
                 };
                 reader.jump(page);
             }
             "zoom" if reader.zoom_arg(arg) => {}
+            "thumbs" => reader.toggle_thumbs(),
+            "select" => {
+                let mut parts = arg.split(':').map(str::parse::<usize>);
+                let (Some(Ok(page)), Some(Ok(from)), Some(Ok(to)), None) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                else {
+                    return;
+                };
+                let Some(page) = page.checked_sub(1) else {
+                    return;
+                };
+                reader.select(page, from, Some(to));
+            }
+            "select-all" => reader.select(reader.page(), 0, None),
+            "copy" => reader.copy(self.hwnd, &self.diag),
             "state" => {
                 reader.log_state(&self.diag, &id.0.to_string());
                 return;
@@ -96,6 +136,24 @@ impl App {
         let id = self.win.panes.active_id();
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
         match verb {
+            "ocr-no-language" => {
+                oriel_shell::ocr::force_no_language_for_test(arg != "0");
+            }
+            "ocr-select-all" => {
+                let selected = self
+                    .win
+                    .active_mut()
+                    .preview
+                    .image_text
+                    .as_mut()
+                    .is_some_and(ImageText::select_all);
+                changed(self, selected);
+            }
+            "ocr-copy" => {
+                if let Some(text) = &self.win.active().preview.image_text {
+                    text.copy(self.hwnd, &self.diag);
+                }
+            }
             "play" => self.preview_media_action(id, media::Action::Play),
             "pause" => self.preview_media_action(id, media::Action::Pause),
             "seek-to" => {
@@ -405,6 +463,14 @@ impl App {
                 Vec::new()
             };
             fields.extend(renderer.iter().map(|(key, value)| (*key, value.as_str())));
+            let ocr = p.ocr_fields();
+            fields.extend(ocr.iter().map(|(key, value)| (*key, value.as_str())));
+            fields.push((
+                "ocr_notice",
+                p.ocr_notice
+                    .filter(|(_, deadline)| *deadline > self.preview_now())
+                    .map_or("", |(notice, _)| pane.model.strings.ocr_notice(notice)),
+            ));
             record(&self.diag, "preview_state", &fields);
         }
     }

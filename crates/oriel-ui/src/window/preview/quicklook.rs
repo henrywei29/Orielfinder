@@ -1,5 +1,5 @@
 //! Quick Look is a lifetime tool of its main HWND, on the same UI thread.
-use super::{media::Action, payload::MediaDetails, worker::Target, *};
+use super::{image_text::ImageText, media::Action, payload::MediaDetails, worker::Target, *};
 use crate::{pane::model::FolderModel, strings::Strings};
 use oriel_preview::{
     quicklook::{self as rules, Key, KeyAction, Rotation, Siblings},
@@ -141,7 +141,7 @@ pub(in crate::window) struct Window {
     pdf_edit: Option<edit::EditHost>,
     ink: ink::Ink,
     /// OCR text layer of the shown image (M6.9).
-    image_text: Option<image_text::ImageText>,
+    image_text: Option<ImageText>,
     play_pending: bool,
     recovering: bool,
     toast: Option<std::borrow::Cow<'static, str>>,

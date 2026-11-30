@@ -3,6 +3,7 @@
 use super::payload::{ImageBitmap, ImageSource, Payload, HIRES_PIXELS};
 use super::*;
 use crate::{strings::Strings, theme};
+use oriel_preview::pdf::Caret;
 
 use oriel_render::{PrivateFont, TextLayout, TextStyle};
 
@@ -256,6 +257,80 @@ impl State {
         });
     }
 
+    fn image_text_point(&self, point: [f32; 2], drag: bool) -> Option<[f32; 2]> {
+        let viewport = self.image_viewport()?;
+        let mut view = self.image_view?;
+        view.set_viewport(viewport);
+        self.image_text
+            .as_ref()?
+            .point_at(point, view.dest(), viewport, drag)
+    }
+
+    pub(super) fn image_text_cursor(&self, point: [f32; 2]) -> bool {
+        self.image_text_point(point, false)
+            .is_some_and(|point| self.image_text.as_ref().is_some_and(|text| text.hit(point)))
+    }
+
+    pub(super) fn image_text_down(&mut self, point: [f32; 2]) -> Option<Caret> {
+        let point = self.image_text_point(point, false);
+        self.image_text.as_mut()?.begin(point)
+    }
+
+    pub(super) fn image_text_drag(&mut self, start: Caret, point: [f32; 2]) -> bool {
+        let Some(point) = self.image_text_point(point, true) else {
+            return false;
+        };
+        self.image_text
+            .as_mut()
+            .is_some_and(|text| text.drag(start, point))
+    }
+
+    pub(super) fn prepare_ocr_status(&mut self, engine: &TextEngine, strings: &Strings) {
+        let text = self
+            .ocr_notice
+            .map(|(notice, _)| strings.ocr_notice(notice))
+            .or_else(|| {
+                self.image_text
+                    .as_ref()
+                    .is_some_and(ImageText::busy)
+                    .then(|| strings.ocr_running())
+            });
+        let area = self
+            .pdf
+            .as_deref()
+            .map(pdf::Reader::body)
+            .or_else(|| self.image_viewport());
+        let status = text.zip(area).and_then(|(text, [l, t, r, b])| {
+            let [width, height] = if self.ocr_notice.is_some() {
+                [310., 60.]
+            } else {
+                [174., 32.]
+            };
+            let rect = [l + 6., t + 6., (l + width).min(r - 4.), (t + height).min(b)];
+            (rect[2] - rect[0] > 12. && rect[3] > rect[1]).then_some((text, rect))
+        });
+        if self
+            .ocr_status
+            .as_ref()
+            .map(|label| (label.text.as_str(), label.rect))
+            != status
+        {
+            self.ocr_status =
+                status.map(|(text, rect)| pdf::Label::status(engine, text.into(), rect));
+        }
+    }
+
+    pub(super) fn draw_ocr_status(&self, frame: &Frame<'_>, bounds: [f32; 4]) {
+        let Some(status) = &self.ocr_status else {
+            return;
+        };
+        let palette = pdf::Palette::panel(self.dark);
+        frame.clip(bounds);
+        frame.rounded_fill(status.rect, 5., palette.chrome);
+        status.draw(frame, palette.ink);
+        frame.unclip();
+    }
+
     pub(super) fn draw_image(&self, frame: &Frame<'_>, rect: [f32; 4]) {
         let (fill, ink, secondary) = surface(self.dark);
         frame.rounded_fill(rect, 8.0, fill);
@@ -278,7 +353,19 @@ impl State {
             &bitmap.pixels,
             1.0,
         );
+        if let Some(text) = &self.image_text {
+            let accent = pdf::Palette::panel(self.dark).accent;
+            for fraction in text.selection_boxes() {
+                frame.rounded_fill_alpha(
+                    image_text::shown_rect(fraction, 0, view.dest()),
+                    0.,
+                    accent,
+                    0.30,
+                );
+            }
+        }
         frame.unclip();
+        self.draw_ocr_status(frame, viewport);
         let Some(labels) = &self.image_labels else {
             return;
         };
@@ -504,6 +591,21 @@ impl State {
             frame.unclip();
         }
         frame.unclip();
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn ocr_fields(&self) -> [(&'static str, String); 3] {
+        if let Some(text) = &self.image_text {
+            text.fields()
+        } else if let Some(reader) = &self.pdf {
+            reader.ocr_fields()
+        } else {
+            [
+                ("ocr_busy", "0".into()),
+                ("ocr_chars", "0".into()),
+                ("ocr_selected", "0".into()),
+            ]
+        }
     }
 
     #[cfg(not(feature = "release"))]

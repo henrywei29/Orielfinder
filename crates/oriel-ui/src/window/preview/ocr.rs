@@ -1,6 +1,6 @@
-//! OCR text layer client of one Quick Look document (PDF / Office reader or image):
+//! OCR text layer client of one document (PDF / Office reader or image):
 //! the per-page state, the job hand-off to the `oriel-ocr` worker and its results.
-//! Results wake the Quick Look HWND with `WM_PDF_READY` (the reader's own wake-up);
+//! Results wake the owning HWND with `WM_PDF_READY` (the reader's own wake-up);
 //! everything here runs on the owning UI thread. Dropping the client cancels its job.
 use super::*;
 use oriel_preview::{
@@ -8,11 +8,18 @@ use oriel_preview::{
     pdf::TextChar,
 };
 use oriel_shell::ocr::{self as service, Input, Outcome};
-use std::{collections::HashMap, result::Result, sync::mpsc};
+use std::{
+    collections::HashMap,
+    result::Result,
+    sync::{atomic::AtomicIsize, mpsc},
+};
+
+static NEXT_OWNER: AtomicIsize = AtomicIsize::new(1);
 
 pub(super) struct Client {
     pub(super) pages: Pages,
-    hwnd: isize,
+    owner: isize,
+    wake_hwnd: isize,
     tx: mpsc::Sender<(u64, Outcome)>,
     rx: mpsc::Receiver<(u64, Outcome)>,
     posted: Arc<AtomicBool>,
@@ -30,11 +37,12 @@ pub(super) struct Done {
 }
 
 impl Client {
-    pub(super) fn new(hwnd: isize) -> Self {
+    pub(super) fn new(wake_hwnd: isize) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             pages: Pages::default(),
-            hwnd,
+            owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed),
+            wake_hwnd,
             tx,
             rx,
             posted: Arc::new(AtomicBool::new(false)),
@@ -61,9 +69,9 @@ impl Client {
         let cancel = Arc::new(AtomicBool::new(false));
         let tx = self.tx.clone();
         let posted = self.posted.clone();
-        let hwnd = self.hwnd;
+        let hwnd = self.wake_hwnd;
         let queued = service::submit(service::Job {
-            owner: hwnd,
+            owner: self.owner,
             input,
             cancel: cancel.clone(),
             done: Box::new(move |outcome| {
@@ -99,6 +107,7 @@ impl Client {
             ("stage", "client".into()),
         ]);
         self.started.remove(&job);
+        let _ = platform::post(HWND(self.wake_hwnd as *mut _), pdf::WM_PDF_READY);
         Some(page)
     }
 
@@ -188,4 +197,17 @@ pub(super) fn chars(done: &Done, page: [f32; 2]) -> Vec<TextChar> {
         |_| Vec::new(),
         |recognized| rules::text_chars(recognized, page),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Client;
+
+    #[test]
+    fn clients_on_one_window_have_distinct_queue_owners() {
+        let left = Client::new(42);
+        let right = Client::new(42);
+        assert_eq!(left.wake_hwnd, right.wake_hwnd);
+        assert_ne!(left.owner, right.owner);
+    }
 }

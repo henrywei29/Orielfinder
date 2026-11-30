@@ -3,6 +3,7 @@ use crate::views::scroll::Bar;
 use crate::{strings::Strings, theme};
 use oriel_preview::{
     panel::{key_scroll, overflow, scale, text_scale, Axis, Scroll, SPLITTER},
+    pdf::Caret,
     PreviewType,
 };
 use oriel_render::{TextLayout, TextStyle};
@@ -805,6 +806,7 @@ impl State {
             Payload::Pdf(_) => {
                 if let Some(reader) = &self.pdf {
                     reader.draw(frame, pdf::Palette::panel(self.dark), None);
+                    self.draw_ocr_status(frame, reader.body());
                 }
                 return;
             }
@@ -884,6 +886,35 @@ pub(in crate::window) struct Drag {
     pub width: f32,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::window) struct ContentDrag {
+    pane: PaneId,
+    middle: bool,
+    kind: ContentDragKind,
+}
+
+#[derive(Clone, Copy)]
+enum ContentDragKind {
+    PdfPan([f32; 2]),
+    PdfSelect(Caret),
+    PdfProbe { start: [f32; 2], last: [f32; 2] },
+    ImagePan([f32; 2]),
+    ImageSelect(Caret),
+}
+
+impl State {
+    fn has_copyable_text(&self) -> bool {
+        self.pdf
+            .as_ref()
+            .is_some_and(|reader| reader.has_selection())
+            || self
+                .image_text
+                .as_ref()
+                .is_some_and(ImageText::has_selection)
+            || self.selected_text().is_some()
+    }
+}
+
 impl App {
     pub(in crate::window) fn preview_header_hit(&self, point: POINT) -> Option<PaneId> {
         if self.strip_blocked() || popup::is_open() {
@@ -920,6 +951,7 @@ impl App {
     }
 
     pub(in crate::window) fn blur_preview(&mut self) {
+        self.cancel_preview_pdf_edit();
         if let Some(pane) = self.win.panes.get_mut(self.win.panes.active_id()) {
             if pane.preview.focused {
                 pane.preview.blur();
@@ -946,11 +978,36 @@ impl App {
         if !self.win.active().preview.focused || self.strip_blocked() || popup::is_open() {
             return false;
         }
+        self.cancel_preview_pdf_edit();
+        if chord.vk == VK_F10.0 && chord.shift && !chord.ctrl && !chord.alt {
+            // SAFETY: defer the menu to our HWND after the App borrow ends.
+            unsafe {
+                let _ = PostMessageW(
+                    self.hwnd,
+                    WM_CONTEXTMENU,
+                    WPARAM(self.hwnd.0 as usize),
+                    LPARAM(-1),
+                );
+            }
+            return true;
+        }
         if !chord.alt && !chord.shift {
             let p = &mut self.win.active_mut().preview;
-            if !chord.ctrl && p.focused_card == Some(ScrollArea::Type) {
+            if p.focused_card == Some(ScrollArea::Type) {
                 let stamp = p.start_input(&self.diag, InputKind::Key);
-                if p.pdf.as_mut().is_some_and(|reader| reader.key(chord.vk)) {
+                if p.pdf.as_mut().is_some_and(|reader| {
+                    if !chord.ctrl {
+                        return reader.key(chord.vk);
+                    }
+                    let zoom = match chord.vk {
+                        0x6B | 0xBB => pdf::Zoom::In,
+                        0x6D | 0xBD => pdf::Zoom::Out,
+                        0x30 | 0x60 => pdf::Zoom::Fit,
+                        _ => return false,
+                    };
+                    reader.zoom(zoom, None);
+                    true
+                }) {
                     p.queue_input(stamp);
                     changed(self, true);
                     return true;
@@ -979,12 +1036,20 @@ impl App {
                     .focus(&self.ui.tree, Some(self.ui.content), true);
                 true
             }
-            (65, true, false, false) if self.win.active().preview.text_focused => {
+            (65, true, false, false) => {
                 let p = &mut self.win.active_mut().preview;
                 let stamp = p.start_input(&self.diag, InputKind::Key);
-                p.select_text_all();
-                p.queue_input(stamp);
-                changed(self, true);
+                let selected = if let Some(reader) = &mut p.pdf {
+                    reader.select(reader.page(), 0, None);
+                    true
+                } else {
+                    p.image_text.as_mut().is_some_and(ImageText::select_all)
+                        || (p.text_focused && p.select_text_all())
+                };
+                if selected {
+                    p.queue_input(stamp);
+                    changed(self, true);
+                }
                 true
             }
             (67, true, false, false) => {
@@ -1010,8 +1075,19 @@ impl App {
     }
 
     pub(in crate::window::preview) fn copy_preview(&mut self) -> bool {
-        let pane = self.win.active();
-        let preview = &pane.preview;
+        let preview = &mut self.win.active_mut().preview;
+        if let Some(reader) = preview.pdf.as_mut().filter(|reader| reader.has_selection()) {
+            reader.copy(self.hwnd, &self.diag);
+            return true;
+        }
+        if let Some(text) = preview
+            .image_text
+            .as_ref()
+            .filter(|text| text.has_selection())
+        {
+            return text.copy(self.hwnd, &self.diag);
+        }
+        let preview = &self.win.active().preview;
         let selected = preview.selected_text();
         let Some(value) = selected.as_deref().or_else(|| {
             preview
@@ -1042,12 +1118,20 @@ impl App {
         let Some((id, point, _)) = self.preview_hit(point) else {
             return false;
         };
+        self.cancel_preview_pdf_edit();
         // SAFETY: plain key-state queries on this UI thread.
         let modifiers =
             unsafe { [VK_CONTROL, VK_MENU, VK_SHIFT].map(|key| GetKeyState(i32::from(key.0)) < 0) };
         if let Some(pane) = self.win.panes.get_mut(id) {
             let p = &mut pane.preview;
             let stamp = p.start_input(&self.diag, InputKind::Scroll);
+            if p.pdf.as_mut().is_some_and(|reader| {
+                reader.scroll_thumbs(point, -f32::from(input.delta) / 120. * 72.)
+            }) {
+                p.queue_input(stamp);
+                changed(self, true);
+                return true;
+            }
             if let Some(reader) = p.pdf.as_mut().filter(|reader| reader.contains(point)) {
                 if !input.tilt
                     && oriel_preview::zoom::zoom_modifier(
@@ -1091,6 +1175,7 @@ impl App {
         axis: Axis,
         amount: f32,
     ) {
+        self.cancel_preview_pdf_edit();
         if let Some(pane) = self.win.panes.get_mut(id) {
             let p = &mut pane.preview;
             let stamp = p.start_input(&self.diag, scroll_input_kind(axis));
@@ -1204,20 +1289,158 @@ impl App {
         let mut next = None;
         for id in self.win.preview_slots.into_iter().flatten() {
             if let Some(pane) = self.win.panes.get_mut(id) {
-                if let Some(expiry) = pane.preview.hash_copied_until {
-                    if expiry <= now {
-                        pane.preview.hash_copied_until = None;
-                        repaint = true;
-                    } else {
-                        next = Some(next.map_or(expiry, |other: u64| other.min(expiry)));
-                    }
+                let p = &mut pane.preview;
+                if p.hash_copied_until.is_some_and(|expiry| expiry <= now) {
+                    p.hash_copied_until = None;
+                    repaint = true;
                 }
+                if p.ocr_notice.is_some_and(|(_, expiry)| expiry <= now) {
+                    p.ocr_notice = None;
+                    p.ocr_status = None;
+                    repaint = true;
+                }
+                next = [
+                    next,
+                    p.hash_copied_until,
+                    p.ocr_notice.map(|(_, expiry)| expiry),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
             }
         }
         if let Some(next) = next {
             platform::set_timer(self.hwnd, TIMER_HASH_COPY, (next - now) as u32);
         }
         changed(self, repaint);
+    }
+
+    fn begin_preview_content_drag(&mut self, id: PaneId, point: [f32; 2], middle: bool) -> bool {
+        if !middle {
+            self.focus_preview(id, None);
+        }
+        let Some(pane) = self.win.panes.get_mut(id) else {
+            return false;
+        };
+        let p = &mut pane.preview;
+        if !middle {
+            p.focused_card = Some(ScrollArea::Type);
+        }
+        let stamp = p.start_input(&self.diag, InputKind::Drag);
+        let kind = if let Some(reader) = &mut p.pdf {
+            if middle {
+                ContentDragKind::PdfPan(point)
+            } else if let Some(caret) = reader.begin_selection(point) {
+                ContentDragKind::PdfSelect(caret)
+            } else if reader.fetching_at(point) {
+                ContentDragKind::PdfProbe {
+                    start: point,
+                    last: point,
+                }
+            } else {
+                ContentDragKind::PdfPan(point)
+            }
+        } else if middle {
+            ContentDragKind::ImagePan(point)
+        } else if let Some(caret) = p.image_text_down(point) {
+            ContentDragKind::ImageSelect(caret)
+        } else if p.image_view.is_some_and(|view| !view.fitted()) {
+            ContentDragKind::ImagePan(point)
+        } else {
+            return false;
+        };
+        p.queue_input(stamp);
+        self.win.preview_content_drag = Some(ContentDrag {
+            pane: id,
+            middle,
+            kind,
+        });
+        true
+    }
+
+    fn move_preview_content(&mut self, point: [f32; 2]) {
+        let Some(ContentDrag {
+            pane: id,
+            middle,
+            kind,
+        }) = self.win.preview_content_drag
+        else {
+            return;
+        };
+        let Some(pane) = self.win.panes.get_mut(id) else {
+            return;
+        };
+        let p = &mut pane.preview;
+        if !p.visible() || (!middle && !p.focused) {
+            return;
+        }
+        let stamp = p.start_input(&self.diag, InputKind::Drag);
+        let next = match kind {
+            ContentDragKind::PdfPan(last) => {
+                if let Some(reader) = &mut p.pdf {
+                    reader.pan([last[0] - point[0], last[1] - point[1]]);
+                }
+                ContentDragKind::PdfPan(point)
+            }
+            ContentDragKind::PdfSelect(caret) => {
+                if let Some(reader) = &mut p.pdf {
+                    reader.drag_selection(caret, point);
+                }
+                kind
+            }
+            ContentDragKind::PdfProbe { start, .. } => {
+                ContentDragKind::PdfProbe { start, last: point }
+            }
+            ContentDragKind::ImageSelect(caret) => {
+                p.image_text_drag(caret, point);
+                kind
+            }
+            ContentDragKind::ImagePan(last) => {
+                self.win.preview_content_drag = Some(ContentDrag {
+                    pane: id,
+                    middle,
+                    kind: ContentDragKind::ImagePan(point),
+                });
+                self.preview_pan(id, [point[0] - last[0], point[1] - last[1]]);
+                return;
+            }
+        };
+        p.queue_input(stamp);
+        self.win.preview_content_drag = Some(ContentDrag {
+            pane: id,
+            middle,
+            kind: next,
+        });
+        self.resolve_preview_pdf_probe(id);
+        changed(self, true);
+    }
+
+    pub(super) fn resolve_preview_pdf_probe(&mut self, id: PaneId) {
+        let Some(drag) = &mut self.win.preview_content_drag else {
+            return;
+        };
+        let ContentDragKind::PdfProbe { start, last } = drag.kind else {
+            return;
+        };
+        if drag.pane != id {
+            return;
+        }
+        let Some(reader) = self
+            .win
+            .panes
+            .get_mut(id)
+            .filter(|pane| pane.preview.focused && pane.preview.visible())
+            .and_then(|pane| pane.preview.pdf.as_mut())
+        else {
+            return;
+        };
+        if let Some(caret) = reader.begin_selection(start) {
+            reader.drag_selection(caret, last);
+            drag.kind = ContentDragKind::PdfSelect(caret);
+        } else if !reader.fetching_at(start) {
+            reader.pan([start[0] - last[0], start[1] - last[1]]);
+            drag.kind = ContentDragKind::PdfPan(last);
+        }
     }
 
     fn preview_drag_text(&mut self, id: PaneId, point: POINT) {
@@ -1273,7 +1496,23 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                             if grip {
                                 Some(IDC_SIZEWE)
                             } else {
-                                let preview = &a.win.panes.get(id)?.preview;
+                                let preview = &mut a.win.panes.get_mut(id)?.preview;
+                                if let Some(reader) = &mut preview.pdf {
+                                    let control = reader.control_at(dip);
+                                    if control == Some(pdf::Control::Page) || reader.hover_text(dip)
+                                    {
+                                        return Some(IDC_IBEAM);
+                                    }
+                                    if control.is_some()
+                                        || reader.thumb_at(dip).is_some()
+                                        || reader.contains(dip)
+                                    {
+                                        return Some(IDC_HAND);
+                                    }
+                                }
+                                if preview.image_text_cursor(dip) {
+                                    return Some(IDC_IBEAM);
+                                }
                                 (preview.office_retry_at(dip) || preview.media_hit(dip).is_some())
                                     .then_some(IDC_HAND)
                             }
@@ -1296,7 +1535,10 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             }
             if let Some(id) = with_app(|a| a.preview_header_hit(point)).flatten() {
                 rename::finish(false, false);
-                with_app(|a| a.win.preview_header_press = Some(id));
+                with_app(|a| {
+                    a.cancel_preview_pdf_edit();
+                    a.win.preview_header_press = Some(id);
+                });
                 // SAFETY: own HWND, App borrow released before capture can re-enter.
                 unsafe {
                     SetCapture(hwnd);
@@ -1308,7 +1550,21 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             }
             let (id, dip, grip) = with_app(|a| a.preview_hit(point)).flatten()?;
             rename::finish(false, false);
+            let page = !grip
+                && with_app(|a| {
+                    a.win
+                        .panes
+                        .get(id)
+                        .and_then(|pane| pane.preview.pdf.as_ref())
+                        .and_then(|reader| reader.control_at(dip))
+                        == Some(pdf::Control::Page)
+                })
+                .unwrap_or(false);
+            if page && pdf_edit::start(hwnd, id) {
+                return Some(LRESULT(0));
+            }
             let capture = with_app(|a| {
+                a.cancel_preview_pdf_edit();
                 let pane = a.win.panes.get(id)?;
                 if grip {
                     let [left, _, right, _] = pane.preview.rect?;
@@ -1340,6 +1596,22 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     }
                     p.queue_input(stamp);
                     return Some(false);
+                }
+                if let Some(reader) = &preview.pdf {
+                    if let Some(page) = reader.thumb_at(dip) {
+                        a.focus_preview(id, None);
+                        let p = &mut a.win.active_mut().preview;
+                        p.focused_card = Some(ScrollArea::Type);
+                        let stamp = p.start_input(&a.diag, InputKind::Drag);
+                        if let Some(reader) = &mut p.pdf {
+                            reader.jump(page);
+                        }
+                        p.queue_input(stamp);
+                        return Some(false);
+                    }
+                    if reader.contains(dip) {
+                        return Some(a.begin_preview_content_drag(id, dip, false));
+                    }
                 }
                 if let Some((area, bar)) = preview.scroll_bar_at(dip) {
                     let i = usize::from(!bar.horizontal);
@@ -1376,6 +1648,9 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     a.preview_zoom(id, action, None);
                     return Some(false);
                 }
+                if preview.in_image(dip) {
+                    return Some(a.begin_preview_content_drag(id, dip, false));
+                }
                 let hash = preview.hash_button().is_some_and(|rect| inside(rect, dip));
                 let index = preview
                     .type_rect()
@@ -1411,12 +1686,17 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                         a.win.preview_drag = None;
                         a.win.preview_scroll_drag = None;
                         a.win.preview_selection_drag = None;
+                        a.win.preview_content_drag = None;
                     });
                 }
             }
             Some(LRESULT(0))
         }
         WM_MBUTTONDOWN => {
+            // SAFETY: read-only capture query; preserve an existing gesture.
+            if !unsafe { GetCapture() }.0.is_null() {
+                return None;
+            }
             let point = screen_point(lp);
             let panning = with_app(|a| {
                 let (id, dip, grip) = a.preview_hit(point)?;
@@ -1429,22 +1709,35 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                             .as_ref()
                             .is_some_and(|reader| reader.contains(dip))))
                 .then(|| {
-                    a.win.preview_pan = Some((id, dip));
+                    a.cancel_preview_pdf_edit();
+                    a.begin_preview_content_drag(id, dip, true)
                 })
             })
             .flatten();
-            panning?;
+            if panning != Some(true) {
+                return None;
+            }
             // SAFETY: own HWND, no App borrow across the capture change.
             unsafe {
                 SetCapture(hwnd);
             }
+            // SAFETY: query capture from this UI thread.
             if unsafe { GetCapture() } != hwnd {
-                with_app(|a| a.win.preview_pan = None);
+                with_app(|a| a.win.preview_content_drag = None);
             }
             Some(LRESULT(0))
         }
         WM_MBUTTONUP => {
-            let panning = with_app(|a| a.win.preview_pan.take().is_some()).unwrap_or(false);
+            let panning = with_app(|a| {
+                if a.win.preview_content_drag.is_some_and(|drag| drag.middle) {
+                    a.move_preview_content(client_dip(a, lp));
+                    a.win.preview_content_drag = None;
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
             if !panning {
                 return None;
             }
@@ -1456,30 +1749,12 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             }
             Some(LRESULT(0))
         }
-        WM_MOUSEMOVE if with_app(|a| a.win.preview_pan.is_some()).unwrap_or(false) => {
-            with_app(|a| {
-                let (id, last) = a.win.preview_pan?;
-                let scale = a.g.dpi().max(96.0) / 96.0;
-                let point = screen_point(lp);
-                let dip = [point.x as f32 / scale, point.y as f32 / scale];
-                a.win.preview_pan = Some((id, dip));
-                if let Some(pane) = a.win.panes.get_mut(id) {
-                    let p = &mut pane.preview;
-                    let stamp = p.start_input(&a.diag, InputKind::Drag);
-                    if let Some(reader) = &mut p.pdf {
-                        reader.pan([last[0] - dip[0], last[1] - dip[1]]);
-                        p.queue_input(stamp);
-                        changed(a, true);
-                        return Some(());
-                    }
-                }
-                a.preview_pan(id, [dip[0] - last[0], dip[1] - last[1]]);
-                Some(())
-            });
-            Some(LRESULT(0))
-        }
         WM_MOUSEMOVE => {
             let drag = with_app(|a| {
+                if a.win.preview_content_drag.is_some() {
+                    a.move_preview_content(client_dip(a, lp));
+                    return Some(());
+                }
                 if let Some(drag) = a.win.preview_scroll_drag {
                     a.drag_preview_scrollbar(drag, client_dip(a, lp));
                     return Some(());
@@ -1502,6 +1777,20 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             {
                 Some(LRESULT(0))
             } else {
+                // SAFETY: read-only capture query; hover must not interfere with another drag.
+                if unsafe { GetCapture() }.0.is_null() {
+                    with_app(|a| {
+                        let (id, dip, _) = a.preview_hit(screen_point(lp))?;
+                        a.win
+                            .panes
+                            .get_mut(id)?
+                            .preview
+                            .pdf
+                            .as_mut()?
+                            .hover_text(dip);
+                        Some(())
+                    });
+                }
                 None
             }
         }
@@ -1511,6 +1800,10 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     if a.preview_header_hit(screen_point(lp)) == Some(id) {
                         a.toggle_preview(id);
                     }
+                    true
+                } else if a.win.preview_content_drag.is_some_and(|drag| !drag.middle) {
+                    a.move_preview_content(client_dip(a, lp));
+                    a.win.preview_content_drag = None;
                     true
                 } else if let Some(id) = a.win.preview_selection_drag.take() {
                     a.preview_drag_text(id, screen_point(lp));
@@ -1548,7 +1841,7 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
             with_app(|a| {
-                a.win.preview_pan = None;
+                a.win.preview_content_drag = None;
                 let splitter = a.win.preview_drag.take().is_some();
                 changed(a, splitter);
                 a.win.preview_scroll_drag = None;
@@ -1558,32 +1851,55 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             None
         }
         WM_RBUTTONUP | WM_CONTEXTMENU => {
-            let hit = with_app(|a| {
-                if msg == WM_CONTEXTMENU {
-                    return (lp.0 == -1 && a.win.active().preview.focused)
-                        .then(|| (a.win.panes.active_id(), a.win.active().preview.focused_row));
+            let keyboard = msg == WM_CONTEXTMENU && lp.0 == -1;
+            let mut client = screen_point(lp);
+            if msg == WM_CONTEXTMENU && !keyboard {
+                // SAFETY: message supplies screen coordinates; client is live stack storage.
+                if !unsafe { ScreenToClient(hwnd, &mut client) }.as_bool() {
+                    return None;
                 }
-                let (id, point, _) = a.preview_hit(screen_point(lp))?;
-                Some((id, a.win.panes.get(id)?.preview.row_at(point)))
-            })
-            .flatten();
+            }
+            let hit =
+                with_app(|a| {
+                    if keyboard {
+                        return a.win.active().preview.focused.then(|| {
+                            (a.win.panes.active_id(), a.win.active().preview.focused_row)
+                        });
+                    }
+                    let (id, point, _) = a.preview_hit(client)?;
+                    Some((id, a.win.panes.get(id)?.preview.row_at(point)))
+                })
+                .flatten();
             let (id, row) = hit?;
             rename::finish(false, false);
-            let label = with_app(|a| {
+            let (label, offer_copy) = with_app(|a| {
+                a.cancel_preview_pdf_edit();
+                let p = &a.win.panes.get(id)?.preview;
+                let copyable = p.has_copyable_text();
+                let (text_focused, card) = (p.text_focused, p.focused_card);
                 a.focus_preview(id, row);
-                a.win.active().model.strings.preview_copy()
-            })?;
+                if copyable {
+                    let p = &mut a.win.active_mut().preview;
+                    p.text_focused = text_focused;
+                    p.focused_card = card;
+                }
+                Some((
+                    a.win.active().model.strings.preview_copy(),
+                    copyable || row.is_some(),
+                ))
+            })
+            .flatten()?;
             sync_focus(false);
             edit::focus(hwnd, false);
-            if row.is_some() {
+            if offer_copy {
                 let mut p = screen_point(lp);
                 let label: Vec<_> = label.encode_utf16().chain(Some(0)).collect();
                 // SAFETY: a menu owned exclusively by this call; popup can re-enter,
                 // so it must run after releasing App.
                 unsafe {
-                    if msg == WM_CONTEXTMENU {
+                    if keyboard {
                         let _ = GetCursorPos(&mut p);
-                    } else {
+                    } else if msg == WM_RBUTTONUP {
                         let _ = ClientToScreen(hwnd, &mut p);
                     }
                     if let Ok(menu) = CreatePopupMenu() {
@@ -1599,7 +1915,11 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                         );
                         let _ = DestroyMenu(menu);
                         if picked.0 == 1 {
-                            with_app(|a| a.copy_preview());
+                            with_app(|a| {
+                                if a.win.panes.active_id() == id {
+                                    a.copy_preview();
+                                }
+                            });
                         }
                     }
                 }

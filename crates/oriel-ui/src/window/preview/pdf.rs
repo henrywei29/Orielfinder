@@ -188,7 +188,7 @@ pub(super) enum Zoom {
     Wheel(f32),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Control {
     Previous,
     Page,
@@ -202,11 +202,10 @@ pub(super) enum Control {
 }
 
 impl Control {
-    fn label(self, page: usize, pages: usize, zoom: f32, quick: bool) -> String {
+    fn label(self, page: usize, zoom: f32) -> String {
         match self {
             Self::Previous => "‹".into(),
-            Self::Page if quick => format!("{}", page + 1),
-            Self::Page => format!("{} / {pages}", page + 1),
+            Self::Page => (page + 1).to_string(),
             Self::Next => "›".into(),
             Self::Out => "−".into(),
             Self::Percent => core::percent(zoom),
@@ -249,9 +248,9 @@ impl Palette {
     }
 }
 
-struct Label {
-    text: String,
-    rect: [f32; 4],
+pub(super) struct Label {
+    pub(super) text: String,
+    pub(super) rect: [f32; 4],
     layout: Option<TextLayout>,
 }
 
@@ -271,13 +270,13 @@ impl Label {
         Self { text, rect, layout }
     }
 
-    fn draw(&self, frame: &Frame<'_>, color: u32) {
+    pub(super) fn draw(&self, frame: &Frame<'_>, color: u32) {
         if let Some(layout) = &self.layout {
             frame.text_layout(layout, self.rect, color, 1.);
         }
     }
 
-    fn status(engine: &TextEngine, text: String, rect: [f32; 4]) -> Self {
+    pub(super) fn status(engine: &TextEngine, text: String, rect: [f32; 4]) -> Self {
         let units: Vec<_> = text.encode_utf16().collect();
         let layout = engine
             .preview_layout_scaled(&units, width(rect) - 12., false, true, 12. / 11.)
@@ -323,6 +322,8 @@ pub(super) struct Reader {
     recovery: Option<Instant>,
     recovered_bitmap: Option<usize>,
     thumb_layout: Option<Layout>,
+    thumb_width: f32,
+    sidebar_width: f32,
     thumb_title: Option<Label>,
     thumbs: HashMap<usize, Image>,
     thumb_lru: ThumbnailLru,
@@ -336,7 +337,7 @@ pub(super) struct Reader {
     drag_when_ready: Option<(Caret, [f32; 2])>,
     selection: Option<Selection>,
     copy_pending: bool,
-    /// OCR text layer (Quick Look only, 08 §8.2): text-less pages of this document.
+    /// OCR text layer (08 §8.2): text-less pages of this document.
     ocr: Option<ocr::Client>,
     /// The host render feeding the active OCR job.
     ocr_render: Option<(u64, Render)>,
@@ -349,11 +350,6 @@ pub(super) struct Reader {
 
 impl Reader {
     pub(super) fn new(result: Result<Loaded, PdfError>, request: &Request) -> Self {
-        let quick_owner = |session: &Session| {
-            request
-                .quick_look
-                .then(|| ocr::Client::new(session.doc().owner().window))
-        };
         let (session, layout, first, first_time, error) = match result {
             Ok(Loaded {
                 session,
@@ -377,7 +373,9 @@ impl Reader {
             ),
         };
         Self {
-            ocr: session.as_ref().and_then(quick_owner),
+            ocr: session
+                .as_ref()
+                .map(|s| ocr::Client::new(s.doc().owner().window)),
             ocr_render: None,
             session,
             layout,
@@ -398,6 +396,8 @@ impl Reader {
             recovery: None,
             recovered_bitmap: None,
             thumb_layout: None,
+            thumb_width: THUMB_WIDTH,
+            sidebar_width: SIDEBAR_WIDTH,
             thumb_title: None,
             thumbs: HashMap::new(),
             thumb_lru: ThumbnailLru::default(),
@@ -458,24 +458,8 @@ impl Reader {
         engine: &TextEngine,
         strings: &Strings,
     ) {
-        let (rect, bar) = bounds;
-        self.rect = rect;
         self.dpi = gfx.dpi() / 96.;
-        self.body = rect;
-        self.bar = bar.unwrap_or_else(|| {
-            let top = (rect[3] - 25. * scale).max(rect[1]);
-            self.body[3] = top;
-            [rect[0], top, rect[2], rect[3]]
-        });
-        if let Some(layout) = &mut self.thumb_layout {
-            self.body[0] += SIDEBAR_WIDTH;
-            layout.resize([SIDEBAR_WIDTH, (height(self.body) - SIDEBAR_TITLE).max(1.)]);
-        }
-        let old_page = self.page();
-        self.layout.resize([width(self.body), height(self.body)]);
-        if old_page != self.page() {
-            self.changed_page(old_page);
-        }
+        self.resize(bounds, scale);
         self.prepare_controls(scale, engine);
         self.old.retain(|page, old| {
             let ready = self
@@ -515,7 +499,7 @@ impl Reader {
             self.status = text.map(|s| Label::status(engine, s, status_rect));
         }
         let above = [
-            self.rect[0] + 12.,
+            self.rect[0] + (12. * scale).min(self.sidebar_width * 0.15),
             self.rect[1] + 2.,
             self.body[0],
             self.rect[1] + SIDEBAR_TITLE,
@@ -533,52 +517,59 @@ impl Reader {
         }
     }
 
+    fn resize(&mut self, bounds: ([f32; 4], Option<[f32; 4]>), scale: f32) {
+        let (rect, bar) = bounds;
+        self.rect = rect;
+        self.body = rect;
+        self.bar = bar.unwrap_or_else(|| {
+            let top = (rect[3] - 25. * scale).max(rect[1]);
+            self.body[3] = top;
+            [rect[0], top, rect[2], rect[3]]
+        });
+        let old_page = self.page();
+        let reader_width = width(self.body);
+        let sidebar = if self.quick {
+            SIDEBAR_WIDTH
+        } else {
+            (reader_width * 0.42)
+                .min((reader_width - 64.).max(0.))
+                .min(SIDEBAR_WIDTH)
+        };
+        let thumb = if self.quick {
+            THUMB_WIDTH
+        } else {
+            (sidebar - 20. * scale).clamp(32., THUMB_WIDTH)
+        };
+        if self.thumbs_open() {
+            self.body[0] += sidebar;
+            if self.thumb_width != thumb {
+                self.thumb_layout = Some(self.new_thumb_layout(sidebar, thumb));
+            } else if let Some(layout) = &mut self.thumb_layout {
+                layout.resize([sidebar, (height(self.body) - SIDEBAR_TITLE).max(1.)]);
+            }
+        }
+        let sidebar_resized = sidebar != self.sidebar_width && self.thumbs_open();
+        self.sidebar_width = sidebar;
+        self.thumb_width = thumb;
+        self.layout.resize([width(self.body), height(self.body)]);
+        if sidebar_resized && self.page() != old_page {
+            self.layout.jump(old_page);
+        }
+        self.changed_page(old_page);
+    }
+
     fn prepare_controls(&mut self, scale: f32, engine: &TextEngine) {
         if self.pages() == 0 {
             self.controls.clear();
             self.total = None;
             return;
         }
-        use Control::*;
-        let digits = (self.pages().ilog10() + 1) as f32;
-        let edit_width = (digits * 8. + 10.).max(30.);
         let total = format!("/ {}", self.pages());
-        let buttons: &[(Control, f32)] = if self.quick {
-            &[
-                (Previous, 24.),
-                (Page, edit_width + digits * 7. + 16.),
-                (Next, 24.),
-                (Out, 25.),
-                (Percent, 51.),
-                (In, 25.),
-                (Fit, 26.),
-                (Actual, 27.),
-                (Thumbs, 26.),
-            ]
-        } else {
-            &[
-                (Page, (digits * 14. + 22.).max(59.)),
-                (Out, 24.),
-                (Percent, 44.),
-                (In, 24.),
-                (Fit, 24.),
-                (Actual, 29.),
-            ]
-        };
-        let total_width = buttons.iter().map(|(_, w)| w).sum::<f32>();
-        let scale = scale.min(width(self.bar) / total_width);
-        let mut x = self.bar[2] - total_width * scale;
+        let (buttons, scale) = control_geometry(self.bar, self.pages(), scale);
         let mut labels = Vec::with_capacity(buttons.len());
         let page = self.page();
-        for (index, &(control, w)) in buttons.iter().enumerate() {
-            let r = [x, self.bar[1], x + w * scale, self.bar[3]];
-            x = r[2];
-            let s = control.label(page, self.pages(), self.layout.zoom(), self.quick);
-            let text_rect = if control == Page && self.quick {
-                [r[0] + 2., r[1] + 1., r[0] + edit_width * scale, r[3] - 1.]
-            } else {
-                r
-            };
+        for (index, (control, text_rect, total_rect)) in buttons.into_iter().enumerate() {
+            let s = control.label(page, self.layout.zoom());
             let previous = self
                 .controls
                 .get_mut(index)
@@ -591,8 +582,7 @@ impl Reader {
                     layout: label.layout.take(),
                 },
             );
-            if control == Page && self.quick {
-                let r = [text_rect[2], text_rect[1], r[2], text_rect[3]];
+            if let Some(r) = total_rect {
                 if self
                     .total
                     .as_ref()
@@ -679,7 +669,7 @@ impl Reader {
             let bound = |page: usize| {
                 core::fit_page(
                     self.layout.sizes()[page],
-                    [(THUMB_WIDTH * self.dpi).round() as u32, core::MAX_SIDE],
+                    [(self.thumb_width * self.dpi).round() as u32, core::MAX_SIDE],
                     Rotation::R0,
                 )
                 .unwrap_or([1; 2])
@@ -757,7 +747,7 @@ impl Reader {
         self.resolve_selection();
     }
 
-    /// Quick Look: ask PDFium for the current page's text once it is shown; a text-less
+    /// Ask PDFium for the current page's text once it is shown; a text-less
     /// page then gets a bounded OCR render and a job on the `oriel-ocr` worker.
     /// Turning to another page cancels the running job (newest page wins).
     fn schedule_ocr(&mut self, current: usize) {
@@ -799,7 +789,7 @@ impl Reader {
         }
     }
 
-    /// OCR failure notice and log lines since the last call (Quick Look toast).
+    /// OCR failure notice and log lines since the last call.
     pub(super) fn take_ocr(&mut self, diag: &SharedDiagnostics) -> Option<Notice> {
         let ocr = self.ocr.as_mut()?;
         ocr.flush_log(diag, "pdf");
@@ -1104,20 +1094,28 @@ impl Reader {
 
     pub(super) fn toggle_thumbs(&mut self) {
         if self.thumb_layout.take().is_none() && self.pages() > 0 {
-            let sizes = self
-                .layout
-                .sizes()
-                .iter()
-                .map(|[w, h]| [THUMB_WIDTH, (THUMB_WIDTH * h / w).clamp(12., 360.)])
-                .collect();
-            let mut layout = Layout::new(
-                sizes,
-                [SIDEBAR_WIDTH, (height(self.rect) - SIDEBAR_TITLE).max(1.)],
-            );
-            layout.set_zoom(1., layout.centre());
-            layout.jump(self.page());
-            self.thumb_layout = Some(layout);
+            self.thumb_layout = Some(self.new_thumb_layout(self.sidebar_width, self.thumb_width));
         }
+    }
+
+    pub(super) fn thumbs_open(&self) -> bool {
+        self.thumb_layout.is_some()
+    }
+
+    fn new_thumb_layout(&self, sidebar: f32, thumb: f32) -> Layout {
+        let sizes = self
+            .layout
+            .sizes()
+            .iter()
+            .map(|[w, h]| [thumb, (thumb * h / w).clamp(12., 360.)])
+            .collect();
+        let mut layout = Layout::new(
+            sizes,
+            [sidebar, (height(self.body) - SIDEBAR_TITLE).max(1.)],
+        );
+        layout.set_zoom(1., layout.centre());
+        layout.jump(self.page());
+        layout
     }
 
     fn thumb_rect(&self) -> [f32; 4] {
@@ -1269,6 +1267,10 @@ impl Reader {
         }
     }
 
+    pub(super) fn has_selection(&self) -> bool {
+        self.select_when_ready.is_some() || self.selection.is_some_and(|s| s.start != s.end)
+    }
+
     pub(super) fn copy(&mut self, hwnd: HWND, diag: &SharedDiagnostics) {
         self.copy_pending = true;
         self.finish_copy(hwnd, diag);
@@ -1369,7 +1371,7 @@ impl Reader {
             frame.fill(self.bar, palette.chrome);
             for (control, label) in &self.controls {
                 if (*control == Control::Thumbs && self.thumb_layout.is_some())
-                    || (*control == Control::Page && self.quick)
+                    || *control == Control::Page
                 {
                     frame.rounded_fill(label.rect, 3., palette.surround);
                 }
@@ -1493,10 +1495,34 @@ impl Reader {
                 || self.recovery.is_some()
                 || self.select_when_ready.is_some()
                 || self.copy_pending
-                || self
-                    .ocr
-                    .as_ref()
-                    .is_some_and(|ocr| ocr.pages.active().is_some()))
+                || self.ocr.as_ref().is_some_and(|ocr| {
+                    let page = self.page();
+                    ocr.pages.active().is_some()
+                        || ocr.pages.waiting(page)
+                        || self
+                            .text_request
+                            .as_ref()
+                            .is_some_and(|(requested, _)| *requested == page)
+                }))
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn ocr_fields(&self) -> [(&'static str, String); 3] {
+        let (busy, chars, selected) = self.ocr.as_ref().map_or((false, 0, 0), |ocr| {
+            let page = self.page();
+            let chars = self
+                .text
+                .get(&page)
+                .filter(|_| ocr.pages.flagged(page))
+                .map_or(0, Vec::len);
+            let selected = self.selection.map_or(0, |s| s.on_page(page, chars).len());
+            (ocr.busy_on(page), chars, selected)
+        });
+        [
+            ("ocr_busy", u8::from(busy).to_string()),
+            ("ocr_chars", chars.to_string()),
+            ("ocr_selected", selected.to_string()),
+        ]
     }
 
     #[cfg(not(feature = "release"))]
@@ -1523,6 +1549,16 @@ impl Reader {
                 ("pages", &self.pages().to_string()),
                 ("zoom", &self.layout.zoom().to_string()),
                 ("thumbs", &self.thumbs.len().to_string()),
+                ("thumbs_open", &self.thumbs_open().to_string()),
+                (
+                    "sidebar_width",
+                    &if self.thumbs_open() {
+                        self.sidebar_width
+                    } else {
+                        0.
+                    }
+                    .to_string(),
+                ),
                 ("selection_len", &selection_len.to_string()),
                 (
                     "bitmaps",
@@ -1604,6 +1640,45 @@ fn draw_bitmap(frame: &Frame<'_>, rect: [f32; 4], bitmap: &IconBitmap) -> bool {
     )
 }
 
+type ControlBounds = (Control, [f32; 4], Option<[f32; 4]>);
+
+fn control_geometry(bar: [f32; 4], pages: usize, scale: f32) -> ([ControlBounds; 9], f32) {
+    use Control::*;
+    let digits = (pages.ilog10() + 1) as f32;
+    let edit_width = (digits * 8. + 10.).max(30.);
+    let buttons = [
+        (Previous, 24.),
+        (Page, edit_width + digits * 7. + 16.),
+        (Next, 24.),
+        (Out, 25.),
+        (Percent, 51.),
+        (In, 25.),
+        (Fit, 26.),
+        (Actual, 27.),
+        (Thumbs, 26.),
+    ];
+    let total_width = buttons.iter().map(|(_, w)| w).sum::<f32>();
+    let scale = scale.min(width(bar).max(0.) / total_width);
+    let mut x = bar[2] - total_width * scale;
+    let bounds = buttons.map(|(control, w)| {
+        let r = [x, bar[1], x + w * scale, bar[3]];
+        x = r[2];
+        if control == Page {
+            let inset_y = scale.min(height(r).max(0.) / 4.);
+            let edit = [
+                r[0] + 2. * scale,
+                r[1] + inset_y,
+                r[0] + edit_width * scale,
+                r[3] - inset_y,
+            ];
+            (control, edit, Some([edit[2], edit[1], r[2], edit[3]]))
+        } else {
+            (control, r, None)
+        }
+    });
+    (bounds, scale)
+}
+
 fn width(r: [f32; 4]) -> f32 {
     (r[2] - r[0]).max(1.)
 }
@@ -1660,5 +1735,83 @@ fn host_state(host: &PdfHost, force: bool, emit: impl FnOnce(&[(&str, &str)])) {
             ("rid", &c.integrity_rid.to_string()),
             ("deaths", &c.deaths.to_string()),
         ]);
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+
+    fn reader() -> Reader {
+        let now = Instant::now();
+        let mut reader = Reader::new(
+            Err(PdfError::HostUnavailable),
+            &Request {
+                pane: PaneId(1),
+                generation: 1,
+                target: worker::Target {
+                    path: PathBuf::new(),
+                    folder: false,
+                    show_hidden: false,
+                },
+                show_hex: false,
+                show_hash: false,
+                quick_look: false,
+                icon_size: oriel_shell::IconSize::new(16),
+                image_box: [1; 2],
+                pdf_dpi: 1.,
+                strings: &crate::strings::EN,
+                cancel: Arc::new(AtomicBool::new(false)),
+                started: now,
+                #[cfg(not(feature = "release"))]
+                selected_at: now,
+            },
+        );
+        reader.layout = Layout::new(vec![[600., 800.]; 20], [1.; 2]);
+        reader
+    }
+
+    #[test]
+    fn panel_thumbnails_and_controls_fit_at_320_and_160_dip() {
+        let mut reader = reader();
+        let mut previous_thumb = THUMB_WIDTH + 1.;
+        for panel_width in [320., 160.] {
+            let rect = [12., 0., panel_width - 12., 220.];
+            reader.resize((rect, None), oriel_preview::panel::scale(panel_width));
+            if !reader.thumbs_open() {
+                reader.jump(9);
+                reader.toggle_thumbs();
+                reader.resize((rect, None), oriel_preview::panel::scale(panel_width));
+            }
+            assert!(reader.thumbs_open());
+            assert_eq!(reader.page(), 9);
+            assert!(width(reader.body) >= width(reader.rect) * 0.58 - 0.001);
+            assert!(width(reader.body) >= 64.);
+            assert!(reader.thumb_width < previous_thumb);
+            previous_thumb = reader.thumb_width;
+            let thumbs = reader.thumb_layout.as_ref().unwrap();
+            assert_eq!(thumbs.sizes()[9][0], reader.thumb_width);
+            assert!(thumbs.visible().contains(&reader.page()));
+
+            let (buttons, _) = control_geometry(
+                reader.bar,
+                reader.pages(),
+                oriel_preview::panel::scale(panel_width),
+            );
+            assert_eq!(buttons[1].0, Control::Page);
+            assert_eq!(buttons[8].0, Control::Thumbs);
+            for (_, rect, _) in buttons {
+                assert!(width(rect) > 0. && height(rect) > 0.);
+                assert!(rect[0] >= reader.bar[0] - 0.001 && rect[2] <= reader.bar[2] + 0.001);
+            }
+            let (_, page, total) = buttons[1];
+            let total = total.unwrap();
+            assert!(width(total) > 0.);
+            assert_eq!(page[2], total[0]);
+        }
+        reader.toggle_thumbs();
+        reader.resize((reader.rect, None), 0.5);
+        assert!(!reader.thumbs_open());
+        assert_eq!(width(reader.body), width(reader.rect));
     }
 }

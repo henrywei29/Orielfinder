@@ -6,12 +6,14 @@ use crate::{
     views::ViewMode,
     workspace::{PaneId, Workspace},
 };
-use oriel_preview::{Debounce, Selection, Surface, Visibility};
+use oriel_preview::{ocr::Notice, Debounce, Selection, Surface, Visibility};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 
 mod ansi;
 mod hash;
 mod image;
+mod image_text;
+use image_text::ImageText;
 pub(crate) mod media;
 pub(crate) mod media_engine;
 mod ocr;
@@ -21,9 +23,10 @@ pub(super) use office::in_flight as office_in_flight;
 mod panel;
 mod payload;
 pub(super) mod pdf;
+pub(super) mod pdf_edit;
 pub(super) mod quicklook;
 mod viewport;
-pub(super) use panel::{message, Drag, ScrollDrag};
+pub(super) use panel::{message, ContentDrag, Drag, ScrollDrag};
 pub(crate) use payload::{load_media, MediaPayload};
 use payload::{HashState, Payload, Update};
 #[cfg(not(feature = "release"))]
@@ -144,9 +147,12 @@ pub(crate) struct State {
     pending_highlight: Option<Vec<payload::ColorSpan>>,
     text_focused: bool,
     hash_copied_until: Option<u64>,
+    ocr_notice: Option<(Notice, u64)>,
+    ocr_status: Option<pdf::Label>,
     zoom_modifier: u8,
     dark: bool,
     image_view: Option<oriel_preview::zoom::View>,
+    image_text: Option<ImageText>,
     hires: image::HiRes,
     hires_cancel: Option<Arc<AtomicBool>>,
     image_labels: Option<image::ImageLabels>,
@@ -194,9 +200,12 @@ impl State {
             pending_highlight: None,
             text_focused: false,
             hash_copied_until: None,
+            ocr_notice: None,
+            ocr_status: None,
             zoom_modifier: zoom_modifier(settings),
             dark: false,
             image_view: None,
+            image_text: None,
             hires: image::HiRes::None,
             hires_cancel: None,
             image_labels: None,
@@ -298,6 +307,9 @@ impl State {
             cancel.store(true, Ordering::Release);
         }
         self.image_view = None;
+        self.image_text = None;
+        self.ocr_notice = None;
+        self.ocr_status = None;
         self.hires = image::HiRes::None;
         self.zoom_at = None;
         self.font = None;
@@ -375,6 +387,7 @@ impl State {
             && (self.debounce.deadline().is_some()
                 || self.cancel.is_some()
                 || self.pending_paint
+                || self.image_text.as_ref().is_some_and(ImageText::busy)
                 || self
                     .pdf
                     .as_ref()
@@ -596,6 +609,7 @@ impl App {
                 }
             });
         }
+        self.check_preview_pdf_edit();
     }
 
     pub(super) fn prepare_preview(&mut self) {
@@ -630,6 +644,7 @@ impl App {
                     if let (Some(reader), Some(rect)) = (pane.preview.pdf.as_mut(), rect) {
                         reader.prepare((rect, None), scale, &self.g, engine, pane.model.strings);
                     }
+                    pane.preview.prepare_ocr_status(engine, pane.model.strings);
                 }
             }
         }
@@ -759,6 +774,7 @@ impl App {
         }
         self.refresh_preview_inputs();
         let mut repaint = false;
+        let mut replaced_edited_pdf = false;
         while let Some(message) = self.win.services.preview.receive() {
             let id = message.pane;
             if !self.win.preview_slots.contains(&Some(id)) {
@@ -779,6 +795,11 @@ impl App {
             }
             match message.update {
                 Update::Loaded(mut result) => {
+                    replaced_edited_pdf |= self
+                        .win
+                        .preview_pdf_edit
+                        .as_ref()
+                        .is_some_and(|field| field.pane == id);
                     p.retire_pixels();
                     p.release_image();
                     p.take_pdf(&mut result);
@@ -787,6 +808,13 @@ impl App {
                     }
                     if let Payload::Image(image) = &result.payload {
                         p.image_view = Some(oriel_preview::zoom::View::new(image.original));
+                        if image.source == payload::ImageSource::Decoded {
+                            p.image_text = Some(ImageText::start(
+                                image.path.clone(),
+                                image.original,
+                                self.hwnd.0 as isize,
+                            ));
+                        }
                     }
                     p.player = matches!(&result.payload, Payload::Media(_))
                         .then(|| Box::new(media::PlayerView::new(media::Options::PANEL)));
@@ -836,6 +864,11 @@ impl App {
             }
             repaint = true;
         }
+        if replaced_edited_pdf {
+            self.cancel_preview_pdf_edit();
+        } else {
+            self.check_preview_pdf_edit();
+        }
         self.arm_preview_timer();
         changed(self, repaint);
     }
@@ -845,18 +878,48 @@ impl App {
         if self.closing {
             return;
         }
+        let now = self.preview_now();
         let mut repaint = false;
+        let mut notice_added = false;
         for id in self.win.preview_slots.into_iter().flatten() {
-            if let Some(reader) = self
-                .win
-                .panes
-                .get_mut(id)
-                .and_then(|pane| pane.preview.pdf.as_mut())
-            {
-                repaint |= reader.receive(&self.g);
+            let Some(pane) = self.win.panes.get_mut(id) else {
+                continue;
+            };
+            let p = &mut pane.preview;
+            let (changed, notice) = if let Some(reader) = &mut p.pdf {
+                let changed = reader.receive(&self.g);
+                let notice = reader.take_ocr(&self.diag);
+                if changed || notice.is_some() {
+                    reader.finish_copy(self.hwnd, &self.diag);
+                }
+                (changed, notice)
+            } else if let Some(image) = &mut p.image_text {
+                image.receive(&self.diag)
+            } else {
+                continue;
+            };
+            if let Some(notice) = notice {
+                let key = match notice {
+                    Notice::NoLanguage => "no_language",
+                    Notice::Failed => "failed",
+                };
+                record(
+                    &self.diag,
+                    "ocr_notice",
+                    &[("notice", key), ("pane", &id.0.to_string())],
+                );
+                p.ocr_notice = Some((notice, now + 3_200));
+                notice_added = true;
             }
+            if changed {
+                self.resolve_preview_pdf_probe(id);
+            }
+            repaint |= changed;
         }
-        changed(self, repaint);
+        if notice_added {
+            self.preview_hash_tick();
+        }
+        changed(self, repaint || notice_added);
     }
 
     #[cfg(not(feature = "release"))]
@@ -1180,6 +1243,7 @@ impl App {
         {
             return;
         }
+        self.cancel_preview_pdf_edit();
         let key = width_key(self.slot_of(id));
         self.on_pane(id, |pane, ctx| {
             let Some(rect) = ctx.ui.rects.get(ctx.ui.content) else {
