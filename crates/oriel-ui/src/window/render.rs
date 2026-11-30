@@ -242,7 +242,12 @@ impl App {
                         let _ = platform::post(self.hwnd, WM_CREATE_EDIT);
                     }
                 }
-                let media_frame = self.preview_painted(prep_cpu + self.g.submission_cpu, presented);
+                let media_frame = self.preview_painted(
+                    prep_cpu + self.g.submission_cpu,
+                    presented,
+                    #[cfg(not(feature = "release"))]
+                    frame_started,
+                );
                 if self.g.is_gpu() && !self.first_gpu_frame {
                     self.first_gpu_frame = true;
                     record(&self.diag, "first_gpu_frame", &[]);

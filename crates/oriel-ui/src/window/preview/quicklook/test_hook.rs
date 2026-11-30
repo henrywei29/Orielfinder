@@ -270,7 +270,10 @@ impl App {
 
 impl Window {
     /// After a presented frame: Space / ← / → → content timing, and input → frame.
-    pub(super) fn painted(&mut self, content: bool) {
+    pub(super) fn painted(&mut self, content: bool, window_cpu: std::time::Duration) {
+        if let Some(player) = &mut self.state.player {
+            player.painted(&self.diag, window_cpu);
+        }
         if content && self.state.result.is_some() {
             if let Some(started) = self.paint_at.take() {
                 let ms = format!("{:.3}", started.elapsed().as_secs_f64() * 1000.0);

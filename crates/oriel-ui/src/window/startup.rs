@@ -423,6 +423,8 @@ fn run_window(
         )?
     };
     if spec.tool.is_none() {
+        #[cfg(not(feature = "release"))]
+        diagnostics::monitor_messages(hwnd, &diag);
         hub::register(spec.no, hwnd, spec.primary, registry::Kind::Main);
         if startup {
             hub::set_hidden(spec.no, true);
@@ -792,6 +794,9 @@ fn run_window(
                 }
             }
         }
+        #[cfg(not(feature = "release"))]
+        let scroll_hook =
+            cli.scroll_bench && cli.test_hook.as_ref().is_some_and(|h| !h.ops.is_empty());
         let mut msg = MSG::default();
         loop {
             // SAFETY: valid stack MSG, blocking idle loop on our UI thread.
@@ -822,6 +827,22 @@ fn run_window(
             }
             if rename_input {
                 rename::post_dispatch();
+            }
+            #[cfg(not(feature = "release"))]
+            if scroll_hook && msg.hwnd == hwnd && msg.message == browse::WM_BENCH {
+                // Posted GPU frames can starve WM_TIMER. Give one due timer a
+                // turn, including timers armed by a hook (e.g. preview debounce).
+                let mut timer = MSG::default();
+                // SAFETY: stack MSG, this thread's window, and no App borrow.
+                unsafe {
+                    if PeekMessageW(&mut timer, hwnd, WM_TIMER, WM_TIMER, PM_REMOVE).as_bool() {
+                        if timer.message == WM_QUIT {
+                            PostQuitMessage(timer.wParam.0 as i32);
+                            continue;
+                        }
+                        DispatchMessageW(&timer);
+                    }
+                }
             }
             with_app(|a| {
                 a.poll_retention();

@@ -333,6 +333,16 @@ impl Pane<'_> {
                         ("nested", &rows.2.to_string()),
                     ],
                 );
+                // Let a hook start work during warmup, including short scroll runs.
+                #[cfg(not(feature = "release"))]
+                if self
+                    .w
+                    .test_hook
+                    .as_ref()
+                    .is_some_and(|hook| !hook.ops.is_empty())
+                {
+                    platform::set_timer(ctx.hwnd, super::ops::TIMER_TEST_OPS, 1);
+                }
             }
             let scroll_tick = std::mem::take(&mut self.w.bench_frame);
             bench.record_media(media_frame, scroll_tick);

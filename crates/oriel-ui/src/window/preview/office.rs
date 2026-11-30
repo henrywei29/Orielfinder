@@ -15,6 +15,45 @@ use std::{
     time::Duration,
 };
 
+#[cfg(not(feature = "release"))]
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
+};
+
+#[cfg(not(feature = "release"))]
+static CONVERSIONS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(not(feature = "release"))]
+pub(in crate::window) fn in_flight() -> bool {
+    CONVERSIONS.load(Ordering::Relaxed) != 0
+}
+
+#[cfg(not(feature = "release"))]
+struct Conversion;
+
+#[cfg(not(feature = "release"))]
+impl Conversion {
+    fn begin() -> Self {
+        CONVERSIONS.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+#[cfg(not(feature = "release"))]
+impl Drop for Conversion {
+    fn drop(&mut self) {
+        CONVERSIONS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn track_paint(diag: &SharedDiagnostics, started: Instant) -> Option<Instant> {
+    diag.try_borrow().ok()?.perf.as_ref()?;
+    Some(started)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Status {
     Preparing(Stage),
@@ -105,6 +144,8 @@ pub(super) fn load(
     let format = format(path)?;
     let send = |notice| send(Update::Office(notice));
     let (tx, rx) = mpsc::channel();
+    #[cfg(not(feature = "release"))]
+    let conversion = Conversion::begin();
     if OfficeHost::global()
         .and_then(|host| {
             host.request(path.into(), format, request.cancel.clone(), move |event| {
@@ -128,6 +169,8 @@ pub(super) fn load(
                 send(Notice::Spawned { pid, elapsed });
             }
             Ok(Event::Ready { pdf, timings }) => {
+                #[cfg(not(feature = "release"))]
+                drop(conversion);
                 let Ok(bytes) = pdf.read() else {
                     send(Notice::Failed(format, Failure::Convert));
                     return None;
@@ -159,10 +202,29 @@ pub(super) struct Card {
     text: TextLayout,
     retry: Option<TextLayout>,
     progress: Option<f32>,
+    #[cfg(not(feature = "release"))]
+    first_paint: Option<FirstPaint>,
+}
+
+#[cfg(not(feature = "release"))]
+struct FirstPaint {
+    requested: Instant,
+    layout: Duration,
+    draw: Cell<Option<(Instant, Duration)>>,
 }
 
 impl Card {
-    pub fn new(engine: &TextEngine, strings: &Strings, width: f32, status: Status) -> Option<Self> {
+    pub fn new(
+        engine: &TextEngine,
+        strings: &Strings,
+        width: f32,
+        status: Status,
+        #[cfg(not(feature = "release"))] requested: Option<Instant>,
+    ) -> Option<Self> {
+        #[cfg(not(feature = "release"))]
+        let layout_started = requested
+            .filter(|_| matches!(status, Status::Preparing(_)))
+            .map(|requested| (requested, Instant::now()));
         let (text, progress) = match status {
             Status::Preparing(stage) => (strings.office_progress(stage), Some(stage.value() / 5.0)),
             Status::Failed(format, reason) => {
@@ -198,7 +260,48 @@ impl Card {
             text,
             retry,
             progress,
+            #[cfg(not(feature = "release"))]
+            first_paint: layout_started.map(|(requested, started)| FirstPaint {
+                requested,
+                layout: started.elapsed(),
+                draw: Cell::new(None),
+            }),
         })
+    }
+
+    /// `office_card_painted`: one successful progress-card frame per request.
+    /// `ms` includes the panel debounce if it precedes the first card frame.
+    /// `paint_ms` sums card layout and draw submission. `frame_cpu_ms` also
+    /// includes the rest of the window's preparation and D2D submission.
+    #[cfg(not(feature = "release"))]
+    pub(super) fn record_first_paint(
+        &mut self,
+        diag: &SharedDiagnostics,
+        pane: &str,
+        frame_started: Instant,
+        frame_cpu: Duration,
+    ) -> bool {
+        let Some(paint) = &self.first_paint else {
+            return false;
+        };
+        let Some((_, draw)) = paint.draw.take().filter(|(at, _)| *at >= frame_started) else {
+            return false;
+        };
+        let ms = |time: Duration| format!("{:.3}", time.as_secs_f64() * 1000.0);
+        crate::window::diagnostics::record_buffered(
+            diag,
+            "office_card_painted",
+            &[
+                ("pane", pane),
+                ("ms", &ms(paint.requested.elapsed())),
+                ("paint_ms", &ms(paint.layout + draw)),
+                ("layout_ms", &ms(paint.layout)),
+                ("draw_ms", &ms(draw)),
+                ("frame_cpu_ms", &ms(frame_cpu)),
+            ],
+        );
+        self.first_paint = None;
+        true
     }
 
     pub fn retry_rect(&self, area: [f32; 4]) -> Option<[f32; 4]> {
@@ -209,6 +312,8 @@ impl Card {
     }
 
     pub fn draw(&self, frame: &Frame<'_>, area: [f32; 4], [layer, ink, border, accent]: [u32; 4]) {
+        #[cfg(not(feature = "release"))]
+        let started = self.first_paint.as_ref().map(|_| Instant::now());
         let [l, t, r, b] = area;
         let text_bottom = (t + 16.0 + self.text.height()).min(b);
         let button = self.retry_rect(area);
@@ -247,5 +352,9 @@ impl Card {
             frame.text_layout(text, button, ink, 1.0);
         }
         frame.unclip();
+        #[cfg(not(feature = "release"))]
+        if let Some((paint, started)) = self.first_paint.as_ref().zip(started) {
+            paint.draw.set(Some((started, started.elapsed())));
+        }
     }
 }

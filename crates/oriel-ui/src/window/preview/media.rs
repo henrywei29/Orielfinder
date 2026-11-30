@@ -628,6 +628,25 @@ struct Metrics {
 }
 
 #[cfg(not(feature = "release"))]
+impl Metrics {
+    fn record_submission(&mut self, window_cpu: Duration) -> Option<(u64, Duration)> {
+        let (sequence, elapsed) = self.submitted.take()?;
+        self.last_drawn = sequence;
+        self.frames += 1;
+        let sample = [elapsed, window_cpu].map(|time| time.as_micros() as u64);
+        for (max, us) in self.max.iter_mut().zip(sample) {
+            *max = (*max).max(us);
+        }
+        const SAMPLES: usize = 1024;
+        if self.samples.len() == SAMPLES {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
+        Some((sequence, elapsed))
+    }
+}
+
+#[cfg(not(feature = "release"))]
 impl PlayerView {
     pub(super) fn take_poster_paint(&mut self) -> bool {
         let drawn = self.poster_drawn.replace(false);
@@ -661,19 +680,8 @@ impl PlayerView {
                 ms(t),
             );
         }
-        let (sequence, elapsed) = self.metrics.submitted.take()?;
         let m = &mut self.metrics;
-        m.last_drawn = sequence;
-        m.frames += 1;
-        let sample = [elapsed, window_cpu].map(|time| time.as_micros() as u64);
-        for (max, us) in m.max.iter_mut().zip(sample) {
-            *max = (*max).max(us);
-        }
-        const SAMPLES: usize = 1024;
-        if m.samples.len() == SAMPLES {
-            m.samples.pop_front();
-        }
-        m.samples.push_back(sample);
+        let (sequence, elapsed) = m.record_submission(window_cpu)?;
         if m.frames == 1 {
             if let Some(start) = m.play_at {
                 Self::record_play(
@@ -811,6 +819,25 @@ impl PlayerView {
             ),
             ("ui_frame_samples", frame.samples.len().to_string()),
         ]
+    }
+}
+
+#[cfg(all(test, not(feature = "release")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presented_video_submission_counts_once_and_records_both_cpu_samples() {
+        let mut metrics = Metrics::default();
+        let video_cpu = Duration::from_micros(1250);
+        let window_cpu = Duration::from_micros(2700);
+        metrics.submitted.set(Some((7, video_cpu)));
+
+        assert_eq!(metrics.record_submission(window_cpu), Some((7, video_cpu)));
+        assert_eq!(metrics.record_submission(window_cpu), None);
+        assert_eq!((metrics.last_drawn, metrics.frames), (7, 1));
+        assert_eq!(metrics.max, [1250, 2700]);
+        assert_eq!(metrics.samples, [[1250, 2700]]);
     }
 }
 

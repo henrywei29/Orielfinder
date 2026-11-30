@@ -453,6 +453,10 @@ impl Window {
         self.retire();
         if !self.selection.target.folder && office::format(&self.selection.target.path).is_some() {
             self.state.office = Some(office::Status::pending());
+            #[cfg(not(feature = "release"))]
+            {
+                self.state.office_paint_at = office::track_paint(&self.diag, started);
+            }
         }
         self.generation = self.generation.wrapping_add(1);
         let cancel = Arc::new(AtomicBool::new(false));

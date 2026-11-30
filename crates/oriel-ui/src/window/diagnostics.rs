@@ -38,6 +38,23 @@ impl Diagnostics {
         self.event_at(event, self.clock.elapsed(), fields);
     }
     pub fn event_at(&mut self, event: &str, time: Duration, fields: &[(&str, &str)]) {
+        self.write_event(
+            event,
+            time,
+            fields,
+            #[cfg(not(feature = "release"))]
+            true,
+        );
+    }
+
+    #[cfg_attr(feature = "release", inline(always))]
+    fn write_event(
+        &mut self,
+        event: &str,
+        time: Duration,
+        fields: &[(&str, &str)],
+        #[cfg(not(feature = "release"))] flush: bool,
+    ) {
         let number;
         let mut tagged;
         let fields = if self.window > 1 {
@@ -49,8 +66,15 @@ impl Diagnostics {
             fields
         };
         let result = if let Some(perf) = &mut self.perf {
-            perf.event_at(event, time, fields)
-                .and_then(|()| perf.flush())
+            let result = perf.event_at(event, time, fields);
+            #[cfg(not(feature = "release"))]
+            if !flush {
+                result
+            } else {
+                result.and_then(|()| perf.flush())
+            }
+            #[cfg(feature = "release")]
+            result.and_then(|()| perf.flush())
         } else {
             Ok(())
         };
@@ -84,6 +108,16 @@ pub(crate) fn record(diag: &SharedDiagnostics, event: &str, fields: &[(&str, &st
         d.event(event, fields);
     }
 }
+/// Hot-path Dev samples share the existing buffer and are flushed by the
+/// next ordinary perf event or by shutdown.
+#[cfg(not(feature = "release"))]
+pub(super) fn record_buffered(diag: &SharedDiagnostics, event: &str, fields: &[(&str, &str)]) {
+    if let Ok(mut diag) = diag.try_borrow_mut() {
+        let time = diag.clock.elapsed();
+        diag.write_event(event, time, fields, false);
+    }
+}
+
 pub(crate) fn record_at(
     diag: &SharedDiagnostics,
     event: &str,
@@ -101,3 +135,164 @@ pub(crate) fn error(diag: &SharedDiagnostics, message: &str) {
         debug_error(message);
     }
 }
+
+#[cfg(not(feature = "release"))]
+mod messages {
+    use super::*;
+    use std::{rc::Weak, time::Instant};
+    use windows::Win32::System::DataExchange::WM_DDE_INITIATE;
+
+    thread_local! {
+        static MONITOR: RefCell<Option<Monitor>> = const { RefCell::new(None) };
+    }
+
+    struct Monitor {
+        hwnd: HWND,
+        diag: Weak<RefCell<Diagnostics>>,
+        last: [Option<Instant>; 2],
+    }
+
+    pub(in crate::window) fn monitor(hwnd: HWND, diag: &SharedDiagnostics) {
+        if diag.try_borrow().is_ok_and(|diag| diag.perf.is_some()) {
+            MONITOR.set(Some(Monitor {
+                hwnd,
+                diag: Rc::downgrade(diag),
+                last: [None; 2],
+            }));
+        }
+    }
+
+    fn system_message(msg: u32) -> bool {
+        matches!(
+            msg,
+            WM_SETTINGCHANGE
+                | WM_THEMECHANGED
+                | WM_SYSCOLORCHANGE
+                | WM_FONTCHANGE
+                | WM_DEVICECHANGE
+                | WM_DISPLAYCHANGE
+                | WM_DWMCOLORIZATIONCOLORCHANGED
+                | WM_DDE_INITIATE
+                | 0xC000..
+        )
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Event {
+        Slow,
+        Office,
+    }
+
+    impl Event {
+        fn for_message(elapsed: Duration, office_broadcast: bool) -> Option<Self> {
+            if elapsed > Duration::from_millis(8) {
+                Some(Self::Slow)
+            } else {
+                office_broadcast.then_some(Self::Office)
+            }
+        }
+    }
+
+    fn allow(last: &mut Option<Instant>, now: Instant) -> bool {
+        if last.is_some_and(|last| now.duration_since(last) < Duration::from_millis(100)) {
+            return false;
+        }
+        *last = Some(now);
+        true
+    }
+
+    /// Measures the window procedure, including synchronous broadcasts and
+    /// messages delivered by nested Win32 loops. No borrow spans dispatch.
+    pub(in crate::window) struct MessageSpan {
+        started: Instant,
+        msg: u32,
+        wp: WPARAM,
+        office_broadcast: bool,
+    }
+
+    impl MessageSpan {
+        pub(in crate::window) fn begin(hwnd: HWND, msg: u32, wp: WPARAM) -> Option<Self> {
+            MONITOR.with_borrow(|monitor| {
+                monitor.as_ref().filter(|monitor| monitor.hwnd == hwnd)?;
+                Some(Self {
+                    started: Instant::now(),
+                    msg,
+                    wp,
+                    office_broadcast: system_message(msg) && preview::office_in_flight(),
+                })
+            })
+        }
+    }
+
+    impl Drop for MessageSpan {
+        fn drop(&mut self) {
+            let now = Instant::now();
+            let elapsed = now.duration_since(self.started);
+            let Some(event) = Event::for_message(elapsed, self.office_broadcast) else {
+                return;
+            };
+            // Rate-limit slow messages and Office broadcasts separately, so
+            // continuous paints cannot hide an otherwise quiet broadcast.
+            let diag = MONITOR.with_borrow_mut(|monitor| {
+                let monitor = monitor.as_mut()?;
+                let last = &mut monitor.last[usize::from(self.office_broadcast)];
+                allow(last, now).then(|| monitor.diag.upgrade()).flatten()
+            });
+            if let Some(diag) = diag {
+                // Both events carry the numeric Win32 message and wParam (hex)
+                // and handling time (ms). t_ms marks the end of dispatch.
+                record_buffered(
+                    &diag,
+                    match event {
+                        Event::Slow => "ui_slow_msg",
+                        Event::Office => "ui_office_msg",
+                    },
+                    &[
+                        ("msg", &format!("0x{:04X}", self.msg)),
+                        ("wparam", &format!("0x{:X}", self.wp.0)),
+                        ("ms", &format!("{:.3}", elapsed.as_secs_f64() * 1000.0)),
+                        (
+                            "office_broadcast",
+                            if self.office_broadcast {
+                                "true"
+                            } else {
+                                "false"
+                            },
+                        ),
+                    ],
+                );
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn selects_slow_handlers_and_office_broadcasts() {
+            let limit = Duration::from_millis(8);
+            assert_eq!(Event::for_message(limit, false), None);
+            assert_eq!(Event::for_message(limit, true), Some(Event::Office));
+            assert_eq!(
+                Event::for_message(limit + Duration::from_nanos(1), true),
+                Some(Event::Slow)
+            );
+            assert!(system_message(WM_DDE_INITIATE));
+            assert!(system_message(0xC000));
+            assert!(!system_message(WM_PAINT));
+        }
+
+        #[test]
+        fn rate_limit_reopens_after_100_ms() {
+            let started = Instant::now();
+            let mut last = None;
+            assert!(allow(&mut last, started));
+            assert!(!allow(&mut last, started + Duration::from_millis(99)));
+            assert!(allow(&mut last, started + Duration::from_millis(100)));
+        }
+    }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) use messages::{monitor as monitor_messages, MessageSpan};

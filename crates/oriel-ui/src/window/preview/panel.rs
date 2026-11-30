@@ -426,9 +426,16 @@ impl State {
             office: None,
         });
         layouts.width = width;
-        layouts.office = self
-            .office
-            .and_then(|status| office::Card::new(engine, strings, width, status));
+        layouts.office = self.office.and_then(|status| {
+            office::Card::new(
+                engine,
+                strings,
+                width,
+                status,
+                #[cfg(not(feature = "release"))]
+                self.office_paint_at,
+            )
+        });
         let visual_changed = previous != Some(s);
         let reading_changed = previous.map(text_scale) != Some(reading);
         if let Some(result) = &self.result {
@@ -1638,6 +1645,27 @@ impl State {
             0.0
         };
         Some([l, (t + offset).min(b), r, b])
+    }
+
+    #[cfg(not(feature = "release"))]
+    pub(super) fn office_card_painted(
+        &mut self,
+        diag: &SharedDiagnostics,
+        pane: PaneId,
+        frame_started: Instant,
+        window_cpu: Duration,
+    ) {
+        if self.office_paint_at.is_some()
+            && self
+                .layouts
+                .as_mut()
+                .and_then(|layout| layout.office.as_mut())
+                .is_some_and(|card| {
+                    card.record_first_paint(diag, &pane.0.to_string(), frame_started, window_cpu)
+                })
+        {
+            self.office_paint_at = None;
+        }
     }
 
     fn office_retry_at(&self, point: [f32; 2]) -> bool {

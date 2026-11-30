@@ -121,18 +121,43 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::atomic::AtomicU64, time::Duration};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+    use std::{
+        fs,
+        sync::atomic::AtomicU64,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(prefix: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/tmp");
+            fs::create_dir_all(&root).unwrap();
+            let dir = root.join(format!(
+                "{prefix}-{}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn shutdown_waits_for_committed_worker_and_flushes_its_log() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/tmp")
-            .join(format!(
-                "rename-close-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = TestDir::new("rename-close");
+        let dir = &fixture.0;
         let old = dir.join("a");
         std::fs::write(&old, b"a").unwrap();
         let target = RenameTarget {
@@ -170,14 +195,8 @@ mod tests {
     }
     #[test]
     fn target_worker_model_history_and_persisted_log_without_window() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/tmp")
-            .join(format!(
-                "rename-e2e-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = TestDir::new("rename-e2e");
+        let dir = &fixture.0;
         let old = dir.join("old.txt");
         std::fs::write(&old, b"preserved bytes").unwrap();
         let mut model = FolderModel::new(&crate::strings::EN);
@@ -208,6 +227,9 @@ mod tests {
                 crate::workspace::test_wake(),
             )
             .unwrap();
+        // Drain the log before assertions so its writer cannot recreate a fixture
+        // during unwinding.
+        assert!(worker.shutdown(&log, Duration::from_secs(5)));
         let done = worker.rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let RenameOutcome::Renamed(record) = done.outcome.unwrap() else {
             panic!()
@@ -228,7 +250,6 @@ mod tests {
             b"preserved bytes"
         );
         assert!(!old.exists());
-        assert!(log.shutdown(Duration::from_secs(5)));
         let entries = oriel_ops::action_log::read_newest(&path, 10).unwrap();
         assert_eq!(entries.len(), 1);
         let e = &entries[0];

@@ -160,6 +160,26 @@ fn scroll_bench_waits_for_gpu_and_emits_exactly_one_completed_report() {
 }
 
 #[test]
+fn scroll_bench_runs_hook_ops_before_its_report() {
+    let (output, base, _) = run(&[
+        "--scroll-bench",
+        "--scroll-frames",
+        "4",
+        "--test-hook",
+        "ops=preview:state",
+    ]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let perf = fs::read_to_string(base.join("startup.jsonl")).unwrap();
+    let started = perf.find("\"event\":\"scroll_bench_started\"").unwrap();
+    let hook = perf
+        .find("\"event\":\"test_ops_step\"")
+        .unwrap_or_else(|| panic!("hook did not run: {perf}"));
+    let report = perf.find("\"event\":\"scroll_bench\"").unwrap();
+    assert!(started < hook && hook < report, "{perf}");
+    assert!(perf.contains("\"event\":\"preview_state\""), "{perf}");
+}
+
+#[test]
 fn unreadable_settings_and_failed_corrupt_backup_do_not_stop_startup_or_save() {
     use std::os::windows::fs::OpenOptionsExt;
     for corrupt in [false, true] {

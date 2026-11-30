@@ -262,7 +262,7 @@ impl Pane<'_> {
                 );
             }
         }
-        if self.w.test_hook.as_ref().is_some_and(|h| !h.ops.is_empty()) {
+        if self.w.bench.is_none() && self.w.test_hook.as_ref().is_some_and(|h| !h.ops.is_empty()) {
             platform::set_timer(ctx.hwnd, super::ops::TIMER_TEST_OPS, 1500);
         }
         if self.w.test_hook.as_ref().is_some_and(|h| {

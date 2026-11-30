@@ -514,7 +514,22 @@ fn system_menu(hwnd: HWND, point: POINT) {
     }
 }
 
+#[cfg(feature = "release")]
+use dispatch_window_message as wndproc;
+
+#[cfg(not(feature = "release"))]
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _span = diagnostics::MessageSpan::begin(hwnd, msg, wp);
+    // SAFETY: unchanged window-procedure arguments from Win32.
+    unsafe { dispatch_window_message(hwnd, msg, wp, lp) }
+}
+
+unsafe extern "system" fn dispatch_window_message(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
     if msg == WM_TIMER {
         // M5.7: a pane timer carries the pane that armed it; it runs on that
         // pane (dropped when the pane is gone or hidden).
@@ -533,7 +548,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // SAFETY: re-dispatch of the same message with the base timer id, on
             // this window's UI thread, before any App borrow.
             return state::routed(Some(pane), || unsafe {
-                wndproc(hwnd, msg, WPARAM(base), lp)
+                dispatch_window_message(hwnd, msg, WPARAM(base), lp)
             });
         }
     }

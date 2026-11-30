@@ -1016,6 +1016,8 @@ impl Pane<'_> {
     /// Dev smoke hook `ops=<step>+<step>…` (one step every 1.5 s, after startup):
     /// `copy:SRC,SRC>DEST`, `move:…`, `recycle:SRC,…`, `delete:SRC,…` (permanent),
     /// `newfolder:PARENT`, `undo`, `redo`, `answer:<replace|keep|skip>[!all]`,
+    /// With `--scroll-bench` the first step is due at warmup, then the same
+    /// 1.5 s cadence applies while the benchmark runs.
     /// `pdf:<step>`, `pdfhost:<step>`, `office:<step>`, `officehost:<step>`,
     /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under `D:\codex\` — anything
     /// else is ignored, so a typo can never touch user data.
@@ -1029,6 +1031,9 @@ impl Pane<'_> {
             platform::kill_timer(ctx.hwnd, TIMER_TEST_OPS);
             return;
         };
+        if self.w.bench.is_some() {
+            platform::set_timer(ctx.hwnd, TIMER_TEST_OPS, 1500);
+        }
         record(ctx.diag, "test_ops_step", &[("step", &step)]);
         let safe = |p: &str| {
             let p = p.trim();

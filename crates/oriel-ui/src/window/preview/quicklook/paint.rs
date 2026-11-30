@@ -332,10 +332,16 @@ impl Window {
         };
         let name = self.name();
         Chrome {
-            office: self
-                .state
-                .office
-                .and_then(|status| office::Card::new(&self.text, self.strings, inner, status)),
+            office: self.state.office.and_then(|status| {
+                office::Card::new(
+                    &self.text,
+                    self.strings,
+                    inner,
+                    status,
+                    #[cfg(not(feature = "release"))]
+                    self.state.office_paint_at,
+                )
+            }),
             title: shape(
                 &self.title(),
                 width - 84.0,
@@ -584,7 +590,22 @@ impl Window {
                     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
                     self.paint_split =
                         (ms(draw_started - paint_started), ms(draw_started.elapsed()));
-                    self.painted(content_drawn);
+                    let window_cpu = draw_started - paint_started + self.gfx.submission_cpu;
+                    if let Some(card) = self
+                        .chrome
+                        .as_mut()
+                        .and_then(|chrome| chrome.office.as_mut())
+                    {
+                        if card.record_first_paint(
+                            &self.diag,
+                            "quicklook",
+                            paint_started,
+                            window_cpu,
+                        ) {
+                            self.state.office_paint_at = None;
+                        }
+                    }
+                    self.painted(content_drawn, window_cpu);
                 }
                 if self.gfx.upload_deferred() {
                     invalidate(self.hwnd);

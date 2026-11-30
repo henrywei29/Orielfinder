@@ -16,6 +16,8 @@ pub(crate) mod media;
 pub(crate) mod media_engine;
 mod ocr;
 mod office;
+#[cfg(not(feature = "release"))]
+pub(super) use office::in_flight as office_in_flight;
 mod panel;
 mod payload;
 pub(super) mod pdf;
@@ -156,6 +158,8 @@ pub(crate) struct State {
     pdf: Option<Box<pdf::Reader>>,
     pdf_drawing: bool,
     office: Option<office::Status>,
+    #[cfg(not(feature = "release"))]
+    office_paint_at: Option<Instant>,
     /// Pixel buffers of dropped images; the renderer's bitmap cache only sweeps past 1024
     /// entries, so `prepare_preview` releases these device bitmaps explicitly.
     retired: Vec<Arc<[u8]>>,
@@ -203,6 +207,8 @@ impl State {
             pdf: None,
             pdf_drawing: false,
             office: None,
+            #[cfg(not(feature = "release"))]
+            office_paint_at: None,
             retired: Vec::new(),
         }
     }
@@ -239,6 +245,10 @@ impl State {
         }
         self.pdf_drawing = false;
         self.office = None;
+        #[cfg(not(feature = "release"))]
+        {
+            self.office_paint_at = None;
+        }
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -468,6 +478,10 @@ impl Pane<'_> {
                     .is_some_and(|target| !target.folder && office::format(&target.path).is_some())
                 {
                     state.office = Some(office::Status::pending());
+                    #[cfg(not(feature = "release"))]
+                    {
+                        state.office_paint_at = office::track_paint(ctx.diag, Instant::now());
+                    }
                     state.layouts = None;
                 }
             }
@@ -534,6 +548,10 @@ impl App {
             }
             p.result = None;
             p.office = Some(office::Status::pending());
+            #[cfg(not(feature = "release"))]
+            {
+                p.office_paint_at = office::track_paint(&self.diag, Instant::now());
+            }
             p.layouts = None;
             p.debounce.change(now, p.target.is_some());
         }
@@ -934,6 +952,7 @@ impl App {
         &mut self,
         window_cpu: Duration,
         presented: Duration,
+        #[cfg(not(feature = "release"))] frame_started: Instant,
     ) -> Option<Duration> {
         #[cfg(not(feature = "release"))]
         let mut media_frame = None;
@@ -949,6 +968,8 @@ impl App {
                 continue;
             };
             let p = &mut pane.preview;
+            #[cfg(not(feature = "release"))]
+            p.office_card_painted(&self.diag, id, frame_started, window_cpu);
             if let Some(reader) = &mut p.pdf {
                 repaint |= reader.painted(&self.diag, &id.0.to_string());
             }
