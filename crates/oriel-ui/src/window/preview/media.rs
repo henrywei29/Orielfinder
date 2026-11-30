@@ -117,9 +117,7 @@ impl PlayerView {
                     let source = Source {
                         path: media.path.clone(),
                         kind: media.kind,
-                        render: (media.kind == Kind::Video)
-                            .then(|| gfx.video_device())
-                            .flatten(),
+                        gpu: gfx.is_gpu(),
                         frame_bound: self.card_bound.unwrap_or(self.options.frame_bound),
                         sample,
                     };
@@ -320,22 +318,15 @@ impl PlayerView {
         if self
             .bitmap
             .as_ref()
-            .is_none_or(|bitmap| !bitmap.matches(surface))
+            .is_none_or(|bitmap| !bitmap.matches(surface) || !gfx.owns_video_bitmap(bitmap))
         {
             self.bitmap = Some(gfx.open_video(surface.clone())?);
             #[cfg(not(feature = "release"))]
             {
                 self.metrics.last_drawn = 0;
-                self.metrics.pixel_in_flight = None;
                 self.metrics.pixel = None;
             }
-        } else if !gfx.owns_video_surface(surface) {
-            return Err(windows::core::Error::from_hresult(
-                windows::Win32::Foundation::E_FAIL,
-            ));
         }
-        #[cfg(not(feature = "release"))]
-        self.poll_pixel();
         self.bitmap.as_mut().unwrap().update()
     }
 
@@ -623,7 +614,6 @@ struct Metrics {
     prepare: Duration,
     max: [u64; 2],
     samples: std::collections::VecDeque<[u64; 2]>,
-    pixel_in_flight: Option<u64>,
     pixel: Option<(u64, [u8; 4])>,
 }
 
@@ -692,13 +682,8 @@ impl PlayerView {
                 );
             }
         }
-        if m.pixel_in_flight.is_none()
-            && self
-                .bitmap
-                .as_ref()
-                .is_some_and(|v| v.request_pixel().unwrap_or(false))
-        {
-            m.pixel_in_flight = Some(sequence);
+        if let Some(pixel) = self.bitmap.as_ref().and_then(VideoBitmap::pixel) {
+            m.pixel = Some((sequence, pixel));
         }
         Some(elapsed)
     }
@@ -736,22 +721,7 @@ impl PlayerView {
         );
     }
 
-    fn poll_pixel(&mut self) {
-        let Some(sequence) = self.metrics.pixel_in_flight else {
-            return;
-        };
-        if let Some(bgra) = self
-            .bitmap
-            .as_ref()
-            .and_then(|v| v.try_pixel().ok().flatten())
-        {
-            self.metrics.pixel_in_flight = None;
-            self.metrics.pixel = Some((sequence, bgra));
-        }
-    }
-
     pub(super) fn diagnostic_fields(&mut self, strings: &Strings) -> Vec<(&'static str, String)> {
-        self.poll_pixel();
         if let Some(binding) = &self.binding {
             binding.update(&mut self.current);
         }

@@ -14,6 +14,7 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:bcrypt.dll");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:mfplat.dll");
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:mfreadwrite.dll");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:propsys.dll");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:mpr.dll");
     println!("cargo:rustc-link-lib=delayimp");
