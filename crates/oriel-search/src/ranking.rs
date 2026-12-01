@@ -169,6 +169,7 @@ pub struct Session {
     path_folder_watermark: usize,
     entry_watermark: usize,
     matches: Vec<SearchResult>,
+    matched_folders: usize,
     results: Vec<SearchResult>,
     stats: SessionStats,
 }
@@ -280,6 +281,7 @@ impl Session {
             self.entry_watermark
         } else {
             self.matches.clear();
+            self.matched_folders = 0;
             0
         };
         for (i, row) in corpus.entries.iter().enumerate().skip(entry_start) {
@@ -305,6 +307,7 @@ impl Session {
                 entry: EntryId(i as u32),
                 class,
             });
+            self.matched_folders += usize::from(row.flags().is_dir());
         }
         self.entry_watermark = corpus.len();
         self.last = Some(query);
@@ -325,6 +328,10 @@ impl Session {
     /// Most recent name/entry evaluation counters.
     pub fn stats(&self) -> SessionStats {
         self.stats
+    }
+    /// Matching (entries, folders) before the snapshot's top-K limit.
+    pub fn match_counts(&self) -> (usize, usize) {
+        (self.matches.len(), self.matched_folders)
     }
 }
 

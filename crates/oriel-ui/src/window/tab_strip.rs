@@ -7,6 +7,53 @@ use crate::{
     workspace::tabs::{contains, StripHit, TabKind, TabSnapshot},
 };
 use oriel_render::{TextLayout, TextStyle};
+const BUTTON_RADIUS: f32 = 4.0;
+
+fn centered_glyph(button: [f32; 4], bounds: [f32; 4]) -> [f32; 4] {
+    let x = (button[0] + button[2] - bounds[0] - bounds[2]) * 0.5;
+    let y = (button[1] + button[3] - bounds[1] - bounds[3]) * 0.5;
+    [x, y, button[2], button[3]]
+}
+#[cfg(test)]
+mod alignment_tests {
+    use super::*;
+    #[test]
+    fn icon_bounds_center_on_the_title_line_for_all_monitor_scales() {
+        let engine = TextEngine::new().unwrap();
+        let close = engine
+            .layout_sized(&[0xE711], 24.0, 32.0, TextStyle::Icon, false, Some(9.0))
+            .unwrap();
+        let plus = engine
+            .layout_sized(&[0xE710], 34.0, 32.0, TextStyle::Icon, false, Some(12.0))
+            .unwrap();
+        let title = engine
+            .layout_sized(
+                &"Title 标题".encode_utf16().collect::<Vec<_>>(),
+                100.0,
+                32.0,
+                TextStyle::Secondary,
+                false,
+                Some(12.0),
+            )
+            .unwrap();
+        let bounds = title.bounds();
+        let title_y = 8.0 + (bounds[1] + bounds[3]) * 0.5;
+        for dpi in [96, 144, 192] {
+            let scale = dpi as f32 / 96.0;
+            let l = crate::workspace::tabs::StripLayout::compute(8.0, 800.0, 2, 0, 0.0, dpi);
+            for (button, text) in [(l.closes[0], &close), (l.new, &plus)] {
+                let b = text.bounds();
+                let origin = centered_glyph(button, b);
+                assert!(((origin[1] + (b[1] + b[3]) * 0.5 - title_y) * scale).abs() < 0.01);
+                assert!(
+                    ((origin[0] + (b[0] + b[2]) * 0.5 - (button[0] + button[2]) * 0.5) * scale)
+                        .abs()
+                        < 0.01
+                );
+            }
+        }
+    }
+}
 
 pub(super) struct TabText {
     id: crate::workspace::TabId,
@@ -230,11 +277,19 @@ pub(super) fn draw_tab_strip(
                 close[1] += dy;
                 close[3] += dy;
                 if tabs.hover == Some(StripHit::Close(i)) {
-                    frame.rounded_fill(close, 4.0, theme::HOVER);
+                    frame.rounded_fill(
+                        close,
+                        BUTTON_RADIUS,
+                        if tabs.press == Some(StripHit::Close(i)) {
+                            theme::PRESSED
+                        } else {
+                            theme::HOVER
+                        },
+                    );
                 }
                 frame.text_layout(
                     &g.close,
-                    [close[0] + 7.0, close[1] - 4.0, close[2], close[3]],
+                    centered_glyph(close, g.close.bounds()),
                     theme::TEXT,
                     alpha,
                 );
@@ -281,8 +336,8 @@ pub(super) fn draw_tab_strip(
     if tabs.hover == Some(StripHit::New) || tabs.press == Some(StripHit::New) {
         frame.rounded_fill(
             l_new,
-            6.0,
-            if tabs.press.is_some() {
+            BUTTON_RADIUS,
+            if tabs.press == Some(StripHit::New) {
                 theme::PRESSED
             } else {
                 theme::HOVER
@@ -292,7 +347,7 @@ pub(super) fn draw_tab_strip(
     if let Some(g) = &tabs.glyphs {
         frame.text_layout(
             &g.new,
-            [l_new[0] + 11.0, l_new[1] + 1.0, l_new[2], l_new[3]],
+            centered_glyph(l_new, g.new.bounds()),
             theme::TEXT,
             1.0,
         );

@@ -80,6 +80,7 @@ struct Piece {
 }
 #[derive(Default)]
 pub struct AddressBar {
+    search_title: Option<(String, TextLayout)>,
     location: Location,
     special_icon: Option<TextLayout>,
     path: Option<PathBuf>,
@@ -106,6 +107,31 @@ struct PathError {
 }
 
 impl AddressBar {
+    pub(crate) fn prepare_search_title(
+        &mut self,
+        engine: &TextEngine,
+        title: Option<String>,
+    ) -> windows::core::Result<()> {
+        let Some(title) = title else {
+            self.search_title = None;
+            return Ok(());
+        };
+        if self
+            .search_title
+            .as_ref()
+            .is_none_or(|(text, _)| *text != title)
+        {
+            let layout = engine.layout(
+                &title.encode_utf16().collect::<Vec<_>>(),
+                1000.0,
+                28.0,
+                TextStyle::Name,
+                false,
+            )?;
+            self.search_title = Some((title, layout));
+        }
+        Ok(())
+    }
     pub(crate) fn clear_error(&mut self) -> bool {
         self.error.take().is_some()
     }
@@ -343,6 +369,9 @@ impl AddressBar {
         Ok(())
     }
     pub fn hit(&self, x: f32, y: f32) -> Hit {
+        if self.search_title.is_some() {
+            return Hit::Empty;
+        }
         if self.location != Location::Folder
             && self.pieces.first().is_some_and(|p| {
                 contains(
@@ -413,6 +442,13 @@ impl AddressBar {
             }
         }
         if editing {
+            return;
+        }
+        if let Some((_, title)) = &self.search_title {
+            let [l, t, r, b] = self.rect;
+            frame.clip(self.rect);
+            frame.text_layout(title, [l + 6.0, t, r, b], theme::TEXT, 1.0);
+            frame.unclip();
             return;
         }
         if bank.multi.is_some() {

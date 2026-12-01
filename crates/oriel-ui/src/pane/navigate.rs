@@ -24,6 +24,14 @@ fn input_target(
 impl Pane<'_> {
     pub(crate) fn prepare_navigation(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(text) = &*ctx.text {
+            let title = self
+                .s
+                .search
+                .active()
+                .then(|| self.s.model.strings.search_title(&self.s.search.root));
+            if let Err(err) = self.s.address.prepare_search_title(text, title) {
+                error(ctx.diag, &format!("search title: {err}"));
+            }
             if let Err(e) = self.s.address.prepare_location(
                 text,
                 &self.s.navigation.current,
@@ -144,6 +152,18 @@ impl Pane<'_> {
         path: PathBuf,
         child: Option<Vec<u16>>,
     ) {
+        if self.s.search.active() {
+            if self
+                .s
+                .model
+                .search_paths
+                .as_ref()
+                .is_some_and(|paths| paths.contains(&path))
+            {
+                self.record_search_pick(&path);
+            }
+            self.cancel_search(ctx, false);
+        }
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         // Address bar / breadcrumb / typed-path navigation leaves the log page.
@@ -169,6 +189,9 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     pub(crate) fn history_step(&mut self, ctx: &mut PaneContext<'_>, kind: NavigationKind) {
+        if self.s.search.active() {
+            self.cancel_search(ctx, false);
+        }
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         self.cancel_miller_open(ctx);
@@ -191,6 +214,10 @@ impl Pane<'_> {
         self.request_refresh(ctx, true);
     }
     pub(crate) fn request_refresh(&mut self, ctx: &mut PaneContext<'_>, explicit: bool) {
+        if self.s.search.active() {
+            self.restart_search(ctx);
+            return;
+        }
         if self.s.model.listing.is_none() && !self.s.model.load_error {
             return;
         }
@@ -544,6 +571,9 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn open_row(&mut self, ctx: &mut PaneContext<'_>, id: u32) {
+        if self.open_search_result(ctx, id) {
+            return;
+        }
         if id >= crate::pane::tree::BASE {
             // Inline tree row (03 §9): its own folder, not the current one.
             let target = self

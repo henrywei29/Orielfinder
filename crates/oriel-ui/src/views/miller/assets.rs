@@ -77,10 +77,21 @@ impl Miller {
             let height = (c.bounds[3] - c.bounds[1]).max(0.0);
             let range = scroll::visible_range(visible, height, row, model.indices.len());
             model.icons.replan();
-            if let Some(items) = model
-                .icons
-                .plan(&listing.entries, &model.indices, range, &c.path)
-            {
+            let paths = &model.search_paths;
+            if let Some(items) = model.icons.plan_resolved(
+                &|id| {
+                    Some((
+                        listing.entries.get(id as usize)?,
+                        paths
+                            .as_ref()
+                            .and_then(|p| p.get(id as usize))
+                            .and_then(|p| p.parent())
+                            .unwrap_or(&c.path),
+                    ))
+                },
+                &model.indices,
+                range,
+            ) {
                 batch.extend(items.into_iter().map(|mut r| {
                     r.key = for_column(r.key, id);
                     r
@@ -183,6 +194,7 @@ impl Miller {
             } else {
                 [icons::PREFETCH_ROWS; 2]
             };
+            let paths = &model.search_paths;
             if let Some(items) = model
                 .thumbs
                 .plan(&model.indices, range, prefetch, |entry_id| {
@@ -192,7 +204,13 @@ impl Miller {
                     }
                     Some(ThumbRequest {
                         key: u64::from(entry_id),
-                        path: c.path.join(std::ffi::OsString::from_wide(entry.name())),
+                        path: paths
+                            .as_ref()
+                            .and_then(|paths| paths.get(entry_id as usize))
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                c.path.join(std::ffi::OsString::from_wide(entry.name()))
+                            }),
                         file_size: entry.size,
                         modified: entry.modified,
                         attributes: entry.attributes,

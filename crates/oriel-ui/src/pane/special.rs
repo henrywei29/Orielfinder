@@ -80,6 +80,7 @@ pub fn route_command(location: Location, command: &Command) -> Route {
             _ => Route::Inert,
         },
         Command::FocusPath
+        | Command::FocusSearch
         | Command::FocusContent
         | Command::Tab(_)
         | Command::CycleRegion(_)

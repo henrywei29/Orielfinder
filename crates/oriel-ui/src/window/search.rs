@@ -1,0 +1,965 @@
+//! WM_APP + 70: WPARAM 0 = drain owned latest Snapshot from the window mailbox;
+//! 1 = sync lazy EDIT, 2 = read latest EDIT text, 3 = release native EDIT focus;
+//! 13/27/40/113 = box keys.
+//! LPARAM is always 0. No heap pointer crosses HWND destruction. Timer 35 tooltip.
+pub(crate) mod worker;
+use super::*;
+use crate::{theme, workspace::PaneId};
+use oriel_render::{TextLayout, TextStyle};
+use std::time::Instant;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+
+pub(crate) const WM_SEARCH: u32 = WM_APP + 70;
+const EDIT_ID: usize = 104;
+const FONT_DIP: f32 = 12.0;
+pub(super) const TIMER_TOOLTIP: usize = 35;
+const SYNC: usize = 1;
+const CHANGE: usize = 2;
+const BLUR: usize = 3;
+fn label_color(enabled: bool, query: &str) -> u32 {
+    if !enabled {
+        0x96959A
+    } else if query.is_empty() {
+        0x62626A
+    } else {
+        theme::TEXT
+    }
+}
+#[derive(Default)]
+pub(super) struct State {
+    edit: Option<edit::EditHost>,
+    owner: Option<PaneId>,
+    pub focus: bool,
+    focused: bool,
+    syncing: bool,
+    text_posted: bool,
+    text_change: Option<(PaneId, String, Instant)>,
+    sync_posted: bool,
+    synced_text: String,
+    synced_rect: [f32; 4],
+    synced_dpi: u32,
+    synced_enabled: bool,
+    synced_focused: bool,
+    rect: [f32; 4],
+    enabled: bool,
+    label: Option<TextLayout>,
+    label_color: u32,
+    // Relative to the outer box in DIP, available after first EDIT creation.
+    edit_line: Option<[f32; 4]>,
+    label_key: String,
+    tooltip: Option<TextLayout>,
+    hover: bool,
+    show_tooltip: bool,
+    tooltip_pending: bool,
+    paint: Option<Paint>,
+    cancel_paint: Option<Instant>,
+    #[cfg(not(feature = "release"))]
+    pub pending_test: Option<String>,
+}
+struct Paint {
+    pane: PaneId,
+    generation: u64,
+    started: Instant,
+    names: usize,
+    refined: bool,
+    entries: usize,
+    distinct: usize,
+    done: bool,
+    capped: bool,
+    walk_ms: f64,
+    bytes: usize,
+    heap_bytes: usize,
+    update_ms: f64,
+    snapshot_ms: f64,
+    ui_apply_ms: f64,
+    ready: Instant,
+    applied: Instant,
+}
+pub(crate) fn post_sync(hwnd: HWND) {
+    let _ = platform::post_with(hwnd, WM_SEARCH, SYNC);
+}
+pub(crate) fn post_blur(hwnd: HWND) {
+    let _ = platform::post_with(hwnd, WM_SEARCH, BLUR);
+}
+impl App {
+    pub(super) fn hide_search_tooltip(&mut self) {
+        platform::kill_timer(self.hwnd, TIMER_TOOLTIP);
+        let dirty = self.search.dismiss_tooltip();
+        changed(self, dirty);
+    }
+    fn search_enabled(&self) -> bool {
+        let pane = self.win.active();
+        self.tool.is_none()
+            && self.help.is_none()
+            && !self.closing
+            && !pane.log_page.open
+            && (pane.location == crate::pane::special::Location::RecycleBin
+                || (pane.location == crate::pane::special::Location::Folder
+                    && oriel_fs::is_local_drive_path(&pane.navigation.current)))
+    }
+    pub(super) fn schedule_search_sync(&mut self) {
+        if !self.first_frame || self.search.sync_posted {
+            return;
+        }
+        if !self.search.focus
+            && self.search.owner == Some(self.win.panes.active_id())
+            && self.search.synced_text == self.win.active().search.text
+            && self.search.synced_enabled == self.search_enabled()
+            && self.search.synced_focused == self.search.focused
+            && self.search.synced_rect == self.search.rect
+            && self.search.synced_dpi == self.g.dpi() as u32
+        {
+            return;
+        }
+        self.search.sync_posted = true;
+        post_sync(self.hwnd);
+    }
+    pub(super) fn prepare_search(&mut self) {
+        let Some(rect) = self.ui.rects.get(self.ui.command_bar) else {
+            return;
+        };
+        let scale = self.g.dpi().max(96.0) / 96.0;
+        self.search.rect = [
+            rect.right as f32 / scale - 228.0,
+            rect.top as f32 / scale + 4.0,
+            rect.right as f32 / scale - 8.0,
+            rect.top as f32 / scale + 32.0,
+        ];
+        self.search.enabled = self.search_enabled();
+        let pane = self.win.active();
+        let strings = pane.model.strings;
+        self.search.label_color = label_color(self.search.enabled, &pane.search.text);
+        let text = if pane.search.text.is_empty() {
+            strings.search_placeholder(
+                pane.location == crate::pane::special::Location::Home,
+                pane.log_page.open || self.tool.is_some(),
+            )
+        } else {
+            &pane.search.text
+        };
+        let key = format!("{}:{text}", self.search.enabled);
+        if key != self.search.label_key || self.search.label.is_none() {
+            if let Some(engine) = &self.text {
+                self.search.label = engine
+                    .layout_sized(
+                        &text.encode_utf16().collect::<Vec<_>>(),
+                        self.search.edit_line.map_or(208.0, |r| r[2] - r[0]),
+                        28.0,
+                        TextStyle::Name,
+                        false,
+                        Some(FONT_DIP),
+                    )
+                    .ok();
+                self.search.label_key = key;
+                self.search.tooltip = engine
+                    .layout_sized(
+                        &strings.search_tooltip().encode_utf16().collect::<Vec<_>>(),
+                        400.0,
+                        100.0,
+                        TextStyle::Name,
+                        false,
+                        Some(12.0),
+                    )
+                    .ok();
+            }
+        }
+        self.schedule_search_sync();
+    }
+    pub(super) fn search_painted(&mut self) {
+        if let Some(started) = self.search.cancel_paint.take() {
+            record(
+                &self.diag,
+                "search_cancel",
+                &[(
+                    "ms",
+                    &format!("{:.3}", started.elapsed().as_secs_f64() * 1000.0),
+                )],
+            );
+            record(
+                &self.diag,
+                "search_mem",
+                &[
+                    ("bytes", &worker::working_set().to_string()),
+                    ("phase", "after_cancel"),
+                ],
+            );
+        }
+        let Some(paint) = self.search.paint.take() else {
+            return;
+        };
+        let visible = self.win.panes.visible().contains(&paint.pane);
+        let Some(pane) = self.win.panes.get_mut(paint.pane) else {
+            return;
+        };
+        if !visible {
+            self.search.paint = Some(paint);
+            return;
+        }
+        if pane.search.generation != paint.generation || !pane.search.active() {
+            return;
+        }
+        let ms = format!("{:.3}", paint.started.elapsed().as_secs_f64() * 1000.0);
+        if !pane.search.first_painted && !pane.model.indices.is_empty() {
+            pane.search.first_painted = true;
+            record(
+                &self.diag,
+                "search_first_batch",
+                &[
+                    ("ms", &ms),
+                    ("entries", &paint.entries.to_string()),
+                    ("distinct", &paint.distinct.to_string()),
+                    ("bytes", &paint.bytes.to_string()),
+                    ("update_ms", &format!("{:.3}", paint.update_ms)),
+                    ("snapshot_ms", &format!("{:.3}", paint.snapshot_ms)),
+                    ("ui_apply_ms", &format!("{:.3}", paint.ui_apply_ms)),
+                    (
+                        "delivery_ms",
+                        &format!(
+                            "{:.3}",
+                            (paint.applied - paint.ready).as_secs_f64() * 1000.0
+                                - paint.ui_apply_ms
+                        ),
+                    ),
+                    (
+                        "paint_ms",
+                        &format!("{:.3}", paint.applied.elapsed().as_secs_f64() * 1000.0),
+                    ),
+                    ("total_ms", &ms),
+                ],
+            );
+        }
+        if pane.search.painted_generation != paint.generation {
+            pane.search.painted_generation = paint.generation;
+            record(
+                &self.diag,
+                "search_keystroke",
+                &[
+                    ("ms", &ms),
+                    ("names", &paint.names.to_string()),
+                    ("refined", &paint.refined.to_string()),
+                    ("entries", &paint.entries.to_string()),
+                    ("distinct", &paint.distinct.to_string()),
+                    ("bytes", &paint.bytes.to_string()),
+                    ("update_ms", &format!("{:.3}", paint.update_ms)),
+                    ("snapshot_ms", &format!("{:.3}", paint.snapshot_ms)),
+                    ("ui_apply_ms", &format!("{:.3}", paint.ui_apply_ms)),
+                    (
+                        "owner_queue_ms",
+                        &format!(
+                            "{:.3}",
+                            ((paint.ready - paint.started).as_secs_f64() * 1000.0
+                                - paint.update_ms
+                                - paint.snapshot_ms)
+                                .max(0.0)
+                        ),
+                    ),
+                    (
+                        "delivery_ms",
+                        &format!(
+                            "{:.3}",
+                            ((paint.applied - paint.ready).as_secs_f64() * 1000.0
+                                - paint.ui_apply_ms)
+                                .max(0.0)
+                        ),
+                    ),
+                    (
+                        "paint_ms",
+                        &format!("{:.3}", paint.applied.elapsed().as_secs_f64() * 1000.0),
+                    ),
+                    ("total_ms", &ms),
+                ],
+            );
+        }
+        if paint.done && !pane.search.walk_reported {
+            pane.search.walk_reported = true;
+            record(
+                &self.diag,
+                "search_walk_done",
+                &[
+                    ("entries", &paint.entries.to_string()),
+                    ("distinct", &paint.distinct.to_string()),
+                    ("ms", &format!("{:.3}", paint.walk_ms)),
+                    ("capped", &paint.capped.to_string()),
+                    ("bytes", &paint.bytes.to_string()),
+                ],
+            );
+            record(
+                &self.diag,
+                "search_mem",
+                &[
+                    ("bytes", &paint.bytes.to_string()),
+                    ("heap_bytes", &paint.heap_bytes.to_string()),
+                    ("entries", &paint.entries.to_string()),
+                    ("distinct", &paint.distinct.to_string()),
+                    ("phase", "walk_done"),
+                ],
+            );
+        }
+    }
+}
+impl State {
+    pub(super) fn edit_hwnd(&self) -> Option<HWND> {
+        self.edit.as_ref().map(|e| e.hwnd)
+    }
+    pub(super) fn release_focus(&mut self) {
+        self.focus = false;
+        self.focused = false;
+    }
+    fn dismiss_tooltip(&mut self) -> bool {
+        self.tooltip_pending = false;
+        std::mem::take(&mut self.show_tooltip)
+    }
+    fn fire_tooltip(&mut self) {
+        self.show_tooltip = std::mem::take(&mut self.tooltip_pending) && self.hover;
+    }
+    pub fn draw(&self, frame: &Frame<'_>) {
+        frame.fill(self.rect, if self.enabled { 0xFFFFFF } else { 0xF1F0ED });
+        frame.outline(self.rect, 0xC8C7C3);
+        if !self.focused {
+            if let Some(label) = &self.label {
+                let [x, y, _, _] = self.rect;
+                let [l, t, r, b] = self.edit_line.unwrap_or([6.0, 0.0, 214.0, 28.0]);
+                let clip = [x + l, y + t, x + r, y + b];
+                let mut origin = clip;
+                if self.edit_line.is_some() {
+                    // The EDIT format rect starts at the line top. DirectWrite
+                    // centers that same line within its 28 DIP layout.
+                    origin[1] -= label.bounds()[1];
+                }
+                frame.clip(clip);
+                frame.text_layout(label, origin, self.label_color, 1.0);
+                frame.unclip();
+            }
+        }
+    }
+    pub fn draw_tooltip(&self, frame: &Frame<'_>, client: [f32; 2]) {
+        if self.show_tooltip {
+            if let Some(text) = &self.tooltip {
+                super::tooltip::draw(frame, text, self.rect, client, true);
+            }
+        }
+    }
+}
+pub(super) fn focus() {
+    with_app(|a| {
+        if a.search_enabled() && a.first_frame && a.help.is_none() {
+            a.hide_search_tooltip();
+            a.search.focus = true;
+            a.schedule_search_sync();
+        }
+    });
+}
+pub(super) fn is_change(wp: WPARAM) -> bool {
+    wp.0 & 0xffff == EDIT_ID && (wp.0 >> 16) & 0xffff == 0x300
+}
+pub(super) fn changed_text() -> LRESULT {
+    let started = Instant::now();
+    let source = with_app(|a| {
+        a.hide_search_tooltip();
+        if a.search.syncing {
+            return None;
+        }
+        Some((a.search.owner?, a.search.edit.as_ref()?.hwnd))
+    })
+    .flatten();
+    let Some((pane, hwnd)) = source else {
+        return LRESULT(0);
+    };
+    let text = edit::text(hwnd);
+    with_app(|a| {
+        a.search.text_change = Some((pane, text, started));
+        if !a.search.text_posted {
+            a.search.text_posted = true;
+            let _ = platform::post_with(a.hwnd, WM_SEARCH, CHANGE);
+        }
+    });
+    LRESULT(0)
+}
+fn apply_text() {
+    let pending = with_app(|a| {
+        a.search.text_posted = false;
+        a.search.text_change.take()
+    })
+    .flatten();
+    let pending = pending.or_else(|| {
+        let source =
+            with_app(|a| Some((a.search.owner?, a.search.edit.as_ref()?.hwnd))).flatten()?;
+        Some((source.0, edit::text(source.1), Instant::now()))
+    });
+    if let Some((pane, text, started)) = pending {
+        with_app(|a| {
+            a.with_pane_id(pane, |p, ctx| {
+                if p.s.search.text != text {
+                    p.search_text(ctx, &text, false, started);
+                }
+            })
+        });
+    }
+}
+pub(super) fn message(wp: WPARAM) -> LRESULT {
+    match wp.0 {
+        SYNC => sync(),
+        CHANGE => {
+            apply_text();
+            LRESULT(0)
+        }
+        BLUR => {
+            if let Some(hwnd) = with_app(|a| a.hwnd) {
+                host::release_native_edit_focus(hwnd);
+            }
+            LRESULT(0)
+        }
+        13 | 27 | 40 | 113 => {
+            apply_text();
+            key(wp.0);
+            LRESULT(0)
+        }
+        _ => {
+            with_app(|a| {
+                // Clear the posted flag before draining either owned payload.
+                let snapshot = a.win.services.search.take();
+                for stopped in a.win.services.search.take_stopped() {
+                    record(
+                        &a.diag,
+                        "search_walk_stopped",
+                        &[
+                            ("ms", &format!("{:.3}", stopped.ms)),
+                            ("pane", &stopped.pane.0.to_string()),
+                            ("run", &stopped.run.to_string()),
+                        ],
+                    );
+                }
+                if let Some(snapshot) = snapshot {
+                    // Keep even a stale incoming payload alive until the owner
+                    // reclaims it; no 10000-row destructors on the UI thread.
+                    let incoming = snapshot.rows.clone();
+                    let pane = snapshot.pane;
+                    let mut metrics = Paint {
+                        pane,
+                        generation: snapshot.generation,
+                        started: snapshot.started,
+                        names: snapshot.names,
+                        refined: snapshot.refined,
+                        entries: snapshot.entries,
+                        distinct: snapshot.distinct,
+                        done: snapshot.done,
+                        capped: snapshot.capped,
+                        walk_ms: snapshot.walk_ms,
+                        bytes: snapshot.bytes,
+                        heap_bytes: snapshot.heap_bytes,
+                        update_ms: snapshot.update_ms,
+                        snapshot_ms: snapshot.snapshot_ms,
+                        ui_apply_ms: 0.0,
+                        ready: snapshot.ready,
+                        applied: Instant::now(),
+                    };
+                    let apply_started = Instant::now();
+                    if a.on_pane(pane, |p, ctx| p.accept_search(ctx, snapshot)) == Some(true) {
+                        metrics.ui_apply_ms = apply_started.elapsed().as_secs_f64() * 1000.0;
+                        metrics.applied = Instant::now();
+                        a.search.paint = Some(metrics);
+                    }
+                    a.win.services.search.recycle(incoming);
+                }
+            });
+            LRESULT(0)
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Cancel,
+    Root,
+    List,
+}
+fn key_action(key: usize, empty: bool) -> Action {
+    if key == 27 || (matches!(key, 13 | 113) && empty) {
+        Action::Cancel
+    } else if key == 113 {
+        Action::Root
+    } else {
+        Action::List
+    }
+}
+fn key(key: usize) {
+    with_app(|a| {
+        let text = a.win.active().search.text.clone();
+        match key_action(key, text.trim().is_empty()) {
+            Action::Cancel => {
+                a.search.cancel_paint = Some(Instant::now());
+                a.with_pane(|p, ctx| {
+                    p.cancel_search(ctx, true);
+                    if p.in_bin() {
+                        p.s.recycle.set_search_filter("");
+                    }
+                    ctx.ui.input.focus(&ctx.ui.tree, Some(ctx.ui.content), true);
+                    p.ensure_focus_visible();
+                    ctx.changed(true);
+                });
+                a.search.focus = false;
+                a.search.focused = false;
+                a.schedule_search_sync();
+            }
+            Action::Root => a.with_pane(|p, ctx| p.search_text(ctx, &text, true, Instant::now())),
+            Action::List => {
+                a.with_pane(|p, ctx| p.search_focus_list(ctx));
+                a.search.focus = false;
+                a.search.focused = false;
+                a.schedule_search_sync();
+            }
+        }
+    });
+    let main = with_app(|a| a.hwnd);
+    if key != 113 || with_app(|a| a.win.active().search.text.trim().is_empty()).unwrap_or(false) {
+        if let Some(main) = main {
+            edit::focus(main, false);
+        }
+    }
+}
+// Keep Windows' DPI-scaled border and font margins when DirectWrite takes
+// over from the single-line EDIT. Only query geometry on creation or resize.
+fn edit_line(hwnd: HWND, parent: HWND, outer: [f32; 4], scale: f32) -> Option<[f32; 4]> {
+    let mut rect = RECT::default();
+    // SAFETY: both HWNDs are live on this thread. The EDIT fills a stack RECT
+    // synchronously and MapWindowPoints writes the two supplied corners.
+    unsafe {
+        SendMessageW(
+            hwnd,
+            windows::Win32::UI::Controls::EM_GETRECT,
+            WPARAM(0),
+            LPARAM(&mut rect as *mut _ as isize),
+        );
+        let mut points = [
+            POINT {
+                x: rect.left,
+                y: rect.top,
+            },
+            POINT {
+                x: rect.right,
+                y: rect.bottom,
+            },
+        ];
+        MapWindowPoints(hwnd, parent, &mut points);
+        let [a, b] = points;
+        (a.x < b.x && a.y < b.y).then(|| {
+            [
+                a.x as f32 / scale - outer[0],
+                a.y as f32 / scale - outer[1],
+                b.x as f32 / scale - outer[0],
+                b.y as f32 / scale - outer[1],
+            ]
+        })
+    }
+}
+
+pub(super) fn edit_brush(wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    // SAFETY: WM_CTLCOLOREDIT supplies a live child and paint DC. The window
+    // brush is owned by the system. COLORREF stores RGB in reverse byte order.
+    unsafe {
+        if GetDlgCtrlID(HWND(lp.0 as _)) != EDIT_ID as i32 {
+            return None;
+        }
+        SetTextColor(HDC(wp.0 as _), COLORREF(theme::TEXT.swap_bytes() >> 8));
+        Some(LRESULT(GetSysColorBrush(COLOR_WINDOW).0 as isize))
+    }
+}
+
+fn sync() -> LRESULT {
+    if with_app(|a| a.search.text_change.is_some()).unwrap_or(false) {
+        apply_text();
+    }
+    let state = with_app(|a| {
+        a.search.sync_posted = false;
+        if !a.first_frame {
+            return None;
+        }
+        let owner = a.win.panes.active_id();
+        let text = a.win.active().search.text.clone();
+        let enabled = a.search_enabled() && a.help.is_none() && !a.closing;
+        let changed_owner = a.search.owner != Some(owner);
+        if changed_owner {
+            a.search.focused = false;
+        }
+        a.search.owner = Some(owner);
+        a.search.synced_text = text.clone();
+        let dpi = a.g.dpi() as u32;
+        let measure_line = a.search.edit_line.is_none()
+            || a.search.synced_rect != a.search.rect
+            || a.search.synced_dpi != dpi;
+        a.search.synced_dpi = dpi;
+        a.search.synced_rect = a.search.rect;
+        a.search.synced_enabled = enabled;
+        let focus = std::mem::take(&mut a.search.focus) && enabled;
+        a.search.synced_focused = enabled && (focus || a.search.focused);
+        a.search.syncing = true;
+        Some((
+            a.hwnd,
+            a.search.edit.take(),
+            text,
+            enabled,
+            focus,
+            changed_owner,
+            a.search.focused,
+            a.search.rect,
+            dpi,
+            measure_line,
+            a.diag.clone(),
+        ))
+    })
+    .flatten();
+    let Some((
+        main,
+        mut edit,
+        text,
+        enabled,
+        focus,
+        changed_owner,
+        focused,
+        outer,
+        dpi,
+        measure_line,
+        diag,
+    )) = state
+    else {
+        return LRESULT(0);
+    };
+    let scale = dpi as f32 / 96.0;
+    let [left, top, right, bottom] = outer.map(|v| (v * scale).round() as i32);
+    let rect = Rect {
+        left: left + 2,
+        top: top + 2,
+        right: right - 2,
+        bottom: bottom - 2,
+    };
+    if edit.is_none() && focus {
+        let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+        match edit::EditHost::create_styled(
+            main,
+            rect,
+            dpi,
+            &wide,
+            EDIT_ID,
+            subclass,
+            (WINDOW_STYLE(ES_AUTOHSCROLL as u32), FONT_DIP),
+        ) {
+            Ok(host) => edit = Some(host),
+            Err(err) => error(&diag, &format!("search EDIT: {err}")),
+        }
+    }
+    if let Some(host) = edit.as_mut() {
+        if let Err(err) = host.update_sized(rect, dpi, FONT_DIP) {
+            error(&diag, &format!("search EDIT layout: {err}"));
+        }
+        if changed_owner || edit::text(host.hwnd) != text {
+            edit::cancel_composition(host.hwnd);
+            let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+            // SAFETY: live child and terminated string; APP borrow is released.
+            unsafe {
+                let _ = SetWindowTextW(host.hwnd, PCWSTR(wide.as_ptr()));
+            }
+        }
+        // SAFETY: own UI child; calls run outside APP to permit native re-entry.
+        unsafe {
+            let _ = ShowWindow(
+                host.hwnd,
+                if enabled && (focus || focused) {
+                    SW_SHOW
+                } else {
+                    SW_HIDE
+                },
+            );
+            if focus {
+                edit::focus(host.hwnd, true);
+            } else if (!enabled || changed_owner || !focused) && GetFocus() == host.hwnd {
+                edit::focus(main, false);
+            }
+        }
+    }
+    let line = edit
+        .as_ref()
+        .filter(|_| measure_line)
+        .and_then(|e| edit_line(e.hwnd, main, outer, scale));
+    with_app(|a| {
+        if measure_line && a.search.edit_line != line {
+            a.search.edit_line = line;
+            a.search.label_key.clear();
+        }
+        a.search.edit = edit;
+        a.search.syncing = false;
+        a.search.focused = enabled && (focus || focused);
+        changed(a, true);
+    });
+    LRESULT(0)
+}
+pub(super) fn pointer(msg: u32, lp: LPARAM) -> bool {
+    let point = screen_point(lp);
+    let mut clicked = false;
+    with_app(|a| {
+        let scale = a.g.dpi().max(96.0) / 96.0;
+        let hit = msg != WM_MOUSELEAVE
+            && crate::command_bar::contains(
+                a.search.rect,
+                point.x as f32 / scale,
+                point.y as f32 / scale,
+            );
+        if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) && a.search.hover != hit {
+            a.search.hover = hit;
+            a.hide_search_tooltip();
+            if hit {
+                a.search.tooltip_pending = true;
+                platform::set_timer(a.hwnd, TIMER_TOOLTIP, 600);
+            }
+            changed(a, true);
+        }
+        if msg == WM_LBUTTONDOWN && hit {
+            clicked = true;
+        }
+    });
+    if clicked {
+        focus();
+    }
+    clicked
+}
+pub(super) fn tooltip() {
+    with_app(|a| {
+        platform::kill_timer(a.hwnd, TIMER_TOOLTIP);
+        a.search.fire_tooltip();
+        changed(a, true);
+    });
+}
+unsafe extern "system" fn subclass(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if matches!(
+        msg,
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR
+    ) {
+        with_app(App::hide_search_tooltip);
+    }
+    match msg {
+        WM_KEYDOWN | WM_SYSKEYDOWN if handle_key(hwnd, msg, wp, lp) => return LRESULT(0),
+        WM_KEYDOWN if !edit::composing(hwnd) && matches!(wp.0, 13 | 27 | 40) => {
+            // SAFETY: current-thread key-state and live EDIT parent; asynchronous key.
+            unsafe {
+                let key = if wp.0 == 13 && GetKeyState(VK_CONTROL.0 as i32) < 0 {
+                    113
+                } else {
+                    wp.0
+                };
+                let _ = PostMessageW(
+                    GetParent(hwnd).unwrap_or_default(),
+                    WM_SEARCH,
+                    WPARAM(key),
+                    LPARAM(0),
+                );
+            }
+            return LRESULT(0);
+        }
+        WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
+        WM_CHAR if matches!(wp.0, 13 | 27) => return LRESULT(0),
+        WM_KILLFOCUS => {
+            with_app(|a| {
+                a.search.focused = false;
+                a.schedule_search_sync();
+            });
+        }
+        WM_NCDESTROY => {
+            // SAFETY: remove our exact subclass at final child destruction.
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(subclass), 1);
+            }
+        }
+        _ => {}
+    }
+    // SAFETY: unchanged message on the EDIT thread; native IME stays with EDIT.
+    unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+}
+#[cfg(not(feature = "release"))]
+pub(super) fn run_pending_test() {
+    let step = with_app(|a| a.search.pending_test.take()).flatten();
+    let Some(step) = step else { return };
+    if let Some(target) = step.strip_prefix("click:") {
+        let point = with_app(|a| {
+            let scale = a.g.dpi().max(96.0) / 96.0;
+            let r = match target {
+                "box" => a.search.rect.map(|v| v * scale),
+                "content" | "empty" => a.win.active().views.active().body(),
+                "tab" => a
+                    .tabs
+                    .layout
+                    .tabs
+                    .get(a.win.panes.active_tab)?
+                    .map(|v| v * scale),
+                "preview" => a.win.active().preview.test_rect()?.map(|v| v * scale),
+                "sidebar" | "breadcrumb" => {
+                    let id = if target == "sidebar" {
+                        a.ui.sidebar
+                    } else {
+                        a.ui.path
+                    };
+                    let r = a.ui.rects.get(id)?;
+                    [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32]
+                }
+                _ => return None,
+            };
+            if r[0] >= r[2] || r[1] >= r[3] {
+                return None;
+            }
+            let point = match target {
+                "empty" => [r[2] - 4.0, r[3] - 4.0],
+                "sidebar" => [(r[0] + r[2]) * 0.5, r[3] - 4.0],
+                "tab" => [r[0] + 16.0 * scale, (r[1] + r[3]) * 0.5],
+                _ => [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5],
+            };
+            Some((a.hwnd, point))
+        })
+        .flatten();
+        if let Some((hwnd, [x, y])) = point {
+            let lp = LPARAM(
+                (((y.round() as i16 as u16 as u32) << 16) | x.round() as i16 as u16 as u32)
+                    as isize,
+            );
+            // SAFETY: synthetic mouse messages only to our own Dev HWND; same
+            // WndProc path as real clicks, no cursor movement / real input.
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_LBUTTONDOWN, WPARAM(1), lp);
+                let _ = PostMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), lp);
+            }
+        }
+    } else if step == "hover" {
+        if let Some(lp) = with_app(|a| {
+            let s = a.g.dpi().max(96.0) / 96.0;
+            let x = ((a.search.rect[0] + a.search.rect[2]) * s * 0.5).round() as u16;
+            let y = ((a.search.rect[1] + a.search.rect[3]) * s * 0.5).round() as u16;
+            LPARAM(((u32::from(y) << 16) | u32::from(x)) as isize)
+        }) {
+            pointer(WM_MOUSEMOVE, lp);
+        }
+    } else if step == "leave" {
+        pointer(WM_MOUSELEAVE, LPARAM(0));
+    } else if let Some(text) = step.strip_prefix("type:") {
+        focus();
+        sync();
+        let host = with_app(|a| a.search.edit.as_ref().map(|e| e.hwnd)).flatten();
+        if let Some(host) = host {
+            let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+            // SAFETY: own test EDIT, terminated string; no real input injected.
+            unsafe {
+                let _ = SetWindowTextW(host, PCWSTR(text.as_ptr()));
+            }
+            apply_text();
+        }
+    } else if let Some(name) = step.strip_prefix("key:") {
+        let code = match name {
+            "Enter" => 13,
+            "Esc" => 27,
+            "Down" => 40,
+            "CtrlEnter" => 113,
+            _ => return,
+        };
+        apply_text();
+        key(code);
+    } else if step == "state" {
+        // SAFETY: read-only focus query on the owning UI thread.
+        let native = unsafe { GetFocus() };
+        with_app(|a| {
+            let pane = a.win.active();
+            record(
+                &a.diag,
+                "search_state",
+                &[
+                    ("pane", &pane.id.0.to_string()),
+                    ("generation", &pane.search.generation.to_string()),
+                    ("query", &pane.search.text),
+                    ("root", &pane.search.root.to_string_lossy()),
+                    ("active", &pane.search.active().to_string()),
+                    ("rows", &pane.model.indices.len().to_string()),
+                    ("snapshots", &pane.search.snapshots_received.to_string()),
+                    ("row_applies", &pane.search.rows_applied.to_string()),
+                    ("entries", &pane.search.entries.to_string()),
+                    ("distinct", &pane.search.distinct.to_string()),
+                    ("done", &pane.search.done.to_string()),
+                    ("capped", &pane.search.capped.to_string()),
+                    ("status", &pane.search.status),
+                    ("bytes", &worker::working_set().to_string()),
+                    ("edit_created", &a.search.edit.is_some().to_string()),
+                    ("edit_focused", &a.search.focused.to_string()),
+                    (
+                        "native_search_focused",
+                        &(a.search.edit_hwnd() == Some(native)).to_string(),
+                    ),
+                    (
+                        "native_address_focused",
+                        &a.edit
+                            .as_ref()
+                            .is_some_and(|e| e.hwnd == native)
+                            .to_string(),
+                    ),
+                    (
+                        "native_filter_focused",
+                        &a.filter_edit
+                            .as_ref()
+                            .is_some_and(|e| e.hwnd == native)
+                            .to_string(),
+                    ),
+                    ("native_main_focused", &(native == a.hwnd).to_string()),
+                    (
+                        "content_focused",
+                        &(a.ui.input.focused == Some(a.ui.content)).to_string(),
+                    ),
+                    ("tooltip_visible", &a.search.show_tooltip.to_string()),
+                    ("selection", &format!("{:?}", pane.model.selection)),
+                ],
+            );
+        });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unfocused_label_color_distinguishes_query_placeholder_and_disabled() {
+        assert_eq!(label_color(true, ""), 0x62626A);
+        assert_eq!(label_color(true, "report"), crate::theme::TEXT);
+        assert_eq!(label_color(false, ""), 0x96959A);
+        assert_eq!(label_color(false, "report"), 0x96959A);
+    }
+    #[test]
+    fn outside_click_releases_pending_focus_and_dismissed_tooltip_ignores_queued_timer() {
+        let mut state = State {
+            focus: true,
+            focused: true,
+            synced_text: "report".into(),
+            hover: true,
+            tooltip_pending: true,
+            ..Default::default()
+        };
+        state.fire_tooltip();
+        assert!(state.show_tooltip);
+        state.release_focus();
+        state.dismiss_tooltip();
+        state.fire_tooltip(); // A WM_TIMER can already be queued when killed.
+        assert!(!state.focus && !state.focused && !state.show_tooltip);
+        assert_eq!(state.synced_text, "report");
+    }
+    #[test]
+    fn box_keys() {
+        for (key, empty, expected) in [
+            (13, false, Action::List),
+            (13, true, Action::Cancel),
+            (27, false, Action::Cancel),
+            (27, true, Action::Cancel),
+            (40, false, Action::List),
+            (40, true, Action::List),
+            (113, false, Action::Root),
+            (113, true, Action::Cancel),
+        ] {
+            assert_eq!(key_action(key, empty), expected);
+        }
+    }
+}

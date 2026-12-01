@@ -63,6 +63,10 @@ impl Pane<'_> {
         focus: bool,
         keep_suffix: bool,
     ) {
+        if self.s.search.active() {
+            self.s.views.miller.show_search(&self.s.search.root);
+            return;
+        }
         self.s.views.miller.show_path(
             &self.s.navigation.current,
             &mut self.s.model,
@@ -119,6 +123,9 @@ impl Pane<'_> {
     }
 
     pub(super) fn miller_selection_changed(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.search.active() {
+            return;
+        }
         self.cancel_miller_open(ctx);
         if self.s.rename.editor.is_some() {
             return;
@@ -262,6 +269,12 @@ impl Pane<'_> {
         id: u32,
         explicit: bool,
     ) {
+        if self.s.search.active() {
+            if explicit {
+                self.open_search_result(ctx, id);
+            }
+            return;
+        }
         let view = &self.s.views.miller;
         let model = view.active_model(&self.s.model);
         let Some(entry) = model.entry(id) else { return };
@@ -494,6 +507,9 @@ impl Pane<'_> {
     }
 
     pub(super) fn prepare_miller(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.search.active() {
+            return;
+        }
         if self.in_miller() && ctx.first_frame {
             self.sync_miller_watchers(ctx);
             self.s

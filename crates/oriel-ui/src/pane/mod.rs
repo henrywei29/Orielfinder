@@ -36,6 +36,7 @@ pub(crate) mod progress;
 pub mod recycle_page;
 pub(crate) mod recycle_view;
 pub mod rename;
+pub(crate) mod search;
 pub mod selection;
 pub mod shell;
 pub(crate) mod sizes;
@@ -337,6 +338,8 @@ impl Pane<'_> {
     }
     /// This pane's own workers (home, bin, rename, Miller, loader, watchers, sizes).
     pub(crate) fn shutdown_pane(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.search.token.cancel();
+        self.w.search.cancel(self.s.id);
         self.s.preview.close_pdf(ctx.g);
         self.s.log_page.close();
         self.clear_home_hover(ctx);

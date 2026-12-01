@@ -356,15 +356,15 @@ impl StripLayout {
             .map(|r| [r[2] - 28.0, 12.0, r[2] - 4.0, 36.0])
             .collect();
         let x = if max_scroll > 0.0 {
-            right - 36.0
+            right - 38.0
         } else {
-            left + width * count as f32 + 2.0
+            left + width * count as f32
         };
         Self {
             viewport,
             tabs,
             closes,
-            new: clip([x, 3.0, x + 34.0, 37.0], viewport),
+            new: clip([x + 7.0, 12.0, x + 31.0, 36.0], viewport),
             width,
             content_width,
             max_scroll,

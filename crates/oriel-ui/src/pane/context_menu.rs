@@ -11,6 +11,7 @@ use oriel_shell::home::DriveKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
+    OpenContainingFolder,
     OpenInNewTab,
     Open,
     OpenWith,

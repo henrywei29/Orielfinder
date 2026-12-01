@@ -236,7 +236,16 @@ fn focused_editor(hwnd: HWND) -> (HWND, &'static str) {
         ]
         .into_iter()
         .find(|(edit, _)| edit.is_some_and(|edit| edit.hwnd == focus))
-        .map_or((hwnd, "content"), |(_, kind)| (focus, kind))
+        .map_or_else(
+            || {
+                if a.search.edit_hwnd() == Some(focus) {
+                    (focus, "search")
+                } else {
+                    (hwnd, "content")
+                }
+            },
+            |(_, kind)| (focus, kind),
+        )
     })
     .unwrap_or((hwnd, "content"))
 }

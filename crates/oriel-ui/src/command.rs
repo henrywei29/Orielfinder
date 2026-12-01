@@ -38,6 +38,7 @@ impl SettingAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     FocusPath,
+    FocusSearch,
     FocusContent,
     Tab(bool),
     CycleRegion(bool),

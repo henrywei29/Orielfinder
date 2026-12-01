@@ -107,10 +107,11 @@ impl Pane<'_> {
         } else {
             crate::pane::group::GroupBy::None
         };
-        let tree = matches!(
-            self.s.views.mode,
-            crate::views::ViewMode::Details | crate::views::ViewMode::List
-        );
+        let tree = !self.s.search.active()
+            && matches!(
+                self.s.views.mode,
+                crate::views::ViewMode::Details | crate::views::ViewMode::List
+            );
         if self.s.model.set_group_by(group) | self.s.model.set_tree_enabled(tree) {
             self.ensure_focus_visible();
         }

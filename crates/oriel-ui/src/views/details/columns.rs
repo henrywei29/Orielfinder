@@ -350,7 +350,7 @@ impl Preferences {
         let widths: Vec<String> = self
             .order
             .iter()
-            .filter(|c| c.toggleable())
+            .filter(|c| c.toggleable() || **c == Column::Location)
             .filter_map(|&c| {
                 let w = round_even(self.width(c)?);
                 (w > 0.0).then(|| format!("{}={}", c.id(), w))
@@ -389,7 +389,8 @@ pub fn parse_widths(text: &str) -> Vec<(Column, f32)> {
     text.split(';')
         .filter_map(|pair| {
             let (id, value) = pair.split_once('=')?;
-            let column = Column::from_id(id.trim()).filter(|c| c.toggleable())?;
+            let column =
+                Column::from_id(id.trim()).filter(|c| c.toggleable() || *c == Column::Location)?;
             let width = round_even(value.trim().parse::<f32>().ok()?);
             (width.is_finite() && width > 0.0).then_some((column, width))
         })
@@ -574,7 +575,11 @@ mod tests {
         assert_eq!(order[..3], [Column::Git, Column::Name, Column::CloudStatus]);
         assert_eq!(
             parse_widths("Size=94.5;Type=95.5;Location=300;Name=NaN;Git=-3;Bad;Name=inf;=4"),
-            [(Column::Size, 94.0), (Column::Type, 96.0)]
+            [
+                (Column::Size, 94.0),
+                (Column::Type, 96.0),
+                (Column::Location, 300.0)
+            ]
         );
         let mut settings = Settings::default();
         settings.set_object_string(SETTINGS_OBJECT, KEY_WIDTHS, "Name=20;Size=10");

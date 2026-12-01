@@ -31,6 +31,23 @@ pub(super) struct Column {
 }
 
 impl Column {
+    pub(super) fn remap_search(&mut self, model: &FolderModel, remap: &dyn Fn(u32) -> Option<u32>) {
+        if let Some(seen) = self.seen.as_mut() {
+            if seen.1 + 1 == model.text_generation {
+                self.rows = std::mem::take(&mut self.rows)
+                    .into_iter()
+                    .filter_map(|(id, row)| Some((remap(id)?, row)))
+                    .collect();
+                self.counts = std::mem::take(&mut self.counts)
+                    .into_iter()
+                    .filter_map(|(id, count)| Some((remap(id)?, count)))
+                    .collect();
+                self.hover = self.hover.and_then(remap);
+                self.on_path = self.on_path.and_then(remap);
+                seen.1 = model.text_generation;
+            }
+        }
+    }
     pub(super) fn new(path: PathBuf, generation: u64) -> Self {
         Self {
             path,

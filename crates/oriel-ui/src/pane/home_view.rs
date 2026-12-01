@@ -34,6 +34,9 @@ impl Home {
 }
 impl Pane<'_> {
     pub(crate) fn enter_special(&mut self, ctx: &mut PaneContext<'_>, location: Location) {
+        if self.s.search.active() {
+            self.cancel_search(ctx, false);
+        }
         if self.s.location == location {
             return;
         }

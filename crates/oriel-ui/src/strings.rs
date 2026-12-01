@@ -6,6 +6,7 @@ mod ocr;
 mod office;
 mod ops;
 mod preview;
+mod search;
 mod shortcuts;
 mod workspaces;
 pub use ops::{file_size, speed, OpKind};

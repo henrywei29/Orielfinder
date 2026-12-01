@@ -103,11 +103,14 @@ impl ThumbStore {
     /// Map only entries whose metadata still matches. Removed/modified slots
     /// release device pixels; ready buffers retain their Arc identity.
     pub fn remap(&mut self, map: &[Option<u32>]) {
+        self.remap_by(&|id| map.get(id as usize).copied().flatten());
+    }
+    pub fn remap_by(&mut self, remap: &dyn Fn(u32) -> Option<u32>) {
         self.generation += 1;
         self.slots = std::mem::take(&mut self.slots)
             .into_iter()
             .filter_map(|(id, slot)| {
-                if let Some(new) = map.get(id as usize).copied().flatten() {
+                if let Some(new) = remap(id) {
                     Some((new, slot))
                 } else {
                     if let ThumbOutcome::Bitmap(b) = slot.outcome {

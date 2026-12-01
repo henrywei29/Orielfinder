@@ -73,7 +73,10 @@ impl App {
             .rects
             .get(self.ui.command_bar)
             .map_or([0.0; 4], |r| {
-                [r.left, r.top, r.right, r.bottom].map(|v| v as f32 / self.bar_scale())
+                let mut rect =
+                    [r.left, r.top, r.right, r.bottom].map(|v| v as f32 / self.bar_scale());
+                rect[2] = (rect[2] - 236.0).max(rect[0]);
+                rect
             })
     }
     pub(super) fn bar_layout(&self) -> BarLayout {

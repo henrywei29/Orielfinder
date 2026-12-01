@@ -4,6 +4,60 @@ use crate::{
     workspace::{PaneId, Workspace},
 };
 
+pub(super) fn mouse_down(msg: u32) -> bool {
+    matches!(
+        msg,
+        WM_LBUTTONDOWN
+            | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDOWN
+            | WM_RBUTTONDBLCLK
+            | WM_MBUTTONDOWN
+            | WM_MBUTTONDBLCLK
+            | WM_XBUTTONDOWN
+            | WM_XBUTTONDBLCLK
+            | WM_NCLBUTTONDOWN
+            | WM_NCLBUTTONDBLCLK
+            | WM_NCRBUTTONDOWN
+            | WM_NCRBUTTONDBLCLK
+            | WM_NCMBUTTONDOWN
+            | WM_NCMBUTTONDBLCLK
+            | WM_NCXBUTTONDOWN
+            | WM_NCXBUTTONDBLCLK
+    )
+}
+/// Copy HWNDs/state first; SetFocus can synchronously re-enter the window.
+/// Parent mouse messages are outside the hosted EDITs. Child clicks keep their
+/// normal native focus and never pass through this top-level dispatch path.
+pub(super) fn release_native_edit_focus(hwnd: HWND) {
+    // SAFETY: read-only current UI-thread focus query, no APP borrow.
+    let focused = unsafe { GetFocus() };
+    let release = with_app(|a| {
+        let release = [
+            a.edit.as_ref().map(|e| e.hwnd),
+            a.filter_edit.as_ref().map(|e| e.hwnd),
+            a.search.edit_hwnd(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|edit| edit == focused);
+        a.search.release_focus();
+        a.hide_search_tooltip();
+        a.schedule_search_sync();
+        a.win.active_mut().filter_bar.focus = None;
+        // Prevent WM_SETFOCUS from re-opening the address EDIT before the
+        // clicked control has had a chance to set the app's internal focus.
+        if a.ui.input.focused == Some(a.ui.path) {
+            let dirty = a.ui.input.focus(&a.ui.tree, Some(a.ui.content), false);
+            changed(a, dirty);
+        }
+        release
+    })
+    .unwrap_or(false);
+    if release {
+        edit::focus(hwnd, false);
+    }
+}
+
 fn path_to_reload(
     owner: &mut Option<PaneId>,
     focused: Option<PaneId>,
@@ -210,6 +264,10 @@ pub(super) fn execute(command: Command) {
         }
         Command::ToggleSplit => {
             with_app(|a| a.toggle_split());
+            return;
+        }
+        Command::FocusSearch => {
+            search::focus();
             return;
         }
         Command::CycleRegion(reverse) => {

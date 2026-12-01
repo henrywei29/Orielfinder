@@ -42,6 +42,18 @@ fn sample() -> Vec<BinItem> {
 }
 
 #[test]
+fn toolbar_search_is_literal_and_composes_with_inline_filter() {
+    let mut p = page(sample());
+    p.set_search_filter("ext:txt");
+    assert!(names(&p).is_empty());
+    p.set_search_filter("B2");
+    assert_eq!(names(&p), ["b2.TXT"]);
+    p.set_filter("ext:png");
+    assert!(names(&p).is_empty());
+    p.set_search_filter("");
+    assert_eq!(names(&p), ["photo.png"]);
+}
+#[test]
 fn filter_rules_follow_the_legacy_table() {
     for (text, expected) in [
         ("", Filter::All),

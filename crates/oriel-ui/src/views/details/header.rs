@@ -36,6 +36,7 @@ pub(super) enum HeaderDrag {
 /// What a header release did (the pane sorts / persists).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HeaderRelease {
+    pub location_sort: bool,
     pub sort: Option<SortColumn>,
     /// Column preferences changed (resize / reorder): persist them.
     pub changed: bool,
@@ -157,6 +158,7 @@ impl Details {
                     .is_some_and(|until| Instant::now() < until);
                 if !suppressed && column.sortable() {
                     out.sort = column.sort_column();
+                    out.location_sort = column == Column::Location;
                 }
             }
             HeaderDrag::Press { column, .. } => {
@@ -267,11 +269,26 @@ impl Details {
         )
     }
     fn header_text(&self, model: &FolderModel, column: Column) -> String {
+        if model.search_paths.is_some() && model.search_relevance {
+            return model.strings.headers[column.index()].to_owned();
+        }
         let order = model.effective_order();
-        let suffix = match column.sort_column() {
-            Some(c) if c == order.column && order.direction == SortDirection::Ascending => " ▲",
-            Some(c) if c == order.column => " ▼",
-            _ => "",
+        let suffix = if let Some(descending) = model.search_location_desc {
+            if column == Column::Location {
+                if descending {
+                    " ▼"
+                } else {
+                    " ▲"
+                }
+            } else {
+                ""
+            }
+        } else {
+            match column.sort_column() {
+                Some(c) if c == order.column && order.direction == SortDirection::Ascending => " ▲",
+                Some(c) if c == order.column => " ▼",
+                _ => "",
+            }
         };
         format!("{}{}", model.strings.headers[column.index()], suffix)
     }

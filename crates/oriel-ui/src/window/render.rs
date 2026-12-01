@@ -122,6 +122,7 @@ impl App {
             self.prepare_tab_strip();
             self.prepare_sidebar();
             self.prepare_command_bar();
+            self.prepare_search();
             self.prepare_split();
             self.prepare_preview();
             self.prepare_help();
@@ -144,6 +145,7 @@ impl App {
         let sidebar_tooltip = self.tool.is_none() && !self.strip_blocked();
         let sidebar = &self.sidebar;
         let command_bar = &self.command_bar;
+        let search = &self.search;
         let bar = self.bar_layout();
         let first_frame = self.first_frame;
         let chrome = self.split_chrome();
@@ -169,6 +171,7 @@ impl App {
                 frame.display_list(&display_list);
                 if self.tool.is_none() {
                     command_bar.draw(frame, &bar, dpi / 96.0, first_frame);
+                    search.draw(frame);
                     tab_strip::draw_tab_strip(frame, strip, active_index, active_kind);
                 } else if let Some(title) = &self.tool_caption {
                     title.draw(frame, geometry.buttons[0].left as f32 * 96.0 / dpi);
@@ -210,6 +213,7 @@ impl App {
                 }
                 if sidebar_tooltip {
                     command_bar.draw_tooltip(frame, &bar, client);
+                    search.draw_tooltip(frame, client);
                 }
                 if self.tool.is_none() {
                     tab_strip::draw_tab_tooltip(frame, strip, client[0]);
@@ -255,6 +259,7 @@ impl App {
                     #[cfg(not(feature = "release"))]
                     frame_started,
                 );
+                self.search_painted();
                 if self.g.is_gpu() && !self.first_gpu_frame {
                     self.first_gpu_frame = true;
                     record(&self.diag, "first_gpu_frame", &[]);
@@ -377,6 +382,7 @@ impl App {
                             paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
                             f.display_list(&display_list);
                             self.command_bar.draw(f, &bar, dpi / 96.0, self.first_frame);
+                            self.search.draw(f);
                             if self.tool.is_none() {
                                 tab_strip::draw_tab_strip(f, &self.tabs, active_index, active_kind);
                             } else if let Some(title) = &self.tool_caption {

@@ -7,6 +7,7 @@ use std::os::windows::ffi::OsStrExt;
 
 /// Window-level services shared by every pane of a window.
 pub(crate) struct Services {
+    pub(crate) search: crate::window::search::worker::Owner,
     pub(crate) preview: crate::window::preview::Worker,
     /// File-operation runtime (jobs, undo / redo, toasts, progress, dialogs; M4).
     pub(crate) ops: ops::Ops,
@@ -55,6 +56,7 @@ pub(crate) struct Services {
 
 /// Browsing state of one pane.
 pub(crate) struct PaneState {
+    pub(crate) search: super::search::State,
     pub(crate) preview: crate::window::preview::State,
     pub(crate) id: PaneId,
     pub(crate) visible: bool,
@@ -132,6 +134,7 @@ impl Services {
         }
         Self {
             preview: Default::default(),
+            search: Default::default(),
             ops: ops::Ops::new(window_slot.clone(), settings),
             clip: edit_ops::Clip::new(window_slot.clone()),
             edit: Default::default(),
@@ -228,6 +231,7 @@ impl PaneState {
         model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
         Self {
             preview: crate::window::preview::State::new(settings),
+            search: Default::default(),
             plan: PlanKeys::default(),
             id,
             visible: true,

@@ -256,6 +256,7 @@ impl Pane<'_> {
         };
         let path = self.s.navigation.current.as_path();
         let tree = &self.s.model.tree;
+        let search_paths = &self.s.model.search_paths;
         let batch = self
             .s
             .model
@@ -264,7 +265,14 @@ impl Pane<'_> {
                 let (e, folder) = if id >= crate::pane::tree::BASE {
                     tree.entry(id)?
                 } else {
-                    (listing.entries.get(id as usize)?, path)
+                    (
+                        listing.entries.get(id as usize)?,
+                        search_paths
+                            .as_ref()
+                            .and_then(|paths| paths.get(id as usize))
+                            .and_then(|p| p.parent())
+                            .unwrap_or(path),
+                    )
                 };
                 if e.is_dir() || !thumbs::supports_thumbnail_utf16(e.extension()) {
                     return None;

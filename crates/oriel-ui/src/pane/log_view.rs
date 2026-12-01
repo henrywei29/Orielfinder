@@ -53,6 +53,9 @@ impl LogWork {
 
 impl Pane<'_> {
     pub(crate) fn open_action_log(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.search.active() {
+            self.cancel_search(ctx, false);
+        }
         tool::request_action_log(ctx.hwnd);
     }
 

@@ -78,18 +78,16 @@ impl IconStore {
         self.last.clear();
     }
     pub fn remap(&mut self, map: &[Option<u32>]) {
+        self.remap_by(&|id| map.get(id as usize).copied().flatten());
+    }
+    pub fn remap_by(&mut self, remap: &dyn Fn(u32) -> Option<u32>) {
         if let Some(spare) = &mut self.spare {
-            spare.remap(map);
+            spare.remap_by(remap);
         }
         self.generation += 1;
         self.files = std::mem::take(&mut self.files)
             .into_iter()
-            .filter_map(|(old, slot)| {
-                map.get(old as usize)
-                    .copied()
-                    .flatten()
-                    .map(|new| (new, slot))
-            })
+            .filter_map(|(old, slot)| remap(old).map(|new| (new, slot)))
             .collect();
         self.last.clear();
     }

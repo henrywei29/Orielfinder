@@ -53,6 +53,10 @@ pub(super) fn cell_text(
 ) -> Vec<u16> {
     match column {
         Column::Name => entry.display_name(model.show_file_extensions()).to_vec(),
+        Column::Location => model
+            .search_locations
+            .get(id as usize)
+            .map_or_else(Vec::new, |s| s.encode_utf16().collect()),
         Column::Modified => date(entry.modified).encode_utf16().collect(),
         Column::Type => model
             .types
@@ -90,6 +94,7 @@ pub struct Details {
     drag: Option<Drag>,
     pub bars: Vec<Bar>,
     pub layouts_created: usize,
+    search_results: bool,
     seen: [u64; 4],
     /// Display rows: items plus one header row per group (03 §8).
     pub(super) count: usize,
@@ -138,6 +143,7 @@ impl Details {
             drag: None,
             bars: Vec::new(),
             layouts_created: 0,
+            search_results: false,
             seen: [0; 4],
             count: 0,
             group_starts: Vec::new(),
@@ -197,6 +203,10 @@ impl Details {
     /// Applies model changes: new folder → reset scroll / hover; text → drop cache.
     /// Returns true when layout must be recomputed.
     fn catch_up(&mut self, model: &FolderModel) -> bool {
+        if self.search_results != model.search_paths.is_some() {
+            self.search_results = model.search_paths.is_some();
+            self.prefs_seen = 0;
+        }
         let seen = [
             model.listing_generation,
             model.text_generation,
@@ -282,15 +292,17 @@ impl Details {
         let mut horizontal = false;
         let columns = {
             let shared = self.prefs.borrow();
+            let mut prefs = shared.prefs.clone();
+            prefs.search_results = self.search_results;
             // Monotone fixed point: one scrollbar may require the other.
             for _ in 0..3 {
                 let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
-                horizontal |= shared.prefs.layout(width, dpi, self.metrics.row).total > width;
+                horizontal |= prefs.layout(width, dpi, self.metrics.row).total > width;
                 let height = (h - row - if horizontal { bar } else { 0.0 }).max(0.0);
                 vertical |= content > height;
             }
             let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
-            shared.prefs.layout(width, dpi, self.metrics.row)
+            prefs.layout(width, dpi, self.metrics.row)
         };
         let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
         if self.columns.row_height != columns.row_height || self.columns.visible != columns.visible
@@ -526,6 +538,26 @@ impl View for Details {
         self.catch_up(model);
         self.relayout(self.count);
     }
+    fn remap_search(&mut self, model: &FolderModel, remap: &dyn Fn(u32) -> Option<u32>) {
+        if self.seen[1] + 1 == model.text_generation && model.groups.is_empty() {
+            self.cache = std::mem::take(&mut self.cache)
+                .into_iter()
+                .filter_map(|(id, mut row)| {
+                    let next = remap(id)?;
+                    row.position = model.position(next)?;
+                    Some((next, row))
+                })
+                .collect();
+            self.hover = self.hover.and_then(remap);
+            self.seen[1] = model.text_generation;
+            // Sizes were only remapped, not changed.
+            if self.seen[3] + 1 == model.size_generation {
+                self.seen[3] = model.size_generation;
+            }
+            self.message_layout = None;
+        }
+        self.refresh(model);
+    }
     fn body(&self) -> [f32; 4] {
         self.body
     }
@@ -578,6 +610,12 @@ impl View for Details {
         self.sync(model);
         self.y
             .jump(dip * self.dpi.max(96) as f32 / 96.0, self.max_y());
+        self.update_bars(self.count);
+    }
+    fn shift_scroll(&mut self, model: &FolderModel, delta: f32) {
+        self.sync(model);
+        self.y
+            .shift(delta * self.dpi.max(96) as f32 / 96.0, self.max_y());
         self.update_bars(self.count);
     }
     fn ensure_focus_visible(&mut self, model: &FolderModel) {

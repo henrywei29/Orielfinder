@@ -310,6 +310,9 @@ impl Pane<'_> {
                         }
                     }
                     if record_.is_dir {
+                        self.s
+                            .search
+                            .relocate_saved(&record_.old_path, &record_.new_path);
                         self.s.views.miller.relocate(
                             &mut self.s.model,
                             &record_.old_path,
@@ -337,6 +340,9 @@ impl Pane<'_> {
                         self.load_requested(ctx, p, true);
                     }
                     self.w.ops.history.push(Op::Rename(record_));
+                    if self.s.search.active() {
+                        self.restart_search(ctx);
+                    }
                     self.s.views.active_mut().refresh(&self.s.model);
                     self.rename_relayout(ctx);
                     ctx.changed(true);

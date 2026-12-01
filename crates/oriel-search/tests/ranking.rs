@@ -7,6 +7,23 @@ fn now() -> LocalDateTime {
     LocalDateTime::midnight(2024, 7, 4).unwrap()
 }
 
+#[test]
+fn streaming_counts_are_before_top_k_and_reset_on_keystrokes() {
+    let mut corpus = Corpus::default();
+    for i in 0..10_005 {
+        add(&mut corpus, "report", None, i < 3);
+    }
+    let mut session = Session::default();
+    session.update(&corpus, "report", now(), &SearchHooks::default());
+    assert_eq!(session.results().len(), 10_000);
+    assert_eq!(session.match_counts(), (10_005, 3));
+    add(&mut corpus, "report", None, true);
+    session.update(&corpus, "report", now(), &SearchHooks::default());
+    assert_eq!(session.match_counts(), (10_006, 4));
+    session.update(&corpus, "absent", now(), &SearchHooks::default());
+    assert_eq!(session.match_counts(), (0, 0));
+}
+
 fn add(c: &mut Corpus, name: &str, parent: Option<EntryId>, dir: bool) -> EntryId {
     c.append_batch([AppendEntry {
         name: name.into(),

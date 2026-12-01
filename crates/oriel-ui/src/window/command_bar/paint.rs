@@ -371,20 +371,6 @@ impl CommandBarState {
         let Some(anchor) = bar.visible_rect(tooltip.hit) else {
             return;
         };
-        let width = (tooltip.text.width() + 16.0).min(w);
-        let height = 26.0_f32.min(h);
-        let x = anchor[0].clamp(0.0, (w - width).max(0.0));
-        let y = (anchor[3] + 6.0).clamp(0.0, (h - height).max(0.0));
-        let rect = [x, y, x + width, y + height];
-        frame.rounded_fill(rect, BTN_RADIUS, theme::SURFACE);
-        frame.rounded_outline_alpha(rect, BTN_RADIUS, 1.0, theme::BORDER, 1.0);
-        frame.clip(rect);
-        frame.text_layout(
-            &tooltip.text,
-            [x + 8.0, y + 4.0, x + width - 8.0, y + 22.0],
-            theme::TEXT,
-            1.0,
-        );
-        frame.unclip();
+        super::super::tooltip::draw(frame, &tooltip.text, anchor, [w, h], false);
     }
 }

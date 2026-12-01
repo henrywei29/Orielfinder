@@ -639,6 +639,12 @@ impl Pane<'_> {
     /// Refresh the folders an operation touched right away (the watcher would do
     /// it after its debounce): current folder, open Miller columns, expanded tree.
     pub(crate) fn refresh_folders(&mut self, ctx: &mut PaneContext<'_>, folders: &[PathBuf]) {
+        if self.s.search.active() {
+            if folders.iter().any(|p| p.starts_with(&self.s.search.root)) {
+                self.restart_search(ctx);
+            }
+            return;
+        }
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::RecycleBin {
                 self.reload_bin(ctx);
@@ -1062,6 +1068,7 @@ impl Pane<'_> {
         if matches!(
             verb,
             "side"
+                | "search"
                 | "bar"
                 | "preview"
                 | "pdf"

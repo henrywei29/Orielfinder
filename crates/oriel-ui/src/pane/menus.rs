@@ -578,7 +578,7 @@ impl Pane<'_> {
         };
         let strings = self.s.model.strings;
         let paste = self.clipboard_has_files();
-        let (nodes, kind) = if *blank {
+        let (mut nodes, kind) = if *blank {
             if self.w.menus.entries.is_none() {
                 self.w
                     .menus
@@ -611,6 +611,21 @@ impl Pane<'_> {
                 (cm::file_menu(strings, &info), "file")
             }
         };
+        if self.s.search.active() && !blank {
+            nodes.insert(
+                0,
+                cm::Node::Item {
+                    cmd: cm::Cmd::OpenContainingFolder,
+                    label: strings.open_containing_folder().into(),
+                    key: None,
+                    shortcut: None,
+                    glyph: Some(0xED53),
+                    icon: None,
+                    enabled: true,
+                    check: cm::Check::None,
+                },
+            );
+        }
         Some(self.popup(nodes, at, origin, kind, keyboard))
     }
     /// Home drive / favorite card menu (10 §8.4 / §8.5); DIP point inside the card.
@@ -924,6 +939,13 @@ impl Pane<'_> {
         let run = |p: &mut Self, ctx: &mut PaneContext<'_>, c: Command| p.execute(ctx, &c, false);
         match cmd {
             Cmd::OpenInNewTab => self.open_selected_tabs(ctx),
+            Cmd::OpenContainingFolder => {
+                if let Some((_, path, _)) = clicked {
+                    if let Some(parent) = path.parent() {
+                        self.open_path_tab(parent.to_path_buf());
+                    }
+                }
+            }
             Cmd::Open => self.open_items(ctx, items, clicked.as_ref()),
             Cmd::OpenWith => {
                 if let Some((_, path, _)) = clicked {

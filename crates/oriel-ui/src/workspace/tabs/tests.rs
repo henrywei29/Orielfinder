@@ -96,6 +96,28 @@ fn strip_width_scroll_clipping_and_empty_caption() {
         None
     );
 }
+#[test]
+fn strip_action_buttons_share_title_center_size_and_hit_regions_at_each_dpi() {
+    for dpi in [96, 144, 192] {
+        for count in [1, 2, 30] {
+            let l = StripLayout::compute(8.0, 800.0, count, 0, 0.0, dpi);
+            let title_center = (l.tabs[0][1] + l.tabs[0][3]) * 0.5;
+            for rect in [l.closes[0], l.new] {
+                assert_eq!((rect[1] + rect[3]) * 0.5, title_center);
+                assert_eq!(rect[2] - rect[0], 24.0);
+                assert_eq!(rect[3] - rect[1], 24.0);
+                assert!(rect[1] >= l.tabs[0][1] && rect[3] <= l.viewport[3]);
+            }
+            let x = (l.new[0] + l.new[2]) * 0.5;
+            assert_eq!(l.hit(x, title_center), Some(StripHit::New));
+            let scale = dpi as f32 / 96.0;
+            let physical = l.physical_rects(false);
+            let plus = physical.last().unwrap();
+            assert_eq!(plus.bottom - plus.top, (24.0 * scale) as i32);
+            assert_eq!(plus.top + plus.bottom, (title_center * 2.0 * scale) as i32);
+        }
+    }
+}
 
 #[test]
 fn empty_and_narrow_strips_never_publish_inverted_regions() {

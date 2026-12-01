@@ -92,7 +92,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.navigate.search",
         Navigation,
-        Command::Unavailable,
+        Command::FocusSearch,
         &["Ctrl+F", "F3"]
     ),
     entry!(

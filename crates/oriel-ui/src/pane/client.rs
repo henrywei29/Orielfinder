@@ -312,6 +312,12 @@ impl Pane<'_> {
             if let Some(column) = header.sort {
                 self.sort_by(ctx, column);
             }
+            if header.location_sort && self.s.search.active() {
+                self.s.model.search_location_desc =
+                    Some(!self.s.model.search_location_desc.unwrap_or(true));
+                self.s.model.search_relevance = false;
+                self.s.model.resort();
+            }
             if header.handled {
                 self.persist_columns(ctx);
                 ctx.changed(true);

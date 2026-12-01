@@ -838,6 +838,8 @@ impl App {
                     jump_list::test_step(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("logwin:") {
                     hub::test_log_window(step, &self.diag);
+                } else if let Some(step) = step.strip_prefix("search:") {
+                    self.search.pending_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("bar:") {
                     self.command_bar.pending_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("preview:") {
@@ -1013,6 +1015,20 @@ impl App {
         let (verb, rest) = step.split_once(':').unwrap_or((step, ""));
         let i = rest.parse::<usize>().ok();
         let request = match verb {
+            "button" | "press" => {
+                let hit = if rest == "new" {
+                    Some(crate::workspace::tabs::StripHit::New)
+                } else {
+                    rest.strip_prefix("close:")
+                        .and_then(|i| i.parse::<usize>().ok())
+                        .filter(|&i| i < self.win.panes.tabs.len())
+                        .map(crate::workspace::tabs::StripHit::Close)
+                };
+                self.strip_hover(hit);
+                self.tabs.press = if verb == "press" { hit } else { None };
+                changed(self, true);
+                None
+            }
             "new" => Some(TabRequest::NewHome),
             "close" => Some(TabRequest::Close(None)),
             "closeat" => i

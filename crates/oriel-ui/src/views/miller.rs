@@ -152,6 +152,16 @@ impl Default for Miller {
 }
 
 impl Miller {
+    /// A manually populated search is one column, including when its root is deep.
+    pub(crate) fn show_search(&mut self, path: &Path) {
+        self.columns.clear();
+        self.generation += 1;
+        let mut column = Column::new(path.to_path_buf(), self.generation);
+        column.loaded = true;
+        self.columns.push(column);
+        self.current = 0;
+        self.active = 0;
+    }
     pub(crate) fn paths(&self) -> Vec<PathBuf> {
         self.columns.iter().map(|c| c.path.clone()).collect()
     }
@@ -657,6 +667,16 @@ impl View for Miller {
     fn refresh(&mut self, model: &FolderModel) {
         self.relayout(model);
     }
+    fn remap_search(&mut self, model: &FolderModel, remap: &dyn Fn(u32) -> Option<u32>) {
+        if let Some(c) = self
+            .columns
+            .get_mut(self.current)
+            .filter(|c| c.model.is_none())
+        {
+            c.remap_search(model, remap);
+        }
+        self.refresh(model);
+    }
 
     fn body(&self) -> [f32; 4] {
         self.columns.get(self.active).map_or(self.rect, |c| {
@@ -716,6 +736,14 @@ impl View for Miller {
         let scale = self.scale();
         if let Some(c) = self.columns.get_mut(self.current) {
             c.y.jump(dip * scale, c.max_y(model.indices.len(), row));
+        }
+        self.relayout(model);
+    }
+    fn shift_scroll(&mut self, model: &FolderModel, delta: f32) {
+        let row = self.row();
+        let scale = self.scale();
+        if let Some(c) = self.columns.get_mut(self.current) {
+            c.y.shift(delta * scale, c.max_y(model.indices.len(), row));
         }
         self.relayout(model);
     }

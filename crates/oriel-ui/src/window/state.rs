@@ -241,6 +241,7 @@ impl App {
         self.deliver_bin_changed();
         self.follow_focus();
         self.sync_toolbar_state();
+        self.schedule_search_sync();
     }
     /// Runs `f` on pane `id`; `None` (nothing runs) when that pane is gone.
     pub(super) fn with_pane_id<R>(

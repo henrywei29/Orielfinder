@@ -3,6 +3,7 @@
 //! and the content-state panel. Views never own any of this; they watch the
 //! generation counters to drop cached text (`text_generation`) or reset their
 //! scroll position for a new folder (`listing_generation`).
+mod search_rows;
 use super::{
     double_click::DoubleClick,
     icons::IconStore,
@@ -17,6 +18,7 @@ use oriel_fs::{
     compare_entries, compare_entries_by_type_keys, natural_sort_key, Entry, FolderListing,
     SortColumn, SortDirection, SortOrder,
 };
+pub(crate) use search_rows::SearchRows;
 use std::{collections::HashMap, sync::Arc};
 
 pub fn toggle_sort(order: &mut SortOrder, column: SortColumn) {
@@ -154,6 +156,12 @@ pub enum CharResult {
 }
 
 pub struct FolderModel {
+    /// Search snapshots carry absolute targets; leaf names are never identities.
+    pub search_paths: Option<Arc<Vec<std::path::PathBuf>>>,
+    search_rows: Option<Arc<SearchRows>>,
+    pub search_locations: Arc<Vec<String>>,
+    pub search_relevance: bool,
+    pub search_location_desc: Option<bool>,
     pub panel: Panel,
     pub selection: Selection,
     pub double_click: DoubleClick,
@@ -223,6 +231,11 @@ impl FolderModel {
             )?);
         }
         self.tree.relocate(&old_path, &new_path);
+        if let Some(paths) = self.search_paths.as_mut() {
+            if let Some(path) = Arc::make_mut(paths).get_mut(id as usize) {
+                *path = new_path;
+            }
+        }
         if self.entry(id)?.extension() != old_extension {
             self.icons.invalidate_item(id);
             self.thumbs.invalidate_item(id);
@@ -236,6 +249,11 @@ impl FolderModel {
     }
     pub fn new(strings: &'static Strings) -> Self {
         Self {
+            search_paths: None,
+            search_rows: None,
+            search_locations: Arc::new(Vec::new()),
+            search_relevance: true,
+            search_location_desc: None,
             panel: Default::default(),
             selection: Selection::default(),
             double_click: DoubleClick::default(),
@@ -270,14 +288,46 @@ impl FolderModel {
     fn rebuild(&mut self, listing: &FolderListing) {
         let (types, strings) = (&self.types, self.strings);
         let order = self.effective_order();
-        let mut indices = arrange(
-            listing,
-            order,
-            self.downloads.is_some(),
-            self.show_hidden,
-            &|e| types.name(e, strings),
-        );
-        if order.column == SortColumn::Size && !self.folder_sizes.is_empty() {
+        let mut indices = if self.search_paths.is_some()
+            && (self.search_relevance || self.search_location_desc.is_some())
+        {
+            (0..listing.entries.len() as u32)
+                .filter(|&id| {
+                    !oriel_fs::should_hide(
+                        listing.entries[id as usize].attributes,
+                        self.show_hidden,
+                    )
+                })
+                .collect()
+        } else {
+            arrange(
+                listing,
+                order,
+                self.downloads.is_some(),
+                self.show_hidden,
+                &|e| types.name(e, strings),
+            )
+        };
+        if let Some(descending) = self.search_location_desc {
+            let keys: Vec<_> = self
+                .search_locations
+                .iter()
+                .map(|s| s.to_uppercase())
+                .collect();
+            indices.sort_by(|&a, &b| {
+                let order = keys.get(a as usize).cmp(&keys.get(b as usize));
+                if descending {
+                    order.reverse()
+                } else {
+                    order
+                }
+            });
+        }
+        if order.column == SortColumn::Size
+            && !self.folder_sizes.is_empty()
+            && !(self.search_paths.is_some()
+                && (self.search_relevance || self.search_location_desc.is_some()))
+        {
             // Computed folder sizes sort folders among themselves (not yet
             // computed = 0); arrivals never re-sort (03 §5.6).
             let sizes = &self.folder_sizes;
@@ -421,6 +471,9 @@ impl FolderModel {
         entry.opacity() * crate::pane::edit_ops::cut_factor(|| self.path_of(id))
     }
     pub fn path_of(&self, id: u32) -> Option<std::path::PathBuf> {
+        if let Some(paths) = &self.search_paths {
+            return paths.get(id as usize).cloned();
+        }
         if id >= super::tree::BASE {
             let (entry, parent) = self.tree.entry(id)?;
             return Some(parent.join(os_name(entry.name())));
@@ -555,6 +608,9 @@ impl FolderModel {
         self.size_generation += 1;
     }
     pub fn set_listing(&mut self, listing: Arc<FolderListing>) {
+        self.search_rows = None;
+        self.search_paths = None;
+        self.search_locations = Arc::new(Vec::new());
         self.panel.error = None;
         // A new root (navigation): the inline tree is cleared (03 §9 SetRoot).
         self.tree.clear();
@@ -739,6 +795,10 @@ impl FolderModel {
     }
     /// Returns true when the order changed (and the model was re-sorted).
     pub fn set_order(&mut self, order: SortOrder) -> bool {
+        if self.search_paths.is_some() {
+            self.search_relevance = false;
+            self.search_location_desc = None;
+        }
         if self.order == order {
             return false;
         }
@@ -771,7 +831,13 @@ impl FolderModel {
     }
     /// Position of an identity in the current display order.
     pub fn position(&self, id: u32) -> Option<usize> {
-        self.indices.iter().position(|&row| row == id)
+        // Relevance order is already in listing order. Avoid a top-K scan when
+        // restoring visible caches / anchors for a streaming search snapshot.
+        if self.indices.get(id as usize) == Some(&id) {
+            Some(id as usize)
+        } else {
+            self.indices.iter().position(|&row| row == id)
+        }
     }
     pub fn focus_position(&self) -> Option<usize> {
         self.selection.focus.and_then(|id| self.position(id))

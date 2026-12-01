@@ -275,6 +275,7 @@ dependencies = [
 name = "oriel-fs"
 version = "0.1.0"
 dependencies = [
+ "oriel-search",
  "windows",
 ]
 
@@ -362,6 +363,7 @@ dependencies = [
  "oriel-ops",
  "oriel-preview",
  "oriel-render",
+ "oriel-search",
  "oriel-shell",
  "windows",
 ]

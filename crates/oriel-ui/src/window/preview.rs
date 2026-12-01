@@ -359,6 +359,10 @@ impl State {
     pub fn visible(&self) -> bool {
         !matches!(self.visibility, Visibility::Collapsed | Visibility::Inert)
     }
+    #[cfg(not(feature = "release"))]
+    pub(super) fn test_rect(&self) -> Option<[f32; 4]> {
+        self.rect
+    }
 
     pub fn split_rect(&mut self, mut rect: [f32; 4], scale: f32, saved: Option<f64>) -> [f32; 4] {
         if !self.visible() {

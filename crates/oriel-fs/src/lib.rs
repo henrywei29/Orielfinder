@@ -10,6 +10,7 @@ mod error;
 mod folder_size;
 mod loader;
 mod path;
+pub mod search;
 mod sort;
 mod watch_policy;
 mod watcher;

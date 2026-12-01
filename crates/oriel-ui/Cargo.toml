@@ -14,6 +14,7 @@ oriel-fs = { path = "../oriel-fs" }
 oriel-shell = { path = "../oriel-shell" }
 oriel-ops = { path = "../oriel-ops" }
 oriel-preview = { path = "../oriel-preview" }
+oriel-search = { path = "../oriel-search" }
 
 [dependencies.windows]
 workspace = true

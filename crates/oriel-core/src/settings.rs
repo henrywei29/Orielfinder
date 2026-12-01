@@ -20,6 +20,57 @@ use windows::{
     },
 };
 
+/// LRU pairs [normalised query, corpus-relative path], oldest first; at most 256.
+pub const SEARCH_PICKS_JSON: &str = "SearchPicksJson";
+pub fn decode_search_picks(json: &str) -> Vec<(String, String)> {
+    serde_json::from_str::<Vec<(String, String)>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(query, path)| !query.is_empty() && !path.is_empty())
+        .rev()
+        .take(256)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
+}
+
+#[cfg(test)]
+mod search_picks_tests {
+    use super::*;
+    #[test]
+    fn bounded_pick_save_merges_windows_and_preserves_other_settings() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/m74/picks-tests")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(&root).unwrap();
+        let mut settings = Settings::default();
+        settings.set_string("unrelated", "preserve");
+        let records: Vec<_> = (0..256)
+            .map(|i| (format!("Q{i}"), format!("folder\\{i}.txt")))
+            .collect();
+        settings.set_string(SEARCH_PICKS_JSON, &serde_json::to_string(&records).unwrap());
+        let store = SettingsStore::new(&settings, root.join("settings.json"));
+        let other = store.clone();
+        store.save_search_pick("FIRST", "a\\report.pdf").unwrap();
+        other.save_search_pick("SECOND", "report.pdf").unwrap();
+        let saved = store.snapshot();
+        let records = decode_search_picks(saved.string_value(SEARCH_PICKS_JSON).unwrap());
+        assert_eq!(records.len(), 256);
+        assert_eq!(records[254], ("FIRST".into(), "a\\report.pdf".into()));
+        assert_eq!(records[255], ("SECOND".into(), "report.pdf".into()));
+        assert_eq!(saved.string_value("unrelated"), Some("preserve"));
+        assert!(decode_search_picks("broken").is_empty());
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub x: f64,
@@ -332,6 +383,23 @@ impl SettingsStore {
     }
     pub fn path(&self) -> &Path {
         &self.path
+    }
+    /// Worker-only persistence. Merge each pick into the latest shared value so
+    /// another window's picks and unrelated settings cannot be overwritten.
+    pub fn save_search_pick(&self, query: &str, path: &str) -> io::Result<()> {
+        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries =
+            decode_search_picks(shared.string_value(SEARCH_PICKS_JSON).unwrap_or("[]"));
+        entries.retain(|(q, _)| q != query);
+        entries.push((query.to_owned(), path.to_owned()));
+        if entries.len() > 256 {
+            entries.drain(..entries.len() - 256);
+        }
+        let mut next = shared.clone();
+        next.set_string(SEARCH_PICKS_JSON, &serde_json::to_string(&entries)?);
+        next.save(&self.path)?;
+        *shared = next;
+        Ok(())
     }
     /// Refresh selected values and their merge base before capturing new
     /// values for keys whose ownership can change between windows.

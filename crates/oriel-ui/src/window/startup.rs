@@ -549,6 +549,7 @@ fn run_window(
             edit: None,
             edit_owner: None,
             filter_edit: None,
+            search: Default::default(),
             rename_edit: None,
             batch_edits: Vec::new(),
             initial_path: initial_path.iter().copied().chain(Some(0)).collect(),

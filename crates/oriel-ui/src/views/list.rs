@@ -495,6 +495,21 @@ impl View for List {
         self.catch_up(model);
         self.relayout(model);
     }
+    fn remap_search(&mut self, model: &FolderModel, remap: &dyn Fn(u32) -> Option<u32>) {
+        if self.seen[1] + 1 == model.text_generation {
+            self.cache = std::mem::take(&mut self.cache)
+                .into_iter()
+                .filter_map(|(id, mut row)| {
+                    let next = remap(id)?;
+                    row.position = model.position(next)?;
+                    Some((next, row))
+                })
+                .collect();
+            self.hover = None;
+            self.seen[1] = model.text_generation;
+        }
+        self.refresh(model);
+    }
     fn body(&self) -> [f32; 4] {
         self.body
     }
@@ -540,6 +555,11 @@ impl View for List {
     fn set_scroll(&mut self, model: &FolderModel, dip: f32) {
         self.catch_up(model);
         self.x.jump(dip * self.scale(), self.max_x());
+        self.update_bar();
+    }
+    fn shift_scroll(&mut self, model: &FolderModel, delta: f32) {
+        self.catch_up(model);
+        self.x.shift(delta * self.scale(), self.max_x());
         self.update_bar();
     }
     fn ensure_focus_visible(&mut self, model: &FolderModel) {

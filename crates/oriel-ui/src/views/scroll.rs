@@ -37,6 +37,12 @@ pub struct Axis {
     started: f64,
 }
 impl Axis {
+    pub fn shift(&mut self, delta: f32, maximum: f32) {
+        self.position += delta;
+        self.target += delta;
+        self.from += delta;
+        self.clamp(maximum);
+    }
     pub fn jump(&mut self, value: f32, maximum: f32) {
         self.position = value.clamp(0.0, maximum.max(0.0));
         self.target = self.position;

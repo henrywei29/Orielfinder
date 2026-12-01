@@ -1,0 +1,1180 @@
+//! One lazy owner per window. UI -> latest request + bounded pick queue; walker
+//! -> bounded FIFO; owner -> one replaceable snapshot. Never a worker/UI join.
+use crate::{pane::model::SearchRows, window::platform, workspace::PaneId};
+use oriel_core::settings::{decode_search_picks, SettingsStore, SEARCH_PICKS_JSON};
+use oriel_fs::{
+    search::{Walk, WalkCompletion, WalkEvent, CORPUS_CAP},
+    CancellationToken, Entry, FolderListing,
+};
+use oriel_search::{
+    AppendEntry, Corpus, EntryFlags, EntryId, LocalDateTime, Picks, SearchHooks, SearchResult,
+    Session,
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicIsize, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use windows::Win32::{
+    Foundation::HWND,
+    System::{
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+        SystemInformation::GetSystemTimeAsFileTime,
+        Threading::GetCurrentProcess,
+    },
+};
+const STOP_EVENTS: usize = 32;
+
+#[derive(Clone)]
+pub(crate) struct Request {
+    pub pane: PaneId,
+    pub run: u64,
+    pub generation: u64,
+    pub root: PathBuf,
+    pub text: String,
+    pub hidden: bool,
+    pub started: Instant,
+    pub cancel: CancellationToken,
+}
+pub(crate) struct Snapshot {
+    pub pane: PaneId,
+    pub generation: u64,
+    pub text: String,
+    pub rows: Arc<SearchRows>,
+    pub order: Vec<u32>,
+    pub total: usize,
+    pub folders: usize,
+    pub entries: usize,
+    pub distinct: usize,
+    pub done: bool,
+    pub capped: bool,
+    pub bytes: usize,
+    pub heap_bytes: usize,
+    pub started: Instant,
+    pub walk_ms: f64,
+    pub names: usize,
+    pub refined: bool,
+    pub update_ms: f64,
+    pub snapshot_ms: f64,
+    pub ready: Instant,
+    pub error: Option<String>,
+}
+#[derive(Default)]
+struct Inbox {
+    latest: Option<Request>,
+    picks: VecDeque<(String, String)>,
+    cancelled: Vec<Cancelled>,
+}
+struct Cancelled {
+    pane: PaneId,
+    run: u64,
+    started: Instant,
+}
+pub(crate) struct Stopped {
+    pub pane: PaneId,
+    pub run: u64,
+    pub ms: f64,
+}
+struct PendingStop {
+    cancelled: Cancelled,
+    completion: WalkCompletion,
+}
+#[derive(Default)]
+struct Mailbox {
+    snapshot: Option<Snapshot>,
+    stopped: VecDeque<Stopped>,
+    // At most the incoming and replaced row payload of one UI apply. take()
+    // waits for owner reclamation before handing out another payload.
+    retired: Vec<Arc<SearchRows>>,
+}
+#[derive(Default)]
+pub(crate) struct Owner {
+    inbox: Arc<Mutex<Inbox>>,
+    mailbox: Arc<Mutex<Mailbox>>,
+    posted: Arc<AtomicBool>,
+    quit: Arc<AtomicBool>,
+    wake: Option<mpsc::SyncSender<()>>,
+    pub active: Option<(PaneId, u64, CancellationToken)>,
+    serial: u64,
+}
+impl Owner {
+    pub fn next_generation(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+    pub fn submit(
+        &mut self,
+        request: Request,
+        store: SettingsStore,
+        window: Arc<AtomicIsize>,
+    ) -> std::io::Result<()> {
+        if let Some((pane, run, _)) = self.active.as_ref() {
+            if *pane != request.pane || *run != request.run {
+                self.cancel(*pane);
+            }
+        }
+        if self.wake.is_none() {
+            let (tx, rx) = mpsc::sync_channel(1);
+            let (inbox, mailbox, posted, quit) = (
+                self.inbox.clone(),
+                self.mailbox.clone(),
+                self.posted.clone(),
+                self.quit.clone(),
+            );
+            std::thread::Builder::new()
+                .name("search-owner".into())
+                .spawn({
+                    let wake = tx.clone();
+                    move || run((rx, wake), inbox, mailbox, posted, quit, store, window)
+                })?;
+            self.wake = Some(tx);
+        }
+        self.active = Some((request.pane, request.run, request.cancel.clone()));
+        self.inbox.lock().unwrap_or_else(|e| e.into_inner()).latest = Some(request);
+        self.wake();
+        Ok(())
+    }
+    fn wake(&self) {
+        if let Some(tx) = &self.wake {
+            let _ = tx.try_send(());
+        }
+    }
+    pub fn cancel(&mut self, pane: PaneId) {
+        if self.active.as_ref().is_some_and(|a| a.0 == pane) {
+            if let Some((pane, run, token)) = self.active.take() {
+                let started = Instant::now();
+                let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+                // Preserve the oldest (live walk's) cancellation if UI requests
+                // outrun the owner; newer overwritten requests never start a pool.
+                if inbox.cancelled.len() < STOP_EVENTS {
+                    inbox.cancelled.push(Cancelled { pane, run, started });
+                }
+                // Publish the timestamp before the token. The owner's token
+                // fast path can then consume it even mid-turn, exactly once.
+                token.cancel();
+            }
+            self.wake();
+        }
+    }
+    pub fn pick(&self, query: &str, relative: String) {
+        let query = query
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_uppercase();
+        let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        if inbox.picks.len() == 256 {
+            inbox.picks.pop_front();
+        }
+        inbox.picks.push_back((query, relative));
+        drop(inbox);
+        self.wake();
+    }
+    pub fn take(&self) -> Option<Snapshot> {
+        self.posted.store(false, Ordering::Release);
+        let mut mailbox = self.mailbox.lock().unwrap_or_else(|e| e.into_inner());
+        if !mailbox.retired.is_empty() {
+            drop(mailbox);
+            self.wake();
+            return None;
+        }
+        mailbox.snapshot.take()
+    }
+    pub fn recycle(&self, rows: Arc<SearchRows>) {
+        let mut mailbox = self.mailbox.lock().unwrap_or_else(|e| e.into_inner());
+        debug_assert!(mailbox.retired.len() < 2);
+        mailbox.retired.push(rows);
+        drop(mailbox);
+        self.wake();
+    }
+    pub fn shutdown(&mut self) {
+        if let Some((_, _, token)) = self.active.take() {
+            token.cancel();
+        }
+        self.quit.store(true, Ordering::Release);
+        self.wake();
+    }
+    pub fn take_stopped(&self) -> Vec<Stopped> {
+        self.mailbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stopped
+            .drain(..)
+            .collect()
+    }
+}
+impl Drop for Owner {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+struct Search {
+    request: Request,
+    walk: Walk,
+    corpus: Corpus,
+    session: Session,
+    ids: Vec<Option<EntryId>>,
+    facts: Vec<(u32, u64, f32)>,
+    directories: HashMap<EntryId, DirectoryPath>,
+    root_path: DirectoryPath,
+    recent: Vec<(String, f32)>,
+    root_boost: f32,
+    done: bool,
+    capped: bool,
+    walk_start: Instant,
+    walk_ms: f64,
+    published: Instant,
+    published_once: bool,
+    dirty: bool,
+    error: Option<String>,
+    rows: Option<Arc<SearchRows>>,
+}
+struct DirectoryPath {
+    relative: String,
+    absolute: PathBuf,
+}
+impl DirectoryPath {
+    fn child(&self, name: &str) -> Self {
+        let mut relative = self.relative.clone();
+        if !relative.is_empty() {
+            relative.push('\\');
+        }
+        relative.push_str(name);
+        Self {
+            relative,
+            absolute: self.absolute.join(name),
+        }
+    }
+}
+pub(crate) fn boost_for(path: &Path, recent: &[(String, f32)]) -> f32 {
+    let key = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_uppercase();
+    recent
+        .iter()
+        .filter(|(p, _)| key == *p || key.strip_prefix(p).is_some_and(|s| s.starts_with('\\')))
+        .map(|(_, boost)| *boost)
+        .fold(0.0, f32::max)
+}
+fn now() -> LocalDateTime {
+    // SAFETY: returns a value, no pointers retained.
+    let time = unsafe { GetSystemTimeAsFileTime() };
+    oriel_fs::search::local_time(time)
+        .unwrap_or_else(|| LocalDateTime::midnight(2026, 1, 1).expect("valid date"))
+}
+pub(crate) fn working_set() -> usize {
+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    // SAFETY: current-process pseudo handle and correctly sized stack output.
+    if unsafe {
+        K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            &mut counters,
+            std::mem::size_of_val(&counters) as u32,
+        )
+    }
+    .as_bool()
+    {
+        counters.WorkingSetSize
+    } else {
+        0
+    }
+}
+fn run(
+    (rx, wake): (mpsc::Receiver<()>, mpsc::SyncSender<()>),
+    inbox: Arc<Mutex<Inbox>>,
+    mailbox: Arc<Mutex<Mailbox>>,
+    posted: Arc<AtomicBool>,
+    quit: Arc<AtomicBool>,
+    store: SettingsStore,
+    window: Arc<AtomicIsize>,
+) {
+    let mut current: Option<Search> = None;
+    // The settings snapshot and recent folders are read here, never on startup/UI.
+    let mut picks = Picks::default();
+    let mut pending_stops = Vec::new();
+    loop {
+        if quit.load(Ordering::Acquire) {
+            return;
+        }
+        let retired = {
+            let mut mailbox = mailbox.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut mailbox.retired)
+        };
+        if !retired.is_empty() {
+            drop(retired); // 10000-row payload destructors run on the owner.
+            if mailbox
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .snapshot
+                .is_some()
+            {
+                wake_window(&posted, &window);
+            }
+        }
+        let (request, picked, cancelled) = {
+            let mut inbox = inbox.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                inbox.latest.take(),
+                std::mem::take(&mut inbox.picks),
+                std::mem::take(&mut inbox.cancelled),
+            )
+        };
+        for cancelled in cancelled {
+            if current
+                .as_ref()
+                .is_some_and(|s| s.request.pane == cancelled.pane && s.request.run == cancelled.run)
+            {
+                if let Some(search) = current.take() {
+                    retire(
+                        search,
+                        cancelled,
+                        &mut pending_stops,
+                        &mailbox,
+                        &posted,
+                        &window,
+                    );
+                }
+            } else {
+                publish_stopped(
+                    &mailbox,
+                    &posted,
+                    &window,
+                    Stopped {
+                        pane: cancelled.pane,
+                        run: cancelled.run,
+                        ms: 0.0,
+                    },
+                );
+            }
+        }
+        for (query, path) in picked {
+            picks.record(&query, path.clone());
+            if let Err(error) = store.save_search_pick(&query, &path) {
+                if let Some(search) = current.as_mut() {
+                    search.error = Some(format!("search picks: {error}"));
+                    search.dirty = true;
+                }
+            }
+        }
+        let keystroke = request.is_some();
+        if let Some(request) = request {
+            if request.cancel.is_cancelled() {
+                if let Some(search) = current.take() {
+                    let cancelled =
+                        take_cancellation(&inbox, search.request.pane, search.request.run);
+                    retire(
+                        search,
+                        cancelled,
+                        &mut pending_stops,
+                        &mailbox,
+                        &posted,
+                        &window,
+                    );
+                }
+                continue;
+            }
+            if current
+                .as_ref()
+                .is_none_or(|s| s.request.run != request.run || s.request.pane != request.pane)
+            {
+                current = None;
+                let settings = store.snapshot();
+                picks = Picks::from_entries(
+                    256,
+                    decode_search_picks(settings.string_value(SEARCH_PICKS_JSON).unwrap_or("[]")),
+                );
+                let recent: Vec<_> = store
+                    .recent_folders()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        (
+                            p.to_string_lossy().trim_end_matches('\\').to_uppercase(),
+                            1.0 / (i + 1) as f32,
+                        )
+                    })
+                    .collect();
+                let root_boost = boost_for(&request.root, &recent);
+                match Walk::with_wake(
+                    request.root.clone(),
+                    request.hidden,
+                    CORPUS_CAP,
+                    request.cancel.clone(),
+                    wake.clone(),
+                ) {
+                    Ok(walk) => {
+                        current = Some(Search {
+                            root_path: DirectoryPath {
+                                relative: String::new(),
+                                absolute: request.root.clone(),
+                            },
+                            request,
+                            walk,
+                            corpus: Corpus::default(),
+                            session: Session::default(),
+                            ids: Vec::new(),
+                            facts: Vec::new(),
+                            directories: HashMap::new(),
+                            recent,
+                            root_boost,
+                            done: false,
+                            capped: false,
+                            walk_start: Instant::now(),
+                            walk_ms: 0.0,
+                            published: Instant::now(),
+                            published_once: false,
+                            dirty: true,
+                            error: None,
+                            rows: None,
+                        })
+                    }
+                    Err(error) => {
+                        publish(
+                            &mailbox,
+                            &posted,
+                            &window,
+                            Snapshot {
+                                pane: request.pane,
+                                generation: request.generation,
+                                text: request.text,
+                                rows: SearchRows::new(
+                                    request.run,
+                                    Vec::new(),
+                                    Arc::new(FolderListing {
+                                        entries: Vec::new(),
+                                        directory_mtime: 0,
+                                        timings: Default::default(),
+                                    }),
+                                    Vec::new(),
+                                    Vec::new(),
+                                ),
+                                order: Vec::new(),
+                                total: 0,
+                                folders: 0,
+                                entries: 0,
+                                distinct: 0,
+                                done: true,
+                                capped: false,
+                                bytes: working_set(),
+                                heap_bytes: 0,
+                                started: request.started,
+                                walk_ms: 0.0,
+                                names: 0,
+                                refined: false,
+                                update_ms: 0.0,
+                                snapshot_ms: 0.0,
+                                ready: Instant::now(),
+                                error: Some(error.to_string()),
+                            },
+                        );
+                    }
+                }
+            } else if let Some(search) = current.as_mut() {
+                search.request = request;
+                search.dirty = true;
+            }
+        }
+        if current
+            .as_ref()
+            .is_some_and(|s| s.request.cancel.is_cancelled())
+        {
+            if let Some(search) = current.take() {
+                let cancelled = take_cancellation(&inbox, search.request.pane, search.request.run);
+                retire(
+                    search,
+                    cancelled,
+                    &mut pending_stops,
+                    &mailbox,
+                    &posted,
+                    &window,
+                );
+            }
+        }
+        pending_stops.retain(|pending: &PendingStop| {
+            if !pending.completion.is_finished() {
+                return true;
+            }
+            publish_stopped(
+                &mailbox,
+                &posted,
+                &window,
+                Stopped {
+                    pane: pending.cancelled.pane,
+                    run: pending.cancelled.run,
+                    ms: pending.cancelled.started.elapsed().as_secs_f64() * 1000.0,
+                },
+            );
+            false
+        });
+        let mut backlog = false;
+        if let Some(search) = current.as_mut() {
+            let was_done = search.done;
+            // Yield to requests after a few ms, but never sleep with queued data.
+            let ingestion_started = Instant::now();
+            loop {
+                match search.walk.events.try_recv() {
+                    Ok(WalkEvent::Batch(batch)) => {
+                        let mut walk_ids = Vec::with_capacity(batch.len());
+                        let mut facts = Vec::with_capacity(batch.len());
+                        let mut entries = Vec::with_capacity(batch.len());
+                        for row in batch {
+                            walk_ids.push(row.id);
+                            let parent = row
+                                .parent
+                                .and_then(|id| search.ids.get(id).copied().flatten());
+                            let boost = parent
+                                .and_then(|p| search.facts.get(p.0 as usize))
+                                .map_or(search.root_boost, |f| f.2);
+                            facts.push((row.attributes, row.modified_ticks, boost));
+                            let mut entry = AppendEntry::new(row.name, parent);
+                            entry.flags = EntryFlags(
+                                (if row.attributes & 0x10 != 0 { 1 } else { 0 })
+                                    | (if row.attributes & 2 != 0 { 2 } else { 0 }),
+                            );
+                            entry.size = row.size;
+                            entry.modified = row.modified;
+                            entries.push(entry);
+                        }
+                        match search.corpus.append_batch(entries) {
+                            Ok(ids) => {
+                                for ((walk_id, id), mut fact) in
+                                    walk_ids.into_iter().zip(ids).zip(facts)
+                                {
+                                    if search.ids.len() <= walk_id {
+                                        search.ids.resize(walk_id + 1, None);
+                                    }
+                                    search.ids[walk_id] = Some(id);
+                                    if fact.0 & 0x10 != 0 {
+                                        if let Some(row) = search.corpus.entry(id) {
+                                            let parent = row
+                                                .parent
+                                                .and_then(|p| search.directories.get(&p))
+                                                .unwrap_or(&search.root_path);
+                                            let path = parent.child(
+                                                search
+                                                    .corpus
+                                                    .name_text(row.name)
+                                                    .unwrap_or_default(),
+                                            );
+                                            if !search.recent.is_empty() {
+                                                fact.2 = fact
+                                                    .2
+                                                    .max(boost_for(&path.absolute, &search.recent));
+                                            }
+                                            search.directories.insert(id, path);
+                                        }
+                                    }
+                                    search.facts.push(fact);
+                                }
+                            }
+                            Err(error) => {
+                                search.error = Some(error.to_string());
+                                search.done = true;
+                                search.walk.cancel();
+                            }
+                        }
+                        search.dirty = true;
+                    }
+                    Ok(WalkEvent::Done { capped, .. }) => {
+                        search.done = true;
+                        search.capped = capped;
+                        search.walk_ms = search.walk_start.elapsed().as_secs_f64() * 1000.0;
+                        search.dirty = true;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) if !search.done => {
+                        search.done = true;
+                        search.dirty = true;
+                    }
+                    Err(_) => break,
+                }
+                if ingestion_started.elapsed() >= Duration::from_millis(2) {
+                    backlog = true;
+                    break;
+                }
+            }
+            let first = !search.published_once && !search.corpus.is_empty();
+            if search.dirty
+                && (!search.corpus.is_empty() || search.done)
+                && (keystroke
+                    || first
+                    || (!was_done && search.done)
+                    || search.published.elapsed() >= Duration::from_millis(100))
+            {
+                let hooks = SearchHooks {
+                    boost: &|id| search.facts.get(id.0 as usize).map_or(0.0, |f| f.2),
+                    picks: Some(&picks),
+                    ..Default::default()
+                };
+                let update_started = Instant::now();
+                search
+                    .session
+                    .update(&search.corpus, &search.request.text, now(), &hooks);
+                let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
+                if !search.request.cancel.is_cancelled() {
+                    let snapshot_started = Instant::now();
+                    let mut result = snapshot(search);
+                    result.update_ms = update_ms;
+                    result.snapshot_ms = snapshot_started.elapsed().as_secs_f64() * 1000.0;
+                    result.ready = Instant::now();
+                    publish(&mailbox, &posted, &window, result);
+                }
+                search.dirty = false;
+                search.published = Instant::now();
+                search.published_once = true;
+            }
+        }
+        if backlog {
+            continue;
+        }
+        let timeout = if !pending_stops.is_empty() {
+            Duration::from_millis(1)
+        } else if let Some(search) = current
+            .as_ref()
+            .filter(|s| s.dirty && (!s.corpus.is_empty() || s.done))
+        {
+            Duration::from_millis(100).saturating_sub(search.published.elapsed())
+        } else {
+            Duration::from_secs(60)
+        };
+        if let Err(mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(timeout) {
+            return;
+        }
+    }
+}
+fn take_cancellation(inbox: &Mutex<Inbox>, pane: PaneId, run: u64) -> Cancelled {
+    let mut inbox = inbox.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = inbox
+        .cancelled
+        .iter()
+        .position(|c| c.pane == pane && c.run == run)
+    {
+        inbox.cancelled.remove(i)
+    } else {
+        // Internal walker failure / direct token cancellation has no UI record.
+        Cancelled {
+            pane,
+            run,
+            started: Instant::now(),
+        }
+    }
+}
+fn retire(
+    search: Search,
+    cancelled: Cancelled,
+    pending: &mut Vec<PendingStop>,
+    mailbox: &Mutex<Mailbox>,
+    posted: &AtomicBool,
+    window: &AtomicIsize,
+) {
+    let completion = search.walk.completion();
+    let already_stopped = completion.is_finished();
+    let observed_ms = cancelled.started.elapsed().as_secs_f64() * 1000.0;
+    drop(search); // Releases the corpus and cancels/detaches the pool; never joins.
+    if already_stopped {
+        publish_stopped(
+            mailbox,
+            posted,
+            window,
+            Stopped {
+                pane: cancelled.pane,
+                run: cancelled.run,
+                ms: observed_ms,
+            },
+        );
+    } else {
+        pending.push(PendingStop {
+            cancelled,
+            completion,
+        });
+    }
+}
+fn publish_stopped(
+    mailbox: &Mutex<Mailbox>,
+    posted: &AtomicBool,
+    window: &AtomicIsize,
+    stopped: Stopped,
+) {
+    let mut mailbox = mailbox.lock().unwrap_or_else(|e| e.into_inner());
+    if mailbox.stopped.len() == STOP_EVENTS {
+        mailbox.stopped.pop_front();
+    }
+    mailbox.stopped.push_back(stopped);
+    drop(mailbox);
+    wake_window(posted, window);
+}
+fn publish(
+    mailbox: &Mutex<Mailbox>,
+    posted: &AtomicBool,
+    window: &AtomicIsize,
+    snapshot: Snapshot,
+) {
+    mailbox.lock().unwrap_or_else(|e| e.into_inner()).snapshot = Some(snapshot);
+    wake_window(posted, window);
+}
+fn wake_window(posted: &AtomicBool, window: &AtomicIsize) {
+    if !posted.swap(true, Ordering::AcqRel) {
+        let raw = window.load(Ordering::Acquire);
+        if raw != 0 {
+            let _ = platform::post(HWND(raw as *mut _), super::WM_SEARCH);
+        }
+    }
+}
+#[derive(Default)]
+struct Rows {
+    entries: Vec<Entry>,
+    paths: Vec<PathBuf>,
+    locations: Vec<String>,
+    ids: Vec<u32>,
+}
+fn snapshot(search: &mut Search) -> Snapshot {
+    let (total, folders) = search.session.match_counts();
+    let (corpus, facts, directories, root) = (
+        &search.corpus,
+        &search.facts,
+        &search.directories,
+        &search.root_path,
+    );
+    let build = |results: &[SearchResult]| {
+        let mut rows = Rows {
+            entries: Vec::with_capacity(results.len()),
+            paths: Vec::with_capacity(results.len()),
+            locations: Vec::with_capacity(results.len()),
+            ids: Vec::with_capacity(results.len()),
+        };
+        for result in results {
+            let Some(row) = corpus.entry(result.entry) else {
+                continue;
+            };
+            let Some(name) = corpus.name_text(row.name) else {
+                continue;
+            };
+            let Some(&(attributes, ticks, _)) = facts.get(result.entry.0 as usize) else {
+                continue;
+            };
+            let Ok(entry) = Entry::new(name.encode_utf16().collect(), attributes, row.size, ticks)
+            else {
+                continue;
+            };
+            let parent = row
+                .parent
+                .and_then(|id| directories.get(&id))
+                .unwrap_or(root);
+            rows.entries.push(entry);
+            rows.paths.push(parent.absolute.join(name));
+            rows.locations.push(parent.relative.clone());
+            rows.ids.push(result.entry.0);
+        }
+        rows
+    };
+    let results = search.session.results();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8);
+    let unchanged = search.rows.as_ref().is_some_and(|rows| {
+        rows.ids.len() == results.len()
+            && rows
+                .ids
+                .iter()
+                .zip(results)
+                .all(|(&id, result)| id == result.entry.0)
+    });
+    if !unchanged {
+        let rows = if results.len() < 2000 || workers == 1 {
+            build(results)
+        } else {
+            // NLS sort keys + owned row construction are CPU jobs on the owner,
+            // like Session's scoped matching; no UI/exit path waits on these jobs.
+            std::thread::scope(|scope| {
+                let jobs: Vec<_> = results
+                    .chunks(results.len().div_ceil(workers))
+                    .enumerate()
+                    .map(|(i, part)| {
+                        let build = &build;
+                        (
+                            part,
+                            std::thread::Builder::new()
+                                .name(format!("search-snapshot-{i}"))
+                                .spawn_scoped(scope, move || build(part)),
+                        )
+                    })
+                    .collect();
+                let mut rows = Rows::default();
+                for (part, job) in jobs {
+                    let chunk = match job {
+                        Ok(job) => job.join().unwrap_or_else(|_| build(part)),
+                        Err(_) => build(part),
+                    };
+                    rows.entries.extend(chunk.entries);
+                    rows.paths.extend(chunk.paths);
+                    rows.locations.extend(chunk.locations);
+                    rows.ids.extend(chunk.ids);
+                }
+                rows
+            })
+        };
+        search.rows = Some(SearchRows::new(
+            search.request.run,
+            rows.ids,
+            Arc::new(FolderListing {
+                entries: rows.entries,
+                directory_mtime: 0,
+                timings: Default::default(),
+            }),
+            rows.paths,
+            rows.locations,
+        ));
+    }
+    let rows = search.rows.as_ref().expect("prepared search rows").clone();
+    let stats = search.session.stats();
+    Snapshot {
+        pane: search.request.pane,
+        generation: search.request.generation,
+        text: search.request.text.clone(),
+        order: rows.order.clone(),
+        rows,
+        total,
+        folders,
+        entries: search.corpus.len(),
+        distinct: search.corpus.name_count(),
+        done: search.done,
+        capped: search.capped,
+        bytes: working_set(),
+        heap_bytes: search.corpus.heap_bytes()
+            + search.ids.capacity() * std::mem::size_of::<Option<EntryId>>()
+            + search.facts.capacity() * std::mem::size_of::<(u32, u64, f32)>()
+            + search
+                .directories
+                .values()
+                .map(|d| d.relative.capacity() + d.absolute.capacity())
+                .sum::<usize>(),
+        started: search.request.started,
+        walk_ms: search.walk_ms,
+        names: stats.evaluated_names,
+        refined: stats.refined,
+        update_ms: 0.0,
+        snapshot_ms: 0.0,
+        ready: Instant::now(),
+        error: search.error.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> (PathBuf, SettingsStore) {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/m74/owner-tests")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        std::fs::create_dir_all(path.join("src/ui")).unwrap();
+        let path = path.canonicalize().unwrap();
+        let store = SettingsStore::new(
+            &oriel_core::settings::Settings::default(),
+            path.join("settings.json"),
+        );
+        (path, store)
+    }
+    fn wait(owner: &Owner, generation: u64) -> Snapshot {
+        let start = Instant::now();
+        loop {
+            if let Some(snapshot) = owner.take() {
+                if snapshot.generation == generation && snapshot.done {
+                    return snapshot;
+                }
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "owner did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    #[test]
+    fn cancellation_after_request_drain_keeps_ui_timestamp_and_has_no_duplicate() {
+        let mut owner = Owner::default();
+        let token = CancellationToken::default();
+        owner.active = Some((PaneId(4), 7, token.clone()));
+        // The owner has already drained this turn's inbox. UI cancels while it
+        // handles the request, so the token fast path must consume that record.
+        assert!(owner.inbox.lock().unwrap().cancelled.is_empty());
+        owner.cancel(PaneId(4));
+        assert!(token.is_cancelled());
+        let expected = owner.inbox.lock().unwrap().cancelled[0].started;
+        let cancelled = take_cancellation(&owner.inbox, PaneId(4), 7);
+        assert_eq!(cancelled.started, expected, "must use the UI cancel time");
+        assert!(owner.inbox.lock().unwrap().cancelled.is_empty());
+    }
+    #[test]
+    fn owner_streams_prepared_names_reuses_walk_for_typing_and_persists_pick() {
+        let (root, store) = fixture();
+        std::fs::write(root.join("报告.pdf"), b"x").unwrap();
+        std::fs::write(root.join("Visual Studio Code.txt"), b"x").unwrap();
+        std::fs::write(root.join("src/ui/main.rs"), b"x").unwrap();
+        for i in 0..2500 {
+            std::fs::write(root.join(format!("report_{i:04}.log")), b"x").unwrap();
+        }
+        let mut owner = Owner::default();
+        assert!(owner.wake.is_none(), "lazy before first search");
+        let request = Request {
+            pane: PaneId(4),
+            run: 1,
+            generation: 1,
+            root: root.clone(),
+            text: "baogao".into(),
+            hidden: false,
+            started: Instant::now(),
+            cancel: CancellationToken::default(),
+        };
+        owner
+            .submit(request.clone(), store.clone(), Arc::default())
+            .unwrap();
+        let snapshot = wait(&owner, 1);
+        assert_eq!(snapshot.rows.paths.as_slice(), [root.join("报告.pdf")]);
+        assert_eq!(snapshot.rows.locations.as_slice(), [""]);
+        assert!(snapshot.error.is_none());
+        let entries = snapshot.entries;
+        let mut updated = request.clone();
+        updated.generation = 2;
+        updated.text = "src\\ui\\ main".into();
+        updated.started = Instant::now();
+        owner
+            .submit(updated, store.clone(), Arc::default())
+            .unwrap();
+        let snapshot = wait(&owner, 2);
+        assert_eq!(snapshot.entries, entries);
+        assert_eq!(
+            snapshot.rows.paths.as_slice(),
+            [root.join("src/ui/main.rs")]
+        );
+        assert_eq!(snapshot.rows.locations.as_slice(), ["src\\ui"]);
+        let mut reports = request.clone();
+        reports.generation = 3;
+        reports.text = "report".into();
+        owner
+            .submit(reports, store.clone(), Arc::default())
+            .unwrap();
+        let reports = wait(&owner, 3);
+        assert_eq!(reports.rows.ids.len(), 2500);
+        assert_eq!(reports.rows.listing.entries.len(), 2500);
+        for (entry, path) in reports
+            .rows
+            .listing
+            .entries
+            .iter()
+            .zip(reports.rows.paths.iter())
+        {
+            assert_eq!(
+                path.file_name().unwrap().to_string_lossy(),
+                entry.name_string()
+            );
+        }
+        let mut unchanged = request.clone();
+        unchanged.generation = 4;
+        unchanged.text = "report ".into();
+        owner
+            .submit(unchanged, store.clone(), Arc::default())
+            .unwrap();
+        let again = wait(&owner, 4);
+        assert!(
+            Arc::ptr_eq(&reports.rows, &again.rows),
+            "identical ordered results must reuse the payload"
+        );
+        let discarded = SearchRows::new(
+            99,
+            Vec::new(),
+            Arc::new(FolderListing {
+                entries: Vec::new(),
+                directory_mtime: 0,
+                timings: Default::default(),
+            }),
+            Vec::new(),
+            Vec::new(),
+        );
+        owner.recycle(discarded.clone());
+        owner.recycle(discarded.clone());
+        let gc_started = Instant::now();
+        while Arc::strong_count(&discarded) != 1 {
+            assert!(
+                gc_started.elapsed() < Duration::from_secs(2),
+                "owner did not reclaim UI payloads"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        owner.pick("  B a  ", "src\\ui\\main.rs".into());
+        let start = Instant::now();
+        loop {
+            let entries = decode_search_picks(
+                store
+                    .snapshot()
+                    .string_value(SEARCH_PICKS_JSON)
+                    .unwrap_or("[]"),
+            );
+            if entries
+                .iter()
+                .any(|(q, p)| q == "B A" && p == "src\\ui\\main.rs")
+            {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let (replacement, _) = fixture();
+        let mut next = request;
+        next.run = 2;
+        next.generation = 5;
+        next.root = replacement;
+        next.cancel = CancellationToken::default();
+        owner.submit(next, store.clone(), Arc::default()).unwrap();
+        let _ = wait(&owner, 5);
+        let started = Instant::now();
+        owner.cancel(PaneId(4));
+        let deadline = Instant::now();
+        loop {
+            let _ = owner.take();
+            if let Some(stopped) = owner.take_stopped().into_iter().find(|s| s.run == 1) {
+                assert!(stopped.ms < 100.0);
+                break;
+            }
+            assert!(deadline.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        owner.shutdown();
+        assert!(started.elapsed() < Duration::from_millis(100));
+    }
+    #[test]
+    fn boosts_use_recency_and_folder_boundary() {
+        let recent = vec![("D:\\WORK".into(), 1.0), ("D:\\OTHER".into(), 0.5)];
+        assert_eq!(boost_for(Path::new("d:\\Work\\src\\main.rs"), &recent), 1.0);
+        assert_eq!(boost_for(Path::new("D:\\other"), &recent), 0.5);
+        assert_eq!(boost_for(Path::new("D:\\worker\\a"), &recent), 0.0);
+    }
+    /// Run with: cargo test --release -p oriel-ui --lib owner_bench --offline -- --ignored --nocapture
+    #[test]
+    #[ignore = "owner performance measurement on build/m74/bench-100k"]
+    fn owner_bench() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/m74/bench-100k")
+            .canonicalize()
+            .expect("generate bench-100k with gen_search_tree first");
+        for run in 1..=3 {
+            let (_, store) = fixture();
+            let mut owner = Owner::default();
+            let mut request = Request {
+                pane: PaneId(1),
+                run: 1,
+                generation: 1,
+                root: root.clone(),
+                text: "report".into(),
+                hidden: false,
+                started: Instant::now(),
+                cancel: CancellationToken::default(),
+            };
+            owner
+                .submit(request.clone(), store.clone(), Arc::default())
+                .unwrap();
+            let receive = |owner: &Owner, generation| {
+                let deadline = Instant::now();
+                loop {
+                    if let Some(s) = owner.take() {
+                        if s.generation == generation && s.done {
+                            return s;
+                        }
+                    }
+                    assert!(deadline.elapsed() < Duration::from_secs(60));
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            let mut streaming_model = crate::pane::model::FolderModel::new(&crate::strings::EN);
+            let mut received = 0;
+            let mut applied = 0;
+            let stream_started = Instant::now();
+            let first = loop {
+                if let Some(s) = owner.take() {
+                    received += 1;
+                    let incoming = s.rows.clone();
+                    if let Some(remap) = streaming_model.set_search_rows(
+                        s.rows.clone(),
+                        s.order.clone(),
+                        received == 1,
+                    ) {
+                        applied += 1;
+                        if let Some(old) = remap.old {
+                            owner.recycle(old);
+                        }
+                    }
+                    owner.recycle(incoming);
+                    if s.done {
+                        break s;
+                    }
+                }
+                assert!(stream_started.elapsed() < Duration::from_secs(60));
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            let seconds = stream_started.elapsed().as_secs_f64();
+            println!("STREAM run={run} seconds={seconds:.3} snapshots={received} row_applies={applied} snapshots_per_sec={:.2} row_applies_per_sec={:.2}", received as f64 / seconds, applied as f64 / seconds);
+            assert_eq!(first.entries, 100_000);
+            println!(
+                "BENCH run={run} walk_ms={:.3} entries={} distinct={}",
+                first.walk_ms, first.entries, first.distinct
+            );
+            let mut model = crate::pane::model::FolderModel::new(&crate::strings::EN);
+            model.set_search_rows(first.rows, first.order, true);
+            for text in ["baogao", "vsc", "kind:doc 2024", "report"] {
+                request.generation += 1;
+                request.text = text.into();
+                request.started = Instant::now();
+                owner
+                    .submit(request.clone(), store.clone(), Arc::default())
+                    .unwrap();
+                let result = receive(&owner, request.generation);
+                let started = Instant::now();
+                let remap = model.set_search_rows(result.rows, result.order, true);
+                println!("BENCH run={run} query={text:?} update_ms={:.3} snapshot_ms={:.3} owner_ms={:.3} ui_model_ms={:.3} rows={} names={}",result.update_ms,result.snapshot_ms,result.update_ms+result.snapshot_ms,started.elapsed().as_secs_f64()*1000.0,model.indices.len(),result.names);
+                if let Some(old) = remap.and_then(|r| r.old) {
+                    owner.recycle(old);
+                }
+            }
+            owner.cancel(PaneId(1));
+            request.run = 2;
+            request.generation += 1;
+            request.cancel = CancellationToken::default();
+            request.started = Instant::now();
+            owner.submit(request, store, Arc::default()).unwrap();
+            let deadline = Instant::now();
+            loop {
+                if let Some(s) = owner.take() {
+                    if s.rows.run == 2 {
+                        assert!(!s.done);
+                        break;
+                    }
+                }
+                assert!(deadline.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            owner.cancel(PaneId(1));
+            loop {
+                let _ = owner.take();
+                if let Some(stopped) = owner.take_stopped().into_iter().find(|s| s.run == 2) {
+                    println!("BENCH run={run} walk_stopped_ms={:.3}", stopped.ms);
+                    assert!(stopped.ms < 100.0);
+                    break;
+                }
+                assert!(deadline.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            owner.shutdown();
+        }
+    }
+}

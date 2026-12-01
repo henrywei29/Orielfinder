@@ -114,6 +114,10 @@ pub trait View {
     fn layout(&mut self, model: &FolderModel, rect: [f32; 4], dpi: u32, metrics: Metrics);
     /// Catches up with model changes and re-runs layout for the last rect.
     fn refresh(&mut self, model: &FolderModel);
+    /// Search entries are immutable within one corpus; remap cached row keys.
+    fn remap_search(&mut self, model: &FolderModel, _remap: &dyn Fn(u32) -> Option<u32>) {
+        self.refresh(model);
+    }
     /// Item area (physical px); the state panel (empty / loading / error) uses it.
     fn body(&self) -> [f32; 4];
     /// Model positions currently on screen (drives icon requests).
@@ -127,6 +131,10 @@ pub trait View {
     /// Offset along the view's scroll axis in DIP (history entries).
     fn scroll(&self) -> f32;
     fn set_scroll(&mut self, model: &FolderModel, dip: f32);
+    /// Streaming reordering translates both ends of an ongoing scroll animation.
+    fn shift_scroll(&mut self, model: &FolderModel, delta: f32) {
+        self.set_scroll(model, self.scroll() + delta);
+    }
     fn ensure_focus_visible(&mut self, model: &FolderModel);
     /// Keyboard navigation in this view's geometry; applies the selection rule
     /// (plain / Ctrl / Shift) through the shared model. Returns false if unused.

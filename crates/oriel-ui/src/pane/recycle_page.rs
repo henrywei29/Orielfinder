@@ -246,6 +246,7 @@ pub struct RecyclePage {
     pub sort: Sort,
     filter: Filter,
     pub filter_text: String,
+    search_filter: String,
     pub loaded: bool,
     pub failed: bool,
     /// User widths (DIP); Name is computed from the rest.
@@ -277,6 +278,7 @@ impl Default for RecyclePage {
             sort: Sort::default(),
             filter: Filter::All,
             filter_text: String::new(),
+            search_filter: String::new(),
             loaded: false,
             failed: false,
             widths: Column::ALL.map(Column::default_width),
@@ -304,6 +306,7 @@ impl RecyclePage {
         self.sort = Sort::default();
         self.filter = Filter::All;
         self.filter_text.clear();
+        self.search_filter.clear();
         self.scroll = 0.0;
         self.hover = None;
         self.drag = Drag::None;
@@ -371,7 +374,18 @@ impl RecyclePage {
         true
     }
     pub fn filter_active(&self) -> bool {
-        self.filter != Filter::All
+        self.filter != Filter::All || !self.search_filter.is_empty()
+    }
+    /// Toolbar search is a literal substring, composed with the inline filter.
+    pub fn set_search_filter(&mut self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        if self.search_filter == text {
+            return false;
+        }
+        self.search_filter = text;
+        self.refresh_view();
+        self.scroll = 0.0;
+        true
     }
     pub fn sort_by(&mut self, column: Column) {
         if column == Column::Icon {
@@ -384,6 +398,12 @@ impl RecyclePage {
     fn refresh_view(&mut self) {
         let mut view: Vec<u32> = (0..self.items.len() as u32)
             .filter(|&i| self.filter.matches(&self.keys[i as usize]))
+            .filter(|&i| {
+                self.items[i as usize]
+                    .name
+                    .to_lowercase()
+                    .contains(&self.search_filter)
+            })
             .collect();
         let (items, keys, sort) = (&self.items, &self.keys, self.sort);
         view.sort_by(|&a, &b| compare(items, keys, sort, a as usize, b as usize));

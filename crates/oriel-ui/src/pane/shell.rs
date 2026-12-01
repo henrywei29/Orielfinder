@@ -340,6 +340,7 @@ impl Pane<'_> {
         let Some(service) = &self.w.shell.service else {
             return;
         };
+        self.record_search_pick(&path);
         self.w.shell.next_open += 1;
         let key = self.w.shell.next_open;
         self.w.shell.opening.insert(key, name);
@@ -493,11 +494,19 @@ impl Pane<'_> {
         if self.s.plan.icons != Some(plan_key) {
             self.s.plan.icons = Some(plan_key);
             let (tree, folder) = (&self.s.model.tree, self.s.navigation.current.as_path());
+            let search_paths = &self.s.model.search_paths;
             let resolve = |id: u32| {
                 if id >= crate::pane::tree::BASE {
                     tree.entry(id)
                 } else {
-                    Some((listing.entries.get(id as usize)?, folder))
+                    Some((
+                        listing.entries.get(id as usize)?,
+                        search_paths
+                            .as_ref()
+                            .and_then(|paths| paths.get(id as usize))
+                            .and_then(|p| p.parent())
+                            .unwrap_or(folder),
+                    ))
                 }
             };
             if let Some(batch) =
@@ -536,7 +545,14 @@ impl Pane<'_> {
                     .count() as u64
             }),
             disk: self.w.shell.disk,
-            message: self.w.shell.message.clone(),
+            message: if self.w.shell.message.is_some() {
+                self.w.shell.message.clone()
+            } else if self.s.search.active() {
+                Some(self.s.search.status.clone())
+            } else {
+                self.w.shell.message.clone()
+            },
+            notice: self.s.search.active() && self.w.shell.message.is_none(),
             view: Some(browse::strings().view_name(self.s.views.mode)),
             ..Info::default()
         };

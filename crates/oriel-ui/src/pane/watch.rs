@@ -171,6 +171,9 @@ impl Pane<'_> {
         let _ = platform::post_with(ctx.hwnd, WM_START_WATCH, self.s.id.wparam());
     }
     pub(crate) fn start_watch(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.search.active() {
+            return;
+        }
         if !self.s.visible
             || self.s.location != super::special::Location::Folder
             || !self.w.first_list_frame
@@ -195,6 +198,9 @@ impl Pane<'_> {
         }
     }
     pub(super) fn sync_miller_watchers(&mut self, ctx: &PaneContext<'_>) {
+        if self.s.search.active() {
+            return;
+        }
         if !self.s.visible || !self.w.first_list_frame || !self.in_miller() {
             return;
         }
@@ -218,6 +224,11 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn poll_watch(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.search.active() {
+            self.s.watch.posted.store(false, Ordering::Release);
+            for _ in self.s.watch.rx.try_iter() {}
+            return;
+        }
         self.s.watch.posted.store(false, Ordering::Release);
         let events: Vec<_> = self.s.watch.rx.try_iter().collect();
         for (serial, event) in events {

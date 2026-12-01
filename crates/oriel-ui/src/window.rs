@@ -48,6 +48,7 @@ mod recycle;
 pub(crate) mod registry;
 mod rename;
 mod render;
+pub(crate) mod search;
 mod session;
 mod shortcuts;
 pub use shortcuts::execute_command;
@@ -59,6 +60,7 @@ mod tab_strip;
 pub(crate) mod tabs;
 mod tear;
 pub(crate) mod tool;
+mod tooltip;
 mod tray;
 #[cfg(test)]
 mod tray_tests;
@@ -167,6 +169,7 @@ struct App {
     edit_owner: Option<crate::workspace::PaneId>,
     /// Filter bar EDIT (03 §3.4), created on first use.
     filter_edit: Option<edit::EditHost>,
+    search: search::State,
     rename_edit: Option<edit::EditHost>,
     /// The batch-rename dialog's EDITs (one per field) while it is open.
     batch_edits: Vec<edit::EditHost>,
@@ -571,6 +574,17 @@ unsafe extern "system" fn dispatch_window_message(
         }
         _ => {}
     }
+    // A native EDIT does not lose focus when a painted control is clicked.
+    // Run before sidebar/tab/preview interceptors, outside any APP borrow.
+    if host::mouse_down(msg) {
+        host::release_native_edit_focus(hwnd);
+    }
+    if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) {
+        search::pointer(msg, lp);
+    }
+    if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR) {
+        with_app(App::hide_search_tooltip);
+    }
     if !tool::TOOL_THREAD.get() {
         if let Some(result) = sidebar::message(hwnd, msg, wp, lp) {
             return result;
@@ -857,6 +871,17 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         filter::WM_FILTER_SYNC => return filter::sync(),
+        search::WM_SEARCH => return search::message(wp),
+        WM_CTLCOLOREDIT => {
+            if let Some(brush) = search::edit_brush(wp, lp) {
+                return brush;
+            }
+        }
+        WM_COMMAND if search::is_change(wp) => return search::changed_text(),
+        WM_TIMER if wp.0 == search::TIMER_TOOLTIP => {
+            search::tooltip();
+            return LRESULT(0);
+        }
         rename::WM_RENAME_SYNC => return rename::sync(),
         batch::WM_BATCH_SYNC => return batch::sync(),
         batch::WM_BATCH_KEY => return batch::key(wp, lp),
@@ -918,6 +943,7 @@ unsafe extern "system" fn dispatch_window_message(
             help::hide_pending_editors();
             workspaces::run_pending_test(hwnd);
             command_bar::run_pending_test(hwnd);
+            search::run_pending_test();
             multi::run_pending_test(hwnd);
             return LRESULT(0);
         }
@@ -1008,10 +1034,17 @@ unsafe extern "system" fn dispatch_window_message(
             }
         }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => return client::wheel(hwnd, msg, wp, lp),
-        WM_MOUSEMOVE => return client::mouse_move(hwnd, lp),
+        WM_MOUSEMOVE => {
+            return client::mouse_move(hwnd, lp);
+        }
         WM_MOUSELEAVE => return client::mouse_leave(),
         WM_SETCURSOR if client::miller_cursor(hwnd, lp) => return LRESULT(1),
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => return client::pointer_down(hwnd, msg, wp, lp),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            if search::pointer(WM_LBUTTONDOWN, lp) {
+                return LRESULT(0);
+            }
+            return client::pointer_down(hwnd, msg, wp, lp);
+        }
         WM_LBUTTONUP => return client::pointer_up(hwnd, lp),
         WM_RBUTTONUP if !tool::TOOL_THREAD.get() => return client::right_up(hwnd, msg, wp, lp),
         WM_CAPTURECHANGED => return client::capture_changed(),
@@ -1282,6 +1315,7 @@ unsafe extern "system" fn dispatch_window_message(
                     a.stop_preview_media();
                     a.win.media_worker.abandon();
                     a.win.services.preview.abandon();
+                    a.win.services.search.shutdown();
                 }
             });
             preview::quicklook::close_with_main(hwnd, false);
@@ -1303,6 +1337,7 @@ unsafe extern "system" fn dispatch_window_message(
                 a.stop_preview_media();
                 a.win.media_worker.abandon();
                 a.win.services.preview.abandon();
+                a.win.services.search.shutdown();
                 a.sidebar.close(&a.window_slot);
                 hub::closed(a.no);
                 if let Some(kind) = a.tool {
