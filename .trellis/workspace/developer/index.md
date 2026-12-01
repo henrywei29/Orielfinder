@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 48
+- **Total Sessions**: 49
 - **Last Active**: 2026-12-01
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1585 | Active |
+| `journal-1.md` | ~1617 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 49 | 2026-12-01 | M7.3 匹配与排序层（拼音、缩写、路径关键词、排序、增量筛选） | - | `rewrite/v2` |
 | 48 | 2026-12-01 | M7.2 搜索语法与匹配核心（新 crate oriel-search） | - | `rewrite/v2` |
 | 47 | 2026-11-30 | M7.1 快捷键体系（命令注册表、绑定持久化、帮助浮层） | - | `rewrite/v2` |
 | 46 | 2026-11-30 | M6 收尾（任务关闭） | - | `rewrite/v2` |

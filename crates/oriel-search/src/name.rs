@@ -80,7 +80,11 @@ pub fn one_edit_apart(left: &str, right: &str) -> bool {
     one_edit(left.chars(), right.chars())
 }
 
-fn one_edit<I: Iterator<Item = char> + Clone, J: Iterator<Item = char> + Clone>(
+pub(crate) fn one_edit<
+    T: Copy + Eq,
+    I: Iterator<Item = T> + Clone,
+    J: Iterator<Item = T> + Clone,
+>(
     mut left: I,
     mut right: J,
 ) -> bool {

@@ -152,6 +152,9 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
 
 | # | Step | Item | Measured vs budget | Planned fix |
 |---|---|---|---|---|
+| PR-M7-1 | M7.3 | Pre-existing flake `oriel-shell/tests/thumbs.rs::idle_shutdown_under_shared_app_budget` (45 ms `wait_stopped`, tracked since M5.6b) failed 3 of 4 full `thumbs` runs on a loaded desktop (passes 5/5 alone); blocks `check.ps1` | test only, unrelated to M7 | widen / restructure the shutdown-time assert or run it serially; re-check on a quiet desktop in M7.10 |
+
+**Candidates for `docs/after-main-checklist.md`** (staged in M7.10): M7.3 top-K cost at 1 M entries (15–43 ms; bounded heap over class buckets); refine for 1–2-character terms evaluates every name; M7.2 wildcard matcher ASCII byte path.
 
 ## Safety
 

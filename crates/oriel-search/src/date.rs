@@ -3,7 +3,7 @@ use crate::{filters::operator, CompareOp};
 /// Validated Gregorian local civil date-time, with nanosecond precision.
 /// Years are 1..=9999; no timezone, clock, DST or leap-second conversion is performed.
 /// Callers convert last-write timestamps to this representation before matching.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LocalDateTime {
     year: i32,
     month: u8,

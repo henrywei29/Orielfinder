@@ -1583,3 +1583,35 @@ M7 hub: M7.2 accepted on the child's notes; uncommitted, waiting for the user's 
 ### Next Steps
 
 - Commit M7.2 after approval; M7.3 matching/ranking layer (pinyin source to choose)
+
+
+## Session 49: M7.3 匹配与排序层（拼音、缩写、路径关键词、排序、增量筛选）
+<!-- trellis-session: v=2 fp=9332b23a5b20161a -->
+
+**Date**: 2026-12-01
+**Task**: M7.3 匹配与排序层（拼音、缩写、路径关键词、排序、增量筛选）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M7 hub: M7.3 accepted on the child's notes; uncommitted, waiting for the user's commit approval.
+
+### Main Changes
+
+- oriel-search: Corpus of distinct names, Session with refine-on-append and streaming watermarks, pinyin (pinyin =0.11.0 MIT), acronyms, path keywords, ranking + top-K, Picks
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] keystroke 100k 5-19 ms (budget 30), 1M 54-135 ms; 969 tests pass, 1 pre-existing thumbs flake (PR-M7-1)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Commit M7.3 after approval; M7.4 search box + recursive streaming search

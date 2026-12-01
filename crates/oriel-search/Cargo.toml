@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 unicode-normalization.workspace = true
+pinyin.workspace = true
 
 [lints]
 workspace = true

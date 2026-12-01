@@ -5,14 +5,22 @@
 //! scratch buffer per worker; palettes can use [`NameMatcher`] without file filters.
 #![forbid(unsafe_code)]
 
+mod corpus;
 mod date;
 mod filters;
 mod name;
+mod ranking;
+mod scoring;
 mod wildcard;
 
+pub use corpus::{AppendEntry, AppendError, Corpus, Entry, EntryFlags, EntryId, NameId, NameInput};
 pub use date::LocalDateTime;
 pub use filters::{CompareOp, FileKind};
 pub use name::{compact, one_edit_apart, split_words, MatchScratch, NameMatcher};
+pub use ranking::{
+    Picks, SearchHooks, SearchResult, Session, SessionStats, Threading, THREAD_THRESHOLD,
+};
+pub use scoring::{MatchClass, NameScorer, PreparedName};
 pub use wildcard::WildcardMatcher;
 
 /// Borrowed file-system facts; no paths, handles, I/O or timezone conversion are needed.
@@ -38,6 +46,7 @@ pub struct SearchQuery {
     size: Option<(CompareOp, u64)>,
     date: Option<(CompareOp, LocalDateTime)>,
     extensions: Option<Vec<String>>,
+    path_terms: Vec<String>,
 }
 
 impl SearchQuery {
@@ -46,7 +55,7 @@ impl SearchQuery {
     pub fn parse(text: &str, now: LocalDateTime) -> Self {
         let mut query = Self::default();
         let mut terms = Vec::new();
-        for token in tokenize(text) {
+        for (token, quoted) in tokenize_groups(text) {
             let recognized = if let Some((prefix, value)) = token.split_once(':') {
                 let value = value.trim();
                 if prefix.eq_ignore_ascii_case("kind") {
@@ -86,7 +95,14 @@ impl SearchQuery {
             } else {
                 false
             };
-            if !recognized {
+            if !recognized && !quoted && token.ends_with(['/', '\\']) {
+                query.path_terms.extend(
+                    token
+                        .split(['/', '\\'])
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                );
+            } else if !recognized {
                 terms.push(token);
             }
         }
@@ -109,11 +125,23 @@ impl SearchQuery {
             && self.size.is_none()
             && self.date.is_none()
             && self.extensions.is_none()
+            && self.path_terms.is_empty()
     }
 
     /// Name tokens joined by a single space, before normalization.
     pub fn name_filter(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// An unquoted name token ending in `/` or `\` is removed from name text and split on
+    /// either separator into consecutive path terms; empty components are ignored.
+    /// Terms match distinct ancestor folders in root-to-leaf order (subsequence).
+    /// The search root is excluded unless explicitly inserted into the corpus.
+    /// Quoted groups stay literal name text, preserving M7.2 quote semantics.
+    /// Path-only queries list descendants of matching folders. Path constraints
+    /// require a corpus/Session; the borrow-only `matches` API checks name/metadata.
+    pub fn path_terms(&self) -> &[String] {
+        &self.path_terms
     }
 
     /// Prepared tolerant name matcher, absent for wildcard queries.
@@ -154,30 +182,58 @@ impl SearchQuery {
 
     /// Match an entry reusing caller-owned storage; the query remains `Send + Sync`.
     pub fn matches_with_scratch(&self, entry: &EntryFacts<'_>, scratch: &mut MatchScratch) -> bool {
-        if self.kind.is_some() || self.size.is_some() || self.extensions.is_some() {
-            if entry.is_dir {
-                return false;
-            }
-            let ext = filters::extension(entry.name);
-            if self.kind.is_some_and(|kind| !kind.matches_extension(ext)) {
+        if !self.matches_metadata(entry) {
+            return false;
+        }
+        if let Some(wildcard) = &self.wildcard {
+            return wildcard.matches_with_scratch(entry.name, scratch);
+        }
+        self.matcher
+            .as_ref()
+            .is_none_or(|m| m.matches_with_scratch(entry.name, scratch))
+    }
+
+    /// Apply only metadata predicates, shared by the corpus evaluator and M7.2 API.
+    pub fn matches_metadata(&self, entry: &EntryFacts<'_>) -> bool {
+        self.matches_name_metadata(entry.name)
+            && self.matches_row_metadata(entry.is_dir, entry.size, entry.modified)
+    }
+
+    pub(crate) fn excludes_directories(&self) -> bool {
+        self.kind.is_some() || self.size.is_some() || self.extensions.is_some()
+    }
+
+    pub(crate) fn matches_name_metadata(&self, name: &str) -> bool {
+        if self.kind.is_none() && self.extensions.is_none() {
+            return true;
+        }
+        let ext = filters::extension(name);
+        self.kind.is_none_or(|kind| kind.matches_extension(ext))
+            && self
+                .extensions
+                .as_ref()
+                .is_none_or(|extensions| extensions.iter().any(|e| name::eq_ignore_case(e, ext)))
+    }
+
+    pub(crate) fn matches_row_metadata(
+        &self,
+        is_dir: bool,
+        size: u64,
+        modified: Option<LocalDateTime>,
+    ) -> bool {
+        if self.excludes_directories() {
+            if is_dir {
                 return false;
             }
             if self
                 .size
-                .is_some_and(|(op, bytes)| !op.compare(entry.size, bytes))
-            {
-                return false;
-            }
-            if self
-                .extensions
-                .as_ref()
-                .is_some_and(|extensions| !extensions.iter().any(|e| name::eq_ignore_case(e, ext)))
+                .is_some_and(|(op, bytes)| !op.compare(size, bytes))
             {
                 return false;
             }
         }
         if let Some((op, threshold)) = self.date {
-            let Some(modified) = entry.modified else {
+            let Some(modified) = modified else {
                 return false;
             };
             let matches = if op == CompareOp::Equals {
@@ -189,12 +245,7 @@ impl SearchQuery {
                 return false;
             }
         }
-        if let Some(wildcard) = &self.wildcard {
-            return wildcard.matches_with_scratch(entry.name, scratch);
-        }
-        self.matcher
-            .as_ref()
-            .is_none_or(|m| m.matches_with_scratch(entry.name, scratch))
+        true
     }
 }
 
@@ -202,6 +253,13 @@ impl SearchQuery {
 /// Only the same quote closes a group; escapes are not interpreted. An unclosed
 /// group extends to the end. Quotes within an unquoted token remain literal.
 pub fn tokenize(text: &str) -> Vec<&str> {
+    tokenize_groups(text)
+        .into_iter()
+        .map(|(token, _)| token)
+        .collect()
+}
+
+fn tokenize_groups(text: &str) -> Vec<(&str, bool)> {
     let mut rest = text;
     let mut tokens = Vec::new();
     loop {
@@ -212,14 +270,14 @@ pub fn tokenize(text: &str) -> Vec<&str> {
         if first == '\'' || first == '"' {
             rest = &rest[1..];
             let end = rest.find(first).unwrap_or(rest.len());
-            tokens.push(&rest[..end]);
+            tokens.push((&rest[..end], true));
             rest = &rest[end..];
             if !rest.is_empty() {
                 rest = &rest[1..];
             }
         } else {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            tokens.push(&rest[..end]);
+            tokens.push((&rest[..end], false));
             rest = &rest[end..];
         }
     }
