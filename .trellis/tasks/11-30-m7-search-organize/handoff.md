@@ -8,7 +8,7 @@
   when both Codex accounts are out of quota. GUI smoke and perf on the normal desktop.
 - **Task & phase:** planning done — `prd.md` (budgets, 12 decisions, steps M7.1–M7.10, M7.9 optional) and
   `m7.1-brief.md` written; user said "开始 M7.1" (2026-11-30, relayed by the rewrite hub; not a commit approval); open questions settled with
-  the defaults (below). M7.1 committed `debc6d7` (code only); hub Trellis / spec sync committed; M7.2 running. Nothing committed.
+  the defaults (below). M7.1 committed `debc6d7` (code only); M7.2 committed; M7.3 started (pinyin crate chosen). Nothing committed.
 - **Trellis sync rule (user, 2026-11-18):** after every step update this file's Current State + Checkpoint Log,
   `task.json` (status / commit / notes), and record a journal entry with `python ./.trellis/scripts/add_session.py`
   (no auto-commit), so another agent can take over.
@@ -31,8 +31,8 @@
 | Step | Status |
 |---|---|
 | M7.1 shortcut system | **done** in child "M7.1 快捷键体系" (`local_23c83ff1-…`; Codex — agents sandbox write access fixed by the user mid-step; later rounds `gpt-6.1-sol` high fast); `m7.1-notes.md`; registry 110 ids (`command/registry.rs`), `KeyBindingsJson`, one dispatch path, help overlay (Shift+/, F1, sidebar button); check.ps1 green 941 / 0 / 7, 0 warnings; cold start 148.0 vs base 145.9 ms (Δ noise; at the line as at M6 close), WS 29.0 MB, close → exit 89–99 ms, overlay open 7.9 ms; `WM_APP + 69`; unwired ids listed in the notes; user manual check passed ("都对了"); spec `windows-and-workspaces.md` updated by the hub; **committed `debc6d7`** by the child (user "提交" there; code only) |
-| M7.2 search syntax + matcher core | brief `m7.2-brief.md` (new crate `oriel-search`; `unicode-normalization` approved 2026-12-01); child started |
-| M7.3 matching + ranking layer | planned |
+| M7.2 search syntax + matcher core | **done** in child "M7.2 搜索语法与匹配核心" (`local_bd8e2663-…`; Codex `gpt-6.1-sol` high, Work); `m7.2-notes.md`; new pure crate `oriel-search` (parser, kind / size / date / ext, §1.7 matcher, one O(n·m) wildcard engine replacing the legacy two-engine split), `unicode-normalization =0.1.26`; check.ps1 green 956 / 0 / 7, 0 warnings; micro (release, 1 thread): parse 2.3 µs, 1 M names 1.5–2.1 M names/s (≈ 0.5 s full scan → M7.3 must use distinct names + bitmap + refine); 09 搜索语法 14 / 14 (item 14 replaced); no manual check (wired in M7.4); spec `crate-boundaries.md` updated by the hub; **committed by the hub** (user "提交，用 pinyin 库") |
+| M7.3 matching + ranking layer | brief `m7.3-brief.md` (pinyin crate, user 2026-12-01); child started |
 | M7.4 search box + recursive streaming search | planned |
 | M7.5 favorites | planned |
 | M7.6 colour labels / folder tags | planned |
@@ -61,3 +61,6 @@ None yet.
 - 2026-11-30 M7 主区: M7.1 accepted on the child's notes (no re-run): check 941 green, perf in budget, manual check passed ("都对了", relayed by the child — not a commit approval). Spec `windows-and-workspaces.md`: new "Commands and shortcuts" section + `WM_APP + 69`. Journal entry added. Waiting for commit approval.
 - 2026-11-30 M7 主区: M7.1 committed `debc6d7` by its child on the user's "提交" (crates/oriel-ui + oriel-core, 50 files). Hub Trellis files (task folder, journal, spec) still uncommitted. Wrote `m7.2-brief.md`.
 - 2026-12-01 M7 主区: user "都同意，开始 M7.2" → approved `unicode-normalization` (brief + prd updated) and the hub commit of the Trellis / spec files; committing them, then starting child "M7.2 搜索语法与匹配核心".
+- 2026-12-01 M7 主区: Trellis / spec files committed `f6e7eb9`. Starting the M7.2 child was refused by the app's session cap → proposed as card task_6522bbfa; the user starts it from the card.
+- 2026-12-01 M7 主区: user archived the M6 sessions and M1.2 via the hub. M7.2 accepted on the child's notes (no re-run). Spec `crate-boundaries.md`: `oriel-search` row + dependency line. Journal entry added. Wrote `m7.3-brief.md`. Waiting for commit approval + pinyin data choice.
+- 2026-12-01 M7 主区: user "提交，用 pinyin 库" → M7.2 code + Trellis committed by the hub; M7.3 pinyin = (A) `pinyin` crate; starting child "M7.3 匹配与排序层".

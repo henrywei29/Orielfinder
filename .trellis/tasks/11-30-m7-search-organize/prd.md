@@ -90,8 +90,7 @@ locally; a step that wants to read it clones it into `D:\codex\rustyfiles-ref\` 
    M4 relocation results), not copies; lazy tag lookup on a worker (never in enumeration); refresh across all windows
    via the process hub; `labels://Color` category view in Details with the **location column** (fixes #19);
    proposal: the colour submenu also on **file** context menus (fixes #17 — the user confirms).
-8. **New third-party crates need the user's approval** (asked in the step's brief): pinyin data (`pinyin` crate after
-   a licence check, or a generated static table from Unicode Unihan `kMandarin`), `unicode-normalization` for NFKC (**approved 2026-12-01**,
+8. **New third-party crates need the user's approval** (asked in the step's brief): pinyin data (**`pinyin` crate chosen by the user 2026-12-01**, after a licence check, or a generated static table from Unicode Unihan `kMandarin`), `unicode-normalization` for NFKC (**approved 2026-12-01**,
    M7.2), and for M7.9 possibly `rayon` /
    `parking_lot` (default: our own threads, no new crates).
 9. **Command palette** (09 §7): implemented (dev plan lists it in scope); legacy hid it — proposal default key

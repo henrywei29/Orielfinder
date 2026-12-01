@@ -14,6 +14,7 @@
 | `oriel-shell` | lib | System icons, thumbnails, context menu, ShellNew, OLE drag-drop, clipboard, Shell items | empty until M2/M4 |
 | `oriel-ops` | lib | File operations, undo, conflict handling, progress, cancellation | empty until M4 |
 | `oriel-preview` | lib | Preview logic (M6): type table / sniffing / gates, encoding, highlighting, hex, font `name`, ZIP listing, zoom / scroll / panel rules, media maths, Quick Look geometry, Markdown / CSV, PDF wire protocol + reader layout + selection + cache rules (`oriel-preview::pdf`) — pure, no Win32 | M6 |
+| `oriel-search` | lib | Search logic (M7.2+): query tokenizer / parser (`kind:` / `size:` / `date:` / `ext:`), §1.7 tolerant name matcher (NFKC compact form, words, one edit), never-exponential wildcard matcher, later the M7.3 matching / ranking layer — pure, `#![forbid(unsafe_code)]`, no Win32 / I/O / threads ("now" and local modified times are injected by the caller), no dependency on other `oriel-*` crates; third-party `unicode-normalization =0.1.26` (+ `tinyvec`, user-approved 2026-12-01) | M7.2 |
 | `oriel-core` | lib | Identity, paths, logging, perf clock + JSON lines, CLI parsing; later models, settings, localisation, error types | M1.1 done |
 | `oriel-thumbhost` | bin | Isolated thumbnail process for third-party handlers (JobObject-bound to the main process) | `fn main() {}` placeholder |
 | `oriel-pdfhost` | bin `OrielFolderDev.PdfHost.exe` | Isolated PDFium host process (M6.6): Low integrity, Job-bound (`KILL_ON_JOB_CLOSE`), never opens user files (PDF bytes via read-only shared sections), pixels via shared sections, named pipe (current user), protocol from `oriel-preview::pdf::wire`; loads `pdfium.dll` from next to its exe | M6.6 |
@@ -33,6 +34,7 @@ oriel-app ──► oriel-ui ─┐
 oriel-thumbhost ──► oriel-core (and oriel-shell's thumbnail code when it exists)
 oriel-pdfhost ──► oriel-core, oriel-preview (protocol only), pdfium-render
 oriel-shell ──► oriel-preview (one-way: PDF protocol / cache rules; shell owns the Win32 client)
+oriel-search ──► (no oriel-* deps); users: oriel-fs::search walker (M7.4), oriel-ui (search box, palette)
 ```
 
 Third-party approved for the PDF path (D4, M6.1): `pdfium-render =0.9.5` (`default-features = false`, `pdfium_8125`;

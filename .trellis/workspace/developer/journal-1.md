@@ -1550,3 +1550,36 @@ M7 hub: M7.1 accepted on the child's notes; uncommitted, waiting for the user's 
 ### Next Steps
 
 - Commit M7.1 after approval; write m7.2-brief.md (search syntax + matcher core, crate oriel-search)
+
+
+## Session 48: M7.2 搜索语法与匹配核心（新 crate oriel-search）
+<!-- trellis-session: v=2 fp=bf4cb8da6a2ad8b3 -->
+
+**Date**: 2026-12-01
+**Task**: M7.2 搜索语法与匹配核心（新 crate oriel-search）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M7 hub: M7.2 accepted on the child's notes; uncommitted, waiting for the user's commit approval.
+
+### Main Changes
+
+- New pure crate oriel-search: tokenizer/parser, kind/size/date/ext filters, 09 §1.7 tolerant matcher (NFKC via unicode-normalization =0.1.26), one never-exponential wildcard engine
+- Spec crate-boundaries.md: oriel-search row and dependency line
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] check.ps1 green 956/0/7, 0 warnings; legacy parser tests + §1.7 table ported; micro parse 2.3 us, 1.5-2.1 M names/s
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Commit M7.2 after approval; M7.3 matching/ranking layer (pinyin source to choose)
