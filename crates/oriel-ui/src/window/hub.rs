@@ -541,6 +541,13 @@ fn report_session_owner_transfer(from: WindowNo, successor: Option<WindowNo>) {
     }
 }
 
+pub(super) fn favorites_changed() {
+    if let Some(h) = HUB.get() {
+        for entry in lock(&h.reg).targets() {
+            let _ = platform::post(HWND(entry.hwnd as _), super::favorites::WM_FAVORITES);
+        }
+    }
+}
 pub(crate) fn closed(no: WindowNo) {
     if let Some(h) = HUB.get() {
         let (close, successor) = {
@@ -554,6 +561,9 @@ pub(crate) fn closed(no: WindowNo) {
             };
             (close, successor)
         };
+        if lock(&h.reg).main_count() == 0 {
+            super::favorites::stop();
+        }
         report_session_owner_transfer(no, successor);
         close_tools(close);
     }

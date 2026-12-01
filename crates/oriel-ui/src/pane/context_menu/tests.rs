@@ -90,7 +90,7 @@ fn folder_menu_paste_rule_terminal_and_more_options() {
         count,
         paste,
     };
-    let m = folder_menu(&ZH, &folder(1, true));
+    let m = folder_menu(&ZH, &folder(1, true), Some(false));
     assert_eq!(
         rows(&m),
         [
@@ -103,6 +103,7 @@ fn folder_menu_paste_rule_terminal_and_more_options() {
             "Paste(V)",
             "Delete(D)",
             "Rename(M)",
+            "Favorite(true)(I)",
             "|",
             "CopyPath(H)",
             "OpenInExplorer(L)",
@@ -111,8 +112,12 @@ fn folder_menu_paste_rule_terminal_and_more_options() {
             "ShellMenu",
         ]
     );
-    assert!(rows(&folder_menu(&ZH, &folder(1, false))).contains(&"Paste(V)-".to_string()));
-    assert!(rows(&folder_menu(&ZH, &folder(2, true))).contains(&"Paste(V)-".to_string()));
+    assert!(
+        rows(&folder_menu(&ZH, &folder(1, false), Some(false))).contains(&"Paste(V)-".to_string())
+    );
+    assert!(
+        rows(&folder_menu(&ZH, &folder(2, true), Some(false))).contains(&"Paste(V)-".to_string())
+    );
 }
 
 #[test]
@@ -306,10 +311,11 @@ fn drive_menus_by_kind_capacity_and_cloud() {
 #[test]
 fn favorite_and_bin_menus() {
     assert_eq!(
-        rows(&favorite_menu(&ZH)),
+        rows(&favorite_menu(&ZH, true, false)),
         [
             "Open(O)",
-            "OpenInNewTab",
+            "|",
+            "Favorite(false)(I)",
             "|",
             "CopyPath(H)",
             "OpenInExplorer(L)",

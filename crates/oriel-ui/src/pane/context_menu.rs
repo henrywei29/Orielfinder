@@ -11,6 +11,7 @@ use oriel_shell::home::DriveKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
+    Favorite(bool),
     OpenContainingFolder,
     OpenInNewTab,
     Open,
@@ -252,7 +253,7 @@ pub fn file_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
 }
 
 /// 10 §8.2 folder menu (local items).
-pub fn folder_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
+pub fn folder_menu(labels: &dyn Labels, info: &ItemInfo, pinned: Option<bool>) -> Vec<Node> {
     use glyph::*;
     let single = info.count <= 1;
     let nodes = vec![
@@ -285,7 +286,9 @@ pub fn folder_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
             item(labels, Cmd::Rename, Some('M'), Some(RENAME)),
             "span.edit.rename",
         ),
-        // Add to / remove from favorites: M7 (hidden).
+        pinned
+            .filter(|_| single)
+            .map_or(Node::Separator, |pin| favorite_action(labels, pin)),
         Node::Separator,
         item(labels, Cmd::CopyPath, Some('H'), Some(LINK)),
         item(labels, Cmd::OpenInExplorer, Some('L'), Some(EXPLORER)),
@@ -522,18 +525,31 @@ pub fn drive_menu(
     tidy(nodes)
 }
 
-/// 10 §8.5 favorite card menu, without 从收藏中移除 (M7).
-pub fn favorite_menu(labels: &dyn Labels) -> Vec<Node> {
+fn favorite_action(labels: &dyn Labels, pinned: bool) -> Node {
+    item(
+        labels,
+        Cmd::Favorite(!pinned),
+        Some('I'),
+        Some(if pinned { 0xE735 } else { 0xE734 }),
+    )
+}
+pub fn favorite_menu(labels: &dyn Labels, pinned: bool, child: bool) -> Vec<Node> {
     use glyph::*;
-    tidy(vec![
+    let mut rows = vec![
         item(labels, Cmd::Open, Some('O'), Some(OPEN)),
-        item(labels, Cmd::OpenInNewTab, None, Some(OPEN)),
+        Node::Separator,
+        favorite_action(labels, pinned),
         Node::Separator,
         item(labels, Cmd::CopyPath, Some('H'), Some(LINK)),
         item(labels, Cmd::OpenInExplorer, Some('L'), Some(EXPLORER)),
-        Node::Separator,
-        item(labels, Cmd::Properties, Some('R'), Some(INFO)),
-    ])
+    ];
+    if !child {
+        rows.extend([
+            Node::Separator,
+            item(labels, Cmd::Properties, Some('R'), Some(INFO)),
+        ]);
+    }
+    rows
 }
 
 /// 04 §回收站 右键菜单: items (`selected` > 0) or the blank area. No access keys.

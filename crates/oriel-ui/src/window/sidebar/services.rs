@@ -13,11 +13,12 @@ type TotalsResult = (std::result::Result<BinTotals, BinError>, Duration);
 
 #[derive(Default)]
 pub(super) struct Wake {
+    pub(super) children: Mutex<Vec<super::favorite_rows::Children>>,
     result: Mutex<Option<TotalsResult>>,
 }
 
 impl Wake {
-    fn post(&self, slot: &AtomicIsize, result: Option<TotalsResult>) {
+    pub(super) fn post(&self, slot: &AtomicIsize, result: Option<TotalsResult>) {
         // The result lock also serializes the HWND lookup/post with closing.
         let Ok(mut mailbox) = self.result.lock() else {
             return;
@@ -49,6 +50,10 @@ impl App {
         }
         let wake = Arc::new(Wake::default());
         self.sidebar.wake = Some(wake.clone());
+        if let Err(e) = favorites::start(&self.paths, &self.store) {
+            self.with_pane(|p, ctx| p.toast(ctx, e, crate::pane::toast::ToastKind::Error, None));
+        }
+        self.poll_favorites();
         let window = self.window_slot.clone();
         self.sidebar.home = Some(HomeService::drives_only(move || wake.post(&window, None)));
         self.request_sidebar_drives(drive_mask());
@@ -120,6 +125,7 @@ impl App {
         if self.closing {
             return;
         }
+        self.poll_children();
         if let Some(home) = &self.sidebar.home {
             if let Some(HomeEvent::Drives {
                 mut drives,

@@ -36,6 +36,7 @@ struct CardText {
     name: TextLayout,
     size: Option<TextLayout>,
     icon: TextLayout,
+    icon_color: u32,
 }
 struct Texts {
     sections: Vec<TextLayout>,
@@ -50,6 +51,7 @@ pub struct HomePage {
     pub sections: Vec<Section>,
     pub focus: Option<usize>,
     pub hover: Hover,
+    favorites: crate::window::favorites::View,
     content_bottom: f32,
     dpi: u32,
     metrics: Metrics,
@@ -72,6 +74,7 @@ impl Default for HomePage {
             sections: vec![],
             focus: None,
             hover: Hover::default(),
+            favorites: Default::default(),
             content_bottom: 0.,
             dpi: 0,
             metrics: Metrics::new(0., 0.),
@@ -140,6 +143,45 @@ fn scrolled(r: [f32; 4], scroll: f32) -> [f32; 4] {
     [r[0], r[1] - scroll, r[2], r[3] - scroll]
 }
 impl HomePage {
+    pub(crate) fn sync_favorites(&mut self, next: crate::window::favorites::View) -> bool {
+        let layout_changed = !std::sync::Arc::ptr_eq(&next.items, &self.favorites.items)
+            || !std::sync::Arc::ptr_eq(&next.known, &self.favorites.known);
+        let changed = layout_changed || !std::sync::Arc::ptr_eq(&next.icons, &self.favorites.icons);
+        if layout_changed {
+            self.data.favorites = next.items.as_ref().clone();
+            self.geometry_dirty = true;
+            self.texts = None;
+        }
+        self.favorites = next;
+        changed
+    }
+    pub(crate) fn favorite_style<'a>(&self, card: &'a Card, strings: &Strings) -> (&'a str, u32) {
+        let kind = crate::window::favorites::kind(&self.favorites.known, &card.path);
+        (
+            strings.favorite_name(kind, &card.name),
+            oriel_shell::quick_access::favorite_color(kind),
+        )
+    }
+    pub(crate) fn snapshot_paint_ms(&self) -> Option<u128> {
+        if self.favorites.snapshot_pending()
+            && self.texts.is_some()
+            && self.cards.iter().enumerate().any(|(i, c)| {
+                let r = self.screen_rect(i);
+                c.section == SectionKind::Favorites && r[1] < self.rect[3] && r[3] > self.rect[1]
+            })
+        {
+            self.favorites.first_snapshot_paint_ms()
+        } else {
+            None
+        }
+    }
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn has_favorite_icon(&self, card: &Card) -> bool {
+        self.favorites
+            .icons
+            .get(&card.path)
+            .is_some_and(Option::is_some)
+    }
     pub fn apply(&mut self, event: HomeEvent) -> bool {
         if event.generation() != self.generation {
             return false;
@@ -411,10 +453,22 @@ impl HomePage {
         }
         let mut cards = Vec::new();
         for c in &self.cards {
-            let (label, glyph, width, size) = if let Some(d) = &c.drive {
-                (drive_name(d, strings), drive_glyph(d.kind), 148., 28.)
+            let (label, glyph, width, size, icon_color) = if let Some(d) = &c.drive {
+                let color = if c.section == SectionKind::Network {
+                    0x62626a
+                } else {
+                    theme::FOCUS
+                };
+                (
+                    drive_name(d, strings),
+                    drive_glyph(d.kind),
+                    148.,
+                    28.,
+                    color,
+                )
             } else {
-                (c.name.clone(), 0xe8b7, 96., 24.)
+                let (name, color) = self.favorite_style(c, strings);
+                (name.into(), 0xe8b7, 96., 24., color)
             };
             let name = if c.drive.is_some() {
                 make(
@@ -437,6 +491,7 @@ impl HomePage {
             let size_text = c.drive.as_ref().and_then(|d| size_text(d, strings));
             cards.push(CardText {
                 name,
+                icon_color,
                 size: size_text
                     .map(|s| {
                         make(
@@ -515,11 +570,7 @@ impl HomePage {
             frame.text_layout(
                 &t.icon,
                 [x + 16., y + 26., x + 44., y + 54.],
-                if c.section == SectionKind::Network {
-                    0x62626a
-                } else {
-                    theme::FOCUS
-                },
+                t.icon_color,
                 1.,
             );
             frame.text_layout(
@@ -545,7 +596,16 @@ impl HomePage {
                 frame.text_layout(size, [x + 56., y + 44., r[2] - 16., y + 64.], 0x62626a, 1.);
             }
         } else {
-            frame.text_layout(&t.icon, [x + 48., y + 12., x + 72., y + 36.], 0xe8a33d, 1.);
+            let rect = [x + 48., y + 12., x + 72., y + 36.];
+            let drawn = self
+                .favorites
+                .icons
+                .get(&c.path)
+                .and_then(Option::as_ref)
+                .is_some_and(|b| frame.bitmap(rect, b.width, b.height, b.stride, &b.pixels, 1.));
+            if !drawn {
+                frame.text_layout(&t.icon, rect, t.icon_color, 1.);
+            }
             frame.text_layout(
                 &t.name,
                 [x + 12., y + 42., r[2] - 12., y + 66.],

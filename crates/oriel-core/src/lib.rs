@@ -3,6 +3,7 @@
 pub mod autostart;
 pub mod cli;
 pub mod crash_files;
+pub mod favorites;
 pub mod identity;
 pub mod ipc;
 pub mod launch;

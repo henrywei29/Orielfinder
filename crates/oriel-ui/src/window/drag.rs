@@ -5,7 +5,7 @@
 //! for drops on our own window, calls our drop target).
 use super::*;
 use crate::pane::drag::{TIMER_DRAG_SCROLL, TIMER_SPRING, WM_DROP_RUN};
-use oriel_shell::clipboard::DROPEFFECT_MOVE;
+use oriel_shell::clipboard::{DROPEFFECT_LINK, DROPEFFECT_MOVE};
 use oriel_shell::dragdrop::{self as dnd, DropHandler, Feedback, Keys, Registration};
 use std::path::PathBuf;
 
@@ -15,8 +15,33 @@ thread_local! {
 
 struct Handler {
     hwnd: HWND,
+    folders: RefCell<Arc<std::sync::OnceLock<Vec<PathBuf>>>>,
 }
 impl Handler {
+    fn sidebar_feedback(&self, a: &mut App, p: [f32; 2], bin: bool, allowed: u32) -> Feedback {
+        if a.sidebar_favorite_drop(p) {
+            a.sidebar_drop_hot(false);
+            a.cancel_tab_hover();
+            a.tabs.ole_strip = false;
+            if !a.strip_blocked()
+                && allowed & DROPEFFECT_LINK != 0
+                && self.folders.borrow().get().is_some_and(|v| !v.is_empty())
+            {
+                return Feedback {
+                    effect: DROPEFFECT_LINK,
+                    description: dnd::Description {
+                        image: dnd::Image::Link,
+                        message: browse::strings()
+                            .pick("添加到收藏夹", "Add to Favorites")
+                            .into(),
+                        insert: String::new(),
+                    },
+                };
+            }
+            return Feedback::refused();
+        }
+        sidebar_feedback(a, bin, allowed)
+    }
     fn client(&self, screen: [i32; 2]) -> [f32; 2] {
         let mut p = POINT {
             x: screen[0],
@@ -31,6 +56,14 @@ impl Handler {
 }
 impl DropHandler for Handler {
     fn enter(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
+        let folders = Arc::new(std::sync::OnceLock::new());
+        self.folders.replace(folders.clone());
+        let sources = paths.to_vec();
+        let _ = std::thread::Builder::new()
+            .name("oriel-drop-folders".into())
+            .spawn(move || {
+                let _ = folders.set(sources.into_iter().filter(|p| p.is_dir()).collect());
+            });
         let p = self.client(point);
         with_app(|a| {
             if let Some(bin) = a.sidebar_drop_hit(p) {
@@ -38,7 +71,7 @@ impl DropHandler for Handler {
                     pane.begin_drop_session(ctx, paths, allowed);
                     pane.drag_outside_pane(ctx);
                 });
-                return sidebar_feedback(a, bin && !paths.is_empty(), allowed);
+                return self.sidebar_feedback(a, p, bin && !paths.is_empty(), allowed);
             }
             a.sidebar_drop_hot(false);
             let target = drop_target(a, p);
@@ -59,7 +92,7 @@ impl DropHandler for Handler {
             if let Some(bin) = a.sidebar_drop_hit(p) {
                 clear_drop_pane(a);
                 a.with_pane(|pane, ctx| pane.drag_outside_pane(ctx));
-                return sidebar_feedback(a, bin, allowed);
+                return self.sidebar_feedback(a, p, bin, allowed);
             }
             a.sidebar_drop_hot(false);
             let target = drop_target(a, p);
@@ -99,6 +132,18 @@ impl DropHandler for Handler {
             a.tabs.ole_strip = false;
             a.sidebar_drop_hot(false);
             if let Some(bin) = a.sidebar_drop_hit(p) {
+                if a.sidebar_favorite_drop(p)
+                    && allowed & DROPEFFECT_LINK != 0
+                    && !a.strip_blocked()
+                {
+                    let folders = self.folders.borrow();
+                    let dirs = folders.get().map(Vec::as_slice).unwrap_or_default();
+                    for path in dirs {
+                        favorites::edit(path.clone(), true);
+                    }
+                    a.with_pane(|pane, ctx| pane.drag_leave(ctx, false));
+                    return if dirs.is_empty() { 0 } else { DROPEFFECT_LINK };
+                }
                 if bin && allowed & DROPEFFECT_MOVE != 0 && !a.strip_blocked() {
                     return a.with_pane(|pane, ctx| pane.sidebar_recycle(ctx, paths));
                 }
@@ -196,7 +241,13 @@ fn strip_refused() -> Feedback {
 /// `RegisterDragDrop` on the main window (after the first frame).
 pub(super) fn register(hwnd: HWND) {
     let started = std::time::Instant::now();
-    match dnd::register(hwnd.0 as isize, Box::new(Handler { hwnd })) {
+    match dnd::register(
+        hwnd.0 as isize,
+        Box::new(Handler {
+            hwnd,
+            folders: Default::default(),
+        }),
+    ) {
         Ok(r) => {
             REGISTRATION.with(|c| *c.borrow_mut() = Some(r));
             with_app(|a| {

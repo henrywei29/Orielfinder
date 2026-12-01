@@ -1068,6 +1068,7 @@ impl Pane<'_> {
         if matches!(
             verb,
             "side"
+                | "fav"
                 | "search"
                 | "bar"
                 | "preview"

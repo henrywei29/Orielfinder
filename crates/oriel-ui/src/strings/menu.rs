@@ -10,6 +10,8 @@ use oriel_fs::{SortColumn, SortDirection};
 impl Labels for Strings {
     fn cmd(&self, cmd: &Cmd) -> String {
         let text = match cmd {
+            Cmd::Favorite(true) => self.pick("添加到收藏夹", "Add to Favorites"),
+            Cmd::Favorite(false) => self.pick("从收藏夹移除", "Remove from Favorites"),
             Cmd::OpenContainingFolder => return self.open_containing_folder().into(),
             Cmd::OpenInNewTab => self.pick("在新标签中打开", "Open in new tab"),
             Cmd::Open => self.pick("打开", "Open"),

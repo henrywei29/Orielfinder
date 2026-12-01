@@ -28,6 +28,53 @@ fn page() -> HomePage {
     p.layout([0., 0., 600., 300.], 96, Metrics::new(0., 0.));
     p
 }
+
+#[test]
+fn shared_favorites_drive_card_order_names_colors_and_icon_repaint() {
+    use oriel_shell::quick_access::KnownFolder;
+    use std::sync::Arc;
+
+    let mut shared = crate::window::favorites::View::default();
+    shared.items = Arc::new(vec![
+        QuickFolder {
+            path: r"D:\Custom".into(),
+            name: "Project".into(),
+        },
+        QuickFolder {
+            path: r"D:\Redirected".into(),
+            name: "Shell label".into(),
+        },
+    ]);
+    shared.known = Arc::new(vec![(KnownFolder::Downloads, r"d:\redirected".into())]);
+    let mut page = HomePage::default();
+    assert!(page.sync_favorites(shared.clone()));
+    page.layout([0., 0., 600., 300.], 96, Metrics::new(0., 0.));
+    assert_eq!(page.cards.len(), 2);
+    for (card, folder) in page.cards.iter().zip(shared.items.iter()) {
+        assert_eq!(card.section(), SectionKind::Favorites);
+        assert_eq!(card.path, folder.path);
+    }
+    assert_eq!(
+        page.favorite_style(&page.cards[0], &ZH),
+        ("Project", 0xffc857)
+    );
+    assert_eq!(
+        page.favorite_style(&page.cards[1], &EN),
+        ("Downloads", 0xffa066)
+    );
+    assert_eq!(page.favorite_style(&page.cards[1], &ZH), ("下载", 0xffa066));
+    assert!(!page.sync_favorites(shared.clone()));
+    Arc::make_mut(&mut shared.icons).insert(
+        shared.items[0].path.clone(),
+        Some(oriel_shell::IconBitmap {
+            width: 1,
+            height: 1,
+            stride: 4,
+            pixels: vec![255; 4].into(),
+        }),
+    );
+    assert!(page.sync_favorites(shared));
+}
 #[test]
 fn layout_wraps_at_both_dpis_and_hides_only_optional_sections() {
     let mut p = page();

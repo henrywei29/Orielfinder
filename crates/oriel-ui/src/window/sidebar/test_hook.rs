@@ -2,7 +2,208 @@ use super::*;
 use crate::pane::{context_menu::Node, drag::TestDrop};
 use std::path::{Path, PathBuf};
 
+fn menu_labels(popup: &Popup) -> String {
+    popup
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            Node::Item { label, .. } | Node::Sub { label, .. } | Node::Loading(label) => {
+                Some(label.as_str())
+            }
+            Node::Separator => None,
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 impl App {
+    pub(in crate::window) fn test_favorite_step(&mut self, step: &str) {
+        let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
+        let pair = || -> Option<(usize, usize)> {
+            let (a, b) = arg.split_once(':')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        };
+        let root = |index: usize| {
+            self.sidebar
+                .favorites
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.depth == 0)
+                .nth(index)
+                .map(|(i, _)| i)
+        };
+        match verb {
+            "state" => {
+                let f = &self.sidebar.favorites;
+                record(
+                    &self.diag,
+                    "fav_state",
+                    &[
+                        (
+                            "paths",
+                            &f.view
+                                .items
+                                .iter()
+                                .map(|r| r.path.to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join("|"),
+                        ),
+                        ("count", &f.view.items.len().to_string()),
+                        ("rows", &f.rows.len().to_string()),
+                        (
+                            "children",
+                            &f.rows
+                                .iter()
+                                .filter(|r| r.depth == 1)
+                                .map(|r| r.folder.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join("|"),
+                        ),
+                        (
+                            "icons_ready",
+                            &f.view
+                                .icons
+                                .values()
+                                .filter(|icon| icon.is_some())
+                                .count()
+                                .to_string(),
+                        ),
+                        ("tree", &f.tree.to_string()),
+                        ("show", &self.sidebar.show.favorites.is_some().to_string()),
+                        ("custom_icons", &f.custom.to_string()),
+                        ("edit_version", &f.view.version.to_string()),
+                    ],
+                );
+            }
+            "menu" => {
+                if let Some(popup) = arg
+                    .parse()
+                    .ok()
+                    .and_then(|i| self.sidebar_popup(Some(SideHit::Favorite(i)), [0, 0]))
+                {
+                    record(&self.diag, "fav_menu", &[("items", &menu_labels(&popup))]);
+                }
+            }
+            "home_state" => {
+                let pane = self.win.active();
+                let page = &pane.home_page;
+                let cards: Vec<_> = page
+                    .cards
+                    .iter()
+                    .filter(|c| pane.location == Location::Home && c.drive().is_none())
+                    .collect();
+                let paths = cards
+                    .iter()
+                    .map(|c| c.path.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("|");
+                let names = cards
+                    .iter()
+                    .map(|c| page.favorite_style(c, pane.model.strings).0)
+                    .collect::<Vec<_>>()
+                    .join("|");
+                let ready = cards.iter().filter(|c| page.has_favorite_icon(c)).count();
+                record(
+                    &self.diag,
+                    "home_fav_state",
+                    &[
+                        ("paths", &paths),
+                        ("names", &names),
+                        ("icons_ready", &ready.to_string()),
+                    ],
+                );
+            }
+            "home_menu" => {
+                if let Ok(index) = arg.parse::<usize>() {
+                    let popup = self.with_pane(|p, _| {
+                        if p.s.location != Location::Home {
+                            return None;
+                        }
+                        let (i, _) =
+                            p.s.home_page
+                                .cards
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, c)| c.drive().is_none())
+                                .nth(index)?;
+                        p.home_card_popup(i, [0, 0], false)
+                    });
+                    if let Some(popup) = popup {
+                        record(
+                            &self.diag,
+                            "home_fav_menu",
+                            &[("items", &menu_labels(&popup))],
+                        );
+                    }
+                }
+            }
+            "add" | "remove" => {
+                if let Some(paths) = test_drop_paths(arg) {
+                    for path in paths {
+                        favorites::edit(path, verb == "add");
+                    }
+                }
+            }
+            "reorder" if !self.sidebar.favorites.tree => {
+                if let Some((a, b)) = pair() {
+                    favorites::reorder(a, b);
+                }
+            }
+            "tree" | "show" | "custom_icons" if matches!(arg, "0" | "1") => {
+                let key = match verb {
+                    "tree" => "ShowFavoritesTree",
+                    "show" => "SidebarShowFavorites",
+                    _ => "FolderCustomIconsEnabled",
+                };
+                let store = self.store.clone();
+                self.settings.set_bool(key, arg == "1");
+                store.edit_shortcut_preference(|s| s.set_bool(key, arg == "1"));
+                hub::favorites_changed();
+                let _ = std::thread::Builder::new()
+                    .name("oriel-favorite-settings".into())
+                    .spawn(move || {
+                        let mut s = store.snapshot();
+                        if let Err(e) = store.save_merged(&mut s, &[]) {
+                            hub::hub_event(
+                                "favorites_settings_error",
+                                &[("error", &e.to_string())],
+                            );
+                        }
+                    });
+            }
+            "click" | "expand" => {
+                if let Some(i) = arg.parse().ok().and_then(root) {
+                    if verb == "expand" {
+                        self.expand_favorite(i);
+                    } else {
+                        self.sidebar_click(SideHit::Favorite(i), false);
+                    }
+                }
+            }
+            "child_click" => {
+                if let Some((a, b)) = pair() {
+                    if let Some(i) = root(a) {
+                        let child = self
+                            .sidebar
+                            .favorites
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .skip(i + 1)
+                            .take_while(|(_, r)| r.depth > 0)
+                            .filter(|(_, r)| r.depth == 1)
+                            .nth(b)
+                            .map(|(j, _)| j);
+                        if let Some(j) = child {
+                            self.sidebar_click(SideHit::Favorite(j), false);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     pub(in crate::window) fn test_sidebar_step(&mut self, step: &str) {
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
         match verb {
@@ -48,6 +249,11 @@ impl App {
                     }
                 }
             }
+            "hoverfav" | "dropfav" => self.test_sidebar_drop(
+                arg,
+                if verb == "dropfav" { "drop" } else { "hover" },
+                SideHit::FavoritesCaption,
+            ),
             "drop" => self.test_sidebar_drop(arg, "drop", SideHit::Bin),
             // OLE hover only (enter + over, the session stays) over the bin row / the Home row.
             "hover" => self.test_sidebar_drop(arg, "hover", SideHit::Bin),
@@ -64,17 +270,7 @@ impl App {
             "menu" => {
                 if let Some(hit) = self.test_drive(arg) {
                     if let Some(popup) = self.sidebar_popup(Some(hit), [0, 0]) {
-                        let labels = popup
-                            .nodes
-                            .iter()
-                            .filter_map(|node| match node {
-                                Node::Item { label, .. }
-                                | Node::Sub { label, .. }
-                                | Node::Loading(label) => Some(label.as_str()),
-                                Node::Separator => None,
-                            })
-                            .collect::<Vec<_>>()
-                            .join("|");
+                        let labels = menu_labels(&popup);
                         record(&self.diag, "sidebar_menu", &[("items", &labels)]);
                     }
                 }

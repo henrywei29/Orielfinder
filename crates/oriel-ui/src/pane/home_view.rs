@@ -12,19 +12,24 @@ pub(crate) const TIMER_HOME_HOVER: usize = 17;
 pub(crate) struct Home {
     service: Option<HomeService>,
     poster: Poster,
+    navigation: Option<std::sync::mpsc::Receiver<(std::path::PathBuf, bool)>>,
 }
 impl Home {
     pub(crate) fn new(wake: crate::workspace::Wake) -> Self {
         Self {
             service: None,
+            navigation: None,
             poster: Poster::for_pane(wake, WM_HOME),
         }
     }
     fn request(&mut self) -> u64 {
         let poster = self.poster.clone();
         self.service
-            .get_or_insert_with(|| HomeService::start(move || poster.post()))
+            .get_or_insert_with(|| HomeService::drives_only(move || poster.post()))
             .request()
+    }
+    pub(super) fn cancel_navigation(&mut self) {
+        self.navigation = None;
     }
     pub(crate) fn shutdown(&mut self) {
         if let Some(service) = self.service.take() {
@@ -40,6 +45,7 @@ impl Pane<'_> {
         if self.s.location == location {
             return;
         }
+        self.s.home.navigation = None;
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         self.finish_marquee(ctx);
@@ -61,7 +67,9 @@ impl Pane<'_> {
         self.s.filter_bar.focus = Some(false);
         let _ = platform::post(ctx.hwnd, super::filter_bar::WM_FILTER_SYNC);
         if location == Location::Home {
-            self.reload_home();
+            if ctx.first_frame {
+                self.reload_home();
+            }
         } else {
             self.enter_bin(ctx);
         }
@@ -116,8 +124,34 @@ impl Pane<'_> {
     fn reload_home(&mut self) {
         self.s.home_page.generation = self.s.home.request();
     }
+    pub(crate) fn open_favorite(&mut self, path: std::path::PathBuf, middle: bool) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let poster = self.s.home.poster.clone();
+        self.s.home.navigation = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("oriel-favorite-navigation".into())
+            .spawn(move || {
+                if path.is_dir() && tx.send((path, middle)).is_ok() {
+                    poster.post();
+                }
+            });
+    }
     pub(crate) fn poll_home(&mut self, ctx: &mut PaneContext<'_>) {
         self.s.home.poster.clear();
+        if let Some((path, middle)) = self
+            .s
+            .home
+            .navigation
+            .as_ref()
+            .and_then(|r| r.try_recv().ok())
+        {
+            self.s.home.navigation = None;
+            if middle {
+                self.open_path_tab(path);
+            } else {
+                self.open_sidebar_drive(ctx, path);
+            }
+        }
         let mut changed = false;
         if let Some(service) = &self.s.home.service {
             for event in service.take_results() {
@@ -131,8 +165,19 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn prepare_special(&mut self, ctx: &mut PaneContext<'_>) -> bool {
-        if self.s.location == Location::Home && self.s.home_page.generation == 0 {
-            self.reload_home();
+        if self.s.location == Location::Home && ctx.first_frame {
+            let view = crate::window::favorites::view();
+            if ctx.settings.folder_custom_icons_enabled()
+                && view.items.iter().any(|f| !view.icons.contains_key(&f.path))
+            {
+                crate::window::favorites::icons(true, view.items.iter().map(|f| f.path.clone()));
+            }
+            if self.s.home_page.sync_favorites(view) {
+                self.layout(ctx);
+            }
+            if self.s.home_page.generation == 0 {
+                self.reload_home();
+            }
         }
         self.poll_home(ctx);
         if ctx.text.is_none() {
@@ -192,6 +237,7 @@ impl Pane<'_> {
             Action::Enter(location) => self.enter_special(ctx, location),
             Action::Refresh => {
                 if self.s.location == Location::Home {
+                    crate::window::favorites::refresh();
                     self.reload_home();
                 } else {
                     self.s.bin.message = None;
@@ -202,7 +248,17 @@ impl Pane<'_> {
             Action::CardKey(vk) => {
                 if self.s.location == Location::Home {
                     if let Some(path) = self.s.home_page.key(vk) {
-                        self.request_folder(ctx, path, None);
+                        if self
+                            .s
+                            .home_page
+                            .focus
+                            .and_then(|i| self.s.home_page.cards.get(i))
+                            .is_some_and(|c| c.drive().is_none())
+                        {
+                            self.open_favorite(path, false);
+                        } else {
+                            self.request_folder(ctx, path, None);
+                        }
                     }
                     ctx.ui.input.keyboard_cues = true;
                     ctx.changed(true);
@@ -269,7 +325,11 @@ impl Pane<'_> {
         let now = self.now_ms(ctx) as f64;
         if let Some(i) = self.s.home_page.hover.release(card, now) {
             if let Some(c) = self.s.home_page.cards.get(i) {
-                self.request_folder(ctx, c.path.clone(), None);
+                if c.drive().is_none() {
+                    self.open_favorite(c.path.clone(), false);
+                } else {
+                    self.request_folder(ctx, c.path.clone(), None);
+                }
             }
         }
         self.sync_home_timer(ctx);

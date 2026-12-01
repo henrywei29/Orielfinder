@@ -13,6 +13,7 @@ use oriel_shell::{
 };
 use std::time::Instant;
 
+mod favorite_rows;
 mod paint;
 mod services;
 #[cfg(not(feature = "release"))]
@@ -27,6 +28,8 @@ const TOOLTIP_MS: u32 = 600;
 struct Press {
     hit: Option<SideHit>,
     middle: bool,
+    chevron: bool,
+    start_y: f32,
 }
 
 struct SplitterDrag {
@@ -37,6 +40,7 @@ struct SplitterDrag {
 pub(super) struct SidebarState {
     width: f32,
     pub(super) visible: bool,
+    favorites: favorite_rows::Favorites,
     expanded: bool,
     show: Show,
     scroll: f32,
@@ -68,8 +72,10 @@ impl SidebarState {
                     .unwrap_or(f64::NAN),
             ),
             visible: true,
+            favorites: Default::default(),
             expanded: flag("SidebarLocalExpanded"),
             show: Show {
+                favorites: settings.sidebar_show_favorites().then_some(0),
                 home: flag("SidebarShowHome"),
                 drives: flag("SidebarShowLocalDrives"),
                 bin: flag("SidebarShowRecycleBin"),
@@ -174,6 +180,14 @@ impl App {
         let _ = platform::post_with(self.hwnd, WM_SIDEBAR, SYNC_HOSTS);
     }
 
+    pub(super) fn sidebar_favorite_drop(&self, px: [f32; 2]) -> bool {
+        let scale = self.sidebar_scale();
+        self.sidebar.visible
+            && matches!(
+                self.sidebar_layout().hit(px[0] / scale, px[1] / scale),
+                Some(SideHit::FavoritesCaption | SideHit::Favorite(_))
+            )
+    }
     pub(super) fn sidebar_drop_hit(&self, px: [f32; 2]) -> Option<bool> {
         let cols = self.sidebar_columns();
         cols.sidebar.contains(px[0] as i32, px[1] as i32).then(|| {
@@ -200,7 +214,7 @@ impl App {
             platform::kill_timer(self.hwnd, TIMER_TOOLTIP);
             if matches!(
                 hit,
-                Some(SideHit::Drive(_) | SideHit::Workspace | SideHit::Help)
+                Some(SideHit::Favorite(_) | SideHit::Drive(_) | SideHit::Workspace | SideHit::Help)
             ) && !self.sidebar.owns_pointer()
             {
                 platform::set_timer(self.hwnd, TIMER_TOOLTIP, TOOLTIP_MS);
@@ -269,6 +283,7 @@ impl App {
     pub(super) fn refresh_sidebar_shortcut(&mut self) {
         let flag = |key| self.settings.bool_value(key).unwrap_or(true);
         self.sidebar.show = Show {
+            favorites: self.sidebar.show.favorites,
             home: flag("SidebarShowHome"),
             drives: flag("SidebarShowLocalDrives"),
             bin: flag("SidebarShowRecycleBin"),
@@ -283,6 +298,15 @@ impl App {
             return false;
         }
         let target = match hit {
+            SideHit::FavoritesCaption => return false,
+            SideHit::Favorite(i) => {
+                let Some(row) = self.sidebar.favorites.rows.get(i) else {
+                    return false;
+                };
+                let path = row.folder.path.clone();
+                self.with_pane(|p, _| p.open_favorite(path, middle));
+                "favorite".into()
+            }
             SideHit::Home | SideHit::Bin => {
                 let home = hit == SideHit::Home;
                 let location = if home {
@@ -335,6 +359,12 @@ impl App {
     }
 
     fn sidebar_popup(&mut self, hit: Option<SideHit>, at: [i32; 2]) -> Option<Popup> {
+        if let Some(SideHit::Favorite(i)) = hit {
+            let row = self.sidebar.favorites.rows.get(i)?;
+            let path = row.folder.path.clone();
+            let child = row.depth > 0;
+            return Some(self.with_pane(|p, _| p.favorite_popup(path, at, false, child)));
+        }
         let Some(SideHit::Drive(i)) = hit else {
             return None;
         };
@@ -375,6 +405,7 @@ impl App {
                 return None;
             }
             self.finish_sidebar_resize();
+            self.sidebar.favorites.insertion = None;
             self.sidebar.press = None;
             self.sidebar.tracking = false;
             self.clear_sidebar_hover();
@@ -394,6 +425,9 @@ impl App {
         let cols = self.sidebar_columns();
         let inside = cols.sidebar.contains(point.x, point.y);
         let splitter = cols.splitter.contains(point.x, point.y);
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+            self.sidebar.favorites.focus = None;
+        }
         if !inside && !splitter && !owns {
             self.sidebar.tracking = false;
             self.clear_sidebar_hover();
@@ -412,6 +446,26 @@ impl App {
                     effects.resize = self.move_sidebar_resize(x);
                 } else {
                     self.set_sidebar_hover(hit);
+                    if !self.sidebar.favorites.tree
+                        && self.sidebar.press.as_ref().is_some_and(|p| {
+                            !p.middle
+                                && matches!(p.hit, Some(SideHit::Favorite(_)))
+                                && (p.start_y - y).abs() > 3.
+                        })
+                    {
+                        self.sidebar.favorites.insertion = hit.and_then(|h| match h {
+                            SideHit::FavoritesCaption => Some(0),
+                            SideHit::Favorite(i) => {
+                                let r = layout.rect(h)?;
+                                Some(i + usize::from(y > (r[1] + r[3]) * 0.5))
+                            }
+                            SideHit::GroupToggle | SideHit::Drive(_) => {
+                                Some(self.sidebar.favorites.rows.len())
+                            }
+                            _ => None,
+                        });
+                        changed(self, true);
+                    }
                 }
                 if (inside || splitter) && !self.sidebar.tracking {
                     self.sidebar.tracking = true;
@@ -434,9 +488,20 @@ impl App {
                 if splitter && !middle {
                     self.start_sidebar_resize(x);
                     effects.capture = true;
-                } else if let Some(hit) = hit.filter(|h| !middle || matches!(h, SideHit::Drive(_)))
+                } else if let Some(hit) =
+                    hit.filter(|h| !middle || matches!(h, SideHit::Drive(_) | SideHit::Favorite(_)))
                 {
+                    let chevron = if let SideHit::Favorite(i) = hit {
+                        self.ui.input.keyboard_cues = false;
+                        let row = &self.sidebar.favorites.rows[i];
+                        self.sidebar.favorites.chevron(&row.folder.path)
+                            && x < 28. + row.depth as f32 * 16.
+                    } else {
+                        false
+                    };
                     self.sidebar.press = Some(Press {
+                        start_y: y,
+                        chevron,
                         hit: Some(hit),
                         middle,
                     });
@@ -456,7 +521,21 @@ impl App {
                     .as_ref()
                     .is_some_and(|p| p.middle == middle)
                 {
-                    let press = self.sidebar.press.take().and_then(|p| p.hit);
+                    let press = self.sidebar.press.take();
+                    let chevron = press.as_ref().is_some_and(|p| p.chevron);
+                    let mut press = press.and_then(|p| p.hit);
+                    if let Some(SideHit::Favorite(i)) = press {
+                        if let Some(at) = self.sidebar.favorites.insertion.take() {
+                            favorites::reorder(i, at.saturating_sub(usize::from(at > i)));
+                            press = None;
+                        } else if chevron && !middle && press == hit {
+                            self.ui
+                                .input
+                                .focus(&self.ui.tree, Some(self.ui.sidebar), false);
+                            self.expand_favorite(i);
+                            press = None;
+                        }
+                    }
                     self.clear_sidebar_hover();
                     self.set_sidebar_hover(hit);
                     effects.click = press.filter(|h| Some(*h) == hit).map(|h| (h, middle));
@@ -493,6 +572,63 @@ impl App {
 
 pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     match msg {
+        favorites::WM_FAVORITES => {
+            with_app(App::poll_favorites);
+        }
+        WM_KEYDOWN if matches!(wp.0, 13 | 27 | 37..=40) => {
+            let handled = with_app(|a| {
+                if a.ui.input.focused != Some(a.ui.sidebar) {
+                    return false;
+                }
+                let i = a.sidebar.favorites.focus.unwrap_or(0);
+                if !a.sidebar.visible
+                    || a.sidebar.show.favorites.is_none()
+                    || a.strip_blocked()
+                    || a.sidebar.favorites.rows.is_empty()
+                {
+                    return false;
+                }
+                a.ui.input.keyboard_cues = true;
+                match wp.0 {
+                    13 => {
+                        a.sidebar.favorites.focus = Some(i);
+                        a.sidebar_click(SideHit::Favorite(i), false);
+                    }
+                    27 => {
+                        a.sidebar.favorites.focus = None;
+                        a.ui.input.focus(&a.ui.tree, Some(a.ui.content), true);
+                    }
+                    37 | 39 => {
+                        if let Some(r) = a.sidebar.favorites.rows.get(i) {
+                            if a.sidebar.favorites.expanded.contains(&r.folder.path) == (wp.0 == 37)
+                            {
+                                a.expand_favorite(i);
+                            }
+                        }
+                    }
+                    _ => {
+                        let next = if wp.0 == 38 {
+                            i.saturating_sub(1)
+                        } else {
+                            (i + 1).min(a.sidebar.favorites.rows.len() - 1)
+                        };
+                        a.sidebar.favorites.focus = Some(next);
+                        let l = a.sidebar_layout();
+                        if let Some(r) = l.rect(SideHit::Favorite(next)) {
+                            a.scroll_sidebar(
+                                (r[3] - l.viewport[3]).max(0.) + (r[1] - l.viewport[1]).min(0.),
+                            );
+                        }
+                    }
+                }
+                changed(a, true);
+                true
+            })
+            .unwrap_or(false);
+            if !handled {
+                return None;
+            }
+        }
         WM_SIDEBAR if wp.0 == SYNC_HOSTS => sync_shell_hosts(),
         WM_SIDEBAR => {
             with_app(App::poll_sidebar_services);
@@ -569,7 +705,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                     help::hide_pending_editors();
                 }
             }
-            if let Some((hit @ SideHit::Drive(_), at)) = effects.popup {
+            if let Some((hit @ (SideHit::Drive(_) | SideHit::Favorite(_)), at)) = effects.popup {
                 let started = Instant::now();
                 rename::finish(false, false);
                 if let Some(popup) = with_app(|a| a.sidebar_popup(Some(hit), at)).flatten() {

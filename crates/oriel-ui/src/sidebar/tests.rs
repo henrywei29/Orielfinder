@@ -2,6 +2,7 @@ use super::*;
 use crate::{demo::Demo, layout};
 
 const ALL: Show = Show {
+    favorites: None,
     home: true,
     drives: true,
     bin: true,

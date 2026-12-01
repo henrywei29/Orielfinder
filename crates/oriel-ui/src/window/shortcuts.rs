@@ -52,7 +52,11 @@ impl App {
             }
         }
         match action {
+            SettingAction::Toggle("ShowFavoritesTree" | "SidebarShowFavorites", _) => {
+                hub::favorites_changed();
+            }
             SettingAction::Toggle("showHiddenFiles", _) => {
+                hub::favorites_changed();
                 self.with_pane(|p, ctx| p.apply_hidden(ctx, value == Some(true)));
             }
             SettingAction::Toggle("showFileExtensions", _) => {

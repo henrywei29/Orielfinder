@@ -606,7 +606,15 @@ impl Pane<'_> {
                 paste,
             };
             if dir {
-                (cm::folder_menu(strings, &info), "folder")
+                (
+                    cm::folder_menu(
+                        strings,
+                        &info,
+                        path.is_absolute()
+                            .then(|| crate::window::favorites::contains(&path)),
+                    ),
+                    "folder",
+                )
             } else {
                 (cm::file_menu(strings, &info), "file")
             }
@@ -645,8 +653,16 @@ impl Pane<'_> {
             ctx.ui.input.keyboard_cues,
         );
         ctx.changed(true);
+        self.home_card_popup(index, at, keyboard)
+    }
+
+    pub(crate) fn home_card_popup(
+        &self,
+        index: usize,
+        at: [i32; 2],
+        keyboard: bool,
+    ) -> Option<Popup> {
         let card = self.s.home_page.cards.get(index)?;
-        let strings = self.s.model.strings;
         let path = card.path.clone();
         Some(match card.drive() {
             Some(d) => self.drive_popup_for(
@@ -656,14 +672,27 @@ impl Pane<'_> {
                 card.section() == home_page::SectionKind::Cloud,
                 keyboard,
             ),
-            None => self.popup(
-                cm::favorite_menu(strings),
-                at,
-                Origin::Favorite { path },
-                "favorite",
-                keyboard,
-            ),
+            None => self.favorite_popup(path, at, keyboard, false),
         })
+    }
+    pub(crate) fn favorite_popup(
+        &self,
+        path: PathBuf,
+        at: [i32; 2],
+        keyboard: bool,
+        child: bool,
+    ) -> Popup {
+        self.popup(
+            cm::favorite_menu(
+                self.s.model.strings,
+                !child || crate::window::favorites::contains(&path),
+                child,
+            ),
+            at,
+            Origin::Favorite { path },
+            "favorite",
+            keyboard,
+        )
     }
     pub(crate) fn drive_popup(
         &self,
@@ -749,6 +778,7 @@ impl Pane<'_> {
                 }
             }
             Origin::Drive { path, letter } => self.drive_command(ctx, &path, letter, cmd),
+            Origin::Favorite { path } if cmd == Cmd::Open => self.open_favorite(path, false),
             Origin::Favorite { path } => self.place_command(ctx, &path, cmd),
             origin @ Origin::Folder { .. } => self.folder_command(ctx, origin, point, cmd),
             Origin::Toolbar { pane, folder } if pane == self.s.id => match cmd {
@@ -866,6 +896,7 @@ impl Pane<'_> {
     /// Commands on a single place (favorite cards; shared with drives).
     fn place_command(&mut self, ctx: &mut PaneContext<'_>, path: &Path, cmd: Cmd) {
         match cmd {
+            Cmd::Favorite(pin) => crate::window::favorites::edit(path.to_path_buf(), pin),
             Cmd::OpenInNewTab => self.open_path_tab(path.to_path_buf()),
             Cmd::Open => self.request_folder(ctx, path.to_path_buf(), None),
             Cmd::CopyPath => self.copy_plain_paths(ctx, &[path.to_path_buf()]),
@@ -938,6 +969,11 @@ impl Pane<'_> {
         );
         let run = |p: &mut Self, ctx: &mut PaneContext<'_>, c: Command| p.execute(ctx, &c, false);
         match cmd {
+            Cmd::Favorite(pin) => {
+                if let Some((_, path, true)) = clicked {
+                    crate::window::favorites::edit(path.clone(), pin);
+                }
+            }
             Cmd::OpenInNewTab => self.open_selected_tabs(ctx),
             Cmd::OpenContainingFolder => {
                 if let Some((_, path, _)) = clicked {

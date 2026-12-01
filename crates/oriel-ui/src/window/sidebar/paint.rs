@@ -21,6 +21,9 @@ pub(super) struct Text {
     strings: &'static Strings,
     home: Option<RowText>,
     group: Option<[RowText; 2]>,
+    favorites_caption: TextLayout,
+    favorites: Vec<RowText>,
+    chevrons: [TextLayout; 2],
     drives: Vec<RowText>,
     bin: Option<RowText>,
     badge: Option<TextLayout>,
@@ -163,6 +166,37 @@ impl Text {
             strings,
             home,
             group,
+            favorites_caption: label(
+                strings.pick("收藏夹", "Favorites"),
+                side.width - 32.,
+                24.,
+                TextStyle::Strong,
+                Some(12.),
+            )?,
+            favorites: side
+                .favorites
+                .rows
+                .iter()
+                .map(|r| {
+                    let k = favorites::kind(&side.favorites.view.known, &r.folder.path);
+                    let reserved = if side.favorites.tree {
+                        16. + r.depth as f32 * 16.
+                    } else {
+                        0.
+                    };
+                    row(
+                        0xe8b7,
+                        26.,
+                        36.,
+                        oriel_shell::quick_access::favorite_color(k),
+                        strings.favorite_name(k, &r.folder.name),
+                        TextStyle::Name,
+                        None,
+                        reserved,
+                    )
+                })
+                .collect::<Result<_>>()?,
+            chevrons: [glyph(0xe76c, 10., 16., 26.)?, glyph(0xe70d, 10., 16., 26.)?],
             drives,
             bin,
             badge,
@@ -177,6 +211,13 @@ impl App {
     pub(in crate::window) fn prepare_sidebar(&mut self) {
         if !self.first_frame || !self.sidebar.visible {
             return;
+        }
+        if self.ui.input.focused == Some(self.ui.sidebar) && self.ui.input.keyboard_cues {
+            if !self.sidebar.favorites.rows.is_empty() {
+                self.sidebar.favorites.focus.get_or_insert(0);
+            }
+        } else {
+            self.sidebar.favorites.focus = None;
         }
         let strings = self.win.active().model.strings;
         if self
@@ -210,6 +251,14 @@ impl App {
         let Some(engine) = &self.text else { return };
         let strings = self.win.active().model.strings;
         let lines = match hit {
+            SideHit::Favorite(i) => [
+                self.sidebar
+                    .favorites
+                    .rows
+                    .get(i)
+                    .map(|r| r.folder.path.display().to_string()),
+                None,
+            ],
             SideHit::Drive(i) => {
                 let Some(drive) = self.sidebar.drives.get(i) else {
                     return;
@@ -258,6 +307,20 @@ impl App {
 }
 
 impl SidebarState {
+    pub(in crate::window) fn snapshot_paint_ms(&self, height: f32) -> Option<u128> {
+        if !self.visible || !self.favorites.view.snapshot_pending() {
+            return None;
+        }
+        let layout = self.layout(height);
+        self.text
+            .as_ref()?
+            .favorites
+            .iter()
+            .enumerate()
+            .any(|(i, _)| layout.visible_rect(SideHit::Favorite(i)).is_some())
+            .then(|| self.favorites.view.first_snapshot_paint_ms())
+            .flatten()
+    }
     pub(in crate::window) fn draw(&self, frame: &Frame<'_>, g: &CaptionGeometry, dpi: f32) {
         if !self.visible || g.height <= 0 || g.width <= 0 {
             return;
@@ -287,6 +350,21 @@ impl SidebarState {
                 line(y);
             }
             if let Some(text) = &self.text {
+                if let Some(r) = layout.rect(SideHit::FavoritesCaption) {
+                    frame.text_layout(
+                        &text.favorites_caption,
+                        [16., r[1], r[2] - 12., r[3]],
+                        MUTED,
+                        1.,
+                    );
+                    for (i, row) in text.favorites.iter().enumerate() {
+                        self.draw_sidebar_row(frame, &layout, SideHit::Favorite(i), Some(row));
+                    }
+                    if let Some(at) = self.favorites.insertion {
+                        let y = r[3] + at as f32 * 26.;
+                        frame.fill([8., y - 1., self.width - 8., y + 1.], theme::FOCUS);
+                    }
+                }
                 self.draw_sidebar_row(
                     frame,
                     &layout,
@@ -353,13 +431,58 @@ impl SidebarState {
             return;
         };
         self.draw_sidebar_background(frame, item, rect);
+        let mut l = l;
+        let mut custom = None;
+        if let SideHit::Favorite(i) = item {
+            let Some(row) = self.favorites.rows.get(i) else {
+                return;
+            };
+            if self.favorites.focus == Some(i) {
+                frame.rounded_outline(rect, 8., 1., theme::FOCUS);
+            }
+            if self.favorites.tree {
+                l += row.depth as f32 * 16.;
+                if let Some(text) = &self.text {
+                    if self.favorites.chevron(&row.folder.path) {
+                        let expanded =
+                            usize::from(self.favorites.expanded.contains(&row.folder.path));
+                        frame.text_layout(
+                            &text.chevrons[expanded],
+                            [l + 6., top, l + 22., bottom],
+                            MUTED,
+                            1.,
+                        );
+                    }
+                }
+                l += 16.;
+            }
+            if self.favorites.custom {
+                custom = self
+                    .favorites
+                    .view
+                    .icons
+                    .get(&row.folder.path)
+                    .and_then(Option::as_ref);
+            }
+        }
         let x = l + 8.0;
-        frame.text_layout(
-            &text.glyph,
-            [x, top, l + text.inset - 12.0, bottom],
-            text.color,
-            1.0,
-        );
+        if !custom.is_some_and(|b| {
+            frame.bitmap(
+                [x, top + 5., x + 16., top + 21.],
+                b.width,
+                b.height,
+                b.stride,
+                &b.pixels,
+                1.,
+            )
+        }) {
+            frame.text_layout(
+                &text.glyph,
+                [x, top, l + text.inset - 12.0, bottom],
+                text.color,
+                1.0,
+            );
+        }
         let mut label_right = right - 8.0;
         if item == SideHit::Bin {
             if bin_full(self.items()) {
@@ -398,6 +521,12 @@ impl SidebarState {
         let Some(row) = self.layout(h).visible_rect(tooltip.hit) else {
             return;
         };
+        if matches!(tooltip.hit, SideHit::Favorite(_)) {
+            if let Some(line) = tooltip.lines.first() {
+                super::super::tooltip::draw(frame, line, row, [w, h], false);
+            }
+            return;
+        }
         let width = (tooltip
             .lines
             .iter()

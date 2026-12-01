@@ -87,7 +87,10 @@
   `WPARAM 0` take snapshot, `1` sync EDIT, `2` apply text, `3` return focus, `13 / 27 / 40 / 113` keys from the EDIT);
   search EDIT control id 104; timer 35 = shared tooltip (`window/tooltip.rs`). Search: one owner thread per window,
   created on the first search, signalled at exit, walker threads never joined; mouse-down outside an EDIT returns
-  native focus to the main window (search / address / filter).
+  native focus to the main window (search / address / filter). `+71` `WM_FAVORITES` (`0x8047`,
+  `window/favorites.rs`: process-wide Quick Access STA worker with message pump, post-first-frame snapshot preload,
+  pin/unpin/reorder broadcast to live windows, lazy `desktop.ini` custom icons; no new timer; Dev hooks `fav:*`,
+  `side:hoverfav|dropfav`).
   Before adding one, `grep -rn "WM_APP *+" crates` and take the next free number; note it in the owning module comment.
 - `WM_CLOSE` `wParam`: `0` ordinary close, `1` "last tab closed", `2` forced close. Use `0` unless you mean the others.
 - With `MinimizeToTray` on, `WM_CLOSE` on the last visible main window **hides** it; automation must exit through the
@@ -109,7 +112,8 @@
   and closes the job (never waits). The Office host (M6.7) is signalled (Quit + pipe close), never joined or killed and
   not in a Job; it quits its proven Office instances and exits on its own (also on parent death).
   `OfficeHost::shutdown_global()` may delete finished snapshot folders synchronously (a few small files) — allowed exit
-  I/O, like the M6.6 snapshot release.
+  I/O, like the M6.6 snapshot release. M7.5: Quick Access STA worker (`oriel-shell::quick_access`) is signalled and
+  abandoned at exit, never joined.
 - Status at M5 close (open risk, not fixed): close → exit after real use is 94–175 ms with one tray-on 退出 at 220.8 ms of
   20 (budget 200), mostly pre-existing watcher / icon-service joins; a fix attempt (M5.11) showed most of the time is in
   the window's own teardown (GPU / `App` release) and was reverted. Re-measure with `D:\codex\m5-acc\longclose.ps1` and

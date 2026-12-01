@@ -820,6 +820,8 @@ impl App {
                     self.tabs.shortcut_test = Some(step);
                 } else if let Some(step) = step.strip_prefix("ws:") {
                     self.tabs.workspace_test = Some(step.to_owned());
+                } else if let Some(step) = step.strip_prefix("fav:") {
+                    self.test_favorite_step(step);
                 } else if let Some(step) = step.strip_prefix("side:") {
                     self.test_sidebar_step(step);
                 } else if let Some(step) = step.strip_prefix("split:") {

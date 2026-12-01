@@ -12,6 +12,7 @@ pub struct Identity {
     pub preview_cache_dir_name: &'static str,
     /// Annotation exports (08 §6.5); never cleaned automatically.
     pub marked_dir_name: &'static str,
+    pub favorites_snapshot_file_name: &'static str,
     pub data_dir_name: &'static str,
     pub mutex_name: &'static str,
     pub window_class: &'static str,
@@ -30,6 +31,7 @@ pub const DEV: Identity = Identity {
     officehost_exe_name: "OrielFolderDev.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
     marked_dir_name: "marked-files",
+    favorites_snapshot_file_name: "favorites-snapshot.json",
     data_dir_name: "OrielFolderDev",
     mutex_name: "Local\\OrielFolderDev.SingleInstance.v1",
     window_class: "OrielFolderDev.Main",
@@ -47,6 +49,7 @@ pub const RELEASE: Identity = Identity {
     officehost_exe_name: "OrielFolder.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
     marked_dir_name: "marked-files",
+    favorites_snapshot_file_name: "favorites-snapshot.json",
     data_dir_name: "OrielFolder",
     mutex_name: "Local\\OrielFolder.SingleInstance.v1",
     window_class: "OrielFolder.Main",
@@ -186,6 +189,15 @@ mod tests {
         assert_ne!(DEV.officehost_exe_name, RELEASE.officehost_exe_name);
         assert_eq!(DEV.preview_cache_dir_name, RELEASE.preview_cache_dir_name);
         assert_eq!(DEV.marked_dir_name, RELEASE.marked_dir_name);
+    }
+    #[test]
+    fn favorites_snapshots_use_identity_data_roots() {
+        assert_eq!(DEV.favorites_snapshot_file_name, "favorites-snapshot.json");
+        assert_eq!(
+            DEV.favorites_snapshot_file_name,
+            RELEASE.favorites_snapshot_file_name
+        );
+        assert_ne!(DEV.data_dir_name, RELEASE.data_dir_name);
     }
     #[test]
     fn marked_files_root_follows_identity_and_isolation() {

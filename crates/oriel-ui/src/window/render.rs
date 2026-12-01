@@ -228,6 +228,29 @@ impl App {
             inject,
         ) {
             Ok(()) => {
+                let snapshot_ms = self
+                    .tool
+                    .is_none()
+                    .then(|| self.sidebar.snapshot_paint_ms(client[1]))
+                    .flatten()
+                    .or_else(|| {
+                        banks
+                            .iter()
+                            .flatten()
+                            .filter_map(|p| self.win.panes.get(p.id))
+                            .filter(|s| {
+                                !s.log_page.open
+                                    && s.location == crate::pane::special::Location::Home
+                            })
+                            .find_map(|s| s.home_page.snapshot_paint_ms())
+                    });
+                if let Some(ms) = snapshot_ms {
+                    record(
+                        &self.diag,
+                        "favorites_snapshot_painted",
+                        &[("ms", &ms.to_string())],
+                    );
+                }
                 if let Some(help) = &mut self.help {
                     help.painted(&self.diag);
                 }

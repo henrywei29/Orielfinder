@@ -50,6 +50,7 @@ impl ShellColumns {
 #[derive(Clone, Copy)]
 pub struct Show {
     pub home: bool,
+    pub favorites: Option<usize>,
     pub drives: bool,
     pub bin: bool,
 }
@@ -57,6 +58,8 @@ pub struct Show {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideHit {
     Home,
+    FavoritesCaption,
+    Favorite(usize),
     GroupToggle,
     Drive(usize),
     Bin,
@@ -72,6 +75,7 @@ pub struct SidebarLayout {
     pub bottom_line: f32,
     pub scroll: f32,
     pub max_scroll: f32,
+    favorites_height: f32,
     drive_rows: usize,
     show: Show,
 }
@@ -95,20 +99,28 @@ impl SidebarLayout {
         } else {
             0.0
         };
+        let favorites_height = show.favorites.map_or(0.0, |n| 24.0 + n as f32 * 26.0);
         let bin_height = if show.bin { 36.0 } else { 0.0 };
-        let separator = if show.bin && show.drives { 25.0 } else { 0.0 };
+        let separator = if show.bin && (show.drives || show.favorites.is_some()) {
+            25.0
+        } else {
+            0.0
+        };
         let top: f32 = if show.home { 49.0 } else { 0.0 };
         let bottom_line = (height - 33.0).max(0.0);
         let bottom = bottom_line.max(top);
-        let max_scroll = (drives_height + separator + bin_height - (bottom - top)).max(0.0);
+        let max_scroll =
+            (favorites_height + drives_height + separator + bin_height - (bottom - top)).max(0.0);
         let scroll = scroll.clamp(0.0, max_scroll);
         Self {
             viewport: [0.0, top, width, bottom],
             header_line: show.home.then_some(48.0),
-            group_line: (separator > 0.0).then_some(top - scroll + drives_height + 12.0),
+            group_line: (separator > 0.0)
+                .then_some(top - scroll + favorites_height + drives_height + 12.0),
             bottom_line,
             scroll,
             max_scroll,
+            favorites_height,
             drive_rows,
             show,
         }
@@ -121,8 +133,15 @@ impl SidebarLayout {
         let button = |x| [x, self.bottom_line + 5.0, x + 28.0, self.bottom_line + 29.0];
         match item {
             Home if self.show.home => Some(row(12.0, 28.0)),
-            GroupToggle if self.show.drives => Some(row(top, 24.0)),
-            Drive(i) if i < self.drive_rows => Some(row(top + 24.0 + i as f32 * 26.0, 26.0)),
+            FavoritesCaption if self.show.favorites.is_some() => Some(row(top, 24.0)),
+            Favorite(i) if self.show.favorites.is_some_and(|n| i < n) => {
+                Some(row(top + 24.0 + i as f32 * 26.0, 26.0))
+            }
+            GroupToggle if self.show.drives => Some(row(top + self.favorites_height, 24.0)),
+            Drive(i) if i < self.drive_rows => Some(row(
+                top + self.favorites_height + 24.0 + i as f32 * 26.0,
+                26.0,
+            )),
             Bin if self.show.bin => Some(row(self.group_line.map_or(top, |y| y + 13.0), 36.0)),
             Help => Some(button(8.0)),
             Log => Some(button(40.0)),
@@ -135,7 +154,11 @@ impl SidebarLayout {
         let mut rect = self.rect(item)?;
         if matches!(
             item,
-            SideHit::GroupToggle | SideHit::Drive(_) | SideHit::Bin
+            SideHit::FavoritesCaption
+                | SideHit::Favorite(_)
+                | SideHit::GroupToggle
+                | SideHit::Drive(_)
+                | SideHit::Bin
         ) {
             rect[1] = rect[1].max(self.viewport[1]);
             rect[3] = rect[3].min(self.viewport[3]);
@@ -147,13 +170,25 @@ impl SidebarLayout {
 
     pub fn hit(&self, x: f32, y: f32) -> Option<SideHit> {
         use SideHit::*;
-        let drive = ((y - (self.viewport[1] - self.scroll + 24.0)) / 26.0).floor() as usize;
-        [Home, GroupToggle, Drive(drive), Bin, Help, Log, Workspace]
-            .into_iter()
-            .find(|&item| {
-                self.visible_rect(item)
-                    .is_some_and(|[l, t, r, b]| x >= l && x < r && y >= t && y < b)
-            })
+        let fav = ((y - (self.viewport[1] - self.scroll + 24.0)) / 26.0).floor() as usize;
+        let drive = ((y - (self.viewport[1] - self.scroll + self.favorites_height + 24.0)) / 26.0)
+            .floor() as usize;
+        [
+            Home,
+            FavoritesCaption,
+            Favorite(fav),
+            GroupToggle,
+            Drive(drive),
+            Bin,
+            Help,
+            Log,
+            Workspace,
+        ]
+        .into_iter()
+        .find(|&item| {
+            self.visible_rect(item)
+                .is_some_and(|[l, t, r, b]| x >= l && x < r && y >= t && y < b)
+        })
     }
 }
 

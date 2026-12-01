@@ -36,6 +36,66 @@ pub fn decode_search_picks(json: &str) -> Vec<(String, String)> {
 }
 
 #[cfg(test)]
+mod favorites_order_tests {
+    use super::*;
+
+    fn path() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/m75-tmp")
+            .join(format!(
+                "favorites-{}-{}.json",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ))
+    }
+
+    #[test]
+    fn order_round_trips_without_losing_unrelated_keys() {
+        let file = path();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut settings = Settings::default();
+        settings.set_json("unrelated", serde_json::json!({"nested": [1, 2]}));
+        let store = SettingsStore::new(&settings, file.clone());
+        let paths = [PathBuf::from(r"D:\第二"), PathBuf::from(r"D:\First")];
+        store.save_favorites_order(&paths).unwrap();
+        let (loaded, warning) = Settings::load(&file).unwrap();
+        assert!(warning.is_none());
+        assert_eq!(loaded.json("unrelated"), settings.json("unrelated"));
+        assert_eq!(
+            serde_json::from_str::<Vec<PathBuf>>(
+                loaded.string_value("FavoritesOrderJson").unwrap()
+            )
+            .unwrap(),
+            paths
+        );
+        assert_eq!(SettingsStore::new(&loaded, file).favorites_order(), paths);
+        assert_eq!(store.favorites_order(), paths);
+    }
+
+    #[test]
+    fn failed_load_denies_order_save_and_preserves_file() {
+        let file = path();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"unread settings").unwrap();
+        let (settings, _) = Settings::from_load_result(Err(io::ErrorKind::PermissionDenied.into()));
+        let store = SettingsStore::new(&settings, file.clone());
+        assert!(!settings.can_save());
+        assert_eq!(
+            store
+                .save_favorites_order(&["folder".into()])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(store.favorites_order().is_empty());
+        assert_eq!(fs::read(file).unwrap(), b"unread settings");
+    }
+}
+
+#[cfg(test)]
 mod search_picks_tests {
     use super::*;
     #[test]
@@ -351,7 +411,29 @@ impl SettingsStore {
         s
     }
 
-    /// Read just the loaded shortcut value, without cloning window/session settings.
+    /// Read saved favorite paths in the order selected by the user.
+    pub fn favorites_order(&self) -> Vec<PathBuf> {
+        let shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        serde_json::from_str(shared.string_value("FavoritesOrderJson").unwrap_or("[]"))
+            .unwrap_or_default()
+    }
+
+    /// Worker-only. Serialize writes with other windows' settings merges.
+    pub fn save_favorites_order(&self, paths: &[PathBuf]) -> io::Result<()> {
+        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !shared.can_save() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "settings save disabled after failed load",
+            ));
+        }
+        let mut next = shared.clone();
+        next.set_string("FavoritesOrderJson", &serde_json::to_string(paths)?);
+        next.save(&self.path)?;
+        *shared = next;
+        Ok(())
+    }
+
     pub fn key_bindings_json(&self) -> Option<String> {
         self.inner
             .lock()
@@ -595,6 +677,16 @@ impl Settings {
     }
     /// Flat typed values; a key holding another JSON type reads as absent and is
     /// replaced on the next set. Unrelated and unknown keys are never touched.
+    pub fn show_favorites_tree(&self) -> bool {
+        self.bool_value("ShowFavoritesTree").unwrap_or(false)
+    }
+    pub fn sidebar_show_favorites(&self) -> bool {
+        self.bool_value("SidebarShowFavorites").unwrap_or(true)
+    }
+    pub fn folder_custom_icons_enabled(&self) -> bool {
+        self.bool_value("FolderCustomIconsEnabled").unwrap_or(false)
+    }
+
     pub fn bool_value(&self, key: &str) -> Option<bool> {
         self.values.get(key)?.as_bool()
     }

@@ -52,6 +52,7 @@ pub(crate) mod search;
 mod session;
 mod shortcuts;
 pub use shortcuts::execute_command;
+pub(crate) mod favorites;
 mod sidebar;
 mod split;
 mod startup;

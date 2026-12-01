@@ -38,11 +38,7 @@ impl DriveInfo {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QuickFolder {
-    pub path: PathBuf,
-    pub name: String,
-}
+pub use oriel_core::favorites::QuickFolder;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FavoritesSource {
     QuickAccess,
@@ -93,7 +89,7 @@ pub fn kind_from_drive_type(raw: u32) -> DriveKind {
         _ => DriveKind::Other,
     }
 }
-fn filter_pinned(items: Vec<(QuickFolder, Option<bool>)>) -> Vec<QuickFolder> {
+pub(crate) fn filter_pinned(items: Vec<(QuickFolder, Option<bool>)>) -> Vec<QuickFolder> {
     let has_property = items.iter().any(|(_, p)| p.is_some());
     items
         .into_iter()

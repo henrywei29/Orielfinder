@@ -299,6 +299,22 @@ impl Strings {
             ]
         }
     }
+    pub(crate) fn favorite_name<'a>(
+        &self,
+        kind: Option<oriel_shell::quick_access::KnownFolder>,
+        fallback: &'a str,
+    ) -> &'a str {
+        use oriel_shell::quick_access::KnownFolder::*;
+        match kind {
+            Some(Desktop) => self.pick("桌面", "Desktop"),
+            Some(Downloads) => self.pick("下载", "Downloads"),
+            Some(Documents) => self.pick("文档", "Documents"),
+            Some(Pictures) => self.pick("图片", "Pictures"),
+            Some(Music) => self.pick("音乐", "Music"),
+            Some(Videos) => self.pick("视频", "Videos"),
+            None => fallback,
+        }
+    }
     pub fn home_sections(&self) -> [&'static str; 4] {
         if self.zh {
             ["设备和驱动器", "云存储", "网络位置", "收藏"]

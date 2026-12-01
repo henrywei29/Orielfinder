@@ -152,6 +152,7 @@ impl Pane<'_> {
         path: PathBuf,
         child: Option<Vec<u16>>,
     ) {
+        self.s.home.cancel_navigation();
         if self.s.search.active() {
             if self
                 .s

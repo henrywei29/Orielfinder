@@ -1650,3 +1650,40 @@ M7 hub: M7.4 (committed f854b03 by its child) accepted on the notes; Trellis/spe
 ### Next Steps
 
 - Decision 5 (index) with the user; M7.5 favorites
+
+
+## Session 51: [Antigravity] M7.5 收藏夹（侧边栏与主页 Windows 快速访问）
+<!-- trellis-session: v=2 fp=d98fbc340a2c38ac -->
+
+**Date**: 2026-12-01
+**Task**: [Antigravity] M7.5 收藏夹（侧边栏与主页 Windows 快速访问）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M7 hub (Antigravity) dispatched child M7.5 (1eaa4296); Codex 2 rounds (gpt-6.2-astra high default, Work) implemented M7.5 deliverables 1-7; child verified check.ps1 green (0 warnings), build-dev, quick_access desktop test (5.23 s, 0 leftover pins), GUI smoke (01..10.png) and budgets, and prepared m7.5-notes.md + D:\codex\m7-manual75. Hub accepted and synced specs/Trellis.
+
+### Main Changes
+
+- oriel-core: favorites.rs, identity.rs (favorites-snapshot.json), paths.rs, settings.rs
+- oriel-shell: quick_access.rs, quick_access_native.rs (shared STA worker + pin/unpin + custom icons), home/native.rs unified, tests/quick_access.rs
+- oriel-ui: window/favorites.rs (WM_APP+71), sidebar flat/tree (#16 hidden rule) + OLE DROPEFFECT_LINK drop + reorder, context menus, Home 120x80 cards, Dev hooks
+- Trellis/spec: identity-and-data.md, windows-and-workspaces.md, prd.md, handoff.md, task.json, m7.5-notes.md
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] tools/check.ps1 green (0 warnings; oriel-core 27/27, oriel-ui 330/0/2); build-dev.ps1 OK (4,983,808 B)
+- [OK] cargo test -p oriel-shell --test quick_access -- --ignored --nocapture pass (5.23 s, 0 leftover pins)
+- [OK] Desktop smoke (D:\codex\m7-smoke75, 01..10.png): first-frame zero I/O, snapshot painted 36-38 ms (<=50), WM_FAVORITES 13.1-15.9 ms (<=16), close in flight 83 ms (<=200)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User runs D:\codex\m7-manual75\demo.cmd manual check and authorizes commit; then proceed to M7.6 or M7.9

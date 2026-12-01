@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 50
+- **Total Sessions**: 51
 - **Last Active**: 2026-12-01
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1652 | Active |
+| `journal-1.md` | ~1689 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 51 | 2026-12-01 | [Antigravity] M7.5 收藏夹（侧边栏与主页 Windows 快速访问） | - | `rewrite/v2` |
 | 50 | 2026-12-01 | M7.4 搜索框与递归流式搜索 | `f854b03` | `rewrite/v2` |
 | 49 | 2026-12-01 | M7.3 匹配与排序层（拼音、缩写、路径关键词、排序、增量筛选） | - | `rewrite/v2` |
 | 48 | 2026-12-01 | M7.2 搜索语法与匹配核心（新 crate oriel-search） | - | `rewrite/v2` |

@@ -369,7 +369,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.toggle.favoritesTree",
         Settings,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle("ShowFavoritesTree", false)),
         &[]
     ),
     entry!(
@@ -447,7 +447,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.sidebar.favorites",
         Sidebar,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle("SidebarShowFavorites", true)),
         &[]
     ),
     entry!(

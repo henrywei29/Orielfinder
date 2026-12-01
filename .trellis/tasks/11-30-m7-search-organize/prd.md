@@ -159,7 +159,7 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
 | PR-M7-3 | M7.4 | Working set after Esc on a ~1 M-entry search | +12–14 MB vs ≤ +10 MB (holds per 100 k) | allocator / cache retention after freeing the corpus — trim after cancel |
 | PR-M7-4 | M7.4 | Esc → restored frame one-offs | 23–24 ms in 2 of ~12 runs vs ≤ 16 ms | find the slow path (first restore after a long walk?) |
 
-**Candidates for `docs/after-main-checklist.md`** (staged in M7.10): M7.3 top-K cost at 1 M entries (15–43 ms; bounded heap over class buckets); refine for 1–2-character terms evaluates every name; M7.2 wildcard matcher ASCII byte path; M7.4 corpus ~205 B / entry (1 M cap ≈ 200 MB), keystroke at ~0.5 M distinct names 22–78 ms, exe +822 KiB.
+**Candidates for `docs/after-main-checklist.md`** (staged in M7.10): M7.3 top-K cost at 1 M entries (15–43 ms; bounded heap over class buckets); refine for 1–2-character terms evaluates every name; M7.2 wildcard matcher ASCII byte path; M7.4 corpus ~205 B / entry (1 M cap ≈ 200 MB), keystroke at ~0.5 M distinct names 22–78 ms, exe +822 KiB; M7.5 `WM_FAVORITES` (`0x8047`) synchronous refresh of sidebar + Home cards measured 13.1–15.9 ms (near the 16 ms line — batch or cache Home card textures if large favorites lists cause frame drops).
 
 ## Safety
 
