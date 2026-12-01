@@ -34,7 +34,9 @@ oriel-app ──► oriel-ui ─┐
 oriel-thumbhost ──► oriel-core (and oriel-shell's thumbnail code when it exists)
 oriel-pdfhost ──► oriel-core, oriel-preview (protocol only), pdfium-render
 oriel-shell ──► oriel-preview (one-way: PDF protocol / cache rules; shell owns the Win32 client)
-oriel-search ──► (no oriel-* deps); users: oriel-fs::search walker (M7.4), oriel-ui (search box, palette)
+oriel-fs ──► oriel-search, oriel-ui ──► oriel-search (M7.4; oriel-search itself has no oriel-* deps): walker
+  `oriel-fs::search` builds `PreparedName` + facts on its threads; the per-window search owner `oriel-ui::window::search`
+  holds `Corpus` + `Session`
 ```
 
 Third-party approved for the PDF path (D4, M6.1): `pdfium-render =0.9.5` (`default-features = false`, `pdfium_8125`;

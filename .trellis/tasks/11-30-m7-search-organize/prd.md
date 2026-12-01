@@ -72,7 +72,9 @@ locally; a step that wants to read it clones it into `D:\codex\rustyfiles-ref\` 
    then frecency (recent folders + action log) and "same input → last pick first" (`Picks`, persisted); only the best
    few hundred are fully ranked. 09 §1.7 table must still pass exactly. Pinyin data source needs the user's approval
    (decision 8).
-5. **Persistent index + USN + Windows Search = optional M7.9.** M7.4 measures the transient-cache approach on a large
+5. **Persistent index + USN + Windows Search = M7.9 — DECIDED 2026-12-01 by the user: do it** ("持久索引要做",
+   after M7.4's numbers: whole-profile walk 25 s / 912 k entries / 186 MB transient corpus; normal folders already fast).
+   Original proposal: M7.4 measures the transient-cache approach on a large
    tree (e.g. `C:\Users\<user>` read-only walk or a generated 1 M-entry tree). If first results ≤ 200 ms and
    keystroke ≤ 30 ms hold for normal folder sizes, the hub proposes leaving the index as a "未来方向" item; otherwise
    M7.9 ports rustyfiles' `nameindex.rs` / `usn.rs` / `indexer.rs` (MIT notice kept, windows 0.62 → 0.58, our
@@ -127,7 +129,7 @@ locally; a step that wants to read it clones it into `D:\codex\rustyfiles-ref\` 
 | M7.6 | **Colour labels / folder tags** (decision 7): `folder-tags.json` store, sidebar 8 dots (selection, auto-enable, disabled without selection), context submenu (folder; file per decision), Details tag column with lazy worker lookup, cross-window refresh incl. loaded Miller columns / expanded trees, move / rename follow, sidebar "颜色分类" section (`ColorLabelsExpanded`), `labels://Color` view (history, read-only, no paste / new, keeps selection, location column) | M7.1 |
 | M7.7 | **Shelf** (09 §6 + #20 fixes): Hidden / Collapsed 36 px badge / Full 270 px states with §6.3 animations (honouring `AnimationsEnabled`), leave → 500 ms shrink, 600 ms cooldown, auto-show on pane drags, drop-to-add (our format / text / CF_HDROP), move / copy here through the M4 pipeline (pinned items kept, path from the result), clear / close / Delete / pin / remove / open / go to source, drag-out (CF_HDROP + text + our format; Move removes unpinned), `ShelfItemsJson` persistence + restore collapsed, hidden in settings / log modes, `ShelfEnabled`; per-window ownership + which window saves (decided in the brief) | M7.1 (M7.5 for OLE drop reuse) |
 | M7.8 | **Command palette** (decision 9): overlay + card + item template, catalog §7.2 (commands, settings toggles, sidebar toggles, selects, settings sections, tabs), matching (Hangul initials + `oriel-search` layer), scoring / ordering / limits §7.3, context availability (disabled items + toast), recents `RecentCommandIds`, ↑ / ↓ / Enter / Esc / click-outside | M7.1, M7.3 |
-| M7.9 | **Optional — persistent name index + USN catch-up + Windows Search content search** (decision 5; only if the user says so after M7.4's numbers) | M7.4 |
+| M7.9 | **Persistent name index + USN catch-up + Windows Search content search** (decision 5 — the user decided to do it, 2026-12-01; order relative to M7.5–M7.8 decided with the user) | M7.4 |
 | M7.10 | **Acceptance**: `check.ps1` ×2, Dev build, paired perf vs `40a54c2` (cold start, close → exit with search running, search first results, keystroke refine, streaming UI frames / scroll, palette / overlay open, Shelf animation, memory after Esc), `m7-checklist.md` (09 ×72 + filter bar re-check + moved items), §4.3 M7 manual list, §4.4 regression baseline, dev-plan / §4.2 staging under `D:\codex\m7-plan-staging\` with a hash-checked install script for the user | all |
 
 **Test economy (user rule 2026-11-25)**: inside M7 nothing already tested is re-tested — each step verifies only what
@@ -153,8 +155,11 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
 | # | Step | Item | Measured vs budget | Planned fix |
 |---|---|---|---|---|
 | PR-M7-1 | M7.3 | Pre-existing flake `oriel-shell/tests/thumbs.rs::idle_shutdown_under_shared_app_budget` (45 ms `wait_stopped`, tracked since M5.6b) failed 3 of 4 full `thumbs` runs on a loaded desktop (passes 5/5 alone); blocks `check.ps1` | test only, unrelated to M7 | widen / restructure the shutdown-time assert or run it serially; re-check on a quiet desktop in M7.10 |
+| PR-M7-2 | M7.4 | Keystroke → results painted at 100 k entries at the 30 ms line | median ≈ 29 ms, 14/24 ≤ 30, worst 53 ms under desktop load (engine 10–14 ms; delivery + new-page paint 7–19 ms) | cheaper repaint of a fully new results page / coalesce delivery; re-measure in the M7.10 paired run |
+| PR-M7-3 | M7.4 | Working set after Esc on a ~1 M-entry search | +12–14 MB vs ≤ +10 MB (holds per 100 k) | allocator / cache retention after freeing the corpus — trim after cancel |
+| PR-M7-4 | M7.4 | Esc → restored frame one-offs | 23–24 ms in 2 of ~12 runs vs ≤ 16 ms | find the slow path (first restore after a long walk?) |
 
-**Candidates for `docs/after-main-checklist.md`** (staged in M7.10): M7.3 top-K cost at 1 M entries (15–43 ms; bounded heap over class buckets); refine for 1–2-character terms evaluates every name; M7.2 wildcard matcher ASCII byte path.
+**Candidates for `docs/after-main-checklist.md`** (staged in M7.10): M7.3 top-K cost at 1 M entries (15–43 ms; bounded heap over class buckets); refine for 1–2-character terms evaluates every name; M7.2 wildcard matcher ASCII byte path; M7.4 corpus ~205 B / entry (1 M cap ≈ 200 MB), keystroke at ~0.5 M distinct names 22–78 ms, exe +822 KiB.
 
 ## Safety
 
@@ -166,6 +171,11 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
   `--model gpt-6.1-sol --effort high` (the agents config default model is still gpt-6.2-sol); `service_tier = "fast"`
   is set in `C:\Users\whq\.codex-agents\config.toml` (backup `config.toml.backup-20261130-m71`). Every step brief
   from M7.2 on repeats this.
+- **Codex model changed (user, 2026-12-01, in the rewrite hub)**: "接下来codex用astra6.1 high" → the user picked
+  **GPT-6.2-Astra**: dispatch with `--model gpt-6.2-astra --effort high`, **no fast tier** (agents `config.toml` now
+  `model = "gpt-6.2-astra"`, `service_tier = "default"`, backed up by the rewrite hub). A running Codex round is not
+  interrupted; the next round switches. Restart the plugin's resident Codex broker only when no Codex task is running.
+  Supersedes the gpt-6.1-sol / fast rule above.
 - Temp / test files only under `D:\codex\m7-*` or `oriel-v2\build\`; `D:\project\09` and
   `D:\project\Orielfolder\测试文件夹` read-only; isolated `LOCALAPPDATA` for automated runs; never the legacy
   `action_log.json`, `ThumbCache\`, `Logs\Span_Debug_*`, nor the user's own Dev settings.
@@ -185,4 +195,4 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
       colour labels; Shelf collect and drop; command palette; complete shortcut table.
 - [ ] Regression baseline §4.4 1–10; M2–M6 behaviour unchanged — M7.10.
 - [ ] 09 ×72 recorded done / moved / n/a in `m7-checklist.md` (+ M7 matching-layer items, carried items) — M7.10.
-- [ ] Decision 5 (index) settled with the user and recorded in the dev plan via staging.
+- [ ] Decision 5 (index) settled with the user (2026-12-01: do M7.9) and recorded in the dev plan via the M7.10 staging.

@@ -1615,3 +1615,38 @@ M7 hub: M7.3 accepted on the child's notes; uncommitted, waiting for the user's 
 ### Next Steps
 
 - Commit M7.3 after approval; M7.4 search box + recursive streaming search
+
+
+## Session 50: M7.4 搜索框与递归流式搜索
+<!-- trellis-session: v=2 fp=133d701a2eee2b88 -->
+
+**Date**: 2026-12-01
+**Task**: M7.4 搜索框与递归流式搜索
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M7 hub: M7.4 (committed f854b03 by its child) accepted on the notes; Trellis/spec synced; decision 5 asked.
+
+### Main Changes
+
+- Search box as-you-type, parallel walker oriel-fs::search, per-window search owner, results view with Location column, open rules, picks/frecency
+- Spec: crate-boundaries (oriel-fs/oriel-ui -> oriel-search), windows-and-workspaces (WM_APP+70, EDIT 104, timer 35)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f854b03` | M7.4 搜索框与递归流式搜索：输入即搜索、并行遍历与每窗口搜索线程、结果视图与位置列、打开所在文件夹、上次选中优先 |
+
+### Testing
+
+- [OK] check 984 green; first results 13-50 ms; keystroke 100k ~29 ms median (PR-M7-2); held-down p99 2.9 ms; user manual check passed
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Decision 5 (index) with the user; M7.5 favorites

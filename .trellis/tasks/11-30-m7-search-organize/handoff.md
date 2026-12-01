@@ -8,7 +8,7 @@
   when both Codex accounts are out of quota. GUI smoke and perf on the normal desktop.
 - **Task & phase:** planning done — `prd.md` (budgets, 12 decisions, steps M7.1–M7.10, M7.9 optional) and
   `m7.1-brief.md` written; user said "开始 M7.1" (2026-11-30, relayed by the rewrite hub; not a commit approval); open questions settled with
-  the defaults (below). M7.1 committed `debc6d7` (code only); M7.3 committed; M7.4 started. Nothing committed.
+  the defaults (below). M7.1 committed `debc6d7` (code only); M7.4 committed `f854b03` by its child; hub Trellis / spec sync + `m7.5-brief.md` committed; decision 5 = **do M7.9** (user); waiting for the user's go (M7.5 or M7.9 next). Nothing committed.
 - **Trellis sync rule (user, 2026-11-18):** after every step update this file's Current State + Checkpoint Log,
   `task.json` (status / commit / notes), and record a journal entry with `python ./.trellis/scripts/add_session.py`
   (no auto-commit), so another agent can take over.
@@ -33,17 +33,18 @@
 | M7.1 shortcut system | **done** in child "M7.1 快捷键体系" (`local_23c83ff1-…`; Codex — agents sandbox write access fixed by the user mid-step; later rounds `gpt-6.1-sol` high fast); `m7.1-notes.md`; registry 110 ids (`command/registry.rs`), `KeyBindingsJson`, one dispatch path, help overlay (Shift+/, F1, sidebar button); check.ps1 green 941 / 0 / 7, 0 warnings; cold start 148.0 vs base 145.9 ms (Δ noise; at the line as at M6 close), WS 29.0 MB, close → exit 89–99 ms, overlay open 7.9 ms; `WM_APP + 69`; unwired ids listed in the notes; user manual check passed ("都对了"); spec `windows-and-workspaces.md` updated by the hub; **committed `debc6d7`** by the child (user "提交" there; code only) |
 | M7.2 search syntax + matcher core | **done** in child "M7.2 搜索语法与匹配核心" (`local_bd8e2663-…`; Codex `gpt-6.1-sol` high, Work); `m7.2-notes.md`; new pure crate `oriel-search` (parser, kind / size / date / ext, §1.7 matcher, one O(n·m) wildcard engine replacing the legacy two-engine split), `unicode-normalization =0.1.26`; check.ps1 green 956 / 0 / 7, 0 warnings; micro (release, 1 thread): parse 2.3 µs, 1 M names 1.5–2.1 M names/s (≈ 0.5 s full scan → M7.3 must use distinct names + bitmap + refine); 09 搜索语法 14 / 14 (item 14 replaced); no manual check (wired in M7.4); spec `crate-boundaries.md` updated by the hub; **committed by the hub** (user "提交，用 pinyin 库") |
 | M7.3 matching + ranking layer | **done** in child "M7.3 匹配与排序层" (`local_b061e8e1-…`; Codex 3 rounds, `gpt-6.1-sol` high, Work); `m7.3-notes.md`; `Corpus` (24 B rows, ~148 B / entry), `Session` (refine-on-append + watermarks for streaming), pinyin (`pinyin =0.11.0`, MIT, +490 KiB), acronyms, path keywords (`src\ main`), ranking (pick first → class → boost → length → depth → name) + top-K 10 000 / 500; keystroke 100 k **5–19 ms** (≤ 30 ✅), 1 M 54–135 ms; tests 969 pass / 1 fail = pre-existing `thumbs.rs` idle-shutdown flake (→ PR-M7-1), 0 warnings, release check ✓; **committed by the hub** (user "提交并开始 M7.4") |
-| M7.4 search box + recursive streaming search | brief `m7.4-brief.md`; child started |
+| M7.4 search box + recursive streaming search | **done + committed `f854b03` by the child** (user approved there; `local_f9d7d969-…`; Codex rounds 1–4 `gpt-6.1-sol` fast, round 5 `gpt-6.2-astra`); `m7.4-notes.md`; search box (lazy EDIT, as-you-type), walker `oriel-fs::search` (4 threads, 1 M cap), per-window owner (`WM_APP + 70`, EDIT id 104, timer 35), results view + Location column, open rules incl. root-level "打开所在文件夹" (#12), picks `SearchPicksJson`, frecency from `RecentFoldersJson`; check.ps1 green 984 / 0 / 7; first results 13–50 ms (100 k) / 25–38 (`09`) / 112–116 (`C:/Users/whq`, 912 k entries, walk 25 s, 186 MB corpus); keystroke 100 k median ≈ 29 ms, worst 53 (→ PR-M7-2); held-↓ p99 2.9 ms; exit with a walk 146–173 ms; exe +822 KiB; cold start 158.2 vs base 156.5 ms (Δ noise, both > 150 today — machine state); user manual check: round 1 found caret / tooltip / tab-alignment issues (fixed), re-check passed. Decision 5: child recommended no index now; **the user decided to do M7.9** (2026-12-01) |
 | M7.5 favorites | planned |
 | M7.6 colour labels / folder tags | planned |
 | M7.7 Shelf | planned |
 | M7.8 command palette | planned |
-| M7.9 persistent index (optional) | decided after M7.4 |
+| M7.9 persistent index | **to do** (user 2026-12-01: "持久索引要做"); brief not written yet |
 | M7.10 acceptance | planned |
 
 ### 正式版后 bug (user rule 2026-11-25; full table in `prd.md`)
 
 - PR-M7-1 (M7.3) pre-existing `thumbs.rs` idle-shutdown timing flake blocks `check.ps1` under load — test-only fix later.
+- PR-M7-2..4 (M7.4) keystroke at 100 k at the 30 ms line (worst 53); WS after Esc at ~1 M +12–14 MB; Esc restore one-offs 23–24 ms — see `prd.md`.
 
 ## Checkpoint Log (append-only)
 
@@ -68,3 +69,7 @@
 - 2026-12-01 M7 主区: M7.3 accepted on the child's notes (no re-run). check not fully green only because of the pre-existing `thumbs.rs::idle_shutdown_under_shared_app_budget` flake (unrelated crate; 969 others pass) → PR-M7-1. after-main candidates noted in prd. Journal entry added. Wrote `m7.4-brief.md`.
 - 2026-12-01 M7 主区: user cleanup request → deleted (permanent) old `build\*-target` caches and temp dirs, `D:\codex` M0–M6 smoke / manual / acc folders + logs, `D:\codex\SpanFinder-development`, `Orielfolder-development`, `thumbtest`, `Orielfolder-dev` except the drag sampler, `D:\project\Orielfolderuild\m44-target`: 717 items, D: free 246.5 → 645.4 GB. Kept `build\{oriel-target,m73-target,m1-localappdata,fs-bench,perf,cargo-home,tmp}`, `D:\codex\{m7-*,m4-tests,m0-manual-test,*-staging,backups}`, old release packages `D:\codex\OrielFolder*`.
 - 2026-12-01 M7 主区: user "提交并开始 M7.4" → M7.3 committed by the hub; starting child "M7.4 搜索框与递归流式搜索".
+- 2026-12-01 M7 主区: M7.3 committed `9f5295c` (code + Trellis). Child "M7.4 搜索框与递归流式搜索" (`local_f9d7d969-b38b-4ccc-b891-3d5b35f6ea0e`) started (fresh, same worktree, Codex gpt-6.1-sol high, Work).
+- 2026-12-01 M7 主区: user (rewrite hub) changed Codex to **GPT-6.2-Astra, effort high, no fast tier** (`--model gpt-6.2-astra --effort high`; agents config.toml updated + backed up by the rewrite hub). prd Safety + m7.4-brief updated; M7.4 child told (current round not interrupted, rework rounds switch).
+- 2026-12-01 M7 主区: M7.4 committed `f854b03` by its child (67 files; user approved there); user "都对了". Accepted on the notes (no re-run). PR-M7-2..4 added; after-main candidates extended; spec `crate-boundaries.md` (oriel-fs / oriel-ui → oriel-search) + `windows-and-workspaces.md` (`WM_APP + 70`, EDIT 104, timer 35, focus return) updated. Decision 5: child recommends no persistent index now → asked the user. Journal entry added. Wrote `m7.5-brief.md`.
+- 2026-12-01 M7 主区: user "只提交，持久索引要做" → decision 5 = do M7.9 (prd / task.json / handoff updated); committing the hub Trellis / spec files only; no child started.

@@ -83,7 +83,11 @@
   M6: `+61` preview results, `+62` preview media, `+63` Quick Look show, `+64` rotation saved, `+65` Quick Look deferred
   destroy, `+66` `WM_PDF_READY` (main window and Quick Look HWND), `+67` `WM_INK_READY` (Quick Look HWND; Quick Look
   `WM_COMMAND` ids 105–107). Panel timers 30–33; Quick Look HWND timers 1–2. M7: `+69` `WM_BINDINGS_CHANGED`
-  (posted to every live HWND of the process after `KeyBindingsJson` is saved).
+  (posted to every live HWND of the process after `KeyBindingsJson` is saved). `+70` `WM_SEARCH` (search owner -> window:
+  `WPARAM 0` take snapshot, `1` sync EDIT, `2` apply text, `3` return focus, `13 / 27 / 40 / 113` keys from the EDIT);
+  search EDIT control id 104; timer 35 = shared tooltip (`window/tooltip.rs`). Search: one owner thread per window,
+  created on the first search, signalled at exit, walker threads never joined; mouse-down outside an EDIT returns
+  native focus to the main window (search / address / filter).
   Before adding one, `grep -rn "WM_APP *+" crates` and take the next free number; note it in the owning module comment.
 - `WM_CLOSE` `wParam`: `0` ordinary close, `1` "last tab closed", `2` forced close. Use `0` unless you mean the others.
 - With `MinimizeToTray` on, `WM_CLOSE` on the last visible main window **hides** it; automation must exit through the
