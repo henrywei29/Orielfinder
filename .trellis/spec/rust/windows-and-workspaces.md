@@ -58,12 +58,32 @@
 - `named-workspaces.json`: legacy schema (`id`, `name`, `tabs`, `activeTabIndex`, `createdAt`, `lastUsedAt`), camelCase,
   indented, temp file + atomic replace. The legacy `workspaces.json` is never read or written.
 
+## Commands and shortcuts (M7.1)
+
+- Every bindable action is one entry in `crates/oriel-ui/src/command/registry.rs` (`REGISTRY`): id
+  `span.<category>.<action>` (persistence key — never rename), category, default keys, `remappable`, settings-visible
+  flag, `Command` variant; zh / en name in `strings/shortcuts.rs`. Window actions are wired in `window/host.rs`, pane
+  actions in `pane/client.rs`; panels run a command on the window thread with `window::execute_command(id)`.
+- **One dispatch path**: every global chord resolves through the per-window reverse index (`ShortcutIndex`) built
+  from `window::hub::bindings()`; no hard-coded fallback for remappable commands (unbinding really removes a key).
+  Element-scoped keys (buttons, EDIT Esc / Enter, list navigation, type-ahead, view Space) stay element-scoped; Dev
+  diagnostic chords stay outside the registry.
+- User bindings: `KeyBindingsJson` (09 §8.5 format, only differences, `[]` = unbound, overrides release claimed
+  defaults, validated against the registry). Change = `window::hub::apply_and_save(&bindings)` from a worker → posts
+  `WM_BINDINGS_CHANGED` to every window, each rebuilds its own index. While a shortcut is being recorded
+  (`set_recording_shortcut(true)`), global dispatch is off in all windows.
+- Text boxes: while an EDIT has focus, `Command::text_sensitive` commands, plain `Ctrl+A` and bare `F1` never
+  dispatch; Shift+/ types `?`. Menu / tooltip key texts show the first key of the **current** binding (omitted when
+  unbound), never string constants. A command whose feature is not built yet is registered and logs
+  `shortcut_unavailable`.
+
 ## Message and timer ids
 
 - `WM_APP + 1 … + 60` are all taken across the crates (M5 ended at `+60`: tray / startup / Dev autostart are `+56..60`).
   M6: `+61` preview results, `+62` preview media, `+63` Quick Look show, `+64` rotation saved, `+65` Quick Look deferred
   destroy, `+66` `WM_PDF_READY` (main window and Quick Look HWND), `+67` `WM_INK_READY` (Quick Look HWND; Quick Look
-  `WM_COMMAND` ids 105–107). Panel timers 30–33; Quick Look HWND timers 1–2.
+  `WM_COMMAND` ids 105–107). Panel timers 30–33; Quick Look HWND timers 1–2. M7: `+69` `WM_BINDINGS_CHANGED`
+  (posted to every live HWND of the process after `KeyBindingsJson` is saved).
   Before adding one, `grep -rn "WM_APP *+" crates` and take the next free number; note it in the owning module comment.
 - `WM_CLOSE` `wParam`: `0` ordinary close, `1` "last tab closed", `2` forced close. Use `0` unless you mean the others.
 - With `MinimizeToTray` on, `WM_CLOSE` on the last visible main window **hides** it; automation must exit through the

@@ -1517,3 +1517,36 @@ Committed verified Batches C, E, and D on rewrite/v2 per user approval; all PR-1
 ### Next Steps
 
 - 用户批准提交收尾文件；运行 install-m6final.ps1；M7
+
+
+## Session 47: M7.1 快捷键体系（命令注册表、绑定持久化、帮助浮层）
+<!-- trellis-session: v=2 fp=017d6188b72861f1 -->
+
+**Date**: 2026-11-30
+**Task**: M7.1 快捷键体系（命令注册表、绑定持久化、帮助浮层）
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M7 hub: M7.1 accepted on the child's notes; uncommitted, waiting for the user's commit approval.
+
+### Main Changes
+
+- Command registry (110 span.* ids), KeyBindingsJson merge/release rules, one global dispatch path, text-box protection, scan-code fallback, conflict/recorder pure logic, settings-toggle commands, help overlay (Shift+/, F1, sidebar button)
+- Spec windows-and-workspaces.md: Commands and shortcuts section, WM_APP+69
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] check.ps1 green 941/0/7, 0 warnings; smoke seeded bindings; cold start 148.0 vs 145.9 ms; overlay 7.9 ms; user manual check passed
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Commit M7.1 after approval; write m7.2-brief.md (search syntax + matcher core, crate oriel-search)
