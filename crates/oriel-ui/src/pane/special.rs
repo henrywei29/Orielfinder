@@ -105,6 +105,7 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::SaveWorkspace
         | Command::OpenWorkspace
         | Command::ToggleHelp
+        | Command::ToggleCommandPalette
         | Command::QuickLook
         | Command::Shelf(_)
         | Command::Setting(_)

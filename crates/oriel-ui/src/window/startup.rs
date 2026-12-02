@@ -534,6 +534,7 @@ fn run_window(
             store: shared.store.clone(),
             shortcuts: None,
             help: None,
+            palette: Default::default(),
             g,
             diag: diag.clone(),
             geometry,

@@ -101,7 +101,7 @@ pub(super) fn update_edit_layout() {
 
 pub(super) fn sync_focus(select_all: bool) {
     let snapshot = with_app(|a| {
-        if a.help.is_some() {
+        if a.help.is_some() || a.palette.is_open() {
             return None;
         }
         let edit = a.edit.as_ref()?.hwnd;
@@ -228,6 +228,10 @@ pub(super) fn execute(command: Command) {
         }
         Command::ToggleHelp => {
             help::toggle();
+            return;
+        }
+        Command::ToggleCommandPalette => {
+            palette::toggle();
             return;
         }
         Command::OpenSelectedTabs => {
@@ -377,10 +381,6 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
     if help::dismiss() {
         return true;
     }
-    if with_app(|a| hwnd == a.hwnd && a.shelf_key(chord)).unwrap_or(false) {
-        return true;
-    }
-    let from_edit = with_app(|a| hwnd != a.hwnd).unwrap_or(false);
     let lp = native.map_or(LPARAM(0), |(_, lp)| lp);
     let queue_char = |a: &mut App, suppress| {
         if let Some((msg, lp)) = native {
@@ -393,6 +393,57 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
             );
         }
     };
+    let repeat = lp.0 & (1 << 30) != 0;
+    let recording = hub::recording_shortcut();
+    let scan = ((lp.0 as u32 >> 16) & 0xff) as u8;
+    if palette::is_open() {
+        let toggle_palette = !repeat
+            && with_app(|a| {
+                (!recording && !a.strip_blocked() && !workspaces::modal_open() && !popup::is_open())
+                    .then(|| a.resolve_shortcut(chord, scan))
+                    .flatten()
+                    .is_some_and(|entry| entry.command == Command::ToggleCommandPalette)
+            })
+            .unwrap_or(false);
+        if toggle_palette {
+            with_app(|a| queue_char(a, true));
+            palette::close_and_focus_main();
+            return true;
+        }
+        let is_palette_edit = with_app(|a| a.palette.edit_hwnd() == Some(hwnd)).unwrap_or(false);
+        if is_palette_edit {
+            if chord.ctrl
+                && !chord.alt
+                && !chord.shift
+                && chord.vk == u16::from(b'A')
+                && edit::can_select_all(hwnd)
+            {
+                with_app(|a| queue_char(a, true));
+                edit::select(hwnd, 0, -1);
+                return true;
+            }
+            if native.is_none()
+                && !edit::composing(hwnd)
+                && !chord.ctrl
+                && !chord.alt
+                && matches!(chord.vk, 13 | 27 | 38 | 40)
+            {
+                palette::handle_key_code(usize::from(chord.vk));
+                return true;
+            }
+            with_app(|a| queue_char(a, false));
+            return false;
+        }
+        if !chord.ctrl && !chord.alt && matches!(chord.vk, 13 | 27 | 38 | 40) {
+            palette::handle_key_code(usize::from(chord.vk));
+        }
+        with_app(|a| queue_char(a, true));
+        return true;
+    }
+    if with_app(|a| hwnd == a.hwnd && a.shelf_key(chord)).unwrap_or(false) {
+        return true;
+    }
+    let from_edit = with_app(|a| hwnd != a.hwnd).unwrap_or(false);
     if from_edit && chord.shift_slash() {
         with_app(|a| queue_char(a, true));
         edit::insert_question_mark(hwnd);
@@ -437,13 +488,14 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
         });
         return true;
     }
-    let repeat = lp.0 & (1 << 30) != 0;
-    let recording = hub::recording_shortcut();
-    let scan = ((lp.0 as u32 >> 16) & 0xff) as u8;
     let resolved = with_app(|a| {
-        (!recording && !a.strip_blocked() && !workspaces::modal_open() && !popup::is_open())
-            .then(|| a.resolve_shortcut(chord, scan))
-            .flatten()
+        (!recording
+            && !a.palette.is_open()
+            && !a.strip_blocked()
+            && !workspaces::modal_open()
+            && !popup::is_open())
+        .then(|| a.resolve_shortcut(chord, scan))
+        .flatten()
     })
     .flatten();
     if let Some(handled) = tool::key(hwnd, chord, resolved) {
@@ -510,6 +562,7 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
                 Command::ToggleFullscreen
                     | Command::TogglePreview
                     | Command::ToggleHelp
+                    | Command::ToggleCommandPalette
                     | Command::Setting(_)
             ))
         {

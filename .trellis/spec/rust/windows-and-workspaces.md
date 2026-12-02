@@ -96,7 +96,10 @@
   `+73` `WM_SHELF_CHANGED` (`0x8049`) + `+74` `WM_READY` (`0x804A`), timers `36..=39` (`window/shelf.rs`: per-window
   Shelf state; only `hub::is_session_owner` loads `ShelfItemsJson` after first frame and saves it on real close /
   tray hide; `ShelfEnabled`, `ShelfSaveEnabled`, `ShelfAutoCollapse`, `AnimationsEnabled` broadcast across windows;
-  immediate 0 ms leave collapse when `ShelfAutoCollapse` is true; Dev hooks `shelf:*`).
+  immediate 0 ms leave collapse when `ShelfAutoCollapse` is true; Dev hooks `shelf:*`). `+75` `WM_PALETTE`
+  (`window/palette.rs`: modal command palette `Ctrl+K`, lazy borderless EDIT id `108` created/focused via async
+  `WM_PALETTE` after `painted()`, `RecentCommandIds` in `WINDOW_PREFS_SKIP`/`save_skip`, no new timer; Dev hooks
+  `palette:*`).
   Before adding one, `grep -rn "WM_APP *+" crates` and take the next free number; note it in the owning module comment.
 - `WM_CLOSE` `wParam`: `0` ordinary close, `1` "last tab closed", `2` forced close. Use `0` unless you mean the others.
 - With `MinimizeToTray` on, `WM_CLOSE` on the last visible main window **hides** it; automation must exit through the

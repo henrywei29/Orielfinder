@@ -1794,3 +1794,39 @@ Per user manual feedback on M7.7, revived child M7.7 (ea06271d) to fix Animation
 ### Next Steps
 
 - User re-checks D:\codex\m7-manual77\demo.cmd, authorizes commit (M7.6 + M7.7), and decides M7.8 or M7.9 next
+
+
+## Session 55: [Antigravity] M7.8 命令面板 (Ctrl+K)
+<!-- trellis-session: v=2 fp=cc1fe6a16334b1d8 -->
+
+**Date**: 2026-12-02
+**Task**: [Antigravity] M7.8 命令面板 (Ctrl+K)
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Committed M7.6 + M7.7 (21344e6, 69 files) per user approval; drafted m7.8-brief.md and dispatched child M7.8 (32ac2791). Codex invoke-codex.ps1 failed exit 1 ('Your workspace is out of credits' on work), so child implemented Deliverables 1-6 directly under fallback rule across 22 files; verified check.ps1 green (0 warnings), build-dev OK, desktop smoke (01..11.png, <=16 ms budgets), and created m7.8-notes.md + D:\codex\m7-manual78. Hub accepted and synced specs/Trellis.
+
+### Main Changes
+
+- oriel-core/settings.rs: KEY_RECENT_COMMAND_IDS (RecentCommandIds), decode/record/push/save (max 8, dedup)
+- oriel-ui: command/palette.rs (dynamic catalog, Hangul initials + oriel-search pinyin/acronym/tolerant + #21 scoring, 60/80 caps, §7.3 availability), strings/palette.rs (#21 zh/en), window/palette.rs (WM_APP+75, EDIT 108, #40000000 modal overlay, 560 DIP card, focus return, palette:* hooks)
+- oriel-ui integration: command/registry.rs, help.rs, host.rs, session.rs (WINDOW_PREFS_SKIP), shortcuts.rs, window.rs, render.rs, edit.rs
+- Trellis/spec: windows-and-workspaces.md, m7.8-brief.md, m7.8-notes.md, handoff.md, task.json
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] tools/check.ps1 green (0 warnings; oriel-core 38, oriel-ui lib 348/0/2); build-dev.ps1 OK (5,289,984 B)
+- [OK] Desktop smoke (D:\codex\m7-smoke78, 01..11.png): 0 palette_* before first_frame, palette_open 4.087-7.777 ms (<=16), palette_query 3.201-7.646 ms (<=16), close_requested->shutdown_done 161.77 ms (<=200)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User checks D:\codex\m7-manual78\demo.cmd, authorizes M7.8 commit, and proceeds to M7.9 persistent index

@@ -44,7 +44,16 @@ impl App {
         let name = entry.display_name(self.win.active().model.strings);
         let value = self
             .store
-            .edit_shortcut_preference(|settings| action.apply(settings));
+            .edit_shortcut_preference(|settings| match action {
+                SettingAction::Toggle(key, default)
+                    if matches!(key, "showHiddenFiles" | "showFileExtensions") =>
+                {
+                    let next = !self.settings.bool_value(key).unwrap_or(default);
+                    settings.set_bool(key, next);
+                    Some(next)
+                }
+                _ => action.apply(settings),
+            });
         match action {
             SettingAction::Toggle("ShelfEnabled" | "ShelfSaveEnabled", _) => {} // Applied by the broadcast on every window.
             SettingAction::Toggle(key, _) => self.settings.set_bool(key, value == Some(true)),

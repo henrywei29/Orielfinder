@@ -1,6 +1,6 @@
 //! Session capture, shared merge-save, and Dev inspection hooks.
 use super::*;
-use oriel_core::settings::{SettingsStore, KEY_SHELF_ITEMS_JSON};
+use oriel_core::settings::{SettingsStore, KEY_RECENT_COMMAND_IDS, KEY_SHELF_ITEMS_JSON};
 use oriel_core::{
     session::{Session, ACTIVE, TABS},
     settings::{Placement, RECENT_FOLDERS},
@@ -87,15 +87,16 @@ pub(super) const WINDOW_PREFS_SKIP: &[&str] = &[
     ACTIVE,
     RECENT_FOLDERS,
     KEY_SHELF_ITEMS_JSON,
+    KEY_RECENT_COMMAND_IDS,
 ];
 
 fn save_skip(owner: bool, placement: bool) -> &'static [&'static str] {
     if !owner {
         WINDOW_PREFS_SKIP
     } else if !placement {
-        &["placement", RECENT_FOLDERS]
+        &["placement", RECENT_FOLDERS, KEY_RECENT_COMMAND_IDS]
     } else {
-        &[RECENT_FOLDERS]
+        &[RECENT_FOLDERS, KEY_RECENT_COMMAND_IDS]
     }
 }
 

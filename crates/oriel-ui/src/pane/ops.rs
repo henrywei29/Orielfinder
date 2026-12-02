@@ -1130,6 +1130,7 @@ impl Pane<'_> {
                 | "tags"
                 | "fav"
                 | "search"
+                | "palette"
                 | "bar"
                 | "preview"
                 | "pdf"

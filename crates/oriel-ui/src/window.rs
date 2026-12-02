@@ -41,6 +41,7 @@ mod jump_list_tests;
 #[cfg(test)]
 mod marquee_tests;
 mod multi;
+mod palette;
 mod path_display;
 pub(crate) mod platform;
 mod popup;
@@ -159,6 +160,7 @@ struct App {
     ui: Demo,
     shortcuts: Option<(Arc<crate::command::Bindings>, crate::command::ShortcutIndex)>,
     help: Option<Box<help::Overlay>>,
+    palette: palette::State,
     /// Services, pane arena and tabs (M5.1).
     win: WindowState,
     tabs: tabs::Controller,
@@ -580,6 +582,11 @@ unsafe extern "system" fn dispatch_window_message(
         }
         _ => {}
     }
+    if !tool::TOOL_THREAD.get() {
+        if let Some(result) = palette::pointer(hwnd, msg, wp, lp) {
+            return result;
+        }
+    }
     // A native EDIT does not lose focus when a painted control is clicked.
     // Run before sidebar/tab/preview interceptors, outside any APP borrow.
     if host::mouse_down(msg)
@@ -889,12 +896,15 @@ unsafe extern "system" fn dispatch_window_message(
         }
         filter::WM_FILTER_SYNC => return filter::sync(),
         search::WM_SEARCH => return search::message(wp),
+        palette::WM_PALETTE => return palette::message(wp),
         WM_CTLCOLOREDIT => {
-            if let Some(brush) = search::edit_brush(wp, lp) {
+            if let Some(brush) = search::edit_brush(wp, lp).or_else(|| palette::edit_brush(wp, lp))
+            {
                 return brush;
             }
         }
         WM_COMMAND if search::is_change(wp) => return search::changed_text(),
+        WM_COMMAND if palette::is_change(wp) => return palette::changed_text(),
         WM_TIMER if wp.0 == search::TIMER_TOOLTIP => {
             search::tooltip();
             return LRESULT(0);
@@ -965,6 +975,7 @@ unsafe extern "system" fn dispatch_window_message(
             command_bar::run_pending_test(hwnd);
             search::run_pending_test();
             multi::run_pending_test(hwnd);
+            palette::run_pending_test(hwnd);
             return LRESULT(0);
         }
         #[cfg(not(feature = "release"))]
@@ -1058,7 +1069,9 @@ unsafe extern "system" fn dispatch_window_message(
             return client::mouse_move(hwnd, lp);
         }
         WM_MOUSELEAVE => return client::mouse_leave(),
-        WM_SETCURSOR if client::miller_cursor(hwnd, lp) => return LRESULT(1),
+        WM_SETCURSOR if !palette::is_open() && client::miller_cursor(hwnd, lp) => {
+            return LRESULT(1);
+        }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             if search::pointer(WM_LBUTTONDOWN, lp) {
                 return LRESULT(0);
@@ -1079,6 +1092,7 @@ unsafe extern "system" fn dispatch_window_message(
         }
         WM_CHAR if tool::TOOL_THREAD.get() => return LRESULT(0),
         WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
+        WM_CHAR if palette::is_open() => return LRESULT(0),
         WM_CHAR
             if with_app(|a| a.with_pane(|p, ctx| p.list_character(ctx, wp.0))).unwrap_or(false) =>
         {

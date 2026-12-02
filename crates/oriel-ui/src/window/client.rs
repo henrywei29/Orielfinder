@@ -334,7 +334,7 @@ pub(super) fn content_focused() -> bool {
     with_app(|a| a.ui.input.focused == Some(a.ui.content)).unwrap_or(false)
 }
 pub(super) fn edit_blur() -> LRESULT {
-    if with_app(|a| a.help.is_some()).unwrap_or(false) {
+    if with_app(|a| a.help.is_some() || a.palette.is_open()).unwrap_or(false) {
         return LRESULT(0);
     }
     let session = with_app(|a| Some((a.edit.as_ref()?.hwnd, a.edit_owner?))).flatten();

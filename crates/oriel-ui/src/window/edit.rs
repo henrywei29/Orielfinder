@@ -57,14 +57,54 @@ impl EditHost {
         proc: SubclassProc,
         appearance: (WINDOW_STYLE, f32),
     ) -> Result<Self> {
+        Self::create_with_border(parent, rect, dpi, text, id, proc, appearance, true)
+    }
+
+    pub fn create_borderless(
+        parent: HWND,
+        rect: Rect,
+        dpi: u32,
+        text: &[u16],
+        id: usize,
+        proc: SubclassProc,
+        font_dip: f32,
+    ) -> Result<Self> {
+        Self::create_with_border(
+            parent,
+            rect,
+            dpi,
+            text,
+            id,
+            proc,
+            (WINDOW_STYLE(ES_AUTOHSCROLL as u32), font_dip),
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_with_border(
+        parent: HWND,
+        rect: Rect,
+        dpi: u32,
+        text: &[u16],
+        id: usize,
+        proc: SubclassProc,
+        appearance: (WINDOW_STYLE, f32),
+        border: bool,
+    ) -> Result<Self> {
         let (style, font_dip) = appearance;
+        let base_style = if border {
+            WS_CHILD | WS_BORDER | style
+        } else {
+            WS_CHILD | style
+        };
         // SAFETY: UI-owned parent; text is NUL-terminated for this synchronous call.
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 w!("EDIT"),
                 PCWSTR(text.as_ptr()),
-                WS_CHILD | WS_BORDER | style,
+                base_style,
                 rect.left,
                 rect.top,
                 (rect.right - rect.left).max(0),
@@ -160,6 +200,20 @@ impl Drop for EditHost {
         }
     }
 }
+pub(super) fn set_cue_banner(hwnd: HWND, text: &str) {
+    const EM_SETCUEBANNER: u32 = 0x1501;
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: UI-owned EDIT; EM_SETCUEBANNER copies the string synchronously.
+    unsafe {
+        let _ = SendMessageW(
+            hwnd,
+            EM_SETCUEBANNER,
+            WPARAM(1),
+            LPARAM(wide.as_ptr() as isize),
+        );
+    }
+}
+
 pub(super) fn insert_question_mark(hwnd: HWND) {
     // SAFETY: the focused EDIT is owned by this UI thread and no App borrow is held.
     unsafe {

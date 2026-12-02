@@ -311,7 +311,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.commandPalette.open",
         CommandPalette,
-        Command::Unavailable,
+        Command::ToggleCommandPalette,
         &[PALETTE_DEFAULT_KEY]
     ),
     entry!("span.view.menu", View, Command::ViewMenu, &["Alt+Down"]),

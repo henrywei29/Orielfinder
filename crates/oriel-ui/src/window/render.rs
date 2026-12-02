@@ -126,6 +126,7 @@ impl App {
             self.prepare_split();
             self.prepare_preview();
             self.prepare_shelf();
+            self.prepare_palette();
             self.prepare_help();
         }
         let prepare_cpu = frame_started.elapsed();
@@ -223,6 +224,7 @@ impl App {
                 if sidebar_tooltip {
                     sidebar.draw_tooltip(frame, client);
                 }
+                self.palette.draw(frame, client);
                 if let Some(help) = &self.help {
                     help.draw(frame, client);
                 }
@@ -255,6 +257,7 @@ impl App {
                         &[("ms", &ms.to_string())],
                     );
                 }
+                self.palette.painted(&self.diag, self.hwnd);
                 if let Some(help) = &mut self.help {
                     help.painted(&self.diag);
                 }

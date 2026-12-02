@@ -5,6 +5,7 @@ mod menu;
 mod ocr;
 mod office;
 mod ops;
+mod palette;
 mod preview;
 mod search;
 pub(crate) mod shelf;

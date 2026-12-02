@@ -850,6 +850,8 @@ impl App {
                     hub::test_log_window(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("search:") {
                     self.search.pending_test = Some(step.to_owned());
+                } else if let Some(step) = step.strip_prefix("palette:") {
+                    self.palette.pending_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("bar:") {
                     self.command_bar.pending_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("preview:") {

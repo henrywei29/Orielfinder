@@ -17,7 +17,7 @@ const KEY_LIST: usize = 13;
 
 /// WM_FILTER_SYNC: create / move / show / hide the EDIT to match the pane.
 pub(super) fn sync() -> LRESULT {
-    if with_app(|a| a.help.is_some()).unwrap_or(false) {
+    if with_app(|a| a.help.is_some() || a.palette.is_open()).unwrap_or(false) {
         return LRESULT(0);
     }
     let snapshot = with_app(|a| {

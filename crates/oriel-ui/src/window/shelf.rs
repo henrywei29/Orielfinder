@@ -112,6 +112,9 @@ pub(super) struct ShelfState {
     frame_pending: bool,
 }
 impl ShelfState {
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
     pub(super) fn painted(&mut self, diag: &SharedDiagnostics, cpu: Duration) {
         if std::mem::take(&mut self.frame_pending) {
             let ms = cpu.as_secs_f64() * 1000.;

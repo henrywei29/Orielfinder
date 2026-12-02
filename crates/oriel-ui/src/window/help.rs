@@ -140,6 +140,7 @@ const GROUPS: [Group; 5] = [
                 "快捷键帮助",
                 "Keyboard shortcuts",
             ),
+            Cmd("span.commandPalette.open"),
         ],
     },
 ];
@@ -365,7 +366,7 @@ pub(super) fn toggle() {
 
 impl App {
     pub(super) fn open_help(&mut self) {
-        if self.help.is_some() || self.strip_blocked() {
+        if self.help.is_some() || self.palette.is_open() || self.strip_blocked() {
             return;
         }
         // SAFETY: only queries visibility and focus on this UI thread.

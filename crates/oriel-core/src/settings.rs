@@ -222,6 +222,36 @@ pub const KEY_SHELF_ITEMS_JSON: &str = "ShelfItemsJson";
 pub const KEY_ANIMATIONS_ENABLED: &str = "AnimationsEnabled";
 pub const KEY_ANIMATIONS_ENABLED_LEGACY: &str = "animationsEnabled";
 pub const KEY_BINDINGS_JSON: &str = "KeyBindingsJson";
+pub const KEY_RECENT_COMMAND_IDS: &str = "RecentCommandIds";
+pub const MAX_RECENT_COMMAND_IDS: usize = 8;
+
+/// Decodes `|`-delimited command IDs in MRU-first order, skipping empties,
+/// deduplicating while preserving first occurrence, and capping at 8 entries.
+pub fn decode_recent_command_ids(raw: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(MAX_RECENT_COMMAND_IDS);
+    for id in raw.split('|').map(str::trim).filter(|s| !s.is_empty()) {
+        if !out.iter().any(|existing| existing == id) {
+            out.push(id.to_owned());
+            if out.len() == MAX_RECENT_COMMAND_IDS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Inserts `id` at the front of the `|`-delimited MRU list, deduplicates, and caps at 8.
+pub fn record_recent_command_id(raw: &str, id: &str) -> String {
+    let id = id.trim();
+    if id.is_empty() {
+        return decode_recent_command_ids(raw).join("|");
+    }
+    let mut entries = decode_recent_command_ids(raw);
+    entries.retain(|existing| existing != id);
+    entries.insert(0, id.to_owned());
+    entries.truncate(MAX_RECENT_COMMAND_IDS);
+    entries.join("|")
+}
 
 pub mod key_bindings_json {
     use serde_json::Value;
@@ -488,6 +518,40 @@ impl SettingsStore {
         next.save(&self.path)?;
         *shared = next;
         Ok(())
+    }
+
+    /// Reads the current MRU command IDs from the shared in-memory store (zero disk I/O).
+    pub fn recent_command_ids(&self) -> Vec<String> {
+        let shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        decode_recent_command_ids(
+            shared
+                .string_value(KEY_RECENT_COMMAND_IDS)
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Updates the shared in-memory `RecentCommandIds` under lock without disk I/O.
+    /// Returns the encoded string when persistence is allowed.
+    pub fn push_recent_command_id(&self, id: &str) -> Option<String> {
+        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let current = shared
+            .string_value(KEY_RECENT_COMMAND_IDS)
+            .unwrap_or_default();
+        let next = record_recent_command_id(current, id);
+        shared.set_string(KEY_RECENT_COMMAND_IDS, &next);
+        shared.can_save().then_some(next)
+    }
+
+    /// Worker-only persistence for `RecentCommandIds`; saves the latest shared state atomically.
+    pub fn save_recent_command_ids(&self) -> io::Result<()> {
+        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !shared.can_save() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "settings save disabled after failed load",
+            ));
+        }
+        shared.save(&self.path)
     }
     /// Refresh selected values and their merge base before capturing new
     /// values for keys whose ownership can change between windows.
@@ -918,5 +982,67 @@ mod placement_key_tests {
 
         settings.set_bool(KEY_SHELF_AUTO_COLLAPSE, false);
         assert!(!settings.shelf_auto_collapse());
+    }
+}
+
+#[cfg(test)]
+mod recent_command_ids_tests {
+    use super::*;
+
+    #[test]
+    fn decode_and_record_dedup_and_cap_at_eight() {
+        assert!(decode_recent_command_ids("").is_empty());
+        assert_eq!(
+            decode_recent_command_ids("|a||b|a|c|d|e|f|g|h|i|"),
+            vec!["a", "b", "c", "d", "e", "f", "g", "h"]
+        );
+
+        let mut raw = String::new();
+        for i in 1..=10 {
+            raw = record_recent_command_id(&raw, &format!("cmd.{i}"));
+        }
+        assert_eq!(
+            decode_recent_command_ids(&raw),
+            vec!["cmd.10", "cmd.9", "cmd.8", "cmd.7", "cmd.6", "cmd.5", "cmd.4", "cmd.3"]
+        );
+
+        raw = record_recent_command_id(&raw, "cmd.6");
+        assert_eq!(
+            decode_recent_command_ids(&raw),
+            vec!["cmd.6", "cmd.10", "cmd.9", "cmd.8", "cmd.7", "cmd.5", "cmd.4", "cmd.3"]
+        );
+    }
+
+    #[test]
+    fn recent_command_store_saves_without_losing_unrelated_keys() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/m78/recent-tests")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("settings.json");
+        let mut settings = Settings::default();
+        settings.set_string("unrelated", "keep");
+        let store = SettingsStore::new(&settings, file.clone());
+        let other = store.clone();
+
+        assert!(store.push_recent_command_id("span.edit.copy").is_some());
+        assert!(other.push_recent_command_id("span.view.details").is_some());
+        store.save_recent_command_ids().unwrap();
+
+        let (loaded, warning) = Settings::load(&file).unwrap();
+        assert!(warning.is_none());
+        assert_eq!(loaded.string_value("unrelated"), Some("keep"));
+        assert_eq!(
+            decode_recent_command_ids(loaded.string_value(KEY_RECENT_COMMAND_IDS).unwrap()),
+            vec!["span.view.details", "span.edit.copy"]
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

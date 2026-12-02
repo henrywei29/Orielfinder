@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 mod bindings;
 mod chord;
+pub mod palette;
 mod recorder;
 mod registry;
 #[cfg(test)]
@@ -11,6 +12,10 @@ mod tests;
 
 pub use bindings::{protected_in_edit, Bindings, ShortcutIndex};
 pub use chord::KeyChord;
+pub use palette::{
+    build_catalog, filter_catalog, is_chosung_query, score_text, to_chosung, to_chosung_string,
+    ItemKind, OpenTab, PaletteContext, PaletteItem, ScoredItem,
+};
 pub use recorder::{check_conflict, BindingEditor, Conflict, RecordOutcome, Recorder};
 pub use registry::{entry, Category, CommandEntry, PALETTE_DEFAULT_KEY, REGISTRY};
 
@@ -112,6 +117,7 @@ pub enum Command {
     SaveWorkspace,
     OpenWorkspace,
     ToggleHelp,
+    ToggleCommandPalette,
     QuickLook,
     Setting(SettingAction),
     Unavailable,
