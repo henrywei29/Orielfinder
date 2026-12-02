@@ -86,6 +86,7 @@ pub struct Watcher {
     control: Arc<Event>,
     thread: Option<JoinHandle<()>>,
     origin: Instant,
+    subtree: bool,
 }
 impl Watcher {
     /// Starts without disk I/O on the caller. Open failures are delivered through
@@ -93,6 +94,13 @@ impl Watcher {
     pub fn start(
         path: PathBuf,
         callback: impl Fn(WatchEvent) + Send + 'static,
+    ) -> io::Result<Self> {
+        Self::start_with_scope(path, callback, false)
+    }
+    pub(crate) fn start_with_scope(
+        path: PathBuf,
+        callback: impl Fn(WatchEvent) + Send + 'static,
+        subtree: bool,
     ) -> io::Result<Self> {
         if !is_local_drive_path(&path) {
             return Err(io::Error::new(
@@ -106,12 +114,13 @@ impl Watcher {
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("fs-watcher".into())
-            .spawn(move || run(path, callback, wake, rx, origin))?;
+            .spawn(move || run(path, callback, wake, rx, origin, subtree))?;
         Ok(Self {
             tx,
             control,
             thread: Some(thread),
             origin,
+            subtree,
         })
     }
     pub fn explicit_refresh(&self) -> io::Result<()> {
@@ -130,6 +139,9 @@ impl Watcher {
         // Disconnection means the thread already exited; still join it.
         let _ = self.tx.send(Command::Stop);
         let signal = self.control.signal();
+        if self.subtree {
+            return signal;
+        }
         let joined = thread
             .join()
             .map_err(|_| io::Error::other("watcher thread panicked"));
@@ -198,17 +210,24 @@ impl PendingRead {
             pending: false,
         })
     }
-    fn arm(&mut self) -> Result<(), FsError> {
+    fn arm(&mut self, subtree: bool) -> Result<(), FsError> {
         self.event.reset()?;
-        // SAFETY: uniquely borrowed DWORD-aligned boxed 64 KB buffer and OVERLAPPED
-        // remain allocated until completion (including cancellation in Drop). No subtree.
+        // SAFETY: the aligned buffer and OVERLAPPED remain uniquely owned until completion or drained cancellation.
         unsafe {
             ReadDirectoryChangesW(
                 self.directory.0,
                 self.buffer.as_mut_ptr().cast(),
                 65536,
-                false,
-                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+                subtree,
+                if subtree {
+                    FILE_NOTIFY_CHANGE_FILE_NAME
+                        | FILE_NOTIFY_CHANGE_DIR_NAME
+                        | windows::Win32::Storage::FileSystem::FILE_NOTIFY_CHANGE_LAST_WRITE
+                        | windows::Win32::Storage::FileSystem::FILE_NOTIFY_CHANGE_ATTRIBUTES
+                        | windows::Win32::Storage::FileSystem::FILE_NOTIFY_CHANGE_SIZE
+                } else {
+                    FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME
+                },
                 None,
                 Some(&mut *self.overlapped),
                 None,
@@ -317,6 +336,7 @@ fn run(
     control: Arc<Event>,
     rx: mpsc::Receiver<Command>,
     origin: Instant,
+    subtree: bool,
 ) {
     let mut policy = WatchPolicy::default();
     let mut read: Option<PendingRead> = None;
@@ -345,7 +365,7 @@ fn run(
         let now = millis(origin);
         if read.is_none() && now >= retry_at {
             let opened = PendingRead::open(&path).and_then(|mut r| {
-                r.arm()?;
+                r.arm(subtree)?;
                 Ok(r)
             });
             match opened {
@@ -412,7 +432,7 @@ fn run(
             let result = active.complete();
             // Rearm before dispatching callbacks so no filesystem mutations are missed.
             let now = millis(origin);
-            match result.and_then(|result| active.arm().map(|_| result)) {
+            match result.and_then(|result| active.arm(subtree).map(|_| result)) {
                 Ok(Some(batch)) if !policy.is_suppressed(now) => {
                     if changes.len() + batch.len() > 65536 {
                         changes.clear();

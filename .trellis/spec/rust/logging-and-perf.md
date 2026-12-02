@@ -131,3 +131,9 @@ test-economy rule). Rules from now on:
 `pdf_page_change`, `pdf_host {spawn_ms, ready_ms, pid}`, `office_progress {pane, step}`, `office_ready {pane, ms, warm,
 app, copy_ms, check_ms, convert_ms}`, `office_failed {reason}`, `office_card_painted`, `ui_slow_msg` (> 8 ms),
 `ui_office_msg`, `ocr_done {surface, page, ms, recognize_ms, words}`, `ocr_failed`, `ink_*`, `hold_bench`.
+
+## M7.9 perf events (Dev, `--out`)
+
+`index_load {ms, entries, dirs, distinct, bytes, status}`, `index_usn {ms, volume, records, dirty_dirs, fallback}`,
+`index_scan {ms, entries, dirs, threads, hdd_gated}`, `index_save {ms, entries, bytes}`, `index_query {ms, entries, source}`,
+`content_search {ms, hits, backend}`.

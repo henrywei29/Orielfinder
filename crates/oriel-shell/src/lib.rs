@@ -16,6 +16,7 @@ mod media;
 mod native;
 pub mod ocr;
 pub mod quick_access;
+pub mod wsearch;
 pub use media::MediaProperties;
 pub mod office;
 pub mod pdf;

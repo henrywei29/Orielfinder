@@ -1129,6 +1129,7 @@ impl Pane<'_> {
                 | "shelf"
                 | "tags"
                 | "fav"
+                | "index"
                 | "search"
                 | "palette"
                 | "bar"

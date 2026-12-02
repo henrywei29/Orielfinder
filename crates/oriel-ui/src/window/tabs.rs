@@ -848,6 +848,8 @@ impl App {
                     jump_list::test_step(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("logwin:") {
                     hub::test_log_window(step, &self.diag);
+                } else if let Some(step) = step.strip_prefix("index:") {
+                    index::test(step);
                 } else if let Some(step) = step.strip_prefix("search:") {
                     self.search.pending_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("palette:") {

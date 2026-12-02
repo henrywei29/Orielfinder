@@ -35,6 +35,7 @@ mod help;
 mod hold_bench;
 mod host;
 pub mod hub;
+mod index;
 mod jump_list;
 #[cfg(test)]
 mod jump_list_tests;
@@ -815,6 +816,7 @@ unsafe extern "system" fn dispatch_window_message(
             if with_app(|a| a.tool.is_some()).unwrap_or(false) {
                 return LRESULT(0);
             }
+            with_app(|a| index::start(a));
             create_edit();
             hub::preload_bindings();
             // After the first frame: another program's clipboard write clears our

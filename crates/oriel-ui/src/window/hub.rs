@@ -583,6 +583,7 @@ pub(crate) fn closed(no: WindowNo) {
             (close, successor)
         };
         if lock(&h.reg).main_count() == 0 {
+            super::index::stop();
             super::favorites::stop();
             super::tags::stop();
         }

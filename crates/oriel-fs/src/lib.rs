@@ -8,6 +8,7 @@ mod entry;
 mod enumerate;
 mod error;
 mod folder_size;
+pub mod index;
 mod loader;
 mod path;
 pub mod search;

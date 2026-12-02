@@ -294,6 +294,9 @@ impl Session {
             } else {
                 None
             };
+            if query.content_filter().is_some() && row.flags().is_dir() {
+                continue;
+            }
             if !query.matches_row_metadata(row.flags().is_dir(), row.size, modified) {
                 continue;
             }

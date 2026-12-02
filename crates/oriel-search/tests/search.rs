@@ -45,6 +45,33 @@ fn empty_and_each_individual_filter() {
 }
 
 #[test]
+fn content_filters_preserve_literal_tokens() {
+    for text in [
+        r#"content:"multi word""#,
+        "content:'multi word'",
+        r#""content:multi word""#,
+    ] {
+        let q = SearchQuery::parse(text, now());
+        assert_eq!(q.content_filter(), Some("multi word"));
+        assert_eq!(q.name_filter(), None);
+        assert!(!q.is_empty());
+    }
+    for text in ["content:", r#"content:"""#, r#"content:"   ""#] {
+        let q = SearchQuery::parse(text, now());
+        assert_eq!(q.content_filter(), None);
+        assert_eq!(q.name_filter(), Some(text));
+    }
+    assert_eq!(
+        SearchQuery::parse("content:foo", now()).content_filter(),
+        Some("foo")
+    );
+    assert_eq!(
+        SearchQuery::parse("content:a CONTENT:b", now()).content_filter(),
+        Some("b")
+    );
+}
+
+#[test]
 fn tokenizer_and_name_groups() {
     for (input, expected) in [
         ("hello", "hello"),

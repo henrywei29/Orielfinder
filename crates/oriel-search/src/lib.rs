@@ -47,6 +47,7 @@ pub struct SearchQuery {
     date: Option<(CompareOp, LocalDateTime)>,
     extensions: Option<Vec<String>>,
     path_terms: Vec<String>,
+    content: Option<String>,
 }
 
 impl SearchQuery {
@@ -55,10 +56,22 @@ impl SearchQuery {
     pub fn parse(text: &str, now: LocalDateTime) -> Self {
         let mut query = Self::default();
         let mut terms = Vec::new();
-        for (token, quoted) in tokenize_groups(text) {
+        for (token, quoted) in tokenize_groups(text, true) {
             let recognized = if let Some((prefix, value)) = token.split_once(':') {
                 let value = value.trim();
-                if prefix.eq_ignore_ascii_case("kind") {
+                if prefix.eq_ignore_ascii_case("content") {
+                    let term = value
+                        .strip_prefix(['"', '\''])
+                        .and_then(|rest| rest.strip_suffix(value.chars().next()?))
+                        .unwrap_or(value)
+                        .trim();
+                    if term.is_empty() {
+                        false
+                    } else {
+                        query.content = Some(term.to_owned());
+                        true
+                    }
+                } else if prefix.eq_ignore_ascii_case("kind") {
                     FileKind::parse(value)
                         .map(|v| query.kind = Some(v))
                         .is_some()
@@ -121,11 +134,16 @@ impl SearchQuery {
     /// Whether no effective name or metadata filters are present.
     pub fn is_empty(&self) -> bool {
         self.name.as_ref().is_none_or(|s| s.is_empty())
+            && self.content.is_none()
             && self.kind.is_none()
             && self.size.is_none()
             && self.date.is_none()
             && self.extensions.is_none()
             && self.path_terms.is_empty()
+    }
+
+    pub fn content_filter(&self) -> Option<&str> {
+        self.content.as_deref()
     }
 
     /// Name tokens joined by a single space, before normalization.
@@ -253,13 +271,13 @@ impl SearchQuery {
 /// Only the same quote closes a group; escapes are not interpreted. An unclosed
 /// group extends to the end. Quotes within an unquoted token remain literal.
 pub fn tokenize(text: &str) -> Vec<&str> {
-    tokenize_groups(text)
+    tokenize_groups(text, false)
         .into_iter()
         .map(|(token, _)| token)
         .collect()
 }
 
-fn tokenize_groups(text: &str) -> Vec<(&str, bool)> {
+fn tokenize_groups(text: &str, content_quotes: bool) -> Vec<(&str, bool)> {
     let mut rest = text;
     let mut tokens = Vec::new();
     loop {
@@ -276,7 +294,15 @@ fn tokenize_groups(text: &str) -> Vec<(&str, bool)> {
                 rest = &rest[1..];
             }
         } else {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let quote = rest
+                .get(..8)
+                .filter(|p| content_quotes && p.eq_ignore_ascii_case("content:"))
+                .and_then(|_| rest[8..].chars().next())
+                .filter(|q| matches!(q, '"' | '\''));
+            let end = match quote {
+                Some(q) => rest[9..].find(q).map_or(rest.len(), |i| i + 10),
+                None => rest.find(char::is_whitespace).unwrap_or(rest.len()),
+            };
             tokens.push((&rest[..end], false));
             rest = &rest[end..];
         }

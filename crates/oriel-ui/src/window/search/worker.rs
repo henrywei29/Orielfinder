@@ -3,7 +3,7 @@
 use crate::{pane::model::SearchRows, window::platform, workspace::PaneId};
 use oriel_core::settings::{decode_search_picks, SettingsStore, SEARCH_PICKS_JSON};
 use oriel_fs::{
-    search::{Walk, WalkCompletion, WalkEvent, CORPUS_CAP},
+    search::{Walk, WalkCompletion, WalkEntry, WalkEvent, CORPUS_CAP},
     CancellationToken, Entry, FolderListing,
 };
 use oriel_search::{
@@ -41,6 +41,7 @@ pub(crate) struct Request {
     pub cancel: CancellationToken,
 }
 pub(crate) struct Snapshot {
+    pub source: &'static str,
     pub pane: PaneId,
     pub generation: u64,
     pub text: String,
@@ -214,7 +215,9 @@ impl Drop for Owner {
 }
 struct Search {
     request: Request,
-    walk: Walk,
+    input: Input,
+    row_identity: u64,
+    content: Option<String>,
     corpus: Corpus,
     session: Session,
     ids: Vec<Option<EntryId>>,
@@ -232,6 +235,184 @@ struct Search {
     dirty: bool,
     error: Option<String>,
     rows: Option<Arc<SearchRows>>,
+}
+enum Input {
+    Index {
+        snapshot: Arc<oriel_fs::index::IndexSnapshot>,
+        cursor: oriel_fs::index::Subtree,
+        count: usize,
+        finished: bool,
+    },
+    Walk(Walk),
+    Ready {
+        source: &'static str,
+        events: VecDeque<WalkEvent>,
+    },
+}
+impl Input {
+    fn source(&self) -> &'static str {
+        match self {
+            Self::Walk(_) => "walk",
+            Self::Index { .. } => "index",
+            Self::Ready { source, .. } => source,
+        }
+    }
+    fn next(&mut self) -> Result<WalkEvent, mpsc::TryRecvError> {
+        match self {
+            Self::Walk(w) => w.events.try_recv(),
+            Self::Index {
+                snapshot,
+                cursor,
+                count,
+                finished,
+            } => {
+                if *finished {
+                    return Err(mpsc::TryRecvError::Empty);
+                }
+                if let Some(mut rows) = cursor.next_batch(snapshot) {
+                    if *count + rows.len() > CORPUS_CAP {
+                        rows.truncate(CORPUS_CAP - *count);
+                        *count = CORPUS_CAP + 1;
+                    } else {
+                        *count += rows.len();
+                    }
+                    Ok(WalkEvent::Batch(rows))
+                } else {
+                    *finished = true;
+                    Ok(WalkEvent::Done {
+                        entries: (*count).min(CORPUS_CAP),
+                        capped: *count > CORPUS_CAP,
+                    })
+                }
+            }
+            Self::Ready { events, .. } => events.pop_front().ok_or(mpsc::TryRecvError::Empty),
+        }
+    }
+    fn start(r: &Request, term: Option<&str>, wake: mpsc::SyncSender<()>) -> std::io::Result<Self> {
+        let (source, mut rows) = if let Some(term) = term {
+            let t = Instant::now();
+            let token = r.cancel.clone();
+            let result = oriel_shell::wsearch::search(
+                &r.root,
+                term,
+                r.hidden,
+                CORPUS_CAP,
+                Arc::new(move || token.is_cancelled()),
+            );
+            let source = match result.backend {
+                oriel_shell::wsearch::ContentBackend::WindowsSearch => "wsearch",
+                oriel_shell::wsearch::ContentBackend::ContentFallback => "content_fallback",
+            };
+            crate::window::hub::hub_event(
+                "content_search",
+                &[
+                    ("ms", &t.elapsed().as_millis().to_string()),
+                    ("hits", &result.hits.len().to_string()),
+                    (
+                        "backend",
+                        if source == "wsearch" {
+                            source
+                        } else {
+                            "fallback"
+                        },
+                    ),
+                ],
+            );
+            (source, content_rows(&r.root, result.hits, &r.cancel))
+        } else if let Some(s) = crate::window::index::snapshot(&r.root) {
+            let cursor = s.subtree(&r.root, r.hidden, CORPUS_CAP + 1);
+            return Ok(Self::Index {
+                snapshot: s,
+                cursor,
+                count: 0,
+                finished: false,
+            });
+        } else {
+            // The walk's stop token belongs to this input. Replacing it with content
+            // results inside the same run must leave the request token usable.
+            return Walk::with_wake(
+                r.root.clone(),
+                r.hidden,
+                CORPUS_CAP,
+                CancellationToken::default(),
+                wake,
+            )
+            .map(Self::Walk);
+        };
+        let capped = rows.len() > CORPUS_CAP;
+        rows.truncate(CORPUS_CAP);
+        let count = rows.len();
+        Ok(Self::Ready {
+            source,
+            events: VecDeque::from([
+                WalkEvent::Batch(rows),
+                WalkEvent::Done {
+                    entries: count,
+                    capped,
+                },
+            ]),
+        })
+    }
+}
+pub(crate) fn content_term(text: &str) -> Option<String> {
+    if !text
+        .as_bytes()
+        .windows(8)
+        .any(|b| b.eq_ignore_ascii_case(b"content:"))
+    {
+        return None;
+    }
+    oriel_search::SearchQuery::parse(text, now())
+        .content_filter()
+        .map(str::to_owned)
+}
+fn content_rows(
+    root: &Path,
+    hits: Vec<oriel_shell::wsearch::ContentHit>,
+    cancel: &CancellationToken,
+) -> Vec<WalkEntry> {
+    let mut rows = Vec::new();
+    let mut dirs = HashMap::new();
+    for hit in hits {
+        if cancel.is_cancelled() || rows.len() > CORPUS_CAP {
+            break;
+        }
+        let Ok(rel) = hit.path.strip_prefix(root) else {
+            continue;
+        };
+        let mut path = PathBuf::new();
+        let mut parent = None;
+        let mut parts = rel.components().peekable();
+        while let Some(part) = parts.next() {
+            path.push(part.as_os_str());
+            let folder = parts.peek().is_some();
+            if folder {
+                if let Some(&id) = dirs.get(&path) {
+                    parent = Some(id);
+                    continue;
+                }
+            }
+            let id = rows.len();
+            let ticks = if folder { 0 } else { hit.modified_ticks };
+            rows.push(WalkEntry {
+                id,
+                parent,
+                name: oriel_search::PreparedName::new(&part.as_os_str().to_string_lossy()),
+                attributes: if folder { 16 } else { hit.attributes },
+                size: if folder { 0 } else { hit.size },
+                modified_ticks: ticks,
+                modified: oriel_fs::search::local_time(windows::Win32::Foundation::FILETIME {
+                    dwLowDateTime: ticks as u32,
+                    dwHighDateTime: (ticks >> 32) as u32,
+                }),
+            });
+            if folder {
+                dirs.insert(path.clone(), id);
+                parent = Some(id);
+            }
+        }
+    }
+    rows
 }
 struct DirectoryPath {
     relative: String,
@@ -379,10 +560,20 @@ fn run(
                 }
                 continue;
             }
-            if current
-                .as_ref()
-                .is_none_or(|s| s.request.run != request.run || s.request.pane != request.pane)
-            {
+            let content = content_term(&request.text);
+            if current.as_ref().is_none_or(|s| {
+                s.request.run != request.run
+                    || s.request.pane != request.pane
+                    || s.content != content
+            }) {
+                let row_identity = if current
+                    .as_ref()
+                    .is_some_and(|s| s.request.run == request.run && s.request.pane == request.pane)
+                {
+                    request.generation
+                } else {
+                    request.run
+                };
                 current = None;
                 let settings = store.snapshot();
                 picks = Picks::from_entries(
@@ -401,21 +592,17 @@ fn run(
                     })
                     .collect();
                 let root_boost = boost_for(&request.root, &recent);
-                match Walk::with_wake(
-                    request.root.clone(),
-                    request.hidden,
-                    CORPUS_CAP,
-                    request.cancel.clone(),
-                    wake.clone(),
-                ) {
-                    Ok(walk) => {
+                match Input::start(&request, content.as_deref(), wake.clone()) {
+                    Ok(input) => {
                         current = Some(Search {
                             root_path: DirectoryPath {
                                 relative: String::new(),
                                 absolute: request.root.clone(),
                             },
                             request,
-                            walk,
+                            input,
+                            row_identity,
+                            content,
                             corpus: Corpus::default(),
                             session: Session::default(),
                             ids: Vec::new(),
@@ -440,6 +627,7 @@ fn run(
                             &posted,
                             &window,
                             Snapshot {
+                                source: "walk",
                                 pane: request.pane,
                                 generation: request.generation,
                                 text: request.text,
@@ -518,20 +706,20 @@ fn run(
             // Yield to requests after a few ms, but never sleep with queued data.
             let ingestion_started = Instant::now();
             loop {
-                match search.walk.events.try_recv() {
+                match search.input.next() {
                     Ok(WalkEvent::Batch(batch)) => {
-                        let mut walk_ids = Vec::with_capacity(batch.len());
                         let mut facts = Vec::with_capacity(batch.len());
                         let mut entries = Vec::with_capacity(batch.len());
                         for row in batch {
-                            walk_ids.push(row.id);
+                            if search.ids.len() <= row.id {
+                                search.ids.resize(row.id + 1, None);
+                            }
+                            search.ids[row.id] =
+                                Some(EntryId((search.corpus.len() + entries.len()) as u32));
                             let parent = row
                                 .parent
                                 .and_then(|id| search.ids.get(id).copied().flatten());
-                            let boost = parent
-                                .and_then(|p| search.facts.get(p.0 as usize))
-                                .map_or(search.root_boost, |f| f.2);
-                            facts.push((row.attributes, row.modified_ticks, boost));
+                            facts.push((row.attributes, row.modified_ticks, search.root_boost));
                             let mut entry = AppendEntry::new(row.name, parent);
                             entry.flags = EntryFlags(
                                 (if row.attributes & 0x10 != 0 { 1 } else { 0 })
@@ -543,13 +731,12 @@ fn run(
                         }
                         match search.corpus.append_batch(entries) {
                             Ok(ids) => {
-                                for ((walk_id, id), mut fact) in
-                                    walk_ids.into_iter().zip(ids).zip(facts)
-                                {
-                                    if search.ids.len() <= walk_id {
-                                        search.ids.resize(walk_id + 1, None);
+                                for (id, mut fact) in ids.into_iter().zip(facts) {
+                                    if let Some(parent) =
+                                        search.corpus.entry(id).and_then(|r| r.parent)
+                                    {
+                                        fact.2 = search.facts[parent.0 as usize].2;
                                     }
-                                    search.ids[walk_id] = Some(id);
                                     if fact.0 & 0x10 != 0 {
                                         if let Some(row) = search.corpus.entry(id) {
                                             let parent = row
@@ -576,7 +763,9 @@ fn run(
                             Err(error) => {
                                 search.error = Some(error.to_string());
                                 search.done = true;
-                                search.walk.cancel();
+                                if let Input::Walk(w) = &search.input {
+                                    w.cancel();
+                                }
                             }
                         }
                         search.dirty = true;
@@ -593,7 +782,9 @@ fn run(
                     }
                     Err(_) => break,
                 }
-                if ingestion_started.elapsed() >= Duration::from_millis(2) {
+                if !matches!(search.input, Input::Ready { .. })
+                    && ingestion_started.elapsed() >= Duration::from_millis(2)
+                {
                     backlog = true;
                     break;
                 }
@@ -622,6 +813,13 @@ fn run(
                     result.update_ms = update_ms;
                     result.snapshot_ms = snapshot_started.elapsed().as_secs_f64() * 1000.0;
                     result.ready = Instant::now();
+                    if keystroke || (!was_done && result.done) {
+                        crate::window::index::query(
+                            search.request.started.elapsed().as_secs_f64() * 1000.0,
+                            result.entries,
+                            result.source,
+                        );
+                    }
                     publish(&mailbox, &posted, &window, result);
                 }
                 search.dirty = false;
@@ -672,7 +870,10 @@ fn retire(
     posted: &AtomicBool,
     window: &AtomicIsize,
 ) {
-    let completion = search.walk.completion();
+    let Input::Walk(walk) = &search.input else {
+        return;
+    };
+    let completion = walk.completion();
     let already_stopped = completion.is_finished();
     let observed_ms = cancelled.started.elapsed().as_secs_f64() * 1000.0;
     drop(search); // Releases the corpus and cancels/detaches the pool; never joins.
@@ -819,7 +1020,7 @@ fn snapshot(search: &mut Search) -> Snapshot {
             })
         };
         search.rows = Some(SearchRows::new(
-            search.request.run,
+            search.row_identity,
             rows.ids,
             Arc::new(FolderListing {
                 entries: rows.entries,
@@ -833,6 +1034,7 @@ fn snapshot(search: &mut Search) -> Snapshot {
     let rows = search.rows.as_ref().expect("prepared search rows").clone();
     let stats = search.session.stats();
     Snapshot {
+        source: search.input.source(),
         pane: search.request.pane,
         generation: search.request.generation,
         text: search.request.text.clone(),
@@ -915,6 +1117,54 @@ mod tests {
         let cancelled = take_cancellation(&owner.inbox, PaneId(4), 7);
         assert_eq!(cancelled.started, expected, "must use the UI cancel time");
         assert!(owner.inbox.lock().unwrap().cancelled.is_empty());
+    }
+    #[test]
+    fn owner_switches_sources_and_replaces_content_in_one_run() {
+        let (root, store) = fixture();
+        std::fs::write(root.join("src/ui/alpha.txt"), "fresh apple").unwrap();
+        std::fs::write(root.join("src/ui/beta.txt"), "ripe plum").unwrap();
+        std::fs::write(root.join("other.txt"), "fresh apple").unwrap();
+        let mut owner = Owner::default();
+        let mut r = Request {
+            pane: PaneId(1),
+            run: 1,
+            generation: 1,
+            root: root.clone(),
+            text: "txt".into(),
+            hidden: false,
+            started: Instant::now(),
+            cancel: Default::default(),
+        };
+        for (i, (text, expected)) in [
+            ("txt", None),
+            ("src/ui/ content:apple ext:txt", Some("alpha.txt")),
+            ("content:plum size:>1b", Some("beta.txt")),
+            ("content:plum nonexistent", Some("")),
+            ("alpha", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            r.generation = i as u64 + 1;
+            r.text = text.into();
+            r.started = Instant::now();
+            owner
+                .submit(r.clone(), store.clone(), Arc::default())
+                .unwrap();
+            let s = wait(&owner, r.generation);
+            if let Some(name) = expected {
+                assert!(matches!(s.source, "wsearch" | "content_fallback"));
+                if name.is_empty() {
+                    assert_eq!(s.total, 0)
+                } else {
+                    assert_eq!(s.total, 1);
+                    assert_eq!(s.rows.paths[0], root.join("src/ui").join(name));
+                }
+            } else {
+                assert_eq!(s.source, "walk");
+            }
+        }
+        owner.shutdown();
     }
     #[test]
     fn owner_streams_prepared_names_reuses_walk_for_typing_and_persists_pick() {

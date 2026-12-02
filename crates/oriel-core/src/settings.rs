@@ -20,6 +20,107 @@ use windows::{
     },
 };
 
+pub const KEY_PERSISTENT_INDEX_ENABLED: &str = "PersistentIndexEnabled";
+pub const KEY_INDEX_ROOTS_JSON: &str = "IndexRootsJson";
+pub const KEY_INDEX_EXCLUDED_PATHS_JSON: &str = "IndexExcludedPathsJson";
+
+impl Settings {
+    pub fn persistent_index_enabled(&self) -> bool {
+        self.bool_value(KEY_PERSISTENT_INDEX_ENABLED)
+            .unwrap_or(true)
+    }
+    fn index_paths(&self, key: &str) -> Option<Vec<PathBuf>> {
+        let parsed;
+        let mut value = self.json(key)?;
+        if let Some(text) = value.as_str() {
+            parsed = serde_json::from_str(text).ok()?;
+            value = &parsed;
+        }
+        value
+            .as_array()?
+            .iter()
+            .map(|v| {
+                let s = v.as_str()?.trim();
+                (!s.is_empty() && !s.contains('\0')).then(|| Path::new(s).components().collect())
+            })
+            .collect()
+    }
+    pub fn index_roots(&self) -> Option<Vec<PathBuf>> {
+        self.index_paths(KEY_INDEX_ROOTS_JSON)
+    }
+    pub fn index_excluded_paths(&self) -> Vec<PathBuf> {
+        self.index_paths(KEY_INDEX_EXCLUDED_PATHS_JSON)
+            .unwrap_or_default()
+    }
+}
+pub fn parse_env_index_roots(raw: &str) -> Vec<PathBuf> {
+    raw.split(';')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+pub fn effective_index_roots(settings: &Settings) -> Option<Vec<PathBuf>> {
+    #[cfg(not(feature = "release"))]
+    if let Ok(raw) = std::env::var("ORIEL_INDEX_ROOTS") {
+        return Some(parse_env_index_roots(&raw));
+    }
+    settings.index_roots()
+}
+
+#[cfg(test)]
+mod index_settings_tests {
+    use super::*;
+    #[test]
+    fn effective_roots_use_dev_override_and_release_settings() {
+        let mut s = Settings::default();
+        s.set_json(KEY_INDEX_ROOTS_JSON, serde_json::json!(["D:/settings"]));
+        if let Ok(mode) = std::env::var("ORIEL_TEST_INDEX_ENV_CASE") {
+            let expected = if mode == "override" && !cfg!(feature = "release") {
+                vec![PathBuf::from("D:/env"), PathBuf::from("E:/env")]
+            } else {
+                s.index_roots().unwrap()
+            };
+            assert_eq!(effective_index_roots(&s), Some(expected));
+            return;
+        }
+        for mode in ["absent", "override"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact","settings::index_settings_tests::effective_roots_use_dev_override_and_release_settings"])
+                .env("ORIEL_TEST_INDEX_ENV_CASE",mode).env_remove("ORIEL_INDEX_ROOTS");
+            if mode == "override" {
+                child.env("ORIEL_INDEX_ROOTS", " D:/env ; E:/env ");
+            }
+            assert!(child.status().unwrap().success());
+        }
+    }
+    #[test]
+    fn settings_and_override_path_lists() {
+        let mut s = Settings::default();
+        assert!(s.persistent_index_enabled());
+        assert_eq!(s.index_roots(), None);
+        assert!(s.index_excluded_paths().is_empty());
+        s.set_json(KEY_PERSISTENT_INDEX_ENABLED, false.into());
+        s.set_json(KEY_INDEX_ROOTS_JSON, serde_json::json!(["D:/tree"]));
+        s.set_string(KEY_INDEX_EXCLUDED_PATHS_JSON, r#"[" D:/tree/./skip "]"#);
+        assert!(!s.persistent_index_enabled());
+        assert_eq!(s.index_roots(), Some(vec![PathBuf::from("D:/tree")]));
+        assert_eq!(s.index_excluded_paths(), [PathBuf::from("D:/tree/skip")]);
+        for value in [
+            serde_json::json!([""]),
+            serde_json::json!([3]),
+            "broken".into(),
+        ] {
+            s.set_json(KEY_INDEX_ROOTS_JSON, value);
+            assert!(s.index_roots().is_none());
+        }
+        assert_eq!(
+            parse_env_index_roots(" D:/a; ; E:/b;"),
+            [PathBuf::from("D:/a"), PathBuf::from("E:/b")]
+        );
+    }
+}
+
 /// LRU pairs [normalised query, corpus-relative path], oldest first; at most 256.
 pub const SEARCH_PICKS_JSON: &str = "SearchPicksJson";
 pub fn decode_search_picks(json: &str) -> Vec<(String, String)> {

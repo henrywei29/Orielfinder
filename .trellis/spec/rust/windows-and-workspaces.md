@@ -108,7 +108,8 @@
 ## Dev-only switches
 
 - Flags `--dev-scope`, `--dev-localappdata`, `--dev-autostart on|off|state`; env `ORIEL_INSTANCE_SCOPE`,
-  `ORIEL_DEV_SPLIT`, `ORIEL_DEV_MULTI`; scoped AUMID `OrielFolder.Dev.scope-<s>`. They exist so tests and demos never
+  `ORIEL_DEV_SPLIT`, `ORIEL_DEV_MULTI`, `ORIEL_INDEX_ROOTS` (M7.9 semicolon-separated index roots); scoped AUMID
+  `OrielFolder.Dev.scope-<s>`. They exist so tests and demos never
   forward into the user's own Dev instance. All are compiled out or rejected with the `release` feature; jump-list
   entries and the Run command of a scoped instance carry its scope so they reopen the same instance.
 
@@ -124,7 +125,8 @@
   I/O, like the M6.6 snapshot release. M7.5: Quick Access STA worker (`oriel-shell::quick_access`) is signalled and
   abandoned at exit, never joined. M7.6: `window/tags.rs` background worker is signalled and abandoned at exit, never
   joined. M7.7: `window/shelf.rs` background validation worker is signalled and abandoned at exit, never joined (only
-  `session owner` saves `ShelfItemsJson`).
+  `session owner` saves `ShelfItemsJson`). M7.9: `IndexService` (`oriel-fs::index`) and `oriel-shell::wsearch` are
+  signalled via `window::index::stop()` when the last main window closes and abandoned at exit, never joined.
 - Status at M5 close (open risk, not fixed): close → exit after real use is 94–175 ms with one tray-on 退出 at 220.8 ms of
   20 (budget 200), mostly pre-existing watcher / icon-service joins; a fix attempt (M5.11) showed most of the time is in
   the window's own teardown (GPU / `App` release) and was reverted. Re-measure with `D:\codex\m5-acc\longclose.ps1` and

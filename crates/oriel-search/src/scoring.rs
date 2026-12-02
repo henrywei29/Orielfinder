@@ -809,6 +809,9 @@ fn pinyin_score(term: &Term, name: NameView<'_>, scratch: &mut ScoreScratch) -> 
 }
 
 pub(crate) fn same_constraints(a: &SearchQuery, b: &SearchQuery) -> bool {
+    if a.content_filter() != b.content_filter() {
+        return false;
+    }
     a.path_terms() == b.path_terms()
         && a.kind_filter() == b.kind_filter()
         && a.size_filter() == b.size_filter()

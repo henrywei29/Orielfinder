@@ -7,13 +7,13 @@ impl Strings {
             self.pick("此页面不支持搜索", "Search unavailable on this page")
         } else {
             self.pick(
-                "搜索 (kind: size: ext: date:)",
-                "Search (kind: size: ext: date:)",
+                "搜索 (kind: size: ext: date: content:)",
+                "Search (kind: size: ext: date: content:)",
             )
         }
     }
     pub fn search_tooltip(&self) -> &'static str {
-        self.pick("输入即搜索当前文件夹及子文件夹\nEnter / ↓ 聚焦结果 · Ctrl+Enter 从第一列根搜索\nEsc / 空 Enter 取消并恢复\n示例: kind:doc size:>1mb ext:pdf date:thisyear 报告", "Type to search this folder and its subfolders\nEnter / Down: focus results · Ctrl+Enter: first column root\nEsc / empty Enter: cancel and restore\nExample: kind:doc size:>1mb ext:pdf date:thisyear report")
+        self.pick("输入即搜索当前文件夹及子文件夹\nEnter / ↓ 聚焦结果 · Ctrl+Enter 从第一列根搜索\nEsc / 空 Enter 取消并恢复\n示例: kind:doc size:>1mb ext:pdf date:thisyear content:预算", "Type to search this folder and its subfolders\nEnter / Down: focus results · Ctrl+Enter: first column root\nEsc / empty Enter: cancel and restore\nExample: kind:doc size:>1mb ext:pdf date:thisyear content:budget")
     }
     pub fn search_title(&self, root: &std::path::Path) -> String {
         let root = root

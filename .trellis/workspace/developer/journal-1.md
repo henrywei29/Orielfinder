@@ -1830,3 +1830,42 @@ Committed M7.6 + M7.7 (21344e6, 69 files) per user approval; drafted m7.8-brief.
 ### Next Steps
 
 - User checks D:\codex\m7-manual78\demo.cmd, authorizes M7.8 commit, and proceeds to M7.9 persistent index
+
+
+## Session 56: [Antigravity] M7.9 持久名称索引、USN 追赶与内容搜索
+<!-- trellis-session: v=2 fp=b251738862d4c63d -->
+
+**Date**: 2026-12-02
+**Task**: [Antigravity] M7.9 持久名称索引、USN 追赶与内容搜索
+**Branch**: `rewrite/v2`
+
+### Summary
+
+由 M7 主区派发子会话 M7.9 持久索引（5aa58780），全部 27 个源码/测试文件经 Codex（gpt-6.2-astra high default）编写，零新增第三方 crate 与静态 DLL 导入；完成桌面 check.ps1（71 测试集 1,051/0/11，0 warnings）、成对冷启动、100k 索引与离线 USN 追赶冒烟验证，主区按笔记验收并同步 Trellis 与 Rust 规范。
+
+### Main Changes
+
+- 新增 crates/oriel-fs/src/index/*：ORIX v1 二进制持久化、列式去重存储、惰性目录墓碑 (>25% 压缩)、FSCTL_READ_UNPRIVILEGED_USN_JOURNAL 启动追赶、HDD 寻道检测与 30s 空闲门控、4-8 低优先级扫描、1s 递归监听防抖及 <1ms shutdown 不 join
+- 新增 crates/oriel-shell/src/wsearch.rs：严格懒加载 COM SystemIndex 查询与 4 MiB 可取消 UTF-8 纯文本内容扫描平滑降级
+- 扩展 crates/oriel-search（content: 过滤语义）、crates/oriel-core（name-index.bin 标识与 ORIEL_INDEX_ROOTS/索引设置）与 crates/oriel-ui（首帧后启动索引、流式检索接入 index/walk/wsearch/content_fallback 与 index:* Dev hooks）
+- 同步 .trellis/spec/rust/{identity-and-data,windows-and-workspaces,logging-and-perf}.md 与任务 handoff/task.json；产出 D:/codex/m7-manual79 人工检查包
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] [OK] tools/check.ps1（二次桌面全绿）：71 测试集 1,051 passed / 0 failed / 11 ignored，0 warnings（首次因并行全盘扫描导致 single_instance 在 20s 超时，单跑 3/3 1.69s 通过）
+- [OK] [OK] real_ntfs_offline_catchup（0.03s）与 tools/build-dev.ps1（5,443,584 B，+150 KiB）；dumpbin /imports 静态 27 / 延迟 9（新增 0 DLL）
+- [OK] [OK] 15 轮成对冷启动（main_entered 36.639 ms，first_frame 106.761 ms，Δ +2.314 ms，首帧前 0 索引事件）
+- [OK] [OK] D:/codex/m7-smoke79（100k 首结果 16.46 ms、按键 18.04 ms、USN 0.53 ms fallback=false、content: 6 ms fallback、损坏重建、扫描中退出 144.47 ms）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 等待用户按 D:/codex/m7-manual79/手动检查步骤.md 完成人工检查并授权提交 M7.9
+- 提交 M7.9 后进入最终收官步骤 M7.10（全量验收、基线对比与 90 号清单结算）

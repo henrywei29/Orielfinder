@@ -877,6 +877,7 @@ pub(super) fn run_pending_test() {
                     ("pane", &pane.id.0.to_string()),
                     ("generation", &pane.search.generation.to_string()),
                     ("query", &pane.search.text),
+                    ("source", pane.search.source),
                     ("root", &pane.search.root.to_string_lossy()),
                     ("active", &pane.search.active().to_string()),
                     ("rows", &pane.model.indices.len().to_string()),

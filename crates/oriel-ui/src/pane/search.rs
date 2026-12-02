@@ -22,6 +22,7 @@ pub(crate) struct State {
     pub run: u64,
     pub token: oriel_fs::CancellationToken,
     pub status: String,
+    pub source: &'static str,
     pub done: bool,
     pub entries: usize,
     pub distinct: usize,
@@ -179,6 +180,8 @@ impl Pane<'_> {
         {
             return;
         }
+        let content_changed = crate::window::search::worker::content_term(&self.s.search.text)
+            != crate::window::search::worker::content_term(text);
         self.s.search.text = text.to_owned();
         if self.in_bin() {
             if self.s.recycle.set_search_filter(text) {
@@ -214,7 +217,8 @@ impl Pane<'_> {
         let Some(root) = root_for(current, first, from_root, true) else {
             return;
         };
-        let restart = !self.s.search.active()
+        let restart = content_changed
+            || !self.s.search.active()
             || self.s.search.token.is_cancelled()
             || root != self.s.search.root
             || !self
@@ -232,6 +236,7 @@ impl Pane<'_> {
             self.s.search.token = Default::default();
             self.s.search.run = self.w.search.next_generation();
             self.s.search.root = root.clone();
+            self.s.search.source = "";
             self.s.search.first_painted = false;
             self.s.search.walk_reported = false;
             self.s.search.snapshots_received = 0;
@@ -304,6 +309,7 @@ impl Pane<'_> {
         self.s.search.generation = self.w.search.next_generation();
         self.s.search.text.clear();
         self.s.search.status.clear();
+        self.s.search.source = "";
         self.s.search.focus_first = false;
         let saved_dirty = std::mem::take(&mut self.s.search.saved_dirty);
         if let Some(saved) = self.s.search.saved.take() {
@@ -349,6 +355,7 @@ impl Pane<'_> {
                 anchor.restore(&self.s.model, self.s.views.active_mut(), ctx.g.dpi());
             }
         }
+        self.s.search.source = snapshot.source;
         self.s.search.entries = snapshot.entries;
         self.s.search.distinct = snapshot.distinct;
         self.s.search.capped = snapshot.capped;
