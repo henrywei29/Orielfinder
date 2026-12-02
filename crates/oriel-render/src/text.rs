@@ -763,15 +763,24 @@ impl TextEngine {
 
 /// Prototype warm-up: no COM object crosses the thread and no join on shutdown.
 pub fn spawn_text_warmup() -> std::io::Result<()> {
+    spawn_text_warmup_traced(|_| {})
+}
+
+pub fn spawn_text_warmup_traced(
+    mut trace: impl FnMut(&str) + Send + 'static,
+) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("text-warmup".into())
-        .spawn(|| {
+        .spawn(move || {
+            trace("text_warmup_start");
             if let Ok(engine) = TextEngine::new() {
+                trace("text_warmup_formats_ready");
                 let sample: Vec<u16> = "Warmup 预热 文件夹 😀 2026-11-12 12 KB"
                     .encode_utf16()
                     .collect();
                 let _ = engine.layout(&sample, 400.0, 28.0, TextStyle::Name, false);
             }
+            trace("text_warmup_done");
         })?;
     Ok(())
 }

@@ -221,16 +221,20 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     fn logger() -> Logger {
+        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../build/logger-tests")
             .join(format!(
-                "{}-{}",
+                "{}-{}-{}",
                 std::process::id(),
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
+                    .as_nanos(),
+                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
+        fs::create_dir_all(base.parent().unwrap()).unwrap();
+        fs::create_dir(&base).unwrap();
         Logger::open(
             &AppPaths::from_local_app_data(base),
             ProcessClock::new().unwrap(),

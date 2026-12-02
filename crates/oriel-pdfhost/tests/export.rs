@@ -174,11 +174,16 @@ impl Dir {
             .unwrap()
             .join("build/m68-tests");
         fs::create_dir_all(&base).unwrap();
+        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = base.join(format!("{}-{stamp}", std::process::id()));
+        let dir = base.join(format!(
+            "{}-{stamp}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         fs::create_dir(&dir).unwrap();
         Self(dir)
     }

@@ -223,7 +223,8 @@ struct App {
     #[cfg(not(feature = "release"))]
     media_scroll: Option<preview::MediaScroll>,
 }
-thread_local! { static APP:RefCell<Option<App>>=const { RefCell::new(None) }; }
+// PE TLS is copied into every new thread, including the loader and font worker.
+thread_local! { static APP: RefCell<Option<Box<App>>> = const { RefCell::new(None) }; }
 // Separate from APP: NC hit tests can arrive while a pane/menu borrows it.
 thread_local! {
     static TAB_CLIENT: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
@@ -234,7 +235,7 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
         cell.try_borrow_mut()
             .ok()
-            .and_then(|mut a| a.as_mut().map(f))
+            .and_then(|mut a| a.as_deref_mut().map(f))
     })
 }
 

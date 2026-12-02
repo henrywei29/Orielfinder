@@ -48,6 +48,7 @@ pub(super) struct State {
     edit_line: Option<[f32; 4]>,
     label_key: String,
     tooltip: Option<TextLayout>,
+    tooltip_key: &'static str,
     hover: bool,
     show_tooltip: bool,
     tooltip_pending: bool,
@@ -138,8 +139,7 @@ impl App {
         } else {
             &pane.search.text
         };
-        let key = format!("{}:{text}", self.search.enabled);
-        if key != self.search.label_key || self.search.label.is_none() {
+        if text != self.search.label_key || self.search.label.is_none() {
             if let Some(engine) = &self.text {
                 self.search.label = engine
                     .layout_sized(
@@ -151,17 +151,26 @@ impl App {
                         Some(FONT_DIP),
                     )
                     .ok();
-                self.search.label_key = key;
-                self.search.tooltip = engine
-                    .layout_sized(
-                        &strings.search_tooltip().encode_utf16().collect::<Vec<_>>(),
-                        400.0,
-                        100.0,
-                        TextStyle::Name,
-                        false,
-                        Some(12.0),
-                    )
-                    .ok();
+                self.search.label_key.clear();
+                self.search.label_key.push_str(text);
+            }
+        }
+        if self.search.show_tooltip {
+            let text = strings.search_tooltip();
+            if self.search.tooltip_key != text || self.search.tooltip.is_none() {
+                self.search.tooltip = self.text.as_ref().and_then(|engine| {
+                    engine
+                        .layout_sized(
+                            &text.encode_utf16().collect::<Vec<_>>(),
+                            400.0,
+                            100.0,
+                            TextStyle::Name,
+                            false,
+                            Some(FONT_DIP),
+                        )
+                        .ok()
+                });
+                self.search.tooltip_key = text;
             }
         }
         self.schedule_search_sync();
@@ -683,7 +692,7 @@ fn sync() -> LRESULT {
     with_app(|a| {
         if measure_line && a.search.edit_line != line {
             a.search.edit_line = line;
-            a.search.label_key.clear();
+            a.search.label = None;
         }
         a.search.edit = edit;
         a.search.syncing = false;

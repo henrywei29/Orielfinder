@@ -49,11 +49,16 @@ fn desktop_pin_and_unpin_own_folder() {
         );
     }
     let worker = Worker::start().unwrap();
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nonce = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let path = root.join(format!("fav-{}-{nonce}", std::process::id()));
+    let path = root.join(format!(
+        "fav-{}-{nonce}-{}",
+        std::process::id(),
+        NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     fs::create_dir(&path).unwrap();
     let fixture = Fixture { worker, path };
     for pin in [true, false] {

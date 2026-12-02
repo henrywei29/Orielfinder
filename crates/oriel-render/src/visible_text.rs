@@ -553,6 +553,8 @@ mod tests {
                 text_cache: &Default::default(),
                 bitmaps: &Default::default(),
                 bitmap_tick: 0,
+                panel: None,
+                bitmap_missed: Default::default(),
                 dpi_scale: DPI / 96.0,
                 upload_bytes: &Default::default(),
                 upload_count: &Default::default(),

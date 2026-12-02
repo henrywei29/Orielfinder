@@ -7,14 +7,20 @@ use oriel_core::{
 use std::{fs, path::PathBuf, time::SystemTime};
 
 fn fixture() -> PathBuf {
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let serial = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../build/m59a/tests")
-        .join(format!("ui-{}-{serial}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+        .join(format!(
+            "ui-{}-{serial}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+    fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    fs::create_dir(&dir).unwrap();
     dir
 }
 

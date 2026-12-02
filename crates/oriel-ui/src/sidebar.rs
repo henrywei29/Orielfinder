@@ -47,7 +47,7 @@ impl ShellColumns {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Show {
     pub dots: bool,
     pub color_labels: bool,

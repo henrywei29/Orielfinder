@@ -407,7 +407,18 @@ fn run() -> io::Result<ExitCode> {
     if !special_start {
         diagnostics.event("folder_load_requested", &[]);
     }
-    if let Err(error) = oriel_render::spawn_text_warmup() {
+    #[cfg(not(feature = "release"))]
+    let warmup = {
+        let mut perf = diagnostics.perf.clone();
+        oriel_render::spawn_text_warmup_traced(move |phase| {
+            if let Some(perf) = &mut perf {
+                let _ = perf.event_at(phase, clock.elapsed(), &[]);
+            }
+        })
+    };
+    #[cfg(feature = "release")]
+    let warmup = oriel_render::spawn_text_warmup();
+    if let Err(error) = warmup {
         diagnostics
             .log
             .warn(&format!("text warm-up unavailable: {error}"))?;

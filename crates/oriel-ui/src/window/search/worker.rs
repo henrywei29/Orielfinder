@@ -94,10 +94,11 @@ struct Mailbox {
 }
 #[derive(Default)]
 pub(crate) struct Owner {
-    inbox: Arc<Mutex<Inbox>>,
-    mailbox: Arc<Mutex<Mailbox>>,
-    posted: Arc<AtomicBool>,
-    quit: Arc<AtomicBool>,
+    // No mailbox or synchronization allocations on a window's first frame.
+    inbox: std::cell::LazyCell<Arc<Mutex<Inbox>>>,
+    mailbox: std::cell::LazyCell<Arc<Mutex<Mailbox>>>,
+    posted: std::cell::LazyCell<Arc<AtomicBool>>,
+    quit: std::cell::LazyCell<Arc<AtomicBool>>,
     wake: Option<mpsc::SyncSender<()>>,
     pub active: Option<(PaneId, u64, CancellationToken)>,
     serial: u64,
@@ -196,8 +197,10 @@ impl Owner {
         if let Some((_, _, token)) = self.active.take() {
             token.cancel();
         }
-        self.quit.store(true, Ordering::Release);
-        self.wake();
+        if self.wake.is_some() {
+            self.quit.store(true, Ordering::Release);
+            self.wake();
+        }
     }
     pub fn take_stopped(&self) -> Vec<Stopped> {
         self.mailbox
@@ -308,6 +311,10 @@ impl Input {
                 &[
                     ("ms", &t.elapsed().as_millis().to_string()),
                     ("hits", &result.hits.len().to_string()),
+                    (
+                        "reason",
+                        &result.reason.map(|r| r.to_string()).unwrap_or_default(),
+                    ),
                     (
                         "backend",
                         if source == "wsearch" {
@@ -1070,16 +1077,20 @@ fn snapshot(search: &mut Search) -> Snapshot {
 mod tests {
     use super::*;
     fn fixture() -> (PathBuf, SettingsStore) {
+        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../build/m74/owner-tests")
             .join(format!(
-                "{}-{}",
+                "{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
+                    .as_nanos(),
+                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::create_dir(&path).unwrap();
         std::fs::create_dir_all(path.join("src/ui")).unwrap();
         let path = path.canonicalize().unwrap();
         let store = SettingsStore::new(

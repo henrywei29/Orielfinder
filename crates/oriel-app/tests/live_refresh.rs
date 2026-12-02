@@ -13,17 +13,28 @@ struct Fixture {
     base: PathBuf,
     child: Option<Child>,
 }
+#[test]
+fn fixtures_created_at_the_same_time_have_private_event_files() {
+    let time = SystemTime::now();
+    let first = Fixture::at(time);
+    let second = Fixture::at(time);
+    fs::write(first.base.join("events.jsonl"), b"first").unwrap();
+    assert!(!second.base.join("events.jsonl").exists());
+}
 impl Fixture {
     fn new() -> Self {
+        Self::at(SystemTime::now())
+    }
+    fn at(time: SystemTime) -> Self {
+        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "m24-{}-{}",
+            "m24-{}-{}-{}",
             std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            time.duration_since(UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-        fs::create_dir_all(base.join("folder")).unwrap();
+        fs::create_dir(&base).unwrap();
+        fs::create_dir(base.join("folder")).unwrap();
         Self { base, child: None }
     }
     fn launch(&mut self, args: &[&str]) {

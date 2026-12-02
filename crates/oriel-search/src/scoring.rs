@@ -1,9 +1,9 @@
+use crate::pinyin::Readings;
 use crate::{
     compact,
     name::{eq_ignore_case, one_edit, scalar_eq_ignore_case},
     tokenize, MatchScratch, NameMatcher, SearchQuery, WildcardMatcher,
 };
-use pinyin::{PinyinMulti, ToPinyinMulti};
 use std::{ops::Range, sync::Arc};
 use unicode_normalization::UnicodeNormalization;
 
@@ -32,7 +32,7 @@ pub(crate) struct Han {
     pub position: u32,
     pub consecutive: bool,
     pub character: char,
-    pub readings: PinyinMulti,
+    pub readings: Readings,
 }
 
 #[derive(Clone, Debug)]
@@ -167,7 +167,7 @@ impl PreparedName {
                     continue;
                 }
                 position += crate::compact(&text[chunk_start..byte]).chars().count();
-                if let Some(readings) = c.to_pinyin_multi() {
+                if let Some(readings) = Readings::get(c) {
                     han.push(Han {
                         position: position as u32,
                         consecutive: previous_end == Some(byte),
@@ -364,7 +364,7 @@ impl Iterator for Words<'_> {
 #[derive(Clone, Copy)]
 pub(crate) enum Hans<'a> {
     Plain(&'a [Han]),
-    Packed(&'a [u8], &'a [PinyinMulti]),
+    Packed(&'a [u8], &'a [Readings]),
 }
 impl Hans<'_> {
     fn len(self) -> usize {
@@ -373,7 +373,7 @@ impl Hans<'_> {
             Self::Packed(v, _) => v.len() / 4,
         }
     }
-    fn get(self, i: usize) -> (usize, bool, PinyinMulti) {
+    fn get(self, i: usize) -> (usize, bool, Readings) {
         match self {
             Self::Plain(v) => (v[i].position as usize, v[i].consecutive, v[i].readings),
             Self::Packed(v, readings) => {
@@ -759,10 +759,10 @@ fn pinyin_score(term: &Term, name: NameView<'_>, scratch: &mut ScoreScratch) -> 
         }
         scratch.current[0] = position;
         scratch.next.fill(usize::MAX);
-        for reading in readings {
+        for reading in readings.iter() {
             let mut syllable = [0_u8; 8];
             let mut len = 0;
-            for c in reading.plain().chars() {
+            for c in reading.chars() {
                 syllable[len] = if c == 'ü' {
                     b'V'
                 } else {

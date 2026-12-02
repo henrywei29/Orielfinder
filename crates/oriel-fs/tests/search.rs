@@ -11,17 +11,20 @@ use windows::{
 };
 
 fn tree(label: &str) -> PathBuf {
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../build/m74/walker-tests")
         .join(format!(
-            "{}-{label}-{}",
+            "{}-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-    std::fs::create_dir_all(&path).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::create_dir(&path).unwrap();
     path.canonicalize().unwrap()
 }
 fn collect(walk: &Walk) -> (Vec<String>, bool) {

@@ -275,6 +275,8 @@ mod tests {
     };
     use std::{fs, path::PathBuf, process::Command};
 
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
     #[test]
     fn dump_retry_is_bounded_and_waits_only_between_failed_attempts() {
         use std::cell::Cell;
@@ -337,14 +339,16 @@ mod tests {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../build/crash-timeout-tests")
             .join(format!(
-                "{}-{}",
+                "{}-{}-{}",
                 std::process::id(),
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
+                    .as_nanos(),
+                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
-        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(base.parent().unwrap()).unwrap();
+        fs::create_dir(&base).unwrap();
         let start = std::time::Instant::now();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -399,14 +403,16 @@ mod tests {
             let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../build/early-crash-tests")
                 .join(format!(
-                    "{kind}-{}-{}",
+                    "{kind}-{}-{}-{}",
                     std::process::id(),
                     SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .unwrap()
-                        .as_nanos()
+                        .as_nanos(),
+                    NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 ));
-            fs::create_dir_all(&base).unwrap();
+            fs::create_dir_all(base.parent().unwrap()).unwrap();
+            fs::create_dir(&base).unwrap();
             let output = Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",

@@ -41,7 +41,8 @@ mod test_support {
                         .as_nanos(),
                     NEXT.fetch_add(1, Ordering::Relaxed)
                 ));
-            std::fs::create_dir_all(&path).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::create_dir(&path).unwrap();
             Self(path)
         }
     }

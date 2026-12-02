@@ -33,7 +33,8 @@ impl Temp {
                     .as_nanos(),
                 N.fetch_add(1, Ordering::Relaxed)
             ));
-        fs::create_dir_all(&p).unwrap();
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::create_dir(&p).unwrap();
         Self(p)
     }
     fn file(&self, n: &str, b: &[u8]) -> PathBuf {

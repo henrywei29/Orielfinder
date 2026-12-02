@@ -9,6 +9,7 @@ mod corpus;
 mod date;
 mod filters;
 mod name;
+mod pinyin;
 mod ranking;
 mod scoring;
 mod wildcard;

@@ -1,8 +1,8 @@
+use crate::pinyin::Readings;
 use crate::{
     scoring::{Hans, Marks, NameView, Scalars, POSITION},
     LocalDateTime, PreparedName,
 };
-use pinyin::PinyinMulti;
 use std::{
     collections::HashMap,
     hash::BuildHasher,
@@ -181,7 +181,7 @@ pub struct Corpus {
     by_hash: HashMap<u64, NameId>,
     collisions: Vec<(u64, NameId)>,
     long: HashMap<NameId, PreparedName>,
-    readings: Vec<PinyinMulti>,
+    readings: Vec<Readings>,
     reading_ids: HashMap<char, u16>,
     dates: Vec<LocalDateTime>,
     date_ids: HashMap<LocalDateTime, u32>,
@@ -561,7 +561,7 @@ impl Corpus {
                 .values()
                 .map(PreparedName::heap_bytes)
                 .sum::<usize>()
-            + self.readings.capacity() * std::mem::size_of::<PinyinMulti>()
+            + self.readings.capacity() * std::mem::size_of::<Readings>()
             + map_bytes(&self.reading_ids)
             + self.dates.capacity() * std::mem::size_of::<LocalDateTime>()
             + map_bytes(&self.date_ids)

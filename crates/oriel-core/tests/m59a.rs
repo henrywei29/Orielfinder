@@ -14,17 +14,20 @@ use std::{
 };
 
 fn fixture() -> PathBuf {
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../build/m59a/tests")
         .join(format!(
-            "{}-{}",
+            "{}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-    fs::create_dir_all(&path).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::create_dir(&path).unwrap();
     path
 }
 

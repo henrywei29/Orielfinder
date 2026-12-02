@@ -117,6 +117,8 @@ mod worker_lookup_tests {
     }
     #[test]
     fn cargo_example_finds_identity_worker_in_parent_and_keeps_local_precedence() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -125,7 +127,11 @@ mod worker_lookup_tests {
             .join("../../build")
             .canonicalize()
             .unwrap();
-        let root = build.join(format!("bench-worker-{}-{unique}", std::process::id()));
+        let root = build.join(format!(
+            "bench-worker-{}-{unique}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::create_dir(&root).unwrap();
         let _cleanup = Cleanup {
             root: root.clone(),

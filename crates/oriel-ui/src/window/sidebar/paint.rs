@@ -17,7 +17,27 @@ struct RowText {
     color: u32,
 }
 
+// Row content, icons and language are invalidated with Text. These inputs
+// can change without rebuilding its layouts.
+#[derive(PartialEq)]
+struct PanelKey {
+    size: [u32; 2],
+    dpi: f32,
+    width: f32,
+    scroll: f32,
+    show: Show,
+    expanded: bool,
+    dots_enabled: bool,
+    hover: Option<SideHit>,
+    pressed: Option<SideHit>,
+    drop_hot: bool,
+    favorite_focus: Option<usize>,
+    insertion: Option<usize>,
+    label_focus: Option<usize>,
+}
+
 pub(super) struct Text {
+    panel: RefCell<Option<(PanelKey, oriel_render::OpaquePanel)>>,
     strings: &'static Strings,
     home: Option<RowText>,
     group: Option<[RowText; 2]>,
@@ -165,6 +185,7 @@ impl Text {
             Ok::<_, Error>(text)
         };
         Ok(Self {
+            panel: RefCell::default(),
             strings,
             home,
             group,
@@ -370,10 +391,43 @@ impl SidebarState {
             return;
         }
         let columns = ShellColumns::compute(g.width, g.height, dpi as u32, self.width());
+        let paint = || self.draw_contents(frame, &columns, g.height, dpi);
+        let Some(text) = &self.text else {
+            return paint();
+        };
+        let size = [columns.main_left_px.min(g.width) as u32, g.height as u32];
+        let key = PanelKey {
+            size,
+            dpi,
+            width: self.width,
+            scroll: self.scroll,
+            show: self.show,
+            expanded: self.expanded,
+            dots_enabled: self.dots_enabled,
+            hover: self.hover,
+            pressed: self.press.as_ref().and_then(|p| p.hit),
+            drop_hot: self.drop_hot,
+            favorite_focus: self.favorites.focus,
+            insertion: self.favorites.insertion,
+            label_focus: self.label_focus,
+        };
+        let mut panel = text.panel.borrow_mut();
+        if let Some((previous, handle)) = panel.as_mut() {
+            if *previous == key {
+                return frame.opaque_panel(handle, size, paint);
+            }
+        }
+        // Resizing and sidebar scrolling typically change the key every frame.
+        // Draw directly until two consecutive frames have identical inputs.
+        *panel = Some((key, Default::default()));
+        paint();
+    }
+
+    fn draw_contents(&self, frame: &Frame<'_>, columns: &ShellColumns, height_px: i32, dpi: f32) {
         let scale = dpi.max(96.0) / 96.0;
         let edge = columns.sidebar.right as f32 / scale;
         let right = columns.main_left_px as f32 / scale;
-        let height = g.height as f32 / scale;
+        let height = height_px as f32 / scale;
         let px = 1.0 / scale;
         frame.fill([0.0, 0.0, right, height], theme::SIDEBAR);
         frame.fill([right - px, 0.0, right, height], theme::BORDER);

@@ -6,17 +6,20 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 fn fixture() -> PathBuf {
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../build/m79-it")
         .join(format!(
-            "{}-{}",
+            "{}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-    fs::create_dir_all(&p).unwrap();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::create_dir(&p).unwrap();
     p.canonicalize()
         .unwrap()
         .to_string_lossy()

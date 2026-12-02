@@ -31,7 +31,8 @@ impl Temp {
                     .as_nanos(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-        fs::create_dir_all(&path).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::create_dir(&path).unwrap();
         Self(path)
     }
 }

@@ -22,12 +22,18 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
         let root = workspace().join("build").join("m67-office");
+        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = root.join(format!("{}-{nonce}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = root.join(format!(
+            "{}-{nonce}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir(&dir).unwrap();
         Self(dir)
     }
 }

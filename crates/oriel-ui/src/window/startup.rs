@@ -48,8 +48,12 @@ pub fn run(
     session: Option<Session>,
     restore_folder: bool,
 ) -> io::Result<()> {
+    #[cfg(not(feature = "release"))]
+    diagnostics::record_buffered(&diag, "window_ole_start", &[]);
     // SAFETY: main UI thread, exactly one matching uninitialize on success.
     let ole = unsafe { OleInitialize(None) };
+    #[cfg(not(feature = "release"))]
+    diagnostics::record_buffered(&diag, "window_ole_ready", &[]);
     if let Err(e) = &ole {
         error(&diag, &format!("OleInitialize: {e}"));
     }
@@ -378,6 +382,8 @@ fn run_window(
     load: browse::StartupLoad,
     mut spec: Spec,
 ) -> Result<()> {
+    #[cfg(not(feature = "release"))]
+    diagnostics::record_buffered(&diag, "window_class_start", &[]);
     register_class()?;
     let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
     let title = cli.start_location.map(|location| {
@@ -407,6 +413,8 @@ fn run_window(
     let hwnd = unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
         let scale = GetDpiForSystem().max(96) as f32 / 96.0;
+        #[cfg(not(feature = "release"))]
+        diagnostics::record_buffered(&diag, "window_create_enter", &[]);
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             PCWSTR(class.as_ptr()),
@@ -422,6 +430,8 @@ fn run_window(
             None,
         )?
     };
+    #[cfg(not(feature = "release"))]
+    diagnostics::record_buffered(&diag, "window_create_return", &[]);
     if spec.tool.is_none() {
         #[cfg(not(feature = "release"))]
         diagnostics::monitor_messages(hwnd, &diag);
@@ -657,7 +667,7 @@ fn run_window(
         crate::theme::set_high_contrast(platform::high_contrast_highlight());
         APP.with(|cell| {
             if let Ok(mut state) = cell.try_borrow_mut() {
-                *state = Some(app);
+                *state = Some(Box::new(app));
             }
         });
         if let Some(kind) = spec.tool {
@@ -870,7 +880,8 @@ fn run_window(
             .ok()
             .and_then(|mut state| state.take())
     });
-    if let Some(mut app) = app {
+    if let Some(app) = app {
+        let mut app = *app;
         app.sidebar.close(&app.window_slot);
         drop(app.gpu_rx.take());
         drop(app.retention_rx.take());

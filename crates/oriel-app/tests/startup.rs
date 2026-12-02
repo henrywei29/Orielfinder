@@ -14,7 +14,7 @@ fn run_prepared<T>(
     prepare: impl FnOnce(&PathBuf) -> T,
 ) -> (Output, PathBuf, Duration) {
     // Parallel tests can read the same 100 ns clock value: add a per-process counter.
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "app-{}-{}-{}",
         std::process::id(),
@@ -24,7 +24,7 @@ fn run_prepared<T>(
             .unwrap()
             .as_nanos()
     ));
-    fs::create_dir_all(&base).unwrap();
+    fs::create_dir(&base).unwrap();
     let folder = base.join("folder");
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("中文 😀.txt"), b"text").unwrap();

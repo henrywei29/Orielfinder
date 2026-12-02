@@ -961,11 +961,16 @@ mod tests {
     fn scratch(test: &str) -> PathBuf {
         let exe = std::env::current_exe().unwrap();
         let target = exe.ancestors().nth(3).unwrap();
+        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = target.join(format!("office-{test}-{}-{nonce}", std::process::id()));
+        let path = target.join(format!(
+            "office-{test}-{}-{nonce}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         fs::create_dir(&path).unwrap();
         path
     }

@@ -1028,7 +1028,13 @@ pub(super) fn edit_brush(wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
 
 /// Intercepts all client mouse/wheel/context messages while the palette is open.
 pub(super) fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-    if !is_open() {
+    // CreateWindowExW dispatches non-client and sizing messages before App
+    // exists. Only pointer messages need to consult the window's palette.
+    if !matches!(
+        msg,
+        WM_MOUSEFIRST..=WM_MOUSELAST | WM_MOUSELEAVE | WM_CONTEXTMENU
+    ) || !is_open()
+    {
         return None;
     }
     let result = match msg {

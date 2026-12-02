@@ -8,7 +8,9 @@ pub use ink::{
     burn, burn_preview, parse_icon, pixelate, rotate_quarter, text_outline, unpremultiply,
     InkCache, InkMark, InkShape, OutlineOp,
 };
-pub use text::{spawn_text_warmup, PrivateFont, TextEngine, TextLayout, TextStyle};
+pub use text::{
+    spawn_text_warmup, spawn_text_warmup_traced, PrivateFont, TextEngine, TextLayout, TextStyle,
+};
 
 use std::sync::{
     atomic::{AtomicIsize, Ordering},
@@ -198,6 +200,7 @@ struct Resources {
     dc: Option<ID2D1DeviceContext>,
     brush: Option<ID2D1SolidColorBrush>,
     soft: Option<ID2D1DCRenderTarget>,
+    panel: RefCell<Option<std::rc::Rc<ID2D1Bitmap1>>>,
     swap: Option<IDXGISwapChain1>,
     d2d: Option<ID2D1Device>,
     d3d: Option<ID3D11Device>,
@@ -217,6 +220,7 @@ impl Resources {
                 dc.SetTarget(None::<&ID2D1Image>);
             }
         }
+        self.panel.get_mut().take();
         drop(self.brush.take());
         drop(self.dc.take());
         drop(self.soft.take());
@@ -704,6 +708,8 @@ impl Gfx {
             text_cache: &self.text_cache,
             bitmaps: &self.bitmaps,
             bitmap_tick,
+            panel: self.resources.swap.as_ref().map(|_| &self.resources.panel),
+            bitmap_missed: Cell::new(false),
             dpi_scale: self.dpi / 96.0,
             upload_bytes: &self.upload_bytes,
             upload_count: &self.upload_count,
@@ -799,6 +805,7 @@ fn soft_resources(factory: &ID2D1Factory1, dpi: f32) -> Result<Resources> {
             dc: Some(dc),
             brush: Some(brush),
             soft: Some(soft),
+            panel: RefCell::default(),
             swap: None,
             d2d: None,
             d3d: None,
@@ -832,6 +839,8 @@ pub struct Frame<'a> {
     text_cache: &'a RefCell<HashMap<(String, u32), Placeholder>>,
     bitmaps: &'a BitmapCache,
     bitmap_tick: u64,
+    panel: Option<&'a RefCell<Option<std::rc::Rc<ID2D1Bitmap1>>>>,
+    bitmap_missed: Cell<bool>,
     dpi_scale: f32,
     upload_bytes: &'a Cell<u64>,
     upload_count: &'a Cell<u32>,
@@ -840,7 +849,75 @@ pub struct Frame<'a> {
 /// Brushes for DirectWrite drawing effects on one device context and frame.
 pub struct TextEffects<const N: usize>([Option<ID2D1SolidColorBrush>; N]);
 
+/// A weak handle so UI layout caches never retain a lost device.
+#[derive(Default)]
+pub struct OpaquePanel(std::rc::Weak<ID2D1Bitmap1>);
+
 impl Frame<'_> {
+    /// Cache an opaque, pixel-aligned panel at the frame origin. The caller
+    /// replaces the handle when its contents, geometry or DPI changes.
+    pub fn opaque_panel(&self, handle: &mut OpaquePanel, size: [u32; 2], paint: impl FnOnce()) {
+        let Some(slot) = self.panel else {
+            return paint();
+        };
+        let bitmap = if let Some(bitmap) = handle.0.upgrade() {
+            bitmap
+        } else {
+            let dpi = self.dpi_scale * 96.;
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: dpi,
+                dpiY: dpi,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                ..Default::default()
+            };
+            // SAFETY: same UI context, pixel format, DPI and text antialiasing as
+            // the swap target. Restore the target before sampling the bitmap.
+            unsafe {
+                let Ok(target) = self.dc.GetTarget() else {
+                    return paint();
+                };
+                let Ok(bitmap) = self.dc.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: size[0],
+                        height: size[1],
+                    },
+                    None,
+                    0,
+                    &props,
+                ) else {
+                    return paint();
+                };
+                self.dc.SetTarget(&bitmap);
+                self.dc.Clear(Some(&rgb(0xffffff)));
+                self.bitmap_missed.set(false);
+                paint();
+                self.dc.SetTarget(&target);
+                let bitmap = std::rc::Rc::new(bitmap);
+                if !self.bitmap_missed.get() {
+                    handle.0 = std::rc::Rc::downgrade(&bitmap);
+                    *slot.borrow_mut() = Some(bitmap.clone());
+                }
+                bitmap
+            }
+        };
+        // SAFETY: one-to-one pixel copy on the originating context. A flip-
+        // discard back buffer still receives the entire panel on every frame.
+        unsafe {
+            self.dc.DrawBitmap(
+                &*bitmap,
+                None,
+                1.,
+                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                None,
+                None,
+            );
+        }
+    }
+
     /// Rubber band inside the caller's body clip. A system Highlight color
     /// enables an opaque stroke with no fill.
     pub fn selection_rect(&self, r: [f32; 4], high_contrast_highlight: Option<u32>) {
@@ -880,7 +957,11 @@ impl Frame<'_> {
         pixels: &Arc<[u8]>,
         opacity: f32,
     ) -> bool {
-        self.bitmap_region(r, [width, height, stride], pixels, opacity, None)
+        let drawn = self.bitmap_region(r, [width, height, stride], pixels, opacity, None);
+        if !drawn {
+            self.bitmap_missed.set(true);
+        }
+        drawn
     }
     /// Applies a clockwise quarter-turn around the center of the destination.
     /// The caller supplies the oriented bounds.
@@ -1428,6 +1509,7 @@ mod tests {
         let monitor = unsafe { MonitorFromWindow(window.0, MONITOR_DEFAULTTONEAREST) };
         gfx.upgrade(create_device(monitor, true).unwrap()).unwrap();
         assert!(gfx.is_gpu());
+        assert_cached_panel_pixels(&mut gfx);
         // Device upgrade starts with an empty bitmap cache. Resident generic
         // icons must remain drawable after a burst reaches the upload call ceiling.
         let fallback: Arc<[u8]> = vec![255; 4].into();
@@ -1468,6 +1550,106 @@ mod tests {
         gfx.recover(monitor).unwrap();
         assert!(draw(&mut gfx, false).is_ok());
         gfx.shutdown();
+    }
+    // Exercise capture and reuse against a direct draw on a real WARP device.
+    fn assert_cached_panel_pixels(gfx: &mut Gfx) {
+        let layout = TextEngine::new()
+            .unwrap()
+            .layout(
+                &"Favorites".encode_utf16().collect::<Vec<_>>(),
+                100.,
+                20.,
+                TextStyle::Name,
+                false,
+            )
+            .unwrap();
+        let size = D2D_SIZE_U {
+            width: 128,
+            height: 48,
+        };
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            ..Default::default()
+        };
+        // SAFETY: the staging bitmap and mapped rows stay on this test's device/thread.
+        let readback = unsafe {
+            gfx.resources
+                .dc
+                .as_ref()
+                .unwrap()
+                .CreateBitmap(size, None, 0, &props)
+                .unwrap()
+        };
+        for dpi in [96, 144, 192] {
+            gfx.set_dpi(dpi);
+            let mut panel = OpaquePanel::default();
+            let mut direct = Vec::new();
+            for pass in 0..3 {
+                gfx.draw(
+                    |frame| {
+                        let draw = || {
+                            assert_ne!(pass, 2, "a cache hit replayed the panel");
+                            frame.fill([0., 0., 128., 48.], 0xeff0f1);
+                            frame.rounded_fill_alpha([7., 8., 17., 18.], 5., 0x339922, 0.35);
+                            frame.text_layout(&layout, [20., 3., 100., 24.], 0x242428, 1.);
+                        };
+                        if pass == 0 {
+                            draw()
+                        } else {
+                            frame.opaque_panel(&mut panel, [128, 48], draw)
+                        }
+                        // SAFETY: copy exactly the staging bitmap extent before flip-discard Present.
+                        unsafe {
+                            readback
+                                .CopyFromRenderTarget(
+                                    None,
+                                    frame.dc,
+                                    Some(&D2D_RECT_U {
+                                        left: 0,
+                                        top: 0,
+                                        right: size.width,
+                                        bottom: size.height,
+                                    }),
+                                )
+                                .unwrap();
+                        }
+                    },
+                    false,
+                )
+                .unwrap();
+                let mut pixels = Vec::new();
+                // SAFETY: only access the mapped width on each row, before Unmap.
+                unsafe {
+                    let mapped = readback.Map(D2D1_MAP_OPTIONS_READ).unwrap();
+                    for y in 0..size.height {
+                        pixels.extend_from_slice(std::slice::from_raw_parts(
+                            mapped.bits.add((y * mapped.pitch) as usize),
+                            size.width as usize * 4,
+                        ));
+                    }
+                    readback.Unmap().unwrap();
+                }
+                if pass == 0 {
+                    assert!(pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[..3] == [0xf1, 0xf0, 0xef]));
+                    assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] < 180));
+                    direct = pixels;
+                } else {
+                    assert!(
+                        pixels == direct,
+                        "panel raster differs at {dpi} DPI, pass {pass}"
+                    );
+                }
+            }
+        }
+        gfx.set_dpi(96);
     }
     #[test]
     fn alt_enter_never_toggles_dxgi_fullscreen() {

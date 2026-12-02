@@ -137,6 +137,13 @@ pub fn decode_search_picks(json: &str) -> Vec<(String, String)> {
 }
 
 #[cfg(test)]
+fn next_fixture_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(test)]
 mod favorites_order_tests {
     use super::*;
 
@@ -144,8 +151,9 @@ mod favorites_order_tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../build/m75-tmp")
             .join(format!(
-                "favorites-{}-{}.json",
+                "favorites-{}-{}-{}.json",
                 std::process::id(),
+                next_fixture_id(),
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
@@ -204,14 +212,16 @@ mod search_picks_tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../build/m74/picks-tests")
             .join(format!(
-                "{}-{}",
+                "{}-{}-{}",
                 std::process::id(),
+                next_fixture_id(),
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
                     .as_nanos()
             ));
-        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(root.parent().unwrap()).unwrap();
+        fs::create_dir(&root).unwrap();
         let mut settings = Settings::default();
         settings.set_string("unrelated", "preserve");
         let records: Vec<_> = (0..256)
@@ -1119,14 +1129,16 @@ mod recent_command_ids_tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../build/m78/recent-tests")
             .join(format!(
-                "{}-{}",
+                "{}-{}-{}",
                 std::process::id(),
+                next_fixture_id(),
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
                     .as_nanos()
             ));
-        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(root.parent().unwrap()).unwrap();
+        fs::create_dir(&root).unwrap();
         let file = root.join("settings.json");
         let mut settings = Settings::default();
         settings.set_string("unrelated", "keep");

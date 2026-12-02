@@ -20,15 +20,17 @@ fn home(name: &str) -> TabRecord {
 
 #[test]
 fn only_the_session_owner_can_replace_saved_window_settings() {
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "window-{}-{}",
+        "window-{}-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
-            .as_nanos()
+            .as_nanos(),
+        NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir(&dir).unwrap();
     let previous_placement = Placement {
         x: 100.0,
         y: 120.0,

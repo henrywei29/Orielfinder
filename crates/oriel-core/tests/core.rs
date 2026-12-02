@@ -12,6 +12,8 @@ use oriel_core::{
     perf::event_line,
 };
 
+static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn parse(args: &[&str]) -> Result<Cli, String> {
     Cli::parse(args.iter().map(OsString::from))
 }
@@ -338,13 +340,15 @@ fn buffered_log_and_perf_flush_to_lazy_override_directories() {
 
     let clock = ProcessClock::new().unwrap();
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "core-{}-{}",
+        "core-{}-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
-            .as_nanos()
+            .as_nanos(),
+        NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    fs::create_dir(&base).unwrap();
     let paths = AppPaths::from_local_app_data(base);
     assert!(!paths.data.exists());
     let mut log = Logger::open(&paths, clock).unwrap();
@@ -382,10 +386,12 @@ fn log_rotation_keeps_fifty_including_active_log_after_clock_moves_back() {
 
     let now = SystemTime::now();
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "rotation-{}-{}",
+        "rotation-{}-{}-{}",
         std::process::id(),
-        now.duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        now.duration_since(UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    fs::create_dir(&base).unwrap();
     let paths = AppPaths::from_local_app_data(base);
     let dir = paths.ensure_logs().unwrap();
     for pid in 0..50 {

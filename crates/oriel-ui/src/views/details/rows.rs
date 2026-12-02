@@ -12,10 +12,15 @@ use std::collections::HashMap;
 
 pub(super) struct CachedRow {
     pub(super) position: usize,
-    pub(super) cells: [Option<TextLayout>; COUNT],
+    cells: [CellText; COUNT],
     /// Expand button state: None = no button (file / tree off), Some(expanded).
     chevron: Option<bool>,
     depth: u8,
+}
+enum CellText {
+    Pending,
+    Empty,
+    Layout(TextLayout),
 }
 #[derive(Clone, Copy)]
 struct Drag {
@@ -242,7 +247,7 @@ impl Details {
             for (i, column) in [(2, Column::Type), (3, Column::Size)] {
                 if seen[i] != self.seen[i] {
                     for row in self.cache.values_mut() {
-                        row.cells[column.index()] = None;
+                        row.cells[column.index()] = CellText::Pending;
                     }
                 }
             }
@@ -324,7 +329,7 @@ impl Details {
             for c in Column::ALL {
                 if self.columns.width(c) != columns.width(c) {
                     for row in self.cache.values_mut() {
-                        row.cells[c.index()] = None;
+                        row.cells[c.index()] = CellText::Pending;
                     }
                     self.headers.clear();
                 }
@@ -519,10 +524,8 @@ impl View for Details {
         if scroll::contains([ix, iy, ix + px, iy + px], x, y) {
             return true;
         }
-        let Some(text) = self
-            .cache
-            .get(&id)
-            .and_then(|c| c.cells[Column::Name.index()].as_ref())
+        let Some(CellText::Layout(text)) =
+            self.cache.get(&id).map(|c| &c.cells[Column::Name.index()])
         else {
             return false;
         };
@@ -853,17 +856,21 @@ impl View for Details {
             let depth = model.depth(position);
             let cached = self.cache.entry(id).or_insert_with(|| CachedRow {
                 position,
-                cells: std::array::from_fn(|_| None),
+                cells: std::array::from_fn(|_| CellText::Pending),
                 chevron: (model.tree_enabled() && entry.is_dir()).then(|| model.is_expanded(id)),
                 depth,
             });
             cached.position = position;
             for &column in &visible {
                 let i = column.index();
-                if cached.cells[i].is_some() {
+                if !matches!(cached.cells[i], CellText::Pending) {
                     continue;
                 }
                 let text = cell_text(model, id, entry, column, date, separator);
+                if text.is_empty() {
+                    cached.cells[i] = CellText::Empty;
+                    continue;
+                }
                 let name = column == Column::Name;
                 let inset = if name { name_inset(depth) } else { CELL_PAD } + CELL_PAD;
                 let (style, size) = if name {
@@ -871,7 +878,7 @@ impl View for Details {
                 } else {
                     (TextStyle::Secondary, secondary_size)
                 };
-                cached.cells[i] = Some(engine.layout_sized(
+                cached.cells[i] = CellText::Layout(engine.layout_sized(
                     &text,
                     self.columns.width(column) / scale - inset,
                     row,
@@ -974,7 +981,7 @@ impl View for Details {
                 }
                 if let Some(row) = self.cache.get(&id) {
                     for &column in &self.columns.visible {
-                        let Some(cell) = &row.cells[column.index()] else {
+                        let CellText::Layout(cell) = &row.cells[column.index()] else {
                             continue;
                         };
                         let left = self.column_left(column);

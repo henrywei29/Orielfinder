@@ -51,16 +51,19 @@ fn run(folder: &Path, profile: &Path, out: &Path) -> String {
 }
 #[test]
 fn real_presented_thumbnail_bench_opens_twice_counts_sources_and_never_saves_settings() {
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "thumb-ui-{}-{}",
+        "thumb-ui-{}-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
-            .as_nanos()
+            .as_nanos(),
+        NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    fs::create_dir(&base).unwrap();
     let folder = base.join("photos");
-    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir(&folder).unwrap();
     for n in 0..40 {
         fs::write(folder.join(format!("{n:02}.bmp")), bmp()).unwrap();
     }
