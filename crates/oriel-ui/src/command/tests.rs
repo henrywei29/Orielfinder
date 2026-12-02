@@ -1,4 +1,27 @@
 use super::*;
+#[test]
+fn shelf_commands_dispatch_with_the_registered_defaults() {
+    for (verb, action) in [
+        ("add", ShelfAction::Add),
+        ("toggle", ShelfAction::Toggle),
+        ("clear", ShelfAction::Clear),
+        ("moveHere", ShelfAction::MoveHere),
+        ("copyHere", ShelfAction::CopyHere),
+    ] {
+        assert_eq!(
+            entry(&format!("span.shelf.{verb}")).unwrap().command,
+            Command::Shelf(action)
+        );
+    }
+    for verb in ["shelf", "shelfSave"] {
+        assert!(matches!(
+            entry(&format!("span.settings.toggle.{verb}"))
+                .unwrap()
+                .command,
+            Command::Setting(SettingAction::Toggle(_, true))
+        ));
+    }
+}
 use crate::strings::{EN, ZH};
 use oriel_core::settings::{Settings, KEY_BINDINGS_JSON};
 

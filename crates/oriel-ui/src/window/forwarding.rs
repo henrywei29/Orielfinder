@@ -88,7 +88,10 @@ pub(super) fn show_window(hwnd: HWND, foreground: bool) {
             let _ = ShowWindow(hwnd, SW_SHOWNA);
         }
         if IsWindowVisible(hwnd).as_bool() {
-            with_app(|a| a.tray_placement = None);
+            with_app(|a| {
+                a.tray_placement = None;
+                a.shelf_tray(false);
+            });
             hub::set_hidden(no, false);
         }
         if foreground {

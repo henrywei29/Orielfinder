@@ -22,6 +22,7 @@
 | `preview_cache_dir_name` (M6.6) | `preview-cache-v2` | `preview-cache-v2` |
 | `officehost_exe_name` (M6.7) | `OrielFolderDev.OfficeHost.exe` | `OrielFolder.OfficeHost.exe` |
 | `marked_dir_name` (M6.8) | `marked-files` | `marked-files` |
+| `folder_tags_file_name` (M7.6) | `folder-tags.json` | `folder-tags.json` |
 | `favorites_snapshot_file_name` (M7.5) | `favorites-snapshot.json` | `favorites-snapshot.json` |
 
 ```rust
@@ -69,7 +70,8 @@ impl AppPaths {
 - Dev data: `%LOCALAPPDATA%\OrielFolderDev`; release: `%LOCALAPPDATA%\OrielFolder`. Plain files (no MSIX, no
   package identity APIs, no `ApplicationData`): settings JSON (M1.4, atomic temp + `ReplaceFileW`, versioned,
   unknown keys preserved), `favorites-snapshot.json` (M7.5, loaded after first frame; legacy MSIX snapshot never read),
-  `logs\`, `dumps\`, later caches.
+  `folder-tags.json` (M7.6, loaded after first frame, strict v1 validation, read-only safe mode on error, atomic replace;
+  legacy store never read), `logs\`, `dumps\`, later caches.
 - `%LOCALAPPDATA%\OrielFolderDev` already exists on the user's machine with legacy content (e.g. `ThumbCache`,
   legacy log files). New code must never delete or rewrite files it did not create there — see log retention in
   [Logging & Perf](./logging-and-perf.md#retention--only-touches-its-own-files).

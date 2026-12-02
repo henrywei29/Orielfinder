@@ -7,6 +7,7 @@ mod office;
 mod ops;
 mod preview;
 mod search;
+pub(crate) mod shelf;
 mod shortcuts;
 mod workspaces;
 pub use ops::{file_size, speed, OpKind};

@@ -162,6 +162,11 @@ impl App {
                 .active_pane()
                 .toolbar_input(self.command_bar.clip_seq, self.command_bar.clip_has_files)
         });
+        if self.win.active_pane().category().is_some() {
+            state.new_folder = false;
+            state.new_dropdown = false;
+            state.paste = false;
+        }
         state.preview_enabled &= !self.win.active().log_page.open;
         state.preview_on = state.preview_enabled && self.win.active().preview.enabled;
         if state == self.command_bar.state {

@@ -2,8 +2,7 @@
 //! the native popup menus — items, order, access keys, enable / hide / check rules —
 //! plus the keyboard anchor and the right-click selection rule. The window layer turns
 //! a model into an HMENU (`window::popup`); the pane runs the chosen [`Cmd`].
-//! Items of later milestones are hidden: extract / compress (M8), folder tag and
-//! favorites add / remove (M7), open in new tab (M5), open containing folder (M7).
+//! Extract and compress actions belong to M8.
 use crate::pane::{group::GroupBy, menu::BinAction};
 use oriel_core::view_mode::ViewMode;
 use oriel_fs::{SortColumn, SortDirection, SortOrder};
@@ -12,6 +11,7 @@ use oriel_shell::home::DriveKind;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
     Favorite(bool),
+    ColorTag(oriel_core::tags::FolderTagColor),
     OpenContainingFolder,
     OpenInNewTab,
     Open,
@@ -57,6 +57,7 @@ pub enum Check {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubKind {
+    ColorTag,
     New,
     View,
     Sort,
@@ -196,6 +197,7 @@ pub fn tidy(nodes: Vec<Node>) -> Vec<Node> {
 /// What the clicked item is (file / folder menus).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemInfo {
+    pub tag: Option<oriel_core::tags::FolderTagColor>,
     pub dir: bool,
     /// Lower-case extension without the dot.
     pub ext: String,
@@ -209,6 +211,40 @@ pub fn runs_as_admin(ext: &str) -> bool {
     matches!(ext, "exe" | "msi" | "bat" | "cmd")
 }
 
+impl ItemInfo {
+    pub(crate) fn menu(&self, strings: &dyn Labels, pinned: Option<bool>) -> Vec<Node> {
+        if self.dir {
+            folder_menu(strings, self, pinned)
+        } else {
+            file_menu(strings, self)
+        }
+    }
+}
+/// Seven named colours plus the explicit clear operation.
+fn color_submenu(labels: &dyn Labels, current: oriel_core::tags::FolderTagColor) -> Node {
+    use oriel_core::tags::{FolderTagColor, DOT_COLORS};
+    let mut children = Vec::new();
+    for c in DOT_COLORS {
+        if c == FolderTagColor::None {
+            children.push(Node::Separator);
+        }
+        let mut node = item(labels, Cmd::ColorTag(c), None, None);
+        if c == current {
+            if let Node::Item { label, .. } = &mut node {
+                label.push_str("  ✓");
+            }
+        }
+        children.push(node);
+    }
+    Node::Sub {
+        kind: SubKind::ColorTag,
+        label: labels.sub(SubKind::ColorTag),
+        key: None,
+        glyph: None,
+        children,
+    }
+}
+
 /// 10 §8.1 file menu (local items).
 pub fn file_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
     use glyph::*;
@@ -219,6 +255,9 @@ pub fn file_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
         if runs_as_admin(&info.ext) {
             nodes.push(item(labels, Cmd::RunAsAdmin, None, Some(ADMIN)));
         }
+    }
+    if let Some(c) = info.tag {
+        nodes.push(color_submenu(labels, c));
     }
     nodes.extend([
         Node::Separator,
@@ -260,6 +299,8 @@ pub fn folder_menu(labels: &dyn Labels, info: &ItemInfo, pinned: Option<bool>) -
         item(labels, Cmd::Open, Some('O'), Some(OPEN)),
         item(labels, Cmd::OpenInNewTab, None, Some(OPEN)),
         item(labels, Cmd::OpenTerminal, Some('E'), Some(TERMINAL)),
+        info.tag
+            .map_or(Node::Separator, |c| color_submenu(labels, c)),
         Node::Separator,
         shortcut(
             item(labels, Cmd::Cut, Some('X'), Some(CUT)),
@@ -310,6 +351,7 @@ pub struct NewEntry {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellNewState<'a> {
+    Disabled,
     /// The first scan is still running: a disabled "正在加载…".
     Loading,
     Loaded(&'a [NewEntry]),
@@ -343,6 +385,7 @@ pub fn new_submenu(labels: &dyn Labels, state: ShellNewState<'_>) -> Vec<Node> {
         Node::Separator,
     ];
     match state {
+        ShellNewState::Disabled => return Vec::new(),
         ShellNewState::Loading => nodes.push(Node::Loading(labels.loading())),
         ShellNewState::Loaded(entries) => nodes.extend(new_submenu_entries(entries)),
     }

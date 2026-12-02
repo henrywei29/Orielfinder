@@ -13,6 +13,7 @@ use oriel_shell::{
 };
 use std::time::Instant;
 
+use oriel_core::tags::{label_uri, COLORS, DOT_COLORS};
 mod favorite_rows;
 mod paint;
 mod services;
@@ -42,6 +43,8 @@ pub(super) struct SidebarState {
     pub(super) visible: bool,
     favorites: favorite_rows::Favorites,
     expanded: bool,
+    label_focus: Option<usize>,
+    dots_enabled: bool,
     show: Show,
     scroll: f32,
     drives: Vec<DriveInfo>,
@@ -74,7 +77,12 @@ impl SidebarState {
             visible: true,
             favorites: Default::default(),
             expanded: flag("SidebarLocalExpanded"),
+            label_focus: None,
+            dots_enabled: false,
             show: Show {
+                dots: true,
+                color_labels: true,
+                labels_expanded: settings.color_labels_expanded(),
                 favorites: settings.sidebar_show_favorites().then_some(0),
                 home: flag("SidebarShowHome"),
                 drives: flag("SidebarShowLocalDrives"),
@@ -105,6 +113,7 @@ impl SidebarState {
     }
 
     pub(super) fn close(&mut self, slot: &AtomicIsize) {
+        tags::forget(slot.load(Ordering::Acquire));
         if let Some(wake) = &self.wake {
             wake.close(slot);
         } else {
@@ -214,7 +223,14 @@ impl App {
             platform::kill_timer(self.hwnd, TIMER_TOOLTIP);
             if matches!(
                 hit,
-                Some(SideHit::Favorite(_) | SideHit::Drive(_) | SideHit::Workspace | SideHit::Help)
+                Some(
+                    SideHit::TagDot(_)
+                        | SideHit::ColorLabel(_)
+                        | SideHit::Favorite(_)
+                        | SideHit::Drive(_)
+                        | SideHit::Workspace
+                        | SideHit::Help
+                )
             ) && !self.sidebar.owns_pointer()
             {
                 platform::set_timer(self.hwnd, TIMER_TOOLTIP, TOOLTIP_MS);
@@ -283,6 +299,9 @@ impl App {
     pub(super) fn refresh_sidebar_shortcut(&mut self) {
         let flag = |key| self.settings.bool_value(key).unwrap_or(true);
         self.sidebar.show = Show {
+            dots: self.tool.is_none() && !self.win.active().log_page.open,
+            color_labels: self.tool.is_none(),
+            labels_expanded: self.settings.color_labels_expanded(),
             favorites: self.sidebar.show.favorites,
             home: flag("SidebarShowHome"),
             drives: flag("SidebarShowLocalDrives"),
@@ -293,11 +312,87 @@ impl App {
         changed(self, true);
     }
 
+    pub(super) fn over_tag_dot(&self, point: POINT) -> bool {
+        let scale = self.sidebar_scale();
+        self.sidebar.visible
+            && matches!(
+                self.sidebar_layout()
+                    .hit(point.x as f32 / scale, point.y as f32 / scale),
+                Some(SideHit::TagDot(_))
+            )
+    }
+    fn tag_dots_enabled(&self) -> bool {
+        let p = self.win.active();
+        self.tool.is_none()
+            && !p.log_page.open
+            && p.location == Location::Folder
+            && !(if p.views.mode == oriel_core::view_mode::ViewMode::MillerColumns {
+                p.views.miller.active_model(&p.model)
+            } else {
+                &p.model
+            })
+            .selection
+            .selected
+            .is_empty()
+    }
+    fn tag_preference(&mut self, key: &'static str, value: bool) {
+        self.settings.set_bool(key, value);
+        if key == "ColorLabelsExpanded" {
+            self.sidebar.show.labels_expanded = value;
+            self.sidebar.text = None;
+        }
+        tags::preference(self.hwnd, self.store.clone(), key, value);
+    }
+
     fn sidebar_click(&mut self, hit: SideHit, middle: bool) -> bool {
         if !self.sidebar.visible || self.strip_blocked() {
             return false;
         }
         let target = match hit {
+            SideHit::TagDot(i) => {
+                let Some(&c) = DOT_COLORS.get(i) else {
+                    return false;
+                };
+                if !self.tag_dots_enabled() {
+                    return false;
+                }
+                let p = self.win.active();
+                let model = if p.views.mode == oriel_core::view_mode::ViewMode::MillerColumns {
+                    p.views.miller.active_model(&p.model)
+                } else {
+                    &p.model
+                };
+                let mut seen = std::collections::HashSet::new();
+                let paths: Vec<_> = model
+                    .selection
+                    .selected
+                    .iter()
+                    .filter_map(|&id| model.path_of(id))
+                    .filter(|p| oriel_core::tags::path_key(p).is_some_and(|k| seen.insert(k)))
+                    .collect();
+                if paths.is_empty() {
+                    return false;
+                }
+                if !self.settings.folder_tags_enabled() {
+                    self.tag_preference("FolderTagsEnabled", true);
+                }
+                tags::set_tags(self.hwnd, paths, c);
+                return false;
+            }
+            SideHit::ColorLabelsToggle => {
+                let expanded = !self.sidebar.show.labels_expanded;
+                self.tag_preference("ColorLabelsExpanded", expanded);
+                self.sidebar.label_focus = None;
+                self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+                changed(self, true);
+                return false;
+            }
+            SideHit::ColorLabel(i) => {
+                if let Some(&c) = COLORS.get(i) {
+                    self.with_pane(|p, ctx| p.navigate_input(ctx, &label_uri(c)));
+                }
+                return false;
+            }
             SideHit::FavoritesCaption => return false,
             SideHit::Favorite(i) => {
                 let Some(row) = self.sidebar.favorites.rows.get(i) else {
@@ -570,6 +665,117 @@ impl App {
     }
 }
 
+pub(super) fn tags_changed(hwnd: HWND, wp: WPARAM) {
+    let mut menu = None;
+    if with_app(|a| {
+        if a.closing {
+            return;
+        }
+        for e in tags::drain(hwnd) {
+            use tags::Event;
+            match e {
+                Event::Error(e) => {
+                    a.with_pane(|p, ctx| {
+                        let e = if e == "Path not found" {
+                            p.s.model.strings.path_not_found_short().into()
+                        } else {
+                            e
+                        };
+                        p.toast(
+                            ctx,
+                            e,
+                            crate::pane::toast::ToastKind::Error,
+                            Some(Duration::from_secs(3)),
+                        );
+                    });
+                }
+                Event::Preference(key, value) => {
+                    a.settings.set_bool(key, value);
+                    if key == "ColorLabelsExpanded" {
+                        a.sidebar.show.labels_expanded = value;
+                        if !value {
+                            a.sidebar.label_focus = None;
+                        }
+                        a.sidebar.scroll = keep_scroll(a.sidebar.scroll, &a.sidebar_layout());
+                    }
+                }
+                Event::Lookup(id, generation) => {
+                    a.with_pane_id(id, |p, ctx| {
+                        if p.s.tag_lookup == Some(generation) {
+                            p.s.tag_lookup = None;
+                        }
+                        if p.s.model.listing_generation == generation {
+                            p.s.model.invalidate_text();
+                            ctx.changed(true);
+                        }
+                    });
+                }
+                Event::Category(id, seq, color, rows) => {
+                    a.with_pane_id(id, |p, ctx| {
+                        if p.s.category_seq == seq
+                            && p.category() == Some(color)
+                            && p.s.navigation.loading.is_none()
+                        {
+                            let order = rows.order.clone();
+                            p.s.model.set_search_rows(rows, order, false);
+                            p.layout(ctx);
+                            ctx.changed(true);
+                        }
+                    });
+                }
+                Event::Menu(id, generation, popup, start) => {
+                    let active = a.win.active();
+                    if active.id != id
+                        || active.location != Location::Folder
+                        || active.log_page.open
+                        || active.model.listing_generation != generation
+                        || active.navigation.loading.is_some()
+                    {
+                        continue;
+                    }
+                    if let crate::pane::menus::Origin::Folder { items, .. } = &popup.origin {
+                        if a.win
+                            .active_pane()
+                            .toolbar_target()
+                            .is_some_and(|t| t.paths() == *items)
+                        {
+                            menu = Some((popup, start));
+                        }
+                    }
+                }
+                #[cfg(not(feature = "release"))]
+                Event::MenuCheck(nodes) => a.tag_menu_event(&nodes),
+            }
+        }
+        if wp.0 == 0 {
+            a.sidebar.text = None;
+            if a.sidebar.tooltip.is_some() {
+                a.sidebar_tooltip_timer();
+            }
+            a.each_pane(|p, ctx| {
+                p.s.model.tags_enabled = ctx.settings.folder_tags_enabled();
+                p.s.model.invalidate_text();
+                for i in 0..p.s.views.miller.column_count() {
+                    if let Some(m) = p.s.views.miller.model_at_mut(&mut p.s.model, i) {
+                        m.tags_enabled = ctx.settings.folder_tags_enabled();
+                        m.invalidate_text();
+                    }
+                }
+                p.refresh_category(ctx);
+            });
+            changed(a, true);
+        }
+    })
+    .is_none()
+    {
+        let _ = platform::post_with(hwnd, tags::WM_TAGS_CHANGED, wp.0);
+    }
+    if let Some((popup, start)) = menu {
+        rename::finish(false, false);
+        client::show_menu(hwnd, popup, start);
+    }
+}
+
 pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     match msg {
         favorites::WM_FAVORITES => {
@@ -580,46 +786,67 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 if a.ui.input.focused != Some(a.ui.sidebar) {
                     return false;
                 }
-                let i = a.sidebar.favorites.focus.unwrap_or(0);
-                if !a.sidebar.visible
-                    || a.sidebar.show.favorites.is_none()
-                    || a.strip_blocked()
-                    || a.sidebar.favorites.rows.is_empty()
-                {
+                let favorites = if a.sidebar.show.favorites.is_some() {
+                    a.sidebar.favorites.rows.len()
+                } else {
+                    0
+                };
+                let labels = if a.sidebar.show.color_labels && a.sidebar.show.labels_expanded {
+                    COLORS.len()
+                } else {
+                    0
+                };
+                let total = favorites + labels;
+                if !a.sidebar.visible || a.strip_blocked() || total == 0 {
                     return false;
                 }
+                let index = a
+                    .sidebar
+                    .label_focus
+                    .map(|i| favorites + i)
+                    .or(a.sidebar.favorites.focus)
+                    .unwrap_or(0)
+                    .min(total - 1);
+                let hit = |i| {
+                    if i < favorites {
+                        SideHit::Favorite(i)
+                    } else {
+                        SideHit::ColorLabel(i - favorites)
+                    }
+                };
                 a.ui.input.keyboard_cues = true;
                 match wp.0 {
                     13 => {
-                        a.sidebar.favorites.focus = Some(i);
-                        a.sidebar_click(SideHit::Favorite(i), false);
+                        a.sidebar_click(hit(index), false);
                     }
                     27 => {
+                        a.sidebar.label_focus = None;
                         a.sidebar.favorites.focus = None;
                         a.ui.input.focus(&a.ui.tree, Some(a.ui.content), true);
                     }
-                    37 | 39 => {
-                        if let Some(r) = a.sidebar.favorites.rows.get(i) {
-                            if a.sidebar.favorites.expanded.contains(&r.folder.path) == (wp.0 == 37)
-                            {
-                                a.expand_favorite(i);
-                            }
+                    37 | 39 if index < favorites => {
+                        let folder = &a.sidebar.favorites.rows[index].folder;
+                        if a.sidebar.favorites.expanded.contains(&folder.path) == (wp.0 == 37) {
+                            a.expand_favorite(index);
                         }
                     }
-                    _ => {
+                    38 | 40 => {
                         let next = if wp.0 == 38 {
-                            i.saturating_sub(1)
+                            index.saturating_sub(1)
                         } else {
-                            (i + 1).min(a.sidebar.favorites.rows.len() - 1)
+                            (index + 1).min(total - 1)
                         };
-                        a.sidebar.favorites.focus = Some(next);
-                        let l = a.sidebar_layout();
-                        if let Some(r) = l.rect(SideHit::Favorite(next)) {
+                        a.sidebar.favorites.focus = (next < favorites).then_some(next);
+                        a.sidebar.label_focus = next.checked_sub(favorites);
+                        let layout = a.sidebar_layout();
+                        if let Some(r) = layout.rect(hit(next)) {
                             a.scroll_sidebar(
-                                (r[3] - l.viewport[3]).max(0.) + (r[1] - l.viewport[1]).min(0.),
+                                (r[3] - layout.viewport[3]).max(0.)
+                                    + (r[1] - layout.viewport[1]).min(0.),
                             );
                         }
                     }
+                    _ => {}
                 }
                 changed(a, true);
                 true
@@ -697,7 +924,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 sync_shell_hosts();
             }
             if let Some((hit, middle)) = effects.click {
-                rename::finish(false, false);
+                if !matches!(hit, SideHit::TagDot(_)) {
+                    rename::finish(false, false);
+                }
                 if with_app(|a| a.sidebar_click(hit, middle)).unwrap_or(false) {
                     sync_focus(false);
                 }

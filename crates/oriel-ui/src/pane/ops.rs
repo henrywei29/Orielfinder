@@ -22,6 +22,27 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn tag_moves(record: &oriel_ops::jobs::Record) -> Vec<(PathBuf, PathBuf)> {
+    use oriel_ops::jobs::Change;
+    let mut paths = Vec::new();
+    if matches!(
+        &*record.spec,
+        JobSpec::Move { .. } | JobSpec::Rename { .. } | JobSpec::BatchRename { .. }
+    ) {
+        for step in &record.changes {
+            match step {
+                Change::Moved { from, to } => paths.push((from.clone(), to.clone())),
+                Change::Rename(r) => paths.push((r.old_path.clone(), r.new_path.clone())),
+                Change::BatchRename(rows) => paths.extend(
+                    rows.iter()
+                        .map(|r| (r.old_path.clone(), r.new_path.clone())),
+                ),
+                _ => {}
+            }
+        }
+    }
+    paths
+}
 pub(crate) const WM_OPS: u32 = WM_APP + 30;
 pub(crate) const TIMER_FEEDBACK: usize = 19;
 #[cfg(not(feature = "release"))]
@@ -50,6 +71,8 @@ pub(crate) struct Ops {
     posted: Arc<AtomicBool>,
     pub history: History,
     jobs: HashMap<JobId, Info>,
+    pub(crate) shelf_jobs: std::collections::HashSet<JobId>,
+    pub(crate) shelf_done: Vec<(JobId, Vec<(PathBuf, PathBuf)>)>,
     pub toast: Toast,
     pub panel: Panel,
     pub dialog: Option<ConflictDialog>,
@@ -79,6 +102,8 @@ impl Ops {
                     .map_or(50, |v| v.max(0.0) as usize),
             ),
             jobs: HashMap::new(),
+            shelf_jobs: Default::default(),
+            shelf_done: vec![],
             toast: Toast::default(),
             panel: Panel::default(),
             dialog: None,
@@ -522,6 +547,35 @@ impl Pane<'_> {
                 ("errors", &outcome.errors.len().to_string()),
             ],
         );
+        let pairs = match &info.purpose {
+            Purpose::Undo(_) if outcome.cancelled && outcome.affected_paths.is_empty() => vec![],
+            Purpose::Undo(op @ (Op::Move(_) | Op::Rename(_) | Op::BatchRename(_))) => {
+                let pending: std::collections::HashSet<_> = outcome
+                    .undo_remaining
+                    .as_ref()
+                    .map(tag_moves)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+                op.record()
+                    .as_ref()
+                    .map(tag_moves)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|p| !pending.contains(p))
+                    .map(|(a, b)| (b, a))
+                    .collect()
+            }
+            _ => outcome.record.as_ref().map(tag_moves).unwrap_or_default(),
+        };
+        if self.w.ops.shelf_jobs.remove(&job) {
+            self.w.ops.shelf_done.push((job, pairs.clone()));
+        }
+        if !pairs.is_empty() {
+            crate::window::tags::relocate_paths(pairs);
+        } else if !outcome.affected_paths.is_empty() {
+            crate::window::tags::files_changed();
+        }
         self.rename_log().append(outcome.log.clone());
         let summary = outcome.error_summary.clone().unwrap_or_default();
         match &info.purpose {
@@ -639,6 +693,10 @@ impl Pane<'_> {
     /// Refresh the folders an operation touched right away (the watcher would do
     /// it after its debounce): current folder, open Miller columns, expanded tree.
     pub(crate) fn refresh_folders(&mut self, ctx: &mut PaneContext<'_>, folders: &[PathBuf]) {
+        if self.category().is_some() {
+            self.refresh_category(ctx);
+            return;
+        }
         if self.s.search.active() {
             if folders.iter().any(|p| p.starts_with(&self.s.search.root)) {
                 self.restart_search(ctx);
@@ -1068,6 +1126,8 @@ impl Pane<'_> {
         if matches!(
             verb,
             "side"
+                | "shelf"
+                | "tags"
                 | "fav"
                 | "search"
                 | "bar"

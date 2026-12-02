@@ -14,6 +14,11 @@ fn input_target(
     input: &str,
     current: &std::path::Path,
 ) -> Result<InputTarget, oriel_fs::PathError> {
+    if let Some(color) = oriel_core::tags::parse_label_uri(input) {
+        return Ok(InputTarget::Folder(
+            oriel_core::tags::label_uri(color).into(),
+        ));
+    }
     if let Some(location) = oriel_core::location::parse_address(input) {
         Ok(InputTarget::Special(location.into()))
     } else {
@@ -22,13 +27,35 @@ fn input_target(
 }
 
 impl Pane<'_> {
+    pub(crate) fn category(&self) -> Option<oriel_core::tags::FolderTagColor> {
+        if self.s.location != special::Location::Folder
+            || self.s.log_page.open
+            || self.s.search.active()
+        {
+            return None;
+        }
+        oriel_core::tags::parse_label_uri(self.s.navigation.current.to_str()?)
+    }
+    pub(crate) fn refresh_category(&mut self, ctx: &mut PaneContext<'_>) {
+        if let Some(c) = self
+            .category()
+            .filter(|_| self.s.navigation.loading.is_none())
+        {
+            self.s.category_seq += 1;
+            crate::window::tags::request_category(ctx.hwnd, self.s.id, self.s.category_seq, c);
+        }
+    }
     pub(crate) fn prepare_navigation(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(text) = &*ctx.text {
             let title = self
                 .s
                 .search
                 .active()
-                .then(|| self.s.model.strings.search_title(&self.s.search.root));
+                .then(|| self.s.model.strings.search_title(&self.s.search.root))
+                .or_else(|| {
+                    self.category()
+                        .map(|c| crate::window::tags::display_name(self.s.model.strings, c))
+                });
             if let Err(err) = self.s.address.prepare_search_title(text, title) {
                 error(ctx.diag, &format!("search title: {err}"));
             }
@@ -99,7 +126,7 @@ impl Pane<'_> {
             return false;
         }
         self.s.address.clear_error();
-        let target = if bank.multi.is_some() {
+        let target = if bank.multi.is_some() && oriel_core::tags::parse_label_uri(input).is_none() {
             address_input(input, &self.s.navigation.current).map(InputTarget::Folder)
         } else {
             input_target(input, &self.s.navigation.current)
@@ -153,6 +180,13 @@ impl Pane<'_> {
         child: Option<Vec<u16>>,
     ) {
         self.s.home.cancel_navigation();
+        if path
+            .to_str()
+            .and_then(oriel_core::tags::parse_label_uri)
+            .is_some()
+        {
+            self.s.log_page.open = false;
+        }
         if self.s.search.active() {
             if self
                 .s
@@ -171,6 +205,10 @@ impl Pane<'_> {
 
         self.leave_special(ctx);
         self.cancel_miller_open(ctx);
+        if self.category().is_some() && self.s.navigation.current == path {
+            self.refresh_category(ctx);
+            return;
+        }
         if !self.s.navigation.begin(path.clone(), child) {
             return;
         }
@@ -219,6 +257,10 @@ impl Pane<'_> {
             self.restart_search(ctx);
             return;
         }
+        if self.category().is_some() {
+            self.refresh_category(ctx);
+            return;
+        }
         if self.s.model.listing.is_none() && !self.s.model.load_error {
             return;
         }
@@ -246,6 +288,48 @@ impl Pane<'_> {
         path: PathBuf,
         force_refresh: bool,
     ) {
+        if let Some(color) = path.to_str().and_then(oriel_core::tags::parse_label_uri) {
+            if self.category() == Some(color)
+                && self.s.model.search_paths.is_some()
+                && self.s.navigation.pending_kind() == Some(NavigationKind::Refresh)
+            {
+                self.s.navigation.commit(path);
+                self.refresh_category(ctx);
+                return;
+            }
+            self.save_view_state();
+            self.stop_watch(ctx, false);
+            self.s.load.loader.cancel();
+            self.s.session_load = None;
+            self.s.load.initial_error = None;
+            self.s.load.fallback = None;
+            self.s.load.generation = 0;
+            self.s.log_page.open = false;
+            self.leave_special(ctx);
+            self.switch_view(ctx, oriel_core::view_mode::ViewMode::Details, "color_label");
+            if self.s.navigation.commit(path.clone()).is_none() {
+                return;
+            }
+            self.finish_loading(ctx);
+            self.s.sizes.cancel();
+            self.s.address.pending_path = None;
+            self.s.model.mark_downloads(&path, None);
+            self.s.model.root = path;
+            self.s.model.set_listing(Arc::new(FolderListing {
+                entries: vec![],
+                timings: Default::default(),
+                directory_mtime: 0,
+            }));
+            self.reset_tree(ctx);
+            self.s.model.search_paths = Some(Arc::default());
+            self.s.model.search_relevance = true;
+            self.s.category_seq += 1;
+            crate::window::tags::request_category(ctx.hwnd, self.s.id, self.s.category_seq, color);
+            self.sync_navigation_buttons(ctx);
+            self.post_path_display(ctx);
+            ctx.changed(true);
+            return;
+        }
         if self.s.address.pending_path.as_ref() != Some(&path) {
             self.s.address.pending_path = None;
         }
@@ -575,7 +659,7 @@ impl Pane<'_> {
         if self.open_search_result(ctx, id) {
             return;
         }
-        if id >= crate::pane::tree::BASE {
+        if id >= crate::pane::tree::BASE || self.category().is_some() {
             // Inline tree row (03 §9): its own folder, not the current one.
             let target = self
                 .s
@@ -650,6 +734,28 @@ impl Pane<'_> {
 #[cfg(test)]
 mod entry_tests {
     use super::*;
+    #[test]
+    fn category_address_round_trips_through_history_without_a_filesystem_parent() {
+        let root = PathBuf::from(r"C:\work");
+        let mut nav = crate::pane::navigation::Navigation::new(root.clone());
+        nav.commit(root.clone()).unwrap();
+        let InputTarget::Folder(uri) = input_target("  \"LaBeLs://RED/\"  ", &root).unwrap() else {
+            panic!("expected category");
+        };
+        assert_eq!(uri, PathBuf::from("labels://Red"));
+        assert!(nav.begin(uri.clone(), None));
+        nav.commit(uri.clone()).unwrap();
+        assert!(nav.parent_target().is_none());
+        assert!(!nav.begin(uri.clone(), None));
+        assert!(nav.step(NavigationKind::Back));
+        nav.commit(root).unwrap();
+        assert!(nav.step(NavigationKind::Forward));
+        nav.commit(uri).unwrap();
+        assert_eq!(nav.entries().len(), 2);
+        for invalid in ["labels://None", "labels://Unknown"] {
+            assert!(input_target(invalid, &nav.current).is_err());
+        }
+    }
     #[test]
     fn address_router_recognizes_special_aliases_before_filesystem_resolution() {
         let current = std::path::Path::new("D:\\underneath");

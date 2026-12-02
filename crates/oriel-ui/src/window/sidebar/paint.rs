@@ -21,6 +21,8 @@ pub(super) struct Text {
     strings: &'static Strings,
     home: Option<RowText>,
     group: Option<[RowText; 2]>,
+    labels_title: RowText,
+    labels: Vec<TextLayout>,
     favorites_caption: TextLayout,
     favorites: Vec<RowText>,
     chevrons: [TextLayout; 2],
@@ -166,6 +168,32 @@ impl Text {
             strings,
             home,
             group,
+            labels_title: row(
+                if side.show.labels_expanded {
+                    0xe70d
+                } else {
+                    0xe76c
+                },
+                24.,
+                32.,
+                MUTED,
+                strings.color_labels(),
+                TextStyle::Strong,
+                Some(12.),
+                0.,
+            )?,
+            labels: COLORS
+                .into_iter()
+                .map(|c| {
+                    label(
+                        &tags::display_name(strings, c),
+                        side.width - 52.,
+                        26.,
+                        TextStyle::Name,
+                        None,
+                    )
+                })
+                .collect::<Result<_>>()?,
             favorites_caption: label(
                 strings.pick("收藏夹", "Favorites"),
                 side.width - 32.,
@@ -212,12 +240,21 @@ impl App {
         if !self.first_frame || !self.sidebar.visible {
             return;
         }
+        self.sidebar.dots_enabled = self.tag_dots_enabled();
+        self.sidebar.show.dots = self.tool.is_none() && !self.win.active().log_page.open;
+        self.sidebar.show.color_labels = self.tool.is_none() && !self.win.active().log_page.open;
         if self.ui.input.focused == Some(self.ui.sidebar) && self.ui.input.keyboard_cues {
-            if !self.sidebar.favorites.rows.is_empty() {
+            if self.sidebar.label_focus.is_none() && !self.sidebar.favorites.rows.is_empty() {
                 self.sidebar.favorites.focus.get_or_insert(0);
+            } else if self.sidebar.favorites.rows.is_empty()
+                && self.sidebar.show.labels_expanded
+                && self.sidebar.show.color_labels
+            {
+                self.sidebar.label_focus.get_or_insert(0);
             }
         } else {
             self.sidebar.favorites.focus = None;
+            self.sidebar.label_focus = None;
         }
         let strings = self.win.active().model.strings;
         if self
@@ -251,6 +288,13 @@ impl App {
         let Some(engine) = &self.text else { return };
         let strings = self.win.active().model.strings;
         let lines = match hit {
+            SideHit::TagDot(i) => [
+                DOT_COLORS.get(i).map(|&c| tags::display_name(strings, c)),
+                None,
+            ],
+            SideHit::ColorLabel(i) => {
+                [COLORS.get(i).map(|&c| tags::display_name(strings, c)), None]
+            }
             SideHit::Favorite(i) => [
                 self.sidebar
                     .favorites
@@ -350,6 +394,34 @@ impl SidebarState {
                 line(y);
             }
             if let Some(text) = &self.text {
+                if let Some(r) = layout.rect(SideHit::ColorLabelsToggle) {
+                    line(r[1] - 1.);
+                    self.draw_sidebar_row(
+                        frame,
+                        &layout,
+                        SideHit::ColorLabelsToggle,
+                        Some(&text.labels_title),
+                    );
+                    for (i, label) in text.labels.iter().enumerate() {
+                        let hit = SideHit::ColorLabel(i);
+                        if layout.visible_rect(hit).is_none() {
+                            continue;
+                        }
+                        if let Some([l, t, r, b]) = layout.rect(hit) {
+                            self.draw_sidebar_background(frame, hit, [l, t, r, b]);
+                            if self.label_focus == Some(i) {
+                                frame.rounded_outline([l, t, r, b], 8., 1., theme::FOCUS);
+                            }
+                            let y = (t + b) * 0.5;
+                            frame.rounded_fill(
+                                [l + 16., y - 5., l + 26., y + 5.],
+                                5.,
+                                COLORS[i].rgb(),
+                            );
+                            frame.text_layout(label, [l + 38., t, r - 6., b], theme::TEXT, 1.);
+                        }
+                    }
+                }
                 if let Some(r) = layout.rect(SideHit::FavoritesCaption) {
                     frame.text_layout(
                         &text.favorites_caption,
@@ -384,6 +456,24 @@ impl SidebarState {
             if layout.bottom_line > 0.0 {
                 frame.clip([0.0, 0.0, edge, layout.bottom_line]);
                 self.draw_sidebar_row(frame, &layout, SideHit::Home, text.home.as_ref());
+                for (i, c) in DOT_COLORS.into_iter().enumerate() {
+                    let hit = SideHit::TagDot(i);
+                    if let Some(rect @ [l, t, r, b]) = layout.rect(hit) {
+                        let x = (l + r) / 2.;
+                        let y = (t + b) / 2.;
+                        let dot = [x - 6., y - 6., x + 6., y + 6.];
+                        let alpha = if self.dots_enabled {
+                            self.draw_sidebar_background(frame, hit, rect);
+                            1.
+                        } else {
+                            0.35
+                        };
+                        if c != oriel_core::tags::FolderTagColor::None {
+                            frame.rounded_fill_alpha(dot, 6., c.rgb(), alpha);
+                        }
+                        frame.rounded_outline_alpha(dot, 6., 1., c.rgb(), alpha);
+                    }
+                }
                 frame.unclip();
             }
             for (item, glyph) in [
@@ -521,7 +611,10 @@ impl SidebarState {
         let Some(row) = self.layout(h).visible_rect(tooltip.hit) else {
             return;
         };
-        if matches!(tooltip.hit, SideHit::Favorite(_)) {
+        if matches!(
+            tooltip.hit,
+            SideHit::Favorite(_) | SideHit::TagDot(_) | SideHit::ColorLabel(_)
+        ) {
             if let Some(line) = tooltip.lines.first() {
                 super::super::tooltip::draw(frame, line, row, [w, h], false);
             }

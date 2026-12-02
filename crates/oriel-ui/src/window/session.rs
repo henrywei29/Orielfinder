@@ -1,12 +1,84 @@
 //! Session capture, shared merge-save, and Dev inspection hooks.
 use super::*;
+use oriel_core::settings::{SettingsStore, KEY_SHELF_ITEMS_JSON};
 use oriel_core::{
     session::{Session, ACTIVE, TABS},
     settings::{Placement, RECENT_FOLDERS},
 };
-use std::time::Instant;
+use std::{sync::Mutex, thread::JoinHandle, time::Instant};
 
-const SESSION_KEYS: &[&str] = &["placement", "lastFolder", "RightPanePath", TABS, ACTIVE];
+// Only durable settings writes are drained at process exit. File validation
+// and Shell icon requests may be stuck on a disconnected share and are abandoned.
+static WRITERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+pub(super) fn drain_saves() {
+    let writers = std::mem::take(&mut *WRITERS.lock().unwrap_or_else(|e| e.into_inner()));
+    for writer in writers {
+        let _ = writer.join();
+    }
+}
+
+fn persist_owner(
+    store: SettingsStore,
+    no: registry::WindowNo,
+    primary: bool,
+    placement: bool,
+    session: (usize, usize, u128),
+) -> io::Result<()> {
+    let write = move || {
+        let win = no.to_string();
+        if let Err(e) = store.flush_current() {
+            let err = e.to_string();
+            if primary {
+                hub::hub_event("settings_save_error", &[("error", &err)]);
+            } else {
+                hub::hub_event("settings_save_error", &[("window", &win), ("error", &err)]);
+            }
+            return;
+        }
+        let (tabs, active, us) = session;
+        let placement_s = placement.to_string();
+        let tabs_s = tabs.to_string();
+        let active_s = active.to_string();
+        let us_s = us.to_string();
+        if primary {
+            hub::hub_event("settings_saved", &[("placement", &placement_s)]);
+            hub::hub_event(
+                "session_saved",
+                &[("tabs", &tabs_s), ("active", &active_s), ("us", &us_s)],
+            );
+        } else {
+            hub::hub_event(
+                "settings_saved",
+                &[("window", &win), ("placement", &placement_s)],
+            );
+            hub::hub_event(
+                "session_saved",
+                &[
+                    ("window", &win),
+                    ("tabs", &tabs_s),
+                    ("active", &active_s),
+                    ("us", &us_s),
+                ],
+            );
+        }
+    };
+    let writer = std::thread::Builder::new()
+        .name("oriel-session-save".into())
+        .spawn(write)?;
+    let mut writers = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
+    writers.retain(|w| !w.is_finished());
+    writers.push(writer);
+    Ok(())
+}
+const SESSION_KEYS: &[&str] = &[
+    "placement",
+    "lastFolder",
+    "RightPanePath",
+    TABS,
+    ACTIVE,
+    KEY_SHELF_ITEMS_JSON,
+];
 pub(super) const WINDOW_PREFS_SKIP: &[&str] = &[
     "placement",
     "lastFolder",
@@ -14,6 +86,7 @@ pub(super) const WINDOW_PREFS_SKIP: &[&str] = &[
     TABS,
     ACTIVE,
     RECENT_FOLDERS,
+    KEY_SHELF_ITEMS_JSON,
 ];
 
 fn save_skip(owner: bool, placement: bool) -> &'static [&'static str] {
@@ -72,6 +145,7 @@ impl App {
         }
         let session = owner.then(|| {
             let started = Instant::now();
+            self.capture_shelf();
             let session = self.session_snapshot();
             session.write(&mut self.settings);
             (
@@ -81,6 +155,24 @@ impl App {
             )
         });
         let skip = save_skip(owner, placement.is_some());
+        if let Some(summary) = session.filter(|_| self.first_frame) {
+            let result = self
+                .store
+                .publish_merged(&mut self.settings, skip)
+                .and_then(|()| {
+                    persist_owner(
+                        self.store.clone(),
+                        self.no,
+                        self.primary,
+                        placement.is_some(),
+                        summary,
+                    )
+                    .or_else(|_| self.store.flush_current())
+                });
+            return result
+                .inspect_err(|e| error(&self.diag, &format!("session save: {e}")))
+                .is_ok();
+        }
         match self.store.save_merged(&mut self.settings, skip) {
             Ok(()) => {
                 record(

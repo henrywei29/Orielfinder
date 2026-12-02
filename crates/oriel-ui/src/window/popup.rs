@@ -183,6 +183,31 @@ fn icon_bitmap(ext: &str, icon: &IconBitmap, px: i32) -> Option<HBITMAP> {
     Some(bitmap)
 }
 
+fn tag_bitmap(color: oriel_core::tags::FolderTagColor, px: i32) -> Option<HBITMAP> {
+    let key = (format!("tag-{}", color.as_str()), px);
+    if let Some(b) = BITMAPS.with(|m| m.borrow().get(&key).copied()) {
+        return Some(b);
+    }
+    let (bitmap, bits) = dib(px)?;
+    let n = px as usize;
+    // SAFETY: dib allocated a writable top-down 32-bit surface of px * px pixels.
+    let pixels = unsafe { std::slice::from_raw_parts_mut(bits, n * n * 4) };
+    let [b, g, r, _] = color.rgb().to_le_bytes();
+    for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (i % n) as f32 + 0.5 - px as f32 * 0.5;
+        let y = (i / n) as f32 + 0.5 - px as f32 * 0.5;
+        let a = (px as f32 * 0.36 + 0.5 - x.hypot(y)).clamp(0., 1.);
+        pixel.copy_from_slice(&[
+            (b as f32 * a) as u8,
+            (g as f32 * a) as u8,
+            (r as f32 * a) as u8,
+            (255. * a) as u8,
+        ]);
+    }
+    BITMAPS.with(|m| m.borrow_mut().insert(key, bitmap));
+    Some(bitmap)
+}
+
 struct Builder<'a> {
     commands: Vec<Cmd>,
     labels: Vec<String>,
@@ -242,7 +267,12 @@ impl Builder<'_> {
                 });
                 let binding = shortcut.and_then(|id| super::hub::bindings().first_text(id));
                 text = wide(&cm::menu_text(label, *key, binding.as_deref(), self.zh));
-                let bitmap = self.icon(*glyph, icon.as_deref());
+                let bitmap = match cmd {
+                    Cmd::ColorTag(c) if *c != oriel_core::tags::FolderTagColor::None => {
+                        tag_bitmap(*c, self.px).unwrap_or_default()
+                    }
+                    _ => self.icon(*glyph, icon.as_deref()),
+                };
                 info.fMask = MIIM_ID | MIIM_STRING | MIIM_STATE | MIIM_FTYPE;
                 info.fType = if *check == Check::Radio {
                     MFT_RADIOCHECK
@@ -272,12 +302,16 @@ impl Builder<'_> {
                 children,
             } => {
                 let sub = self.build(children);
-                if *kind == SubKind::New {
+                if *kind == SubKind::New && !children.is_empty() {
                     self.new_menu = Some(sub);
                     self.new_loading = children.iter().any(|c| matches!(c, Node::Loading(_)));
                 }
                 text = wide(&cm::menu_text(label, *key, None, self.zh));
                 info.fMask = MIIM_STRING | MIIM_SUBMENU;
+                if children.is_empty() {
+                    info.fMask |= MIIM_STATE;
+                    info.fState = MFS_DISABLED;
+                }
                 info.hSubMenu = sub;
                 info.dwTypeData = PWSTR(text.as_mut_ptr());
                 let bitmap = self.icon(*glyph, None);

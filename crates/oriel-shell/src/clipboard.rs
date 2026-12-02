@@ -82,17 +82,25 @@ pub(crate) fn hglobal_with(bytes: &[u8]) -> windows::core::Result<HGLOBAL> {
     }
 }
 pub(crate) fn set_dword(data: &IDataObject, name: PCWSTR, value: u32) -> windows::core::Result<()> {
-    let h = hglobal_with(&value.to_le_bytes())?;
+    set_bytes(data, format(name), &value.to_le_bytes())
+}
+pub(crate) fn set_bytes(data: &IDataObject, cf: u16, bytes: &[u8]) -> windows::core::Result<()> {
+    let h = hglobal_with(bytes)?;
     let medium = STGMEDIUM {
         tymed: TYMED_HGLOBAL.0 as u32,
         u: windows::Win32::System::Com::STGMEDIUM_0 { hGlobal: h },
         pUnkForRelease: std::mem::ManuallyDrop::new(None),
     };
     // SAFETY: fRelease = TRUE hands the HGLOBAL to the data object.
-    unsafe { data.SetData(&etc(format(name), TYMED_HGLOBAL, -1), &medium, true) }
+    let result = unsafe { data.SetData(&etc(cf, TYMED_HGLOBAL, -1), &medium, true) };
+    if result.is_err() {
+        // SAFETY: ownership transfers only on successful SetData.
+        unsafe { ReleaseStgMedium(&mut { medium }) };
+    }
+    result
 }
 /// Bytes of an HGLOBAL medium (copied), then the medium is released.
-fn medium_bytes(mut medium: STGMEDIUM) -> Vec<u8> {
+pub(crate) fn medium_bytes(mut medium: STGMEDIUM) -> Vec<u8> {
     // SAFETY: HGLOBAL medium returned by GetData; locked only while copying, released once.
     unsafe {
         let h = medium.u.hGlobal;

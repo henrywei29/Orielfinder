@@ -196,6 +196,36 @@ impl Pane<'_> {
         // Planning and drawing must see the same current grid and clamped scroll
         // offset, including diff-sync after a directory shrinks substantially.
         self.s.views.active_mut().refresh(&self.s.model);
+        self.s.model.tags_enabled = ctx.settings.folder_tags_enabled();
+        if ctx.first_frame
+            && self.s.model.tags_enabled
+            && self.s.views.mode == oriel_core::view_mode::ViewMode::Details
+            && self.s.tag_lookup != Some(self.s.model.listing_generation)
+        {
+            if let Some(store) = crate::window::tags::store().filter(|s| s.load_error().is_none()) {
+                let model = &self.s.model;
+                let paths: Vec<_> = self
+                    .s
+                    .views
+                    .active()
+                    .visible_range(model)
+                    .filter_map(|i| model.path_of(*model.indices.get(i)?))
+                    .filter(|p| {
+                        store.get_cached_tag(p).is_none() && oriel_core::tags::path_key(p).is_some()
+                    })
+                    .collect();
+                if !paths.is_empty()
+                    && crate::window::tags::request_lookup(
+                        ctx.hwnd,
+                        self.s.id,
+                        model.listing_generation,
+                        paths,
+                    )
+                {
+                    self.s.tag_lookup = Some(model.listing_generation);
+                }
+            }
+        }
         self.prepare_rename(ctx);
         self.request_folder_sizes();
         self.prepare_miller(ctx);

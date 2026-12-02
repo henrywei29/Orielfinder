@@ -156,6 +156,7 @@ pub enum CharResult {
 }
 
 pub struct FolderModel {
+    pub tags_enabled: bool,
     /// Search snapshots carry absolute targets; leaf names are never identities.
     pub search_paths: Option<Arc<Vec<std::path::PathBuf>>>,
     search_rows: Option<Arc<SearchRows>>,
@@ -249,6 +250,7 @@ impl FolderModel {
     }
     pub fn new(strings: &'static Strings) -> Self {
         Self {
+            tags_enabled: false,
             search_paths: None,
             search_rows: None,
             search_locations: Arc::new(Vec::new()),
@@ -399,7 +401,12 @@ impl FolderModel {
             depths.push(0);
             let entry = &listing.entries[id as usize];
             if entry.is_dir() {
-                let path = self.root.join(os_name(entry.name()));
+                let path = self
+                    .search_paths
+                    .as_ref()
+                    .and_then(|paths| paths.get(id as usize))
+                    .cloned()
+                    .unwrap_or_else(|| self.root.join(os_name(entry.name())));
                 if self.tree.is_expanded(&path) {
                     let mut ancestors = vec![super::tree::key(&path)];
                     self.project_children(&path, 1, &mut ancestors, &mut out, &mut depths);
@@ -472,7 +479,9 @@ impl FolderModel {
     }
     pub fn path_of(&self, id: u32) -> Option<std::path::PathBuf> {
         if let Some(paths) = &self.search_paths {
-            return paths.get(id as usize).cloned();
+            if id < super::tree::BASE {
+                return paths.get(id as usize).cloned();
+            }
         }
         if id >= super::tree::BASE {
             let (entry, parent) = self.tree.entry(id)?;
@@ -609,6 +618,7 @@ impl FolderModel {
     }
     pub fn set_listing(&mut self, listing: Arc<FolderListing>) {
         self.search_rows = None;
+        self.search_location_desc = None;
         self.search_paths = None;
         self.search_locations = Arc::new(Vec::new());
         self.panel.error = None;

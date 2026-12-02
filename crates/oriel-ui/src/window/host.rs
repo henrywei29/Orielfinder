@@ -198,6 +198,10 @@ pub(super) fn execute(command: Command) {
         }
         return;
     }
+    if let Command::Shelf(action) = command {
+        with_app(|a| a.shelf_command(action));
+        return;
+    }
     let tab = match command {
         Command::NewTab => Some(tabs::TabRequest::NewHome),
         Command::CloseTab => Some(tabs::TabRequest::Close(None)),
@@ -371,6 +375,9 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
 
 pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, LPARAM)>) -> bool {
     if help::dismiss() {
+        return true;
+    }
+    if with_app(|a| hwnd == a.hwnd && a.shelf_key(chord)).unwrap_or(false) {
         return true;
     }
     let from_edit = with_app(|a| hwnd != a.hwnd).unwrap_or(false);

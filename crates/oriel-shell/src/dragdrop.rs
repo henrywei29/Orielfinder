@@ -5,7 +5,7 @@
 //!
 //! **Target**: [`register`] puts an `IDropTarget` on the window. Every callback runs on
 //! the registering (UI) thread; it reads the file list (`CF_HDROP`, else the Shell ID
-//! list's file-system paths — text-only data is refused), asks the UI's
+//! list's file-system paths, or newline-separated absolute text paths for a Shelf-aware target), asks the UI's
 //! [`DropHandler`] for the effect and a **drop description** (`CFSTR_DROPDESCRIPTION`,
 //! "移动到 %1"…), and forwards everything to `IDropTargetHelper`, so the system drag
 //! image is drawn over our window. Nothing borrowed crosses into the handler; it gets
@@ -243,6 +243,9 @@ impl Feedback {
 /// implementations must not pump messages or call back into OLE drag-drop. Points are
 /// screen pixels.
 pub trait DropHandler {
+    fn source_formats(&self, _shelf: bool, text_only: bool) -> bool {
+        !text_only
+    }
     fn enter(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> Feedback;
     fn over(&self, point: [i32; 2], keys: Keys, allowed: u32) -> Feedback;
     fn leave(&self);
@@ -309,15 +312,54 @@ pub fn volume_serial(path: &Path) -> Option<u32> {
 /// modal loop (it dispatches our window's messages) and returns the effect the target
 /// reported. The caller holds no state borrow across this call.
 pub fn do_drag(hwnd: isize, paths: &[PathBuf]) -> windows::core::Result<u32> {
+    drag_data(hwnd, &data_object(paths)?, SOURCE_EFFECTS)
+}
+
+const SHELF_SOURCE: PCWSTR = windows::core::w!("OrielFolder.ShelfSource");
+fn shelf_data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
     let data = data_object(paths)?;
+    set_dword(&data, SHELF_SOURCE, 1)?;
+    let text = paths
+        .iter()
+        .map(|p| p.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    let bytes = text
+        .encode_utf16()
+        .chain(Some(0))
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    crate::clipboard::set_bytes(&data, windows::Win32::System::Ole::CF_UNICODETEXT.0, &bytes)?;
+    Ok(data)
+}
+
+/// Runs the modal Shell loop with the caller's App borrow released.
+pub fn drag_shelf(hwnd: isize, paths: &[PathBuf]) -> windows::core::Result<u32> {
+    let data = shelf_data_object(paths)?;
+    let effect = drag_data(hwnd, &data, DROPEFFECT_COPY | DROPEFFECT_MOVE)?;
+    Ok(shelf_effect(&data, effect))
+}
+
+fn shelf_effect(data: &IDataObject, effect: u32) -> u32 {
+    if effect == DROPEFFECT_MOVE
+        || [CFSTR_LOGICALPERFORMEDDROPEFFECT, CFSTR_PERFORMEDDROPEFFECT]
+            .iter()
+            .any(|name| dword_of(data, *name) == Some(DROPEFFECT_MOVE))
+    {
+        DROPEFFECT_MOVE
+    } else {
+        effect
+    }
+}
+fn drag_data(hwnd: isize, data: &IDataObject, effects: u32) -> windows::core::Result<u32> {
     // SAFETY: our live window on its UI thread; the data object outlives the call;
     // SHDoDragDrop supplies its default drop source when none is passed.
     let effect = unsafe {
         SHDoDragDrop(
             HWND(hwnd as *mut _),
-            &data,
+            data,
             None::<&IDropSource>,
-            DROPEFFECT(SOURCE_EFFECTS),
+            DROPEFFECT(effects),
         )
     }?;
     Ok(effect.0)
@@ -402,6 +444,42 @@ fn set_description(data: &IDataObject, d: &Description) -> windows::core::Result
         )
     }
 }
+fn source_paths(data: Option<&IDataObject>) -> (Vec<PathBuf>, bool) {
+    let Some(data) = data else {
+        return (vec![], false);
+    };
+    let paths = drop_paths(data);
+    if !paths.is_empty() {
+        return (paths, false);
+    }
+    // SAFETY: GetData returns an owned HGLOBAL; medium_bytes copies and releases it.
+    let Ok(m) = (unsafe {
+        data.GetData(&etc(
+            windows::Win32::System::Ole::CF_UNICODETEXT.0,
+            TYMED_HGLOBAL,
+            -1,
+        ))
+    }) else {
+        return (vec![], false);
+    };
+    let bytes = crate::clipboard::medium_bytes(m);
+    let wide = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
+        .take_while(|&u| u != 0)
+        .collect::<Vec<_>>();
+    (
+        String::from_utf16_lossy(&wide)
+            .lines()
+            .map(|s| PathBuf::from(s.trim().trim_matches('"')))
+            .filter(|p| p.is_absolute())
+            .collect(),
+        true,
+    )
+}
 fn allowed_of(effect: *mut DROPEFFECT) -> u32 {
     // SAFETY: OLE passes a valid in/out DWORD pointer (null-checked).
     unsafe { effect.as_ref() }.map_or(0, |e| e.0)
@@ -424,7 +502,14 @@ impl IDropTarget_Impl for Target_Impl {
     ) -> windows::core::Result<()> {
         let allowed = allowed_of(pdweffect);
         let data = pdataobj.cloned();
-        let paths = data.as_ref().map(drop_paths).unwrap_or_default();
+        let (mut paths, text_only) = source_paths(data.as_ref());
+        if !self.handler.source_formats(
+            data.as_ref()
+                .is_some_and(|d| dword_of(d, SHELF_SOURCE) == Some(1)),
+            text_only,
+        ) {
+            paths.clear();
+        }
         if let Ok(mut s) = self.state.try_borrow_mut() {
             s.data = data.clone();
             s.files = !paths.is_empty();
@@ -506,7 +591,14 @@ impl IDropTarget_Impl for Target_Impl {
             .cloned()
             .or_else(|| self.state.try_borrow().ok().and_then(|s| s.data.clone()));
         // Read the paths synchronously; the handler only posts the work.
-        let paths = data.as_ref().map(drop_paths).unwrap_or_default();
+        let (mut paths, text_only) = source_paths(data.as_ref());
+        if !self.handler.source_formats(
+            data.as_ref()
+                .is_some_and(|d| dword_of(d, SHELF_SOURCE) == Some(1)),
+            text_only,
+        ) {
+            paths.clear();
+        }
         let effect = if paths.is_empty() {
             DROPEFFECT_NONE
         } else {
@@ -692,6 +784,46 @@ mod tests {
     const N: u32 = DROPEFFECT_NONE;
     fn k(ctrl: bool, shift: bool, alt: bool) -> Keys {
         Keys { ctrl, shift, alt }
+    }
+
+    #[test]
+    fn shelf_data_has_real_paths_text_marker_and_optimized_move_receipts() {
+        use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, CF_UNICODETEXT};
+        // SAFETY: initialize this test thread's STA; release all objects before uninitializing.
+        unsafe { OleInitialize(None).unwrap() };
+        {
+            // Private files with different parents. No desktop window or clipboard is used.
+            let root = std::env::temp_dir().join(format!("oriel-shelf-ole-{}", std::process::id()));
+            std::fs::create_dir_all(root.join("other")).unwrap();
+            let paths = [root.join("one.txt"), root.join("other").join("two.txt")];
+            for path in &paths {
+                std::fs::write(path, b"fixture").unwrap();
+            }
+            let data = shelf_data_object(&paths).unwrap();
+            assert_eq!(hdrop_paths(&data), paths);
+            assert_eq!(dword_of(&data, SHELF_SOURCE), Some(1));
+            // SAFETY: request the STA-owned object's text medium; medium_bytes releases it.
+            let medium =
+                unsafe { data.GetData(&etc(CF_UNICODETEXT.0, TYMED_HGLOBAL, -1)) }.unwrap();
+            let text = crate::clipboard::medium_bytes(medium);
+            let text_only: IDataObject =
+                unsafe { windows::Win32::UI::Shell::SHCreateDataObject(None, None, None) }.unwrap();
+            crate::clipboard::set_bytes(&text_only, CF_UNICODETEXT.0, &text).unwrap();
+            assert_eq!(source_paths(Some(&text_only)), (paths.to_vec(), true));
+            assert_eq!(shelf_effect(&data, N), N);
+            assert_eq!(shelf_effect(&data, C), C);
+            assert_eq!(shelf_effect(&data, M), M);
+            set_dword(&data, CFSTR_PERFORMEDDROPEFFECT, N).unwrap();
+            set_dword(&data, CFSTR_LOGICALPERFORMEDDROPEFFECT, M).unwrap();
+            assert_eq!(shelf_effect(&data, N), M);
+            set_dword(&data, CFSTR_LOGICALPERFORMEDDROPEFFECT, N).unwrap();
+            set_dword(&data, CFSTR_PERFORMEDDROPEFFECT, M).unwrap();
+            assert_eq!(shelf_effect(&data, N), M);
+            drop(data);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        // SAFETY: balances this thread's successful OleInitialize.
+        unsafe { OleUninitialize() };
     }
 
     #[test]

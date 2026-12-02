@@ -125,6 +125,7 @@ impl App {
             self.prepare_search();
             self.prepare_split();
             self.prepare_preview();
+            self.prepare_shelf();
             self.prepare_help();
         }
         let prepare_cpu = frame_started.elapsed();
@@ -197,6 +198,7 @@ impl App {
                         s: state,
                         w: &mut win.services,
                     };
+                    self.shelf.draw(frame, &pane.s.model.icons);
                     // Progress panel, toast and modal dialogs sit above every pane.
                     if multi {
                         pane.draw_multi_overlays(
@@ -228,6 +230,8 @@ impl App {
             inject,
         ) {
             Ok(()) => {
+                self.shelf
+                    .painted(&self.diag, prep_cpu + self.g.submission_cpu);
                 let snapshot_ms = self
                     .tool
                     .is_none()

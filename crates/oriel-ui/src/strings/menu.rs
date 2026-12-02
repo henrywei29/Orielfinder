@@ -10,6 +10,7 @@ use oriel_fs::{SortColumn, SortDirection};
 impl Labels for Strings {
     fn cmd(&self, cmd: &Cmd) -> String {
         let text = match cmd {
+            Cmd::ColorTag(c) => return crate::window::tags::display_name(self, *c),
             Cmd::Favorite(true) => self.pick("添加到收藏夹", "Add to Favorites"),
             Cmd::Favorite(false) => self.pick("从收藏夹移除", "Remove from Favorites"),
             Cmd::OpenContainingFolder => return self.open_containing_folder().into(),
@@ -64,6 +65,7 @@ impl Labels for Strings {
             SubKind::View => self.pick("查看", "View"),
             SubKind::Sort => self.pick("排序方式", "Sort by"),
             SubKind::Group => self.pick("分组依据", "Group by"),
+            SubKind::ColorTag => self.pick("颜色标签", "Colour labels"),
             SubKind::Select => self.pick("选择", "Select"),
         }
         .to_string()
@@ -74,6 +76,29 @@ impl Labels for Strings {
 }
 
 impl Strings {
+    pub fn tag_name(&self, c: oriel_core::tags::FolderTagColor) -> &'static str {
+        use oriel_core::tags::FolderTagColor::*;
+        self.pick(
+            match c {
+                None => "无",
+                Red => "红色",
+                Orange => "橙色",
+                Yellow => "黄色",
+                Green => "绿色",
+                Blue => "蓝色",
+                Purple => "紫色",
+                Gray => "灰色",
+            },
+            c.as_str(),
+        )
+    }
+    pub fn color_labels(&self) -> &'static str {
+        self.pick("颜色分类", "Colour labels")
+    }
+    pub fn path_not_found_short(&self) -> &'static str {
+        self.pick("找不到路径", "Path not found")
+    }
+
     /// Shell STA slots all busy for 500 ms (10 §9.1).
     pub fn shell_menu_busy(&self) -> &'static str {
         self.pick("无法打开 Windows 菜单", "Cannot open the Windows menu")

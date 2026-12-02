@@ -46,12 +46,17 @@ impl App {
             .store
             .edit_shortcut_preference(|settings| action.apply(settings));
         match action {
+            SettingAction::Toggle("ShelfEnabled" | "ShelfSaveEnabled", _) => {} // Applied by the broadcast on every window.
             SettingAction::Toggle(key, _) => self.settings.set_bool(key, value == Some(true)),
             SettingAction::Density(_) => {
                 action.apply(&mut self.settings);
             }
         }
         match action {
+            SettingAction::Toggle("ShelfEnabled", _) => hub::shelf_changed(),
+            SettingAction::Toggle("ShelfSaveEnabled", _) => {
+                hub::shelf_preference_changed(shelf::SAVE)
+            }
             SettingAction::Toggle("ShowFavoritesTree" | "SidebarShowFavorites", _) => {
                 hub::favorites_changed();
             }

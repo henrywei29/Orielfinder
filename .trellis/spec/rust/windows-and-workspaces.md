@@ -90,7 +90,13 @@
   native focus to the main window (search / address / filter). `+71` `WM_FAVORITES` (`0x8047`,
   `window/favorites.rs`: process-wide Quick Access STA worker with message pump, post-first-frame snapshot preload,
   pin/unpin/reorder broadcast to live windows, lazy `desktop.ini` custom icons; no new timer; Dev hooks `fav:*`,
-  `side:hoverfav|dropfav`).
+  `side:hoverfav|dropfav`). `+72` `WM_TAGS_CHANGED` (`0x8048`, `window/tags.rs`: process-wide `FolderTagStore`
+  singleton, post-first-frame load, lazy visible-row lookup & `desktop.ini` fallback, cross-window refresh of loaded
+  Miller columns / inline trees / `labels://Color` views, M4 move/rename follow; no new timer; Dev hooks `tags:*`).
+  `+73` `WM_SHELF_CHANGED` (`0x8049`) + `+74` `WM_READY` (`0x804A`), timers `36..=39` (`window/shelf.rs`: per-window
+  Shelf state; only `hub::is_session_owner` loads `ShelfItemsJson` after first frame and saves it on real close /
+  tray hide; `ShelfEnabled`, `ShelfSaveEnabled`, `ShelfAutoCollapse`, `AnimationsEnabled` broadcast across windows;
+  immediate 0 ms leave collapse when `ShelfAutoCollapse` is true; Dev hooks `shelf:*`).
   Before adding one, `grep -rn "WM_APP *+" crates` and take the next free number; note it in the owning module comment.
 - `WM_CLOSE` `wParam`: `0` ordinary close, `1` "last tab closed", `2` forced close. Use `0` unless you mean the others.
 - With `MinimizeToTray` on, `WM_CLOSE` on the last visible main window **hides** it; automation must exit through the
@@ -113,7 +119,9 @@
   not in a Job; it quits its proven Office instances and exits on its own (also on parent death).
   `OfficeHost::shutdown_global()` may delete finished snapshot folders synchronously (a few small files) — allowed exit
   I/O, like the M6.6 snapshot release. M7.5: Quick Access STA worker (`oriel-shell::quick_access`) is signalled and
-  abandoned at exit, never joined.
+  abandoned at exit, never joined. M7.6: `window/tags.rs` background worker is signalled and abandoned at exit, never
+  joined. M7.7: `window/shelf.rs` background validation worker is signalled and abandoned at exit, never joined (only
+  `session owner` saves `ShelfItemsJson`).
 - Status at M5 close (open risk, not fixed): close → exit after real use is 94–175 ms with one tray-on 退出 at 220.8 ms of
   20 (budget 200), mostly pre-existing watcher / icon-service joins; a fix attempt (M5.11) showed most of the time is in
   the window's own teardown (GPU / `App` release) and was reverted. Re-measure with `D:\codex\m5-acc\longclose.ps1` and

@@ -272,7 +272,7 @@ impl Pane<'_> {
                 command_bar::arrangement_nodes(strings, state.multi?.arrangement?),
                 None,
             ),
-            BarHit::NewDropdown => {
+            BarHit::NewDropdown if self.category().is_none() => {
                 let folder = self.toolbar_target()?.folder;
                 if self.w.menus.entries.is_none() {
                     self.w
@@ -577,9 +577,11 @@ impl Pane<'_> {
             return None;
         };
         let strings = self.s.model.strings;
-        let paste = self.clipboard_has_files();
+        let writable = self.category().is_none();
+        let paste = writable && self.clipboard_has_files();
+        let mut probe = None;
         let (mut nodes, kind) = if *blank {
-            if self.w.menus.entries.is_none() {
+            if writable && self.w.menus.entries.is_none() {
                 self.w
                     .menus
                     .request_shellnew(false, Self::menu_icon_px(ctx));
@@ -592,6 +594,7 @@ impl Pane<'_> {
                 group,
                 paste,
                 shellnew: match &entries {
+                    _ if !writable => cm::ShellNewState::Disabled,
                     Some(e) => cm::ShellNewState::Loaded(e),
                     None => cm::ShellNewState::Loading,
                 },
@@ -604,20 +607,21 @@ impl Pane<'_> {
                 ext: ext_of(&path),
                 count: items.len(),
                 paste,
+                tag: None,
             };
-            if dir {
-                (
-                    cm::folder_menu(
-                        strings,
-                        &info,
-                        path.is_absolute()
-                            .then(|| crate::window::favorites::contains(&path)),
-                    ),
-                    "folder",
-                )
+            let pinned =
+                (dir && path.is_absolute()).then(|| crate::window::favorites::contains(&path));
+            let nodes = if ctx.first_frame
+                && ctx.settings.folder_tags_enabled()
+                && oriel_core::tags::path_key(&path).is_some()
+                && crate::window::tags::running()
+            {
+                probe = Some((info, path, pinned));
+                Vec::new()
             } else {
-                (cm::file_menu(strings, &info), "file")
-            }
+                info.menu(strings, pinned)
+            };
+            (nodes, if dir { "folder" } else { "file" })
         };
         if self.s.search.active() && !blank {
             nodes.insert(
@@ -634,7 +638,22 @@ impl Pane<'_> {
                 },
             );
         }
-        Some(self.popup(nodes, at, origin, kind, keyboard))
+        let mut popup = self.popup(nodes, at, origin, kind, keyboard);
+        if let Some((mut info, path, pinned)) = probe {
+            crate::window::tags::request_menu(
+                ctx.hwnd,
+                self.s.id,
+                self.s.model.listing_generation,
+                move |s| {
+                    info.tag = oriel_core::tags::is_taggable(&path).then(|| s.get_tag(&path));
+                    popup.nodes.extend(info.menu(strings, pinned));
+                    popup
+                },
+            );
+            None
+        } else {
+            Some(popup)
+        }
     }
     /// Home drive / favorite card menu (10 §8.4 / §8.5); DIP point inside the card.
     fn home_menu(
@@ -784,12 +803,12 @@ impl Pane<'_> {
             Origin::Toolbar { pane, folder } if pane == self.s.id => match cmd {
                 Cmd::View(mode) => self.switch_view(ctx, mode, "toolbar"),
                 Cmd::OpenActionLog => self.open_action_log(ctx),
-                Cmd::NewFolder => {
+                Cmd::NewFolder if self.category().is_none() => {
                     if let Some(folder) = folder {
                         self.new_folder_at(ctx, folder);
                     }
                 }
-                Cmd::NewFile(index) => {
+                Cmd::NewFile(index) if self.category().is_none() => {
                     if let Some(folder) = folder {
                         self.new_shell_file(ctx, &folder, index);
                     }
@@ -969,6 +988,7 @@ impl Pane<'_> {
         );
         let run = |p: &mut Self, ctx: &mut PaneContext<'_>, c: Command| p.execute(ctx, &c, false);
         match cmd {
+            Cmd::ColorTag(c) => crate::window::tags::set_tags(ctx.hwnd, items.clone(), c),
             Cmd::Favorite(pin) => {
                 if let Some((_, path, true)) = clicked {
                     crate::window::favorites::edit(path.clone(), pin);
@@ -1010,7 +1030,7 @@ impl Pane<'_> {
                 self.open_terminal(ctx, &dir);
             }
             Cmd::NewFolder => run(self, ctx, Command::NewFolder),
-            Cmd::NewFile(i) => self.new_shell_file(ctx, folder, i),
+            Cmd::NewFile(i) if self.category().is_none() => self.new_shell_file(ctx, folder, i),
             Cmd::View(mode) => self.switch_view(ctx, mode, "context_menu"),
             Cmd::Sort(_) | Cmd::Direction(_) | Cmd::Group(_) => self.sort_or_group(ctx, cmd),
             Cmd::SelectAll => {
@@ -1041,8 +1061,20 @@ impl Pane<'_> {
         clicked: Option<&(u32, PathBuf, bool)>,
     ) {
         if items.len() <= 1 {
-            if let Some(&(id, _, _)) = clicked {
-                if self.in_miller() {
+            if let Some((id, path, dir)) = clicked {
+                let id = *id;
+                if self.category().is_some() {
+                    if *dir {
+                        self.request_folder(ctx, path.clone(), None);
+                    } else {
+                        let name = path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        self.open_file(ctx, name, path.clone());
+                    }
+                } else if self.in_miller() {
                     self.miller_activate_row(ctx, id, true);
                 } else {
                     self.open_row(ctx, id);
@@ -1050,7 +1082,20 @@ impl Pane<'_> {
             }
             return;
         }
-        let files: Vec<&PathBuf> = items.iter().filter(|p| !p.is_dir()).collect();
+        // The popup captured real listing rows. Their metadata is already resident,
+        // including virtual category rows whose basename can occur in several folders.
+        let model = self.interaction_model();
+        let selected_files: std::collections::HashSet<_> = model
+            .selection
+            .selected
+            .iter()
+            .filter(|&&id| model.entry(id).is_some_and(|e| !e.is_dir()))
+            .filter_map(|&id| model.path_of(id))
+            .collect();
+        let files: Vec<_> = items
+            .iter()
+            .filter(|p| selected_files.contains(*p))
+            .collect();
         if files.is_empty() {
             if let Some(first) = items.first() {
                 self.request_folder(ctx, first.clone(), None);

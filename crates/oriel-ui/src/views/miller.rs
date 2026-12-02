@@ -217,7 +217,7 @@ impl Miller {
             _ => 2,
         };
         self.auto_fit = settings.bool_value("autoFitColumnWidth").unwrap_or(false);
-        self.animations = settings.bool_value("animationsEnabled").unwrap_or(true);
+        self.animations = settings.animations_enabled();
         self.wheel_zone = wheel_zone_dip(settings.number_value(WHEEL_ZONE_KEY));
     }
 

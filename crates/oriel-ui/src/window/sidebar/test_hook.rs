@@ -17,6 +17,130 @@ fn menu_labels(popup: &Popup) -> String {
 }
 
 impl App {
+    pub(super) fn tag_menu_event(&self, nodes: &[Node]) {
+        let children = nodes.iter().find_map(|n| match n {
+            Node::Sub {
+                kind: crate::pane::context_menu::SubKind::ColorTag,
+                children,
+                ..
+            } => Some(children),
+            _ => None,
+        });
+        let items = children
+            .into_iter()
+            .flatten()
+            .filter_map(|n| {
+                if let Node::Item { label, .. } = n {
+                    Some(label.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("|");
+        record(
+            &self.diag,
+            "tags_menu",
+            &[
+                ("has_submenu", &children.is_some().to_string()),
+                ("items", &items),
+            ],
+        );
+    }
+    pub(in crate::window) fn test_tag_step(&mut self, step: &str) {
+        use crate::views::details::columns::Column;
+        use oriel_core::tags::{normalize_path, parse_color, path_key};
+        let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
+        match verb {
+            "state" => {
+                let p = self.win.active();
+                let m = &p.model;
+                let names = COLORS.map(|c| tags::display_name(m.strings, c));
+                let visible = p
+                    .views
+                    .active()
+                    .visible_range(m)
+                    .filter_map(|i| {
+                        let path = m.path_of(*m.indices.get(i)?)?;
+                        let color = tags::get_cached_tag(&path)?;
+                        Some(format!("{}={}", path.display(), color.as_str()))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|");
+                let error = tags::store()
+                    .and_then(|s| s.load_error())
+                    .unwrap_or_default();
+                let labels = if self.sidebar.show.color_labels && self.sidebar.show.labels_expanded
+                {
+                    names.join("|")
+                } else {
+                    String::new()
+                };
+                record(
+                    &self.diag,
+                    "tags_state",
+                    &[
+                        ("enabled", &self.settings.folder_tags_enabled().to_string()),
+                        ("expanded", &self.sidebar.show.labels_expanded.to_string()),
+                        ("load_error", &error),
+                        ("location", &p.navigation.current.to_string_lossy()),
+                        ("view_mode", &format!("{:?}", p.views.mode)),
+                        (
+                            "location_col",
+                            &p.views.details.columns.shows(Column::Location).to_string(),
+                        ),
+                        (
+                            "color_tag_col",
+                            &p.views.details.columns.shows(Column::ColorTag).to_string(),
+                        ),
+                        ("dots_enabled", &self.tag_dots_enabled().to_string()),
+                        ("visible_tags", &visible),
+                        ("names", &names.join("|")),
+                        ("sidebar_labels", &labels),
+                    ],
+                );
+            }
+            "dot" | "category" => {
+                if let Some(i) =
+                    parse_color(arg).and_then(|c| DOT_COLORS.iter().position(|v| *v == c))
+                {
+                    let hit = if verb == "dot" {
+                        SideHit::TagDot(i)
+                    } else {
+                        SideHit::ColorLabel(i)
+                    };
+                    self.sidebar_click(hit, false);
+                }
+            }
+            "set" | "name" => {
+                if let Some((c, value)) = arg
+                    .split_once(':')
+                    .and_then(|(c, v)| Some((parse_color(c)?, v)))
+                {
+                    if verb == "name" {
+                        tags::set_name(self.hwnd, c, value.into());
+                    } else if let Some(path) = normalize_path(value)
+                        .filter(|p| path_key(p).is_some_and(|k| k.starts_with(r"d:\codex\")))
+                    {
+                        tags::set_tags(self.hwnd, vec![path], c);
+                    }
+                }
+            }
+            "toggle_section" => {
+                self.sidebar_click(SideHit::ColorLabelsToggle, false);
+            }
+            "enabled" if matches!(arg, "0" | "1") => {
+                self.tag_preference("FolderTagsEnabled", arg == "1")
+            }
+            "menu_check" => tags::menu_check(
+                self.hwnd,
+                arg.into(),
+                self.settings.folder_tags_enabled(),
+                self.win.active().model.strings,
+            ),
+            _ => {}
+        }
+    }
     pub(in crate::window) fn test_favorite_step(&mut self, step: &str) {
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
         let pair = || -> Option<(usize, usize)> {

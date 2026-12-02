@@ -15,9 +15,53 @@ thread_local! {
 
 struct Handler {
     hwnd: HWND,
+    shelf_source: Cell<bool>,
+    text_only: Cell<bool>,
     folders: RefCell<Arc<std::sync::OnceLock<Vec<PathBuf>>>>,
 }
 impl Handler {
+    fn shelf_feedback(&self, a: &mut App, p: [f32; 2], allowed: u32) -> Option<Feedback> {
+        let panel = a.over_shelf(p);
+        let (x, y) = (p[0] as i32, p[1] as i32);
+        let pane = if a.ui.has_headers() {
+            a.pane_at(x, y).is_some()
+        } else {
+            a.ui.rects
+                .get(a.ui.content)
+                .is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+        };
+        let pane = !panel && pane;
+        let blocked = a.strip_blocked() || a.help.is_some();
+        a.shelf_drag_hover(
+            !blocked && panel && !self.shelf_source.get(),
+            !blocked && pane && !self.shelf_source.get(),
+        );
+        if panel {
+            clear_drop_pane(a);
+            a.cancel_tab_hover();
+            a.sidebar_drop_hot(false);
+            a.with_pane(|pane, ctx| pane.drag_outside_pane(ctx));
+            let copy = oriel_shell::clipboard::DROPEFFECT_COPY;
+            if blocked || self.shelf_source.get() || allowed & copy == 0 {
+                return Some(Feedback::refused());
+            }
+            return Some(Feedback {
+                effect: copy,
+                description: dnd::Description {
+                    image: dnd::Image::Copy,
+                    message: a
+                        .win
+                        .active()
+                        .model
+                        .strings
+                        .shelf(crate::strings::shelf::Label::Drop)
+                        .into(),
+                    insert: String::new(),
+                },
+            });
+        }
+        self.text_only.get().then(Feedback::refused)
+    }
     fn sidebar_feedback(&self, a: &mut App, p: [f32; 2], bin: bool, allowed: u32) -> Feedback {
         if a.sidebar_favorite_drop(p) {
             a.sidebar_drop_hot(false);
@@ -55,6 +99,11 @@ impl Handler {
     }
 }
 impl DropHandler for Handler {
+    fn source_formats(&self, shelf: bool, text_only: bool) -> bool {
+        self.shelf_source.set(shelf);
+        self.text_only.set(text_only);
+        true
+    }
     fn enter(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
         let folders = Arc::new(std::sync::OnceLock::new());
         self.folders.replace(folders.clone());
@@ -66,6 +115,12 @@ impl DropHandler for Handler {
             });
         let p = self.client(point);
         with_app(|a| {
+            if let Some(feedback) = self.shelf_feedback(a, p, allowed) {
+                if !self.text_only.get() {
+                    a.with_pane(|pane, ctx| pane.begin_drop_session(ctx, paths, allowed));
+                }
+                return feedback;
+            }
             if let Some(bin) = a.sidebar_drop_hit(p) {
                 a.with_pane(|pane, ctx| {
                     pane.begin_drop_session(ctx, paths, allowed);
@@ -89,6 +144,9 @@ impl DropHandler for Handler {
     fn over(&self, point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
         let p = self.client(point);
         with_app(|a| {
+            if let Some(feedback) = self.shelf_feedback(a, p, allowed) {
+                return feedback;
+            }
             if let Some(bin) = a.sidebar_drop_hit(p) {
                 clear_drop_pane(a);
                 a.with_pane(|pane, ctx| pane.drag_outside_pane(ctx));
@@ -115,6 +173,7 @@ impl DropHandler for Handler {
     fn leave(&self) {
         let released = platform::buttons_released();
         with_app(|a| {
+            a.shelf_drag_hover(false, false);
             a.sidebar_drop_hot(false);
             a.cancel_tab_hover();
             a.tabs.ole_strip = false;
@@ -128,9 +187,26 @@ impl DropHandler for Handler {
     fn drop_files(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> u32 {
         let p = self.client(point);
         with_app(|a| {
+            let shelf = a.over_shelf(p);
+            a.shelf_drag_hover(false, false);
             a.cancel_tab_hover();
             a.tabs.ole_strip = false;
             a.sidebar_drop_hot(false);
+            if shelf || self.text_only.get() {
+                clear_drop_pane(a);
+                a.with_pane(|pane, ctx| pane.drag_leave(ctx, false));
+                let copy = oriel_shell::clipboard::DROPEFFECT_COPY;
+                if shelf
+                    && !self.shelf_source.get()
+                    && allowed & copy != 0
+                    && !a.strip_blocked()
+                    && a.help.is_none()
+                {
+                    a.add_shelf_paths(paths.to_vec(), "drop");
+                    return copy;
+                }
+                return 0;
+            }
             if let Some(bin) = a.sidebar_drop_hit(p) {
                 if a.sidebar_favorite_drop(p)
                     && allowed & DROPEFFECT_LINK != 0
@@ -245,6 +321,8 @@ pub(super) fn register(hwnd: HWND) {
         hwnd.0 as isize,
         Box::new(Handler {
             hwnd,
+            shelf_source: Cell::new(false),
+            text_only: Cell::new(false),
             folders: Default::default(),
         }),
     ) {

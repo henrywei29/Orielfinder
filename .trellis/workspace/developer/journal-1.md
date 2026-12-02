@@ -1687,3 +1687,110 @@ M7 hub (Antigravity) dispatched child M7.5 (1eaa4296); Codex 2 rounds (gpt-6.2-a
 ### Next Steps
 
 - User runs D:\codex\m7-manual75\demo.cmd manual check and authorizes commit; then proceed to M7.6 or M7.9
+
+
+## Session 52: [Antigravity] M7.6 颜色标签与文件夹标签
+<!-- trellis-session: v=2 fp=867610c3a4c25fc2 -->
+
+**Date**: 2026-12-01
+**Task**: [Antigravity] M7.6 颜色标签与文件夹标签
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Committed M7.5 (3f2989e, 44 files) per user approval; drafted m7.6-brief.md and dispatched child M7.6 (931445dd). Codex Round 1 (gpt-6.2-astra high default, Work, exit 0) implemented Deliverables 1-8 across 34 files; child verified check.ps1 green (1015/0/10, 0 warnings), build-dev OK, desktop smoke (01..06.png) and budgets, and created m7.6-notes.md + D:\codex\m7-manual76. Hub accepted and synced specs/Trellis.
+
+### Main Changes
+
+- oriel-core: tags.rs (FolderTagColor, strict folder-tags.json v1, corrupt read-only safe mode, desktop.ini fallback, None shadow, move_paths), identity.rs, lib.rs, paths.rs, settings.rs (FolderTagsEnabled, ColorLabelsExpanded)
+- oriel-ui: window/tags.rs (WM_APP+72 singleton service + broadcast), sidebar 8 dots + ColorLabels section (favorites -> color_labels -> drives), folder/file context submenus (#17), Details ColorTag lazy lookup, labels://<Color> view with Location column (#19), M4 move/rename follow, tags:* Dev hooks
+- Trellis/spec: identity-and-data.md, windows-and-workspaces.md, m7.6-brief.md, m7.6-notes.md, handoff.md, task.json
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] tools/check.ps1 green (1015 passed / 0 failed / 10 ignored, 0 warnings); build-dev.ps1 OK (5,096,960 B)
+- [OK] Desktop smoke (D:\codex\m7-smoke76, 01..06.png): 0 tags_* before first_frame, tags_load 0 ms (<=15), tags_write 4-17 ms (<=20), tags_category 0 ms (<=100), close with pending write 6-41 ms (<=200)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User runs D:\codex\m7-manual76\demo.cmd manual check and authorizes commit; then proceed to M7.7 Shelf or M7.9 persistent index
+
+
+## Session 53: [Antigravity] M7.7 Shelf 暂存架
+<!-- trellis-session: v=2 fp=ba37beb1ceb74cb8 -->
+
+**Date**: 2026-12-02
+**Task**: [Antigravity] M7.7 Shelf 暂存架
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Preserved uncommitted M7.6 per user request ('继续7.7先，不用复制标签') and dispatched child M7.7 (ea06271d). Codex Round 1 (gpt-6.2-astra high default, Work, exit 0) implemented Deliverables 1-7; Round 2 hit 'Your workspace is out of credits' on work (invoke-codex exited 1 without switching to personal), so child applied 2 small fixes directly under same scope/checks. Child verified check.ps1 green (1025/0/10, 0 warnings), build-dev OK, smoke (01..10.png) and budgets, and created m7.7-notes.md + D:\codex\m7-manual77. Hub accepted and synced specs/Trellis.
+
+### Main Changes
+
+- oriel-core: shelf.rs (MAX_SHELF_ITEMS=50, validate_items, ShelfItemsJson serde, apply_move_results #20), lib.rs, perf.rs, settings.rs (ShelfEnabled, ShelfSaveEnabled, ShelfItemsJson, AnimationsEnabled)
+- oriel-shell: clipboard.rs, dragdrop.rs (SHELF_SOURCE, drag_shelf, shelf_effect, Unicode fallback, DropHandler::source_formats)
+- oriel-ui: strings/shelf.rs (#20 full zh/en), window/shelf.rs + input/paint/test_hook/tests (WM_APP+73/74, timers 36..=39, per-window state + session-owner persistence, AnimationsEnabled #20, OLE drop-in/drag-out, M4 Move/Copy integration, shelf:* Dev hooks)
+- Trellis/spec: windows-and-workspaces.md, m7.7-brief.md, m7.7-notes.md, handoff.md, task.json
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] tools/check.ps1 green (1025 passed / 0 failed / 10 ignored, 0 warnings); build-dev.ps1 OK (5,208,576 B)
+- [OK] Desktop smoke (D:\codex\m7-smoke77, 01..10.png): 0 shelf_* before first_frame, shelf_restore 51-72 ms, anim max 2.207 ms (<=16), close while animating 143.01 ms (<=200)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User checks D:\codex\m7-manual77\demo.cmd, authorizes commit (M7.6 + M7.7), and chooses M7.8 command palette or M7.9 persistent index
+
+
+## Session 54: [Antigravity] M7.7 Shelf 体验修复：动画开关键、移出即收与常驻切换按钮
+<!-- trellis-session: v=2 fp=bfa3c50bcc52cdbf -->
+
+**Date**: 2026-12-02
+**Task**: [Antigravity] M7.7 Shelf 体验修复：动画开关键、移出即收与常驻切换按钮
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Per user manual feedback on M7.7, revived child M7.7 (ea06271d) to fix AnimationsEnabled toggle/key casing, make pointer-leave collapse immediate (0 ms instead of 500 ms), and add a header keep-open/auto-collapse toggle button persisted via ShelfAutoCollapse. Codex Round 3 hit work credits exhaustion (exited 1), so child applied fixes under same scope/checks; re-verified check.ps1 green (1027/0/10, 0 warnings), build-dev OK, smoke (01..12.png), and updated manual77 scripts.
+
+### Main Changes
+
+- oriel-core/settings.rs + views/miller.rs + window/shelf.rs: unified AnimationsEnabled lookup (fallback animationsEnabled), added KEY_SHELF_AUTO_COLLAPSE + AUTO_COLLAPSE broadcast, verified 0 ms snap when disabled
+- window/shelf.rs + input/paint/test_hook/tests + strings/shelf.rs: removed 500 ms COLLAPSE delay (0 ms leave-to-collapse + 50 ms guard poll), added 28x28 Hit::AutoCollapse toggle button with highlighted keep-open state & zh/en tooltips
+- D:\codex\m7-manual77: added toggle-setting.ps1 so toggle-*.cmd safely closes manual77 window, verifies write, and relaunches demo.cmd; updated 手动检查步骤.md
+- Trellis/spec: windows-and-workspaces.md, m7.7-notes.md, handoff.md, task.json
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] tools/check.ps1 green (1027 passed / 0 failed / 10 ignored, 0 warnings); build-dev.ps1 OK (5,212,672 B)
+- [OK] Desktop smoke (D:\codex\m7-smoke77, 01..12.png): AnimationsEnabled=false 0 anim frames; anim max 8.401 ms (<=16); 0 ms leave collapse; keep-open button highlighted & persisted; close 189.68 ms (<=200)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User re-checks D:\codex\m7-manual77\demo.cmd, authorizes commit (M7.6 + M7.7), and decides M7.8 or M7.9 next

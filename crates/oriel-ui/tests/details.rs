@@ -182,6 +182,7 @@ fn details_reorder_visibility_and_width_round_trip_legacy_settings() {
     assert!(prefs.toggle(Column::Modified));
     assert!(prefs.toggle(Column::Type));
     assert!(prefs.toggle(Column::Size));
+    assert!(prefs.toggle(Column::ColorTag));
     assert!(!prefs.toggle(Column::Name));
     assert!(!prefs.toggle(Column::Location));
     prefs.save(&mut settings);

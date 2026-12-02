@@ -289,6 +289,10 @@ impl Pane<'_> {
             platform::set_timer(ctx.hwnd, TIMER_RENAME_QUIET, 500);
             match outcome {
                 Ok(RenameOutcome::Renamed(record_)) => {
+                    crate::window::tags::relocate_paths(vec![(
+                        record_.old_path.clone(),
+                        record_.new_path.clone(),
+                    )]);
                     record(ctx.diag, "rename_done", &[("name", &job.name)]);
                     let unchanged = self.s.rename.interaction == job.interaction;
                     if let Some(m) = self.rename_model_mut(&job.target) {

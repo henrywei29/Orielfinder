@@ -41,6 +41,7 @@ fn sub(nodes: &[Node], want: SubKind) -> Vec<Node> {
 }
 fn info(ext: &str, count: usize, paste: bool) -> ItemInfo {
     ItemInfo {
+        tag: None,
         dir: false,
         ext: ext.into(),
         count,
@@ -85,6 +86,7 @@ fn file_menu_order_keys_and_hidden_later_items() {
 #[test]
 fn folder_menu_paste_rule_terminal_and_more_options() {
     let folder = |count, paste| ItemInfo {
+        tag: None,
         dir: true,
         ext: String::new(),
         count,
@@ -221,6 +223,16 @@ fn blank_menu_submenus_checks_and_shellnew_states() {
         ["NewFolder(F)", "|", "Loading"]
     );
     assert!(rows(&loading).contains(&"Paste(V)".to_string()));
+    let category = blank_menu(
+        &EN,
+        &BlankInfo {
+            shellnew: ShellNewState::Disabled,
+            paste: false,
+            ..info.clone()
+        },
+    );
+    assert!(sub(&category, SubKind::New).is_empty());
+    assert!(rows(&category).contains(&"Paste(V)-".to_string()));
     let empty = blank_menu(
         &ZH,
         &BlankInfo {
@@ -452,4 +464,39 @@ fn tidy_drops_edge_and_repeated_separators_recursively() {
     let t = tidy(nodes);
     assert_eq!(rows(&t), ["Open", "|", "Select>"]);
     assert_eq!(rows(&sub(&t, SubKind::Select)), ["Open"]);
+}
+
+#[test]
+fn local_tag_menus_keep_the_bitmap_and_mark_the_current_colour() {
+    use oriel_core::tags::{FolderTagColor, DOT_COLORS};
+    for dir in [false, true] {
+        let mut info = info("txt", 1, false);
+        info.dir = dir;
+        assert!(!info.menu(&EN, None).iter().any(|n| matches!(
+            n,
+            Node::Sub {
+                kind: SubKind::ColorTag,
+                ..
+            }
+        )));
+        for current in [FolderTagColor::Red, FolderTagColor::None] {
+            info.tag = Some(current);
+            let nodes = info.menu(&EN, None);
+            let children = sub(&nodes, SubKind::ColorTag);
+            assert_eq!(children[7], Node::Separator);
+            assert_eq!(commands(&children), DOT_COLORS.map(Cmd::ColorTag));
+            for node in children {
+                if let Node::Item {
+                    cmd: Cmd::ColorTag(c),
+                    label,
+                    check,
+                    ..
+                } = node
+                {
+                    assert_eq!(label.ends_with("  ✓"), c == current);
+                    assert_eq!(check, Check::None);
+                }
+            }
+        }
+    }
 }

@@ -12,6 +12,7 @@ pub struct Identity {
     pub preview_cache_dir_name: &'static str,
     /// Annotation exports (08 §6.5); never cleaned automatically.
     pub marked_dir_name: &'static str,
+    pub folder_tags_file_name: &'static str,
     pub favorites_snapshot_file_name: &'static str,
     pub data_dir_name: &'static str,
     pub mutex_name: &'static str,
@@ -31,6 +32,7 @@ pub const DEV: Identity = Identity {
     officehost_exe_name: "OrielFolderDev.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
     marked_dir_name: "marked-files",
+    folder_tags_file_name: "folder-tags.json",
     favorites_snapshot_file_name: "favorites-snapshot.json",
     data_dir_name: "OrielFolderDev",
     mutex_name: "Local\\OrielFolderDev.SingleInstance.v1",
@@ -49,6 +51,7 @@ pub const RELEASE: Identity = Identity {
     officehost_exe_name: "OrielFolder.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
     marked_dir_name: "marked-files",
+    folder_tags_file_name: "folder-tags.json",
     favorites_snapshot_file_name: "favorites-snapshot.json",
     data_dir_name: "OrielFolder",
     mutex_name: "Local\\OrielFolder.SingleInstance.v1",
@@ -189,6 +192,12 @@ mod tests {
         assert_ne!(DEV.officehost_exe_name, RELEASE.officehost_exe_name);
         assert_eq!(DEV.preview_cache_dir_name, RELEASE.preview_cache_dir_name);
         assert_eq!(DEV.marked_dir_name, RELEASE.marked_dir_name);
+    }
+    #[test]
+    fn folder_tags_use_identity_data_roots() {
+        assert_eq!(DEV.folder_tags_file_name, "folder-tags.json");
+        assert_eq!(RELEASE.folder_tags_file_name, "folder-tags.json");
+        assert_ne!(DEV.data_dir_name, RELEASE.data_dir_name);
     }
     #[test]
     fn favorites_snapshots_use_identity_data_roots() {

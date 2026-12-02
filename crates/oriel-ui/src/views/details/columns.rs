@@ -159,7 +159,13 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         let mut visible = [false; COUNT];
-        for c in [Column::Name, Column::Modified, Column::Type, Column::Size] {
+        for c in [
+            Column::Name,
+            Column::Modified,
+            Column::Type,
+            Column::Size,
+            Column::ColorTag,
+        ] {
             visible[c.index()] = true;
         }
         Self {
@@ -174,14 +180,16 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
-    /// Columns that exist in this milestone. CloudStatus / ColorTag / Git keep their
+    /// Columns that exist in this milestone. CloudStatus / Git keep their
     /// persisted flags but are not laid out or offered until their milestones;
-    /// Location appears only for search results.
+    /// Location appears for virtual result sets.
     pub fn available(&self, column: Column) -> bool {
         match column {
-            Column::Name | Column::Modified | Column::Type | Column::Size => true,
+            Column::Name | Column::Modified | Column::Type | Column::Size | Column::ColorTag => {
+                true
+            }
             Column::Location => self.search_results,
-            Column::CloudStatus | Column::ColorTag | Column::Git => false,
+            Column::CloudStatus | Column::Git => false,
         }
     }
     pub fn order(&self) -> &[Column; COUNT] {
@@ -485,8 +493,15 @@ mod tests {
             let l = Preferences::default().layout(1000.0 * s, dpi, 28.0);
             assert_eq!(
                 l.visible,
-                [Column::Name, Column::Modified, Column::Type, Column::Size]
+                [
+                    Column::Name,
+                    Column::ColorTag,
+                    Column::Modified,
+                    Column::Type,
+                    Column::Size
+                ]
             );
+            assert_eq!(l.width(Column::ColorTag), 130.0 * s);
             assert_eq!(l.widths[1..4], [200.0 * s, 150.0 * s, 100.0 * s]);
             assert_eq!(l.total, 1000.0 * s);
             assert_eq!(l.gap, 2.0 * s);
@@ -538,7 +553,13 @@ mod tests {
         let l = p.layout(1000.0, 96, 28.0);
         assert_eq!(
             l.visible,
-            [Column::Size, Column::Modified, Column::Type, Column::Name]
+            [
+                Column::Size,
+                Column::ColorTag,
+                Column::Modified,
+                Column::Type,
+                Column::Name
+            ]
         );
         assert_eq!(l.start(Column::Size), 0.0);
     }
@@ -548,7 +569,10 @@ mod tests {
         assert!(!p.toggle(Column::Git), "Git waits for its milestone");
         assert!(!p.toggle(Column::Location));
         let menu = p.menu_columns();
-        assert_eq!(menu.len(), 4);
+        assert_eq!(menu.len(), 5);
+        assert!(p.is_visible(Column::ColorTag));
+        assert!(!Column::ColorTag.sortable());
+        assert!(p.toggle(Column::ColorTag));
         for c in [Column::Name, Column::Type, Column::Size] {
             assert!(p.toggle(c));
         }
@@ -556,6 +580,7 @@ mod tests {
             p.menu_columns(),
             [
                 (Column::Name, false, true),
+                (Column::ColorTag, false, true),
                 (Column::Modified, true, false),
                 (Column::Type, false, true),
                 (Column::Size, false, true),
@@ -583,6 +608,7 @@ mod tests {
         );
         let mut settings = Settings::default();
         settings.set_object_string(SETTINGS_OBJECT, KEY_WIDTHS, "Name=20;Size=10");
+        settings.set_object_bool(SETTINGS_OBJECT, "ColorTagColumnVisible", false);
         settings.set_object_bool(SETTINGS_OBJECT, "NameColumnVisible", false);
         settings.set_object_bool(SETTINGS_OBJECT, "DateColumnVisible", false);
         settings.set_object_bool(SETTINGS_OBJECT, "TypeColumnVisible", false);

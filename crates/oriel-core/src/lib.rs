@@ -14,4 +14,6 @@ pub mod paths;
 pub mod perf;
 pub mod session;
 pub mod settings;
+pub mod shelf;
+pub mod tags;
 pub mod view_mode;

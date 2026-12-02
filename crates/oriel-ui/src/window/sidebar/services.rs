@@ -48,6 +48,20 @@ impl App {
         if !self.first_frame || self.closing || self.sidebar.wake.is_some() {
             return;
         }
+        if let Err(e) = tags::start(
+            self.paths.folder_tags(),
+            self.hwnd,
+            self.window_slot.clone(),
+        ) {
+            self.with_pane(|p, ctx| {
+                p.toast(
+                    ctx,
+                    e,
+                    crate::pane::toast::ToastKind::Error,
+                    Some(Duration::from_secs(3)),
+                )
+            });
+        }
         let wake = Arc::new(Wake::default());
         self.sidebar.wake = Some(wake.clone());
         if let Err(e) = favorites::start(&self.paths, &self.store) {

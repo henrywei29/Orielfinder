@@ -41,6 +41,10 @@ impl AppPaths {
             .join(identity::CURRENT.favorites_snapshot_file_name)
     }
 
+    pub fn folder_tags(&self) -> PathBuf {
+        self.data.join(identity::CURRENT.folder_tags_file_name)
+    }
+
     pub fn action_log(&self) -> PathBuf {
         self.data.join("ActionLogV2").join("action_log.json")
     }
@@ -75,6 +79,8 @@ mod tests {
             base.join(identity::CURRENT.data_dir_name)
                 .join("favorites-snapshot.json")
         );
+        assert_eq!(paths.folder_tags(), paths.data.join("folder-tags.json"));
+        assert!(!paths.data.exists());
         assert_ne!(paths.action_log(), paths.data.join("action_log.json"));
         assert!(!paths.action_log().parent().unwrap().exists());
     }

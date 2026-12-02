@@ -281,18 +281,33 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.shelf.add",
         Shelf,
-        Command::Unavailable,
+        Command::Shelf(super::ShelfAction::Add),
         &["Ctrl+Shift+B"]
     ),
     entry!(
         "span.shelf.toggle",
         Shelf,
-        Command::Unavailable,
+        Command::Shelf(super::ShelfAction::Toggle),
         &["Ctrl+B"]
     ),
-    entry!("span.shelf.moveHere", Shelf, Command::Unavailable, &[]),
-    entry!("span.shelf.copyHere", Shelf, Command::Unavailable, &[]),
-    entry!("span.shelf.clear", Shelf, Command::Unavailable, &[]),
+    entry!(
+        "span.shelf.moveHere",
+        Shelf,
+        Command::Shelf(super::ShelfAction::MoveHere),
+        &[]
+    ),
+    entry!(
+        "span.shelf.copyHere",
+        Shelf,
+        Command::Shelf(super::ShelfAction::CopyHere),
+        &[]
+    ),
+    entry!(
+        "span.shelf.clear",
+        Shelf,
+        Command::Shelf(super::ShelfAction::Clear),
+        &[]
+    ),
     entry!(
         "span.commandPalette.open",
         CommandPalette,
@@ -375,13 +390,19 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.toggle.shelf",
         Settings,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle(
+            oriel_core::settings::KEY_SHELF_ENABLED,
+            true
+        )),
         &[]
     ),
     entry!(
         "span.settings.toggle.shelfSave",
         Settings,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle(
+            oriel_core::settings::KEY_SHELF_SAVE_ENABLED,
+            true
+        )),
         &[]
     ),
     entry!(

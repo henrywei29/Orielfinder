@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 51
-- **Last Active**: 2026-12-01
+- **Total Sessions**: 54
+- **Last Active**: 2026-12-02
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1689 | Active |
+| `journal-1.md` | ~1796 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,9 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 54 | 2026-12-02 | [Antigravity] M7.7 Shelf 体验修复：动画开关键、移出即收与常驻切换按钮 | - | `rewrite/v2` |
+| 53 | 2026-12-02 | [Antigravity] M7.7 Shelf 暂存架 | - | `rewrite/v2` |
+| 52 | 2026-12-01 | [Antigravity] M7.6 颜色标签与文件夹标签 | - | `rewrite/v2` |
 | 51 | 2026-12-01 | [Antigravity] M7.5 收藏夹（侧边栏与主页 Windows 快速访问） | - | `rewrite/v2` |
 | 50 | 2026-12-01 | M7.4 搜索框与递归流式搜索 | `f854b03` | `rewrite/v2` |
 | 49 | 2026-12-01 | M7.3 匹配与排序层（拼音、缩写、路径关键词、排序、增量筛选） | - | `rewrite/v2` |

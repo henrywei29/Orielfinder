@@ -56,6 +56,8 @@ pub(crate) struct Services {
 
 /// Browsing state of one pane.
 pub(crate) struct PaneState {
+    pub(crate) category_seq: u64,
+    pub(crate) tag_lookup: Option<u64>,
     pub(crate) search: super::search::State,
     pub(crate) preview: crate::window::preview::State,
     pub(crate) id: PaneId,
@@ -230,6 +232,8 @@ impl PaneState {
         model.show_hidden = settings.bool_value("showHiddenFiles").unwrap_or(false);
         model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
         Self {
+            category_seq: 0,
+            tag_lookup: None,
             preview: crate::window::preview::State::new(settings),
             search: Default::default(),
             plan: PlanKeys::default(),

@@ -2,6 +2,9 @@ use super::*;
 use crate::{demo::Demo, layout};
 
 const ALL: Show = Show {
+    dots: false,
+    color_labels: false,
+    labels_expanded: true,
     favorites: None,
     home: true,
     drives: true,
@@ -164,4 +167,51 @@ fn bin_drop_queues_recycle_job_only_for_nonempty_paths() {
         bin_drop_spec(files.clone()),
         Some(JobSpec::Delete { paths, recycle: true }) if paths == files
     ));
+}
+
+#[test]
+fn colour_dots_are_fixed_and_categories_scroll_between_favorites_and_drives() {
+    let show = Show {
+        dots: true,
+        color_labels: true,
+        favorites: Some(1),
+        ..ALL
+    };
+    let layout = SidebarLayout::compute(200., 640., 0., true, show, 1);
+    for i in 0..8 {
+        assert_eq!(
+            layout.hit(i as f32 * 25. + 12., 55.),
+            Some(SideHit::TagDot(i))
+        );
+    }
+    let hit_center = |h| {
+        let [l, t, r, b] = layout.rect(h).unwrap();
+        layout.hit((l + r) / 2., (t + b) / 2.)
+    };
+    for h in [
+        SideHit::Favorite(0),
+        SideHit::ColorLabelsToggle,
+        SideHit::ColorLabel(6),
+        SideHit::GroupToggle,
+    ] {
+        assert_eq!(hit_center(h), Some(h));
+    }
+    assert!(
+        layout.rect(SideHit::ColorLabel(6)).unwrap()[3]
+            <= layout.rect(SideHit::GroupToggle).unwrap()[1]
+    );
+    let collapsed = SidebarLayout::compute(
+        200.,
+        200.,
+        100.,
+        true,
+        Show {
+            labels_expanded: false,
+            home: false,
+            ..show
+        },
+        1,
+    );
+    assert!(collapsed.rect(SideHit::TagDot(0)).is_none());
+    assert!(collapsed.rect(SideHit::ColorLabel(0)).is_none());
 }

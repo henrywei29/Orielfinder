@@ -266,6 +266,19 @@ impl Pane<'_> {
         })
     }
 
+    pub(crate) fn shelf_destination(&self) -> Option<PathBuf> {
+        if self.s.location != special::Location::Folder
+            || self.s.log_page.open
+            || self.s.search.active()
+            || self.category().is_some()
+        {
+            return None;
+        }
+        let model = self.interaction_model();
+        target_column(self.s.views.mode, self.target_miller_column(), model)?;
+        Some(model.root.clone())
+    }
+
     pub(crate) fn toolbar_target(&self) -> Option<Target> {
         if self.s.location != special::Location::Folder {
             return None;
@@ -351,6 +364,9 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     pub(crate) fn clip_paste(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.category().is_some() {
+            return;
+        }
         let Some(t) = self.file_target(ctx) else {
             return;
         };
@@ -529,6 +545,9 @@ impl Pane<'_> {
     }
     /// Ctrl+Shift+V: shortcuts in the focused folder (never into a selected subfolder).
     pub(crate) fn paste_shortcut(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.category().is_some() {
+            return;
+        }
         let Some(t) = self.file_target(ctx) else {
             return;
         };
@@ -556,6 +575,9 @@ impl Pane<'_> {
         );
     }
     pub(crate) fn duplicate(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.category().is_some() {
+            return;
+        }
         let Some(t) = self.file_target(ctx) else {
             return;
         };
@@ -574,6 +596,9 @@ impl Pane<'_> {
     /// Ctrl+Shift+N: `新建文件夹` (or `(1)`…) in the target column / folder, then the
     /// F2 editor on it once it is listed.
     pub(crate) fn new_folder(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.category().is_some() {
+            return;
+        }
         let Some(t) = self.file_target(ctx) else {
             return;
         };

@@ -566,6 +566,7 @@ fn run_window(
             closing: false,
             startup_pending: startup,
             tray_placement: None,
+            shelf: shelf::ShelfState::default(),
             first_frame: false,
             first_frame_at: None,
             gpu_waiting: false,

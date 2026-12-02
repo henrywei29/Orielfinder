@@ -49,6 +49,9 @@ impl ShellColumns {
 
 #[derive(Clone, Copy)]
 pub struct Show {
+    pub dots: bool,
+    pub color_labels: bool,
+    pub labels_expanded: bool,
     pub home: bool,
     pub favorites: Option<usize>,
     pub drives: bool,
@@ -58,6 +61,9 @@ pub struct Show {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideHit {
     Home,
+    TagDot(usize),
+    ColorLabelsToggle,
+    ColorLabel(usize),
     FavoritesCaption,
     Favorite(usize),
     GroupToggle,
@@ -76,6 +82,7 @@ pub struct SidebarLayout {
     pub scroll: f32,
     pub max_scroll: f32,
     favorites_height: f32,
+    labels_height: f32,
     drive_rows: usize,
     show: Show,
 }
@@ -100,27 +107,42 @@ impl SidebarLayout {
             0.0
         };
         let favorites_height = show.favorites.map_or(0.0, |n| 24.0 + n as f32 * 26.0);
+        let labels_height = if show.color_labels {
+            25. + if show.labels_expanded { 7. * 26. } else { 0. }
+        } else {
+            0.
+        };
         let bin_height = if show.bin { 36.0 } else { 0.0 };
-        let separator = if show.bin && (show.drives || show.favorites.is_some()) {
-            25.0
+        let separator =
+            if show.bin && (show.drives || show.favorites.is_some() || show.color_labels) {
+                25.0
+            } else {
+                0.0
+            };
+        let top: f32 = if show.home && show.dots {
+            73.
+        } else if show.home {
+            49.0
         } else {
             0.0
         };
-        let top: f32 = if show.home { 49.0 } else { 0.0 };
         let bottom_line = (height - 33.0).max(0.0);
         let bottom = bottom_line.max(top);
         let max_scroll =
-            (favorites_height + drives_height + separator + bin_height - (bottom - top)).max(0.0);
+            (favorites_height + labels_height + drives_height + separator + bin_height
+                - (bottom - top))
+                .max(0.0);
         let scroll = scroll.clamp(0.0, max_scroll);
         Self {
             viewport: [0.0, top, width, bottom],
-            header_line: show.home.then_some(48.0),
+            header_line: show.home.then_some(top - 1.),
             group_line: (separator > 0.0)
-                .then_some(top - scroll + favorites_height + drives_height + 12.0),
+                .then_some(top - scroll + favorites_height + labels_height + drives_height + 12.0),
             bottom_line,
             scroll,
             max_scroll,
             favorites_height,
+            labels_height,
             drive_rows,
             show,
         }
@@ -133,13 +155,25 @@ impl SidebarLayout {
         let button = |x| [x, self.bottom_line + 5.0, x + 28.0, self.bottom_line + 29.0];
         match item {
             Home if self.show.home => Some(row(12.0, 28.0)),
+            TagDot(i) if self.show.home && self.show.dots && i < 8 => {
+                let w = self.viewport[2] / 8.;
+                Some([w * i as f32, 42., w * (i + 1) as f32, 68.])
+            }
+            ColorLabelsToggle if self.show.color_labels => {
+                Some(row(top + self.favorites_height + 1., 24.))
+            }
+            ColorLabel(i) if self.show.color_labels && self.show.labels_expanded && i < 7 => {
+                Some(row(top + self.favorites_height + 25. + i as f32 * 26., 26.))
+            }
             FavoritesCaption if self.show.favorites.is_some() => Some(row(top, 24.0)),
             Favorite(i) if self.show.favorites.is_some_and(|n| i < n) => {
                 Some(row(top + 24.0 + i as f32 * 26.0, 26.0))
             }
-            GroupToggle if self.show.drives => Some(row(top + self.favorites_height, 24.0)),
+            GroupToggle if self.show.drives => {
+                Some(row(top + self.favorites_height + self.labels_height, 24.0))
+            }
             Drive(i) if i < self.drive_rows => Some(row(
-                top + self.favorites_height + 24.0 + i as f32 * 26.0,
+                top + self.favorites_height + self.labels_height + 24.0 + i as f32 * 26.0,
                 26.0,
             )),
             Bin if self.show.bin => Some(row(self.group_line.map_or(top, |y| y + 13.0), 36.0)),
@@ -155,6 +189,8 @@ impl SidebarLayout {
         if matches!(
             item,
             SideHit::FavoritesCaption
+                | SideHit::ColorLabel(_)
+                | SideHit::ColorLabelsToggle
                 | SideHit::Favorite(_)
                 | SideHit::GroupToggle
                 | SideHit::Drive(_)
@@ -162,7 +198,7 @@ impl SidebarLayout {
         ) {
             rect[1] = rect[1].max(self.viewport[1]);
             rect[3] = rect[3].min(self.viewport[3]);
-        } else if item == SideHit::Home {
+        } else if matches!(item, SideHit::Home | SideHit::TagDot(_)) {
             rect[3] = rect[3].min(self.bottom_line);
         }
         (rect[3] > rect[1]).then_some(rect)
@@ -171,10 +207,17 @@ impl SidebarLayout {
     pub fn hit(&self, x: f32, y: f32) -> Option<SideHit> {
         use SideHit::*;
         let fav = ((y - (self.viewport[1] - self.scroll + 24.0)) / 26.0).floor() as usize;
-        let drive = ((y - (self.viewport[1] - self.scroll + self.favorites_height + 24.0)) / 26.0)
+        let label = ((y - (self.viewport[1] - self.scroll + self.favorites_height + 25.)) / 26.)
+            .floor() as usize;
+        let drive = ((y
+            - (self.viewport[1] - self.scroll + self.favorites_height + self.labels_height + 24.0))
+            / 26.0)
             .floor() as usize;
         [
             Home,
+            TagDot((x / (self.viewport[2] / 8.)).floor() as usize),
+            ColorLabelsToggle,
+            ColorLabel(label),
             FavoritesCaption,
             Favorite(fav),
             GroupToggle,

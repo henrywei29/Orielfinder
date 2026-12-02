@@ -215,6 +215,12 @@ pub struct SettingsStore {
     path: PathBuf,
 }
 
+pub const KEY_SHELF_ENABLED: &str = "ShelfEnabled";
+pub const KEY_SHELF_SAVE_ENABLED: &str = "ShelfSaveEnabled";
+pub const KEY_SHELF_AUTO_COLLAPSE: &str = "ShelfAutoCollapse";
+pub const KEY_SHELF_ITEMS_JSON: &str = "ShelfItemsJson";
+pub const KEY_ANIMATIONS_ENABLED: &str = "AnimationsEnabled";
+pub const KEY_ANIMATIONS_ENABLED_LEGACY: &str = "animationsEnabled";
 pub const KEY_BINDINGS_JSON: &str = "KeyBindingsJson";
 
 pub mod key_bindings_json {
@@ -501,6 +507,24 @@ impl SettingsStore {
     /// Merge the keys `window` changed since its base (except `skip`) into the
     /// store and write it; afterwards the window sees the other windows' keys.
     pub fn save_merged(&self, window: &mut Settings, skip: &[&str]) -> io::Result<()> {
+        self.merge_window(window, skip, true)
+    }
+
+    /// Publish an owner's final session before ownership transfers. The process
+    /// writer flushes the current shared values, so an old window cannot write
+    /// an obsolete session after its successor.
+    pub fn publish_merged(&self, window: &mut Settings, skip: &[&str]) -> io::Result<()> {
+        self.merge_window(window, skip, false)
+    }
+
+    pub fn flush_current(&self) -> io::Result<()> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .save(&self.path)
+    }
+
+    fn merge_window(&self, window: &mut Settings, skip: &[&str], write: bool) -> io::Result<()> {
         let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !window.save_allowed || !shared.save_allowed {
             return Err(io::Error::new(
@@ -515,7 +539,9 @@ impl SettingsStore {
                 shared.set_json(RECENT_FOLDERS, serde_json::json!(recent.entries));
             }
         }
-        shared.save(&self.path)?;
+        if write {
+            shared.save(&self.path)?;
+        }
         // Re-base: keys this window skipped keep their local value.
         let mut next = shared.values.clone();
         for key in skip {
@@ -677,6 +703,29 @@ impl Settings {
     }
     /// Flat typed values; a key holding another JSON type reads as absent and is
     /// replaced on the next set. Unrelated and unknown keys are never touched.
+    pub fn shelf_enabled(&self) -> bool {
+        self.bool_value(KEY_SHELF_ENABLED).unwrap_or(true)
+    }
+    pub fn shelf_save_enabled(&self) -> bool {
+        self.bool_value(KEY_SHELF_SAVE_ENABLED).unwrap_or(true)
+    }
+    pub fn shelf_auto_collapse(&self) -> bool {
+        self.bool_value(KEY_SHELF_AUTO_COLLAPSE).unwrap_or(true)
+    }
+    pub fn shelf_items_json(&self) -> &str {
+        self.string_value(KEY_SHELF_ITEMS_JSON).unwrap_or("[]")
+    }
+    pub fn animations_enabled(&self) -> bool {
+        self.bool_value(KEY_ANIMATIONS_ENABLED)
+            .or_else(|| self.bool_value(KEY_ANIMATIONS_ENABLED_LEGACY))
+            .unwrap_or(true)
+    }
+    pub fn folder_tags_enabled(&self) -> bool {
+        self.bool_value("FolderTagsEnabled").unwrap_or(false)
+    }
+    pub fn color_labels_expanded(&self) -> bool {
+        self.bool_value("ColorLabelsExpanded").unwrap_or(true)
+    }
     pub fn show_favorites_tree(&self) -> bool {
         self.bool_value("ShowFavoritesTree").unwrap_or(false)
     }
@@ -785,13 +834,17 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         FlushFileBuffers(HANDLE(file.as_raw_handle())).map_err(io::Error::other)?;
     }
     drop(file);
+    replace_file(&temp, path)
+}
+
+pub(crate) fn replace_file(temp: &Path, path: &Path) -> io::Result<()> {
     let wide = |p: &Path| {
         p.as_os_str()
             .encode_wide()
             .chain(Some(0))
             .collect::<Vec<_>>()
     };
-    let src = wide(&temp);
+    let src = wide(temp);
     let dst = wide(path);
     // SAFETY: NUL-terminated paths stay live through synchronous atomic replacement.
     unsafe {
@@ -846,5 +899,24 @@ mod placement_key_tests {
         assert_eq!(settings.values[key]["maximized"].as_bool(), Some(true));
         settings.set_placement_at(key, Placement { width: 0.0, ..tool });
         assert!(settings.placement_at(key).is_none());
+    }
+
+    #[test]
+    fn animations_enabled_and_shelf_auto_collapse_honor_defaults_and_legacy_key() {
+        let mut settings = Settings::default();
+        assert!(settings.animations_enabled());
+        assert!(settings.shelf_auto_collapse());
+
+        settings.set_bool(KEY_ANIMATIONS_ENABLED_LEGACY, false);
+        assert!(!settings.animations_enabled());
+
+        settings.set_bool(KEY_ANIMATIONS_ENABLED, true);
+        assert!(settings.animations_enabled());
+
+        settings.set_bool(KEY_ANIMATIONS_ENABLED, false);
+        assert!(!settings.animations_enabled());
+
+        settings.set_bool(KEY_SHELF_AUTO_COLLAPSE, false);
+        assert!(!settings.shelf_auto_collapse());
     }
 }

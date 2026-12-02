@@ -106,6 +106,7 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::OpenWorkspace
         | Command::ToggleHelp
         | Command::QuickLook
+        | Command::Shelf(_)
         | Command::Setting(_)
         | Command::Unavailable
         | Command::NoAction => Route::Pass,

@@ -1,5 +1,8 @@
 //! JSON-lines diagnostics measured from OS process creation.
 
+/// Structured payloads for Dev inspection events.
+pub use serde_json::json;
+
 use std::{
     fmt::Write as _,
     fs::File,

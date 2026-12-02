@@ -35,8 +35,17 @@ impl SettingAction {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShelfAction {
+    Add,
+    Toggle,
+    MoveHere,
+    CopyHere,
+    Clear,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    Shelf(ShelfAction),
     FocusPath,
     FocusSearch,
     FocusContent,

@@ -11,6 +11,7 @@
 //! +61 = preview results, timer 30 = preview debounce/progress (window-wide).
 //! +62 = media state/frame/release wake, paced on the player thread (no HWND timer).
 //! +68 = Dev-only inline PDF page editor test hook.
+//! +72 = folder tags changed (0), lookup (1), or category result (2).
 //! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy and OCR feedback.
 
 #[cfg(not(feature = "release"))]
@@ -50,6 +51,7 @@ mod rename;
 mod render;
 pub(crate) mod search;
 mod session;
+mod shelf;
 mod shortcuts;
 pub use shortcuts::execute_command;
 pub(crate) mod favorites;
@@ -59,6 +61,7 @@ mod startup;
 mod state;
 mod tab_strip;
 pub(crate) mod tabs;
+pub mod tags;
 mod tear;
 pub(crate) mod tool;
 mod tooltip;
@@ -160,6 +163,7 @@ struct App {
     win: WindowState,
     tabs: tabs::Controller,
     sidebar: sidebar::SidebarState,
+    shelf: shelf::ShelfState,
     command_bar: command_bar::CommandBarState,
     /// Classic split (M5.7): divider drag, hover / drop pane, header glyphs.
     split: split::SplitState,
@@ -297,6 +301,7 @@ fn hide_to_tray(hwnd: HWND, replace_last_tab: bool) -> bool {
             return false;
         }
         a.tray_placement = current;
+        a.shelf_tray(true);
         let saved = hub::is_session_owner(a.no)
             && a.settings.can_save()
             && a.merge_window_settings(current);
@@ -577,7 +582,10 @@ unsafe extern "system" fn dispatch_window_message(
     }
     // A native EDIT does not lose focus when a painted control is clicked.
     // Run before sidebar/tab/preview interceptors, outside any APP borrow.
-    if host::mouse_down(msg) {
+    if host::mouse_down(msg)
+        && !(matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+            && with_app(|a| a.over_tag_dot(screen_point(lp))).unwrap_or(false))
+    {
         host::release_native_edit_focus(hwnd);
     }
     if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) {
@@ -586,7 +594,14 @@ unsafe extern "system" fn dispatch_window_message(
     if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR) {
         with_app(App::hide_search_tooltip);
     }
+    if msg == tags::WM_TAGS_CHANGED {
+        sidebar::tags_changed(hwnd, wp);
+        return LRESULT(0);
+    }
     if !tool::TOOL_THREAD.get() {
+        if shelf::message(hwnd, msg, wp, lp) {
+            return LRESULT(0);
+        }
         if let Some(result) = sidebar::message(hwnd, msg, wp, lp) {
             return result;
         }
@@ -806,6 +821,7 @@ unsafe extern "system" fn dispatch_window_message(
             // After the first frame too: the OLE drop target (M4.6).
             drag::register(hwnd);
             with_app(|a| {
+                a.start_shelf();
                 a.start_sidebar_services();
                 a.prepare_command_bar();
                 a.sync_toolbar_state();
@@ -925,7 +941,10 @@ unsafe extern "system" fn dispatch_window_message(
         #[cfg(not(feature = "release"))]
         crate::pane::drag::WM_DND_TEST => return drag::message(hwnd, msg, wp).unwrap_or_default(),
         crate::pane::ops::WM_OPS => {
-            with_app(|a| a.with_pane(|p, ctx| p.poll_ops(ctx)));
+            with_app(|a| {
+                a.with_pane(|p, ctx| p.poll_ops(ctx));
+                a.finish_shelf_jobs();
+            });
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == crate::pane::ops::TIMER_FEEDBACK => {
@@ -1290,6 +1309,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_CLOSE => {
+            with_app(App::suspend_shelf);
             preview::pdf_edit::cancel(hwnd);
             rename::cancel();
             if let Some((no, allow_tray)) = with_app(|a| {
@@ -1331,6 +1351,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_DESTROY => {
+            with_app(App::suspend_shelf);
             preview::pdf_edit::cancel(hwnd);
             preview::quicklook::close_with_main(hwnd, false);
             with_app(|a| {

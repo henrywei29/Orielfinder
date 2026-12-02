@@ -156,7 +156,7 @@ impl Pane<'_> {
         if self.s.rename.pending > 0 || self.s.rename.quiet.remaining(now) > 0 {
             platform::set_timer(ctx.hwnd, crate::pane::rename::TIMER_RENAME_QUIET, 500);
         }
-        if self.s.location == Location::Folder {
+        if self.s.location == Location::Folder && self.category().is_none() {
             self.request_disk(ctx, self.s.navigation.current.clone());
             self.schedule_watch(ctx);
         }
@@ -169,6 +169,10 @@ impl Pane<'_> {
             || self.s.location != Location::Folder
             || self.s.navigation.loading.is_some()
         {
+            return;
+        }
+        if self.category().is_some() {
+            self.refresh_category(ctx);
             return;
         }
         if self.s.model.listing.is_some() {
@@ -820,6 +824,10 @@ impl App {
                     self.tabs.shortcut_test = Some(step);
                 } else if let Some(step) = step.strip_prefix("ws:") {
                     self.tabs.workspace_test = Some(step.to_owned());
+                } else if let Some(step) = step.strip_prefix("shelf:") {
+                    self.test_shelf_step(step);
+                } else if let Some(step) = step.strip_prefix("tags:") {
+                    self.test_tag_step(step);
                 } else if let Some(step) = step.strip_prefix("fav:") {
                     self.test_favorite_step(step);
                 } else if let Some(step) = step.strip_prefix("side:") {

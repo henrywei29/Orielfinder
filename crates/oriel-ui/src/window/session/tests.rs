@@ -66,18 +66,22 @@ fn only_the_session_owner_can_replace_saved_window_settings() {
         active: 1,
     }
     .write(&mut primary);
+    primary.set_string(KEY_SHELF_ITEMS_JSON, r#"["owner"]"#);
     primary.set_placement(primary_placement);
     primary.set_string("lastFolder", r"D:\Primary");
     primary.set_string("RightPanePath", r"D:\PrimaryRight");
     store
-        .save_merged(
+        .publish_merged(
             &mut primary,
             save_skip(registry.session_owner() == Some(1), true),
         )
         .unwrap();
+    store.flush_current().unwrap();
     for (no, snapshot) in [(2, &mut secondary), (3, &mut tool)] {
         let skips = save_skip(registry.session_owner() == Some(no), true);
         assert!(skips.contains(&RECENT_FOLDERS));
+        assert!(skips.contains(&KEY_SHELF_ITEMS_JSON));
+        snapshot.set_string(KEY_SHELF_ITEMS_JSON, r#"["secondary"]"#);
         Session {
             tabs: vec![home("foreign")],
             active: 0,
@@ -89,6 +93,7 @@ fn only_the_session_owner_can_replace_saved_window_settings() {
         store.save_merged(snapshot, skips).unwrap();
     }
     let (saved, _) = Settings::load(store.path()).unwrap();
+    assert_eq!(saved.shelf_items_json(), r#"["owner"]"#);
     assert_eq!(saved.json(TABS), primary.json(TABS));
     assert_eq!(saved.number_value(ACTIVE), Some(1.0));
     assert_eq!(saved.placement(), Some(primary_placement));
@@ -108,16 +113,19 @@ fn only_the_session_owner_can_replace_saved_window_settings() {
         active: 0,
     };
     replacement.write(&mut successor);
+    successor.set_string(KEY_SHELF_ITEMS_JSON, "[]");
     successor.set_placement(previous_placement);
     successor.set_string("lastFolder", r"D:\Previous");
     successor.set_string("RightPanePath", r"D:\PreviousRight");
     store
-        .save_merged(
+        .publish_merged(
             &mut successor,
             save_skip(registry.session_owner() == Some(2), true),
         )
         .unwrap();
+    store.flush_current().unwrap();
     let (saved, _) = Settings::load(store.path()).unwrap();
+    assert_eq!(saved.shelf_items_json(), "[]");
     assert_eq!(saved.json(TABS), successor.json(TABS));
     assert_eq!(saved.number_value(ACTIVE), Some(0.0));
     assert_eq!(saved.placement(), Some(previous_placement));

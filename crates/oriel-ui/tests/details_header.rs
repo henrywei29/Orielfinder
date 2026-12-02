@@ -93,7 +93,13 @@ fn header_drag_reorders_cancels_outside_and_suppresses_the_next_click() {
     assert!(release.changed && release.sort.is_none());
     assert_eq!(
         d.v.columns.visible,
-        [Column::Name, Column::Modified, Column::Size, Column::Type]
+        [
+            Column::Name,
+            Column::ColorTag,
+            Column::Modified,
+            Column::Size,
+            Column::Type
+        ]
     );
     // A click right after a drag does not sort (500 ms suppression).
     let x = d.v.columns.start(Column::Size) + 10.0;

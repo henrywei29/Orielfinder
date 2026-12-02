@@ -541,6 +541,27 @@ fn report_session_owner_transfer(from: WindowNo, successor: Option<WindowNo>) {
     }
 }
 
+pub(crate) fn shelf_changed() {
+    shelf_preference_changed(super::shelf::VISIBILITY);
+}
+pub(super) fn shelf_preference_changed(preference: usize) {
+    if let Some(h) = HUB.get() {
+        for entry in lock(&h.reg).targets() {
+            let _ = platform::post_with(
+                HWND(entry.hwnd as _),
+                super::shelf::WM_SHELF_CHANGED,
+                preference,
+            );
+        }
+    }
+}
+pub(super) fn tags_changed() {
+    if let Some(h) = HUB.get() {
+        for entry in lock(&h.reg).targets() {
+            let _ = platform::post(HWND(entry.hwnd as _), super::tags::WM_TAGS_CHANGED);
+        }
+    }
+}
 pub(super) fn favorites_changed() {
     if let Some(h) = HUB.get() {
         for entry in lock(&h.reg).targets() {
@@ -563,6 +584,7 @@ pub(crate) fn closed(no: WindowNo) {
         };
         if lock(&h.reg).main_count() == 0 {
             super::favorites::stop();
+            super::tags::stop();
         }
         report_session_owner_transfer(no, successor);
         close_tools(close);
@@ -874,6 +896,7 @@ pub(crate) fn wait_empty() {
             reg = h.empty.wait(reg).unwrap_or_else(|e| e.into_inner());
         }
     }
+    session::drain_saves();
 }
 
 /// Starts a secondary window on its own UI thread (`ui-window-N`).

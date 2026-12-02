@@ -53,6 +53,16 @@ pub(super) fn cell_text(
 ) -> Vec<u16> {
     match column {
         Column::Name => entry.display_name(model.show_file_extensions()).to_vec(),
+        Column::ColorTag if model.tags_enabled => model
+            .path_of(id)
+            .and_then(|p| crate::window::tags::get_cached_tag(&p))
+            .filter(|c| *c != oriel_core::tags::FolderTagColor::None)
+            .map(|c| {
+                crate::window::tags::display_name(model.strings, c)
+                    .encode_utf16()
+                    .collect()
+            })
+            .unwrap_or_default(),
         Column::Location => model
             .search_locations
             .get(id as usize)
@@ -71,7 +81,7 @@ pub(super) fn cell_text(
         Column::Size => format::size(entry.size, false, separator)
             .encode_utf16()
             .collect(),
-        // Location (search results), CloudStatus, ColorTag and Git have no data yet.
+        // Unavailable integrations and disabled tags have no cell text.
         _ => Vec::new(),
     }
 }

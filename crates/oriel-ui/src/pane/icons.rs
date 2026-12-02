@@ -253,6 +253,15 @@ impl IconStore {
             _ => None,
         }
     }
+    pub(crate) fn shelf_icon(&self, path: &std::path::Path, is_dir: bool) -> Option<&IconBitmap> {
+        if is_dir {
+            return self.folder_icon();
+        }
+        path.extension()
+            .and_then(|e| self.ext_keys.get(&e.to_string_lossy().to_lowercase()))
+            .and_then(|k| Self::ready(self.ext.get(k)))
+            .or(self.generic[0].as_ref())
+    }
     /// The folder placeholder (List's `..` item).
     pub fn folder_icon(&self) -> Option<&IconBitmap> {
         Self::ready(self.folder.as_ref()).or(self.generic[1].as_ref())

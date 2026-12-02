@@ -231,6 +231,14 @@ impl Navigation {
         self.pending = None;
     }
     pub fn parent_target(&self) -> Option<(PathBuf, Vec<u16>)> {
+        if self
+            .current
+            .to_str()
+            .and_then(oriel_core::tags::parse_label_uri)
+            .is_some()
+        {
+            return None;
+        }
         let parent = oriel_fs::parent(&self.current)?;
         Some((parent, self.current.file_name()?.encode_wide().collect()))
     }
