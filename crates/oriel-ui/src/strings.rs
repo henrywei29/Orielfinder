@@ -408,6 +408,13 @@ impl Strings {
             (false, Unsupported) => "This operation is not supported yet",
         }
     }
+    pub fn archive_next_step(&self) -> &'static str {
+        if self.zh {
+            "下一步实现"
+        } else {
+            "Implemented in next step"
+        }
+    }
     pub fn network_path(&self, path: &std::path::Path) -> String {
         if self.zh {
             format!("无法访问网络路径: {}", path.display())
@@ -418,6 +425,16 @@ impl Strings {
     pub fn folder_error(&self, kind: oriel_fs::ErrorKind) -> &'static str {
         use oriel_fs::ErrorKind::*;
         match (self.zh, kind) {
+            (false, ArchiveCorrupt) => {
+                "The ZIP is damaged or uses an unsupported multi-disk format."
+            }
+            (true, ArchiveCorrupt) => "ZIP 文件已损坏或使用了不支持的分卷格式。",
+            (false, ArchiveEncrypted) => "This ZIP is encrypted.",
+            (true, ArchiveEncrypted) => "ZIP 文件已加密。",
+            (false, ArchiveTooLarge) => "The ZIP directory exceeds the browsing limit.",
+            (true, ArchiveTooLarge) => "ZIP 目录超过浏览上限。",
+            (false, ArchiveLocked) => "The ZIP file is in use.",
+            (true, ArchiveLocked) => "ZIP 文件正被占用。",
             (false, ProviderUnavailable) => "This location is not available yet.",
             (true, ProviderUnavailable) => "暂不支持此位置。",
             (false, AccessDenied) => "You don't have permission to access this folder.",

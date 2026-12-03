@@ -72,19 +72,32 @@ impl State {
     }
 }
 
+pub(crate) fn searchable_root(path: &Path) -> bool {
+    oriel_core::location::archive_location(path).is_some()
+        || oriel_fs::is_local_drive_path(path) && !path.to_string_lossy().contains("::")
+}
 pub(crate) fn root_for(
     current: &Path,
     first: Option<&Path>,
     from_root: bool,
     allowed: bool,
 ) -> Option<PathBuf> {
+    if !allowed {
+        return None;
+    }
+    if let Some(l) = oriel_core::location::archive_location(current) {
+        return Some(if from_root {
+            format!("archive://{}", l.uri_prefix()).into()
+        } else {
+            current.to_owned()
+        });
+    }
     let root = if from_root {
         first.unwrap_or(current)
     } else {
         current
     };
-    (allowed && oriel_fs::is_local_drive_path(root) && !root.to_string_lossy().contains("::"))
-        .then(|| root.to_path_buf())
+    searchable_root(root).then(|| root.to_path_buf())
 }
 struct SearchAnchor {
     rows: Vec<((u64, u32), f32)>,
@@ -154,7 +167,7 @@ impl Pane<'_> {
         self.s.location == special::Location::RecycleBin
             || (self.s.location == special::Location::Folder
                 && !self.s.log_page.open
-                && oriel_fs::is_local_drive_path(&self.s.navigation.current))
+                && searchable_root(&self.s.navigation.current))
     }
     pub(crate) fn search_text(
         &mut self,
@@ -205,7 +218,9 @@ impl Pane<'_> {
         };
         let current = if self.s.search.active() {
             &self.s.search.root
-        } else if self.in_miller() {
+        } else if self.in_miller()
+            && oriel_core::location::archive_location(&self.s.navigation.current).is_none()
+        {
             self.s
                 .views
                 .miller

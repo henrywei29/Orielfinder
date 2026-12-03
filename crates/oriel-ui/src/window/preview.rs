@@ -407,6 +407,77 @@ impl Drop for State {
     }
 }
 
+fn selected_zip(m: &crate::pane::model::FolderModel) -> Option<PathBuf> {
+    if m.selection.selected.len() != 1 {
+        return None;
+    }
+    let id = m.selected_items().next()?;
+    let e = m.entry(id)?;
+    if e.is_dir() || !oriel_core::location::is_browsable_archive_name(&e.name_string(), false) {
+        return None;
+    }
+    oriel_core::location::local_zip_root(&m.path_of(id)?, false)
+}
+fn miller_preview_column(
+    view: &crate::views::miller::Miller,
+    current: &crate::pane::model::FolderModel,
+) -> Option<usize> {
+    let last = view.column_count().checked_sub(1)?;
+    let active = view.active_index();
+    let model = view.model_at(current, active)?;
+    if active != last && selected_zip(model).is_some() {
+        return Some(active);
+    }
+    if let Some(l) = oriel_core::location::archive_location(&model.root) {
+        if l.inner().is_empty() && model.selection.selected.is_empty() {
+            if let Some(parent) = active.checked_sub(1) {
+                if view
+                    .model_at(current, parent)
+                    .and_then(selected_zip)
+                    .as_deref()
+                    == Some(model.root.as_path())
+                {
+                    return Some(parent);
+                }
+            }
+        }
+        return Some(active);
+    }
+    Some(last)
+}
+
+#[cfg(not(feature = "release"))]
+impl App {
+    pub(super) fn zip_codepage_changed(&mut self) {
+        self.each_pane(|p, ctx| {
+            if p.s
+                .preview
+                .target
+                .as_ref()
+                .is_some_and(|t| oriel_core::location::local_zip_root(&t.path, t.folder).is_some())
+            {
+                p.s.preview.clear_content();
+                ctx.changed(true);
+            }
+            if oriel_core::location::archive_location(&p.s.navigation.current).is_some()
+                || p.s
+                    .navigation
+                    .loading
+                    .as_deref()
+                    .and_then(oriel_core::location::archive_location)
+                    .is_some()
+            {
+                p.s.views.miller.invalidate_columns();
+                if let Some(path) = p.s.navigation.loading.clone() {
+                    p.load_requested(ctx, path, true);
+                } else {
+                    p.request_refresh(ctx, true);
+                }
+            }
+        });
+    }
+}
+
 impl Pane<'_> {
     pub(crate) fn preview_list_rect(
         &mut self,
@@ -426,17 +497,27 @@ impl Pane<'_> {
 
     fn sync_preview(&mut self, ctx: &mut PaneContext<'_>, surface: Surface, now: u64) -> bool {
         let state = &mut self.s.preview;
-        let column = matches!(surface, Surface::Miller)
-            .then(|| self.s.views.miller.column_count().checked_sub(1))
-            .flatten();
+        let column = if matches!(surface, Surface::Miller) {
+            if ctx.first_frame {
+                miller_preview_column(&self.s.views.miller, &self.s.model)
+            } else {
+                self.s.views.miller.column_count().checked_sub(1)
+            }
+        } else {
+            None
+        };
         let model = if matches!(surface, Surface::Miller) {
             column.and_then(|index| self.s.views.miller.model_at(&self.s.model, index))
         } else {
             Some(&self.s.model)
         }
         .filter(|m| {
-            self.s.navigation.loading.is_none()
-                && oriel_core::location::VirtualLocation::from_path(&m.root).is_none()
+            oriel_core::location::VirtualLocation::from_path(&m.root).is_none()
+                && self.s.navigation.loading.as_ref().is_none_or(|loading| {
+                    ctx.first_frame
+                        && matches!(surface, Surface::Miller)
+                        && selected_zip(m).as_ref() == Some(loading)
+                })
         });
         let row = model.and_then(|model| {
             model
@@ -1312,5 +1393,39 @@ mod input_frame_tests {
         assert_eq!(frame.started, Duration::from_millis(10));
         assert!(matches!(frame.kind, InputKind::Drag));
         assert!(frame.relayout);
+    }
+}
+
+#[cfg(test)]
+mod zip_tests {
+    use super::*;
+    use crate::{pane::model::FolderModel, views::miller::Miller};
+    #[test]
+    fn selected_zip_remains_preview_source_until_archive_entry_selected() {
+        let root = std::path::Path::new(r"D:\");
+        let zip = std::path::Path::new(r"archive://D:\test.zip");
+        let mut m = FolderModel::new(&crate::strings::EN);
+        let listing = |name: &str| {
+            std::sync::Arc::new(oriel_fs::FolderListing {
+                entries: vec![oriel_fs::Entry::new(name.encode_utf16().collect(), 0, 0, 0).unwrap()],
+                timings: Default::default(),
+                directory_mtime: 0,
+            })
+        };
+        let mut v = Miller::default();
+        m.root = root.into();
+        m.set_listing(listing("test.zip"));
+        v.show_path(root, &mut m, None, true, false);
+        m.selection.click(&m.indices, 0, false, false);
+        v.take_current_model(root, &mut m);
+        m.root = zip.into();
+        m.set_listing(listing("inside.txt"));
+        v.show_path(zip, &mut m, Some(root), false, false);
+        assert_eq!(miller_preview_column(&v, &m), Some(0));
+        v.focus_column(1, &mut m, false);
+        assert_eq!(miller_preview_column(&v, &m), Some(0));
+        m.selection.click(&m.indices, 0, false, false);
+        assert_eq!(miller_preview_column(&v, &m), Some(1));
+        assert!(oriel_core::location::archive_location(&v.active_model(&m).root).is_some());
     }
 }

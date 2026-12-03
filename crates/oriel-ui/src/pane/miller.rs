@@ -103,6 +103,9 @@ impl Pane<'_> {
         } else {
             parent.join(OsString::from_wide(entry.name()))
         };
+        if let Some(zip) = oriel_core::location::local_zip_root(&path, entry.is_dir()) {
+            return Some((parent, zip, true));
+        }
         Some((parent, path, entry.is_dir()))
     }
 
@@ -147,7 +150,9 @@ impl Pane<'_> {
             if key(&parent) != key(&self.s.navigation.current) {
                 self.open_miller_column(ctx, parent.clone(), parent, true, true);
             }
-        } else if self.s.miller.single_click && self.s.views.miller.adjacent_child(&path).is_none()
+        } else if (self.s.miller.single_click
+            || oriel_core::location::archive_location(&path).is_some_and(|l| l.inner().is_empty()))
+            && self.s.views.miller.adjacent_child(&path).is_none()
         {
             self.s.miller.pending = Some((parent, path, self.now_ms(ctx).saturating_add(150)));
             platform::set_timer(ctx.hwnd, TIMER_MILLER_OPEN, 150);
@@ -218,7 +223,7 @@ impl Pane<'_> {
         }
     }
 
-    fn open_miller_column(
+    pub(super) fn open_miller_column(
         &mut self,
         ctx: &mut PaneContext<'_>,
         parent: PathBuf,
@@ -307,7 +312,7 @@ impl Pane<'_> {
             } else {
                 self.open_miller_column(ctx, parent.to_path_buf(), path, explicit, false);
             }
-        } else if explicit {
+        } else if explicit && oriel_core::location::local_zip_root(&path, false).is_none() {
             self.open_file(ctx, entry.name_string(), path);
         }
     }
@@ -336,6 +341,12 @@ impl Pane<'_> {
         let view = &mut self.s.views.miller;
         let index = view.active_index();
         match chord.vk {
+            0x08 if !chord.ctrl
+                && !chord.shift
+                && oriel_core::location::archive_location(&self.s.navigation.current).is_some() =>
+            {
+                self.navigate_parent(ctx);
+            }
             0x25 | 0x08 if !chord.ctrl && !chord.shift => {
                 self.cancel_miller_open(ctx);
                 self.cancel_miller_load(ctx, None);
@@ -493,7 +504,18 @@ impl Pane<'_> {
                     .is_some_and(|entry| entry.is_dir());
                 if !directory || !self.s.miller.single_click {
                     self.finish_marquee(ctx);
-                    self.miller_activate_row(ctx, id, true);
+                    if oriel_core::location::local_zip_root(
+                        &self.interaction_model().path_of(id).unwrap_or_default(),
+                        directory,
+                    )
+                    .is_some()
+                        && !self.s.search.active()
+                    {
+                        // The second press cancelled the first press's selection timer.
+                        self.miller_selection_changed(ctx);
+                    } else {
+                        self.miller_activate_row(ctx, id, true);
+                    }
                     return false;
                 }
             }

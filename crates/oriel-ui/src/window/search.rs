@@ -97,7 +97,7 @@ impl App {
             && !pane.log_page.open
             && (pane.location == crate::pane::special::Location::RecycleBin
                 || (pane.location == crate::pane::special::Location::Folder
-                    && oriel_fs::is_local_drive_path(&pane.navigation.current)))
+                    && crate::pane::search::searchable_root(&pane.navigation.current)))
     }
     pub(super) fn schedule_search_sync(&mut self) {
         if !self.first_frame || self.search.sync_posted {

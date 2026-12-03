@@ -1,7 +1,22 @@
 //! Shared special locations. Argument parsing deliberately excludes word aliases.
 
 mod provider;
+pub use oriel_archive::{is_archive_file_name, is_browsable_archive_name};
 pub use provider::{try_build_archive, Crumb, LocationKind, VirtualLocation};
+pub fn archive_location(path: &std::path::Path) -> Option<VirtualLocation> {
+    VirtualLocation::from_path(path).filter(|l| l.kind() == LocationKind::Archive)
+}
+/// Call with the row's known kind to avoid a filesystem probe on the UI thread.
+pub fn local_zip_root(path: &std::path::Path, is_dir: bool) -> Option<std::path::PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    if !is_browsable_archive_name(name, is_dir)
+        || !path.is_absolute()
+        || VirtualLocation::from_path(path).is_some()
+    {
+        return None;
+    }
+    Some(format!("archive://{}", path.to_str()?.replace('/', "\\")).into())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpecialLocation {

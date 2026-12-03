@@ -1,47 +1,6 @@
-use windows::Win32::Globalization::{
-    GetACP, GetCPInfo, MultiByteToWideChar, CPINFO, MB_ERR_INVALID_CHARS,
-};
+use windows::Win32::Globalization::{GetCPInfo, MultiByteToWideChar, CPINFO, MB_ERR_INVALID_CHARS};
 
-/// The system ANSI code page (legacy `Encoding.GetEncoding(0)`). Our manifest sets the
-/// process `activeCodePage` to UTF-8, so `GetACP()` here always says 65001; the system
-/// value (936 on Chinese Windows, 65001 only with the global UTF-8 option) is read once
-/// from the NLS key, read-only.
-pub(super) fn page() -> u32 {
-    static PAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *PAGE.get_or_init(|| {
-        system_page().unwrap_or_else(|| {
-            // SAFETY: reads the process ANSI code page without caller-owned buffers.
-            unsafe { GetACP() }
-        })
-    })
-}
-
-fn system_page() -> Option<u32> {
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-    let mut buffer = [0u16; 16];
-    let mut size = std::mem::size_of_val(&buffer) as u32;
-    // SAFETY: read-only query into a local buffer whose byte size is passed in.
-    unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            windows::core::w!("SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage"),
-            windows::core::w!("ACP"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(buffer.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-        .ok()
-        .ok()?;
-    }
-    let len = buffer.iter().position(|&unit| unit == 0)?;
-    String::from_utf16(&buffer[..len])
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
-        .filter(|&page| page != 0)
-}
+pub(super) use oriel_fs::archive::system_ansi_code_page as page;
 
 pub(super) fn decode(page: u32, bytes: &[u8], flush: bool) -> Option<String> {
     if bytes.is_ascii() || page == 65001 {

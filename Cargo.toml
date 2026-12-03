@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/oriel-app",
+    "crates/oriel-archive",
     "crates/oriel-ui",
     "crates/oriel-render",
     "crates/oriel-fs",

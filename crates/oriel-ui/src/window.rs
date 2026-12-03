@@ -839,6 +839,15 @@ unsafe extern "system" fn dispatch_window_message(
             });
             return LRESULT(0);
         }
+        shell::WM_ZIP => {
+            #[cfg(not(feature = "release"))]
+            if wp.0 == 0 {
+                with_app(|a| a.zip_codepage_changed());
+                return LRESULT(0);
+            }
+            with_app(|a| a.with_wake(wp, |p, ctx| p.shortcut_ready(ctx)));
+            return LRESULT(0);
+        }
         shell::WM_SHELL => {
             with_app(|a| {
                 a.poll_shared(

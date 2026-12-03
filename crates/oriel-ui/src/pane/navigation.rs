@@ -284,6 +284,9 @@ pub fn focus_name(listing: &FolderListing, view: &[u32], name: &[u16]) -> Option
     })
 }
 pub fn parent_focus_child(listing: &FolderListing, view: &[u32], child: &[u16]) -> Option<u32> {
+    if oriel_core::location::is_browsable_archive_name(&String::from_utf16_lossy(child), false) {
+        return focus_name(listing, view, child);
+    }
     let folded = fold(child);
     view.iter().copied().find(|&id| {
         listing

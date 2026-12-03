@@ -208,6 +208,30 @@ pub fn apply_and_save(bindings: &crate::command::Bindings) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "release"))]
+pub(super) fn save_zip_codepage(requested: i64) -> io::Result<()> {
+    let h = HUB
+        .get()
+        .ok_or_else(|| io::Error::other("hub is not running"))?;
+    static SAVE: Mutex<()> = Mutex::new(());
+    let _guard = lock(&SAVE);
+    let cp = h
+        .shared
+        .store
+        .set_zip_legacy_code_page(u32::try_from(requested).unwrap_or(0))?;
+    oriel_fs::archive::set_code_page(cp);
+    hub_event(
+        "zip_codepage",
+        &[
+            ("requested", &requested.to_string()),
+            ("effective", &cp.to_string()),
+        ],
+    );
+    for hwnd in lock(&h.reg).shortcut_windows() {
+        let _ = platform::post(HWND(hwnd as _), super::shell::WM_ZIP);
+    }
+    Ok(())
+}
 pub fn set_recording_shortcut(recording: bool) {
     if let Some(h) = HUB.get() {
         h.recording_shortcut.store(recording, Ordering::Release);

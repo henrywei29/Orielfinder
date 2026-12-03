@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+oriel-archive = { path = "../oriel-archive" }
 miniz_oxide = "=0.8.9"
 serde_json.workspace = true
 

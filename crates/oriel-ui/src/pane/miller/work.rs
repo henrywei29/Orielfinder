@@ -88,6 +88,9 @@ impl Work {
                                 let listing = if let Some(l) =
                                     oriel_core::location::VirtualLocation::from_path(&job.path)
                                 {
+                                    if l.kind() == oriel_core::location::LocationKind::Archive {
+                                        oriel_fs::archive::ensure_registered();
+                                    }
                                     oriel_fs::route::Registry::shared().list(
                                         &l,
                                         oriel_fs::LoadOptions {

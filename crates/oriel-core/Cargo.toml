@@ -8,6 +8,7 @@ default = []
 release = []
 
 [dependencies]
+oriel-archive = { path = "../oriel-archive" }
 serde_json.workspace = true
 
 [dependencies.windows]

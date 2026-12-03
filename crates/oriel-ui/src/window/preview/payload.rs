@@ -530,9 +530,9 @@ pub(super) fn load(
         }
         PreviewType::Archive => match read_zip(
             &mut reader,
-            super::ansi::page(),
+            oriel_fs::archive::code_page(),
             ENTRY_LIMIT,
-            super::ansi::decode,
+            |cp, bytes, _| oriel_fs::archive::decode_zip_code_page(cp, bytes),
             cancelled,
         ) {
             Ok(listing) => {

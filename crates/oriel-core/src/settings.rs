@@ -25,6 +25,13 @@ pub const KEY_INDEX_ROOTS_JSON: &str = "IndexRootsJson";
 pub const KEY_INDEX_EXCLUDED_PATHS_JSON: &str = "IndexExcludedPathsJson";
 
 impl Settings {
+    pub fn zip_legacy_code_page(&self) -> u32 {
+        oriel_archive::normalize_zip_code_page(
+            self.json(KEY_ZIP_LEGACY_CODE_PAGE)
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+        )
+    }
     pub fn persistent_index_enabled(&self) -> bool {
         self.bool_value(KEY_PERSISTENT_INDEX_ENABLED)
             .unwrap_or(true)
@@ -134,6 +141,40 @@ pub fn decode_search_picks(json: &str) -> Vec<(String, String)> {
         .into_iter()
         .rev()
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn zip_code_page_store_round_trip() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../build")
+        .join(format!(
+            "m82-settings-{}-{}.json",
+            std::process::id(),
+            next_fixture_id()
+        ));
+    let mut settings = Settings::default();
+    for cp in [0, 949, 936, 950, 932, 1252, -1, 437, 65001] {
+        settings.set_json(KEY_ZIP_LEGACY_CODE_PAGE, cp.into());
+        assert_eq!(
+            settings.zip_legacy_code_page(),
+            if matches!(cp, 949 | 936 | 950 | 932 | 1252) {
+                cp as u32
+            } else {
+                0
+            }
+        );
+    }
+    settings.set_bool("keep", true);
+    let store = SettingsStore::new(&settings, path.clone());
+    for (raw, effective) in [(936, 936), (999, 0)] {
+        assert_eq!(store.set_zip_legacy_code_page(raw).unwrap(), effective);
+        assert_eq!(store.zip_legacy_code_page(), effective);
+        let (loaded, _) = Settings::load(&path).unwrap();
+        assert_eq!(loaded.zip_legacy_code_page(), effective);
+        assert_eq!(loaded.bool_value("keep"), Some(true));
+    }
+    fs::remove_file(path).unwrap();
 }
 
 #[cfg(test)]
@@ -326,6 +367,7 @@ pub struct SettingsStore {
     path: PathBuf,
 }
 
+pub const KEY_ZIP_LEGACY_CODE_PAGE: &str = "ZipLegacyCodePage";
 pub const KEY_SHELF_ENABLED: &str = "ShelfEnabled";
 pub const KEY_SHELF_SAVE_ENABLED: &str = "ShelfSaveEnabled";
 pub const KEY_SHELF_AUTO_COLLAPSE: &str = "ShelfAutoCollapse";
@@ -468,6 +510,21 @@ impl RecentFolders {
 }
 
 impl SettingsStore {
+    pub fn zip_legacy_code_page(&self) -> u32 {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .zip_legacy_code_page()
+    }
+    pub fn set_zip_legacy_code_page(&self, cp: u32) -> io::Result<u32> {
+        let cp = oriel_archive::normalize_zip_code_page(cp.into());
+        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = shared.clone();
+        next.set_json(KEY_ZIP_LEGACY_CODE_PAGE, cp.into());
+        next.save(&self.path)?;
+        *shared = next;
+        Ok(cp)
+    }
     pub fn new(settings: &Settings, path: PathBuf) -> Self {
         let mut shared = settings.clone();
         shared.base = shared.values.clone();

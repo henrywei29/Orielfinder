@@ -1110,8 +1110,14 @@ impl Pane<'_> {
                             .into_owned();
                         self.open_file(ctx, name, path.clone());
                     }
-                } else if self.in_miller() {
-                    self.miller_activate_row(ctx, id, true);
+                } else if self.in_miller() && !self.s.search.active() {
+                    if let Some(zip) = oriel_core::location::local_zip_root(path, *dir) {
+                        if let Some(parent) = path.parent() {
+                            self.open_miller_column(ctx, parent.to_owned(), zip, false, false);
+                        }
+                    } else {
+                        self.miller_activate_row(ctx, id, true);
+                    }
                 } else {
                     self.open_row(ctx, id);
                 }

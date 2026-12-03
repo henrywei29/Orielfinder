@@ -325,6 +325,10 @@ impl Pane<'_> {
             return true;
         }
         self.w.drag.press = None;
+        if oriel_core::location::archive_location(&self.interaction_model().root).is_some() {
+            self.archive_placeholder(ctx);
+            return true;
+        }
         let paths = self.drag_capture().map(|t| t.paths()).unwrap_or_default();
         if paths.is_empty() {
             return false;

@@ -292,7 +292,21 @@ impl Input {
         }
     }
     fn start(r: &Request, term: Option<&str>, wake: mpsc::SyncSender<()>) -> std::io::Result<Self> {
-        let (source, mut rows) = if let Some(term) = term {
+        let (source, mut rows) = if let Some(l) = oriel_core::location::archive_location(&r.root) {
+            // Member contents are not materialized. A content query cannot match a cached name.
+            let rows = if term.is_some() {
+                Vec::new()
+            } else {
+                oriel_fs::archive::list_subtree_for_search(
+                    Path::new(l.uri_prefix()),
+                    l.inner(),
+                    r.hidden,
+                    &r.cancel,
+                )
+                .map_err(std::io::Error::other)?
+            };
+            ("archive", rows)
+        } else if let Some(term) = term {
             let t = Instant::now();
             let token = r.cancel.clone();
             let result = oriel_shell::wsearch::search(
@@ -426,15 +440,31 @@ struct DirectoryPath {
     absolute: PathBuf,
 }
 impl DirectoryPath {
+    fn absolute_child(&self, name: &str) -> PathBuf {
+        if oriel_core::location::archive_location(&self.absolute).is_some() {
+            let mut path = self.absolute.as_os_str().to_owned();
+            path.push("/");
+            path.push(name);
+            path.into()
+        } else {
+            self.absolute.join(name)
+        }
+    }
     fn child(&self, name: &str) -> Self {
         let mut relative = self.relative.clone();
         if !relative.is_empty() {
-            relative.push('\\');
+            relative.push(
+                if oriel_core::location::archive_location(&self.absolute).is_some() {
+                    '/'
+                } else {
+                    '\\'
+                },
+            );
         }
         relative.push_str(name);
         Self {
             relative,
-            absolute: self.absolute.join(name),
+            absolute: self.absolute_child(name),
         }
     }
 }
@@ -974,7 +1004,7 @@ fn snapshot(search: &mut Search) -> Snapshot {
                 .and_then(|id| directories.get(&id))
                 .unwrap_or(root);
             rows.entries.push(entry);
-            rows.paths.push(parent.absolute.join(name));
+            rows.paths.push(parent.absolute_child(name));
             rows.locations.push(parent.relative.clone());
             rows.ids.push(result.entry.0);
         }
@@ -1113,6 +1143,19 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    #[test]
+    fn archive_search_paths_keep_the_zip_boundary_and_slashes() {
+        let dir = DirectoryPath {
+            absolute: r"archive://D:\outer.zip\real.zip/docs".into(),
+            relative: "docs".into(),
+        };
+        let child = dir.child("sub");
+        assert_eq!(child.relative, "docs/sub");
+        assert_eq!(
+            child.absolute_child("item").to_str(),
+            Some(r"archive://D:\outer.zip\real.zip/docs/sub/item")
+        );
     }
     #[test]
     fn cancellation_after_request_drain_keeps_ui_timestamp_and_has_no_duplicate() {

@@ -2,6 +2,7 @@
 //! `FolderLoader` delivers generations through a callback; callers discard stale results.
 //! No Shell or COM calls are made by this library.
 
+pub mod archive;
 mod cache;
 mod diff;
 mod entry;

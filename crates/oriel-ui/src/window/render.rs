@@ -277,6 +277,32 @@ impl App {
                     self.first_frame = true;
                     self.first_frame_at = Some(std::time::Instant::now());
                     record_at(&self.diag, "first_frame", presented, &[]);
+                    static ZIP_INIT: std::sync::Once = std::sync::Once::new();
+                    ZIP_INIT.call_once(|| {
+                        oriel_fs::archive::set_code_page(self.settings.zip_legacy_code_page());
+                        #[cfg(not(feature = "release"))]
+                        oriel_fs::archive::observe_lists(|m| {
+                            if let Some(t) = m.index_time {
+                                hub::hub_event(
+                                    "archive_index",
+                                    &[
+                                        ("entries", &m.indexed.to_string()),
+                                        ("ms", &(t.as_secs_f64() * 1000.).to_string()),
+                                        ("bytes", &m.bytes.to_string()),
+                                        ("codepage", &m.codepage.to_string()),
+                                    ],
+                                );
+                            }
+                            hub::hub_event(
+                                "archive_list",
+                                &[
+                                    ("ms", &(m.list_time.as_secs_f64() * 1000.).to_string()),
+                                    ("entries", &m.entries.to_string()),
+                                    ("from_cache", &m.from_cache.to_string()),
+                                ],
+                            );
+                        });
+                    });
                     invalidate(self.hwnd);
                     if self.tool.is_none() {
                         let pane = self.win.active();

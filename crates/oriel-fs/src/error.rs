@@ -10,6 +10,10 @@ pub enum ErrorKind {
     NetworkDisconnected,
     LoadFailed,
     ProviderUnavailable,
+    ArchiveCorrupt,
+    ArchiveEncrypted,
+    ArchiveTooLarge,
+    ArchiveLocked,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

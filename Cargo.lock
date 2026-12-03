@@ -264,9 +264,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oriel-archive"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "oriel-core"
 version = "0.1.0"
 dependencies = [
+ "oriel-archive",
  "serde_json",
  "windows",
 ]
@@ -275,6 +284,7 @@ dependencies = [
 name = "oriel-fs"
 version = "0.1.0"
 dependencies = [
+ "oriel-archive",
  "oriel-core",
  "oriel-search",
  "windows",
@@ -316,6 +326,7 @@ name = "oriel-preview"
 version = "0.1.0"
 dependencies = [
  "miniz_oxide",
+ "oriel-archive",
  "serde_json",
 ]
 

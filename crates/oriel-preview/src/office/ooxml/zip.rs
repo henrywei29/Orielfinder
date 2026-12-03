@@ -8,7 +8,9 @@ use std::{borrow::Cow, collections::HashSet};
 const LOCAL: u32 = 0x0403_4b50;
 const CENTRAL: u32 = 0x0201_4b50;
 const END: u32 = 0x0605_4b50;
+#[cfg(test)]
 const END64: u32 = 0x0606_4b50;
+#[cfg(test)]
 const LOCATOR64: u32 = 0x0706_4b50;
 const DESCRIPTOR: u32 = 0x0807_4b50;
 const MAX_ENTRIES: usize = 10_000;
@@ -60,7 +62,17 @@ impl Entry<'_> {
 }
 
 pub(super) fn read(bytes: &[u8]) -> Option<Vec<Entry<'_>>> {
-    let (start, end, count) = directory(bytes)?;
+    let dir =
+        oriel_archive::directory::Directory::locate(&mut std::io::Cursor::new(bytes), MAX_ENTRIES)
+            .ok()?;
+    let (start, end, count) = (
+        usize::try_from(dir.start).ok()?,
+        usize::try_from(dir.boundary).ok()?,
+        dir.count,
+    );
+    if dir.start.checked_add(dir.size)? != dir.boundary {
+        return None;
+    }
     if !(1..=MAX_ENTRIES).contains(&count) {
         return None;
     }
@@ -68,33 +80,30 @@ pub(super) fn read(bytes: &[u8]) -> Option<Vec<Entry<'_>>> {
     let mut names = HashSet::new();
     let mut spans = Vec::with_capacity(count);
     let mut entries = Vec::with_capacity(count);
-    let mut pos = start;
+    let mut directory = bytes.get(start..end)?;
     let mut inflated = 0_usize;
     for _ in 0..count {
-        let header = bytes.get(pos..pos.checked_add(46)?)?;
-        if u32_at(header, 0)? != CENTRAL || u16_at(header, 34)? != 0 {
-            return None;
+        let r = oriel_archive::directory::Record::take(&mut directory).ok()?;
+        let (flags, method, checksum, len) = (r.flags, r.method, r.crc, r.name.len());
+        let name = std::str::from_utf8(r.name).ok()?;
+        let (size, packed, local) = (
+            usize::try_from(r.original).ok()?,
+            usize::try_from(r.compressed).ok()?,
+            usize::try_from(r.local).ok()?,
+        );
+        // OOXML rejects alternate names, AES and surplus ZIP64 fields in both headers.
+        let mut fields = r.extra;
+        while !fields.is_empty() {
+            let id = u16_at(fields, 0)?;
+            let len = usize::from(u16_at(fields, 2)?);
+            if matches!(id, 0x7075 | 0x9901) || id == 1 && len != r.zip64_bytes {
+                return None;
+            }
+            fields = fields.get(4 + len..)?;
         }
-        let flags = u16_at(header, 8)?;
-        let method = u16_at(header, 10)?;
-        let checksum = u32_at(header, 16)?;
-        let len = usize::from(u16_at(header, 28)?);
-        let extra = usize::from(u16_at(header, 30)?);
-        let comment = usize::from(u16_at(header, 32)?);
-        let name_start = pos + 46;
-        let name = std::str::from_utf8(bytes.get(name_start..name_start + len)?).ok()?;
-        let extra_start = name_start + len;
-        pos = extra_start + extra + comment;
-        let values = [
-            u32_at(header, 24)?,
-            u32_at(header, 20)?,
-            u32_at(header, 42)?,
-        ];
-        let [size, packed, local] = extended(bytes.get(extra_start..extra_start + extra)?, values)?;
         inflated = inflated.checked_add(size)?;
         // A per-entry ratio bound includes a 1 MiB allowance for small XML parts.
-        if pos > end
-            || inflated > MAX_INFLATED
+        if inflated > MAX_INFLATED
             || !within_ratio(size, packed)
             || !matches!(method, 0 | 8)
             || flags & !0x080e != 0
@@ -134,7 +143,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<Vec<Entry<'_>>> {
             {
                 return None;
             }
-            let wide = local_values.contains(&u32::MAX) || values[..2].contains(&u32::MAX);
+            let wide = local_values.contains(&u32::MAX) || r.wide_sizes;
             descriptor(bytes, data_end, checksum, sizes, wide)?
         };
         if record_end > start {
@@ -149,7 +158,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<Vec<Entry<'_>>> {
             data: Cow::Borrowed(bytes.get(data_start..data_end)?),
         });
     }
-    if pos != end {
+    if !directory.is_empty() {
         return None;
     }
     // Reject overlapping, hidden or unindexed local records.
@@ -162,56 +171,6 @@ pub(super) fn read(bytes: &[u8]) -> Option<Vec<Entry<'_>>> {
         cursor = to;
     }
     (cursor == start).then_some(entries)
-}
-
-fn directory(bytes: &[u8]) -> Option<(usize, usize, usize)> {
-    let end = (bytes.len().saturating_sub(65_557)..=bytes.len().checked_sub(22)?)
-        .rev()
-        .find(|&i| {
-            u32_at(bytes, i) == Some(END)
-                && u16_at(bytes, i + 20).is_some_and(|n| i + 22 + usize::from(n) == bytes.len())
-        })?;
-    if u32_at(bytes, end + 4)? != 0 {
-        return None;
-    }
-    let [disk_count, count, size, start] = [
-        usize::from(u16_at(bytes, end + 8)?),
-        usize::from(u16_at(bytes, end + 10)?),
-        u32_at(bytes, end + 12)? as usize,
-        u32_at(bytes, end + 16)? as usize,
-    ];
-    if let Some(locator) = end
-        .checked_sub(20)
-        .filter(|&at| u32_at(bytes, at) == Some(LOCATOR64))
-    {
-        let at = usize_at(bytes, locator + 8)?;
-        if at.checked_add(56)? > locator
-            || u32_at(bytes, at)? != END64
-            || u32_at(bytes, locator + 4)? != 0
-            || u32_at(bytes, locator + 16)? != 1
-            || u32_at(bytes, at + 16)? != 0
-            || u32_at(bytes, at + 20)? != 0
-            || at.checked_add(12)?.checked_add(usize_at(bytes, at + 4)?)? != locator
-        {
-            return None;
-        }
-        let total = usize_at(bytes, at + 32)?;
-        let length = usize_at(bytes, at + 40)?;
-        let offset = usize_at(bytes, at + 48)?;
-        let consistent = |old, limit, new| old == limit || old == new;
-        if usize_at(bytes, at + 4)? < 44
-            || usize_at(bytes, at + 24)? != total
-            || !consistent(disk_count, u16::MAX as usize, total)
-            || !consistent(count, u16::MAX as usize, total)
-            || !consistent(size, u32::MAX as usize, length)
-            || !consistent(start, u32::MAX as usize, offset)
-            || offset.checked_add(length)? != at
-        {
-            return None;
-        }
-        return Some((offset, at, total));
-    }
-    (disk_count == count && start.checked_add(size)? == end).then_some((start, end, count))
 }
 
 fn descriptor(
@@ -341,26 +300,7 @@ fn usize_at(bytes: &[u8], offset: usize) -> Option<usize> {
     .ok()
 }
 
-fn crc(bytes: &[u8]) -> u32 {
-    const TABLE: [u32; 256] = {
-        let mut table = [0; 256];
-        let mut i = 0;
-        while i < 256 {
-            let mut value = i as u32;
-            let mut bit = 0;
-            while bit < 8 {
-                value = (value >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(value & 1));
-                bit += 1;
-            }
-            table[i] = value;
-            i += 1;
-        }
-        table
-    };
-    !bytes
-        .iter()
-        .fold(!0, |crc, b| TABLE[((crc as u8) ^ b) as usize] ^ (crc >> 8))
-}
+use oriel_archive::crc32 as crc;
 
 #[cfg(test)]
 pub(super) fn fixture(parts: &[(&str, &str)]) -> Vec<u8> {

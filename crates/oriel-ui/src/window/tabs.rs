@@ -824,6 +824,20 @@ impl App {
                     self.tabs.shortcut_test = Some(step);
                 } else if let Some(step) = step.strip_prefix("ws:") {
                     self.tabs.workspace_test = Some(step.to_owned());
+                } else if let Some(requested) = step
+                    .strip_prefix("zip:codepage:")
+                    .and_then(|s| s.parse::<i64>().ok())
+                {
+                    if let Err(e) = std::thread::Builder::new()
+                        .name("zip-settings".into())
+                        .spawn(move || {
+                            if let Err(e) = hub::save_zip_codepage(requested) {
+                                hub::hub_event("zip_settings_error", &[("error", &e.to_string())]);
+                            }
+                        })
+                    {
+                        error(&self.diag, &e.to_string());
+                    }
                 } else if let Some(step) = step.strip_prefix("shelf:") {
                     self.test_shelf_step(step);
                 } else if let Some(step) = step.strip_prefix("tags:") {

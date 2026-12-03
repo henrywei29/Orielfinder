@@ -361,6 +361,13 @@ impl Pane<'_> {
         if cut && self.refuse_write(ctx, None) {
             return;
         }
+        if !cut && oriel_core::location::archive_location(&self.interaction_model().root).is_some()
+        {
+            if !self.interaction_model().selection.selected.is_empty() {
+                self.archive_placeholder(ctx);
+            }
+            return;
+        }
         if !cut
             && oriel_core::location::VirtualLocation::from_path(&self.interaction_model().root)
                 .is_some()

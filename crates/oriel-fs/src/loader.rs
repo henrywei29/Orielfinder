@@ -2,7 +2,7 @@ use crate::{
     cache::capture_is_fresh, directory_mtime, path::path_key, read_folder, sort_entries,
     CancellationToken, FolderCache, FolderListing, FsError, SortOrder,
 };
-use oriel_core::location::{try_build_archive, VirtualLocation};
+use oriel_core::location::{try_build_archive, LocationKind, VirtualLocation};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -220,6 +220,9 @@ impl FolderLoader {
             if let Some(location) = VirtualLocation::parse_with(&text, Path::is_dir)
                 .or_else(|| try_build_archive(&text, Path::is_file))
             {
+                if location.kind() == LocationKind::Archive {
+                    crate::archive::ensure_registered();
+                }
                 let result =
                     crate::route::Registry::shared().list(&location, options, cancel, generation);
                 (PathBuf::from(location.identity()), result)
@@ -261,6 +264,9 @@ impl FolderLoader {
         options: LoadOptions,
     ) -> io::Result<LoadTicket> {
         self.background(move |cancel, generation| {
+            if location.kind() == LocationKind::Archive {
+                crate::archive::ensure_registered();
+            }
             let result =
                 crate::route::Registry::shared().list(&location, options, cancel, generation);
             (PathBuf::from(location.identity()), result)

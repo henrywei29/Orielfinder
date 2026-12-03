@@ -1123,6 +1123,49 @@ impl Pane<'_> {
         if self.w.bench.is_some() {
             platform::set_timer(ctx.hwnd, TIMER_TEST_OPS, 1500);
         }
+        if step == "zip:state" || step == "zip:cache" {
+            let (archives, entries) = oriel_fs::archive::cache_stats();
+            if step == "zip:cache" {
+                record(
+                    ctx.diag,
+                    "zip_cache",
+                    &[
+                        ("archives", &archives.to_string()),
+                        ("entries", &entries.to_string()),
+                    ],
+                );
+            } else {
+                let path = self
+                    .s
+                    .location
+                    .address()
+                    .map(std::path::Path::new)
+                    .unwrap_or(&self.s.navigation.current);
+                record(
+                    ctx.diag,
+                    "zip_state",
+                    &[
+                        ("location", &path.to_string_lossy()),
+                        ("codepage", &oriel_fs::archive::code_page().to_string()),
+                        ("archives_cached", &archives.to_string()),
+                        ("entries_cached", &entries.to_string()),
+                        ("entries", &self.s.model.indices.len().to_string()),
+                        (
+                            "error",
+                            &self
+                                .s
+                                .model
+                                .panel
+                                .error
+                                .map(|e| format!("{e:?}"))
+                                .unwrap_or_default(),
+                        ),
+                        ("toast", self.w.ops.toast.text().map_or("", |t| t.0)),
+                    ],
+                );
+            }
+            return;
+        }
         if let Some(spec) = step.strip_prefix("vfs:") {
             self.test_vfs(ctx, spec);
             return;
@@ -1143,7 +1186,8 @@ impl Pane<'_> {
         let (verb, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
         if matches!(
             verb,
-            "side"
+            "zip"
+                | "side"
                 | "shelf"
                 | "tags"
                 | "fav"

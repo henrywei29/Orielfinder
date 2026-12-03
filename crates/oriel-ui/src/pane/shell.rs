@@ -146,6 +146,24 @@ mod round4_tests {
     }
 }
 
+pub(crate) const WM_ZIP: u32 = WM_APP + 77;
+pub(crate) struct ShortcutInbox {
+    tx: mpsc::Sender<ShortcutResult>,
+    rx: mpsc::Receiver<ShortcutResult>,
+}
+impl Default for ShortcutInbox {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self { tx, rx }
+    }
+}
+struct ShortcutResult {
+    location: special::Location,
+    generation: u64,
+    zip: Option<PathBuf>,
+    path: PathBuf,
+    name: String,
+}
 pub(crate) const WM_SHELL: u32 = WM_APP + 11;
 
 /// Coalesced, payload-free wake from worker threads. Clear before draining.
@@ -340,10 +358,20 @@ impl Pane<'_> {
             error(ctx.diag, &format!("disk space worker: {e}"));
         }
     }
+    pub(crate) fn archive_placeholder(&mut self, ctx: &mut PaneContext<'_>) {
+        self.toast(
+            ctx,
+            self.s.model.strings.archive_next_step(),
+            toast::ToastKind::Info,
+            None,
+        );
+    }
     pub(crate) fn open_file(&mut self, ctx: &mut PaneContext<'_>, name: String, path: PathBuf) {
-        let Some(service) = &self.w.shell.service else {
+        self.record_search_pick(&path);
+        if oriel_core::location::archive_location(&path).is_some() {
+            self.archive_placeholder(ctx);
             return;
-        };
+        }
         if oriel_core::location::VirtualLocation::from_path(&path).is_some() {
             self.toast(
                 ctx,
@@ -356,7 +384,65 @@ impl Pane<'_> {
             );
             return;
         }
-        self.record_search_pick(&path);
+        if let Some(zip) = oriel_core::location::local_zip_root(&path, false) {
+            self.request_folder(ctx, zip, None);
+            return;
+        }
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        {
+            let tx = self.s.shortcut.tx.clone();
+            let location = self.s.location;
+            let generation = self.s.load.generation;
+            let wake = crate::workspace::Wake::new(self.s.load.wake.window.clone(), self.s.id);
+            let link = path.clone();
+            let label = name.clone();
+            if std::thread::Builder::new()
+                .name("zip-shortcut".into())
+                .spawn(move || {
+                    let zip = oriel_shell::fileops::shortcut_target(&link)
+                        .ok()
+                        .and_then(|p| {
+                            let root = oriel_core::location::local_zip_root(&p, false)?;
+                            p.is_file().then_some(root)
+                        });
+                    if tx
+                        .send(ShortcutResult {
+                            location,
+                            generation,
+                            zip,
+                            path: link,
+                            name: label,
+                        })
+                        .is_ok()
+                    {
+                        wake.post(WM_ZIP);
+                    }
+                })
+                .is_ok()
+            {
+                return;
+            }
+        }
+        self.shell_open(ctx, name, path);
+    }
+    pub(crate) fn shortcut_ready(&mut self, ctx: &mut PaneContext<'_>) {
+        while let Ok(result) = self.s.shortcut.rx.try_recv() {
+            if result.generation != self.s.load.generation || result.location != self.s.location {
+                continue;
+            }
+            if let Some(root) = result.zip {
+                self.request_folder(ctx, root, None);
+            } else {
+                self.shell_open(ctx, result.name, result.path);
+            }
+        }
+    }
+    fn shell_open(&mut self, ctx: &mut PaneContext<'_>, name: String, path: PathBuf) {
+        let Some(service) = &self.w.shell.service else {
+            return;
+        };
         self.w.shell.next_open += 1;
         let key = self.w.shell.next_open;
         self.w.shell.opening.insert(key, name);
