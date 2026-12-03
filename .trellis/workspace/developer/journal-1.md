@@ -1869,3 +1869,36 @@ Committed M7.6 + M7.7 (21344e6, 69 files) per user approval; drafted m7.8-brief.
 
 - 等待用户按 D:/codex/m7-manual79/手动检查步骤.md 完成人工检查并授权提交 M7.9
 - 提交 M7.9 后进入最终收官步骤 M7.10（全量验收、基线对比与 90 号清单结算）
+
+
+## Session 57: M7.10 M7 总验收
+<!-- trellis-session: v=2 fp=8b8cb7a60db518a4 -->
+
+**Date**: 2026-12-02
+**Task**: M7.10 M7 总验收
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M7 hub: M7.10 acceptance accepted on the child's notes; waiting for the user's manual check and decisions (PR-M7-7, staging row, commit).
+
+### Main Changes
+
+- m7.10-notes.md, m7-checklist.md (09: 68/2/2 of 72), staging D:/codex/m7close-staging prepared
+- prd: PR-M7-4 closed, PR-M7-5..8 added, Acceptance ticked
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] check runs 8+9 green; paired perf vs 40a54c2 all budgets met at the median; content: via Windows Search never used (PR-M7-7)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User manual check D:/codex/m7-manual710; decide PR-M7-7; run staging; hub writes spec follow-ups and closes M7

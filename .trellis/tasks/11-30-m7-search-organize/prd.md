@@ -157,7 +157,11 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
 | PR-M7-1 | M7.3 | Pre-existing flake `oriel-shell/tests/thumbs.rs::idle_shutdown_under_shared_app_budget` (45 ms `wait_stopped`, tracked since M5.6b) failed 3 of 4 full `thumbs` runs on a loaded desktop (passes 5/5 alone); blocks `check.ps1` | test only, unrelated to M7 | widen / restructure the shutdown-time assert or run it serially; re-check on a quiet desktop in M7.10 |
 | PR-M7-2 | M7.4 | Keystroke → results painted at 100 k entries at the 30 ms line | median ≈ 29 ms, 14/24 ≤ 30, worst 53 ms under desktop load (engine 10–14 ms; delivery + new-page paint 7–19 ms) | cheaper repaint of a fully new results page / coalesce delivery; re-measure in the M7.10 paired run |
 | PR-M7-3 | M7.4 | Working set after Esc on a ~1 M-entry search | +12–14 MB vs ≤ +10 MB (holds per 100 k) | allocator / cache retention after freeing the corpus — trim after cancel |
-| PR-M7-4 | M7.4 | Esc → restored frame one-offs | 23–24 ms in 2 of ~12 runs vs ≤ 16 ms | find the slow path (first restore after a long walk?) |
+| PR-M7-4 | M7.4 | Esc → restored frame one-offs | 23–24 ms in 2 of ~12 runs vs ≤ 16 ms | **closed in M7.10** (not reproduced: 4.8–10.6 ms in 17 / 17); re-open if seen |
+| PR-M7-5 | M7.10 | Test fixtures name temp dirs `pid + nanos`: two parallel tests in one binary collide (`oriel-pdfhost/tests/pdf_host.rs:433` AlreadyExists; `oriel-app/tests/live_refresh.rs` share a dir / events file) — 3 of 9 `check.ps1` runs failed on it | test only (alone 10 / 10, 5 / 5) | **fixed in `3d77c04`** (M7.10): per-process atomic counter + `create_dir` for fixture dirs, regression test |
+| PR-M7-6 | M7.10 | Cold start +15 ms vs M6 close | 121.2 vs 106.3 ms (≤ 150 ✅): +5.7 pre-`main` (exe +1.47 MB, same imports), +3.6 window creation, +4.1 text-engine setup | **fixed in `3d77c04`** (M7.10): pinyin table as `build.rs`-generated integer index (far fewer `.rdata` relocations), search inbox / tooltip created after the first frame; gap +15 → ≈ +3 ms |
+| PR-M7-7 | M7.10 | `content:` never uses Windows Search (always the substring fallback) | indexed folder, 3 / 3 runs `backend=fallback`; `ItemPathDisplay` is localised (`C:\用户\…`), `ItemUrl` is `file:C:/Users/…` | **fixed in `3d77c04`** (M7.10; user 2026-12-03 "保留一起提交", replaces the earlier "放正式版后"): reads `System.ItemUrl`, dropped the `Connect Timeout` that failed `GetDataSource`, logs the fallback reason; indexed folder goes through Windows Search on the desktop |
+| PR-M7-8 | M7.10 | Scroll draw p99 +0.4–0.5 ms vs base in every view | Details 2.54 vs ≤ 2.10, List 3.29 vs 2.68, Icons 1.96 vs 1.63, Miller 2.84 vs 2.42 (all ≤ 4 ✅) | **fixed in `3d77c04`** (M7.10): sidebar cached as an `OpaquePanel` bitmap (`PanelKey` invalidation), empty tag cells no longer laid out; scroll draw p99 back to base noise |
 
 **Candidates for `docs/after-main-checklist.md`** (staged in M7.10): M7.3 top-K cost at 1 M entries (15–43 ms; bounded heap over class buckets); refine for 1–2-character terms evaluates every name; M7.2 wildcard matcher ASCII byte path; M7.4 corpus ~205 B / entry (1 M cap ≈ 200 MB), keystroke at ~0.5 M distinct names 22–78 ms, exe +822 KiB; M7.5 `WM_FAVORITES` (`0x8047`) synchronous refresh of sidebar + Home cards measured 13.1–15.9 ms (near the 16 ms line — batch or cache Home card textures if large favorites lists cause frame drops).
 
@@ -189,10 +193,10 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
 
 ## Acceptance
 
-- [ ] Budgets above (paired vs `40a54c2`, same settings, normal desktop token) — M7.10.
-- [ ] `tools/check.ps1` green twice, 0 warnings — M7.10.
+- [x] Budgets above (paired vs `40a54c2`, same settings, normal desktop token) — M7.10: all ✅ at the median; ◐ WS after Esc at ~1 M (PR-M7-3), nav 5 k p95 over 16 ms on both builds (desktop load); Windows Search `content:` path fixed in `3d77c04` (PR-M7-7).
+- [x] `tools/check.ps1` green twice, 0 warnings — M7.10 (runs 8 + 9; 5 of 9 runs hit test flakes PR-M7-1 / PR-M7-5).
 - [ ] Manual §4.3 M7 (user): every search syntax; as-you-type recursive search streams, Esc cancels; favorites;
       colour labels; Shelf collect and drop; command palette; complete shortcut table.
-- [ ] Regression baseline §4.4 1–10; M2–M6 behaviour unchanged — M7.10.
-- [ ] 09 ×72 recorded done / moved / n/a in `m7-checklist.md` (+ M7 matching-layer items, carried items) — M7.10.
+- [ ] Regression baseline §4.4 1–10; M2–M6 behaviour unchanged — M7.10 automated 9 / 10; 1–8 in the user's manual list `D:\codex\m7-manual710\`.
+- [x] 09 ×72 recorded done / moved / n/a in `m7-checklist.md` (+ M7 matching-layer items, carried items) — M7.10: 68 ✅ / 2 ◐ / 2 ⏭.
 - [ ] Decision 5 (index) settled with the user (2026-12-01: do M7.9) and recorded in the dev plan via the M7.10 staging.
