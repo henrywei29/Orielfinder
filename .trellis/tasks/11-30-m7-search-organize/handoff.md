@@ -3,8 +3,15 @@
 ## Current State
 - **TASK_ID:** 11-30-m7-search-organize            - **Updated:** 2026-12-02 (local)
 - **Agent:** Antigravity "M7 主区（搜索与组织）" (hub) + child "M7.9 持久索引" (`5aa58780-…`; **全部源码由 Codex** `gpt-6.2-astra` high default tier 编写；桌面检查/冒烟/冷启动由子会话执行完成). 无后台写入进程或运行中子会话。
-- **Task & phase:** planning done — `prd.md` (budgets, 12 decisions, steps M7.1–M7.10) and
-  `m7.1-brief.md`..`m7.9-brief.md` written; M7.1 committed `debc6d7`; M7.4 committed `f854b03`; M7.5 committed `3f2989e`; M7.6 + M7.7 committed `21344e6` (69 files); M7.8 committed `49a8afb` (30 files); decision 5 = **do M7.9** (user); **M7.9 done, manual check passed & committed on `rewrite/v2`**. Per user instruction (`"提交7.9但不开始M7。10，我要用别的agent来测"`), **M7.10 is NOT started** and the clean workspace is handed off to another agent for M7.10 acceptance testing.
+- **Task & phase:** **M7 CLOSED (2026-12-03)** — status `completed`. Steps M7.1–M7.10 done and committed (code `debc6d7`,
+  `21d500d`, `9f5295c`, `f854b03`, `3f2989e`, `21344e6`, `49a8afb`, `5841662`, acceptance + fixes PR-M7-5..8 `3d77c04`;
+  Trellis / spec `f6e7eb9`, `0895e4c`, `f2a549d`, `0b81522`). M7.5–M7.9 were run by the Antigravity hub, M7.1–M7.4 and
+  M7.10 by the Claude hub. The user ran the M7.10 manual package and `install-m7close.ps1` ("都跑完了", no problems
+  reported): dev plan shows M7 ✅ / M8 可以开工, `after-main-checklist.md` rows 8–12 added (backup
+  `D:\codex\docs-backup-20261202-212308`). Open post-release items: PR-M7-1 (thumbs flake), PR-M7-2 (keystroke tail),
+  PR-M7-3 (WS after Esc at ~1 M). **Doc drift**: the installed dev-plan M7 row was staged before `3d77c04`, so it still
+  describes PR-M7-6 / 7 / 8 as open (cold start +15 ms, Windows Search not used, scroll +0.4 ms) and lists commits only up
+  to `5841662` — a small follow-up staging patch fixes it if the user wants. Next milestone: M8.
 - **Trellis sync rule (user, 2026-11-18):** after every step update this file's Current State + Checkpoint Log,
   `task.json` (status / commit / notes), and record a journal entry with `python ./.trellis/scripts/add_session.py`
   (no auto-commit), so another agent can take over.
@@ -89,3 +96,4 @@
 - 2026-12-03 M7 主区 (Claude): user (via the rewrite hub) "保留一起提交" → PR-M7-7 fix kept; prd PR-M7-5..8 marked fixed in `3d77c04`, task.json commit = `3d77c04`. Not a commit approval: hub Trellis files stay uncommitted until the user says so.
 - 2026-12-03 M7 主区 (Claude): user "提交" (relayed by the rewrite hub) → committing the hub Trellis files (prd / handoff / task.json / journal / m7.10-brief). Staging script and manual package stay for the user to run. Spec follow-ups (threading, logging events, testing hooks + ORIEL_INDEX_ROOTS, settings keys, crate modules) still to write.
 - 2026-12-03 M7 主区 (Claude): user "现在补写" (via the rewrite hub) → spec follow-ups written (uncommitted): threading.md (M7 threads, stale row replaced), logging-and-perf.md (M7.1–M7.8 events + M7.10 numbers), testing-and-verification.md (M7 hooks, ORIEL_INDEX_ROOTS rule, Quick Access test rule, fixture naming, flakes, generators), identity-and-data.md (M7 settings keys + env), crate-boundaries.md (M7 module placement, oriel-search row). Waiting for commit approval.
+- 2026-12-03 M7 主区 (Claude): user "都跑完了" (manual package + staging, relayed by the rewrite hub). Read-only check: `docs/development-plan.md` shows M7 ✅, M8 可以开工; after-main rows 8–12 present. Task marked `completed`; Current State rewritten; journal entry added. Noted the dev-plan drift (PR-M7-6/7/8 described as open, commit list ends at `5841662`). Waiting for commit approval.

@@ -1902,3 +1902,35 @@ M7 hub: M7.10 acceptance accepted on the child's notes; waiting for the user's m
 ### Next Steps
 
 - User manual check D:/codex/m7-manual710; decide PR-M7-7; run staging; hub writes spec follow-ups and closes M7
+
+
+## Session 58: M7 收尾：任务关闭
+<!-- trellis-session: v=2 fp=c744ddaa753eaa0e -->
+
+**Date**: 2026-12-03
+**Task**: M7 收尾：任务关闭
+**Branch**: `rewrite/v2`
+
+### Summary
+
+M7 hub: user ran the M7.10 manual package and the dev-plan staging; M7 task marked completed.
+
+### Main Changes
+
+- task.json status completed (2026-12-03); handoff Current State = M7 CLOSED
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] Read-only check: development-plan shows M7 done, M8 可以开工; after-main rows 8-12 added
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Optional: follow-up staging to update the dev-plan M7 row for 3d77c04 (PR-M7-6/7/8 fixed); next milestone M8

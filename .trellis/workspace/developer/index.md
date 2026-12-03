@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 57
-- **Last Active**: 2026-12-02
+- **Total Sessions**: 58
+- **Last Active**: 2026-12-03
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1904 | Active |
+| `journal-1.md` | ~1936 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 58 | 2026-12-03 | M7 收尾：任务关闭 | - | `rewrite/v2` |
 | 57 | 2026-12-02 | M7.10 M7 总验收 | - | `rewrite/v2` |
 | 56 | 2026-12-02 | [Antigravity] M7.9 持久名称索引、USN 追赶与内容搜索 | - | `rewrite/v2` |
 | 55 | 2026-12-02 | [Antigravity] M7.8 命令面板 (Ctrl+K) | - | `rewrite/v2` |
