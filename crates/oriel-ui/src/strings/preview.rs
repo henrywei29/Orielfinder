@@ -239,7 +239,7 @@ impl Strings {
 
     /// Quick Look action tooltips (08 §9.5): rotate, save rotation, copy text, copy path,
     /// open, open with, properties, open in new tab, open terminal.
-    pub(crate) fn quick_look_tips(&self) -> [&'static str; 9] {
+    pub(crate) fn quick_look_tips(&self) -> [&'static str; 11] {
         if self.zh() {
             [
                 "旋转",
@@ -251,6 +251,8 @@ impl Strings {
                 "属性",
                 "在新标签页打开",
                 "打开终端",
+                "解压到此处",
+                "解压到文件夹…",
             ]
         } else {
             [
@@ -263,6 +265,8 @@ impl Strings {
                 "Properties",
                 "Open in new tab",
                 "Open terminal",
+                "Extract here",
+                "Extract to folder…",
             ]
         }
     }

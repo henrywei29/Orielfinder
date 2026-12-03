@@ -61,6 +61,7 @@ fn glyph(hit: BarHit) -> (u16, f32, f32) {
         BarHit::DirectIcons => (0xE91B, 28.0, 14.0),
         BarHit::ViewDropdown => (0xE70D, 24.0, 10.0),
         BarHit::NewDropdown => (0xE70D, 20.0, 8.0),
+        BarHit::Extract => (0xE8B7, 28.0, 16.0),
         BarHit::NewFolder => (0xE8F4, 28.0, 16.0),
         BarHit::Cut => (0xE8C6, 28.0, 16.0),
         BarHit::Copy => (0xE8C8, 28.0, 16.0),
@@ -146,6 +147,10 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
         BarHit::Preview => (strings.preview_toggle().into(), "span.view.preview"),
         BarHit::AddPane => (strings.add_pane().into(), ""),
         BarHit::Arrangement => (strings.arrangement_tooltip().into(), ""),
+        BarHit::Extract => (
+            strings.pick("解压", "Extract").into(),
+            "span.edit.extractHere",
+        ),
         BarHit::NewFolder => (strings.cmd(&Cmd::NewFolder), "span.edit.newFolder"),
         BarHit::Cut => (strings.cmd(&Cmd::Cut), "span.edit.cut"),
         BarHit::Copy => (strings.cmd(&Cmd::Copy), "span.edit.copy"),

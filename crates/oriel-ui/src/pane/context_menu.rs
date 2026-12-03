@@ -23,6 +23,9 @@ pub enum Cmd {
     Delete,
     Rename,
     CopyPath,
+    CompressToZip,
+    ExtractHere,
+    ExtractToFolder,
     OpenInExplorer,
     Properties,
     /// "显示更多选项": the native Shell menu at the same anchor.
@@ -201,6 +204,8 @@ pub struct ItemInfo {
     pub dir: bool,
     /// Lower-case extension without the dot.
     pub ext: String,
+    pub local: bool,
+    pub extract: bool,
     /// Items the menu acts on (the selection when the clicked item is part of it).
     pub count: usize,
     /// The clipboard holds files (Paste enabled).
@@ -278,7 +283,15 @@ pub fn file_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
             item(labels, Cmd::Copy, Some('C'), Some(COPY)),
             "span.edit.copy",
         ),
-        // ExtractHere / ExtractTo / CompressToZip: M8 (hidden).
+    ]);
+    if info.local {
+        nodes.push(item(labels, Cmd::CompressToZip, None, Some(0xE8C5)));
+        if info.extract {
+            nodes.push(item(labels, Cmd::ExtractHere, None, Some(FOLDER)));
+            nodes.push(item(labels, Cmd::ExtractToFolder, None, Some(FOLDER)));
+        }
+    }
+    nodes.extend([
         shortcut(
             item(labels, Cmd::Delete, Some('D'), Some(DELETE)),
             "span.edit.delete",
@@ -327,7 +340,11 @@ pub fn folder_menu(labels: &dyn Labels, info: &ItemInfo, pinned: Option<bool>) -
             ),
             info.paste && single,
         ),
-        // CompressToZip: M8 (hidden).
+        if info.local {
+            item(labels, Cmd::CompressToZip, None, Some(0xE8C5))
+        } else {
+            Node::Separator
+        },
         shortcut(
             item(labels, Cmd::Delete, Some('D'), Some(DELETE)),
             "span.edit.delete",

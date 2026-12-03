@@ -109,6 +109,77 @@ pub fn read_index(
     }
 }
 
+fn visit_records(
+    reader: &mut (impl Read + Seek),
+    dir: &Directory,
+    cancelled: &impl Fn() -> bool,
+    mut visit: impl FnMut(Record<'_>) -> Result<(), ArchiveError>,
+) -> Result<(), ArchiveError> {
+    reader.seek(SeekFrom::Start(dir.start))?;
+    let mut buffer = vec![0; dir.size as usize];
+    for chunk in buffer.chunks_mut(65536) {
+        if cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        reader.read_exact(chunk)?;
+    }
+    let mut bytes = buffer.as_slice();
+    for _ in 0..dir.count {
+        if cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        let r = Record::take_member(&mut bytes)?;
+        visit(r)?;
+    }
+    if !valid_trailer(bytes) {
+        return Err(ArchiveError::Corrupt);
+    }
+    Ok(())
+}
+impl Record<'_> {
+    fn is_directory(&self) -> bool {
+        self.name.ends_with(b"/") || self.name.ends_with(b"\\") || self.attributes & 0x10 != 0
+    }
+    fn member(&self, directory_start: u64, name: &str) -> super::Member {
+        super::Member {
+            local: self.local,
+            directory_start,
+            method: self.method,
+            compressed: self.compressed,
+            crc: self.crc,
+            encrypted: self.flags & 0x41 != 0,
+            safe_path: super::safe_relative_path(name),
+        }
+    }
+}
+pub struct ExtractionEntry {
+    pub name: String,
+    pub directory: bool,
+    pub size: u64,
+    pub member: super::Member,
+}
+/// Preserve every directory record for per-entry reporting, including duplicate and invalid names.
+pub fn extraction_entries(
+    reader: &mut (impl Read + Seek),
+    page: u32,
+    limit: usize,
+    decoder: &impl CodePageDecoder,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<ExtractionEntry>, ArchiveError> {
+    let dir = Directory::locate(reader, limit)?;
+    let mut entries = Vec::with_capacity(dir.count);
+    visit_records(reader, &dir, &cancelled, |r| {
+        let name = decode_name(r.name, r.flags, page, decoder);
+        entries.push(ExtractionEntry {
+            member: r.member(dir.start, &name),
+            directory: r.is_directory(),
+            name,
+            size: r.original,
+        });
+        Ok(())
+    })?;
+    Ok(entries)
+}
 /// Batch extraction can skip individual encrypted members.
 pub fn read_staging_index(
     reader: &mut (impl Read + Seek),
@@ -119,15 +190,7 @@ pub fn read_staging_index(
     mut filetime: impl FnMut(u16, u16) -> u64,
 ) -> Result<ArchiveIndex, ArchiveError> {
     let dir = Directory::locate(reader, limit)?;
-    reader.seek(SeekFrom::Start(dir.start))?;
-    let mut buffer = vec![0; dir.size as usize];
-    for chunk in buffer.chunks_mut(65536) {
-        if cancelled() {
-            return Err(ArchiveError::Cancelled);
-        }
-        reader.read_exact(chunk)?;
-    }
-    let mut bytes = buffer.as_slice();
+
     let mut tree = ArchiveIndex {
         encrypted: false,
         nodes: vec![Node::default()],
@@ -144,14 +207,9 @@ pub fn read_staging_index(
         },
     };
     let mut last_time = None;
-    for _ in 0..dir.count {
-        if cancelled() {
-            return Err(ArchiveError::Cancelled);
-        }
-        let r = Record::take_member(&mut bytes)?;
+    visit_records(reader, &dir, &cancelled, |r| {
         tree.encrypted |= r.flags & 0x41 != 0;
-        let directory =
-            r.name.ends_with(b"/") || r.name.ends_with(b"\\") || r.attributes & 0x10 != 0;
+        let directory = r.is_directory();
         let name = decode_name(r.name, r.flags, page, decoder);
         let mut parts = name.split(['/', '\\']).filter(|p| !p.is_empty()).peekable();
         if parts.peek().is_none() {
@@ -204,15 +262,7 @@ pub fn read_staging_index(
                 let node = &mut tree.nodes[id];
                 node.attributes |= r.attributes & 0xff;
                 node.modified = node.modified.max(modified);
-                node.member = Some(super::Member {
-                    local: r.local,
-                    directory_start: dir.start,
-                    method: r.method,
-                    compressed: r.compressed,
-                    crc: r.crc,
-                    encrypted: r.flags & 0x41 != 0,
-                    safe_path: super::safe_relative_path(&name),
-                });
+                node.member = Some(r.member(dir.start, &name));
                 node.size = r.original;
                 if !folder {
                     tree.summary.files += 1;
@@ -230,10 +280,8 @@ pub fn read_staging_index(
             }
             parent = id;
         }
-    }
-    if !valid_trailer(bytes) {
-        return Err(ArchiveError::Corrupt);
-    }
+        Ok(())
+    })?;
     for i in (1..tree.nodes.len()).rev() {
         let (parent, m) = (tree.nodes[i].parent, tree.nodes[i].modified);
         tree.nodes[parent].modified = tree.nodes[parent].modified.max(m);

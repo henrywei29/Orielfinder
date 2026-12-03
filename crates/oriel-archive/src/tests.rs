@@ -127,6 +127,93 @@ fn streamed_member_checks_size_crc_cancel_and_central_descriptor_values() {
         }
     }
 }
+#[test]
+fn writer_streams_cjk_and_emits_zip64_at_the_count_sentinel() {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let bytes = vec![19; 2 * 1024 * 1024 + 13];
+    let mut calls = 0;
+    zip.file("中文\\한글.txt", (33, 0), &mut bytes.as_slice(), |_| {
+        calls += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert!(calls >= 3);
+    for n in 1..65535 {
+        zip.directory(&format!("empty{n}"), (33, 0)).unwrap();
+    }
+    let mut data = zip.finish().unwrap();
+    assert!(data.get_ref().windows(4).any(|s| s == b"PK\x06\x07"));
+    let tree = read_index(&mut data, 0, 65535, &Decoder(0), || false, |_, _| 0).unwrap();
+    assert_eq!(tree.entry_count, 65535);
+    assert!(tree.folder("empty65534").is_some());
+    let n = tree.node(tree.entry("中文/한글.txt").unwrap());
+    let mut out = Vec::new();
+    extract_entry(
+        &mut data,
+        &mut out,
+        n.member.as_ref().unwrap(),
+        n.size,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(out, bytes);
+}
+
+#[test]
+fn writer_uses_zip64_for_a_large_local_offset() {
+    use std::io::{self, Read, Seek, SeekFrom, Write};
+    const BASE: u64 = u32::MAX as u64;
+    // Model a large preamble without reserving or seeking over four GiB of disk.
+    struct Tail(Cursor<Vec<u8>>);
+    impl Seek for Tail {
+        fn seek(&mut self, at: SeekFrom) -> io::Result<u64> {
+            let at = match at {
+                SeekFrom::Start(n) => SeekFrom::Start(
+                    n.checked_sub(BASE)
+                        .ok_or_else(|| io::Error::other("before archive"))?,
+                ),
+                other => other,
+            };
+            Ok(BASE + self.0.seek(at)?)
+        }
+    }
+    impl Read for Tail {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            self.0.read(out)
+        }
+    }
+    impl Write for Tail {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = ZipWriter::new(Tail(Cursor::new(Vec::new())));
+    // Keep the reader's 65,557-byte end-of-directory scan inside the simulated tail.
+    for n in 0..1300 {
+        writer.directory(&format!("folder{n}"), (33, 0)).unwrap()
+    }
+    writer
+        .file("one", (33, 0), &mut &b"offset"[..], |_| Ok(()))
+        .unwrap();
+    let mut stream = writer.finish().unwrap();
+    let index = read_index(&mut stream, 0, 1500, &Decoder(0), || false, |_, _| 0).unwrap();
+    let node = index.node(index.entry("one").unwrap());
+    assert!(node.member.as_ref().unwrap().local > BASE);
+    let mut actual = vec![];
+    extract_entry(
+        &mut stream,
+        &mut actual,
+        node.member.as_ref().unwrap(),
+        node.size,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(actual, b"offset");
+}
+
 struct Decoder(u32);
 impl CodePageDecoder for Decoder {
     fn system_ansi_code_page(&self) -> u32 {

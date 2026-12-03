@@ -23,6 +23,14 @@ pub struct BatchItem {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobSpec {
+    Compress {
+        sources: Vec<PathBuf>,
+    },
+    Extract {
+        source: PathBuf,
+        parent: Option<PathBuf>,
+        code_page: u32,
+    },
     /// Adapts M3.6 rename records to the common worker/undo/redo path.
     Rename {
         source: PathBuf,
@@ -73,6 +81,8 @@ pub enum JobSpec {
 impl JobSpec {
     pub fn operation(&self) -> &'static str {
         match self {
+            Self::Compress { .. } => "Compress",
+            Self::Extract { .. } => "Extract",
             Self::Rename { .. } => "Rename",
             Self::Copy { .. } => "Copy",
             Self::Move { .. } => "Move",
@@ -89,7 +99,8 @@ impl JobSpec {
     }
     pub fn sources(&self) -> Vec<PathBuf> {
         match self {
-            Self::Rename { source, .. } => vec![source.clone()],
+            Self::Compress { sources } => sources.clone(),
+            Self::Extract { source, .. } | Self::Rename { source, .. } => vec![source.clone()],
             Self::Copy { sources, .. } | Self::Move { sources, .. } => sources.clone(),
             Self::Delete { paths, .. } | Self::Duplicate { paths, .. } => paths.clone(),
             Self::Shortcut { targets, .. } => targets.clone(),
@@ -100,6 +111,10 @@ impl JobSpec {
     }
     pub fn destination(&self) -> Option<PathBuf> {
         match self {
+            Self::Compress { sources } => sources.first()?.parent().map(Path::to_owned),
+            Self::Extract { source, parent, .. } => parent
+                .clone()
+                .or_else(|| source.parent().map(Path::to_owned)),
             Self::Rename { source, new_name } => source.parent().map(|p| p.join(new_name)),
             Self::Copy { dest, .. } | Self::Move { dest, .. } | Self::Shortcut { dest, .. } => {
                 Some(dest.clone())
@@ -117,8 +132,9 @@ impl JobSpec {
     pub fn pausable(&self) -> bool {
         matches!(
             self,
-            Self::Copy { .. } | Self::Move { .. } | Self::Duplicate { .. }
-        )
+            Self::Copy { .. } | Self::Move { .. } | Self::Duplicate { .. } | Self::Compress { .. }
+        ) || matches!(self,Self::Extract {source,..} if crate::executor::archive::own_zip(source))
+            || matches!(self,Self::Redo(r) if r.spec.pausable())
     }
 }
 /// UI supplies all localized text, including operation descriptions and error prefixes.
@@ -206,6 +222,11 @@ impl Stamp {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
+    /// Entries in creation order relative to a freshly created root. None denotes a directory.
+    Extracted {
+        root: PathBuf,
+        entries: std::sync::Arc<[(PathBuf, Option<Stamp>)]>,
+    },
     RemovedDirectory {
         path: PathBuf,
     },

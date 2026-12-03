@@ -145,6 +145,294 @@ fn run(spec: JobSpec, options: &Options, shell: &Fake, answers: &[Answer]) -> Ou
         &mut |_| {},
     )
 }
+#[path = "archive/otterzip.rs"]
+mod otterzip;
+fn archive_temp() -> Temp {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../build")
+        .join(format!(
+            "m84-job-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+    fs::create_dir(&p).unwrap();
+    Temp(p.canonicalize().unwrap())
+}
+
+#[test]
+fn archive_tree_mixed_locked_collision_log_and_selective_undo() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = archive_temp();
+    let fake = Fake::new(&t);
+    let tree = t.0.join("My.Project");
+    let empty = tree.join("中文/empty");
+    fs::create_dir_all(&empty).unwrap();
+    t.file("My.Project/中文/한글.txt", b"hello");
+    let locked = t.file("locked", &[42]);
+    let _lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&locked)
+        .unwrap();
+    let extra = t.file("a.tar.gz", b"other");
+    fs::create_dir(t.0.join("My.Project.zip")).unwrap();
+    let go = |s| run(s, &Options::default(), &fake, &[]);
+    let out = go(JobSpec::Compress {
+        sources: vec![tree.clone(), extra.clone(), locked],
+    });
+    assert!(out.success, "{:?}", out.errors);
+    assert_eq!(out.errors.len(), 1);
+    assert!(out.error_summary.unwrap().contains("locked"));
+    assert!(out.log.description.contains("My.Project (1).zip"));
+    let zip = t.0.join("My.Project (1).zip");
+    assert!(zip.is_file());
+    let base = t.0.join("My.Project (1)");
+    fs::write(&base, b"collision").unwrap();
+    let ex = go(JobSpec::Extract {
+        source: zip.clone(),
+        parent: None,
+        code_page: 0,
+    });
+    assert!(ex.success, "{:?}", ex.errors);
+    let dest = t.0.join("My.Project (1) (1)");
+    assert!(dest.join("My.Project/中文/empty").is_dir());
+    assert_eq!(
+        fs::read(dest.join("My.Project/中文/한글.txt")).unwrap(),
+        b"hello"
+    );
+    assert_eq!(fs::read(dest.join("a.tar.gz")).unwrap(), b"other");
+    fs::write(dest.join("My.Project/user-data"), b"leave").unwrap();
+    let undo = go(JobSpec::Undo(Box::new(ex.record.unwrap())));
+    assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+    assert!(dest.join("My.Project/user-data").exists());
+    assert!(!dest.join("a.tar.gz").exists());
+    assert!(!dest.join("My.Project/中文").exists());
+    fs::write(&zip, b"modified").unwrap();
+    assert!(!go(JobSpec::Undo(Box::new(out.record.unwrap())))
+        .errors
+        .is_empty());
+    assert_eq!(fs::read(&zip).unwrap(), b"modified");
+    let single = go(JobSpec::Compress {
+        sources: vec![extra],
+    });
+    assert!(t.0.join("a.tar.zip").is_file());
+    assert!(go(JobSpec::Undo(Box::new(single.record.unwrap()))).success);
+    assert!(!t.0.join("a.tar.zip").exists());
+}
+
+#[test]
+fn archive_crc_isolation_unsafe_names_summary_and_total_failure() {
+    let t = archive_temp();
+    let fake = Fake::new(&t);
+    for healthy in [true, false] {
+        let name = if healthy { "mixed" } else { "failed" };
+        let path = t.0.join(format!("{name}.ZiP"));
+        let mut writer = oriel_archive::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for entry in [
+            "nested/good",
+            "../outside",
+            "ads:bad",
+            "/absolute",
+            "/",
+            "badcrc",
+        ] {
+            if !healthy && entry == "nested/good" {
+                continue;
+            }
+            writer
+                .file(entry, (33, 0), &mut &b"bytes"[..], |_| Ok(()))
+                .unwrap();
+        }
+        let mut bytes = writer.finish().unwrap().into_inner();
+        let central = bytes.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+        bytes[central + 16] ^= 1;
+        fs::write(&path, bytes).unwrap();
+        let out = run(
+            JobSpec::Extract {
+                source: path,
+                parent: None,
+                code_page: 949,
+            },
+            &Options::default(),
+            &fake,
+            &[],
+        );
+        assert_eq!(out.success, healthy, "{:?}", out.errors);
+        assert_eq!(out.errors.len(), 5);
+        assert!(out.error_summary.unwrap().contains("... (+2)"));
+        let dest = t.0.join(name);
+        assert!(!t.0.join("outside").exists());
+        assert!(!dest.join("badcrc").exists());
+        if healthy {
+            assert_eq!(fs::read(dest.join("nested/good")).unwrap(), b"bytes")
+        } else {
+            assert!(!dest.exists())
+        }
+    }
+}
+#[test]
+fn archive_job_decodes_legacy_names_per_entry_and_rejects_truncation() {
+    let temp = archive_temp();
+    let shell = Fake::new(&temp);
+    let zip = temp.0.join("names.ZIP");
+    let mut writer = oriel_archive::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for name in ["xx.txt", "¡.txt"] {
+        writer
+            .file(name, (33, 0), &mut name.as_bytes(), |_| Ok(()))
+            .unwrap();
+    }
+    let mut data = writer.finish().unwrap().into_inner();
+    let central = data.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    // Identical UTF-8-valid bytes. Only the first member uses the caller's code page.
+    for (flags, name) in [(6, 30), (central + 8, central + 46)] {
+        data[flags..flags + 2].copy_from_slice(&0u16.to_le_bytes());
+        data[name..name + 2].copy_from_slice(&[0xc2, 0xa1]);
+    }
+    fs::write(&zip, &data).unwrap();
+    for (page, expected) in [(949, "징.txt"), (936, "隆.txt"), (1252, "Â¡.txt")] {
+        let parent = temp.0.join(page.to_string());
+        fs::create_dir(&parent).unwrap();
+        let ex = JobSpec::Extract {
+            source: zip.clone(),
+            parent: Some(parent.clone()),
+            code_page: page,
+        };
+        let out = run(ex, &Default::default(), &shell, &[]);
+        assert!(out.success && out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(
+            fs::read(parent.join("names").join(expected)).unwrap(),
+            b"xx.txt"
+        );
+        assert_eq!(
+            fs::read(parent.join("names/¡.txt")).unwrap(),
+            "¡.txt".as_bytes()
+        );
+    }
+    data.pop();
+    fs::write(&zip, data).unwrap();
+    let out = run(
+        JobSpec::Extract {
+            source: zip,
+            parent: None,
+            code_page: 0,
+        },
+        &Default::default(),
+        &shell,
+        &[],
+    );
+    assert!(!out.success);
+    assert!(!temp.0.join("names").exists());
+}
+#[test]
+fn archive_cancel_during_stream_removes_partial_outputs() {
+    let t = archive_temp();
+    let fake = Fake::new(&t);
+    let source = t.file("large.bin", &vec![7; 4 << 20]);
+    let spec = JobSpec::Compress {
+        sources: vec![source],
+    };
+    let cancel = |s: JobSpec| {
+        let ctl = Control::default();
+        let plan = plan(s, &Options::default(), &fake, &ctl).unwrap();
+        execute(
+            plan,
+            &[],
+            &Options::default(),
+            &Texts::default(),
+            &fake,
+            &ctl,
+            &mut |p| {
+                if p.processed_bytes > 0 {
+                    ctl.cancel()
+                }
+            },
+        )
+    };
+    assert!(spec.pausable());
+    let out = cancel(spec.clone());
+    assert!(out.cancelled);
+    let zip = t.0.join("large.zip");
+    assert!(!zip.exists());
+    assert!(run(spec, &Options::default(), &fake, &[]).success);
+    let extract = JobSpec::Extract {
+        source: zip,
+        parent: None,
+        code_page: 0,
+    };
+    assert!(extract.pausable());
+    assert!(cancel(extract).cancelled);
+    assert!(!t.0.join("large").exists());
+    let native = JobSpec::Extract {
+        source: t.0.join("x.7z"),
+        parent: None,
+        code_page: 0,
+    };
+    assert!(!native.pausable());
+}
+
+#[test]
+fn archive_pause_resume_and_cancel_at_stream_checkpoint() {
+    use std::{sync::mpsc, time::Duration};
+    let t = archive_temp();
+    let shell = Fake::new(&t);
+    let source = t.file("paused.bin", &vec![7; 4 << 20]);
+    let zip = t.0.join("paused.zip");
+    for extract in [false, true] {
+        let spec = if extract {
+            JobSpec::Extract {
+                source: zip.clone(),
+                parent: None,
+                code_page: 0,
+            }
+        } else {
+            JobSpec::Compress {
+                sources: vec![source.clone()],
+            }
+        };
+        let control = Control::default();
+        let p = plan(spec, &Options::default(), &shell, &control).unwrap();
+        std::thread::scope(|s| {
+            let (paused, ack) = mpsc::channel();
+            let (done, result) = mpsc::channel();
+            let ctl = &control;
+            let shell = &shell;
+            s.spawn(move || {
+                let mut first = true;
+                let out = execute(
+                    p,
+                    &[],
+                    &Options::default(),
+                    &Texts::default(),
+                    shell,
+                    ctl,
+                    &mut |progress| {
+                        if first && progress.processed_bytes != 0 {
+                            first = false;
+                            ctl.pause();
+                            paused.send(()).unwrap();
+                        }
+                    },
+                );
+                done.send(out).unwrap();
+            });
+            ack.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(result.recv_timeout(Duration::from_millis(35)).is_err());
+            if extract {
+                control.cancel()
+            } else {
+                control.resume()
+            }
+            let out = result.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(out.cancelled, extract);
+            if !extract {
+                assert!(out.success)
+            }
+        });
+    }
+    assert!(zip.exists());
+    assert!(!t.0.join("paused").exists());
+}
 fn all(r: Resolution) -> [Answer; 1] {
     [Answer {
         resolution: r,

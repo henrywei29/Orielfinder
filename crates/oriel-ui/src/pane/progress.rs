@@ -25,6 +25,7 @@ pub struct Row {
     pub total: usize,
     pub speed: String,
     pub remaining: String,
+    pub show_pause: bool,
     pub pausable: bool,
     pub indeterminate: bool,
 }
@@ -334,7 +335,7 @@ impl Panel {
                 (pause_r, pause, row.can_pause(), Hit::Pause(row.id)),
                 (cancel_r, cancel, row.can_cancel(), Hit::Cancel(row.id)),
             ] {
-                if hit == Hit::Pause(row.id) && !row.pausable {
+                if hit == Hit::Pause(row.id) && !row.show_pause {
                     continue;
                 }
                 if enabled && self.hover == Some(hit) {
@@ -445,6 +446,7 @@ mod tests {
             total: 3,
             speed: String::new(),
             remaining: String::new(),
+            show_pause: pausable,
             pausable,
             indeterminate,
         }

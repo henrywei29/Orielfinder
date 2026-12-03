@@ -3,9 +3,11 @@
 pub mod directory;
 mod extract;
 mod index;
+mod write;
 pub use directory::DIRECTORY_LIMIT;
-pub use extract::{extract_entry, Member};
+pub use extract::{extract_buffered, extract_entry, Member};
 pub use index::*;
+pub use write::ZipWriter;
 #[cfg(test)]
 mod tests;
 

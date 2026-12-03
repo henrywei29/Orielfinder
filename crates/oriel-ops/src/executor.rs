@@ -1,4 +1,5 @@
 //! Worker-only execution. No retries and no implicit overwrite.
+pub(crate) mod archive;
 use crate::{
     action_log::{LogEntry, Timestamp},
     jobs::*,
@@ -23,7 +24,7 @@ pub fn execute(
     texts: &Texts,
     shell: &dyn ShellOps,
     control: &Control,
-    progress: &mut dyn FnMut(Progress),
+    progress: &mut (dyn FnMut(Progress) + Send),
 ) -> Outcome {
     let spec = p.spec.clone();
     let mut undo_remaining = match &spec {
@@ -71,6 +72,12 @@ pub fn execute(
             JobSpec::Undo(r) => {
                 undo_remaining = work.undo(r);
             }
+            JobSpec::Compress { sources } => work.compress(sources, &p),
+            JobSpec::Extract {
+                source,
+                parent,
+                code_page,
+            } => work.extract(source, parent.as_deref(), *code_page),
             JobSpec::BatchRename { items } => work.batch_rename(items),
             JobSpec::Redo(r) => {
                 let mut original = p;
@@ -153,12 +160,29 @@ pub fn execute(
     }
     work.emit((!control.cancelled()).then_some(100.0), true);
     let cancelled = control.cancelled();
+    if cancelled && matches!(spec, JobSpec::Compress { .. } | JobSpec::Extract { .. }) {
+        for change in std::mem::take(&mut work.changes) {
+            match change {
+                Change::Extracted { root, entries } => work.cleanup(&root, &entries),
+                Change::Created { path, stamp, .. } => {
+                    if let Err(e) = archive::remove_created(&path, Some(&stamp)) {
+                        work.errors.push(OpError::io(e, &path))
+                    }
+                }
+                _ => (),
+            }
+        }
+        work.affected.clear();
+    }
     let success = !work.affected.is_empty() || (!cancelled && work.errors.is_empty());
-    let error_summary = summarize(
-        &work.errors,
-        !work.affected.is_empty(),
-        &texts.partial_failure,
-    );
+    let partial_failure = if matches!(spec, JobSpec::Compress { .. } | JobSpec::Extract { .. })
+        && !work.errors.is_empty()
+    {
+        format!("{} ({})", texts.partial_failure, work.errors.len())
+    } else {
+        texts.partial_failure.clone()
+    };
+    let error_summary = summarize(&work.errors, !work.affected.is_empty(), &partial_failure);
     let created_count = work
         .changes
         .iter()
@@ -180,6 +204,14 @@ pub fn execute(
                 })
                 .count(),
         ),
+        JobSpec::Extract { .. } => work
+            .changes
+            .iter()
+            .map(|c| match c {
+                Change::Extracted { entries, .. } => entries.len().saturating_sub(1),
+                _ => 0,
+            })
+            .sum(),
         JobSpec::Duplicate { paths, .. } => paths.len().min(created_count),
         JobSpec::NewFolder { .. } | JobSpec::NewFile { .. } | JobSpec::Shortcut { .. } => {
             created_count
@@ -206,7 +238,18 @@ pub fn execute(
         destination: spec.destination().map(|p| p.to_string_lossy().into_owned()),
         success,
         error: error_summary.clone(),
-        description: texts.description.clone(),
+        description: if matches!(spec, JobSpec::Compress { .. }) && !work.affected.is_empty() {
+            format!(
+                "{} {}",
+                texts.description,
+                work.affected[0]
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            )
+        } else {
+            texts.description.clone()
+        },
         item_count: item_count.min(u32::MAX as usize) as u32,
     };
     Outcome {
@@ -226,7 +269,7 @@ struct Work<'a> {
     texts: &'a Texts,
     shell: &'a dyn ShellOps,
     control: &'a Control,
-    progress: &'a mut dyn FnMut(Progress),
+    progress: &'a mut (dyn FnMut(Progress) + Send),
     meter: ProgressMeter,
     start: Instant,
     paused_at_start: Duration,
@@ -754,6 +797,20 @@ impl Work<'_> {
                 Change::Recycled { path, id } | Change::Replaced { path, id } => {
                     restores.push((index, path.clone(), id.clone()))
                 }
+                Change::Created { path, stamp, .. }
+                    if matches!(
+                        *record.spec,
+                        JobSpec::Extract { .. } | JobSpec::Compress { .. }
+                    ) =>
+                {
+                    match archive::remove_created(path, Some(stamp)) {
+                        Ok(()) => {
+                            self.affected.push(path.clone());
+                            remaining[index] = None;
+                        }
+                        Err(e) => self.errors.push(OpError::io(e, path)),
+                    }
+                }
                 Change::Created { .. } => created.push(index),
                 _ => remaining[index] = self.undo_change(change),
             }
@@ -861,6 +918,7 @@ impl Work<'_> {
     fn undo_change(&mut self, change: &Change) -> Option<Change> {
         let before = self.errors.len();
         match change {
+            Change::Extracted { root, entries } => return self.undo_extracted(root, entries),
             Change::RemovedDirectory { path } => match fs::create_dir_all(path) {
                 Ok(()) => self.affected.push(path.clone()),
                 Err(e) => self.errors.push(OpError::io(e, path)),

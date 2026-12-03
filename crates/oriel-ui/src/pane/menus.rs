@@ -331,7 +331,7 @@ impl Pane<'_> {
         }
         let rect = ctx.ui.rects.get(button)?;
         let strings = self.s.model.strings;
-        let state = command_bar::toolbar_state(self.toolbar_input(None, false));
+        let state = command_bar::toolbar_state(self.toolbar_input(None, false, ctx.first_frame));
         let (kind, nodes) = if sort {
             (
                 "pane_sort",
@@ -629,6 +629,12 @@ impl Pane<'_> {
         } else {
             let (_, path, dir) = clicked.clone()?;
             let info = cm::ItemInfo {
+                local: items.iter().all(|p| oriel_fs::archive::local_item(p)),
+                extract: if items.len() == 1 {
+                    oriel_fs::archive::local_archive(&path, dir)
+                } else {
+                    self.toolbar_target().is_some_and(|t| t.all_archives())
+                },
                 dir,
                 ext: ext_of(&path),
                 count: items.len(),
@@ -862,6 +868,17 @@ impl Pane<'_> {
         folder: bool,
     ) {
         match command {
+            QuickLookCommand::ExtractHere | QuickLookCommand::ExtractToFolder
+                if oriel_fs::archive::local_archive(path, folder) =>
+            {
+                self.extract_paths(
+                    ctx,
+                    vec![path.to_owned()],
+                    matches!(command, QuickLookCommand::ExtractToFolder),
+                    None,
+                )
+            }
+            QuickLookCommand::ExtractHere | QuickLookCommand::ExtractToFolder => (),
             QuickLookCommand::Open if folder => {
                 self.request_folder(ctx, path.to_path_buf(), None);
             }
@@ -1071,6 +1088,10 @@ impl Pane<'_> {
                     _ => folder.clone(),
                 };
                 self.open_terminal(ctx, &dir);
+            }
+            Cmd::CompressToZip => self.compress_paths(ctx, items.clone()),
+            Cmd::ExtractHere | Cmd::ExtractToFolder => {
+                self.extract_paths(ctx, items.clone(), cmd == Cmd::ExtractToFolder, None)
             }
             Cmd::NewFolder => run(self, ctx, Command::NewFolder),
             Cmd::NewFile(i) if self.category().is_none() => self.new_shell_file(ctx, folder, i),
@@ -1593,6 +1614,8 @@ impl Pane<'_> {
 /// Quick Look actions handed to the pane (they close Quick Look).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QuickLookCommand {
+    ExtractHere,
+    ExtractToFolder,
     Open,
     OpenWith,
     Properties,

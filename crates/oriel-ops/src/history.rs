@@ -3,6 +3,7 @@ use crate::rename::RenameRecord;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Rename(RenameRecord),
+    Archive(crate::jobs::Record),
     Copy(crate::jobs::Record),
     Move(crate::jobs::Record),
     Delete(crate::jobs::Record),
@@ -16,7 +17,8 @@ impl Op {
     pub fn record(&self) -> Option<crate::jobs::Record> {
         match self {
             Self::Rename(r) => Some(r.clone().into()),
-            Self::Copy(r)
+            Self::Archive(r)
+            | Self::Copy(r)
             | Self::Move(r)
             | Self::Delete(r)
             | Self::NewFolder(r)
@@ -40,6 +42,7 @@ impl Op {
     }
     pub fn from_record(record: crate::jobs::Record) -> Option<Self> {
         Some(match record.spec.operation() {
+            "Extract" | "Compress" => Self::Archive(record),
             "Copy" => Self::Copy(record),
             "Move" => Self::Move(record),
             "Delete" => Self::Delete(record),

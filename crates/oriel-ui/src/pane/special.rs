@@ -121,6 +121,9 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::Delete
         | Command::DeletePermanent
         | Command::NewFolder
+        | Command::CompressToZip
+        | Command::ExtractHere
+        | Command::ExtractToFolder
         | Command::Duplicate
         | Command::SelectNone
         | Command::InvertSelection

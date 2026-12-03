@@ -1,4 +1,5 @@
 //! Blocking ZIP reads run on provider/search workers. Navigation shares immutable indexes.
+pub mod native;
 pub mod staging;
 use crate::{
     route::{Provider, Registry},
@@ -24,6 +25,52 @@ use windows::Win32::{
         Time::TIME_ZONE_INFORMATION,
     },
 };
+/// Reject virtual paths, UNC and mapped network drives without probing a selected file.
+pub fn local_item(path: &Path) -> bool {
+    if super::route::write_gate(path).is_err() {
+        return false;
+    }
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    if !path.is_absolute() {
+        return false;
+    }
+    let root = [u16::from(letter), 58, 92, 0];
+    type IsNetwork =
+        unsafe extern "system" fn(windows::core::PCWSTR) -> windows::Win32::Foundation::BOOL;
+    static CHECK: OnceLock<Option<IsNetwork>> = OnceLock::new();
+    let check = CHECK.get_or_init(|| {
+        // SAFETY: Shlwapi is already imported by the GUI. Resolve only on first use.
+        unsafe {
+            let module = GetModuleHandleW(windows::core::w!("shlwapi.dll")).ok()?;
+            let address = GetProcAddress(module, windows::core::s!("PathIsNetworkPathW"))?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                IsNetwork,
+            >(address))
+        }
+    });
+    // SAFETY: the local drive-letter root is NUL-terminated. Shell checks the mapping
+    // without connecting to the remote resource. Standalone worker/test hosts may lack Shlwapi.
+    unsafe {
+        let path = windows::core::PCWSTR(root.as_ptr());
+        match check {
+            Some(check) => !check(path).as_bool(),
+            None => windows::Win32::Storage::FileSystem::GetDriveTypeW(path) != 4,
+        }
+    }
+}
+pub fn local_archive(path: &Path, dir: bool) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| oriel_archive::is_archive_file_name(n, dir))
+        && local_item(path)
+}
 /// The system ANSI code page (legacy `Encoding.GetEncoding(0)`). Our manifest sets the
 /// process `activeCodePage` to UTF-8, so `GetACP()` here always says 65001; the system
 /// value (936 on Chinese Windows, 65001 only with the global UTF-8 option) is read once
@@ -131,6 +178,13 @@ fn filetime(date: u16, time: u16) -> u64 {
         }
     }
     u64::from(ft.dwHighDateTime) << 32 | u64::from(ft.dwLowDateTime)
+}
+pub fn extraction_entries(
+    reader: &mut (impl io::Read + io::Seek),
+    page: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<oriel_archive::ExtractionEntry>, ArchiveError> {
+    oriel_archive::extraction_entries(reader, page, ENTRY_LIMIT, &WindowsDecoder, cancelled)
 }
 const ENTRY_LIMIT: usize = 500_000;
 #[derive(Clone, PartialEq, Eq, Hash)]

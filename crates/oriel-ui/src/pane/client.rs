@@ -437,6 +437,9 @@ impl Pane<'_> {
                 Command::CopyPath => self.copy_as_path(ctx),
                 Command::Delete => self.delete_selection(ctx, false),
                 Command::DeletePermanent => self.delete_selection(ctx, true),
+                Command::CompressToZip | Command::ExtractHere | Command::ExtractToFolder => {
+                    self.archive_command(ctx, command)
+                }
                 Command::NewFolder => self.new_folder(ctx),
                 Command::Duplicate => self.duplicate(ctx),
                 Command::SelectAll => self.select_all_shortcut(ctx),

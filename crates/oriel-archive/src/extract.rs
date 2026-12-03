@@ -16,6 +16,12 @@ pub struct Member {
     pub(crate) directory_start: u64,
 }
 
+impl Member {
+    pub fn has_safe_path(&self) -> bool {
+        self.safe_path
+    }
+}
+
 /// Stream a directory-indexed member. Descriptor archives leave the three size/CRC
 /// fields in the local header unset, so the directory supplies all three limits.
 pub fn extract_entry(
@@ -25,8 +31,30 @@ pub fn extract_entry(
     size: u64,
     cancel: impl Fn() -> bool,
 ) -> Result<(), ArchiveError> {
+    extract_buffered(
+        reader,
+        writer,
+        member,
+        size,
+        cancel,
+        &mut vec![0; 65536],
+        &mut vec![0; 65536],
+    )
+}
+pub fn extract_buffered(
+    reader: &mut (impl Read + Seek),
+    writer: &mut impl Write,
+    member: &Member,
+    size: u64,
+    cancel: impl Fn() -> bool,
+    input: &mut [u8],
+    output: &mut [u8],
+) -> Result<(), ArchiveError> {
     if cancel() {
         return Err(ArchiveError::Cancelled);
+    }
+    if input.is_empty() || output.is_empty() {
+        return Err(ArchiveError::Corrupt);
     }
     if member.encrypted {
         return Err(ArchiveError::Encrypted);
@@ -66,14 +94,14 @@ pub fn extract_entry(
         Ok(())
     };
     let mut compressed = reader.take(member.compressed);
-    let mut input = vec![0; 65536];
+
     match member.method {
         0 if size == member.compressed => {
             while compressed.limit() != 0 {
                 if cancel() {
                     return Err(ArchiveError::Cancelled);
                 }
-                let n = compressed.read(&mut input)?;
+                let n = compressed.read(input)?;
                 if n == 0 {
                     return Err(ArchiveError::Corrupt);
                 }
@@ -82,20 +110,20 @@ pub fn extract_entry(
         }
         8 => {
             let mut state = InflateState::new_boxed(DataFormat::Raw);
-            let mut output = vec![0; 65536];
+
             let mut pending = &[][..];
             loop {
                 if cancel() {
                     return Err(ArchiveError::Cancelled);
                 }
                 if pending.is_empty() && compressed.limit() != 0 {
-                    let n = compressed.read(&mut input)?;
+                    let n = compressed.read(input)?;
                     if n == 0 {
                         return Err(ArchiveError::Corrupt);
                     }
                     pending = &input[..n];
                 }
-                let step = inflate(&mut state, pending, &mut output, MZFlush::None);
+                let step = inflate(&mut state, pending, output, MZFlush::None);
                 let status = step.status.map_err(|_| ArchiveError::Corrupt)?;
                 pending = &pending[step.bytes_consumed..];
                 write(&output[..step.bytes_written])?;

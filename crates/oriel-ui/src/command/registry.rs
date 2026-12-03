@@ -124,6 +124,14 @@ pub static REGISTRY: &[CommandEntry] = &[
         &["Shift+Delete"]
     ),
     entry!("span.edit.rename", Edit, Command::Rename, &["F2"]),
+    entry!("span.edit.compressToZip", Edit, Command::CompressToZip, &[]),
+    entry!("span.edit.extractHere", Edit, Command::ExtractHere, &[]),
+    entry!(
+        "span.edit.extractToFolder",
+        Edit,
+        Command::ExtractToFolder,
+        &[]
+    ),
     entry!("span.edit.duplicate", Edit, Command::Duplicate, &["Ctrl+D"]),
     entry!(
         "span.edit.newFolder",

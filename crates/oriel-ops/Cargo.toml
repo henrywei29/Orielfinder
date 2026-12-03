@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+oriel-archive = { path = "../oriel-archive" }
+oriel-fs = { path = "../oriel-fs" }
 serde_json.workspace = true
 # Batch-rename regex mode (prd decision 10): small, no Unicode tables.
 regex-lite = { version = "=0.1.9", default-features = false, features = ["std", "string"] }

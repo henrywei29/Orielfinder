@@ -41,6 +41,7 @@ impl Default for CommandBarState {
                 view_mode: ViewMode::Home,
                 has_target: false,
                 selected_count: 0,
+                extract: false,
                 internal_clip_has_paths: false,
                 system_clip_has_files: false,
                 sort: Default::default(),
@@ -157,10 +158,11 @@ impl App {
         let mut state = toolbar_state(crate::command_bar::ToolbarInput {
             split,
             multi,
-            ..self
-                .win
-                .active_pane()
-                .toolbar_input(self.command_bar.clip_seq, self.command_bar.clip_has_files)
+            ..self.win.active_pane().toolbar_input(
+                self.command_bar.clip_seq,
+                self.command_bar.clip_has_files,
+                self.first_frame,
+            )
         });
         if self.win.active_pane().category().is_some() {
             state.new_folder = false;
@@ -255,6 +257,7 @@ fn name(hit: BarHit) -> &'static str {
         BarHit::DirectList => "list",
         BarHit::DirectIcons => "icons",
         BarHit::ViewDropdown => "view",
+        BarHit::Extract => "extract",
         BarHit::NewFolder => "newfolder",
         BarHit::NewDropdown => "new",
         BarHit::Cut => "cut",
@@ -287,6 +290,7 @@ fn apply(p: &mut Pane<'_>, ctx: &mut PaneContext<'_>, hit: BarHit) {
         BarHit::DirectDetails => p.switch_view(ctx, ViewMode::Details, "toolbar"),
         BarHit::DirectList => p.switch_view(ctx, ViewMode::List, "toolbar"),
         BarHit::DirectIcons => p.switch_view(ctx, p.s.prefs.icon_size, "toolbar"),
+        BarHit::Extract => p.archive_command(ctx, &crate::command::Command::ExtractHere),
         BarHit::NewFolder => p.new_folder(ctx),
         BarHit::Cut => p.clip_copy(ctx, true),
         BarHit::Copy => p.clip_copy(ctx, false),

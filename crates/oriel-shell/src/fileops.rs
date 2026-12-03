@@ -41,6 +41,30 @@ pub struct Progress {
     pub percent: f64,
 }
 pub use recycle::ItemResult as RestoreResult;
+
+/// Modal filesystem folder picker on the owning window's STA.
+pub fn pick_folder(
+    owner: windows::Win32::Foundation::HWND,
+) -> windows::core::Result<Option<PathBuf>> {
+    // SAFETY: the dialog and its shell item stay on this STA. The owner is live throughout Show.
+    unsafe {
+        let picker: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        picker.SetOptions(
+            picker.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR,
+        )?;
+        if let Err(e) = picker.Show(owner) {
+            if code(&e) == 1223 {
+                return Ok(None);
+            }
+            return Err(e);
+        }
+        Ok(Some(PathBuf::from(display(
+            &picker.GetResult()?,
+            SIGDN_FILESYSPATH,
+        )?)))
+    }
+}
 fn code(e: &windows::core::Error) -> u32 {
     let code = e.code().0 as u32;
     if code & 0xffff0000 == 0x80070000 {

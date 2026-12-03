@@ -41,6 +41,8 @@ fn sub(nodes: &[Node], want: SubKind) -> Vec<Node> {
 }
 fn info(ext: &str, count: usize, paste: bool) -> ItemInfo {
     ItemInfo {
+        local: true,
+        extract: false,
         tag: None,
         dir: false,
         ext: ext.into(),
@@ -60,6 +62,7 @@ fn file_menu_order_keys_and_hidden_later_items() {
             "|",
             "Cut(X)",
             "Copy(C)",
+            "CompressToZip",
             "Delete(D)",
             "Rename(M)",
             "|",
@@ -84,8 +87,26 @@ fn file_menu_order_keys_and_hidden_later_items() {
 }
 
 #[test]
+fn archive_commands_respect_file_type_and_location() {
+    let mut f = info("zip", 1, false);
+    f.extract = true;
+    let local = commands(&file_menu(&ZH, &f));
+    assert!(
+        local.contains(&Cmd::ExtractHere)
+            && local.contains(&Cmd::ExtractToFolder)
+            && local.contains(&Cmd::CompressToZip)
+    );
+    f.local = false;
+    assert!(!commands(&file_menu(&ZH, &f)).contains(&Cmd::CompressToZip));
+    f.dir = true;
+    f.local = true;
+    assert!(!commands(&folder_menu(&ZH, &f, None)).contains(&Cmd::ExtractHere));
+}
+#[test]
 fn folder_menu_paste_rule_terminal_and_more_options() {
     let folder = |count, paste| ItemInfo {
+        local: true,
+        extract: false,
         tag: None,
         dir: true,
         ext: String::new(),
@@ -103,6 +124,7 @@ fn folder_menu_paste_rule_terminal_and_more_options() {
             "Cut(X)",
             "Copy(C)",
             "Paste(V)",
+            "CompressToZip",
             "Delete(D)",
             "Rename(M)",
             "Favorite(true)(I)",

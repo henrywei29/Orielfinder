@@ -279,6 +279,8 @@ impl PaletteItem {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PaletteContext {
+    pub compress: bool,
+    pub extract: bool,
     pub folder_view: bool,
     pub writable_folder: bool,
     pub is_category: bool,
@@ -311,6 +313,8 @@ pub fn is_available(item: &PaletteItem, ctx: &PaletteContext) -> bool {
         | "span.edit.rename"
         | "span.window.properties"
         | "span.tab.openSelectedInNew" => ctx.folder_view && ctx.selected_count > 0,
+        "span.edit.compressToZip" => ctx.compress,
+        "span.edit.extractHere" | "span.edit.extractToFolder" => ctx.extract,
         "span.edit.duplicate" | "span.edit.pasteAsShortcut" => {
             ctx.folder_view && !ctx.is_category && ctx.selected_count > 0
         }

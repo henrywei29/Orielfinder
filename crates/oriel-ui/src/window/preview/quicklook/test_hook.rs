@@ -128,6 +128,13 @@ impl App {
             "act" => {
                 use actions::Act;
                 let act = match arg {
+                    "extract-here"
+                        if self.win.quick_look.as_ref().is_some_and(|w| {
+                            crate::pane::ops::archive_test_path(&w.selection.target.path)
+                        }) =>
+                    {
+                        Act::ExtractHere
+                    }
                     "rotate" => Act::Rotate,
                     "save" => Act::SaveRotation,
                     "copy-text" => Act::CopyText,

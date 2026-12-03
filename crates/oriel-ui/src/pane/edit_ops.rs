@@ -38,6 +38,13 @@ pub struct Target {
     pub first_position: Option<usize>,
 }
 impl Target {
+    pub(crate) fn all_archives(&self) -> bool {
+        !self.items.is_empty()
+            && self
+                .items
+                .iter()
+                .all(|i| oriel_fs::archive::local_archive(&i.path, i.is_dir))
+    }
     pub fn paths(&self) -> Vec<PathBuf> {
         self.items.iter().map(|i| i.path.clone()).collect()
     }
@@ -327,6 +334,7 @@ impl Pane<'_> {
         &self,
         clip_seq: Option<u32>,
         system_clip_has_files: bool,
+        first_frame: bool,
     ) -> crate::command_bar::ToolbarInput {
         use crate::workspace::tabs::TabKind;
         let tab_kind = self.s.tab_kind();
@@ -348,6 +356,15 @@ impl Pane<'_> {
             view_mode,
             has_target,
             selected_count,
+            extract: first_frame
+                && has_target
+                && selected_count != 0
+                && model.selection.selected.iter().all(|&id| {
+                    model.entry(id).is_some_and(|e| !e.is_dir())
+                        && model
+                            .path_of(id)
+                            .is_some_and(|path| oriel_fs::archive::local_archive(&path, false))
+                }),
             internal_clip_has_paths: clip_seq.is_some()
                 && self.w.clip.sequence == clip_seq
                 && !self.w.clip.paths.is_empty(),
@@ -1177,7 +1194,7 @@ mod tests {
                 for id in &entries[..count] {
                     model.selection.click(&entries, *id, true, false);
                 }
-                let input = pane.toolbar_input(None, false);
+                let input = pane.toolbar_input(None, false, true);
                 assert!(input.has_target, "{mode:?}");
                 assert_eq!(input.selected_count, count, "{mode:?}");
                 assert_eq!(pane.toolbar_target().unwrap().items.len(), count);

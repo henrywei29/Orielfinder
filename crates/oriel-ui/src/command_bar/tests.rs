@@ -7,6 +7,7 @@ fn input(tab_kind: TabKind) -> ToolbarInput {
         view_mode: ViewMode::Details,
         has_target: tab_kind == TabKind::Folder,
         selected_count: 0,
+        extract: false,
         internal_clip_has_paths: false,
         system_clip_has_files: false,
         sort: SortOrder::default(),
@@ -197,6 +198,16 @@ fn every_folder_view_highlights_its_direct_button() {
 }
 
 #[test]
+fn extract_requires_a_nonempty_archive_selection() {
+    let mut selection = input(TabKind::Folder);
+    selection.extract = true;
+    assert!(!toolbar_state(selection).enabled(BarHit::Extract));
+    selection.selected_count = 2;
+    assert!(toolbar_state(selection).enabled(BarHit::Extract));
+    selection.extract = false;
+    assert!(!toolbar_state(selection).enabled(BarHit::Extract));
+}
+#[test]
 fn wide_bar_right_aligns_both_action_groups() {
     for (mode, last, width) in [
         (BarMode::FolderOrHome, BarHit::Split, 28.0),
@@ -212,7 +223,7 @@ fn wide_bar_right_aligns_both_action_groups() {
 fn narrow_bar_clamps_scroll_and_clips_hits() {
     let rect = [200.0, 40.0, 400.0, 76.0];
     let start = BarLayout::compute(rect, BarMode::FolderOrHome, -1.0, false);
-    assert_eq!((start.scroll, start.max_scroll), (0.0, 300.0));
+    assert_eq!((start.scroll, start.max_scroll), (0.0, 330.0));
     assert_eq!(start.hit(210.0, 44.0), Some(BarHit::DirectMiller));
     assert_eq!(
         start.visible_rect(BarHit::NewFolder),
@@ -400,7 +411,7 @@ fn split_bar_drops_view_and_sort_dropdowns_keeps_the_split_button() {
     assert_eq!(split.rect(BarHit::Split), Some([864.0, 44.0, 892.0, 72.0]));
     assert_eq!(
         split.rect(BarHit::Preview),
-        Some([677.0, 44.0, 705.0, 72.0])
+        Some([647.0, 44.0, 675.0, 72.0])
     );
     // Pill: four direct view buttons only; new folder follows it.
     assert_eq!(

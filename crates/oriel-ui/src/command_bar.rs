@@ -61,6 +61,7 @@ pub enum BarHit {
     Paste,
     Rename,
     Delete,
+    Extract,
     SortDropdown,
     /// 05 §ToggleSplitView: classic split on / off (M5.7).
     Split,
@@ -74,7 +75,7 @@ pub enum BarHit {
 }
 
 impl BarHit {
-    pub(crate) const ALL: [Self; 21] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::DirectMiller,
         Self::DirectDetails,
         Self::DirectList,
@@ -87,6 +88,7 @@ impl BarHit {
         Self::Paste,
         Self::Rename,
         Self::Delete,
+        Self::Extract,
         Self::SortDropdown,
         Self::Split,
         Self::Preview,
@@ -105,6 +107,7 @@ pub struct ToolbarInput {
     pub view_mode: ViewMode,
     pub has_target: bool,
     pub selected_count: usize,
+    pub extract: bool,
     pub internal_clip_has_paths: bool,
     pub system_clip_has_files: bool,
     pub sort: SortOrder,
@@ -133,6 +136,7 @@ pub struct ToolbarState {
     pub paste: bool,
     pub rename: bool,
     pub delete: bool,
+    pub extract: bool,
     pub sort_enabled: bool,
     pub sort: SortOrder,
     pub group_by: GroupBy,
@@ -162,6 +166,7 @@ impl ToolbarState {
             BarHit::Paste => self.paste,
             BarHit::Rename => self.rename,
             BarHit::Delete => self.delete,
+            BarHit::Extract => self.extract,
             BarHit::SortDropdown => self.sort_enabled && self.dropdowns(),
             BarHit::Split => self.mode == BarMode::FolderOrHome,
             BarHit::Preview => self.preview_enabled,
@@ -201,6 +206,7 @@ pub fn toolbar_state(input: ToolbarInput) -> ToolbarState {
         paste: target && (input.internal_clip_has_paths || input.system_clip_has_files),
         rename: file_actions,
         delete: file_actions,
+        extract: file_actions && input.extract,
         sort_enabled: target,
         sort: input.sort,
         group_by: input.group_by,
@@ -269,7 +275,7 @@ impl BarLayout {
             + 9.0
             + if multi.is_some() { ADD + 6.0 } else { 0.0 }
             + if arrange { ARRANGE + 6.0 } else { 0.0 };
-        const EDIT: f32 = BTN_SIZE * 5.0 + 2.0 * 4.0;
+        const EDIT: f32 = BTN_SIZE * 6.0 + 2.0 * 5.0;
         let sort = if dropdowns { 9.0 + SORT_BTN_WIDTH } else { 0.0 };
         let preview_w = if multi.is_none() { BTN_SIZE + 2.0 } else { 0.0 };
         let right_w = EDIT + sort + 9.0 + BTN_SIZE + preview_w;
@@ -334,6 +340,7 @@ impl BarLayout {
                 BarHit::Paste,
                 BarHit::Rename,
                 BarHit::Delete,
+                BarHit::Extract,
             ]
             .into_iter()
             .enumerate()

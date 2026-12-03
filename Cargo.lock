@@ -306,6 +306,8 @@ dependencies = [
 name = "oriel-ops"
 version = "0.1.0"
 dependencies = [
+ "oriel-archive",
+ "oriel-fs",
  "regex-lite",
  "serde_json",
  "windows",

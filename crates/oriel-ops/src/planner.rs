@@ -77,7 +77,7 @@ pub fn plan(
         has_folder: false,
         errors: vec![],
     };
-    if matches!(spec, JobSpec::Undo(_)) {
+    if matches!(spec, JobSpec::Undo(_) | JobSpec::Extract { .. }) {
         return Ok(p);
     }
     if let JobSpec::BatchRename { items } = &spec {
@@ -102,7 +102,13 @@ pub fn plan(
                 continue;
             }
         };
-        let src = real(source)?;
+        let src = match real(source) {
+            Err(e) if matches!(spec, JobSpec::Compress { .. }) => {
+                p.errors.push(e);
+                continue;
+            }
+            other => other?,
+        };
         if stamp.is_dir
             && sources
                 .iter()
@@ -160,7 +166,10 @@ pub fn plan(
         let root = p.items.len();
         let recurse = matches!(
             spec,
-            JobSpec::Copy { .. } | JobSpec::Move { .. } | JobSpec::Duplicate { .. }
+            JobSpec::Copy { .. }
+                | JobSpec::Move { .. }
+                | JobSpec::Duplicate { .. }
+                | JobSpec::Compress { .. }
         );
         let checkpoint = (
             p.items.len(),
@@ -268,7 +277,12 @@ impl Plan {
             Some(m) => m,
             None => std::fs::symlink_metadata(&source).map_err(|e| OpError::io(e, &source))?,
         };
-        if recurse && m.file_type().is_symlink() {
+        use std::os::windows::fs::MetadataExt;
+        if recurse
+            && (m.file_type().is_symlink()
+                || matches!(self.spec, JobSpec::Compress { .. })
+                    && m.file_attributes() & 0x400 != 0)
+        {
             return Err(OpError::new(87, &source, "reparse traversal refused"));
         }
         let stamp = Stamp::from_metadata(&m, &source)?;
@@ -310,23 +324,34 @@ impl Plan {
             conflict,
         });
         if stamp.is_dir && recurse {
-            let mut children = std::fs::read_dir(&source)
-                .map_err(|e| OpError::io(e, &source))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| OpError::io(e, &source))?;
+            let mut children = Vec::new();
+            for row in std::fs::read_dir(&source).map_err(|e| OpError::io(e, &source))? {
+                match row {
+                    Err(e) if matches!(self.spec, JobSpec::Compress { .. }) => {
+                        self.errors.push(OpError::io(e, &source))
+                    }
+                    other => children.push(other.map_err(|e| OpError::io(e, &source))?),
+                }
+            }
             children.sort_by_key(|e| e.file_name());
             for e in children {
                 // `DirEntry::metadata` on Windows is the `FindNextFileW` data: no
                 // open per item (the walk used to open every item three times).
-                let metadata = e.metadata().map_err(|x| OpError::io(x, &e.path()))?;
+                let metadata = match e.metadata() {
+                    Err(err) if matches!(self.spec, JobSpec::Compress { .. }) => {
+                        self.errors.push(OpError::io(err, &e.path()));
+                        continue;
+                    }
+                    other => other.map_err(|err| OpError::io(err, &e.path()))?,
+                };
                 if options.skip_office_temporary
-                    && !matches!(self.spec, JobSpec::Move { .. })
+                    && !matches!(self.spec, JobSpec::Move { .. } | JobSpec::Compress { .. })
                     && e.file_name().to_string_lossy().starts_with("~$")
                     && !metadata.is_dir()
                 {
                     continue;
                 }
-                self.walk(
+                let result = self.walk(
                     Node {
                         source: e.path(),
                         target: target.join(e.file_name()),
@@ -339,7 +364,14 @@ impl Plan {
                     options,
                     control,
                     shell,
-                )?;
+                );
+                if let Err(error) = result {
+                    if matches!(self.spec, JobSpec::Compress { .. }) && !control.cancelled() {
+                        self.errors.push(error)
+                    } else {
+                        return Err(error);
+                    }
+                }
             }
         }
         Ok(())

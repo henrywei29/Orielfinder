@@ -341,6 +341,8 @@ pub(super) fn menu_check(hwnd: HWND, path: PathBuf, enabled: bool, strings: &'st
         use crate::pane::context_menu as cm;
         let info = cm::ItemInfo {
             dir: path.is_dir(),
+            local: oriel_fs::archive::local_item(&path),
+            extract: oriel_fs::archive::local_archive(&path, path.is_dir()),
             tag: (enabled && tags::is_taggable(&path)).then(|| s.get_tag(&path)),
             ext: path
                 .extension()

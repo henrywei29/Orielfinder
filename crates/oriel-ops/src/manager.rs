@@ -152,13 +152,15 @@ impl JobManager {
                     Ok(p) => {
                         let waiting = !p.conflicts.is_empty();
                         if let Some(j) = lock(&shared.jobs).get_mut(&id) {
-                            j.snapshot.visible = j.snapshot.indeterminate
-                                || panel_visible(
-                                    matches!(spec, JobSpec::Delete { .. }),
-                                    p.top_level_count,
-                                    p.has_folder,
-                                    p.total_bytes,
-                                );
+                            j.snapshot.visible =
+                                matches!(spec, JobSpec::Extract { .. } | JobSpec::Compress { .. })
+                                    || j.snapshot.indeterminate
+                                    || panel_visible(
+                                        matches!(spec, JobSpec::Delete { .. }),
+                                        p.top_level_count,
+                                        p.has_folder,
+                                        p.total_bytes,
+                                    );
                             j.snapshot.status = if waiting {
                                 Status::Waiting
                             } else {

@@ -22,6 +22,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(feature = "release"))]
+pub(crate) fn archive_test_path(path: &Path) -> bool {
+    let Ok(root) = Path::new(r"D:\codex").canonicalize() else {
+        return false;
+    };
+    path.canonicalize()
+        .is_ok_and(|p| p != root && p.starts_with(root))
+}
+
 fn tag_moves(record: &oriel_ops::jobs::Record) -> Vec<(PathBuf, PathBuf)> {
     use oriel_ops::jobs::Change;
     let mut paths = Vec::new();
@@ -61,6 +70,8 @@ pub(crate) struct Info {
     /// Folders to refresh afterwards (destination, sources' parents; captured at
     /// start — prd decision 12), plus parents of the affected paths at the end.
     folders: Vec<PathBuf>,
+    native_extract: bool,
+    next_extracts: VecDeque<JobSpec>,
 }
 
 /// `(dialog serial, fold_key of every name in the folder)` from the name reader.
@@ -274,6 +285,10 @@ pub(crate) fn describe(spec: &JobSpec, strings: &crate::strings::Strings) -> Str
             .unwrap_or_default()
     };
     let (kind, items): (OpKind, Vec<PathBuf>) = match spec {
+        JobSpec::Compress { .. } => return strings.pick("压缩为", "Compress to").into(),
+        JobSpec::Extract { source, .. } => {
+            return format!("{} {}", strings.pick("解压", "Extract"), name_of(source))
+        }
         JobSpec::Copy { sources, .. } => (OpKind::Copy, sources.clone()),
         JobSpec::Move { sources, .. } => (OpKind::Move, sources.clone()),
         JobSpec::Delete { paths, recycle } => (
@@ -337,6 +352,7 @@ fn folders_of(spec: &JobSpec) -> Vec<PathBuf> {
     let mut out = vec![];
     let parent = |p: &PathBuf| p.parent().map(Path::to_path_buf);
     match spec {
+        JobSpec::Compress { .. } | JobSpec::Extract { .. } => out.extend(spec.destination()),
         JobSpec::Copy { dest, .. } | JobSpec::Shortcut { dest, .. } => out.push(dest.clone()),
         JobSpec::Move { sources, dest } => {
             out.push(dest.clone());
@@ -369,6 +385,85 @@ impl Pane<'_> {
     /// Starts a job (prd decision 12: `spec` already carries the captured target).
     pub(crate) fn start_job(&mut self, ctx: &mut PaneContext<'_>, spec: JobSpec) -> Option<JobId> {
         self.start_job_as(ctx, spec, Purpose::Run)
+    }
+    pub(crate) fn compress_paths(&mut self, ctx: &mut PaneContext<'_>, sources: Vec<PathBuf>) {
+        if !sources.is_empty() && sources.iter().all(|p| oriel_fs::archive::local_item(p)) {
+            self.start_job(ctx, JobSpec::Compress { sources });
+        }
+    }
+    pub(crate) fn archive_command(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        cmd: &crate::command::Command,
+    ) {
+        let Some(t) = self.toolbar_target() else {
+            return;
+        };
+        if *cmd == crate::command::Command::CompressToZip {
+            self.compress_paths(ctx, t.paths())
+        } else if t.all_archives() {
+            self.extract_paths(
+                ctx,
+                t.paths(),
+                *cmd == crate::command::Command::ExtractToFolder,
+                None,
+            )
+        }
+    }
+    pub(crate) fn extract_paths(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        paths: Vec<PathBuf>,
+        pick: bool,
+        parent: Option<PathBuf>,
+    ) {
+        if paths.is_empty()
+            || !paths
+                .iter()
+                .all(|p| oriel_fs::archive::local_archive(p, false))
+        {
+            return;
+        }
+        let parent = if pick {
+            match oriel_shell::fileops::pick_folder(ctx.hwnd) {
+                Ok(Some(p)) => Some(p),
+                Ok(None) => return,
+                Err(e) => {
+                    self.toast(ctx, e.to_string(), ToastKind::Error, None);
+                    return;
+                }
+            }
+        } else {
+            parent
+        };
+        if parent
+            .as_ref()
+            .is_some_and(|p| !oriel_fs::archive::local_item(p))
+        {
+            return;
+        }
+        let code_page = oriel_fs::archive::code_page();
+        self.next_extract(
+            ctx,
+            paths
+                .into_iter()
+                .map(|source| JobSpec::Extract {
+                    source,
+                    parent: parent.clone(),
+                    code_page,
+                })
+                .collect(),
+        );
+    }
+    fn next_extract(&mut self, ctx: &mut PaneContext<'_>, mut queue: VecDeque<JobSpec>) {
+        if let Some(spec) = queue.pop_front() {
+            if let Some(info) = self
+                .start_job(ctx, spec)
+                .and_then(|id| self.w.ops.jobs.get_mut(&id))
+            {
+                info.next_extracts = queue;
+            }
+        }
     }
     fn start_job_as(
         &mut self,
@@ -413,6 +508,7 @@ impl Pane<'_> {
         };
         let folders = folders_of(&spec);
         let texts = strings.op_texts(description.clone());
+        let native_extract = matches!(&spec, JobSpec::Extract { .. }) && !spec.pausable();
         match self.w.ops.manager().start(spec, options, texts) {
             Ok(id) => {
                 record(ctx.diag, "op_started", &[("job", &id.to_string())]);
@@ -422,6 +518,8 @@ impl Pane<'_> {
                         purpose,
                         description: base,
                         folders,
+                        native_extract,
+                        next_extracts: VecDeque::new(),
                     },
                 );
                 Some(id)
@@ -595,6 +693,22 @@ impl Pane<'_> {
                 ("errors", &outcome.errors.len().to_string()),
             ],
         );
+        if !outcome.cancelled {
+            self.next_extract(ctx, info.next_extracts);
+        }
+        #[cfg(not(feature = "release"))]
+        if self.w.test_hook.is_some() {
+            record(
+                ctx.diag,
+                "job_finished",
+                &[
+                    ("job", &job.to_string()),
+                    ("cancelled", &outcome.cancelled.to_string()),
+                    ("success", &outcome.success.to_string()),
+                    ("errors", &outcome.errors.len().to_string()),
+                ],
+            );
+        }
         let pairs = match &info.purpose {
             Purpose::Undo(_) if outcome.cancelled && outcome.affected_paths.is_empty() => vec![],
             Purpose::Undo(op @ (Op::Move(_) | Op::Rename(_) | Op::BatchRename(_))) => {
@@ -832,6 +946,8 @@ impl Pane<'_> {
                     } else {
                         String::new()
                     },
+                    show_pause: s.pausable
+                        || self.w.ops.jobs.get(&s.id).is_some_and(|i| i.native_extract),
                     pausable: s.pausable,
                     indeterminate: s.indeterminate,
                 }
@@ -1224,7 +1340,9 @@ impl Pane<'_> {
         record(ctx.diag, "test_ops_step", &[("step", &step)]);
         let safe = |p: &str| {
             let p = p.trim();
-            p.len() > 9 && p[..9].eq_ignore_ascii_case(r"D:\codex\") && !p.contains("..")
+            p.len() > 9
+                && p.get(..9).unwrap_or("").eq_ignore_ascii_case(r"D:\codex\")
+                && !p.contains("..")
         };
         let paths = |s: &str| -> Option<Vec<PathBuf>> {
             let v: Vec<PathBuf> = s
@@ -1277,6 +1395,37 @@ impl Pane<'_> {
             self.w
                 .tab_requests
                 .push(crate::window::tabs::TabRequest::Test(rest.to_owned()));
+            return;
+        }
+        if verb == "ops" && rest == "state" {
+            if let Some(manager) = &self.w.ops.manager {
+                for row in manager.snapshots() {
+                    record(
+                        ctx.diag,
+                        "progress_state",
+                        &[
+                            ("job", &row.id.to_string()),
+                            ("pausable", &row.pausable.to_string()),
+                            ("status", &format!("{:?}", row.status)),
+                        ],
+                    );
+                }
+            }
+            return;
+        }
+        if verb == "extractto" || (verb == "cmd" && matches!(rest, "compress" | "extracthere")) {
+            if let Some(t) = self
+                .toolbar_target()
+                .filter(|t| t.items.iter().all(|i| archive_test_path(&i.path)))
+            {
+                if verb == "extractto" && archive_test_path(Path::new(rest)) && t.all_archives() {
+                    self.extract_paths(ctx, t.paths(), false, Some(rest.into()));
+                } else if verb == "cmd" && rest == "compress" {
+                    self.compress_paths(ctx, t.paths());
+                } else if verb == "cmd" && t.all_archives() {
+                    self.extract_paths(ctx, t.paths(), false, None);
+                }
+            }
             return;
         }
         let spec = match verb {

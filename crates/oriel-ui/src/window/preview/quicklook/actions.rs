@@ -34,6 +34,8 @@ pub(super) enum Act {
     Properties,
     NewTab,
     Terminal,
+    ExtractHere,
+    ExtractToFolder,
 }
 
 impl Act {
@@ -47,6 +49,8 @@ impl Act {
             Self::OpenWith => "\u{E7AC}",
             Self::Properties => "\u{E946}",
             Self::NewTab => "\u{E8A7}",
+            Self::ExtractHere => "\u{E8B7}",
+            Self::ExtractToFolder => "\u{E8DE}",
             Self::Terminal => "\u{E756}",
         }
     }
@@ -110,6 +114,12 @@ impl Window {
                 actions.push(Act::CopyText)
             }
             _ => (),
+        }
+        if oriel_fs::archive::local_archive(
+            &self.selection.target.path,
+            self.selection.target.folder,
+        ) {
+            actions.extend([Act::ExtractHere, Act::ExtractToFolder]);
         }
         let info = self.info_mode();
         actions.extend([Act::CopyPath, Act::Open]);
@@ -356,6 +366,8 @@ impl App {
             Act::OpenWith => QuickLookCommand::OpenWith,
             Act::Properties => QuickLookCommand::Properties,
             Act::NewTab => QuickLookCommand::NewTab,
+            Act::ExtractHere => QuickLookCommand::ExtractHere,
+            Act::ExtractToFolder => QuickLookCommand::ExtractToFolder,
             Act::Terminal => QuickLookCommand::Terminal,
         };
         let (path, folder) = (

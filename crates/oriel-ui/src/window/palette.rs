@@ -344,11 +344,11 @@ impl App {
                 recycle_selected,
             )
         };
+        let selected = folder_view
+            .then(|| self.win.active_pane().toolbar_target())
+            .flatten();
         let selected_count = if folder_view {
-            self.win
-                .active_pane()
-                .toolbar_target()
-                .map_or(0, |t| t.items.len())
+            selected.as_ref().map_or(0, |t| t.items.len())
         } else if is_recycle_bin {
             recycle_selected
         } else {
@@ -360,6 +360,13 @@ impl App {
             crate::workspace::Workspace::Single(_)
         );
         PaletteContext {
+            compress: selected.as_ref().is_some_and(|t| {
+                !t.items.is_empty()
+                    && t.items
+                        .iter()
+                        .all(|i| oriel_fs::archive::local_item(&i.path))
+            }),
+            extract: selected.as_ref().is_some_and(|t| t.all_archives()),
             folder_view,
             writable_folder,
             is_category,

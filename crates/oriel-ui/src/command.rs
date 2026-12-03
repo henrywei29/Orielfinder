@@ -70,6 +70,9 @@ pub enum Command {
     Paste,
     PasteShortcut,
     CopyPath,
+    CompressToZip,
+    ExtractHere,
+    ExtractToFolder,
     Delete,
     DeletePermanent,
     NewFolder,
@@ -133,6 +136,9 @@ impl Command {
                 | Self::Cut
                 | Self::Paste
                 | Self::PasteShortcut
+                | Self::CompressToZip
+                | Self::ExtractHere
+                | Self::ExtractToFolder
                 | Self::CopyPath
                 | Self::Delete
                 | Self::DeletePermanent
