@@ -69,6 +69,9 @@ impl Pane<'_> {
             .rename_box(if t.column.is_some() { &self.s.model } else { m }, id)
     }
     pub(crate) fn begin_rename(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.refuse_write(ctx, None) {
+            return;
+        }
         if !self.s.visible {
             self.s.rename.deferred = true;
             return;

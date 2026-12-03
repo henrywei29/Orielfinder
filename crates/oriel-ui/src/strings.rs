@@ -397,9 +397,29 @@ impl Strings {
             (true, _) => format!("无法重命名：错误 {}", error.code().unwrap_or(1)),
         }
     }
+    pub fn write_refusal(&self, reason: oriel_fs::route::WriteRefusal) -> &'static str {
+        use oriel_fs::route::WriteRefusal::*;
+        match (self.zh, reason) {
+            (true, ArchiveReadOnly) => "归档文件为只读",
+            (false, ArchiveReadOnly) => "Archive is read-only",
+            (true, RootReadOnly) => "请先打开共享文件夹 — 无法保存到此处",
+            (false, RootReadOnly) => "Open a shared folder first — you cannot save here",
+            (true, Unsupported) => "暂不支持此操作",
+            (false, Unsupported) => "This operation is not supported yet",
+        }
+    }
+    pub fn network_path(&self, path: &std::path::Path) -> String {
+        if self.zh {
+            format!("无法访问网络路径: {}", path.display())
+        } else {
+            format!("Cannot access network path: {}", path.display())
+        }
+    }
     pub fn folder_error(&self, kind: oriel_fs::ErrorKind) -> &'static str {
         use oriel_fs::ErrorKind::*;
         match (self.zh, kind) {
+            (false, ProviderUnavailable) => "This location is not available yet.",
+            (true, ProviderUnavailable) => "暂不支持此位置。",
             (false, AccessDenied) => "You don't have permission to access this folder.",
             (false, PathTooLong) => "This folder's path is too long.",
             (false, FolderNotFound) => "This folder couldn't be found.",

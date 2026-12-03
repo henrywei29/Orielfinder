@@ -1,5 +1,8 @@
 //! Shared special locations. Argument parsing deliberately excludes word aliases.
 
+mod provider;
+pub use provider::{try_build_archive, Crumb, LocationKind, VirtualLocation};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpecialLocation {
     Home,

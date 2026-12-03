@@ -11,6 +11,16 @@ pub struct Segment {
     pub path: PathBuf,
 }
 pub fn segments(path: &Path) -> Vec<Segment> {
+    if let Some(l) = oriel_core::location::VirtualLocation::from_path(path) {
+        return l
+            .breadcrumbs()
+            .into_iter()
+            .map(|c| Segment {
+                label: c.label,
+                path: c.target.into(),
+            })
+            .collect();
+    }
     let mut units: Vec<u16> = path
         .as_os_str()
         .encode_wide()

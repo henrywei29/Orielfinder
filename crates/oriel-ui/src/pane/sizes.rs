@@ -82,6 +82,9 @@ impl Pane<'_> {
     /// Requests sizes for the folder rows on screen (Details only); cached sizes
     /// fill in immediately, before the view shapes its cells.
     pub(crate) fn request_folder_sizes(&mut self) {
+        if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
+            return;
+        }
         if self.s.views.mode != crate::views::ViewMode::Details {
             return;
         }
@@ -157,6 +160,9 @@ impl Pane<'_> {
     }
     /// F5: recalculate the sizes of this folder's subfolders.
     pub(crate) fn invalidate_folder_sizes(&mut self) {
+        if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
+            return;
+        }
         let Some(listing) = self.s.model.listing.clone() else {
             return;
         };

@@ -53,6 +53,8 @@ pub mod tree;
 pub(crate) mod tree_load;
 pub mod typeahead;
 pub mod types;
+#[cfg(not(feature = "release"))]
+mod vfs_hook;
 mod view_ops;
 pub(crate) mod watch;
 use crate::window::{
@@ -302,6 +304,17 @@ impl Pane<'_> {
         self.s.views.active_mut().ensure_focus_visible(model);
     }
     pub(crate) fn current_path(&self) -> &std::path::Path {
+        if self.s.location != special::Location::Folder || self.s.log_page.open {
+            return std::path::Path::new("");
+        }
+        if self.in_miller() {
+            return self
+                .s
+                .views
+                .miller
+                .path(self.s.views.miller.active_index())
+                .unwrap_or(std::path::Path::new(""));
+        }
         &self.s.navigation.current
     }
     /// Window close, run on the active pane: window services plus this pane's

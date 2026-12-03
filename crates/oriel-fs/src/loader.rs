@@ -2,6 +2,7 @@ use crate::{
     cache::capture_is_fresh, directory_mtime, path::path_key, read_folder, sort_entries,
     CancellationToken, FolderCache, FolderListing, FsError, SortOrder,
 };
+use oriel_core::location::{try_build_archive, VirtualLocation};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -71,13 +72,14 @@ pub struct FolderLoader {
     current: CancellationToken,
     loaded: Arc<Mutex<Option<Loaded>>>,
     min_generation: u64,
+    callback: Arc<dyn Fn(LoadResult) + Send + Sync>,
 }
 impl FolderLoader {
-    pub fn new(callback: impl Fn(LoadResult) + Send + 'static) -> io::Result<Self> {
+    pub fn new(callback: impl Fn(LoadResult) + Send + Sync + 'static) -> io::Result<Self> {
         Self::spawn(callback, read_folder)
     }
     fn spawn(
-        callback: impl Fn(LoadResult) + Send + 'static,
+        callback: impl Fn(LoadResult) + Send + Sync + 'static,
         read: impl Fn(&Path, bool, &CancellationToken) -> Result<Option<FolderListing>, FsError>
             + Send
             + 'static,
@@ -87,6 +89,8 @@ impl FolderLoader {
         let latest = Arc::clone(&generation);
         let loaded = Arc::new(Mutex::new(None));
         let snapshot = Arc::clone(&loaded);
+        let callback: Arc<dyn Fn(LoadResult) + Send + Sync> = Arc::new(callback);
+        let local_callback = callback.clone();
         // Intentionally detached: a synchronous filesystem call on a disconnected
         // share cannot be joined within the app's <=200 ms shutdown budget.
         std::thread::Builder::new()
@@ -123,7 +127,7 @@ impl FolderLoader {
                                 });
                             }
                         }
-                        callback(LoadResult {
+                        local_callback(LoadResult {
                             generation: req.generation,
                             path: req.path,
                             listing,
@@ -138,6 +142,7 @@ impl FolderLoader {
             current: CancellationToken::default(),
             loaded,
             min_generation: 0,
+            callback,
         })
     }
 
@@ -149,6 +154,9 @@ impl FolderLoader {
         options: LoadOptions,
         force_refresh: bool,
     ) -> io::Result<LoadTicket> {
+        if let Some(location) = VirtualLocation::from_path(&path) {
+            return self.request_virtual(location, options);
+        }
         if force_refresh {
             self.invalidate(&path)?;
         }
@@ -189,7 +197,119 @@ impl FolderLoader {
             immediate,
         })
     }
+    /// Address submission alone may need to probe an ambiguous ZIP boundary.
+    /// A plain directory named e.g. photos.zip remains a filesystem directory.
+    pub fn request_address(
+        &mut self,
+        path: PathBuf,
+        options: LoadOptions,
+    ) -> io::Result<LoadTicket> {
+        let text = path.to_string_lossy();
+        let unc_file = text.starts_with(r"\\") && VirtualLocation::from_path(&path).is_none();
+        if !unc_file
+            && !text
+                .as_bytes()
+                .windows(4)
+                .any(|s| s.eq_ignore_ascii_case(b".zip"))
+        {
+            return self.request(path, options, false);
+        }
+        let local = self.tx.clone();
+        self.background(move |cancel, generation| {
+            let text = path.to_string_lossy();
+            if let Some(location) = VirtualLocation::parse_with(&text, Path::is_dir)
+                .or_else(|| try_build_archive(&text, Path::is_file))
+            {
+                let result =
+                    crate::route::Registry::shared().list(&location, options, cancel, generation);
+                (PathBuf::from(location.identity()), result)
+            } else {
+                if unc_file {
+                    match std::fs::metadata(&path) {
+                        Err(error) => {
+                            let code = error.raw_os_error().unwrap_or(53) as u32;
+                            return (path, Err(FsError::from_win32(code, true)));
+                        }
+                        Ok(meta) if meta.is_file() => {
+                            let parent = path.parent().unwrap_or(&path).to_owned();
+                            let result = read_folder(&parent, options.show_hidden, cancel)
+                                .and_then(|mut list| {
+                                    if let Some(listing) = &mut list {
+                                        sort_entries(&mut listing.entries, options.sort)?;
+                                    }
+                                    Ok(list)
+                                });
+                            return (parent, result);
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                // A ZIP-named directory still uses the regular cache and worker.
+                let _ = local.send(Command::Load(Request {
+                    generation,
+                    path: path.clone(),
+                    options,
+                    cancel: cancel.clone(),
+                }));
+                (path, Ok(None))
+            }
+        })
+    }
+    pub fn request_virtual(
+        &mut self,
+        location: VirtualLocation,
+        options: LoadOptions,
+    ) -> io::Result<LoadTicket> {
+        self.background(move |cancel, generation| {
+            let result =
+                crate::route::Registry::shared().list(&location, options, cancel, generation);
+            (PathBuf::from(location.identity()), result)
+        })
+    }
+    fn background(
+        &mut self,
+        run: impl FnOnce(&CancellationToken, u64) -> (PathBuf, Result<Option<FolderListing>, FsError>)
+            + Send
+            + 'static,
+    ) -> io::Result<LoadTicket> {
+        self.current.cancel();
+        self.current = CancellationToken::default();
+        let cancel = self.current.clone();
+        let latest = self.generation.clone();
+        let generation = latest.fetch_add(1, Ordering::AcqRel) + 1;
+        let notify = self.callback.clone();
+        std::thread::Builder::new()
+            .name("fs-provider".into())
+            .spawn(move || {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let (path, result) = run(&cancel, generation);
+                if latest.load(Ordering::Acquire) != generation || cancel.is_cancelled() {
+                    return;
+                }
+                let listing = match result {
+                    Ok(Some(l)) => Ok(Arc::new(l)),
+                    Ok(None) => return,
+                    Err(e) => Err(e),
+                };
+                notify(LoadResult {
+                    generation,
+                    path,
+                    listing,
+                    from_cache: false,
+                });
+            })?;
+        Ok(LoadTicket {
+            generation,
+            immediate: None,
+        })
+    }
     pub fn invalidate(&mut self, path: &Path) -> io::Result<()> {
+        if VirtualLocation::from_path(path).is_some() {
+            self.cancel();
+            return Ok(());
+        }
         // A stale in-flight request must never republish a just-invalidated snapshot.
         self.current.cancel();
         self.current = CancellationToken::default();
@@ -213,9 +333,15 @@ impl Drop for FolderLoader {
 
 fn process_command(command: Command, pending: &mut Option<Request>, cache: &mut FolderCache) {
     match command {
-        Command::Load(request) => {
+        Command::Load(request)
+            if !request.cancel.is_cancelled()
+                && pending
+                    .as_ref()
+                    .is_none_or(|old| old.generation <= request.generation) =>
+        {
             *pending = Some(request);
         }
+        Command::Load(_) => {}
         Command::Invalidate(path) => cache.invalidate(&path),
     }
 }
@@ -276,6 +402,82 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn providers_are_isolated_from_local_enumeration_cache_and_supersession() {
+        use crate::route::{Provider, Registry};
+        use oriel_core::location::LocationKind;
+        struct TestProvider {
+            entered: mpsc::Sender<(std::thread::ThreadId, u64)>,
+            release: Mutex<mpsc::Receiver<()>>,
+            finished: mpsc::Sender<bool>,
+        }
+        impl Provider for TestProvider {
+            fn list(
+                &self,
+                l: &VirtualLocation,
+                _: LoadOptions,
+                cancel: &CancellationToken,
+                g: u64,
+            ) -> Result<Option<FolderListing>, FsError> {
+                self.entered.send((std::thread::current().id(), g)).unwrap();
+                if l.inner() == "blocked" {
+                    self.release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(8))
+                        .unwrap();
+                    self.finished.send(cancel.is_cancelled()).unwrap();
+                }
+                Ok(Some(FolderListing {
+                    entries: vec![],
+                    directory_mtime: 0,
+                    timings: Default::default(),
+                }))
+            }
+        }
+        let (entered, seen) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        Registry::shared().register(
+            LocationKind::DevFake,
+            Arc::new(TestProvider {
+                entered,
+                release: Mutex::new(wait),
+                finished,
+            }),
+        );
+        let (send, recv) = mpsc::channel();
+        let mut loader = FolderLoader::new(move |r| send.send(r).unwrap()).unwrap();
+        let timeout = Duration::from_secs(8);
+        let slow = loader
+            .request("devfake://blocked".into(), Default::default(), false)
+            .unwrap();
+        let (thread, g) = seen.recv_timeout(timeout).unwrap();
+        assert_ne!(thread, std::thread::current().id());
+        assert_eq!(g, slow.generation);
+        let local = loader
+            .request(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"),
+                Default::default(),
+                false,
+            )
+            .unwrap();
+        let result = recv.recv_timeout(timeout).unwrap();
+        assert_eq!(result.generation, local.generation);
+        assert!(result.listing.is_ok());
+        release.send(()).unwrap();
+        assert!(done.recv_timeout(timeout).unwrap());
+        for _ in 0..2 {
+            let req = loader
+                .request("devfake://fast".into(), Default::default(), false)
+                .unwrap();
+            assert!(req.immediate.is_none());
+            assert_eq!(seen.recv_timeout(timeout).unwrap().1, req.generation);
+            let result = recv.recv_timeout(timeout).unwrap();
+            assert_eq!(result.generation, req.generation);
+            assert!(!result.from_cache);
+        }
+    }
     #[test]
     fn immediate_snapshot_rejects_racy_capture_and_intervening_requests() {
         for racy in [false, true] {

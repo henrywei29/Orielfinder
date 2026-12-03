@@ -279,6 +279,31 @@ impl App {
                     record_at(&self.diag, "first_frame", presented, &[]);
                     invalidate(self.hwnd);
                     if self.tool.is_none() {
+                        let pane = self.win.active();
+                        if pane.load.generation == 0
+                            && pane.location == crate::pane::special::Location::Folder
+                            && (pane
+                                .load
+                                .path
+                                .as_os_str()
+                                .as_encoded_bytes()
+                                .starts_with(br"\\")
+                                || oriel_core::location::VirtualLocation::from_path(
+                                    &pane.load.path,
+                                )
+                                .is_some())
+                        {
+                            self.with_pane(|p, ctx| {
+                                let path = p.s.load.path.clone();
+                                p.s.navigation.request(
+                                    path.clone(),
+                                    crate::pane::navigation::NavigationKind::Refresh,
+                                    None,
+                                );
+                                p.s.address.pending_path = Some(path.clone());
+                                p.load_requested(ctx, path, false)
+                            });
+                        }
                         preview::pdf::prewarm();
                         let _ = platform::post(self.hwnd, WM_CREATE_EDIT);
                     }

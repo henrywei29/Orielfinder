@@ -11,6 +11,7 @@ mod folder_size;
 pub mod index;
 mod loader;
 mod path;
+pub mod route;
 pub mod search;
 mod sort;
 mod watch_policy;

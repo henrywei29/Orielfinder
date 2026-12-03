@@ -2,18 +2,23 @@
 use super::*;
 use crate::pane::navigation::{address_input, NavigationKind};
 use oriel_fs::{FolderListing, LoadOptions};
-use std::{os::windows::ffi::OsStringExt, path::PathBuf};
+use std::path::PathBuf;
 pub(crate) const WM_PATH_DISPLAY: u32 = WM_APP + 10;
 
 #[derive(Debug, PartialEq, Eq)]
 enum InputTarget {
     Special(special::Location),
     Folder(PathBuf),
+    Uri(String),
 }
 fn input_target(
     input: &str,
     current: &std::path::Path,
 ) -> Result<InputTarget, oriel_fs::PathError> {
+    let input = input.trim().trim_matches('"').trim();
+    if oriel_core::location::VirtualLocation::parse(input).is_some() {
+        return Ok(InputTarget::Folder(input.into()));
+    }
     if let Some(color) = oriel_core::tags::parse_label_uri(input) {
         return Ok(InputTarget::Folder(
             oriel_core::tags::label_uri(color).into(),
@@ -22,6 +27,22 @@ fn input_target(
     if let Some(location) = oriel_core::location::parse_address(input) {
         Ok(InputTarget::Special(location.into()))
     } else {
+        if let Some((scheme, _)) = input.split_once(':') {
+            if ["archive", "ftp", "ftps", "sftp", "devfake", "labels"]
+                .iter()
+                .any(|s| scheme.eq_ignore_ascii_case(s))
+            {
+                return Err(oriel_fs::PathError::InvalidSyntax);
+            }
+            if scheme.len() > 1
+                && scheme.as_bytes()[0].is_ascii_alphabetic()
+                && scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+            {
+                return Ok(InputTarget::Uri(input.into()));
+            }
+        }
         address_input(input, current).map(InputTarget::Folder)
     }
 }
@@ -126,12 +147,14 @@ impl Pane<'_> {
             return false;
         }
         self.s.address.clear_error();
-        let target = if bank.multi.is_some() && oriel_core::tags::parse_label_uri(input).is_none() {
+        let target = if bank.multi.is_some() && oriel_core::location::parse_address(input).is_some()
+        {
             address_input(input, &self.s.navigation.current).map(InputTarget::Folder)
         } else {
             input_target(input, &self.s.navigation.current)
         };
         match target {
+            Ok(InputTarget::Uri(uri)) => self.open_file(ctx, String::new(), uri.into()),
             Ok(InputTarget::Special(location)) => self.enter_special(ctx, location),
             Ok(InputTarget::Folder(path)) => {
                 self.s.address.pending_path = Some(path.clone());
@@ -152,17 +175,32 @@ impl Pane<'_> {
         record(
             ctx.diag,
             "multi_path_error",
-            &[("pane", &self.s.id.0.to_string()), ("path", path)],
+            &[
+                ("pane", &self.s.id.0.to_string()),
+                ("path", if path.contains("://") { "<URI>" } else { path }),
+            ],
         );
         ctx.changed(true);
     }
     pub(crate) fn navigate_input(&mut self, ctx: &mut PaneContext<'_>, input: &str) -> bool {
         match input_target(input, &self.s.navigation.current) {
+            Ok(InputTarget::Uri(uri)) => {
+                self.open_file(ctx, String::new(), uri.into());
+                true
+            }
             Ok(InputTarget::Special(location)) => {
                 self.enter_special(ctx, location);
                 true
             }
             Ok(InputTarget::Folder(path)) => {
+                if path.to_str().is_some_and(|p| {
+                    p.starts_with(r"\\")
+                        || p.as_bytes()
+                            .windows(4)
+                            .any(|s| s.eq_ignore_ascii_case(b".zip"))
+                }) {
+                    self.s.address.pending_path = Some(path.clone());
+                }
                 self.request_folder(ctx, path, None);
                 true
             }
@@ -346,12 +384,15 @@ impl Pane<'_> {
             show_hidden: true,
             sort: self.s.model.order,
         };
-        match self
-            .s
-            .load
-            .loader
-            .request(path.clone(), options, force_refresh)
-        {
+        let ticket = if !force_refresh && self.s.address.pending_path.as_ref() == Some(&path) {
+            self.s.load.loader.request_address(path.clone(), options)
+        } else {
+            self.s
+                .load
+                .loader
+                .request(path.clone(), options, force_refresh)
+        };
+        match ticket {
             Ok(ticket) => {
                 self.s.load.generation = ticket.generation;
                 self.s.session_load = restoring.then_some(ticket.generation);
@@ -394,7 +435,9 @@ impl Pane<'_> {
             return;
         };
         self.s.session_load = None;
-        if self.s.location == special::Location::Folder {
+        if self.s.location == special::Location::Folder
+            && oriel_core::location::VirtualLocation::from_path(&path).is_none()
+        {
             if let Some(count) = ctx.store.and_then(|store| store.note_recent_folder(&path)) {
                 #[cfg(not(feature = "release"))]
                 record(ctx.diag, "recent_changed", &[("count", &count.to_string())]);
@@ -542,7 +585,11 @@ impl Pane<'_> {
         if self.restore_home_if_needed(ctx, reason) {
             return;
         }
-        if self.s.address.pending_path.as_ref() == Some(&path) {
+        let network = path.to_str().is_some_and(|s| s.starts_with(r"\\"));
+        if self.s.address.pending_path.as_ref() == Some(&path)
+            && !network
+            && oriel_core::location::VirtualLocation::from_path(&path).is_none()
+        {
             self.s.address.pending_path = None;
             self.s.navigation.fail();
             self.finish_loading(ctx);
@@ -560,7 +607,10 @@ impl Pane<'_> {
         }
         let old_path = self.s.navigation.current.clone();
         self.finish_marquee(ctx);
-        if self.s.navigation.commit(path).is_none() {
+        let network_error = (network && matches!(reason, "unreachable" | "missing"))
+            .then(|| self.s.model.strings.network_path(&path));
+        self.s.address.pending_path = None;
+        if self.s.navigation.commit(path.clone()).is_none() {
             return;
         }
         self.finish_loading(ctx);
@@ -576,7 +626,13 @@ impl Pane<'_> {
                 .miller
                 .take_current_model(&old_path, &mut self.s.model);
         }
-        self.s.model.set_folder_error(e.kind);
+        self.s.model.root = path;
+        if let Some(text) = network_error {
+            self.s.model.set_error(text);
+            self.s.model.panel.error = Some(e.kind);
+        } else {
+            self.s.model.set_folder_error(e.kind);
+        }
         if self.in_miller() {
             self.show_miller_path(
                 opening.as_ref().map(|o| o.parent.as_path()),
@@ -683,15 +739,12 @@ impl Pane<'_> {
             .listing
             .as_ref()
             .and_then(|listing| listing.entries.get(id as usize))
-            .map(|entry| {
-                (
+            .and_then(|entry| {
+                Some((
                     entry.is_dir(),
                     entry.name_string(),
-                    self.s
-                        .navigation
-                        .current
-                        .join(std::ffi::OsString::from_wide(entry.name())),
-                )
+                    self.s.model.path_of(id)?,
+                ))
             });
         if let Some((folder, name, path)) = target {
             if folder {
@@ -734,6 +787,32 @@ impl Pane<'_> {
 #[cfg(test)]
 mod entry_tests {
     use super::*;
+    #[test]
+    fn address_dispatch_keeps_schemes_and_drive_letters_distinct() {
+        let root = std::path::Path::new(r"D:\here");
+        for text in [
+            "ms-settings:display",
+            "https://example.invalid/",
+            "mailto:a@example.invalid",
+        ] {
+            assert_eq!(
+                input_target(text, root).unwrap(),
+                InputTarget::Uri(text.into())
+            );
+        }
+        for text in [
+            r"archive://D:\a.zip/x",
+            "sftp://u@host/path",
+            "devfake://slow",
+            r"\\wsl$",
+        ] {
+            assert!(matches!(
+                input_target(text, root),
+                Ok(InputTarget::Folder(_))
+            ));
+        }
+        assert!(input_target("ftp://u:p@host/x", root).is_err());
+    }
     #[test]
     fn category_address_round_trips_through_history_without_a_filesystem_parent() {
         let root = PathBuf::from(r"C:\work");

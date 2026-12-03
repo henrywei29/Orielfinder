@@ -85,7 +85,22 @@ impl Work {
                         drop(jobs);
                         let value = match job.target {
                             Target::Listing(_) => {
-                                match oriel_fs::read_folder(&job.path, true, &job.cancel) {
+                                let listing = if let Some(l) =
+                                    oriel_core::location::VirtualLocation::from_path(&job.path)
+                                {
+                                    oriel_fs::route::Registry::shared().list(
+                                        &l,
+                                        oriel_fs::LoadOptions {
+                                            show_hidden: true,
+                                            ..Default::default()
+                                        },
+                                        &job.cancel,
+                                        job.id,
+                                    )
+                                } else {
+                                    oriel_fs::read_folder(&job.path, true, &job.cancel)
+                                };
+                                match listing {
                                     Ok(Some(listing)) => Value::Listing(Ok(Arc::new(listing))),
                                     Ok(None) => continue,
                                     Err(e) => Value::Listing(Err(e)),

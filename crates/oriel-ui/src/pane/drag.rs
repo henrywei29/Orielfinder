@@ -338,6 +338,11 @@ impl Pane<'_> {
     }
     /// The selection to drag (view order, nested rows included; no focus check).
     fn drag_capture(&self) -> Option<edit_ops::Target> {
+        if oriel_core::location::VirtualLocation::from_path(&self.interaction_model().root)
+            .is_some()
+        {
+            return None;
+        }
         let paths = self.s.views.miller.paths();
         let miller = self
             .in_miller()
@@ -405,6 +410,22 @@ impl Pane<'_> {
     }
     /// What lies under client point `p` (physical px).
     pub(crate) fn drop_spot(&self, ctx: &PaneContext<'_>, p: [f32; 2]) -> Spot {
+        let spot = self.browse_spot(ctx, p);
+        let column = match &spot {
+            Spot::Item { column, .. } | Spot::Blank { column, .. } => *column,
+            Spot::Nothing => return spot,
+        };
+        let root = column
+            .and_then(|i| self.s.views.miller.path(i))
+            .unwrap_or(&self.s.model.root);
+        if oriel_fs::route::write_gate(root).is_err() {
+            Spot::Nothing
+        } else {
+            spot
+        }
+    }
+
+    pub(super) fn browse_spot(&self, ctx: &PaneContext<'_>, p: [f32; 2]) -> Spot {
         if self.s.location != special::Location::Folder {
             return Spot::Nothing;
         }
@@ -528,6 +549,17 @@ impl Pane<'_> {
             self.w.drag.highlight_pane = Some(self.s.id);
             self.w.drag.highlight = highlight;
             ctx.changed(true);
+        }
+        #[cfg(not(feature = "release"))]
+        if self.w.test_hook.is_some() {
+            record(
+                ctx.diag,
+                "vfs_drop",
+                &[
+                    ("effect", &feedback.effect.to_string()),
+                    ("refused", &(feedback.effect == DROPEFFECT_NONE).to_string()),
+                ],
+            );
         }
         let now = Self::drag_now(ctx);
         let timer = self.w.drag.spring.hover(spring, now);

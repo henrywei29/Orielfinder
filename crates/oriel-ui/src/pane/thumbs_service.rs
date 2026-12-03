@@ -194,6 +194,9 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn prepare_thumbs(&mut self, ctx: &mut PaneContext<'_>) {
+        if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
+            return;
+        }
         let Some(service) = &self.w.thumbs.service else {
             self.release_thumbs(ctx);
             return;

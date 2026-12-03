@@ -94,7 +94,7 @@ impl Toast {
         });
         self.hide_at = Some(now + duration);
     }
-    #[cfg(test)]
+    #[cfg(any(test, not(feature = "release")))]
     pub fn text(&self) -> Option<(&str, ToastKind)> {
         self.kind.map(|k| (self.text.as_str(), k))
     }

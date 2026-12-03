@@ -61,6 +61,23 @@ impl TabRecord {
             None | Some(Value::Null) => TabKind::Home,
             _ => return None,
         };
+        let virtual_location = path.and_then(crate::location::VirtualLocation::parse);
+        let restored = virtual_location
+            .as_ref()
+            .and_then(|l| l.restore_folder())
+            .and_then(|p| p.to_str());
+        let (kind, path) = if kind == TabKind::Folder && virtual_location.is_some() {
+            (
+                if restored.is_some() {
+                    TabKind::Folder
+                } else {
+                    TabKind::Home
+                },
+                restored,
+            )
+        } else {
+            (kind, path)
+        };
         let view = fields
             .get("viewMode")
             .and_then(Value::as_i64)
@@ -117,6 +134,32 @@ pub struct Session {
     pub active: usize,
 }
 
+#[cfg(test)]
+mod virtual_restore_tests {
+    use super::*;
+    #[test]
+    fn restore_is_lexical_for_active_and_background_tabs() {
+        for (input, expected) in [
+            (r"archive://D:\folder\a.zip/sub", Some(r"D:\folder")),
+            ("ftps://user@host/a", None),
+            (r"\\server", None),
+            (r"\\wsl$", None),
+            ("devfake://ro", None),
+        ] {
+            let tab =
+                TabRecord::parse(&json!({"kind":"folder","path":input,"viewMode":2})).unwrap();
+            assert_eq!(tab.path.as_deref(), expected);
+            assert_eq!(
+                tab.kind,
+                if expected.is_some() {
+                    TabKind::Folder
+                } else {
+                    TabKind::Home
+                }
+            );
+        }
+    }
+}
 impl Session {
     pub(crate) fn parse(tabs: &Value, active: Option<&Value>) -> Result<Self, EmptyReason> {
         let tabs = tabs.as_array().ok_or(EmptyReason::Corrupt)?;
@@ -205,6 +248,14 @@ pub fn startup(settings: &Settings, cli: &Cli, dev_split_or_multi: bool) -> Star
                 .and_then(ViewMode::from_i64)
                 .filter(|m| m.is_folder_view())
                 .unwrap_or_else(|| ViewPrefs::load(settings).mode);
+            if let Some(l) = crate::location::VirtualLocation::parse(path) {
+                return l
+                    .restore_folder()
+                    .map_or(Startup::Home { behaviour: 2 }, |p| Startup::Path {
+                        path: p.to_owned(),
+                        view,
+                    });
+            }
             Startup::Path {
                 path: path.into(),
                 view,
@@ -212,7 +263,18 @@ pub fn startup(settings: &Settings, cli: &Cli, dev_split_or_multi: bool) -> Star
         }
         _ => match Session::read(settings) {
             Ok(session) => Startup::Restore(session),
-            Err(reason) => Startup::Fallback(reason),
+            Err(reason) => match settings
+                .string_value("lastFolder")
+                .and_then(crate::location::VirtualLocation::parse)
+            {
+                Some(l) => l
+                    .restore_folder()
+                    .map_or(Startup::Home { behaviour: 1 }, |p| Startup::Path {
+                        path: p.to_owned(),
+                        view: ViewPrefs::load(settings).mode,
+                    }),
+                None => Startup::Fallback(reason),
+            },
         },
     }
 }

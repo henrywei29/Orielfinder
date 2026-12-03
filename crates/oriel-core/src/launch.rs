@@ -154,7 +154,8 @@ pub fn target(
         if t.is_empty() || is_package_path(t) {
             continue;
         }
-        if is_recycle_bin(t)
+        if crate::location::VirtualLocation::parse(t).is_some()
+            || is_recycle_bin(t)
             || is_virtual_folder(t)
             || is_this_pc(t)
             || is_shell_prefix(t)
@@ -210,6 +211,13 @@ pub fn classify(
     match target {
         Target::None => Launch::None,
         Target::NewWindow => Launch::NewWindow,
+        Target::Select(p) | Target::Path(p)
+            if crate::location::VirtualLocation::parse(&p).is_some() =>
+        {
+            crate::location::VirtualLocation::parse(&p)
+                .and_then(|v| v.restore_folder().map(Path::to_owned))
+                .map_or(Launch::Home, Launch::Folder)
+        }
         Target::Select(p) => match probe(&p) {
             Probe::Missing => {
                 let parent = Path::new(&p).parent().map(Path::to_path_buf);

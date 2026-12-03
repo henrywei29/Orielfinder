@@ -45,6 +45,9 @@ impl Pane<'_> {
     /// F2 (`Command::Rename`): ≥ 2 selected items of the target → batch dialog in
     /// every view; otherwise the M3.6 inline editor (and its F2 selection cycle).
     pub(crate) fn rename_command(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.refuse_write(ctx, None) {
+            return;
+        }
         if self.s.rename.editor.is_none()
             && !self.s.menu.is_open()
             && self.s.navigation.loading.is_none()
@@ -58,6 +61,9 @@ impl Pane<'_> {
         self.begin_rename(ctx);
     }
     pub(crate) fn open_batch_rename(&mut self, ctx: &mut PaneContext<'_>, t: Target) {
+        if self.refuse_write(ctx, Some(&t.folder)) {
+            return;
+        }
         let Some(folder) = common_parent(&t) else {
             let text = self.s.model.strings.batch_mixed_parents();
             self.toast(ctx, text, toast::ToastKind::Info, None);

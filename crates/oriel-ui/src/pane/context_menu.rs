@@ -211,6 +211,15 @@ pub fn runs_as_admin(ext: &str) -> bool {
     matches!(ext, "exe" | "msi" | "bat" | "cmd")
 }
 
+pub fn provider_menu(labels: &dyn Labels, blank: bool) -> Vec<Node> {
+    if blank {
+        return vec![item(labels, Cmd::Refresh, None, Some(glyph::REFRESH))];
+    }
+    [Cmd::Open, Cmd::Copy, Cmd::CopyPath, Cmd::Properties]
+        .into_iter()
+        .map(|cmd| item(labels, cmd, None, None))
+        .collect()
+}
 impl ItemInfo {
     pub(crate) fn menu(&self, strings: &dyn Labels, pinned: Option<bool>) -> Vec<Node> {
         if self.dir {

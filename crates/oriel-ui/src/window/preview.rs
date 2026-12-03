@@ -434,7 +434,10 @@ impl Pane<'_> {
         } else {
             Some(&self.s.model)
         }
-        .filter(|_| self.s.navigation.loading.is_none());
+        .filter(|m| {
+            self.s.navigation.loading.is_none()
+                && oriel_core::location::VirtualLocation::from_path(&m.root).is_none()
+        });
         let row = model.and_then(|model| {
             model
                 .selection

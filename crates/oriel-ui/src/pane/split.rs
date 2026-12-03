@@ -86,7 +86,7 @@ impl Pane<'_> {
         if self.s.location != special::Location::Folder {
             return;
         }
-        let text = self.s.navigation.current.to_string_lossy().into_owned();
+        let text = super::navigation::display(&self.s.navigation.current);
         if text.is_empty() {
             return;
         }

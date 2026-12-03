@@ -46,7 +46,7 @@ impl Pane<'_> {
                 .and_then(|i| self.s.home_page.cards.get(i))
                 .map(|c| c.path.clone());
         }
-        match self.drop_spot(ctx, point) {
+        match self.browse_spot(ctx, point) {
             drag::Spot::Item {
                 path, is_dir: true, ..
             } => Some(path),

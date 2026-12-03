@@ -26,6 +26,13 @@ use std::{
 };
 
 pub fn column_paths(path: &Path) -> Vec<PathBuf> {
+    if let Some(l) = oriel_core::location::VirtualLocation::from_path(path) {
+        return l
+            .breadcrumbs()
+            .into_iter()
+            .map(|c| c.target.into())
+            .collect();
+    }
     let mut paths: Vec<_> = path.ancestors().take(8).map(Path::to_path_buf).collect();
     if let Some(root) = path.ancestors().last() {
         if paths.last().is_some_and(|last| last != root) {

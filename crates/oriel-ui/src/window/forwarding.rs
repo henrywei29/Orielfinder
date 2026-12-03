@@ -13,7 +13,13 @@ pub(super) fn apply_path(path: Vec<u16>, activate: bool) {
     if edit.is_some() {
         let path = String::from_utf16_lossy(&path);
         execute(Command::NavigatePath(path.clone()));
-        with_app(|a| record(&a.diag, "forwarded_path_applied", &[("path", &path)]));
+        with_app(|a| {
+            record(
+                &a.diag,
+                "forwarded_path_applied",
+                &[("path", if path.contains("://") { "<URI>" } else { &path })],
+            )
+        });
         if activate {
             let special = oriel_core::location::parse_address(&path).is_some();
             execute(if special {

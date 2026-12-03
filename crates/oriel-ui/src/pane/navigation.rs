@@ -19,7 +19,14 @@ fn fold(units: &[u16]) -> Vec<u16> {
     }
     out
 }
+pub(crate) fn display(path: &Path) -> String {
+    oriel_core::location::VirtualLocation::from_path(path)
+        .map_or_else(|| path.to_string_lossy().into_owned(), |l| l.display_text())
+}
 pub(crate) fn key(path: &Path) -> Vec<u16> {
+    if let Some(l) = oriel_core::location::VirtualLocation::from_path(path) {
+        return l.identity().encode_utf16().collect();
+    }
     let mut units: Vec<_> = path
         .as_os_str()
         .encode_wide()
@@ -147,7 +154,7 @@ impl Navigation {
         child: Option<Vec<u16>>,
     ) -> bool {
         if kind != NavigationKind::Refresh
-            && (key(&path) == key(&self.current)
+            && ((self.loading.is_none() && key(&path) == key(&self.current))
                 || self
                     .loading
                     .as_ref()
@@ -177,6 +184,16 @@ impl Navigation {
         self.loading = Some(path);
         self.pending = Some(Pending { kind, index, child });
         true
+    }
+    pub(crate) fn resolve_address(&mut self, path: &Path) {
+        if let Some(source) = self.loading.as_deref().filter(|s| {
+            s.as_os_str().as_encoded_bytes().starts_with(br"\\") && s.parent() == Some(path)
+        }) {
+            if let Some(pending) = &mut self.pending {
+                pending.child = source.file_name().map(|n| n.encode_wide().collect());
+            }
+        }
+        self.loading = Some(path.to_owned());
     }
     pub fn finish(&mut self, path: PathBuf) -> Option<Vec<u16>> {
         self.commit(path).and_then(|c| c.child)
@@ -238,6 +255,12 @@ impl Navigation {
             .is_some()
         {
             return None;
+        }
+        if let Some(l) = oriel_core::location::VirtualLocation::from_path(&self.current) {
+            return Some((
+                l.parent()?.into(),
+                l.breadcrumbs().last()?.label.encode_utf16().collect(),
+            ));
         }
         let parent = oriel_fs::parent(&self.current)?;
         Some((parent, self.current.file_name()?.encode_wide().collect()))

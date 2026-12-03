@@ -428,6 +428,9 @@ struct RecentFolders {
 
 impl RecentFolders {
     fn valid(path: &str) -> bool {
+        if crate::location::VirtualLocation::parse(path).is_some() {
+            return false;
+        }
         let path = Path::new(path);
         path.as_os_str().len() > 3
             && path.is_absolute()

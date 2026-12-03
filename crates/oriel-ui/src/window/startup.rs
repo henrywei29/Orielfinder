@@ -268,6 +268,12 @@ fn start_load(path: Option<PathBuf>) -> io::Result<browse::StartupLoad> {
         }
     })?;
     let generation = match &path {
+        Some(path)
+            if path.as_os_str().as_encoded_bytes().starts_with(br"\\")
+                || oriel_core::location::VirtualLocation::from_path(path).is_some() =>
+        {
+            0
+        }
         Some(path) => {
             loader
                 .request(

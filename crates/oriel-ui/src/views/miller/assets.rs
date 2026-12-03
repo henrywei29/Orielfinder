@@ -70,7 +70,10 @@ impl Miller {
             }
             let id = if c.model.is_some() { c.generation } else { 0 };
             let model = c.model.as_mut().unwrap_or(current);
-            let Some(listing) = model.listing.as_ref() else {
+            if oriel_core::location::VirtualLocation::from_path(&c.path).is_some() {
+                continue;
+            }
+            let Some(listing) = &model.listing else {
                 continue;
             };
             let visible = c.y.position;
@@ -174,7 +177,10 @@ impl Miller {
         for c in &mut self.columns {
             let id = if c.model.is_some() { c.generation } else { 0 };
             let model = c.model.as_mut().unwrap_or(current);
-            let Some(listing) = model.listing.as_ref() else {
+            if oriel_core::location::VirtualLocation::from_path(&c.path).is_some() {
+                continue;
+            }
+            let Some(listing) = &model.listing else {
                 continue;
             };
             let range = if c.bounds[2] > left && c.bounds[0] < right {

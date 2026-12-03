@@ -199,11 +199,12 @@ impl AddressBar {
             )
         };
         if multi && (path_changed || self.rect != r) {
-            use std::os::windows::ffi::OsStrExt;
             let label = if let Some(mode) = location.mode() {
                 strings.view_name(mode).encode_utf16().collect::<Vec<_>>()
             } else {
-                path.as_os_str().encode_wide().collect::<Vec<_>>()
+                super::navigation::display(path)
+                    .encode_utf16()
+                    .collect::<Vec<_>>()
             };
             self.path_text = Some(engine.layout_sized(
                 &label,

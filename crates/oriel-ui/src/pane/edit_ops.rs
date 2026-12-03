@@ -259,6 +259,27 @@ impl Pane<'_> {
             .flatten()
     }
 
+    pub(super) fn refuse_write(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        target: Option<&Path>,
+    ) -> bool {
+        let path = target.unwrap_or_else(|| {
+            self.target_miller_column()
+                .and_then(|(_, p)| p)
+                .unwrap_or(&self.s.navigation.current)
+        });
+        if let Err(reason) = oriel_fs::route::write_gate(path) {
+            self.toast(
+                ctx,
+                self.s.model.strings.write_refusal(reason),
+                toast::ToastKind::Error,
+                None,
+            );
+            return true;
+        }
+        false
+    }
     fn target_miller_column(&self) -> Option<(usize, Option<&Path>)> {
         self.in_miller().then(|| {
             let i = self.s.views.miller.active_index();
@@ -276,6 +297,7 @@ impl Pane<'_> {
         }
         let model = self.interaction_model();
         target_column(self.s.views.mode, self.target_miller_column(), model)?;
+        oriel_fs::route::write_gate(&model.root).ok()?;
         Some(model.root.clone())
     }
 
@@ -336,6 +358,16 @@ impl Pane<'_> {
         self.s.model.strings
     }
     pub(crate) fn clip_copy(&mut self, ctx: &mut PaneContext<'_>, cut: bool) {
+        if cut && self.refuse_write(ctx, None) {
+            return;
+        }
+        if !cut
+            && oriel_core::location::VirtualLocation::from_path(&self.interaction_model().root)
+                .is_some()
+        {
+            self.copy_as_path(ctx);
+            return;
+        }
         let Some(t) = self.file_target(ctx) else {
             return;
         };
@@ -364,6 +396,9 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     pub(crate) fn clip_paste(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.refuse_write(ctx, None) {
+            return;
+        }
         if self.category().is_some() {
             return;
         }
@@ -517,7 +552,7 @@ impl Pane<'_> {
         let text = t
             .items
             .iter()
-            .map(|i| format!("\"{}\"", i.path.display()))
+            .map(|i| format!("\"{}\"", super::navigation::display(&i.path)))
             .collect::<Vec<_>>()
             .join("\r\n");
         let strings = self.edit_strings();
@@ -545,6 +580,9 @@ impl Pane<'_> {
     }
     /// Ctrl+Shift+V: shortcuts in the focused folder (never into a selected subfolder).
     pub(crate) fn paste_shortcut(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.refuse_write(ctx, None) {
+            return;
+        }
         if self.category().is_some() {
             return;
         }
@@ -575,6 +613,9 @@ impl Pane<'_> {
         );
     }
     pub(crate) fn duplicate(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.refuse_write(ctx, None) {
+            return;
+        }
         if self.category().is_some() {
             return;
         }
@@ -596,6 +637,9 @@ impl Pane<'_> {
     /// Ctrl+Shift+N: `新建文件夹` (or `(1)`…) in the target column / folder, then the
     /// F2 editor on it once it is listed.
     pub(crate) fn new_folder(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.refuse_write(ctx, None) {
+            return;
+        }
         if self.category().is_some() {
             return;
         }
@@ -605,6 +649,9 @@ impl Pane<'_> {
         self.new_folder_at(ctx, t.folder);
     }
     pub(super) fn new_folder_at(&mut self, ctx: &mut PaneContext<'_>, parent: PathBuf) {
+        if self.refuse_write(ctx, Some(&parent)) {
+            return;
+        }
         let base_name = self.edit_strings().new_folder_name().to_string();
         let generation = self.interaction_model().listing_generation;
         if let Some(job) = self.start_job(
@@ -632,6 +679,9 @@ impl Pane<'_> {
     /// Delete / Shift+Delete: nothing without a selection (fixes #11); asks per
     /// `ConfirmDelete` (Delete) or always (Shift+Delete).
     pub(crate) fn delete_selection(&mut self, ctx: &mut PaneContext<'_>, permanent: bool) {
+        if self.refuse_write(ctx, None) {
+            return;
+        }
         let Some(t) = self.file_target(ctx) else {
             return;
         };
@@ -863,6 +913,14 @@ impl Pane<'_> {
         let Some(t) = self.file_target(ctx) else {
             return;
         };
+        if oriel_core::location::VirtualLocation::from_path(&t.folder).is_some() {
+            let text = t.items.first().map_or_else(
+                || super::navigation::display(&t.folder),
+                |i| super::navigation::display(&i.path),
+            );
+            self.toast(ctx, text, toast::ToastKind::Info, None);
+            return;
+        }
         let paths = if t.items.is_empty() {
             vec![t.folder]
         } else {

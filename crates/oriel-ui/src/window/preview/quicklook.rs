@@ -79,6 +79,9 @@ impl<'a> SelectionSource<'a> {
 
     fn snapshot(&self) -> Option<Selected> {
         let model = self.model;
+        if oriel_core::location::VirtualLocation::from_path(&model.root).is_some() {
+            return None;
+        }
         Some(Selected {
             stamp: self.stamp(),
             siblings: Siblings::new(model.position(self.row)?, model.indices.len())?,

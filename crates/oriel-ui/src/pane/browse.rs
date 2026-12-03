@@ -130,6 +130,14 @@ impl Pane<'_> {
         }
         let results: Vec<_> = self.s.load.drain().collect();
         for result in results {
+            // Only the current generation reaches drain(). ZIP address probing can
+            // resolve a different identity than the address originally submitted.
+            if self.s.address.pending_path.is_some()
+                && self.s.address.pending_path == self.s.navigation.loading
+            {
+                self.s.navigation.resolve_address(&result.path);
+                self.s.address.pending_path = Some(result.path.clone());
+            }
             match result.listing {
                 Ok(listing) => {
                     self.accept_listing(ctx, result.path, listing, result.from_cache);
@@ -196,7 +204,8 @@ impl Pane<'_> {
         // Planning and drawing must see the same current grid and clamped scroll
         // offset, including diff-sync after a directory shrinks substantially.
         self.s.views.active_mut().refresh(&self.s.model);
-        self.s.model.tags_enabled = ctx.settings.folder_tags_enabled();
+        self.s.model.tags_enabled = ctx.settings.folder_tags_enabled()
+            && oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_none();
         if ctx.first_frame
             && self.s.model.tags_enabled
             && self.s.views.mode == oriel_core::view_mode::ViewMode::Details

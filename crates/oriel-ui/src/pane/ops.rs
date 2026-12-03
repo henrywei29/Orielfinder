@@ -351,6 +351,20 @@ impl Pane<'_> {
         purpose: Purpose,
     ) -> Option<JobId> {
         let strings = self.ops_strings();
+        if let Some(reason) = spec
+            .destination()
+            .into_iter()
+            .chain(spec.sources())
+            .find_map(|path| oriel_fs::route::write_gate(&path).err())
+        {
+            self.toast(
+                ctx,
+                self.s.model.strings.write_refusal(reason),
+                ToastKind::Error,
+                None,
+            );
+            return None;
+        }
         let base = describe(&spec, strings);
         let description = match &purpose {
             Purpose::Run => base.clone(),
@@ -1109,6 +1123,10 @@ impl Pane<'_> {
         if self.w.bench.is_some() {
             platform::set_timer(ctx.hwnd, TIMER_TEST_OPS, 1500);
         }
+        if let Some(spec) = step.strip_prefix("vfs:") {
+            self.test_vfs(ctx, spec);
+            return;
+        }
         record(ctx.diag, "test_ops_step", &[("step", &step)]);
         let safe = |p: &str| {
             let p = p.trim();
@@ -1229,6 +1247,25 @@ impl Pane<'_> {
                     "copy" => Some(crate::command::Command::Copy),
                     "cut" => Some(crate::command::Command::Cut),
                     "paste" => Some(crate::command::Command::Paste),
+                    "pasteshortcut" => Some(crate::command::Command::PasteShortcut),
+                    "newfile" | "batchrename" => {
+                        if let Some(t) = self
+                            .toolbar_target()
+                            .filter(|t| oriel_fs::route::write_gate(&t.folder).is_err())
+                        {
+                            if rest == "newfile" {
+                                self.new_shell_file(ctx, &t.folder, 0)
+                            } else {
+                                self.open_batch_rename(ctx, t)
+                            }
+                        }
+                        None
+                    }
+                    // The compression backend arrives in M8.4. Exercise its admission policy only.
+                    "compress" => {
+                        self.refuse_write(ctx, None);
+                        None
+                    }
                     "rename" => Some(crate::command::Command::Rename),
                     "escape" => {
                         self.clear_cut(ctx);

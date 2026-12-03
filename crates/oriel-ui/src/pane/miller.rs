@@ -98,7 +98,11 @@ impl Pane<'_> {
         let id = *model.selection.selected.iter().next()?;
         let entry = model.entry(id)?;
         let parent = view.path(view.active_index())?.to_path_buf();
-        let path = parent.join(OsString::from_wide(entry.name()));
+        let path = if let Some(l) = oriel_core::location::VirtualLocation::from_path(&parent) {
+            l.child_path(&entry.name_string())?
+        } else {
+            parent.join(OsString::from_wide(entry.name()))
+        };
         Some((parent, path, entry.is_dir()))
     }
 
@@ -169,6 +173,7 @@ impl Pane<'_> {
         let Some(first_gone) = (1..paths.len()).find(|&i| {
             touched.iter().any(|t| key(t) == key(&paths[i - 1]))
                 && !paths[i].as_os_str().to_string_lossy().starts_with(r"\\")
+                && oriel_core::location::VirtualLocation::from_path(&paths[i]).is_none()
                 && !paths[i].is_dir()
         }) else {
             return false;
@@ -281,7 +286,14 @@ impl Pane<'_> {
         let Some(parent) = view.path(view.active_index()) else {
             return;
         };
-        let path = parent.join(OsString::from_wide(entry.name()));
+        let path = if let Some(l) = oriel_core::location::VirtualLocation::from_path(parent) {
+            let Some(p) = l.child_path(&entry.name_string()) else {
+                return;
+            };
+            p
+        } else {
+            parent.join(OsString::from_wide(entry.name()))
+        };
         if entry.is_dir() {
             if let Some(index) = view.adjacent_child(&path) {
                 self.cancel_miller_open(ctx);

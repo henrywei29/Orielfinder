@@ -273,6 +273,9 @@ impl Pane<'_> {
                 None,
             ),
             BarHit::NewDropdown if self.category().is_none() => {
+                if self.refuse_write(ctx, None) {
+                    return None;
+                }
                 let folder = self.toolbar_target()?.folder;
                 if self.w.menus.entries.is_none() {
                     self.w
@@ -404,7 +407,9 @@ impl Pane<'_> {
                 let Some(origin) = self.folder_origin(ctx, Some((x, y))) else {
                     return RightUp::Handled;
                 };
-                if shift {
+                if shift
+                    && !matches!(&origin,Origin::Folder{folder,..} if oriel_core::location::VirtualLocation::from_path(folder).is_some())
+                {
                     // Shift+right-click: the native Shell menu directly, extended verbs.
                     self.open_shell_menu(ctx, &origin, at, true);
                     return RightUp::Handled;
@@ -577,6 +582,27 @@ impl Pane<'_> {
             return None;
         };
         let strings = self.s.model.strings;
+        if matches!(&origin,Origin::Folder{folder,..} if oriel_fs::route::write_gate(folder).is_err())
+        {
+            let nodes = cm::provider_menu(strings, *blank);
+            #[cfg(not(feature = "release"))]
+            if self.w.test_hook.is_some() {
+                let items = nodes
+                    .iter()
+                    .filter_map(|n| match n {
+                        Node::Item { cmd, .. } => Some(format!("{cmd:?}")),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                record(
+                    ctx.diag,
+                    "vfs_menu",
+                    &[("items", &items), ("blank", &blank.to_string())],
+                );
+            }
+            return Some(self.popup(nodes, at, origin, "provider", keyboard));
+        }
         let writable = self.category().is_none();
         let paste = writable && self.clipboard_has_files();
         let mut probe = None;
@@ -867,7 +893,7 @@ impl Pane<'_> {
         }
         let text = paths
             .iter()
-            .map(|p| p.display().to_string())
+            .map(|p| super::navigation::display(p))
             .collect::<Vec<_>>()
             .join("\r\n");
         let strings = self.s.model.strings;
@@ -893,6 +919,9 @@ impl Pane<'_> {
         }
     }
     fn open_terminal(&mut self, ctx: &mut PaneContext<'_>, folder: &Path) {
+        if oriel_core::location::VirtualLocation::from_path(folder).is_some() {
+            return;
+        }
         let kind = Terminal::from_setting(ctx.settings.string_value("DefaultTerminal"));
         let (file, params) = kind.command(folder);
         record(ctx.diag, "open_terminal", &[("program", &file)]);
@@ -979,6 +1008,13 @@ impl Pane<'_> {
         else {
             return;
         };
+        if matches!(
+            cmd,
+            Cmd::Cut | Cmd::Paste | Cmd::NewFolder | Cmd::NewFile(_) | Cmd::Delete | Cmd::Rename
+        ) && self.refuse_write(ctx, Some(folder))
+        {
+            return;
+        }
         // Edit commands re-capture the target: it is still the focused column /
         // folder and the selection set when the menu opened.
         ctx.ui.input.focus(
@@ -1140,7 +1176,15 @@ impl Pane<'_> {
     }
     /// 新建 ▸ ShellNew entry: `{显示名} (2){ext}` naming, undoable job, then select +
     /// rename like a new folder. Command-type entries run and select nothing.
-    fn new_shell_file(&mut self, ctx: &mut PaneContext<'_>, folder: &Path, index: usize) {
+    pub(super) fn new_shell_file(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        folder: &Path,
+        index: usize,
+    ) {
+        if self.refuse_write(ctx, Some(folder)) {
+            return;
+        }
         let Some(entry) = self
             .w
             .menus
@@ -1197,6 +1241,9 @@ impl Pane<'_> {
         else {
             return;
         };
+        if oriel_core::location::VirtualLocation::from_path(folder).is_some() {
+            return;
+        }
         let target = if *blank {
             ShellTarget::Background(folder.clone())
         } else {
@@ -1410,6 +1457,9 @@ impl Pane<'_> {
             return;
         }
         let m = &self.s.model;
+        if oriel_core::location::VirtualLocation::from_path(&m.root).is_some() {
+            return;
+        }
         let mut folder = None;
         let mut file = None;
         for &id in &m.indices {

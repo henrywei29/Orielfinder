@@ -84,7 +84,12 @@ impl Cli {
     /// Parse arguments after the executable name (one token per argument; the
     /// real filesystem is probed, `shell:` names are delegated).
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
-        Self::parse_tokens(args.into_iter().collect(), None, &mut probe_fs, &|_| None)
+        Self::parse_tokens(
+            args.into_iter().collect(),
+            None,
+            &mut startup_probe,
+            &|_| None,
+        )
     }
     /// Parse the raw process command line (`GetCommandLineW`): the 01 tokenizer
     /// (quotes without escapes, so `"C:\"` survives), argv0 always skipped.
@@ -97,7 +102,7 @@ impl Cli {
             .skip(1)
             .map(|t| OsString::from(t.text))
             .collect();
-        Self::parse_tokens(tokens, Some(raw), &mut probe_fs, shell)
+        Self::parse_tokens(tokens, Some(raw), &mut startup_probe, shell)
     }
     /// Shared parser; `raw` enables the whole-tail fallback (01 rule 5).
     pub fn parse_tokens(
@@ -445,6 +450,16 @@ impl Cli {
             Launch::Home => cli.start_location = Some(crate::location::SpecialLocation::Home),
             Launch::None | Launch::NewWindow | Launch::ThisPc | Launch::Delegate(_) => {}
         }
+        if let Some(l) = cli
+            .folder
+            .as_deref()
+            .and_then(crate::location::VirtualLocation::from_path)
+        {
+            cli.folder = l.restore_folder().map(Path::to_owned);
+            if cli.folder.is_none() {
+                cli.start_location = Some(crate::location::SpecialLocation::Home);
+            }
+        }
         if !cli.scroll_bench {
             cli.launch = launch;
         }
@@ -508,6 +523,14 @@ impl Cli {
     }
 }
 /// The real filesystem probe (a network path may take a while; 01 accepts that).
+/// The first pane resolves UNC file/directory metadata after presentation.
+fn startup_probe(path: &str) -> crate::launch::Probe {
+    if path.starts_with(r"\\") {
+        crate::launch::Probe::Dir
+    } else {
+        probe_fs(path)
+    }
+}
 pub fn probe_fs(path: &str) -> crate::launch::Probe {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => crate::launch::Probe::Dir,

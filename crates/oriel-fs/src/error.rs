@@ -9,6 +9,7 @@ pub enum ErrorKind {
     NetworkPathNotFound,
     NetworkDisconnected,
     LoadFailed,
+    ProviderUnavailable,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -470,7 +470,7 @@ impl FolderModel {
         true
     }
     pub fn tree_enabled(&self) -> bool {
-        self.tree_enabled
+        self.tree_enabled && oriel_core::location::VirtualLocation::from_path(&self.root).is_none()
     }
     /// Full path of a row (top level or nested).
     /// Drawing opacity: hidden 0.5 × cut 0.5 (06 §剪贴板 内部状态).
@@ -488,6 +488,9 @@ impl FolderModel {
             return Some(parent.join(os_name(entry.name())));
         }
         let entry = self.listing.as_ref()?.entries.get(id as usize)?;
+        if let Some(l) = oriel_core::location::VirtualLocation::from_path(&self.root) {
+            return l.child_path(&entry.name_string());
+        }
         Some(self.root.join(os_name(entry.name())))
     }
     pub fn is_expanded(&self, id: u32) -> bool {
@@ -498,7 +501,7 @@ impl FolderModel {
     /// Expand button (03 §9): returns the folder whose children must be loaded.
     /// Collapsing (or expanding, which shows the expanded state at once) re-projects.
     pub fn toggle_expanded(&mut self, id: u32) -> Option<std::path::PathBuf> {
-        if !self.tree_enabled || !self.entry(id).is_some_and(Entry::is_dir) {
+        if !self.tree_enabled() || !self.entry(id).is_some_and(Entry::is_dir) {
             return None;
         }
         let path = self.path_of(id)?;
@@ -765,6 +768,7 @@ impl FolderModel {
         self.selection = Selection::default();
         self.double_click = DoubleClick::default();
         self.typeahead.clear();
+        self.panel.set_detail(Some(&message));
         self.message = message;
         self.load_error = true;
         self.listing_generation += 1;

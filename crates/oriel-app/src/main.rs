@@ -240,7 +240,7 @@ fn run() -> io::Result<ExitCode> {
         .and_then(|p| resolve(&p).ok());
     let mut session = None;
     let mut restore_folder = false;
-    let mut special_start = false;
+    let mut special_start = cli.start_location.is_some();
     let mut fallback = None;
     let resolution = match decision {
         Startup::Restore(saved) => {
@@ -375,7 +375,10 @@ fn run() -> io::Result<ExitCode> {
             callback_wake.post();
         }
     })?;
-    let generation = if initial_error.is_none() && !special_start {
+    let generation = if initial_error.is_none()
+        && !special_start
+        && !path.as_os_str().as_encoded_bytes().starts_with(br"\\")
+    {
         // Retain hidden entries for in-memory filtering in Round 3; no UI I/O.
         match loader.request(
             path.clone(),

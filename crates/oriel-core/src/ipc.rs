@@ -159,6 +159,22 @@ pub fn normalize(path: &str) -> &str {
 #[cfg(test)]
 mod request_tests {
     use super::*;
+    #[test]
+    fn virtual_folders_are_empty() {
+        for path in [
+            r"archive://D:\a.zip/sub",
+            "ftp://host:21/",
+            "ftps://host:21/",
+            "sftp://user@host:22/x",
+            r"\\server",
+            r"\\server\",
+            r"\\wsl$",
+            r"\\wsl.localhost",
+            "devfake://slow",
+        ] {
+            assert_eq!(normalize(path), "");
+        }
+    }
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
     }

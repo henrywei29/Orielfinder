@@ -12,6 +12,7 @@ use oriel_render::{DisplayList, DrawCmd, Frame, TextEngine, TextLayout, TextStyl
 #[derive(Default)]
 pub struct Panel {
     pub error: Option<ErrorKind>,
+    detail: Option<String>,
     pub loading: bool,
     pub phase: f32,
     pub filter_empty: bool,
@@ -24,6 +25,12 @@ pub struct Panel {
     pub pressed: bool,
 }
 impl Panel {
+    pub(crate) fn set_detail(&mut self, detail: Option<&str>) {
+        if self.detail.as_deref() != detail {
+            self.detail = detail.map(str::to_owned);
+            self.shown = None;
+        }
+    }
     pub fn empty_message(&self, strings: &Strings) -> &'static str {
         if self.filter_empty {
             strings.filter_empty
@@ -56,7 +63,11 @@ impl Panel {
             Page::Rows => None,
             Page::Empty => Some(self.empty_message(strings)),
             Page::Loading => Some(strings.loading),
-            Page::Error(kind) => Some(strings.folder_error(kind)),
+            Page::Error(kind) => Some(
+                self.detail
+                    .as_deref()
+                    .unwrap_or_else(|| strings.folder_error(kind)),
+            ),
         };
         if let Some(text) = text {
             self.text = Some(engine.layout(

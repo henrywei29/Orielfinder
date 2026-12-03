@@ -182,14 +182,15 @@ impl PaneState {
         if let Some(address) = self.location.address() {
             return address.encode_utf16().chain(Some(0)).collect();
         }
-        self.navigation
+        let path = self
+            .navigation
             .loading
             .as_ref()
-            .unwrap_or(&self.navigation.current)
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect()
+            .unwrap_or(&self.navigation.current);
+        if let Some(l) = oriel_core::location::VirtualLocation::from_path(path) {
+            return l.display_text().encode_utf16().chain(Some(0)).collect();
+        }
+        path.as_os_str().encode_wide().chain(Some(0)).collect()
     }
 
     /// `view_override`: a `--view` mode for this pane (the cold-start pane only).

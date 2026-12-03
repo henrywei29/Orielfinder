@@ -318,6 +318,10 @@ impl Pane<'_> {
             return;
         }
         self.w.shell.disk_generation += 1;
+        if oriel_core::location::VirtualLocation::from_path(&path).is_some() {
+            self.w.shell.disk = None;
+            return;
+        }
         let generation = self.w.shell.disk_generation;
         let sender = self.w.shell.disk_sender.clone();
         let poster = self.w.shell.poster.clone();
@@ -340,6 +344,18 @@ impl Pane<'_> {
         let Some(service) = &self.w.shell.service else {
             return;
         };
+        if oriel_core::location::VirtualLocation::from_path(&path).is_some() {
+            self.toast(
+                ctx,
+                self.s
+                    .model
+                    .strings
+                    .write_refusal(oriel_fs::route::WriteRefusal::Unsupported),
+                toast::ToastKind::Info,
+                None,
+            );
+            return;
+        }
         self.record_search_pick(&path);
         self.w.shell.next_open += 1;
         let key = self.w.shell.next_open;
@@ -430,6 +446,9 @@ impl Pane<'_> {
         let Some(listing) = self.s.model.listing.clone() else {
             return;
         };
+        if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
+            return;
+        }
         // Type names for the listing and the loaded inline-tree folders.
         let listing_id = (
             Arc::as_ptr(&listing) as usize,
