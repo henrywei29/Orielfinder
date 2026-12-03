@@ -117,7 +117,7 @@ impl Ops {
             client: [0.0; 4],
         }
     }
-    fn manager(&mut self) -> &mut JobManager {
+    pub(super) fn manager(&mut self) -> &mut JobManager {
         let (window, posted) = (self.window.clone(), self.posted.clone());
         self.manager.get_or_insert_with(|| {
             JobManager::new(Arc::new(ShellBackend), move || {
@@ -147,6 +147,32 @@ impl Ops {
 /// `ShellOps` on top of `oriel_shell::fileops` (plain data in, plain data out).
 struct ShellBackend;
 impl ShellOps for ShellBackend {
+    fn copy_sources(
+        &self,
+        paths: Vec<PathBuf>,
+        control: &oriel_ops::jobs::Control,
+    ) -> Result<Vec<PathBuf>, oriel_ops::jobs::OpError> {
+        use oriel_fs::archive::staging;
+        if !staging::contains_archive(&paths) {
+            return Ok(paths);
+        }
+        let staged =
+            staging::materialize_entries(&paths, || !control.checkpoint()).map_err(|e| {
+                oriel_ops::jobs::OpError::new(
+                    if control.cancelled() { 1235 } else { 1 },
+                    "",
+                    format!("{e:?}"),
+                )
+            })?;
+        if staged.is_empty() {
+            return Err(oriel_ops::jobs::OpError::new(
+                2,
+                "",
+                "Archive entries unavailable",
+            ));
+        }
+        Ok(staged)
+    }
     fn delete(
         &self,
         paths: &[PathBuf],
@@ -351,10 +377,17 @@ impl Pane<'_> {
         purpose: Purpose,
     ) -> Option<JobId> {
         let strings = self.ops_strings();
+        let source_spec = match &spec {
+            JobSpec::Undo(record) | JobSpec::Redo(record) => record.spec.as_ref(),
+            other => other,
+        };
         if let Some(reason) = spec
             .destination()
             .into_iter()
-            .chain(spec.sources())
+            .chain(spec.sources().into_iter().filter(|p| {
+                !matches!(source_spec, JobSpec::Copy { .. })
+                    || oriel_core::location::archive_location(p).is_none()
+            }))
             .find_map(|path| oriel_fs::route::write_gate(&path).err())
         {
             self.toast(
@@ -462,6 +495,7 @@ impl Pane<'_> {
         };
         for event in events {
             match event {
+                Event::ClipboardStaged { job } => self.schedule_removal(job, 0, 0.0),
                 Event::Planned { .. } | Event::Progress { .. } => {}
                 Event::Conflict {
                     job,
@@ -1122,6 +1156,23 @@ impl Pane<'_> {
         };
         if self.w.bench.is_some() {
             platform::set_timer(ctx.hwnd, TIMER_TEST_OPS, 1500);
+        }
+        if step == "zip:props" {
+            if let Some(loc) = self.toolbar_target().and_then(|t| {
+                t.items
+                    .first()
+                    .and_then(|i| oriel_core::location::archive_location(&i.path))
+            }) {
+                let root = Path::new(r"D:\codex").canonicalize().ok();
+                if root.is_some_and(|r| {
+                    Path::new(loc.uri_prefix())
+                        .canonicalize()
+                        .is_ok_and(|p| p.starts_with(r))
+                }) {
+                    self.read_archive_properties(ctx, loc, false);
+                }
+            }
+            return;
         }
         if step == "zip:state" || step == "zip:cache" {
             let (archives, entries) = oriel_fs::archive::cache_stats();

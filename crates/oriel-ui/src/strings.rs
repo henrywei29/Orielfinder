@@ -408,12 +408,52 @@ impl Strings {
             (false, Unsupported) => "This operation is not supported yet",
         }
     }
-    pub fn archive_next_step(&self) -> &'static str {
+    pub fn archive_staging(&self) -> &'static str {
         if self.zh {
-            "下一步实现"
+            "正在提取归档条目…"
         } else {
-            "Implemented in next step"
+            "Extracting archive entries…"
         }
+    }
+    pub fn archive_entry_error(&self, e: oriel_fs::archive::staging::Error) -> &'static str {
+        use oriel_fs::archive::staging::Error::*;
+        match e {
+            ArchiveCorrupt => self.preview_archive_error(),
+            ArchiveEncrypted => self.preview_archive_encrypted(),
+            NotFound => {
+                if self.zh {
+                    "找不到归档条目"
+                } else {
+                    "Archive entry not found"
+                }
+            }
+            _ => self.preview_archive_io_error(),
+        }
+    }
+    pub fn archive_properties(
+        &self,
+        p: &oriel_fs::archive::staging::EntryProperties,
+    ) -> (String, String) {
+        let [title, name, size, compressed, modified, path] = if self.zh {
+            [
+                "归档条目属性",
+                "名称",
+                "大小（字节）",
+                "压缩大小（字节）",
+                "修改时间",
+                "路径",
+            ]
+        } else {
+            [
+                "Archive entry properties",
+                "Name",
+                "Size (bytes)",
+                "Compressed size (bytes)",
+                "Modified",
+                "Path",
+            ]
+        };
+        (title.into(),format!("{name}: {}\n{size}: {}\n{compressed}: {}\n{modified}: {}\nCRC32: {:08X}\n{path}: {}",p.name,p.size,p.compressed,crate::window::preview::date(p.modified),p.crc,p.display_path))
     }
     pub fn network_path(&self, path: &std::path::Path) -> String {
         if self.zh {

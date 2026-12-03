@@ -222,6 +222,19 @@ impl App {
             ("name", name),
             ("title", title),
             (
+                "display_path",
+                crate::pane::navigation::display(&window.selection.target.path),
+            ),
+            (
+                "render_path",
+                window
+                    .state
+                    .result
+                    .as_ref()
+                    .map(|r| r.path.display().to_string())
+                    .unwrap_or_default(),
+            ),
+            (
                 "mode",
                 if window.info_mode() {
                     "info"

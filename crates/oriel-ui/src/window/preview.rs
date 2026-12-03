@@ -32,7 +32,7 @@ use payload::{HashState, Payload, Update};
 #[cfg(not(feature = "release"))]
 mod test_hook;
 mod worker;
-pub(crate) use worker::Worker;
+pub(crate) use worker::{date, Worker};
 pub(super) const WM_PREVIEW_READY: u32 = WM_APP + 61;
 pub(crate) const WM_PREVIEW_MEDIA: u32 = WM_APP + 62;
 pub(super) const TIMER_PREVIEW: usize = 30;
@@ -512,7 +512,8 @@ impl Pane<'_> {
             Some(&self.s.model)
         }
         .filter(|m| {
-            oriel_core::location::VirtualLocation::from_path(&m.root).is_none()
+            oriel_core::location::VirtualLocation::from_path(&m.root)
+                .is_none_or(|l| l.kind() == oriel_core::location::LocationKind::Archive)
                 && self.s.navigation.loading.as_ref().is_none_or(|loading| {
                     ctx.first_frame
                         && matches!(surface, Surface::Miller)
@@ -567,17 +568,18 @@ impl Pane<'_> {
                 };
                 state.target = path.map(|path| worker::Target {
                     path,
+                    entry_meta: row.and_then(|id| m.entry(id)).map(|e| (e.size, e.modified)),
                     folder: selection != Selection::File,
                     show_hidden: m.show_hidden,
                 });
                 if pdf::loading(state.target.as_ref()) {
                     state.layouts = None;
                 }
-                if state
-                    .target
-                    .as_ref()
-                    .is_some_and(|target| !target.folder && office::format(&target.path).is_some())
-                {
+                if state.target.as_ref().is_some_and(|target| {
+                    oriel_core::location::archive_location(&target.path).is_none()
+                        && !target.folder
+                        && office::format(&target.path).is_some()
+                }) {
                     state.office = Some(office::Status::pending());
                     #[cfg(not(feature = "release"))]
                     {

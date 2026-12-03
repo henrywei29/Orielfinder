@@ -1750,6 +1750,7 @@ mod panel_tests {
                 pane: PaneId(1),
                 generation: 1,
                 target: worker::Target {
+                    entry_meta: None,
                     path: PathBuf::new(),
                     folder: false,
                     show_hidden: false,

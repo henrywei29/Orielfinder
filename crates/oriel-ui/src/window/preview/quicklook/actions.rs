@@ -72,6 +72,9 @@ pub(super) struct Saving {
 impl Window {
     /// The item's file for rotation (the `.lnk` target when the item is a shortcut).
     fn image_path(&self) -> Option<&Path> {
+        if oriel_core::location::archive_location(&self.selection.target.path).is_some() {
+            return None;
+        }
         let result = self.state.result.as_ref()?;
         matches!(result.payload, Payload::Image(_)).then_some(result.path.as_path())
     }
@@ -116,6 +119,9 @@ impl Window {
         actions.push(Act::Properties);
         if info && self.selection.target.folder {
             actions.extend([Act::NewTab, Act::Terminal]);
+        }
+        if oriel_core::location::archive_location(&self.selection.target.path).is_some() {
+            actions.retain(|a| !matches!(a, Act::OpenWith | Act::Terminal | Act::SaveRotation));
         }
         actions
     }
@@ -222,7 +228,7 @@ impl Window {
     }
 
     fn copy_path(&mut self) {
-        let path = self.selection.target.path.display().to_string();
+        let path = crate::pane::navigation::display(&self.selection.target.path);
         self.copy(&path, Toast::PathCopied);
     }
 
@@ -373,7 +379,9 @@ impl App {
         let Some(window) = self.win.quick_look.as_mut().filter(|w| !w.closing) else {
             return;
         };
-        if window.selection.target.folder {
+        if window.selection.target.folder
+            || oriel_core::location::archive_location(&window.selection.target.path).is_some()
+        {
             return; // folders are not deleted from Quick Look
         }
         window.hold_until = Some(Instant::now() + DELETE_HOLD);

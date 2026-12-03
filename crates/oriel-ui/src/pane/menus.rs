@@ -876,6 +876,10 @@ impl Pane<'_> {
                 self.run_shell(Action::OpenWith(path.to_path_buf()), ActionKind::Other)
             }
             QuickLookCommand::Properties => {
+                if let Some(loc) = oriel_core::location::archive_location(path) {
+                    self.archive_properties(ctx, loc);
+                    return;
+                }
                 if let Err(e) =
                     oriel_shell::fileops::properties(ctx.hwnd.0 as isize, &[path.to_path_buf()])
                 {
@@ -893,7 +897,10 @@ impl Pane<'_> {
         }
         let text = paths
             .iter()
-            .map(|p| super::navigation::display(p))
+            .map(|p| {
+                oriel_core::location::VirtualLocation::from_path(p)
+                    .map_or_else(|| p.to_string_lossy().into_owned(), |l| l.copy_text())
+            })
             .collect::<Vec<_>>()
             .join("\r\n");
         let strings = self.s.model.strings;

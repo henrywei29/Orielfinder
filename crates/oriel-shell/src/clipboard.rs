@@ -35,6 +35,9 @@ use windows::{
     },
 };
 
+#[path = "clipboard_archive.rs"]
+pub(crate) mod archive;
+
 pub const DROPEFFECT_COPY: u32 = 1;
 pub const DROPEFFECT_MOVE: u32 = 2;
 pub const DROPEFFECT_LINK: u32 = 4;
@@ -168,6 +171,13 @@ pub fn data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
 /// flushed right away (content survives exit / crash). Returns the clipboard
 /// sequence number after the write, so the UI can recognise its own update.
 pub fn set_files(paths: &[PathBuf], cut: bool) -> windows::core::Result<u32> {
+    set_files_checked(paths, cut, || true)
+}
+pub fn set_files_checked(
+    paths: &[PathBuf],
+    cut: bool,
+    current: impl Fn() -> bool,
+) -> windows::core::Result<u32> {
     let _ole = Ole::new()?;
     let data = data_object(paths)?;
     set_dword(
@@ -179,8 +189,15 @@ pub fn set_files(paths: &[PathBuf], cut: bool) -> windows::core::Result<u32> {
             DROPEFFECT_COPY | DROPEFFECT_LINK
         },
     )?;
+    // Serialize the publish step across worker STAs. A newer request that arrived
+    // during PIDL construction or while waiting for the previous flush wins.
+    static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _publish = PUBLISH.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: OLE initialised on this thread; the data object is ours.
     unsafe {
+        if !current() {
+            return Err(windows::Win32::Foundation::E_ABORT.into());
+        }
         OleSetClipboard(&data)?;
         OleFlushClipboard()?;
         Ok(GetClipboardSequenceNumber())

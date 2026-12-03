@@ -141,6 +141,7 @@ const WM_EDIT_BLUR: u32 = WM_APP + 12;
 const WM_FORWARD: u32 = WM_APP + 6;
 const CLOSE_LAST_TAB: usize = 1;
 const CLOSE_FORCED: usize = 2;
+pub(crate) const WM_ARCHIVE_OUT: u32 = WM_APP + 78;
 #[cfg(not(feature = "release"))]
 const WM_CRASH: u32 = WM_APP + 7;
 const TIMER_EXIT: usize = 1;
@@ -839,6 +840,25 @@ unsafe extern "system" fn dispatch_window_message(
             });
             return LRESULT(0);
         }
+        WM_ARCHIVE_OUT => {
+            let dialog = with_app(|a| a.with_wake(wp, |p, ctx| p.archive_ready(ctx)))
+                .flatten()
+                .flatten();
+            if let Some((title, text)) = dialog {
+                let wide = |s: String| s.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+                let (title, text) = (wide(title), wide(text));
+                // SAFETY: the owner HWND is on this STA and both terminated buffers live through the modal call. No App borrow is held.
+                unsafe {
+                    MessageBoxW(
+                        hwnd,
+                        PCWSTR(text.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                }
+            }
+            return LRESULT(0);
+        }
         shell::WM_ZIP => {
             #[cfg(not(feature = "release"))]
             if wp.0 == 0 {
@@ -1382,6 +1402,12 @@ unsafe extern "system" fn dispatch_window_message(
             preview::quicklook::close_with_main(hwnd, false);
             with_app(|a| {
                 a.closing = true;
+                a.each_pane(|p, _| {
+                    p.s.archive_out.take();
+                });
+                if let Some(cancel) = a.win.services.drag.archive_cancel.take() {
+                    cancel.store(true, Ordering::Release);
+                }
                 a.stop_preview_media();
                 a.win.media_worker.abandon();
                 a.win.services.preview.abandon();

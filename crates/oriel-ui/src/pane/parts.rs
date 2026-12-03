@@ -56,6 +56,7 @@ pub(crate) struct Services {
 
 /// Browsing state of one pane.
 pub(crate) struct PaneState {
+    pub(crate) archive_out: Option<Box<super::shell::ArchiveOut>>,
     pub(crate) shortcut: std::cell::LazyCell<super::shell::ShortcutInbox>,
     pub(crate) category_seq: u64,
     pub(crate) tag_lookup: Option<u64>,
@@ -234,6 +235,7 @@ impl PaneState {
         model.show_hidden = settings.bool_value("showHiddenFiles").unwrap_or(false);
         model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
         Self {
+            archive_out: None,
             shortcut: std::cell::LazyCell::new(Default::default),
             category_seq: 0,
             tag_lookup: None,

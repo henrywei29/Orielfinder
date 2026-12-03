@@ -29,6 +29,7 @@ const REPARSE: u32 = 0x400;
 pub(crate) struct Target {
     pub path: PathBuf,
     pub folder: bool,
+    pub entry_meta: Option<(u64, u64)>,
     pub show_hidden: bool,
 }
 
@@ -232,6 +233,8 @@ impl Worker {
                         // (capped, cancellable) so the card itself paints at once.
                         let folder_size = (request.quick_look
                             && request.target.folder
+                            && oriel_core::location::archive_location(&request.target.path)
+                                .is_none()
                             && loaded.facts.may_sniff()
                             && !loaded.facts.cloud
                             && !loaded.facts.symlink)
@@ -290,13 +293,92 @@ impl Worker {
 fn load(
     request: &Request,
     cancelled: &impl Fn() -> bool,
-    mut shell: Option<&mut PreviewShell>,
+    shell: Option<&mut PreviewShell>,
     window: &Arc<std::sync::atomic::AtomicIsize>,
     send: &impl Fn(Update) -> bool,
 ) -> Option<(PreviewResult, Option<MediaProperties>)> {
     if cancelled() {
         return None;
     }
+    let target = &request.target;
+    if let Some(loc) = oriel_core::location::archive_location(&target.path) {
+        use oriel_fs::archive::staging::{preview_allowed, stage_preview_entry, Error};
+        let (size, modified) = target.entry_meta.unwrap_or_default();
+        let kind = oriel_preview::detect(&target.path, target.folder, || false);
+        let staged = if preview_allowed(kind, size)
+            && (kind != PreviewType::HexBinary || request.show_hex)
+        {
+            stage_preview_entry(&target.path, kind, size, cancelled)
+        } else {
+            Ok(None)
+        };
+        let name = loc.inner().rsplit('/').next().unwrap_or("").to_owned();
+        let mut result = match staged {
+            Ok(Some(path)) => {
+                let mut local = request.clone();
+                local.target.path = path;
+                local.show_hash = false;
+                let (mut r, _) = load_local(&local, cancelled, shell, window, send)?;
+                r.request = request.clone();
+                r.name = name;
+                r
+            }
+            Err(Error::Cancelled) => return None,
+            fallback => {
+                let (detected, payload) = if let Err(e) = fallback {
+                    let msg = if e == Error::ArchiveEncrypted {
+                        request.strings.preview_archive_encrypted()
+                    } else {
+                        request.strings.preview_archive_error()
+                    };
+                    (
+                        PreviewType::Archive,
+                        payload::archive_error(request.strings, size, msg),
+                    )
+                } else {
+                    (PreviewType::Generic, Payload::Blank)
+                };
+                PreviewResult {
+                    request: request.clone(),
+                    path: target.path.clone(),
+                    name,
+                    detected,
+                    facts: Facts::default(),
+                    folder_count: None,
+                    folder_size: None,
+                    payload,
+                    hash: HashState::Off,
+                    icon: None,
+                    #[cfg(not(feature = "release"))]
+                    icon_time: Duration::ZERO,
+                    values: Default::default(),
+                }
+            }
+        };
+        if result.values[0].is_empty() {
+            let extension: Vec<u16> = target
+                .path
+                .extension()
+                .into_iter()
+                .flat_map(OsStrExt::encode_wide)
+                .collect();
+            result.values[0] = request.strings.file_type(&extension, target.folder);
+        }
+        result.values[1] = oriel_preview::format_size(size);
+        result.values[2].clear();
+        result.values[3] = date(modified);
+        return Some((result, None));
+    }
+    load_local(request, cancelled, shell, window, send)
+}
+
+fn load_local(
+    request: &Request,
+    cancelled: &impl Fn() -> bool,
+    mut shell: Option<&mut PreviewShell>,
+    window: &Arc<std::sync::atomic::AtomicIsize>,
+    send: &impl Fn(Update) -> bool,
+) -> Option<(PreviewResult, Option<MediaProperties>)> {
     let target = &request.target;
     let source = &target.path;
     let mut path = source.clone();
@@ -624,7 +706,7 @@ fn count_items(path: &Path, show_hidden: bool, cancelled: &impl Fn() -> bool) ->
         .count()
 }
 
-fn date(ticks: u64) -> String {
+pub(crate) fn date(ticks: u64) -> String {
     if ticks == 0 {
         return String::new();
     }
@@ -648,4 +730,152 @@ fn date(ticks: u64) -> String {
         local.wHour,
         local.wMinute,
     )
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+    #[test]
+    fn archive_render_uses_staged_file_in_both_views() {
+        // Isolate TEMP in a child test process. Other tests and the user's preview cache
+        // must not observe this fixture or its cleanup.
+        const CHILD: &str = "ORIEL_M83_PREVIEW_FIXTURE";
+        let build = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build")
+            .canonicalize()
+            .unwrap();
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(root);
+            assert!(root.starts_with(&build));
+            let zip = root.join("sample.zip");
+            let path: PathBuf = format!(
+                "archive://{}/note.txt",
+                zip.display().to_string().trim_start_matches(r"\\?\")
+            )
+            .into();
+            for quick_look in [false, true] {
+                let started = Instant::now();
+                let request = Request {
+                    pane: PaneId(1),
+                    generation: 1,
+                    target: Target {
+                        path: path.clone(),
+                        folder: false,
+                        entry_meta: Some((15, 0)),
+                        show_hidden: false,
+                    },
+                    quick_look,
+                    show_hex: true,
+                    show_hash: false,
+                    icon_size: IconSize::new(16),
+                    image_box: [100, 100],
+                    pdf_dpi: 96.,
+                    strings: &crate::strings::EN,
+                    cancel: Default::default(),
+                    started,
+                    #[cfg(not(feature = "release"))]
+                    selected_at: started,
+                };
+                let (r, _) =
+                    load(&request, &|| false, None, &Default::default(), &|_| true).unwrap();
+                assert_eq!(r.request.target.path, path);
+                assert!(r
+                    .path
+                    .starts_with(root.join(oriel_core::identity::CURRENT.archive_preview_dir)));
+                assert_eq!(r.name, "note.txt");
+                assert_eq!(std::fs::read(&r.path).unwrap(), b"archive preview");
+                assert!(matches!(r.payload, Payload::Text(_)));
+            }
+            return;
+        }
+        let root = build.join(format!(
+            "m83-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        // Stored ZIP containing note.txt, with its directory CRC and local header.
+        let name = b"note.txt";
+        let text = b"archive preview";
+        let mut local = [0; 30];
+        let mut central = [0; 46];
+        local[..4].copy_from_slice(b"PK\x03\x04");
+        central[..4].copy_from_slice(b"PK\x01\x02");
+        for (header, crc) in [(&mut local[..], 14), (&mut central[..], 16)] {
+            header[crc..crc + 4].copy_from_slice(&0xa1d54df3u32.to_le_bytes());
+            header[crc + 4..crc + 8].copy_from_slice(&(text.len() as u32).to_le_bytes());
+            header[crc + 8..crc + 12].copy_from_slice(&(text.len() as u32).to_le_bytes());
+            header[crc + 12..crc + 14].copy_from_slice(&(name.len() as u16).to_le_bytes());
+        }
+        let mut end = [0; 22];
+        end[..4].copy_from_slice(b"PK\x05\x06");
+        end[8] = 1;
+        end[10] = 1;
+        end[12] = (central.len() + name.len()) as u8;
+        end[16] = (local.len() + name.len() + text.len()) as u8;
+        std::fs::write(
+            root.join("sample.zip"),
+            [&local[..], name, text, &central[..], name, &end[..]].concat(),
+        )
+        .unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("archive_render_uses_staged_file_in_both_views")
+            .env(CHILD, &root)
+            .env("TEMP", &root)
+            .env("TMP", &root)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
+    #[test]
+    fn archive_panel_and_quick_look_share_size_type_and_error_cards() {
+        for quick_look in [false, true] {
+            for (name, size, kind) in [
+                ("big.txt", 16 * 1024 * 1024 + 1, PreviewType::Generic),
+                ("empty.md", 0, PreviewType::Generic),
+                ("video.mp4", 512, PreviewType::Generic),
+                ("bad.txt", 1, PreviewType::Archive),
+            ] {
+                let started = Instant::now();
+                let request = Request {
+                    pane: PaneId(1),
+                    generation: 1,
+                    target: Target {
+                        path: format!(r"archive://D:\codex\m83-nonexistent.zip/{name}").into(),
+                        folder: false,
+                        entry_meta: Some((size, 0)),
+                        show_hidden: false,
+                    },
+                    quick_look,
+                    show_hex: true,
+                    show_hash: false,
+                    icon_size: IconSize::new(16),
+                    image_box: [100, 100],
+                    pdf_dpi: 96.,
+                    strings: &crate::strings::EN,
+                    cancel: Default::default(),
+                    started,
+                    #[cfg(not(feature = "release"))]
+                    selected_at: started,
+                };
+                let (r, _) =
+                    load(&request, &|| false, None, &Default::default(), &|_| true).unwrap();
+                assert_eq!(r.kind(), kind);
+                assert_eq!(r.name, name);
+                assert_eq!(r.values[1], oriel_preview::format_size(size));
+                assert_eq!(
+                    matches!(r.payload, Payload::Archive(_)),
+                    kind == PreviewType::Archive
+                );
+            }
+        }
+    }
 }

@@ -315,6 +315,18 @@ pub fn do_drag(hwnd: isize, paths: &[PathBuf]) -> windows::core::Result<u32> {
     drag_data(hwnd, &data_object(paths)?, SOURCE_EFFECTS)
 }
 
+pub fn do_archive_drag(
+    hwnd: isize,
+    paths: Vec<PathBuf>,
+    stage: impl FnOnce() -> windows::core::Result<Vec<PathBuf>> + Send + 'static,
+) -> windows::core::Result<u32> {
+    drag_data(
+        hwnd,
+        &crate::clipboard::archive::object(paths, stage),
+        DROPEFFECT_COPY,
+    )
+}
+
 const SHELF_SOURCE: PCWSTR = windows::core::w!("OrielFolder.ShelfSource");
 fn shelf_data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
     let data = data_object(paths)?;
@@ -448,6 +460,9 @@ fn source_paths(data: Option<&IDataObject>) -> (Vec<PathBuf>, bool) {
     let Some(data) = data else {
         return (vec![], false);
     };
+    if let Some(paths) = crate::clipboard::archive::internal(data) {
+        return (paths, false);
+    }
     let paths = drop_paths(data);
     if !paths.is_empty() {
         return (paths, false);
@@ -645,6 +660,13 @@ pub struct Simulation {
     data: IDataObject,
 }
 impl Simulation {
+    pub fn archive(paths: &[PathBuf]) -> Self {
+        Self {
+            data: crate::clipboard::archive::object(paths.to_vec(), || {
+                Err(windows::Win32::Foundation::E_UNEXPECTED.into())
+            }),
+        }
+    }
     pub fn new(paths: &[PathBuf]) -> windows::core::Result<Self> {
         Ok(Self {
             data: data_object(paths)?,

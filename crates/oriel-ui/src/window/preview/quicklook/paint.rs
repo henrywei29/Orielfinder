@@ -134,6 +134,9 @@ impl Window {
     }
 
     pub(super) fn title(&self) -> String {
+        if let Some(loc) = oriel_core::location::archive_location(&self.selection.target.path) {
+            return self.strings.quick_look_title_with_name(&loc.display_text());
+        }
         self.strings
             .quick_look_title_with_name(&rules::title_name(&self.name()))
     }

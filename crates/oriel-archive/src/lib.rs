@@ -1,8 +1,10 @@
 //! ZIP directory parsing, virtual folders and archive name policy. No platform I/O.
 #![forbid(unsafe_code)]
 pub mod directory;
+mod extract;
 mod index;
 pub use directory::DIRECTORY_LIMIT;
+pub use extract::{extract_entry, Member};
 pub use index::*;
 #[cfg(test)]
 mod tests;

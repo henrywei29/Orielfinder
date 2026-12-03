@@ -1,4 +1,5 @@
 //! Blocking ZIP reads run on provider/search workers. Navigation shares immutable indexes.
+pub mod staging;
 use crate::{
     route::{Provider, Registry},
     search::{WalkEntry, CORPUS_CAP},

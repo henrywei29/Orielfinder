@@ -34,6 +34,9 @@ pub struct Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Event {
+    ClipboardStaged {
+        job: JobId,
+    },
     /// Totals of the source walk (the item inventory stays on the worker).
     Planned {
         job: JobId,
@@ -127,35 +130,13 @@ impl JobManager {
         options: Options,
         texts: Texts,
     ) -> Result<JobId, OpError> {
-        if self.stopped {
-            return Err(OpError::new(1235, "", "manager stopped"));
-        }
-        self.next += 1;
-        let id = self.next;
-        let control = Arc::new(Control::default());
-        let (tx, rx) = mpsc::channel();
-        let shared = self.shared.clone();
         let shell = self.shell.clone();
-        let done = self.done_tx.clone();
-        lock(&shared.jobs).insert(
-            id,
-            Job {
-                snapshot: Snapshot {
-                    id,
-                    description: texts.description.clone(),
-                    status: Status::Planning,
-                    progress: Progress::default(),
-                    visible: false,
-                    indeterminate: matches!(spec, JobSpec::Undo(_) | JobSpec::Redo(_)),
-                    pausable: spec.pausable(),
-                },
-                control: control.clone(),
-                answers: tx,
-            },
-        );
-        let spawned = std::thread::Builder::new()
-            .name(format!("oriel-job-{id}"))
-            .spawn(move || {
+        self.start_worker(
+            texts.description.clone(),
+            spec.pausable(),
+            matches!(spec, JobSpec::Undo(_) | JobSpec::Redo(_)),
+            false,
+            move |id, shared, control, rx| {
                 let p = plan(spec.clone(), &options, shell.as_ref(), &control);
                 match p {
                     Err(error) => {
@@ -253,6 +234,81 @@ impl JobManager {
                         shared.event(Event::Finished { job: id, outcome });
                     }
                 }
+            },
+        )
+    }
+
+    /// A clipboard staging job participates in M4 cancellation and the progress panel,
+    /// without creating filesystem history or a copy destination.
+    pub fn stage_clipboard(
+        &mut self,
+        description: String,
+        large: bool,
+        work: impl FnOnce(&Control) -> bool + Send + 'static,
+    ) -> Result<JobId, OpError> {
+        self.start_worker(
+            description,
+            false,
+            true,
+            large,
+            move |id, shared, control, _| {
+                let success = work(&control);
+                if let Some(job) = lock(&shared.jobs).get_mut(&id) {
+                    job.snapshot.status = if control.cancelled() {
+                        Status::Cancelled
+                    } else if success {
+                        Status::Completed
+                    } else {
+                        Status::Failed
+                    };
+                }
+                shared.event(Event::ClipboardStaged { job: id });
+            },
+        )
+    }
+
+    fn start_worker(
+        &mut self,
+        description: String,
+        pausable: bool,
+        indeterminate: bool,
+        visible: bool,
+        work: impl FnOnce(JobId, Arc<Shared>, Arc<Control>, mpsc::Receiver<Option<Answer>>)
+            + Send
+            + 'static,
+    ) -> Result<JobId, OpError> {
+        if self.stopped {
+            return Err(OpError::new(1235, "", "manager stopped"));
+        }
+        self.next += 1;
+        let id = self.next;
+        let control = Arc::new(Control::default());
+        let (tx, rx) = mpsc::channel();
+        let shared = self.shared.clone();
+        let done = self.done_tx.clone();
+        lock(&shared.jobs).insert(
+            id,
+            Job {
+                snapshot: Snapshot {
+                    id,
+                    description,
+                    status: Status::Planning,
+                    progress: Progress::default(),
+                    visible,
+                    indeterminate,
+                    pausable,
+                },
+                control: control.clone(),
+                answers: tx,
+            },
+        );
+        if visible {
+            shared.progress(id, Progress::default());
+        }
+        let spawned = std::thread::Builder::new()
+            .name(format!("oriel-job-{id}"))
+            .spawn(move || {
+                work(id, shared, control, rx);
                 let _ = done.send(()); // Receiver can be gone after window shutdown.
             });
         if let Err(e) = spawned {

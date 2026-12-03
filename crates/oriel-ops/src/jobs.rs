@@ -263,6 +263,13 @@ pub struct RestoreResult {
 }
 /// No COM object crosses this interface. Results are in input order, one per item.
 pub trait ShellOps: Send + Sync + 'static {
+    fn copy_sources(
+        &self,
+        sources: Vec<PathBuf>,
+        _control: &Control,
+    ) -> Result<Vec<PathBuf>, OpError> {
+        Ok(sources)
+    }
     fn delete(
         &self,
         paths: &[PathBuf],

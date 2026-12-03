@@ -79,7 +79,9 @@ impl<'a> SelectionSource<'a> {
 
     fn snapshot(&self) -> Option<Selected> {
         let model = self.model;
-        if oriel_core::location::VirtualLocation::from_path(&model.root).is_some() {
+        if oriel_core::location::VirtualLocation::from_path(&model.root)
+            .is_some_and(|l| l.kind() != oriel_core::location::LocationKind::Archive)
+        {
             return None;
         }
         Some(Selected {
@@ -87,6 +89,7 @@ impl<'a> SelectionSource<'a> {
             siblings: Siblings::new(model.position(self.row)?, model.indices.len())?,
             target: Target {
                 path: model.path_of(self.row)?,
+                entry_meta: model.entry(self.row).map(|e| (e.size, e.modified)),
                 folder: model.entry(self.row)?.is_dir(),
                 show_hidden: model.show_hidden,
             },
@@ -656,7 +659,10 @@ impl Window {
         started: Instant,
     ) {
         self.retire();
-        if !self.selection.target.folder && office::format(&self.selection.target.path).is_some() {
+        if oriel_core::location::archive_location(&self.selection.target.path).is_none()
+            && !self.selection.target.folder
+            && office::format(&self.selection.target.path).is_some()
+        {
             self.state.office = Some(office::Status::pending());
             #[cfg(not(feature = "release"))]
             {

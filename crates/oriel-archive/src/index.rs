@@ -31,6 +31,7 @@ pub struct Node {
     pub attributes: u32,
     pub modified: u64,
     pub size: u64,
+    pub member: Option<super::Member>,
     parent: usize,
 }
 impl Node {
@@ -39,6 +40,7 @@ impl Node {
     }
 }
 pub struct ArchiveIndex {
+    pub encrypted: bool,
     nodes: Vec<Node>,
     children: HashMap<usize, Vec<usize>>,
     folders: HashMap<usize, BTreeMap<String, usize>>,
@@ -63,6 +65,25 @@ impl ArchiveIndex {
         }
         Some(id)
     }
+    pub fn entry(&self, path: &str) -> Option<usize> {
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        self.children(self.folder(parent)?)
+            .iter()
+            .copied()
+            .find(|&id| self.node(id).name == name)
+    }
+
+    /// Normalized entry path, reconstructed from the index's shared ancestor names.
+    pub fn inner_path(&self, mut id: usize) -> String {
+        let mut parts = Vec::new();
+        while id != 0 {
+            let node = self.node(id);
+            parts.push(node.name.as_str());
+            id = node.parent;
+        }
+        parts.reverse();
+        parts.join("/")
+    }
     pub fn node_count(&self) -> usize {
         self.nodes.len() - 1
     }
@@ -78,14 +99,37 @@ pub fn read_index(
     limit: usize,
     decoder: &impl CodePageDecoder,
     cancelled: impl Fn() -> bool,
+    filetime: impl FnMut(u16, u16) -> u64,
+) -> Result<ArchiveIndex, ArchiveError> {
+    let index = read_staging_index(reader, page, limit, decoder, cancelled, filetime)?;
+    if index.encrypted {
+        Err(ArchiveError::Encrypted)
+    } else {
+        Ok(index)
+    }
+}
+
+/// Batch extraction can skip individual encrypted members.
+pub fn read_staging_index(
+    reader: &mut (impl Read + Seek),
+    page: u32,
+    limit: usize,
+    decoder: &impl CodePageDecoder,
+    cancelled: impl Fn() -> bool,
     mut filetime: impl FnMut(u16, u16) -> u64,
 ) -> Result<ArchiveIndex, ArchiveError> {
     let dir = Directory::locate(reader, limit)?;
     reader.seek(SeekFrom::Start(dir.start))?;
     let mut buffer = vec![0; dir.size as usize];
-    reader.read_exact(&mut buffer)?;
+    for chunk in buffer.chunks_mut(65536) {
+        if cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        reader.read_exact(chunk)?;
+    }
     let mut bytes = buffer.as_slice();
     let mut tree = ArchiveIndex {
+        encrypted: false,
         nodes: vec![Node::default()],
         children: HashMap::new(),
         folders: HashMap::new(),
@@ -104,7 +148,8 @@ pub fn read_index(
         if cancelled() {
             return Err(ArchiveError::Cancelled);
         }
-        let r = Record::take(&mut bytes)?;
+        let r = Record::take_member(&mut bytes)?;
+        tree.encrypted |= r.flags & 0x41 != 0;
         let directory =
             r.name.ends_with(b"/") || r.name.ends_with(b"\\") || r.attributes & 0x10 != 0;
         let name = decode_name(r.name, r.flags, page, decoder);
@@ -159,8 +204,17 @@ pub fn read_index(
                 let node = &mut tree.nodes[id];
                 node.attributes |= r.attributes & 0xff;
                 node.modified = node.modified.max(modified);
+                node.member = Some(super::Member {
+                    local: r.local,
+                    directory_start: dir.start,
+                    method: r.method,
+                    compressed: r.compressed,
+                    crc: r.crc,
+                    encrypted: r.flags & 0x41 != 0,
+                    safe_path: super::safe_relative_path(&name),
+                });
+                node.size = r.original;
                 if !folder {
-                    node.size = r.original;
                     tree.summary.files += 1;
                     tree.summary.original = tree
                         .summary

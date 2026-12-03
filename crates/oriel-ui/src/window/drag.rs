@@ -356,10 +356,13 @@ pub(super) fn revoke() {
 
 /// After a pointer move: starts the drag the pane armed, outside the App borrow.
 pub(super) fn start_if_requested(hwnd: HWND) {
-    let Some(paths) = with_app(|a| {
+    let Some((paths, cancel)) = with_app(|a| {
         let paths = a.win.services.drag.start.take()?;
         a.win.services.drag.source = true;
-        Some(paths)
+        let cancel = oriel_fs::archive::staging::contains_archive(&paths)
+            .then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        a.win.services.drag.archive_cancel = cancel.clone();
+        Some((paths, cancel))
     })
     .flatten() else {
         return;
@@ -379,12 +382,22 @@ pub(super) fn start_if_requested(hwnd: HWND) {
         )
     });
     let started = std::time::Instant::now();
-    let result = dnd::do_drag(hwnd.0 as isize, &paths);
+    let result = if let Some(cancel) = cancel {
+        dnd::do_archive_drag(hwnd.0 as isize, paths.clone(), move || {
+            oriel_fs::archive::staging::materialize_entries(&paths, || {
+                cancel.load(Ordering::Acquire)
+            })
+            .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+        })
+    } else {
+        dnd::do_drag(hwnd.0 as isize, &paths)
+    };
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     with_app(|a| {
         if let Err(e) = &result {
             error(&a.diag, &format!("SHDoDragDrop: {e}"));
         }
+        a.win.services.drag.archive_cancel = None;
         let effect = result.as_ref().copied().unwrap_or(0);
         a.with_pane(|p, ctx| p.drag_source_done(ctx, effect, ms));
     });
@@ -441,11 +454,19 @@ fn test_drop(hwnd: HWND) {
         let _ = ClientToScreen(hwnd, &mut p);
     }
     let screen = [p.x, p.y];
-    let all = dnd::SOURCE_EFFECTS;
+    let all = if oriel_fs::archive::staging::contains_archive(&t.paths) {
+        oriel_shell::clipboard::DROPEFFECT_COPY
+    } else {
+        dnd::SOURCE_EFFECTS
+    };
     let existing = TEST_SIM.with(|c| c.borrow_mut().take());
     let result: windows::core::Result<(String, Option<dnd::Simulation>)> = (|| {
         let fresh = |paths: &[PathBuf]| -> windows::core::Result<dnd::Simulation> {
-            let sim = dnd::Simulation::new(paths)?;
+            let sim = if oriel_fs::archive::staging::contains_archive(paths) {
+                dnd::Simulation::archive(paths)
+            } else {
+                dnd::Simulation::new(paths)?
+            };
             sim.enter(&target, screen, t.keys, all)?;
             Ok(sim)
         };

@@ -240,6 +240,7 @@ pub(crate) struct Press {
 }
 /// One drop session (DragEnter … DragLeave / Drop).
 struct Session {
+    archive: bool,
     paths: Vec<PathBuf>,
     allowed: u32,
     source_volume: Option<Option<u32>>,
@@ -254,6 +255,7 @@ pub(crate) struct Drag {
     pub(crate) start: Option<Vec<PathBuf>>,
     /// Our own `SHDoDragDrop` is running.
     pub(crate) source: bool,
+    pub(crate) archive_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     session: Option<Session>,
     pub(crate) highlight: Option<Highlight>,
     /// The pane whose item `highlight` names (M5.7: two panes share `Drag`).
@@ -325,10 +327,6 @@ impl Pane<'_> {
             return true;
         }
         self.w.drag.press = None;
-        if oriel_core::location::archive_location(&self.interaction_model().root).is_some() {
-            self.archive_placeholder(ctx);
-            return true;
-        }
         let paths = self.drag_capture().map(|t| t.paths()).unwrap_or_default();
         if paths.is_empty() {
             return false;
@@ -343,7 +341,7 @@ impl Pane<'_> {
     /// The selection to drag (view order, nested rows included; no focus check).
     fn drag_capture(&self) -> Option<edit_ops::Target> {
         if oriel_core::location::VirtualLocation::from_path(&self.interaction_model().root)
-            .is_some()
+            .is_some_and(|l| l.kind() != oriel_core::location::LocationKind::Archive)
         {
             return None;
         }
@@ -467,6 +465,7 @@ impl Pane<'_> {
         allowed: u32,
     ) {
         self.w.drag.session = Some(Session {
+            archive: oriel_fs::archive::staging::contains_archive(paths),
             paths: paths.to_vec(),
             allowed,
             source_volume: None,
@@ -524,11 +523,15 @@ impl Pane<'_> {
                 Feedback::refused()
             }
             Some(to) => {
-                let source = *session.source_volume.get_or_insert_with(|| {
-                    session.paths.first().and_then(|p| dnd::volume_serial(p))
-                });
-                let same = source.is_some() && Self::volume_of(session, &to.folder) == source;
-                let effect = dnd::resolve_effect(keys, same, session.allowed);
+                let effect = if session.archive {
+                    session.allowed & DROPEFFECT_COPY
+                } else {
+                    let source = *session.source_volume.get_or_insert_with(|| {
+                        session.paths.first().and_then(|p| dnd::volume_serial(p))
+                    });
+                    let same = source.is_some() && Self::volume_of(session, &to.folder) == source;
+                    dnd::resolve_effect(keys, same, session.allowed)
+                };
                 let refused = refusal(&session.paths, &to.folder, effect);
                 session.refusal = refused;
                 if refused != Some(Refusal::IntoSelected) {
@@ -610,6 +613,7 @@ impl Pane<'_> {
     ) -> u32 {
         if let Some(s) = &mut self.w.drag.session {
             s.paths = paths.to_vec();
+            s.archive = oriel_fs::archive::staging::contains_archive(paths);
         } else {
             self.drag_enter(ctx, paths, point, keys, allowed);
         }
@@ -893,8 +897,13 @@ impl Pane<'_> {
             .map(|p| PathBuf::from(p.trim()))
             .collect();
         let safe = |p: &Path| {
-            let s = p.to_string_lossy();
-            s.len() > 9 && s[..9].eq_ignore_ascii_case(r"D:\codex\") && !s.contains("..")
+            let loc = oriel_core::location::archive_location(p);
+            let file = loc.as_ref().map_or(p, |l| Path::new(l.uri_prefix()));
+            let root = Path::new(r"D:\codex").canonicalize().ok();
+            root.is_some_and(|root| file.canonicalize().is_ok_and(|path| path.starts_with(root)))
+                && loc.is_none_or(|l| {
+                    !l.inner().contains(':') && !l.inner().split('/').any(|c| c == ".." || c == ".")
+                })
         };
         if !paths.iter().all(|p| safe(p)) {
             record(ctx.diag, "test_dnd_refused", &[("step", rest)]);

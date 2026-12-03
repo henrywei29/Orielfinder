@@ -146,6 +146,31 @@ mod round4_tests {
     }
 }
 
+use oriel_fs::archive::staging;
+enum ArchiveResult {
+    Open(String, PathBuf),
+    Properties(staging::EntryProperties, bool),
+}
+pub(crate) struct ArchiveOut {
+    cancel: Arc<AtomicBool>,
+    tx: mpsc::Sender<Result<ArchiveResult, staging::Error>>,
+    rx: mpsc::Receiver<Result<ArchiveResult, staging::Error>>,
+}
+impl Default for ArchiveOut {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            tx,
+            rx,
+            cancel: Default::default(),
+        }
+    }
+}
+impl Drop for ArchiveOut {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
 pub(crate) const WM_ZIP: u32 = WM_APP + 77;
 pub(crate) struct ShortcutInbox {
     tx: mpsc::Sender<ShortcutResult>,
@@ -358,18 +383,93 @@ impl Pane<'_> {
             error(ctx.diag, &format!("disk space worker: {e}"));
         }
     }
-    pub(crate) fn archive_placeholder(&mut self, ctx: &mut PaneContext<'_>) {
-        self.toast(
-            ctx,
-            self.s.model.strings.archive_next_step(),
-            toast::ToastKind::Info,
-            None,
-        );
+    pub(super) fn archive_properties(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        loc: oriel_core::location::VirtualLocation,
+    ) {
+        self.read_archive_properties(ctx, loc, true);
+    }
+    pub(super) fn read_archive_properties(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        loc: oriel_core::location::VirtualLocation,
+        show: bool,
+    ) {
+        self.archive_work(ctx, move |cancel| {
+            staging::entry_properties(&loc, cancel).map(|p| ArchiveResult::Properties(p, show))
+        });
+    }
+    fn archive_work(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        work: impl FnOnce(&dyn Fn() -> bool) -> Result<ArchiveResult, staging::Error> + Send + 'static,
+    ) {
+        let inbox = self.s.archive_out.get_or_insert_with(Default::default);
+        let (tx, cancel) = (inbox.tx.clone(), inbox.cancel.clone());
+        let wake = crate::workspace::Wake::new(self.s.load.wake.window.clone(), self.s.id);
+        if std::thread::Builder::new()
+            .name("archive-entry".into())
+            .spawn(move || {
+                let r = work(&|| cancel.load(Ordering::Acquire));
+                if tx.send(r).is_ok() {
+                    wake.post(crate::window::WM_ARCHIVE_OUT);
+                }
+            })
+            .is_err()
+        {
+            self.toast(
+                ctx,
+                self.s.model.strings.preview_archive_io_error(),
+                toast::ToastKind::Error,
+                None,
+            );
+        }
+    }
+    pub(crate) fn archive_ready(&mut self, ctx: &mut PaneContext<'_>) -> Option<(String, String)> {
+        match self.s.archive_out.as_ref()?.rx.try_recv().ok()? {
+            Ok(ArchiveResult::Open(name, path)) => {
+                #[cfg(not(feature = "release"))]
+                record(
+                    ctx.diag,
+                    "archive_open",
+                    &[("path", &path.to_string_lossy())],
+                );
+                self.shell_open(ctx, name, path);
+            }
+            Ok(ArchiveResult::Properties(props, show)) => {
+                let (title, text) = self.s.model.strings.archive_properties(&props);
+                #[cfg(not(feature = "release"))]
+                record(
+                    ctx.diag,
+                    "archive_props",
+                    &[
+                        ("name", &props.name),
+                        ("size", &props.size.to_string()),
+                        ("compressed", &props.compressed.to_string()),
+                        ("modified", &props.modified.to_string()),
+                        ("crc", &format!("{:08X}", props.crc)),
+                        ("path", &props.display_path),
+                    ],
+                );
+                return show.then_some((title, text));
+            }
+            Err(staging::Error::Cancelled) => {}
+            Err(e) => self.toast(
+                ctx,
+                self.s.model.strings.archive_entry_error(e),
+                toast::ToastKind::Error,
+                None,
+            ),
+        }
+        None
     }
     pub(crate) fn open_file(&mut self, ctx: &mut PaneContext<'_>, name: String, path: PathBuf) {
         self.record_search_pick(&path);
         if oriel_core::location::archive_location(&path).is_some() {
-            self.archive_placeholder(ctx);
+            self.archive_work(ctx, move |cancel| {
+                staging::stage_open_entry(&path, cancel).map(|file| ArchiveResult::Open(name, file))
+            });
             return;
         }
         if oriel_core::location::VirtualLocation::from_path(&path).is_some() {

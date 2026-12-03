@@ -157,6 +157,11 @@ fn set_cut(paths: &[PathBuf]) {
     });
 }
 
+static CLIP_TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn next_ticket() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 enum Done {
     Written {
         serial: u64,
@@ -174,6 +179,7 @@ pub(crate) struct Clip {
     /// Clipboard sequence number after our last write (None while writing).
     pub sequence: Option<u32>,
     serial: u64,
+    pending_archive: Option<u32>,
     pending_paste: Option<(u64, PathBuf, Instant)>,
     tx: std::sync::mpsc::Sender<Done>,
     rx: std::sync::mpsc::Receiver<Done>,
@@ -186,6 +192,7 @@ impl Clip {
             paths: vec![],
             cut: false,
             sequence: None,
+            pending_archive: None,
             serial: 0,
             pending_paste: None,
             tx,
@@ -206,6 +213,9 @@ impl Clip {
             });
     }
     fn clear(&mut self) {
+        let _ = CLIP_TICKET.compare_exchange(self.serial, 0, Ordering::AcqRel, Ordering::Acquire);
+        self.serial = 0;
+        self.pending_archive = None;
         self.paths.clear();
         self.cut = false;
         set_cut(&[]);
@@ -361,16 +371,9 @@ impl Pane<'_> {
         if cut && self.refuse_write(ctx, None) {
             return;
         }
-        if !cut && oriel_core::location::archive_location(&self.interaction_model().root).is_some()
-        {
-            if !self.interaction_model().selection.selected.is_empty() {
-                self.archive_placeholder(ctx);
-            }
-            return;
-        }
         if !cut
             && oriel_core::location::VirtualLocation::from_path(&self.interaction_model().root)
-                .is_some()
+                .is_some_and(|l| l.kind() != oriel_core::location::LocationKind::Archive)
         {
             self.copy_as_path(ctx);
             return;
@@ -382,8 +385,9 @@ impl Pane<'_> {
             return; // Issue #62: no selection → nothing.
         }
         let paths = t.paths();
-        self.w.clip.serial += 1;
+        self.w.clip.serial = next_ticket();
         let serial = self.w.clip.serial;
+        CLIP_TICKET.store(serial, Ordering::Release);
         self.w.clip.paths = paths.clone();
         self.w.clip.cut = cut;
         self.w.clip.sequence = None;
@@ -395,9 +399,70 @@ impl Pane<'_> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let text = strings.clipboard_done(cut, paths.len(), &name);
+        if oriel_fs::archive::staging::contains_archive(&paths) {
+            let large = paths.len() > 64
+                || t.items.iter().any(|i| i.is_dir)
+                || t.items
+                    .iter()
+                    .filter_map(|i| self.interaction_model().entry(i.id))
+                    .map(|e| e.size)
+                    .fold(0u64, u64::saturating_add)
+                    > 8 * 1024 * 1024;
+            let before = oriel_shell::clipboard::sequence();
+            self.w.clip.pending_archive = Some(before);
+            let (tx, window) = (self.w.clip.tx.clone(), self.w.clip.window.clone());
+            let description = strings.archive_staging();
+            let job =
+                self.w
+                    .ops
+                    .manager()
+                    .stage_clipboard(description.into(), large, move |control| {
+                        let current = || {
+                            CLIP_TICKET.load(Ordering::Acquire) == serial
+                                && !control.cancelled()
+                                && window.load(Ordering::Acquire) != 0
+                                && oriel_shell::clipboard::sequence() == before
+                        };
+                        let result =
+                            oriel_fs::archive::staging::materialize_entries(&paths, || !current())
+                                .map_err(|e| format!("{e:?}"))
+                                .and_then(|staged| {
+                                    if staged.is_empty() {
+                                        return Err(String::from("No readable archive entries"));
+                                    }
+                                    oriel_shell::clipboard::set_files_checked(
+                                        &staged, false, current,
+                                    )
+                                    .map_err(|e| e.message())
+                                });
+                        let success = result.is_ok();
+                        let _ = tx.send(Done::Written { serial, result });
+                        let hwnd = window.load(Ordering::Acquire);
+                        if hwnd != 0 {
+                            let _ = platform::post(HWND(hwnd as *mut _), WM_CLIPBOARD_DONE);
+                        }
+                        success
+                    });
+            if job.is_err() {
+                self.clip_forget();
+                self.toast(
+                    ctx,
+                    strings.clipboard_failed(),
+                    toast::ToastKind::Error,
+                    None,
+                );
+            } else {
+                self.toast(ctx, description, toast::ToastKind::Info, None);
+            }
+            return;
+        }
+        self.w.clip.pending_archive = None;
         self.w.clip.spawn(move || Done::Written {
             serial,
-            result: oriel_shell::clipboard::set_files(&paths, cut).map_err(|e| e.message()),
+            result: oriel_shell::clipboard::set_files_checked(&paths, cut, || {
+                CLIP_TICKET.load(Ordering::Acquire) == serial
+            })
+            .map_err(|e| e.message()),
         });
         self.toast(ctx, text, toast::ToastKind::Success, None);
         ctx.changed(true);
@@ -419,13 +484,17 @@ impl Pane<'_> {
             .clip
             .sequence
             .is_some_and(|s| s == oriel_shell::clipboard::sequence());
-        if ours && !self.w.clip.paths.is_empty() {
+        let pending = self.w.clip.pending_archive.is_some_and(|seq| {
+            seq == oriel_shell::clipboard::sequence()
+                && self.w.clip.serial == CLIP_TICKET.load(Ordering::Acquire)
+        });
+        if (ours || pending) && !self.w.clip.paths.is_empty() {
             let (paths, cut) = (self.w.clip.paths.clone(), self.w.clip.cut);
             let sequence = self.w.clip.sequence;
             self.paste_files(ctx, paths, cut, dest, sequence);
             return;
         }
-        self.w.clip.serial += 1;
+        self.w.clip.serial = next_ticket();
         let serial = self.w.clip.serial;
         self.w.clip.pending_paste = Some((serial, dest, Instant::now()));
         self.w.clip.spawn(move || Done::Read {
@@ -441,6 +510,7 @@ impl Pane<'_> {
         dest: PathBuf,
         sequence: Option<u32>,
     ) {
+        let cut = cut && !oriel_fs::archive::staging::contains_archive(&paths);
         if cut
             && paths.iter().all(|p| {
                 p.parent()
@@ -484,7 +554,33 @@ impl Pane<'_> {
                         continue;
                     }
                     match result {
-                        Ok(seq) => self.w.clip.sequence = Some(seq),
+                        Ok(seq) => {
+                            self.w.clip.sequence = Some(seq);
+                            if self.w.clip.pending_archive.take().is_some() {
+                                #[cfg(not(feature = "release"))]
+                                record(
+                                    ctx.diag,
+                                    "archive_materialise",
+                                    &[("sequence", &seq.to_string())],
+                                );
+                                self.toast(
+                                    ctx,
+                                    strings.clipboard_done(
+                                        false,
+                                        self.w.clip.paths.len(),
+                                        self.w
+                                            .clip
+                                            .paths
+                                            .first()
+                                            .and_then(|p| p.file_name())
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or(""),
+                                    ),
+                                    toast::ToastKind::Success,
+                                    None,
+                                );
+                            }
+                        }
                         Err(e) => {
                             error(ctx.diag, &format!("clipboard write: {e}"));
                             self.w.clip.clear();
@@ -920,6 +1016,14 @@ impl Pane<'_> {
         let Some(t) = self.file_target(ctx) else {
             return;
         };
+        if let Some(loc) = t
+            .items
+            .first()
+            .and_then(|i| oriel_core::location::archive_location(&i.path))
+        {
+            self.archive_properties(ctx, loc);
+            return;
+        }
         if oriel_core::location::VirtualLocation::from_path(&t.folder).is_some() {
             let text = t.items.first().map_or_else(
                 || super::navigation::display(&t.folder),

@@ -66,6 +66,67 @@ fn zip(entries: &[(&[u8], u16, u16, u32, u32)], zip64: bool) -> Vec<u8> {
 
 use super::*;
 use std::io::Cursor;
+
+#[test]
+fn streamed_member_checks_size_crc_cancel_and_central_descriptor_values() {
+    for method in [0, 8] {
+        for plain in [vec![], (0..210_000).map(|i| (i % 251) as u8).collect()] {
+            let payload = if method == 8 {
+                miniz_oxide::deflate::compress_to_vec(&plain, 6)
+            } else {
+                plain.clone()
+            };
+            let mut local = vec![0; 30];
+            local[..4].copy_from_slice(b"PK\x03\x04");
+            le16(&mut local, 6, 8);
+            le16(&mut local, 8, method);
+            le16(&mut local, 26, 5);
+            le16(&mut local, 28, 3);
+            local.extend_from_slice(b"a.txt123");
+            local.extend_from_slice(&payload);
+            let mut entry = Member {
+                method,
+                encrypted: false,
+                safe_path: true,
+                directory_start: local.len() as u64,
+                local: 0,
+                crc: crc32(&plain),
+                compressed: payload.len() as u64,
+            };
+            let mut out = vec![];
+            extract_entry(
+                &mut Cursor::new(&local),
+                &mut out,
+                &entry,
+                plain.len() as u64,
+                || false,
+            )
+            .unwrap();
+            assert_eq!(out, plain);
+            assert_eq!(
+                extract_entry(
+                    &mut Cursor::new(&local),
+                    &mut out,
+                    &entry,
+                    plain.len() as u64,
+                    || true
+                ),
+                Err(ArchiveError::Cancelled)
+            );
+            entry.crc ^= 1;
+            assert_eq!(
+                extract_entry(
+                    &mut Cursor::new(&local),
+                    &mut Vec::new(),
+                    &entry,
+                    plain.len() as u64,
+                    || false
+                ),
+                Err(ArchiveError::Corrupt)
+            );
+        }
+    }
+}
 struct Decoder(u32);
 impl CodePageDecoder for Decoder {
     fn system_ansi_code_page(&self) -> u32 {

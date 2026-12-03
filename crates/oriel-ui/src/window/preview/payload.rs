@@ -635,7 +635,7 @@ pub(super) fn load_hires(shell: Option<&mut PreviewShell>, path: &Path) -> Optio
         .map(|image| ImageBitmap::from_preview(&image))
 }
 
-fn archive_error(strings: &Strings, file_size: u64, message: &str) -> Payload {
+pub(super) fn archive_error(strings: &Strings, file_size: u64, message: &str) -> Payload {
     let text = format!(
         "{message}\n{}",
         strings.preview_archive_sizes(file_size, None)

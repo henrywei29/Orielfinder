@@ -123,14 +123,18 @@ pub struct Record<'a> {
 }
 impl<'a> Record<'a> {
     pub fn take(bytes: &mut &'a [u8]) -> Result<Self, ArchiveError> {
+        let record = Self::take_member(bytes)?;
+        if record.flags & 0x41 != 0 {
+            return Err(ArchiveError::Encrypted);
+        }
+        Ok(record)
+    }
+    pub(crate) fn take_member(bytes: &mut &'a [u8]) -> Result<Self, ArchiveError> {
         let h = bytes.get(..46).ok_or(ArchiveError::Corrupt)?;
         if &h[..4] != b"PK\x01\x02" {
             return Err(ArchiveError::Corrupt);
         }
         let flags = u16le(h, 8);
-        if flags & (1 | 0x40) != 0 {
-            return Err(ArchiveError::Encrypted);
-        }
         let name_end = 46 + usize::from(u16le(h, 28));
         let extra_end = name_end + usize::from(u16le(h, 30));
         let name = bytes.get(46..name_end).ok_or(ArchiveError::Corrupt)?;

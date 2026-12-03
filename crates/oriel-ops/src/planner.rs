@@ -86,7 +86,11 @@ pub fn plan(
         return Ok(p);
     }
     let mut reserved = HashSet::new();
-    let sources = spec.sources();
+    let sources = if matches!(spec, JobSpec::Copy { .. }) {
+        shell.copy_sources(spec.sources(), control)?
+    } else {
+        spec.sources()
+    };
     for source in &sources {
         if !control.checkpoint() {
             return Err(OpError::new(1235, source, ""));
