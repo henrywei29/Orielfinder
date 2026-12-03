@@ -750,8 +750,9 @@ impl Pane<'_> {
         _ctx: &PaneContext<'_>,
         drive: &DriveInfo,
         at: [i32; 2],
+        cloud: bool,
     ) -> Popup {
-        self.drive_popup_for(drive, drive.root.clone(), at, false, false)
+        self.drive_popup_for(drive, drive.root.clone(), at, cloud, false)
     }
     fn drive_popup_for(
         &self,

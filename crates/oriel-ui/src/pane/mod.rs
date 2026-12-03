@@ -6,6 +6,7 @@ pub mod bench;
 pub mod breadcrumb;
 pub mod browse;
 mod client;
+mod cloud_badge;
 pub mod context_menu;
 pub(crate) mod dialog;
 pub mod double_click;
@@ -227,6 +228,11 @@ impl Pane<'_> {
             .active()
             .draw(&self.s.model, frame, list_focus, ui.input.active);
         self.draw_filter_bar(frame);
+        if bank.multi.is_none() {
+            if let Some(tip) = &self.s.cloud_tip {
+                tip.draw(frame, client);
+            }
+        }
         self.draw_rename_error(frame);
         self.draw_marquee(frame, frame.dpi_scale());
         self.draw_drop_highlight(frame);
@@ -253,6 +259,9 @@ impl Pane<'_> {
             self.s.menu.draw(frame);
         }
         if hovered {
+            if let Some(tip) = &self.s.cloud_tip {
+                tip.draw(frame, client);
+            }
             self.s.address.draw_tooltip(frame, ui, client);
         }
     }

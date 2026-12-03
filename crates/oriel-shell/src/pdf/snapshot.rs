@@ -22,8 +22,8 @@ use windows::Win32::{
         SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
         FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     },
     System::Com::{CoCreateGuid, CoTaskMemFree},
     UI::Shell::{
@@ -77,10 +77,7 @@ impl Snapshot {
     }
 
     pub fn create(root: &Path, source: &Path) -> Result<Self, SnapshotError> {
-        let mut input = OpenOptions::new()
-            .read(true)
-            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
-            .open(source)?;
+        let mut input = open_source(source)?;
         let metadata = input.metadata()?;
         if metadata.len() > u64::from(MAX_PDF_BYTES) {
             return Err(SnapshotError::TooLarge);
@@ -188,15 +185,8 @@ impl Staging {
         cancelled: impl Fn() -> bool,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<(Self, File), SnapshotError> {
-        let mut input = OpenOptions::new()
-            .read(true)
-            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
-            .open(source)?;
+        let mut input = open_source(source)?;
         let meta = input.metadata()?;
-        if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-            return Err(refusal("unexpected Office source type or reparse point").into());
-        }
         let limit = u64::from(MAX_PDF_BYTES);
         let total = meta.len();
         if total > limit {
@@ -248,6 +238,27 @@ impl Drop for Staging {
             live.remove(&self.id);
         }
     }
+}
+
+/// Used by both PDF snapshots and Office staging. Recheck the opened handle
+/// before reading so a placeholder appearing after the preview stat is refused.
+fn open_source(source: &Path) -> io::Result<File> {
+    if oriel_core::location::VirtualLocation::from_path(source).is_some() {
+        return Err(refusal("virtual document source"));
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+        .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL).0)
+        .open(source)?;
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        || oriel_preview::cloud_only(meta.file_attributes())
+    {
+        return Err(refusal("document placeholder or reparse point"));
+    }
+    Ok(file)
 }
 
 /// Resolves the cache root on a worker. A scope or a differing/ambiguous known

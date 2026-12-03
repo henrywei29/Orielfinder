@@ -182,18 +182,26 @@ impl Cli {
                             hook.home = true;
                         } else if let Some(steps) = action.strip_prefix("ops=") {
                             hook.ops.clear();
-                            let mut steps = steps.split('+').peekable();
-                            while let Some(step) = steps.next() {
+                            let mut start = 0;
+                            let mut pieces = hook_separators(steps, '+')
+                                .chain(std::iter::once(steps.len()))
+                                .map(|end| {
+                                    let piece = &steps[start..end];
+                                    start = end + 1;
+                                    piece
+                                })
+                                .peekable();
+                            while let Some(step) = pieces.next() {
                                 let mut step = step.to_owned();
                                 // '+' also belongs to the Ctrl+Home / Ctrl+End preview chords.
                                 if step.eq_ignore_ascii_case("preview:key:ctrl")
-                                    && steps.peek().is_some_and(|key| {
+                                    && pieces.peek().is_some_and(|key| {
                                         key.eq_ignore_ascii_case("home")
                                             || key.eq_ignore_ascii_case("end")
                                     })
                                 {
                                     step.push('+');
-                                    step.push_str(steps.next().unwrap_or_default());
+                                    step.push_str(pieces.next().unwrap_or_default());
                                 }
                                 hook.ops.push(step);
                             }
@@ -555,11 +563,42 @@ fn parse_view(value: &str) -> Option<crate::view_mode::ViewMode> {
 }
 
 #[cfg(not(feature = "release"))]
+fn hook_separators(value: &str, delimiter: char) -> impl Iterator<Item = usize> + '_ {
+    let (mut depth, mut quoted, mut escaped) = (0u32, false, false);
+    value.char_indices().filter_map(move |(index, c)| {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quoted = false;
+            }
+            return None;
+        }
+        if depth != 0 {
+            match c {
+                '"' => quoted = true,
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth -= 1,
+                _ => {}
+            }
+            return None;
+        }
+        if c == '[' && value[..index].ends_with("cloud:roots:") {
+            depth = 1;
+            return None;
+        }
+        (c == delimiter).then_some(index)
+    })
+}
+
+#[cfg(not(feature = "release"))]
 fn test_hook_actions(value: &str) -> impl Iterator<Item = &str> {
     let mut input = Some(value);
     std::iter::from_fn(move || {
         let remaining = input.take()?;
-        let separator = remaining.match_indices(';').find(|&(index, _)| {
+        let separator = hook_separators(remaining, ';').find(|&index| {
             let prefix = &remaining[..index];
             let chord = prefix
                 .strip_prefix("ops=")
@@ -575,7 +614,7 @@ fn test_hook_actions(value: &str) -> impl Iterator<Item = &str> {
                     })
             })
         });
-        if let Some((index, _)) = separator {
+        if let Some(index) = separator {
             let action = &remaining[..index];
             input = Some(&remaining[index + 1..]);
             Some(action)

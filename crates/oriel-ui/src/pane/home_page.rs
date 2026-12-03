@@ -84,6 +84,9 @@ impl Default for HomePage {
     }
 }
 pub fn drive_name(d: &DriveInfo, strings: &Strings) -> String {
+    if d.letter == '\0' {
+        return d.label.clone();
+    }
     if d.kind == DriveKind::Network {
         if let Some(unc) = d.unc.as_deref().filter(|s| !s.is_empty()) {
             let share = unc
@@ -143,6 +146,13 @@ fn scrolled(r: [f32; 4], scroll: f32) -> [f32; 4] {
     [r[0], r[1] - scroll, r[2], r[3] - scroll]
 }
 impl HomePage {
+    pub(crate) fn set_cloud(&mut self, cloud: Vec<DriveInfo>) {
+        if self.data.cloud != cloud {
+            self.data.cloud = cloud;
+            self.geometry_dirty = true;
+            self.texts = None;
+        }
+    }
     pub(crate) fn sync_favorites(&mut self, next: crate::window::favorites::View) -> bool {
         let layout_changed = !std::sync::Arc::ptr_eq(&next.items, &self.favorites.items)
             || !std::sync::Arc::ptr_eq(&next.known, &self.favorites.known);
@@ -461,7 +471,12 @@ impl HomePage {
                 };
                 (
                     drive_name(d, strings),
-                    drive_glyph(d.kind),
+                    if c.section == SectionKind::Cloud {
+                        // Segoe Fluent / MDL2 "Cloud" (0xEB9C has no glyph in these fonts).
+                        0xe753
+                    } else {
+                        drive_glyph(d.kind)
+                    },
                     148.,
                     28.,
                     color,

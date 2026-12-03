@@ -154,7 +154,10 @@ impl Pane<'_> {
         }
         let mut changed = false;
         if let Some(service) = &self.s.home.service {
-            for event in service.take_results() {
+            for mut event in service.take_results() {
+                if let oriel_shell::home::HomeEvent::Drives { cloud, .. } = &mut event {
+                    *cloud = crate::window::cloud::drives();
+                }
                 changed |= self.s.home_page.apply(event);
             }
         }

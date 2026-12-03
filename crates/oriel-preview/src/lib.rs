@@ -44,6 +44,37 @@ pub enum PreviewType {
 
 pub const SNIFF_BYTES: usize = 4096;
 
+/// Metadata-only decision shared by thumbnails, browsing and preview workers.
+pub const RECALL_ATTRIBUTES: u32 = 0x0040_0000 | 0x0004_0000 | 0x0000_1000;
+pub fn cloud_only(attributes: u32) -> bool {
+    attributes & RECALL_ATTRIBUTES != 0
+}
+
+#[cfg(test)]
+#[test]
+fn recall_files_skip_content_preview_and_sniffing_but_unpinned_local_files_do_not() {
+    for attributes in [0x0040_0000, 0x0004_0000, 0x1000, 0x0048_0000] {
+        let facts = Facts {
+            cloud: cloud_only(attributes),
+            ..Facts::default()
+        };
+        assert!(!facts.may_sniff());
+        for kind in [
+            PreviewType::Text,
+            PreviewType::Pdf,
+            PreviewType::Office,
+            PreviewType::Archive,
+            PreviewType::Font,
+            PreviewType::HexBinary,
+            PreviewType::Media,
+        ] {
+            assert_eq!(facts.effective(kind), PreviewType::Generic);
+        }
+    }
+    assert!(!cloud_only(0x0010_0000));
+    assert!(!cloud_only(0x0008_0000));
+}
+
 pub fn detect(path: &Path, folder: bool, sniff: impl FnOnce() -> bool) -> PreviewType {
     use PreviewType::*;
     const KNOWN: &[(PreviewType, &str)] = &[
@@ -124,7 +155,7 @@ impl Facts {
     pub fn effective(self, kind: PreviewType) -> PreviewType {
         use PreviewType::*;
         if (kind == HexBinary && !self.hex)
-            || (self.cloud && !matches!(kind, Image | Media | Generic | Folder | None))
+            || (self.cloud && !matches!(kind, Image | Generic | Folder | None))
         {
             Generic
         } else {

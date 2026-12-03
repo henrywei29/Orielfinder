@@ -77,7 +77,10 @@ impl App {
                 self.with_pane(|p, ctx| p.apply_extensions(ctx, value == Some(true)));
             }
             SettingAction::Toggle(
-                "SidebarShowHome" | "SidebarShowLocalDrives" | "SidebarShowRecycleBin",
+                "SidebarShowHome"
+                | "SidebarShowLocalDrives"
+                | "SidebarShowCloud"
+                | "SidebarShowRecycleBin",
                 _,
             ) => {
                 self.refresh_sidebar_shortcut();

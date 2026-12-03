@@ -42,6 +42,7 @@ pub enum NodeState {
 pub struct Node {
     pub path: PathBuf,
     pub state: NodeState,
+    cloud_folder: bool,
 }
 
 /// What a finished child load did.
@@ -64,6 +65,18 @@ pub struct Tree {
     generation: u64,
 }
 impl Tree {
+    pub(crate) fn refresh_cloud(&mut self) {
+        for node in self.nodes.values_mut() {
+            node.cloud_folder = crate::window::cloud::contains(&node.path);
+        }
+    }
+    pub(crate) fn cloud_folder(&self, id: u32) -> bool {
+        self.bases
+            .range(..=id)
+            .next_back()
+            .and_then(|(_, key)| self.nodes.get(key))
+            .is_some_and(|node| node.cloud_folder)
+    }
     pub(crate) fn pending_paths(&self) -> Vec<PathBuf> {
         self.nodes
             .values()
@@ -143,6 +156,7 @@ impl Tree {
             Node {
                 path: path.to_path_buf(),
                 state: NodeState::Loading,
+                cloud_folder: crate::window::cloud::contains(path),
             },
         );
         true

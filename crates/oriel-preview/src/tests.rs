@@ -99,10 +99,12 @@ fn gates_content_and_sniffing() {
         hex: true,
         ..Facts::default()
     };
-    for kind in [Text, Pdf, Office, Archive, Font, Markdown, Csv, HexBinary] {
+    for kind in [
+        Text, Pdf, Office, Archive, Font, Markdown, Csv, HexBinary, Media,
+    ] {
         assert_eq!(cloud.effective(kind), Generic);
     }
-    for kind in [Image, Media, Folder, Generic, None] {
+    for kind in [Image, Folder, Generic, None] {
         assert_eq!(cloud.effective(kind), kind);
     }
     assert_eq!(Facts::default().effective(HexBinary), Generic);

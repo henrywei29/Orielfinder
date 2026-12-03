@@ -161,6 +161,7 @@ impl Default for Preferences {
         let mut visible = [false; COUNT];
         for c in [
             Column::Name,
+            Column::CloudStatus,
             Column::Modified,
             Column::Type,
             Column::Size,
@@ -180,16 +181,19 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
-    /// Columns that exist in this milestone. CloudStatus / Git keep their
+    /// Columns that exist in this milestone. Git keeps its
     /// persisted flags but are not laid out or offered until their milestones;
     /// Location appears for virtual result sets.
     pub fn available(&self, column: Column) -> bool {
         match column {
-            Column::Name | Column::Modified | Column::Type | Column::Size | Column::ColorTag => {
-                true
-            }
+            Column::Name
+            | Column::Modified
+            | Column::Type
+            | Column::Size
+            | Column::ColorTag
+            | Column::CloudStatus => true,
             Column::Location => self.search_results,
-            Column::CloudStatus | Column::Git => false,
+            Column::Git => false,
         }
     }
     pub fn order(&self) -> &[Column; COUNT] {
@@ -495,6 +499,7 @@ mod tests {
                 l.visible,
                 [
                     Column::Name,
+                    Column::CloudStatus,
                     Column::ColorTag,
                     Column::Modified,
                     Column::Type,
@@ -555,6 +560,7 @@ mod tests {
             l.visible,
             [
                 Column::Size,
+                Column::CloudStatus,
                 Column::ColorTag,
                 Column::Modified,
                 Column::Type,
@@ -569,7 +575,10 @@ mod tests {
         assert!(!p.toggle(Column::Git), "Git waits for its milestone");
         assert!(!p.toggle(Column::Location));
         let menu = p.menu_columns();
-        assert_eq!(menu.len(), 5);
+        assert_eq!(menu.len(), 6);
+        assert!(p.is_visible(Column::CloudStatus));
+        assert!(!Column::CloudStatus.sortable());
+        assert!(p.toggle(Column::CloudStatus));
         assert!(p.is_visible(Column::ColorTag));
         assert!(!Column::ColorTag.sortable());
         assert!(p.toggle(Column::ColorTag));
@@ -580,6 +589,7 @@ mod tests {
             p.menu_columns(),
             [
                 (Column::Name, false, true),
+                (Column::CloudStatus, false, true),
                 (Column::ColorTag, false, true),
                 (Column::Modified, true, false),
                 (Column::Type, false, true),
@@ -609,6 +619,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.set_object_string(SETTINGS_OBJECT, KEY_WIDTHS, "Name=20;Size=10");
         settings.set_object_bool(SETTINGS_OBJECT, "ColorTagColumnVisible", false);
+        settings.set_object_bool(SETTINGS_OBJECT, "CloudStatusColumnVisible", false);
         settings.set_object_bool(SETTINGS_OBJECT, "NameColumnVisible", false);
         settings.set_object_bool(SETTINGS_OBJECT, "DateColumnVisible", false);
         settings.set_object_bool(SETTINGS_OBJECT, "TypeColumnVisible", false);

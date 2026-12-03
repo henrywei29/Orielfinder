@@ -1222,7 +1222,7 @@ impl Pane<'_> {
 }
 
 #[cfg(not(feature = "release"))]
-fn take_test_op(ops: &mut Vec<String>) -> Option<String> {
+pub(super) fn take_test_op(ops: &mut Vec<String>) -> Option<String> {
     if ops.is_empty() {
         return None;
     }
@@ -1252,6 +1252,12 @@ fn take_test_op(ops: &mut Vec<String>) -> Option<String> {
 
 #[cfg(not(feature = "release"))]
 impl Pane<'_> {
+    pub(crate) fn take_test_op(&mut self) -> Option<String> {
+        self.w
+            .test_hook
+            .as_mut()
+            .and_then(|h| take_test_op(&mut h.ops))
+    }
     /// Dev smoke hook `ops=<step>+<step>…` (one step every 1.5 s, after startup):
     /// `copy:SRC,SRC>DEST`, `move:…`, `recycle:SRC,…`, `delete:SRC,…` (permanent),
     /// `newfolder:PARENT`, `undo`, `redo`, `answer:<replace|keep|skip>[!all]`,
@@ -1261,11 +1267,7 @@ impl Pane<'_> {
     /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under `D:\codex\` — anything
     /// else is ignored, so a typo can never touch user data.
     pub(crate) fn test_ops_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        let step = self
-            .w
-            .test_hook
-            .as_mut()
-            .and_then(|h| take_test_op(&mut h.ops));
+        let step = self.take_test_op();
         let Some(step) = step else {
             platform::kill_timer(ctx.hwnd, TIMER_TEST_OPS);
             return;
@@ -1356,6 +1358,7 @@ impl Pane<'_> {
         if matches!(
             verb,
             "zip"
+                | "cloud"
                 | "side"
                 | "shelf"
                 | "tags"

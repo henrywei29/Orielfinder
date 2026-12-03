@@ -226,7 +226,9 @@ impl PendingRead {
                         | windows::Win32::Storage::FileSystem::FILE_NOTIFY_CHANGE_ATTRIBUTES
                         | windows::Win32::Storage::FileSystem::FILE_NOTIFY_CHANGE_SIZE
                 } else {
-                    FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME
+                    FILE_NOTIFY_CHANGE_FILE_NAME
+                        | FILE_NOTIFY_CHANGE_DIR_NAME
+                        | windows::Win32::Storage::FileSystem::FILE_NOTIFY_CHANGE_ATTRIBUTES
                 },
                 None,
                 Some(&mut *self.overlapped),

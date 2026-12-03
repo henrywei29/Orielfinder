@@ -48,6 +48,8 @@ pub(super) struct SidebarState {
     show: Show,
     scroll: f32,
     drives: Vec<DriveInfo>,
+    cloud_drives: Vec<DriveInfo>,
+    network_drives: Vec<DriveInfo>,
     mask: DriveMask,
     debounce: Debounce,
     totals: Option<BinTotals>,
@@ -86,10 +88,16 @@ impl SidebarState {
                 favorites: settings.sidebar_show_favorites().then_some(0),
                 home: flag("SidebarShowHome"),
                 drives: flag("SidebarShowLocalDrives"),
+                cloud: None,
+                // M8.8 setting: remembered cloud group expansion, default true.
+                cloud_expanded: flag("SidebarCloudExpanded"),
+                network: None,
                 bin: flag("SidebarShowRecycleBin"),
             },
             scroll: 0.0,
             drives: Vec::new(),
+            cloud_drives: Vec::new(),
+            network_drives: Vec::new(),
             mask: DriveMask::new(0),
             debounce: Debounce::default(),
             totals: None,
@@ -228,6 +236,8 @@ impl App {
                         | SideHit::ColorLabel(_)
                         | SideHit::Favorite(_)
                         | SideHit::Drive(_)
+                        | SideHit::Cloud(_)
+                        | SideHit::Network(_)
                         | SideHit::Workspace
                         | SideHit::Help
                 )
@@ -305,6 +315,11 @@ impl App {
             favorites: self.sidebar.show.favorites,
             home: flag("SidebarShowHome"),
             drives: flag("SidebarShowLocalDrives"),
+            cloud: (flag("SidebarShowCloud") && !self.sidebar.cloud_drives.is_empty())
+                .then_some(self.sidebar.cloud_drives.len()),
+            cloud_expanded: flag("SidebarCloudExpanded"),
+            network: (flag("SidebarShowNetwork") && !self.sidebar.network_drives.is_empty())
+                .then_some(self.sidebar.network_drives.len()),
             bin: flag("SidebarShowRecycleBin"),
         };
         self.sidebar.text = None;
@@ -412,8 +427,13 @@ impl App {
                 self.with_pane(|p, ctx| p.enter_special(ctx, location));
                 if home { "home" } else { "bin" }.into()
             }
-            SideHit::Drive(i) => {
-                let Some(drive) = self.sidebar.drives.get(i) else {
+            SideHit::Drive(i) | SideHit::Cloud(i) | SideHit::Network(i) => {
+                let list = match hit {
+                    SideHit::Cloud(_) => &self.sidebar.cloud_drives,
+                    SideHit::Network(_) => &self.sidebar.network_drives,
+                    _ => &self.sidebar.drives,
+                };
+                let Some(drive) = list.get(i) else {
                     return false;
                 };
                 let path = drive.root.clone();
@@ -436,6 +456,18 @@ impl App {
                 changed(self, true);
                 "toggle".into()
             }
+            SideHit::CloudToggle => {
+                self.sidebar.show.cloud_expanded = !self.sidebar.show.cloud_expanded;
+                self.settings
+                    .set_bool("SidebarCloudExpanded", self.sidebar.show.cloud_expanded);
+                self.save_sidebar_settings();
+                self.sidebar.text = None;
+                self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+                self.clear_sidebar_hover();
+                changed(self, true);
+                "cloud_toggle".into()
+            }
+            SideHit::NetworkCaption => return false,
             SideHit::Help => {
                 self.open_help();
                 "help".into()
@@ -450,7 +482,15 @@ impl App {
             }
         };
         record(&self.diag, "sidebar_click", &[("target", &target)]);
-        !middle && matches!(hit, SideHit::Home | SideHit::Bin | SideHit::Drive(_))
+        !middle
+            && matches!(
+                hit,
+                SideHit::Home
+                    | SideHit::Bin
+                    | SideHit::Drive(_)
+                    | SideHit::Cloud(_)
+                    | SideHit::Network(_)
+            )
     }
 
     fn sidebar_popup(&mut self, hit: Option<SideHit>, at: [i32; 2]) -> Option<Popup> {
@@ -460,11 +500,22 @@ impl App {
             let child = row.depth > 0;
             return Some(self.with_pane(|p, _| p.favorite_popup(path, at, false, child)));
         }
-        let Some(SideHit::Drive(i)) = hit else {
-            return None;
+        let (drive, cloud) = match hit? {
+            SideHit::Drive(i) => (self.sidebar.drives.get(i)?, false),
+            SideHit::Cloud(i) => (self.sidebar.cloud_drives.get(i)?, true),
+            SideHit::Network(i) => (self.sidebar.network_drives.get(i)?, false),
+            _ => return None,
         };
-        let drive = self.sidebar.drives.get(i)?.clone();
-        Some(self.with_pane(|p, ctx| p.drive_popup(ctx, &drive, at)))
+        let drive = drive.clone();
+        Some(self.with_pane(|p, ctx| p.drive_popup(ctx, &drive, at, cloud)))
+    }
+    pub(in crate::window) fn sidebar_cloud_changed(&mut self, drives: Vec<DriveInfo>) {
+        if self.sidebar.cloud_drives != drives {
+            self.sidebar.cloud_drives = drives;
+            self.sidebar.press = None;
+            self.clear_sidebar_hover();
+            self.refresh_sidebar_shortcut();
+        }
     }
 }
 
@@ -554,9 +605,12 @@ impl App {
                                 let r = layout.rect(h)?;
                                 Some(i + usize::from(y > (r[1] + r[3]) * 0.5))
                             }
-                            SideHit::GroupToggle | SideHit::Drive(_) => {
-                                Some(self.sidebar.favorites.rows.len())
-                            }
+                            SideHit::GroupToggle
+                            | SideHit::Drive(_)
+                            | SideHit::CloudToggle
+                            | SideHit::Cloud(_)
+                            | SideHit::NetworkCaption
+                            | SideHit::Network(_) => Some(self.sidebar.favorites.rows.len()),
                             _ => None,
                         });
                         changed(self, true);
@@ -583,9 +637,16 @@ impl App {
                 if splitter && !middle {
                     self.start_sidebar_resize(x);
                     effects.capture = true;
-                } else if let Some(hit) =
-                    hit.filter(|h| !middle || matches!(h, SideHit::Drive(_) | SideHit::Favorite(_)))
-                {
+                } else if let Some(hit) = hit.filter(|h| {
+                    !middle
+                        || matches!(
+                            h,
+                            SideHit::Drive(_)
+                                | SideHit::Cloud(_)
+                                | SideHit::Network(_)
+                                | SideHit::Favorite(_)
+                        )
+                }) {
                     let chevron = if let SideHit::Favorite(i) = hit {
                         self.ui.input.keyboard_cues = false;
                         let row = &self.sidebar.favorites.rows[i];
@@ -934,7 +995,14 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                     help::hide_pending_editors();
                 }
             }
-            if let Some((hit @ (SideHit::Drive(_) | SideHit::Favorite(_)), at)) = effects.popup {
+            if let Some((
+                hit @ (SideHit::Drive(_)
+                | SideHit::Cloud(_)
+                | SideHit::Network(_)
+                | SideHit::Favorite(_)),
+                at,
+            )) = effects.popup
+            {
                 let started = Instant::now();
                 rename::finish(false, false);
                 if let Some(popup) = with_app(|a| a.sidebar_popup(Some(hit), at)).flatten() {

@@ -22,7 +22,7 @@ use windows::Win32::{
 };
 
 // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS.
-const CLOUD: u32 = 0x1000 | 0x0004_0000 | 0x0040_0000;
+const CLOUD: u32 = oriel_preview::RECALL_ATTRIBUTES;
 const REPARSE: u32 = 0x400;
 
 #[derive(Clone)]
@@ -473,7 +473,7 @@ fn load_local(
             .map_or(Payload::Blank, |loaded| {
                 Payload::Pdf(Some(Box::new(loaded)))
             })
-    } else if detected == PreviewType::Media {
+    } else if effective == PreviewType::Media {
         let (media, pending) = super::load_media(
             &path,
             facts,
@@ -649,6 +649,12 @@ fn path_facts(path: &Path, meta: Option<&std::fs::Metadata>, hex: bool) -> Facts
 pub(super) const CHUNK: usize = 64 * 1024;
 
 pub(super) fn open_file(path: &Path, share: u32) -> io::Result<std::fs::File> {
+    if oriel_core::location::VirtualLocation::from_path(path).is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "virtual preview path",
+        ));
+    }
     let file = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(share)

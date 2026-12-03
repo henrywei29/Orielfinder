@@ -17,3 +17,6 @@ pub mod settings;
 pub mod shelf;
 pub mod tags;
 pub mod view_mode;
+
+// Reuse the workspace's existing JSON parser in feature crates without another dependency.
+pub use serde_json as json;

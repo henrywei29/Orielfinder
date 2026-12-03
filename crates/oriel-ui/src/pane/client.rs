@@ -57,6 +57,7 @@ impl Pane<'_> {
                 .views
                 .active_mut()
                 .pointer_move(model, point.x as f32, point.y as f32);
+        self.update_cloud_hover(ctx, point);
         ctx.changed(dirty);
         !std::mem::replace(&mut self.w.tracking_client, true)
     }
@@ -391,7 +392,11 @@ impl Pane<'_> {
     }
     pub(crate) fn tooltip_tick(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);
-        self.s.address.tooltip_visible = true;
+        if let Some(tip) = self.s.cloud_tip.as_mut() {
+            tip.show();
+        } else {
+            self.s.address.tooltip_visible = true;
+        }
         ctx.changed(true);
     }
     pub(crate) fn execute(&mut self, ctx: &mut PaneContext<'_>, command: &Command, focus: bool) {

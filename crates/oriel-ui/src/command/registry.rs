@@ -488,7 +488,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.sidebar.cloud",
         Sidebar,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle("SidebarShowCloud", true)),
         &[]
     ),
     entry!(

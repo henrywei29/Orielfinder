@@ -55,6 +55,9 @@ pub struct Show {
     pub home: bool,
     pub favorites: Option<usize>,
     pub drives: bool,
+    pub cloud: Option<usize>,
+    pub cloud_expanded: bool,
+    pub network: Option<usize>,
     pub bin: bool,
 }
 
@@ -68,6 +71,10 @@ pub enum SideHit {
     Favorite(usize),
     GroupToggle,
     Drive(usize),
+    CloudToggle,
+    Cloud(usize),
+    NetworkCaption,
+    Network(usize),
     Bin,
     Help,
     Log,
@@ -84,6 +91,8 @@ pub struct SidebarLayout {
     favorites_height: f32,
     labels_height: f32,
     drive_rows: usize,
+    drives_height: f32,
+    cloud_height: f32,
     show: Show,
 }
 
@@ -93,9 +102,19 @@ impl SidebarLayout {
         height: f32,
         scroll: f32,
         expanded: bool,
-        show: Show,
+        mut show: Show,
         drive_count: usize,
     ) -> Self {
+        show.cloud = show.cloud.filter(|&n| n > 0);
+        show.network = show.network.filter(|&n| n > 0);
+        let cloud_height = show.cloud.map_or(0., |n| {
+            24. + if show.cloud_expanded {
+                n as f32 * 26.
+            } else {
+                0.
+            }
+        });
+        let network_height = show.network.map_or(0., |n| 24. + n as f32 * 26.);
         let drive_rows = if expanded && show.drives {
             drive_count
         } else {
@@ -113,12 +132,17 @@ impl SidebarLayout {
             0.
         };
         let bin_height = if show.bin { 36.0 } else { 0.0 };
-        let separator =
-            if show.bin && (show.drives || show.favorites.is_some() || show.color_labels) {
-                25.0
-            } else {
-                0.0
-            };
+        let separator = if show.bin
+            && (show.drives
+                || show.cloud.is_some()
+                || show.network.is_some()
+                || show.favorites.is_some()
+                || show.color_labels)
+        {
+            25.0
+        } else {
+            0.0
+        };
         let top: f32 = if show.home && show.dots {
             73.
         } else if show.home {
@@ -128,22 +152,36 @@ impl SidebarLayout {
         };
         let bottom_line = (height - 33.0).max(0.0);
         let bottom = bottom_line.max(top);
-        let max_scroll =
-            (favorites_height + labels_height + drives_height + separator + bin_height
-                - (bottom - top))
-                .max(0.0);
+        let max_scroll = (favorites_height
+            + labels_height
+            + drives_height
+            + cloud_height
+            + network_height
+            + separator
+            + bin_height
+            - (bottom - top))
+            .max(0.0);
         let scroll = scroll.clamp(0.0, max_scroll);
         Self {
             viewport: [0.0, top, width, bottom],
             header_line: show.home.then_some(top - 1.),
-            group_line: (separator > 0.0)
-                .then_some(top - scroll + favorites_height + labels_height + drives_height + 12.0),
+            group_line: (separator > 0.0).then_some(
+                top - scroll
+                    + favorites_height
+                    + labels_height
+                    + drives_height
+                    + cloud_height
+                    + network_height
+                    + 12.0,
+            ),
             bottom_line,
             scroll,
             max_scroll,
             favorites_height,
             labels_height,
             drive_rows,
+            drives_height,
+            cloud_height,
             show,
         }
     }
@@ -176,6 +214,36 @@ impl SidebarLayout {
                 top + self.favorites_height + self.labels_height + 24.0 + i as f32 * 26.0,
                 26.0,
             )),
+            CloudToggle if self.show.cloud.is_some() => Some(row(
+                top + self.favorites_height + self.labels_height + self.drives_height,
+                24.,
+            )),
+            Cloud(i) if self.show.cloud_expanded && self.show.cloud.is_some_and(|n| i < n) => {
+                Some(row(
+                    top + self.favorites_height
+                        + self.labels_height
+                        + self.drives_height
+                        + 24.
+                        + i as f32 * 26.,
+                    26.,
+                ))
+            }
+            NetworkCaption if self.show.network.is_some() => Some(row(
+                top + self.favorites_height
+                    + self.labels_height
+                    + self.drives_height
+                    + self.cloud_height,
+                24.,
+            )),
+            Network(i) if self.show.network.is_some_and(|n| i < n) => Some(row(
+                top + self.favorites_height
+                    + self.labels_height
+                    + self.drives_height
+                    + self.cloud_height
+                    + 24.
+                    + i as f32 * 26.,
+                26.,
+            )),
             Bin if self.show.bin => Some(row(self.group_line.map_or(top, |y| y + 13.0), 36.0)),
             Help => Some(button(8.0)),
             Log => Some(button(40.0)),
@@ -194,6 +262,10 @@ impl SidebarLayout {
                 | SideHit::Favorite(_)
                 | SideHit::GroupToggle
                 | SideHit::Drive(_)
+                | SideHit::CloudToggle
+                | SideHit::Cloud(_)
+                | SideHit::NetworkCaption
+                | SideHit::Network(_)
                 | SideHit::Bin
         ) {
             rect[1] = rect[1].max(self.viewport[1]);
@@ -213,6 +285,23 @@ impl SidebarLayout {
             - (self.viewport[1] - self.scroll + self.favorites_height + self.labels_height + 24.0))
             / 26.0)
             .floor() as usize;
+        let cloud = ((y
+            - (self.viewport[1] - self.scroll
+                + self.favorites_height
+                + self.labels_height
+                + self.drives_height
+                + 24.))
+            / 26.)
+            .floor() as usize;
+        let network = ((y
+            - (self.viewport[1] - self.scroll
+                + self.favorites_height
+                + self.labels_height
+                + self.drives_height
+                + self.cloud_height
+                + 24.))
+            / 26.)
+            .floor() as usize;
         [
             Home,
             TagDot((x / (self.viewport[2] / 8.)).floor() as usize),
@@ -222,6 +311,10 @@ impl SidebarLayout {
             Favorite(fav),
             GroupToggle,
             Drive(drive),
+            CloudToggle,
+            Cloud(cloud),
+            NetworkCaption,
+            Network(network),
             Bin,
             Help,
             Log,

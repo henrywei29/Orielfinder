@@ -558,6 +558,7 @@ fn run_window(
             win: WindowState::new(services, first),
             tabs: Default::default(),
             sidebar,
+            cloud: cloud::State::default(),
             command_bar: Default::default(),
             split: Default::default(),
             fullscreen: Default::default(),
@@ -888,6 +889,7 @@ fn run_window(
     });
     if let Some(app) = app {
         let mut app = *app;
+        app.cloud.close();
         app.sidebar.close(&app.window_slot);
         drop(app.gpu_rx.take());
         drop(app.retention_rx.take());

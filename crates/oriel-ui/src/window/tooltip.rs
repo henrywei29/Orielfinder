@@ -15,7 +15,7 @@ fn rect(anchor: [f32; 4], text: [f32; 2], client: [f32; 2], right_aligned: bool)
     let y = (anchor[3] + 6.0).clamp(0.0, h - height);
     [x, y, x + width, y + height]
 }
-pub(super) fn draw(
+pub(crate) fn draw(
     frame: &Frame<'_>,
     text: &TextLayout,
     anchor: [f32; 4],

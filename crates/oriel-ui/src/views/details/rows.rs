@@ -977,7 +977,24 @@ impl View for Details {
                             top + self.columns.row_height,
                         ]),
                         dip([x, y, x + px, y + px]),
+                        model
+                            .cloud_state(id)
+                            .filter(|_| !self.columns.shows(Column::CloudStatus)),
+                        model.opacity_of(id, entry),
                     );
+                }
+                if self.columns.shows(Column::CloudStatus) {
+                    if let Some(state) = model.cloud_state(id) {
+                        let left = self.column_left(Column::CloudStatus) / scale + CELL_PAD;
+                        let middle = (top + self.columns.row_height * 0.5) / scale;
+                        crate::views::image::draw_cloud(
+                            frame,
+                            [left, middle - 6., left + 12., middle + 6.],
+                            state,
+                            false,
+                            model.opacity_of(id, entry),
+                        );
+                    }
                 }
                 if let Some(row) = self.cache.get(&id) {
                     for &column in &self.columns.visible {

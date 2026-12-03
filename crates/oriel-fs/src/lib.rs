@@ -4,6 +4,7 @@
 
 pub mod archive;
 mod cache;
+pub mod cloud;
 mod diff;
 mod entry;
 mod enumerate;

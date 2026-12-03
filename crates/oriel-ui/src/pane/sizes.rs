@@ -109,8 +109,9 @@ impl Pane<'_> {
         let service = self.s.sizes.service().clone();
         for &id in &self.s.model.indices[range] {
             // Top-level and inline-tree folder rows alike.
-            if !self.s.model.entry(id).is_some_and(oriel_fs::Entry::is_dir)
-                || self.s.model.folder_sizes.contains_key(&id)
+            if !self.s.model.entry(id).is_some_and(|e| {
+                e.is_dir() && !oriel_preview::cloud_only(e.attributes) && e.attributes & 0x400 == 0
+            }) || self.s.model.folder_sizes.contains_key(&id)
             {
                 continue;
             }

@@ -72,9 +72,75 @@ pub fn draw_thumb_or_icon(
         frame.bitmap(dest, i.width, i.height, i.stride, &i.pixels, opacity);
     }
 }
-/// Future colour-tag strip, folder tag dot, cloud badge and folder-thumbnail
-/// layers. Rectangles are supplied now; no badge data exists in this milestone.
-pub fn draw_badges(_frame: &Frame<'_>, _cell: [f32; 4], _icon: [f32; 4]) {}
+/// 9 DIP at small sizes; up to 18 DIP for large icon cells. The +2 DIP
+/// overhang is Miller's (0,0,-2,-2) margin from spec 10 §5.3.
+pub(crate) fn badge_rect(icon: [f32; 4]) -> [f32; 4] {
+    let size = 9. * ((icon[2] - icon[0]) / 32.).sqrt().clamp(1., 2.);
+    [
+        icon[2] + 2. - size,
+        icon[3] + 2. - size,
+        icon[2] + 2.,
+        icon[3] + 2.,
+    ]
+}
+pub fn draw_badges(
+    frame: &Frame<'_>,
+    _cell: [f32; 4],
+    icon: [f32; 4],
+    state: Option<oriel_fs::cloud::CloudState>,
+    opacity: f32,
+) {
+    if let Some(state) = state {
+        draw_cloud(frame, badge_rect(icon), state, true, opacity);
+    }
+}
+/// Vector glyphs avoid per-row text shaping, allocation and new font imports.
+/// Details uses a 12 DIP coloured glyph; overlays have a circular background.
+pub(crate) fn draw_cloud(
+    frame: &Frame<'_>,
+    r: [f32; 4],
+    state: oriel_fs::cloud::CloudState,
+    overlay: bool,
+    opacity: f32,
+) {
+    use oriel_fs::cloud::CloudState::*;
+    let size = r[2] - r[0];
+    let rect = |a: [f32; 4]| {
+        [
+            r[0] + size * a[0],
+            r[1] + size * a[1],
+            r[0] + size * a[2],
+            r[1] + size * a[3],
+        ]
+    };
+    let fill = |a, radius, color| frame.rounded_fill_alpha(rect(a), size * radius, color, opacity);
+    let green = 0x107c10;
+    let blue = 0x0078d4;
+    let color = if state == CloudOnly { blue } else { green };
+    if overlay || state != CloudOnly {
+        if state == Synced {
+            frame.rounded_fill_alpha(r, size / 2., crate::theme::SURFACE, opacity);
+            frame.rounded_outline_alpha(r, size / 2., 1., green, opacity);
+        } else {
+            frame.rounded_fill_alpha(r, size / 2., color, opacity);
+        }
+    }
+    let glyph = if state == Synced || !overlay && state == CloudOnly {
+        color
+    } else {
+        0xffffff
+    };
+    if state == CloudOnly {
+        fill([0.2, 0.45, 0.8, 0.69], 0.12, glyph);
+        fill([0.34, 0.27, 0.65, 0.59], 0.155, glyph);
+        fill([0.53, 0.38, 0.77, 0.64], 0.12, glyph);
+    } else {
+        // Two check strokes, with no per-row text layouts.
+        let point = |x, y| [r[0] + size * x, r[1] + size * y];
+        frame.line(point(0.24, 0.50), point(0.43, 0.68), glyph);
+        frame.line(point(0.43, 0.68), point(0.77, 0.32), glyph);
+    }
+}
 
 #[cfg(test)]
 mod tests {

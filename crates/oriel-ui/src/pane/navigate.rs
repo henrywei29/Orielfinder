@@ -93,6 +93,7 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn hide_tooltip(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.cloud_tip = None;
         self.s.address.tooltip_visible = false;
         // SAFETY: own one-shot timer, no retained callback or synchronous dispatch.
         platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);

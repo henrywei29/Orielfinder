@@ -558,6 +558,24 @@ impl Miller {
         }
         self.update_path_highlights(model);
     }
+    pub(crate) fn refresh_cloud(&mut self) {
+        for column in &mut self.columns {
+            if let Some(model) = &mut column.model {
+                model.refresh_cloud();
+            }
+        }
+    }
+    pub(crate) fn cloud_hover(
+        &self,
+        current: &FolderModel,
+        point: [f32; 2],
+    ) -> Option<(usize, u32, u64, oriel_fs::cloud::CloudState)> {
+        let index = self.column_at(point)?;
+        let column = self.columns.get(index)?;
+        let model = column.model.as_ref().unwrap_or(current);
+        let (_, id) = column.hit(model, point, self.scale(), self.row())?;
+        Some((index, id, model.text_generation, model.cloud_state(id)?))
+    }
 }
 
 fn draw_bar(frame: &Frame<'_>, bar: Bar, scale: f32, slide: f32) {

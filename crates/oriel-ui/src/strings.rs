@@ -14,6 +14,8 @@ mod workspaces;
 pub use ops::{file_size, speed, OpKind};
 pub(crate) use workspaces::WorkspaceNotice;
 pub struct Strings {
+    /// CloudStatus_Online / new always-available state / CloudStatus_Local.
+    cloud_status: [&'static str; 3],
     /// Details column headers, indexed by `views::details::columns::Column`.
     pub headers: [&'static str; 8],
     pub folder: &'static str,
@@ -27,6 +29,11 @@ pub struct Strings {
     zh: bool,
 }
 pub const EN: Strings = Strings {
+    cloud_status: [
+        "Online only",
+        "Always available on this device",
+        "Available locally",
+    ],
     retry: "Retry",
     headers: [
         "Name",
@@ -234,6 +241,7 @@ impl Strings {
     }
 }
 pub const ZH: Strings = Strings {
+    cloud_status: ["仅联机可用", "始终在此设备上保留", "已下载，可在本机使用"],
     retry: "重试",
     headers: [
         "名称",
@@ -259,15 +267,31 @@ pub const ZH: Strings = Strings {
     ],
     zh: true,
 };
+// Legacy LocalizationData.cs also uses English for the Korean CloudStatus
+// strings; keep those texts while adding the new pinned-state distinction.
+pub const KO: Strings = Strings {
+    cloud_status: ["Online only", "이 장치에 항상 유지", "Available locally"],
+    ..EN
+};
 pub fn for_language(language: u16) -> &'static Strings {
     // Simplified Chinese (PRC/Singapore), rather than all Chinese locales.
     if matches!(language, 0x0804 | 0x1004) {
         &ZH
+    } else if language & 0x3ff == 0x12 {
+        &KO
     } else {
         &EN
     }
 }
 impl Strings {
+    pub(crate) fn cloud_status(&self, state: oriel_fs::cloud::CloudState) -> &'static str {
+        use oriel_fs::cloud::CloudState::*;
+        self.cloud_status[match state {
+            CloudOnly => 0,
+            AlwaysAvailable => 1,
+            Synced => 2,
+        }]
+    }
     pub fn sidebar_local_disks(&self) -> &'static str {
         self.pick("本地磁盘", "Local Disks")
     }

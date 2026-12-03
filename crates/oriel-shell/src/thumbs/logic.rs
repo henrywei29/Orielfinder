@@ -41,7 +41,13 @@ pub(super) fn needs_worker_utf16(ext: &[u16]) -> bool {
     matches_utf16(ext, WORKER_TYPES)
 }
 pub(super) fn cloud(attributes: u32) -> bool {
-    attributes & (0x0040_0000 | 0x1000) != 0
+    oriel_preview::cloud_only(attributes)
+}
+#[cfg(test)]
+#[test]
+fn recall_on_open_is_cloud_only_before_any_thumbnail_decode() {
+    assert!(cloud(0x0004_0000));
+    assert!(!cloud(0x0010_0000));
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Route {
@@ -480,7 +486,7 @@ mod tests {
         for ext in WORKER_TYPES.iter().copied().chain(["xyz", ""]) {
             assert_eq!(route(&req(ext, 1, 0)), Route::Worker);
         }
-        for attr in [0x400000, 0x1000, 0x401000] {
+        for attr in [0x400000, 0x40000, 0x1000, 0x401000] {
             assert_eq!(route(&req("jpg", u64::MAX, attr)), Route::Cloud);
             assert_eq!(route(&req("png", 1, attr)), Route::Cloud);
             for ext in ["pdf", "xyz", "mp4"] {

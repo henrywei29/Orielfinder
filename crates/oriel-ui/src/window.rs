@@ -17,6 +17,7 @@
 #[cfg(not(feature = "release"))]
 mod autostart_hook;
 mod batch;
+pub(crate) mod cloud;
 #[cfg(not(feature = "release"))]
 pub use autostart_hook::run_autostart_action;
 mod crash;
@@ -66,7 +67,7 @@ pub(crate) mod tabs;
 pub mod tags;
 mod tear;
 pub(crate) mod tool;
-mod tooltip;
+pub(crate) mod tooltip;
 mod tray;
 #[cfg(test)]
 mod tray_tests;
@@ -188,6 +189,7 @@ struct App {
     listary_text: HWND,
     listary_messages: Vec<u32>,
     settings: Settings,
+    cloud: cloud::State,
     paths: AppPaths,
     suppressed_char: input::CharSuppression,
     hover: Option<Hit>,
@@ -834,10 +836,15 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| {
                 a.start_shelf();
                 a.start_sidebar_services();
+                a.start_cloud();
                 a.prepare_command_bar();
                 a.sync_toolbar_state();
                 changed(a, true);
             });
+            return LRESULT(0);
+        }
+        cloud::WM_CLOUD => {
+            with_app(App::poll_cloud);
             return LRESULT(0);
         }
         WM_ARCHIVE_OUT => {
@@ -1412,6 +1419,7 @@ unsafe extern "system" fn dispatch_window_message(
                 a.win.media_worker.abandon();
                 a.win.services.preview.abandon();
                 a.win.services.search.shutdown();
+                a.cloud.close();
                 a.sidebar.close(&a.window_slot);
                 hub::closed(a.no);
                 if let Some(kind) = a.tool {

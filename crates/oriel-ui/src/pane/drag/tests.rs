@@ -129,8 +129,9 @@ fn spots_in_details_list_icon_with_nested_rows() {
         p(r"D:\codex\w\docs")
     );
     // Blank below the rows → the shown folder.
+    let blank = [400.0, h.v.body()[3] - 10.0];
     assert_eq!(
-        spot_in_view(&h.v, &h.m, [400.0, 590.0]),
+        spot_in_view(&h.v, &h.m, blank),
         Spot::Blank {
             folder: root.clone(),
             column: None
@@ -140,7 +141,7 @@ fn spots_in_details_list_icon_with_nested_rows() {
     assert_eq!(spot_in_view(&h.v, &h.m, [400.0, 2.0]), Spot::Nothing);
     // Loading page → nothing.
     h.m.panel.loading = true;
-    assert_eq!(spot_in_view(&h.v, &h.m, [400.0, 590.0]), Spot::Nothing);
+    assert_eq!(spot_in_view(&h.v, &h.m, blank), Spot::Nothing);
 
     let mut l = Harness::list(&crate::strings::EN);
     l.m.root = root.clone();

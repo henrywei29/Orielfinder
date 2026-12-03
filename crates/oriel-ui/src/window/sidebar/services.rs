@@ -84,6 +84,7 @@ impl App {
     }
 
     pub(super) fn signal_sidebar_device(&mut self) {
+        self.request_cloud();
         if self.sidebar.home.is_some() && !self.closing {
             let now = self
                 .diag
@@ -165,7 +166,13 @@ impl App {
                         ("ms", &format!("{ms:.3}")),
                     ],
                 );
-                if self.sidebar.drives != drives {
+                let network: Vec<_> = drives
+                    .iter()
+                    .filter(|d| d.kind == oriel_shell::home::DriveKind::Network)
+                    .cloned()
+                    .collect();
+                drives.retain(|d| d.kind != oriel_shell::home::DriveKind::Network);
+                if self.sidebar.drives != drives || self.sidebar.network_drives != network {
                     if let Some(press) = &mut self.sidebar.press {
                         if let Some(SideHit::Drive(i)) = press.hit {
                             let letter = |list: &[DriveInfo]| list.get(i).map(|d| d.letter);
@@ -175,6 +182,13 @@ impl App {
                         }
                     }
                     self.sidebar.drives = drives;
+                    self.sidebar.network_drives = network;
+                    self.sidebar.show.network = (self
+                        .settings
+                        .bool_value("SidebarShowNetwork")
+                        .unwrap_or(true)
+                        && !self.sidebar.network_drives.is_empty())
+                    .then_some(self.sidebar.network_drives.len());
                     self.sidebar.text = None;
                     self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
                     self.clear_sidebar_hover();

@@ -8,8 +8,67 @@ const ALL: Show = Show {
     favorites: None,
     home: true,
     drives: true,
+    cloud: None,
+    cloud_expanded: true,
+    network: None,
     bin: true,
 };
+
+#[test]
+fn cloud_group_sits_between_local_and_network_and_has_no_hidden_rows_when_collapsed() {
+    let show = Show {
+        cloud: Some(2),
+        network: Some(1),
+        ..ALL
+    };
+    let layout = SidebarLayout::compute(200., 600., 0., true, show, 2);
+    let sequence = [
+        SideHit::Drive(1),
+        SideHit::CloudToggle,
+        SideHit::Cloud(0),
+        SideHit::Cloud(1),
+        SideHit::NetworkCaption,
+        SideHit::Network(0),
+        SideHit::Bin,
+    ];
+    let mut bottom = 0.;
+    for hit in sequence {
+        let r = layout.visible_rect(hit).unwrap();
+        assert!(r[1] >= bottom, "{hit:?}");
+        assert_eq!(layout.hit(20., (r[1] + r[3]) * 0.5), Some(hit));
+        bottom = r[3];
+    }
+    let collapsed = SidebarLayout::compute(
+        200.,
+        600.,
+        0.,
+        true,
+        Show {
+            cloud_expanded: false,
+            ..show
+        },
+        2,
+    );
+    assert!(collapsed.rect(SideHit::CloudToggle).is_some());
+    assert!(collapsed.rect(SideHit::Cloud(0)).is_none());
+    assert_eq!(
+        layout.rect(SideHit::NetworkCaption).unwrap()[1]
+            - collapsed.rect(SideHit::NetworkCaption).unwrap()[1],
+        52.
+    );
+    for cloud in [None, Some(0)] {
+        let hidden = SidebarLayout::compute(200., 600., 0., true, Show { cloud, ..show }, 2);
+        assert!(hidden.rect(SideHit::CloudToggle).is_none());
+        assert!(hidden.rect(SideHit::Cloud(0)).is_none());
+    }
+    let scrolled = SidebarLayout::compute(200., 210., 10000., true, show, 12);
+    assert!(scrolled.max_scroll > 0.);
+    for hit in [SideHit::CloudToggle, SideHit::Cloud(0), SideHit::Network(0)] {
+        if let Some(r) = scrolled.visible_rect(hit) {
+            assert_eq!(scrolled.hit(20., (r[1] + r[3]) / 2.), Some(hit));
+        }
+    }
+}
 
 #[test]
 fn clamps_settings_width() {

@@ -879,7 +879,13 @@ impl View for List {
                         ),
                         opacity,
                     );
-                    crate::views::image::draw_badges(frame, dip(r), dip([x, y, x + px, y + px]));
+                    crate::views::image::draw_badges(
+                        frame,
+                        dip(r),
+                        dip([x, y, x + px, y + px]),
+                        item.entry().and_then(|id| model.cloud_state(id)),
+                        opacity,
+                    );
                 }
                 let name_left = icon_cell + 30.0 + 4.0;
                 match item {

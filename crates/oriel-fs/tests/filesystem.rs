@@ -336,3 +336,42 @@ fn watcher_observes_create_rename_delete_and_joins_cleanly() {
     assert!(start.elapsed() < Duration::from_secs(2));
     assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
 }
+
+#[test]
+fn ordinary_listing_watcher_reports_attributes_and_reenumeration_sees_the_change() {
+    use windows::{
+        core::HSTRING,
+        Win32::Storage::FileSystem::{
+            SetFileAttributesW, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN,
+        },
+    };
+    let dir = TestDir::new();
+    assert!(oriel_core::location::VirtualLocation::from_path(&dir.0).is_none());
+    oriel_fs::route::write_gate(&dir.0).unwrap();
+    let path = dir.0.join("attributes.txt");
+    fs::write(&path, "local fixture").unwrap();
+    let (tx, rx) = mpsc::channel();
+    let watcher = Watcher::start(dir.0.clone(), move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    wait_event(&rx, |event| matches!(event, WatchEvent::Ready));
+    // SAFETY: test-created local file under build; this changes metadata only.
+    unsafe {
+        SetFileAttributesW(
+            &HSTRING::from(path.as_os_str()),
+            FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_HIDDEN,
+        )
+    }
+    .unwrap();
+    wait_event(&rx, |event| {
+        changed(event, ChangeKind::Modified, "attributes.txt")
+    });
+    let listing = read_folder(&dir.0, true, &CancellationToken::default())
+        .unwrap()
+        .unwrap();
+    assert!(listing.entries.iter().any(
+        |e| e.name_string() == "attributes.txt" && e.attributes & FILE_ATTRIBUTE_HIDDEN.0 != 0
+    ));
+    watcher.shutdown().unwrap();
+}

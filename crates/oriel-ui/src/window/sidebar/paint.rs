@@ -47,6 +47,10 @@ pub(super) struct Text {
     favorites: Vec<RowText>,
     chevrons: [TextLayout; 2],
     drives: Vec<RowText>,
+    cloud_group: [RowText; 2],
+    cloud_drives: Vec<RowText>,
+    network_caption: RowText,
+    network_drives: Vec<RowText>,
     bin: Option<RowText>,
     badge: Option<TextLayout>,
     help: TextLayout,
@@ -163,6 +167,18 @@ impl Text {
         } else {
             Vec::new()
         };
+        let cloud_title = |code| {
+            row(
+                code,
+                24.,
+                30.,
+                MUTED,
+                strings.home_sections()[1],
+                TextStyle::Strong,
+                Some(12.),
+                0.,
+            )
+        };
         let bin = side
             .show
             .bin
@@ -247,6 +263,50 @@ impl Text {
                 .collect::<Result<_>>()?,
             chevrons: [glyph(0xe76c, 10., 16., 26.)?, glyph(0xe70d, 10., 16., 26.)?],
             drives,
+            cloud_group: [cloud_title(0xe76c)?, cloud_title(0xe70d)?],
+            cloud_drives: side
+                .cloud_drives
+                .iter()
+                .map(|drive| {
+                    row(
+                        // Segoe Fluent / MDL2 "Cloud" (0xEB9C has no glyph in these fonts).
+                        0xe753,
+                        26.,
+                        36.,
+                        theme::FOCUS,
+                        &drive.label,
+                        TextStyle::Name,
+                        None,
+                        0.,
+                    )
+                })
+                .collect::<Result<_>>()?,
+            network_caption: row(
+                0xe8ce,
+                24.,
+                30.,
+                MUTED,
+                strings.pick("网络位置", "Network locations"),
+                TextStyle::Strong,
+                Some(12.),
+                0.,
+            )?,
+            network_drives: side
+                .network_drives
+                .iter()
+                .map(|drive| {
+                    row(
+                        drive_glyph(drive.kind),
+                        26.,
+                        36.,
+                        MUTED,
+                        &drive_name(drive, strings),
+                        TextStyle::Name,
+                        None,
+                        0.,
+                    )
+                })
+                .collect::<Result<_>>()?,
             bin,
             badge,
             help: button(0xE897)?,
@@ -326,6 +386,21 @@ impl App {
             ],
             SideHit::Drive(i) => {
                 let Some(drive) = self.sidebar.drives.get(i) else {
+                    return;
+                };
+                [Some(drive_name(drive, strings)), size_text(drive, strings)]
+            }
+            SideHit::Cloud(i) => {
+                let Some(drive) = self.sidebar.cloud_drives.get(i) else {
+                    return;
+                };
+                [
+                    Some(drive.label.clone()),
+                    Some(drive.root.display().to_string()),
+                ]
+            }
+            SideHit::Network(i) => {
+                let Some(drive) = self.sidebar.network_drives.get(i) else {
                     return;
                 };
                 [Some(drive_name(drive, strings)), size_text(drive, strings)]
@@ -501,6 +576,24 @@ impl SidebarState {
                 );
                 for (i, row) in text.drives.iter().enumerate() {
                     self.draw_sidebar_row(frame, &layout, SideHit::Drive(i), Some(row));
+                }
+                self.draw_sidebar_row(
+                    frame,
+                    &layout,
+                    SideHit::CloudToggle,
+                    Some(&text.cloud_group[usize::from(self.show.cloud_expanded)]),
+                );
+                for (i, row) in text.cloud_drives.iter().enumerate() {
+                    self.draw_sidebar_row(frame, &layout, SideHit::Cloud(i), Some(row));
+                }
+                self.draw_sidebar_row(
+                    frame,
+                    &layout,
+                    SideHit::NetworkCaption,
+                    Some(&text.network_caption),
+                );
+                for (i, row) in text.network_drives.iter().enumerate() {
+                    self.draw_sidebar_row(frame, &layout, SideHit::Network(i), Some(row));
                 }
                 self.draw_sidebar_row(frame, &layout, SideHit::Bin, text.bin.as_ref());
             }

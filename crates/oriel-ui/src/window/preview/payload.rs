@@ -206,7 +206,7 @@ pub(crate) fn load_media(
     let mut fast_open_time = Default::default();
     let props = shell
         .as_ref()
-        .filter(|_| !cancelled())
+        .filter(|_| !facts.cloud && !cancelled())
         .and_then(|shell| {
             shell
                 .fast_media_properties(

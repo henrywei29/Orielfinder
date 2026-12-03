@@ -732,8 +732,9 @@ impl Active {
         #[cfg(not(feature = "release"))] mut trace: PlayTrace,
     ) -> Result<Self, Problem> {
         let started = Instant::now();
-        // An explicit Play may open and hydrate the file. Selection never uses this path.
-        let file = std::fs::File::open(&source.path).map_err(|_| Problem::File)?;
+        // Recheck at Play as well: a previously local item may have been freed
+        // since selection. This opens metadata without recalling its content.
+        let file = super::worker::open_file(&source.path, 7).map_err(|_| Problem::File)?;
         if file.metadata().map_err(|_| Problem::File)?.len() == 0 {
             return Err(Problem::Empty);
         }

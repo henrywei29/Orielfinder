@@ -95,6 +95,7 @@ fn header_drag_reorders_cancels_outside_and_suppresses_the_next_click() {
         d.v.columns.visible,
         [
             Column::Name,
+            Column::CloudStatus,
             Column::ColorTag,
             Column::Modified,
             Column::Size,

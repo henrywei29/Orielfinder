@@ -23,6 +23,16 @@ pub fn folder_size(
     max_depth: u32,
     cancel: &CancellationToken,
 ) -> Result<u64, FsError> {
+    use std::os::windows::fs::MetadataExt;
+    if oriel_core::location::VirtualLocation::from_path(path).is_some() {
+        return Err(FsError::from_win32(50, false));
+    }
+    let attributes = std::fs::symlink_metadata(path)
+        .map_err(|e| FsError::from_win32(e.raw_os_error().unwrap_or(1) as u32, false))?
+        .file_attributes();
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || oriel_preview::cloud_only(attributes) {
+        return Ok(0);
+    }
     fn walk(path: &Path, depth: u32, max: u32, cancel: &CancellationToken) -> Result<u64, FsError> {
         if depth >= max {
             return Ok(0);
@@ -31,7 +41,9 @@ pub fn folder_size(
         let mut folders = Vec::new();
         scan(path, true, cancel, |name, data| {
             let attributes = data.dwFileAttributes;
-            if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                || oriel_preview::cloud_only(attributes)
+            {
                 return;
             }
             if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {

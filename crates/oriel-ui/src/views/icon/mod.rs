@@ -485,7 +485,13 @@ impl View for Icon {
                     m.icons.generic_icon(e.is_dir()),
                     m.opacity_of(id, e),
                 );
-                crate::views::image::draw_badges(frame, r, translate(icon));
+                crate::views::image::draw_badges(
+                    frame,
+                    r,
+                    translate(icon),
+                    m.cloud_state(id),
+                    m.opacity_of(id, e),
+                );
                 if let Some(c) = self.cache.get(&id) {
                     let mut text = translate(text);
                     let inset = if horizontal {

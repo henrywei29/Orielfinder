@@ -292,7 +292,10 @@ pub(super) fn resolve_source(source: PathBuf) -> Result<(Key, PathBuf), Failure>
 
 fn key(source: &Path) -> Result<Key, Failure> {
     let meta = fs::symlink_metadata(source).map_err(|_| Failure::Access)?;
-    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+    if !meta.is_file()
+        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        || oriel_preview::cloud_only(meta.file_attributes())
+    {
         return Err(Failure::Access);
     }
     if meta.len() > u64::from(MAX_PDF_BYTES) {

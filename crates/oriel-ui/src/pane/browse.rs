@@ -235,6 +235,7 @@ impl Pane<'_> {
                 }
             }
         }
+        self.prepare_cloud_tip(ctx);
         self.prepare_rename(ctx);
         self.request_folder_sizes();
         self.prepare_miller(ctx);

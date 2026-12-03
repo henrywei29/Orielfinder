@@ -156,6 +156,7 @@ pub enum CharResult {
 }
 
 pub struct FolderModel {
+    cloud_folder: bool,
     pub tags_enabled: bool,
     /// Search snapshots carry absolute targets; leaf names are never identities.
     pub search_paths: Option<Arc<Vec<std::path::PathBuf>>>,
@@ -209,6 +210,25 @@ pub struct FolderModel {
     pub listing_generation: u64,
 }
 impl FolderModel {
+    pub(crate) fn refresh_cloud(&mut self) {
+        self.cloud_folder =
+            self.search_paths.is_none() && crate::window::cloud::contains(&self.root);
+        self.tree.refresh_cloud();
+    }
+    /// No I/O, path construction or allocation on the per-row drawing path.
+    pub(crate) fn cloud_state(&self, id: u32) -> Option<oriel_fs::cloud::CloudState> {
+        let cloud_folder = if id >= super::tree::BASE {
+            self.tree.cloud_folder(id)
+        } else {
+            self.cloud_folder
+        };
+        if cloud_folder && self.search_paths.is_none() {
+            self.entry(id)
+                .and_then(|e| oriel_fs::cloud::state(e.attributes))
+        } else {
+            None
+        }
+    }
     /// Changes one entry without changing its identity, directory metadata or
     /// computed folder size. A selection made after commit takes precedence.
     pub fn rename_item(
@@ -250,6 +270,7 @@ impl FolderModel {
     }
     pub fn new(strings: &'static Strings) -> Self {
         Self {
+            cloud_folder: false,
             tags_enabled: false,
             search_paths: None,
             search_rows: None,
@@ -623,6 +644,7 @@ impl FolderModel {
         self.search_rows = None;
         self.search_location_desc = None;
         self.search_paths = None;
+        self.refresh_cloud();
         self.search_locations = Arc::new(Vec::new());
         self.panel.error = None;
         // A new root (navigation): the inline tree is cleared (03 §9 SetRoot).

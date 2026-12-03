@@ -56,6 +56,7 @@ pub(crate) struct Services {
 
 /// Browsing state of one pane.
 pub(crate) struct PaneState {
+    pub(super) cloud_tip: Option<super::cloud_badge::Tooltip>,
     pub(crate) archive_out: Option<Box<super::shell::ArchiveOut>>,
     pub(crate) shortcut: std::cell::LazyCell<super::shell::ShortcutInbox>,
     pub(crate) category_seq: u64,
@@ -246,6 +247,7 @@ impl PaneState {
             visible: true,
             location: special::Location::Folder,
             home_page: Default::default(),
+            cloud_tip: None,
             home: home_view::Home::new(wake.clone()),
             recycle: Default::default(),
             bin: recycle_view::Bin::new(wake.clone()),

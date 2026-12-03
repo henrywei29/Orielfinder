@@ -332,6 +332,8 @@ impl Pane<'_> {
             // actual folder state rather than treating search rows as a listing.
             self.s.model = saved.model;
             self.s.views = saved.views;
+            self.s.model.refresh_cloud();
+            self.s.views.miller.refresh_cloud();
             self.s.navigation.current = saved.path;
             if restore {
                 self.schedule_watch(ctx);
