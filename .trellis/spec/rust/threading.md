@@ -25,7 +25,7 @@
 | gpu-init (one-shot) | **After** the first frame | Creates the D3D11 device on the monitor's adapter, WARP fallback |
 | Icons (1 STA) | After the first frame | |
 | Thumbnails (4 STA, `THREAD_PRIORITY_BELOW_NORMAL`) | After the first frame | Queue replaced via `set(key_gen, px, items)` |
-| Shell STA (with pump), file ops, watcher, folder size / search | Later milestones | Bounded concurrency |
+| File ops, watcher, folder size | M4 / M2 | Bounded concurrency (see the M4 / M2 notes) |
 | Process hub (`oriel-hub`, message-only window) | Before the first window | Registry, forwarding, tray, jump list; see [Windows, Tabs & Workspaces](./windows-and-workspaces.md) |
 | Jump-list builder (STA) | After the first frame, on recent-folder changes (coalesced) | Never at close |
 | Preview worker (one per window, M6.2) | Lazily on the first preview request | Generation + `PaneId` tagged requests, cancel flag; payload loading, snapshots |
@@ -38,6 +38,16 @@
 | `oriel-ink-burn` (per Quick Look window, M6.8) | First mosaic / burn | Newest job per page wins; abandoned at exit |
 | `oriel-ocr` (one per process, M6.9) | First OCR job (Quick Look) | MTA for its life; one queued job per owner HWND (newest wins); cancel → `IAsyncOperation::Cancel`; results via callback → `PostMessage(WM_PDF_READY)`; abandoned at exit, also mid-recognition |
 | `oriel-ink-export` (per copy / export, M6.8) | On copy / export, one at a time | Writes the clipboard (no owner) / the `marked-files` output; abandoned at exit |
+| `search-owner` (one per window, M7.4) | Lazily on the first search | Owns `Corpus` + `Session`; coalescing wake channel for requests and walker batches; ingests in ~2 ms slices; publishes snapshots via `WM_APP + 70`; signalled at exit |
+| `search-walk-{i}` (4 per search, M7.4) | Search start | `FindFirstFileExW`, batches ≤ 200 over a bounded channel (8), parents before children, cancel flag + generation; never joined (`is_finished()` only for the `search_walk_stopped` event) |
+| `search-match-{i}` / `search-snapshot-{i}` (scoped, M7.3 / M7.4) | Inside one `Session::update` | `std::thread::scope` chunks, ≤ 8, only above 32 768 candidate distinct names (`Threading::Auto`) |
+| `oriel-quick-access` (one STA with pump per process, M7.5) | After the first frame (snapshot first, then the Quick Access read) | Read / pin / unpin verbs; results posted to every window (`WM_APP + 71`); signalled at exit, never joined |
+| `oriel-tags` (one per process, M7.6) | After the first frame | `folder-tags.json` load / atomic writes, lazy per-row lookup incl. `desktop.ini`; results via `WM_APP + 72` |
+| `oriel-shelf`, `oriel-shelf-save` (M7.7) | After the first frame / on save | Item validation, `ShelfItemsJson` writes off the UI thread |
+| `oriel-palette-recent` (M7.8) | On palette execution | `RecentCommandIds` writes off the UI thread |
+| `name-index` (one per process, M7.9) | **After** the first frame | Loads `name-index.bin`, USN catch-up (`FSCTL_READ_UNPRIVILEGED_USN_JOURNAL`), watcher batches every 1 s, saves; shutdown < 1 ms, never joined |
+| `index-scan-{i}` (4–8, `THREAD_PRIORITY_BELOW_NORMAL`, M7.9) | Index (re)build | HDD (seek penalty) → only after 30 s user idle; default skips (AppData, caches, `node_modules`, `.git`), never follows reparse points |
+| `windows-content-search` (M7.9) | First `content:` query | Lazy COM `SystemIndex` OLE DB query (`System.ItemUrl`), cancellable; outside the crawl scope → own 4 MiB UTF-8 fallback scan |
 
 - Name every thread (`std::thread::Builder::new().name("gpu-init".into())`) so dumps and logs are readable.
 - Nothing heavy starts before the first frame (GPU driver load holds the loader lock and delays `d2d1.dll`).

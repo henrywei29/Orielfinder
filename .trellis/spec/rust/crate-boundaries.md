@@ -14,7 +14,7 @@
 | `oriel-shell` | lib | System icons, thumbnails, context menu, ShellNew, OLE drag-drop, clipboard, Shell items | empty until M2/M4 |
 | `oriel-ops` | lib | File operations, undo, conflict handling, progress, cancellation | empty until M4 |
 | `oriel-preview` | lib | Preview logic (M6): type table / sniffing / gates, encoding, highlighting, hex, font `name`, ZIP listing, zoom / scroll / panel rules, media maths, Quick Look geometry, Markdown / CSV, PDF wire protocol + reader layout + selection + cache rules (`oriel-preview::pdf`) — pure, no Win32 | M6 |
-| `oriel-search` | lib | Search logic (M7.2+): query tokenizer / parser (`kind:` / `size:` / `date:` / `ext:`), §1.7 tolerant name matcher (NFKC compact form, words, one edit), never-exponential wildcard matcher, later the M7.3 matching / ranking layer — pure, `#![forbid(unsafe_code)]`, no Win32 / I/O / threads ("now" and local modified times are injected by the caller), no dependency on other `oriel-*` crates; third-party `unicode-normalization =0.1.26` (+ `tinyvec`, user-approved 2026-12-01) | M7.2 |
+| `oriel-search` | lib | Search logic (M7.2+): query tokenizer / parser (`kind:` / `size:` / `date:` / `ext:` / `content:`), §1.7 tolerant name matcher (NFKC compact form, words, one edit), never-exponential wildcard matcher, M7.3 matching / ranking layer (`Corpus`, `Session`, pinyin via `pinyin =0.11.0` MIT — table generated as integer indexes by `build.rs` since `3d77c04` —, acronyms, path keywords, top-K, `Picks`) — pure, `#![forbid(unsafe_code)]`, no Win32 / I/O / threads ("now" and local modified times are injected by the caller), no dependency on other `oriel-*` crates; third-party `unicode-normalization =0.1.26` (+ `tinyvec`, user-approved 2026-12-01) | M7.2 |
 | `oriel-core` | lib | Identity, paths, logging, perf clock + JSON lines, CLI parsing; later models, settings, localisation, error types | M1.1 done |
 | `oriel-thumbhost` | bin | Isolated thumbnail process for third-party handlers (JobObject-bound to the main process) | `fn main() {}` placeholder |
 | `oriel-pdfhost` | bin `OrielFolderDev.PdfHost.exe` | Isolated PDFium host process (M6.6): Low integrity, Job-bound (`KILL_ON_JOB_CLOSE`), never opens user files (PDF bytes via read-only shared sections), pixels via shared sections, named pipe (current user), protocol from `oriel-preview::pdf::wire`; loads `pdfium.dll` from next to its exe | M6.6 |
@@ -88,6 +88,12 @@ client and image text layer → `oriel-ui` (`preview/ocr.rs`, `quicklook/image_t
 | `IShellItem*`, `IContextMenu*`, `IDropTarget`, `OleSetClipboard`, WIC thumbnails | `oriel-shell` |
 | Data-dir files, settings JSON, log, perf, identity strings, CLI | `oriel-core` |
 | Wiring threads together, startup sequence, shutdown sequence | `oriel-app` |
+| Command registry, key strings, binding merge / conflict / recorder rules, palette catalog + scoring (pure) (M7.1 / M7.8) | `oriel-ui::command` (`registry.rs`, `palette.rs`) |
+| Help overlay, search box + search owner, favorites / tags / Shelf / palette windows parts, shared tooltip (M7) | `oriel-ui::window::{help, search, favorites, tags, shelf, palette, index, tooltip}` |
+| Query syntax, name matching, wildcard, corpus / session / ranking / picks, pinyin (pure) (M7.2 / M7.3) | `oriel-search` |
+| Recursive search walker, persistent name index + USN + HDD probe (M7.4 / M7.9) | `oriel-fs::{search, index}` (features `Win32_System_Ioctl`) |
+| Quick Access read / pin / unpin (STA), Windows Search `SystemIndex` queries (M7.5 / M7.9) | `oriel-shell::{quick_access, wsearch}` (feature `Win32_System_Search`) |
+| Favorites snapshot / order, tag store, Shelf model (data files, pure rules) (M7.5–M7.7) | `oriel-core::{favorites, tags, shelf}` |
 
 If a pure helper is needed by two crates, it goes into `oriel-core` (if UI-free) — not duplicated.
 

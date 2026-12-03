@@ -80,6 +80,15 @@ impl AppPaths {
 - Tests and scripts that launch the exe set `LOCALAPPDATA` to a temp directory (as
   `crates/oriel-app/tests/startup.rs` does with `CARGO_TARGET_TMPDIR`) so they never write into the user's real Dev
   data. Manual test folders go under `D:\codex\`, never drive C.
+- **Settings keys added in M7** (all in the M5 settings store `settings.json`, merge-on-save, written off the UI thread;
+  read now, settings pages in M9): `KeyBindingsJson` (09 §8.5 overrides; M7.1), `SearchPicksJson` (≤ 256 oldest-first
+  `[normalised query, corpus-relative path]`; M7.4), `FavoritesOrderJson`, `ShowFavoritesTree`, `SidebarShowFavorites`,
+  `FolderCustomIconsEnabled` (M7.5), `FolderTagsEnabled`, `ColorLabelsExpanded` (M7.6; tag **names** live in
+  `folder-tags.json` `Names`), `ShelfEnabled`, `ShelfSaveEnabled`, `ShelfAutoCollapse`, `ShelfItemsJson`,
+  `AnimationsEnabled` (read case-insensitively; M7.7), `RecentCommandIds` (`|`-separated, ≤ 8; M7.8),
+  `PersistentIndexEnabled` (default true), `IndexRootsJson`, `IndexExcludedPathsJson` (M7.9; the running
+  `IndexService` does not hot-reload them yet — M9 wires a rebuild on save). Env `ORIEL_INDEX_ROOTS` overrides the index
+  roots for Dev / test runs (see [Testing & Verification](./testing-and-verification.md)).
 - Registry: only under HKCU, only identity-scoped keys, and never the release identity's keys from a Dev build. Dev
   must not take over system file associations (spec 14).
 

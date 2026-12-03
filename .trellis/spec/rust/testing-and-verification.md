@@ -96,6 +96,35 @@ zoom, select), `pdfhost:*` (state, kill), `office:delay:<ms>`, `officehost:state
 `ORIEL_DEV_PREVIEW=0|1`, `--hold-bench <folder>`, `--bench-play <file>`, `--scroll-bench` (runs hook ops during warm-up
 since `b99cbad`). Smoke helper scripts live under `D:\codex\m6-smoke6*\` (not in the repo).
 
+## M7 Dev hooks and switches (Dev identity only, rejected in release)
+
+- **Every automated app process sets `ORIEL_INDEX_ROOTS`** to a small temp folder (or the run's own bench tree) in
+  addition to the isolated `LOCALAPPDATA` and private `ORIEL_INSTANCE_SCOPE`. Without it a Dev run starts the M7.9
+  background index over the real fixed drives / user folders: parallel test processes then fight over disk I/O
+  (M7.9 saw `single_instance` time out at 20 s) and the user's real folders get indexed into the test profile.
+- `--test-hook "ops=…"` groups added in M7 (full verb lists in `m7.1-notes.md` … `m7.9-notes.md`):
+  `key:<chord>` (global dispatch path incl. text-box protection; does not run an EDIT's own element keys),
+  `focus:address|filter|content`, `edit:state`, `help:state`, `bindings:state`; `search:type:<text>`,
+  `search:key:<Enter|Esc|Down|CtrlEnter>`, `search:click:<box|content|empty|sidebar|tab|preview|breadcrumb>`,
+  `search:hover|leave|state`; `fav:{state,menu:<i>,home_state,home_menu:<i>,add:<path>,remove:<path>,reorder:<a>:<b>,
+  tree:<0|1>,show:<0|1>,custom_icons:<0|1>,click:<i>,expand:<i>,child_click:<r>:<c>}`, `side:{help,hoverfav:<path>,
+  dropfav:<path>}`; `tags:*` (state, header dots, context submenu `menu_check`, category view, section toggle);
+  `shelf:{state,toggle,add,clear,pin,remove,move_here,copy_here,drop,drag_hover,enabled,anim,auto_collapse,
+  pointer_enter,pointer_leave,pointer_outside_click,menu,click}`; `palette:{open,close,type:<text>,
+  key:<Up|Down|Enter|Escape>,click:<idx>,click_card,click_outside,state}`; `index:{state,rebuild,save}`;
+  `tab:button:<new|close:N|none>`, `tab:press:<new|close:N>`. Context-menu picks: set `menupick:<item>` **before**
+  `menu:item=<name>` (the menu's modal loop blocks the ops timer).
+- Quick Access in tests: pin / unpin only folders the test created under `D:\codex\m7-*` / a temp dir, with guarded
+  cleanup, through the app's own hooks (`fav:add` / `fav:remove`) — PowerShell `Shell.Application` `InvokeVerb` on Quick
+  Access hung for ~40 min twice in M7.10. Windows Search: read-only queries only.
+- Test fixture temp dirs: name them `pid + nanos + a per-process atomic counter` and create them with `create_dir`
+  (not `create_dir_all`) so two parallel tests in one binary never share a directory (PR-M7-5, fixed in `3d77c04`).
+  Known remaining flake: `oriel-shell/tests/thumbs.rs::idle_shutdown_under_shared_app_budget` (45 ms shutdown assert
+  under desktop load, PR-M7-1) — rerun once on a quiet desktop and record it; do not widen it inside a feature step.
+- Generators / benches: `cargo run -p oriel-fs --example gen_search_tree -- <out> <n> [--sample]` (refuses output
+  outside `D:\codex\m7-*` / repo `build\`); `cargo run --release -p oriel-search --example bench`; owner bench
+  `cargo test --release -p oriel-ui --lib bench --offline -- --ignored --nocapture --test-threads=1`.
+
 Within a milestone nothing already tested is re-tested; each step verifies what it changes, and the last step re-runs
 everything once — **except cold start, which is re-measured whenever a dependency or large module is added**
 (see `logging-and-perf.md` → Startup rule).

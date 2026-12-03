@@ -132,6 +132,23 @@ test-economy rule). Rules from now on:
 app, copy_ms, check_ms, convert_ms}`, `office_failed {reason}`, `office_card_painted`, `ui_slow_msg` (> 8 ms),
 `ui_office_msg`, `ocr_done {surface, page, ms, recognize_ms, words}`, `ocr_failed`, `ink_*`, `hold_bench`.
 
+## M7 perf events (Dev, `--out`)
+
+- Shortcuts / help (M7.1): `shortcut_dispatch {command, chord}`, `shortcut_unavailable {command}` (registered id whose
+  feature is not built yet), `shortcut_duplicate`, `shortcut_settings_error`, `help_open`, `help_painted {ms}`.
+- Search (M7.4): `search_start {root}`, `search_first_batch {ms, entries, distinct, bytes}` (keystroke → first batch
+  painted), `search_keystroke {ms, names, refined, entries, distinct, bytes, update_ms, snapshot_ms, owner_queue_ms,
+  delivery_ms, ui_apply_ms, paint_ms, total_ms}`, `search_walk_done {entries, distinct, ms, capped, bytes}`,
+  `search_cancel {ms}` (Esc → restored frame), `search_walk_stopped {ms, pane, run}`, `search_mem {bytes, heap_bytes,
+  entries, distinct, phase}`.
+- Favorites (M7.5): `favorites_snapshot {ms, count}`, `favorites_snapshot_painted`, `favorites_read {ms, count,
+  source}`, `favorites_pin {ms, ok}`, `favorites_unpin {ms, ok}`, `favorites_settings_error`.
+- Tags (M7.6): `tags_load {ms}`, `tags_lookup`, `tags_write {ms}`, `tags_category {ms}`.
+- Shelf (M7.7): `shelf_op {op}`, `shelf_anim_frame {ms}`, `shelf_restore`, `shelf_save_error`.
+- Palette (M7.8): `palette_open {ms}`, `palette_query {ms}`, `palette_exec {id}`, `palette_recent_error`.
+- Budgets measured in M7.10 (paired vs `40a54c2`): search first results 22 / 23–26 / 108 ms (100 k / `09` / ≈ 916 k),
+  keystroke → painted medians 21.8–25.0 ms, palette / overlay open ≤ 9.5 ms, Shelf frame p99 2.65 ms.
+
 ## M7.9 perf events (Dev, `--out`)
 
 `index_load {ms, entries, dirs, distinct, bytes, status}`, `index_usn {ms, volume, records, dirty_dirs, fallback}`,
