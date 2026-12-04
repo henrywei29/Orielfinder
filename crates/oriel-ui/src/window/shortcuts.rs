@@ -80,6 +80,7 @@ impl App {
                 "SidebarShowHome"
                 | "SidebarShowLocalDrives"
                 | "SidebarShowCloud"
+                | "SidebarShowNetwork"
                 | "SidebarShowRecycleBin",
                 _,
             ) => {

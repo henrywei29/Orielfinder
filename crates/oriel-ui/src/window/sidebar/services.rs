@@ -76,6 +76,7 @@ impl App {
     }
 
     fn request_sidebar_drives(&mut self, mask: u32) {
+        self.refresh_network_shortcuts();
         if let Some(home) = &self.sidebar.home {
             self.sidebar.mask = DriveMask::new(mask);
             self.sidebar.drives_requested = Some(Instant::now());
@@ -83,7 +84,7 @@ impl App {
         }
     }
 
-    pub(super) fn signal_sidebar_device(&mut self) {
+    pub(in crate::window) fn signal_sidebar_device(&mut self) {
         self.request_cloud();
         if self.sidebar.home.is_some() && !self.closing {
             let now = self
@@ -172,7 +173,7 @@ impl App {
                     .cloned()
                     .collect();
                 drives.retain(|d| d.kind != oriel_shell::home::DriveKind::Network);
-                if self.sidebar.drives != drives || self.sidebar.network_drives != network {
+                if self.sidebar.drives != drives || self.sidebar.network_roots != network {
                     if let Some(press) = &mut self.sidebar.press {
                         if let Some(SideHit::Drive(i)) = press.hit {
                             let letter = |list: &[DriveInfo]| list.get(i).map(|d| d.letter);
@@ -182,7 +183,8 @@ impl App {
                         }
                     }
                     self.sidebar.drives = drives;
-                    self.sidebar.network_drives = network;
+                    self.sidebar.network_roots = network;
+                    self.refresh_remote_sidebar();
                     self.sidebar.show.network = (self
                         .settings
                         .bool_value("SidebarShowNetwork")

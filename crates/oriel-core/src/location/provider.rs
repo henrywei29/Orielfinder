@@ -130,13 +130,13 @@ impl VirtualLocation {
                 })
             }
             "ftp" => (Ftp, 21),
-            "ftps" => (Ftps, 990),
+            "ftps" => (Ftps, 21),
             "sftp" => (Sftp, 22),
             _ => return None,
         };
         let (authority, path) = rest.split_once(['/', '\\']).unwrap_or((rest, ""));
         let (user, server) = authority.rsplit_once('@').unwrap_or(("", authority));
-        if rest.contains(['?', '#']) || user.contains('@') || decode(user)?.contains([':', '@']) {
+        if rest.contains(['?', '#']) || user.contains('@') || decode(user)?.contains(':') {
             return None;
         }
         let (host, port) = if server.ends_with(']') {
@@ -369,7 +369,11 @@ mod tests {
     }
     #[test]
     fn remote_roots() {
-        for (scheme, port) in [("ftp", 21), ("ftps", 990), ("sftp", 22)] {
+        assert_eq!(
+            VirtualLocation::parse("ftps://host").unwrap().uri_prefix(),
+            "ftps://host:21"
+        );
+        for (scheme, port) in [("ftp", 21), ("ftps", 21), ("sftp", 22)] {
             let loc = VirtualLocation::parse(&format!("{scheme}://user@HOST/a%20b/x")).unwrap();
             assert_eq!(loc.uri_prefix(), format!("{scheme}://user@host:{port}"));
             assert_eq!(loc.remote_path().as_deref(), Some("/a b/x"));
@@ -386,6 +390,8 @@ mod tests {
             "sftp://u@[::1]:222"
         );
         assert!(VirtualLocation::parse("ftp://u:p@host/x").is_none());
+        assert!(VirtualLocation::parse("ftp://u%3Ap@host/x").is_none());
+        assert!(VirtualLocation::parse("ftp://u@other@host/x").is_none());
     }
     #[test]
     fn unc_and_fake() {

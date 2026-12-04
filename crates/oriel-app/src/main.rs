@@ -53,7 +53,7 @@ fn run() -> io::Result<ExitCode> {
         }
         cli.new_instance
     });
-    let (instance, mutex_warning) = window::instance::Instance::acquire(bypass);
+    let (mut instance, mutex_warning) = window::instance::Instance::acquire(bypass);
     let mutex_checked = clock.elapsed();
     // Preserve file diagnostics even if parsing fails before/after --out.
     let out = match &parsed {
@@ -436,12 +436,27 @@ fn run() -> io::Result<ExitCode> {
         session,
         restore_folder,
     );
-    drop(instance);
+    let released = window::hub::release();
     if let Err(e) = &result {
         diagnostics
             .borrow_mut()
             .error(&format!("startup/window: {e}"));
     }
     diagnostics.borrow_mut().finish()?;
+    released?;
+    diagnostics.borrow_mut().log.close()?;
+    drop(instance);
+    let mut diagnostics = diagnostics.borrow_mut();
+    let released_at = diagnostics.clock.elapsed();
+    if let Some(perf) = &mut diagnostics.perf {
+        #[cfg(not(feature = "release"))]
+        let event = Some(("exit_released", released_at));
+        #[cfg(feature = "release")]
+        let event = {
+            let _ = released_at;
+            None
+        };
+        perf.close(event)?;
+    }
     result.map(|()| ExitCode::SUCCESS)
 }

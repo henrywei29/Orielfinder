@@ -26,6 +26,9 @@ pub fn execute(
     control: &Control,
     progress: &mut (dyn FnMut(Progress) + Send),
 ) -> Outcome {
+    if crate::remote::applies(&p.spec) {
+        return crate::remote::execute(p, answers, texts, shell, control, progress);
+    }
     let spec = p.spec.clone();
     let mut undo_remaining = match &spec {
         JobSpec::Undo(r) => Some(*r.clone()),

@@ -559,6 +559,8 @@ fn run_window(
             tabs: Default::default(),
             sidebar,
             cloud: cloud::State::default(),
+            remote: remote::State::default(),
+            network: network::State::default(),
             command_bar: Default::default(),
             split: Default::default(),
             fullscreen: Default::default(),
@@ -837,6 +839,9 @@ fn run_window(
             if help::dismiss_message(&msg) {
                 continue;
             }
+            if dialogs::pre_translate(&msg) {
+                continue;
+            }
             let rename_input = rename::pre_dispatch(&msg);
             // SAFETY: MSG was filled by GetMessageW and remains live through dispatch.
             unsafe {
@@ -890,6 +895,8 @@ fn run_window(
     if let Some(app) = app {
         let mut app = *app;
         app.cloud.close();
+        app.remote.close();
+        app.network.close();
         app.sidebar.close(&app.window_slot);
         drop(app.gpu_rx.take());
         drop(app.retention_rx.take());

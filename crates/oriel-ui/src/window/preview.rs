@@ -32,6 +32,7 @@ use payload::{HashState, Payload, Update};
 #[cfg(not(feature = "release"))]
 mod test_hook;
 mod worker;
+pub(super) use worker::date as remote_date;
 pub(crate) use worker::{date, Worker};
 pub(super) const WM_PREVIEW_READY: u32 = WM_APP + 61;
 pub(crate) const WM_PREVIEW_MEDIA: u32 = WM_APP + 62;
@@ -512,13 +513,13 @@ impl Pane<'_> {
             Some(&self.s.model)
         }
         .filter(|m| {
-            oriel_core::location::VirtualLocation::from_path(&m.root)
-                .is_none_or(|l| l.kind() == oriel_core::location::LocationKind::Archive)
-                && self.s.navigation.loading.as_ref().is_none_or(|loading| {
-                    ctx.first_frame
-                        && matches!(surface, Surface::Miller)
-                        && selected_zip(m).as_ref() == Some(loading)
-                })
+            oriel_core::location::VirtualLocation::from_path(&m.root).is_none_or(|l| {
+                l.kind() == oriel_core::location::LocationKind::Archive || l.remote_path().is_some()
+            }) && self.s.navigation.loading.as_ref().is_none_or(|loading| {
+                ctx.first_frame
+                    && matches!(surface, Surface::Miller)
+                    && selected_zip(m).as_ref() == Some(loading)
+            })
         });
         let row = model.and_then(|model| {
             model
@@ -576,7 +577,8 @@ impl Pane<'_> {
                     state.layouts = None;
                 }
                 if state.target.as_ref().is_some_and(|target| {
-                    oriel_core::location::archive_location(&target.path).is_none()
+                    oriel_core::location::VirtualLocation::from_path(&target.path).is_none()
+                        && oriel_core::location::archive_location(&target.path).is_none()
                         && !target.folder
                         && office::format(&target.path).is_some()
                 }) {

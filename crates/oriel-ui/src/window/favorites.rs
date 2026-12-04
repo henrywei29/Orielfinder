@@ -26,6 +26,7 @@ pub(crate) struct View {
     pub icons: Arc<std::collections::HashMap<PathBuf, Option<oriel_shell::IconBitmap>>>,
     icon_epoch: u64,
     reading: bool,
+    stopped: bool,
     snapshot: Option<Arc<SnapshotPaint>>,
 }
 struct SnapshotPaint {
@@ -107,6 +108,19 @@ fn live(backend: &mut dyn QuickAccessBackend, state: &Mutex<View>) -> Vec<QuickF
 fn persist_order(store: &SettingsStore, items: &[QuickFolder]) -> std::io::Result<()> {
     store.save_favorites_order(&items.iter().map(|f| f.path.clone()).collect::<Vec<_>>())
 }
+fn persist(state: &Mutex<View>, file: &Path, rows: &[QuickFolder], store: Option<&SettingsStore>) {
+    let state_lock = lock(state);
+    if state_lock.stopped {
+        return;
+    }
+    let result = store
+        .map_or(Ok(()), |store| persist_order(store, rows))
+        .and_then(|()| save_snapshot(file, rows));
+    drop(state_lock);
+    if let Err(e) = result {
+        report(state, e.to_string());
+    }
+}
 fn publish(
     state: &Mutex<View>,
     version: u64,
@@ -116,7 +130,7 @@ fn publish(
     store: &SettingsStore,
 ) {
     let mut s = lock(state);
-    if s.version != version {
+    if s.stopped || s.version != version {
         return;
     }
     s.reading = false;
@@ -130,15 +144,8 @@ fn publish(
     if different {
         hub::favorites_changed();
     }
-    if explicit {
-        if let Err(e) = persist_order(store, &rows) {
-            report(state, e.to_string());
-        }
-    }
     if different || explicit {
-        if let Err(e) = save_snapshot(file, &rows) {
-            report(state, e.to_string());
-        }
+        persist(state, file, &rows, explicit.then_some(store));
     }
 }
 pub(super) fn start(paths: &AppPaths, store: &SettingsStore) -> Result<(), String> {
@@ -162,9 +169,15 @@ pub(super) fn start(paths: &AppPaths, store: &SettingsStore) -> Result<(), Strin
     let store = store.clone();
     c.worker.submit(move |backend| {
         let start = Instant::now();
-        let cached = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|s| parse_snapshot(&s));
+        let cached = {
+            let s = lock(&state);
+            if s.stopped {
+                return;
+            }
+            std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|s| parse_snapshot(&s))
+        };
         hub::hub_event(
             "favorites_snapshot",
             &[
@@ -210,7 +223,18 @@ pub(crate) fn refresh() {
     }
 }
 pub(super) fn stop() {
-    lock(&ACTIVE).take();
+    if let Some(c) = lock(&ACTIVE).take() {
+        let mut state = lock(&c.state);
+        // Flush an in-memory reorder even if the Shell queue is still reading.
+        if state.version != 0 {
+            let result = persist_order(&c.store, &state.items)
+                .and_then(|()| save_snapshot(&c.file, &state.items));
+            if let Err(e) = result {
+                hub::hub_event("favorites_settings_error", &[("error", &e.to_string())]);
+            }
+        }
+        state.stopped = true;
+    }
 }
 pub(crate) fn edit(path: PathBuf, pin: bool) {
     let active = lock(&ACTIVE);
@@ -269,9 +293,7 @@ pub(super) fn reorder(from: usize, to: usize) {
     drop(s);
     hub::favorites_changed();
     if let Err(e) = c.worker.submit(move |backend| {
-        if let Err(e) = persist_order(&store, &rows).and_then(|_| save_snapshot(&file, &rows)) {
-            report(&state, e.to_string());
-        }
+        persist(&state, &file, &rows, Some(&store));
         if !reconcile {
             return;
         }

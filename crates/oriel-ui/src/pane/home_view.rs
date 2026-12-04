@@ -155,8 +155,10 @@ impl Pane<'_> {
         let mut changed = false;
         if let Some(service) = &self.s.home.service {
             for mut event in service.take_results() {
-                if let oriel_shell::home::HomeEvent::Drives { cloud, .. } = &mut event {
+                if let oriel_shell::home::HomeEvent::Drives { cloud, drives, .. } = &mut event {
                     *cloud = crate::window::cloud::drives();
+                    drives.retain(|d| d.kind != oriel_shell::home::DriveKind::Network);
+                    drives.extend(crate::window::network::drives());
                 }
                 changed |= self.s.home_page.apply(event);
             }
@@ -241,6 +243,7 @@ impl Pane<'_> {
             Action::Refresh => {
                 if self.s.location == Location::Home {
                     crate::window::favorites::refresh();
+                    crate::window::network::refresh(ctx.hwnd);
                     self.reload_home();
                 } else {
                     self.s.bin.message = None;
@@ -260,7 +263,7 @@ impl Pane<'_> {
                         {
                             self.open_favorite(path, false);
                         } else {
-                            self.request_folder(ctx, path, None);
+                            self.open_sidebar_drive(ctx, path);
                         }
                     }
                     ctx.ui.input.keyboard_cues = true;
@@ -331,7 +334,7 @@ impl Pane<'_> {
                 if c.drive().is_none() {
                     self.open_favorite(c.path.clone(), false);
                 } else {
-                    self.request_folder(ctx, c.path.clone(), None);
+                    self.open_sidebar_drive(ctx, c.path.clone());
                 }
             }
         }

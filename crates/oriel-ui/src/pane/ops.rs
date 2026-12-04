@@ -71,6 +71,7 @@ pub(crate) struct Info {
     /// start — prd decision 12), plus parents of the affected paths at the end.
     folders: Vec<PathBuf>,
     native_extract: bool,
+    remote: bool,
     next_extracts: VecDeque<JobSpec>,
 }
 
@@ -350,7 +351,7 @@ fn classify(outcome: &Outcome) -> Finish {
 /// Folders a spec touches, captured when it starts.
 fn folders_of(spec: &JobSpec) -> Vec<PathBuf> {
     let mut out = vec![];
-    let parent = |p: &PathBuf| p.parent().map(Path::to_path_buf);
+    let parent = |p: &PathBuf| oriel_ops::remote::parent(p);
     match spec {
         JobSpec::Compress { .. } | JobSpec::Extract { .. } => out.extend(spec.destination()),
         JobSpec::Copy { dest, .. } | JobSpec::Shortcut { dest, .. } => out.push(dest.clone()),
@@ -509,6 +510,7 @@ impl Pane<'_> {
         let folders = folders_of(&spec);
         let texts = strings.op_texts(description.clone());
         let native_extract = matches!(&spec, JobSpec::Extract { .. }) && !spec.pausable();
+        let remote = oriel_ops::remote::applies(&spec);
         match self.w.ops.manager().start(spec, options, texts) {
             Ok(id) => {
                 record(ctx.diag, "op_started", &[("job", &id.to_string())]);
@@ -519,9 +521,20 @@ impl Pane<'_> {
                         description: base,
                         folders,
                         native_extract,
+                        remote,
                         next_extracts: VecDeque::new(),
                     },
                 );
+                if remote {
+                    record(ctx.diag, "remote_job_start", &[("job", &id.to_string())]);
+                    self.sync_panel();
+                    record(
+                        ctx.diag,
+                        "remote_progress_panel_shown",
+                        &[("job", &id.to_string())],
+                    );
+                    ctx.changed(true);
+                }
                 Some(id)
             }
             Err(e) => {
@@ -615,6 +628,13 @@ impl Pane<'_> {
                     self.w.bin_changed = true;
                     let strings = self.ops_strings();
                     let info = self.w.ops.jobs.remove(&job);
+                    if info.as_ref().is_some_and(|i| i.remote) {
+                        record(
+                            ctx.diag,
+                            "remote_job_error",
+                            &[("job", &job.to_string()), ("code", &error.code.to_string())],
+                        );
+                    }
                     let description = info.map(|i| i.description).unwrap_or_default();
                     let text = if error.kind == oriel_ops::jobs::ErrorKind::Cancelled {
                         self.toast(ctx, strings.toast_cancelled(), ToastKind::Info, None);
@@ -683,6 +703,21 @@ impl Pane<'_> {
         let Some(info) = self.w.ops.jobs.remove(&job) else {
             return;
         };
+        if info.remote {
+            record(
+                ctx.diag,
+                if outcome.success || outcome.cancelled {
+                    "remote_job_done"
+                } else {
+                    "remote_job_error"
+                },
+                &[
+                    ("job", &job.to_string()),
+                    ("success", &outcome.success.to_string()),
+                    ("cancelled", &outcome.cancelled.to_string()),
+                ],
+            );
+        }
         record(
             ctx.diag,
             "op_finished",
@@ -824,7 +859,7 @@ impl Pane<'_> {
             outcome
                 .affected_paths
                 .iter()
-                .filter_map(|p| p.parent().map(Path::to_path_buf)),
+                .filter_map(|p| oriel_ops::remote::parent(p)),
         );
         // Every pane of the window showing a touched folder refreshes (routed).
         self.w
@@ -1337,6 +1372,13 @@ impl Pane<'_> {
         }
         if let Some(spec) = step.strip_prefix("vfs:") {
             self.test_vfs(ctx, spec);
+            return;
+        }
+        if step.starts_with("remote:") || step.starts_with("network:") {
+            // Remote hook input may be malformed or contain a misplaced secret; never log it.
+            self.w
+                .tab_requests
+                .push(crate::window::tabs::TabRequest::Test(step));
             return;
         }
         record(ctx.diag, "test_ops_step", &[("step", &step)]);

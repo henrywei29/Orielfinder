@@ -74,6 +74,8 @@ struct Hub {
     recording_shortcut: std::sync::atomic::AtomicBool,
     probe: Mutex<Option<mpsc::Sender<(Instant, Request)>>>,
     hwnd: AtomicIsize,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    action_logs: Mutex<Vec<Arc<oriel_ops::action_log::ActionLog>>>,
     tray_init: Mutex<Option<isize>>,
     #[cfg(not(feature = "release"))]
     autostart_actions: Mutex<VecDeque<oriel_core::autostart::Action>>,
@@ -124,6 +126,8 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             recording_shortcut: false.into(),
             probe: Mutex::new(None),
             hwnd: AtomicIsize::new(0),
+            thread: Mutex::new(None),
+            action_logs: Mutex::new(Vec::new()),
             tray_init: Mutex::new(None),
             #[cfg(not(feature = "release"))]
             autostart_actions: Mutex::new(VecDeque::new()),
@@ -133,11 +137,14 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
     {
         return Err(io::Error::other("hub already started"));
     }
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("oriel-hub".into())
         .spawn(move || hub_thread(owner))
-        .map(|_| ())
-        .inspect_err(|_| tray_hub_unavailable())
+        .inspect_err(|_| tray_hub_unavailable())?;
+    if let Some(h) = HUB.get() {
+        *lock(&h.thread) = Some(thread);
+    }
+    Ok(())
 }
 
 /// The process-wide bindings, loaded lazily from the in-memory M5 store.
@@ -300,6 +307,15 @@ fn hub_thread(owner: bool) {
     }
     if let Some(h) = HUB.get() {
         h.hwnd.store(hwnd.0 as isize, Ordering::Release);
+        if lock(&h.reg).exiting {
+            // SAFETY: this thread owns the newly created hub window; shutdown
+            // can race startup before the main thread sees its HWND.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            h.hwnd.store(0, Ordering::Release);
+            return;
+        }
     }
     // SAFETY: own window, unique timer id, no callback.
     unsafe {
@@ -315,10 +331,21 @@ fn hub_thread(owner: bool) {
             DispatchMessageW(&msg);
         }
     }
+    if let Some(h) = HUB.get() {
+        h.hwnd.store(0, Ordering::Release);
+    }
 }
 
 unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_CLOSE => {
+            // SAFETY: only the hub owner thread destroys its own message window.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+                PostQuitMessage(0);
+            }
+            LRESULT(0)
+        }
         tray::WM_TRAY_INIT => {
             initialize_pending_tray();
             LRESULT(0)
@@ -376,6 +403,11 @@ fn enqueue(received: Instant, request: Request) -> bool {
     let Some(h) = HUB.get() else {
         return false;
     };
+    // Serialize acceptance with the last main window beginning its close.
+    let reg = lock(&h.reg);
+    if reg.exiting {
+        return false;
+    }
     hub_event(
         "forward_received",
         &[("kind", &format!("{:?}", request.kind))],
@@ -608,6 +640,7 @@ pub(crate) fn closed(no: WindowNo) {
         };
         if lock(&h.reg).main_count() == 0 {
             super::index::stop();
+            oriel_fs::remote::Service::shutdown_global();
             super::favorites::stop();
             super::tags::stop();
         }
@@ -922,6 +955,45 @@ pub(crate) fn wait_empty() {
         }
     }
     session::drain_saves();
+}
+
+pub(crate) fn retain_action_log(log: Arc<oriel_ops::action_log::ActionLog>) {
+    if let Some(h) = HUB.get() {
+        let mut logs = lock(&h.action_logs);
+        logs.retain(|log| !log.shutdown(Duration::ZERO));
+        if !logs.iter().any(|pending| Arc::ptr_eq(pending, &log)) {
+            logs.push(log);
+        }
+    }
+}
+
+/// Called after every UI window and its state have gone, before releasing Instance.
+/// Only local persistence and the hub message loop are drained; network/Shell workers are abandoned.
+pub fn release() -> io::Result<()> {
+    let Some(h) = HUB.get() else { return Ok(()) };
+    lock(&h.reg).exiting = true;
+    lock(&h.probe).take();
+    let hwnd = h.hwnd.load(Ordering::Acquire);
+    if hwnd > 0 {
+        post_close(HWND(hwnd as *mut _));
+    }
+    if let Some(thread) = lock(&h.thread).take() {
+        thread
+            .join()
+            .map_err(|_| io::Error::other("hub shutdown failed"))?;
+    }
+    super::index::release();
+    oriel_fs::remote::Service::release_global();
+    let logs = std::mem::take(&mut *lock(&h.action_logs));
+    for log in logs {
+        if !log.shutdown(Duration::from_secs(30)) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "action log flush timed out",
+            ));
+        }
+    }
+    h.shared.store.close()
 }
 
 /// Starts a secondary window on its own UI thread (`ui-window-N`).

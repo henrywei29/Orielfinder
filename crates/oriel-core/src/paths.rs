@@ -48,6 +48,16 @@ impl AppPaths {
     pub fn folder_tags(&self) -> PathBuf {
         self.data.join(identity::CURRENT.folder_tags_file_name)
     }
+    pub fn connections(&self) -> PathBuf {
+        self.data
+            .join("RemoteV2")
+            .join(identity::CURRENT.connections_file_name)
+    }
+    pub fn credentials(&self) -> PathBuf {
+        self.data
+            .join("RemoteV2")
+            .join(identity::CURRENT.credentials_file_name)
+    }
 
     pub fn action_log(&self) -> PathBuf {
         self.data.join("ActionLogV2").join("action_log.json")
@@ -85,6 +95,14 @@ mod tests {
         );
         assert_eq!(paths.folder_tags(), paths.data.join("folder-tags.json"));
         assert_eq!(paths.name_index(), paths.data.join("name-index.bin"));
+        assert_eq!(
+            paths.connections(),
+            paths.data.join("RemoteV2/connections.json")
+        );
+        assert_eq!(
+            paths.credentials(),
+            paths.data.join("RemoteV2/credentials.dat")
+        );
         assert!(!paths.data.exists());
         assert_ne!(paths.action_log(), paths.data.join("action_log.json"));
         assert!(!paths.action_log().parent().unwrap().exists());

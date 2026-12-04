@@ -86,7 +86,7 @@ impl Instance {
     }
     /// Sends the request to the running instance's hub (message-only window,
     /// owner property checked). `Ok(false)` = no instance answered within 2 s.
-    pub fn forward(&self, request: &ipc::Request) -> Result<bool> {
+    pub fn forward(&mut self, request: &ipc::Request) -> Result<bool> {
         if !self.existing {
             return Ok(false);
         }
@@ -100,7 +100,16 @@ impl Instance {
         let class = HSTRING::from(class);
         let owner_property = HSTRING::from(owner);
         let deadline = Instant::now() + Duration::from_secs(2);
+        // A prospective sender must not keep the dying owner's existence token
+        // alive itself. Reacquire below so a concurrent close becomes a normal launch.
+        self.close();
         loop {
+            let (next, _) = Self::acquire(false);
+            if next.owner() {
+                *self = next;
+                return Ok(false);
+            }
+            drop(next);
             // SAFETY: class is terminated; WM_COPYDATA owns a live buffer until the
             // bounded synchronous send returns. No COM, OLE or state borrows here.
             unsafe {
@@ -141,16 +150,20 @@ impl Instance {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
-}
-impl Drop for Instance {
-    fn drop(&mut self) {
-        if let Some(handle) = self.handle {
-            // SAFETY: the guard owns this handle; mutex existence, not thread ownership,
-            // is the singleton token. No ReleaseMutex is needed.
+
+    fn close(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            // SAFETY: this guard owns the handle. Existence, not thread ownership,
+            // is the singleton token; no ReleaseMutex is needed.
             unsafe {
                 let _ = CloseHandle(handle);
             }
         }
+    }
+}
+impl Drop for Instance {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

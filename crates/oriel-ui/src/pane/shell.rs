@@ -633,6 +633,26 @@ impl Pane<'_> {
             return;
         };
         if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
+            if oriel_ops::remote::is_remote(&self.s.model.root) {
+                let batch = if self.in_miller() {
+                    self.s.views.miller.plan_icons(&mut self.s.model, size)
+                } else {
+                    let range = self.s.views.active().visible_range(&self.s.model);
+                    self.s.model.icons.plan(
+                        &listing.entries,
+                        &self.s.model.indices,
+                        range,
+                        &self.s.model.root,
+                    )
+                };
+                if let Some(batch) = batch {
+                    service.request_batch(
+                        crate::workspace::route::tag(self.s.id, self.s.model.icons.generation),
+                        size,
+                        batch,
+                    );
+                }
+            }
             return;
         }
         // Type names for the listing and the loaded inline-tree folders.

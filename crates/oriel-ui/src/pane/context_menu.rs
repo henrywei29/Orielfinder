@@ -49,6 +49,10 @@ pub enum Cmd {
     Capacity,
     Eject,
     Disconnect,
+    ConnectServer,
+    BrowseNetwork,
+    EditConnection,
+    RemoveConnection,
     Format,
     DiskCleanup,
     Bin(BinAction),
@@ -222,6 +226,24 @@ pub fn provider_menu(labels: &dyn Labels, blank: bool) -> Vec<Node> {
     }
     [Cmd::Open, Cmd::Copy, Cmd::CopyPath, Cmd::Properties]
         .into_iter()
+        .map(|cmd| item(labels, cmd, None, None))
+        .collect()
+}
+pub fn remote_menu(labels: &dyn Labels, blank: bool) -> Vec<Node> {
+    let cmds = if blank {
+        vec![Cmd::Paste, Cmd::NewFolder, Cmd::Refresh, Cmd::Properties]
+    } else {
+        vec![
+            Cmd::Open,
+            Cmd::Cut,
+            Cmd::Copy,
+            Cmd::CopyPath,
+            Cmd::Rename,
+            Cmd::Delete,
+            Cmd::Properties,
+        ]
+    };
+    cmds.into_iter()
         .map(|cmd| item(labels, cmd, None, None))
         .collect()
 }

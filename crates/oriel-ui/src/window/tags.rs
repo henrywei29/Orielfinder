@@ -50,6 +50,7 @@ struct Service {
     tx: mpsc::Sender<Job>,
     store: Arc<OnceLock<Arc<FolderTagStore>>>,
     stopped: Arc<AtomicBool>,
+    loading: Arc<Mutex<()>>,
     windows: HashMap<isize, Arc<Mailbox>>,
 }
 static ACTIVE: Mutex<Option<Service>> = Mutex::new(None);
@@ -64,12 +65,21 @@ pub(super) fn start(path: PathBuf, hwnd: HWND, slot: Arc<AtomicIsize>) -> Result
         let publish = store.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         let cancel = stopped.clone();
+        let loading = Arc::new(Mutex::new(()));
+        let load = loading.clone();
         std::thread::Builder::new()
             .name("oriel-tags".into())
             .spawn(move || {
                 let start = Instant::now();
-                let loaded = Arc::new(FolderTagStore::load(path));
-                let _ = publish.set(loaded.clone());
+                let loaded = {
+                    let _loading = load.lock().unwrap_or_else(|e| e.into_inner());
+                    if cancel.load(Ordering::Acquire) {
+                        return;
+                    }
+                    let loaded = Arc::new(FolderTagStore::load(path));
+                    let _ = publish.set(loaded.clone());
+                    loaded
+                };
                 hub::hub_event(
                     "tags_load",
                     &[
@@ -91,6 +101,7 @@ pub(super) fn start(path: PathBuf, hwnd: HWND, slot: Arc<AtomicIsize>) -> Result
             tx,
             store,
             stopped,
+            loading,
             windows: HashMap::new(),
         });
     }
@@ -108,6 +119,10 @@ pub(super) fn start(path: PathBuf, hwnd: HWND, slot: Arc<AtomicIsize>) -> Result
 pub(super) fn stop() {
     if let Some(s) = active().take() {
         s.stopped.store(true, Ordering::Release);
+        let _loading = s.loading.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(store) = s.store.get() {
+            store.close();
+        }
     }
 }
 pub(super) fn forget(hwnd: isize) {

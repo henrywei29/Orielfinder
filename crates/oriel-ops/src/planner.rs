@@ -47,6 +47,8 @@ pub struct Plan {
     pub has_folder: bool,
     pub errors: Vec<OpError>,
     pub top_level_count: usize,
+    /// Complete remote source trees eligible for a server-side move (no skipped Office files).
+    pub remote_rename_roots: Vec<usize>,
 }
 pub(crate) fn path_key(p: &Path) -> String {
     p.to_string_lossy()
@@ -62,12 +64,16 @@ pub fn plan(
     shell: &dyn ShellOps,
     control: &Control,
 ) -> Result<Plan, OpError> {
+    if crate::remote::applies(&spec) {
+        return crate::remote::plan(spec, options, shell, control);
+    }
     if let JobSpec::Redo(record) = &spec {
         let mut planned = plan(*record.spec.clone(), options, shell, control)?;
         planned.spec = spec;
         return Ok(planned);
     }
     let mut p = Plan {
+        remote_rename_roots: vec![],
         top_level_count: spec.sources().len(),
         spec: spec.clone(),
         items: vec![],
@@ -223,6 +229,7 @@ impl Plan {
             return Err(OpError::new(87, target, "self or descendant target"));
         }
         let mut p = Self {
+            remote_rename_roots: vec![],
             spec: JobSpec::Move {
                 sources: vec![source.to_owned()],
                 dest: parent.into(),
@@ -381,7 +388,7 @@ impl Plan {
     /// keep-both-renamed parent, or after an "apply to the rest", consumes none.
     /// Unanswered relevant conflicts are counted as open; their children are
     /// assumed relevant (an upper bound for "k of N").
-    fn decide(&self, answers: &[Answer]) -> Decisions {
+    pub(crate) fn decide(&self, answers: &[Answer]) -> Decisions {
         let mut d = Decisions {
             chosen: vec![None; self.conflicts.len()],
             first_open: None,
@@ -487,9 +494,9 @@ struct Node {
     metadata: Option<std::fs::Metadata>,
     target_may_exist: bool,
 }
-struct Decisions {
-    chosen: Vec<Option<Resolution>>,
-    first_open: Option<usize>,
+pub(crate) struct Decisions {
+    pub(crate) chosen: Vec<Option<Resolution>>,
+    pub(crate) first_open: Option<usize>,
     open: usize,
 }
 #[derive(Clone, Debug)]

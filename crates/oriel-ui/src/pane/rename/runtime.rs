@@ -191,6 +191,16 @@ impl Pane<'_> {
         if name.encode_utf16().eq(e.target.original.iter().copied()) {
             return;
         }
+        if oriel_ops::remote::is_remote(&e.target.path) {
+            self.start_job(
+                ctx,
+                oriel_ops::jobs::JobSpec::Rename {
+                    source: e.target.path,
+                    new_name: name,
+                },
+            );
+            return;
+        }
         record(
             ctx.diag,
             "rename_commit",
@@ -462,6 +472,7 @@ impl Pane<'_> {
                 .rename
                 .worker
                 .shutdown(log, Duration::from_millis(100));
+            crate::window::hub::retain_action_log(log.clone());
         }
     }
 }

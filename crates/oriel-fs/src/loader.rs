@@ -154,8 +154,23 @@ impl FolderLoader {
         options: LoadOptions,
         force_refresh: bool,
     ) -> io::Result<LoadTicket> {
+        if force_refresh {
+            crate::network::forget(&path);
+        }
         if let Some(location) = VirtualLocation::from_path(&path) {
             return self.request_virtual(location, options);
+        }
+        if crate::network::unc_server(&path).is_some() {
+            return self.background(move |cancel, _| {
+                let result =
+                    read_folder(&path, options.show_hidden, cancel).and_then(|mut listing| {
+                        if let Some(listing) = &mut listing {
+                            sort_entries(&mut listing.entries, options.sort)?;
+                        }
+                        Ok(listing)
+                    });
+                (path, result)
+            });
         }
         if force_refresh {
             self.invalidate(&path)?;
@@ -216,6 +231,11 @@ impl FolderLoader {
         }
         let local = self.tx.clone();
         self.background(move |cancel, generation| {
+            if unc_file {
+                if let Err(error) = crate::network::probe_path(&path, cancel) {
+                    return (path, Err(error));
+                }
+            }
             let text = path.to_string_lossy();
             if let Some(location) = VirtualLocation::parse_with(&text, Path::is_dir)
                 .or_else(|| try_build_archive(&text, Path::is_file))
@@ -244,7 +264,17 @@ impl FolderLoader {
                                 });
                             return (parent, result);
                         }
-                        Ok(_) => {}
+                        Ok(_) => {
+                            let result = read_folder(&path, options.show_hidden, cancel).and_then(
+                                |mut list| {
+                                    if let Some(listing) = &mut list {
+                                        sort_entries(&mut listing.entries, options.sort)?;
+                                    }
+                                    Ok(list)
+                                },
+                            );
+                            return (path, result);
+                        }
                     }
                 }
                 // A ZIP-named directory still uses the regular cache and worker.
@@ -312,6 +342,7 @@ impl FolderLoader {
         })
     }
     pub fn invalidate(&mut self, path: &Path) -> io::Result<()> {
+        crate::network::forget(path);
         if VirtualLocation::from_path(path).is_some() {
             self.cancel();
             return Ok(());

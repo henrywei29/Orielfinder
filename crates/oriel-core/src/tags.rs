@@ -254,6 +254,7 @@ struct State {
 pub struct FolderTagStore {
     path: PathBuf,
     writer: Mutex<()>,
+    persistence: Mutex<bool>,
     state: Mutex<State>,
 }
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -275,6 +276,7 @@ impl FolderTagStore {
             path,
             state: Mutex::new(state),
             writer: Mutex::new(()),
+            persistence: Mutex::new(false),
         }
     }
     pub fn load_error(&self) -> Option<String> {
@@ -325,6 +327,11 @@ impl FolderTagStore {
             .insert(path.to_string_lossy().to_lowercase(), (path, color));
         color
     }
+
+    /// Wait only for local tag persistence, never a legacy desktop.ini/network lookup.
+    pub fn close(&self) {
+        *lock(&self.persistence) = true;
+    }
     pub fn get_tagged_paths(&self, c: FolderTagColor) -> Vec<PathBuf> {
         if c == FolderTagColor::None {
             return vec![];
@@ -356,6 +363,10 @@ impl FolderTagStore {
         clear: &[String],
     ) -> Result<bool, String> {
         let _serial = lock(&self.writer);
+        let closed = lock(&self.persistence);
+        if *closed {
+            return Err("Tag store closed".into());
+        }
         if let Some(e) = self.load_error() {
             return Err(e);
         }
@@ -378,13 +389,14 @@ impl FolderTagStore {
         Ok(changed)
     }
     pub fn set_tag(&self, path: &Path, color: FolderTagColor) -> Result<(), String> {
+        // Reachability may block; keep it outside the local persistence lifetime lock.
+        let path = path
+            .to_str()
+            .and_then(normalize_path)
+            .filter(|p| is_taggable(p))
+            .ok_or("Path not found")?;
         self.change(
             |idx| {
-                let path = path
-                    .to_str()
-                    .and_then(normalize_path)
-                    .filter(|p| is_taggable(p))
-                    .ok_or("Path not found")?;
                 idx.tags
                     .insert(path.to_string_lossy().to_lowercase(), (path, color));
                 Ok(true)
@@ -515,6 +527,21 @@ fn ini_color(bytes: &[u8]) -> Option<FolderTagColor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_local_persistence_does_not_wait_for_a_legacy_tag_lookup() {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/m87-tmp")
+            .join(format!("r2-tag-lookup-release-{}.json", std::process::id()));
+        let store = FolderTagStore::load(file.clone());
+        // A stalled desktop.ini lookup owns this lock, but has no state-file handle.
+        let lookup = lock(&store.writer);
+        let before = std::time::Instant::now();
+        store.close();
+        assert!(before.elapsed() < std::time::Duration::from_millis(100));
+        drop(lookup);
+        assert!(store.set_name(FolderTagColor::Red, "late lookup").is_err());
+        assert!(!file.exists());
+    }
     #[test]
     fn palette_paths_and_names() {
         for c in DOT_COLORS {

@@ -165,6 +165,20 @@ fn set_cut(paths: &[PathBuf]) {
 }
 
 static CLIP_TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static REMOTE_CLIPBOARD: std::sync::Mutex<Option<(Vec<PathBuf>, bool, u32)>> =
+    std::sync::Mutex::new(None);
+pub(crate) fn remote_clipboard() -> Option<(Vec<PathBuf>, bool)> {
+    let mut clipboard = REMOTE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
+    if clipboard
+        .as_ref()
+        .is_some_and(|(_, _, seq)| *seq != oriel_shell::clipboard::sequence())
+    {
+        *clipboard = None;
+    }
+    clipboard
+        .as_ref()
+        .map(|(paths, cut, _)| (paths.clone(), *cut))
+}
 fn next_ticket() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -365,9 +379,10 @@ impl Pane<'_> {
                             .path_of(id)
                             .is_some_and(|path| oriel_fs::archive::local_archive(&path, false))
                 }),
-            internal_clip_has_paths: clip_seq.is_some()
-                && self.w.clip.sequence == clip_seq
-                && !self.w.clip.paths.is_empty(),
+            internal_clip_has_paths: remote_clipboard().is_some()
+                || clip_seq.is_some()
+                    && self.w.clip.sequence == clip_seq
+                    && !self.w.clip.paths.is_empty(),
             system_clip_has_files,
             sort: self.s.model.effective_order(),
             group_by: self.s.views.details.prefs().borrow().prefs.group_by,
@@ -390,7 +405,10 @@ impl Pane<'_> {
         }
         if !cut
             && oriel_core::location::VirtualLocation::from_path(&self.interaction_model().root)
-                .is_some_and(|l| l.kind() != oriel_core::location::LocationKind::Archive)
+                .is_some_and(|l| {
+                    l.kind() != oriel_core::location::LocationKind::Archive
+                        && l.remote_path().is_none()
+                })
         {
             self.copy_as_path(ctx);
             return;
@@ -416,6 +434,21 @@ impl Pane<'_> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let text = strings.clipboard_done(cut, paths.len(), &name);
+        *REMOTE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if paths.iter().any(|p| oriel_ops::remote::is_remote(p)) {
+            let sequence = oriel_shell::clipboard::sequence();
+            *REMOTE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((paths, cut, sequence));
+            // The process-wide buffer is the sole owner, including across windows.
+            // Keeping a second per-window cut would allow a consumed move to paste again.
+            self.w.clip.paths.clear();
+            self.w.clip.cut = false;
+            self.w.clip.sequence = None;
+            set_cut(&[]);
+            self.toast(ctx, text, toast::ToastKind::Success, None);
+            ctx.changed(true);
+            return;
+        }
         if oriel_fs::archive::staging::contains_archive(&paths) {
             let large = paths.len() > 64
                 || t.items.iter().any(|i| i.is_dir)
@@ -495,6 +528,13 @@ impl Pane<'_> {
             return;
         };
         let dest = t.paste_folder();
+        if let Some((paths, cut)) = remote_clipboard() {
+            if cut {
+                *REMOTE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            self.paste_files(ctx, paths, cut, dest, None);
+            return;
+        }
         // Internal state is valid only while the clipboard still holds our write.
         let ours = self
             .w
@@ -654,6 +694,11 @@ impl Pane<'_> {
     }
     /// Esc with cut items clears the cut state (and the internal clipboard).
     pub(crate) fn clear_cut(&mut self, ctx: &mut PaneContext<'_>) -> bool {
+        if remote_clipboard().is_some_and(|(_, cut)| cut) {
+            *REMOTE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            ctx.changed(true);
+            return true;
+        }
         if !self.w.clip.cut || self.w.clip.paths.is_empty() {
             return false;
         }
@@ -808,6 +853,13 @@ impl Pane<'_> {
         if t.items.is_empty() {
             return;
         }
+        let permanent = permanent
+            || t.items
+                .iter()
+                .any(|i| oriel_ops::remote::is_remote(&i.path));
+        self.confirm_delete_target(ctx, t, permanent);
+    }
+    fn confirm_delete_target(&mut self, ctx: &mut PaneContext<'_>, t: Target, permanent: bool) {
         let confirm = permanent || ctx.settings.bool_value("ConfirmDelete").unwrap_or(true);
         if !confirm {
             self.start_delete(ctx, t, permanent);
@@ -828,7 +880,49 @@ impl Pane<'_> {
             target: t,
             permanent,
         });
+        if oriel_ops::remote::is_remote(&self.w.edit.confirm.as_ref().unwrap().target.folder) {
+            record(
+                ctx.diag,
+                "remote_delete_confirmation",
+                &[
+                    ("permanent", "true"),
+                    ("content", &self.w.edit.confirm.as_ref().unwrap().texts[2]),
+                ],
+            );
+        }
         let _ = platform::post_with(ctx.hwnd, WM_EDIT_CONFIRM, serial as usize);
+    }
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn test_remote_delete(&mut self, ctx: &mut PaneContext<'_>, paths: &[PathBuf]) {
+        let Some(mut t) = self.file_target(ctx) else {
+            return;
+        };
+        if !oriel_ops::remote::is_remote(&t.folder)
+            || paths.is_empty()
+            || paths
+                .iter()
+                .any(|p| oriel_ops::remote::parent(p).as_ref() != Some(&t.folder))
+        {
+            return;
+        }
+        let model = self.interaction_model();
+        let items: Vec<_> = model
+            .indices
+            .iter()
+            .filter_map(|id| {
+                let path = model.path_of(*id)?;
+                paths.contains(&path).then(|| Item {
+                    id: *id,
+                    path,
+                    is_dir: model.entry(*id).is_some_and(|e| e.is_dir()),
+                })
+            })
+            .collect();
+        if items.len() != paths.len() {
+            return;
+        }
+        t.items = items;
+        self.confirm_delete_target(ctx, t, true);
     }
     pub(crate) fn delete_confirmed(&mut self, ctx: &mut PaneContext<'_>, serial: u64, ok: bool) {
         self.w.edit.dialog_open = false;
@@ -1033,6 +1127,20 @@ impl Pane<'_> {
         let Some(t) = self.file_target(ctx) else {
             return;
         };
+        if oriel_ops::remote::is_remote(&t.folder) {
+            let (path, dir, size, modified) =
+                t.items.first().map_or((t.folder.clone(), true, 0, 0), |i| {
+                    let entry = self.interaction_model().entry(i.id);
+                    (
+                        i.path.clone(),
+                        i.is_dir,
+                        entry.map_or(0, |e| e.size),
+                        entry.map_or(0, |e| e.modified),
+                    )
+                });
+            crate::window::remote::request_properties(ctx.hwnd, path, dir, size, modified);
+            return;
+        }
         if let Some(loc) = t
             .items
             .first()
@@ -1042,10 +1150,18 @@ impl Pane<'_> {
             return;
         }
         if oriel_core::location::VirtualLocation::from_path(&t.folder).is_some() {
-            let text = t.items.first().map_or_else(
-                || super::navigation::display(&t.folder),
-                |i| super::navigation::display(&i.path),
-            );
+            let text = if crate::window::remote::is_remote(&t.folder) {
+                self.s
+                    .model
+                    .strings
+                    .write_refusal(oriel_fs::route::WriteRefusal::Unsupported)
+                    .into()
+            } else {
+                t.items.first().map_or_else(
+                    || super::navigation::display(&t.folder),
+                    |i| super::navigation::display(&i.path),
+                )
+            };
             self.toast(ctx, text, toast::ToastKind::Info, None);
             return;
         }

@@ -2,6 +2,7 @@
 
 pub mod autostart;
 pub mod cli;
+pub mod connections;
 pub mod crash_files;
 pub mod favorites;
 pub mod identity;

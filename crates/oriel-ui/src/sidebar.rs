@@ -58,6 +58,7 @@ pub struct Show {
     pub cloud: Option<usize>,
     pub cloud_expanded: bool,
     pub network: Option<usize>,
+    pub network_expanded: bool,
     pub bin: bool,
 }
 
@@ -114,7 +115,13 @@ impl SidebarLayout {
                 0.
             }
         });
-        let network_height = show.network.map_or(0., |n| 24. + n as f32 * 26.);
+        let network_height = show.network.map_or(0., |n| {
+            24. + if show.network_expanded {
+                n as f32 * 26.
+            } else {
+                0.
+            }
+        });
         let drive_rows = if expanded && show.drives {
             drive_count
         } else {
@@ -235,15 +242,19 @@ impl SidebarLayout {
                     + self.cloud_height,
                 24.,
             )),
-            Network(i) if self.show.network.is_some_and(|n| i < n) => Some(row(
-                top + self.favorites_height
-                    + self.labels_height
-                    + self.drives_height
-                    + self.cloud_height
-                    + 24.
-                    + i as f32 * 26.,
-                26.,
-            )),
+            Network(i)
+                if self.show.network_expanded && self.show.network.is_some_and(|n| i < n) =>
+            {
+                Some(row(
+                    top + self.favorites_height
+                        + self.labels_height
+                        + self.drives_height
+                        + self.cloud_height
+                        + 24.
+                        + i as f32 * 26.,
+                    26.,
+                ))
+            }
             Bin if self.show.bin => Some(row(self.group_line.map_or(top, |y| y + 13.0), 36.0)),
             Help => Some(button(8.0)),
             Log => Some(button(40.0)),

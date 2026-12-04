@@ -50,6 +50,7 @@ pub(super) struct SidebarState {
     drives: Vec<DriveInfo>,
     cloud_drives: Vec<DriveInfo>,
     network_drives: Vec<DriveInfo>,
+    network_roots: Vec<DriveInfo>,
     mask: DriveMask,
     debounce: Debounce,
     totals: Option<BinTotals>,
@@ -92,12 +93,14 @@ impl SidebarState {
                 // M8.8 setting: remembered cloud group expansion, default true.
                 cloud_expanded: flag("SidebarCloudExpanded"),
                 network: None,
+                network_expanded: flag("SidebarNetworkExpanded"),
                 bin: flag("SidebarShowRecycleBin"),
             },
             scroll: 0.0,
             drives: Vec::new(),
             cloud_drives: Vec::new(),
             network_drives: Vec::new(),
+            network_roots: Vec::new(),
             mask: DriveMask::new(0),
             debounce: Debounce::default(),
             totals: None,
@@ -249,7 +252,7 @@ impl App {
         }
     }
 
-    fn save_sidebar_settings(&mut self) {
+    pub(in crate::window) fn save_sidebar_settings(&mut self) {
         if self.settings.can_save() {
             if let Err(e) = self
                 .store
@@ -320,6 +323,7 @@ impl App {
             cloud_expanded: flag("SidebarCloudExpanded"),
             network: (flag("SidebarShowNetwork") && !self.sidebar.network_drives.is_empty())
                 .then_some(self.sidebar.network_drives.len()),
+            network_expanded: flag("SidebarNetworkExpanded"),
             bin: flag("SidebarShowRecycleBin"),
         };
         self.sidebar.text = None;
@@ -467,7 +471,10 @@ impl App {
                 changed(self, true);
                 "cloud_toggle".into()
             }
-            SideHit::NetworkCaption => return false,
+            SideHit::NetworkCaption => {
+                self.toggle_network_group();
+                "network_toggle".into()
+            }
             SideHit::Help => {
                 self.open_help();
                 "help".into()
@@ -494,6 +501,9 @@ impl App {
     }
 
     fn sidebar_popup(&mut self, hit: Option<SideHit>, at: [i32; 2]) -> Option<Popup> {
+        if hit.is_none() {
+            return self.remote_popup(None, at);
+        }
         if let Some(SideHit::Favorite(i)) = hit {
             let row = self.sidebar.favorites.rows.get(i)?;
             let path = row.folder.path.clone();
@@ -507,7 +517,49 @@ impl App {
             _ => return None,
         };
         let drive = drive.clone();
+        if let Some(popup) = self.remote_popup(Some(&drive.root), at) {
+            return Some(popup);
+        }
         Some(self.with_pane(|p, ctx| p.drive_popup(ctx, &drive, at, cloud)))
+    }
+    pub(super) fn sidebar_remote_changed(
+        &mut self,
+        rows: Vec<oriel_core::connections::ConnectionInfo>,
+    ) {
+        let mapped = self
+            .sidebar
+            .network_roots
+            .iter()
+            .map(|d| oriel_fs::network::shortcuts::Row {
+                path: d.root.clone(),
+                label: d.label.clone(),
+                shortcut: None,
+                connection: None,
+                needs_auth: false,
+            })
+            .collect();
+        let rows = self.merged_network_rows(mapped, &rows);
+        let (drives, changed_network) =
+            self.set_network_rows(rows, self.sidebar.network_roots.clone());
+        if changed_network || drives != self.sidebar.network_drives {
+            self.sidebar.network_drives = drives;
+            self.sidebar.press = None;
+            self.clear_sidebar_hover();
+            self.refresh_sidebar_shortcut();
+            self.sidebar.text = None;
+            relayout(self);
+            changed(self, true);
+        }
+    }
+    pub(super) fn toggle_network_group(&mut self) {
+        self.sidebar.show.network_expanded = !self.sidebar.show.network_expanded;
+        self.settings
+            .set_bool("SidebarNetworkExpanded", self.sidebar.show.network_expanded);
+        self.save_sidebar_settings();
+        self.sidebar.text = None;
+        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+        self.clear_sidebar_hover();
+        changed(self, true);
     }
     pub(in crate::window) fn sidebar_cloud_changed(&mut self, drives: Vec<DriveInfo>) {
         if self.sidebar.cloud_drives != drives {
@@ -533,7 +585,7 @@ struct PointerEffects {
     release: bool,
     resize: bool,
     click: Option<(SideHit, bool)>,
-    popup: Option<(SideHit, [i32; 2])>,
+    popup: Option<(Option<SideHit>, [i32; 2])>,
 }
 
 impl App {
@@ -701,7 +753,7 @@ impl App {
             }
             WM_RBUTTONUP if !owns => {
                 self.clear_sidebar_hover();
-                effects.popup = hit.map(|hit| (hit, [point.x, point.y]));
+                effects.popup = Some((hit, [point.x, point.y]));
             }
             _ => {}
         }
@@ -995,17 +1047,10 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                     help::hide_pending_editors();
                 }
             }
-            if let Some((
-                hit @ (SideHit::Drive(_)
-                | SideHit::Cloud(_)
-                | SideHit::Network(_)
-                | SideHit::Favorite(_)),
-                at,
-            )) = effects.popup
-            {
+            if let Some((hit, at)) = effects.popup {
                 let started = Instant::now();
                 rename::finish(false, false);
-                if let Some(popup) = with_app(|a| a.sidebar_popup(Some(hit), at)).flatten() {
+                if let Some(popup) = with_app(|a| a.sidebar_popup(hit, at)).flatten() {
                     client::show_menu(hwnd, popup, started);
                 }
             }

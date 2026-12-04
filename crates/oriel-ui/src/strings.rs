@@ -489,6 +489,34 @@ impl Strings {
     pub fn folder_error(&self, kind: oriel_fs::ErrorKind) -> &'static str {
         use oriel_fs::ErrorKind::*;
         match (self.zh, kind) {
+            (true, ConnectionNotFound) => "未连接到服务器，请先连接",
+            (false, ConnectionNotFound) => "Not connected to the server. Connect first.",
+            (true, RemoteNotBuiltYet) => "SFTP 传输尚未构建",
+            (false, RemoteNotBuiltYet) => "SFTP transport is not built yet.",
+            (true, RemoteAuthentication) => "认证失败，请检查用户名和密码",
+            (false, RemoteAuthentication) => "Authentication failed. Check your credentials.",
+            (true, RemoteKeyNotFound) => "SSH 密钥文件不存在或尚未指定",
+            (false, RemoteKeyNotFound) => "SSH key file is missing or not specified.",
+            (true, RemoteKeyPassphrase) => "SSH 密钥口令缺失或错误",
+            (false, RemoteKeyPassphrase) => "SSH key passphrase is missing or incorrect.",
+            (true, RemoteKeyUnsupported) => "不支持此 SSH 密钥类型或格式",
+            (false, RemoteKeyUnsupported) => "Unsupported SSH key type or format.",
+            (true, RemoteKeyInvalid) => "SSH 密钥文件无效",
+            (false, RemoteKeyInvalid) => "The SSH key file is invalid.",
+            (true, RemoteKeyAuthentication) => "SSH 密钥认证失败，请检查用户名和密钥",
+            (false, RemoteKeyAuthentication) => {
+                "SSH key authentication failed. Check the user and key."
+            }
+            (true, RemoteCannotConnect) => "无法连接到服务器，请检查网络、主机和端口",
+            (false, RemoteCannotConnect) => "Cannot connect. Check the network, host and port.",
+            (true, RemoteTimeout) => "连接超时，请检查服务器",
+            (false, RemoteTimeout) => "Connection timed out. Check the server.",
+            (true, RemoteTls) => "TLS 连接失败",
+            (false, RemoteTls) => "TLS connection failed.",
+            (true, RemoteFingerprintChanged) => "服务器指纹已改变",
+            (false, RemoteFingerprintChanged) => "The server fingerprint has changed.",
+            (true, RemoteFailed) => "连接失败，请检查服务器",
+            (false, RemoteFailed) => "Connection failed. Check the server.",
             (false, ArchiveCorrupt) => {
                 "The ZIP is damaged or uses an unsupported multi-disk format."
             }
@@ -506,12 +534,14 @@ impl Strings {
             (false, FolderNotFound) => "This folder couldn't be found.",
             (false, NetworkPathNotFound) => "This network path couldn't be found.",
             (false, NetworkDisconnected) => "The network connection is unavailable.",
+            (false, ServerNoAnswer) => "The server is not responding.",
             (false, LoadFailed) => "This folder couldn't be loaded.",
             (true, AccessDenied) => "你没有访问此文件夹的权限。",
             (true, PathTooLong) => "此文件夹的路径过长。",
             (true, FolderNotFound) => "找不到此文件夹。",
             (true, NetworkPathNotFound) => "找不到此网络路径。",
             (true, NetworkDisconnected) => "网络连接不可用。",
+            (true, ServerNoAnswer) => "服务器没有响应",
             (true, LoadFailed) => "无法加载此文件夹。",
         }
     }

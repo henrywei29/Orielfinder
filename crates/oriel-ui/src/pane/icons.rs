@@ -201,7 +201,10 @@ impl IconStore {
                     push(key, IconSource::Extension(ext), priority);
                 }
             }
-            if want(entry) == Want::PerFile && !self.files.contains_key(&id) {
+            if oriel_core::location::VirtualLocation::from_path(folder).is_none()
+                && want(entry) == Want::PerFile
+                && !self.files.contains_key(&id)
+            {
                 push(
                     FILE_KEY | u64::from(id),
                     IconSource::Path {
@@ -284,5 +287,28 @@ impl IconStore {
         };
         own.or_else(placeholder)
             .or(self.generic[usize::from(entry.is_dir())].as_ref())
+    }
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+    #[test]
+    fn remote_executables_request_extension_icons_without_shell_paths() {
+        let entries =
+            vec![Entry::new("program.exe".encode_utf16().collect(), 0x80, 10, 0).unwrap()];
+        let mut icons = IconStore::default();
+        let requests = icons
+            .plan(
+                &entries,
+                &[0],
+                0..1,
+                Path::new("sftp://test@host:22/folder"),
+            )
+            .unwrap();
+        assert!(!requests.is_empty());
+        assert!(requests
+            .iter()
+            .all(|r| matches!(r.source, IconSource::Extension(_) | IconSource::Folder)));
     }
 }

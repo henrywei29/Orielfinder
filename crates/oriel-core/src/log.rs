@@ -68,7 +68,8 @@ pub fn log_filename(unix_seconds: u64, pid: u32) -> String {
 
 #[derive(Clone)]
 pub struct Logger {
-    writer: Arc<Mutex<BufWriter<File>>>,
+    writer: Arc<Mutex<Option<BufWriter<File>>>>,
+    retention_closed: Arc<Mutex<bool>>,
     path: PathBuf,
     clock: ProcessClock,
 }
@@ -89,7 +90,8 @@ impl Logger {
                 .open(&path)?,
         );
         Ok(Self {
-            writer: Arc::new(Mutex::new(writer)),
+            writer: Arc::new(Mutex::new(Some(writer))),
+            retention_closed: Arc::new(Mutex::new(false)),
             path,
             clock,
         })
@@ -97,7 +99,15 @@ impl Logger {
 
     /// Explicitly called by the post-first-frame worker, never by `open`.
     pub fn run_retention(&self) -> io::Result<()> {
-        retain_logs(&self.path)
+        let closed = self
+            .retention_closed
+            .lock()
+            .map_err(|_| io::Error::other("logger poisoned"))?;
+        if !*closed {
+            retain_logs(&self.path)
+        } else {
+            Ok(())
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -115,20 +125,46 @@ impl Logger {
     }
 
     fn write(&mut self, level: &str, message: &str) -> io::Result<()> {
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|_| io::Error::other("logger poisoned"))?;
+        let Some(writer) = writer.as_mut() else {
+            return Ok(());
+        };
         writeln!(
-            self.writer
-                .lock()
-                .map_err(|_| io::Error::other("logger poisoned"))?,
+            writer,
             "[{:.3} ms] {level} {message}",
             self.clock.elapsed().as_secs_f64() * 1000.0
         )
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
-        self.writer
+        match self
+            .writer
             .lock()
             .map_err(|_| io::Error::other("logger poisoned"))?
-            .flush()
+            .as_mut()
+        {
+            Some(writer) => writer.flush(),
+            None => Ok(()),
+        }
+    }
+
+    /// Flush and close the process file, including clones retained by abandoned workers.
+    pub fn close(&mut self) -> io::Result<()> {
+        *self
+            .retention_closed
+            .lock()
+            .map_err(|_| io::Error::other("logger poisoned"))? = true;
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|_| io::Error::other("logger poisoned"))?;
+        match writer.take() {
+            Some(mut writer) => writer.flush(),
+            None => Ok(()),
+        }
     }
 }
 
@@ -158,6 +194,9 @@ fn fatal_to(log: &Logger, message: &str) {
     let deadline = std::time::Instant::now() + Duration::from_millis(50);
     loop {
         if let Ok(mut writer) = log.writer.try_lock() {
+            let Some(writer) = writer.as_mut() else {
+                return;
+            };
             // Best effort only: a failing disk must not cause a recursive panic.
             let _ = writeln!(
                 writer,

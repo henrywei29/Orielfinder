@@ -67,13 +67,15 @@ impl ProcessClock {
 /// Shared by every window thread of the process (M5.3): one buffered file.
 #[derive(Clone)]
 pub struct PerfWriter {
-    writer: std::sync::Arc<std::sync::Mutex<BufWriter<File>>>,
+    writer: std::sync::Arc<std::sync::Mutex<Option<BufWriter<File>>>>,
 }
 
 impl PerfWriter {
     pub fn create(path: &Path) -> io::Result<Self> {
         Ok(Self {
-            writer: std::sync::Arc::new(std::sync::Mutex::new(BufWriter::new(File::create(path)?))),
+            writer: std::sync::Arc::new(std::sync::Mutex::new(Some(BufWriter::new(File::create(
+                path,
+            )?)))),
         })
     }
 
@@ -83,17 +85,41 @@ impl PerfWriter {
         elapsed: Duration,
         fields: &[(&str, &str)],
     ) -> io::Result<()> {
-        self.writer
+        let mut writer = self
+            .writer
             .lock()
-            .map_err(|_| io::Error::other("perf writer poisoned"))?
-            .write_all(event_line(event, elapsed, fields).as_bytes())
+            .map_err(|_| io::Error::other("perf writer poisoned"))?;
+        match writer.as_mut() {
+            Some(writer) => writer.write_all(event_line(event, elapsed, fields).as_bytes()),
+            None => Ok(()),
+        }
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
-        self.writer
+        match self
+            .writer
             .lock()
             .map_err(|_| io::Error::other("perf writer poisoned"))?
-            .flush()
+            .as_mut()
+        {
+            Some(writer) => writer.flush(),
+            None => Ok(()),
+        }
+    }
+
+    /// The optional final event and file close share one lock: no worker can append after it.
+    pub fn close(&mut self, final_event: Option<(&str, Duration)>) -> io::Result<()> {
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|_| io::Error::other("perf writer poisoned"))?;
+        if let Some(mut writer) = writer.take() {
+            if let Some((event, elapsed)) = final_event {
+                writer.write_all(event_line(event, elapsed, &[]).as_bytes())?;
+            }
+            writer.flush()?;
+        }
+        Ok(())
     }
 }
 

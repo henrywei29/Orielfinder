@@ -50,6 +50,11 @@ pub(super) fn stop() {
     }
     oriel_shell::wsearch::shutdown();
 }
+pub(super) fn release() {
+    if let Some(Some(s)) = SERVICE.get() {
+        s.release();
+    }
+}
 pub(super) fn snapshot(root: &Path) -> Option<Arc<IndexSnapshot>> {
     SERVICE
         .get()?

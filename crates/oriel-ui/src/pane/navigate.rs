@@ -255,6 +255,9 @@ impl Pane<'_> {
         self.load_requested(ctx, path, false);
     }
     pub(crate) fn open_sidebar_drive(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
+        if crate::window::remote::request_path(ctx.hwnd, path.clone()) {
+            return;
+        }
         self.request_folder(ctx, path, None);
         if self.in_miller() {
             self.s
@@ -608,8 +611,10 @@ impl Pane<'_> {
         }
         let old_path = self.s.navigation.current.clone();
         self.finish_marquee(ctx);
-        let network_error = (network && matches!(reason, "unreachable" | "missing"))
-            .then(|| self.s.model.strings.network_path(&path));
+        let network_error = (network
+            && oriel_core::location::VirtualLocation::from_path(&path).is_none()
+            && matches!(reason, "unreachable" | "missing"))
+        .then(|| self.s.model.strings.network_path(&path));
         self.s.address.pending_path = None;
         if self.s.navigation.commit(path.clone()).is_none() {
             return;
@@ -628,6 +633,12 @@ impl Pane<'_> {
                 .take_current_model(&old_path, &mut self.s.model);
         }
         self.s.model.root = path;
+        if matches!(
+            e.kind,
+            oriel_fs::ErrorKind::NetworkPathNotFound | oriel_fs::ErrorKind::NetworkDisconnected
+        ) {
+            oriel_fs::network::forget(&self.s.model.root);
+        }
         if let Some(text) = network_error {
             self.s.model.set_error(text);
             self.s.model.panel.error = Some(e.kind);

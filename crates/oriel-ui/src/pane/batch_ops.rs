@@ -64,6 +64,18 @@ impl Pane<'_> {
         if self.refuse_write(ctx, Some(&t.folder)) {
             return;
         }
+        if oriel_ops::remote::is_remote(&t.folder) {
+            self.toast(
+                ctx,
+                self.s
+                    .model
+                    .strings
+                    .pick("远程项目请逐项重命名", "Rename remote items one at a time"),
+                toast::ToastKind::Info,
+                None,
+            );
+            return;
+        }
         let Some(folder) = common_parent(&t) else {
             let text = self.s.model.strings.batch_mixed_parents();
             self.toast(ctx, text, toast::ToastKind::Info, None);

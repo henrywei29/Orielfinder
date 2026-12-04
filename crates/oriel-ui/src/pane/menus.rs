@@ -243,7 +243,9 @@ impl Pane<'_> {
             .clip
             .sequence
             .is_some_and(|s| s == oriel_shell::clipboard::sequence());
-        (ours && !self.w.clip.paths.is_empty()) || oriel_shell::clipboard::has_files()
+        super::edit_ops::remote_clipboard().is_some()
+            || (ours && !self.w.clip.paths.is_empty())
+            || oriel_shell::clipboard::has_files()
     }
 
     pub(crate) fn toolbar_popup(
@@ -582,9 +584,14 @@ impl Pane<'_> {
             return None;
         };
         let strings = self.s.model.strings;
-        if matches!(&origin,Origin::Folder{folder,..} if oriel_fs::route::write_gate(folder).is_err())
+        if matches!(&origin,Origin::Folder{folder,..} if oriel_core::location::VirtualLocation::from_path(folder).is_some())
         {
-            let nodes = cm::provider_menu(strings, *blank);
+            let writable_remote = matches!(&origin,Origin::Folder{folder,..} if oriel_ops::remote::is_remote(folder) && oriel_fs::route::write_gate(folder).is_ok());
+            let nodes = if writable_remote {
+                cm::remote_menu(strings, *blank)
+            } else {
+                cm::provider_menu(strings, *blank)
+            };
             #[cfg(not(feature = "release"))]
             if self.w.test_hook.is_some() {
                 let items = nodes

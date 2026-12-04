@@ -102,9 +102,9 @@ pub struct JobManager {
     shared: Arc<Shared>,
     shell: Arc<dyn ShellOps>,
     next: JobId,
-    done_tx: mpsc::Sender<()>,
-    done_rx: mpsc::Receiver<()>,
-    outstanding: usize,
+    done_tx: mpsc::Sender<JobId>,
+    done_rx: mpsc::Receiver<JobId>,
+    outstanding_local: std::collections::HashSet<JobId>,
     stopped: bool,
 }
 impl JobManager {
@@ -120,7 +120,7 @@ impl JobManager {
             next: 0,
             done_tx: tx,
             done_rx: rx,
-            outstanding: 0,
+            outstanding_local: Default::default(),
             stopped: false,
         }
     }
@@ -131,11 +131,13 @@ impl JobManager {
         texts: Texts,
     ) -> Result<JobId, OpError> {
         let shell = self.shell.clone();
+        let remote = crate::remote::applies(&spec);
         self.start_worker(
             texts.description.clone(),
             spec.pausable(),
             matches!(spec, JobSpec::Undo(_) | JobSpec::Redo(_)),
-            false,
+            remote,
+            remote,
             move |id, shared, control, rx| {
                 let p = plan(spec.clone(), &options, shell.as_ref(), &control);
                 match p {
@@ -147,20 +149,28 @@ impl JobManager {
                                 Status::Failed
                             };
                         }
-                        shared.event(Event::Failed { job: id, error });
+                        if remote {
+                            let outcome = crate::remote::failed(spec, error, &texts, &control);
+                            shared.event(Event::Finished { job: id, outcome });
+                        } else {
+                            shared.event(Event::Failed { job: id, error });
+                        }
                     }
                     Ok(p) => {
                         let waiting = !p.conflicts.is_empty();
                         if let Some(j) = lock(&shared.jobs).get_mut(&id) {
-                            j.snapshot.visible =
-                                matches!(spec, JobSpec::Extract { .. } | JobSpec::Compress { .. })
-                                    || j.snapshot.indeterminate
-                                    || panel_visible(
-                                        matches!(spec, JobSpec::Delete { .. }),
-                                        p.top_level_count,
-                                        p.has_folder,
-                                        p.total_bytes,
-                                    );
+                            j.snapshot.visible = remote
+                                || matches!(
+                                    spec,
+                                    JobSpec::Extract { .. } | JobSpec::Compress { .. }
+                                )
+                                || j.snapshot.indeterminate
+                                || panel_visible(
+                                    matches!(spec, JobSpec::Delete { .. }),
+                                    p.top_level_count,
+                                    p.has_folder,
+                                    p.total_bytes,
+                                );
                             j.snapshot.status = if waiting {
                                 Status::Waiting
                             } else {
@@ -253,6 +263,7 @@ impl JobManager {
             false,
             true,
             large,
+            false,
             move |id, shared, control, _| {
                 let success = work(&control);
                 if let Some(job) = lock(&shared.jobs).get_mut(&id) {
@@ -275,6 +286,7 @@ impl JobManager {
         pausable: bool,
         indeterminate: bool,
         visible: bool,
+        remote: bool,
         work: impl FnOnce(JobId, Arc<Shared>, Arc<Control>, mpsc::Receiver<Option<Answer>>)
             + Send
             + 'static,
@@ -311,13 +323,15 @@ impl JobManager {
             .name(format!("oriel-job-{id}"))
             .spawn(move || {
                 work(id, shared, control, rx);
-                let _ = done.send(()); // Receiver can be gone after window shutdown.
+                let _ = done.send(id); // Receiver can be gone after window shutdown.
             });
         if let Err(e) = spawned {
             lock(&self.shared.jobs).remove(&id);
             return Err(OpError::new(1, "", e.to_string()));
         }
-        self.outstanding += 1;
+        if !remote {
+            self.outstanding_local.insert(id);
+        }
         Ok(id)
     }
     pub fn take_events(&self) -> Vec<Event> {
@@ -381,17 +395,19 @@ impl JobManager {
             false
         }
     }
-    /// At most 50 ms even if a caller supplies a longer deadline. No thread joins.
+    /// Remote workers are abandoned immediately. The bounded local-job flush is unchanged.
     pub fn shutdown(&mut self, budget: Duration) -> bool {
         self.stopped = true;
         self.cancel_all();
         let deadline = Instant::now() + budget.min(Duration::from_millis(50));
-        while self.outstanding > 0 {
+        while !self.outstanding_local.is_empty() {
             match self
                 .done_rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
-                Ok(()) => self.outstanding -= 1,
+                Ok(id) => {
+                    self.outstanding_local.remove(&id);
+                }
                 Err(_) => return false,
             }
         }
@@ -404,5 +420,104 @@ fn terminal(s: Status) -> bool {
 impl Drop for JobManager {
     fn drop(&mut self) {
         self.cancel_all();
+    }
+}
+
+#[cfg(test)]
+mod remote_exit_tests {
+    use super::*;
+    struct Unused;
+    impl ShellOps for Unused {
+        fn remote_connections(&self) -> Option<Arc<oriel_fs::remote::Table>> {
+            None
+        }
+        fn delete(
+            &self,
+            _: &[std::path::PathBuf],
+            _: bool,
+            _: &mut dyn FnMut(Progress),
+            _: &dyn Fn() -> bool,
+        ) -> Vec<DeleteResult> {
+            unreachable!()
+        }
+        fn restore(&self, _: &[Vec<u8>]) -> Vec<RestoreResult> {
+            unreachable!()
+        }
+        fn create_shortcut(
+            &self,
+            _: &std::path::Path,
+            _: &std::path::Path,
+            _: &std::path::Path,
+        ) -> Result<(), OpError> {
+            unreachable!()
+        }
+        fn can_recycle(&self, _: &std::path::Path) -> bool {
+            false
+        }
+    }
+    #[test]
+    fn shutdown_abandons_blocked_remote_workers_without_consuming_the_flush_budget() {
+        let mut manager = JobManager::new(Arc::new(Unused), || {});
+        let (release, wait) = mpsc::channel();
+        let (ready, started) = mpsc::channel();
+        manager
+            .start_worker(
+                "remote upload".into(),
+                true,
+                false,
+                true,
+                true,
+                move |_, _, _, _| {
+                    ready.send(()).unwrap();
+                    let _ = wait.recv_timeout(Duration::from_secs(5));
+                },
+            )
+            .unwrap();
+        started.recv_timeout(Duration::from_secs(1)).unwrap();
+        let before = Instant::now();
+        assert!(manager.shutdown(Duration::from_millis(50)));
+        let elapsed = before.elapsed();
+        release.send(()).unwrap();
+        assert!(
+            elapsed < Duration::from_millis(25),
+            "shutdown waited {elapsed:?}"
+        );
+    }
+    #[test]
+    fn remote_planning_failures_produce_a_nonundoable_action_log() {
+        let mut manager = JobManager::new(Arc::new(Unused), || {});
+        manager
+            .start(
+                JobSpec::Copy {
+                    sources: vec!["sftp://test@host:22/missing.txt".into()],
+                    dest: "D:\\unused".into(),
+                },
+                Options::default(),
+                Texts::default(),
+            )
+            .unwrap();
+        let before = Instant::now();
+        loop {
+            for event in manager.take_events() {
+                if let Event::Finished { outcome, .. } = event {
+                    assert!(!outcome.success);
+                    assert!(outcome.record.is_none());
+                    assert!(outcome.log.description.contains("cannot undo"));
+                    assert!(outcome.log.error.is_some());
+                    return;
+                }
+            }
+            assert!(before.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    #[test]
+    fn local_shutdown_remembers_workers_already_flushed() {
+        let mut manager = JobManager::new(Arc::new(Unused), || {});
+        manager
+            .start_worker("local".into(), false, false, false, false, |_, _, _, _| {})
+            .unwrap();
+        assert!(manager.shutdown(Duration::from_millis(50)));
+        assert!(manager.shutdown(Duration::ZERO));
     }
 }

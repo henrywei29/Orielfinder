@@ -157,6 +157,119 @@ fn created_hwnd(log: &str, window: Option<u32>) -> HWND {
 }
 
 #[test]
+fn network_close_releases_state_and_forwarding_before_process_rundown() {
+    let scope = scope("network-release");
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../build/m87-tmp")
+        .join(&scope);
+    fs::create_dir_all(base.join("index-root")).unwrap();
+    fs::create_dir(base.join("folder")).unwrap();
+    let launch = |output: &str, extra: &[&str]| {
+        BoundedChild(
+            Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+                .env("LOCALAPPDATA", &base)
+                .env("ORIEL_INDEX_ROOTS", base.join("index-root"))
+                .env("ORIEL_INSTANCE_SCOPE", &scope)
+                .arg(base.join("folder"))
+                .arg("--out")
+                .arg(base.join(output))
+                .args(extra)
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let read = |name: &str| fs::read_to_string(base.join(name)).unwrap_or_default();
+    let mut first = launch("first.jsonl", &["--test-hook", "ops=network:dialog:open"]);
+    assert!(wait_until(|| read("first.jsonl")
+        .lines()
+        .any(|line| line.contains(r#""event":"network_dialog""#)
+            && line.contains(r#"\"busy\":true"#))));
+    let hwnd = created_hwnd(&read("first.jsonl"), None);
+    close(hwnd);
+    // Observe this test-owned HWND; no desktop enumeration or input injection.
+    assert!(wait_until(|| !unsafe { IsWindow(hwnd) }.as_bool()));
+    let mut second = launch("second.jsonl", &["--exit-after-ms", "350"]);
+    assert!(wait_until(|| read("first.jsonl").contains("exit_released")));
+    // The forwarding HWND must be destroyed, even if native process rundown continues.
+    let class = HSTRING::from(oriel_core::identity::scoped(
+        CURRENT.hub_class,
+        Some(&scope),
+    ));
+    let mut after = HWND::default();
+    // SAFETY: read-only message-window queries scoped to this test's subprocess.
+    unsafe {
+        while let Ok(hub) = FindWindowExW(HWND_MESSAGE, after, &class, PCWSTR::null()) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hub, Some(&mut pid));
+            assert_ne!(
+                pid,
+                first.id(),
+                "released process still owns a forwarding endpoint"
+            );
+            after = hub;
+        }
+    }
+    let released_log = read("first.jsonl");
+    // A worker may retain PerfWriter clones, but the physical file is closed now.
+    use std::os::windows::fs::OpenOptionsExt;
+    drop(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(base.join("first.jsonl"))
+            .unwrap(),
+    );
+    assert!(second.wait().unwrap().success());
+    assert!(first.wait().unwrap().success());
+    let first_log = read("first.jsonl");
+    assert_eq!(
+        first_log, released_log,
+        "output changed after exit_released"
+    );
+    let second_log = read("second.jsonl");
+    assert!(second_log.contains("first_frame"), "{second_log}");
+    assert!(
+        !second_log.contains("forwarded_to_existing"),
+        "{second_log}"
+    );
+    assert!(!first_log.contains("forward_received"), "{first_log}");
+    let time = |event: &str| {
+        first_log
+            .lines()
+            .find(|line| line.contains(&format!(r#""event":"{event}""#)))
+            .unwrap_or_else(|| panic!("{event} missing: {first_log}"))
+            .split(r#""t_ms":"#)
+            .nth(1)
+            .unwrap()
+            .split([',', '}'])
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    // Timing acceptance uses the optimized Dev build on the desktop, separately
+    // from this parallel debug harness. This regression checks release ordering.
+    assert!(
+        time("exit_released") >= time("shutdown_done"),
+        "{first_log}"
+    );
+    assert!(
+        time("shutdown_done") >= time("close_requested"),
+        "{first_log}"
+    );
+    assert!(first_log
+        .lines()
+        .last()
+        .unwrap()
+        .contains(r#""event":"exit_released""#));
+    // The next instance reads and writes the very same settings/session file.
+    let paths = oriel_core::paths::AppPaths::from_local_app_data(base);
+    assert!(oriel_core::settings::Settings::load(&paths.settings()).is_ok());
+    assert!(!second_log.contains("settings_save_error"), "{second_log}");
+}
+
+#[test]
 fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() {
     let scope = scope("fwd");
     let launch = |base: &std::path::Path, extra: &[&str]| launch_in(&scope, base, extra);

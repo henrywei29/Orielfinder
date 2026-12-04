@@ -494,7 +494,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.sidebar.network",
         Sidebar,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle("SidebarShowNetwork", true)),
         &[]
     ),
     entry!(

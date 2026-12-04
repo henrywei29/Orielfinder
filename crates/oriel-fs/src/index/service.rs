@@ -76,6 +76,7 @@ struct Shared {
     snapshot: RwLock<Option<Arc<IndexSnapshot>>>,
     state: Mutex<IndexState>,
     stop: CancellationToken,
+    disk_io: Mutex<()>,
 }
 pub struct IndexService {
     shared: Arc<Shared>,
@@ -90,6 +91,7 @@ impl IndexService {
             snapshot: Default::default(),
             state: Default::default(),
             stop: Default::default(),
+            disk_io: Mutex::new(()),
         });
         let (tx, rx) = mpsc::channel();
         let owner = shared.clone();
@@ -121,10 +123,76 @@ impl IndexService {
         self.shared.stop.cancel();
         let _ = self.tx.send(Command::Stop);
     }
+
+    /// Cancel scans, then finish any current local file operation. No scanner is joined.
+    pub fn release(&self) {
+        self.shutdown();
+        let _io = self
+            .shared
+            .disk_io
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+    }
 }
 impl Drop for IndexService {
     fn drop(&mut self) {
         self.shutdown()
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn release_abandons_a_delayed_scan_without_a_late_save() {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/m87-tmp")
+            .join(format!("r2-index-release-{}.bin", std::process::id()));
+        let shared = Arc::new(Shared {
+            snapshot: Default::default(),
+            state: Default::default(),
+            stop: Default::default(),
+            disk_io: Mutex::new(()),
+        });
+        let (tx, rx) = mpsc::channel();
+        let service = IndexService {
+            shared: shared.clone(),
+            tx: tx.clone(),
+        };
+        let (loaded, observed) = mpsc::channel();
+        let (resume, delayed) = mpsc::channel();
+        let path = file.clone();
+        let worker = thread::spawn(move || {
+            run(
+                IndexConfig {
+                    roots: Some(vec![]),
+                    excluded: vec![],
+                    file: path,
+                    idle_check: Arc::new(|| false),
+                },
+                &shared,
+                tx,
+                rx,
+                move |event| {
+                    if matches!(event, IndexEvent::Load { .. }) {
+                        loaded.send(()).unwrap();
+                        delayed.recv_timeout(Duration::from_secs(5)).unwrap();
+                    }
+                },
+            )
+        });
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        let before = Instant::now();
+        service.release();
+        let elapsed = before.elapsed();
+        resume.send(()).unwrap();
+        worker.join().unwrap(); // Test-owned scan has now been explicitly unblocked.
+        assert!(elapsed < Duration::from_millis(100));
+        assert!(
+            !file.exists(),
+            "a stopped scan wrote the next instance's index"
+        );
     }
 }
 fn below_normal() {
@@ -407,7 +475,13 @@ fn run(
         }
     }
     let start = Instant::now();
-    let (status, loaded, bytes) = disk::load(&config.file);
+    let (status, loaded, bytes) = {
+        let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
+        if shared.stop.is_cancelled() {
+            return;
+        }
+        disk::load(&config.file)
+    };
     let mut s = loaded.unwrap_or_default();
     report(IndexEvent::Load {
         ms: ms(start),
@@ -557,7 +631,14 @@ fn run(
         if save {
             let s = published.as_ref();
             let start = Instant::now();
-            if let Ok(bytes) = disk::save(&config.file, s) {
+            let saved = {
+                let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
+                if shared.stop.is_cancelled() {
+                    return;
+                }
+                disk::save(&config.file, s)
+            };
+            if let Ok(bytes) = saved {
                 report(IndexEvent::Save {
                     ms: ms(start),
                     entries: s.flags.len(),

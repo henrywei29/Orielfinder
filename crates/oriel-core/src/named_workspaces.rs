@@ -8,7 +8,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, MutexGuard,
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -82,6 +82,7 @@ pub enum SaveResult {
 pub struct NamedWorkspaceStore {
     path: PathBuf,
     entries: Mutex<Option<Vec<NamedWorkspace>>>,
+    closed: AtomicBool,
 }
 
 impl NamedWorkspaceStore {
@@ -90,6 +91,7 @@ impl NamedWorkspaceStore {
         Self {
             path: data.join(FILE),
             entries: Mutex::new(None),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -234,8 +236,15 @@ impl NamedWorkspaceStore {
 
     fn entries(&self) -> MutexGuard<'_, Option<Vec<NamedWorkspace>>> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.get_or_insert_with(|| self.read());
+        if !self.closed.load(Ordering::Acquire) {
+            entries.get_or_insert_with(|| self.read());
+        }
         entries
+    }
+
+    pub(crate) fn close(&self) {
+        let _entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        self.closed.store(true, Ordering::Release);
     }
 
     fn read(&self) -> Vec<NamedWorkspace> {
@@ -273,6 +282,12 @@ impl NamedWorkspaceStore {
         current: &mut Option<Vec<NamedWorkspace>>,
         next: Vec<NamedWorkspace>,
     ) -> io::Result<()> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "workspace store closed",
+            ));
+        }
         let array = Value::Array(next.iter().map(NamedWorkspace::to_json).collect());
         write_atomic(&self.path, &serde_json::to_vec_pretty(&array)?)?;
         *current = Some(next);

@@ -285,6 +285,9 @@ pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: s
                 ],
             );
         }
+        if a.network_menu(&origin, cmd.as_ref()) || a.remote_menu(&origin, cmd.as_ref()) {
+            return;
+        }
         if let Some((tab, pane)) = owner {
             if let Some(Cmd::Arrange(value)) = cmd {
                 if a.win.panes.active_tab().id == tab {

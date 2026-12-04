@@ -11,8 +11,36 @@ const ALL: Show = Show {
     cloud: None,
     cloud_expanded: true,
     network: None,
+    network_expanded: true,
     bin: true,
 };
+
+#[test]
+fn network_group_collapses_without_hittable_hidden_rows() {
+    let show = Show {
+        network: Some(2),
+        ..ALL
+    };
+    let expanded = SidebarLayout::compute(200., 600., 0., true, show, 2);
+    let collapsed = SidebarLayout::compute(
+        200.,
+        600.,
+        0.,
+        true,
+        Show {
+            network_expanded: false,
+            ..show
+        },
+        2,
+    );
+    assert!(collapsed.visible_rect(SideHit::NetworkCaption).is_some());
+    assert!(collapsed.rect(SideHit::Network(0)).is_none());
+    assert!(collapsed.rect(SideHit::Network(1)).is_none());
+    assert_eq!(
+        expanded.rect(SideHit::Bin).unwrap()[1] - collapsed.rect(SideHit::Bin).unwrap()[1],
+        52.
+    );
+}
 
 #[test]
 fn cloud_group_sits_between_local_and_network_and_has_no_hidden_rows_when_collapsed() {

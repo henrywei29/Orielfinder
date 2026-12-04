@@ -585,7 +585,9 @@ fn hook_separators(value: &str, delimiter: char) -> impl Iterator<Item = usize> 
             }
             return None;
         }
-        if c == '[' && value[..index].ends_with("cloud:roots:") {
+        if (c == '[' && value[..index].ends_with("cloud:roots:"))
+            || (c == '{' && value[..index].ends_with("remote:connect:"))
+        {
             depth = 1;
             return None;
         }

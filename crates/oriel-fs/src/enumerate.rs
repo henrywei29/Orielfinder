@@ -55,6 +55,10 @@ fn ticks(time: FILETIME) -> u64 {
 
 /// Blocking metadata query, used exclusively on the loader thread for cache freshness.
 pub fn directory_mtime(path: &Path) -> Result<u64, FsError> {
+    if oriel_core::location::VirtualLocation::from_path(path).is_some() {
+        return Err(FsError::from_win32(50, false));
+    }
+    crate::network::probe_path(path, &CancellationToken::default())?;
     let wide = wide_path(path)?;
     let mut attributes = WIN32_FILE_ATTRIBUTE_DATA::default();
     // SAFETY: the path is NUL-terminated; attributes has the structure selected by info level.

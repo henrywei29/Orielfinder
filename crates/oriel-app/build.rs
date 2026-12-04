@@ -17,6 +17,14 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:mfreadwrite.dll");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:propsys.dll");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:mpr.dll");
+    // M8.7: share enumeration starts only on detached workers after first_frame.
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:netapi32.dll");
+    // M8.5: DPAPI/SChannel and sockets are first used after the first frame.
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:crypt32.dll");
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:secur32.dll");
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:ws2_32.dll");
+    // russh's Windows dependency chain (pageant/windows 0.62); first used by SFTP workers.
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:combase.dll");
     println!("cargo:rustc-link-lib=delayimp");
     println!(
         "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",

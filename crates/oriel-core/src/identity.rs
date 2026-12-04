@@ -16,6 +16,8 @@ pub struct Identity {
     /// Annotation exports (08 §6.5); never cleaned automatically.
     pub marked_dir_name: &'static str,
     pub name_index_file_name: &'static str,
+    pub connections_file_name: &'static str,
+    pub credentials_file_name: &'static str,
     pub folder_tags_file_name: &'static str,
     pub favorites_snapshot_file_name: &'static str,
     pub data_dir_name: &'static str,
@@ -37,6 +39,8 @@ pub const DEV: Identity = Identity {
     preview_cache_dir_name: "preview-cache-v2",
     marked_dir_name: "marked-files",
     name_index_file_name: "name-index.bin",
+    connections_file_name: "connections.json",
+    credentials_file_name: "credentials.dat",
     folder_tags_file_name: "folder-tags.json",
     favorites_snapshot_file_name: "favorites-snapshot.json",
     archive_staging_prefix: "OrielFolderDevArchive_",
@@ -60,6 +64,8 @@ pub const RELEASE: Identity = Identity {
     preview_cache_dir_name: "preview-cache-v2",
     marked_dir_name: "marked-files",
     name_index_file_name: "name-index.bin",
+    connections_file_name: "connections.json",
+    credentials_file_name: "credentials.dat",
     folder_tags_file_name: "folder-tags.json",
     favorites_snapshot_file_name: "favorites-snapshot.json",
     archive_staging_prefix: "OrielFolderArchive_",
@@ -207,6 +213,11 @@ mod tests {
     }
     #[test]
     fn folder_tags_use_identity_data_roots() {
+        assert_eq!(DEV.connections_file_name, "connections.json");
+        assert_eq!(RELEASE.connections_file_name, DEV.connections_file_name);
+        assert_eq!(DEV.credentials_file_name, "credentials.dat");
+        assert_eq!(RELEASE.credentials_file_name, DEV.credentials_file_name);
+        assert_ne!(DEV.data_dir_name, RELEASE.data_dir_name);
         assert_eq!(DEV.name_index_file_name, "name-index.bin");
         assert_eq!(RELEASE.name_index_file_name, DEV.name_index_file_name);
         assert_eq!(DEV.folder_tags_file_name, "folder-tags.json");

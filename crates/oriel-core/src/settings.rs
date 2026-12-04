@@ -759,6 +759,20 @@ impl SettingsStore {
             .save(&self.path)
     }
 
+    /// Final local flush. All clones stop writing before the instance token is released.
+    pub fn close(&self) -> io::Result<()> {
+        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let result = if shared.can_save() {
+            shared.save(&self.path)
+        } else {
+            Ok(())
+        };
+        shared.save_allowed = false;
+        drop(shared);
+        self.named_workspaces.close();
+        result
+    }
+
     fn merge_window(&self, window: &mut Settings, skip: &[&str], write: bool) -> io::Result<()> {
         let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !window.save_allowed || !shared.save_allowed {

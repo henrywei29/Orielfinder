@@ -76,6 +76,9 @@ impl Registry {
         cancel: &CancellationToken,
         generation: u64,
     ) -> Result<Option<FolderListing>, FsError> {
+        if matches!(l.kind(), LocationKind::Server | LocationKind::Wsl) {
+            crate::network::ensure_registered();
+        }
         let p = self.get(l.kind()).ok_or(FsError {
             kind: crate::ErrorKind::ProviderUnavailable,
             raw_code: 0,
@@ -106,7 +109,7 @@ pub enum WriteRefusal {
     RootReadOnly,
     Unsupported,
 }
-/// All provider mutations are unavailable until a provider operation backend exists.
+/// Remote writes require a connected operation backend. Other virtual roots stay read-only.
 pub fn write_gate(path: &std::path::Path) -> Result<(), WriteRefusal> {
     let Some(l) = VirtualLocation::from_path(path) else {
         return Ok(());
@@ -114,6 +117,16 @@ pub fn write_gate(path: &std::path::Path) -> Result<(), WriteRefusal> {
     provider_write(l.kind(), Registry::shared().capabilities(&l))
 }
 fn provider_write(kind: LocationKind, caps: Capabilities) -> Result<(), WriteRefusal> {
+    if matches!(
+        kind,
+        LocationKind::Ftp | LocationKind::Ftps | LocationKind::Sftp
+    ) && !caps.read_only
+        && caps.rename
+        && caps.delete
+        && caps.new
+    {
+        return Ok(());
+    }
     Err(if caps.read_only {
         if kind == LocationKind::Archive {
             WriteRefusal::ArchiveReadOnly

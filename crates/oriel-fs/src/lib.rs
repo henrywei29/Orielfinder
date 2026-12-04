@@ -12,12 +12,15 @@ mod error;
 mod folder_size;
 pub mod index;
 mod loader;
+pub mod network;
 mod path;
+pub mod remote;
 pub mod route;
 pub mod search;
 mod sort;
 mod watch_policy;
 mod watcher;
+pub mod wsl;
 
 pub use cache::{FolderCache, RACY_MARGIN};
 pub use diff::{diff_listings, DiffPlan, DiffRow};

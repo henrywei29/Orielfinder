@@ -196,6 +196,14 @@ impl<T> Registry<T> {
             CloseToTray::Hide => entry.hidden = true,
             CloseToTray::Close => entry.closing = true,
         }
+        if answer == CloseToTray::Close
+            && !self
+                .entries
+                .iter()
+                .any(|e| e.kind == Kind::Main && !e.closed && !e.closing)
+        {
+            self.exiting = true;
+        }
         answer
     }
     /// The window finished saving before destruction. Only now hand off ownership.
@@ -330,6 +338,19 @@ impl<T> Registry<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_close_stops_forwarding_but_a_starting_secondary_keeps_the_hub_live() {
+        let mut r = Registry::<()>::default();
+        r.register(1, 10, 1, true, Kind::Main);
+        r.register(2, 0, 0, false, Kind::Main);
+        assert_eq!(r.begin_close(1, false, false), CloseToTray::Close);
+        assert!(!r.exiting, "a reserved secondary is still starting");
+        r.register(2, 20, 2, false, Kind::Main);
+        assert_eq!(r.begin_close(2, false, false), CloseToTray::Close);
+        assert!(r.exiting);
+        assert!(r.targets().is_empty());
+    }
 
     #[test]
     fn numbers_primary_first_and_most_recent_activation_wins() {

@@ -115,7 +115,9 @@ impl JobSpec {
             Self::Extract { source, parent, .. } => parent
                 .clone()
                 .or_else(|| source.parent().map(Path::to_owned)),
-            Self::Rename { source, new_name } => source.parent().map(|p| p.join(new_name)),
+            Self::Rename { source, new_name } => {
+                crate::remote::parent(source).and_then(|p| crate::remote::child(&p, new_name).ok())
+            }
             Self::Copy { dest, .. } | Self::Move { dest, .. } | Self::Shortcut { dest, .. } => {
                 Some(dest.clone())
             }
@@ -284,6 +286,9 @@ pub struct RestoreResult {
 }
 /// No COM object crosses this interface. Results are in input order, one per item.
 pub trait ShellOps: Send + Sync + 'static {
+    fn remote_connections(&self) -> Option<std::sync::Arc<oriel_fs::remote::Table>> {
+        oriel_fs::remote::Service::connections()
+    }
     fn copy_sources(
         &self,
         sources: Vec<PathBuf>,
@@ -329,6 +334,7 @@ struct State {
 pub struct Control {
     state: Mutex<State>,
     changed: Condvar,
+    token: oriel_fs::CancellationToken,
 }
 impl Control {
     pub fn pause(&self) {
@@ -347,11 +353,15 @@ impl Control {
         self.changed.notify_all();
     }
     pub fn cancel(&self) {
+        self.token.cancel();
         lock(&self.state).cancelled = true;
         self.resume();
     }
     pub fn cancelled(&self) -> bool {
         lock(&self.state).cancelled
+    }
+    pub(crate) fn token(&self) -> &oriel_fs::CancellationToken {
+        &self.token
     }
     pub fn paused(&self) -> bool {
         lock(&self.state).paused

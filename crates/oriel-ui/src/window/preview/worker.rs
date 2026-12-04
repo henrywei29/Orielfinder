@@ -301,6 +301,46 @@ fn load(
         return None;
     }
     let target = &request.target;
+    if let Some(loc) = oriel_core::location::VirtualLocation::from_path(&target.path)
+        .filter(|l| l.remote_path().is_some())
+    {
+        let (size, modified) = target.entry_meta.unwrap_or_default();
+        let name = loc.inner().rsplit('/').next().unwrap_or("").to_owned();
+        let ext: Vec<u16> = Path::new(&name)
+            .extension()
+            .unwrap_or_default()
+            .encode_wide()
+            .collect();
+        let mut values: [String; 9] = Default::default();
+        values[0] = request.strings.file_type(&ext, target.folder);
+        values[1] = if target.folder {
+            String::new()
+        } else {
+            oriel_preview::format_size(size)
+        };
+        values[3] = date(modified);
+        return Some((
+            PreviewResult {
+                request: request.clone(),
+                path: target.path.clone(),
+                name,
+                detected: PreviewType::Generic,
+                facts: Facts {
+                    network: true,
+                    ..Facts::default()
+                },
+                folder_count: None,
+                folder_size: None,
+                payload: Payload::Blank,
+                hash: HashState::Off,
+                icon: None,
+                #[cfg(not(feature = "release"))]
+                icon_time: Duration::ZERO,
+                values,
+            },
+            None,
+        ));
+    }
     if let Some(loc) = oriel_core::location::archive_location(&target.path) {
         use oriel_fs::archive::staging::{preview_allowed, stage_preview_entry, Error};
         let (size, modified) = target.entry_meta.unwrap_or_default();
@@ -738,6 +778,46 @@ pub(crate) fn date(ticks: u64) -> String {
     )
 }
 
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+    #[test]
+    fn remote_preview_keeps_listing_metadata_and_never_requests_content_hash_or_shell_icon() {
+        let now = Instant::now();
+        for name in ["note.txt", "image.png", "program.exe", "document.pdf"] {
+            let request = Request {
+                pane: PaneId(1),
+                generation: 1,
+                target: Target {
+                    path: format!("sftp://test@unreachable.invalid:22/folder/{name}").into(),
+                    folder: false,
+                    entry_meta: Some((12345, 132_000_000_000_000_000)),
+                    show_hidden: false,
+                },
+                show_hex: true,
+                show_hash: true,
+                quick_look: false,
+                icon_size: IconSize::new(16),
+                image_box: [100, 100],
+                pdf_dpi: 96.,
+                strings: &crate::strings::EN,
+                cancel: Default::default(),
+                started: now,
+                #[cfg(not(feature = "release"))]
+                selected_at: now,
+            };
+            let (result, media) =
+                load(&request, &|| false, None, &Default::default(), &|_| true).unwrap();
+            assert_eq!(result.name, name);
+            assert_eq!(result.kind(), PreviewType::Generic);
+            assert!(result.hash == HashState::Off);
+            assert!(matches!(result.payload, Payload::Blank));
+            assert!(result.icon.is_none() && media.is_none());
+            assert_eq!(result.values[1], oriel_preview::format_size(12345));
+            assert!(!result.values[3].is_empty());
+        }
+    }
+}
 #[cfg(test)]
 mod archive_tests {
     use super::*;

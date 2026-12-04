@@ -62,7 +62,7 @@ impl Default for HomePage {
     fn default() -> Self {
         Self {
             data: HomeData {
-                drives: vec![],
+                drives: crate::window::network::drives(),
                 cloud: vec![],
                 favorites: vec![],
                 favorites_source: FavoritesSource::KnownFolders,
@@ -146,6 +146,21 @@ fn scrolled(r: [f32; 4], scroll: f32) -> [f32; 4] {
     [r[0], r[1] - scroll, r[2], r[3] - scroll]
 }
 impl HomePage {
+    pub(crate) fn set_network(&mut self, network: Vec<DriveInfo>) {
+        let mut drives: Vec<_> = self
+            .data
+            .drives
+            .iter()
+            .filter(|d| d.kind != DriveKind::Network)
+            .cloned()
+            .collect();
+        drives.extend(network);
+        if self.data.drives != drives {
+            self.data.drives = drives;
+            self.geometry_dirty = true;
+            self.texts = None;
+        }
+    }
     pub(crate) fn set_cloud(&mut self, cloud: Vec<DriveInfo>) {
         if self.data.cloud != cloud {
             self.data.cloud = cloud;

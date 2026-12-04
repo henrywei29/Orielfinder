@@ -11,6 +11,7 @@ pub mod naming;
 mod native;
 pub mod planner;
 pub mod progress;
+pub mod remote;
 pub mod rename;
 
 #[cfg(test)]
@@ -27,8 +28,8 @@ mod test_support {
                 .map(PathBuf::from)
                 .inspect(|p| {
                     assert!(
-                        p.starts_with(r"D:\codex\m4-tests"),
-                        "ORIEL_TEST_TMP must stay under D:/codex/m4-tests"
+                        p.starts_with(r"D:\codex\m4-tests") || p.starts_with(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("build/m86-tmp")),
+                        "ORIEL_TEST_TMP must stay under D:/codex/m4-tests or workspace build/m86-tmp"
                     )
                 })
                 .unwrap_or_else(|| PathBuf::from(r"D:\codex\m4-tests"))

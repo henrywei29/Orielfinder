@@ -523,7 +523,7 @@ impl Pane<'_> {
                 Feedback::refused()
             }
             Some(to) => {
-                let effect = if session.archive {
+                let effect = if session.archive || oriel_ops::remote::is_remote(&to.folder) {
                     session.allowed & DROPEFFECT_COPY
                 } else {
                     let source = *session.source_volume.get_or_insert_with(|| {
@@ -669,6 +669,30 @@ impl Pane<'_> {
         }
         self.w.drag.pending.push_back(spec);
         true
+    }
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn test_remote_drop(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        paths: Vec<PathBuf>,
+        dest: PathBuf,
+    ) {
+        if !oriel_ops::remote::is_remote(&dest)
+            || oriel_fs::route::write_gate(&dest).is_err()
+            || paths
+                .iter()
+                .any(|p| oriel_core::location::VirtualLocation::from_path(p).is_some())
+        {
+            return;
+        }
+        let count = paths.len().to_string();
+        if drop_spec(DROPEFFECT_COPY, paths, dest).is_some_and(|s| self.queue_drop(ctx, s)) {
+            record(
+                ctx.diag,
+                "remote_drop",
+                &[("items", &count), ("effect", "copy")],
+            );
+        }
     }
     /// `WM_APP+39`: the queued drop runs as a normal job (prd 12: the target was
     /// captured at drop time).

@@ -18,6 +18,9 @@
 mod autostart_hook;
 mod batch;
 pub(crate) mod cloud;
+mod dialogs;
+pub(crate) mod network;
+pub(crate) mod remote;
 #[cfg(not(feature = "release"))]
 pub use autostart_hook::run_autostart_action;
 mod crash;
@@ -190,6 +193,8 @@ struct App {
     listary_messages: Vec<u32>,
     settings: Settings,
     cloud: cloud::State,
+    remote: remote::State,
+    network: network::State,
     paths: AppPaths,
     suppressed_char: input::CharSuppression,
     hover: Option<Hit>,
@@ -837,6 +842,8 @@ unsafe extern "system" fn dispatch_window_message(
                 a.start_shelf();
                 a.start_sidebar_services();
                 a.start_cloud();
+                a.start_remote();
+                a.start_network();
                 a.prepare_command_bar();
                 a.sync_toolbar_state();
                 changed(a, true);
@@ -845,6 +852,17 @@ unsafe extern "system" fn dispatch_window_message(
         }
         cloud::WM_CLOUD => {
             with_app(App::poll_cloud);
+            return LRESULT(0);
+        }
+        remote::WM_REMOTE => {
+            remote::dispatch();
+            return LRESULT(0);
+        }
+        network::WM_NETWORK => {
+            if wp.0 == 1 {
+                with_app(App::refresh_network_shortcuts);
+            }
+            network::dispatch();
             return LRESULT(0);
         }
         WM_ARCHIVE_OUT => {
@@ -1404,6 +1422,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_DESTROY => {
+            dialogs::close(false);
             with_app(App::suspend_shelf);
             preview::pdf_edit::cancel(hwnd);
             preview::quicklook::close_with_main(hwnd, false);
@@ -1420,6 +1439,8 @@ unsafe extern "system" fn dispatch_window_message(
                 a.win.services.preview.abandon();
                 a.win.services.search.shutdown();
                 a.cloud.close();
+                a.remote.close();
+                a.network.close();
                 a.sidebar.close(&a.window_slot);
                 hub::closed(a.no);
                 if let Some(kind) = a.tool {

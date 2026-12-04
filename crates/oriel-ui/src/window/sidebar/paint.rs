@@ -51,6 +51,7 @@ pub(super) struct Text {
     cloud_drives: Vec<RowText>,
     network_caption: RowText,
     network_drives: Vec<RowText>,
+    network_lock: TextLayout,
     bin: Option<RowText>,
     badge: Option<TextLayout>,
     help: TextLayout,
@@ -282,7 +283,11 @@ impl Text {
                 })
                 .collect::<Result<_>>()?,
             network_caption: row(
-                0xe8ce,
+                if side.show.network_expanded {
+                    0xe70d
+                } else {
+                    0xe76c
+                },
                 24.,
                 30.,
                 MUTED,
@@ -307,6 +312,7 @@ impl Text {
                     )
                 })
                 .collect::<Result<_>>()?,
+            network_lock: glyph(0xe72e, 10., 12., 14.)?,
             bin,
             badge,
             help: button(0xE897)?,
@@ -721,6 +727,23 @@ impl SidebarState {
             );
         }
         let mut label_right = right - 8.0;
+        if let SideHit::Network(i) = item {
+            if self
+                .network_drives
+                .get(i)
+                .is_some_and(|d| super::super::network::needs_auth(&d.root))
+            {
+                if let Some(text) = &self.text {
+                    frame.rounded_fill([x + 9., top + 12., x + 21., top + 25.], 2., theme::SIDEBAR);
+                    frame.text_layout(
+                        &text.network_lock,
+                        [x + 9., top + 11., x + 21., top + 25.],
+                        MUTED,
+                        1.,
+                    );
+                }
+            }
+        }
         if item == SideHit::Bin {
             if bin_full(self.items()) {
                 let y = (top + bottom) * 0.5 - 9.0;
