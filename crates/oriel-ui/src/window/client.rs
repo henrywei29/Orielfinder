@@ -11,6 +11,22 @@ pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let shift_down = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
     let input = wheel_input(msg, wp.0, shift_down);
     with_app(|a| {
+        if let Some(point) = client_point {
+            let scale = a.g.dpi().max(96.) / 96.;
+            let target = a.pointer_pane(point);
+            if state::routed(target, || {
+                a.with_pane(|p, ctx| {
+                    let used = p.s.git_bar.wheel(
+                        [point.x as f32 / scale, point.y as f32 / scale],
+                        input.delta as f32 / 120.,
+                    );
+                    ctx.changed(used);
+                    used
+                })
+            }) {
+                return;
+            }
+        }
         if client_point.is_some_and(|point| a.preview_wheel(point, input)) {
             return;
         }

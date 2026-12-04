@@ -41,3 +41,4 @@ pub use sort::{
 };
 pub use watch_policy::{WatchAction, WatchPolicy};
 pub use watcher::{Change, ChangeKind, WatchEvent, Watcher};
+pub mod git;

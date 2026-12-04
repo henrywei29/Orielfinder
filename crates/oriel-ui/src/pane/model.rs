@@ -157,6 +157,14 @@ pub enum CharResult {
 
 pub struct FolderModel {
     cloud_folder: bool,
+    git_states: HashMap<u32, oriel_fs::git::State>,
+    git_snapshot: Option<Arc<oriel_fs::git::Status>>,
+    git_listing: usize,
+    git_root: std::path::PathBuf,
+    #[cfg(not(feature = "release"))]
+    git_list_ready: Option<std::time::Instant>,
+    #[cfg(not(feature = "release"))]
+    git_applied: Option<std::time::Instant>,
     pub tags_enabled: bool,
     /// Search snapshots carry absolute targets; leaf names are never identities.
     pub search_paths: Option<Arc<Vec<std::path::PathBuf>>>,
@@ -210,6 +218,120 @@ pub struct FolderModel {
     pub listing_generation: u64,
 }
 impl FolderModel {
+    /// Immutable worker cache only. Paths are resolved once when data changes.
+    pub(crate) fn refresh_git(&mut self) {
+        let next = crate::window::git::snapshot(&self.root).filter(|s| s.badges);
+        let same = match (&next, &self.git_snapshot) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        let listing = self.listing.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize);
+        if same && listing == self.git_listing && self.root == self.git_root {
+            return;
+        }
+        let before = self.git_states.clone();
+        if let Some(listing) = self.listing.clone() {
+            self.fill_git_states(&listing);
+        } else {
+            self.git_states.clear();
+            self.git_snapshot = None;
+            self.git_listing = 0;
+            self.git_root = self.root.clone();
+            #[cfg(not(feature = "release"))]
+            {
+                self.git_applied = None;
+            }
+        }
+        if self.git_states != before {
+            if self.effective_order().column == SortColumn::Git {
+                self.resort();
+            } else {
+                self.invalidate_text();
+            }
+        }
+    }
+    fn fill_git_states(&mut self, listing: &FolderListing) {
+        self.git_states.clear();
+        if !crate::window::git::ready() {
+            self.git_snapshot = None;
+            self.git_listing = 0;
+            #[cfg(not(feature = "release"))]
+            {
+                self.git_applied = None;
+            }
+            return;
+        }
+        let next = crate::window::git::snapshot(&self.root).filter(|s| s.badges);
+        #[cfg(not(feature = "release"))]
+        let same = next
+            .as_ref()
+            .zip(self.git_snapshot.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+            && self.git_listing == listing as *const FolderListing as usize
+            && self.git_root == self.root;
+        self.git_snapshot = next;
+        self.git_listing = listing as *const FolderListing as usize;
+        self.git_root = self.root.clone();
+        if self.search_paths.is_some() {
+            #[cfg(not(feature = "release"))]
+            {
+                self.git_applied = None;
+            }
+            return;
+        }
+        let Some(status) = &self.git_snapshot else {
+            #[cfg(not(feature = "release"))]
+            {
+                self.git_applied = None;
+            }
+            return;
+        };
+        for (id, entry) in listing.entries.iter().enumerate() {
+            let state = status.state_at(&self.root.join(os_name(entry.name())), entry.is_dir());
+            if state != oriel_fs::git::State::Clean {
+                self.git_states.insert(id as u32, state);
+            }
+        }
+        for path in self.tree.loaded_paths() {
+            if let Some((listing, base)) = self.tree.children(&path) {
+                for (id, entry) in listing.entries.iter().enumerate() {
+                    let state = status.state_at(&path.join(os_name(entry.name())), entry.is_dir());
+                    if state != oriel_fs::git::State::Clean {
+                        self.git_states.insert(base + id as u32, state);
+                    }
+                }
+            }
+        }
+        #[cfg(not(feature = "release"))]
+        if !same {
+            self.git_applied = Some(std::time::Instant::now());
+        }
+    }
+    #[cfg(not(feature = "release"))]
+    fn git_list_ready(&mut self) {
+        let now = std::time::Instant::now();
+        self.git_list_ready = Some(now);
+        // Cached status is already applied by rebuild, before this list is ready.
+        self.git_applied = self.git_snapshot.as_ref().map(|_| now);
+    }
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn take_git_badges_applied(&mut self) -> Option<(std::path::PathBuf, usize, f64)> {
+        let applied = self.git_applied.take()?;
+        let ready = self.git_list_ready?;
+        let status = self.git_snapshot.as_ref()?;
+        if self.git_root != self.root || self.search_paths.is_some() || self.listing.is_none() {
+            return None;
+        }
+        Some((
+            status.repo.clone(),
+            self.indices.len(),
+            applied.saturating_duration_since(ready).as_secs_f64() * 1000.,
+        ))
+    }
+    pub(crate) fn git_state(&self, id: u32) -> Option<oriel_fs::git::State> {
+        self.git_states.get(&id).copied()
+    }
     pub(crate) fn refresh_cloud(&mut self) {
         self.cloud_folder =
             self.search_paths.is_none() && crate::window::cloud::contains(&self.root);
@@ -271,6 +393,14 @@ impl FolderModel {
     pub fn new(strings: &'static Strings) -> Self {
         Self {
             cloud_folder: false,
+            git_states: HashMap::new(),
+            git_snapshot: None,
+            git_listing: 0,
+            git_root: Default::default(),
+            #[cfg(not(feature = "release"))]
+            git_list_ready: None,
+            #[cfg(not(feature = "release"))]
+            git_applied: None,
             tags_enabled: false,
             search_paths: None,
             search_rows: None,
@@ -309,6 +439,7 @@ impl FolderModel {
         }
     }
     fn rebuild(&mut self, listing: &FolderListing) {
+        self.fill_git_states(listing);
         let (types, strings) = (&self.types, self.strings);
         let order = self.effective_order();
         let mut indices = if self.search_paths.is_some()
@@ -376,6 +507,24 @@ impl FolderModel {
                 folders
                     .then(primary)
                     .then_with(|| oriel_fs::compare_entries_mixed(ea, eb, name))
+            });
+        }
+        if order.column == SortColumn::Git {
+            indices.sort_by(|&a, &b| {
+                let (ea, eb) = (&listing.entries[a as usize], &listing.entries[b as usize]);
+                let primary = self
+                    .git_state(a)
+                    .unwrap_or_default()
+                    .cmp(&self.git_state(b).unwrap_or_default());
+                let primary = if order.direction == SortDirection::Descending {
+                    primary.reverse()
+                } else {
+                    primary
+                };
+                eb.is_dir()
+                    .cmp(&ea.is_dir())
+                    .then(primary)
+                    .then_with(|| oriel_fs::compare_entries_mixed(ea, eb, SortOrder::default()))
             });
         }
         self.unfiltered = indices.len();
@@ -459,6 +608,25 @@ impl FolderModel {
             self.show_hidden,
             &|e| types.name(e, strings),
         );
+        let sort = self.effective_order();
+        if sort.column == SortColumn::Git {
+            order.sort_by(|&a, &b| {
+                let primary = self
+                    .git_state(base + a)
+                    .unwrap_or_default()
+                    .cmp(&self.git_state(base + b).unwrap_or_default());
+                let primary = if sort.direction == SortDirection::Descending {
+                    primary.reverse()
+                } else {
+                    primary
+                };
+                let (ea, eb) = (&listing.entries[a as usize], &listing.entries[b as usize]);
+                eb.is_dir()
+                    .cmp(&ea.is_dir())
+                    .then(primary)
+                    .then_with(|| oriel_fs::compare_entries_mixed(ea, eb, SortOrder::default()))
+            });
+        }
         if let Some(filter) = &self.filter {
             order.retain(|&i| filter.matches(listing.entries[i as usize].name()));
         }
@@ -662,6 +830,8 @@ impl FolderModel {
         self.load_error = false;
         self.listing_generation += 1;
         self.text_generation += 1;
+        #[cfg(not(feature = "release"))]
+        self.git_list_ready();
     }
     /// Focused item name; `scroll` (DIP, the active view's scroll axis) comes from the view.
     pub fn view_state(&self, scroll: f32) -> ViewState {
@@ -777,12 +947,15 @@ impl FolderModel {
         self.load_error = false;
         self.panel.error = None;
         self.text_generation += 1;
+        #[cfg(not(feature = "release"))]
+        self.git_list_ready();
         SyncReport {
             entries: self.indices.len(),
             ..report
         }
     }
     pub fn set_error(&mut self, message: String) {
+        self.git_states.clear();
         self.thumbs.reset();
         self.panel.error = Some(oriel_fs::ErrorKind::LoadFailed);
         self.listing = None;

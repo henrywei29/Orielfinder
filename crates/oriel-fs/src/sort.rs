@@ -13,6 +13,8 @@ pub enum SortColumn {
     Modified,
     Type,
     Size,
+    /// Status keys are supplied by the UI snapshot; filesystem sorting uses Name.
+    Git,
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SortDirection {
@@ -154,7 +156,7 @@ pub fn compare_entries_mixed(a: &Entry, b: &Entry, order: SortOrder) -> Ordering
         SortColumn::Name => name_order(a, b),
         SortColumn::Modified => a.modified.cmp(&b.modified),
         SortColumn::Size => a.size.cmp(&b.size),
-        SortColumn::Type => Ordering::Equal,
+        SortColumn::Type | SortColumn::Git => Ordering::Equal,
     };
     directed(primary, order.direction).then_with(|| name_order(a, b))
 }

@@ -196,7 +196,7 @@ pub(crate) fn load_media(
     shell: Option<&mut PreviewShell>,
     image_box: [u32; 2],
     cancelled: &impl Fn() -> bool,
-    values: &mut [String; 9],
+    values: &mut [String; 10],
 ) -> (MediaPayload, Option<MediaProperties>) {
     use oriel_preview::media::{self, Kind};
     let mut shell = shell;

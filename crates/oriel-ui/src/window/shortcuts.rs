@@ -4,6 +4,21 @@ use crate::command::{CommandEntry, SettingAction, ShortcutIndex};
 /// Wake each window after the hub publishes new bindings.
 pub(super) const WM_BINDINGS_CHANGED: u32 = WM_APP + 69;
 
+#[cfg(not(feature = "release"))]
+pub(super) fn record_git_toast(diag: &SharedDiagnostics, toast: &crate::pane::toast::Toast) {
+    if let Some((text, kind)) = toast.text() {
+        record(
+            diag,
+            "toast",
+            &[
+                ("command", "span.settings.toggle.git"),
+                ("text", text),
+                ("kind", &format!("{kind:?}")),
+            ],
+        );
+    }
+}
+
 impl App {
     pub(super) fn rebuild_shortcut_index(&mut self) {
         let bindings = hub::bindings();
@@ -39,7 +54,7 @@ impl App {
         self.shortcuts.as_ref()?.1.resolve(chord, scan)
     }
 
-    fn setting_shortcut(&mut self, entry: &CommandEntry, action: SettingAction) {
+    pub(super) fn setting_shortcut(&mut self, entry: &CommandEntry, action: SettingAction) {
         use crate::pane::toast::ToastKind;
         let name = entry.display_name(self.win.active().model.strings);
         let value = self
@@ -62,6 +77,14 @@ impl App {
             }
         }
         match action {
+            SettingAction::Toggle("ShowGitIntegration", _) => {
+                record(
+                    &self.diag,
+                    "git_toggle",
+                    &[("enabled", &value.unwrap_or(true).to_string())],
+                );
+                hub::git_changed();
+            }
             SettingAction::Toggle("ShelfEnabled", _) => hub::shelf_changed(),
             SettingAction::Toggle("ShelfSaveEnabled", _) => {
                 hub::shelf_preference_changed(shelf::SAVE)
@@ -114,7 +137,13 @@ impl App {
         {
             error(&self.diag, &format!("shortcut setting save worker: {err}"));
         }
-        self.with_pane(|p, ctx| p.toast(ctx, message, ToastKind::Success, None));
+        self.with_pane(|p, ctx| {
+            p.toast(ctx, message, ToastKind::Success, None);
+            #[cfg(not(feature = "release"))]
+            if matches!(action, SettingAction::Toggle("ShowGitIntegration", _)) {
+                record_git_toast(ctx.diag, &p.w.ops.toast);
+            }
+        });
     }
 }
 

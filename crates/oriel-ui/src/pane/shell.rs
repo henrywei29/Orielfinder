@@ -868,6 +868,7 @@ fn read_sort(settings: &Settings, (column, ascending): (&str, &str)) -> oriel_fs
         Some("Modified") => oriel_fs::SortColumn::Modified,
         Some("Type") => oriel_fs::SortColumn::Type,
         Some("Size") => oriel_fs::SortColumn::Size,
+        Some("Git") => oriel_fs::SortColumn::Git,
         _ => oriel_fs::SortColumn::Name,
     };
     let direction = if settings.bool_value(ascending) == Some(false) {
@@ -887,6 +888,7 @@ fn write_sort(
         oriel_fs::SortColumn::Modified => "Modified",
         oriel_fs::SortColumn::Type => "Type",
         oriel_fs::SortColumn::Size => "Size",
+        oriel_fs::SortColumn::Git => "Git",
     };
     settings.set_string(column, name);
     settings.set_bool(

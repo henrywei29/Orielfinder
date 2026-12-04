@@ -88,11 +88,13 @@ pub fn draw_badges(
     _cell: [f32; 4],
     icon: [f32; 4],
     state: Option<oriel_fs::cloud::CloudState>,
+    git: Option<oriel_fs::git::State>,
     opacity: f32,
 ) {
     if let Some(state) = state {
         draw_cloud(frame, badge_rect(icon), state, true, opacity);
     }
+    crate::window::git::draw_badge(frame, icon, git, opacity);
 }
 /// Vector glyphs avoid per-row text shaping, allocation and new font imports.
 /// Details uses a 12 DIP coloured glyph; overlays have a circular background.

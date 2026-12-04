@@ -231,7 +231,33 @@ impl Pane<'_> {
         }
         self.s.watch.posted.store(false, Ordering::Release);
         let events: Vec<_> = self.s.watch.rx.try_iter().collect();
-        for (serial, event) in events {
+        for (serial, mut event) in events {
+            if let WatchEvent::Changes(changes) = &mut event {
+                changes.retain(|change| oriel_fs::git::affects_status(&change.name));
+                if changes.is_empty() {
+                    continue;
+                }
+                if changes.iter().any(|c| {
+                    c.kind != oriel_fs::ChangeKind::Modified
+                        && c.name
+                            .file_name()
+                            .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+                }) {
+                    let root = if serial == self.s.watch.serial {
+                        Some(&self.s.navigation.current)
+                    } else {
+                        self.s
+                            .watch
+                            .extra
+                            .iter()
+                            .find(|(_, (id, _))| *id == serial)
+                            .map(|(p, _)| p)
+                    };
+                    if let Some(root) = root {
+                        crate::window::git::invalidate(std::slice::from_ref(root));
+                    }
+                }
+            }
             if matches!(event, WatchEvent::Changes(_) | WatchEvent::Reload)
                 && self.defer_rename_watch(ctx)
             {

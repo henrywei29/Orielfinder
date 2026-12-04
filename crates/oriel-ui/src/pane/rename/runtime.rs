@@ -302,6 +302,7 @@ impl Pane<'_> {
             platform::set_timer(ctx.hwnd, TIMER_RENAME_QUIET, 500);
             match outcome {
                 Ok(RenameOutcome::Renamed(record_)) => {
+                    crate::window::git::invalidate(std::slice::from_ref(&job.target.folder));
                     crate::window::tags::relocate_paths(vec![(
                         record_.old_path.clone(),
                         record_.new_path.clone(),

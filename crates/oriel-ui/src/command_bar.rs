@@ -397,6 +397,7 @@ pub fn sort_field_glyph(column: SortColumn) -> u16 {
         SortColumn::Modified => 0xE787,
         SortColumn::Size => 0xE7C6,
         SortColumn::Type => 0xE7C3,
+        SortColumn::Git => 0xE8A5,
     }
 }
 

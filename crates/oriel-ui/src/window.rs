@@ -19,6 +19,7 @@ mod autostart_hook;
 mod batch;
 pub(crate) mod cloud;
 mod dialogs;
+pub(crate) mod git;
 pub(crate) mod network;
 pub(crate) mod remote;
 #[cfg(not(feature = "release"))]
@@ -193,6 +194,7 @@ struct App {
     listary_messages: Vec<u32>,
     settings: Settings,
     cloud: cloud::State,
+    git: git::State,
     remote: remote::State,
     network: network::State,
     paths: AppPaths,
@@ -842,6 +844,7 @@ unsafe extern "system" fn dispatch_window_message(
                 a.start_shelf();
                 a.start_sidebar_services();
                 a.start_cloud();
+                a.sync_git_inputs();
                 a.start_remote();
                 a.start_network();
                 a.prepare_command_bar();
@@ -852,6 +855,24 @@ unsafe extern "system" fn dispatch_window_message(
         }
         cloud::WM_CLOUD => {
             with_app(App::poll_cloud);
+            return LRESULT(0);
+        }
+        git::WM_STATUS => {
+            with_app(|a| {
+                if wp.0 == 0 {
+                    a.poll_git();
+                } else {
+                    a.git_changed(wp.0 == 1);
+                }
+            });
+            return LRESULT(0);
+        }
+        git::WM_BAR => {
+            with_app(App::poll_git);
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == git::TIMER_BAR || wp.0 == git::TIMER_COMMIT => {
+            with_app(|a| a.git_timer(wp.0 == git::TIMER_COMMIT));
             return LRESULT(0);
         }
         remote::WM_REMOTE => {
@@ -1439,6 +1460,7 @@ unsafe extern "system" fn dispatch_window_message(
                 a.win.services.preview.abandon();
                 a.win.services.search.shutdown();
                 a.cloud.close();
+                a.git.close();
                 a.remote.close();
                 a.network.close();
                 a.sidebar.close(&a.window_slot);

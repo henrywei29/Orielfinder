@@ -110,6 +110,7 @@ impl Column {
             Column::Modified => Some(SortColumn::Modified),
             Column::Type => Some(SortColumn::Type),
             Column::Size => Some(SortColumn::Size),
+            Column::Git => Some(SortColumn::Git),
             _ => None,
         }
     }
@@ -119,6 +120,7 @@ impl Column {
             SortColumn::Modified => Column::Modified,
             SortColumn::Type => Column::Type,
             SortColumn::Size => Column::Size,
+            SortColumn::Git => Column::Git,
         }
     }
     fn visible_key(self) -> Option<&'static str> {
@@ -193,7 +195,7 @@ impl Preferences {
             | Column::ColorTag
             | Column::CloudStatus => true,
             Column::Location => self.search_results,
-            Column::Git => false,
+            Column::Git => true,
         }
     }
     pub fn order(&self) -> &[Column; COUNT] {
@@ -572,10 +574,12 @@ mod tests {
     #[test]
     fn toggle_and_menu_rules() {
         let mut p = Preferences::default();
-        assert!(!p.toggle(Column::Git), "Git waits for its milestone");
+        assert!(!p.is_visible(Column::Git), "Git is hidden by default");
+        assert!(p.toggle(Column::Git));
+        assert!(p.toggle(Column::Git));
         assert!(!p.toggle(Column::Location));
         let menu = p.menu_columns();
-        assert_eq!(menu.len(), 6);
+        assert_eq!(menu.len(), 7);
         assert!(p.is_visible(Column::CloudStatus));
         assert!(!Column::CloudStatus.sortable());
         assert!(p.toggle(Column::CloudStatus));
@@ -594,6 +598,7 @@ mod tests {
                 (Column::Modified, true, false),
                 (Column::Type, false, true),
                 (Column::Size, false, true),
+                (Column::Git, false, true),
             ]
         );
         assert!(!p.toggle(Column::Modified));

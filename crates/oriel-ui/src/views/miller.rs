@@ -565,6 +565,13 @@ impl Miller {
             }
         }
     }
+    pub(crate) fn refresh_git(&mut self) {
+        for column in &mut self.columns {
+            if let Some(model) = &mut column.model {
+                model.refresh_git();
+            }
+        }
+    }
     pub(crate) fn cloud_hover(
         &self,
         current: &FolderModel,

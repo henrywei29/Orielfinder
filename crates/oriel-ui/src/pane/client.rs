@@ -86,6 +86,17 @@ impl Pane<'_> {
         keys: usize,
         double: bool,
     ) -> Option<bool> {
+        let scale = ctx.g.dpi().max(96.) / 96.;
+        let git_open = self.s.git_bar.open;
+        if self
+            .s
+            .git_bar
+            .click([point.x as f32 / scale, point.y as f32 / scale])
+        {
+            ctx.changed(true);
+            return Some(false);
+        }
+        ctx.changed(git_open);
         if self.s.log_page.open {
             if !double && ctx.ui.hit_test(point.x, point.y) == Some(ctx.ui.content) {
                 let scale = ctx.g.dpi().max(96.0) / 96.0;

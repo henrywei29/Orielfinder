@@ -127,6 +127,8 @@ pub(crate) struct State {
     source: Option<Source>,
     root: PathBuf,
     target: Option<worker::Target>,
+    git_commit: Option<oriel_fs::git::LastCommit>,
+    git_commit_path: Option<PathBuf>,
     debounce: Debounce,
     cancel: Option<Arc<AtomicBool>>,
     result: Option<worker::PreviewResult>,
@@ -173,6 +175,20 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(super) fn git_target(&self) -> Option<PathBuf> {
+        if !self.enabled || self.visibility == Visibility::Collapsed {
+            return None;
+        }
+        self.target
+            .as_ref()
+            .filter(|t| !t.folder)
+            .map(|t| t.path.clone())
+    }
+    pub(super) fn set_git_commit(&mut self, commit: Option<oriel_fs::git::LastCommit>) {
+        self.git_commit = commit;
+        self.git_commit_path = self.git_target();
+        self.layouts = None;
+    }
     pub fn new(settings: &Settings) -> Self {
         Self {
             enabled: default_enabled(settings),
@@ -180,6 +196,8 @@ impl State {
             source: None,
             root: PathBuf::new(),
             target: None,
+            git_commit: None,
+            git_commit_path: None,
             debounce: Debounce::default(),
             cancel: None,
             result: None,

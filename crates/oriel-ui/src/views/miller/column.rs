@@ -289,6 +289,7 @@ impl Column {
                     r,
                     [r[0] + 12., iy, r[0] + 12. + icon, iy + icon],
                     model.cloud_state(id),
+                    model.git_state(id),
                     model.opacity_of(id, entry) * state.opacity,
                 );
                 if let Some(cached) = self.rows.get(&id) {

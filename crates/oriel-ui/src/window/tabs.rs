@@ -848,6 +848,8 @@ impl App {
                     self.test_sidebar_step(step);
                 } else if let Some(step) = step.strip_prefix("cloud:") {
                     self.test_cloud_step(step);
+                } else if let Some(step) = step.strip_prefix("git:") {
+                    self.test_git(step);
                 } else if let Some(step) = step.strip_prefix("remote:") {
                     self.test_remote_step(step);
                 } else if let Some(step) = step.strip_prefix("network:") {

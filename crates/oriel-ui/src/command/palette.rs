@@ -570,7 +570,7 @@ pub fn build_catalog(
         (
             "span.settings.toggle.git",
             "ShowGitIntegration",
-            false,
+            true,
             &["git", "깃"],
         ),
         (
@@ -1156,7 +1156,7 @@ mod tests {
         assert!(by_id(&catalog, "span.navigate.back"));
         assert!(!by_id(&catalog, "span.view.switchPane"));
         assert!(!by_id(&catalog, "span.shelf.moveHere"));
-        assert!(!by_id(&catalog, "span.settings.toggle.git"));
+        assert!(by_id(&catalog, "span.settings.toggle.git"));
         assert!(
             catalog
                 .iter()

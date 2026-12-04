@@ -58,6 +58,12 @@ pub(super) fn cell_text(
 ) -> Vec<u16> {
     match column {
         Column::Name => entry.display_name(model.show_file_extensions()).to_vec(),
+        Column::Git => model
+            .git_state(id)
+            .unwrap_or_default()
+            .glyph()
+            .encode_utf16()
+            .collect(),
         Column::ColorTag if model.tags_enabled => model
             .path_of(id)
             .and_then(|p| crate::window::tags::get_cached_tag(&p))
@@ -878,14 +884,18 @@ impl View for Details {
                 } else {
                     (TextStyle::Secondary, secondary_size)
                 };
-                cached.cells[i] = CellText::Layout(engine.layout_sized(
+                let cell = engine.layout_sized(
                     &text,
                     self.columns.width(column) / scale - inset,
                     row,
                     style,
                     column == Column::Size,
                     size,
-                )?);
+                )?;
+                if column == Column::Git {
+                    cell.style_span(0..text.len(), true, false, false, true, false)?;
+                }
+                cached.cells[i] = CellText::Layout(cell);
                 self.layouts_created += 1;
             }
         }
@@ -980,6 +990,7 @@ impl View for Details {
                         model
                             .cloud_state(id)
                             .filter(|_| !self.columns.shows(Column::CloudStatus)),
+                        None,
                         model.opacity_of(id, entry),
                     );
                 }
@@ -1016,7 +1027,13 @@ impl View for Details {
                                 left + self.columns.width(column) - CELL_PAD * scale,
                                 top + self.columns.row_height,
                             ]),
-                            if primary { 0x242428 } else { 0x62626A },
+                            if column == Column::Git {
+                                model.git_state(id).unwrap_or_default().color()
+                            } else if primary {
+                                0x242428
+                            } else {
+                                0x62626A
+                            },
                             model.opacity_of(id, entry),
                         );
                     }

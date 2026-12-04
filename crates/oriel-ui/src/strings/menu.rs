@@ -41,6 +41,7 @@ impl Labels for Strings {
                 SortColumn::Modified => self.pick("修改日期", "Date modified"),
                 SortColumn::Size => self.pick("大小", "Size"),
                 SortColumn::Type => self.pick("类型", "Type"),
+                SortColumn::Git => "Git",
             },
             Cmd::Direction(SortDirection::Ascending) => self.pick("递增", "Ascending"),
             Cmd::Direction(SortDirection::Descending) => self.pick("递减", "Descending"),

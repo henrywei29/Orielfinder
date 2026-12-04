@@ -91,6 +91,8 @@ impl App {
         self.dirty = false;
         let frame_started = std::time::Instant::now();
         self.refresh_preview_inputs();
+        self.sync_git_inputs();
+        self.prepare_git();
         // Every visible pane prepares (M5.7 classic split: the inactive pane
         // first, so the active pane's window-level state — status — wins).
         let active_id = self.win.panes.active_id();

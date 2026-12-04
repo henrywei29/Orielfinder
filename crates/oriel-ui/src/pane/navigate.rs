@@ -284,6 +284,7 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn refresh(&mut self, ctx: &mut PaneContext<'_>) {
+        crate::window::git::invalidate(&[self.current_path().to_path_buf()]);
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         if let Some(watcher) = &self.watch_current() {

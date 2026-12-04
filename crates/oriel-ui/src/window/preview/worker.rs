@@ -66,7 +66,7 @@ pub(crate) struct PreviewResult {
     pub icon: Option<oriel_shell::IconBitmap>,
     #[cfg(not(feature = "release"))]
     pub icon_time: Duration,
-    pub values: [String; 9],
+    pub values: [String; 10],
 }
 
 impl PreviewResult {
@@ -311,7 +311,7 @@ fn load(
             .unwrap_or_default()
             .encode_wide()
             .collect();
-        let mut values: [String; 9] = Default::default();
+        let mut values: [String; 10] = Default::default();
         values[0] = request.strings.file_type(&ext, target.folder);
         values[1] = if target.folder {
             String::new()
@@ -456,7 +456,7 @@ fn load_local(
     {
         detected = PreviewType::Generic;
     }
-    let mut values: [String; 9] = Default::default();
+    let mut values: [String; 10] = Default::default();
     if let Some(meta) = &metadata {
         if !target.folder {
             values[1] = oriel_preview::format_size(meta.file_size());

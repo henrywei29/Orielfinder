@@ -42,7 +42,7 @@ pub(super) struct Layouts {
     icon: Option<TextLayout>,
     card: Option<TextLayout>,
     count: Option<TextLayout>,
-    rows: [Option<(TextLayout, TextLayout)>; 9],
+    rows: [Option<(TextLayout, TextLayout)>; 10],
     widest_value: f32,
     hash: Option<(TextLayout, TextLayout)>,
     hash_icons: Option<(TextLayout, TextLayout)>,
@@ -384,6 +384,18 @@ impl State {
     }
 
     pub(super) fn prepare(&mut self, engine: &TextEngine, strings: &Strings) {
+        if let Some(result) = &mut self.result {
+            let value = self
+                .git_commit
+                .as_ref()
+                .filter(|_| self.git_commit_path.as_ref() == Some(&result.request.target.path))
+                .map(|c| format!("{} · {} · {}", c.when, c.subject, c.author))
+                .unwrap_or_default();
+            if result.values[9] != value {
+                result.values[9] = value;
+                self.layouts = None;
+            }
+        }
         let Some([left, _, right, _]) = self.rect else {
             return;
         };

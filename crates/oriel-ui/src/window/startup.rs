@@ -559,6 +559,7 @@ fn run_window(
             tabs: Default::default(),
             sidebar,
             cloud: cloud::State::default(),
+            git: git::State::default(),
             remote: remote::State::default(),
             network: network::State::default(),
             command_bar: Default::default(),
@@ -895,6 +896,7 @@ fn run_window(
     if let Some(app) = app {
         let mut app = *app;
         app.cloud.close();
+        app.git.close();
         app.remote.close();
         app.network.close();
         app.sidebar.close(&app.window_slot);

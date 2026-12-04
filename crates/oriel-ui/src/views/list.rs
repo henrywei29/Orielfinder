@@ -884,6 +884,7 @@ impl View for List {
                         dip(r),
                         dip([x, y, x + px, y + px]),
                         item.entry().and_then(|id| model.cloud_state(id)),
+                        item.entry().and_then(|id| model.git_state(id)),
                         opacity,
                     );
                 }

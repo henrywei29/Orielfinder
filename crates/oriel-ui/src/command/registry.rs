@@ -434,7 +434,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.toggle.git",
         Settings,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle("ShowGitIntegration", true)),
         &[]
     ),
     entry!(

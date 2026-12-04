@@ -618,6 +618,19 @@ pub(super) fn tags_changed() {
         }
     }
 }
+pub(super) fn git_changed() {
+    git_broadcast(1);
+}
+pub(super) fn git_invalidated() {
+    git_broadcast(2);
+}
+fn git_broadcast(reason: usize) {
+    if let Some(h) = HUB.get() {
+        for entry in lock(&h.reg).targets() {
+            let _ = platform::post_with(HWND(entry.hwnd as _), super::git::WM_STATUS, reason);
+        }
+    }
+}
 pub(super) fn favorites_changed() {
     if let Some(h) = HUB.get() {
         for entry in lock(&h.reg).targets() {

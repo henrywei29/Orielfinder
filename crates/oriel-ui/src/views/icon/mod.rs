@@ -490,6 +490,7 @@ impl View for Icon {
                     r,
                     translate(icon),
                     m.cloud_state(id),
+                    m.git_state(id),
                     m.opacity_of(id, e),
                 );
                 if let Some(c) = self.cache.get(&id) {

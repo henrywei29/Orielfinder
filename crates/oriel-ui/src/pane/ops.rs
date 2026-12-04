@@ -890,6 +890,7 @@ impl Pane<'_> {
     /// Refresh the folders an operation touched right away (the watcher would do
     /// it after its debounce): current folder, open Miller columns, expanded tree.
     pub(crate) fn refresh_folders(&mut self, ctx: &mut PaneContext<'_>, folders: &[PathBuf]) {
+        crate::window::git::invalidate(folders);
         if self.category().is_some() {
             self.refresh_category(ctx);
             return;
@@ -1400,6 +1401,7 @@ impl Pane<'_> {
         if matches!(
             verb,
             "zip"
+                | "git"
                 | "cloud"
                 | "side"
                 | "shelf"

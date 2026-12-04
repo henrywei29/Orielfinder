@@ -69,7 +69,7 @@ impl Strings {
         }
     }
 
-    pub(crate) fn preview_rows(&self) -> [&'static str; 9] {
+    pub(crate) fn preview_rows(&self) -> [&'static str; 10] {
         if self.zh() {
             [
                 "类型",
@@ -81,6 +81,7 @@ impl Strings {
                 "艺术家",
                 "专辑",
                 "码率",
+                "最后提交",
             ]
         } else {
             [
@@ -93,6 +94,7 @@ impl Strings {
                 "Artist",
                 "Album",
                 "Bitrate",
+                "Last commit",
             ]
         }
     }
