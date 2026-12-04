@@ -470,7 +470,11 @@ struct RecentFolders {
 
 impl RecentFolders {
     fn valid(path: &str) -> bool {
-        if crate::location::VirtualLocation::parse(path).is_some() {
+        if crate::location::VirtualLocation::parse(path).is_some()
+            || path
+                .get(..9)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("labels://"))
+        {
             return false;
         }
         let path = Path::new(path);

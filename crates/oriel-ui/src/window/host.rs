@@ -639,7 +639,9 @@ pub(super) fn create_edit() {
             if with_app(|a| a.primary).unwrap_or(false) {
                 hub::mark_ready();
             }
-            setup_listary(hwnd, &diag);
+            if with_app(|a| a.tool.is_none()).unwrap_or(false) {
+                setup_listary(hwnd, &diag);
+            }
             // Do not activate a background/automated window just because its child is ready.
             // SAFETY: query only, on this window's UI thread.
             if unsafe { GetFocus() } == hwnd {

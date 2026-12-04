@@ -191,6 +191,7 @@ struct App {
     pending_path: Option<Vec<u16>>,
     pending_activate: bool,
     listary_text: HWND,
+    listary_last: Option<String>,
     listary_messages: Vec<u32>,
     settings: Settings,
     cloud: cloud::State,
@@ -697,6 +698,10 @@ unsafe extern "system" fn dispatch_window_message(
             if !tool::TOOL_THREAD.get() {
                 drain_forwarded(hwnd);
             }
+            return LRESULT(0);
+        }
+        WM_LISTARY_PERF => {
+            listary_perf(wp, lp);
             return LRESULT(0);
         }
         // Dev test hook (M2 integration tests): a version-1 path sent straight to

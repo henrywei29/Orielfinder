@@ -169,8 +169,32 @@ mod request_tests {
             r"\\server",
             r"\\server\",
             r"\\wsl$",
+            r"\\wsl$\",
             r"\\wsl.localhost",
+            r"\\wsl.localhost\",
+            "labels://Red",
+            "::home::",
+            "::recycle_bin::",
             "devfake://slow",
+        ] {
+            assert_eq!(normalize(path), "");
+        }
+    }
+    #[test]
+    fn local_and_shared_folders_are_unchanged() {
+        for path in [
+            r"D:\folder",
+            "D:/folder",
+            r"D:\??\???",
+            r"\\server\share\sub",
+        ] {
+            assert_eq!(normalize(path), path);
+        }
+        for path in [
+            r"D:\bad:stream",
+            r"\\.\share",
+            r"\\?\D:\folder",
+            "D:\\bad\nname",
         ] {
             assert_eq!(normalize(path), "");
         }

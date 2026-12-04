@@ -577,6 +577,7 @@ fn run_window(
             pending_path: cli.folder.as_ref().map(|_| initial_path),
             pending_activate: false,
             listary_text: HWND::default(),
+            listary_last: None,
             listary_messages: Vec::new(),
             settings,
             paths: shared.paths.clone(),

@@ -71,22 +71,28 @@ fn temp(label: &str) -> PathBuf {
 /// A private instance scope per test: the test primary and its second
 /// processes find each other and never the user's own running Dev instance.
 fn scope(label: &str) -> String {
-    format!(
-        "t{}-{label}-{}",
+    static NEXT_SCOPE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let scope = format!(
+        "t{}-{label:.4}-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
-            .as_micros()
-            % 1_000_000_000
-    )
+            .as_nanos()
+            % 1_000_000_000,
+        NEXT_SCOPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    assert!(oriel_core::identity::valid_scope(&scope));
+    scope
 }
 fn launch_in(scope: &str, base: &std::path::Path, extra: &[&str]) -> BoundedChild {
+    fs::create_dir_all(base.join("index-root")).unwrap();
     BoundedChild(
         Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
             .env("LOCALAPPDATA", base)
             // No-target launches fall back to USERPROFILE when the fixture has no settings.
             .env("USERPROFILE", base)
+            .env("ORIEL_INDEX_ROOTS", base.join("index-root"))
             .env("ORIEL_INSTANCE_SCOPE", scope)
             .arg("--out")
             .arg(base.join("perf.jsonl"))
@@ -168,6 +174,7 @@ fn network_close_releases_state_and_forwarding_before_process_rundown() {
         BoundedChild(
             Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
                 .env("LOCALAPPDATA", &base)
+                .env("USERPROFILE", &base)
                 .env("ORIEL_INDEX_ROOTS", base.join("index-root"))
                 .env("ORIEL_INSTANCE_SCOPE", &scope)
                 .arg(base.join("folder"))

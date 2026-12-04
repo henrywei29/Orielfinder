@@ -868,6 +868,28 @@ impl App {
                     hub::test_autostart(step);
                 } else if let Some(step) = step.strip_prefix("jump:") {
                     jump_list::test_step(step, &self.diag);
+                } else if step == "dfm:state" {
+                    use oriel_shell::default_fm;
+                    let allowed = default_fm::can_change_default_associations();
+                    let status = if allowed { "enabled" } else { "disabled" };
+                    record(
+                        &self.diag,
+                        "dfm_state",
+                        &[
+                            ("allowed", &allowed.to_string()),
+                            ("status", status),
+                            ("exe_name", CURRENT.exe_name),
+                            ("is_default", &default_fm::is_default().to_string()),
+                            (
+                                "leftovers",
+                                &default_fm::find_leftover_open_keys().len().to_string(),
+                            ),
+                            (
+                                "has_leftovers",
+                                &default_fm::has_leftover_open_keys().to_string(),
+                            ),
+                        ],
+                    );
                 } else if let Some(step) = step.strip_prefix("logwin:") {
                     hub::test_log_window(step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("index:") {

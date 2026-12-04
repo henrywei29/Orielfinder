@@ -180,6 +180,39 @@ fn startup_respects_precedence_and_falls_back_from_unusable_sessions() {
 }
 
 #[test]
+fn recent_folders_reject_all_virtual_location_kinds_on_load_and_visit() {
+    let excluded = [
+        r"archive://D:\a.zip/sub",
+        "ftp://host/",
+        "ftps://host/",
+        "sftp://host/",
+        r"\\server",
+        r"\\wsl$",
+        r"\\wsl.localhost",
+        "labels://Red",
+        "devfake://one",
+    ];
+    assert!(oriel_core::location::VirtualLocation::parse("labels://Red").is_none());
+    let mut settings = Settings::default();
+    let saved: Vec<_> = excluded
+        .into_iter()
+        .chain([r"D:\folder", r"\\server\share\folder"])
+        .collect();
+    settings.set_json("RecentFoldersJson", json!(saved));
+    let store = SettingsStore::new(&settings, fixture().join("settings.json"));
+    assert_eq!(
+        store.recent_folders(),
+        [
+            PathBuf::from(r"D:\folder"),
+            PathBuf::from(r"\\server\share\folder")
+        ]
+    );
+    for path in excluded {
+        assert_eq!(store.note_recent_folder(Path::new(path)), None, "{path}");
+    }
+}
+
+#[test]
 fn recent_folders_merge_across_windows_and_notify_only_on_change() {
     let store = SettingsStore::new(&Settings::default(), fixture().join("settings.json"));
     let changes = store.subscribe_recent_folders();

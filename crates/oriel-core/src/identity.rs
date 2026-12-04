@@ -2,6 +2,7 @@
 
 #[derive(Debug)]
 pub struct Identity {
+    pub allows_default_associations: bool,
     pub display_name: &'static str,
     pub app_user_model_id: &'static str,
     pub run_value_name: &'static str,
@@ -29,6 +30,7 @@ pub struct Identity {
 }
 
 pub const DEV: Identity = Identity {
+    allows_default_associations: false,
     display_name: "OrielFolder Dev",
     app_user_model_id: "OrielFolder.Dev",
     run_value_name: "OrielFolderDev",
@@ -54,6 +56,7 @@ pub const DEV: Identity = Identity {
 };
 
 pub const RELEASE: Identity = Identity {
+    allows_default_associations: true,
     display_name: "OrielFolder",
     app_user_model_id: "OrielFolder",
     run_value_name: "OrielFolder",
@@ -199,6 +202,7 @@ mod tests {
     use super::*;
     #[test]
     fn dev_and_release_identities_differ_in_every_process_wide_name() {
+        const { assert!(!DEV.allows_default_associations && RELEASE.allows_default_associations) };
         assert_ne!(DEV.app_user_model_id, RELEASE.app_user_model_id);
         assert_ne!(DEV.run_value_name, RELEASE.run_value_name);
         assert_ne!(DEV.mutex_name, RELEASE.mutex_name);

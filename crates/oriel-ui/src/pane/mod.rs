@@ -21,6 +21,8 @@ pub(crate) mod home_view;
 pub mod icons;
 pub mod known;
 mod list_input;
+#[cfg(test)]
+mod listary_tests;
 pub mod log_page;
 mod log_view;
 pub(crate) mod marquee;
@@ -328,6 +330,55 @@ impl Pane<'_> {
                 .unwrap_or(std::path::Path::new(""));
         }
         &self.s.navigation.current
+    }
+    /// Listary's new-item target, read entirely from the active pane's state.
+    pub(crate) fn listary_path(&self) -> std::path::PathBuf {
+        use oriel_core::location::VirtualLocation;
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+
+        let current = &self.s.navigation.current;
+        if self.s.location != special::Location::Folder
+            || self.s.log_page.open
+            || self.s.search.active()
+            || !self.s.views.mode.is_folder_view()
+            || self.category().is_some()
+            || current
+                .to_str()
+                .and_then(|p| p.get(..9))
+                .is_some_and(|p| p.eq_ignore_ascii_case("labels://"))
+        {
+            return PathBuf::new();
+        }
+        if !self.in_miller() {
+            return current.clone();
+        }
+        let miller = &self.s.views.miller;
+        let idx = miller.active_index();
+        let Some(col_path) = miller.path(idx) else {
+            return PathBuf::new();
+        };
+        let child = miller.model_at(&self.s.model, idx).and_then(|model| {
+            if model.selection.selected.len() != 1 {
+                return None;
+            }
+            let entry = model.entry(*model.selection.selected.iter().next()?)?;
+            if !entry.is_dir() || entry.name() == [46] || entry.name() == [46, 46] {
+                return None;
+            }
+            match VirtualLocation::from_path(col_path) {
+                Some(location) => location.child_path(&entry.name_string()),
+                None => Some(col_path.join(OsString::from_wide(entry.name()))),
+            }
+        });
+        if let Some(child) = child {
+            let expanded = miller
+                .path(idx + 1)
+                .is_some_and(|next| navigation::key(next) == navigation::key(&child));
+            if expanded || (self.s.miller.single_click && self.s.rename.editor.is_none()) {
+                return child;
+            }
+        }
+        col_path.to_path_buf()
     }
     /// Window close, run on the active pane: window services plus this pane's
     /// workers (the window calls [`Self::shutdown_pane`] for every other pane).

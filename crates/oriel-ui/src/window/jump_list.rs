@@ -118,6 +118,10 @@ pub(super) fn model(
         .filter_map(|path| {
             let text = path.to_str()?;
             if text.contains(['"', '\0'])
+                || oriel_core::location::VirtualLocation::from_path(&path).is_some()
+                || text
+                    .get(..9)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("labels://"))
                 || removed.contains(&path_key(text))
                 || (!is_unc(&path) && !exists(&path))
             {

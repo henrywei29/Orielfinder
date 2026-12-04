@@ -1426,6 +1426,7 @@ impl Pane<'_> {
                 | "tray"
                 | "jump"
                 | "autostart"
+                | "dfm"
                 | "theme"
                 | "key"
                 | "focus"

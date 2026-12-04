@@ -6,6 +6,46 @@ use std::{
 };
 
 #[test]
+fn jump_list_rejects_virtual_locations_before_probing_the_filesystem() {
+    let excluded = [
+        r"archive://D:\a.zip/sub",
+        "ftp://host/",
+        "ftps://host/",
+        "sftp://host/",
+        r"\\server",
+        r"\\wsl$",
+        r"\\wsl.localhost",
+        "labels://Red",
+        "devfake://one",
+    ];
+    let folders = excluded
+        .into_iter()
+        .chain([r"D:\folder", r"\\server\share\folder"]);
+    let model = model(
+        folders.map(PathBuf::from),
+        &HashSet::new(),
+        "",
+        "New window",
+        |path| {
+            assert_eq!(
+                path,
+                std::path::Path::new(r"D:\folder"),
+                "virtual paths must never be probed"
+            );
+            true
+        },
+    );
+    assert_eq!(
+        model
+            .items
+            .iter()
+            .filter_map(|item| item.path.as_deref())
+            .collect::<Vec<_>>(),
+        [r"D:\folder", r"\\server\share\folder"]
+    );
+}
+
+#[test]
 fn jump_list_caps_after_filtering_missing_and_removed_folders() {
     let removed = HashSet::from([path_key(r"D:\removed")]);
     let unc = r"\\server\share\folder";

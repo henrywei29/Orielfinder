@@ -256,6 +256,7 @@ pub(super) fn setup_listary(hwnd: HWND, diag: &SharedDiagnostics) {
         Ok(text) => {
             with_app(|a| {
                 a.listary_text = text;
+                a.listary_last = Some(String::new());
                 a.listary_messages = messages;
                 a.with_pane(|p, ctx| p.post_path_display(ctx));
             });
@@ -266,31 +267,68 @@ pub(super) fn setup_listary(hwnd: HWND, diag: &SharedDiagnostics) {
 
 pub(super) fn listary_reply(msg: u32) -> Option<LRESULT> {
     let snapshot = with_app(|a| {
-        a.listary_messages.contains(&msg).then(|| {
-            (
-                a.listary_text,
-                a.win
-                    .active_pane()
-                    .current_path()
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        })
+        if !a.listary_messages.contains(&msg) {
+            return None;
+        }
+        if a.closing || a.tool.is_some() {
+            return Some(None);
+        }
+        let started = std::time::Instant::now();
+        Some(Some((
+            a.hwnd,
+            a.listary_text,
+            a.win.active_pane().listary_path(),
+            a.listary_last.clone(),
+            started,
+        )))
     })
     .flatten()?;
-    let (child, path) = snapshot;
-    let text: Vec<_> = ipc::normalize(&path)
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
-    // SAFETY: same-thread own hidden child; no OLE/COM, no state borrow, no focus/layout.
-    Some(unsafe {
-        if SetWindowTextW(child, PCWSTR(text.as_ptr())).is_ok() {
-            LRESULT(child.0 as isize)
-        } else {
-            LRESULT(0)
-        }
+    let Some((hwnd, child, path, last, started)) = snapshot else {
+        return Some(LRESULT(0));
+    };
+    let path = path.to_string_lossy();
+    let normalized = ipc::normalize(&path);
+    let empty = normalized.is_empty();
+    let replied = if last.as_deref() == Some(normalized) {
+        true
+    } else {
+        let text: Vec<_> = normalized.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: same-thread own hidden child; no OLE/COM, no state borrow, no focus/layout.
+        let replied = unsafe { SetWindowTextW(child, PCWSTR(text.as_ptr())) }.is_ok();
+        with_app(|a| a.listary_last = replied.then(|| normalized.to_owned()));
+        replied
+    };
+    let us = started.elapsed().as_micros().min(usize::MAX as u128) as usize;
+    // SAFETY: scalar-only posted event to this window; no pointers or disk I/O.
+    let _ = unsafe {
+        PostMessageW(
+            hwnd,
+            WM_LISTARY_PERF,
+            WPARAM(us),
+            LPARAM(isize::from(empty)),
+        )
+    };
+    Some(if replied {
+        LRESULT(child.0 as isize)
+    } else {
+        LRESULT(0)
     })
+}
+
+// M8.10: rg -n 'WM_APP\s*\+' crates found the highest allocation at +85; +86 defers perf flushes.
+pub(super) const WM_LISTARY_PERF: u32 = WM_APP + 86;
+
+pub(super) fn listary_perf(wp: WPARAM, lp: LPARAM) {
+    with_app(|a| {
+        record(
+            &a.diag,
+            "listary_reply",
+            &[
+                ("us", &wp.0.to_string()),
+                ("empty", &(lp.0 != 0).to_string()),
+            ],
+        )
+    });
 }
 
 /// Dev-only: version-1 `WM_COPYDATA` sent directly to a main window navigates

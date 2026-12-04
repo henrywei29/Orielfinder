@@ -17,7 +17,7 @@ pub(crate) struct State {
     pub(super) work: work::Work,
     pending: Option<(PathBuf, PathBuf, u64)>,
     pub(super) open: Option<Open>,
-    single_click: bool,
+    pub(super) single_click: bool,
 }
 
 pub(super) struct Open {
