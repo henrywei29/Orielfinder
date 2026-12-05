@@ -3,13 +3,20 @@ use oriel_core::settings::effective_index_roots;
 use oriel_fs::index::{IndexConfig, IndexEvent, IndexService, IndexSnapshot, LoadStatus};
 use std::{
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 use windows::Win32::{
     System::SystemInformation::GetTickCount,
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 };
-static SERVICE: OnceLock<Option<IndexService>> = OnceLock::new();
+static SERVICE: Mutex<Option<IndexService>> = Mutex::new(None);
+static STARTED: AtomicBool = AtomicBool::new(false);
+static STOPPING: AtomicBool = AtomicBool::new(false);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static RESTART: Mutex<()> = Mutex::new(());
 static LAST_SOURCE: Mutex<&'static str> = Mutex::new("");
 fn idle() -> bool {
     let mut info = LASTINPUTINFO {
@@ -25,39 +32,94 @@ pub(super) fn start(app: &App) {
     if !app.primary || !app.first_frame || app.tool.is_some() {
         return;
     }
-    SERVICE.get_or_init(|| {
-        if !app.settings.persistent_index_enabled() {
-            return None;
-        }
-        let c = IndexConfig {
-            roots: effective_index_roots(&app.settings),
-            excluded: app.settings.index_excluded_paths(),
-            file: app.paths.name_index(),
-            idle_check: Arc::new(idle),
-        };
-        match IndexService::start(c, report) {
-            Ok(s) => Some(s),
-            Err(err) => {
-                super::error(&app.diag, &format!("index worker: {err}"));
-                None
+    if !STARTED.swap(true, Ordering::AcqRel) {
+        restart(app);
+    }
+}
+pub(super) fn restart(app: &App) {
+    if !app.first_frame
+        || app.tool.is_some()
+        || !super::hub::is_session_owner(app.no)
+        || STOPPING.load(Ordering::Acquire)
+    {
+        return;
+    }
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let settings = app.store.snapshot();
+    let file = app.paths.name_index();
+    if let Err(e) = std::thread::Builder::new()
+        .name("oriel-index-restart".into())
+        .spawn(move || {
+            let _restart = RESTART.lock().unwrap_or_else(|e| e.into_inner());
+            if generation != GENERATION.load(Ordering::Acquire) || STOPPING.load(Ordering::Acquire)
+            {
+                return;
             }
-        }
-    });
+            let old = SERVICE.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(old) = old {
+                old.shutdown();
+                // Only this worker waits for an old local index write, never a window thread.
+                // Release before starting the replacement so both cannot replace the same file.
+                old.release();
+            }
+            if generation != GENERATION.load(Ordering::Acquire) || STOPPING.load(Ordering::Acquire)
+            {
+                return;
+            }
+            let service = if settings.persistent_index_enabled() {
+                IndexService::start(
+                    IndexConfig {
+                        roots: effective_index_roots(&settings),
+                        excluded: settings.index_excluded_paths(),
+                        file,
+                        idle_check: Arc::new(idle),
+                    },
+                    report,
+                )
+                .map(Some)
+            } else {
+                Ok(None)
+            };
+            match service {
+                Ok(service) => {
+                    let mut current = SERVICE.lock().unwrap_or_else(|e| e.into_inner());
+                    if generation == GENERATION.load(Ordering::Acquire)
+                        && !STOPPING.load(Ordering::Acquire)
+                    {
+                        *current = service;
+                    }
+                    hub_event(
+                        "index_restarted",
+                        &[
+                            ("generation", &generation.to_string()),
+                            ("enabled", &settings.persistent_index_enabled().to_string()),
+                        ],
+                    );
+                }
+                Err(e) => hub_event("index_restart_error", &[("error", &e.to_string())]),
+            }
+        })
+    {
+        super::error(&app.diag, &format!("index restart worker: {e}"));
+    }
 }
 pub(super) fn stop() {
-    if let Some(Some(s)) = SERVICE.get() {
+    STOPPING.store(true, Ordering::Release);
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    if let Some(s) = SERVICE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         s.shutdown()
     }
     oriel_shell::wsearch::shutdown();
 }
 pub(super) fn release() {
-    if let Some(Some(s)) = SERVICE.get() {
+    if let Some(s) = SERVICE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         s.release();
     }
 }
 pub(super) fn snapshot(root: &Path) -> Option<Arc<IndexSnapshot>> {
     SERVICE
-        .get()?
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
         .as_ref()?
         .snapshot()
         .filter(|s| s.is_root_covered(root))
@@ -144,7 +206,8 @@ fn report(event: IndexEvent) {
 }
 #[cfg(not(feature = "release"))]
 pub(super) fn test(step: &str) {
-    let service = SERVICE.get().and_then(Option::as_ref);
+    let current = SERVICE.lock().unwrap_or_else(|e| e.into_inner());
+    let service = current.as_ref();
     match step {
         "rebuild" => {
             if let Some(s) = service {
@@ -172,6 +235,10 @@ pub(super) fn test(step: &str) {
                     ("usn_fallback", &s.usn_fallback.to_string()),
                     ("saves", &s.saves.to_string()),
                     ("last_source", *LAST_SOURCE.lock().unwrap()),
+                    (
+                        "generation",
+                        &GENERATION.load(Ordering::Acquire).to_string(),
+                    ),
                 ],
             );
         }

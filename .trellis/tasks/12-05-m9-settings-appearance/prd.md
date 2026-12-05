@@ -1,0 +1,265 @@
+# M9 — Settings, appearance, localisation, accessibility
+
+> Planning written by the Claude M9 hub on 2026-12-05 (outline only; no product code). The user's words: "M8都做完了，
+> gpt也解决了，现在做M9的所有大纲，我让gpt做". **GPT runs M9** (in the user's own Codex) from `gpt-handoff.md`.
+> Binding rules for every step: `m9-rules.md`. Step briefs: `m9.1-brief.md` … `m9.17-brief.md`.
+
+## Goal
+
+On top of M8 (HEAD `e32e6a1`, code = `1fc6bab`; cold start median ≈ 130.5 ms warm, keyboard ≈ 176 ms, first-frame
+WS ≈ 29.8 MiB, Dev exe 8,899,584 B, 27 static DLLs): everything of spec chapters **11** (settings & data, 42 checklist
+items) and **12** (visual system & animation, 31 items), plus every item earlier milestones moved to M9 (list below).
+
+Done when (dev plan §3 M9): **10 languages complete; usable in high contrast; Narrator reads file names and selection
+state; checklists 11 and 12 fully ticked** (✅ / ◐ with reason / n/a with reason, each owned by a step or a later
+milestone), budgets below met, user manual check §4.3 M9 + §4.4 regression baseline passed.
+
+## Sources of truth
+
+- `docs/development-plan.md` §3 M9 (incl. "从前面阶段转来的"), §1.4 (Narrator row), §2 (D2, D3, D5), §4.1 (UIA test
+  layer "M9 起"), §4.2, §4.3 M9 manual list, §4.4.
+- `docs/spec/11-settings-data.md` (whole chapter; A / B / C setting tables, backup format, localisation, fonts, icon
+  packs, themes, accent, density / scale, product icon, onboarding, logs / crash, startup, Dev uninstall, 本章功能清单 42,
+  已知 bug 19), `docs/spec/12-visual-animation.md` (tokens, materials, caption buttons, component state matrix,
+  animation table A1–A21, theme switch flow, 本章功能清单 31, 已知 bug 13), `docs/spec/04-views-icon-home-special.md`
+  §设置视图外壳 / §引导窗口 (8 settings-shell checklist items), `docs/spec/02-window-shell.md` §4.3–§4.7, §5.3, §6.7,
+  §7.2–§7.3, §9 (the M5 navigation items, font scaling of chrome), `docs/spec/03-views-miller-details-list.md`
+  (grouping, checkbox selection, density / zoom), `docs/spec/09-search-organize.md` §快捷键 (settings page of the
+  shortcut editor), `docs/spec/90-checklist.md` §11 §12, `docs/spec/91-known-issues.md` §11 §12.
+- `docs/rewrite-architecture.md` ADR-004 (UIA provider over the element tree), ADR-011 (settings + legacy migration),
+  ADR-013 (logs / crash), ADR-017 (localisation, "all live?" open), ADR-018 (UIA-driven tests).
+- `.trellis/spec/rust/` (all; especially `crate-boundaries.md`, `threading.md`, `windows-and-workspaces.md` id table,
+  `identity-and-data.md` settings keys, `logging-and-perf.md` startup rule + budgets, `testing-and-verification.md`
+  hooks / `ORIEL_INDEX_ROOTS`, `unsafe-and-com.md` COM rules).
+- Earlier checklists naming M9: `.trellis/tasks/11-12-m3-views/m3-checklist.md`, `11-15-m4-file-ops/m4-checklist.md`,
+  `11-17-m5-workspaces/m5-checklist.md`, `11-23-m6-preview/m6-checklist.md`, `11-30-m7-search-organize/m7-checklist.md`
+  (section "Carried — M5 'unassigned' navigation items"), M8 `D:\codex\m8-acc\m8-checklist.md` (#25, #51–#53).
+- Legacy reference (read-only, `legacy/v1/src/OrielFolder/OrielFolder/`): `Services/{SettingsService,
+  ConfigurationBackupService,LocalizationService,LocalizationData,LocalizationPolish,IconService,ProductIconService,
+  FolderIconService,StartupLaunchService,CrashReportingService,KeyBindingService}.cs`, `Helpers/{FontScaleService,
+  AppFontCatalog,DebugLogger,PerfTrace,HoverShadow,CustomWindowFrame}.cs`, `Views/{SettingsWindow.cs,SettingsModeView.*,
+  OnboardingWindow.*,Controls/CaptionButtons.*}`, `MainWindow.SettingsHandler.cs`, `App.xaml(.cs)`, `icons*.json`,
+  `Assets/{Fonts,ProductIcons,Onboarding}/`.
+
+## What exists today (facts found while planning — verify against the code, the code wins)
+
+- **Settings store** `oriel-core::settings` (M1.4 / M5.3): one `settings.json`, versioned, unknown keys preserved,
+  per-window snapshots merged on save (`save_merged` / `publish_merged`), atomic replace, written off the UI thread.
+  Typed getters exist for a subset; keys are spread over modules (`settings.rs`, `view_mode.rs` …). **v2 key spelling
+  differs from legacy for some keys**: v2 writes `showHiddenFiles`, `showFileExtensions`, `showThumbnails`, `density`,
+  `iconFontScale`, `millerClickBehavior`, `autoFitColumnWidth`, `listColumnWidth`, `viewMode`, `iconSize`,
+  `lastUsedFolderViewMode`, `detailsSortAscending`, `placement`; most M5–M8 keys use the legacy PascalCase names.
+  There is **no** general "setting changed" broadcast; a few features re-read on their own.
+- **Theme** `oriel-ui::theme` is a minimal **light-only** palette (13 constants) and ~205 hex colour literals sit in
+  ~39 painter files. High contrast is only detected for the marquee and zebra rows. The preview / Quick Look viewers
+  already follow light / dark (M6, `AppsUseLightTheme`, hook `theme:<light|dark>`). Mica only with the Dev `--mica`
+  flag. Caption buttons are the frozen M1.2 painting path.
+- **Strings** `oriel-ui::strings` (+ 11 sub-modules, ~1,740 lines): English + Simplified Chinese chosen once per window
+  from `GetUserDefaultUILanguage`; `zh: bool` flags in ~22 files. No other language. Legacy has ~1,046 keys × 9
+  languages + Polish (~952) in `LocalizationData.cs` / `LocalizationPolish.cs`.
+- **UI Automation**: none (no `WM_GETOBJECT` handling, no providers). Native EDIT children (rename, address bar edit,
+  search, filter) are accessible by themselves. Narrator reading list items is the open §1.4 row.
+- **Commands** (M7.1 registry): 23 ids still `Command::Unavailable` waiting for M9: `span.window.settings`,
+  `span.settings.toggle.{checkboxes,windowPosition,copilot}`, `span.settings.theme.{system,light,dark}`,
+  `span.settings.language.{system,en,ko,ja,de,es,fr}`, `span.settings.iconPack.{remix,phosphor,tabler}`,
+  `span.settings.open.{general,appearance,browsing,sidebar,tools,shortcuts,advanced}`.
+- **Crash / logs** (M1.4): per-launch log + retention, panic hook / unhandled-exception filter writing a log line and a
+  minidump to `<data>\dumps`. **No** clean-exit marker, **no** "last run crashed" notice, **no** UI-stall watchdog.
+- **Autostart** (M5.9b): `oriel-core::autostart` HKCU `Run` with the Dev name; settings switch missing.
+- **Default file manager** (M8.10): `oriel-shell::default_fm` service, Dev disabled, test root only; UI missing.
+- Ids: highest `WM_APP + 86` (M8.10 `WM_LISTARY_PERF`); highest timer `44` (M8.9). Delay-loaded system DLLs are listed
+  in `crates/oriel-app/build.rs` (`/DELAYLOAD:` lines).
+
+### Items moved here by earlier milestones
+
+| From | Item | Step |
+|---|---|---|
+| M3 | `DefaultViewMode` when leaving Home; checkbox selection mode (`ShowCheckboxes`); settings / log mode hides sidebar + preview (n/a: settings is its own window); settings window shell (8 items of 04 §设置视图外壳) | M9.7 / M9.7 / M9.6 / M9.6 |
+| M4 | `UndoHistorySize` settings UI | M9.7 |
+| M5 | system accent colour + hover / dim; language, icon pack, structural glyphs before the first window; SettingsWindow (same window pattern as main windows); live tray icon on `MinimizeToTray` change, product icon change; autostart switch + explanations; onboarding window; font scaling of tabs / toolbar / status bar, sidebar width 200 + 6L; sidebar bottom-bar settings button; `DefaultViewMode`, `Left/RightViewMode`; **7 navigation items** (history drop-down, address-bar recent / completion popup, address-bar commands, breadcrumb `›` drop-down, collapsed-segment rule + segment tooltips, main-bar copy-path button, List / Icon grouping) | M9.3 / M9.2+M9.5 / M9.6 / M9.7+M9.5 / M9.7 / M9.11 / M9.5 / M9.6 / M9.7 / M9.12 |
+| M6 | `ShowFileHash` / `ShowHexPreview` settings UI; Quick Look Mica, custom themes, font sync; the other 8 languages of all preview strings (08 #18) | M9.9 / M9.4+M9.5 / M9.16 |
+| M7 | settings pages: tag names (7 rows) + toggle + "查看分类"; shortcut recorder page (09 #5, #8); persistent index on / off / roots / excludes + hot restart of the index service; Shelf / favorites toggles; palette items for theme / language / icon pack / settings sections; the 23 `Command::Unavailable` ids above | M9.8 / M9.8 / M9.7 / M9.6+M9.7 / M9.2–M9.6 / per feature step |
+| M8 | settings UI for `ZipLegacyCodePage` (6 options, 07 #25), Git toggle (disabled when Git missing), sidebar cloud / network toggles; default-FM switch + repair card + `.reg` export panel (10 #51–#53, Dev: disabled) | M9.7 / M9.9 / M9.6 / M9.9 |
+
+### Not M9 (do not build)
+
+Installer, release identity, signing, release Listary plugin, third-party notice file for the installer (M10 — M9.9
+only shows the in-app open-source page from what exists); post-release bugs PR-M3…PR-M8 (stay in their tables unless the
+user moves one); the dev plan's "正式版之后的方向" (downloader); dead legacy settings with no reader (`EnableWasdNavigation`,
+`ShowDeveloperMenu`, `StartupBehavior`, `LastSessionPath` / `LastSessionViewMode`, `ListShowSize` / `ListShowDate`,
+`ViewGroupBy`) → n/a; Store rating (`AppLaunchCount`, `RatingCompleted`, `FirstLaunchDate`) → n/a (no Store);
+MSIX-only behaviour (LocalSettings container, `ApplicationData`, StartupTask, package removal) → the v2 equivalents
+named in the briefs.
+
+## Budgets (exit criteria; judged in M9.17 against `e32e6a1`, same settings, normal desktop)
+
+| Metric | Target |
+|---|---|
+| Cold start → list (warm, median), first launch after boot, close → exit (`exit_released`), working set | **≤ 200 ms** warm median; **≤ 1 s** first launch after boot; close ≤ 200 ms, exit code 0; WS ≤ 150 MB. **Before the first frame only**: reading `settings.json` (already done), system dark / accent / high-contrast state (registry + `SystemParametersInfoW`, ≤ 1 ms total), the selected language table (static data, no file I/O) and — only if the user selected one — the bundled font file reference. No UIA, no onboarding, no font scan, no icon-pack load before the first frame; **no new static imports** (`dumpbin /imports`; `UIAutomationCore.dll`, `uxtheme.dll` additions, `comdlg32` etc. delay-loaded). Cold start re-measured in every step that adds a dependency or a large module (startup rule) |
+| Theme / accent / high-contrast switch (setting or Windows change) | every open window (main, Quick Look, settings, onboarding) repainted with the new palette ≤ 100 ms after the change; no allocation per frame afterwards; nav / scroll budgets unchanged |
+| Language switch | every open window re-texted (menus, tooltips, status bar, headers, settings, palette) ≤ 150 ms; **live, no restart** unless decision 5 says otherwise |
+| Font family / scale / density change | all windows re-laid out ≤ 200 ms; dragging the scale / density slider keeps the UI thread ≤ 16 ms per step (live preview) |
+| Settings window | first open (process already running) painted ≤ 150 ms; re-open / activate ≤ 50 ms; page switch ≤ 16 ms; any control change: UI thread ≤ 16 ms, file write off the UI thread; closing it never blocks a main window |
+| Config backup | export ≤ 200 ms, import (validate + safety backup + apply + broadcast) ≤ 500 ms for a 1 MiB file, UI thread never blocked > 16 ms; a failed import leaves every setting and workspace unchanged |
+| Onboarding | never delays the first frame of the main window (shown ≥ 1 idle frame after it); window painted ≤ 300 ms after it is requested; page transition frames ≤ 16 ms |
+| Animations | each animation frame CPU p99 ≤ 4 ms (scroll budget); no timer / repaint while nothing animates (idle CPU unchanged); animations off (setting or Windows "show animations" off — decision 8) → final state at once |
+| Navigation popups (M9.12) | history / breadcrumb drop-down painted ≤ 50 ms (sub-folder listing on a worker, cached; UNC / remote never touched on the UI thread); address-bar suggestions ≤ 50 ms after a keystroke for local paths |
+| UI Automation | **zero cost while no UIA client listens** (nav warm p95 5 k / 25 k and scroll p99 per view unchanged with Narrator off, `UiaClientsAreListening` gates every event); with a client: focus / selection change → event ≤ 100 ms, provider calls never do I/O, 25 k-entry folder exposes only realised rows (+ `ItemContainer` / `VirtualizedItem`), WS + ≤ 10 MB; close → exit ≤ 200 ms with Narrator running |
+| Window drag, scroll, nav, preview, search, archive, remote budgets | unchanged (§4.2, M6–M8 prd) |
+| Exe size | recorded per step; translations + fonts are data, not code: fonts / icon packs ship as files next to the exe (not embedded), language tables compiled in (estimate < 1.5 MB) |
+
+## Decisions for M9 (hub proposals 2026-12-05; ⚠ = the user should answer before the step that needs it)
+
+Defaults below apply when the user says "按默认". A step that needs an unanswered ⚠ decision asks the user first
+(`gpt-handoff.md` → "停下来问").
+
+**用户答复（2026-12-05）：决定 1–7 全部按本 PRD 默认。当前只授权 M9.1；每步完成并更新 Trellis 后停下，用户明确说“提交”才提交，不自动开始 M9.2。**
+
+1. ⚠ **Who runs M9 and how** (user: "我让gpt做"): proposal — GPT runs **all 17 steps sequentially in the one worktree**
+   `D:\project\Orielfolder\oriel-v2` (`rewrite/v2`), writing the code itself (it is the Codex). After each step: user
+   manual check → commit only on the user's explicit word → next step. Alternative: several steps back to back without
+   committing in between (like M8's overnight mode: a patch snapshot per step under `D:\codex\m9-steps\`), the user
+   checks and commits later.
+2. ⚠ **D2 legacy data import** (dev plan: "M9 前" open; ADR-011): proposal **B** — import the legacy "配置备份导出" JSON
+   (`OrielFolder Configuration` / `SPAN Dev Configuration`, version 1) through the same importer as v2 backups,
+   mapping legacy PascalCase keys to v2 keys (table in M9.1), workspaces merged; unsupported keys listed as "ignored" in
+   the confirm dialog. Not imported: legacy `folder-tags.json`, `connections.json` / `credentials.dat`, action log,
+   thumbnail cache, MSIX `settings.dat`. Alternatives: A no migration; C read the legacy MSIX package folder directly
+   (`settings.dat` is a registry hive — fragile, needs the package path).
+3. ⚠ **Onboarding implementation**: proposal — **native D2D window** (6 pages as legacy, page transition + a reduced set
+   of the CSS demo animations redrawn with D2D), no WebView2 (consistent with D4 "no WebView2"). Alternative: WebView2
+   hosting the legacy HTML (runtime dependency, slow first open, copied assets).
+4. ⚠ **Bundled fonts** (spec 11 §字体: Inter 0.9 MB, Geist 0.2 MB, Noto Sans SC 17 MB, Pretendard 6.5 MB, all OFL):
+   proposal — ship all four as files under `<exe dir>\fonts\` with their licence texts and a SHA256SUMS check, loaded
+   **only when selected** (DirectWrite font set from file, lazily) → no cost for anyone who keeps the default.
+   Alternative: ship only Inter + Geist (≈ 1 MB) and offer Noto Sans SC / Pretendard only when installed on the system.
+5. ⚠ **Live vs restart** (ADR-017 open): proposal — language **and** icon pack switch live in every window (own-drawn UI
+   can re-text / re-glyph everything), so the legacy "需要重启" notices are dropped; only system-drawn surfaces keep the
+   OS language (Shell context menus, common file dialogs, properties sheets) — the settings page says so in one line.
+   Alternative: keep the legacy restart notices (language non-system, icon pack).
+6. ⚠ **Translations** for ko / ja / zh-Hant / de / es / fr / pt-BR / pl: proposal — reuse the legacy translation where
+   the legacy key / English text matches, GPT translates the rest itself (no online translation service), all 10
+   languages complete (fixes the legacy Polish gaps); a completeness test + a per-language report (from legacy / new);
+   the user spot-checks zh-Hans / zh-Hant / en (and any language they read). Alternative: ship en + zh-Hans + zh-Hant
+   only now, others fall back to English until reviewed.
+7. ⚠ **Native menus / scrollbars / common dialogs in dark themes**: Win32 menus (Shell context menu), standard
+   scrollbars in native EDITs and the common file dialogs stay light unless the undocumented `uxtheme` ordinals
+   (`SetPreferredAppMode` #135, `AllowDarkModeForWindow` #133, `FlushMenuThemes` #136) are used. Proposal — use them,
+   guarded by a Windows build check and loaded dynamically (`GetProcAddress` by ordinal; failure → light, logged once),
+   plus documented `DWMWA_USE_IMMERSIVE_DARK_MODE`. Alternative: documented APIs only (Shell menus stay light in dark
+   themes).
+8. **System animation / high-contrast following** (fixes 12 已知 bug "动画开关覆盖不全" and "系统深浅色/强调色运行时不监听"):
+   default — Windows "显示动画" off (`SPI_GETCLIENTAREAANIMATION`) behaves like `AnimationsEnabled = false`; system
+   dark / light, accent and high-contrast changes are followed live (`WM_SETTINGCHANGE` `ImmersiveColorSet`,
+   `WM_SYSCOLORCHANGE`, `WM_THEMECHANGED`). Not ⚠ (behaviour fix), but the user may veto.
+9. **Unified accent rules** (12 已知 bug): default — keep the spec values (system accent hover = RGB + 30, custom =
+   HSL ± 0.10; path highlight α 0x60 system / 0x20 custom) so the checklist matches; unify only if the user asks.
+10. **Mica** (spec: set but invisible under opaque chrome): default — keep the opaque "matte" look; Mica stays the Dev
+    `--mica` switch; checklist item recorded ◐ with reason (no visible difference by design). Quick Look the same.
+11. **Dev uninstall** (spec 11 §Dev 卸载, MSIX-specific): default — n/a for v2 (plain-installer plan D1; uninstall belongs
+    to the M10 installer). The advanced page shows "打开数据文件夹" instead; nothing deletes data.
+12. **Crash reporting** (D5 open, ADR-013): default — local only (no upload, no `EnableCrashReporting` UI, legacy Sentry
+    n/a); M9.9 adds the clean-exit marker, a "上次异常退出" notice after the first frame on the next start (open logs /
+    dumps folder), the UI-stall watchdog line (≥ 150 ms, after the first frame), and **does not** register WER
+    `LocalDumps` (own minidumps already exist; avoids a system-registry write) → that checklist item n/a with reason.
+13. **Key naming**: default — keep every key v2 already writes (existing Dev users' `settings.json` stays valid); new
+    keys use the spec 11 PascalCase names; the M9.1 schema table lists `legacy_keys` aliases for import.
+14. **Known issues fixed while porting** (default): 11 #1 (`ShowContextMenu` text says what it does: "显示应用右键菜单"),
+    #2 / #3 (n/a with D5), #4 (dead settings not built), #5 (`PreviewShowFolderInfo` stays hidden — legacy), #6 (n/a),
+    #7 (custom accent reset restores every token), #8 (system changes followed, decision 8), #9 (import applies live and
+    broadcasts), #10 (import rollback covers workspaces), #12 (no legacy brand names in new files / hosts / log names),
+    #13 (10 languages everywhere incl. onboarding), #14 (n/a — catalogue returns `Option`, fallback explicit), #16
+    (icon packs carry their own structural glyph maps); 12: path-highlight alpha kept (decision 9), invalid colour keys
+    n/a (typed tokens), DWM light border = light chrome `#FFFFFF`? — **kept as spec `#F1F0EE`** unless the user asks,
+    ThemeShadow without Z → real shadows for Shelf / palette / Toast (blur 16–32, low opacity), animation switch covers
+    all (decision 8), system changes followed (decision 8), `UnifiedButtonStyle` 150 ms fade really animates (M9.13).
+
+## Ids (pre-allocated per step; a step that needs more takes the next number inside its own range and notes it in the owning module comment)
+
+`WM_APP + 86` is the highest taken. M9: `+87` M9.1 settings changed (process hub fan-out), `+88` M9.3 palette changed
+(system colour / theme / high contrast fan-out), `+89` M9.5 font set ready (bundled font loaded off-thread), `+90` M9.6
+settings window control (open / section / owner across threads), `+91` M9.9 crash notice / logs, `+92` M9.10 backup
+job done, `+93` M9.11 onboarding, `+94` M9.12 navigation popup data ready, `+95` M9.14 UIA (deferred event raise),
+`+96`–`+99` spare (ask the hub / note in handoff before taking one). Timers (taken ≤ 44): `45` M9.3 theme debounce,
+`46`–`47` M9.6 (slider / scroll), `48` M9.8 (accent picker / key recorder), `49` M9.11 onboarding animation, `50`–`51`
+M9.12 (drop-down / tooltip), `52`–`53` M9.13 animation clock, `54` M9.14. Native control ids (settings EDITs, dialogs):
+`300`–`349` M9.6–M9.9, `350`–`359` M9.10, `360`–`369` M9.12.
+
+## Steps (all sequential in one worktree; brief = `m9.N-brief.md` + `m9-rules.md`)
+
+**M9.1 用户验收（2026-12-05）：用户确认“测试通过了，提交”；本步验收通过并授权本地提交。不推送，不开始 M9.2。**
+
+| Step | Name | Scope (one line) | Depends on |
+|---|---|---|---|
+| M9.1 | 设置基础层 | typed settings schema (key / type / default / range / normalisation / effect / backup / legacy aliases), change broadcast to every window (`WM_APP + 87`), live-apply registry, corrupt-file handling, index-service hot restart | M8 |
+| M9.2 | 本地化框架与语言切换 | key-based string catalogue for 10 languages (en + zh-Hans filled, others fallback until M9.16), language resolution, live switch in every window, `span.settings.language.*` | M9.1 |
+| M9.3 | 主题令牌：浅/深/跟随系统/高对比 | `Palette` tokens per spec 12, every painter on tokens (no colour literals), system accent + live system changes, caption buttons + DWM colours, high-contrast palette, `span.settings.theme.*` | M9.1 |
+| M9.4 | 自定义主题与强调色 | 8 custom palettes + caption palettes, custom accent override + HSL derivations, Quick Look / preview / PDF surround sync, component state matrix audit, dark native menus (decision 7), Mica (decision 10) | M9.3 |
+| M9.5 | 字体、缩放、密度、图标包、产品图标 | font family (14 options, bundled fonts lazily, CJK fallback by language), `IconFontScale` 13–18 px with 7 derived sizes + chrome scaling, `Density` 0–12, `ListColumnWidth`, icon packs (system / remix / phosphor / tabler), product icon blue / classic | M9.2, M9.3 |
+| M9.6 | 设置窗口外壳与控件库 | single-instance non-modal settings window on its own thread, 9 nav items / 3 groups, card pages, control library (toggle, combo, slider, radio cards, button, text box, info bar, link), keyboard + focus, sidebar page (first real page), `span.window.settings` / `span.settings.open.*`, sidebar settings button | M9.1–M9.3, M9.5 |
+| M9.7 | 设置页：常规 / 浏览 / 工具 | every A-table row of those pages wired with its effect timing, incl. features not built yet (checkbox selection mode, `DefaultViewMode` 4 = follow last, startup paths with folder picker, live tray icon, autostart switch), index settings card + hot restart, `ZipLegacyCodePage`, `span.settings.toggle.*` | M9.6 |
+| M9.8 | 设置页：外观 / 快捷键 | theme cards, custom accent panel + colour picker, density / scale / list width sliders, icon pack, product icon, font, animations, folder icons, folder tags toggle + 7 names + 查看分类; shortcut editor (categories with A12–A14, record / add / remove keys, reserved + conflict rules, reset one / all, save / discard) | M9.4, M9.5, M9.6 |
+| M9.9 | 设置页：高级 / 关于 / 开源许可 + 日志与崩溃 | terminal, Git (disabled + text when missing), Hex, hash, isolated thumbnails, logs open / copy, default-FM card (Dev disabled, `.reg` panel), data folder; about (version, onboarding replay / disable); open-source page; clean-exit marker + "上次异常退出" notice + UI-stall watchdog | M9.6 |
+| M9.10 | 配置备份与旧版导入 | export / import per spec 11 (whitelist from the schema, validation, before-import safety copy, rollback incl. workspaces, live apply + broadcast), legacy backup import (decision 2) | M9.1, M9.7 |
+| M9.11 | 引导页 | first-run onboarding (decision 3): 6 pages, keyboard, theme pick live, default-FM toggle (Dev disabled), marks completed on open, replay / disable from About, 10 languages | M9.2, M9.3, M9.9 |
+| M9.12 | 导航补全（M5 的 7 项） | history drop-down, address-bar recent / completion popup, address-bar commands, breadcrumb `›` drop-down, collapse rule + segment tooltips, main-bar copy-path button, List / Icon grouping | M9.2, M9.3 |
+| M9.13 | 动画补全 | inventory A1–A21 vs v2, one time-based tween / spring clock (idle = no timer), missing animations (Miller A1–A4 check, Toast A5 / A6, home card shadow A11, button fade A15, tab lift A17), one switch for all decorative animations + Windows "show animations" | M9.3, M9.8 |
+| M9.14 | UI Automation（一）：列表与窗格 | UIA provider framework (fragment root per HWND, COM threading, delay-loaded `UIAutomationCore.dll`, disconnect on destroy), panes + Miller / Details / List / Icons items with Name, SelectionItem, Selection, Grid / Table (Details), ScrollItem, ItemContainer / VirtualizedItem, focus + selection events gated by `UiaClientsAreListening`, UIA client test | M9.12 |
+| M9.15 | UI Automation（二）+ 高对比度全检 | tabs, toolbar, sidebar, address bar / breadcrumb, status bar, preview panel, Quick Look, palette, help overlay, menus, toasts (`UiaRaiseNotificationEvent`), settings window controls (Toggle / Value / RangeValue / ExpandCollapse / Selection / Invoke), onboarding, dialogs; keyboard reachability; high-contrast pass of every surface; UIA-driven smoke script (dev plan §4.1 layer) | M9.14, M9.6–M9.11 |
+| M9.16 | 翻译补全 | all 8 remaining languages for every key (decision 6), completeness / placeholder tests, long-text layout pass (German / Polish screenshots), per-language report | all string-adding steps |
+| M9.17 | 总验收 | `check.ps1` ×2, paired perf vs `e32e6a1` (every budget row), `m9-checklist.md` (11 ×42, 12 ×31, moved items, known issues), §4.3 M9 manual list, §4.4 baseline, docs staging `D:\codex\m9close-staging\`, spec follow-ups, cleanup | all |
+
+**Test economy (user rule 2026-11-25)**: inside M9 nothing already tested is re-tested; each step verifies only what it
+changes (one green `check.ps1`; perf only for metrics the step can affect; cold start when it adds a dependency / large
+module); every full re-run happens once in M9.17.
+
+### Checklist ownership (who ticks what in M9.17)
+
+- **11 设置窗口 (4)** → M9.6 (theme / font / scale of the window itself via M9.3–M9.5). **设置项 (5)** → A table: M9.6
+  (sidebar), M9.7, M9.8, M9.9; restart notices → decision 5 (M9.2 / M9.5); autostart switch → M9.7; Git + default FM
+  → M9.9. **持久化 (5)** → M9.1 (v2 equivalents of LocalSettings, change event, corrupt handling, legacy value
+  normalisation; window placement is M5 — re-listed). **配置备份 (5)** → M9.10. **本地化 (3)** → M9.2 + M9.16.
+  **外观 (10)** → M9.3 / M9.4 / M9.5 (+ folder custom icons M7.5, UI M9.8). **引导页 (3)** → M9.11. **日志/崩溃 (5)** →
+  M9.9 (retention M1.4 re-listed; WER n/a decision 12). **Dev 卸载 (2)** → n/a (decision 11).
+- **12 (31)**: tokens / system accent / chrome / radii / font sizes / two icon fonts / Mica / DWM → M9.3, M9.4, M9.5;
+  hover shadow ×2 → M9.13; caption buttons + snap → M1 (recolour M9.3); row states / focus / zebra / Miller column /
+  sidebar / tabs / buttons / address bar / panes / drop overlay → M9.4 audit (+ M9.13 for transitions); Miller
+  animation, animation switch, Toast, Shelf (M7.7) → M9.13; settings shortcut collapse → M9.8; onboarding animations →
+  M9.11; 8 custom palettes, theme-switch cache refresh + Quick Look sync, custom accent → M9.4.
+
+## 正式版后 bug (post-release bugs)
+
+User rule 2026-11-25: any bug or budget miss that does not touch the foundation / framework (threading, exit, render,
+data model, crate boundaries, APIs other steps build on) is recorded here and fixed after release — not inside M9.
+Optimisations of finished features → `docs/after-main-checklist.md` (via staging in M9.17); unbuilt ideas → the dev
+plan's "未来方向" / "正式版之后的方向" (via staging). Optimisations that need foundation changes are asked first.
+
+| # | Step | Item | Measured vs budget | Planned fix |
+|---|---|---|---|---|
+| PR-M9-1 | M9.1 验证（既有 M8 测试） | `archive::staging::tests::preview_policy_cache_reuse_and_eviction` 并发偶发失败；同进程 `archive::tests` 会切换全局 ZIP code page，预览 key 也包含该值，需补测试隔离。不是本步产品代码回归。 | 第 1 次完整运行通过；第 2 次 `RUST_TEST_THREADS=2` 路径复用断言失败；独立串行重试 1 passed / 0 failed | 后续测试维护串行保护全局编码页的夹具；本步不修改 M8 代码，不跳过用例，以串行全套复验 |
+| PR-M9-2 | M9.1 验证（既有 M8 测试） | FTP `dropping_an_active_session_never_waits_for_a_completion_reply` 在 open_write handshake 的80ms夹具读取超时，未到drop断言；与设置/崩溃源码无依赖。 | 第4轮全检 Timeout；独立串行重试1 passed/0 failed（0.01s），最终串行全检通过 | 后续测试维护将握手超时与drop<200ms断言分开；本步不改M8源码、不放宽用例 |
+
+Carried, still open, not M9 work: PR-M7-1 (`thumbs.rs` flake), PR-M7-2, PR-M7-3, PR-M8-1 … PR-M8-15 (see the M8 prd).
+
+**Candidates for `docs/after-main-checklist.md`** (filled by the steps, staged in M9.17): (none yet).
+**未来方向 candidates**: (none yet).
+
+## Safety
+
+See `m9-rules.md` (binding for every step). In short: one writer in the worktree; Dev only; no commit / push without
+the user's explicit approval; never stage `crates/oriel-shell/tests/thumbs.rs` or M8's uncommitted Trellis files;
+isolated `LOCALAPPDATA` + `ORIEL_INSTANCE_SCOPE` + `ORIEL_INDEX_ROOTS` for every automated launch; **never change
+Windows settings** (theme, accent, high contrast, display language, animation switch, Narrator) from a script — use Dev
+hooks that simulate them, the user does the real switches in the manual check; test data only under `D:\codex\m9-*` /
+`build\`; main checkout read-only (docs via staging); `legacy/` read-only, never run `legacy/v1/start-dev.ps1`;
+PrintWindow screenshots only, never move the mouse; Chinese reports.
+
+## Acceptance
+
+- [ ] Budgets above (paired vs `e32e6a1`, same settings, normal desktop).
+- [ ] `tools/check.ps1` green twice, 0 warnings.
+- [ ] Manual §4.3 M9 (user): every setting applies immediately or at its documented time; 10 languages switched one by
+      one; themes and accent colours; high contrast; Narrator reads list items and selection; backup export → import;
+      import from the legacy backup; plus §4.4 regression baseline 1–10; M2–M8 behaviour unchanged.
+- [ ] 11 ×42 and 12 ×31 recorded ✅ / ◐ / ⏭ / n/a in `m9-checklist.md` (+ items moved here by M3–M8, + known issues).
+- [ ] Decisions 1–7 answered by the user; dev plan updated via the M9.17 staging (D2 recorded, ADR-017 answer).

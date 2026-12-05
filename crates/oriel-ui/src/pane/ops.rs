@@ -1375,8 +1375,11 @@ impl Pane<'_> {
             self.test_vfs(ctx, spec);
             return;
         }
-        if step.starts_with("remote:") || step.starts_with("network:") {
-            // Remote hook input may be malformed or contain a misplaced secret; never log it.
+        if step.starts_with("remote:")
+            || step.starts_with("network:")
+            || step.starts_with("settings:")
+        {
+            // Unvalidated hook input may contain a misplaced secret; never log it.
             self.w
                 .tab_requests
                 .push(crate::window::tabs::TabRequest::Test(step));

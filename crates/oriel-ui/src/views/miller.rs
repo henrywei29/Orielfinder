@@ -228,6 +228,13 @@ impl Miller {
         self.wheel_zone = wheel_zone_dip(settings.number_value(WHEEL_ZONE_KEY));
     }
 
+    pub(crate) fn set_animations_enabled(&mut self, enabled: bool) {
+        self.animations = enabled;
+        if !enabled {
+            self.entrance = None;
+        }
+    }
+
     pub(crate) fn store(&self, settings: &mut Settings) {
         settings.set_miller_widths(&self.widths);
     }

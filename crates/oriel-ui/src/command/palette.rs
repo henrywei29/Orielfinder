@@ -666,7 +666,7 @@ pub fn build_catalog(
         );
     }
 
-    let density = settings.string_value(KEY_DENSITY).unwrap_or("comfortable");
+    let density = oriel_core::view_mode::density_spacing(settings.string_value(KEY_DENSITY));
     for (id, value, aliases) in [
         (
             "span.settings.density.compact",
@@ -689,7 +689,7 @@ pub fn build_catalog(
             strings,
             id,
             Category::Density,
-            density == value,
+            density == oriel_core::view_mode::density_spacing(Some(value)),
             aliases,
         );
     }
@@ -1050,6 +1050,22 @@ mod tests {
         assert!(yc_init
             .iter()
             .any(|h| catalog[h.index].command_id == "span.settings.toggle.hidden"));
+    }
+
+    #[test]
+    fn normalized_density_keeps_the_palette_selection_marker() {
+        for (value, command) in [("0", "compact"), ("2", "comfortable"), ("4", "spacious")] {
+            let mut settings = Settings::default();
+            settings.set_string(KEY_DENSITY, value);
+            let catalog = build_catalog(&EN, &Bindings::default(), &settings, &[]);
+            let id = format!("span.settings.density.{command}");
+            assert!(catalog
+                .iter()
+                .find(|item| item.command_id == id)
+                .unwrap()
+                .title
+                .ends_with("  ●"));
+        }
     }
 
     #[test]

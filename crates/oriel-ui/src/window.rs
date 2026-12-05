@@ -27,6 +27,7 @@ pub use autostart_hook::run_autostart_action;
 mod crash;
 pub use crate::pane::browse;
 pub use crash::install as install_crash_hooks;
+pub use crash::run_helper as run_crash_dump_helper;
 mod client;
 mod command_bar;
 mod diagnostics;
@@ -58,6 +59,7 @@ mod rename;
 mod render;
 pub(crate) mod search;
 mod session;
+mod settings;
 mod shelf;
 mod shortcuts;
 pub use shortcuts::execute_command;
@@ -173,6 +175,7 @@ struct App {
     tabs: tabs::Controller,
     sidebar: sidebar::SidebarState,
     shelf: shelf::ShelfState,
+    settings_live: settings::LiveApply,
     command_bar: command_bar::CommandBarState,
     /// Classic split (M5.7): divider drag, hover / drop pane, header glyphs.
     split: split::SplitState,
@@ -826,6 +829,10 @@ unsafe extern "system" fn dispatch_window_message(
                 a.refresh_help();
                 changed(a, true);
             });
+            return LRESULT(0);
+        }
+        settings::WM_SETTINGS_CHANGED => {
+            settings::receive(hwnd);
             return LRESULT(0);
         }
         WM_CREATE_EDIT => {

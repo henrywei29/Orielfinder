@@ -156,6 +156,33 @@ impl SidebarState {
 }
 
 impl App {
+    pub(super) fn sidebar_home_visible(&self) -> bool {
+        self.sidebar.show.home
+    }
+
+    pub(super) fn apply_sidebar_preferences(&mut self) {
+        self.sidebar.expanded = self
+            .settings
+            .get_bool("SidebarLocalExpanded")
+            .unwrap_or(true);
+        if !self.settings.color_labels_expanded() {
+            self.sidebar.label_focus = None;
+        }
+        self.poll_favorites();
+        self.refresh_sidebar_shortcut();
+        self.each_pane(|p, ctx| {
+            p.s.model.tags_enabled = ctx.settings.folder_tags_enabled();
+            p.s.model.invalidate_text();
+            for i in 0..p.s.views.miller.column_count() {
+                if let Some(model) = p.s.views.miller.model_at_mut(&mut p.s.model, i) {
+                    model.tags_enabled = ctx.settings.folder_tags_enabled();
+                    model.invalidate_text();
+                }
+            }
+            p.refresh_category(ctx);
+        });
+    }
+
     pub(super) fn sidebar_columns(&self) -> ShellColumns {
         ShellColumns::compute(
             self.geometry.width,
@@ -253,13 +280,12 @@ impl App {
     }
 
     pub(in crate::window) fn save_sidebar_settings(&mut self) {
-        if self.settings.can_save() {
-            if let Err(e) = self
-                .store
-                .save_merged(&mut self.settings, super::session::WINDOW_PREFS_SKIP)
-            {
-                error(&self.diag, &format!("sidebar settings: {e}"));
-            }
+        // Publish on the UI thread in user-action order; the shared writer does the I/O.
+        if let Err(e) = self
+            .store
+            .publish_merged(&mut self.settings, session::WINDOW_PREFS_SKIP)
+        {
+            error(&self.diag, &format!("sidebar settings: {e}"));
         }
     }
 
@@ -801,16 +827,6 @@ pub(super) fn tags_changed(hwnd: HWND, wp: WPARAM) {
                             Some(Duration::from_secs(3)),
                         );
                     });
-                }
-                Event::Preference(key, value) => {
-                    a.settings.set_bool(key, value);
-                    if key == "ColorLabelsExpanded" {
-                        a.sidebar.show.labels_expanded = value;
-                        if !value {
-                            a.sidebar.label_focus = None;
-                        }
-                        a.sidebar.scroll = keep_scroll(a.sidebar.scroll, &a.sidebar_layout());
-                    }
                 }
                 Event::Lookup(id, generation) => {
                     a.with_pane_id(id, |p, ctx| {

@@ -143,6 +143,10 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
         .inspect_err(|_| tray_hub_unavailable())?;
     if let Some(h) = HUB.get() {
         *lock(&h.thread) = Some(thread);
+        h.shared.store.on_change(super::settings::publish);
+        h.shared
+            .store
+            .on_save_error(|error| hub_event("settings_save_error", &[("error", &error)]));
     }
     Ok(())
 }
@@ -564,8 +568,25 @@ pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> b
         if reg.exiting && kind == Kind::Main {
             post_close(hwnd);
         }
+        drop(reg);
+        super::settings::registered(no, hwnd);
     }
     true
+}
+
+pub(super) fn with_settings_targets<R>(publish: impl FnOnce(Vec<(WindowNo, isize)>) -> R) -> R {
+    if let Some(h) = HUB.get() {
+        // Keep registration/removal serialized until every owned inbox and post exists.
+        let registry = lock(&h.reg);
+        let targets = registry
+            .settings_targets()
+            .into_iter()
+            .map(|e| (e.no, e.hwnd))
+            .collect();
+        publish(targets)
+    } else {
+        publish(Vec::new())
+    }
 }
 
 pub(crate) fn activated(no: WindowNo) {
@@ -597,29 +618,12 @@ fn report_session_owner_transfer(from: WindowNo, successor: Option<WindowNo>) {
     }
 }
 
-pub(crate) fn shelf_changed() {
-    shelf_preference_changed(super::shelf::VISIBILITY);
-}
-pub(super) fn shelf_preference_changed(preference: usize) {
-    if let Some(h) = HUB.get() {
-        for entry in lock(&h.reg).targets() {
-            let _ = platform::post_with(
-                HWND(entry.hwnd as _),
-                super::shelf::WM_SHELF_CHANGED,
-                preference,
-            );
-        }
-    }
-}
 pub(super) fn tags_changed() {
     if let Some(h) = HUB.get() {
         for entry in lock(&h.reg).targets() {
             let _ = platform::post(HWND(entry.hwnd as _), super::tags::WM_TAGS_CHANGED);
         }
     }
-}
-pub(super) fn git_changed() {
-    git_broadcast(1);
 }
 pub(super) fn git_invalidated() {
     git_broadcast(2);
@@ -953,6 +957,7 @@ pub(crate) fn unregister(no: WindowNo) {
         report_session_owner_transfer(no, successor);
         close_tools(close);
         lock(&h.inboxes).remove(&no);
+        super::settings::forget(no);
         if empty {
             h.empty.notify_all();
         }

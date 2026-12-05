@@ -1,9 +1,11 @@
-//! Hooks are installed with the logger; events and worker start after first_frame.
+//! Hooks are installed with the logger; dump supervision starts after first_frame.
 use oriel_core::{crash_files::dump_filename, log::fatal, paths::AppPaths};
 use std::{
-    fs::OpenOptions,
-    io::{self, Seek},
-    os::windows::io::AsRawHandle,
+    fs::{File, OpenOptions},
+    io::{self, Read, Seek},
+    os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    path::PathBuf,
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
         OnceLock,
@@ -12,6 +14,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::*,
+    Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS},
     System::{Diagnostics::Debug::*, Threading::*},
 };
 
@@ -26,6 +29,7 @@ struct Worker {
     request: usize,
     done: usize,
     active: AtomicBool,
+    executable: PathBuf,
 }
 static REPORTER: OnceLock<Reporter> = OnceLock::new();
 
@@ -61,6 +65,8 @@ pub fn start_worker() -> io::Result<()> {
     let r = REPORTER
         .get()
         .ok_or_else(|| io::Error::other("crash hooks not installed"))?;
+    // Resolve this before a crash: GetModuleFileName can need the loader lock.
+    let executable = std::env::current_exe()?;
     // SAFETY: unnamed, process-owned events, retained until process exit so the
     // exception filter and detached dump thread never see a closed handle.
     let (request, done) = unsafe {
@@ -78,6 +84,7 @@ pub fn start_worker() -> io::Result<()> {
             request: request.0 as usize,
             done: done.0 as usize,
             active: AtomicBool::new(false),
+            executable,
         })
         .is_err()
     {
@@ -93,11 +100,12 @@ pub fn start_worker() -> io::Result<()> {
         .spawn(|| {
             if let Some(r) = REPORTER.get() {
                 let Some(worker) = r.worker.get() else { return };
+                worker.active.store(true, Ordering::Release);
                 // SAFETY: event remains live for process lifetime; only crash code waits.
                 if unsafe { WaitForSingleObject(HANDLE(worker.request as *mut _), INFINITE) }
                     == WAIT_OBJECT_0
                 {
-                    write_dump(r);
+                    write_dump_external(r, worker);
                     // SAFETY: process-lifetime event; signals that exception pointers are no longer used.
                     unsafe {
                         let _ = SetEvent(HANDLE(worker.done as *mut _));
@@ -105,14 +113,163 @@ pub fn start_worker() -> io::Result<()> {
                 }
             }
         });
-    if worker.is_ok() {
-        if let Some(r) = REPORTER.get() {
-            if let Some(worker) = r.worker.get() {
-                worker.active.store(true, Ordering::Release);
-            }
-        }
-    }
     worker.map(|_| ()).map_err(io::Error::other)
+}
+
+const HELPER_ARG: &str = "--oriel-crash-dump";
+
+/// Internal same-executable helper, dispatched from the existing argument parse
+/// before normal startup. It opens no window, logger, settings or instance mutex.
+pub fn run_helper(args: &[std::ffi::OsString]) -> Option<u8> {
+    if args.first().is_none_or(|arg| arg != HELPER_ARG) {
+        return None;
+    }
+    let result = (|| -> io::Result<()> {
+        if args.len() != 4 {
+            return Err(io::Error::other("invalid crash-dump request"));
+        }
+        let parse = |index: usize| -> io::Result<u64> {
+            args[index]
+                .to_str()
+                .and_then(|v| v.parse().ok())
+                .ok_or_else(|| io::Error::other("invalid crash-dump identifier"))
+        };
+        let pid = u32::try_from(parse(1)?).map_err(io::Error::other)?;
+        let thread = u32::try_from(parse(2)?).map_err(io::Error::other)?;
+        let exception = usize::try_from(parse(3)?).map_err(io::Error::other)?;
+        // SAFETY: read-only process access. The supervising parent keeps its
+        // faulting thread parked while these remote exception pointers are used.
+        let process =
+            unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) }
+                .map_err(io::Error::other)?;
+        // All output I/O stays in this disposable helper. Publish only a closed,
+        // flushed dump; a killed writer can leave a .partial for diagnosis.
+        let result = (|| {
+            let (mut file, path) = create_dump(&AppPaths::new()?, pid, true)?;
+            let result = write_dump_to(
+                &mut file,
+                process,
+                pid,
+                thread,
+                exception,
+                true,
+                |message| eprintln!("{message}"),
+            );
+            if let Err(error) = result {
+                discard_dump(file, &path);
+                return Err(error);
+            }
+            drop(file);
+            #[cfg(test)]
+            if std::env::var_os("ORIEL_TEST_STALLED_HELPER").is_some() {
+                let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+                std::fs::write(
+                    base.join("stalled-helper-pid"),
+                    std::process::id().to_string(),
+                )
+                .unwrap();
+                std::thread::sleep(Duration::from_secs(60));
+            }
+            let published = path.with_extension("");
+            let from: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            let to: Vec<_> = published.as_os_str().encode_wide().chain(Some(0)).collect();
+            // SAFETY: NUL-terminated paths remain live for this call. No replace
+            // flag: never overwrite an existing dump, even on filename collision.
+            let result = unsafe {
+                MoveFileExW(
+                    windows::core::PCWSTR(from.as_ptr()),
+                    windows::core::PCWSTR(to.as_ptr()),
+                    MOVE_FILE_FLAGS(0),
+                )
+            }
+            .map_err(io::Error::other);
+            if result.is_err() {
+                let _ = std::fs::remove_file(path);
+            }
+            result
+        })();
+        // SAFETY: this helper owns the OpenProcess handle.
+        unsafe {
+            let _ = CloseHandle(process);
+        }
+        result
+    })();
+    if let Err(error) = &result {
+        eprintln!("minidump failed: {error}");
+    }
+    Some(u8::from(result.is_err()))
+}
+
+fn write_dump_external(r: &Reporter, worker: &Worker) {
+    let result = (|| -> io::Result<()> {
+        let mut command = Command::new(&worker.executable);
+        let request = [
+            std::process::id().to_string(),
+            r.thread.load(Ordering::Acquire).to_string(),
+            r.exception.load(Ordering::Acquire).to_string(),
+        ];
+        #[cfg(not(test))]
+        command.arg(HELPER_ARG).args(&request);
+        #[cfg(test)]
+        command
+            .args([
+                "--exact",
+                "window::crash::tests::dump_helper_child",
+                "--nocapture",
+            ])
+            .env("ORIEL_TEST_DUMP_REQUEST", request.join(" "));
+        let start = std::time::Instant::now();
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        loop {
+            let status = match child.try_wait() {
+                Ok(status) => status,
+                Err(error) => {
+                    if let Err(cleanup) = child.kill() {
+                        fatal(&format!("dump helper termination failed: {cleanup}"));
+                    }
+                    return Err(error);
+                }
+            };
+            if let Some(status) = status {
+                let mut message = String::new();
+                if let Some(stderr) = child.stderr.take() {
+                    let _ = stderr.take(4096).read_to_string(&mut message);
+                }
+                if !message.is_empty() {
+                    fatal(message.trim());
+                }
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(io::Error::other(format!(
+                    "dump helper {status}: {}",
+                    message.trim()
+                )));
+            }
+            // Leave room for cleanup and the existing 10-second report wait.
+            // Only this supervisor's own child can be killed here.
+            if start.elapsed() >= Duration::from_secs(9) {
+                if let Err(cleanup) = child.kill() {
+                    fatal(&format!("dump helper termination failed: {cleanup}"));
+                }
+                // TerminateProcess is asynchronous. Drop our handles without
+                // an unbounded wait on pending I/O in the terminated helper.
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "dump helper timed out",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })();
+    match result {
+        Ok(()) => fatal("minidump written"),
+        Err(error) => fatal(&format!("minidump failed: {error}")),
+    }
 }
 
 /// Three total attempts; the caller's existing report() wait caps this entire
@@ -135,77 +292,113 @@ fn retry_dump(
 }
 
 fn write_dump(r: &Reporter) {
-    let result = (|| -> io::Result<()> {
-        let dir = r.paths.ensure_dumps()?;
-        let seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_secs();
-        let path = dir.join(dump_filename(seconds, std::process::id()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        let exception = MINIDUMP_EXCEPTION_INFORMATION {
-            ThreadId: r.thread.load(Ordering::Acquire),
-            ExceptionPointers: r.exception.load(Ordering::Acquire) as *mut _,
-            ClientPointers: BOOL(0),
-        };
-        let exception = (!exception.ExceptionPointers.is_null()).then_some(&exception as *const _);
-        let result = retry_dump(
-            |attempt| {
-                if attempt > 1 {
-                    file.set_len(0)?;
-                    file.rewind()?;
-                }
-                // SAFETY: same live owned file handle on every attempt. report() keeps
-                // exception pointers parked and the existing 10-s wait is not reset.
-                let result = unsafe {
-                    MiniDumpWriteDump(
-                        GetCurrentProcess(),
-                        std::process::id(),
-                        HANDLE(file.as_raw_handle()),
-                        MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules,
-                        exception,
-                        None,
-                        None,
-                    )
-                };
-                if let Err(error) = &result {
-                    fatal(&format!(
-                        "minidump attempt {attempt} failed: HRESULT=0x{:08X}: {error}",
-                        error.code().0 as u32
-                    ));
-                }
-                result.map_err(io::Error::other)
-            },
-            || std::thread::sleep(Duration::from_millis(50)),
+    let result = (|| {
+        let (mut file, path) = create_dump(&r.paths, std::process::id(), false)?;
+        // SAFETY: the pseudo-handle remains valid for this process's lifetime.
+        let result = write_dump_to(
+            &mut file,
+            unsafe { GetCurrentProcess() },
+            std::process::id(),
+            r.thread.load(Ordering::Acquire),
+            r.exception.load(Ordering::Acquire),
+            false,
+            fatal,
         );
-        match result {
-            Ok(attempt) => {
-                file.sync_all()?;
-                if attempt > 1 {
-                    fatal(&format!("minidump succeeded on attempt {attempt}"));
-                }
-                Ok(())
-            }
-            Err(error) => {
-                // Only this create_new-owned failed dump: discard any partial
-                // bytes, close its handle, then remove the empty file.
-                if let Err(cleanup) = file.set_len(0) {
-                    fatal(&format!("minidump truncate failed: {cleanup}"));
-                }
-                drop(file);
-                if let Err(cleanup) = std::fs::remove_file(&path) {
-                    fatal(&format!("minidump cleanup failed: {cleanup}"));
-                }
-                Err(error)
-            }
+        if result.is_err() {
+            discard_dump(file, &path);
         }
+        result
     })();
     match result {
         Ok(()) => fatal("minidump written"),
         Err(e) => fatal(&format!("minidump failed: {e}")),
+    }
+}
+
+fn create_dump(paths: &AppPaths, pid: u32, partial: bool) -> io::Result<(File, PathBuf)> {
+    let dir = paths.ensure_dumps()?;
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs();
+    let name = dump_filename(seconds, pid);
+    let path = dir.join(if partial {
+        format!("{name}.partial")
+    } else {
+        name
+    });
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    Ok((file, path))
+}
+
+fn discard_dump(file: File, path: &std::path::Path) {
+    // Only the file this invocation create_new-owned. External output cleanup
+    // runs inside the helper; its supervisor never performs file I/O.
+    if let Err(cleanup) = file.set_len(0) {
+        fatal(&format!("minidump truncate failed: {cleanup}"));
+    }
+    drop(file);
+    if let Err(cleanup) = std::fs::remove_file(path) {
+        fatal(&format!("minidump cleanup failed: {cleanup}"));
+    }
+}
+
+fn write_dump_to(
+    file: &mut File,
+    process: HANDLE,
+    pid: u32,
+    thread: u32,
+    pointers: usize,
+    remote: bool,
+    mut log: impl FnMut(&str),
+) -> io::Result<()> {
+    let exception = MINIDUMP_EXCEPTION_INFORMATION {
+        ThreadId: thread,
+        ExceptionPointers: pointers as *mut _,
+        ClientPointers: BOOL::from(remote),
+    };
+    let exception = (!exception.ExceptionPointers.is_null()).then_some(&exception as *const _);
+    let result = retry_dump(
+        |attempt| {
+            if attempt > 1 {
+                file.set_len(0)?;
+                file.rewind()?;
+            }
+            // SAFETY: same live owned file handle on every attempt. report() keeps
+            // exception pointers parked and the existing 10-s wait is not reset.
+            let result = unsafe {
+                MiniDumpWriteDump(
+                    process,
+                    pid,
+                    HANDLE(file.as_raw_handle()),
+                    MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules,
+                    exception,
+                    None,
+                    None,
+                )
+            };
+            if let Err(error) = &result {
+                log(&format!(
+                    "minidump attempt {attempt} failed: HRESULT=0x{:08X}: {error}",
+                    error.code().0 as u32
+                ));
+            }
+            result.map_err(io::Error::other)
+        },
+        || std::thread::sleep(Duration::from_millis(50)),
+    );
+    match result {
+        Ok(attempt) => {
+            file.sync_all()?;
+            if attempt > 1 {
+                log(&format!("minidump succeeded on attempt {attempt}"));
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -328,7 +521,8 @@ mod tests {
             .set(Worker {
                 request: request.0 as usize,
                 done: done.0 as usize,
-                active: AtomicBool::new(true)
+                active: AtomicBool::new(true),
+                executable: std::env::current_exe().unwrap(),
             })
             .is_ok());
         trigger("av");
@@ -395,6 +589,228 @@ mod tests {
         install(paths).unwrap();
         // No HWND, events or dump worker have been created.
         trigger(&kind.to_string_lossy());
+    }
+
+    #[test]
+    fn dump_helper_child() {
+        let Ok(request) = std::env::var("ORIEL_TEST_DUMP_REQUEST") else {
+            return;
+        };
+        let args = std::iter::once(HELPER_ARG)
+            .chain(request.split_whitespace())
+            .map(std::ffi::OsString::from)
+            .collect::<Vec<_>>();
+        let code = run_helper(&args).unwrap();
+        std::process::exit(i32::from(code));
+    }
+
+    #[test]
+    fn external_helper_timeout_child() {
+        if std::env::var_os("ORIEL_TEST_STALLED_HELPER").is_none() {
+            return;
+        }
+        let paths = AppPaths::new().unwrap();
+        let log = Logger::open(&paths, ProcessClock::new().unwrap()).unwrap();
+        install_global(&log);
+        install(paths).unwrap();
+        start_worker().unwrap();
+        let ready_deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !REPORTER
+            .get()
+            .unwrap()
+            .worker
+            .get()
+            .unwrap()
+            .active
+            .load(Ordering::Acquire)
+        {
+            assert!(
+                std::time::Instant::now() < ready_deadline,
+                "dump supervisor did not start"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        trigger("av");
+    }
+
+    #[test]
+    fn stalled_helper_is_terminated_without_publishing_an_unfinished_dump() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/crash-helper-timeout-tests")
+            .join(format!(
+                "{}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+        fs::create_dir_all(base.parent().unwrap()).unwrap();
+        fs::create_dir(&base).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "window::crash::tests::external_helper_timeout_child",
+            ])
+            .env("ORIEL_TEST_STALLED_HELPER", "1")
+            .env("LOCALAPPDATA", &base)
+            .env("ORIEL_INSTANCE_SCOPE", base.file_name().unwrap())
+            .env("ORIEL_INDEX_ROOTS", &base)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() > Duration::from_secs(15) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!(
+                    "helper timeout did not terminate parent: {}",
+                    base.display()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        assert!(!status.success());
+        let pid: u32 = fs::read_to_string(base.join("stalled-helper-pid"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        // SAFETY: read-only liveness query of the PID recorded by this child.
+        unsafe {
+            if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                let state = WaitForSingleObject(process, 500);
+                let _ = CloseHandle(process);
+                assert_eq!(state, WAIT_OBJECT_0, "helper {pid} survived its supervisor");
+            }
+        }
+        let paths = AppPaths::from_local_app_data(&base);
+        let files = fs::read_dir(paths.dumps())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(
+            files[0].to_string_lossy().ends_with(".dmp.partial"),
+            "{files:?}"
+        );
+        let logs = fs::read_dir(paths.logs())
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(logs.contains("dump helper timed out"), "{logs}");
+    }
+
+    #[test]
+    fn loader_lock_crash_child() {
+        if std::env::var_os("ORIEL_TEST_LOADER_LOCK_CRASH").is_none() {
+            return;
+        }
+        let paths = AppPaths::new().unwrap();
+        let log = Logger::open(&paths, ProcessClock::new().unwrap()).unwrap();
+        install_global(&log);
+        install(paths).unwrap();
+        start_worker().unwrap();
+        let ready_deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !REPORTER
+            .get()
+            .unwrap()
+            .worker
+            .get()
+            .unwrap()
+            .active
+            .load(Ordering::Acquire)
+        {
+            assert!(
+                std::time::Instant::now() < ready_deadline,
+                "dump supervisor did not start"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // SAFETY: a child-only regression. Keep the loader lock on the faulting
+        // thread until process termination, as a failing DLL initializer would.
+        unsafe {
+            use windows::{core::s, Win32::System::LibraryLoader::*};
+            let ntdll = GetModuleHandleW(windows::core::w!("ntdll.dll")).unwrap();
+            let lock = GetProcAddress(ntdll, s!("LdrLockLoaderLock")).unwrap();
+            let lock: unsafe extern "system" fn(u32, *mut u32, *mut usize) -> i32 =
+                std::mem::transmute(lock);
+            let mut disposition = 0;
+            let mut cookie = 0;
+            assert!(lock(0, &mut disposition, &mut cookie) >= 0);
+            trigger("av");
+        }
+    }
+
+    #[test]
+    fn crash_while_holding_loader_lock_writes_dump_and_terminates() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/loader-lock-crash-tests")
+            .join(format!(
+                "{}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+        fs::create_dir_all(base.parent().unwrap()).unwrap();
+        fs::create_dir(&base).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "window::crash::tests::loader_lock_crash_child",
+                "--nocapture",
+            ])
+            .env("ORIEL_TEST_LOADER_LOCK_CRASH", "1")
+            .env("LOCALAPPDATA", &base)
+            .env("ORIEL_INSTANCE_SCOPE", base.file_name().unwrap())
+            .env("ORIEL_INDEX_ROOTS", &base)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() > Duration::from_secs(15) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("loader-lock crash did not terminate: {}", base.display());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        assert!(!status.success());
+        let paths = AppPaths::from_local_app_data(base);
+        let dumps = fs::read_dir(paths.dumps())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(dumps.len(), 1, "{dumps:?}");
+        let dump = fs::read(&dumps[0]).unwrap();
+        assert!(dump.starts_with(b"MDMP"));
+        // Verify remote EXCEPTION_POINTERS were read from the target process,
+        // rather than accepting just a valid header with a missing exception.
+        let u32_at = |offset| u32::from_le_bytes(dump[offset..offset + 4].try_into().unwrap());
+        let directory = u32_at(12) as usize;
+        let exception = (0..u32_at(8) as usize)
+            .map(|index| directory + index * 12)
+            .find(|&entry| u32_at(entry) == 6)
+            .expect("missing exception stream");
+        assert_eq!(u32_at(u32_at(exception + 8) as usize + 8), 0xc0000005);
+        let logs = fs::read_dir(paths.logs())
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(logs.contains("minidump written"), "{logs}");
     }
 
     #[test]

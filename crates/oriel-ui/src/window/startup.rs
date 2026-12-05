@@ -589,6 +589,7 @@ fn run_window(
             startup_pending: startup,
             tray_placement: None,
             shelf: shelf::ShelfState::default(),
+            settings_live: settings::LiveApply::default(),
             first_frame: false,
             first_frame_at: None,
             gpu_waiting: false,

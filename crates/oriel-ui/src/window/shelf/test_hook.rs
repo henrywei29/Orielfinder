@@ -88,13 +88,7 @@ impl App {
                 } else {
                     KEY_SHELF_ENABLED
                 };
-                self.store
-                    .edit_shortcut_preference(|s| s.set_bool(key, arg == "1"));
-                if verb == "anim" {
-                    hub::shelf_preference_changed(ANIMATIONS)
-                } else {
-                    hub::shelf_changed()
-                }
+                let _ = self.store.set(key, (arg == "1").into());
             }
             "auto_collapse" => {
                 let next = match arg {

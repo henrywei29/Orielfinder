@@ -33,6 +33,8 @@ fn run_prepared<T>(
     let mut command = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"));
     command
         .env("LOCALAPPDATA", &base)
+        .env("ORIEL_INSTANCE_SCOPE", base.file_name().unwrap())
+        .env("ORIEL_INDEX_ROOTS", &folder)
         .arg("--new-instance")
         .args(["--out"])
         .arg(base.join("startup.jsonl"));

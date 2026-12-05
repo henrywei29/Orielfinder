@@ -28,16 +28,7 @@ impl App {
     }
 
     fn save_workspace_number(&self, key: &str, value: u8) {
-        let mut settings = self.store.snapshot();
-        let value = f64::from(value);
-        if settings.number_value(key) == Some(value) {
-            return;
-        }
-        settings.set_number(key, value);
-        if let Err(e) = self
-            .store
-            .save_merged(&mut settings, session::WINDOW_PREFS_SKIP)
-        {
+        if let Err(e) = self.store.set(key, value.into()) {
             error(&self.diag, &format!("workspace setting {key}: {e}"));
         }
     }

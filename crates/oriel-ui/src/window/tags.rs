@@ -23,7 +23,6 @@ use std::{
 pub(super) const WM_TAGS_CHANGED: u32 = WM_APP + 72;
 pub(super) enum Event {
     Error(String),
-    Preference(&'static str, bool),
     Lookup(PaneId, u64),
     Category(PaneId, u64, FolderTagColor, Arc<SearchRows>),
     Menu(PaneId, u64, Popup, Instant),
@@ -265,16 +264,9 @@ pub(crate) fn relocate_paths(pairs: Vec<(PathBuf, PathBuf)>) {
     });
 }
 pub(super) fn preference(hwnd: HWND, settings: SettingsStore, key: &'static str, value: bool) {
-    let h = recipient(hwnd);
-    submit(move |_| {
-        let mut snapshot = settings.snapshot();
-        snapshot.set_bool(key, value);
-        if let Err(e) = settings.save_merged(&mut snapshot, &[]) {
-            post(h, Event::Error(e.to_string()));
-        } else {
-            broadcast(|| Event::Preference(key, value));
-        }
-    });
+    if let Err(e) = settings.set(key, value.into()) {
+        post(recipient(hwnd), Event::Error(e.to_string()));
+    }
 }
 pub(crate) fn request_lookup(
     hwnd: HWND,

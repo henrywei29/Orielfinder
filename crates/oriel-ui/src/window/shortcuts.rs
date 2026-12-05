@@ -83,31 +83,6 @@ impl App {
                     "git_toggle",
                     &[("enabled", &value.unwrap_or(true).to_string())],
                 );
-                hub::git_changed();
-            }
-            SettingAction::Toggle("ShelfEnabled", _) => hub::shelf_changed(),
-            SettingAction::Toggle("ShelfSaveEnabled", _) => {
-                hub::shelf_preference_changed(shelf::SAVE)
-            }
-            SettingAction::Toggle("ShowFavoritesTree" | "SidebarShowFavorites", _) => {
-                hub::favorites_changed();
-            }
-            SettingAction::Toggle("showHiddenFiles", _) => {
-                hub::favorites_changed();
-                self.with_pane(|p, ctx| p.apply_hidden(ctx, value == Some(true)));
-            }
-            SettingAction::Toggle("showFileExtensions", _) => {
-                self.with_pane(|p, ctx| p.apply_extensions(ctx, value == Some(true)));
-            }
-            SettingAction::Toggle(
-                "SidebarShowHome"
-                | "SidebarShowLocalDrives"
-                | "SidebarShowCloud"
-                | "SidebarShowNetwork"
-                | "SidebarShowRecycleBin",
-                _,
-            ) => {
-                self.refresh_sidebar_shortcut();
             }
             SettingAction::Density(value) => {
                 if let Some(density) = oriel_core::view_mode::Density::ALL
@@ -125,18 +100,6 @@ impl App {
             Some(false) => format!("{name} {}", strings.pick("已关闭", "off")),
             None => name.to_owned(),
         };
-        let store = self.store.clone();
-        if let Err(err) = std::thread::Builder::new()
-            .name("oriel-shortcut-settings".into())
-            .spawn(move || {
-                let mut settings = store.snapshot();
-                if let Err(err) = store.save_merged(&mut settings, &[]) {
-                    hub::hub_event("shortcut_settings_error", &[("error", &err.to_string())]);
-                }
-            })
-        {
-            error(&self.diag, &format!("shortcut setting save worker: {err}"));
-        }
         self.with_pane(|p, ctx| {
             p.toast(ctx, message, ToastKind::Success, None);
             #[cfg(not(feature = "release"))]

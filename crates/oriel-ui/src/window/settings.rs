@@ -1,0 +1,357 @@
+//! M9.1: WM_APP + 87. Payloads live in hub-owned inboxes, never in raw HWND pointers.
+//! Post failure / unregister drops inboxes. LPARAM is the generation (no heap ownership).
+use super::*;
+use oriel_core::settings::{schema, ChangeRecord};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Mutex, OnceLock},
+    time::Instant,
+};
+
+pub(super) const WM_SETTINGS_CHANGED: u32 = WM_APP + 87;
+type Handler = fn(&mut App, &[String]);
+#[derive(Default)]
+pub(super) struct LiveApply {
+    generation: u64,
+    entries: Vec<(&'static str, Handler)>,
+}
+impl LiveApply {
+    pub(super) fn register(&mut self, key_or_prefix: &'static str, handler: Handler) {
+        self.entries.push((key_or_prefix, handler));
+    }
+    fn handlers(&mut self, keys: &[String]) -> Vec<Handler> {
+        if self.entries.is_empty() {
+            self.register("Sidebar*", sidebar);
+            for key in [
+                "ShowFavoritesTree",
+                "FolderCustomIconsEnabled",
+                "ColorLabelsExpanded",
+                "FolderTagsEnabled",
+            ] {
+                self.register(key, sidebar);
+            }
+            for key in [
+                "ShelfEnabled",
+                "ShelfSaveEnabled",
+                "ShelfAutoCollapse",
+                "AnimationsEnabled",
+            ] {
+                self.register(key, shelf);
+            }
+            self.register("ShowGitIntegration", git);
+            for key in [
+                "PersistentIndexEnabled",
+                "IndexRootsJson",
+                "IndexExcludedPathsJson",
+            ] {
+                self.register(key, index);
+            }
+            self.register("ZipLegacyCodePage", zip);
+            for key in ["showHiddenFiles", "showFileExtensions"] {
+                self.register(key, browsing);
+            }
+        }
+        let mut handlers = Vec::new();
+        for (pattern, handler) in &self.entries {
+            if keys.iter().any(|key| matches_key(pattern, key))
+                && !handlers.iter().any(|h| std::ptr::fn_addr_eq(*h, *handler))
+            {
+                handlers.push(*handler);
+            }
+        }
+        handlers
+    }
+}
+fn matches_key(pattern: &str, key: &str) -> bool {
+    pattern
+        .strip_suffix('*')
+        .map_or(pattern == key, |prefix| key.starts_with(prefix))
+}
+fn sidebar(app: &mut App, _: &[String]) {
+    app.apply_sidebar_preferences();
+}
+fn shelf(app: &mut App, keys: &[String]) {
+    app.apply_shelf_preferences(keys);
+    if keys.iter().any(|key| key == "AnimationsEnabled") {
+        let enabled = app.settings.animations_enabled();
+        app.each_pane(|pane, ctx| {
+            pane.s.views.miller.set_animations_enabled(enabled);
+            ctx.changed(true);
+        });
+    }
+}
+fn git(app: &mut App, _: &[String]) {
+    app.git_changed(false);
+}
+fn index(app: &mut App, _: &[String]) {
+    super::index::restart(app);
+}
+fn zip(app: &mut App, _: &[String]) {
+    oriel_fs::archive::set_code_page(app.settings.zip_legacy_code_page());
+    app.zip_codepage_changed();
+}
+fn browsing(app: &mut App, keys: &[String]) {
+    let hidden = app.settings.get_bool("showHiddenFiles").unwrap_or(false);
+    let extensions = app.settings.get_bool("showFileExtensions").unwrap_or(true);
+    app.each_pane(|p, ctx| {
+        if keys.iter().any(|k| k == "showHiddenFiles") {
+            p.apply_hidden(ctx, hidden);
+        }
+        if keys.iter().any(|k| k == "showFileExtensions") {
+            p.apply_extensions(ctx, extensions);
+        }
+    });
+    app.poll_favorites();
+}
+
+#[derive(Default)]
+struct Pending {
+    keys: Vec<String>,
+    waiting: HashSet<registry::WindowNo>,
+    windows: usize,
+    apply_ms_max: f64,
+}
+#[derive(Default)]
+struct Broadcasts {
+    inboxes: HashMap<registry::WindowNo, Vec<Arc<ChangeRecord>>>,
+    pending: HashMap<u64, Pending>,
+    latest: Option<Arc<ChangeRecord>>,
+    windows: usize,
+}
+fn broadcasts() -> &'static Mutex<Broadcasts> {
+    static STATE: OnceLock<Mutex<Broadcasts>> = OnceLock::new();
+    STATE.get_or_init(Mutex::default)
+}
+pub(super) fn publish(change: ChangeRecord) {
+    hub::with_settings_targets(|targets| fan_out(change, targets));
+}
+fn fan_out(change: ChangeRecord, targets: Vec<(registry::WindowNo, isize)>) {
+    let change = Arc::new(change);
+    let mut state = broadcasts().lock().unwrap_or_else(|e| e.into_inner());
+    if state
+        .latest
+        .as_ref()
+        .is_none_or(|last| last.generation < change.generation)
+    {
+        state.latest = Some(change.clone());
+    }
+    let mut pending = Pending {
+        keys: change.keys.clone(),
+        ..Default::default()
+    };
+    for (no, hwnd) in targets {
+        state.inboxes.entry(no).or_default().push(change.clone());
+        // SAFETY: process-local numeric generation, no pointers; posting to a stale HWND fails.
+        if unsafe {
+            PostMessageW(
+                HWND(hwnd as _),
+                WM_SETTINGS_CHANGED,
+                WPARAM(0),
+                LPARAM(change.generation as isize),
+            )
+        }
+        .is_ok()
+        {
+            pending.waiting.insert(no);
+            pending.windows += 1;
+        } else {
+            state.inboxes.remove(&no);
+        }
+    }
+    state.windows = pending.windows;
+    if pending.windows == 0 {
+        emit(change.generation, &pending);
+    } else {
+        state.pending.insert(change.generation, pending);
+    }
+}
+fn emit(generation: u64, pending: &Pending) {
+    hub::hub_event(
+        "settings_changed",
+        &[
+            ("generation", &generation.to_string()),
+            ("keys", &pending.keys.join(",")),
+            ("windows", &pending.windows.to_string()),
+            ("apply_ms_max", &format!("{:.3}", pending.apply_ms_max)),
+        ],
+    );
+}
+fn acknowledge(no: registry::WindowNo, generation: u64, ms: f64) {
+    let mut state = broadcasts().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pending) = state.pending.get_mut(&generation) {
+        pending.waiting.remove(&no);
+        pending.apply_ms_max = pending.apply_ms_max.max(ms);
+        if pending.waiting.is_empty() {
+            if let Some(pending) = state.pending.remove(&generation) {
+                emit(generation, &pending);
+            }
+        }
+    }
+}
+pub(super) fn forget(no: registry::WindowNo) {
+    let generations = {
+        let mut state = broadcasts().lock().unwrap_or_else(|e| e.into_inner());
+        state.inboxes.remove(&no);
+        state.pending.keys().copied().collect::<Vec<_>>()
+    };
+    for generation in generations {
+        acknowledge(no, generation, 0.);
+    }
+}
+pub(super) fn registered(no: registry::WindowNo, hwnd: HWND) {
+    let mut state = broadcasts().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(change) = state.latest.clone() {
+        state.inboxes.entry(no).or_default().push(change.clone());
+        // SAFETY: owned notification queue; numeric generation, no cross-thread pointer.
+        if unsafe {
+            PostMessageW(
+                hwnd,
+                WM_SETTINGS_CHANGED,
+                WPARAM(0),
+                LPARAM(change.generation as isize),
+            )
+        }
+        .is_err()
+        {
+            state.inboxes.remove(&no);
+        }
+    }
+}
+pub(super) fn receive(hwnd: HWND) {
+    if with_app(|app| {
+        let mut changes = broadcasts()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .inboxes
+            .remove(&app.no)
+            .unwrap_or_default();
+        changes.sort_by_key(|c| c.generation);
+        for change in changes {
+            let start = Instant::now();
+            if !app.closing && change.generation > app.settings_live.generation {
+                let before = app.settings.clone();
+                app.store.apply_change(&mut app.settings, &change);
+                let mut keys = change.keys.clone();
+                for spec in schema::SETTINGS {
+                    if before.get(spec.key) != app.settings.get(spec.key)
+                        && !keys.iter().any(|k| k == spec.key)
+                    {
+                        keys.push(spec.key.into());
+                    }
+                }
+                let handlers = app.settings_live.handlers(&keys);
+                for handler in handlers {
+                    handler(app, &keys);
+                }
+                app.settings_live.generation = change.generation;
+                changed(app, true);
+                record(
+                    &app.diag,
+                    "settings_applied",
+                    &[
+                        ("generation", &change.generation.to_string()),
+                        ("keys", &keys.join(",")),
+                        ("sidebar_home", &app.sidebar_home_visible().to_string()),
+                    ],
+                );
+            }
+            acknowledge(
+                app.no,
+                change.generation,
+                start.elapsed().as_secs_f64() * 1000.,
+            );
+        }
+    })
+    .is_none()
+    {
+        let _ = platform::post(hwnd, WM_SETTINGS_CHANGED);
+    }
+}
+
+#[cfg(not(feature = "release"))]
+impl App {
+    pub(super) fn test_settings(&mut self, step: &str) {
+        if step == "state" {
+            let state = broadcasts().lock().unwrap_or_else(|e| e.into_inner());
+            record(
+                &self.diag,
+                "settings_state",
+                &[
+                    (
+                        "generation",
+                        &state
+                            .latest
+                            .as_ref()
+                            .map_or(0, |c| c.generation)
+                            .to_string(),
+                    ),
+                    (
+                        "keys",
+                        &state
+                            .latest
+                            .as_ref()
+                            .map_or(String::new(), |c| c.keys.join(",")),
+                    ),
+                    ("windows", &state.windows.to_string()),
+                    (
+                        "applied_generation",
+                        &self.settings_live.generation.to_string(),
+                    ),
+                    ("sidebar_home", &self.sidebar_home_visible().to_string()),
+                ],
+            );
+        } else if let Some(key) = step.strip_prefix("get:") {
+            if let Some(spec) = schema::find(key) {
+                let value = self.settings.get(spec.key).unwrap_or_default();
+                record(
+                    &self.diag,
+                    "settings_value",
+                    &[("key", spec.key), ("value", &value.to_string())],
+                );
+            }
+        } else if let Some((key, raw)) = step.strip_prefix("set:").and_then(|s| s.split_once('=')) {
+            let result = oriel_core::json::from_str(raw)
+                .map_err(io::Error::other)
+                .and_then(|v| self.store.set(key, v));
+            if let Err(e) = result {
+                record(
+                    &self.diag,
+                    "settings_hook_error",
+                    &[("error", &e.to_string())],
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn registry_matches_only_requested_keys_and_groups_handlers() {
+        let mut registry = LiveApply::default();
+        assert_eq!(
+            registry
+                .handlers(&[
+                    "SidebarShowHome".into(),
+                    "SidebarShowNetwork".into(),
+                    "ShowFavoritesTree".into()
+                ])
+                .len(),
+            1
+        );
+        assert!(registry.handlers(&["Unrelated".into()]).is_empty());
+        assert_eq!(
+            registry
+                .handlers(&[
+                    "ShelfEnabled".into(),
+                    "AnimationsEnabled".into(),
+                    "ShowGitIntegration".into()
+                ])
+                .len(),
+            2
+        );
+        assert!(!matches_key("Sidebar*", "OtherSidebar"));
+        assert!(!matches_key("ShelfEnabled", "ShelfEnabledExtra"));
+    }
+}

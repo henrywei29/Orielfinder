@@ -3,6 +3,21 @@ use oriel_fs::{Entry, FolderListing, Timings};
 use std::sync::Arc;
 
 #[test]
+fn m91_disabling_existing_miller_animation_clears_entrance_without_resetting_widths() {
+    let mut miller = Miller::default();
+    let path = Path::new(r"D:\fixture");
+    miller.widths.set(path, 333.);
+    miller.entrance = Some((0, Instant::now()));
+    miller.set_animations_enabled(false);
+    assert!(!miller.animations);
+    assert!(miller.entrance.is_none());
+    assert_eq!(miller.widths.get(path), Some(333.));
+    miller.set_animations_enabled(true);
+    assert!(miller.animations);
+    assert!(miller.entrance.is_none());
+}
+
+#[test]
 fn rename_captures_and_places_in_non_deepest_column_and_relocates_chain() {
     for dpi in [96, 144] {
         let mut m = FolderModel::new(&crate::strings::EN);

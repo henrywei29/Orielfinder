@@ -268,6 +268,14 @@ impl<T> Registry<T> {
         open.sort_by_key(|e| std::cmp::Reverse(e.activated));
         open
     }
+
+    pub(super) fn settings_targets(&self) -> Vec<Entry> {
+        self.entries
+            .iter()
+            .filter(|e| e.hwnd != 0 && !e.closed && !e.closing)
+            .cloned()
+            .collect()
+    }
     #[cfg(test)]
     pub fn most_recent(&self) -> Option<Entry> {
         self.targets().into_iter().next()
@@ -546,6 +554,25 @@ mod tool_tests {
         assert_eq!(r.most_recent().unwrap().no, main);
         assert_eq!(r.window_at([50, 50], 0).unwrap().no, main);
         assert!(r.window_at([50, 50], main).is_none());
+    }
+
+    #[test]
+    fn m91_settings_include_tools_and_hidden_windows_but_skip_uncreated_and_closed() {
+        let mut registry = Registry::<()>::default();
+        registry.register(1, 10, 1, true, Kind::Main);
+        registry.register(2, 20, 2, false, Kind::Tool(ToolKind::ActionLog));
+        registry.register(3, 0, 3, false, Kind::Main);
+        registry.set_hidden(1, true);
+        assert_eq!(registry.settings_targets().len(), 2);
+        registry.close(2);
+        assert_eq!(
+            registry
+                .settings_targets()
+                .iter()
+                .map(|e| e.no)
+                .collect::<Vec<_>>(),
+            [1]
+        );
     }
 
     #[test]

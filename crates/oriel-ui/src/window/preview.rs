@@ -465,7 +465,6 @@ fn miller_preview_column(
     Some(last)
 }
 
-#[cfg(not(feature = "release"))]
 impl App {
     pub(super) fn zip_codepage_changed(&mut self) {
         self.each_pane(|p, ctx| {

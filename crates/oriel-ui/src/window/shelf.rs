@@ -25,8 +25,6 @@ pub(crate) const WM_SHELF_CHANGED: u32 = WM_APP + 73;
 const WM_READY: u32 = WM_APP + 74;
 pub(super) const VISIBILITY: usize = 0;
 pub(super) const SAVE: usize = 1;
-#[cfg(not(feature = "release"))]
-const ANIMATIONS: usize = 2;
 pub(super) const AUTO_COLLAPSE: usize = 3;
 const ANIM: usize = 36;
 const POLL: usize = 37;
@@ -270,6 +268,20 @@ impl ShelfState {
     }
 }
 impl App {
+    pub(super) fn apply_shelf_preferences(&mut self, keys: &[String]) {
+        if keys.iter().any(|k| k == KEY_SHELF_ENABLED) {
+            self.shelf_settings(VISIBILITY);
+        }
+        if keys.iter().any(|k| k == KEY_SHELF_SAVE_ENABLED) {
+            self.shelf_settings(SAVE);
+        }
+        if keys.iter().any(|k| k == KEY_SHELF_AUTO_COLLAPSE) {
+            self.shelf_settings(AUTO_COLLAPSE);
+        }
+        if keys.iter().any(|k| k == KEY_ANIMATIONS_ENABLED) {
+            self.shelf_settings(2);
+        }
+    }
     pub(super) fn start_shelf(&mut self) {
         if !self.first_frame || self.shelf.started {
             return;
@@ -403,19 +415,9 @@ impl App {
         }
     }
     pub(super) fn set_shelf_auto_collapse(&mut self, value: bool) {
-        self.settings.set_bool(KEY_SHELF_AUTO_COLLAPSE, value);
-        self.store
-            .edit_shortcut_preference(|s| s.set_bool(KEY_SHELF_AUTO_COLLAPSE, value));
-        hub::shelf_preference_changed(AUTO_COLLAPSE);
-        let store = self.store.clone();
-        let _ = std::thread::Builder::new()
-            .name("oriel-shelf-save".into())
-            .spawn(move || {
-                if let Err(e) = store.save_merged(&mut store.snapshot(), session::WINDOW_PREFS_SKIP)
-                {
-                    hub::hub_event("shelf_save_error", &[("error", &e.to_string())]);
-                }
-            });
+        if let Err(e) = self.store.set(KEY_SHELF_AUTO_COLLAPSE, value.into()) {
+            error(&self.diag, &e.to_string());
+        }
     }
     fn shelf_settings(&mut self, preference: usize) {
         if !self.shelf.started {

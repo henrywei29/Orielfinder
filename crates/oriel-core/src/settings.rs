@@ -1,4 +1,8 @@
 //! Versioned JSON, unknown-key preservation, atomic Windows replacement and DIP placement.
+mod changes;
+mod recovery;
+pub mod schema;
+pub use changes::ChangeRecord;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
@@ -340,6 +344,7 @@ impl MillerWidths {
 #[derive(Clone)]
 pub struct Settings {
     values: Map<String, Value>,
+    applied_generation: u64,
     save_allowed: bool,
     /// The values this snapshot started from (load / last merge): a merge
     /// writes only the keys that differ from it (M5.3, several windows).
@@ -349,6 +354,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             values: Map::new(),
+            applied_generation: 0,
             save_allowed: true,
             base: Map::new(),
         }
@@ -362,6 +368,8 @@ impl Default for Settings {
 #[derive(Clone)]
 pub struct SettingsStore {
     inner: Arc<Mutex<Settings>>,
+    io_lock: Arc<Mutex<()>>,
+    changes: Arc<Mutex<changes::Changes>>,
     recent: Arc<Mutex<RecentFolders>>,
     named_workspaces: Arc<crate::named_workspaces::NamedWorkspaceStore>,
     path: PathBuf,
@@ -522,11 +530,8 @@ impl SettingsStore {
     }
     pub fn set_zip_legacy_code_page(&self, cp: u32) -> io::Result<u32> {
         let cp = oriel_archive::normalize_zip_code_page(cp.into());
-        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut next = shared.clone();
-        next.set_json(KEY_ZIP_LEGACY_CODE_PAGE, cp.into());
-        next.save(&self.path)?;
-        *shared = next;
+        self.set(KEY_ZIP_LEGACY_CODE_PAGE, cp.into())?;
+        self.flush_current()?;
         Ok(cp)
     }
     pub fn new(settings: &Settings, path: PathBuf) -> Self {
@@ -534,6 +539,8 @@ impl SettingsStore {
         shared.base = shared.values.clone();
         Self {
             inner: Arc::new(Mutex::new(shared)),
+            io_lock: Arc::default(),
+            changes: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFolders::load(
                 settings.json(RECENT_FOLDERS),
             ))),
@@ -631,18 +638,14 @@ impl SettingsStore {
 
     /// Worker-only. Serialize writes with other windows' settings merges.
     pub fn save_favorites_order(&self, paths: &[PathBuf]) -> io::Result<()> {
-        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !shared.can_save() {
+        if !self.snapshot().can_save() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "settings save disabled after failed load",
             ));
         }
-        let mut next = shared.clone();
-        next.set_string("FavoritesOrderJson", &serde_json::to_string(paths)?);
-        next.save(&self.path)?;
-        *shared = next;
-        Ok(())
+        self.set("FavoritesOrderJson", serde_json::to_string(paths)?.into())?;
+        self.flush_current()
     }
 
     pub fn key_bindings_json(&self) -> Option<String> {
@@ -656,23 +659,19 @@ impl SettingsStore {
     /// Publish a shortcut preference against the process-wide settings atomically.
     /// The caller schedules persistence off the UI thread.
     pub fn edit_shortcut_preference<R>(&self, edit: impl FnOnce(&mut Settings) -> R) -> R {
-        edit(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()))
+        self.edit_globals(edit).0
     }
 
     /// Persist just the shortcut overrides. The store changes only on a successful write.
     pub fn save_key_bindings_json(&self, json: &str) -> io::Result<()> {
-        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !shared.can_save() {
+        if !self.snapshot().can_save() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "settings save disabled after failed load",
             ));
         }
-        let mut snapshot = shared.clone();
-        snapshot.set_string(KEY_BINDINGS_JSON, json);
-        snapshot.save(&self.path)?;
-        *shared = snapshot;
-        Ok(())
+        self.set(KEY_BINDINGS_JSON, json.into())?;
+        self.flush_current()
     }
     pub fn path(&self) -> &Path {
         &self.path
@@ -688,11 +687,9 @@ impl SettingsStore {
         if entries.len() > 256 {
             entries.drain(..entries.len() - 256);
         }
-        let mut next = shared.clone();
-        next.set_string(SEARCH_PICKS_JSON, &serde_json::to_string(&entries)?);
-        next.save(&self.path)?;
-        *shared = next;
-        Ok(())
+        shared.set_string(SEARCH_PICKS_JSON, &serde_json::to_string(&entries)?);
+        drop(shared);
+        self.flush_current()
     }
 
     /// Reads the current MRU command IDs from the shared in-memory store (zero disk I/O).
@@ -719,14 +716,7 @@ impl SettingsStore {
 
     /// Worker-only persistence for `RecentCommandIds`; saves the latest shared state atomically.
     pub fn save_recent_command_ids(&self) -> io::Result<()> {
-        let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !shared.can_save() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "settings save disabled after failed load",
-            ));
-        }
-        shared.save(&self.path)
+        self.flush_current()
     }
     /// Refresh selected values and their merge base before capturing new
     /// values for keys whose ownership can change between windows.
@@ -757,14 +747,15 @@ impl SettingsStore {
     }
 
     pub fn flush_current(&self) -> io::Result<()> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .save(&self.path)
+        let _disk = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut snapshot = self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        snapshot.save(&self.path)
     }
 
     /// Final local flush. All clones stop writing before the instance token is released.
     pub fn close(&self) -> io::Result<()> {
+        self.close_writer();
+        let _disk = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let result = if shared.can_save() {
             shared.save(&self.path)
@@ -779,21 +770,26 @@ impl SettingsStore {
 
     fn merge_window(&self, window: &mut Settings, skip: &[&str], write: bool) -> io::Result<()> {
         let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !window.save_allowed || !shared.save_allowed {
+        if write && (!window.save_allowed || !shared.save_allowed) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "settings save disabled after failed load",
             ));
         }
+        let before = shared.clone();
         merge_changes(&mut shared.values, &window.base, &window.values, skip);
+        for spec in schema::SETTINGS {
+            if shared.values.get(spec.key) != before.values.get(spec.key) {
+                if let Some(value) = shared.values.get(spec.key).cloned() {
+                    shared.values.insert(spec.key.into(), spec.normalize(value));
+                }
+            }
+        }
         {
             let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
             if recent.generation != 0 || shared.json(RECENT_FOLDERS).is_some() {
                 shared.set_json(RECENT_FOLDERS, serde_json::json!(recent.entries));
             }
-        }
-        if write {
-            shared.save(&self.path)?;
         }
         // Re-base: keys this window skipped keep their local value.
         let mut next = shared.values.clone();
@@ -805,6 +801,12 @@ impl SettingsStore {
         }
         window.base = shared.values.clone();
         window.values = next;
+        let after = shared.clone();
+        drop(shared);
+        self.publish_changes(&before, &after);
+        if write {
+            self.flush_current()?;
+        }
         Ok(())
     }
 }
@@ -892,24 +894,13 @@ impl Settings {
                 Self {
                     base: values.clone(),
                     values,
+                    applied_generation: 0,
                     save_allowed: true,
                 },
                 None,
             ));
         }
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_nanos();
-        let backup = path.with_file_name(format!("settings.json.corrupt-{stamp}"));
-        fs::rename(path, &backup)?;
-        Ok((
-            Self::default(),
-            Some(format!(
-                "corrupt settings preserved at {}",
-                backup.display()
-            )),
-        ))
+        recovery::recover(path, &bytes)
     }
     pub fn placement(&self) -> Option<Placement> {
         self.placement_at("placement")

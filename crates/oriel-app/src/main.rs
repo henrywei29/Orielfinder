@@ -30,6 +30,9 @@ fn run() -> io::Result<ExitCode> {
     let clock = ProcessClock::new()?;
     let main_entered = clock.elapsed();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(code) = window::run_crash_dump_helper(&args) {
+        return Ok(ExitCode::from(code));
+    }
     // 01 §参数: the raw command line (quotes without escapes, `"C:\"` intact).
     let parsed = Cli::parse_command_line(
         &window::instance::command_line(),

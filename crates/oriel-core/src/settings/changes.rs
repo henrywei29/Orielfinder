@@ -1,0 +1,241 @@
+//! In-memory publication never holds the disk-write lock. The lazy writer is abandoned at exit.
+use super::*;
+
+#[derive(Clone)]
+pub struct ChangeRecord {
+    pub generation: u64,
+    pub keys: Vec<String>,
+    snapshot: Settings,
+}
+type Listener = Arc<dyn Fn(ChangeRecord) + Send + Sync>;
+type ErrorListener = Arc<dyn Fn(String) + Send + Sync>;
+#[derive(Default)]
+pub(super) struct Changes {
+    generation: u64,
+    listener: Option<Listener>,
+    error_listener: Option<ErrorListener>,
+    writer: Option<mpsc::Sender<()>>,
+    warned: bool,
+    closed: bool,
+}
+
+impl Settings {
+    /// Normalized, typed schema access, including defaults and legacy import aliases.
+    pub fn get(&self, key: &str) -> Option<Value> {
+        let spec = schema::find(key)?;
+        let value = self
+            .json(spec.key)
+            .or_else(|| spec.legacy_keys.iter().find_map(|key| self.json(key)));
+        Some(
+            value
+                .cloned()
+                .map(|v| spec.normalize(v))
+                .unwrap_or_else(|| spec.default_value()),
+        )
+    }
+    pub fn get_bool(&self, key: &str) -> Option<bool> {
+        self.get(key)?.as_bool()
+    }
+    pub fn get_i64(&self, key: &str) -> Option<i64> {
+        self.get(key)?.as_i64()
+    }
+    pub fn get_f64(&self, key: &str) -> Option<f64> {
+        self.get(key)?.as_f64()
+    }
+    pub fn get_string(&self, key: &str) -> Option<String> {
+        self.get(key)?.as_str().map(str::to_owned)
+    }
+}
+
+impl SettingsStore {
+    pub fn on_change(&self, listener: impl Fn(ChangeRecord) + Send + Sync + 'static) {
+        self.changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .listener = Some(Arc::new(listener));
+    }
+    pub fn on_save_error(&self, listener: impl Fn(String) + Send + Sync + 'static) {
+        self.changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .error_listener = Some(Arc::new(listener));
+    }
+    /// One preference write path: normalize, publish in memory, notify, enqueue persistence.
+    /// Unknown fields remain intact; only registered global keys can be edited here.
+    pub fn set(&self, key: &str, value: Value) -> io::Result<Option<ChangeRecord>> {
+        let spec = schema::find(key)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown global setting"))?;
+        let next = spec.normalize(value);
+        if self
+            .changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closed
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "settings store closed",
+            ));
+        }
+        let (_, change) = self.edit_globals(|shared| {
+            if shared.get(spec.key).as_ref() != Some(&next)
+                || shared.json(spec.key).is_some_and(|v| *v != next)
+            {
+                shared.set_json(spec.key, next);
+            }
+        });
+        Ok(change)
+    }
+    pub(super) fn edit_globals<R>(
+        &self,
+        edit: impl FnOnce(&mut Settings) -> R,
+    ) -> (R, Option<ChangeRecord>) {
+        let (result, change, listener) = {
+            let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let before = shared.clone();
+            let result = edit(&mut shared);
+            for spec in schema::SETTINGS {
+                if before.values.get(spec.key) != shared.values.get(spec.key) {
+                    if let Some(value) = shared.values.get(spec.key).cloned() {
+                        shared.values.insert(spec.key.into(), spec.normalize(value));
+                    }
+                }
+            }
+            let keys: Vec<_> = schema::SETTINGS
+                .iter()
+                .filter(|s| before.values.get(s.key) != shared.values.get(s.key))
+                .map(|s| s.key.to_owned())
+                .collect();
+            if keys.is_empty() {
+                return (result, None);
+            }
+            let mut state = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+            state.generation += 1;
+            (
+                result,
+                ChangeRecord {
+                    generation: state.generation,
+                    keys,
+                    snapshot: shared.clone(),
+                },
+                state.listener.clone(),
+            )
+        };
+        if let Some(listener) = listener {
+            listener(change.clone());
+        }
+        self.enqueue_save();
+        (result, Some(change))
+    }
+    /// The complete global snapshot makes out-of-order cross-thread notifications safe.
+    /// Session and per-pane values and their merge bases are not replaced.
+    pub fn apply_change(&self, window: &mut Settings, change: &ChangeRecord) {
+        if change.generation <= window.applied_generation {
+            return;
+        }
+        for spec in schema::SETTINGS {
+            // Existing menus can still hold edits until the next window merge.
+            // An unrelated broadcast must not erase those values or their base.
+            if !change.keys.iter().any(|key| key == spec.key)
+                && window.values.get(spec.key) != window.base.get(spec.key)
+            {
+                continue;
+            }
+            match change.snapshot.values.get(spec.key) {
+                Some(value) => {
+                    window.values.insert(spec.key.into(), value.clone());
+                    window.base.insert(spec.key.into(), value.clone());
+                }
+                None => {
+                    window.values.remove(spec.key);
+                    window.base.remove(spec.key);
+                }
+            }
+        }
+        window.applied_generation = change.generation;
+    }
+    pub(super) fn publish_changes(&self, before: &Settings, after: &Settings) {
+        let keys: Vec<_> = schema::SETTINGS
+            .iter()
+            .filter(|s| before.values.get(s.key) != after.values.get(s.key))
+            .map(|s| s.key.to_owned())
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let (record, listener) = {
+            let shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+            state.generation += 1;
+            (
+                ChangeRecord {
+                    generation: state.generation,
+                    keys,
+                    snapshot: shared.clone(),
+                },
+                state.listener.clone(),
+            )
+        };
+        if let Some(listener) = listener {
+            listener(record);
+        }
+        self.enqueue_save();
+    }
+    fn enqueue_save(&self) {
+        let result = {
+            let mut state = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+            if state.closed {
+                return;
+            }
+            if let Some(writer) = &state.writer {
+                writer.send(()).map_err(io::Error::other)
+            } else {
+                let (tx, rx) = mpsc::channel();
+                let store = self.clone();
+                match std::thread::Builder::new()
+                    .name("oriel-settings-save".into())
+                    .spawn(move || {
+                        while rx.recv().is_ok() {
+                            while rx.try_recv().is_ok() {}
+                            if let Err(e) = store.flush_current() {
+                                store.write_failed(e);
+                            }
+                        }
+                    }) {
+                    Ok(_) => {
+                        let result = tx.send(()).map_err(io::Error::other);
+                        state.writer = Some(tx);
+                        result
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+        };
+        if let Err(e) = result {
+            self.write_failed(e);
+        }
+    }
+    fn write_failed(&self, error: io::Error) {
+        // The session keeps accepting in-memory edits after a persistence failure.
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .save_allowed = false;
+        let listener = {
+            let mut state = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+            if state.warned || state.closed {
+                return;
+            }
+            state.warned = true;
+            state.error_listener.clone()
+        };
+        if let Some(listener) = listener {
+            listener(error.to_string());
+        }
+    }
+    pub(super) fn close_writer(&self) {
+        let mut state = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        state.closed = true;
+        state.writer.take();
+    }
+}
