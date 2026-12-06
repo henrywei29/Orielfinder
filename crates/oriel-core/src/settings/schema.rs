@@ -41,6 +41,7 @@ pub enum DefaultValue {
 #[derive(Clone, Copy)]
 pub enum Normalizer {
     Typed,
+    Language,
     Density,
     Scale,
     ProductIcon,
@@ -71,6 +72,22 @@ impl SettingSpec {
     pub fn normalize(&self, value: Value) -> Value {
         let default = || self.default_value();
         match self.normalizer {
+            Normalizer::Language => {
+                return match value.as_str() {
+                    Some("zh") => value,
+                    Some("pt") => "pt-BR".into(),
+                    Some(code)
+                        if code == "system"
+                            || crate::language::Lang::ALL
+                                .iter()
+                                .any(|lang| lang.code() == code) =>
+                    {
+                        value
+                    }
+                    Some(_) => "en".into(),
+                    None => default(),
+                };
+            }
             Normalizer::Density => {
                 return value
                     .as_str()
@@ -290,10 +307,17 @@ macro_rules! j {
 
 /// Spec 11 A/B/C, existing v2 spelling retained; future M9 preferences are data only.
 pub static SETTINGS: &[SettingSpec] = &[
-    t!(
+    s!(
         "Language",
-        "system",
-        ["system", "en", "ko", "ja", "zh-Hans", "zh-Hant", "de", "es", "fr", "pt-BR", "pl"],
+        [],
+        Kind::Str {
+            allowed: &[
+                "system", "en", "ko", "ja", "zh-Hans", "zh-Hant", "de", "es", "fr", "pt-BR", "pl",
+                "zh", "pt"
+            ]
+        },
+        Str("system"),
+        Language,
         Instant,
         true
     ),

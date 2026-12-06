@@ -3,7 +3,7 @@ use super::{
     PaneId,
 };
 use crate::strings::Strings;
-#[cfg(not(feature = "release"))]
+use oriel_core::catalogue::Key as TextKey;
 use oriel_preview::archive::Archive;
 use oriel_preview::{
     archive::{read_zip, ZipError, ENTRY_LIMIT},
@@ -63,6 +63,53 @@ pub(crate) enum Payload {
 }
 
 impl Payload {
+    /// Rebuild app-owned text from retained facts, without any file/decoder/Office I/O.
+    pub(super) fn relocalize(&mut self, strings: &Strings, quick_look: bool) {
+        match self {
+            Self::Archive(archive) => {
+                let text = if let Some(listing) = &archive.listing {
+                    let mut text = strings.preview_archive(listing, archive.file_size);
+                    let remaining =
+                        (listing.files + listing.folders).saturating_sub(listing.rows.len());
+                    if quick_look && remaining > 0 {
+                        text.push('\n');
+                        text.push_str(&strings.quick_look_more_items(remaining));
+                    }
+                    text
+                } else {
+                    format!(
+                        "{}\n{}",
+                        strings.t(archive.error.unwrap_or(TextKey::Preview_ArchiveError)),
+                        strings.preview_archive_sizes(archive.file_size, None)
+                    )
+                };
+                archive.document = Document {
+                    icons: archive.listing.is_some(),
+                    ..Document::from_text(&text, false)
+                };
+            }
+            Self::Text(text) if text.truncated => {
+                let mut value =
+                    String::from_utf16_lossy(&text.document.units[..text.content_units]);
+                value.push_str("\n\n");
+                value.push_str(strings.preview_truncated());
+                text.document = Arc::new(Document::from_text(&value, true));
+                let spans = std::mem::take(&mut text.spans);
+                text.set_spans(spans);
+            }
+            Self::Hex(hex) => {
+                let mut value = hex.lines.join("\n");
+                if hex.lines.is_empty() {
+                    value.push_str(strings.preview_hex_empty());
+                } else if hex.file_size > HEX_LIMIT as u64 {
+                    value.push_str("\n\n");
+                    value.push_str(&strings.preview_hex_showing(HEX_LIMIT, hex.file_size));
+                }
+                hex.document = Document::from_text(&value, false);
+            }
+            _ => {}
+        }
+    }
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Neutral => "neutral",
@@ -149,24 +196,34 @@ pub(crate) struct TextPayload {
     #[cfg(not(feature = "release"))]
     pub encoding: oriel_preview::encoding::Encoding,
     pub chars: usize,
-    #[cfg(not(feature = "release"))]
     pub truncated: bool,
+    content_units: usize,
     pub language: Option<Language>,
     pub spans: Vec<ColorSpan>,
+}
+impl TextPayload {
+    pub(super) fn set_spans(&mut self, spans: Vec<ColorSpan>) {
+        self.spans = spans
+            .into_iter()
+            .filter_map(|mut span| {
+                span.range.end = span.range.end.min(self.content_units);
+                (span.range.start < span.range.end).then_some(span)
+            })
+            .collect();
+    }
 }
 
 pub(crate) struct HexPayload {
     pub document: Document,
-    #[cfg(not(feature = "release"))]
     pub lines: Vec<String>,
+    file_size: u64,
 }
 
 pub(crate) struct ArchivePayload {
     pub document: Document,
-    #[cfg(not(feature = "release"))]
     pub listing: Option<Archive>,
-    #[cfg(not(feature = "release"))]
     pub file_size: u64,
+    error: Option<TextKey>,
 }
 
 /// Owned premultiplied BGRA pixels; the UI thread only creates the D2D bitmap.
@@ -485,7 +542,7 @@ pub(super) fn load(
         return archive_error(
             strings,
             stat_size.unwrap_or(0),
-            strings.preview_archive_cannot_read(),
+            TextKey::Preview_CannotReadArchive,
         );
     }
     let mut reader = match open_file(path, 1 | 2 | 4) {
@@ -494,7 +551,7 @@ pub(super) fn load(
             return archive_error(
                 strings,
                 stat_size.unwrap_or(0),
-                strings.preview_archive_io_error(),
+                TextKey::Preview_ErrorReadingArchive,
             )
         }
         Err(_) if kind == PreviewType::Font => return Payload::Neutral,
@@ -524,8 +581,8 @@ pub(super) fn load(
             }
             Payload::Hex(HexPayload {
                 document: Document::from_text(&text, false),
-                #[cfg(not(feature = "release"))]
                 lines,
+                file_size: size,
             })
         }
         PreviewType::Archive => match read_zip(
@@ -548,17 +605,18 @@ pub(super) fn load(
                         icons: true,
                         ..Document::from_text(&text, false)
                     },
-                    #[cfg(not(feature = "release"))]
                     listing: Some(listing),
-                    #[cfg(not(feature = "release"))]
                     file_size: size,
+                    error: None,
                 })
             }
-            Err(ZipError::Io) => archive_error(strings, size, strings.preview_archive_io_error()),
-            Err(ZipError::Encrypted) => {
-                archive_error(strings, size, strings.preview_archive_encrypted())
-            }
-            Err(_) => archive_error(strings, size, strings.preview_archive_error()),
+            Err(ZipError::Io) => archive_error(strings, size, TextKey::Preview_ErrorReadingArchive),
+            Err(ZipError::Encrypted) => archive_error(
+                strings,
+                size,
+                TextKey::Ui_preview_preview_archive_encrypted_1,
+            ),
+            Err(_) => archive_error(strings, size, TextKey::Preview_ArchiveError),
         },
         PreviewType::Font if size <= super::hash::LIMIT => {
             let mut bytes = Vec::with_capacity(size as usize);
@@ -635,17 +693,17 @@ pub(super) fn load_hires(shell: Option<&mut PreviewShell>, path: &Path) -> Optio
         .map(|image| ImageBitmap::from_preview(&image))
 }
 
-pub(super) fn archive_error(strings: &Strings, file_size: u64, message: &str) -> Payload {
+pub(super) fn archive_error(strings: &Strings, file_size: u64, message: TextKey) -> Payload {
     let text = format!(
-        "{message}\n{}",
+        "{}\n{}",
+        strings.t(message),
         strings.preview_archive_sizes(file_size, None)
     );
     Payload::Archive(ArchivePayload {
         document: Document::from_text(&text, false),
-        #[cfg(not(feature = "release"))]
         listing: None,
-        #[cfg(not(feature = "release"))]
         file_size,
+        error: Some(message),
     })
 }
 
@@ -698,6 +756,7 @@ fn load_text(
             _ => {}
         }
     }
+    let content_units = text.encode_utf16().count();
     if truncated {
         text.push_str("\n\n");
         text.push_str(strings.preview_truncated());
@@ -708,9 +767,81 @@ fn load_text(
         #[cfg(not(feature = "release"))]
         encoding,
         chars,
-        #[cfg(not(feature = "release"))]
         truncated,
+        content_units,
         language: Language::from_extension(ext),
         spans: Vec::new(),
     }))
+}
+
+#[cfg(test)]
+mod localisation_tests {
+    use super::*;
+    use crate::strings::{EN, ZH};
+    fn text(payload: &Payload) -> String {
+        String::from_utf16_lossy(&payload.document().unwrap().units)
+    }
+    #[test]
+    fn archive_summary_and_hex_notices_retext_from_retained_facts() {
+        let listing = Archive {
+            files: 2,
+            folders: 1,
+            compressed: 7,
+            original: 24,
+            rows: vec![],
+        };
+        let mut archive = Payload::Archive(ArchivePayload {
+            document: Document::from_text(&ZH.preview_archive(&listing, 42), false),
+            listing: Some(listing),
+            file_size: 42,
+            error: None,
+        });
+        archive.relocalize(&EN, true);
+        assert!(text(&archive).ends_with(&EN.quick_look_more_items(3)));
+        assert!(text(&archive).contains("files"));
+        for lines in [vec![], vec!["0000  FF  {0}".into()]] {
+            let mut hex = Payload::Hex(HexPayload {
+                document: Document::from_text("", false),
+                lines,
+                file_size: HEX_LIMIT as u64 + 1,
+            });
+            hex.relocalize(&ZH, false);
+            let before = text(&hex);
+            hex.relocalize(&EN, false);
+            let after = text(&hex);
+            assert_ne!(before, after);
+            assert!(after == EN.preview_hex_empty() || after.starts_with("0000  FF  {0}"));
+        }
+    }
+    #[test]
+    fn loaded_archive_error_can_change_language_without_reading_the_file_again() {
+        let mut payload = archive_error(&ZH, 1024, TextKey::Ui_preview_preview_archive_encrypted_1);
+        assert!(text(&payload).contains(ZH.t(TextKey::Ui_preview_preview_archive_encrypted_1)));
+        payload.relocalize(&EN, false);
+        assert!(text(&payload).contains(EN.t(TextKey::Ui_preview_preview_archive_encrypted_1)));
+        assert!(!text(&payload).contains(ZH.t(TextKey::Ui_preview_preview_archive_encrypted_1)));
+    }
+    #[test]
+    fn text_truncation_notice_changes_language_and_preserves_user_text() {
+        let content = "📁 {0} text\n".repeat(TEXT_LIMIT / 10 + 20);
+        let mut payload = load_text(
+            content.as_bytes(),
+            content.len() as u64,
+            "txt",
+            &ZH,
+            false,
+            PreviewType::Text,
+        )
+        .unwrap();
+        let before = text(&payload);
+        assert!(before.ends_with(ZH.preview_truncated()));
+        payload.relocalize(&EN, false);
+        let after = text(&payload);
+        assert_eq!(
+            before.chars().take(100).collect::<String>(),
+            after.chars().take(100).collect::<String>()
+        );
+        assert!(after.ends_with(EN.preview_truncated()));
+        assert!(!after.ends_with(ZH.preview_truncated()));
+    }
 }

@@ -1,6 +1,7 @@
 //! All archive filesystem and codec work runs inside an M4 worker.
 use super::*;
 use oriel_archive::{extract_buffered, ZipWriter};
+use oriel_core::catalogue::{current, format_current, Key};
 use std::{
     io::{self, Write},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
@@ -68,7 +69,7 @@ fn extract_target(source: &Path, parent: Option<&Path>) -> io::Result<PathBuf> {
     let suffix = oriel_archive::ARCHIVE_EXTENSIONS
         .iter()
         .find(|ext| lower.ends_with(**ext))
-        .ok_or_else(|| io::Error::other("不支持此压缩格式"))?;
+        .ok_or_else(|| io::Error::other(current(Key::Op_ArchiveUnsupported)))?;
     let base = &name[..name.len() - suffix.len()];
     available(
         parent
@@ -117,7 +118,7 @@ pub(super) fn remove_created(path: &Path, stamp: Option<&Stamp>) -> io::Result<(
     let m = ordinary(path)?;
     let Some(stamp) = stamp else {
         if !m.is_dir() {
-            return Err(io::Error::other("文件类型已更改"));
+            return Err(io::Error::other(current(Key::Text_archive_1)));
         }
         return match fs::remove_dir(path) {
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
@@ -125,7 +126,7 @@ pub(super) fn remove_created(path: &Path, stamp: Option<&Stamp>) -> io::Result<(
         };
     };
     if m.is_dir() != stamp.is_dir || m.len() != stamp.size || m.modified()? != stamp.modified {
-        return Err(io::Error::other("文件已修改"));
+        return Err(io::Error::other(current(Key::Text_archive_2)));
     }
     fs::remove_file(path)
 }
@@ -133,13 +134,14 @@ fn check(control: &Control) -> io::Result<()> {
     if control.checkpoint() {
         Ok(())
     } else {
-        Err(io::Error::other("操作已取消"))
+        Err(io::Error::other(current(Key::OperationCancelled)))
     }
 }
 impl Work<'_> {
     pub(super) fn compress(&mut self, sources: &[PathBuf], plan: &Plan) {
         let Some(first) = sources.first() else {
-            self.errors.push(OpError::new(87, "", "没有选择文件"));
+            self.errors
+                .push(OpError::new(87, "", current(Key::Text_archive_3)));
             return;
         };
         let (output, file) = match reserve(|| compress_target(first), |p| fs::File::create_new(p)) {
@@ -210,7 +212,8 @@ impl Work<'_> {
                     },
                 ));
             } else if self.errors.is_empty() {
-                self.errors.push(OpError::new(2, first, "没有可压缩的项目"));
+                self.errors
+                    .push(OpError::new(2, first, current(Key::Text_archive_4)));
             }
             if let Err(e) = fs::remove_file(&output) {
                 self.errors.push(OpError::io(e, &output));
@@ -227,7 +230,12 @@ impl Work<'_> {
             let control = self.control;
             let entries =
                 oriel_fs::archive::extraction_entries(&mut file, page, || !control.checkpoint())
-                    .map_err(|e| io::Error::other(format!("压缩包读取失败 ({e:?})")))?;
+                    .map_err(|e| {
+                        io::Error::other(format_current(
+                            Key::Text_archive_5,
+                            &[&(format_args!("{:?}", e))],
+                        ))
+                    })?;
             let (dest, ()) = reserve(|| extract_target(source, parent), |p| fs::create_dir(p))?;
             let mut created = vec![(PathBuf::new(), None)];
             let mut successes = 0;
@@ -251,11 +259,11 @@ impl Work<'_> {
                 self.current = path.clone();
                 let result = (|| {
                     if !member.has_safe_path() || !path.starts_with(&dest) {
-                        return Err(io::Error::other("压缩包中包含不安全的文件路径"));
+                        return Err(io::Error::other(current(Key::Op_ArchiveUnsafePath)));
                     }
                     if entry.directory {
                         if entry.size != 0 {
-                            return Err(io::Error::other("无效的目录条目"));
+                            return Err(io::Error::other(current(Key::Text_archive_6)));
                         }
                         extract_buffered(
                             &mut file,
@@ -266,7 +274,12 @@ impl Work<'_> {
                             &mut input,
                             &mut output,
                         )
-                        .map_err(|e| io::Error::other(format!("解压失败 ({e:?})")))?;
+                        .map_err(|e| {
+                            io::Error::other(format_current(
+                                Key::Text_archive_7,
+                                &[&(format_args!("{:?}", e))],
+                            ))
+                        })?;
                     }
                     let parent = if entry.directory {
                         path.as_path()
@@ -289,7 +302,12 @@ impl Work<'_> {
                             &mut input,
                             &mut output,
                         )
-                        .map_err(|e| io::Error::other(format!("解压失败 ({e:?})")))
+                        .map_err(|e| {
+                            io::Error::other(format_current(
+                                Key::Text_archive_7,
+                                &[&(format_args!("{:?}", e))],
+                            ))
+                        })
                         .and_then(|()| out.flush());
                         drop(out);
                         if let Err(e) = result {
@@ -314,7 +332,7 @@ impl Work<'_> {
             if successes == 0 || control.cancelled() {
                 self.cleanup(&dest, &created);
                 if successes == 0 && self.errors.is_empty() {
-                    return Err(io::Error::other("没有可解压的项目"));
+                    return Err(io::Error::other(current(Key::Text_archive_8)));
                 }
             } else {
                 self.extracted(&dest, created);

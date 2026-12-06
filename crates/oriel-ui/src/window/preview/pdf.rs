@@ -508,7 +508,7 @@ impl Reader {
             if self
                 .thumb_title
                 .as_ref()
-                .is_none_or(|label| label.rect != above)
+                .is_none_or(|label| label.rect != above || label.text != strings.pdf_pages())
             {
                 self.thumb_title = Some(Label::new(engine, strings.pdf_pages().into(), above, 12.));
             }

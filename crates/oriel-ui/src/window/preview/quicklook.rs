@@ -128,6 +128,8 @@ pub(in crate::window) struct Window {
     diag: SharedDiagnostics,
     text: TextEngine,
     strings: &'static Strings,
+    language: Arc<language::Snapshot>,
+    lang_painted_generation: u64,
     theme: paint::Palette,
     logo: Arc<[u8]>,
     worker: Worker,
@@ -174,6 +176,21 @@ pub(in crate::window) struct Window {
 }
 
 impl App {
+    pub(in crate::window) fn relocalize_quick_look(&mut self) {
+        if let Some(window) = &mut self.win.quick_look {
+            if window.language.generation == self.language.generation {
+                return;
+            }
+            window.language = self.language.clone();
+            window.strings = browse::strings();
+            window.chrome = None;
+            window.tip = None;
+            window.state.relocalize(window.strings);
+            window.document.relocalize();
+            window.ink.relocalize();
+            invalidate(window.hwnd);
+        }
+    }
     pub(in crate::window) fn quick_look_key(
         &mut self,
         hwnd: HWND,
@@ -355,6 +372,36 @@ impl App {
         }
         self.sync_quick_look();
         changed(self, true);
+    }
+}
+
+pub(in crate::window) fn sync_language_title() {
+    if let Some((hwnd, title)) = with_app(|app| {
+        app.win
+            .quick_look
+            .as_ref()
+            .map(|window| (window.hwnd, window.title()))
+    })
+    .flatten()
+    {
+        // SAFETY: own live Quick Look HWND, with the App borrow released.
+        let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(title)) };
+    }
+}
+
+pub(in crate::window) fn settings_changed(hwnd: HWND) {
+    match with_app(|app| {
+        app.win
+            .quick_look
+            .as_ref()
+            .filter(|window| window.hwnd == hwnd)
+            .map(|window| window.no)
+    }) {
+        Some(Some(no)) => crate::window::settings::receive_owned(hwnd, no),
+        None => {
+            let _ = platform::post(hwnd, crate::window::settings::WM_SETTINGS_CHANGED);
+        }
+        Some(None) => {}
     }
 }
 
@@ -723,6 +770,7 @@ impl Window {
             }
             match message.update {
                 Update::Loaded(mut result) => {
+                    result.relocalize(self.strings);
                     self.state.take_pdf(&mut result);
                     if !matches!(self.state.office, Some(office::Status::Failed(..))) {
                         self.state.office = None;

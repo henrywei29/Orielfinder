@@ -272,6 +272,11 @@ pub(crate) struct LogPage {
 }
 
 impl LogPage {
+    pub(crate) fn relocalize(&mut self) {
+        self.texts = None;
+        self.row_texts.iter_mut().for_each(|text| *text = None);
+        self.detail_texts.iter_mut().for_each(|text| *text = None);
+    }
     pub fn show(&mut self, today: i32) {
         *self = Self {
             open: true,

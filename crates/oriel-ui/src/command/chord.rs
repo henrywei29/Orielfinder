@@ -1,3 +1,4 @@
+use oriel_core::catalogue::{format_current, Key};
 use std::{fmt, str::FromStr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -97,7 +98,8 @@ impl FromStr for KeyChord {
             ctrl: false,
             alt: false,
             shift: false,
-            vk: parse_key(key.trim()).ok_or_else(|| format!("Invalid key: {key}"))?,
+            vk: parse_key(key.trim())
+                .ok_or_else(|| format_current(Key::Text_chord_1, &[&(key)]))?,
         };
         if s.contains('+') {
             for part in modifiers.split('+') {
@@ -105,10 +107,10 @@ impl FromStr for KeyChord {
                     "ctrl" | "control" => &mut chord.ctrl,
                     "shift" => &mut chord.shift,
                     "alt" => &mut chord.alt,
-                    _ => return Err(format!("Invalid modifier: {part}")),
+                    _ => return Err(format_current(Key::Text_chord_2, &[&(part)])),
                 };
                 if std::mem::replace(flag, true) {
-                    return Err(format!("Duplicate modifier: {part}"));
+                    return Err(format_current(Key::Text_chord_3, &[&(part)]));
                 }
             }
         }

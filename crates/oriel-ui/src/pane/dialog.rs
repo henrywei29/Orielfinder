@@ -57,6 +57,9 @@ pub struct ConflictDialog {
 const CHOICES: [Resolution; 3] = [Resolution::Replace, Resolution::KeepBoth, Resolution::Skip];
 
 impl ConflictDialog {
+    pub(crate) fn relocalize(&mut self) {
+        self.texts_key.clear();
+    }
     pub fn new(job: JobId, conflict: Conflict, number: usize, total: usize) -> Self {
         Self {
             job,

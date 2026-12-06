@@ -1,7 +1,12 @@
 //! Export file names (08 §6.5): `{stem}_标记.pdf`, then `{stem}_标记 (2).pdf`, … The
 //! caller creates each candidate with `CREATE_NEW` and moves on when it exists.
+use oriel_core::{
+    catalogue::{raw, Key},
+    language::Lang,
+};
 pub const MAX_STEM_CHARS: usize = 120;
-pub const SUFFIX: &str = "_标记";
+// Spec 08's stable filename suffix is independent of the display language.
+pub const SUFFIX: &str = raw(Lang::ZhHans, Key::Text_naming_1);
 
 /// Sanitised stem of the *original* file name (an Office preview uses the Office
 /// file's name, never the converted `preview.pdf`).

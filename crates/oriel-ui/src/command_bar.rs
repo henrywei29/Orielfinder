@@ -5,6 +5,7 @@ use crate::{
     workspace::{tabs::TabKind, Arrangement},
 };
 use cm::{Check, Cmd, Labels, Node, SubKind};
+use oriel_core::catalogue::Key;
 use oriel_core::{settings::Placement, view_mode::ViewMode};
 use oriel_fs::{SortColumn, SortDirection, SortOrder};
 
@@ -433,7 +434,7 @@ pub fn view_dropdown_nodes(strings: &Strings, checked: Option<ViewMode>) -> Vec<
         Node::Separator,
         Node::Sub {
             kind: SubKind::View,
-            label: if strings.zh() { "图标" } else { "Icons" }.into(),
+            label: { strings.t(Key::Icons) }.into(),
             key: Some('I'),
             glyph: Some(0xE91B),
             children: vec![

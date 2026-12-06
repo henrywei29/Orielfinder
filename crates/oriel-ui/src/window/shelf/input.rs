@@ -287,7 +287,7 @@ impl App {
             },
             kind: "shelf",
             keyboard: false,
-            zh: s.zh(),
+            lang: s.lang(),
             icons: vec![],
         })
     }

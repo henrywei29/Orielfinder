@@ -613,6 +613,18 @@ impl Window {
                 if self.gfx.upload_deferred() {
                     invalidate(self.hwnd);
                 }
+                if self.lang_painted_generation != self.language.generation {
+                    self.lang_painted_generation = self.language.generation;
+                    record(
+                        &self.diag,
+                        "language_painted",
+                        &[
+                            ("target", &self.no.to_string()),
+                            ("lang", self.strings.lang().code()),
+                            ("generation", &self.language.generation.to_string()),
+                        ],
+                    );
+                }
             }
             Err(error) => self.draw_error(error),
         }

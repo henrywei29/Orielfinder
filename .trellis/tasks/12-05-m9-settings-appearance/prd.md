@@ -238,6 +238,7 @@ plan's "未来方向" / "正式版之后的方向" (via staging). Optimisations 
 |---|---|---|---|---|
 | PR-M9-1 | M9.1 验证（既有 M8 测试） | `archive::staging::tests::preview_policy_cache_reuse_and_eviction` 并发偶发失败；同进程 `archive::tests` 会切换全局 ZIP code page，预览 key 也包含该值，需补测试隔离。不是本步产品代码回归。 | 第 1 次完整运行通过；第 2 次 `RUST_TEST_THREADS=2` 路径复用断言失败；独立串行重试 1 passed / 0 failed | 后续测试维护串行保护全局编码页的夹具；本步不修改 M8 代码，不跳过用例，以串行全套复验 |
 | PR-M9-2 | M9.1 验证（既有 M8 测试） | FTP `dropping_an_active_session_never_waits_for_a_completion_reply` 在 open_write handshake 的80ms夹具读取超时，未到drop断言；与设置/崩溃源码无依赖。 | 第4轮全检 Timeout；独立串行重试1 passed/0 failed（0.01s），最终串行全检通过 | 后续测试维护将握手超时与drop<200ms断言分开；本步不改M8源码、不放宽用例 |
+| PR-M9-3 | M9.2 本地化审查（既有 M8 页面） | 已打开的远程属性对话框 Spec，以及网络浏览对话框已生成的搜索/数量/错误状态 String，切换语言后可能保留原文字；通用标题/字段已更新，缺口在页面保存的预格式化业务文案。 | 源码审查发现；本步未连接真实网络自动重现，无耗时数字；非广播/语言快照底层问题 | 正式版后保留状态事实/错误键，并在语言代号变化时重建页面文字；M9.2不扩大到页面修复 |
 
 Carried, still open, not M9 work: PR-M7-1 (`thumbs.rs` flake), PR-M7-2, PR-M7-3, PR-M8-1 … PR-M8-15 (see the M8 prd).
 

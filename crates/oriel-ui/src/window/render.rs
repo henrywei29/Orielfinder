@@ -267,6 +267,19 @@ impl App {
                     .diag
                     .try_borrow()
                     .map_or(Duration::ZERO, |d| d.clock.elapsed());
+                if self.lang_painted_generation != self.language.generation {
+                    self.lang_painted_generation = self.language.generation;
+                    record_at(
+                        &self.diag,
+                        "language_painted",
+                        presented,
+                        &[
+                            ("target", &self.no.to_string()),
+                            ("lang", self.win.active().model.strings.lang().code()),
+                            ("generation", &self.language.generation.to_string()),
+                        ],
+                    );
+                }
                 if self.g.is_gpu() {
                     self.recovery_pending = false;
                 }
@@ -276,9 +289,11 @@ impl App {
                     invalidate(self.hwnd);
                 }
                 if !self.first_frame {
+                    // Initial language is part of startup, not a live-switch sample.
                     self.first_frame = true;
                     self.first_frame_at = Some(std::time::Instant::now());
                     record_at(&self.diag, "first_frame", presented, &[]);
+                    language::apply_native();
                     static ZIP_INIT: std::sync::Once = std::sync::Once::new();
                     ZIP_INIT.call_once(|| {
                         oriel_fs::archive::set_code_page(self.settings.zip_legacy_code_page());

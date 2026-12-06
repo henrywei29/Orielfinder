@@ -58,7 +58,7 @@ pub(crate) struct Popup {
     pub origin: Origin,
     pub kind: &'static str,
     pub keyboard: bool,
-    pub zh: bool,
+    pub lang: oriel_core::language::Lang,
     /// ShellNew icons by extension (premultiplied BGRA).
     pub icons: Vec<(String, IconBitmap)>,
 }
@@ -232,7 +232,7 @@ impl Pane<'_> {
             origin,
             kind,
             keyboard,
-            zh: self.s.model.strings.zh(),
+            lang: self.s.model.strings.lang(),
             icons: self.w.menus.icons.clone(),
         }
     }

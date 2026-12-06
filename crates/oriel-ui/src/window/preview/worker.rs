@@ -1,5 +1,6 @@
 use super::payload::{HashState, Payload, Update, WorkerMessage};
 use super::*;
+use oriel_core::catalogue::Key as TextKey;
 use oriel_preview::{Facts, PreviewType, SNIFF_BYTES};
 use oriel_shell::{IconSize, IconSource, MediaProperties, PreviewAssets, PreviewShell};
 use std::{
@@ -70,6 +71,26 @@ pub(crate) struct PreviewResult {
 }
 
 impl PreviewResult {
+    pub(super) fn relocalize(&mut self, strings: &'static crate::strings::Strings) {
+        if std::ptr::eq(self.request.strings, strings) {
+            return;
+        }
+        let extension: Vec<u16> = Path::new(&self.name)
+            .extension()
+            .unwrap_or_default()
+            .encode_wide()
+            .collect();
+        if self.values[0]
+            == self
+                .request
+                .strings
+                .file_type(&extension, self.request.target.folder)
+        {
+            self.values[0] = strings.file_type(&extension, self.request.target.folder);
+        }
+        self.payload.relocalize(strings, self.request.quick_look);
+        self.request.strings = strings;
+    }
     pub fn kind(&self) -> PreviewType {
         self.facts.effective(self.detected)
     }
@@ -367,9 +388,9 @@ fn load(
             fallback => {
                 let (detected, payload) = if let Err(e) = fallback {
                     let msg = if e == Error::ArchiveEncrypted {
-                        request.strings.preview_archive_encrypted()
+                        TextKey::Ui_preview_preview_archive_encrypted_1
                     } else {
-                        request.strings.preview_archive_error()
+                        TextKey::Preview_ArchiveError
                     };
                     (
                         PreviewType::Archive,
@@ -806,7 +827,7 @@ mod remote_tests {
                 #[cfg(not(feature = "release"))]
                 selected_at: now,
             };
-            let (result, media) =
+            let (mut result, media) =
                 load(&request, &|| false, None, &Default::default(), &|_| true).unwrap();
             assert_eq!(result.name, name);
             assert_eq!(result.kind(), PreviewType::Generic);
@@ -815,6 +836,10 @@ mod remote_tests {
             assert!(result.icon.is_none() && media.is_none());
             assert_eq!(result.values[1], oriel_preview::format_size(12345));
             assert!(!result.values[3].is_empty());
+            result.relocalize(&crate::strings::ZH);
+            let ext: Vec<u16> = Path::new(name).extension().unwrap().encode_wide().collect();
+            assert_eq!(result.values[0], crate::strings::ZH.file_type(&ext, false));
+            assert_eq!(result.values[1], oriel_preview::format_size(12345));
         }
     }
 }

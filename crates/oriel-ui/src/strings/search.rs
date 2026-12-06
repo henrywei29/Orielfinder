@@ -1,57 +1,41 @@
-use super::Strings;
+use super::{Key, Strings};
 impl Strings {
     pub fn search_placeholder(&self, home: bool, log: bool) -> &'static str {
         if home {
-            self.pick("搜索主页", "Search Home")
+            self.t(Key::HomeSearch)
         } else if log {
-            self.pick("此页面不支持搜索", "Search unavailable on this page")
+            self.t(Key::Ui_search_search_placeholder_1)
         } else {
-            self.pick(
-                "搜索 (kind: size: ext: date: content:)",
-                "Search (kind: size: ext: date: content:)",
-            )
+            self.t(Key::Ui_search_search_placeholder_2)
         }
     }
     pub fn search_tooltip(&self) -> &'static str {
-        self.pick("输入即搜索当前文件夹及子文件夹\nEnter / ↓ 聚焦结果 · Ctrl+Enter 从第一列根搜索\nEsc / 空 Enter 取消并恢复\n示例: kind:doc size:>1mb ext:pdf date:thisyear content:预算", "Type to search this folder and its subfolders\nEnter / Down: focus results · Ctrl+Enter: first column root\nEsc / empty Enter: cancel and restore\nExample: kind:doc size:>1mb ext:pdf date:thisyear content:budget")
+        self.t(Key::Ui_search_search_tooltip_1)
     }
     pub fn search_title(&self, root: &std::path::Path) -> String {
         let root = root
             .file_name()
             .unwrap_or(root.as_os_str())
             .to_string_lossy();
-        format!("{}: {root}", self.pick("搜索结果", "Search results"))
+        format!("{}: {root}", self.t(Key::Ui_search_search_title_1))
     }
     pub fn search_status(&self, done: bool, total: usize, folders: usize, _capped: bool) -> String {
         if !done {
-            if self.zh() {
-                format!("搜索中... 找到{total}个 ({folders}个文件夹)")
-            } else {
-                format!("Searching... Found {total} ({folders} folders)")
-            }
+            self.fmt(Key::Ui_search_search_status_1, &[&(total), &(folders)])
         } else if total == 0 {
-            self.pick("未找到结果", "No results found").into()
-        } else if self.zh() {
-            format!("搜索完成: 找到{total}个")
+            self.t(Key::Search_NoResults).into()
         } else {
-            format!("Search complete: Found {total}")
+            self.fmt(Key::Ui_search_search_status_2, &[&(total)])
         }
     }
     pub fn search_limited(&self, total: usize) -> String {
-        if self.zh() {
-            format!("搜索完成: 找到{total}个 (限制: 最多10000个)")
-        } else {
-            format!("Search complete: Found {total} (limit: 10000 shown)")
-        }
+        self.fmt(Key::Ui_search_search_limited_1, &[&(total)])
     }
     pub fn search_corpus_cap(&self) -> &'static str {
-        self.pick(
-            " · 已达扫描上限: 1000000项",
-            " · Corpus cap reached: 1000000 entries",
-        )
+        self.t(Key::Ui_search_search_corpus_cap_1)
     }
     pub fn open_containing_folder(&self) -> &'static str {
-        self.pick("打开所在文件夹", "Open containing folder")
+        self.t(Key::Label_OpenContainingFolder)
     }
 }
 #[cfg(test)]

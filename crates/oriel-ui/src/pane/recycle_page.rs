@@ -299,6 +299,10 @@ impl Default for RecyclePage {
 }
 
 impl RecyclePage {
+    pub(crate) fn relocalize(&mut self) {
+        self.texts = None;
+        self.rows.clear();
+    }
     /// Fresh state for a bin entry: widths, sort, filter and scroll reset (04: widths
     /// are not persisted); the last listing stays until the new one arrives.
     pub fn reset(&mut self) {

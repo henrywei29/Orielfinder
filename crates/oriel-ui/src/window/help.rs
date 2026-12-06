@@ -4,14 +4,15 @@ use crate::{
     strings::Strings,
     theme,
 };
+use oriel_core::catalogue::Key;
 use oriel_render::{TextLayout, TextStyle};
 
 const HELP_COMMAND: &str = "span.window.help";
 
 enum Row {
-    Fixed(&'static str, &'static str, &'static str),
+    Fixed(&'static str, Key),
     Command(&'static str),
-    Pair(&'static str, &'static str, &'static str, &'static str),
+    Pair(&'static str, &'static str, Key),
 }
 
 impl Row {
@@ -25,15 +26,15 @@ impl Row {
             }
         };
         match *self {
-            Self::Fixed(keys, _, _) => keys.into(),
+            Self::Fixed(keys, _) => keys.into(),
             Self::Command(id) => keys(id),
-            Self::Pair(a, b, _, _) => format!("{} / {}", keys(a), keys(b)),
+            Self::Pair(a, b, _) => format!("{} / {}", keys(a), keys(b)),
         }
     }
 
     fn label(&self, strings: &Strings) -> &'static str {
         match *self {
-            Self::Fixed(_, zh, en) | Self::Pair(_, _, zh, en) => strings.pick(zh, en),
+            Self::Fixed(_, key) | Self::Pair(_, _, key) => strings.t(key),
             Self::Command(id) => entry(id).map_or(id, |entry| entry.display_name(strings)),
         }
     }
@@ -42,27 +43,22 @@ impl Row {
 use Row::{Command as Cmd, Fixed, Pair};
 
 struct Group {
-    title: (&'static str, &'static str),
+    title: Key,
     rows: &'static [Row],
 }
 
 const GROUPS: [Group; 5] = [
     Group {
-        title: ("导航", "Navigation"),
+        title: Key::Help_Navigation,
         rows: &[
-            Fixed("← →", "在列之间移动", "Move between columns"),
-            Fixed("Enter", "打开文件或文件夹", "Open file or folder"),
-            Fixed("Backspace", "返回上一级", "Go to parent folder"),
-            Fixed(
-                "Home / End",
-                "跳到列表开头 / 末尾",
-                "Go to first / last item",
-            ),
+            Fixed("← →", Key::Help_ColumnNav),
+            Fixed("Enter", Key::Ui_help_new_3),
+            Fixed("Backspace", Key::Ui_help_new_4),
+            Fixed("Home / End", Key::Ui_help_new_5),
             Pair(
                 "span.navigate.back",
                 "span.navigate.forward",
-                "后退 / 前进",
-                "Back / Forward",
+                Key::Help_BackForward,
             ),
             Cmd("span.navigate.up"),
             Cmd("span.navigate.addressBar"),
@@ -72,7 +68,7 @@ const GROUPS: [Group; 5] = [
         ],
     },
     Group {
-        title: ("编辑", "Edit"),
+        title: Key::Help_Edit,
         rows: &[
             Cmd("span.edit.copy"),
             Cmd("span.edit.copyAsPath"),
@@ -84,16 +80,11 @@ const GROUPS: [Group; 5] = [
             Cmd("span.edit.delete"),
             Cmd("span.edit.permanentDelete"),
             Cmd("span.edit.newFolder"),
-            Pair(
-                "span.edit.undo",
-                "span.edit.redo",
-                "撤销 / 重做",
-                "Undo / Redo",
-            ),
+            Pair("span.edit.undo", "span.edit.redo", Key::Ui_help_new_6),
         ],
     },
     Group {
-        title: ("视图", "View"),
+        title: Key::Ui_palette_palette_category_1,
         rows: &[
             Cmd("span.view.miller"),
             Cmd("span.view.details"),
@@ -111,7 +102,7 @@ const GROUPS: [Group; 5] = [
         ],
     },
     Group {
-        title: ("选择", "Selection"),
+        title: Key::Help_Selection,
         rows: &[
             Cmd("span.selection.selectAll"),
             Cmd("span.selection.selectNone"),
@@ -119,27 +110,17 @@ const GROUPS: [Group; 5] = [
         ],
     },
     Group {
-        title: ("窗口与标签页", "Window & tabs"),
+        title: Key::Ui_help_new_7,
         rows: &[
             Cmd("span.tab.new"),
             Cmd("span.tab.close"),
-            Pair(
-                "span.tab.next",
-                "span.tab.prev",
-                "下一个 / 上一个标签页",
-                "Next / Previous tab",
-            ),
+            Pair("span.tab.next", "span.tab.prev", Key::Ui_help_new_8),
             Cmd("span.tab.openSelectedInNew"),
             Cmd("span.window.new"),
             Cmd("span.window.terminal"),
             Cmd("span.window.settings"),
             Cmd("span.window.properties"),
-            Pair(
-                HELP_COMMAND,
-                "span.help.open",
-                "快捷键帮助",
-                "Keyboard shortcuts",
-            ),
+            Pair(HELP_COMMAND, "span.help.open", Key::Text_KeyboardShortcuts),
             Cmd("span.commandPalette.open"),
         ],
     },
@@ -222,7 +203,7 @@ impl Layout {
             })
         };
         lines.push(line(
-            strings.pick("快捷键", "Keyboard shortcuts"),
+            strings.t(Key::Ui_help_new_1),
             [left, top, right, top + 28.0 * scale],
             TextStyle::Strong,
             18.0,
@@ -233,7 +214,7 @@ impl Layout {
             let right = left + col;
             let mut top = if i < 3 { top + 36.0 * scale } else { second };
             lines.push(line(
-                strings.pick(group.title.0, group.title.1),
+                strings.t(group.title),
                 [left, top, right, top + 20.0 * scale],
                 TextStyle::Strong,
                 13.0,
@@ -275,7 +256,7 @@ impl Layout {
         }
         let bottom = y + h - 20.0 * scale;
         lines.push(line(
-            strings.pick("按任意键或点击关闭", "Press any key or click to close"),
+            strings.t(Key::Ui_help_new_2),
             [left, bottom - 18.0 * scale, right, bottom],
             TextStyle::Secondary,
             12.0,
@@ -459,8 +440,8 @@ pub(super) fn log_state(a: &App) {
         .flat_map(|group| {
             group.rows.iter().map(|row| {
                 let label = match *row {
-                    Cmd(id) | Pair(id, _, _, _) => id,
-                    Fixed(id, _, _) => id,
+                    Cmd(id) | Pair(id, _, _) => id,
+                    Fixed(id, _) => id,
                 };
                 (label, row.text(&bindings))
             })

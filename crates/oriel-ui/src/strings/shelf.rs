@@ -1,4 +1,4 @@
-use super::Strings;
+use super::{Key, Strings};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Label {
@@ -22,31 +22,24 @@ pub(crate) enum Label {
 impl Strings {
     pub(crate) fn shelf(&self, label: Label) -> &'static str {
         use Label::*;
-        let (zh, en) = match label {
-            Title => ("暂存架", "Shelf"),
-            KeepOpen => (
-                "自动收缩（点击保持展开）",
-                "Auto-collapse (click to keep open)",
-            ),
-            AutoCollapse => (
-                "保持展开（点击切回自动收缩）",
-                "Keep open (click to auto-collapse)",
-            ),
-            Clear => ("清除未固定项目", "Clear unpinned items"),
-            Close => ("关闭暂存架", "Close Shelf"),
-            Empty => ("将文件拖到这里", "Drop files here"),
-            Move => ("移动到这里", "Move here"),
-            Copy => ("复制到这里", "Copy here"),
-            Pin => ("固定", "Pin"),
-            Unpin => ("取消固定", "Unpin"),
-            Remove => ("移除", "Remove"),
-            Open => ("打开", "Open"),
-            Source => ("转到源文件夹", "Go to source folder"),
-            Cap => ("收集架已满（最多50项）", "Shelf is full (50 items maximum)"),
-            Kept => ("已保留固定项目", "Pinned items kept"),
-            Drop => ("添加到暂存架", "Add to Shelf"),
-        };
-        self.pick(zh, en)
+        match label {
+            Title => self.t(Key::Ui_palette_palette_category_2),
+            KeepOpen => self.t(Key::Text_AutoCollapseClickToKeepOpen),
+            AutoCollapse => self.t(Key::Text_KeepOpenClickToAutoCollapse),
+            Clear => self.t(Key::Text_ClearUnpinnedItems),
+            Close => self.t(Key::Text_CloseShelf),
+            Empty => self.t(Key::Text_DropFilesHere),
+            Move => self.t(Key::ShelfMoveHere),
+            Copy => self.t(Key::ShelfCopyHere),
+            Pin => self.t(Key::Text_Pin),
+            Unpin => self.t(Key::Text_Unpin),
+            Remove => self.t(Key::ShelfRemove),
+            Open => self.t(Key::Open),
+            Source => self.t(Key::ShelfGoToSource),
+            Cap => self.t(Key::Text_ShelfIsFullItemsMaximum),
+            Kept => self.t(Key::ShelfPinnedKept),
+            Drop => self.t(Key::Text_AddToShelf),
+        }
     }
 }
 #[cfg(test)]

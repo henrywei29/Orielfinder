@@ -9,6 +9,7 @@ use super::{
     *,
 };
 use crate::strings::OpKind;
+use oriel_core::catalogue::{current, Key};
 use oriel_ops::{
     history::{History, Op},
     jobs::{JobSpec, Options, Outcome, RestoreResult, ShellOps},
@@ -180,7 +181,7 @@ impl ShellOps for ShellBackend {
             return Err(oriel_ops::jobs::OpError::new(
                 2,
                 "",
-                "Archive entries unavailable",
+                current(Key::Text_ops_1),
             ));
         }
         Ok(staged)
@@ -286,9 +287,9 @@ pub(crate) fn describe(spec: &JobSpec, strings: &crate::strings::Strings) -> Str
             .unwrap_or_default()
     };
     let (kind, items): (OpKind, Vec<PathBuf>) = match spec {
-        JobSpec::Compress { .. } => return strings.pick("压缩为", "Compress to").into(),
+        JobSpec::Compress { .. } => return strings.t(Key::Ui_ops_describe_1).into(),
         JobSpec::Extract { source, .. } => {
-            return format!("{} {}", strings.pick("解压", "Extract"), name_of(source))
+            return format!("{} {}", strings.t(Key::Ui_ops_describe_2), name_of(source))
         }
         JobSpec::Copy { sources, .. } => (OpKind::Copy, sources.clone()),
         JobSpec::Move { sources, .. } => (OpKind::Move, sources.clone()),
@@ -1378,6 +1379,7 @@ impl Pane<'_> {
         if step.starts_with("remote:")
             || step.starts_with("network:")
             || step.starts_with("settings:")
+            || step.starts_with("lang:")
         {
             // Unvalidated hook input may contain a misplaced secret; never log it.
             self.w
@@ -1497,11 +1499,7 @@ impl Pane<'_> {
             }),
             "newfolder" => safe(rest).then(|| JobSpec::NewFolder {
                 parent: rest.trim().into(),
-                base_name: if self.s.model.strings.zh() {
-                    "新建文件夹".into()
-                } else {
-                    "New folder".into()
-                },
+                base_name: { self.s.model.strings.t(Key::NewFolder).into() },
             }),
             "select" => {
                 // Select items of the focused folder / column by name (comma separated).

@@ -1,4 +1,4 @@
-use super::Strings;
+use super::{Key, Strings};
 
 #[derive(Clone, Copy)]
 pub(crate) enum WorkspaceNotice {
@@ -14,41 +14,35 @@ pub(crate) enum WorkspaceNotice {
 
 impl Strings {
     pub(crate) fn workspace_empty(&self) -> &'static str {
-        self.pick("没有已保存的工作区", "No saved workspaces")
+        self.t(Key::Ui_workspaces_workspace_empty_1)
     }
 
     pub(crate) fn workspace_save_item(&self) -> &'static str {
-        self.pick("保存标签布局…", "Save tab layout…")
+        self.t(Key::Ui_workspaces_workspace_save_item_1)
     }
 
     pub(crate) fn workspace_tab_count(&self, count: usize) -> String {
-        if self.zh() {
-            format!("{count} 个标签")
-        } else if count == 1 {
-            "1 tab".into()
-        } else {
-            format!("{count} tabs")
-        }
+        self.count(Key::Text_Tab, Key::Text_Tabs, count == 1, &count)
     }
 
     pub(crate) fn workspace_menu_actions(&self) -> [&'static str; 3] {
         [
-            self.pick("恢复", "Restore"),
-            self.pick("重命名…", "Rename…"),
-            self.pick("删除…", "Delete…"),
+            self.t(Key::Workspace_Restore),
+            self.t(Key::Ui_workspaces_workspace_menu_actions_1),
+            self.t(Key::Ui_workspaces_workspace_menu_actions_2),
         ]
     }
 
     pub(crate) fn workspace_name_dialog(&self, rename: bool) -> [&'static str; 3] {
         let (title, primary) = if rename {
             (
-                self.pick("重命名工作区", "Rename workspace"),
-                self.pick("重命名", "Rename"),
+                self.t(Key::Ui_workspaces_workspace_name_dialog_1),
+                self.t(Key::Rename),
             )
         } else {
             (
-                self.pick("保存标签布局", "Save tab layout"),
-                self.pick("保存", "Save"),
+                self.t(Key::Ui_workspaces_workspace_name_dialog_2),
+                self.t(Key::Save),
             )
         };
         [title, primary, self.dialog_cancel()]
@@ -61,23 +55,15 @@ impl Strings {
     ) -> (&'static str, String, &'static str, &'static str) {
         let (title, body, primary) = if delete {
             (
-                self.pick("删除工作区？", "Delete workspace?"),
-                if self.zh() {
-                    format!("将删除“{name}”。此操作无法撤销。")
-                } else {
-                    format!("\"{name}\" will be deleted. This can't be undone.")
-                },
-                self.pick("删除", "Delete"),
+                self.t(Key::Ui_workspaces_workspace_confirm_1),
+                self.fmt(Key::Ui_workspaces_workspace_confirm_3, &[&(name)]),
+                self.t(Key::Delete),
             )
         } else {
             (
-                self.pick("覆盖工作区？", "Overwrite workspace?"),
-                if self.zh() {
-                    format!("已存在名为“{name}”的工作区，是否覆盖？")
-                } else {
-                    format!("A workspace named \"{name}\" already exists. Overwrite it?")
-                },
-                self.pick("覆盖", "Overwrite"),
+                self.t(Key::Ui_workspaces_workspace_confirm_2),
+                self.fmt(Key::Ui_workspaces_workspace_confirm_4, &[&(name)]),
+                self.t(Key::Overwrite),
             )
         };
         (title, body, primary, self.dialog_cancel())
@@ -86,34 +72,19 @@ impl Strings {
     pub(crate) fn workspace_notice(&self, notice: WorkspaceNotice, name: &str) -> String {
         use WorkspaceNotice::*;
         match notice {
-            NameRequired => self
-                .pick("请输入工作区名称", "Enter a workspace name")
-                .into(),
-            Exists => self
-                .pick(
-                    "已存在同名工作区",
-                    "A workspace with that name already exists",
-                )
-                .into(),
-            Missing => self
-                .pick("工作区不存在", "Workspace no longer exists")
-                .into(),
-            RestoreFailed => self
-                .pick("恢复工作区失败", "Couldn't restore workspace")
-                .into(),
-            WriteFailed => self
-                .pick("无法写入工作区", "Couldn't write workspaces")
-                .into(),
+            NameRequired => self.t(Key::Text_EnterAWorkspaceName).into(),
+            Exists => self.t(Key::Text_AWorkspaceWithThatNameAlreadyExists).into(),
+            Missing => self.t(Key::Text_WorkspaceNoLongerExists).into(),
+            RestoreFailed => self.t(Key::Text_CouldnTRestoreWorkspace).into(),
+            WriteFailed => self.t(Key::Text_CouldnTWriteWorkspaces).into(),
             Saved | Restored | Deleted => {
                 let verb = match notice {
-                    Saved => self.pick("已保存", "Saved"),
-                    Restored => self.pick("已恢复", "Restored"),
-                    _ => self.pick("已删除", "Deleted"),
+                    Saved => self.t(Key::QuickLook_RotationSaved),
+                    Restored => self.t(Key::Text_Restored),
+                    _ => self.t(Key::Text_Deleted),
                 };
-                if self.zh() {
-                    format!("{verb}“{name}”")
-                } else {
-                    format!("{verb} \"{name}\"")
+                {
+                    self.fmt(Key::Text_, &[&(verb), &(name)])
                 }
             }
         }

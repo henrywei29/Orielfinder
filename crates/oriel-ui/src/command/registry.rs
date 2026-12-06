@@ -537,67 +537,73 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.language.system",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("system")),
         &[]
     ),
     entry!(
         "span.settings.language.en",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("en")),
         &[]
     ),
     entry!(
         "span.settings.language.ko",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("ko")),
         &[]
     ),
     entry!(
         "span.settings.language.ja",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("ja")),
         &[]
     ),
     entry!(
         "span.settings.language.zh-Hans",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("zh-Hans")),
         &[]
     ),
     entry!(
         "span.settings.language.zh-Hant",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("zh-Hant")),
         &[]
     ),
     entry!(
         "span.settings.language.de",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("de")),
         &[]
     ),
     entry!(
         "span.settings.language.es",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("es")),
         &[]
     ),
     entry!(
         "span.settings.language.fr",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("fr")),
         &[]
     ),
     entry!(
         "span.settings.language.pt-BR",
         Language,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Language("pt-BR")),
         &[]
     ),
     entry!(
         "span.settings.iconPack.remix",
         IconPack,
         Command::Unavailable,
+        &[]
+    ),
+    entry!(
+        "span.settings.language.pl",
+        Language,
+        Command::Setting(SettingAction::Language("pl")),
         &[]
     ),
     entry!(

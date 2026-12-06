@@ -7,6 +7,11 @@ pub struct ChangeRecord {
     pub keys: Vec<String>,
     snapshot: Settings,
 }
+impl ChangeRecord {
+    pub fn get(&self, key: &str) -> Option<Value> {
+        self.snapshot.get(key)
+    }
+}
 type Listener = Arc<dyn Fn(ChangeRecord) + Send + Sync>;
 type ErrorListener = Arc<dyn Fn(String) + Send + Sync>;
 #[derive(Default)]

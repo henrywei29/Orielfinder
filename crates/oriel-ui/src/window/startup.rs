@@ -388,6 +388,7 @@ fn run_window(
     load: browse::StartupLoad,
     mut spec: Spec,
 ) -> Result<()> {
+    language::initialize(&settings);
     #[cfg(not(feature = "release"))]
     diagnostics::record_buffered(&diag, "window_class_start", &[]);
     register_class()?;
@@ -590,6 +591,8 @@ fn run_window(
             tray_placement: None,
             shelf: shelf::ShelfState::default(),
             settings_live: settings::LiveApply::default(),
+            language: Arc::new(language::Snapshot::new(0)),
+            lang_painted_generation: 0,
             first_frame: false,
             first_frame_at: None,
             gpu_waiting: false,

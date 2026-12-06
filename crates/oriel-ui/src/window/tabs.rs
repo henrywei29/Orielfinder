@@ -840,6 +840,8 @@ impl App {
                     }
                 } else if let Some(step) = step.strip_prefix("settings:") {
                     self.test_settings(step);
+                } else if let Some(step) = step.strip_prefix("lang:") {
+                    self.test_language(step);
                 } else if let Some(step) = step.strip_prefix("shelf:") {
                     self.test_shelf_step(step);
                 } else if let Some(step) = step.strip_prefix("tags:") {

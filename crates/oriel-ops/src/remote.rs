@@ -7,6 +7,7 @@ use crate::{
     planner::{Answer, Conflict, Item, Plan, Resolution, ResolvedItem},
     progress::{Progress, ProgressMeter, Sample},
 };
+use oriel_core::catalogue::{format_current, Key};
 use oriel_core::location::VirtualLocation;
 use oriel_fs::{
     remote::{RemoteError, Session, Table},
@@ -838,10 +839,7 @@ pub(crate) fn execute(
         destination: spec.destination().map(|p| p.to_string_lossy().into_owned()),
         success,
         error: summary.clone(),
-        description: format!(
-            "{}（远程操作，不可撤销 / Remote operation, cannot undo）",
-            texts.description
-        ),
+        description: format_current(Key::Text_remote_1, &[&(texts.description)]),
         item_count: plan
             .top_level_count
             .max(affected.len())
@@ -874,10 +872,7 @@ pub(crate) fn failed(spec: JobSpec, error: OpError, texts: &Texts, control: &Con
         destination: spec.destination().map(|p| p.to_string_lossy().into_owned()),
         success: false,
         error: error_summary.clone(),
-        description: format!(
-            "{}（远程操作，不可撤销 / Remote operation, cannot undo）",
-            texts.description
-        ),
+        description: format_current(Key::Text_remote_1, &[&(texts.description)]),
         item_count: spec.sources().len().min(u32::MAX as usize) as u32,
     };
     Outcome {

@@ -1,5 +1,9 @@
 //! Read-only Git CLI integration. Every service method is worker-only; UI callers
 //! retain immutable Status/Bar snapshots. No discovery occurs in the constructor.
+use oriel_core::{
+    catalogue::{format_pattern, t, Key},
+    language::Lang,
+};
 mod process;
 use oriel_core::location::VirtualLocation;
 pub use process::{Control, Event};
@@ -266,29 +270,18 @@ impl Counts {
     pub fn total(self) -> usize {
         self.modified + self.added + self.deleted + self.untracked
     }
-    fn text(self, detailed: bool, chinese: bool) -> String {
+    fn text(self, detailed: bool, lang: Lang) -> String {
         if self.total() == 0 {
-            return if chinese { "干净" } else { "Clean" }.into();
+            return { t(lang, Key::Ui_mod_text_1) }.into();
         }
         if !detailed {
-            return if chinese {
-                format!("{} 个更改", self.total())
-            } else {
-                format!("{} changes", self.total())
-            };
+            return localized(lang, Key::Ui_mod_text_2, &[&(self.total())]);
         }
         [
-            (self.modified, if chinese { "已修改" } else { "modified" }),
-            (
-                self.added,
-                if chinese {
-                    "已暂存新增"
-                } else {
-                    "staged additions"
-                },
-            ),
-            (self.untracked, if chinese { "未跟踪" } else { "untracked" }),
-            (self.deleted, if chinese { "已删除" } else { "deleted" }),
+            (self.modified, { t(lang, Key::Git_Modified) }),
+            (self.added, { t(lang, Key::Ui_mod_text_3) }),
+            (self.untracked, { t(lang, Key::GitStatus_Untracked) }),
+            (self.deleted, { t(lang, Key::Git_Deleted) }),
         ]
         .into_iter()
         .filter(|(n, _)| *n > 0)
@@ -317,18 +310,18 @@ impl Bar {
     pub fn folder_counts(&self) -> Counts {
         self.status.counts(&self.relative)
     }
-    pub fn text(&self, width: f32, chinese: bool) -> String {
+    pub fn text(&self, width: f32, lang: Lang) -> String {
         if width < 350. {
             self.branch.clone()
         } else {
             format!(
                 "{} · {}",
                 self.branch,
-                self.folder_counts().text(width >= 500., chinese)
+                self.folder_counts().text(width >= 500., lang)
             )
         }
     }
-    pub fn flyout(&self, chinese: bool) -> Vec<String> {
+    pub fn flyout(&self, lang: Lang) -> Vec<String> {
         let folder = if self.relative.is_empty() {
             self.repo.as_path()
         } else {
@@ -341,14 +334,14 @@ impl Bar {
         let mut lines = vec![format!(
             "{}: {}",
             name,
-            self.folder_counts().text(true, chinese)
+            self.folder_counts().text(true, lang)
         )];
         let total = self.status.counts("");
         if total != self.folder_counts() {
             lines.push(format!(
                 "{}: {}",
-                if chinese { "全仓库" } else { "Repository" },
-                total.text(true, chinese)
+                { t(lang, Key::Ui_mod_flyout_1) },
+                total.text(true, lang)
             ));
         }
         let mut commits = Vec::new();
@@ -371,11 +364,11 @@ impl Bar {
             lines.push(format!("{}  {}", change.state.glyph(), change.path));
         }
         if changed.len() > 20 {
-            lines.push(if chinese {
-                format!("还有 {} 个", changed.len() - 20)
-            } else {
-                format!("{} more files", changed.len() - 20)
-            });
+            lines.push(localized(
+                lang,
+                Key::Ui_mod_flyout_2,
+                &[&(changed.len() - 20)],
+            ));
         }
         lines
     }
@@ -972,3 +965,7 @@ fn watched_change(root: &Path, change: &crate::Change, metadata: bool) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+fn localized(lang: Lang, key: Key, values: &[&dyn std::fmt::Display]) -> String {
+    format_pattern(t(lang, key), values)
+}

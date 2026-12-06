@@ -1,4 +1,5 @@
 use super::super::dialogs::{Field, Input, Kind, Spec, Value};
+use oriel_core::catalogue::{current, format_current, Key};
 use oriel_core::connections::{AuthMethod, ConnectionInfo, FtpsMode, Protocol};
 use oriel_fs::remote::{RemoteError, Secret};
 pub(super) const PROTOCOL: u16 = 202;
@@ -159,34 +160,34 @@ impl Form {
                 }
             };
             return Spec {
-                title: "服务器指纹已改变".into(),
-                primary: "重新信任",
+                title: current(Key::Text_error_13).into(),
+                primary: current(Key::Text_model_1),
                 cancel_default: true,
                 show_cancel: true,
                 fields: vec![
-                    label(OLD, "原 SHA-256", format_pin(old), 0),
-                    label(NEW, "新 SHA-256", format_pin(new), 2),
+                    label(OLD, current(Key::Text_model_2), format_pin(old), 0),
+                    label(NEW, current(Key::Text_model_3), format_pin(new), 2),
                 ],
             };
         }
         if self.mode == Mode::Delete {
             return Spec {
-                title: "删除连接".into(),
-                primary: "删除",
+                title: current(Key::RemoveConnection).into(),
+                primary: current(Key::Delete),
                 cancel_default: true,
                 show_cancel: true,
                 fields: vec![label(
                     NAME,
                     "",
-                    format!("删除连接“{}”？保存的凭据也将删除。", self.info.name()),
+                    format_current(Key::Text_model_4, &[&(self.info.name())]),
                     0,
                 )],
             };
         }
         if self.mode == Mode::Password {
             return Spec {
-                title: format!("连接到 {}", self.info.name()),
-                primary: "连接",
+                title: format_current(Key::Text_model_5, &[&(self.info.name())]),
+                primary: current(Key::Connect),
                 cancel_default: false,
                 show_cancel: true,
                 fields: vec![
@@ -197,9 +198,9 @@ impl Form {
                             PASSWORD
                         },
                         label: if self.info.auth_method == AuthMethod::SshKey {
-                            "密钥口令"
+                            current(Key::Text_model_6)
                         } else {
-                            "密码"
+                            current(Key::AuthPassword)
                         },
                         kind: Kind::Edit {
                             value: String::new(),
@@ -210,7 +211,7 @@ impl Form {
                     },
                     Field {
                         id: REMEMBER,
-                        label: "记住密码",
+                        label: current(Key::Text_model_7),
                         kind: Kind::Check(self.remember),
                         row: 1,
                         visible: true,
@@ -223,22 +224,39 @@ impl Form {
         let fields = vec![
             Field {
                 id: PROTOCOL,
-                label: "协议",
+                label: current(Key::Protocol),
                 kind: Kind::Choice {
-                    items: &["SFTP", "FTP", "FTPS 显式", "FTPS 隐式"],
+                    items: vec![
+                        "SFTP",
+                        "FTP",
+                        current(Key::Text_model_8),
+                        current(Key::Text_model_9),
+                    ],
                     selected: self.protocol_index(),
                 },
                 row: 0,
                 visible: true,
             },
-            text(HOST, "主机", self.info.host.clone(), 1, true),
-            text(PORT, "端口", self.info.port.to_string(), 2, true),
-            text(USER, "用户名", self.info.username.clone(), 3, true),
+            text(HOST, current(Key::Host), self.info.host.clone(), 1, true),
+            text(
+                PORT,
+                current(Key::Port),
+                self.info.port.to_string(),
+                2,
+                true,
+            ),
+            text(
+                USER,
+                current(Key::Username),
+                self.info.username.clone(),
+                3,
+                true,
+            ),
             Field {
                 id: AUTH,
-                label: "认证方式",
+                label: current(Key::AuthMethodLabel),
                 kind: Kind::Choice {
-                    items: &["密码", "SSH 密钥"],
+                    items: vec![current(Key::AuthPassword), current(Key::Text_model_10)],
                     selected: usize::from(key),
                 },
                 row: 4,
@@ -246,7 +264,7 @@ impl Form {
             },
             Field {
                 id: PASSWORD,
-                label: "密码",
+                label: current(Key::AuthPassword),
                 kind: Kind::Edit {
                     value: String::new(),
                     secret: true,
@@ -256,7 +274,7 @@ impl Form {
             },
             text(
                 KEY,
-                "SSH 密钥",
+                current(Key::Text_model_10),
                 self.info.ssh_key_path.clone().unwrap_or_default(),
                 6,
                 key,
@@ -270,7 +288,7 @@ impl Form {
             },
             Field {
                 id: PASSPHRASE,
-                label: "密钥口令（可选）",
+                label: current(Key::Text_model_11),
                 kind: Kind::Edit {
                     value: String::new(),
                     secret: true,
@@ -278,24 +296,30 @@ impl Form {
                 row: 7,
                 visible: key,
             },
-            text(PATH, "远程路径", self.info.remote_path.clone(), 8, true),
+            text(
+                PATH,
+                current(Key::RemotePath),
+                self.info.remote_path.clone(),
+                8,
+                true,
+            ),
             text(
                 NAME,
-                "显示名称（可选）",
+                current(Key::Text_model_12),
                 self.info.display_name.clone(),
                 9,
                 true,
             ),
             Field {
                 id: SAVE,
-                label: "保存连接",
+                label: current(Key::Text_model_13),
                 kind: Kind::Check(self.save),
                 row: 10,
                 visible: self.mode == Mode::Connect,
             },
             Field {
                 id: REMEMBER,
-                label: "记住密码",
+                label: current(Key::Text_model_7),
                 kind: Kind::Check(self.remember),
                 row: 11,
                 visible: self.mode == Mode::Connect,
@@ -303,15 +327,15 @@ impl Form {
         ];
         Spec {
             title: if self.mode == Mode::Edit {
-                "编辑连接"
+                current(Key::Text_model_14)
             } else {
-                "连接到服务器"
+                current(Key::ConnectToServer)
             }
             .into(),
             primary: if self.mode == Mode::Edit {
-                "保存"
+                current(Key::Save)
             } else {
-                "连接"
+                current(Key::Connect)
             },
             cancel_default: false,
             show_cancel: true,
@@ -327,7 +351,7 @@ mod tests {
         let mut form = Form::new(ConnectionInfo::default(), Mode::Connect);
         assert!(form.save);
         assert!(!form.remember);
-        assert_eq!(form.info.validate(), Err("主机不能为空"));
+        assert_eq!(form.info.validate(), Err("Host is required"));
         for (choice, port) in [(0, 22), (1, 21), (2, 21), (3, 990)] {
             form.protocol(choice);
             assert_eq!(form.info.port, port);

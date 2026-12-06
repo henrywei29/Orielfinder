@@ -2,6 +2,7 @@
 //! context availability, and MRU ordering. Zero Win32 or file I/O.
 use super::{entry, Bindings, Category, Command, REGISTRY};
 use crate::strings::{Strings, EN, ZH};
+use oriel_core::catalogue::Key;
 use oriel_core::{
     settings::{Settings, KEY_SHELF_ENABLED, KEY_SHELF_SAVE_ENABLED},
     view_mode::KEY_DENSITY,
@@ -350,11 +351,12 @@ pub fn category_glyph(category: Category) -> u16 {
 }
 
 fn push_bilingual_alias(aliases: &mut Vec<String>, id: &str, strings: &Strings) {
-    let other = if std::ptr::eq(strings, &ZH) { &EN } else { &ZH };
     if let Some(cmd) = entry(id) {
-        let name = cmd.display_name(other);
-        if !aliases.iter().any(|a| a == name) {
-            aliases.push(name.to_owned());
+        for source in [&EN, &ZH, strings] {
+            let name = cmd.display_name(source);
+            if !aliases.iter().any(|a| a == name) {
+                aliases.push(name.to_owned());
+            }
         }
     }
 }
@@ -432,7 +434,11 @@ fn add_settings_section(catalog: &mut Vec<PaletteItem>, strings: &Strings, comma
     let group = strings
         .palette_category(Category::SettingsSection)
         .to_owned();
-    let mut alias_list = vec!["settings".to_owned(), "설정".to_owned(), "设置".to_owned()];
+    let mut alias_list = vec![
+        "settings".to_owned(),
+        "설정".to_owned(),
+        ZH.t(Key::Help_Settings).to_owned(),
+    ];
     push_bilingual_alias(&mut alias_list, command_id, strings);
     catalog.push(PaletteItem::new(
         cmd.display_name(strings).to_owned(),
@@ -717,6 +723,7 @@ pub fn build_catalog(
         ("span.settings.language.de", "de", &["german", "독일어"]),
         ("span.settings.language.es", "es", &["spanish", "스페인어"]),
         ("span.settings.language.fr", "fr", &["french", "프랑스어"]),
+        ("span.settings.language.pl", "pl", &["polish"]),
         (
             "span.settings.language.pt-BR",
             "pt-BR",
@@ -784,7 +791,11 @@ pub fn build_catalog(
             String::new(),
             Some(tab.index),
             ItemKind::Tab,
-            vec!["tab".to_owned(), "탭".to_owned(), "标签页".to_owned()],
+            vec![
+                "tab".to_owned(),
+                "탭".to_owned(),
+                ZH.t(Key::CommandPalette_Tabs).to_owned(),
+            ],
             true,
         ));
     }
@@ -1115,8 +1126,8 @@ mod tests {
             .iter()
             .filter(|i| i.kind == ItemKind::SettingSelect)
             .collect();
-        // 3 Theme + 3 Density + 10 Language + 3 IconPack = 19.
-        assert_eq!(selects.len(), 19);
+        // 3 Theme + 3 Density + 11 Language (system + ten) + 3 IconPack = 20.
+        assert_eq!(selects.len(), 20);
         let compact = selects
             .iter()
             .find(|i| i.command_id == "span.settings.density.compact")
@@ -1131,7 +1142,7 @@ mod tests {
 
         let tab_items: Vec<_> = catalog.iter().filter(|i| i.kind == ItemKind::Tab).collect();
         assert_eq!(tab_items.len(), 1);
-        assert_eq!(tab_items[0].group_name, "标签页");
+        assert_eq!(tab_items[0].group_name, ZH.t(Key::CommandPalette_Tabs));
 
         let palette_cmd = command_items
             .iter()

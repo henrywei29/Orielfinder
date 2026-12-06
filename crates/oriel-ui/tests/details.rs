@@ -208,7 +208,9 @@ fn downloads_mixes_files_and_folders_without_overwriting_preferred_order() {
         directory_mtime: 0,
         timings: Default::default(),
     });
-    let mut model = FolderModel::new(oriel_ui::strings::for_language(0x0409));
+    let mut model = FolderModel::new(oriel_ui::strings::for_language(
+        oriel_core::language::Lang::En,
+    ));
     let downloads = Some(Path::new(r"D:\Redirected\My Files"));
     model.set_downloads(Path::new(r"d:\redirected\my files"), downloads);
     model.set_listing(listing);

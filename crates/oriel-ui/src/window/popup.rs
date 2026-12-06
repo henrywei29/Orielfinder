@@ -22,7 +22,7 @@ struct Active {
     new_menu: Option<HMENU>,
     /// The 新建 submenu still shows "正在加载…".
     new_loading: bool,
-    zh: bool,
+    lang: oriel_core::language::Lang,
     started: Instant,
     shown: Option<Duration>,
     #[cfg(not(feature = "release"))]
@@ -213,7 +213,7 @@ struct Builder<'a> {
     labels: Vec<String>,
     new_menu: Option<HMENU>,
     new_loading: bool,
-    zh: bool,
+    lang: oriel_core::language::Lang,
     px: i32,
     icons: &'a [(String, IconBitmap)],
 }
@@ -266,7 +266,7 @@ impl Builder<'_> {
                     None => label.clone(),
                 });
                 let binding = shortcut.and_then(|id| super::hub::bindings().first_text(id));
-                text = wide(&cm::menu_text(label, *key, binding.as_deref(), self.zh));
+                text = wide(&cm::menu_text(label, *key, binding.as_deref(), self.lang));
                 let bitmap = match cmd {
                     Cmd::ColorTag(c) if *c != oriel_core::tags::FolderTagColor::None => {
                         tag_bitmap(*c, self.px).unwrap_or_default()
@@ -306,7 +306,7 @@ impl Builder<'_> {
                     self.new_menu = Some(sub);
                     self.new_loading = children.iter().any(|c| matches!(c, Node::Loading(_)));
                 }
-                text = wide(&cm::menu_text(label, *key, None, self.zh));
+                text = wide(&cm::menu_text(label, *key, None, self.lang));
                 info.fMask = MIIM_STRING | MIIM_SUBMENU;
                 if children.is_empty() {
                     info.fMask |= MIIM_STATE;
@@ -357,7 +357,7 @@ pub(super) fn track(
         labels: vec![],
         new_menu: None,
         new_loading: false,
-        zh: popup.zh,
+        lang: popup.lang,
         px: menu_px(hwnd),
         icons: &popup.icons,
     };
@@ -377,7 +377,7 @@ pub(super) fn track(
             labels: builder.labels,
             new_menu: builder.new_menu,
             new_loading: builder.new_loading,
-            zh: popup.zh,
+            lang: popup.lang,
             started,
             shown: None,
             #[cfg(not(feature = "release"))]
@@ -465,9 +465,9 @@ pub(super) fn update_new(hwnd: HWND, entries: &[cm::NewEntry], icons: &[(String,
         (a.new_loading)
             .then_some(a.new_menu)
             .flatten()
-            .map(|m| (m, a.zh, a.commands.len()))
+            .map(|m| (m, a.lang, a.commands.len()))
     });
-    let Some((menu, zh, base)) = target else {
+    let Some((menu, lang, base)) = target else {
         return;
     };
     let nodes = cm::new_submenu_entries(entries);
@@ -476,7 +476,7 @@ pub(super) fn update_new(hwnd: HWND, entries: &[cm::NewEntry], icons: &[(String,
         labels: vec![],
         new_menu: None,
         new_loading: false,
-        zh,
+        lang,
         px: menu_px(hwnd),
         icons,
     };

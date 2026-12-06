@@ -188,6 +188,12 @@ pub struct BatchDialog {
 }
 
 impl BatchDialog {
+    pub(crate) fn relocalize(&mut self) {
+        self.layouts_key.clear();
+        self.info = None;
+        self.rows_key = (u64::MAX, 0, 0);
+        self.rows.clear();
+    }
     pub fn new(serial: u64, folder: PathBuf, items: Vec<Item>) -> Self {
         let sources = items
             .iter()

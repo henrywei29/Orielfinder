@@ -173,6 +173,8 @@ impl Window {
             gpu_slot,
             text,
             strings: browse::strings(),
+            language: app.language.clone(),
+            lang_painted_generation: app.language.generation,
             state,
             selection,
             diag: app.diag.clone(),
@@ -518,6 +520,10 @@ fn point(hwnd: HWND, lp: LPARAM, screen: bool) -> [f32; 2] {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        crate::window::settings::WM_SETTINGS_CHANGED => {
+            super::settings_changed(hwnd);
+            return LRESULT(0);
+        }
         WM_QUICK_LOOK_DESTROY => {
             // Main closed to the tray: destroy now. Main exiting (`closing`, or the App is
             // already gone): skip — the process exit takes the window with it.

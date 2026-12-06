@@ -5,6 +5,7 @@
 //! for drops on our own window, calls our drop target).
 use super::*;
 use crate::pane::drag::{TIMER_DRAG_SCROLL, TIMER_SPRING, WM_DROP_RUN};
+use oriel_core::catalogue::Key;
 use oriel_shell::clipboard::{DROPEFFECT_LINK, DROPEFFECT_MOVE};
 use oriel_shell::dragdrop::{self as dnd, DropHandler, Feedback, Keys, Registration};
 use std::path::PathBuf;
@@ -75,9 +76,7 @@ impl Handler {
                     effect: DROPEFFECT_LINK,
                     description: dnd::Description {
                         image: dnd::Image::Link,
-                        message: browse::strings()
-                            .pick("添加到收藏夹", "Add to Favorites")
-                            .into(),
+                        message: browse::strings().t(Key::DragAddToFavorites).into(),
                         insert: String::new(),
                     },
                 };

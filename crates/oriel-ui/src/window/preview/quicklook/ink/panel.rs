@@ -265,6 +265,9 @@ fn shape(engine: &TextEngine, text: &str, w: f32, h: f32, size: f32) -> Option<T
 }
 
 impl Ink {
+    pub(in crate::window::preview::quicklook) fn relocalize(&mut self) {
+        self.texts = Texts::default();
+    }
     pub(in crate::window::preview::quicklook) fn layout(
         &mut self,
         anchor: [f32; 2],
@@ -300,7 +303,7 @@ impl Ink {
             self.opacity(self.tool),
             self.text,
             self.status.unwrap_or_default(),
-            strings.zh(),
+            strings.lang().code(),
             self.tool.mask()
         );
         if !self.texts.dirty && self.texts.key == key && !self.texts.captions.is_empty() {

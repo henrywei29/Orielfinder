@@ -25,6 +25,14 @@ pub struct Panel {
     pub pressed: bool,
 }
 impl Panel {
+    pub(crate) fn relocalize(&mut self, old: &Strings, strings: &Strings) {
+        if let Some(kind) = self.error {
+            if self.detail.as_deref() == Some(old.folder_error(kind)) {
+                self.detail = Some(strings.folder_error(kind).into());
+            }
+        }
+        self.shown = None;
+    }
     pub(crate) fn set_detail(&mut self, detail: Option<&str>) {
         if self.detail.as_deref() != detail {
             self.detail = detail.map(str::to_owned);

@@ -1,0 +1,747 @@
+# Key<TAB>text; empty translations use English.
+AuthMethodLabel	认证方式
+AuthPassword	密码
+BatchRename_Digits	位数
+BatchRename_Find	查找
+BatchRename_Numbering	编号
+BatchRename_Pattern	模式
+BatchRename_Prefix	前缀
+BatchRename_Preview	预览
+BatchRename_Replace	替换
+BatchRename_ReplacePlaceholder	替换为
+BatchRename_Suffix	后缀
+BatchRename_UseRegex	使用正则表达式
+Cancel	取消
+CloudStatus_Local	已下载，可在本机使用
+CloudStatus_Online	仅联机可用
+CloudStorage	云存储
+Cmd_Group_GoToSettings	转到设置
+Cmd_StateOff	关
+Cmd_StateOn	开
+ColumnCloudStatus	状态
+CommandPalette_Actions	操作
+CommandPalette_Placeholder	输入命令或搜索...
+CommandPalette_Tabs	标签页
+CompressToZip	压缩为 ZIP
+Connect	连接
+ConnectToServer	连接到服务器
+Copy	复制
+CopyPath	复制路径
+Cut	剪切
+DateModified	修改日期
+Delete	删除
+Details	详细信息
+DevicesAndDrives	设备和驱动器
+DisconnectDrive	断开连接
+DiskCleanup	磁盘清理
+DragAddToFavorites	添加到收藏夹
+Drive_LocalDisk	本地磁盘
+Drive_Network	网络驱动器
+DuplicateSuffix	 - 副本
+Eject	弹出
+Error_AccessDenied	访问被拒绝
+Error_Disconnected	服务器连接已断开
+Error_NetworkPath	无法访问网络路径: {0}
+ExtraLargeIcons	超大图标
+ExtractHere	解压到此处
+Favorites	收藏夹
+FileType_File	文件
+FileType_Folder	文件夹
+FilterAll	全部
+FilterError	错误
+FolderItemCount	{0} 个项目
+GitStatus_Untracked	未跟踪
+Git_Deleted	已删除
+Git_Modified	已修改
+GroupBy	分组依据
+Group_Empty	空 (0 B)
+Group_Folders	文件夹
+Group_Huge	超大 (> 1 GB)
+Group_Large	大 (< 1 GB)
+Group_LastMonth	上个月
+Group_LastWeek	上周
+Group_Medium	中等 (< 128 MB)
+Group_Older	很久以前
+Group_Small	小 (< 1 MB)
+Group_ThisMonth	本月早些时候
+Group_ThisWeek	本周早些时候
+Group_Tiny	极小 (< 16 KB)
+Group_Today	今天
+Group_Unknown	未知
+Group_Yesterday	昨天
+Help_AddressBar	聚焦地址栏
+Help_BackForward	后退 / 前进
+Help_CloseTab	关闭标签页
+Help_ColumnNav	在列之间移动
+Help_Edit	编辑
+Help_Help	帮助
+Help_Navigation	导航
+Help_NewTab	新建标签页
+Help_NewWindow	新建窗口
+Help_NextTab	下一个标签页
+Help_PasteShortcut	粘贴为快捷方式
+Help_PermanentDelete	永久删除
+Help_Selection	选择
+Help_Settings	设置
+Help_ToggleHidden	切换隐藏文件
+Home	主页
+HomeSearch	搜索主页
+Host	主机
+Icons	图标
+InvertSelection	反向选择
+KnownFolder_Desktop	桌面
+KnownFolder_Documents	文档
+KnownFolder_Downloads	下载
+KnownFolder_Music	音乐
+KnownFolder_Pictures	图片
+KnownFolder_Videos	视频
+Label_OpenContainingFolder	打开所在文件夹
+Language_Polish	波兰语
+LargeIcons	大图标
+LogMore	... 及其他{0}个
+LogRedo	重做
+Log_Clear	清除
+Log_Empty	尚无操作记录。
+Log_Yesterday	昨天 {0}
+Move	移动
+Name	名称
+Network	网络
+NetworkBrowse	浏览网络
+NetworkLocations	网络位置
+New	新建
+NewFolder	新建文件夹
+NewTextDocument	文本文档
+None	无
+OK	确定
+Op_ArchiveCorrupted	压缩包已损坏
+Op_ArchiveDiskFull	磁盘已满
+Op_ArchiveEntryNotFound	压缩包中没有该项目
+Op_ArchiveMissingVolume	分卷压缩包缺少部分文件
+Op_ArchiveNotFound	找不到该压缩包
+Op_ArchivePasswordRequired	此压缩包需要密码
+Op_ArchivePermissionDenied	没有写入该文件夹的权限
+Op_ArchiveTooLarge	空间不足，无法解压该压缩包
+Op_ArchiveUnsafePath	压缩包中包含不安全的文件路径
+Op_ArchiveUnsupported	不支持此压缩格式
+Op_ExtractFailed	无法解压该压缩包
+Op_PathNotFoundShort	找不到路径
+Op_Rename	将“{0}”重命名为“{1}”
+Open	打开
+OpenTerminal	打开终端
+OperationCancelled	操作已取消
+Overwrite	覆盖
+Paste	粘贴
+Port	端口
+Preview_Album	专辑
+Preview_ArchiveError	无法读取压缩文件
+Preview_ArchiveFiles	{0}个文件、{1}个文件夹
+Preview_Artist	艺术家
+Preview_BytesShowing	显示{1}字节中的前{0}字节
+Preview_CannotReadArchive	无法读取归档文件
+Preview_Compressed	压缩大小
+Preview_Duration	时长
+Preview_EmptyFile	[空文件]
+Preview_ErrorReadingArchive	读取归档文件错误
+Preview_Git	Git
+Preview_HashCalculating	计算中...
+Preview_Original	原始大小
+Preview_Resolution	分辨率
+Preview_Truncated	[预览已截断...]
+Progress_Pause	暂停
+Properties	属性
+Protocol	协议
+QuickLook_CopyText	复制文本
+QuickLook_Rotate	旋转
+QuickLook_RotationSaved	已保存
+QuickLook_SaveRotation	保存旋转
+QuickLook_Title	快速预览
+RecycleBin_Emptied	回收站已清空
+RecycleBin_Empty	清空回收站
+RecycleBin_EmptyState	回收站为空
+Refresh	刷新
+Register	注册
+RemotePath	远程路径
+RemoveConnection	删除连接
+Rename	重命名
+Retry	重试
+RunAsAdmin	以管理员身份运行
+Save	保存
+Search_NoResults	未找到结果
+Select	选择
+SelectAll	全选
+Settings_CopilotMenu	Copilot 菜单
+Settings_DefaultFMExportRestore	还原
+Settings_Font	字体
+Settings_RecycleBin	回收站
+Settings_ShowExtensions	显示文件扩展名
+Settings_ShowHiddenFiles	显示隐藏文件
+Settings_ShowThumbnails	显示缩略图
+Settings_SidebarNav	侧边栏
+Settings_ViewIcon	图标
+Settings_WindowPosition	记住窗口位置
+ShelfCopyHere	复制到这里
+ShelfGoToSource	转到源文件夹
+ShelfMoveHere	移动到这里
+ShelfPinnedKept	已保留固定项目
+ShelfRemove	移除
+Shortcut_EqualizeColumns	均分列宽
+Shortcut_Fullscreen	全屏
+Shortcut_NavigateBack	后退
+Shortcut_NavigateForward	前进
+Shortcut_NewWindow	新窗口
+Shortcut_PrevTab	上一个标签页
+Shortcut_SaveWorkspace	保存工作区
+Shortcut_Search	搜索
+Shortcut_SwitchPane	切换窗格
+Shortcut_ToggleExtensions	切换文件扩展名
+Shortcuts_CommandPalette	命令面板
+Shortcuts_IconPack	图标包
+Shortcuts_Language	语言
+Shortcuts_QuickLook	快速查看
+Shortcuts_Tab	标签页
+Shortcuts_Theme	主题
+Shortcuts_Window	窗口
+Shortcuts_Workspace	工作区
+ShowColumns	显示列
+Size	大小
+SmallIcons	小图标
+SshKeyBrowse	浏览…
+Tag_Blue	蓝色
+Tag_Gray	灰色
+Tag_Green	绿色
+Tag_Orange	橙色
+Tag_Purple	紫色
+Tag_Red	红色
+Tag_Yellow	黄色
+Text_archive_1	文件类型已更改
+Text_archive_2	文件已修改
+Text_archive_3	没有选择文件
+Text_archive_4	没有可压缩的项目
+Text_archive_5	压缩包读取失败 ({0})
+Text_archive_6	无效的目录条目
+Text_archive_7	解压失败 ({0})
+Text_archive_8	没有可解压的项目
+Text_chord_1	无效按键：{0}
+Text_chord_2	无效修饰键：{0}
+Text_chord_3	重复的修饰键：{0}
+Text_edit_ops_1	没有可读取的压缩包项目
+Text_error_1	SFTP 传输尚未构建
+Text_error_10	无法连接到服务器，请检查主机和端口
+Text_error_11	无法解析服务器主机名
+Text_error_12	TLS 连接失败
+Text_error_13	服务器指纹已改变
+Text_error_14	连接已取消
+Text_error_15	连接信息无效
+Text_error_16	无法保存连接或凭据
+Text_error_2	认证失败，请检查用户名和密码
+Text_error_3	请指定 SSH 密钥文件
+Text_error_4	SSH 密钥文件不存在
+Text_error_5	SSH 密钥口令缺失或错误
+Text_error_6	不支持此 SSH 密钥类型或格式
+Text_error_7	SSH 密钥文件无效
+Text_error_8	SSH 密钥认证失败，请检查用户名和密钥
+Text_error_9	远程文件夹不存在
+Text_model_1	重新信任
+Text_model_10	SSH 密钥
+Text_model_11	密钥口令（可选）
+Text_model_12	显示名称（可选）
+Text_model_13	保存连接
+Text_model_14	编辑连接
+Text_model_2	原 SHA-256
+Text_model_3	新 SHA-256
+Text_model_4	删除连接“{0}”？保存的凭据也将删除。
+Text_model_5	连接到 {0}
+Text_model_6	密钥口令
+Text_model_7	记住密码
+Text_model_8	FTPS 显式
+Text_model_9	FTPS 隐式
+Text_naming_1	_标记
+Text_network_1	已断开网络位置
+Text_network_10	请输入有效的 UNC 路径
+Text_network_11	UNC 路径
+Text_network_12	网络计算机 / 共享
+Text_network_13	选择网络计算机；双击查看共享。也可以直接输入 UNC 路径。
+Text_network_2	无法断开网络位置
+Text_network_3	正在搜索网络计算机…
+Text_network_4	正在搜索共享…
+Text_network_5	未找到共享
+Text_network_6	找到 {0} 个共享
+Text_network_7	找不到此网络路径。
+Text_network_8	未找到网络计算机
+Text_network_9	找到 {0} 台计算机
+Text_ops_1	压缩包项目不可用
+Text_remote_1	{0}（远程操作，不可撤销 / Remote operation, cannot undo）
+Text_remote_2	删除连接…
+Text_remote_3	断开
+Text_remote_4	正在保存…
+Text_remote_5	正在删除…
+Text_remote_6	正在连接…
+Toast_ArchiveReadOnly	归档文件为只读
+Toast_Connected	已连接到 {0}
+Toast_NetworkRootReadOnly	请先打开共享文件夹 — 无法保存到此处
+Toast_NothingToRedo	没有可重做的操作
+Toast_NothingToUndo	没有可撤销的操作
+Tooltip_Log	操作日志
+Type	类型
+Ui_batch_ops_open_batch_rename_1	远程项目请逐项重命名
+Ui_help_new_1	快捷键
+Ui_help_new_2	按任意键或点击关闭
+Ui_help_new_3	打开文件或文件夹
+Ui_help_new_4	返回上一级
+Ui_help_new_5	跳到列表开头 / 末尾
+Ui_help_new_6	撤销 / 重做
+Ui_help_new_7	窗口与标签页
+Ui_help_new_8	下一个 / 上一个标签页
+Ui_ink_ink_exported_1	已导出：{0}
+Ui_ink_ink_group_1	导航
+Ui_ink_ink_group_2	画笔
+Ui_ink_ink_group_3	矩形
+Ui_ink_ink_group_4	颜色
+Ui_ink_ink_group_5	粗细
+Ui_ink_ink_group_6	不透明度
+Ui_ink_ink_group_7	标签
+Ui_ink_ink_reveal_1	打开所在文件夹
+Ui_menu_cmd_1	从收藏夹移除
+Ui_menu_cmd_10	全不选
+Ui_menu_cmd_11	撤销
+Ui_menu_cmd_12	连接到服务器…
+Ui_menu_cmd_13	浏览网络…
+Ui_menu_cmd_14	编辑连接…
+Ui_menu_cmd_15	删除连接…
+Ui_menu_cmd_16	格式化…
+Ui_menu_cmd_2	在新标签中打开
+Ui_menu_cmd_3	打开方式
+Ui_menu_cmd_4	在资源管理器中打开
+Ui_menu_cmd_5	显示更多选项
+Ui_menu_cmd_6	在终端中打开
+Ui_menu_cmd_7	解压到文件夹…
+Ui_menu_cmd_8	递增
+Ui_menu_cmd_9	递减
+Ui_menu_color_labels_1	颜色分类
+Ui_menu_plain_path_copied_1	已复制路径
+Ui_menu_shell_action_failed_1	操作失败：{0}
+Ui_menu_shell_menu_busy_1	无法打开 Windows 菜单
+Ui_menu_shell_menu_failed_1	Windows 菜单出错
+Ui_menu_sub_1	排序方式
+Ui_menu_sub_2	颜色标签
+Ui_menu_terminal_failed_1	无法打开终端（{0}）
+Ui_mod_flyout_1	全仓库
+Ui_mod_flyout_2	还有 {0} 个
+Ui_mod_flyout_4	\n… +{0}个
+Ui_mod_text_1	干净
+Ui_mod_text_2	{0} 个更改
+Ui_mod_text_3	已暂存新增
+Ui_ocr_ocr_notice_1	未安装可用的 OCR 识别语言。
+Ui_ocr_ocr_notice_2	当前页面的文字识别未能完成。
+Ui_ocr_ocr_running_1	正在识别文字…
+Ui_office_office_failure_1	Word 正在运行，请关闭后重试。
+Ui_office_office_failure_2	Excel 正在运行，请关闭后重试。
+Ui_office_office_failure_3	PowerPoint 正在运行，请关闭后重试。
+Ui_office_office_failure_4	Office 版式预览暂不可用。请确认已安装对应 Office 应用，或将文档副本另存为 PDF 后预览。
+Ui_office_office_failure_5	此旧版 Office 文档暂时无法安全转换。请关闭对应 Office 应用后重试，或将副本另存为 DOCX/XLSX/PPTX。
+Ui_office_office_failure_6	文档包含外部资源或无法安全处理的链接，版式预览暂不可用。请将文档副本另存为 PDF 后预览。
+Ui_office_office_failure_7	无法预览此文档。文件可能无法访问、受密码保护或已损坏。
+Ui_office_office_progress_1	正在复制文档…
+Ui_office_office_progress_10	文档准备：已完成 {0}/5 步 · {1}
+Ui_office_office_progress_2	正在复制文档 {0}/{1} 字节
+Ui_office_office_progress_3	正在检查文档链接…
+Ui_office_office_progress_4	正在等待上一项 Office 预览完成…
+Ui_office_office_progress_5	正在启动 Office…
+Ui_office_office_progress_6	正在用 Office 打开文档…
+Ui_office_office_progress_7	文档已打开，正在生成 PDF…
+Ui_office_office_progress_8	正在生成 PDF，已写出 {0} 字节
+Ui_office_office_progress_9	预览文件已准备好，正在显示页面…
+Ui_ops_batch_case_1	区分大小写
+Ui_ops_batch_checking_1	正在检查文件夹…
+Ui_ops_batch_conflict_1	有重名或无效名称
+Ui_ops_batch_duplicate_1	与本批其他新名称重复
+Ui_ops_batch_exists_1	文件夹中已有同名项目
+Ui_ops_batch_fields_1	起始
+Ui_ops_batch_fields_2	增量
+Ui_ops_batch_hints_1	作用于含扩展名的完整名称；正则替换中可用 $1、${name} 引用分组
+Ui_ops_batch_hints_2	文件：前缀 + 名称 + 后缀 + 扩展名；文件夹：前缀 + 名称 + 后缀
+Ui_ops_batch_hints_3	{name} 原名称（不含扩展名）  {n} 编号  {ext} 扩展名
+Ui_ops_batch_invalid_pattern_1	正则表达式无效
+Ui_ops_batch_mixed_parents_1	只能批量重命名同一文件夹中的项目
+Ui_ops_batch_nothing_1	没有需要更改的名称
+Ui_ops_batch_ready_1	将重命名 {0} 个项目
+Ui_ops_batch_tabs_1	查找替换
+Ui_ops_batch_tabs_2	前缀后缀
+Ui_ops_cancel_all_1	全部取消
+Ui_ops_cancelling_1	正在取消…
+Ui_ops_clipboard_done_1	已复制：{0}
+Ui_ops_clipboard_done_2	已复制 {0} 个项目
+Ui_ops_clipboard_done_3	已剪切：{0}
+Ui_ops_clipboard_done_4	已剪切 {0} 个项目
+Ui_ops_clipboard_failed_1	剪贴板操作失败
+Ui_ops_columns_autofit_1	列宽已自适应
+Ui_ops_columns_equalized_1	列宽已均分
+Ui_ops_conflict_apply_all_1	对所有冲突应用此操作
+Ui_ops_conflict_counter_1	第 {0} 个冲突，共 {1} 个
+Ui_ops_conflict_existing_1	现有项目
+Ui_ops_conflict_message_1	此位置已有同名项目：
+Ui_ops_conflict_options_1	合并
+Ui_ops_conflict_options_2	把两个文件夹的内容合并，同名文件再逐个询问
+Ui_ops_conflict_options_3	覆盖现有项目（原项目放入回收站）
+Ui_ops_conflict_options_4	保留两者
+Ui_ops_conflict_options_5	新项目将自动改名
+Ui_ops_conflict_options_6	跳过
+Ui_ops_conflict_options_7	不做更改
+Ui_ops_conflict_permanent_1	注意：该位置没有回收站，替换的项目将被永久删除。
+Ui_ops_conflict_source_1	源项目
+Ui_ops_conflict_title_1	目标位置已存在同名项
+Ui_ops_delete_confirm_1	此操作无法撤销。
+Ui_ops_delete_confirm_2	“{0}”
+Ui_ops_delete_confirm_3	这 {0} 项
+Ui_ops_delete_confirm_4	要永久删除{0}吗？
+Ui_ops_delete_confirm_5	要将{0}移到回收站吗？
+Ui_ops_describe_1	压缩为
+Ui_ops_describe_2	解压
+Ui_ops_drop_copy_1	复制到 %1
+Ui_ops_drop_into_selected_1	无法将项目放入所选的项目中
+Ui_ops_drop_invalid_1	无法放置到此处
+Ui_ops_drop_link_1	在 %1 创建链接
+Ui_ops_drop_move_1	移动到 %1
+Ui_ops_op_description_1	创建副本
+Ui_ops_op_description_2	创建快捷方式
+Ui_ops_op_description_3	批量重命名
+Ui_ops_op_description_4	{0} {1}
+Ui_ops_op_description_5	{0} {1} 个项目
+Ui_ops_op_texts_1	部分项目未完成
+Ui_ops_op_texts_2	无法将文件夹复制到其自身中
+Ui_ops_op_texts_3	项目在操作后已被修改，未撤销
+Ui_ops_op_texts_4	文件夹不是空的，未撤销
+Ui_ops_panel_resume_1	继续
+Ui_ops_panel_title_1	文件操作
+Ui_ops_paste_failed_1	粘贴失败
+Ui_ops_path_copied_1	已复制路径
+Ui_ops_redoing_1	正在重做：{0}
+Ui_ops_remaining_1	剩余 {0} 秒
+Ui_ops_remaining_2	剩余 {0} 分钟
+Ui_ops_remaining_3	剩余 {0} 小时
+Ui_ops_shortcut_suffix_1	 - 快捷方式
+Ui_ops_toast_completed_1	已完成：{0} — 按 Ctrl+Z 撤销
+Ui_ops_toast_completed_2	已完成：{0}
+Ui_ops_toast_failed_1	{0} 失败\n{1}
+Ui_ops_toast_partial_1	{0}：部分项目未完成\n{1}
+Ui_ops_toast_redone_1	已重做：{0}
+Ui_ops_toast_undone_1	已撤销：{0}
+Ui_ops_undoing_1	正在撤销：{0}
+Ui_ops_waiting_answer_1	等待确认冲突…
+Ui_paint_tooltip_label_1	拆分视图
+Ui_palette_palette_category_1	视图
+Ui_palette_palette_category_2	暂存架
+Ui_palette_palette_not_available_1	当前命令在当前上下文不可用
+Ui_preview_preview_archive_encrypted_1	压缩文件已加密，无法列出内容
+Ui_preview_preview_empty_1	选择文件后显示预览
+Ui_preview_preview_font_fallback_1	无法加载此字体文件，以下用系统字体显示。
+Ui_preview_preview_media_loading_1	正在打开媒体…
+Ui_preview_preview_rows_1	创建
+Ui_preview_preview_rows_2	修改
+Ui_preview_preview_rows_3	码率
+Ui_preview_preview_rows_4	最后提交
+Ui_preview_preview_toggle_1	预览面板
+Ui_preview_preview_zoom_fit_1	适应
+Ui_preview_quick_look_tips_1	用默认程序打开
+Ui_preview_quick_look_tips_2	在新标签页打开
+Ui_preview_quick_look_toasts_1	旋转已保存
+Ui_preview_quick_look_toasts_2	保存旋转失败
+Ui_preview_quick_look_toasts_3	已复制文本
+Ui_preview_quick_look_toasts_4	复制失败
+Ui_search_search_corpus_cap_1	 · 已达扫描上限: 1000000项
+Ui_search_search_limited_1	搜索完成: 找到{0}个 (限制: 最多10000个)
+Ui_search_search_placeholder_1	此页面不支持搜索
+Ui_search_search_placeholder_2	搜索 (kind: size: ext: date: content:)
+Ui_search_search_status_1	搜索中... 找到{0}个 ({1}个文件夹)
+Ui_search_search_status_2	搜索完成: 找到{0}个
+Ui_search_search_title_1	搜索结果
+Ui_search_search_tooltip_1	输入即搜索当前文件夹及子文件夹\nEnter / ↓ 聚焦结果 · Ctrl+Enter 从第一列根搜索\nEsc / 空 Enter 取消并恢复\n示例: kind:doc size:>1mb ext:pdf date:thisyear content:预算
+Ui_shortcuts_setting_shortcut_1	已开启
+Ui_shortcuts_setting_shortcut_2	已关闭
+Ui_strings_archive_entry_error_1	找不到归档条目
+Ui_strings_archive_properties_1	归档条目属性
+Ui_strings_archive_properties_2	大小（字节）
+Ui_strings_archive_properties_3	压缩大小（字节）
+Ui_strings_archive_properties_4	修改时间
+Ui_strings_archive_properties_5	路径
+Ui_strings_archive_staging_1	正在提取归档条目…
+Ui_strings_arrangement_tooltip_1	窗格排列
+Ui_strings_bin_delete_dialog_1	永久删除此项？
+Ui_strings_bin_delete_dialog_2	“{0}”将被永久删除，此操作无法撤销。
+Ui_strings_bin_delete_dialog_3	永久删除这 {0} 项？
+Ui_strings_bin_delete_dialog_4	这些项目将被永久删除，此操作无法撤销。
+Ui_strings_bin_deleted_1	{0}；{1} 项无法删除：{2}
+Ui_strings_bin_emptied_1	无法清空回收站（错误 0x{0}）
+Ui_strings_bin_empty_dialog_1	清空回收站？
+Ui_strings_bin_empty_dialog_2	回收站中的所有项目都将被永久删除，此操作无法撤销。
+Ui_strings_bin_failed_1	无法访问回收站
+Ui_strings_bin_headers_2	原位置
+Ui_strings_bin_headers_3	删除日期
+Ui_strings_bin_items_1	{0} / {1} 个项目
+Ui_strings_bin_location_missing_1	找不到原位置：{0}
+Ui_strings_bin_menu_1	永久删除
+Ui_strings_bin_menu_2	打开原位置
+Ui_strings_bin_names_1	、
+Ui_strings_bin_no_match_1	没有匹配的项目
+Ui_strings_bin_properties_failed_1	无法显示属性
+Ui_strings_bin_restored_1	{0}；{1} 项无法还原：{2}
+Ui_strings_bin_unavailable_1	回收站不可用
+Ui_strings_close_pane_1	关闭窗格
+Ui_strings_disk_1	{0} 可用，共 {1}
+Ui_strings_drive_kind_1	U 盘
+Ui_strings_drive_kind_2	CD 驱动器
+Ui_strings_filter_unavailable_1	过滤栏在 Miller 列视图中不可用
+Ui_strings_folder_error_1	未连接到服务器，请先连接
+Ui_strings_folder_error_10	连接超时，请检查服务器
+Ui_strings_folder_error_11	TLS 连接失败
+Ui_strings_folder_error_12	服务器指纹已改变
+Ui_strings_folder_error_13	连接失败，请检查服务器
+Ui_strings_folder_error_14	ZIP 文件已损坏或使用了不支持的分卷格式。
+Ui_strings_folder_error_15	ZIP 文件已加密。
+Ui_strings_folder_error_16	ZIP 目录超过浏览上限。
+Ui_strings_folder_error_17	ZIP 文件正被占用。
+Ui_strings_folder_error_18	暂不支持此位置。
+Ui_strings_folder_error_19	你没有访问此文件夹的权限。
+Ui_strings_folder_error_2	SFTP 传输尚未构建
+Ui_strings_folder_error_20	此文件夹的路径过长。
+Ui_strings_folder_error_21	找不到此文件夹。
+Ui_strings_folder_error_22	找不到此网络路径。
+Ui_strings_folder_error_23	网络连接不可用。
+Ui_strings_folder_error_24	服务器没有响应
+Ui_strings_folder_error_25	无法加载此文件夹。
+Ui_strings_folder_error_3	认证失败，请检查用户名和密码
+Ui_strings_folder_error_4	SSH 密钥文件不存在或尚未指定
+Ui_strings_folder_error_5	SSH 密钥口令缺失或错误
+Ui_strings_folder_error_6	不支持此 SSH 密钥类型或格式
+Ui_strings_folder_error_7	SSH 密钥文件无效
+Ui_strings_folder_error_8	SSH 密钥认证失败，请检查用户名和密钥
+Ui_strings_folder_error_9	无法连接到服务器，请检查网络、主机和端口
+Ui_strings_folder_failed_1	无法打开文件夹“{0}”：{1}
+Ui_strings_home_sections_1	收藏
+Ui_strings_home_size_1	可用 {0}，共 {1}
+Ui_strings_log_failed_1	无法读取操作日志
+Ui_strings_menu_1	布局密度
+Ui_strings_menu_2	紧凑
+Ui_strings_menu_3	舒适
+Ui_strings_menu_4	宽松
+Ui_strings_menu_5	字号
+Ui_strings_menu_6	缩小
+Ui_strings_menu_7	放大
+Ui_strings_move_to_recycle_bin_1	移动到回收站
+Ui_strings_new_tab_1	新建标签
+Ui_strings_open_failed_1	无法打开“{0}”：{1}
+Ui_strings_pane_arrangement_1	水平
+Ui_strings_pane_arrangement_2	垂直
+Ui_strings_pane_arrangement_3	网格
+Ui_strings_pane_grip_1	移动窗格
+Ui_strings_pane_path_error_1	找不到文件夹：{0}
+Ui_strings_pane_view_1	窗格视图
+Ui_strings_pdf_corrupt_1	无法显示此 PDF，文件可能受密码保护或已损坏。
+Ui_strings_pdf_drawing_1	正在绘制第 {0} 页
+Ui_strings_pdf_loading_1	正在读取文档…
+Ui_strings_pdf_pages_1	页面
+Ui_strings_pdf_reloading_1	重新加载…
+Ui_strings_pdf_too_large_1	文档超过 100 MB 预览大小限制。
+Ui_strings_pdf_unavailable_1	PDF 预览组件不可用。
+Ui_strings_quick_look_csv_footer_1	… {0}+ 行（仅显示前 {1} 行）
+Ui_strings_quick_look_csv_footer_2	{0}+ 行 · {1}
+Ui_strings_quick_look_csv_footer_3	{0} 行
+Ui_strings_quick_look_more_items_1	… 还有 {0} 项
+Ui_strings_quick_look_title_with_name_1	快速查看 — {0}
+Ui_strings_recent_folders_category_1	最近的文件夹
+Ui_strings_rename_error_1	请输入文件或文件夹名称
+Ui_strings_rename_error_10	无法恢复原名称，项目已保留在 {0}
+Ui_strings_rename_error_11	无法重命名：错误 {0}
+Ui_strings_rename_error_2	名称不能包含以下字符：\\ / : * ? " < > |
+Ui_strings_rename_error_3	“{0}”是保留的设备名称
+Ui_strings_rename_error_4	名称不能以句点结尾
+Ui_strings_rename_error_5	名称过长
+Ui_strings_rename_error_6	已存在名为“{0}”的文件或文件夹
+Ui_strings_rename_error_7	访问被拒绝
+Ui_strings_rename_error_8	文件正在使用中
+Ui_strings_rename_error_9	该项目已不存在
+Ui_strings_selected_1	已选择 {0} 项
+Ui_strings_sidebar_local_disks_1	本地磁盘
+Ui_strings_tab_menu_1	关闭标签
+Ui_strings_tab_menu_2	关闭其他标签
+Ui_strings_tab_menu_3	关闭右侧标签
+Ui_strings_tab_menu_4	移到新窗口
+Ui_strings_tab_menu_5	复制标签
+Ui_strings_tray_menu_1	显示(&S)
+Ui_strings_tray_menu_2	退出(&X)
+Ui_strings_view_button_1	视图 (Ctrl+1…4 / Ctrl+滚轮)
+Ui_strings_view_coming_1	{0}视图将在后续步骤提供
+Ui_strings_view_name_1	Miller 列
+Ui_strings_view_name_2	中图标
+Ui_strings_write_refusal_1	暂不支持此操作
+Ui_workspaces_workspace_confirm_1	删除工作区？
+Ui_workspaces_workspace_confirm_2	覆盖工作区？
+Ui_workspaces_workspace_confirm_3	将删除“{0}”。此操作无法撤销。
+Ui_workspaces_workspace_confirm_4	已存在名为“{0}”的工作区，是否覆盖？
+Ui_workspaces_workspace_empty_1	没有已保存的工作区
+Ui_workspaces_workspace_menu_actions_1	重命名…
+Ui_workspaces_workspace_menu_actions_2	删除…
+Ui_workspaces_workspace_name_dialog_1	重命名工作区
+Ui_workspaces_workspace_name_dialog_2	保存标签布局
+Text_EnterAWorkspaceName	请输入工作区名称
+Text_ItemsRestored	已还原 {0} 项
+Text_LocalDrives	本地磁盘
+Text_CloudDrives	云盘
+Text_SystemTheme	跟随系统
+Text_LightTheme	浅色
+Text_DarkTheme	深色
+Text_SystemLanguage	系统语言
+Text_English	英语
+Text_Korean	韩语
+Text_Japanese	日语
+Text_SimplifiedChinese	简体中文
+Text_ItemPermanentlyDeleted	已永久删除 {0} 项
+Text_TraditionalChinese	繁体中文
+Text_German	德语
+Text_Spanish	西班牙语
+Text_French	法语
+Text_BrazilianPortuguese	巴西葡萄牙语
+Text_Remix	Remix
+Text_Phosphor	Phosphor
+Text_Tabler	Tabler
+Text_GeneralSettings	常规设置
+Text_AppearanceSettings	外观设置
+Text_ItemsPermanentlyDeleted	已永久删除 {0} 项
+Text_BrowsingSettings	浏览设置
+Text_SidebarSettings	侧边栏设置
+Text_ToolsSettings	工具设置
+Text_ShortcutSettings	快捷键设置
+Text_AdvancedSettings	高级设置
+Text_Tab	{0} 个标签
+Text_Tabs	{0} 个标签
+Text_AlwaysAvailableOnThisDevice	始终在此设备上保留
+Text_Location	位置
+Text_Tags	标签
+Text_Item	{0} 个项目
+Text_FileFolder	文件夹
+Text_Loading	正在加载…
+Text_ThisFolderIsEmpty	此文件夹为空
+Text_NoItemsMatchTheFilter	没有与筛选条件匹配的项目
+Text_BackAltLeftArrow	后退 (Alt+向左键)
+Text_ForwardAltRightArrow	前进 (Alt+向右键)
+Text_UpAltUpArrow	向上 (Alt+向上键)
+Text_RefreshF	刷新 (F5)
+Text_UnsupportedMediaOrMissingCodec	不支持的媒体格式或缺少解码器
+Text_GraphicsDeviceUnavailableForVideo	视频预览所需的图形设备不可用
+Text_ImageCopied	已复制图片。
+Text_AutoCollapseClickToKeepOpen	自动收缩（点击保持展开）
+Text_KeepOpenClickToAutoCollapse	保持展开（点击切回自动收缩）
+Text_CopyingTheImageFailedTryAgain	复制图片失败，请重试。
+Text_ExportingThePdfFailedTryAgain	导出 PDF 失败，请重试。
+Text_ThePreviousCopyOrExportIsStillRunning	正在处理上一项复制或导出操作，请稍候。
+Text_ExportingPdf	正在导出 PDF…
+Text_CopyingImage	正在复制图片…
+Text_AWorkspaceWithThatNameAlreadyExists	已存在同名工作区
+Text_AnnotationTools	标注工具
+Text_SavedLabels	常用标签
+Text_NoSavedLabels	（无常用标签）
+Text_CopyImage	复制图片
+Text_ExportPdf	导出 PDF
+Text_CustomColour	自定义颜色
+Text_ToolSettingsDragGroupsToReorder	工具设置：拖动分组排序
+Text_DragGroupsToReorderInsideThePanel	拖动分组调整顺序（仅框内）
+Text_OrderSaved	顺序已保存
+Text_OrderNotSavedTryAgain	顺序未保存，请重试
+Text_WorkspaceNoLongerExists	工作区不存在
+Text_SelectText	选字
+Text_Hand	抓手
+Text_Pen	画笔
+Text_Rectangle	矩形
+Text_Highlighter	荧光笔
+Text_Text	文字
+Text_MosaicRectangle	矩形马赛克
+Text_MosaicBrush	马赛克画笔
+Text_BlackRedactionRectangle	矩形黑色遮挡
+Text_BlackRedactionBrush	黑色遮挡画笔
+Text_CouldnTRestoreWorkspace	恢复工作区失败
+Text_Image	图片
+Text_Text_2	文本
+Text_Pdf	PDF
+Text_Media	媒体
+Text_Hex	十六进制
+Text_Archive	压缩包
+Text_Markdown	Markdown
+Text_CsvTsv	CSV / TSV
+Text_Office	Office 文档
+Text_AudioDeviceUnavailable	音频设备不可用
+Text_CouldnTWriteWorkspaces	无法写入工作区
+Text_FileUnavailableOrInUse	文件无法读取或正被占用
+Text_MediaFileIsEmpty	媒体文件为空
+Text_CannotPlayMedia	无法播放媒体
+Text_ClearUnpinnedItems	清除未固定项目
+Text_CloseShelf	关闭暂存架
+Text_DropFilesHere	将文件拖到这里
+Text_Pin	固定
+Text_Unpin	取消固定
+Text_ShelfIsFullItemsMaximum	收集架已满（最多50项）
+Text_AddToShelf	添加到暂存架
+Text_Restored	已恢复
+Text_UpOneLevel	上一级
+Text_ToggleFilterBar	切换过滤栏
+Text_CopyAsPath	复制为路径
+Text_ClearSelection	取消选择
+Text_InvertSelection	反选
+Text_MillerColumns	Miller 列视图
+Text_DetailsView	详细视图
+Text_ListView	列表视图
+Text_IconView	图标视图
+Text_ToggleSplitView	切换分屏
+Text_Deleted	已删除
+Text_TogglePreview	切换预览
+Text_AutoFitColumns	自适应列宽
+Text_OpenSelectionInNewTabs	在新标签页打开选中项
+Text_OpenTerminal	在终端中打开
+Text_OpenSettings	打开设置
+Text_KeyboardShortcuts	快捷键帮助
+Text_OpenHelp	打开帮助
+Text_OpenWorkspace	打开工作区
+Text_ToggleShelf	切换暂存架
+Text_MoveShelfItemsHere	从暂存架移动到此处
+Text_	{0}“{1}”
+Text_CopyShelfItemsHere	从暂存架复制到此处
+Text_ClearShelf	清除暂存架
+Text_OpenCommandPalette	打开命令面板
+Text_OpenViewMenu	打开视图菜单
+Text_OpenSortMenu	打开排序菜单
+Text_OpenNewMenu	打开新建菜单
+Text_SwitchPaneBackwards	反向切换窗格
+Text_Checkboxes	复选框
+Text_ConfirmDeletion	删除确认
+Text_PreviewFolderInfo	预览文件夹信息
+Text_ItemRestored	已还原 {0} 项
+Text_OpenPreviewByDefault	默认打开预览
+Text_FavoritesTree	收藏夹树
+Text_SaveShelf	保存暂存架
+Text_ContextMenu	右键菜单
+Text_MinimizeToTray	最小化到托盘
+Text_GitIntegration	Git 集成
+Text_HexPreview	十六进制预览
+Text_FileHashes	文件哈希
+Text_ShellExtensions	Shell 扩展
+Text_ShellExtras	Shell 附加功能
+Ui_workspaces_workspace_save_item_1	保存标签布局…
+Username	用户名
+View	查看
+ViewMode_List	列表
+Workspace_AddPane	添加窗格
+Workspace_PaletteTitle	工作区
+Workspace_Restore	恢复
+Unit_B	B
+Unit_KB	KB
+Unit_MB	MB
+Unit_GB	GB
+Unit_TB	TB
+Unit_PB	PB
+Unit_PerSecond	{0}/s
+Connection_HostRequired	主机不能为空
+Connection_PortRange	端口必须为 1–65535
+Connection_SftpKeyOnly	只有 SFTP 支持 SSH 密钥认证
+Connection_FingerprintInvalid	服务器 SHA-256 指纹无效
+Connection_DetailsInvalid	连接信息无效
+Connection_ShareInvalid	共享路径无效
+Connection_ProtocolInvalid	连接协议无效

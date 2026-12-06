@@ -69,6 +69,10 @@ pub(super) struct SidebarState {
 }
 
 impl SidebarState {
+    pub(super) fn relocalize(&mut self) {
+        self.text = None;
+        self.tooltip = None;
+    }
     pub(super) fn new(settings: &Settings) -> Self {
         let flag = |key| settings.bool_value(key).unwrap_or(true);
         Self {

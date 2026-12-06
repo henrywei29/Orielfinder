@@ -1,6 +1,7 @@
 //! Worker-only OtterZip ABI 9 binding. RAR decompression contains UnRAR source code.
 //! The UnRAR sources may not be used to recreate the RAR compression algorithm.
 //! The complete license ships in Licenses/UNRAR-LICENSE.txt.
+use oriel_core::catalogue::{current, Key};
 use std::{
     ffi::{c_char, c_void, OsStr},
     os::windows::ffi::OsStrExt,
@@ -78,18 +79,18 @@ extern "C" fn callback(view: *const ProgressView, data: *mut c_void) -> i32 {
 }
 pub fn message(code: i32) -> &'static str {
     match code {
-        -30 => "操作已取消",
-        -22 => "此压缩包需要密码",
-        -21 => "压缩包已损坏",
-        -20 => "不支持此压缩格式",
-        -23 => "分卷压缩包缺少部分文件",
-        -24 => "压缩包中没有该项目",
-        -41 => "压缩包中包含不安全的文件路径",
-        -42 => "空间不足，无法解压该压缩包",
-        -13 => "磁盘已满",
-        -12 => "没有写入该文件夹的权限",
-        -11 => "找不到该压缩包",
-        _ => "无法解压该压缩包",
+        -30 => current(Key::OperationCancelled),
+        -22 => current(Key::Op_ArchivePasswordRequired),
+        -21 => current(Key::Op_ArchiveCorrupted),
+        -20 => current(Key::Op_ArchiveUnsupported),
+        -23 => current(Key::Op_ArchiveMissingVolume),
+        -24 => current(Key::Op_ArchiveEntryNotFound),
+        -41 => current(Key::Op_ArchiveUnsafePath),
+        -42 => current(Key::Op_ArchiveTooLarge),
+        -13 => current(Key::Op_ArchiveDiskFull),
+        -12 => current(Key::Op_ArchivePermissionDenied),
+        -11 => current(Key::Op_ArchiveNotFound),
+        _ => current(Key::Op_ExtractFailed),
     }
 }
 struct Module(HMODULE);

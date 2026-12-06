@@ -157,7 +157,11 @@ fn every_schema_row_has_a_valid_default_and_rejects_wrong_types() {
             }
             Kind::Str { allowed } if !allowed.is_empty() => assert_eq!(
                 spec.normalize(json!("__invalid__")),
-                default,
+                if spec.key == "Language" {
+                    json!("en")
+                } else {
+                    default
+                },
                 "{} enum",
                 spec.key
             ),

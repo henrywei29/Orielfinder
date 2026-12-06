@@ -565,6 +565,13 @@ impl Miller {
         }
         self.update_path_highlights(model);
     }
+    pub(crate) fn set_strings(&mut self, strings: &'static crate::strings::Strings) {
+        for column in &mut self.columns {
+            if let Some(model) = &mut column.model {
+                model.set_strings(strings);
+            }
+        }
+    }
     pub(crate) fn refresh_cloud(&mut self) {
         for column in &mut self.columns {
             if let Some(model) = &mut column.model {

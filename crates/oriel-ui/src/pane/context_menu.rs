@@ -686,11 +686,23 @@ pub fn commands(nodes: &[Node]) -> Vec<Cmd> {
 
 /// Native menu text: `&` escaped, the access key underlined (`打开(&O)` in Chinese,
 /// `&Open` / `Format (&X)` in English) and the shortcut after a tab.
-pub fn menu_text(label: &str, key: Option<char>, shortcut: Option<&str>, zh: bool) -> String {
+pub fn menu_text(
+    label: &str,
+    key: Option<char>,
+    shortcut: Option<&str>,
+    lang: oriel_core::language::Lang,
+) -> String {
     let escaped = label.replace('&', "&&");
     let mut text = match key {
         None => escaped,
-        Some(k) if zh => format!("{escaped}(&{k})"),
+        Some(k)
+            if matches!(
+                lang,
+                oriel_core::language::Lang::ZhHans | oriel_core::language::Lang::ZhHant
+            ) =>
+        {
+            format!("{escaped}(&{k})")
+        }
         Some(k) => match escaped
             .char_indices()
             .find(|(_, c)| c.eq_ignore_ascii_case(&k))

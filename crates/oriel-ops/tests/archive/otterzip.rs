@@ -180,19 +180,20 @@ fn native_child() {
 }
 #[test]
 fn localized_errors() {
+    // No app language has been selected in this test process: English fallback.
     for (code, msg) in [
-        (-30, "操作已取消"),
-        (-22, "此压缩包需要密码"),
-        (-21, "压缩包已损坏"),
-        (-20, "不支持此压缩格式"),
-        (-23, "分卷压缩包缺少部分文件"),
-        (-24, "压缩包中没有该项目"),
-        (-41, "压缩包中包含不安全的文件路径"),
-        (-42, "空间不足，无法解压该压缩包"),
-        (-13, "磁盘已满"),
-        (-12, "没有写入该文件夹的权限"),
-        (-11, "找不到该压缩包"),
-        (-1, "无法解压该压缩包"),
+        (-30, "Operation cancelled"),
+        (-22, "This archive needs a password"),
+        (-21, "The archive is damaged"),
+        (-20, "This archive format is not supported"),
+        (-23, "A part of this split archive is missing"),
+        (-24, "That item is not in the archive"),
+        (-41, "The archive contains an unsafe file path"),
+        (-42, "Not enough space to extract this archive"),
+        (-13, "The disk is full"),
+        (-12, "No permission to write to that folder"),
+        (-11, "The archive file was not found"),
+        (-1, "Could not extract the archive"),
     ] {
         assert_eq!(native::message(code), msg);
     }

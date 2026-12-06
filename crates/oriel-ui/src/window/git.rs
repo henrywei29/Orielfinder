@@ -641,7 +641,7 @@ impl App {
             }
         });
         for p in self.win.panes.iter_mut().filter(|p| p.visible) {
-            p.git_bar.prepare(engine, p.model.strings.zh());
+            p.git_bar.prepare(engine, p.model.strings.lang());
         }
     }
     #[cfg(not(feature = "release"))]
@@ -667,7 +667,7 @@ impl App {
             .filter(|w| w.is_finite() && *w > 0.)
         {
             if let Some(bar) = &pane.git_bar.bar {
-                let text = bar.text(width, pane.model.strings.zh());
+                let text = bar.text(width, pane.model.strings.lang());
                 record(
                     &self.diag,
                     "git_bar_width",
@@ -693,7 +693,7 @@ impl App {
             record(&self.diag, "git_state", &[("state", &value.to_string())]);
         } else if step == "bar" {
             let bar = &pane.git_bar;
-            let value = oriel_core::perf::json!({"text":bar.text,"visible":bar.bar.is_some(),"rect":bar.rect,"flyout":bar.bar.as_ref().map(|b|b.flyout(model.strings.zh())),"open":bar.open});
+            let value = oriel_core::perf::json!({"text":bar.text,"visible":bar.bar.is_some(),"rect":bar.rect,"flyout":bar.bar.as_ref().map(|b|b.flyout(model.strings.lang())),"open":bar.open});
             record(&self.diag, "git_bar", &[("state", &value.to_string())]);
         }
     }
@@ -710,7 +710,7 @@ pub(crate) struct PaneBar {
     flyout: Vec<oriel_render::TextLayout>,
     flyout_rect: [f32; 4],
     scroll: f32,
-    prepared: Option<(u32, bool)>,
+    prepared: Option<(u32, oriel_core::language::Lang)>,
 }
 impl PaneBar {
     fn clear(&mut self) -> bool {
@@ -739,17 +739,17 @@ impl PaneBar {
         }
         content
     }
-    fn prepare(&mut self, engine: &oriel_render::TextEngine, chinese: bool) {
+    fn prepare(&mut self, engine: &oriel_render::TextEngine, lang: oriel_core::language::Lang) {
         let Some(bar) = &self.bar else {
             return;
         };
         let width = (self.rect[2] - self.rect[0]).max(1.);
-        let k = (width.to_bits(), chinese);
+        let k = (width.to_bits(), lang);
         if self.prepared == Some(k) {
             return;
         }
         self.prepared = Some(k);
-        self.text = bar.text(width, chinese);
+        self.text = bar.text(width, lang);
         self.layout = engine
             .layout(
                 &self.text.encode_utf16().collect::<Vec<_>>(),
@@ -768,7 +768,7 @@ impl PaneBar {
             self.rect[1],
         ];
         self.flyout = bar
-            .flyout(chinese)
+            .flyout(lang)
             .into_iter()
             .flat_map(|line| line.split('\n').map(str::to_owned).collect::<Vec<_>>())
             .filter_map(|line| {

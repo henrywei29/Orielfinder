@@ -384,17 +384,42 @@ fn favorite_and_bin_menus() {
 
 #[test]
 fn menu_text_access_keys_escaping_and_shortcuts() {
-    assert_eq!(menu_text("打开", Some('O'), None, true), "打开(&O)");
     assert_eq!(
-        menu_text("剪切", Some('X'), Some("Ctrl+X"), true),
+        menu_text("打开", Some('O'), None, oriel_core::language::Lang::ZhHans),
+        "打开(&O)"
+    );
+    assert_eq!(
+        menu_text(
+            "剪切",
+            Some('X'),
+            Some("Ctrl+X"),
+            oriel_core::language::Lang::ZhHans
+        ),
         "剪切(&X)\tCtrl+X"
     );
-    assert_eq!(menu_text("Open", Some('O'), None, false), "&Open");
-    assert_eq!(menu_text("Copy path", Some('H'), None, false), "Copy pat&h");
-    assert_eq!(menu_text("Format…", Some('X'), None, false), "Format… (&X)");
-    assert_eq!(menu_text("A&B", None, None, false), "A&&B");
     assert_eq!(
-        menu_text("Refresh", Some('F'), Some("F5"), false),
+        menu_text("Open", Some('O'), None, oriel_core::language::Lang::En),
+        "&Open"
+    );
+    assert_eq!(
+        menu_text("Copy path", Some('H'), None, oriel_core::language::Lang::En),
+        "Copy pat&h"
+    );
+    assert_eq!(
+        menu_text("Format…", Some('X'), None, oriel_core::language::Lang::En),
+        "Format… (&X)"
+    );
+    assert_eq!(
+        menu_text("A&B", None, None, oriel_core::language::Lang::En),
+        "A&&B"
+    );
+    assert_eq!(
+        menu_text(
+            "Refresh",
+            Some('F'),
+            Some("F5"),
+            oriel_core::language::Lang::En
+        ),
         "Re&fresh\tF5"
     );
     // Every labelled item of every English menu gets a real access key.
@@ -415,7 +440,7 @@ fn menu_text_access_keys_escaping_and_shortcuts() {
             ..
         } = n
         {
-            assert!(menu_text(label, Some(*k), None, false).contains('&'));
+            assert!(menu_text(label, Some(*k), None, oriel_core::language::Lang::En).contains('&'));
         }
     }
 }

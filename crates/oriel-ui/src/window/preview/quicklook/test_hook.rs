@@ -221,6 +221,8 @@ impl App {
             .as_ref()
             .map_or_else(String::new, |view| format!("{:?}", view.dest()));
         let mut fields = vec![
+            ("lang", window.strings.lang().code().to_owned()),
+            ("lang_generation", window.language.generation.to_string()),
             ("open", "true".to_owned()),
             ("index", siblings.index().to_string()),
             ("total", siblings.total().to_string()),

@@ -308,6 +308,29 @@ fn contains([l, t, r, b]: [f32; 4], x: f32, y: f32) -> bool {
 }
 
 impl App {
+    pub(super) fn relocalize_palette(&mut self) {
+        if !self.palette.open {
+            return;
+        }
+        let tabs = (0..self.win.panes.tabs.len())
+            .map(|index| OpenTab {
+                index,
+                title: self
+                    .tab_snapshot_at(index)
+                    .map(|t| t.header)
+                    .unwrap_or_default(),
+            })
+            .collect::<Vec<_>>();
+        self.palette.catalog = build_catalog(
+            self.win.active().model.strings,
+            &hub::bindings(),
+            &self.effective_palette_settings(),
+            &tabs,
+        );
+        self.apply_palette_query(self.palette.query.clone(), Instant::now());
+        self.palette.needs_sync = true;
+        self.schedule_palette_sync();
+    }
     fn palette_context(&mut self) -> PaletteContext {
         let effective = self.effective_palette_settings();
         self.palette_context_with(&effective)

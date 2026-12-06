@@ -977,6 +977,33 @@ impl FolderModel {
     pub fn invalidate_text(&mut self) {
         self.text_generation += 1;
     }
+    pub fn set_strings(&mut self, strings: &'static Strings) {
+        let old = self.strings;
+        self.panel.relocalize(old, strings);
+        self.strings = strings;
+        if let Some(listing) = &self.listing {
+            let clock = super::group::Clock::now();
+            for group in &mut self.groups {
+                if let Some(entry) = self
+                    .indices
+                    .get(group.start)
+                    .and_then(|id| listing.entries.get(*id as usize))
+                {
+                    group.label = super::group::key(entry, self.group_by, &clock, strings).1;
+                }
+            }
+        }
+        self.message = if self.panel.loading {
+            strings.loading.into()
+        } else if let Some(kind) = self.panel.error {
+            strings.folder_error(kind).into()
+        } else if self.indices.is_empty() {
+            self.panel.empty_message(strings).into()
+        } else {
+            String::new()
+        };
+        self.invalidate_text();
+    }
     pub fn set_show_file_extensions(&mut self, show: bool) {
         if self.show_file_extensions != show {
             self.show_file_extensions = show;

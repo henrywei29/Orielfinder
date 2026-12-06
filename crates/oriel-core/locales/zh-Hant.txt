@@ -1,0 +1,747 @@
+# Key<TAB>text; empty translations use English.
+AuthMethodLabel	驗證方式
+AuthPassword	密碼
+BatchRename_Digits	位數
+BatchRename_Find	尋找
+BatchRename_Numbering	編號
+BatchRename_Pattern	模式
+BatchRename_Prefix	前綴
+BatchRename_Preview	預覽
+BatchRename_Replace	取代
+BatchRename_ReplacePlaceholder	取代為
+BatchRename_Suffix	後綴
+BatchRename_UseRegex	使用規則運算式
+Cancel	取消
+CloudStatus_Local	已下载，可在本机使用
+CloudStatus_Online	仅联机可用
+CloudStorage	雲端儲存空間
+Cmd_Group_GoToSettings	前往設定
+Cmd_StateOff	關
+Cmd_StateOn	開
+ColumnCloudStatus	状态
+CommandPalette_Actions	動作
+CommandPalette_Placeholder	輸入命令或搜尋...
+CommandPalette_Tabs	索引標籤
+CompressToZip	壓縮為 ZIP
+Connect	連線
+ConnectToServer	連線到伺服器
+Copy	複製
+CopyPath	複製路徑
+Cut	剪下
+DateModified	修改日期
+Delete	刪除
+Details	詳細資料
+DevicesAndDrives	裝置和磁碟機
+DisconnectDrive	中斷連線
+DiskCleanup	磁碟清理
+DragAddToFavorites	新增到我的最愛
+Drive_LocalDisk	本機磁碟
+Drive_Network	網路磁碟機
+DuplicateSuffix	 - 複本
+Eject	退出
+Error_AccessDenied	存取被拒絕
+Error_Disconnected	伺服器連線已中斷
+Error_NetworkPath	無法存取網路路徑: {0}
+ExtraLargeIcons	超大圖示
+ExtractHere	解壓縮到此處
+Favorites	我的最愛
+FileType_File	檔案
+FileType_Folder	資料夾
+FilterAll	全部
+FilterError	錯誤
+FolderItemCount	{0} 個項目
+GitStatus_Untracked	未追蹤
+Git_Deleted	已刪除
+Git_Modified	已修改
+GroupBy	分組依據
+Group_Empty	空 (0 B)
+Group_Folders	資料夾
+Group_Huge	超大 (> 1 GB)
+Group_Large	大 (< 1 GB)
+Group_LastMonth	上個月
+Group_LastWeek	上週
+Group_Medium	中等 (< 128 MB)
+Group_Older	很久以前
+Group_Small	小 (< 1 MB)
+Group_ThisMonth	本月稍早
+Group_ThisWeek	本週稍早
+Group_Tiny	極小 (< 16 KB)
+Group_Today	今天
+Group_Unknown	未知
+Group_Yesterday	昨天
+Help_AddressBar	聚焦網址列
+Help_BackForward	上一頁 / 下一頁
+Help_CloseTab	關閉索引標籤
+Help_ColumnNav	在欄之間移動
+Help_Edit	編輯
+Help_Help	說明
+Help_Navigation	瀏覽
+Help_NewTab	新增索引標籤
+Help_NewWindow	新增視窗
+Help_NextTab	下一個索引標籤
+Help_PasteShortcut	貼上為捷徑
+Help_PermanentDelete	永久刪除
+Help_Selection	選取
+Help_Settings	設定
+Help_ToggleHidden	切換隱藏檔案
+Home	首頁
+HomeSearch	搜尋首頁
+Host	主機
+Icons	圖示
+InvertSelection	反向選取
+KnownFolder_Desktop	桌面
+KnownFolder_Documents	文件
+KnownFolder_Downloads	下載
+KnownFolder_Music	音樂
+KnownFolder_Pictures	圖片
+KnownFolder_Videos	影片
+Label_OpenContainingFolder	開啟所在資料夾
+Language_Polish	
+LargeIcons	大圖示
+LogMore	... 及其他{0}個
+LogRedo	取消復原
+Log_Clear	清除
+Log_Empty	尚無操作記錄。
+Log_Yesterday	昨天 {0}
+Move	移動
+Name	名稱
+Network	網路
+NetworkBrowse	瀏覽網路
+NetworkLocations	網路位置
+New	新增
+NewFolder	新增資料夾
+NewTextDocument	文字文件
+None	無
+OK	確定
+Op_ArchiveCorrupted	封存檔已損毀
+Op_ArchiveDiskFull	磁碟已滿
+Op_ArchiveEntryNotFound	封存檔中沒有該項目
+Op_ArchiveMissingVolume	分割封存檔缺少部分檔案
+Op_ArchiveNotFound	找不到該封存檔
+Op_ArchivePasswordRequired	此封存檔需要密碼
+Op_ArchivePermissionDenied	沒有寫入該資料夾的權限
+Op_ArchiveTooLarge	空間不足，無法解壓縮此封存檔
+Op_ArchiveUnsafePath	封存檔包含不安全的檔案路徑
+Op_ArchiveUnsupported	不支援此封存檔格式
+Op_ExtractFailed	無法解壓縮此封存檔
+Op_PathNotFoundShort	找不到路徑
+Op_Rename	將「{0}」重新命名為「{1}」
+Open	開啟
+OpenTerminal	開啟終端機
+OperationCancelled	作業已取消
+Overwrite	覆蓋
+Paste	貼上
+Port	連接埠
+Preview_Album	專輯
+Preview_ArchiveError	無法讀取壓縮檔
+Preview_ArchiveFiles	{0}個檔案、{1}個資料夾
+Preview_Artist	演出者
+Preview_BytesShowing	顯示{1}位元組中的前{0}位元組
+Preview_CannotReadArchive	無法讀取封存檔
+Preview_Compressed	壓縮大小
+Preview_Duration	持續時間
+Preview_EmptyFile	[空檔案]
+Preview_ErrorReadingArchive	讀取封存檔錯誤
+Preview_Git	Git
+Preview_HashCalculating	計算中...
+Preview_Original	原始大小
+Preview_Resolution	解析度
+Preview_Truncated	[預覽已截斷...]
+Progress_Pause	暫停
+Properties	內容
+Protocol	通訊協定
+QuickLook_CopyText	複製文字
+QuickLook_Rotate	旋轉
+QuickLook_RotationSaved	已儲存
+QuickLook_SaveRotation	儲存旋轉
+QuickLook_Title	快速預覽
+RecycleBin_Emptied	已清空資源回收筒
+RecycleBin_Empty	清空資源回收筒
+RecycleBin_EmptyState	資源回收筒是空的
+Refresh	重新整理
+Register	註冊
+RemotePath	遠端路徑
+RemoveConnection	移除連線
+Rename	重新命名
+Retry	重試
+RunAsAdmin	以系統管理員身分執行
+Save	儲存
+Search_NoResults	未找到結果
+Select	選取
+SelectAll	全選
+Settings_CopilotMenu	Copilot 功能表
+Settings_DefaultFMExportRestore	還原
+Settings_Font	字型
+Settings_RecycleBin	資源回收筒
+Settings_ShowExtensions	顯示副檔名
+Settings_ShowHiddenFiles	顯示隱藏檔案
+Settings_ShowThumbnails	顯示縮圖
+Settings_SidebarNav	側邊欄
+Settings_ViewIcon	圖示
+Settings_WindowPosition	記住視窗位置
+ShelfCopyHere	複製到此處
+ShelfGoToSource	前往來源資料夾
+ShelfMoveHere	移動到此處
+ShelfPinnedKept	已保留釘選項目
+ShelfRemove	移除
+Shortcut_EqualizeColumns	平均欄寬
+Shortcut_Fullscreen	全螢幕
+Shortcut_NavigateBack	返回
+Shortcut_NavigateForward	前進
+Shortcut_NewWindow	新視窗
+Shortcut_PrevTab	上一個索引標籤
+Shortcut_SaveWorkspace	儲存工作區
+Shortcut_Search	搜尋
+Shortcut_SwitchPane	切換窗格
+Shortcut_ToggleExtensions	切換副檔名
+Shortcuts_CommandPalette	命令面板
+Shortcuts_IconPack	圖示包
+Shortcuts_Language	語言
+Shortcuts_QuickLook	快速預覽
+Shortcuts_Tab	分頁
+Shortcuts_Theme	佈景主題
+Shortcuts_Window	視窗
+Shortcuts_Workspace	工作區
+ShowColumns	顯示欄
+Size	大小
+SmallIcons	小圖示
+SshKeyBrowse	瀏覽…
+Tag_Blue	藍色
+Tag_Gray	灰色
+Tag_Green	綠色
+Tag_Orange	橙色
+Tag_Purple	紫色
+Tag_Red	紅色
+Tag_Yellow	黃色
+Text_archive_1	
+Text_archive_2	
+Text_archive_3	
+Text_archive_4	
+Text_archive_5	
+Text_archive_6	
+Text_archive_7	
+Text_archive_8	
+Text_chord_1	
+Text_chord_2	
+Text_chord_3	
+Text_edit_ops_1	
+Text_error_1	
+Text_error_10	
+Text_error_11	
+Text_error_12	
+Text_error_13	
+Text_error_14	
+Text_error_15	
+Text_error_16	
+Text_error_2	
+Text_error_3	
+Text_error_4	
+Text_error_5	
+Text_error_6	
+Text_error_7	
+Text_error_8	
+Text_error_9	
+Text_model_1	
+Text_model_10	
+Text_model_11	
+Text_model_12	
+Text_model_13	
+Text_model_14	
+Text_model_2	
+Text_model_3	
+Text_model_4	
+Text_model_5	
+Text_model_6	
+Text_model_7	
+Text_model_8	
+Text_model_9	
+Text_naming_1	
+Text_network_1	
+Text_network_10	
+Text_network_11	
+Text_network_12	
+Text_network_13	
+Text_network_2	
+Text_network_3	
+Text_network_4	
+Text_network_5	
+Text_network_6	
+Text_network_7	
+Text_network_8	
+Text_network_9	
+Text_ops_1	
+Text_remote_1	
+Text_remote_2	
+Text_remote_3	
+Text_remote_4	
+Text_remote_5	
+Text_remote_6	
+Toast_ArchiveReadOnly	封存檔為唯讀
+Toast_Connected	已連線到 {0}
+Toast_NetworkRootReadOnly	請先開啟共用資料夾 — 無法儲存至此
+Toast_NothingToRedo	沒有可重做的項目
+Toast_NothingToUndo	沒有可復原的項目
+Tooltip_Log	操作記錄
+Type	類型
+Ui_batch_ops_open_batch_rename_1	
+Ui_help_new_1	
+Ui_help_new_2	
+Ui_help_new_3	
+Ui_help_new_4	
+Ui_help_new_5	
+Ui_help_new_6	
+Ui_help_new_7	
+Ui_help_new_8	
+Ui_ink_ink_exported_1	
+Ui_ink_ink_group_1	
+Ui_ink_ink_group_2	
+Ui_ink_ink_group_3	
+Ui_ink_ink_group_4	
+Ui_ink_ink_group_5	
+Ui_ink_ink_group_6	
+Ui_ink_ink_group_7	
+Ui_ink_ink_reveal_1	
+Ui_menu_cmd_1	
+Ui_menu_cmd_10	
+Ui_menu_cmd_11	
+Ui_menu_cmd_12	
+Ui_menu_cmd_13	
+Ui_menu_cmd_14	
+Ui_menu_cmd_15	
+Ui_menu_cmd_16	
+Ui_menu_cmd_2	
+Ui_menu_cmd_3	
+Ui_menu_cmd_4	
+Ui_menu_cmd_5	
+Ui_menu_cmd_6	
+Ui_menu_cmd_7	
+Ui_menu_cmd_8	
+Ui_menu_cmd_9	
+Ui_menu_color_labels_1	
+Ui_menu_plain_path_copied_1	
+Ui_menu_shell_action_failed_1	
+Ui_menu_shell_menu_busy_1	
+Ui_menu_shell_menu_failed_1	
+Ui_menu_sub_1	
+Ui_menu_sub_2	
+Ui_menu_terminal_failed_1	
+Ui_mod_flyout_1	
+Ui_mod_flyout_2	
+Ui_mod_flyout_4	
+Ui_mod_text_1	
+Ui_mod_text_2	
+Ui_mod_text_3	
+Ui_ocr_ocr_notice_1	
+Ui_ocr_ocr_notice_2	
+Ui_ocr_ocr_running_1	
+Ui_office_office_failure_1	
+Ui_office_office_failure_2	
+Ui_office_office_failure_3	
+Ui_office_office_failure_4	
+Ui_office_office_failure_5	
+Ui_office_office_failure_6	
+Ui_office_office_failure_7	
+Ui_office_office_progress_1	
+Ui_office_office_progress_10	
+Ui_office_office_progress_2	
+Ui_office_office_progress_3	
+Ui_office_office_progress_4	
+Ui_office_office_progress_5	
+Ui_office_office_progress_6	
+Ui_office_office_progress_7	
+Ui_office_office_progress_8	
+Ui_office_office_progress_9	
+Ui_ops_batch_case_1	
+Ui_ops_batch_checking_1	
+Ui_ops_batch_conflict_1	
+Ui_ops_batch_duplicate_1	
+Ui_ops_batch_exists_1	
+Ui_ops_batch_fields_1	
+Ui_ops_batch_fields_2	
+Ui_ops_batch_hints_1	
+Ui_ops_batch_hints_2	
+Ui_ops_batch_hints_3	
+Ui_ops_batch_invalid_pattern_1	
+Ui_ops_batch_mixed_parents_1	
+Ui_ops_batch_nothing_1	
+Ui_ops_batch_ready_1	
+Ui_ops_batch_tabs_1	
+Ui_ops_batch_tabs_2	
+Ui_ops_cancel_all_1	
+Ui_ops_cancelling_1	
+Ui_ops_clipboard_done_1	
+Ui_ops_clipboard_done_2	
+Ui_ops_clipboard_done_3	
+Ui_ops_clipboard_done_4	
+Ui_ops_clipboard_failed_1	
+Ui_ops_columns_autofit_1	
+Ui_ops_columns_equalized_1	
+Ui_ops_conflict_apply_all_1	
+Ui_ops_conflict_counter_1	
+Ui_ops_conflict_existing_1	
+Ui_ops_conflict_message_1	
+Ui_ops_conflict_options_1	
+Ui_ops_conflict_options_2	
+Ui_ops_conflict_options_3	
+Ui_ops_conflict_options_4	
+Ui_ops_conflict_options_5	
+Ui_ops_conflict_options_6	
+Ui_ops_conflict_options_7	
+Ui_ops_conflict_permanent_1	
+Ui_ops_conflict_source_1	
+Ui_ops_conflict_title_1	
+Ui_ops_delete_confirm_1	
+Ui_ops_delete_confirm_2	
+Ui_ops_delete_confirm_3	
+Ui_ops_delete_confirm_4	
+Ui_ops_delete_confirm_5	
+Ui_ops_describe_1	
+Ui_ops_describe_2	
+Ui_ops_drop_copy_1	
+Ui_ops_drop_into_selected_1	
+Ui_ops_drop_invalid_1	
+Ui_ops_drop_link_1	
+Ui_ops_drop_move_1	
+Ui_ops_op_description_1	
+Ui_ops_op_description_2	
+Ui_ops_op_description_3	
+Ui_ops_op_description_4	
+Ui_ops_op_description_5	
+Ui_ops_op_texts_1	
+Ui_ops_op_texts_2	
+Ui_ops_op_texts_3	
+Ui_ops_op_texts_4	
+Ui_ops_panel_resume_1	
+Ui_ops_panel_title_1	
+Ui_ops_paste_failed_1	
+Ui_ops_path_copied_1	
+Ui_ops_redoing_1	
+Ui_ops_remaining_1	
+Ui_ops_remaining_2	
+Ui_ops_remaining_3	
+Ui_ops_shortcut_suffix_1	
+Ui_ops_toast_completed_1	
+Ui_ops_toast_completed_2	
+Ui_ops_toast_failed_1	
+Ui_ops_toast_partial_1	
+Ui_ops_toast_redone_1	
+Ui_ops_toast_undone_1	
+Ui_ops_undoing_1	
+Ui_ops_waiting_answer_1	
+Ui_paint_tooltip_label_1	
+Ui_palette_palette_category_1	
+Ui_palette_palette_category_2	
+Ui_palette_palette_not_available_1	
+Ui_preview_preview_archive_encrypted_1	
+Ui_preview_preview_empty_1	
+Ui_preview_preview_font_fallback_1	
+Ui_preview_preview_media_loading_1	
+Ui_preview_preview_rows_1	
+Ui_preview_preview_rows_2	
+Ui_preview_preview_rows_3	
+Ui_preview_preview_rows_4	
+Ui_preview_preview_toggle_1	
+Ui_preview_preview_zoom_fit_1	
+Ui_preview_quick_look_tips_1	
+Ui_preview_quick_look_tips_2	
+Ui_preview_quick_look_toasts_1	
+Ui_preview_quick_look_toasts_2	
+Ui_preview_quick_look_toasts_3	
+Ui_preview_quick_look_toasts_4	
+Ui_search_search_corpus_cap_1	
+Ui_search_search_limited_1	
+Ui_search_search_placeholder_1	
+Ui_search_search_placeholder_2	
+Ui_search_search_status_1	
+Ui_search_search_status_2	
+Ui_search_search_title_1	
+Ui_search_search_tooltip_1	
+Ui_shortcuts_setting_shortcut_1	
+Ui_shortcuts_setting_shortcut_2	
+Ui_strings_archive_entry_error_1	
+Ui_strings_archive_properties_1	
+Ui_strings_archive_properties_2	
+Ui_strings_archive_properties_3	
+Ui_strings_archive_properties_4	
+Ui_strings_archive_properties_5	
+Ui_strings_archive_staging_1	
+Ui_strings_arrangement_tooltip_1	
+Ui_strings_bin_delete_dialog_1	
+Ui_strings_bin_delete_dialog_2	
+Ui_strings_bin_delete_dialog_3	
+Ui_strings_bin_delete_dialog_4	
+Ui_strings_bin_deleted_1	
+Ui_strings_bin_emptied_1	
+Ui_strings_bin_empty_dialog_1	
+Ui_strings_bin_empty_dialog_2	
+Ui_strings_bin_failed_1	
+Ui_strings_bin_headers_2	
+Ui_strings_bin_headers_3	
+Ui_strings_bin_items_1	
+Ui_strings_bin_location_missing_1	
+Ui_strings_bin_menu_1	
+Ui_strings_bin_menu_2	
+Ui_strings_bin_names_1	
+Ui_strings_bin_no_match_1	
+Ui_strings_bin_properties_failed_1	
+Ui_strings_bin_restored_1	
+Ui_strings_bin_unavailable_1	
+Ui_strings_close_pane_1	
+Ui_strings_disk_1	
+Ui_strings_drive_kind_1	
+Ui_strings_drive_kind_2	
+Ui_strings_filter_unavailable_1	
+Ui_strings_folder_error_1	
+Ui_strings_folder_error_10	
+Ui_strings_folder_error_11	
+Ui_strings_folder_error_12	
+Ui_strings_folder_error_13	
+Ui_strings_folder_error_14	
+Ui_strings_folder_error_15	
+Ui_strings_folder_error_16	
+Ui_strings_folder_error_17	
+Ui_strings_folder_error_18	
+Ui_strings_folder_error_19	
+Ui_strings_folder_error_2	
+Ui_strings_folder_error_20	
+Ui_strings_folder_error_21	
+Ui_strings_folder_error_22	
+Ui_strings_folder_error_23	
+Ui_strings_folder_error_24	
+Ui_strings_folder_error_25	
+Ui_strings_folder_error_3	
+Ui_strings_folder_error_4	
+Ui_strings_folder_error_5	
+Ui_strings_folder_error_6	
+Ui_strings_folder_error_7	
+Ui_strings_folder_error_8	
+Ui_strings_folder_error_9	
+Ui_strings_folder_failed_1	
+Ui_strings_home_sections_1	
+Ui_strings_home_size_1	
+Ui_strings_log_failed_1	
+Ui_strings_menu_1	
+Ui_strings_menu_2	
+Ui_strings_menu_3	
+Ui_strings_menu_4	
+Ui_strings_menu_5	
+Ui_strings_menu_6	
+Ui_strings_menu_7	
+Ui_strings_move_to_recycle_bin_1	
+Ui_strings_new_tab_1	
+Ui_strings_open_failed_1	
+Ui_strings_pane_arrangement_1	
+Ui_strings_pane_arrangement_2	
+Ui_strings_pane_arrangement_3	
+Ui_strings_pane_grip_1	
+Ui_strings_pane_path_error_1	
+Ui_strings_pane_view_1	
+Ui_strings_pdf_corrupt_1	
+Ui_strings_pdf_drawing_1	
+Ui_strings_pdf_loading_1	
+Ui_strings_pdf_pages_1	
+Ui_strings_pdf_reloading_1	
+Ui_strings_pdf_too_large_1	
+Ui_strings_pdf_unavailable_1	
+Ui_strings_quick_look_csv_footer_1	
+Ui_strings_quick_look_csv_footer_2	
+Ui_strings_quick_look_csv_footer_3	
+Ui_strings_quick_look_more_items_1	
+Ui_strings_quick_look_title_with_name_1	
+Ui_strings_recent_folders_category_1	
+Ui_strings_rename_error_1	
+Ui_strings_rename_error_10	
+Ui_strings_rename_error_11	
+Ui_strings_rename_error_2	
+Ui_strings_rename_error_3	
+Ui_strings_rename_error_4	
+Ui_strings_rename_error_5	
+Ui_strings_rename_error_6	
+Ui_strings_rename_error_7	
+Ui_strings_rename_error_8	
+Ui_strings_rename_error_9	
+Ui_strings_selected_1	
+Ui_strings_sidebar_local_disks_1	
+Ui_strings_tab_menu_1	
+Ui_strings_tab_menu_2	
+Ui_strings_tab_menu_3	
+Ui_strings_tab_menu_4	
+Ui_strings_tab_menu_5	
+Ui_strings_tray_menu_1	
+Ui_strings_tray_menu_2	
+Ui_strings_view_button_1	
+Ui_strings_view_coming_1	
+Ui_strings_view_name_1	
+Ui_strings_view_name_2	
+Ui_strings_write_refusal_1	
+Ui_workspaces_workspace_confirm_1	
+Ui_workspaces_workspace_confirm_2	
+Ui_workspaces_workspace_confirm_3	
+Ui_workspaces_workspace_confirm_4	
+Ui_workspaces_workspace_empty_1	
+Ui_workspaces_workspace_menu_actions_1	
+Ui_workspaces_workspace_menu_actions_2	
+Ui_workspaces_workspace_name_dialog_1	
+Ui_workspaces_workspace_name_dialog_2	
+Text_EnterAWorkspaceName	
+Text_ItemsRestored	
+Text_LocalDrives	
+Text_CloudDrives	
+Text_SystemTheme	
+Text_LightTheme	
+Text_DarkTheme	
+Text_SystemLanguage	
+Text_English	
+Text_Korean	
+Text_Japanese	
+Text_SimplifiedChinese	
+Text_ItemPermanentlyDeleted	
+Text_TraditionalChinese	
+Text_German	
+Text_Spanish	
+Text_French	
+Text_BrazilianPortuguese	
+Text_Remix	
+Text_Phosphor	
+Text_Tabler	
+Text_GeneralSettings	
+Text_AppearanceSettings	
+Text_ItemsPermanentlyDeleted	
+Text_BrowsingSettings	
+Text_SidebarSettings	
+Text_ToolsSettings	
+Text_ShortcutSettings	
+Text_AdvancedSettings	
+Text_Tab	
+Text_Tabs	
+Text_AlwaysAvailableOnThisDevice	
+Text_Location	
+Text_Tags	
+Text_Item	
+Text_FileFolder	
+Text_Loading	
+Text_ThisFolderIsEmpty	
+Text_NoItemsMatchTheFilter	
+Text_BackAltLeftArrow	
+Text_ForwardAltRightArrow	
+Text_UpAltUpArrow	
+Text_RefreshF	
+Text_UnsupportedMediaOrMissingCodec	
+Text_GraphicsDeviceUnavailableForVideo	
+Text_ImageCopied	
+Text_AutoCollapseClickToKeepOpen	
+Text_KeepOpenClickToAutoCollapse	
+Text_CopyingTheImageFailedTryAgain	
+Text_ExportingThePdfFailedTryAgain	
+Text_ThePreviousCopyOrExportIsStillRunning	
+Text_ExportingPdf	
+Text_CopyingImage	
+Text_AWorkspaceWithThatNameAlreadyExists	
+Text_AnnotationTools	
+Text_SavedLabels	
+Text_NoSavedLabels	
+Text_CopyImage	
+Text_ExportPdf	
+Text_CustomColour	
+Text_ToolSettingsDragGroupsToReorder	
+Text_DragGroupsToReorderInsideThePanel	
+Text_OrderSaved	
+Text_OrderNotSavedTryAgain	
+Text_WorkspaceNoLongerExists	
+Text_SelectText	
+Text_Hand	
+Text_Pen	
+Text_Rectangle	
+Text_Highlighter	
+Text_Text	
+Text_MosaicRectangle	
+Text_MosaicBrush	
+Text_BlackRedactionRectangle	
+Text_BlackRedactionBrush	
+Text_CouldnTRestoreWorkspace	
+Text_Image	
+Text_Text_2	
+Text_Pdf	
+Text_Media	
+Text_Hex	
+Text_Archive	
+Text_Markdown	
+Text_CsvTsv	
+Text_Office	
+Text_AudioDeviceUnavailable	
+Text_CouldnTWriteWorkspaces	
+Text_FileUnavailableOrInUse	
+Text_MediaFileIsEmpty	
+Text_CannotPlayMedia	
+Text_ClearUnpinnedItems	
+Text_CloseShelf	
+Text_DropFilesHere	
+Text_Pin	
+Text_Unpin	
+Text_ShelfIsFullItemsMaximum	
+Text_AddToShelf	
+Text_Restored	
+Text_UpOneLevel	
+Text_ToggleFilterBar	
+Text_CopyAsPath	
+Text_ClearSelection	
+Text_InvertSelection	
+Text_MillerColumns	
+Text_DetailsView	
+Text_ListView	
+Text_IconView	
+Text_ToggleSplitView	
+Text_Deleted	
+Text_TogglePreview	
+Text_AutoFitColumns	
+Text_OpenSelectionInNewTabs	
+Text_OpenTerminal	
+Text_OpenSettings	
+Text_KeyboardShortcuts	
+Text_OpenHelp	
+Text_OpenWorkspace	
+Text_ToggleShelf	
+Text_MoveShelfItemsHere	
+Text_	
+Text_CopyShelfItemsHere	
+Text_ClearShelf	
+Text_OpenCommandPalette	
+Text_OpenViewMenu	
+Text_OpenSortMenu	
+Text_OpenNewMenu	
+Text_SwitchPaneBackwards	
+Text_Checkboxes	
+Text_ConfirmDeletion	
+Text_PreviewFolderInfo	
+Text_ItemRestored	
+Text_OpenPreviewByDefault	
+Text_FavoritesTree	
+Text_SaveShelf	
+Text_ContextMenu	
+Text_MinimizeToTray	
+Text_GitIntegration	
+Text_HexPreview	
+Text_FileHashes	
+Text_ShellExtensions	
+Text_ShellExtras	
+Ui_workspaces_workspace_save_item_1	
+Username	使用者名稱
+View	檢視
+ViewMode_List	清單
+Workspace_AddPane	新增窗格
+Workspace_PaletteTitle	工作區
+Workspace_Restore	還原
+Unit_B	
+Unit_KB	
+Unit_MB	
+Unit_GB	
+Unit_TB	
+Unit_PB	
+Unit_PerSecond	
+Connection_HostRequired	
+Connection_PortRange	
+Connection_SftpKeyOnly	
+Connection_FingerprintInvalid	
+Connection_DetailsInvalid	
+Connection_ShareInvalid	
+Connection_ProtocolInvalid	

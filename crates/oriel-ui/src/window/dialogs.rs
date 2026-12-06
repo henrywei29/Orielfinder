@@ -1,6 +1,7 @@
 //! Shared native modal host for M8.5 and M8.7. Parent keeps pumping worker/hook messages.
 //! Remote ids: primary/cancel 200/201; fields 202..217; labels 220..239; timer 41 spinner.
 use super::remote::WM_REMOTE;
+use oriel_core::catalogue::{current, Key};
 use oriel_fs::remote::Secret;
 use std::{
     cell::RefCell,
@@ -31,7 +32,7 @@ pub(super) enum Kind {
         secret: bool,
     },
     Choice {
-        items: &'static [&'static str],
+        items: Vec<&'static str>,
         selected: usize,
     },
     Check(bool),
@@ -377,7 +378,7 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
                 Kind::Browse => (
                     w!("BUTTON"),
                     WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
-                    "浏览…",
+                    current(Key::SshKeyBrowse),
                     InputKind::Other,
                 ),
                 Kind::List { .. } => (
@@ -444,7 +445,7 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
                         }
                     }
                     Kind::Choice { items, selected } => {
-                        for item in *items {
+                        for item in items {
                             SendMessageW(
                                 control,
                                 CB_ADDSTRING,
@@ -489,7 +490,7 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
             ),
             (
                 if network { 241 } else { CANCEL },
-                "取消",
+                current(Key::Cancel),
                 494,
                 spec.cancel_default,
             ),
@@ -644,6 +645,58 @@ pub(super) fn set_choice(id: u16, selected: usize) {
             // SAFETY: own native combo box, integer selection only.
             unsafe {
                 SendMessageW(c.hwnd, CB_SETCURSEL, WPARAM(selected), LPARAM(0));
+            }
+        }
+    }
+}
+pub(super) fn relocalize(spec: &Spec) {
+    let Some((hwnd, _, children)) = handles() else {
+        return;
+    };
+    // SAFETY: this thread owns all HWNDs. Only labels/buttons and choice entries
+    // are rewritten; edit contents, passwords, selection and focus are retained.
+    unsafe {
+        let _ = SetWindowTextW(hwnd, &HSTRING::from(&spec.title));
+        for child in children {
+            if matches!(child.id, OK | 240) {
+                let _ = SetWindowTextW(child.hwnd, &HSTRING::from(spec.primary));
+            } else if matches!(child.id, CANCEL | 241) {
+                let _ = SetWindowTextW(child.hwnd, &HSTRING::from(current(Key::Cancel)));
+            } else if let Some(field) = spec.fields.iter().find(|field| field.id == child.id) {
+                if !child.label.is_invalid() {
+                    let _ = SetWindowTextW(child.label, &HSTRING::from(field.label));
+                }
+                match &field.kind {
+                    Kind::Check(_) => {
+                        let _ = SetWindowTextW(child.hwnd, &HSTRING::from(field.label));
+                    }
+                    Kind::Browse => {
+                        let _ =
+                            SetWindowTextW(child.hwnd, &HSTRING::from(current(Key::SshKeyBrowse)));
+                    }
+                    Kind::Label(value) => {
+                        let _ = SetWindowTextW(child.hwnd, &HSTRING::from(value));
+                    }
+                    Kind::Choice { items, .. } => {
+                        let selected = SendMessageW(child.hwnd, CB_GETCURSEL, WPARAM(0), LPARAM(0));
+                        SendMessageW(child.hwnd, CB_RESETCONTENT, WPARAM(0), LPARAM(0));
+                        for item in items {
+                            SendMessageW(
+                                child.hwnd,
+                                CB_ADDSTRING,
+                                WPARAM(0),
+                                LPARAM(wide(item).as_ptr() as isize),
+                            );
+                        }
+                        SendMessageW(
+                            child.hwnd,
+                            CB_SETCURSEL,
+                            WPARAM(selected.0 as usize),
+                            LPARAM(0),
+                        );
+                    }
+                    _ => {}
+                }
             }
         }
     }

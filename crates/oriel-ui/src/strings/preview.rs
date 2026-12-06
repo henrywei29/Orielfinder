@@ -1,13 +1,18 @@
-use super::Strings;
+use super::{Key, Strings};
 use oriel_preview::PreviewType;
 
 impl Strings {
+    pub(crate) fn preview_archive_error(&self) -> &'static str {
+        self.t(Key::Preview_ArchiveError)
+    }
+    pub(crate) fn preview_archive_encrypted(&self) -> &'static str {
+        self.t(Key::Ui_preview_preview_archive_encrypted_1)
+    }
+    pub(crate) fn preview_archive_io_error(&self) -> &'static str {
+        self.t(Key::Preview_ErrorReadingArchive)
+    }
     pub(crate) fn preview_media_loading(&self) -> &'static str {
-        if self.zh() {
-            "正在打开媒体…"
-        } else {
-            "Opening media…"
-        }
+        self.t(Key::Ui_preview_preview_media_loading_1)
     }
 
     pub(crate) fn preview_media_error(
@@ -15,151 +20,66 @@ impl Strings {
         problem: crate::window::preview::media_engine::Problem,
     ) -> &'static str {
         use crate::window::preview::media_engine::Problem::*;
-        let (zh, en) = match problem {
-            Unsupported => (
-                "不支持的媒体格式或缺少解码器",
-                "Unsupported media or missing codec",
-            ),
-            AudioDevice => ("音频设备不可用", "Audio device unavailable"),
-            File => ("文件无法读取或正被占用", "File unavailable or in use"),
-            Empty => ("媒体文件为空", "Media file is empty"),
-            Graphics => (
-                "视频预览所需的图形设备不可用",
-                "Graphics device unavailable for video",
-            ),
-            Playback => ("无法播放媒体", "Cannot play media"),
-        };
-        if self.zh() {
-            zh
-        } else {
-            en
+        match problem {
+            Unsupported => self.t(Key::Text_UnsupportedMediaOrMissingCodec),
+            AudioDevice => self.t(Key::Text_AudioDeviceUnavailable),
+            File => self.t(Key::Text_FileUnavailableOrInUse),
+            Empty => self.t(Key::Text_MediaFileIsEmpty),
+            Graphics => self.t(Key::Text_GraphicsDeviceUnavailableForVideo),
+            Playback => self.t(Key::Text_CannotPlayMedia),
         }
     }
     pub(crate) fn preview_toggle(&self) -> &'static str {
-        if self.zh() {
-            "预览面板"
-        } else {
-            "Preview pane"
-        }
+        self.t(Key::Ui_preview_preview_toggle_1)
     }
 
     pub(crate) fn preview_empty(&self) -> &'static str {
-        if self.zh() {
-            "选择文件后显示预览"
-        } else {
-            "Select a file to preview"
-        }
+        self.t(Key::Ui_preview_preview_empty_1)
     }
 
     pub(crate) fn preview_copy(&self) -> &'static str {
-        if self.zh() {
-            "复制"
-        } else {
-            "Copy"
-        }
+        self.t(Key::Copy)
     }
 
     pub(crate) fn preview_item_count(&self, count: usize) -> String {
-        if self.zh() {
-            format!("{count} 个项目")
-        } else if count == 1 {
-            "1 item".into()
-        } else {
-            format!("{count} items")
-        }
+        self.count(Key::Text_Item, Key::FolderItemCount, count == 1, &count)
     }
 
     pub(crate) fn preview_rows(&self) -> [&'static str; 10] {
-        if self.zh() {
+        {
             [
-                "类型",
-                "大小",
-                "创建",
-                "修改",
-                "分辨率",
-                "时长",
-                "艺术家",
-                "专辑",
-                "码率",
-                "最后提交",
-            ]
-        } else {
-            [
-                "Type",
-                "Size",
-                "Created",
-                "Modified",
-                "Resolution",
-                "Duration",
-                "Artist",
-                "Album",
-                "Bitrate",
-                "Last commit",
+                self.t(Key::Type),
+                self.t(Key::Size),
+                self.t(Key::Ui_preview_preview_rows_1),
+                self.t(Key::Ui_preview_preview_rows_2),
+                self.t(Key::Preview_Resolution),
+                self.t(Key::Preview_Duration),
+                self.t(Key::Preview_Artist),
+                self.t(Key::Preview_Album),
+                self.t(Key::Ui_preview_preview_rows_3),
+                self.t(Key::Ui_preview_preview_rows_4),
             ]
         }
     }
 
     pub(crate) fn preview_truncated(&self) -> &'static str {
-        if self.zh() {
-            "[预览已截断...]"
-        } else {
-            "[Preview truncated...]"
-        }
+        self.t(Key::Preview_Truncated)
     }
 
     pub(crate) fn preview_hex_empty(&self) -> &'static str {
-        if self.zh() {
-            "[空文件]"
-        } else {
-            "[Empty file]"
-        }
+        self.t(Key::Preview_EmptyFile)
     }
 
     pub(crate) fn preview_hex_showing(&self, shown: usize, size: u64) -> String {
-        if self.zh() {
-            format!("显示{size}字节中的前{shown}字节")
-        } else {
-            format!("Showing first {shown} bytes of {size} bytes")
-        }
-    }
-
-    pub(crate) fn preview_archive_cannot_read(&self) -> &'static str {
-        if self.zh() {
-            "无法读取归档文件"
-        } else {
-            "Cannot read archive"
-        }
-    }
-
-    pub(crate) fn preview_archive_error(&self) -> &'static str {
-        if self.zh() {
-            "无法读取压缩文件"
-        } else {
-            "Cannot read archive"
-        }
-    }
-
-    pub(crate) fn preview_archive_encrypted(&self) -> &'static str {
-        if self.zh() {
-            "压缩文件已加密，无法列出内容"
-        } else {
-            "Archive is encrypted; contents cannot be listed"
-        }
-    }
-
-    pub(crate) fn preview_archive_io_error(&self) -> &'static str {
-        if self.zh() {
-            "读取归档文件错误"
-        } else {
-            "Error reading archive"
-        }
+        self.fmt(Key::Preview_BytesShowing, &[&(shown), &(size)])
     }
 
     pub(crate) fn preview_archive_sizes(&self, file_size: u64, original: Option<u64>) -> String {
-        let (compressed_label, original_label) = if self.zh() {
-            ("压缩大小", "原始大小")
-        } else {
-            ("Compressed", "Original")
+        let (compressed_label, original_label) = {
+            (
+                self.t(Key::Preview_Compressed),
+                self.t(Key::Preview_Original),
+            )
         };
         let compressed = archive_size(file_size);
         let original = original.map_or_else(|| "-".into(), archive_size);
@@ -180,11 +100,7 @@ impl Strings {
         } else {
             "-".into()
         };
-        let stats = if self.zh() {
-            format!("{files}个文件、{folders}个文件夹")
-        } else {
-            format!("{files} files, {folders} folders")
-        };
+        let stats = self.fmt(Key::Preview_ArchiveFiles, &[&(files), &(folders)]);
         let mut text = format!(
             "{stats}  {ratio}\n{}",
             self.preview_archive_sizes(file_size, Some(archive.original))
@@ -204,10 +120,8 @@ impl Strings {
         let remaining = archive.files + archive.folders - archive.rows.len();
         if remaining > 0 {
             let remaining = grouped(remaining);
-            if self.zh() {
-                let _ = write!(text, "\n… +{remaining}个");
-            } else {
-                let _ = write!(text, "\n… +{remaining} more");
+            {
+                text.push_str(&self.fmt(Key::Ui_mod_flyout_4, &[&remaining]));
             }
         }
         text
@@ -215,106 +129,67 @@ impl Strings {
 
     /// Image viewer "fit to the area" button (spec 08 §5.6 适应窗口).
     pub(crate) fn preview_zoom_fit(&self) -> &'static str {
-        if self.zh() {
-            "适应"
-        } else {
-            "Fit"
-        }
+        self.t(Key::Ui_preview_preview_zoom_fit_1)
     }
 
     /// Font card note when the file could not be loaded privately (08 #19 fix).
     pub(crate) fn preview_font_fallback(&self) -> &'static str {
-        if self.zh() {
-            "无法加载此字体文件，以下用系统字体显示。"
-        } else {
-            "This font file could not be loaded; samples use the system font."
-        }
+        self.t(Key::Ui_preview_preview_font_fallback_1)
     }
 
     pub(crate) fn preview_hash_calculating(&self) -> &'static str {
-        if self.zh() {
-            "计算中..."
-        } else {
-            "Calculating..."
-        }
+        self.t(Key::Preview_HashCalculating)
     }
 
     /// Quick Look action tooltips (08 §9.5): rotate, save rotation, copy text, copy path,
     /// open, open with, properties, open in new tab, open terminal.
     pub(crate) fn quick_look_tips(&self) -> [&'static str; 11] {
-        if self.zh() {
+        {
             [
-                "旋转",
-                "保存旋转",
-                "复制文本",
-                "复制路径",
-                "用默认程序打开",
-                "打开方式",
-                "属性",
-                "在新标签页打开",
-                "打开终端",
-                "解压到此处",
-                "解压到文件夹…",
-            ]
-        } else {
-            [
-                "Rotate",
-                "Save rotation",
-                "Copy text",
-                "Copy path",
-                "Open",
-                "Open with",
-                "Properties",
-                "Open in new tab",
-                "Open terminal",
-                "Extract here",
-                "Extract to folder…",
+                self.t(Key::QuickLook_Rotate),
+                self.t(Key::QuickLook_SaveRotation),
+                self.t(Key::QuickLook_CopyText),
+                self.t(Key::CopyPath),
+                self.t(Key::Ui_preview_quick_look_tips_1),
+                self.t(Key::Ui_menu_cmd_3),
+                self.t(Key::Properties),
+                self.t(Key::Ui_preview_quick_look_tips_2),
+                self.t(Key::OpenTerminal),
+                self.t(Key::ExtractHere),
+                self.t(Key::Ui_menu_cmd_7),
             ]
         }
     }
 
     /// Quick Look toasts: rotation saved, rotation failed, text copied, path copied, copy failed.
     pub(crate) fn quick_look_toasts(&self) -> [&'static str; 5] {
-        if self.zh() {
+        {
             [
-                "旋转已保存",
-                "保存旋转失败",
-                "已复制文本",
-                "已复制路径",
-                "复制失败",
-            ]
-        } else {
-            [
-                "Rotation saved",
-                "Could not save the rotation",
-                "Text copied",
-                "Path copied",
-                "Copy failed",
+                self.t(Key::Ui_preview_quick_look_toasts_1),
+                self.t(Key::Ui_preview_quick_look_toasts_2),
+                self.t(Key::Ui_preview_quick_look_toasts_3),
+                self.t(Key::Ui_menu_plain_path_copied_1),
+                self.t(Key::Ui_preview_quick_look_toasts_4),
             ]
         }
     }
 
     pub(crate) fn preview_type(&self, kind: PreviewType) -> &'static str {
         use PreviewType::*;
-        let (en, zh) = match kind {
-            None => ("", ""),
-            Image => ("Image", "图片"),
-            Text => ("Text", "文本"),
-            Pdf => ("PDF", "PDF"),
-            Media => ("Media", "媒体"),
-            Folder => ("Folder", "文件夹"),
-            HexBinary => ("Hex", "十六进制"),
-            Font => ("Font", "字体"),
-            Archive => ("Archive", "压缩包"),
-            Markdown => ("Markdown", "Markdown"),
-            Csv => ("CSV / TSV", "CSV / TSV"),
-            Generic => ("File", "文件"),
-            Office => ("Office", "Office 文档"),
-        };
-        if self.zh() {
-            zh
-        } else {
-            en
+        match kind {
+            None => "",
+            Image => self.t(Key::Text_Image),
+            Text => self.t(Key::Text_Text_2),
+            Pdf => self.t(Key::Text_Pdf),
+            Media => self.t(Key::Text_Media),
+            Folder => self.t(Key::FileType_Folder),
+            HexBinary => self.t(Key::Text_Hex),
+            Font => self.t(Key::Settings_Font),
+            Archive => self.t(Key::Text_Archive),
+            Markdown => self.t(Key::Text_Markdown),
+            Csv => self.t(Key::Text_CsvTsv),
+            Generic => self.t(Key::FileType_File),
+            Office => self.t(Key::Text_Office),
         }
     }
 }
@@ -332,10 +207,18 @@ fn grouped(value: usize) -> String {
 }
 
 fn archive_size(bytes: u64) -> String {
-    for (size, unit) in [(1 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")] {
+    for (size, unit) in [
+        (1 << 30, Key::Unit_GB),
+        (1 << 20, Key::Unit_MB),
+        (1 << 10, Key::Unit_KB),
+    ] {
         if bytes >= size {
-            return format!("{:.1} {unit}", bytes as f64 / size as f64);
+            return format!(
+                "{:.1} {}",
+                bytes as f64 / size as f64,
+                oriel_core::catalogue::current(unit)
+            );
         }
     }
-    format!("{bytes} B")
+    format!("{bytes} {}", oriel_core::catalogue::current(Key::Unit_B))
 }

@@ -5,6 +5,7 @@ use crate::{
     strings::Strings,
     theme,
 };
+use oriel_core::catalogue::Key;
 use oriel_fs::{SortColumn, SortDirection};
 use oriel_render::{TextLayout, TextStyle};
 
@@ -22,7 +23,7 @@ pub(super) struct Tooltip {
 
 pub(super) struct WorkspaceLabels {
     dpi: u32,
-    zh: bool,
+    lang: oriel_core::language::Lang,
     add: TextLayout,
     arrangements: [TextLayout; 3],
 }
@@ -42,7 +43,7 @@ impl WorkspaceLabels {
         };
         Ok(Self {
             dpi,
-            zh: strings.zh(),
+            lang: strings.lang(),
             add: layout(strings.add_pane(), 72.0)?,
             arrangements: [
                 layout(strings.pane_arrangement(Horizontal), 72.0)?,
@@ -137,10 +138,7 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
             "span.view.details",
         ),
         BarHit::DirectList => (strings.cmd(&Cmd::View(ViewMode::List)), "span.view.list"),
-        BarHit::DirectIcons => (
-            if strings.zh() { "图标" } else { "Icons" }.into(),
-            "span.view.icon",
-        ),
+        BarHit::DirectIcons => (strings.t(Key::Icons).into(), "span.view.icon"),
         BarHit::ViewDropdown => (strings.sub(SubKind::View), "span.view.menu"),
         BarHit::NewDropdown => (strings.sub(SubKind::New), "span.edit.newMenu"),
         BarHit::SortDropdown => (strings.sub(SubKind::Sort), "span.view.sortMenu"),
@@ -148,7 +146,7 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
         BarHit::AddPane => (strings.add_pane().into(), ""),
         BarHit::Arrangement => (strings.arrangement_tooltip().into(), ""),
         BarHit::Extract => (
-            strings.pick("解压", "Extract").into(),
+            strings.t(Key::Ui_ops_describe_2).into(),
             "span.edit.extractHere",
         ),
         BarHit::NewFolder => (strings.cmd(&Cmd::NewFolder), "span.edit.newFolder"),
@@ -169,12 +167,7 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
         ),
         // The correct key (fixes 05 #1: legacy showed Ctrl+Shift+S).
         BarHit::Split => (
-            if strings.zh() {
-                "拆分视图"
-            } else {
-                "Split view"
-            }
-            .into(),
+            strings.t(Key::Ui_paint_tooltip_label_1).into(),
             "span.view.splitView",
         ),
     };
@@ -192,7 +185,7 @@ impl App {
                 .command_bar
                 .workspace_labels
                 .as_ref()
-                .is_none_or(|labels| labels.dpi != dpi || labels.zh != strings.zh())
+                .is_none_or(|labels| labels.dpi != dpi || labels.lang != strings.lang())
             {
                 if let Some(engine) = &self.text {
                     match WorkspaceLabels::new(engine, dpi, strings) {

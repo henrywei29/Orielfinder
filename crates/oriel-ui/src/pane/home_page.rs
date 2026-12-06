@@ -146,6 +146,9 @@ fn scrolled(r: [f32; 4], scroll: f32) -> [f32; 4] {
     [r[0], r[1] - scroll, r[2], r[3] - scroll]
 }
 impl HomePage {
+    pub(crate) fn relocalize(&mut self) {
+        self.texts = None;
+    }
     pub(crate) fn set_network(&mut self, network: Vec<DriveInfo>) {
         let mut drives: Vec<_> = self
             .data

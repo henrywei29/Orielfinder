@@ -4,6 +4,7 @@
 use super::dialogs::{self, Action};
 use super::*;
 use crate::pane::{context_menu::Cmd, menus::Origin, toast::ToastKind};
+use oriel_core::catalogue::{current, format_current, Key};
 use oriel_core::{connections::ConnectionInfo, location::VirtualLocation};
 use oriel_fs::network::{
     self as fs,
@@ -86,6 +87,11 @@ pub(super) struct State {
     dialog: Option<Dialog>,
 }
 impl State {
+    pub(super) fn relocalize(&mut self) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.dirty = true;
+        }
+    }
     pub(super) fn close(&mut self) {
         self.events = None;
         self.receiver = None;
@@ -256,9 +262,9 @@ impl App {
                         p.toast(
                             ctx,
                             if ok {
-                                "已断开网络位置"
+                                current(Key::Text_network_1)
                             } else {
-                                "无法断开网络位置"
+                                current(Key::Text_network_2)
                             },
                             if ok {
                                 ToastKind::Success
@@ -292,7 +298,7 @@ impl App {
             path: String::new(),
             rows: vec![],
             selected: None,
-            status: "正在搜索网络计算机…".into(),
+            status: current(Key::Text_network_3).into(),
             busy: true,
             dirty: true,
             created: false,
@@ -313,9 +319,9 @@ impl App {
         d.dirty = true;
         d.selected = None;
         d.status = if server.is_some() {
-            "正在搜索共享…"
+            current(Key::Text_network_4)
         } else {
-            "正在搜索网络计算机…"
+            current(Key::Text_network_3)
         }
         .into();
         let slot = self.window_slot.clone();
@@ -329,9 +335,9 @@ impl App {
                     match result {
                         Ok(Some(shares)) => {
                             let status = if shares.is_empty() {
-                                "未找到共享".into()
+                                current(Key::Text_network_5).into()
                             } else {
-                                format!("找到 {} 个共享", shares.len())
+                                format_current(Key::Text_network_6, &[&(shares.len())])
                             };
                             (
                                 shares
@@ -345,14 +351,14 @@ impl App {
                                 status,
                             )
                         }
-                        _ => (vec![], "找不到此网络路径。".into()),
+                        _ => (vec![], current(Key::Text_network_7).into()),
                     }
                 } else {
                     let computers = fs::computers();
                     let status = if computers.is_empty() {
-                        "未找到网络计算机".into()
+                        current(Key::Text_network_8).into()
                     } else {
-                        format!("找到 {} 台计算机", computers.len())
+                        format_current(Key::Text_network_9, &[&(computers.len())])
                     };
                     (
                         computers
@@ -414,7 +420,7 @@ impl App {
                     || path.chars().any(char::is_control)
                 {
                     if let Some(d) = &mut self.network.dialog {
-                        d.status = "请输入有效的 UNC 路径".into();
+                        d.status = current(Key::Text_network_10).into();
                         d.dirty = true;
                     }
                     return;
@@ -579,7 +585,7 @@ pub(super) fn dispatch() {
     with_app(App::poll_network);
     sync();
 }
-fn sync() {
+pub(super) fn sync() {
     let state = with_app(|a| {
         a.record_network_dialog();
         let d = a.network.dialog.as_mut()?;
@@ -607,49 +613,49 @@ fn sync() {
         }
         return;
     };
+    let spec = dialogs::Spec {
+        title: current(Key::NetworkBrowse).into(),
+        primary: current(Key::Register),
+        cancel_default: false,
+        show_cancel: true,
+        fields: vec![
+            dialogs::Field {
+                id: 242,
+                label: current(Key::Text_network_11),
+                kind: dialogs::Kind::Edit {
+                    value: path.clone(),
+                    secret: false,
+                },
+                row: 0,
+                visible: true,
+            },
+            dialogs::Field {
+                id: 243,
+                label: current(Key::Text_network_12),
+                kind: dialogs::Kind::List {
+                    items: rows.clone(),
+                    selected,
+                },
+                row: 1,
+                visible: true,
+            },
+            dialogs::Field {
+                id: 245,
+                label: "",
+                kind: dialogs::Kind::Label(current(Key::Text_network_13).into()),
+                row: 9,
+                visible: true,
+            },
+        ],
+    };
     if create {
-        let spec = dialogs::Spec {
-            title: "浏览网络".into(),
-            primary: "注册",
-            cancel_default: false,
-            show_cancel: true,
-            fields: vec![
-                dialogs::Field {
-                    id: 242,
-                    label: "UNC 路径",
-                    kind: dialogs::Kind::Edit {
-                        value: path.clone(),
-                        secret: false,
-                    },
-                    row: 0,
-                    visible: true,
-                },
-                dialogs::Field {
-                    id: 243,
-                    label: "网络计算机 / 共享",
-                    kind: dialogs::Kind::List {
-                        items: rows.clone(),
-                        selected,
-                    },
-                    row: 1,
-                    visible: true,
-                },
-                dialogs::Field {
-                    id: 245,
-                    label: "",
-                    kind: dialogs::Kind::Label(
-                        "选择网络计算机；双击查看共享。也可以直接输入 UNC 路径。".into(),
-                    ),
-                    row: 9,
-                    visible: true,
-                },
-            ],
-        };
         if dialogs::show_network(hwnd, spec).is_err() {
             with_app(|a| a.network.dialog = None);
             return;
         }
         dialogs::network_placeholder();
+    } else {
+        dialogs::relocalize(&spec);
     }
     dialogs::set_value(242, &path);
     dialogs::network_list(&rows, selected);

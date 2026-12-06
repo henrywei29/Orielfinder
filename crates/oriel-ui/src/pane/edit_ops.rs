@@ -5,6 +5,7 @@
 //! confirmation (shown by the window layer outside the App borrow).
 use super::*;
 use crate::views::ViewMode;
+use oriel_core::catalogue::{current as current_text, Key};
 use oriel_ops::jobs::JobSpec;
 use std::{
     cell::RefCell,
@@ -478,7 +479,9 @@ impl Pane<'_> {
                                 .map_err(|e| format!("{e:?}"))
                                 .and_then(|staged| {
                                     if staged.is_empty() {
-                                        return Err(String::from("No readable archive entries"));
+                                        return Err(String::from(current_text(
+                                            Key::Text_edit_ops_1,
+                                        )));
                                     }
                                     oriel_shell::clipboard::set_files_checked(
                                         &staged, false, current,

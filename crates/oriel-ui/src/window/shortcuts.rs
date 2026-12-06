@@ -1,5 +1,6 @@
 use super::*;
 use crate::command::{CommandEntry, SettingAction, ShortcutIndex};
+use oriel_core::catalogue::Key;
 
 /// Wake each window after the hub publishes new bindings.
 pub(super) const WM_BINDINGS_CHANGED: u32 = WM_APP + 69;
@@ -70,7 +71,8 @@ impl App {
                 _ => action.apply(settings),
             });
         match action {
-            SettingAction::Toggle("ShelfEnabled" | "ShelfSaveEnabled", _) => {} // Applied by the broadcast on every window.
+            SettingAction::Language(_)
+            | SettingAction::Toggle("ShelfEnabled" | "ShelfSaveEnabled", _) => {} // Applied by the broadcast on every window.
             SettingAction::Toggle(key, _) => self.settings.set_bool(key, value == Some(true)),
             SettingAction::Density(_) => {
                 action.apply(&mut self.settings);
@@ -96,8 +98,8 @@ impl App {
         }
         let strings = self.win.active().model.strings;
         let message = match value {
-            Some(true) => format!("{name} {}", strings.pick("已开启", "on")),
-            Some(false) => format!("{name} {}", strings.pick("已关闭", "off")),
+            Some(true) => format!("{name} {}", strings.t(Key::Ui_shortcuts_setting_shortcut_1)),
+            Some(false) => format!("{name} {}", strings.t(Key::Ui_shortcuts_setting_shortcut_2)),
             None => name.to_owned(),
         };
         self.with_pane(|p, ctx| {

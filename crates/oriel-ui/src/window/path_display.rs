@@ -1,6 +1,11 @@
 use super::*;
 pub(super) fn sync_path_display() {
     if tool::TOOL_THREAD.get() {
+        if let Some((hwnd, kind)) = with_app(|app| app.tool.map(|kind| (app.hwnd, kind))).flatten()
+        {
+            // SAFETY: own live tool HWND; no App borrow survives this call.
+            let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(kind.title())) };
+        }
         return;
     }
     let snapshot = with_app(|a| {

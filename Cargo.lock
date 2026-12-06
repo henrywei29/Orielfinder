@@ -1222,6 +1222,7 @@ version = "0.1.0"
 dependencies = [
  "miniz_oxide",
  "oriel-archive",
+ "oriel-core",
  "serde_json",
 ]
 

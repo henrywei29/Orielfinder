@@ -7,6 +7,7 @@ use super::{
     edit_ops::{PendingSelect, Target, Want},
     *,
 };
+use oriel_core::catalogue::Key as TextKey;
 use oriel_ops::jobs::{BatchItem, JobSpec};
 use std::time::{Duration, Instant};
 
@@ -70,7 +71,7 @@ impl Pane<'_> {
                 self.s
                     .model
                     .strings
-                    .pick("远程项目请逐项重命名", "Rename remote items one at a time"),
+                    .t(TextKey::Ui_batch_ops_open_batch_rename_1),
                 toast::ToastKind::Info,
                 None,
             );

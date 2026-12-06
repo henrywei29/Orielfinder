@@ -53,6 +53,10 @@ enum BlockPaint {
 }
 
 impl Document {
+    pub(in crate::window::preview::quicklook) fn relocalize(&mut self) {
+        self.width = 0.;
+        self.csv = None;
+    }
     pub fn scroll(&mut self, axis: Axis, action: Scroll, size: [f32; 2]) -> bool {
         let i = usize::from(axis == Axis::Vertical);
         let next = action.offset(

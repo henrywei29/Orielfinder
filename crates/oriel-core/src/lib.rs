@@ -1,12 +1,14 @@
 //! Shared identity, paths, diagnostics and command-line parsing without UI dependencies.
 
 pub mod autostart;
+pub mod catalogue;
 pub mod cli;
 pub mod connections;
 pub mod crash_files;
 pub mod favorites;
 pub mod identity;
 pub mod ipc;
+pub mod language;
 pub mod launch;
 pub mod location;
 pub mod log;

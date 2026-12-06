@@ -53,6 +53,7 @@ pub(super) struct ImageLabels {
 }
 
 pub(super) struct FontBlock {
+    lang: oriel_core::language::Lang,
     width: f32,
     scale: f32,
     private: Option<PrivateFont>,
@@ -405,7 +406,11 @@ impl State {
             return;
         };
         let inner = (width - 2.0 * 12.0 - 24.0).max(40.0);
-        if let Some(block) = self.font.as_mut().filter(|block| block.scale == s) {
+        if let Some(block) = self
+            .font
+            .as_mut()
+            .filter(|block| block.scale == s && block.lang == strings.lang())
+        {
             if block.width != width {
                 block.width = width;
                 for (layout, _, _, _) in &mut block.lines {
@@ -535,6 +540,7 @@ impl State {
             );
         }
         let mut block = FontBlock {
+            lang: strings.lang(),
             width,
             scale: s,
             private,

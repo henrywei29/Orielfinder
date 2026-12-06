@@ -23,6 +23,7 @@ pub use registry::{entry, Category, CommandEntry, PALETTE_DEFAULT_KEY, REGISTRY}
 pub enum SettingAction {
     Toggle(&'static str, bool),
     Density(&'static str),
+    Language(&'static str),
 }
 
 impl SettingAction {
@@ -35,6 +36,10 @@ impl SettingAction {
             }
             Self::Density(value) => {
                 settings.set_string(oriel_core::view_mode::KEY_DENSITY, value);
+                None
+            }
+            Self::Language(value) => {
+                settings.set_string("Language", value);
                 None
             }
         }

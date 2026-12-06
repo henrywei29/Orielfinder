@@ -66,6 +66,10 @@ impl Default for CommandBarState {
 }
 
 impl App {
+    pub(super) fn relocalize_command_bar(&mut self) {
+        self.command_bar.tooltip = None;
+        self.command_bar.workspace_labels = None;
+    }
     fn bar_scale(&self) -> f32 {
         self.ui.dpi().max(96) as f32 / 96.0
     }

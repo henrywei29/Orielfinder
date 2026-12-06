@@ -28,6 +28,10 @@ impl Placeholder {
     pub fn set_mode(&mut self, mode: ViewMode) {
         self.mode = mode;
     }
+    pub(crate) fn set_strings(&mut self, strings: &'static Strings) {
+        self.strings = strings;
+        self.text = None;
+    }
     fn scale(&self) -> f32 {
         self.dpi.max(96) as f32 / 96.0
     }

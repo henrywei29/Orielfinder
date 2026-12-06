@@ -165,7 +165,14 @@ impl Facts {
 }
 
 pub fn format_size(bytes: u64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB"];
+    use oriel_core::catalogue::{current, Key};
+    let units = [
+        Key::Unit_B,
+        Key::Unit_KB,
+        Key::Unit_MB,
+        Key::Unit_GB,
+        Key::Unit_TB,
+    ];
     let mut unit = 0;
     let mut size = bytes as f64;
     while size >= 1024.0 && unit < units.len() - 1 {
@@ -176,7 +183,7 @@ pub fn format_size(bytes: u64) -> String {
     format!(
         "{} {}",
         value.trim_end_matches('0').trim_end_matches('.'),
-        units[unit]
+        current(units[unit])
     )
 }
 

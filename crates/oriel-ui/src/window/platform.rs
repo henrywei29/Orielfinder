@@ -6,8 +6,7 @@ use windows::Win32::{
     System::{ProcessStatus::*, Threading::GetCurrentProcess, Time::*},
 };
 pub(crate) fn strings() -> &'static crate::strings::Strings {
-    // SAFETY: reads current user's UI language, no filesystem or Shell work.
-    crate::strings::for_language(unsafe { GetUserDefaultUILanguage() })
+    super::language::strings()
 }
 pub(crate) fn separator() -> String {
     let mut out = [0u16; 16];

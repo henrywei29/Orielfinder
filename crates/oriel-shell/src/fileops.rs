@@ -46,6 +46,7 @@ pub use recycle::ItemResult as RestoreResult;
 pub fn pick_folder(
     owner: windows::Win32::Foundation::HWND,
 ) -> windows::core::Result<Option<PathBuf>> {
+    let _language = crate::ui_language::SystemUiLanguage::enter();
     // SAFETY: the dialog and its shell item stay on this STA. The owner is live throughout Show.
     unsafe {
         let picker: IFileOpenDialog =
@@ -473,6 +474,7 @@ pub(crate) fn wide_path(path: &Path) -> windows::core::Result<Vec<u16>> {
 /// (`SHMultiFileProperties` on their Shell data object). Both open modeless sheets
 /// on Shell threads and return at once.
 pub fn properties(owner: isize, paths: &[PathBuf]) -> windows::core::Result<()> {
+    let _language = crate::ui_language::SystemUiLanguage::enter();
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     match paths {
         [] => Ok(()),

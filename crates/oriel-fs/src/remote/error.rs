@@ -1,3 +1,4 @@
+use oriel_core::catalogue::{current, Key};
 use std::{fmt, io};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,27 +58,27 @@ impl RemoteError {
     }
     pub fn text(&self) -> &'static str {
         match self {
-            Self::ConnectionNotFound => "未连接到服务器，请先连接",
-            Self::NotBuiltYet => "SFTP 传输尚未构建",
-            Self::AccessDenied => "访问被拒绝",
-            Self::Authentication => "认证失败，请检查用户名和密码",
-            Self::KeyNotSpecified => "请指定 SSH 密钥文件",
-            Self::KeyNotFound => "SSH 密钥文件不存在",
-            Self::KeyPassphrase => "SSH 密钥口令缺失或错误",
-            Self::KeyUnsupported => "不支持此 SSH 密钥类型或格式",
-            Self::KeyInvalid => "SSH 密钥文件无效",
-            Self::KeyAuthentication => "SSH 密钥认证失败，请检查用户名和密钥",
-            Self::NoSuchFile => "远程文件夹不存在",
-            Self::Refused => "无法连接到服务器，请检查主机和端口",
-            Self::Timeout => "连接超时，请检查服务器",
-            Self::Dns => "无法解析服务器主机名",
-            Self::Tls => "TLS 连接失败",
-            Self::Disconnected => "服务器连接已断开",
-            Self::FingerprintChanged { .. } => "服务器指纹已改变",
-            Self::Cancelled => "连接已取消",
-            Self::InvalidInput => "连接信息无效",
-            Self::Store => "无法保存连接或凭据",
-            Self::ConnectionFailed => "连接失败，请检查服务器",
+            Self::ConnectionNotFound => current(Key::Ui_strings_folder_error_1),
+            Self::NotBuiltYet => current(Key::Text_error_1),
+            Self::AccessDenied => current(Key::Error_AccessDenied),
+            Self::Authentication => current(Key::Text_error_2),
+            Self::KeyNotSpecified => current(Key::Text_error_3),
+            Self::KeyNotFound => current(Key::Text_error_4),
+            Self::KeyPassphrase => current(Key::Text_error_5),
+            Self::KeyUnsupported => current(Key::Text_error_6),
+            Self::KeyInvalid => current(Key::Text_error_7),
+            Self::KeyAuthentication => current(Key::Text_error_8),
+            Self::NoSuchFile => current(Key::Text_error_9),
+            Self::Refused => current(Key::Text_error_10),
+            Self::Timeout => current(Key::Ui_strings_folder_error_10),
+            Self::Dns => current(Key::Text_error_11),
+            Self::Tls => current(Key::Text_error_12),
+            Self::Disconnected => current(Key::Error_Disconnected),
+            Self::FingerprintChanged { .. } => current(Key::Text_error_13),
+            Self::Cancelled => current(Key::Text_error_14),
+            Self::InvalidInput => current(Key::Text_error_15),
+            Self::Store => current(Key::Text_error_16),
+            Self::ConnectionFailed => current(Key::Ui_strings_folder_error_13),
         }
     }
     pub fn from_io(e: &io::Error) -> Self {
@@ -249,6 +250,8 @@ mod tests {
             RemoteError::KeyPassphrase.key(),
             RemoteError::Authentication.key()
         );
-        assert!(!RemoteError::KeyPassphrase.text().contains("密码"));
+        assert!(!RemoteError::KeyPassphrase
+            .text()
+            .contains(current(Key::AuthPassword)));
     }
 }

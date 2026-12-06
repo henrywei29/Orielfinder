@@ -45,6 +45,7 @@ mod index;
 mod jump_list;
 #[cfg(test)]
 mod jump_list_tests;
+mod language;
 #[cfg(test)]
 mod marquee_tests;
 mod multi;
@@ -176,6 +177,8 @@ struct App {
     sidebar: sidebar::SidebarState,
     shelf: shelf::ShelfState,
     settings_live: settings::LiveApply,
+    language: Arc<language::Snapshot>,
+    lang_painted_generation: u64,
     command_bar: command_bar::CommandBarState,
     /// Classic split (M5.7): divider drag, hover / drop pane, header glyphs.
     split: split::SplitState,

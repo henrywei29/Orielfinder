@@ -175,6 +175,13 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(super) fn relocalize(&mut self, strings: &'static crate::strings::Strings) {
+        if let Some(result) = &mut self.result {
+            result.relocalize(strings);
+        }
+        self.layouts = None;
+        self.image_labels = None;
+    }
     pub(super) fn git_target(&self) -> Option<PathBuf> {
         if !self.enabled || self.visibility == Visibility::Collapsed {
             return None;
@@ -336,7 +343,7 @@ impl State {
 
     fn highlight(&mut self, spans: Vec<payload::ColorSpan>) {
         if let Some(Payload::Text(text)) = self.result.as_mut().map(|result| &mut result.payload) {
-            text.spans = spans;
+            text.set_spans(spans);
         }
     }
 
@@ -904,6 +911,7 @@ impl App {
             }
             match message.update {
                 Update::Loaded(mut result) => {
+                    result.relocalize(pane.model.strings);
                     replaced_edited_pdf |= self
                         .win
                         .preview_pdf_edit

@@ -110,6 +110,9 @@ pub(super) struct ShelfState {
     frame_pending: bool,
 }
 impl ShelfState {
+    pub(super) fn relocalize(&mut self) {
+        self.paint = Default::default();
+    }
     pub(super) fn is_empty(&self) -> bool {
         self.items.is_empty()
     }

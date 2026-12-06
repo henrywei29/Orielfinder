@@ -11,7 +11,7 @@
   "branch": "rewrite/v2",
   "base_branch": "rewrite/v2",
   "baseline_commit": "e32e6a1",
-  "commit": null,
+  "commit": "5a9b679769b3754a47c9dadee4530320074c5122",
   "pr_url": null,
   "subtasks": [
     "M9.1 设置基础层",
@@ -50,6 +50,11 @@
     "2026-12-05 M9.1 implementation ready but NOT done: 81-row schema, unified async writes, per-window broadcast/live apply, corrupt recovery and index hot restart; 9 core + 4 UI + 1 real-exe settings regressions passed; independent review fixes verified. Full check attempted 3 times, latest blocked by dev_panic_and_access_violation_flush_log_and_write_one_dump (20s timeout, PID 28192, zero-byte dump). Stop per gpt-handoff section 5; no optimized Dev build/manual package/perf/import-table acceptance yet; awaiting separate foundation-fix authorization. HEAD remains e32e6a1, no staging/commit.",
     "2026-12-05 user authorized foundation blocker fix with “先解决”: investigate/fix crash dump hang first, then resume M9.1 acceptance; still no commit or M9.2.",
     "2026-12-05 M9.1 done: authorized crash dump blocker fix verified; final tools/check.ps1 exit0, 1273 passed/0 failed/15 ignored, 0 warnings; optimized Dev build log complete (exit code not retrieved after session reclamation), smoke exit0, apply_max=1.984ms<=16, static DLLs=27, exe=8968192B; manual package D:/codex/m9-manual1 ready. Await user manual review and explicit commit authorization; no staging/commit, no M9.2.",
-    "2026-12-05 user confirmed tests passed and explicitly authorized the M9.1 commit. Commit only the 27 product files plus this step notes/task/handoff/prd; exclude thumbs.rs, M8 files and mixed workspace journals/index. No push or M9.2."
+    "2026-12-05 user confirmed tests passed and explicitly authorized the M9.1 commit. Commit only the 27 product files plus this step notes/task/handoff/prd; exclude thumbs.rs, M8 files and mixed workspace journals/index. No push or M9.2.",
+    "2026-12-05 M9.1 user tests passed and committed as 5a9b679769b3754a47c9dadee4530320074c5122: 31 explicitly staged files, no push. Actual commit ID backfilled after the one authorized implementation commit; task/handoff backfill and add_session records remain uncommitted. M8/mixed journals/thumbs.rs excluded; M9.2 not started.",
+    "2026-12-05 user authorized M9.2 only after accepting and committing M9.1 as 5a9b679. Begin localisation framework per m9.2-brief; decisions 1-7 remain PRD defaults, no commit/push or M9.3.",
+    "2026-12-05 M9.2 done (implementation and automated verification): 746-key ten-language static catalogue, live Arc/generation snapshots and language commands; check exit0 1289 passed/0 failed/15 ignored/0 warnings; optimized Dev build and smoke exit0; two-window paint max9.497ms<=150, startup paired median169.629ms vs199.833ms baseline (delta-30.204ms)<=200, static DLLs27, exe9422848B (+511KiB). Manual2 ready, PR-M9-3 registered. Cleanup execution rejected by automatic approval review under newer user AGENTS.md; m92-target/base-src/base-target/baseline.tar retained pending explicit delete authorization. Await manual acceptance and explicit M9.2 commit; HEAD remains5a9b679, no staging/push/M9.3. Trellis add_session --no-commit exit0, Session83 appended to journal-2.md/index.md; mixed workspace files remain unstaged.",
+    "2026-12-06 M9.2 user manual acceptance passed: user reported other items OK and explicitly confirmed intentionally invalid damaged.zip error text changes to English after switching. Clarified manual step5; no product change or repeated checks. No commit or cleanup authorization supplied; keep generated paths, HEAD5a9b679 and overall in_progress; do not startM9.3. Trellis Session84 --no-commit exit0.",
+    "2026-12-06 user explicitly authorized 删除 提交 for M9.2. After exact-path/reparse/process checks and byte-identical retained binary verification, removed m92-target/base-src/base-target/baseline.tar, all four absent, cleanup second run exit0 (first run stopped before deletion due PowerShell UTF-8 filename decoding). Preserve evidence/baseline snapshot/manual1/2. Commit only 106 product files plus this step notes/task/handoff/prd, exclude thumbs/M8/mixed journals. Reuse passed checks and manual acceptance; no push/M9.3. Actual commit ID will be backfilled after the single authorized commit."
   ]
 }

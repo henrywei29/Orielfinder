@@ -21,6 +21,7 @@ impl LiveApply {
     }
     fn handlers(&mut self, keys: &[String]) -> Vec<Handler> {
         if self.entries.is_empty() {
+            self.register("Language", language);
             self.register("Sidebar*", sidebar);
             for key in [
                 "ShowFavoritesTree",
@@ -61,6 +62,9 @@ impl LiveApply {
         }
         handlers
     }
+}
+fn language(app: &mut App, _: &[String]) {
+    app.apply_language();
 }
 fn matches_key(pattern: &str, key: &str) -> bool {
     pattern
@@ -110,6 +114,8 @@ struct Pending {
     waiting: HashSet<registry::WindowNo>,
     windows: usize,
     apply_ms_max: f64,
+    language: Option<String>,
+    started: Option<Instant>,
 }
 #[derive(Default)]
 struct Broadcasts {
@@ -137,6 +143,13 @@ fn fan_out(change: ChangeRecord, targets: Vec<(registry::WindowNo, isize)>) {
     }
     let mut pending = Pending {
         keys: change.keys.clone(),
+        language: change.keys.iter().any(|k| k == "Language").then(|| {
+            change
+                .get("Language")
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "system".into())
+        }),
+        started: Some(Instant::now()),
         ..Default::default()
     };
     for (no, hwnd) in targets {
@@ -166,6 +179,29 @@ fn fan_out(change: ChangeRecord, targets: Vec<(registry::WindowNo, isize)>) {
     }
 }
 fn emit(generation: u64, pending: &Pending) {
+    if let Some(code) = &pending.language {
+        let locale = super::language::system_locale();
+        let lang = oriel_core::language::resolve(
+            oriel_core::language::LangSetting::parse(code, locale),
+            locale,
+        );
+        hub::hub_event(
+            "language_applied",
+            &[
+                ("lang", lang.code()),
+                ("windows", &pending.windows.to_string()),
+                (
+                    "ms",
+                    &format!(
+                        "{:.3}",
+                        pending
+                            .started
+                            .map_or(0., |s| s.elapsed().as_secs_f64() * 1000.)
+                    ),
+                ),
+            ],
+        );
+    }
     hub::hub_event(
         "settings_changed",
         &[
@@ -218,12 +254,20 @@ pub(super) fn registered(no: registry::WindowNo, hwnd: HWND) {
     }
 }
 pub(super) fn receive(hwnd: HWND) {
-    if with_app(|app| {
+    receive_inbox(hwnd, None);
+}
+pub(super) fn receive_owned(hwnd: HWND, no: registry::WindowNo) {
+    receive_inbox(hwnd, Some(no));
+}
+fn receive_inbox(hwnd: HWND, owner: Option<registry::WindowNo>) {
+    let applied = with_app(|app| {
+        let no = owner.unwrap_or(app.no);
+        let mut applied = Vec::new();
         let mut changes = broadcasts()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .inboxes
-            .remove(&app.no)
+            .remove(&no)
             .unwrap_or_default();
         changes.sort_by_key(|c| c.generation);
         for change in changes {
@@ -255,15 +299,16 @@ pub(super) fn receive(hwnd: HWND) {
                     ],
                 );
             }
-            acknowledge(
-                app.no,
-                change.generation,
-                start.elapsed().as_secs_f64() * 1000.,
-            );
+            applied.push((no, change.generation, start));
         }
-    })
-    .is_none()
-    {
+        applied
+    });
+    if let Some(applied) = applied {
+        super::language::sync_native();
+        for (no, generation, start) in applied {
+            acknowledge(no, generation, start.elapsed().as_secs_f64() * 1000.);
+        }
+    } else {
         let _ = platform::post(hwnd, WM_SETTINGS_CHANGED);
     }
 }

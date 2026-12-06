@@ -405,16 +405,24 @@ mod native {
     }
 
     /// `OleInitialize` for this thread; `OleUninitialize` when dropped (last).
-    struct Ole(bool);
+    struct Ole {
+        initialized: bool,
+        _language: crate::ui_language::SystemUiLanguage,
+    }
     impl Ole {
         fn init() -> Self {
+            // Dedicated Shell STA: keep its entire resource fallback in the OS language.
+            let language = crate::ui_language::SystemUiLanguage::enter();
             // SAFETY: called once at the start of a fresh Shell thread.
-            Self(unsafe { OleInitialize(None) }.is_ok())
+            Self {
+                initialized: unsafe { OleInitialize(None) }.is_ok(),
+                _language: language,
+            }
         }
     }
     impl Drop for Ole {
         fn drop(&mut self) {
-            if self.0 {
+            if self.initialized {
                 // SAFETY: balanced with a successful OleInitialize on this thread; every
                 // COM object of the thread was dropped before this guard.
                 unsafe { OleUninitialize() };

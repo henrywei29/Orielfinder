@@ -1,58 +1,55 @@
-use super::Strings;
+use super::{Key, Strings};
 use crate::command::Category;
 
 impl Strings {
     pub(crate) fn palette_placeholder(&self) -> &'static str {
-        self.pick("输入命令或搜索...", "Type a command or search...")
+        self.t(Key::CommandPalette_Placeholder)
     }
 
     pub(crate) fn palette_no_results(&self) -> &'static str {
-        self.pick("未找到结果", "No results found")
+        self.t(Key::Search_NoResults)
     }
 
     pub(crate) fn palette_not_available(&self) -> &'static str {
-        self.pick(
-            "当前命令在当前上下文不可用",
-            "Not available in this context",
-        )
+        self.t(Key::Ui_palette_palette_not_available_1)
     }
 
     pub(crate) fn palette_tabs_group(&self) -> &'static str {
-        self.pick("标签页", "Tabs")
+        self.t(Key::CommandPalette_Tabs)
     }
 
     pub(crate) fn palette_tab_fallback(&self) -> &'static str {
-        self.pick("标签页", "Tab")
+        self.t(Key::Shortcuts_Tab)
     }
 
     pub(crate) fn palette_state(&self, on: bool) -> &'static str {
         if on {
-            self.pick("开", "ON")
+            self.t(Key::Cmd_StateOn)
         } else {
-            self.pick("关", "OFF")
+            self.t(Key::Cmd_StateOff)
         }
     }
 
     pub(crate) fn palette_category(&self, category: Category) -> &'static str {
         match category {
-            Category::Navigation => self.pick("导航", "Navigation"),
-            Category::Edit => self.pick("编辑", "Edit"),
-            Category::Selection => self.pick("选择", "Selection"),
-            Category::View => self.pick("视图", "View"),
-            Category::Tab => self.pick("标签页", "Tab"),
-            Category::Window => self.pick("窗口", "Window"),
-            Category::Help => self.pick("帮助", "Help"),
-            Category::QuickLook => self.pick("快速预览", "Quick Look"),
-            Category::Workspace => self.pick("工作区", "Workspace"),
-            Category::Shelf => self.pick("暂存架", "Shelf"),
-            Category::CommandPalette => self.pick("命令面板", "Command Palette"),
-            Category::Settings => self.pick("设置", "Settings"),
-            Category::Sidebar => self.pick("侧边栏", "Sidebar"),
-            Category::Theme => self.pick("主题", "Theme"),
-            Category::Density => self.pick("布局密度", "Density"),
-            Category::Language => self.pick("语言", "Language"),
-            Category::IconPack => self.pick("图标包", "Icon Pack"),
-            Category::SettingsSection => self.pick("转到设置", "Go to Settings"),
+            Category::Navigation => self.t(Key::Help_Navigation),
+            Category::Edit => self.t(Key::Help_Edit),
+            Category::Selection => self.t(Key::Help_Selection),
+            Category::View => self.t(Key::Ui_palette_palette_category_1),
+            Category::Tab => self.t(Key::Shortcuts_Tab),
+            Category::Window => self.t(Key::Shortcuts_Window),
+            Category::Help => self.t(Key::Help_Help),
+            Category::QuickLook => self.t(Key::QuickLook_Title),
+            Category::Workspace => self.t(Key::Shortcuts_Workspace),
+            Category::Shelf => self.t(Key::Ui_palette_palette_category_2),
+            Category::CommandPalette => self.t(Key::Shortcuts_CommandPalette),
+            Category::Settings => self.t(Key::Help_Settings),
+            Category::Sidebar => self.t(Key::Settings_SidebarNav),
+            Category::Theme => self.t(Key::Shortcuts_Theme),
+            Category::Density => self.t(Key::Ui_strings_menu_1),
+            Category::Language => self.t(Key::Shortcuts_Language),
+            Category::IconPack => self.t(Key::Shortcuts_IconPack),
+            Category::SettingsSection => self.t(Key::Cmd_Group_GoToSettings),
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::{
     strings::Strings,
     theme,
 };
+use oriel_core::catalogue::Key;
 use oriel_core::view_mode::ViewMode;
 use oriel_render::{TextLayout, TextStyle};
 
@@ -233,7 +234,7 @@ impl Text {
                 })
                 .collect::<Result<_>>()?,
             favorites_caption: label(
-                strings.pick("收藏夹", "Favorites"),
+                strings.t(Key::Favorites),
                 side.width - 32.,
                 24.,
                 TextStyle::Strong,
@@ -291,7 +292,7 @@ impl Text {
                 24.,
                 30.,
                 MUTED,
-                strings.pick("网络位置", "Network locations"),
+                strings.t(Key::NetworkLocations),
                 TextStyle::Strong,
                 Some(12.),
                 0.,
@@ -413,10 +414,7 @@ impl App {
             }
             SideHit::Workspace | SideHit::Help => {
                 let (label, id) = if hit == SideHit::Help {
-                    (
-                        strings.pick("快捷键帮助", "Keyboard shortcuts"),
-                        "span.window.help",
-                    )
+                    (strings.t(Key::Text_KeyboardShortcuts), "span.window.help")
                 } else {
                     (strings.sidebar_workspaces(), "span.workspace.open")
                 };

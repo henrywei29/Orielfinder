@@ -125,13 +125,19 @@ fn escape(s: &str) -> String {
 impl ConnectionInfo {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.host.trim().is_empty() && self.protocol != Protocol::Smb {
-            return Err("主机不能为空");
+            return Err(crate::catalogue::current(
+                crate::catalogue::Key::Connection_HostRequired,
+            ));
         }
         if self.port == 0 {
-            return Err("端口必须为 1–65535");
+            return Err(crate::catalogue::current(
+                crate::catalogue::Key::Connection_PortRange,
+            ));
         }
         if self.protocol != Protocol::Sftp && self.auth_method != AuthMethod::Password {
-            return Err("只有 SFTP 支持 SSH 密钥认证");
+            return Err(crate::catalogue::current(
+                crate::catalogue::Key::Connection_SftpKeyOnly,
+            ));
         }
         if [
             &self.trusted_cert_thumbprint,
@@ -141,7 +147,9 @@ impl ConnectionInfo {
         .filter_map(|p| p.as_deref())
         .any(|pin| pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()))
         {
-            return Err("服务器 SHA-256 指纹无效");
+            return Err(crate::catalogue::current(
+                crate::catalogue::Key::Connection_FingerprintInvalid,
+            ));
         }
         if [
             &self.host,
@@ -154,7 +162,9 @@ impl ConnectionInfo {
             || self.host.contains(['/', '\\', '@', '?', '#', ' ', '"'])
             || self.username.contains(':')
         {
-            return Err("连接信息无效");
+            return Err(crate::catalogue::current(
+                crate::catalogue::Key::Connection_DetailsInvalid,
+            ));
         }
         if self.protocol == Protocol::Smb {
             if !self.unc_path.as_deref().is_some_and(|p| {
@@ -164,10 +174,14 @@ impl ConnectionInfo {
                             location.kind() == crate::location::LocationKind::Server
                         }))
             }) {
-                return Err("共享路径无效");
+                return Err(crate::catalogue::current(
+                    crate::catalogue::Key::Connection_ShareInvalid,
+                ));
             }
         } else if VirtualLocation::parse(&self.uri()).is_none() {
-            return Err("连接信息无效");
+            return Err(crate::catalogue::current(
+                crate::catalogue::Key::Connection_DetailsInvalid,
+            ));
         }
         Ok(())
     }
@@ -197,7 +211,9 @@ impl ConnectionInfo {
         }
         VirtualLocation::parse(&self.uri())
             .map(|v| v.identity())
-            .ok_or("连接信息无效")
+            .ok_or(crate::catalogue::current(
+                crate::catalogue::Key::Connection_DetailsInvalid,
+            ))
     }
     pub fn prefix(&self) -> Result<String, &'static str> {
         let uri = self.to_uri()?;
@@ -221,7 +237,9 @@ impl ConnectionInfo {
     }
     pub fn from_json(v: &Value) -> Result<Self, &'static str> {
         // Reject misplaced secrets, including in Dev hook input. Never return the input.
-        let object = v.as_object().ok_or("连接信息无效")?;
+        let object = v.as_object().ok_or(crate::catalogue::current(
+            crate::catalogue::Key::Connection_DetailsInvalid,
+        ))?;
         if object.keys().any(|k| {
             ["password", "passphrase", "secret", "credential"]
                 .iter()
@@ -231,7 +249,12 @@ impl ConnectionInfo {
         }
         let mut row = Self::default();
         row.protocol = match v.get("protocol") {
-            Some(v) => v.as_str().and_then(Protocol::parse).ok_or("连接协议无效")?,
+            Some(v) => v
+                .as_str()
+                .and_then(Protocol::parse)
+                .ok_or(crate::catalogue::current(
+                    crate::catalogue::Key::Connection_ProtocolInvalid,
+                ))?,
             None => Protocol::default(),
         };
         row.ftps_mode = match v.get("ftpsMode").and_then(Value::as_str) {
@@ -243,7 +266,9 @@ impl ConnectionInfo {
                 .as_u64()
                 .and_then(|p| u16::try_from(p).ok())
                 .filter(|p| *p != 0)
-                .ok_or("端口必须为 1–65535")?,
+                .ok_or(crate::catalogue::current(
+                    crate::catalogue::Key::Connection_PortRange,
+                ))?,
             None => row.protocol.default_port(row.ftps_mode),
         };
         let text = |key| v.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -392,7 +417,7 @@ mod tests {
     #[test]
     fn validation_and_ids() {
         let mut info = ConnectionInfo::default();
-        assert_eq!(info.validate(), Err("主机不能为空"));
+        assert_eq!(info.validate(), Err("Host is required"));
         info.host = "host".into();
         info.username = "u\r\nPASS".into();
         assert!(info.validate().is_err());

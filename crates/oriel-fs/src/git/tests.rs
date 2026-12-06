@@ -104,11 +104,24 @@ fn width_thresholds_and_flyout_count_each_changed_path_once() {
         folder_commits: vec![],
         created: Instant::now(),
     };
-    assert_eq!(bar.text(349., false), "main");
-    assert_eq!(bar.text(350., false), "main · 24 changes");
-    assert_eq!(bar.text(499., false), "main · 24 changes");
-    assert_eq!(bar.text(500., false), "main · 24 modified");
-    assert!(bar.flyout(false).last().unwrap().contains("4 more"));
+    assert_eq!(bar.text(349., oriel_core::language::Lang::En), "main");
+    assert_eq!(
+        bar.text(350., oriel_core::language::Lang::En),
+        "main · 24 changes"
+    );
+    assert_eq!(
+        bar.text(499., oriel_core::language::Lang::En),
+        "main · 24 changes"
+    );
+    assert_eq!(
+        bar.text(500., oriel_core::language::Lang::En),
+        "main · 24 modified"
+    );
+    assert!(bar
+        .flyout(oriel_core::language::Lang::En)
+        .last()
+        .unwrap()
+        .contains("4 more"));
     assert_eq!(bar.folder_counts().total(), 24);
 }
 
@@ -793,7 +806,7 @@ fn r2_flyout_labels_repo_and_nested_folder_by_name() {
         folder_commits: vec![],
         created: Instant::now(),
     };
-    assert!(bar.flyout(false)[0].starts_with("fixture: "));
+    assert!(bar.flyout(oriel_core::language::Lang::En)[0].starts_with("fixture: "));
     bar.relative = "src/nested".into();
-    assert!(bar.flyout(false)[0].starts_with("nested: "));
+    assert!(bar.flyout(oriel_core::language::Lang::En)[0].starts_with("nested: "));
 }

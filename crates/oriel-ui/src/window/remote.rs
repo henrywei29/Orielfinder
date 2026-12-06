@@ -7,6 +7,7 @@ use crate::pane::{
     special::Location,
     toast::ToastKind,
 };
+use oriel_core::catalogue::{current, format_current, Key};
 use oriel_core::{
     connections::{AuthMethod, ConnectionInfo, Protocol},
     location::VirtualLocation,
@@ -38,6 +39,11 @@ pub(super) struct State {
     bookmark: Option<(u64, ConnectionInfo, crate::workspace::PaneId)>,
 }
 impl State {
+    pub(super) fn relocalize(&mut self) {
+        if let Some(form) = &mut self.form {
+            form.dirty = true;
+        }
+    }
     pub(super) fn close(&mut self) {
         self.cancel();
         self.client = None;
@@ -118,31 +124,31 @@ impl App {
             .encode_utf16()
             .collect();
         let mut rows = vec![
-            (strings.pick("名称", "Name"), name),
-            (strings.pick("类型", "Type"), strings.file_type(&ext, dir)),
+            (strings.t(Key::Name), name),
+            (strings.t(Key::Type), strings.file_type(&ext, dir)),
         ];
         if !dir {
             rows.push((
-                strings.pick("大小", "Size"),
+                strings.t(Key::Size),
                 format!("{} ({size} B)", oriel_preview::format_size(size)),
             ));
         }
         if modified != 0 {
             rows.push((
-                strings.pick("修改时间", "Modified"),
+                strings.t(Key::Ui_strings_archive_properties_4),
                 super::preview::remote_date(modified),
             ));
         }
         rows.push((
-            strings.pick("路径", "Path"),
+            strings.t(Key::Ui_strings_archive_properties_5),
             VirtualLocation::from_path(&path)
                 .map_or_else(|| path.to_string_lossy().into_owned(), |l| l.display_text()),
         ));
         rows.retain(|(_, value)| !value.is_empty());
         self.remote.properties = Some((
             dialogs::Spec {
-                title: strings.pick("属性", "Properties").into(),
-                primary: strings.pick("确定", "OK"),
+                title: strings.t(Key::Properties).into(),
+                primary: strings.t(Key::OK),
                 cancel_default: false,
                 show_cancel: false,
                 fields: rows
@@ -412,7 +418,7 @@ impl App {
                     .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
                 p.toast(
                     ctx,
-                    format!("已连接到 {}", info.name()),
+                    format_current(Key::Toast_Connected, &[&(info.name())]),
                     ToastKind::Success,
                     None,
                 );
@@ -449,7 +455,7 @@ impl App {
             if form.info.auth_method == AuthMethod::SshKey
                 && form.info.ssh_key_path.as_deref().is_none_or(str::is_empty)
             {
-                form.error = "请指定 SSH 密钥文件".into();
+                form.error = current(Key::Text_error_3).into();
                 form.dirty = true;
                 return;
             }
@@ -614,16 +620,16 @@ impl App {
         };
         let nodes = if saved.is_some() {
             vec![
-                node(Cmd::Open, "打开", 0xE8E5),
-                node(Cmd::CopyPath, "复制路径", 0xE8C8),
-                node(Cmd::EditConnection, "编辑连接…", 0xE8AC),
-                node(Cmd::RemoveConnection, "删除连接…", 0xE74D),
-                node(Cmd::Disconnect, "断开", 0xE8CD),
+                node(Cmd::Open, current(Key::Open), 0xE8E5),
+                node(Cmd::CopyPath, current(Key::CopyPath), 0xE8C8),
+                node(Cmd::EditConnection, current(Key::Ui_menu_cmd_14), 0xE8AC),
+                node(Cmd::RemoveConnection, current(Key::Text_remote_2), 0xE74D),
+                node(Cmd::Disconnect, current(Key::Text_remote_3), 0xE8CD),
             ]
         } else if path.is_none() {
             vec![
-                node(Cmd::BrowseNetwork, "浏览网络…", 0xE8CE),
-                node(Cmd::ConnectServer, "连接到服务器…", 0xE968),
+                node(Cmd::BrowseNetwork, current(Key::Ui_menu_cmd_13), 0xE8CE),
+                node(Cmd::ConnectServer, current(Key::Ui_menu_cmd_12), 0xE968),
             ]
         } else {
             return None;
@@ -637,7 +643,7 @@ impl App {
             },
             kind: "remote",
             keyboard: false,
-            zh: self.win.active().model.strings.zh(),
+            lang: self.win.active().model.strings.lang(),
             icons: vec![],
         })
     }
@@ -803,9 +809,9 @@ pub(super) fn sync() {
                 form.save,
                 form.remember,
                 match form.mode {
-                    Mode::Edit => "正在保存…",
-                    Mode::Delete => "正在删除…",
-                    _ => "正在连接…",
+                    Mode::Edit => current(Key::Text_remote_4),
+                    Mode::Delete => current(Key::Text_remote_5),
+                    _ => current(Key::Text_remote_6),
                 },
             )),
         )
@@ -832,6 +838,8 @@ pub(super) fn sync() {
                 return;
             }
         }
+    } else {
+        dialogs::relocalize(&spec);
     }
     for (id, text) in [
         (HOST, info.host),
@@ -859,6 +867,7 @@ pub(super) fn sync() {
     dialogs::status(if busy { busy_text } else { &error }, busy);
 }
 fn pick_key(owner: HWND) -> Result<Option<PathBuf>> {
+    let _language = oriel_shell::ui_language::SystemUiLanguage::enter();
     use windows::Win32::{
         System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER},
         UI::Shell::*,
