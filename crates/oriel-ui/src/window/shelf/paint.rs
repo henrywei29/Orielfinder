@@ -113,11 +113,16 @@ impl ShelfState {
             }
         };
         f.clip(self.rect);
-        f.fill(self.rect, theme::SURFACE);
+        f.fill(self.rect, theme::palette().content.rgb);
         let border = if self.drag_over {
-            (2., theme::FOCUS)
+            (2., theme::palette().accent.rgb)
         } else {
-            (1., theme::BORDER)
+            (
+                1.,
+                theme::palette()
+                    .border_subtle
+                    .blend_over(crate::theme::palette().content.rgb),
+            )
         };
         f.fill([l, t, l + border.0, b], border.1);
         if self.mode == Mode::Collapsed && self.animation.is_none() {
@@ -126,7 +131,7 @@ impl ShelfState {
                 GLYPH,
                 l,
                 (t + b) * 0.5 - 20.,
-                theme::FOCUS,
+                theme::palette().accent.rgb,
                 1.,
             );
             line(
@@ -134,20 +139,46 @@ impl ShelfState {
                 &self.items.len().to_string(),
                 l,
                 (t + b) * 0.5 + 3.,
-                theme::TEXT_TERTIARY,
+                theme::palette().text_tertiary.rgb,
                 1.,
             );
             f.unclip();
             return;
         }
         let title = format!("{} ({})", s.shelf(Label::Title), self.items.len());
-        line(Face::TitleIcon, GLYPH, l + 10., t + 8., theme::FOCUS, a);
-        line(Face::Title, &title, l + 40., t + 8., theme::TEXT, a);
+        line(
+            Face::TitleIcon,
+            GLYPH,
+            l + 10.,
+            t + 8.,
+            theme::palette().accent.rgb,
+            a,
+        );
+        line(
+            Face::Title,
+            &title,
+            l + 40.,
+            t + 8.,
+            theme::palette().text_primary.rgb,
+            a,
+        );
         let keep_open = !self.paint.auto_collapse;
         if keep_open {
-            f.rounded_fill_alpha([l + 176., t + 8., l + 204., t + 36.], 4., theme::FOCUS, a);
+            f.rounded_fill_alpha(
+                [l + 176., t + 8., l + 204., t + 36.],
+                4.,
+                theme::palette().accent.rgb,
+                a,
+            );
         } else if self.hover == Some(input::Hit::AutoCollapse) {
-            f.rounded_fill_alpha([l + 176., t + 8., l + 204., t + 36.], 4., theme::HOVER, a);
+            f.rounded_fill_alpha(
+                [l + 176., t + 8., l + 204., t + 36.],
+                4.,
+                theme::palette()
+                    .bg_hover
+                    .blend_over(crate::theme::palette().content.rgb),
+                a,
+            );
         }
         line(
             Face::AutoCollapse,
@@ -155,14 +186,28 @@ impl ShelfState {
             l + 176.,
             t + 8.,
             if keep_open {
-                theme::SURFACE
+                theme::palette().content.rgb
             } else {
-                theme::TEXT_TERTIARY
+                theme::palette().text_tertiary.rgb
             },
             a,
         );
-        line(Face::Clear, CLEAR, l + 206., t + 8., theme::TEXT, a);
-        line(Face::Close, "×", l + 236., t + 8., theme::TEXT, a);
+        line(
+            Face::Clear,
+            CLEAR,
+            l + 206.,
+            t + 8.,
+            theme::palette().text_primary.rgb,
+            a,
+        );
+        line(
+            Face::Close,
+            "×",
+            l + 236.,
+            t + 8.,
+            theme::palette().text_primary.rgb,
+            a,
+        );
         let list = self.list_rect();
         f.clip(list);
         if self.items.is_empty() {
@@ -171,7 +216,7 @@ impl ShelfState {
                 s.shelf(Label::Empty),
                 l + 8.,
                 (list[1] + list[3]) * 0.5 - 14.,
-                theme::TEXT_TERTIARY,
+                theme::palette().text_tertiary.rgb,
                 a,
             );
         }
@@ -187,9 +232,13 @@ impl ShelfState {
                     [l + 5., y + 1., l + 264., y + ROW - 1.],
                     3.,
                     if selected {
-                        theme::SELECTION
+                        theme::palette()
+                            .list_selected
+                            .blend_over(crate::theme::palette().content.rgb)
                     } else {
-                        theme::HOVER
+                        theme::palette()
+                            .bg_hover
+                            .blend_over(crate::theme::palette().content.rgb)
                     },
                     a,
                 );
@@ -210,37 +259,79 @@ impl ShelfState {
                 );
             }
             if item.is_pinned {
-                line(Face::PinBadge, PIN_BADGE, l + 24., y + 6., theme::FOCUS, a);
+                line(
+                    Face::PinBadge,
+                    PIN_BADGE,
+                    l + 24.,
+                    y + 6.,
+                    theme::palette().accent.rgb,
+                    a,
+                );
             }
-            line(Face::Name(hot), &item.name, l + 39., y + 2., theme::TEXT, a);
+            line(
+                Face::Name(hot),
+                &item.name,
+                l + 39.,
+                y + 2.,
+                theme::palette().row_text(selected, hot).rgb,
+                a,
+            );
             line(
                 Face::Source(hot),
                 &item.source_folder,
                 l + 39.,
                 y + 20.,
-                theme::TEXT_TERTIARY,
+                if theme::palette().is_high_contrast {
+                    theme::palette().row_text(selected, hot).rgb
+                } else {
+                    theme::palette().text_tertiary.rgb
+                },
                 a,
             );
             if hot {
-                line(Face::Pin, PIN, l + 208., y + 6., theme::TEXT, a);
-                line(Face::Remove, "×", l + 234., y + 6., theme::TEXT, a);
+                line(
+                    Face::Pin,
+                    PIN,
+                    l + 208.,
+                    y + 6.,
+                    theme::palette().text_primary.rgb,
+                    a,
+                );
+                line(
+                    Face::Remove,
+                    "×",
+                    l + 234.,
+                    y + 6.,
+                    theme::palette().text_primary.rgb,
+                    a,
+                );
             }
         }
         if let Some(([x, y], [u, v])) = self.marquee {
             f.rounded_fill_alpha(
                 [x.min(u), y.min(v), x.max(u), y.max(v)],
                 0.,
-                theme::FOCUS,
+                theme::palette().accent.rgb,
                 0.18,
             );
         }
         if let Some(thumb) = self.scroll_thumb() {
-            f.rounded_fill_alpha(thumb, 2., theme::TEXT_TERTIARY, a);
+            f.rounded_fill_alpha(thumb, 2., theme::palette().text_tertiary.rgb, a);
         }
         f.unclip();
         for (y, label, bg, fg) in [
-            (b - 74., Label::Move, theme::FOCUS, theme::SURFACE),
-            (b - 38., Label::Copy, theme::BUTTON, theme::TEXT),
+            (
+                b - 74.,
+                Label::Move,
+                theme::palette().accent.rgb,
+                theme::palette().content.rgb,
+            ),
+            (
+                b - 38.,
+                Label::Copy,
+                theme::palette().bg_layer3.rgb,
+                theme::palette().text_primary.rgb,
+            ),
         ] {
             let alpha = if self.paint.writable { a } else { a * 0.42 };
             f.rounded_fill_alpha([l + 8., y, l + 262., y + 31.], 4., bg, alpha);
@@ -254,8 +345,19 @@ impl ShelfState {
                 Some(i) => (list[1] + (i + 1) as f32 * ROW - self.scroll).min(b - 29.),
                 None => t + HEADER,
             };
-            f.rounded_fill([r - 208., y, r - 8., y + 23.], 3., theme::TOOLBAR);
-            line(Face::Tooltip, s.shelf(label), r - 208., y, theme::TEXT, 1.);
+            f.rounded_fill(
+                [r - 208., y, r - 8., y + 23.],
+                3.,
+                theme::palette().chrome.rgb,
+            );
+            line(
+                Face::Tooltip,
+                s.shelf(label),
+                r - 208.,
+                y,
+                theme::palette().text_primary.rgb,
+                1.,
+            );
         }
         f.unclip();
     }

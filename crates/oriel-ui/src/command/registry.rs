@@ -506,16 +506,21 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.theme.system",
         Theme,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Theme("system")),
         &[]
     ),
     entry!(
         "span.settings.theme.light",
         Theme,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Theme("light")),
         &[]
     ),
-    entry!("span.settings.theme.dark", Theme, Command::Unavailable, &[]),
+    entry!(
+        "span.settings.theme.dark",
+        Theme,
+        Command::Setting(SettingAction::Theme("dark")),
+        &[]
+    ),
     entry!(
         "span.settings.density.compact",
         Density,

@@ -116,12 +116,21 @@ pub(crate) fn draw_cloud(
         ]
     };
     let fill = |a, radius, color| frame.rounded_fill_alpha(rect(a), size * radius, color, opacity);
-    let green = 0x107c10;
-    let blue = 0x0078d4;
+    let p = crate::theme::palette();
+    let green = if p.is_high_contrast {
+        p.accent.rgb
+    } else {
+        crate::theme::badges::CLOUD_GREEN
+    };
+    let blue = if p.is_high_contrast {
+        p.accent.rgb
+    } else {
+        crate::theme::badges::CLOUD_BLUE
+    };
     let color = if state == CloudOnly { blue } else { green };
     if overlay || state != CloudOnly {
         if state == Synced {
-            frame.rounded_fill_alpha(r, size / 2., crate::theme::SURFACE, opacity);
+            frame.rounded_fill_alpha(r, size / 2., crate::theme::palette().content.rgb, opacity);
             frame.rounded_outline_alpha(r, size / 2., 1., green, opacity);
         } else {
             frame.rounded_fill_alpha(r, size / 2., color, opacity);
@@ -130,7 +139,11 @@ pub(crate) fn draw_cloud(
     let glyph = if state == Synced || !overlay && state == CloudOnly {
         color
     } else {
-        0xffffff
+        if p.is_high_contrast {
+            p.selected_text.rgb
+        } else {
+            crate::theme::badges::WHITE
+        }
     };
     if state == CloudOnly {
         fill([0.2, 0.45, 0.8, 0.69], 0.12, glyph);

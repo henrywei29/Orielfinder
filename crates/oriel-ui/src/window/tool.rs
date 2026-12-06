@@ -175,7 +175,7 @@ impl Caption {
         if width <= 14.0 {
             return;
         }
-        let color = crate::theme::TEXT;
+        let color = crate::theme::palette().text_primary.rgb;
         frame.clip([0.0, 0.0, width, 40.0]);
         frame.text_layout(&self.icon, [14.0, 0.0, 32.0, 40.0], color, 1.0);
         if width > 42.0 {

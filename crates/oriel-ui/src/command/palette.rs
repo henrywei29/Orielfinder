@@ -643,6 +643,7 @@ pub fn build_catalog(
         add_setting_toggle(&mut catalog, strings, settings, spec, Category::Sidebar);
     }
 
+    // Theme selects execute the same typed registry action as shortcuts (M9.3).
     // 4. SettingSelect items: Theme, Density, Language, IconPack.
     let theme = settings.string_value("Theme").unwrap_or("system");
     for (id, value, aliases) in [

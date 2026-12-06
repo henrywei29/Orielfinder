@@ -319,6 +319,7 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
         return Err(Error::from_win32());
     }
     modal.font = font;
+    super::appearance::apply_window_dwm(hwnd, &crate::theme::palette());
     let result: Result<()> = (|| {
         for (index, f) in spec.fields.into_iter().enumerate() {
             let y = 18 + f.row * 34;
@@ -848,8 +849,18 @@ pub(super) fn pre_translate(msg: &MSG) -> bool {
     // SAFETY: native dialog navigation on its own UI thread; no borrowed state during dispatch.
     unsafe { IsDialogMessageW(hwnd, msg).as_bool() }
 }
+pub(super) fn retheme() {
+    if let Some((hwnd, _, _)) = handles() {
+        super::appearance::apply_window_dwm(hwnd, &crate::theme::palette());
+        super::appearance::refresh_edits(hwnd);
+        super::invalidate(hwnd);
+    }
+}
 unsafe extern "system" fn proc(_: HWND, message: u32, wp: WPARAM, _: LPARAM) -> isize {
     match message {
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORDLG | WM_CTLCOLORLISTBOX => {
+            super::appearance::edit_brush(wp).0
+        }
         WM_CLOSE => {
             action(Action::Cancel);
             1

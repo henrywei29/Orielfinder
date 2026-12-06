@@ -41,31 +41,43 @@ pub fn linear_target(
     })
 }
 pub fn row_background(base: u32, hover: bool, selected: bool, active: bool) -> u32 {
-    if selected && !active {
-        return 0xE7E6E3;
-    }
-    let alpha = if selected {
-        if hover {
-            48
-        } else {
-            37
-        }
+    row_background_with(&crate::theme::palette(), base, hover, selected, active)
+}
+pub fn row_background_with(
+    p: &crate::theme::Palette,
+    base: u32,
+    hover: bool,
+    selected: bool,
+    _active: bool,
+) -> u32 {
+    // Spec 12 StateOverlay: selected + pointer-over stays Selected, instant.
+    if selected {
+        p.list_selected.blend_over(base)
     } else if hover {
-        15
+        p.bg_hover.blend_over(base)
     } else {
-        0
-    };
-    blend(base, 0x0078D4, alpha)
+        base
+    }
 }
 pub fn focus_color(base: u32) -> u32 {
-    blend(base, 0x1769D2, 179)
+    crate::theme::palette().focus_visual.blend_over(base)
 }
-fn blend(base: u32, accent: u32, alpha: u32) -> u32 {
-    [16, 8, 0].into_iter().fold(0, |out, shift| {
-        out | (((((base >> shift) & 255) * (255 - alpha) + ((accent >> shift) & 255) * alpha)
-            / 255)
-            << shift)
-    })
+pub fn row_text(selected: bool, hover: bool) -> u32 {
+    row_text_with(&crate::theme::palette(), selected, hover)
+}
+pub fn row_text_with(p: &crate::theme::Palette, selected: bool, hover: bool) -> u32 {
+    p.row_text(selected, hover).rgb
+}
+pub fn draw_focus(frame: &oriel_render::Frame<'_>, rect: [f32; 4]) {
+    draw_focus_with(&crate::theme::palette(), frame, rect);
+}
+pub fn draw_focus_with(p: &crate::theme::Palette, frame: &oriel_render::Frame<'_>, rect: [f32; 4]) {
+    frame.outline_alpha(
+        rect,
+        p.focus_visual.rgb,
+        p.focus_stroke_width,
+        p.focus_visual.alpha_f32(),
+    );
 }
 impl Selection {
     pub fn click(&mut self, view: &[u32], id: u32, ctrl: bool, shift: bool) {

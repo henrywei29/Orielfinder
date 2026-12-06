@@ -840,6 +840,8 @@ impl App {
                     }
                 } else if let Some(step) = step.strip_prefix("settings:") {
                     self.test_settings(step);
+                } else if let Some(step) = step.strip_prefix("sys:") {
+                    self.test_system_theme(step);
                 } else if let Some(step) = step.strip_prefix("lang:") {
                     self.test_language(step);
                 } else if let Some(step) = step.strip_prefix("shelf:") {
@@ -917,7 +919,7 @@ impl App {
                 } else if let Some(step) = step.strip_prefix("ql:") {
                     self.test_quick_look_step(step);
                 } else if let Some(theme) = step.strip_prefix("theme:") {
-                    self.test_preview_theme(theme);
+                    self.test_theme(theme);
                 } else {
                     self.test_tab_step(&step);
                 }

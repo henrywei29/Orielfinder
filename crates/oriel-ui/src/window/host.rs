@@ -387,7 +387,7 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
             a.suppressed_char.key_down(
                 hwnd.0 as usize,
                 msg == WM_SYSKEYDOWN,
-                (lp.0 as u32) & 0x01FF0000,
+                (lp.0 as u32) & 0x01FF0000, // non-colour: key scan-code and extended-key flags
                 chord,
                 suppress,
             );
@@ -590,7 +590,7 @@ pub(super) fn suppress_translated_char(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         a.suppressed_char.take_char(
             hwnd.0 as usize,
             msg == WM_SYSCHAR,
-            (lp.0 as u32) & 0x01FF0000,
+            (lp.0 as u32) & 0x01FF0000, // non-colour: key scan-code and extended-key flags
             wp.0,
         )
     })

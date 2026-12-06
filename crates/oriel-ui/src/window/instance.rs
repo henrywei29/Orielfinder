@@ -184,6 +184,7 @@ pub fn already_exists() -> Result<bool> {
     // SAFETY: opens only an existing named object; no mutation or ownership claim.
     unsafe {
         match OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), false, &name) {
+            // non-colour: SYNCHRONIZE access right
             Ok(handle) => {
                 let _ = CloseHandle(handle);
                 Ok(true)

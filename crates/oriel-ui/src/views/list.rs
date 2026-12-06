@@ -804,11 +804,12 @@ impl View for List {
         self.layouts_created
     }
     fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+        let palette = crate::theme::palette();
         let scale = self.scale();
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
         let rows = model.panel.page(model.indices.len()) == Page::Rows;
         let zebra = crate::theme::zebra_enabled();
-        frame.fill(dip(self.rect), 0xFFFFFF);
+        frame.fill(dip(self.rect), palette.content.rgb);
         frame.clip(dip(self.body));
         if model.listing.is_some() && rows {
             let range = self.geometry.visible(self.x.position, self.width());
@@ -825,11 +826,12 @@ impl View for List {
                     Item::Entry(id) => model.selection.selected.contains(&id),
                 };
                 let base = if zebra && position % 2 == 1 {
-                    crate::theme::ZEBRA
+                    palette.zebra.rgb
                 } else {
-                    0xFFFFFF
+                    palette.content.rgb
                 };
-                let bg = crate::pane::selection::row_background(
+                let bg = crate::pane::selection::row_background_with(
+                    &palette,
                     base,
                     self.hover == Some(position),
                     selected,
@@ -848,13 +850,22 @@ impl View for List {
                     Item::Up => 1.0,
                     Item::Entry(id) => model.entry(id).map_or(1.0, |e| model.opacity_of(id, e)),
                 };
+                let row_ink = crate::pane::selection::row_text_with(
+                    &palette,
+                    matches!(item, Item::Entry(id) if model.selection.selected.contains(&id)),
+                    self.hover == Some(position),
+                );
                 frame.clip(dip(r));
                 if let (Some(id), Some(glyphs)) = (item.entry(), &self.chevrons) {
                     if model.tree_enabled() && model.entry(id).is_some_and(|e| e.is_dir()) {
                         frame.text_layout(
                             &glyphs[usize::from(model.is_expanded(id))],
                             [left + 5.0, top, left + 20.0, bottom],
-                            0x62626A,
+                            if palette.is_high_contrast {
+                                row_ink
+                            } else {
+                                palette.text_secondary.rgb
+                            },
                             1.0,
                         );
                     }
@@ -892,7 +903,7 @@ impl View for List {
                 match item {
                     Item::Up => {
                         if let Some(text) = &self.up_text {
-                            frame.text_layout(text, [name_left, top, right, bottom], 0x242428, 1.0);
+                            frame.text_layout(text, [name_left, top, right, bottom], row_ink, 1.0);
                         }
                     }
                     Item::Entry(id) => {
@@ -905,14 +916,18 @@ impl View for List {
                             frame.text_layout(
                                 &cached.name,
                                 [name_left, top, name_right.max(name_left), bottom],
-                                0x242428,
+                                row_ink,
                                 opacity,
                             );
                             if let Some(size) = &cached.size {
                                 frame.text_layout(
                                     size,
                                     [right - cached.size_width, top, right, bottom],
-                                    0x8A8A92,
+                                    if palette.is_high_contrast {
+                                        row_ink
+                                    } else {
+                                        palette.text_tertiary.rgb
+                                    },
                                     opacity,
                                 );
                             }
@@ -925,9 +940,10 @@ impl View for List {
                     Item::Entry(id) => !self.up_focus && model.selection.focus == Some(id),
                 };
                 if focus && focused {
-                    frame.outline(
+                    crate::pane::selection::draw_focus_with(
+                        &palette,
+                        frame,
                         dip([r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0]),
-                        crate::pane::selection::focus_color(bg),
                     );
                 }
             }
@@ -948,8 +964,8 @@ impl View for List {
         }
         frame.unclip();
         if let Some(bar) = self.bar.as_ref().filter(|_| rows) {
-            frame.fill(dip(bar.track), 0xF4F6F9);
-            frame.fill(dip(bar.thumb), 0xA4A4AA);
+            frame.fill(dip(bar.track), palette.bg_layer2.rgb);
+            frame.fill(dip(bar.thumb), palette.scrollbar_thumb.rgb);
         }
         if focus && model.selection.focus.is_none() && !self.up_focus {
             let mut r = dip(self.rect);
@@ -957,7 +973,7 @@ impl View for List {
             r[1] += 2.0;
             r[2] -= 2.0;
             r[3] -= 2.0;
-            frame.outline(r, 0x1769D2);
+            frame.outline(r, palette.accent.rgb);
         }
     }
 }

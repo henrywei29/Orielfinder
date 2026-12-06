@@ -881,6 +881,7 @@ fn pick_key(owner: HWND) -> Result<Option<PathBuf>> {
         )?;
         if let Err(e) = picker.Show(owner) {
             if e.code().0 as u32 == 0x800704c7 {
+                // non-colour: HRESULT_FROM_WIN32(ERROR_CANCELLED)
                 return Ok(None);
             }
             return Err(e);

@@ -14,6 +14,7 @@
 //! +72 = folder tags changed (0), lookup (1), or category result (2).
 //! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy and OCR feedback.
 
+mod appearance;
 #[cfg(not(feature = "release"))]
 mod autostart_hook;
 mod batch;
@@ -179,6 +180,9 @@ struct App {
     settings_live: settings::LiveApply,
     language: Arc<language::Snapshot>,
     lang_painted_generation: u64,
+    appearance: Arc<crate::theme::PaletteSnapshot>,
+    theme_painted_generation: u64,
+    window_active: bool,
     command_bar: command_bar::CommandBarState,
     /// Classic split (M5.7): divider drag, hover / drop pane, header glyphs.
     split: split::SplitState,
@@ -354,7 +358,9 @@ fn paint_caption(
     pressed: Option<Hit>,
     zoomed: bool,
     dpi: f32,
+    active: bool,
 ) {
+    let palette = crate::theme::palette();
     let scale = 96.0 / dpi;
     let r = |r: Rect| {
         [
@@ -364,7 +370,7 @@ fn paint_caption(
             r.bottom as f32 * scale,
         ]
     };
-    frame.fill(r(g.caption), 0xEEF1F6);
+    frame.fill(r(g.caption), palette.chrome);
     for (rect, hit) in g
         .buttons
         .iter()
@@ -377,22 +383,28 @@ fn paint_caption(
         let down = pressed == Some(hit);
         let bg = if hit == Hit::Close {
             if down {
-                0xB02014
+                palette.danger_caption_close_pressed
             } else {
-                0xC42B1C
+                palette.danger_caption_close
             }
         } else if down {
-            0xD0D7E2
+            palette.caption.pressed_bg
         } else {
-            0xE0E5EE
+            palette.caption.hover_bg
         };
         if hot || down {
             frame.fill(r(*rect), bg);
         }
         let color = if hit == Hit::Close && (hot || down) {
-            0xFFFFFF
+            palette.danger_caption_close_fg
+        } else if down {
+            palette.caption.pressed_fg
+        } else if hot {
+            palette.caption.hover_fg
+        } else if !active {
+            palette.caption.inactive_fg
         } else {
-            0x1F2937
+            palette.caption.fg
         };
         let cx = (rect.left as f32 + rect.right as f32) * 0.5 * scale;
         let cy = (rect.top as f32 + rect.bottom as f32) * 0.5 * scale;
@@ -403,7 +415,11 @@ fn paint_caption(
                     frame.outline([cx - 3.0, cy - 5.0, cx + 5.0, cy + 3.0], color);
                     frame.fill(
                         [cx - 5.0, cy - 3.0, cx + 3.0, cy + 5.0],
-                        if hot || down { bg } else { 0xEEF1F6 },
+                        crate::theme::PaintColor::opaque(if hot || down {
+                            bg.blend_over(palette.chrome.rgb)
+                        } else {
+                            palette.chrome.rgb
+                        }),
                     );
                     frame.outline([cx - 5.0, cy - 3.0, cx + 3.0, cy + 5.0], color);
                 } else {
@@ -990,12 +1006,7 @@ unsafe extern "system" fn dispatch_window_message(
         filter::WM_FILTER_SYNC => return filter::sync(),
         search::WM_SEARCH => return search::message(wp),
         palette::WM_PALETTE => return palette::message(wp),
-        WM_CTLCOLOREDIT => {
-            if let Some(brush) = search::edit_brush(wp, lp).or_else(|| palette::edit_brush(wp, lp))
-            {
-                return brush;
-            }
-        }
+        WM_CTLCOLOREDIT => return appearance::edit_brush(wp),
         WM_COMMAND if search::is_change(wp) => return search::changed_text(),
         WM_COMMAND if palette::is_change(wp) => return palette::changed_text(),
         WM_TIMER if wp.0 == search::TIMER_TOOLTIP => {
@@ -1195,25 +1206,16 @@ unsafe extern "system" fn dispatch_window_message(
         WM_CONTEXTMENU if lp.0 == -1 && !tool::TOOL_THREAD.get() && client::content_focused() => {
             return client::keyboard_menu(hwnd)
         }
-        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
-            crate::theme::set_high_contrast(platform::high_contrast_highlight());
-            with_app(|a| {
-                a.refresh_preview_theme();
-                if let Some(accent) = &mut a.split.multi_accent {
-                    if let Some(current) = platform::colorization_accent() {
-                        *accent = current;
-                    }
-                }
-                changed(a, true);
-            });
+        appearance::WM_PALETTE_CHANGED => {
+            appearance::receive(hwnd);
+            return LRESULT(0);
         }
-        WM_DWMCOLORIZATIONCOLORCHANGED => {
-            with_app(|a| {
-                if let Some(accent) = &mut a.split.multi_accent {
-                    *accent = wp.0 as u32 & 0x00ff_ffff;
-                    changed(a, true);
-                }
-            });
+        WM_TIMER if wp.0 == appearance::TIMER_THEME_DEBOUNCE => {
+            appearance::tick(hwnd);
+            return LRESULT(0);
+        }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
+            appearance::debounce(hwnd);
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -1311,12 +1313,15 @@ unsafe extern "system" fn dispatch_window_message(
             });
         }
         WM_ACTIVATE => {
-            if wp.0 & 0xFFFF != WA_INACTIVE as usize {
-                with_app(|a| {
+            let active = wp.0 & 0xFFFF != WA_INACTIVE as usize;
+            with_app(|a| {
+                a.window_active = active;
+                if active {
                     hub::activated(a.no);
                     a.request_sidebar_totals();
-                });
-            }
+                }
+                changed(a, true);
+            });
         }
         WM_DISPLAYCHANGE => {
             with_app(|a| a.schedule_monitor(true));

@@ -4,7 +4,7 @@
 //! throughout; no Win32 (the pane converts physical px and owns the service).
 use super::{
     format,
-    selection::{focus_color, row_background, Move, Selection},
+    selection::{row_background, Move, Selection},
 };
 use crate::{strings::Strings, theme, views::scroll};
 use oriel_core::view_mode::Metrics;
@@ -22,8 +22,6 @@ pub const HEADER_H: f32 = 24.0;
 /// Each side of a divider (DIP).
 const DIVIDER_HIT: f32 = 3.0;
 const CELL_PAD: f32 = 6.0;
-const SECONDARY: u32 = 0x62626A;
-const TERTIARY: u32 = 0x8A8A92;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Column {
@@ -928,11 +926,11 @@ impl RecyclePage {
         };
         let r = self.rect;
         let hc = theme::marquee_highlight();
-        frame.fill(r, theme::SURFACE);
+        frame.fill(r, theme::palette().content.rgb);
         frame.clip(r);
         // Header.
         let header = [r[0], r[1], r[2], (r[1] + HEADER_H).min(r[3])];
-        frame.fill(header, theme::SURFACE);
+        frame.fill(header, theme::palette().content.rgb);
         let cols = self.columns();
         for c in Column::ALL {
             let (left, width) = cols[c.index()];
@@ -944,7 +942,7 @@ impl RecyclePage {
                     left + width - CELL_PAD,
                     header[3],
                 ],
-                SECONDARY,
+                crate::theme::palette().text_secondary.rgb,
                 1.0,
             );
         }
@@ -952,13 +950,13 @@ impl RecyclePage {
             frame.line(
                 [edge - 0.5, header[1] + 4.0],
                 [edge - 0.5, header[3] - 4.0],
-                theme::BORDER,
+                theme::palette().border_subtle,
             );
         }
         frame.line(
             [r[0], header[3] - 0.5],
             [r[2], header[3] - 0.5],
-            theme::BORDER,
+            theme::palette().border_subtle,
         );
         let body = self.body();
         frame.clip(body);
@@ -981,14 +979,14 @@ impl RecyclePage {
                     frame.text_layout(
                         &t.empty_icon,
                         [cx - 32.0, cy - 64.0, cx + 32.0, cy],
-                        TERTIARY,
+                        crate::theme::palette().text_tertiary.rgb,
                         1.0,
                     );
                 }
                 frame.text_layout(
                     text,
                     [cx - 200.0, cy + 8.0, cx + 200.0, cy + 32.0],
-                    SECONDARY,
+                    crate::theme::palette().text_secondary.rgb,
                     1.0,
                 );
             }
@@ -1000,9 +998,9 @@ impl RecyclePage {
             };
             let row = self.row_rect(position);
             let base = if zebra && position % 2 == 1 {
-                theme::ZEBRA
+                theme::palette().zebra.rgb
             } else {
-                theme::SURFACE
+                theme::palette().content.rgb
             };
             let selected = self.selection.selected.contains(&id);
             let bg = match hc {
@@ -1011,7 +1009,7 @@ impl RecyclePage {
             };
             frame.fill(row, bg);
             if focus_cues && self.selection.focus == Some(id) {
-                frame.outline(row, hc.unwrap_or_else(|| focus_color(bg)));
+                super::selection::draw_focus(frame, row);
             }
             let Some(item) = self.items.get(id as usize) else {
                 continue;
@@ -1021,17 +1019,29 @@ impl RecyclePage {
             frame.text_layout(
                 glyph,
                 [icon_left + 6.0, row[1], icon_left + icon_w, row[3]],
-                if item.is_folder { 0xE8A33D } else { SECONDARY },
+                if theme::palette().is_high_contrast {
+                    theme::palette()
+                        .row_text(selected, self.hover == Some(id))
+                        .rgb
+                } else if item.is_folder {
+                    crate::theme::palette().tab_folder_icon.rgb
+                } else {
+                    crate::theme::palette().text_secondary.rgb
+                },
                 1.0,
             );
             if let Some(text) = self.rows.get(&id) {
                 for c in &Column::ALL[1..] {
                     if let Some(layout) = &text.cells[c.index()] {
                         let (left, width) = cols[c.index()];
-                        let color = if *c == Column::Name {
-                            theme::TEXT
+                        let color = if theme::palette().is_high_contrast {
+                            theme::palette()
+                                .row_text(selected, self.hover == Some(id))
+                                .rgb
+                        } else if *c == Column::Name {
+                            theme::palette().text_primary.rgb
                         } else {
-                            SECONDARY
+                            crate::theme::palette().text_secondary.rgb
                         };
                         frame.text_layout(
                             layout,
@@ -1050,10 +1060,17 @@ impl RecyclePage {
             let total = h + max;
             let thumb_h = (h * h / total).max(24.0).min(h);
             let top = body[1] + (h - thumb_h) * (self.scroll / max);
-            frame.fill([body[2] - 4.0, top, body[2] - 1.0, top + thumb_h], 0xA4A4AA);
+            frame.fill(
+                [body[2] - 4.0, top, body[2] - 1.0, top + thumb_h],
+                crate::theme::palette().scrollbar_thumb.rgb,
+            );
         }
         if let Some(m) = self.marquee_rect() {
-            frame.selection_rect(m, hc);
+            frame.selection_rect(
+                m,
+                hc.unwrap_or(crate::theme::palette().accent.rgb),
+                hc.is_some(),
+            );
         }
         frame.unclip();
         frame.unclip();

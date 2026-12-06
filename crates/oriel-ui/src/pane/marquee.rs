@@ -115,7 +115,8 @@ impl Pane<'_> {
         ]
         .map(|n| n / scale);
         frame.clip(body.map(|n| n / scale));
-        frame.selection_rect(r, crate::theme::marquee_highlight());
+        let p = crate::theme::palette();
+        frame.selection_rect(r, p.accent.rgb, p.is_high_contrast);
         frame.unclip();
     }
 }

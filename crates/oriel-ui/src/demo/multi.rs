@@ -298,16 +298,16 @@ impl Demo {
             };
             let r = self.dip_rect(rect);
             match element.kind {
-                Kind::Container => frame.fill(r, theme::TOOLBAR),
+                Kind::Container => frame.fill(r, theme::palette().chrome.rgb),
                 Kind::EditHost => {
-                    frame.fill(r, theme::SURFACE);
-                    frame.outline(r, theme::BORDER);
+                    frame.fill(r, theme::palette().content.rgb);
+                    frame.outline(r, theme::palette().border_subtle);
                 }
                 Kind::Button if element.enabled => {
                     if self.input.pressed == Some(id) {
-                        frame.rounded_fill(r, 6.0, theme::PRESSED);
+                        frame.rounded_fill(r, 6.0, theme::palette().bg_active);
                     } else if self.input.hovered == Some(id) {
-                        frame.rounded_fill(r, 6.0, theme::HOVER);
+                        frame.rounded_fill(r, 6.0, theme::palette().bg_hover);
                     }
                 }
                 _ => {}
@@ -315,7 +315,7 @@ impl Demo {
             if self.input.focused == Some(id) && self.input.active && self.input.keyboard_cues {
                 frame.outline(
                     [r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0],
-                    theme::FOCUS,
+                    theme::palette().focus_visual,
                 );
             }
         }

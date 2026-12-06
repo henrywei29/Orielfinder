@@ -272,17 +272,22 @@ impl Layout {
 
 impl Overlay {
     pub(super) fn draw(&self, frame: &Frame<'_>, [w, h]: [f32; 2]) {
-        frame.rounded_fill_alpha([0.0, 0.0, w, h], 0.0, 0, 128.0 / 255.0);
+        frame.fill([0., 0., w, h], theme::palette().scrim_help);
         let Some(layout) = &self.layout else { return };
-        frame.rounded_fill(layout.card, 12.0, theme::SURFACE);
-        frame.rounded_outline(layout.card, 12.0, 1.0, theme::BORDER);
+        frame.rounded_fill(layout.card, 12.0, theme::palette().content.rgb);
+        frame.rounded_outline(layout.card, 12.0, 1.0, theme::palette().border_subtle);
         for line in &layout.lines {
             let rect = line.rect;
             if line.badge {
-                frame.rounded_fill(rect, 8.0, theme::BUTTON);
-                frame.rounded_outline(rect, 8.0, 1.0, theme::BORDER);
+                frame.rounded_fill(rect, 8.0, theme::palette().bg_layer3.rgb);
+                frame.rounded_outline(rect, 8.0, 1.0, theme::palette().border_subtle);
             }
-            frame.text_layout(&line.layout, line.text_rect, theme::TEXT, 1.0);
+            frame.text_layout(
+                &line.layout,
+                line.text_rect,
+                theme::palette().text_primary.rgb,
+                1.0,
+            );
         }
     }
 

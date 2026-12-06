@@ -57,26 +57,37 @@ type BitmapCache = RefCell<HashMap<usize, (Arc<[u8]>, ID2D1Bitmap1, u64)>>;
 
 /// Coordinates, corner radii and font sizes are DIPs. Targets use SetDpi;
 /// UI layout converts its rounded physical-pixel edges back to DIPs once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paint {
+    pub rgb: u32,
+    pub opacity: f32,
+}
+impl From<u32> for Paint {
+    fn from(rgb: u32) -> Self {
+        Self { rgb, opacity: 1. }
+    }
+}
 #[derive(Clone, Debug)]
 pub enum DrawCmd {
     FillRect {
         rect: [f32; 4],
-        color: u32,
+        color: Paint,
     },
     FillRoundedRect {
         rect: [f32; 4],
         radius: f32,
-        color: u32,
+        color: Paint,
     },
     StrokeRect {
         rect: [f32; 4],
-        color: u32,
+        color: Paint,
+        width: f32,
     },
     Text {
         origin: [f32; 2],
         text: String,
         size: f32,
-        color: u32,
+        color: Paint,
     },
 }
 #[derive(Default)]
@@ -683,7 +694,12 @@ impl Gfx {
         // SAFETY: UI-thread context; Frame borrows resources only for this draw.
         unsafe {
             dc.BeginDraw();
-            dc.Clear(Some(&rgb(0xFFFFFF)));
+            dc.Clear(Some(&D2D1_COLOR_F {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: 0.,
+            }));
         }
         self.upload_bytes.set(0);
         self.upload_count.set(0);
@@ -892,7 +908,12 @@ impl Frame<'_> {
                     return paint();
                 };
                 self.dc.SetTarget(&bitmap);
-                self.dc.Clear(Some(&rgb(0xffffff)));
+                self.dc.Clear(Some(&D2D1_COLOR_F {
+                    r: 0.,
+                    g: 0.,
+                    b: 0.,
+                    a: 0.,
+                }));
                 self.bitmap_missed.set(false);
                 paint();
                 self.dc.SetTarget(&target);
@@ -920,28 +941,16 @@ impl Frame<'_> {
 
     /// Rubber band inside the caller's body clip. A system Highlight color
     /// enables an opaque stroke with no fill.
-    pub fn selection_rect(&self, r: [f32; 4], high_contrast_highlight: Option<u32>) {
-        // SAFETY: borrowed UI-thread resources; brush opacity is restored.
-        unsafe {
-            self.brush
-                .SetColor(&rgb(high_contrast_highlight.unwrap_or(0x0078D4)));
-            if high_contrast_highlight.is_none() {
-                self.brush.SetOpacity(0.15);
-                self.dc.FillRectangle(&rect(r), self.brush);
-            }
-            self.brush.SetOpacity(if high_contrast_highlight.is_some() {
-                1.0
-            } else {
-                0.6
-            });
-            self.dc.DrawRectangle(
-                &rect(r),
-                self.brush,
-                1.0 / self.dpi_scale,
-                None::<&ID2D1StrokeStyle>,
-            );
-            self.brush.SetOpacity(1.0);
+    pub fn selection_rect(&self, r: [f32; 4], color: u32, high_contrast: bool) {
+        if !high_contrast {
+            self.fill_alpha(r, color, 0.15);
         }
+        self.outline_alpha(
+            r,
+            color,
+            if high_contrast { 2. } else { 1. },
+            if high_contrast { 1. } else { 0.6 },
+        );
     }
     pub fn dpi_scale(&self) -> f32 {
         self.dpi_scale
@@ -1077,20 +1086,9 @@ impl Frame<'_> {
         }
         true
     }
-    pub fn rounded_fill(&self, r: [f32; 4], radius: f32, color: u32) {
-        // SAFETY: borrowed UI-thread brush and device context; no retained input.
-        unsafe {
-            self.brush.SetColor(&rgb(color));
-            self.brush.SetOpacity(1.0);
-            self.dc.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: rect(r),
-                    radiusX: radius,
-                    radiusY: radius,
-                },
-                self.brush,
-            );
-        }
+    pub fn rounded_fill(&self, r: [f32; 4], radius: f32, color: impl Into<Paint>) {
+        let color = color.into();
+        self.rounded_fill_with(r, radius, color.rgb, color.opacity, None);
     }
     pub fn clip(&self, r: [f32; 4]) {
         // SAFETY: balanced by unclip within this borrowed UI-thread frame.
@@ -1131,18 +1129,28 @@ impl Frame<'_> {
     }
     /// `rounded_fill` / `rounded_outline` with a uniform opacity (fading overlays
     /// such as the toast); the shared brush is back at opacity 1 afterwards.
-    pub fn rounded_fill_alpha(&self, r: [f32; 4], radius: f32, color: u32, opacity: f32) {
-        self.rounded_fill_with(r, radius, color, opacity, None);
+    pub fn rounded_fill_alpha(
+        &self,
+        r: [f32; 4],
+        radius: f32,
+        color: impl Into<Paint>,
+        opacity: f32,
+    ) {
+        let color = color.into();
+        let opacity = opacity * color.opacity;
+        self.rounded_fill_with(r, radius, color.rgb, opacity, None);
     }
     pub fn rounded_outline_alpha(
         &self,
         r: [f32; 4],
         radius: f32,
         width: f32,
-        color: u32,
+        color: impl Into<Paint>,
         opacity: f32,
     ) {
-        self.rounded_fill_with(r, radius, color, opacity, Some(width));
+        let color = color.into();
+        let opacity = opacity * color.opacity;
+        self.rounded_fill_with(r, radius, color.rgb, opacity, Some(width));
     }
     fn rounded_fill_with(
         &self,
@@ -1170,22 +1178,9 @@ impl Frame<'_> {
             self.brush.SetOpacity(1.0);
         }
     }
-    pub fn rounded_outline(&self, r: [f32; 4], radius: f32, width: f32, color: u32) {
-        // SAFETY: synchronous drawing on the frame's UI-thread-owned resources.
-        unsafe {
-            self.brush.SetColor(&rgb(color));
-            self.brush.SetOpacity(1.0);
-            self.dc.DrawRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: rect(r),
-                    radiusX: radius,
-                    radiusY: radius,
-                },
-                self.brush,
-                width,
-                None,
-            );
-        }
+    pub fn rounded_outline(&self, r: [f32; 4], radius: f32, width: f32, color: impl Into<Paint>) {
+        let color = color.into();
+        self.rounded_fill_with(r, radius, color.rgb, color.opacity, Some(width));
     }
     pub fn unclip(&self) {
         // SAFETY: caller balances each clip in the same synchronous draw.
@@ -1193,12 +1188,20 @@ impl Frame<'_> {
             self.dc.PopAxisAlignedClip();
         }
     }
-    pub fn text_layout(&self, layout: &TextLayout, r: [f32; 4], color: u32, opacity: f32) {
+    pub fn text_layout(
+        &self,
+        layout: &TextLayout,
+        r: [f32; 4],
+        color: impl Into<Paint>,
+        opacity: f32,
+    ) {
+        let color = color.into();
+        let opacity = opacity * color.opacity;
         // SAFETY: device-independent layout and UI-thread resources live through
         // the draw. Layout width, no-wrap and ellipsis bound each cell; the view
         // supplies one body/header clip instead of pushing a clip for every cell.
         unsafe {
-            self.brush.SetColor(&rgb(color));
+            self.brush.SetColor(&rgb(color.rgb));
             self.brush.SetOpacity(opacity);
             self.dc.DrawTextLayout(
                 D2D_POINT_2F { x: r[0], y: r[1] },
@@ -1220,10 +1223,12 @@ impl Frame<'_> {
         layout: &TextLayout,
         origin: [f32; 2],
         clip: [f32; 2],
-        color: u32,
+        color: impl Into<Paint>,
     ) {
+        let color = color.into();
         if let Some(glyphs) = &layout.visible_glyphs {
-            if glyphs.draw(self, origin, clip, color, layout.monochrome) {
+            if color.opacity >= 1. && glyphs.draw(self, origin, clip, color.rgb, layout.monochrome)
+            {
                 return;
             }
         }
@@ -1279,25 +1284,14 @@ impl Frame<'_> {
         for command in &list.0 {
             match command {
                 DrawCmd::FillRect { rect, color } => self.fill(*rect, *color),
-                DrawCmd::StrokeRect { rect, color } => self.outline(*rect, *color),
+                DrawCmd::StrokeRect { rect, color, width } => {
+                    self.outline_alpha(*rect, color.rgb, *width, color.opacity)
+                }
                 DrawCmd::FillRoundedRect {
-                    rect: r,
+                    rect,
                     radius,
                     color,
-                } => {
-                    // SAFETY: shared software/GPU Frame resources live through EndDraw.
-                    unsafe {
-                        self.brush.SetColor(&rgb(*color));
-                        self.dc.FillRoundedRectangle(
-                            &D2D1_ROUNDED_RECT {
-                                rect: rect(*r),
-                                radiusX: *radius,
-                                radiusY: *radius,
-                            },
-                            self.brush,
-                        );
-                    }
-                }
+                } => self.rounded_fill_alpha(*rect, *radius, *color, 1.),
                 DrawCmd::Text {
                     origin,
                     text,
@@ -1323,21 +1317,71 @@ impl Frame<'_> {
             }
         }
     }
-    pub fn fill(&self, r: [f32; 4], color: u32) {
-        // SAFETY: frame only exists between BeginDraw and EndDraw on the UI thread.
+    pub fn fill(&self, r: [f32; 4], color: impl Into<Paint>) {
+        let c = color.into();
+        self.fill_alpha(r, c.rgb, c.opacity);
+    }
+    pub fn fill_alpha(&self, r: [f32; 4], color: u32, opacity: f32) {
+        if opacity <= 0. {
+            return;
+        }
+        // SAFETY: the shared brush/context belongs to this UI-thread frame; restore opacity.
         unsafe {
             self.brush.SetColor(&rgb(color));
+            self.brush.SetOpacity(opacity.clamp(0., 1.));
             self.dc.FillRectangle(&rect(r), self.brush);
+            self.brush.SetOpacity(1.);
+        }
+    }
+    /// Four to sixteen brush-interpolated strips, shared by the DC and GPU targets. No allocations.
+    pub fn fill_h_gradient(&self, r: [f32; 4], from: impl Into<Paint>, to: impl Into<Paint>) {
+        let from = from.into();
+        let to = to.into();
+        if (from.opacity <= 0. && to.opacity <= 0.) || r[2] <= r[0] || r[3] <= r[1] {
+            return;
+        }
+        let steps = ((r[2] - r[0]).ceil() as usize).clamp(4, 16);
+        let same_rgb = from.rgb == to.rgb;
+        // SAFETY: the shared brush/context belongs to this UI-thread frame; restore opacity.
+        unsafe {
+            if same_rgb {
+                self.brush.SetColor(&rgb(from.rgb));
+            }
+            for i in 0..steps {
+                let t = (i as f32 + 0.5) / steps as f32;
+                let opacity = from.opacity + (to.opacity - from.opacity) * t;
+                if opacity <= 0. {
+                    continue;
+                }
+                if !same_rgb {
+                    let color = [16, 8, 0].into_iter().fold(0, |rgb, shift| {
+                        let a = ((from.rgb >> shift) & 255) as f32;
+                        let b = ((to.rgb >> shift) & 255) as f32;
+                        rgb | (((a + (b - a) * t).round() as u32) << shift)
+                    });
+                    self.brush.SetColor(&rgb(color));
+                }
+                let strip = [
+                    r[0] + (r[2] - r[0]) * i as f32 / steps as f32,
+                    r[1],
+                    r[0] + (r[2] - r[0]) * (i + 1) as f32 / steps as f32,
+                    r[3],
+                ];
+                self.brush.SetOpacity(opacity.clamp(0., 1.));
+                self.dc.FillRectangle(&rect(strip), self.brush);
+            }
+            self.brush.SetOpacity(1.);
         }
     }
     /// 20-DIP dotted indeterminate ring; used only by a visible loading panel.
-    pub fn spinner(&self, center: [f32; 2], phase: f32, color: u32) {
+    pub fn spinner(&self, center: [f32; 2], phase: f32, color: impl Into<Paint>) {
+        let color = color.into();
         // SAFETY: UI-thread frame resources live until EndDraw; no retained data.
         unsafe {
-            self.brush.SetColor(&rgb(color));
+            self.brush.SetColor(&rgb(color.rgb));
             for i in 0..12 {
                 let angle = phase + i as f32 * std::f32::consts::TAU / 12.0;
-                self.brush.SetOpacity((i + 1) as f32 / 12.0);
+                self.brush.SetOpacity(color.opacity * (i + 1) as f32 / 12.0);
                 self.dc.FillEllipse(
                     &D2D1_ELLIPSE {
                         point: D2D_POINT_2F {
@@ -1353,35 +1397,56 @@ impl Frame<'_> {
             self.brush.SetOpacity(1.0);
         }
     }
-    pub fn outline(&self, r: [f32; 4], color: u32) {
-        // SAFETY: frame borrows live UI-thread drawing resources.
+    pub fn outline(&self, r: [f32; 4], color: impl Into<Paint>) {
+        let c = color.into();
+        self.outline_alpha(r, c.rgb, 1.2, c.opacity);
+    }
+    pub fn outline_alpha(&self, r: [f32; 4], color: u32, width: f32, opacity: f32) {
+        if opacity <= 0. || width <= 0. {
+            return;
+        }
+        // SAFETY: borrowed UI-thread resources, no retained pointers; restore brush opacity.
         unsafe {
             self.brush.SetColor(&rgb(color));
+            self.brush.SetOpacity(opacity.clamp(0., 1.));
             self.dc
-                .DrawRectangle(&rect(r), self.brush, 1.2, None::<&ID2D1StrokeStyle>);
+                .DrawRectangle(&rect(r), self.brush, width, None::<&ID2D1StrokeStyle>);
+            self.brush.SetOpacity(1.);
         }
     }
-    pub fn line(&self, a: [f32; 2], b: [f32; 2], color: u32) {
-        // SAFETY: frame borrows live resources; points are copied into the call.
+    pub fn line(&self, a: [f32; 2], b: [f32; 2], color: impl Into<Paint>) {
+        let c = color.into();
+        self.line_alpha(a, b, c.rgb, 1.2, c.opacity);
+    }
+    pub fn line_alpha(&self, a: [f32; 2], b: [f32; 2], color: u32, width: f32, opacity: f32) {
+        if opacity <= 0. || width <= 0. {
+            return;
+        }
+        // SAFETY: frame resources and copied coordinates live through this call; restore opacity.
         unsafe {
             self.brush.SetColor(&rgb(color));
+            self.brush.SetOpacity(opacity.clamp(0., 1.));
             self.dc.DrawLine(
                 D2D_POINT_2F { x: a[0], y: a[1] },
                 D2D_POINT_2F { x: b[0], y: b[1] },
                 self.brush,
-                1.2,
+                width,
                 None::<&ID2D1StrokeStyle>,
             );
+            self.brush.SetOpacity(1.);
         }
     }
-    pub fn placeholder(&self, origin: [f32; 2], color: u32) {
+    pub fn placeholder(&self, origin: [f32; 2], color: impl Into<Paint>) {
+        let color = color.into();
         self.glyph_run(self.placeholder, origin, color);
     }
-    fn glyph_run(&self, text: &Placeholder, origin: [f32; 2], color: u32) {
+    fn glyph_run(&self, text: &Placeholder, origin: [f32; 2], color: impl Into<Paint>) {
+        let color = color.into();
         // SAFETY: device-independent glyphs and device resources are borrowed
         // until EndDraw, all used on their owning UI thread.
         unsafe {
-            self.brush.SetColor(&rgb(color));
+            self.brush.SetColor(&rgb(color.rgb));
+            self.brush.SetOpacity(color.opacity);
             let mut run = DWRITE_GLYPH_RUN {
                 fontFace: std::mem::ManuallyDrop::new(Some(text.face.clone())),
                 fontEmSize: text.em,
@@ -1404,6 +1469,7 @@ impl Frame<'_> {
                 DWRITE_MEASURING_MODE_NATURAL,
             );
             std::mem::ManuallyDrop::drop(&mut run.fontFace);
+            self.brush.SetOpacity(1.0);
         }
     }
 }
@@ -1498,6 +1564,7 @@ mod tests {
             gfx.draw(
                 |f| {
                     f.fill([0.0, 0.0, 320.0, 200.0], 0xFFFFFF);
+                    assert_paint_helpers_restore_opacity(f);
                     f.placeholder([16.0, 52.0], 0x1F2937);
                 },
                 inject,
@@ -1550,6 +1617,43 @@ mod tests {
         gfx.recover(monitor).unwrap();
         assert!(draw(&mut gfx, false).is_ok());
         gfx.shutdown();
+    }
+    fn assert_paint_helpers_restore_opacity(f: &Frame<'_>) {
+        let paint = Paint {
+            rgb: 0x1769D2,
+            opacity: 0.25,
+        };
+        let check = || {
+            // SAFETY: this test borrows the same live UI-thread brush as the frame.
+            assert_eq!(
+                unsafe { f.brush.GetOpacity() },
+                1.,
+                "alpha helper leaked state into the next draw (including redaction ink)"
+            );
+        };
+        f.fill_alpha([2., 2., 16., 16.], paint.rgb, paint.opacity);
+        check();
+        f.outline_alpha([2., 2., 16., 16.], paint.rgb, 2., paint.opacity);
+        check();
+        f.line_alpha([2., 2.], [16., 16.], paint.rgb, 2., paint.opacity);
+        check();
+        f.fill_h_gradient(
+            [20., 2., 36., 16.],
+            Paint {
+                rgb: paint.rgb,
+                opacity: 0.,
+            },
+            paint,
+        );
+        check();
+        f.rounded_fill([2., 2., 16., 16.], 3., paint);
+        check();
+        f.rounded_outline([2., 2., 16., 16.], 3., 2., paint);
+        check();
+        f.spinner([48., 12.], 0., paint);
+        check();
+        f.placeholder([64., 2.], paint);
+        check();
     }
     // Exercise capture and reuse against a direct draw on a real WARP device.
     fn assert_cached_panel_pixels(gfx: &mut Gfx) {

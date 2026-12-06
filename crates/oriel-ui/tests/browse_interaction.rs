@@ -271,7 +271,7 @@ fn details_resort_retains_identities_and_replacement_resets_scroll_and_focus() {
     assert_eq!(view.v.y.position, 0.0);
 }
 #[test]
-fn selection_backgrounds_distinguish_hover_selection_and_inactivity() {
+fn selection_backgrounds_follow_spec_12_instant_state_matrix() {
     use oriel_ui::details::selection::row_background;
     let normal = row_background(0xffffff, false, false, true);
     let hover = row_background(0xffffff, true, false, true);
@@ -281,8 +281,8 @@ fn selection_backgrounds_distinguish_hover_selection_and_inactivity() {
     assert_eq!(normal, 0xffffff);
     assert_ne!(normal, hover);
     assert_ne!(hover, selected);
-    assert_ne!(selected, both);
-    assert_ne!(selected, inactive);
+    assert_eq!(selected, both);
+    assert_eq!(selected, inactive);
 }
 #[test]
 fn navigation_failure_drops_pending_return_and_a_new_request_can_retry() {

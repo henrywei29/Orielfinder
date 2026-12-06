@@ -447,7 +447,10 @@ impl Details {
         let scale = self.scale();
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
         let bottom = top + self.columns.row_height;
-        frame.fill(dip([self.body[0], top, self.body[2], bottom]), 0xF4F6F9);
+        frame.fill(
+            dip([self.body[0], top, self.body[2], bottom]),
+            crate::theme::palette().bg_layer2.rgb,
+        );
         if let Some(Some(text)) = self.group_layouts.get(group) {
             frame.text_layout(
                 text,
@@ -457,7 +460,7 @@ impl Details {
                     self.body[2] - CELL_PAD * scale,
                     bottom,
                 ]),
-                0x62626A,
+                crate::theme::palette().text_secondary.rgb,
                 1.0,
             );
         }
@@ -905,11 +908,12 @@ impl View for Details {
         self.layouts_created
     }
     fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+        let palette = crate::theme::palette();
         let scale = self.dpi as f32 / 96.0;
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
         let rows = model.panel.page(model.indices.len()) == Page::Rows;
         let zebra = crate::theme::zebra_enabled();
-        frame.fill(dip(self.rect), 0xFFFFFF);
+        frame.fill(dip(self.rect), palette.content.rgb);
         frame.clip(dip(self.body));
         if model.listing.is_some() && rows {
             let name = self.columns.shows(Column::Name);
@@ -929,12 +933,18 @@ impl View for Details {
                     continue;
                 };
                 let depth = model.depth(position);
+                let row_ink = crate::pane::selection::row_text_with(
+                    &palette,
+                    model.selection.selected.contains(&id),
+                    self.hover == Some(id),
+                );
                 let mut bg = if zebra && position % 2 == 1 {
-                    crate::theme::ZEBRA
+                    palette.zebra.rgb
                 } else {
-                    0xFFFFFF
+                    palette.content.rgb
                 };
-                bg = super::selection::row_background(
+                bg = super::selection::row_background_with(
+                    &palette,
                     bg,
                     self.hover == Some(id),
                     model.selection.selected.contains(&id),
@@ -962,7 +972,11 @@ impl View for Details {
                                 name_left + TREE_BUTTON * scale,
                                 top + self.columns.row_height,
                             ]),
-                            0x62626A,
+                            if palette.is_high_contrast {
+                                row_ink
+                            } else {
+                                palette.text_secondary.rgb
+                            },
                             1.0,
                         );
                     }
@@ -1028,25 +1042,30 @@ impl View for Details {
                                 top + self.columns.row_height,
                             ]),
                             if column == Column::Git {
-                                model.git_state(id).unwrap_or_default().color()
+                                crate::theme::badges::git(model.git_state(id).unwrap_or_default())
                             } else if primary {
-                                0x242428
+                                row_ink
                             } else {
-                                0x62626A
+                                if palette.is_high_contrast {
+                                    row_ink
+                                } else {
+                                    palette.text_secondary.rgb
+                                }
                             },
                             model.opacity_of(id, entry),
                         );
                     }
                 }
                 if focus && model.selection.focus == Some(id) {
-                    frame.outline(
+                    crate::pane::selection::draw_focus_with(
+                        &palette,
+                        frame,
                         dip([
                             self.body[0] + 1.0,
                             top + 1.0,
                             self.body[2] - 1.0,
                             top + self.columns.row_height - 1.0,
                         ]),
-                        super::selection::focus_color(bg),
                     );
                 }
             }
@@ -1056,8 +1075,8 @@ impl View for Details {
         frame.unclip();
         self.draw_header(frame);
         for bar in self.bars.iter().filter(|_| rows) {
-            frame.fill(dip(bar.track), 0xF4F6F9);
-            frame.fill(dip(bar.thumb), 0xA4A4AA);
+            frame.fill(dip(bar.track), palette.bg_layer2.rgb);
+            frame.fill(dip(bar.thumb), palette.scrollbar_thumb.rgb);
         }
         if focus && model.selection.focus.is_none() {
             let mut r = dip(self.rect);
@@ -1065,7 +1084,7 @@ impl View for Details {
             r[1] += 2.0;
             r[2] -= 2.0;
             r[3] -= 2.0;
-            frame.outline(r, 0x1769D2);
+            frame.outline(r, palette.accent.rgb);
         }
     }
 }

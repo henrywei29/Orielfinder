@@ -128,12 +128,20 @@ impl StatusBar {
         if r[3] <= r[1] {
             return;
         }
-        frame.fill(r, 0xF3F3F3);
-        frame.line([r[0], r[1] + 0.5], [r[2], r[1] + 0.5], 0xE0E0E0);
+        frame.fill(r, crate::theme::palette().chrome.rgb);
+        frame.line(
+            [r[0], r[1] + 0.5],
+            [r[2], r[1] + 0.5],
+            crate::theme::palette().border_subtle,
+        );
         frame.clip(r);
         let separator = |x: f32| {
             let middle = (r[1] + r[3]) * 0.5;
-            frame.line([x, middle - 6.0], [x, middle + 6.0], 0xC8C8C8);
+            frame.line(
+                [x, middle - 6.0],
+                [x, middle + 6.0],
+                crate::theme::palette().border_control,
+            );
         };
         // Left: items | selection, then any transient error in the warning colour.
         let mut x = r[0] + 12.0;
@@ -141,7 +149,12 @@ impl StatusBar {
             if i > 0 {
                 separator(x - 8.0);
             }
-            frame.text_layout(layout, [x, r[1], r[2], r[3]], 0x5C5C5C, 1.0);
+            frame.text_layout(
+                layout,
+                [x, r[1], r[2], r[3]],
+                crate::theme::palette().text_secondary.rgb,
+                1.0,
+            );
             x += layout.width() + 16.0;
         }
         let mut right_x = r[2] - 12.0;
@@ -156,7 +169,11 @@ impl StatusBar {
             // right-hand segments (layouts are trimmed only to the bar width).
             frame.clip([x, r[1], right_x.max(x), r[3]]);
             let notice = self.shown.as_ref().is_some_and(|s| s.notice);
-            let color = if notice { 0x5C5C5C } else { 0xC42B1C };
+            let color = if notice {
+                crate::theme::palette().text_secondary.rgb
+            } else {
+                crate::theme::palette().danger_caption_close.rgb
+            };
             frame.text_layout(message, [x, r[1], right_x, r[3]], color, 1.0);
             frame.unclip();
         }
@@ -166,7 +183,12 @@ impl StatusBar {
             if i > 0 {
                 separator(left + layout.width() + 8.0);
             }
-            frame.text_layout(layout, [left, r[1], r[2], r[3]], 0x5C5C5C, 1.0);
+            frame.text_layout(
+                layout,
+                [left, r[1], r[2], r[3]],
+                crate::theme::palette().text_secondary.rgb,
+                1.0,
+            );
             edge = left - 16.0;
         }
         frame.unclip();

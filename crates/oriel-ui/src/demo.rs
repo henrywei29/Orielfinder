@@ -706,43 +706,44 @@ impl Demo {
             match e.kind {
                 Kind::Container => out.0.push(DrawCmd::FillRect {
                     rect,
-                    color: theme::TOOLBAR,
+                    color: theme::palette().chrome.into(),
                 }),
                 Kind::Button => {
                     let color = if e.enabled && self.input.pressed == Some(id) {
-                        theme::PRESSED
+                        theme::palette().toolbar_pressed
                     } else if e.enabled && self.input.hovered == Some(id) {
-                        theme::HOVER
+                        theme::palette().toolbar_hover
                     } else {
-                        theme::TOOLBAR
+                        theme::PaintColor::TRANSPARENT
                     };
                     out.0.push(DrawCmd::FillRoundedRect {
                         rect,
                         radius: 6.0,
-                        color,
+                        color: color.into(),
                     });
                 }
                 Kind::EditHost => {
                     out.0.push(DrawCmd::FillRect {
                         rect,
-                        color: theme::SURFACE,
+                        color: theme::palette().content.into(),
                     });
                     out.0.push(DrawCmd::StrokeRect {
                         rect,
-                        color: theme::BORDER,
+                        color: theme::palette().border_control.into(),
+                        width: 1.,
                     });
                 }
                 Kind::Placeholder => {
                     out.0.push(DrawCmd::FillRect {
                         rect,
-                        color: theme::SURFACE,
+                        color: theme::palette().content.into(),
                     });
                 }
                 Kind::Text => out.0.push(DrawCmd::Text {
                     origin: [rect[0], rect[1]],
                     text: e.text.clone(),
                     size: 13.0,
-                    color: theme::TEXT,
+                    color: theme::palette().text_primary.into(),
                 }),
             }
             if self.input.focused == Some(id) && self.input.active && self.input.keyboard_cues {
@@ -753,7 +754,8 @@ impl Demo {
                 };
                 out.0.push(DrawCmd::StrokeRect {
                     rect,
-                    color: theme::FOCUS,
+                    color: theme::palette().focus_visual.into(),
+                    width: theme::palette().focus_stroke_width,
                 });
             }
             true

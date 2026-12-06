@@ -600,6 +600,7 @@ impl Miller {
 }
 
 fn draw_bar(frame: &Frame<'_>, bar: Bar, scale: f32, slide: f32) {
+    let p = crate::theme::palette();
     let to_dip = |r: [f32; 4]| {
         [
             r[0] / scale + slide,
@@ -608,12 +609,12 @@ fn draw_bar(frame: &Frame<'_>, bar: Bar, scale: f32, slide: f32) {
             r[3] / scale,
         ]
     };
-    frame.fill(to_dip(bar.track), 0xF7F7F8);
+    frame.fill(to_dip(bar.track), p.bg_layer2.rgb);
     let r = to_dip(bar.thumb);
     frame.rounded_fill(
         [r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0],
         3.0,
-        0xB1B1B6,
+        p.scrollbar_thumb.rgb,
     );
 }
 
@@ -922,7 +923,7 @@ impl View for Miller {
         let scale = self.scale();
         let rect = self.rect.map(|n| n / scale);
         frame.clip(rect);
-        frame.fill(rect, 0xFFFFFF);
+        frame.fill(rect, crate::theme::palette().content.rgb);
         if self.columns.is_empty() {
             model.panel.draw(frame, focus);
         }

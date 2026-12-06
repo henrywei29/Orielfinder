@@ -29,11 +29,6 @@ const OPEN_MAX_W: f32 = 350.0;
 const DETAIL_BOTTOM: f32 = 10.0;
 const MAX_SOURCES: usize = 20;
 const EXPAND_W: f32 = 30.0;
-const ERROR: u32 = 0xE74856;
-const SUCCESS: u32 = 0x6CCB5F;
-const SECONDARY: u32 = 0x62626A;
-const TERTIARY: u32 = 0x8A8A92;
-const ENTRY_HOVER: u32 = 0xF0F3F8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Filter {
@@ -806,83 +801,123 @@ impl LogPage {
             return;
         }
         let Some(t) = &self.texts else {
-            frame.fill(self.rect, theme::SURFACE);
+            frame.fill(self.rect, theme::palette().content.rgb);
             return;
         };
         let hc = theme::marquee_highlight();
-        frame.fill(self.rect, theme::SURFACE);
+        frame.fill(self.rect, theme::palette().content.rgb);
         // Title bar.
         let title = self.title_rect();
         frame.fill(
             title,
             if hc.is_some() {
-                theme::SURFACE
+                theme::palette().content.rgb
             } else {
-                theme::TOOLBAR
+                theme::palette().chrome.rgb
             },
         );
         frame.line(
             [title[0], title[3] - 0.5],
             [title[2], title[3] - 0.5],
-            theme::BORDER,
+            theme::palette().border_subtle,
         );
         let back = self.back_rect();
         if self.hover == Some(Hit::Back) {
-            rounded(frame, back, 4.0, theme::HOVER);
+            rounded(
+                frame,
+                back,
+                4.0,
+                theme::palette()
+                    .bg_hover
+                    .blend_over(crate::theme::palette().content.rgb),
+            );
         }
-        frame.text_layout(&t.back, centred(back, &t.back), theme::TEXT, 1.0);
+        frame.text_layout(
+            &t.back,
+            centred(back, &t.back),
+            theme::palette().text_primary.rgb,
+            1.0,
+        );
         let gx = back[2] + 10.0;
         frame.text_layout(
             &t.title_glyph,
             [gx, title[1], gx + 20.0, title[3]],
-            theme::FOCUS,
+            theme::palette().accent.rgb,
             1.0,
         );
         frame.text_layout(
             &t.title,
             [gx + 26.0, title[1], title[2] - 120.0, title[3]],
-            theme::TEXT,
+            theme::palette().text_primary.rgb,
             1.0,
         );
         let clear = self.clear_rect();
         if self.hover == Some(Hit::Clear) {
-            rounded(frame, clear, 4.0, theme::HOVER);
+            rounded(
+                frame,
+                clear,
+                4.0,
+                theme::palette()
+                    .bg_hover
+                    .blend_over(crate::theme::palette().content.rgb),
+            );
         }
-        frame.text_layout(&t.clear, centred(clear, &t.clear), SECONDARY, 1.0);
+        frame.text_layout(
+            &t.clear,
+            centred(clear, &t.clear),
+            crate::theme::palette().text_secondary.rgb,
+            1.0,
+        );
         // Filter list.
         let side = self.sidebar_rect();
         frame.fill(
             side,
             if hc.is_some() {
-                theme::SURFACE
+                theme::palette().content.rgb
             } else {
-                theme::TOOLBAR
+                theme::palette().chrome.rgb
             },
         );
         frame.line(
             [side[2] - 0.5, side[1]],
             [side[2] - 0.5, side[3]],
-            theme::BORDER,
+            theme::palette().border_subtle,
         );
         for (i, f) in Filter::ALL.into_iter().enumerate() {
             let r = self.filter_rect(f);
             let selected = self.filter == f;
-            let mut text = theme::TEXT;
+            let mut text = theme::palette().text_primary.rgb;
             if selected {
-                rounded(frame, r, 8.0, hc.unwrap_or(theme::PRESSED));
+                rounded(
+                    frame,
+                    r,
+                    8.0,
+                    hc.unwrap_or(
+                        theme::palette()
+                            .bg_active
+                            .blend_over(crate::theme::palette().content.rgb),
+                    ),
+                );
                 if hc.is_some() {
-                    text = theme::SURFACE;
+                    text = theme::palette().content.rgb;
                 }
             } else if self.hover == Some(Hit::Filter(f)) && hc.is_none() {
-                rounded(frame, r, 8.0, theme::HOVER);
+                rounded(
+                    frame,
+                    r,
+                    8.0,
+                    theme::palette()
+                        .bg_hover
+                        .blend_over(crate::theme::palette().content.rgb),
+                );
             }
             if keyboard && self.focus == Some(Focus::Filters) && selected {
-                frame.outline(r, theme::FOCUS);
+                frame.outline(r, theme::palette().focus_visual);
             }
             let glyph_color = if f == Filter::Errors {
-                ERROR
+                crate::theme::palette().danger_toast.rgb
             } else {
-                SECONDARY
+                crate::theme::palette().text_secondary.rgb
             };
             frame.text_layout(
                 &t.filter_glyphs[i],
@@ -905,7 +940,7 @@ impl LogPage {
         frame.line(
             [side[0] + SIDEBAR_PAD + SEPARATOR_MARGIN, y],
             [side[2] - SIDEBAR_PAD - SEPARATOR_MARGIN, y],
-            theme::BORDER,
+            theme::palette().border_subtle,
         );
         // Entries.
         let list = self.list_rect();
@@ -918,7 +953,7 @@ impl LogPage {
             frame.text_layout(
                 g,
                 [cx - 48.0, cy - 60.0, cx + 48.0, cy - 6.0],
-                TERTIARY,
+                crate::theme::palette().text_tertiary.rgb,
                 1.0,
             );
             frame.text_layout(
@@ -929,7 +964,7 @@ impl LogPage {
                     cx + message.width() * 0.5 + 1.0,
                     cy + 30.0,
                 ],
-                TERTIARY,
+                crate::theme::palette().text_tertiary.rgb,
                 1.0,
             );
         }
@@ -946,7 +981,9 @@ impl LogPage {
                 frame,
                 [list[2] - 6.0, top + 2.0, list[2] - 2.0, top + thumb - 2.0],
                 2.0,
-                theme::BORDER,
+                theme::palette()
+                    .border_subtle
+                    .blend_over(crate::theme::palette().content.rgb),
             );
         }
         frame.unclip();
@@ -963,17 +1000,24 @@ impl LogPage {
         };
         let hovered = matches!(self.hover, Some(Hit::Entry(i) | Hit::Expand(i) | Hit::OpenFolder(i)) if i == row);
         if hovered && theme::marquee_highlight().is_none() {
-            rounded(frame, r, 4.0, ENTRY_HOVER);
+            rounded(
+                frame,
+                r,
+                4.0,
+                crate::theme::palette()
+                    .bg_hover
+                    .blend_over(crate::theme::palette().content.rgb),
+            );
         }
         if keyboard && self.focus == Some(Focus::Entry(row)) {
-            frame.outline(r, theme::FOCUS);
+            frame.outline(r, theme::palette().focus_visual);
         }
         let x = r[0] + ENTRY_PAD_X;
         let header = [r[1], r[1] + HEADER_H];
         frame.text_layout(
             &texts.glyph,
             [x, header[0], x + 24.0, header[1]],
-            SECONDARY,
+            crate::theme::palette().text_secondary.rgb,
             1.0,
         );
         let right = r[2] - ENTRY_PAD_X;
@@ -988,13 +1032,13 @@ impl LogPage {
         frame.text_layout(
             &texts.time,
             [time_left, header[0], status[0] - 12.0 + 1.0, header[1]],
-            TERTIARY,
+            crate::theme::palette().text_tertiary.rgb,
             1.0,
         );
         let (glyph, color) = if entry.success {
-            (&t.status[0], SUCCESS)
+            (&t.status[0], crate::theme::badges::SUCCESS)
         } else {
-            (&t.status[1], ERROR)
+            (&t.status[1], crate::theme::palette().danger_toast.rgb)
         };
         frame.text_layout(glyph, status, color, 1.0);
         let desc_left = x + 18.0 + 12.0;
@@ -1006,7 +1050,7 @@ impl LogPage {
                 (time_left - 12.0).max(desc_left),
                 header[1],
             ],
-            theme::TEXT,
+            theme::palette().text_primary.rgb,
             1.0,
         );
         if has_paths(entry) {
@@ -1015,18 +1059,25 @@ impl LogPage {
                     frame,
                     [expand[0], header[0] + 6.0, expand[2], header[1] - 6.0],
                     4.0,
-                    theme::HOVER,
+                    theme::palette()
+                        .bg_hover
+                        .blend_over(crate::theme::palette().content.rgb),
                 );
             }
             let g = &t.expand[usize::from(self.is_expanded(meta.entry))];
-            frame.text_layout(g, centred(expand, g), TERTIARY, 1.0);
+            frame.text_layout(
+                g,
+                centred(expand, g),
+                crate::theme::palette().text_tertiary.rgb,
+                1.0,
+            );
         }
         if let Some(error) = &texts.error {
             let top = header[1] - 6.0;
             frame.text_layout(
                 error,
                 [desc_left, top, right, top + error.height()],
-                ERROR,
+                crate::theme::palette().danger_toast.rgb,
                 1.0,
             );
         }
@@ -1052,25 +1103,32 @@ impl LogPage {
             y += DETAIL_LINE + DETAIL_GAP;
         };
         if let Some(dest) = &d.destination {
-            line(dest, theme::FOCUS);
+            line(dest, theme::palette().accent.rgb);
         }
         for source in &d.sources {
-            line(source, SECONDARY);
+            line(source, crate::theme::palette().text_secondary.rgb);
         }
         if let (Some(open), Some(rect)) = (&d.open, self.open_rect(row)) {
             if self.hover == Some(Hit::OpenFolder(row)) {
-                rounded(frame, rect, 4.0, theme::HOVER);
+                rounded(
+                    frame,
+                    rect,
+                    4.0,
+                    theme::palette()
+                        .bg_hover
+                        .blend_over(crate::theme::palette().content.rgb),
+                );
             }
             frame.text_layout(
                 &t.open_glyph,
                 [rect[0] + 2.0, rect[1], rect[0] + 20.0, rect[3]],
-                theme::FOCUS,
+                theme::palette().accent.rgb,
                 1.0,
             );
             frame.text_layout(
                 open,
                 [rect[0] + 24.0, rect[1], rect[2], rect[3]],
-                theme::FOCUS,
+                theme::palette().accent.rgb,
                 1.0,
             );
         }
@@ -1102,7 +1160,7 @@ fn rounded(frame: &Frame<'_>, rect: [f32; 4], radius: f32, color: u32) {
     frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
         rect,
         radius,
-        color,
+        color: color.into(),
     }]));
 }
 fn centred(r: [f32; 4], layout: &TextLayout) -> [f32; 4] {

@@ -211,19 +211,27 @@ impl Column {
         id: u32,
         base: u32,
         active: bool,
+        palette: &crate::theme::Palette,
     ) -> (u32, Option<u32>) {
         let selected = model.selection.selected.contains(&id);
         let on_path = self.on_path == Some(id);
-        let background = selection::row_background(
-            base,
-            self.hover == Some(id),
-            selected || on_path,
-            active && (selected || !on_path),
-        );
-        let path_marker = on_path.then_some(if selected && active {
-            crate::theme::FOCUS
+        let background = if on_path {
+            palette.path_highlight.blend_over(base)
         } else {
-            0x707078
+            selection::row_background_with(
+                palette,
+                base,
+                self.hover == Some(id),
+                selected || on_path,
+                active && (selected || !on_path),
+            )
+        };
+        let path_marker = on_path.then_some(if palette.is_high_contrast {
+            palette.selected_text.rgb
+        } else if selected && active {
+            palette.accent.rgb
+        } else {
+            palette.text_tertiary.rgb
         });
         (background, path_marker)
     }
@@ -236,13 +244,14 @@ impl Column {
         row: f32,
         state: super::ColumnPaint,
     ) {
+        let palette = crate::theme::palette();
         let scale = frame.dpi_scale();
         let model = self.model.as_ref().unwrap_or(current);
         let mut rect = self.bounds.map(|n| n / scale);
         rect[0] += state.slide;
         rect[2] += state.slide;
         frame.clip(rect);
-        frame.fill(rect, 0xFFFFFF);
+        frame.fill(rect, palette.content.rgb);
         let mut body = self.body(scale).map(|n| n / scale);
         body[0] += state.slide;
         body[2] += state.slide;
@@ -262,13 +271,15 @@ impl Column {
                 };
                 let y = body[1] + (position as f32 * row - self.y.position) / scale;
                 let r = [body[0], y, body[2], y + row_dip];
-                let base = if crate::theme::zebra_enabled() && position % 2 == 1 {
-                    0xF7F7F7
-                } else {
-                    0xFFFFFF
-                };
-                let (background, path_marker) = self.row_highlight(model, id, base, state.active);
-                if background != 0xFFFFFF {
+                let base = palette.content.rgb;
+                let row_ink = selection::row_text_with(
+                    &palette,
+                    model.selection.selected.contains(&id) || self.on_path == Some(id),
+                    self.hover == Some(id),
+                );
+                let (background, path_marker) =
+                    self.row_highlight(model, id, base, state.active, &palette);
+                if background != palette.content.rgb {
                     frame.fill(r, background);
                 }
                 if let Some(color) = path_marker {
@@ -296,14 +307,18 @@ impl Column {
                     frame.text_layout(
                         &cached.name,
                         [label_start, y, body[2], y + row_dip],
-                        crate::theme::TEXT,
+                        row_ink,
                         model.opacity_of(id, entry) * state.opacity,
                     );
                     if let Some((_, text)) = &cached.count {
                         frame.text_layout(
                             text,
                             [body[2] - 47.0, y, body[2] - 14.0, y + row_dip],
-                            0x707078,
+                            if palette.is_high_contrast {
+                                row_ink
+                            } else {
+                                palette.text_tertiary.rgb
+                            },
                             state.opacity,
                         );
                     }
@@ -311,13 +326,19 @@ impl Column {
                 if entry.is_dir() && self.counts.get(&id) != Some(&0) {
                     let x = body[2] - 8.0;
                     let middle = y + row_dip * 0.5;
-                    frame.line([x - 2.0, middle - 3.0], [x + 1.0, middle], 0x707078);
-                    frame.line([x + 1.0, middle], [x - 2.0, middle + 3.0], 0x707078);
+                    let color = if palette.is_high_contrast {
+                        row_ink
+                    } else {
+                        palette.text_tertiary.rgb
+                    };
+                    frame.line([x - 2.0, middle - 3.0], [x + 1.0, middle], color);
+                    frame.line([x + 1.0, middle], [x - 2.0, middle + 3.0], color);
                 }
                 if state.focus && model.selection.focus == Some(id) {
-                    frame.outline(
+                    selection::draw_focus_with(
+                        &palette,
+                        frame,
                         [r[0] + 2.0, r[1] + 1.0, r[2] - 2.0, r[3] - 1.0],
-                        selection::focus_color(base),
                     );
                 }
             }
@@ -327,14 +348,20 @@ impl Column {
             super::draw_bar(frame, bar, scale, state.slide);
         }
         let grip = rect[2] - 4.0;
-        frame.fill(
-            [grip, rect[1], rect[2], rect[3]],
-            if state.grip { 0xC3C3C7 } else { 0xF0F0F2 },
+        frame.fill_h_gradient(
+            [rect[2] - 8., rect[1], rect[2], rect[3]],
+            crate::theme::PaintColor::TRANSPARENT,
+            palette.column_shadow,
         );
-        if state.active && rect[2] > rect[0] + 4.0 {
-            frame.outline(
+        if state.grip {
+            frame.fill([grip, rect[1], rect[2], rect[3]], palette.miller_grip_hover);
+        }
+        if state.active && rect[2] > rect[0] + 4. {
+            frame.outline_alpha(
                 [rect[0] + 0.5, rect[1] + 0.5, grip - 0.5, rect[3] - 0.5],
-                0xB4D4F1,
+                palette.accent_dim.rgb,
+                1.,
+                palette.accent_dim.alpha_f32(),
             );
         }
         frame.unclip();

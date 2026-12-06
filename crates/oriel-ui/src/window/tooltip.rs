@@ -32,8 +32,8 @@ pub(crate) fn draw(
     if rect[0] >= rect[2] || rect[1] >= rect[3] {
         return;
     }
-    frame.rounded_fill(rect, BTN_RADIUS, theme::SURFACE);
-    frame.rounded_outline_alpha(rect, BTN_RADIUS, 1.0, theme::BORDER, 1.0);
+    frame.rounded_fill(rect, BTN_RADIUS, theme::palette().content.rgb);
+    frame.rounded_outline_alpha(rect, BTN_RADIUS, 1.0, theme::palette().border_subtle, 1.0);
     frame.clip(rect);
     frame.text_layout(
         text,
@@ -43,7 +43,7 @@ pub(crate) fn draw(
             rect[2],
             rect[3],
         ],
-        theme::TEXT,
+        theme::palette().text_primary.rgb,
         1.0,
     );
     frame.unclip();

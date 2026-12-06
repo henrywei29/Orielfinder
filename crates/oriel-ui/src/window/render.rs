@@ -34,7 +34,7 @@ fn draw_panes(
         };
         if let Some(rect) = clip {
             frame.clip(rect);
-            frame.fill(rect, theme::SURFACE);
+            frame.fill(rect, theme::palette().content.rgb);
             ui.draw_multi_bank(frame, bank);
         }
         let pane = Pane {
@@ -171,7 +171,15 @@ impl App {
                 if self.tool.is_none() {
                     sidebar.draw(frame, geometry, dpi);
                 }
-                paint_caption(frame, geometry, hover, pressed, zoomed, dpi);
+                paint_caption(
+                    frame,
+                    geometry,
+                    hover,
+                    pressed,
+                    zoomed,
+                    dpi,
+                    self.window_active,
+                );
                 frame.display_list(&display_list);
                 if self.tool.is_none() {
                     command_bar.draw(frame, &bar, dpi / 96.0, first_frame);
@@ -234,6 +242,10 @@ impl App {
             inject,
         ) {
             Ok(()) => {
+                if self.theme_painted_generation != self.appearance.generation {
+                    self.theme_painted_generation = self.appearance.generation;
+                    appearance::painted(&self.diag, &self.no.to_string(), &self.appearance);
+                }
                 self.shelf
                     .painted(&self.diag, prep_cpu + self.g.submission_cpu);
                 let snapshot_ms = self
@@ -477,7 +489,15 @@ impl App {
                     .draw(
                         |f| {
                             self.sidebar.draw(f, &self.geometry, dpi);
-                            paint_caption(f, &self.geometry, self.hover, self.pressed, false, dpi);
+                            paint_caption(
+                                f,
+                                &self.geometry,
+                                self.hover,
+                                self.pressed,
+                                false,
+                                dpi,
+                                self.window_active,
+                            );
                             f.display_list(&display_list);
                             self.command_bar.draw(f, &bar, dpi / 96.0, self.first_frame);
                             self.search.draw(f);

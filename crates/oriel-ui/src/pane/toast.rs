@@ -26,7 +26,6 @@ impl ToastKind {
         }
     }
 }
-pub const ERROR_COLOR: u32 = 0xEB5757;
 const SHOW_MS: f32 = 200.0;
 const HIDE_MS: f32 = 300.0;
 /// Hidden state of A5 / A6: transparent, 20 DIP below its resting place.
@@ -182,22 +181,22 @@ impl Toast {
         if contrast.is_none() {
             frame.rounded_shadow(r, 8.0, 14.0, 0.22 * opacity);
         }
-        frame.rounded_fill_alpha(r, 8.0, crate::theme::SURFACE, opacity);
+        frame.rounded_fill_alpha(r, 8.0, crate::theme::palette().content.rgb, opacity);
         frame.rounded_outline_alpha(
             r,
             8.0,
             1.0,
             if contrast.is_some() {
-                crate::theme::TEXT
+                crate::theme::palette().text_primary
             } else {
-                crate::theme::BORDER
+                crate::theme::palette().border_subtle
             },
             opacity,
         );
         let icon_color = match kind {
-            ToastKind::Success => contrast.unwrap_or(crate::theme::FOCUS),
-            ToastKind::Info => crate::theme::TEXT,
-            ToastKind::Error => ERROR_COLOR,
+            ToastKind::Success => contrast.unwrap_or(crate::theme::palette().accent.rgb),
+            ToastKind::Info => crate::theme::palette().text_primary.rgb,
+            ToastKind::Error => crate::theme::palette().danger_toast.rgb,
         };
         let top = r[1] + 10.0;
         frame.text_layout(
@@ -209,7 +208,7 @@ impl Toast {
         frame.text_layout(
             text,
             [r[0] + 38.0, top, r[2] - 16.0, r[3] - 10.0],
-            crate::theme::TEXT,
+            crate::theme::palette().text_primary.rgb,
             opacity,
         );
     }

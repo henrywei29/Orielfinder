@@ -119,7 +119,7 @@ fn glyph_bitmap(glyph: u16, px: i32) -> Option<HBITMAP> {
             return None;
         }
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, COLORREF(0x00FF_FFFF));
+        SetTextColor(dc, COLORREF(crate::theme::viewer::WHITE));
         let mut text = [glyph];
         let mut rect = RECT {
             left: 0,
@@ -192,7 +192,7 @@ fn tag_bitmap(color: oriel_core::tags::FolderTagColor, px: i32) -> Option<HBITMA
     let n = px as usize;
     // SAFETY: dib allocated a writable top-down 32-bit surface of px * px pixels.
     let pixels = unsafe { std::slice::from_raw_parts_mut(bits, n * n * 4) };
-    let [b, g, r, _] = color.rgb().to_le_bytes();
+    let [b, g, r, _] = crate::theme::badges::tag(color).to_le_bytes();
     for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (i % n) as f32 + 0.5 - px as f32 * 0.5;
         let y = (i / n) as f32 + 0.5 - px as f32 * 0.5;

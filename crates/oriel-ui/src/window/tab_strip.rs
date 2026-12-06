@@ -200,7 +200,11 @@ pub(super) fn draw_tab_strip(
     active_kind: TabKind,
 ) {
     let l = &tabs.layout;
-    frame.line([l.viewport[0], 39.5], [l.viewport[2], 39.5], theme::BORDER);
+    frame.line(
+        [l.viewport[0], 39.5],
+        [l.viewport[2], 39.5],
+        theme::palette().border_subtle,
+    );
     let viewport = l.tab_viewport();
     frame.clip(viewport);
     // Dock ghost (02 §3.8 step 8): neighbours from the insert index make room.
@@ -208,8 +212,8 @@ pub(super) fn draw_tab_strip(
     if let Some(g) = ghost {
         let x = l.viewport[0] - l.scroll + g.index as f32 * l.width;
         let card = [x + 2.0, 8.0, x + g.width - 2.0, 40.0];
-        frame.rounded_fill_alpha(card, 8.0, theme::FOCUS, 0.15);
-        frame.rounded_outline_alpha(card, 8.0, 1.5, theme::FOCUS, 1.0);
+        frame.rounded_fill_alpha(card, 8.0, theme::palette().accent, 0.15);
+        frame.rounded_outline_alpha(card, 8.0, 1.5, theme::palette().accent, 1.0);
     }
     let shift = |i: usize| match ghost {
         Some(g) if i >= g.index => g.width,
@@ -223,29 +227,18 @@ pub(super) fn draw_tab_strip(
         }
         let active = i == active_index;
         let hot = tabs.hover.and_then(StripHit::index) == Some(i);
-        let pressed = tabs.press.and_then(StripHit::index) == Some(i);
         let lifted = active && tabs.dragging;
         let (alpha, dy) = if lifted { tabs.drag.lift } else { (1.0, 0.0) };
         let card = [r[0] + 2.0, r[1] + dy, r[2] - 2.0, r[3] + dy];
         if active {
-            frame.rounded_fill_alpha(card, 8.0, theme::TOOLBAR, alpha);
-            frame.rounded_outline_alpha(card, 8.0, 1.0, theme::BORDER, alpha);
+            frame.rounded_fill_alpha(card, 8.0, theme::palette().card, alpha);
+            frame.rounded_outline_alpha(card, 8.0, 1.0, theme::palette().border_card, alpha);
             // Square bottom joins the toolbar and covers the caption line.
             frame.rounded_fill_alpha(
                 [card[0] + 0.5, card[3] - 8.0, card[2] - 0.5, card[3] + 1.0],
                 0.0,
-                theme::TOOLBAR,
+                theme::palette().card,
                 alpha,
-            );
-        } else if hot || pressed {
-            frame.rounded_fill(
-                card,
-                8.0,
-                if pressed {
-                    theme::PRESSED
-                } else {
-                    theme::HOVER
-                },
             );
         }
         let kind = tabs
@@ -254,9 +247,9 @@ pub(super) fn draw_tab_strip(
             .find(|t| t.index == i)
             .map_or(active_kind, |t| t.snapshot.kind);
         let color = if kind == TabKind::Folder {
-            theme::TAB_FOLDER
+            theme::palette().tab_folder_icon.rgb
         } else {
-            theme::FOCUS
+            theme::palette().accent.rgb
         };
         if let Some(g) = &tabs.glyphs {
             let k = match kind {
@@ -281,16 +274,16 @@ pub(super) fn draw_tab_strip(
                         close,
                         BUTTON_RADIUS,
                         if tabs.press == Some(StripHit::Close(i)) {
-                            theme::PRESSED
+                            theme::palette().bg_active
                         } else {
-                            theme::HOVER
+                            theme::palette().bg_hover
                         },
                     );
                 }
                 frame.text_layout(
                     &g.close,
                     centered_glyph(close, g.close.bounds()),
-                    theme::TEXT,
+                    theme::palette().text_primary.rgb,
                     alpha,
                 );
             }
@@ -311,7 +304,7 @@ pub(super) fn draw_tab_strip(
                         frame.text_layout(
                             layout,
                             [x - 4.0, r[1] + dy, x + 12.0, r[3] + dy],
-                            theme::TEXT,
+                            theme::palette().text_primary.rgb,
                             alpha * 0.8,
                         );
                     }
@@ -320,7 +313,7 @@ pub(super) fn draw_tab_strip(
                 frame.text_layout(
                     &t.name,
                     [x, r[1] + dy, r[2] - 30.0, r[3] + dy],
-                    theme::TEXT,
+                    theme::palette().text_primary.rgb,
                     alpha,
                 );
             }
@@ -338,9 +331,9 @@ pub(super) fn draw_tab_strip(
             l_new,
             BUTTON_RADIUS,
             if tabs.press == Some(StripHit::New) {
-                theme::PRESSED
+                theme::palette().bg_active
             } else {
-                theme::HOVER
+                theme::palette().bg_hover
             },
         );
     }
@@ -348,14 +341,22 @@ pub(super) fn draw_tab_strip(
         frame.text_layout(
             &g.new,
             centered_glyph(l_new, g.new.bounds()),
-            theme::TEXT,
+            theme::palette().text_primary.rgb,
             1.0,
         );
     } else {
         let cx = (l_new[0] + l_new[2]) / 2.0;
         let cy = (l_new[1] + l_new[3]) / 2.0;
-        frame.line([cx - 5.0, cy], [cx + 5.0, cy], theme::TEXT);
-        frame.line([cx, cy - 5.0], [cx, cy + 5.0], theme::TEXT);
+        frame.line(
+            [cx - 5.0, cy],
+            [cx + 5.0, cy],
+            theme::palette().text_primary.rgb,
+        );
+        frame.line(
+            [cx, cy - 5.0],
+            [cx, cy + 5.0],
+            theme::palette().text_primary.rgb,
+        );
     }
 }
 pub(super) fn draw_tab_tooltip(frame: &Frame<'_>, tabs: &tabs::Controller, right: f32) {
@@ -374,12 +375,12 @@ pub(super) fn draw_tab_tooltip(frame: &Frame<'_>, tabs: &tabs::Controller, right
     }
     let x = x.min(right - width);
     let rect = [x, 46.0, x + width, 74.0];
-    frame.rounded_fill(rect, 6.0, theme::SURFACE);
-    frame.outline(rect, theme::BORDER);
+    frame.rounded_fill(rect, 6.0, theme::palette().content.rgb);
+    frame.outline(rect, theme::palette().border_subtle);
     frame.text_layout(
         text,
         [x + 8.0, 46.0, x + width - 8.0, 74.0],
-        theme::TEXT,
+        theme::palette().text_primary.rgb,
         1.0,
     );
 }

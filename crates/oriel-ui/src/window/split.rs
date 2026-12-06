@@ -510,7 +510,8 @@ impl App {
             crate::workspace::Workspace::Multi { .. }
         );
         if multi && self.split.multi_accent.is_none() {
-            self.split.multi_accent = Some(platform::colorization_accent().unwrap_or(theme::FOCUS));
+            self.split.multi_accent =
+                Some(platform::colorization_accent().unwrap_or(theme::palette().accent.rgb));
         }
         if !self.ui.has_headers()
             || !self.first_frame
@@ -562,27 +563,32 @@ impl App {
                 header: rect(h.row),
                 column: self.ui.column_rect(slot).map(dip),
                 buttons: [
-                    (rect(h.copy), 0xE8C8, enabled(h.copy), theme::TEXT),
+                    (
+                        rect(h.copy),
+                        0xE8C8,
+                        enabled(h.copy),
+                        theme::palette().text_primary.rgb,
+                    ),
                     (
                         rect(h.sort),
                         crate::command_bar::sort_field_glyph(state.model.effective_order().column),
                         enabled(h.sort),
-                        theme::TEXT,
+                        theme::palette().text_primary.rgb,
                     ),
                     (
                         rect(h.view),
                         view_glyph(state.location, state.views.mode),
                         enabled(h.view),
-                        theme::TEXT,
+                        theme::palette().text_primary.rgb,
                     ),
                     (
                         rect(h.preview),
                         preview::PREVIEW_GLYPH,
                         enabled(h.preview),
                         if enabled(h.preview) && state.preview.enabled {
-                            theme::FOCUS
+                            theme::palette().accent.rgb
                         } else {
-                            theme::TEXT_TERTIARY
+                            theme::palette().text_tertiary.rgb
                         },
                     ),
                 ],
@@ -602,7 +608,7 @@ impl SplitState {
     fn workspace_accent(&self) -> u32 {
         theme::marquee_highlight()
             .or(self.multi_accent)
-            .unwrap_or(theme::FOCUS)
+            .unwrap_or(theme::palette().accent.rgb)
     }
 
     pub(super) fn draw_multi_pane_chrome(
@@ -620,7 +626,7 @@ impl SplitState {
         let px = 1.0 / frame.dpi_scale();
         if let Some(row) = ui.rects.get(h.row) {
             let [_, _, _, bottom] = ui.dip_rect(row);
-            frame.fill([l, bottom - px, r, bottom], theme::BORDER);
+            frame.fill([l, bottom - px, r, bottom], theme::palette().border_subtle);
         }
         if let Some(glyphs) = &self.glyphs {
             let draw = |id, code, rect| {
@@ -630,7 +636,7 @@ impl SplitState {
                     } else {
                         0.4
                     };
-                    frame.text_layout(layout, rect, theme::TEXT, opacity);
+                    frame.text_layout(layout, rect, theme::palette().text_primary.rgb, opacity);
                 }
             };
             for (id, code) in [(h.grip, 0xE700), (h.close, 0xE711)] {
@@ -654,7 +660,13 @@ impl SplitState {
         if self.drop_pane == Some(state.id) && r - l > 8.0 && b - t > 8.0 {
             frame.rounded_fill_alpha([l + 4.0, t + 4.0, r - 4.0, b - 4.0], 4.0, accent, 0.05);
         }
-        let color = if active { accent } else { theme::BORDER };
+        let color = if active {
+            accent
+        } else {
+            theme::palette()
+                .border_subtle
+                .blend_over(crate::theme::palette().content.rgb)
+        };
         for edge in [
             [l, t, r, t + px],
             [l, b - px, r, b],
@@ -665,8 +677,14 @@ impl SplitState {
         }
         if ui.is_floating() {
             let grip = crate::workspace::multi::RESIZE_CORNER as f32;
-            frame.fill([(r - grip).max(l), b - px, r, b], theme::TEXT_TERTIARY);
-            frame.fill([r - px, (b - grip).max(t), r, b], theme::TEXT_TERTIARY);
+            frame.fill(
+                [(r - grip).max(l), b - px, r, b],
+                theme::palette().text_tertiary.rgb,
+            );
+            frame.fill(
+                [r - px, (b - grip).max(t), r, b],
+                theme::palette().text_tertiary.rgb,
+            );
         }
     }
 
@@ -690,11 +708,11 @@ impl SplitState {
     pub(super) fn draw_chrome(&self, frame: &Frame<'_>, chrome: &Chrome) {
         if let Some(d) = chrome.divider {
             // AccentDim: the accent at reduced opacity over the chrome colour.
-            frame.rounded_fill_alpha(d, 0.0, theme::FOCUS, 0.45);
+            frame.rounded_fill_alpha(d, 0.0, theme::palette().accent, 0.45);
         }
         for p in &chrome.panes {
             if let Some([l, _, r, b]) = p.header {
-                frame.fill([l, b - chrome.px, r, b], theme::BORDER);
+                frame.fill([l, b - chrome.px, r, b], theme::palette().border_subtle);
             }
             if let Some(glyphs) = &self.glyphs {
                 for (rect, code, enabled, color) in p.buttons {
@@ -707,13 +725,13 @@ impl SplitState {
             }
             if let (Some([l, t, r, _]), true) = (p.header, p.active) {
                 // 1-px accent bar on top of the active pane (opacity 1 / 0).
-                frame.fill([l, t, r, t + chrome.px], theme::FOCUS);
+                frame.fill([l, t, r, t + chrome.px], theme::palette().accent);
             }
             if let (Some([l, t, r, b]), true) = (p.column, p.drop) {
                 frame.rounded_fill_alpha(
                     [l + 4.0, t + 4.0, r - 4.0, b - 4.0],
                     4.0,
-                    theme::FOCUS,
+                    theme::palette().accent,
                     0.05,
                 );
             }

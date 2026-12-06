@@ -317,7 +317,7 @@ impl Details {
         let scale = self.scale();
         let header = [self.rect[0], self.rect[1], self.body[2], self.body[1]];
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
-        frame.fill(dip(header), 0xF4F6F9);
+        frame.fill(dip(header), crate::theme::palette().bg_layer2.rgb);
         frame.clip(dip(header));
         let dragging = match self.header_drag {
             Some(HeaderDrag::Press {
@@ -347,7 +347,7 @@ impl Details {
                     left + self.columns.width(*column) - CELL_PAD * scale,
                     self.body[1],
                 ]),
-                0x62626A,
+                crate::theme::palette().text_secondary.rgb,
                 opacity,
             );
         }
@@ -359,7 +359,11 @@ impl Details {
             frame.line(
                 [x, self.rect[1] / scale + 4.0],
                 [x, self.body[1] / scale - 4.0],
-                if strong { 0x8A8A92 } else { 0xDADAE0 },
+                if strong {
+                    crate::theme::palette().text_tertiary
+                } else {
+                    crate::theme::palette().border_control
+                },
             );
         }
         if let Some((_, pointer)) = dragging {
@@ -377,7 +381,7 @@ impl Details {
                 } / scale;
                 frame.fill(
                     [x - 1.0, self.rect[1] / scale, x + 1.0, self.body[1] / scale],
-                    crate::theme::FOCUS,
+                    crate::theme::palette().focus_visual,
                 );
             }
         }

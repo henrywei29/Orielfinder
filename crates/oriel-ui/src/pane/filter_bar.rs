@@ -187,13 +187,17 @@ impl Pane<'_> {
         };
         let scale = frame.dpi_scale();
         let r = r.map(|v| v / scale);
-        frame.fill(r, 0xF4F6F9);
-        frame.line([r[0], r[3] - 0.5], [r[2], r[3] - 0.5], crate::theme::BORDER);
+        frame.fill(r, crate::theme::palette().bg_layer2.rgb);
+        frame.line(
+            [r[0], r[3] - 0.5],
+            [r[2], r[3] - 0.5],
+            crate::theme::palette().border_subtle,
+        );
         if let Some((_, count)) = &self.s.filter_bar.count {
             frame.text_layout(
                 count,
                 [r[2] - COUNT_WIDTH, r[1], r[2] - 6.0, r[3]],
-                0x62626A,
+                crate::theme::palette().text_secondary.rgb,
                 1.0,
             );
         }

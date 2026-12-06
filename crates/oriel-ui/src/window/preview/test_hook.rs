@@ -122,16 +122,6 @@ impl App {
         self.win.preview_wait
     }
 
-    pub(in crate::window) fn test_preview_theme(&mut self, arg: &str) {
-        let dark = match arg {
-            "light" => false,
-            "dark" => true,
-            _ => return,
-        };
-        self.win.preview_theme_override = true;
-        self.set_preview_dark(dark);
-    }
-
     pub(in crate::window) fn test_preview_step(&mut self, step: &str) {
         let id = self.win.panes.active_id();
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));

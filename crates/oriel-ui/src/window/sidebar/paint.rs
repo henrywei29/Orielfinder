@@ -9,8 +9,6 @@ use oriel_core::catalogue::Key;
 use oriel_core::view_mode::ViewMode;
 use oriel_render::{TextLayout, TextStyle};
 
-const MUTED: u32 = 0x62626A;
-
 struct RowText {
     glyph: TextLayout,
     label: TextLayout,
@@ -22,6 +20,7 @@ struct RowText {
 // can change without rebuilding its layouts.
 #[derive(PartialEq)]
 struct PanelKey {
+    palette_generation: u64,
     size: [u32; 2],
     dpi: f32,
     width: f32,
@@ -123,7 +122,7 @@ impl Text {
                     0xE80F,
                     28.0,
                     36.0,
-                    theme::FOCUS,
+                    theme::palette().accent.rgb,
                     strings.view_name(ViewMode::Home),
                     TextStyle::Strong,
                     None,
@@ -140,7 +139,7 @@ impl Text {
                         code,
                         24.0,
                         30.0,
-                        MUTED,
+                        crate::theme::palette().text_secondary.rgb,
                         strings.sidebar_local_disks(),
                         TextStyle::Strong,
                         Some(12.0),
@@ -158,7 +157,7 @@ impl Text {
                         drive_glyph(drive.kind),
                         26.0,
                         36.0,
-                        MUTED,
+                        crate::theme::palette().text_secondary.rgb,
                         &drive_name(drive, strings),
                         TextStyle::Name,
                         None,
@@ -174,7 +173,7 @@ impl Text {
                 code,
                 24.,
                 30.,
-                MUTED,
+                crate::theme::palette().text_secondary.rgb,
                 strings.home_sections()[1],
                 TextStyle::Strong,
                 Some(12.),
@@ -189,7 +188,7 @@ impl Text {
                     bin_glyph(side.items()),
                     36.0,
                     36.0,
-                    MUTED,
+                    crate::theme::palette().text_secondary.rgb,
                     strings.view_name(ViewMode::RecycleBin),
                     TextStyle::Name,
                     None,
@@ -215,7 +214,7 @@ impl Text {
                 },
                 24.,
                 32.,
-                MUTED,
+                crate::theme::palette().text_secondary.rgb,
                 strings.color_labels(),
                 TextStyle::Strong,
                 Some(12.),
@@ -255,7 +254,7 @@ impl Text {
                         0xe8b7,
                         26.,
                         36.,
-                        oriel_shell::quick_access::favorite_color(k),
+                        crate::theme::badges::favorite(k),
                         strings.favorite_name(k, &r.folder.name),
                         TextStyle::Name,
                         None,
@@ -275,7 +274,7 @@ impl Text {
                         0xe753,
                         26.,
                         36.,
-                        theme::FOCUS,
+                        theme::palette().accent.rgb,
                         &drive.label,
                         TextStyle::Name,
                         None,
@@ -291,7 +290,7 @@ impl Text {
                 },
                 24.,
                 30.,
-                MUTED,
+                crate::theme::palette().text_secondary.rgb,
                 strings.t(Key::NetworkLocations),
                 TextStyle::Strong,
                 Some(12.),
@@ -305,7 +304,7 @@ impl Text {
                         drive_glyph(drive.kind),
                         26.,
                         36.,
-                        MUTED,
+                        crate::theme::palette().text_secondary.rgb,
                         &drive_name(drive, strings),
                         TextStyle::Name,
                         None,
@@ -476,6 +475,7 @@ impl SidebarState {
         };
         let size = [columns.main_left_px.min(g.width) as u32, g.height as u32];
         let key = PanelKey {
+            palette_generation: crate::theme::generation(),
             size,
             dpi,
             width: self.width,
@@ -508,13 +508,19 @@ impl SidebarState {
         let right = columns.main_left_px as f32 / scale;
         let height = height_px as f32 / scale;
         let px = 1.0 / scale;
-        frame.fill([0.0, 0.0, right, height], theme::SIDEBAR);
-        frame.fill([right - px, 0.0, right, height], theme::BORDER);
+        frame.fill([0.0, 0.0, right, height], theme::palette().bg_layer2.rgb);
+        frame.fill(
+            [right - px, 0.0, right, height],
+            theme::palette().border_subtle,
+        );
 
         let layout = self.layout(height);
         let line = |y: f32| {
             let y = (y * scale).round() / scale;
-            frame.fill([12.0, y, edge - 12.0, y + px], theme::BORDER);
+            frame.fill(
+                [12.0, y, edge - 12.0, y + px],
+                theme::palette().border_subtle,
+            );
         };
         frame.clip([0.0, 0.0, edge, height]);
         if let Some(y) = layout.header_line.filter(|&y| y < layout.bottom_line) {
@@ -543,15 +549,25 @@ impl SidebarState {
                         if let Some([l, t, r, b]) = layout.rect(hit) {
                             self.draw_sidebar_background(frame, hit, [l, t, r, b]);
                             if self.label_focus == Some(i) {
-                                frame.rounded_outline([l, t, r, b], 8., 1., theme::FOCUS);
+                                frame.rounded_outline(
+                                    [l, t, r, b],
+                                    8.,
+                                    1.,
+                                    theme::palette().focus_visual,
+                                );
                             }
                             let y = (t + b) * 0.5;
                             frame.rounded_fill(
                                 [l + 16., y - 5., l + 26., y + 5.],
                                 5.,
-                                COLORS[i].rgb(),
+                                crate::theme::badges::tag(COLORS[i]),
                             );
-                            frame.text_layout(label, [l + 38., t, r - 6., b], theme::TEXT, 1.);
+                            frame.text_layout(
+                                label,
+                                [l + 38., t, r - 6., b],
+                                theme::palette().text_primary.rgb,
+                                1.,
+                            );
                         }
                     }
                 }
@@ -559,7 +575,7 @@ impl SidebarState {
                     frame.text_layout(
                         &text.favorites_caption,
                         [16., r[1], r[2] - 12., r[3]],
-                        MUTED,
+                        crate::theme::palette().text_secondary.rgb,
                         1.,
                     );
                     for (i, row) in text.favorites.iter().enumerate() {
@@ -567,7 +583,10 @@ impl SidebarState {
                     }
                     if let Some(at) = self.favorites.insertion {
                         let y = r[3] + at as f32 * 26.;
-                        frame.fill([8., y - 1., self.width - 8., y + 1.], theme::FOCUS);
+                        frame.fill(
+                            [8., y - 1., self.width - 8., y + 1.],
+                            theme::palette().accent,
+                        );
                     }
                 }
                 self.draw_sidebar_row(
@@ -620,9 +639,15 @@ impl SidebarState {
                             0.35
                         };
                         if c != oriel_core::tags::FolderTagColor::None {
-                            frame.rounded_fill_alpha(dot, 6., c.rgb(), alpha);
+                            frame.rounded_fill_alpha(dot, 6., crate::theme::badges::tag(c), alpha);
                         }
-                        frame.rounded_outline_alpha(dot, 6., 1., c.rgb(), alpha);
+                        frame.rounded_outline_alpha(
+                            dot,
+                            6.,
+                            1.,
+                            crate::theme::badges::tag(c),
+                            alpha,
+                        );
                     }
                 }
                 frame.unclip();
@@ -634,7 +659,7 @@ impl SidebarState {
             ] {
                 if let Some(rect) = layout.rect(item) {
                     self.draw_sidebar_background(frame, item, rect);
-                    frame.text_layout(glyph, rect, theme::TEXT, 1.0);
+                    frame.text_layout(glyph, rect, theme::palette().text_primary.rgb, 1.0);
                 }
             }
         }
@@ -649,9 +674,9 @@ impl SidebarState {
                 rect,
                 8.0,
                 if hover && pressed {
-                    theme::PRESSED
+                    theme::palette().bg_active
                 } else {
-                    theme::HOVER
+                    theme::palette().bg_hover
                 },
             );
         }
@@ -672,6 +697,7 @@ impl SidebarState {
             return;
         };
         self.draw_sidebar_background(frame, item, rect);
+        let hc_ink = theme::palette().row_text(false, self.hover == Some(item));
         let mut l = l;
         let mut custom = None;
         if let SideHit::Favorite(i) = item {
@@ -679,7 +705,12 @@ impl SidebarState {
                 return;
             };
             if self.favorites.focus == Some(i) {
-                frame.rounded_outline(rect, 8., 1., theme::FOCUS);
+                frame.rounded_outline(
+                    rect,
+                    8.,
+                    theme::palette().focus_stroke_width,
+                    theme::palette().focus_visual,
+                );
             }
             if self.favorites.tree {
                 l += row.depth as f32 * 16.;
@@ -690,7 +721,7 @@ impl SidebarState {
                         frame.text_layout(
                             &text.chevrons[expanded],
                             [l + 6., top, l + 22., bottom],
-                            MUTED,
+                            crate::theme::palette().text_secondary.rgb,
                             1.,
                         );
                     }
@@ -720,7 +751,11 @@ impl SidebarState {
             frame.text_layout(
                 &text.glyph,
                 [x, top, l + text.inset - 12.0, bottom],
-                text.color,
+                if theme::palette().is_high_contrast {
+                    hc_ink.rgb
+                } else {
+                    text.color
+                },
                 1.0,
             );
         }
@@ -732,11 +767,15 @@ impl SidebarState {
                 .is_some_and(|d| super::super::network::needs_auth(&d.root))
             {
                 if let Some(text) = &self.text {
-                    frame.rounded_fill([x + 9., top + 12., x + 21., top + 25.], 2., theme::SIDEBAR);
+                    frame.rounded_fill(
+                        [x + 9., top + 12., x + 21., top + 25.],
+                        2.,
+                        theme::palette().bg_layer2.rgb,
+                    );
                     frame.text_layout(
                         &text.network_lock,
                         [x + 9., top + 11., x + 21., top + 25.],
-                        MUTED,
+                        crate::theme::palette().text_secondary.rgb,
                         1.,
                     );
                 }
@@ -745,18 +784,26 @@ impl SidebarState {
         if item == SideHit::Bin {
             if bin_full(self.items()) {
                 let y = (top + bottom) * 0.5 - 9.0;
-                frame.rounded_fill([x + 12.0, y, x + 17.0, y + 5.0], 2.5, theme::FOCUS);
+                frame.rounded_fill(
+                    [x + 12.0, y, x + 17.0, y + 5.0],
+                    2.5,
+                    theme::palette().accent,
+                );
             }
             if let Some(badge) = self.text.as_ref().and_then(|text| text.badge.as_ref()) {
                 let badge_w = badge.width() + 12.0;
                 let badge_h = badge.height() + 2.0;
                 let left = label_right - badge_w;
                 let y = (top + bottom - badge_h) * 0.5;
-                frame.rounded_fill([left, y, label_right, y + badge_h], 8.0, theme::HOVER);
+                frame.rounded_fill(
+                    [left, y, label_right, y + badge_h],
+                    8.0,
+                    theme::palette().bg_hover,
+                );
                 frame.text_layout(
                     badge,
                     [left + 6.0, y + 1.0, label_right - 6.0, y + badge_h - 1.0],
-                    theme::TEXT,
+                    theme::palette().text_primary.rgb,
                     1.0,
                 );
                 label_right = left - 8.0;
@@ -765,10 +812,12 @@ impl SidebarState {
         frame.text_layout(
             &text.label,
             [l + text.inset, top, label_right, bottom],
-            if item == SideHit::GroupToggle {
-                MUTED
+            if theme::palette().is_high_contrast {
+                hc_ink.rgb
+            } else if item == SideHit::GroupToggle {
+                crate::theme::palette().text_secondary.rgb
             } else {
-                theme::TEXT
+                theme::palette().text_primary.rgb
             },
             1.0,
         );
@@ -805,15 +854,15 @@ impl SidebarState {
         let x = x.clamp(0.0, (w - width).max(0.0));
         let y = y.clamp(0.0, (h - height).max(0.0));
         let rect = [x, y, x + width, y + height];
-        frame.rounded_fill(rect, 6.0, theme::SURFACE);
-        frame.rounded_outline_alpha(rect, 6.0, 1.0, theme::BORDER, 1.0);
+        frame.rounded_fill(rect, 6.0, theme::palette().content.rgb);
+        frame.rounded_outline_alpha(rect, 6.0, 1.0, theme::palette().border_subtle, 1.0);
         frame.clip(rect);
         for (i, line) in tooltip.lines.iter().enumerate() {
             let top = y + 4.0 + i as f32 * 18.0;
             frame.text_layout(
                 line,
                 [x + 8.0, top, x + width - 8.0, top + 18.0],
-                theme::TEXT,
+                theme::palette().text_primary.rgb,
                 1.0,
             );
         }

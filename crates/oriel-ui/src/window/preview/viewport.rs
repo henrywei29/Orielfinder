@@ -2,7 +2,6 @@ use super::{
     payload::{Document, Payload},
     Frame, State, TextEngine,
 };
-use crate::theme;
 use oriel_preview::{
     highlight::Kind,
     panel::{overflow, text_scale, Axis, Scroll},
@@ -153,34 +152,26 @@ impl Viewport {
         if clip[0] >= clip[2] || clip[1] >= clip[3] {
             return;
         }
-        let (surface, ink, selection, palette) = if dark {
-            (
-                0x252A32,
-                0xE7ECF3,
-                0x394D68,
-                [0x9EC5FF, 0xE8BD9E, 0xA7C8AB, 0xDBBBEF, 0x97D9E8, 0xE3C88D],
-            )
-        } else {
-            (
-                theme::ZEBRA,
-                theme::TEXT,
-                theme::SELECTION,
-                [
-                    theme::FOCUS,
-                    0x9B3925,
-                    0x47654B,
-                    0x774299,
-                    0x246279,
-                    0x725116,
-                ],
-            )
-        };
+        let (surface, ink, _) = crate::theme::viewer::surface(dark);
+        let selection = crate::theme::viewer::selection(dark);
+        let palette = crate::theme::viewer::code(dark);
+        let p = crate::theme::palette();
+        let palette = [
+            palette[0],
+            palette[1],
+            palette[2],
+            palette[3],
+            palette[4],
+            palette[5],
+            p.selected_text.rgb,
+        ];
         let spans = match payload {
             Payload::Text(text) => text.spans.as_slice(),
             _ => &[],
         };
-        let effects = (!spans.is_empty()).then(|| frame.text_effects(palette));
         let selected = text_focused.then(|| viewport.selected()).flatten();
+        let effects = (!spans.is_empty() || (p.is_high_contrast && selected.is_some()))
+            .then(|| frame.text_effects(palette));
         frame.rounded_fill(rect, 8.0, surface);
         frame.clip(clip);
         for row in &viewport.rows {
@@ -218,7 +209,18 @@ impl Viewport {
                                 ..(span.range.end.min(range.end) - range.start),
                             index,
                         ))
-                    });
+                    })
+                    .chain(
+                        selected
+                            .as_ref()
+                            .filter(|_| p.is_high_contrast)
+                            .and_then(|s| {
+                                let start = s.start.max(range.start);
+                                let end = s.end.min(range.end);
+                                (end > start)
+                                    .then_some(((start - range.start)..(end - range.start), 6))
+                            }),
+                    );
                 frame.text_layout_with_effects(layout, [x, y], ink, effects, ranges);
             } else if matches!(payload, Payload::Archive(_))
                 && (viewport.horizontal != 0.0 || layout.width() > viewport.size[0])

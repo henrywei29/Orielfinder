@@ -389,6 +389,7 @@ fn run_window(
     mut spec: Spec,
 ) -> Result<()> {
     language::initialize(&settings);
+    let appearance = appearance::initialize(&settings, &diag);
     #[cfg(not(feature = "release"))]
     diagnostics::record_buffered(&diag, "window_class_start", &[]);
     register_class()?;
@@ -452,6 +453,7 @@ fn run_window(
         "window_created",
         &[("hwnd", &(hwnd.0 as isize).to_string())],
     );
+    appearance::apply_window_dwm(hwnd, &appearance.palette);
     let mut cloaked = false;
     if !spec.primary || startup {
         // Composed but invisible until its first frame (no flash; 01 §防闪烁).
@@ -593,6 +595,9 @@ fn run_window(
             settings_live: settings::LiveApply::default(),
             language: Arc::new(language::Snapshot::new(0)),
             lang_painted_generation: 0,
+            appearance,
+            theme_painted_generation: 0,
+            window_active: true,
             first_frame: false,
             first_frame_at: None,
             gpu_waiting: false,
@@ -679,7 +684,7 @@ fn run_window(
         {
             app.with_pane(|p, ctx| p.apply_test_hook(ctx));
         }
-        crate::theme::set_high_contrast(platform::high_contrast_highlight());
+
         APP.with(|cell| {
             if let Ok(mut state) = cell.try_borrow_mut() {
                 *state = Some(Box::new(app));

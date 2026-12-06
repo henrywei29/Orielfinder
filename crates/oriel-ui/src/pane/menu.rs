@@ -416,21 +416,25 @@ impl ViewMenu {
         frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
             rect: self.rect,
             radius: 8.0,
-            color: theme::SURFACE,
+            color: theme::palette().content.into(),
         }]));
-        frame.outline(self.rect, theme::BORDER);
+        frame.outline(self.rect, theme::palette().border_subtle);
         for (i, (row, r)) in self.rows.iter().enumerate() {
             match row {
                 Row::Separator => {
                     let y = (r[1] + r[3]) * 0.5;
-                    frame.line([r[0] + 4.0, y], [r[2] - 4.0, y], theme::BORDER);
+                    frame.line(
+                        [r[0] + 4.0, y],
+                        [r[2] - 4.0, y],
+                        theme::palette().border_subtle,
+                    );
                     continue;
                 }
                 Row::Action(_) if self.hover == Some(i) => {
                     frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
                         rect: *r,
                         radius: 4.0,
-                        color: theme::HOVER,
+                        color: theme::palette().bg_hover.into(),
                     }]));
                 }
                 _ => {}
@@ -440,7 +444,7 @@ impl ViewMenu {
                     frame.text_layout(
                         check,
                         [r[0] + 6.0, r[1], r[0] + 26.0, r[3]],
-                        theme::TEXT,
+                        theme::palette().text_primary.rgb,
                         1.0,
                     );
                 }
@@ -449,11 +453,11 @@ impl ViewMenu {
             let left = if title { r[0] + 8.0 } else { r[0] + 30.0 };
             if let Some(label) = texts.labels.get(i).and_then(Option::as_ref) {
                 let color = if title {
-                    0x62626A
+                    crate::theme::palette().text_secondary.rgb
                 } else if !self.enabled(i) {
-                    0xA4A4AA
+                    crate::theme::palette().text_disabled.rgb
                 } else {
-                    theme::TEXT
+                    theme::palette().text_primary.rgb
                 };
                 frame.text_layout(label, [left, r[1], r[2] - 84.0, r[3]], color, 1.0);
             }
@@ -461,7 +465,7 @@ impl ViewMenu {
                 frame.text_layout(
                     shortcut,
                     [r[2] - 88.0, r[1], r[2] - 8.0, r[3]],
-                    0x62626A,
+                    crate::theme::palette().text_secondary.rgb,
                     1.0,
                 );
             }

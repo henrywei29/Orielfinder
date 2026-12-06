@@ -335,7 +335,7 @@ impl PlayerView {
         let started = Instant::now();
         let s = self.scale;
         let max_height = self.options.max_height * s;
-        frame.rounded_fill(rect, 8.0, 0x18181a);
+        frame.rounded_fill(rect, 8.0, crate::theme::viewer::MEDIA_BACKGROUND);
         frame.clip(rect);
         let drawn = self
             .bitmap
@@ -365,7 +365,7 @@ impl PlayerView {
                     frame.text_layout(
                         glyph,
                         [center[0], y, center[2], y + 32.0 * s],
-                        0xbababc,
+                        crate::theme::viewer::MEDIA_MUTED,
                         1.0,
                     );
                 }
@@ -382,7 +382,7 @@ impl PlayerView {
                 frame.rounded_fill_alpha(
                     [l, b - (40.0 * s).max(26.0), r, b],
                     8.0 * s,
-                    0x111111,
+                    crate::theme::viewer::REDACT,
                     0.88,
                 );
                 let glyph = if self.current.phase == Phase::Playing {
@@ -395,15 +395,27 @@ impl PlayerView {
                 if right > left {
                     let y = (top + bottom) / 2.0;
                     let half = 2.0 * s;
-                    frame.rounded_fill([left, y - half, right, y + half], half, 0x77777a);
+                    frame.rounded_fill(
+                        [left, y - half, right, y + half],
+                        half,
+                        crate::theme::viewer::MEDIA_TRACK,
+                    );
                     let x = left
                         + (right - left)
                             * media::progress(self.current.position, self.current.duration) as f32;
                     if x > left {
-                        frame.rounded_fill([left, y - half, x, y + half], half, 0xf5f5f5);
+                        frame.rounded_fill(
+                            [left, y - half, x, y + half],
+                            half,
+                            crate::theme::viewer::MEDIA_FILL,
+                        );
                     }
                     if self.options.seekable {
-                        frame.rounded_fill([x - 4.0, y - 4.0, x + 4.0, y + 4.0], 4.0, 0xf5f5f5);
+                        frame.rounded_fill(
+                            [x - 4.0, y - 4.0, x + 4.0, y + 4.0],
+                            4.0,
+                            crate::theme::viewer::MEDIA_FILL,
+                        );
                     }
                 }
                 if let Some((_, time)) = &self.label {
@@ -412,7 +424,7 @@ impl PlayerView {
                     frame.text_layout(
                         time,
                         [r - 68.0 * s, y, r - 3.0 * s, y + 28.0 * s],
-                        0xffffff,
+                        crate::theme::viewer::WHITE,
                         1.0,
                     );
                 }
@@ -429,13 +441,13 @@ impl PlayerView {
             frame.rounded_fill_alpha(
                 [rect[0] + 4.0, y, rect[2] - 4.0, y + 30.0 * s],
                 5.0,
-                0x111111,
+                crate::theme::viewer::REDACT,
                 0.9,
             );
             frame.text_layout(
                 layout,
                 [rect[0] + 8.0, y, rect[2] - 8.0, y + 30.0 * s],
-                0xffffff,
+                crate::theme::viewer::WHITE,
                 1.0,
             );
         }
@@ -495,7 +507,7 @@ fn shape(
 
 fn button(frame: &Frame<'_>, rect: [f32; 4], glyph: &TextLayout, scale: f32) {
     let [l, t, r, b] = rect;
-    frame.rounded_fill_alpha(rect, (r - l) / 2.0, 0x222226, 0.88);
+    frame.rounded_fill_alpha(rect, (r - l) / 2.0, crate::theme::viewer::MEDIA_OSD, 0.88);
     let (x, y) = ((l + r) / 2.0, (t + b) / 2.0);
     frame.text_layout(
         glyph,
@@ -505,7 +517,7 @@ fn button(frame: &Frame<'_>, rect: [f32; 4], glyph: &TextLayout, scale: f32) {
             x + 12.0 * scale,
             y + 12.0 * scale,
         ],
-        0xffffff,
+        crate::theme::viewer::WHITE,
         1.0,
     );
 }

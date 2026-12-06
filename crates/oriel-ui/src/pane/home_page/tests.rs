@@ -289,6 +289,9 @@ fn prepared_texts_are_reused_during_hover_and_scroll_and_sections_include_cloud(
         text
     );
     assert!(!card_colors(Some(1), false).shadow);
-    assert_eq!(card_colors(Some(1), false).border, theme::TEXT);
-    assert_eq!(card_colors(None, true).focus, theme::FOCUS);
+    assert_eq!(
+        card_colors(Some(1), false).border,
+        theme::palette().text_primary.rgb
+    );
+    assert_eq!(card_colors(None, true).focus, theme::palette().accent.rgb);
 }

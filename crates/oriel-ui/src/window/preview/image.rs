@@ -71,11 +71,7 @@ pub(super) struct FontBlock {
 }
 
 fn surface(dark: bool) -> (u32, u32, u32) {
-    if dark {
-        (0x252A32, 0xE7ECF3, 0xAEB6C2)
-    } else {
-        (theme::ZEBRA, theme::TEXT, theme::TEXT_TERTIARY)
-    }
+    crate::theme::viewer::surface(dark)
 }
 
 fn inside([left, top, right, bottom]: [f32; 4], [x, y]: [f32; 2]) -> bool {
@@ -386,7 +382,7 @@ impl State {
                 frame.rounded_fill(
                     *button,
                     4.0 * s,
-                    if self.dark { 0x343B46 } else { theme::BUTTON },
+                    crate::theme::viewer::image_button(self.dark),
                 );
                 if let Some(layout) = layout {
                     frame.text_layout(layout, *button, ink, 1.0);
@@ -567,7 +563,10 @@ impl State {
         let px = 1.0 / frame.dpi_scale();
         for y in block.separators {
             let y = rect[1] + y + 4.0 * block.scale;
-            frame.fill([rect[0] + 12.0, y, rect[2] - 12.0, y + px], theme::BORDER);
+            frame.fill(
+                [rect[0] + 12.0, y, rect[2] - 12.0, y + px],
+                theme::palette().border_subtle,
+            );
         }
         let scrolling = self.font_max() > 0.0;
         if scrolling {

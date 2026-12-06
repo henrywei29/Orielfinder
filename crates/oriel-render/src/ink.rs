@@ -10,7 +10,6 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
 
-pub const REDACT: u32 = 0x111111;
 const FONT: PCWSTR = w!("Microsoft YaHei");
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,10 +40,10 @@ pub enum InkMark {
         color: u32,
         alpha: f32,
     },
-    Redact(InkShape),
+    Redact(InkShape, u32),
     /// Pixelated in `burn`; on screen the black fill stands in until a burned
     /// composite exists (legacy fallback).
-    Mosaic(InkShape),
+    Mosaic(InkShape, u32),
 }
 
 /// Device resources of one mark list on one device context (geometries and layouts),
@@ -214,11 +213,11 @@ fn draw_marks(
                         );
                     }
                 }
-                InkMark::Redact(shape) | InkMark::Mosaic(shape) => {
-                    if matches!(mark, InkMark::Mosaic(_)) && !placeholder_mosaic {
+                InkMark::Redact(shape, color) | InkMark::Mosaic(shape, color) => {
+                    if matches!(mark, InkMark::Mosaic(..)) && !placeholder_mosaic {
                         continue;
                     }
-                    brush.SetColor(&rgb(REDACT));
+                    brush.SetColor(&rgb(*color));
                     match shape {
                         InkShape::Rect(r) => target.FillRectangle(&rect(*r), brush),
                         InkShape::Brush { points, radius } => {
@@ -720,13 +719,13 @@ fn burn_with_block(pixels: &mut [u8], size: [u32; 2], marks: &[InkMark], block: 
         while start < marks.len() {
             let end = marks[start..]
                 .iter()
-                .position(|m| matches!(m, InkMark::Mosaic(_)))
+                .position(|m| matches!(m, InkMark::Mosaic(..)))
                 .map_or(marks.len(), |offset| start + offset);
             if end > start {
                 target.BeginDraw();
                 target.SetTransform(&transform);
                 for mark in &marks[start..end] {
-                    let aliased = matches!(mark, InkMark::Redact(_));
+                    let aliased = matches!(mark, InkMark::Redact(..));
                     target.SetAntialiasMode(if aliased {
                         D2D1_ANTIALIAS_MODE_ALIASED
                     } else {
@@ -744,7 +743,7 @@ fn burn_with_block(pixels: &mut [u8], size: [u32; 2], marks: &[InkMark], block: 
                 }
                 target.EndDraw(None, None)?;
             }
-            if let Some(InkMark::Mosaic(shape)) = marks.get(end) {
+            if let Some(InkMark::Mosaic(shape, _)) = marks.get(end) {
                 let mask = shape_mask(&wic, &factory, size, shape, scale)?;
                 if let Some((mask, bounds)) = mask {
                     let lock = bitmap.Lock(
@@ -848,7 +847,15 @@ unsafe fn shape_mask(
             minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
         };
         let target = factory.CreateWicBitmapRenderTarget(&bitmap, &props)?;
-        let brush = target.CreateSolidColorBrush(&rgb(0xFFFFFF), None)?;
+        let brush = target.CreateSolidColorBrush(
+            &D2D1_COLOR_F {
+                r: 1.,
+                g: 1.,
+                b: 1.,
+                a: 1.,
+            },
+            None,
+        )?;
         target.BeginDraw();
         target.Clear(Some(&D2D1_COLOR_F::default()));
         target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
@@ -864,7 +871,7 @@ unsafe fn shape_mask(
         draw_marks(
             &target,
             &brush,
-            &[InkMark::Redact(shape.clone())],
+            &[InkMark::Redact(shape.clone(), u32::MAX)],
             0,
             &mut cache,
             false,
@@ -1091,7 +1098,10 @@ mod tests {
         for pixel in pixels.as_chunks_mut::<4>().0.iter_mut().step_by(2) {
             pixel[..3].fill(0);
         }
-        let marks = [InkMark::Mosaic(InkShape::Rect([0.05, 0.15, 0.25, 0.35]))];
+        let marks = [InkMark::Mosaic(
+            InkShape::Rect([0.05, 0.15, 0.25, 0.35]),
+            0x111111,
+        )];
         burn(&mut pixels, [10, 10], &marks).unwrap();
         for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 10, i / 10);
@@ -1117,8 +1127,8 @@ mod tests {
         let stride = size[0] * 4 + 8;
         let source = vec![255; (stride * size[1]) as usize];
         let marks = [
-            InkMark::Mosaic(InkShape::Rect([0.0, 0.0, 0.25, 0.25])),
-            InkMark::Redact(InkShape::Rect([0.5, 0.1, 0.75, 0.4])),
+            InkMark::Mosaic(InkShape::Rect([0.0, 0.0, 0.25, 0.25]), 0x111111),
+            InkMark::Redact(InkShape::Rect([0.5, 0.1, 0.75, 0.4]), 0x111111),
         ];
         let (pixels, [w, h]) = burn_preview(&source, size, stride, &marks).unwrap();
         assert_eq!([w, h], [1600, 800]);
@@ -1172,8 +1182,8 @@ mod tests {
             }
         }
         let marks = [
-            InkMark::Mosaic(InkShape::Rect([0.0, 0.0, 0.5, 0.5])),
-            InkMark::Redact(InkShape::Rect([0.6, 0.1, 0.8, 0.3])),
+            InkMark::Mosaic(InkShape::Rect([0.0, 0.0, 0.5, 0.5]), 0x111111),
+            InkMark::Redact(InkShape::Rect([0.6, 0.1, 0.8, 0.3]), 0x111111),
             InkMark::Line {
                 points: vec![[0.6, 0.4], [0.9, 0.4]],
                 width: 0.04,

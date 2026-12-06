@@ -437,7 +437,7 @@ impl AddressBar {
                         r.right as f32 / scale,
                         r.bottom as f32 / scale,
                     ],
-                    theme::TEXT,
+                    theme::palette().text_primary.rgb,
                     if enabled { 1.0 } else { 0.4 },
                 );
             }
@@ -448,7 +448,12 @@ impl AddressBar {
         if let Some((_, title)) = &self.search_title {
             let [l, t, r, b] = self.rect;
             frame.clip(self.rect);
-            frame.text_layout(title, [l + 6.0, t, r, b], theme::TEXT, 1.0);
+            frame.text_layout(
+                title,
+                [l + 6.0, t, r, b],
+                theme::palette().text_primary.rgb,
+                1.0,
+            );
             frame.unclip();
             return;
         }
@@ -456,7 +461,12 @@ impl AddressBar {
             if let Some(layout) = &self.path_text {
                 let [l, t, r, b] = self.rect;
                 frame.clip(self.rect);
-                frame.text_layout(layout, [l + 4.0, t, r, b], theme::TEXT, 1.0);
+                frame.text_layout(
+                    layout,
+                    [l + 4.0, t, r, b],
+                    theme::palette().text_primary.rgb,
+                    1.0,
+                );
                 frame.unclip();
             }
             return;
@@ -468,9 +478,9 @@ impl AddressBar {
                     rect: p.rect,
                     radius: 6.0,
                     color: if self.pressed == Some(i) {
-                        theme::PRESSED
+                        theme::palette().bg_active.into()
                     } else {
-                        theme::HOVER
+                        theme::palette().bg_hover.into()
                     },
                 }]));
             }
@@ -478,7 +488,7 @@ impl AddressBar {
                 frame.text_layout(
                     icon,
                     [p.rect[0] + 4., p.rect[1], p.rect[0] + 32., p.rect[3]],
-                    theme::FOCUS,
+                    theme::palette().accent.rgb,
                     1.,
                 );
             }
@@ -490,7 +500,7 @@ impl AddressBar {
                     p.rect[2],
                     p.rect[3],
                 ],
-                theme::TEXT,
+                theme::palette().text_primary.rgb,
                 1.0,
             );
             if i + 1 < self.pieces.len() || self.location != Location::Folder {
@@ -503,7 +513,7 @@ impl AddressBar {
                             p.rect[2] + breadcrumb::SEPARATOR,
                             p.rect[3],
                         ],
-                        theme::TEXT,
+                        theme::palette().text_primary.rgb,
                         0.7,
                     );
                 }
@@ -530,10 +540,15 @@ impl AddressBar {
         if r[3] <= y {
             return;
         }
-        frame.rounded_fill(r, 4.0, theme::SURFACE);
-        frame.rounded_outline(r, 4.0, 1.0, theme::BORDER);
+        frame.rounded_fill(r, 4.0, theme::palette().content.rgb);
+        frame.rounded_outline(r, 4.0, 1.0, theme::palette().border_subtle);
         frame.clip(r);
-        frame.text_layout(text, [x + 8.0, y + 6.0, r[2] - 8.0, r[3]], theme::TEXT, 1.0);
+        frame.text_layout(
+            text,
+            [x + 8.0, y + 6.0, r[2] - 8.0, r[3]],
+            theme::palette().text_primary.rgb,
+            1.0,
+        );
         frame.unclip();
     }
     pub fn draw_tooltip(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
@@ -552,11 +567,16 @@ impl AddressBar {
         frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
             rect,
             radius: 6.0,
-            color: theme::SURFACE,
+            color: theme::palette().content.into(),
         }]));
-        frame.outline(rect, theme::BORDER);
+        frame.outline(rect, theme::palette().border_subtle);
         frame.clip(rect);
-        frame.text_layout(layout, [x + 8.0, y, x + w, y + 28.0], theme::TEXT, 1.0);
+        frame.text_layout(
+            layout,
+            [x + 8.0, y, x + w, y + 28.0],
+            theme::palette().text_primary.rgb,
+            1.0,
+        );
         frame.unclip();
     }
 }

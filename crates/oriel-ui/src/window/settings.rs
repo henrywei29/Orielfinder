@@ -22,6 +22,7 @@ impl LiveApply {
     fn handlers(&mut self, keys: &[String]) -> Vec<Handler> {
         if self.entries.is_empty() {
             self.register("Language", language);
+            self.register("Theme", theme);
             self.register("Sidebar*", sidebar);
             for key in [
                 "ShowFavoritesTree",
@@ -62,6 +63,9 @@ impl LiveApply {
         }
         handlers
     }
+}
+fn theme(app: &mut App, _: &[String]) {
+    appearance::refresh(app.settings.get_string("Theme").as_deref(), false);
 }
 fn language(app: &mut App, _: &[String]) {
     app.apply_language();

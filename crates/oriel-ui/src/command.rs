@@ -24,6 +24,7 @@ pub enum SettingAction {
     Toggle(&'static str, bool),
     Density(&'static str),
     Language(&'static str),
+    Theme(&'static str),
 }
 
 impl SettingAction {
@@ -36,6 +37,10 @@ impl SettingAction {
             }
             Self::Density(value) => {
                 settings.set_string(oriel_core::view_mode::KEY_DENSITY, value);
+                None
+            }
+            Self::Theme(value) => {
+                settings.set_string("Theme", value);
                 None
             }
             Self::Language(value) => {

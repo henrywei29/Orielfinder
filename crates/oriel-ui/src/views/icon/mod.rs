@@ -448,6 +448,7 @@ impl View for Icon {
         self.layouts_created
     }
     fn draw(&self, m: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+        let palette = crate::theme::palette();
         let s = self.scale();
         let dip = |r: [f32; 4]| r.map(|v| v / s);
         let (icon, text) = self.template();
@@ -457,7 +458,7 @@ impl View for Icon {
         } else {
             crate::views::image::Fit::Fit
         };
-        frame.fill(dip(self.rect), 0xFFFFFF);
+        frame.fill(dip(self.rect), palette.content.rgb);
         frame.clip(dip(self.body));
         if m.panel.page(m.indices.len()) == Page::Rows {
             for p in self.visible_range(m) {
@@ -466,13 +467,14 @@ impl View for Icon {
                     continue;
                 };
                 let r = dip(self.item_rect(p));
-                let bg = selection::row_background(
-                    0xFFFFFF,
+                let bg = selection::row_background_with(
+                    &palette,
+                    palette.content.rgb,
                     self.hover == Some(p),
                     m.selection.selected.contains(&id),
                     active,
                 );
-                if bg != crate::theme::SURFACE {
+                if bg != palette.content.rgb {
                     frame.rounded_fill(r, 4.0, bg);
                 }
                 let translate = |a: [f32; 4]| [r[0] + a[0], r[1] + a[1], r[0] + a[2], r[1] + a[3]];
@@ -502,12 +504,22 @@ impl View for Icon {
                     };
                     text[1] += inset;
                     text[3] -= inset;
-                    frame.text_layout(&c.name, text, 0x242428, m.opacity_of(id, e));
+                    frame.text_layout(
+                        &c.name,
+                        text,
+                        selection::row_text_with(
+                            &palette,
+                            m.selection.selected.contains(&id),
+                            self.hover == Some(p),
+                        ),
+                        m.opacity_of(id, e),
+                    );
                 }
                 if focus && m.selection.focus == Some(id) {
-                    frame.outline(
+                    selection::draw_focus_with(
+                        &palette,
+                        frame,
                         [r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0],
-                        selection::focus_color(bg),
                     );
                 }
             }
@@ -518,11 +530,11 @@ impl View for Icon {
             .bar
             .filter(|_| m.panel.page(m.indices.len()) == Page::Rows)
         {
-            frame.fill(dip(bar.track), 0xF4F6F9);
-            frame.fill(dip(bar.thumb), 0xA4A4AA);
+            frame.fill(dip(bar.track), palette.bg_layer2.rgb);
+            frame.fill(dip(bar.thumb), palette.scrollbar_thumb.rgb);
         }
         if focus && m.selection.focus.is_none() {
-            frame.outline(dip(self.body), 0x1769D2);
+            frame.outline(dip(self.body), palette.accent.rgb);
         }
     }
 }

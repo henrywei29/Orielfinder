@@ -68,7 +68,7 @@ pub(crate) fn draw_badge(
         return;
     };
     let r = [icon[2] - 10., icon[3] - 10., icon[2] + 4., icon[3] + 4.];
-    frame.rounded_fill_alpha(r, 7., state.color(), opacity);
+    frame.rounded_fill_alpha(r, 7., crate::theme::badges::git(state), opacity);
     let i = match state {
         fs::State::Modified => 0,
         fs::State::Added => 1,
@@ -79,7 +79,16 @@ pub(crate) fn draw_badge(
     };
     GLYPHS.with_borrow(|g| {
         if let Some(layout) = g.get(i) {
-            frame.text_layout(layout, r, 0xffffff, opacity);
+            frame.text_layout(
+                layout,
+                r,
+                if crate::theme::palette().is_high_contrast {
+                    crate::theme::palette().selected_text.rgb
+                } else {
+                    crate::theme::badges::WHITE
+                },
+                opacity,
+            );
         }
     });
 }
@@ -789,12 +798,16 @@ impl PaneBar {
             return;
         };
         let r = self.rect;
-        frame.fill(r, crate::theme::SURFACE);
-        frame.line([r[0], r[1] + 0.5], [r[2], r[1] + 0.5], crate::theme::BORDER);
+        frame.fill(r, crate::theme::palette().content.rgb);
+        frame.line(
+            [r[0], r[1] + 0.5],
+            [r[2], r[1] + 0.5],
+            crate::theme::palette().border_subtle,
+        );
         frame.text_layout(
             text,
             [r[0] + 10., r[1], r[2] - 8., r[3]],
-            crate::theme::TEXT,
+            crate::theme::palette().text_primary.rgb,
             1.,
         );
     }
@@ -803,15 +816,15 @@ impl PaneBar {
             return;
         }
         let r = self.flyout_rect;
-        frame.rounded_fill(r, 6., crate::theme::SURFACE);
-        frame.rounded_outline(r, 6., 1., crate::theme::BORDER);
+        frame.rounded_fill(r, 6., crate::theme::palette().content.rgb);
+        frame.rounded_outline(r, 6., 1., crate::theme::palette().border_subtle);
         frame.clip([r[0] + 8., r[1] + 6., r[2] - 8., r[3] - 6.]);
         let mut y = r[1] + 8. - self.scroll;
         for line in &self.flyout {
             frame.text_layout(
                 line,
                 [r[0] + 12., y, r[2] - 12., y + 22.],
-                crate::theme::TEXT,
+                crate::theme::palette().text_primary.rgb,
                 1.,
             );
             y += 22.;

@@ -18,11 +18,11 @@ const CHANGE: usize = 2;
 const BLUR: usize = 3;
 fn label_color(enabled: bool, query: &str) -> u32 {
     if !enabled {
-        0x96959A
+        crate::theme::palette().text_disabled.rgb
     } else if query.is_empty() {
-        0x62626A
+        crate::theme::palette().text_secondary.rgb
     } else {
-        theme::TEXT
+        theme::palette().text_primary.rgb
     }
 }
 #[derive(Default)]
@@ -323,8 +323,24 @@ impl State {
         self.show_tooltip = std::mem::take(&mut self.tooltip_pending) && self.hover;
     }
     pub fn draw(&self, frame: &Frame<'_>) {
-        frame.fill(self.rect, if self.enabled { 0xFFFFFF } else { 0xF1F0ED });
-        frame.outline(self.rect, 0xC8C7C3);
+        frame.fill(
+            self.rect,
+            if self.enabled {
+                crate::theme::palette().content.rgb
+            } else {
+                crate::theme::palette().bg_layer3.rgb
+            },
+        );
+        frame.outline(self.rect, crate::theme::palette().border_control);
+        if self.focused {
+            let p = crate::theme::palette();
+            frame.outline_alpha(
+                self.rect,
+                p.textbox_focus_border.rgb,
+                p.focus_stroke_width,
+                p.textbox_focus_border.alpha_f32(),
+            );
+        }
         if !self.focused {
             if let Some(label) = &self.label {
                 let [x, y, _, _] = self.rect;
@@ -559,18 +575,6 @@ fn edit_line(hwnd: HWND, parent: HWND, outer: [f32; 4], scale: f32) -> Option<[f
                 b.y as f32 / scale - outer[1],
             ]
         })
-    }
-}
-
-pub(super) fn edit_brush(wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-    // SAFETY: WM_CTLCOLOREDIT supplies a live child and paint DC. The window
-    // brush is owned by the system. COLORREF stores RGB in reverse byte order.
-    unsafe {
-        if GetDlgCtrlID(HWND(lp.0 as _)) != EDIT_ID as i32 {
-            return None;
-        }
-        SetTextColor(HDC(wp.0 as _), COLORREF(theme::TEXT.swap_bytes() >> 8));
-        Some(LRESULT(GetSysColorBrush(COLOR_WINDOW).0 as isize))
     }
 }
 
@@ -935,10 +939,22 @@ mod tests {
     use super::*;
     #[test]
     fn unfocused_label_color_distinguishes_query_placeholder_and_disabled() {
-        assert_eq!(label_color(true, ""), 0x62626A);
-        assert_eq!(label_color(true, "report"), crate::theme::TEXT);
-        assert_eq!(label_color(false, ""), 0x96959A);
-        assert_eq!(label_color(false, "report"), 0x96959A);
+        assert_eq!(
+            label_color(true, ""),
+            crate::theme::palette().text_secondary.rgb
+        );
+        assert_eq!(
+            label_color(true, "report"),
+            crate::theme::palette().text_primary.rgb
+        );
+        assert_eq!(
+            label_color(false, ""),
+            crate::theme::palette().text_disabled.rgb
+        );
+        assert_eq!(
+            label_color(false, "report"),
+            crate::theme::palette().text_disabled.rgb
+        );
     }
     #[test]
     fn outside_click_releases_pending_focus_and_dismissed_tooltip_ignores_queued_timer() {

@@ -452,7 +452,7 @@ pub fn trigger(kind: &str) {
         use windows::Win32::System::Memory::*;
         let ptr = VirtualAlloc(None, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS) as *mut u8;
         if ptr.is_null() {
-            RaiseException(0xc0000005, 0, None);
+            RaiseException(0xc0000005, 0, None); // non-colour: STATUS_ACCESS_VIOLATION used by the Dev crash hook
         } else {
             std::ptr::write_volatile(ptr, 1);
         }
@@ -805,7 +805,7 @@ mod tests {
             .map(|index| directory + index * 12)
             .find(|&entry| u32_at(entry) == 6)
             .expect("missing exception stream");
-        assert_eq!(u32_at(u32_at(exception + 8) as usize + 8), 0xc0000005);
+        assert_eq!(u32_at(u32_at(exception + 8) as usize + 8), 0xc0000005); // non-colour: STATUS_ACCESS_VIOLATION used by the Dev crash hook
         let logs = fs::read_dir(paths.logs())
             .unwrap()
             .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())

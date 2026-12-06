@@ -255,20 +255,22 @@ impl CommandBarState {
         // 02 §7.1: bottom border only for a single pane (split: the pane headers
         // draw their own).
         if !self.state.split {
-            frame.fill([l, b - px, r, b], theme::BORDER);
+            frame.fill([l, b - px, r, b], theme::palette().border_subtle);
         }
         if let Some(pill) = bar.pill {
             let color = if first_frame {
-                theme::BUTTON
+                theme::palette().bg_layer3.rgb
             } else {
-                theme::HOVER
+                theme::palette()
+                    .bg_hover
+                    .blend_over(crate::theme::palette().content.rgb)
             };
             frame.rounded_fill(pill, GROUP_RADIUS, color);
         }
         if first_frame {
             for [x, t, _, b] in bar.separators.into_iter().flatten() {
                 let x = (x * scale).round() / scale;
-                frame.fill([x, t, x + px, b], theme::BORDER);
+                frame.fill([x, t, x + px, b], theme::palette().border_subtle);
             }
             if let Some(glyphs) = &self.glyphs {
                 for hit in BarHit::ALL {
@@ -296,11 +298,11 @@ impl CommandBarState {
             || (hit == BarHit::Preview && self.state.preview_on);
         let enabled = self.state.enabled(hit);
         let bg = if active && hit != BarHit::Split {
-            Some(theme::SELECTION)
+            Some(theme::palette().bg_selected)
         } else if enabled && self.press == Some(hit) && self.hover == Some(hit) {
-            Some(theme::PRESSED)
+            Some(theme::palette().toolbar_pressed)
         } else if enabled && self.hover == Some(hit) {
-            Some(theme::HOVER)
+            Some(theme::palette().toolbar_hover)
         } else {
             None
         };
@@ -308,13 +310,13 @@ impl CommandBarState {
             frame.rounded_fill(rect, BTN_RADIUS, color);
         }
         let color = if active {
-            theme::FOCUS
+            theme::palette().accent.rgb
         } else if hit == BarHit::Preview {
-            theme::TEXT_TERTIARY
+            theme::palette().text_tertiary.rgb
         } else if hit == BarHit::BinEmpty {
-            0xC42B1C
+            crate::theme::palette().danger_caption_close.rgb
         } else {
-            theme::TEXT
+            theme::palette().text_primary.rgb
         };
         let opacity = if enabled { 1.0 } else { 0.4 };
         if matches!(hit, BarHit::AddPane | BarHit::Arrangement) {

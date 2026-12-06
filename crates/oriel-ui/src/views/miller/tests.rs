@@ -137,6 +137,7 @@ fn preserved_suffix_uses_the_clicked_ancestor_selection() {
 
 #[test]
 fn expanded_folder_is_gray_when_its_sibling_file_is_selected() {
+    let palette = crate::theme::palette();
     let mut model = FolderModel::new(&crate::strings::EN);
     model.set_listing(listing(&[("folder", 0x10), ("file.txt", 0)]));
     let mut column = Column::new(PathBuf::from(r"C:\"), 1);
@@ -145,24 +146,33 @@ fn expanded_folder_is_gray_when_its_sibling_file_is_selected() {
 
     model.selection.click(&model.indices, 0, false, false);
     assert_eq!(
-        column.row_highlight(&model, 0, 0xFFFFFF, true),
+        column.row_highlight(&model, 0, palette.content.rgb, true, &palette),
         (
-            crate::pane::selection::row_background(0xFFFFFF, true, true, true),
-            Some(crate::theme::FOCUS)
+            crate::theme::palette()
+                .path_highlight
+                .blend_over(crate::theme::palette().content.rgb),
+            Some(crate::theme::palette().accent.rgb)
         )
     );
 
     model.selection.click(&model.indices, 1, false, false);
-    let (background, marker) = column.row_highlight(&model, 0, 0xFFFFFF, true);
+    let (background, marker) = column.row_highlight(&model, 0, palette.content.rgb, true, &palette);
     assert_eq!(
         background,
-        crate::pane::selection::row_background(0xFFFFFF, false, true, false)
+        crate::theme::palette()
+            .path_highlight
+            .blend_over(crate::theme::palette().content.rgb)
     );
-    assert_eq!(marker, Some(0x707078));
+    assert_eq!(marker, Some(crate::theme::palette().text_tertiary.rgb));
     assert_eq!(
-        column.row_highlight(&model, 1, 0xFFFFFF, true),
+        column.row_highlight(&model, 1, palette.content.rgb, true, &palette),
         (
-            crate::pane::selection::row_background(0xFFFFFF, false, true, true),
+            crate::pane::selection::row_background(
+                crate::theme::palette().content.rgb,
+                false,
+                true,
+                true
+            ),
             None
         )
     );

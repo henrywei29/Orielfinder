@@ -11,9 +11,6 @@ use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 
 const WIDTH: f32 = 560.0;
 const PAD: f32 = 24.0;
-const SECONDARY: u32 = 0x62626A;
-const DANGER: u32 = 0xC42B1C;
-const BACKDROP: u32 = 0x000000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -341,21 +338,21 @@ impl ConflictDialog {
     }
     pub fn draw(&self, frame: &Frame<'_>, client: [f32; 4]) {
         let contrast = crate::theme::marquee_highlight();
-        let accent = contrast.unwrap_or(crate::theme::FOCUS);
-        frame.rounded_fill_alpha(client, 0.0, BACKDROP, 0.32);
+        let accent = contrast.unwrap_or(crate::theme::palette().accent.rgb);
+        frame.fill(client, crate::theme::palette().scrim_modal);
         let card = self.card();
         if contrast.is_none() {
             frame.rounded_shadow(card, 12.0, 24.0, 0.3);
         }
-        frame.rounded_fill(card, 12.0, crate::theme::SURFACE);
+        frame.rounded_fill(card, 12.0, crate::theme::palette().content.rgb);
         frame.rounded_outline(
             card,
             12.0,
             1.0,
             if contrast.is_some() {
-                crate::theme::TEXT
+                crate::theme::palette().text_primary
             } else {
-                crate::theme::BORDER
+                crate::theme::palette().border_subtle
             },
         );
         let t = &self.texts;
@@ -368,14 +365,29 @@ impl ConflictDialog {
         frame.text_layout(
             &t[0],
             [left, y, right - 150.0, y + 22.0],
-            crate::theme::TEXT,
+            crate::theme::palette().text_primary.rgb,
             1.0,
         );
-        frame.text_layout(&t[1], [right - 150.0, y, right, y + 22.0], SECONDARY, 1.0);
+        frame.text_layout(
+            &t[1],
+            [right - 150.0, y, right, y + 22.0],
+            crate::theme::palette().text_secondary.rgb,
+            1.0,
+        );
         y += 32.0;
-        frame.text_layout(&t[2], [left, y, right, y + 18.0], SECONDARY, 1.0);
+        frame.text_layout(
+            &t[2],
+            [left, y, right, y + 18.0],
+            crate::theme::palette().text_secondary.rgb,
+            1.0,
+        );
         y += 18.0;
-        frame.text_layout(&t[3], [left, y, right, y + 22.0], crate::theme::TEXT, 1.0);
+        frame.text_layout(
+            &t[3],
+            [left, y, right, y + 22.0],
+            crate::theme::palette().text_primary.rgb,
+            1.0,
+        );
         y += 34.0;
         let half = (right - left - 16.0) / 2.0;
         for (i, (x, color)) in [
@@ -383,9 +395,9 @@ impl ConflictDialog {
             (
                 left + half + 16.0,
                 if contrast.is_some() {
-                    crate::theme::TEXT
+                    crate::theme::palette().text_primary.rgb
                 } else {
-                    DANGER
+                    crate::theme::palette().danger_caption_close.rgb
                 },
             ),
         ]
@@ -393,8 +405,8 @@ impl ConflictDialog {
         .enumerate()
         {
             let r = [x, y, x + half, y + 96.0];
-            frame.rounded_fill(r, 8.0, crate::theme::TOOLBAR);
-            frame.rounded_outline(r, 8.0, 1.0, crate::theme::BORDER);
+            frame.rounded_fill(r, 8.0, crate::theme::palette().chrome.rgb);
+            frame.rounded_outline(r, 8.0, 1.0, crate::theme::palette().border_subtle);
             let base = 4 + i * 4;
             frame.text_layout(
                 &t[base],
@@ -407,7 +419,7 @@ impl ConflictDialog {
                 frame.text_layout(
                     &t[base + line],
                     [x + 12.0, top, x + half - 12.0, top + 16.0],
-                    SECONDARY,
+                    crate::theme::palette().text_secondary.rgb,
                     1.0,
                 );
             }
@@ -416,7 +428,7 @@ impl ConflictDialog {
             let r = self.control_rect(Control::Option(i));
             let hovered = self.hover == Some(Control::Option(i));
             if hovered {
-                frame.rounded_fill(r, 4.0, crate::theme::HOVER);
+                frame.rounded_fill(r, 4.0, crate::theme::palette().bg_hover);
             }
             let circle = [r[0] + 6.0, r[1] + 4.0, r[0] + 22.0, r[1] + 20.0];
             frame.rounded_outline(
@@ -426,7 +438,7 @@ impl ConflictDialog {
                 if CHOICES[i] == self.choice {
                     accent
                 } else {
-                    SECONDARY
+                    crate::theme::palette().text_secondary.rgb
                 },
             );
             if CHOICES[i] == self.choice {
@@ -444,19 +456,24 @@ impl ConflictDialog {
             frame.text_layout(
                 &t[12 + 2 * i],
                 [r[0] + 32.0, r[1] + 2.0, r[2], r[1] + 22.0],
-                crate::theme::TEXT,
+                crate::theme::palette().text_primary.rgb,
                 1.0,
             );
             frame.text_layout(
                 &t[13 + 2 * i],
                 [r[0] + 32.0, r[1] + 22.0, r[2], r[1] + 38.0],
-                SECONDARY,
+                crate::theme::palette().text_secondary.rgb,
                 1.0,
             );
         }
         if self.conflict.permanent && !self.conflict.can_merge {
             let top = self.options_top() + 3.0 * 42.0;
-            frame.text_layout(&t[18], [left, top + 2.0, right, top + 20.0], DANGER, 1.0);
+            frame.text_layout(
+                &t[18],
+                [left, top + 2.0, right, top + 20.0],
+                crate::theme::palette().danger_caption_close.rgb,
+                1.0,
+            );
         }
         let check = self.control_rect(Control::ApplyAll);
         let box_ = [
@@ -466,18 +483,18 @@ impl ConflictDialog {
             check[1] + 22.0,
         ];
         if self.hover == Some(Control::ApplyAll) {
-            frame.rounded_fill(check, 4.0, crate::theme::HOVER);
+            frame.rounded_fill(check, 4.0, crate::theme::palette().bg_hover);
         }
         if self.apply_all {
             frame.rounded_fill(box_, 3.0, accent);
-            frame.text_layout(&t[22], box_, crate::theme::SURFACE, 1.0);
+            frame.text_layout(&t[22], box_, crate::theme::palette().content.rgb, 1.0);
         } else {
-            frame.rounded_outline(box_, 3.0, 1.5, SECONDARY);
+            frame.rounded_outline(box_, 3.0, 1.5, crate::theme::palette().text_secondary.rgb);
         }
         frame.text_layout(
             &t[19],
             [check[0] + 32.0, check[1] + 4.0, check[2], check[1] + 24.0],
-            crate::theme::TEXT,
+            crate::theme::palette().text_primary.rgb,
             1.0,
         );
         for (control, text, primary) in [
@@ -488,17 +505,35 @@ impl ConflictDialog {
             let pressed = self.pressed == Some(control);
             let hovered = self.hover == Some(control);
             let (fill, ink) = if primary {
-                (accent, crate::theme::SURFACE)
+                (accent, crate::theme::palette().content.rgb)
             } else if pressed {
-                (crate::theme::PRESSED, crate::theme::TEXT)
+                (
+                    crate::theme::palette()
+                        .bg_active
+                        .blend_over(crate::theme::palette().content.rgb),
+                    crate::theme::palette().text_primary.rgb,
+                )
             } else if hovered {
-                (crate::theme::HOVER, crate::theme::TEXT)
+                (
+                    crate::theme::palette()
+                        .bg_hover
+                        .blend_over(crate::theme::palette().content.rgb),
+                    crate::theme::palette().text_primary.rgb,
+                )
             } else {
-                (crate::theme::BUTTON, crate::theme::TEXT)
+                (
+                    crate::theme::palette().bg_layer3.rgb,
+                    crate::theme::palette().text_primary.rgb,
+                )
             };
             frame.rounded_fill(r, 4.0, fill);
             if primary && (hovered || pressed) {
-                frame.rounded_fill_alpha(r, 4.0, 0x000000, if pressed { 0.2 } else { 0.1 });
+                frame.rounded_fill_alpha(
+                    r,
+                    4.0,
+                    crate::theme::badges::BLACK,
+                    if pressed { 0.2 } else { 0.1 },
+                );
             }
             frame.text_layout(text, r, ink, 1.0);
         }
@@ -508,7 +543,7 @@ impl ConflictDialog {
                 [r[0] - 2.0, r[1] - 2.0, r[2] + 2.0, r[3] + 2.0],
                 5.0,
                 2.0,
-                crate::theme::TEXT,
+                crate::theme::palette().text_primary.rgb,
             );
         }
     }

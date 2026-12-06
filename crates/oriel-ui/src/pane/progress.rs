@@ -10,9 +10,6 @@ pub const WIDTH: f32 = 300.0;
 const HEADER: f32 = 36.0;
 pub const ROW: f32 = 86.0;
 const BUTTON: f32 = 28.0;
-const SECONDARY: u32 = 0x62626A;
-const PAUSED: u32 = 0xB0B4BB;
-const TRACK: u32 = 0xE3E7ED;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -250,20 +247,20 @@ impl Panel {
             return;
         };
         let contrast = crate::theme::marquee_highlight();
-        let accent = contrast.unwrap_or(crate::theme::FOCUS);
+        let accent = contrast.unwrap_or(crate::theme::palette().accent.rgb);
         if contrast.is_none() {
             frame.rounded_shadow(card, 12.0, 14.0, 0.18);
         }
-        frame.rounded_fill(card, 12.0, crate::theme::SURFACE);
+        frame.rounded_fill(card, 12.0, crate::theme::palette().content.rgb);
         // Header strip with its bottom divider.
         frame.clip(card);
         frame.fill(
             [card[0], card[1], card[2], card[1] + HEADER],
-            crate::theme::TOOLBAR,
+            crate::theme::palette().chrome.rgb,
         );
         frame.fill(
             [card[0], card[1] + HEADER - 1.0, card[2], card[1] + HEADER],
-            crate::theme::BORDER,
+            crate::theme::palette().border_subtle,
         );
         if let [title, cancel_all] = self.header.layouts.as_slice() {
             frame.text_layout(
@@ -274,7 +271,7 @@ impl Panel {
                     card[0] + 200.0,
                     card[1] + 27.0,
                 ],
-                crate::theme::TEXT,
+                crate::theme::palette().text_primary.rgb,
                 1.0,
             );
             let b = self.cancel_all_rect(card);
@@ -284,16 +281,20 @@ impl Panel {
                     b,
                     4.0,
                     if self.pressed == Some(Hit::CancelAll) {
-                        crate::theme::PRESSED
+                        crate::theme::palette().bg_active
                     } else {
-                        crate::theme::HOVER
+                        crate::theme::palette().bg_hover
                     },
                 );
             }
             frame.text_layout(
                 cancel_all,
                 [b[0] + 8.0, b[1], b[2] - 8.0, b[3]],
-                if enabled { crate::theme::TEXT } else { PAUSED },
+                if enabled {
+                    crate::theme::palette().text_primary.rgb
+                } else {
+                    crate::theme::palette().text_disabled.rgb
+                },
                 1.0,
             );
         }
@@ -307,7 +308,7 @@ impl Panel {
             if i > 0 {
                 frame.fill(
                     [card[0] + 16.0, top, card[2] - 16.0, top + 1.0],
-                    crate::theme::BORDER,
+                    crate::theme::palette().border_subtle,
                 );
             }
             let [desc, percent, current, count, left, remaining, pause, cancel] =
@@ -320,7 +321,7 @@ impl Panel {
             frame.text_layout(
                 desc,
                 [x, top + 8.0, pause_r[0] - 44.0, top + 28.0],
-                crate::theme::TEXT,
+                crate::theme::palette().text_primary.rgb,
                 1.0,
             );
             if !row.indeterminate {
@@ -343,24 +344,28 @@ impl Panel {
                         r,
                         4.0,
                         if self.pressed == Some(hit) {
-                            crate::theme::PRESSED
+                            crate::theme::palette().bg_active
                         } else {
-                            crate::theme::HOVER
+                            crate::theme::palette().bg_hover
                         },
                     );
                 }
                 frame.text_layout(
                     layout,
                     [r[0] + 4.0, r[1], r[2] - 4.0, r[3]],
-                    if enabled { crate::theme::TEXT } else { PAUSED },
+                    if enabled {
+                        crate::theme::palette().text_primary.rgb
+                    } else {
+                        crate::theme::palette().text_disabled.rgb
+                    },
                     1.0,
                 );
             }
             let bar = [x, top + 38.0, card[2] - 16.0, top + 44.0];
-            frame.rounded_fill(bar, 3.0, TRACK);
+            frame.rounded_fill(bar, 3.0, crate::theme::palette().bg_layer3.rgb);
             let color = match row.status {
-                Status::Cancelling | Status::Failed => crate::pane::toast::ERROR_COLOR,
-                Status::Paused | Status::Cancelled => PAUSED,
+                Status::Cancelling | Status::Failed => crate::theme::palette().danger_toast.rgb,
+                Status::Paused | Status::Cancelled => crate::theme::palette().text_disabled.rgb,
                 _ => accent,
             };
             if row.indeterminate {
@@ -383,19 +388,19 @@ impl Panel {
             frame.text_layout(
                 current,
                 [x, top + 48.0, card[2] - 86.0, top + 64.0],
-                SECONDARY,
+                crate::theme::palette().text_secondary.rgb,
                 1.0,
             );
             frame.text_layout(
                 count,
                 [card[2] - 82.0, top + 48.0, card[2] - 16.0, top + 64.0],
-                SECONDARY,
+                crate::theme::palette().text_secondary.rgb,
                 1.0,
             );
             let left_color = if row.status == Status::Cancelling {
-                crate::pane::toast::ERROR_COLOR
+                crate::theme::palette().danger_toast.rgb
             } else {
-                SECONDARY
+                crate::theme::palette().text_secondary.rgb
             };
             frame.text_layout(
                 left,
@@ -411,7 +416,7 @@ impl Panel {
                     card[2] - 16.0,
                     top + 82.0,
                 ],
-                SECONDARY,
+                crate::theme::palette().text_secondary.rgb,
                 1.0,
             );
         }
@@ -421,9 +426,9 @@ impl Panel {
             12.0,
             1.0,
             if contrast.is_some() {
-                crate::theme::TEXT
+                crate::theme::palette().text_primary
             } else {
-                crate::theme::BORDER
+                crate::theme::palette().border_subtle
             },
         );
     }

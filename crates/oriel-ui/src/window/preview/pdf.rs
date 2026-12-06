@@ -217,36 +217,7 @@ impl Control {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Palette {
-    pub surround: u32,
-    pub chrome: u32,
-    pub border: u32,
-    pub ink: u32,
-    pub accent: u32,
-}
-
-impl Palette {
-    pub(super) fn panel(dark: bool) -> Self {
-        if dark {
-            Self {
-                surround: 0x202020,
-                chrome: 0x303030,
-                border: 0x535353,
-                ink: 0xE4E4E4,
-                accent: 0x529FFF,
-            }
-        } else {
-            Self {
-                surround: 0xE9E9E9,
-                chrome: 0xFAFAFA,
-                border: 0xB6B6B6,
-                ink: 0x222222,
-                accent: 0x166CCE,
-            }
-        }
-    }
-}
+pub(super) use crate::theme::viewer::PdfPalette as Palette;
 
 pub(super) struct Label {
     pub(super) text: String,
@@ -1622,11 +1593,11 @@ fn page_frame(frame: &Frame<'_>, r: [f32; 4], border: u32) {
     frame.rounded_fill_alpha(
         [r[0] + 2., r[1] + 2., r[2] + 3., r[3] + 4.],
         0.,
-        0x101010,
+        crate::theme::viewer::PDF_SHADOW,
         0.2,
     );
     frame.fill([r[0] - px, r[1] - px, r[2] + px, r[3] + px], border);
-    frame.fill(r, 0xFFFFFF);
+    frame.fill(r, crate::theme::viewer::WHITE);
 }
 
 fn draw_bitmap(frame: &Frame<'_>, rect: [f32; 4], bitmap: &IconBitmap) -> bool {

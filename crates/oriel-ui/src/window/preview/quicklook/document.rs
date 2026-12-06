@@ -191,15 +191,7 @@ impl Document {
             return;
         }
         let [x, y] = [l - sx, t - sy];
-        let palette = if p.dark {
-            [
-                0x9EC5FF, 0xE8BD9E, 0xA7C8AB, 0xDBBBEF, 0x97D9E8, 0xE3C88D, p.link, 0xE8BD9E,
-            ]
-        } else {
-            [
-                0x005FB8, 0x9B3925, 0x47654B, 0x774299, 0x246279, 0x725116, p.link, 0x9B3925,
-            ]
-        };
+        let palette = crate::theme::viewer::document(p.dark, p.link);
         let effects = frame.text_effects(palette);
         for block in &self.blocks {
             let [ll, tt, rr, bb] = block.rect;

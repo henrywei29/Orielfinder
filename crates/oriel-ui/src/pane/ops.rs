@@ -239,6 +239,7 @@ impl ShellOps for ShellBackend {
             let code = e.code().0 as u32;
             oriel_ops::jobs::OpError::new(
                 if code & 0xffff_0000 == 0x8007_0000 {
+                    // non-colour: HRESULT facility and Win32 error extraction masks
                     code & 0xffff
                 } else {
                     code
@@ -1380,6 +1381,7 @@ impl Pane<'_> {
             || step.starts_with("network:")
             || step.starts_with("settings:")
             || step.starts_with("lang:")
+            || step.starts_with("sys:")
         {
             // Unvalidated hook input may contain a misplaced secret; never log it.
             self.w

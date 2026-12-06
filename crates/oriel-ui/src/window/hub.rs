@@ -570,6 +570,7 @@ pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> b
         }
         drop(reg);
         super::settings::registered(no, hwnd);
+        super::appearance::registered(hwnd);
     }
     true
 }
@@ -958,6 +959,7 @@ pub(crate) fn unregister(no: WindowNo) {
         close_tools(close);
         lock(&h.inboxes).remove(&no);
         super::settings::forget(no);
+        super::appearance::forget(no);
         if empty {
             h.empty.notify_all();
         }

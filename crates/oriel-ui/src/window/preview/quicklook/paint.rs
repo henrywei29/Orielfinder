@@ -17,63 +17,7 @@ const ACTION_STEP: f32 = 34.0;
 const TOAST_WIDTH: f32 = 360.0;
 const BUTTON_SIDE: f32 = 36.0;
 
-#[derive(Clone, Copy)]
-pub(super) struct Palette {
-    pub background: u32,
-    pub ink: u32,
-    pub subtle: u32,
-    pub border: u32,
-    pub layer: u32,
-    pub zebra: u32,
-    pub link: u32,
-    pub dark: bool,
-}
-
-impl Palette {
-    pub(super) fn new(dark: bool) -> Self {
-        if dark {
-            Self {
-                background: 0x1E1E1E,
-                ink: 0xD4D4D4,
-                subtle: 0xA8A8A8,
-                border: 0x494949,
-                layer: 0x2D2D2D,
-                zebra: 0x252525,
-                link: 0x4FC3F7,
-                dark,
-            }
-        } else {
-            Self {
-                background: 0xFFFFFF,
-                ink: 0x1E1E1E,
-                subtle: 0x595959,
-                border: 0xD3D3D3,
-                layer: 0xF5F5F5,
-                zebra: 0xFAFAFA,
-                link: 0x0366D6,
-                dark,
-            }
-        }
-    }
-
-    fn close_ink(self, active: bool) -> u32 {
-        match (self.dark, active) {
-            (true, true) => 0xFFFFFF,
-            (false, true) => 0,
-            (true, false) => 0x787878,
-            (false, false) => 0x8C8C8C,
-        }
-    }
-
-    fn close_alpha(self, pressed: bool) -> f32 {
-        match (self.dark, pressed) {
-            (true, true) => 0.20,
-            (true, false) => 0.15,
-            (false, true) => 0.40,
-            (false, false) => 0.20,
-        }
-    }
-}
+pub(super) use crate::theme::viewer::QuickLookPalette as Palette;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Button {
@@ -613,6 +557,14 @@ impl Window {
                 if self.gfx.upload_deferred() {
                     invalidate(self.hwnd);
                 }
+                if self.theme_painted_generation != self.appearance.generation {
+                    self.theme_painted_generation = self.appearance.generation;
+                    appearance::painted(
+                        &self.diag,
+                        &format!("quicklook:{}", self.no),
+                        &self.appearance,
+                    );
+                }
                 if self.lang_painted_generation != self.language.generation {
                     self.lang_painted_generation = self.language.generation;
                     record(
@@ -683,15 +635,20 @@ impl Visuals<'_> {
         let [w, h] = [self.width, self.height];
         let p = self.palette;
         let px = 1.0 / frame.dpi_scale();
+        let chrome = crate::theme::palette();
         frame.fill([0.0, 0.0, w, h], p.background);
+        frame.fill([0., 0., w, CAPTION], chrome.chrome);
+        if !self.info {
+            frame.fill([0., h - INFO_BAR, w, h], chrome.chrome);
+        }
         frame.bitmap([12.0, 9.0, 26.0, 23.0], 14, 14, 56, self.logo, 1.0);
         label(
             frame,
             &self.chrome.title,
             [34.0, 0.0, w - 48.0, CAPTION],
-            p.ink,
+            chrome.caption.fg.rgb,
         );
-        frame.fill([0.0, CAPTION - px, w, CAPTION], p.border);
+        frame.fill([0.0, CAPTION - px, w, CAPTION], chrome.border_subtle);
         if self.busy && self.state.result.is_none() && self.state.office.is_none() {
             frame.fill([0.0, CAPTION, w, CAPTION + 2.0], p.layer);
             frame.fill([0.0, CAPTION, w * 0.25, CAPTION + 2.0], p.link);
@@ -935,13 +892,26 @@ impl Visuals<'_> {
         match button {
             Button::RetryOffice | Button::Reveal => {}
             Button::Close => {
-                let fill = if p.dark { 0xffffff } else { 0 };
+                let palette = crate::theme::palette();
                 if hover {
-                    frame.rounded_fill_alpha(rect, 0.0, fill, p.close_alpha(pressed));
+                    frame.fill(
+                        rect,
+                        if pressed {
+                            palette.danger_caption_close_pressed
+                        } else {
+                            palette.danger_caption_close
+                        },
+                    );
                 }
-                let ink = p.close_ink(self.active);
-                frame.line([x - 5.0, y - 5.0], [x + 5.0, y + 5.0], ink);
-                frame.line([x - 5.0, y + 5.0], [x + 5.0, y - 5.0], ink);
+                let ink = if !self.active {
+                    palette.caption.inactive_fg
+                } else if hover {
+                    palette.danger_caption_close_fg
+                } else {
+                    palette.caption.fg
+                };
+                frame.line([x - 5., y - 5.], [x + 5., y + 5.], ink);
+                frame.line([x - 5., y + 5.], [x + 5., y - 5.], ink);
             }
             Button::Action(act) => {
                 if hover && enabled {

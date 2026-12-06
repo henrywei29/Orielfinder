@@ -161,7 +161,8 @@ impl Window {
             text,
         } = shell;
         let slot = Arc::new(AtomicIsize::new(hwnd.0 as isize));
-        let dark = app.win.preview_theme.unwrap_or(false);
+        let dark = app.appearance.palette.is_dark;
+        appearance::apply_window_dwm(hwnd, &app.appearance.palette);
         let mut state = State::new(&app.settings);
         state.dark = dark;
         Self {
@@ -175,6 +176,8 @@ impl Window {
             strings: browse::strings(),
             language: app.language.clone(),
             lang_painted_generation: app.language.generation,
+            appearance: app.appearance.clone(),
+            theme_painted_generation: 0,
             state,
             selection,
             diag: app.diag.clone(),
@@ -520,6 +523,34 @@ fn point(hwnd: HWND, lp: LPARAM, screen: bool) -> [f32; 2] {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        appearance::WM_PALETTE_CHANGED => {
+            if let Some(snapshot) = appearance::current() {
+                if let Some(no) = window(hwnd, |w| {
+                    crate::theme::apply(snapshot.palette, snapshot.generation);
+                    w.appearance = snapshot.clone();
+                    w.theme = paint::Palette::new(snapshot.palette.is_dark);
+                    w.chrome = None;
+                    w.state.retheme(snapshot.palette.is_dark, w.strings);
+                    w.gfx.clear_bitmaps();
+                    appearance::apply_window_dwm(hwnd, &snapshot.palette);
+                    invalidate(hwnd);
+                    w.no
+                }) {
+                    appearance::acknowledge(no, snapshot.generation);
+                } else if with_app(|_| ()).is_none() {
+                    let _ = platform::post(hwnd, appearance::WM_PALETTE_CHANGED);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_CTLCOLOREDIT => return appearance::edit_brush(wp),
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
+            appearance::debounce(hwnd)
+        }
+        WM_TIMER if wp.0 == appearance::TIMER_THEME_DEBOUNCE => {
+            appearance::tick(hwnd);
+            return LRESULT(0);
+        }
         crate::window::settings::WM_SETTINGS_CHANGED => {
             super::settings_changed(hwnd);
             return LRESULT(0);

@@ -644,9 +644,15 @@ impl State {
         let rect = [left, top, right, bottom];
         let px = 1.0 / frame.dpi_scale();
         let s = self.scale();
-        frame.fill([left - SPLITTER, top, left, bottom], theme::TOOLBAR);
-        frame.fill(rect, theme::SURFACE);
-        frame.fill([left, top, left + px, bottom], theme::BORDER);
+        frame.fill(
+            [left - SPLITTER, top, left, bottom],
+            theme::palette().chrome.rgb,
+        );
+        frame.fill(rect, theme::palette().content.rgb);
+        frame.fill(
+            [left, top, left + px, bottom],
+            theme::palette().border_subtle,
+        );
         if let Some(layout) = &self.layouts {
             if let Some(card) = &layout.office {
                 // PR-24: the reader's header (icon + file name) stays above the progress card.
@@ -663,7 +669,14 @@ impl State {
                 card.draw(
                     frame,
                     self.office_area().unwrap_or(rect),
-                    [theme::ZEBRA, theme::TEXT, theme::BORDER, theme::FOCUS],
+                    [
+                        theme::palette().zebra.rgb,
+                        theme::palette().text_primary.rgb,
+                        theme::palette()
+                            .border_subtle
+                            .blend_over(crate::theme::palette().content.rgb),
+                        theme::palette().accent.rgb,
+                    ],
                 );
                 return;
             }
@@ -686,12 +699,12 @@ impl State {
                         middle + 21.0 * s,
                         center + 6.0 * s,
                     ],
-                    theme::TEXT_TERTIARY,
+                    theme::palette().text_tertiary.rgb,
                 );
                 text(
                     &layout.name,
                     [left + PAD, center + 8.0 * s, right - PAD, center + 32.0 * s],
-                    theme::TEXT_TERTIARY,
+                    theme::palette().text_tertiary.rgb,
                 );
             } else if let Some(result) = &self.result {
                 let y = top - self.scroll;
@@ -704,17 +717,20 @@ impl State {
                     self.draw_type_area(frame, layout, &result.payload, rect);
                 }
                 let mut row_top = y + self.rows_top();
-                frame.fill([l, row_top - 5.0, r, row_top - 5.0 + px], theme::BORDER);
+                frame.fill(
+                    [l, row_top - 5.0, r, row_top - 5.0 + px],
+                    theme::palette().border_subtle,
+                );
                 for (index, row) in layout.rows.iter().enumerate() {
                     let Some((label, value)) = row else { continue };
                     let value_rect = [l + LABEL * s, row_top, r, row_top + ROW];
                     if self.focused_row == Some(index) {
-                        frame.fill(value_rect, theme::SELECTION);
+                        frame.fill(value_rect, theme::palette().list_selected);
                     }
                     frame.text_layout(
                         label,
                         [l, row_top, value_rect[0], row_top + ROW],
-                        theme::TEXT_TERTIARY,
+                        theme::palette().text_tertiary.rgb,
                         1.0,
                     );
                     let clip = self.metadata_x != 0.0 || value.width() > r - value_rect[0];
@@ -724,33 +740,48 @@ impl State {
                             value,
                             [value_rect[0] - self.metadata_x, row_top],
                             [value_rect[0], r],
-                            theme::TEXT,
+                            theme::palette().text_primary.rgb,
                         );
                         frame.unclip();
                     } else {
-                        frame.text_layout(value, value_rect, theme::TEXT, 1.0);
+                        frame.text_layout(
+                            value,
+                            value_rect,
+                            theme::palette().text_primary.rgb,
+                            1.0,
+                        );
                     }
                     row_top += ROW;
                 }
                 for area in [ScrollArea::Type, ScrollArea::Metadata] {
                     if let Some((bar, _)) = self.horizontal_bar(area) {
-                        frame.fill(bar.track, 0xF4F6F9);
-                        frame.fill(bar.thumb, 0xA4A4AA);
+                        frame.fill(bar.track, crate::theme::palette().bg_layer2.rgb);
+                        frame.fill(bar.thumb, crate::theme::palette().scrollbar_thumb.rgb);
                     }
                 }
                 for area in [Some(ScrollArea::Type), None] {
                     if let Some((bar, _, _)) = self.vertical_bar(area) {
-                        frame.fill(bar.track, 0xF4F6F9);
-                        frame.fill(bar.thumb, 0xA4A4AA);
+                        frame.fill(bar.track, crate::theme::palette().bg_layer2.rgb);
+                        frame.fill(bar.thumb, crate::theme::palette().scrollbar_thumb.rgb);
                     }
                 }
                 if let Some((label, value)) = &layout.hash {
                     let y = y + self.hash_top();
-                    frame.text_layout(label, [l, y, r, y + 20.0], theme::TEXT_TERTIARY, 1.0);
-                    frame.text_layout(value, [l, y + 23.0, r, y + HASH_HEIGHT], theme::TEXT, 1.0);
+                    frame.text_layout(
+                        label,
+                        [l, y, r, y + 20.0],
+                        theme::palette().text_tertiary.rgb,
+                        1.0,
+                    );
+                    frame.text_layout(
+                        value,
+                        [l, y + 23.0, r, y + HASH_HEIGHT],
+                        theme::palette().text_primary.rgb,
+                        1.0,
+                    );
                     if let Some((copy, check)) = &layout.hash_icons {
                         if let Some(button) = self.hash_button() {
-                            frame.rounded_fill(button, 4.0, theme::BUTTON);
+                            frame.rounded_fill(button, 4.0, theme::palette().bg_layer3.rgb);
                             frame.text_layout(
                                 if self.hash_copied_until.is_some() {
                                     check
@@ -758,7 +789,7 @@ impl State {
                                     copy
                                 },
                                 button,
-                                theme::TEXT,
+                                theme::palette().text_primary.rgb,
                                 1.0,
                             );
                         }
@@ -774,11 +805,11 @@ impl State {
             let x = (left + right) * 0.5;
             frame.outline(
                 [x - 15.0 * s, y - 29.0 * s, x + 15.0 * s, y - 5.0 * s],
-                theme::TEXT_TERTIARY,
+                theme::palette().text_tertiary.rgb,
             );
             frame.fill(
                 [x + 5.0 * s, y - 29.0 * s, x + 6.0 * s, y - 5.0 * s],
-                theme::TEXT_TERTIARY,
+                theme::palette().text_tertiary.rgb,
             );
             let label = strings.preview_empty();
             frame.display_list(&DisplayList(vec![DrawCmd::Text {
@@ -788,7 +819,7 @@ impl State {
                 ],
                 text: label.into(),
                 size: 13.0 * s,
-                color: theme::TEXT_TERTIARY,
+                color: theme::palette().text_tertiary.into(),
             }]));
         }
         if self.cancel.is_some() && self.result.is_none() {
@@ -798,7 +829,7 @@ impl State {
                 as f32
                 / 900.0;
             let x = left + t * (w + 44.0) - 44.0;
-            frame.fill([x, top, x + 44.0, top + 2.0], theme::FOCUS);
+            frame.fill([x, top, x + 44.0, top + 2.0], theme::palette().accent);
         }
         frame.unclip();
     }
@@ -835,7 +866,7 @@ impl State {
         let Some(card) = &layout.card else { return };
         let [left, top, right, _] = rect;
         let s = self.scale();
-        frame.rounded_fill(rect, 8.0 * s, theme::ZEBRA);
+        frame.rounded_fill(rect, 8.0 * s, theme::palette().zebra.rgb);
         frame.text_layout(
             card,
             [
@@ -844,7 +875,7 @@ impl State {
                 right - 10.0 * s,
                 top + 34.0 * s,
             ],
-            theme::TEXT,
+            theme::palette().text_primary.rgb,
             1.0,
         );
         if let Some(count) = &layout.count {
@@ -856,7 +887,7 @@ impl State {
                     right - 10.0 * s,
                     top + 59.0 * s,
                 ],
-                theme::TEXT_TERTIARY,
+                theme::palette().text_tertiary.rgb,
                 1.0,
             );
         }
@@ -1968,7 +1999,7 @@ impl State {
             frame.text_layout(
                 glyph,
                 [l, header_top, l + 22.0 * s, header_top + 26.0 * s],
-                theme::TEXT_TERTIARY,
+                theme::palette().text_tertiary.rgb,
                 1.0,
             );
         }
@@ -1976,7 +2007,7 @@ impl State {
             frame.text_layout(
                 name,
                 [l + 28.0 * s, header_top, r, header_top + 26.0 * s],
-                theme::TEXT,
+                theme::palette().text_primary.rgb,
                 1.0,
             );
         }

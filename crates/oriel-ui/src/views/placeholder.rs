@@ -126,7 +126,7 @@ impl View for Placeholder {
     fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, _active: bool) {
         let scale = self.scale();
         let r = self.rect.map(|v| v / scale);
-        frame.fill(r, 0xFFFFFF);
+        frame.fill(r, crate::theme::palette().content.rgb);
         frame.clip(r);
         if model.panel.page(model.indices.len()) != crate::pane::state::Page::Rows {
             model.panel.draw(frame, focus);
@@ -135,13 +135,16 @@ impl View for Placeholder {
             frame.text_layout(
                 layout,
                 [r[0] + 24.0, cy - 30.0, r[2] - 24.0, cy + 30.0],
-                0x62626A,
+                crate::theme::palette().text_secondary.rgb,
                 1.0,
             );
         }
         frame.unclip();
         if focus {
-            frame.outline([r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0], 0x1769D2);
+            frame.outline(
+                [r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0],
+                crate::theme::palette().accent.rgb,
+            );
         }
     }
 }

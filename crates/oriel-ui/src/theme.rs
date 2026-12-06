@@ -1,56 +1,508 @@
-//! Minimal light palette; caption retains its frozen M1.2 painting path.
-use std::sync::atomic::{AtomicU32, Ordering};
+//! Spec 12 paint tokens. Windows reads and broadcasts live in window::appearance.
+use std::cell::Cell;
+pub mod badges;
+pub mod viewer;
 
-pub const SURFACE: u32 = 0xFFFFFF;
-pub const TOOLBAR: u32 = 0xF5F6F8;
-pub const SIDEBAR: u32 = 0xF3F5F9;
-pub const TEXT: u32 = 0x1F2937;
-pub const TEXT_TERTIARY: u32 = 0x8A8A92;
-pub const BUTTON: u32 = 0xE8ECF2;
-pub const HOVER: u32 = 0xDCE5F2;
-pub const PRESSED: u32 = 0xC8D8EE;
-pub const SELECTION: u32 = 0xDCE6F4;
-pub const BORDER: u32 = 0xCAD1DC;
-pub const TAB_FOLDER: u32 = 0xFFD54F;
-pub const FOCUS: u32 = 0x005FB8;
-/// Odd-row stripe (03 §14, `OrielFolderBgLayer2Brush` of the light palette).
-pub const ZEBRA: u32 = 0xF4F6F9;
-// An RGB color never uses the upper byte, so black remains a valid highlight.
-const HIGH_CONTRAST_OFF: u32 = u32::MAX;
-static HIGH_CONTRAST: AtomicU32 = AtomicU32::new(HIGH_CONTRAST_OFF);
-
-pub(crate) fn set_high_contrast(highlight: Option<u32>) {
-    HIGH_CONTRAST.store(highlight.unwrap_or(HIGH_CONTRAST_OFF), Ordering::Relaxed);
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PaintColor {
+    pub rgb: u32,
+    pub alpha: u8,
 }
-
-pub(crate) fn marquee_highlight() -> Option<u32> {
-    let color = HIGH_CONTRAST.load(Ordering::Relaxed);
-    (color != HIGH_CONTRAST_OFF).then_some(color)
-}
-/// Zebra stripes are off in high-contrast mode (03 §14).
-pub fn zebra_enabled() -> bool {
-    marquee_highlight().is_none()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn high_contrast_marquee_uses_the_current_highlight_color() {
-        assert_eq!(marquee_highlight(), None);
-        assert!(zebra_enabled());
-
-        set_high_contrast(Some(0xA0D200));
-        assert_eq!(marquee_highlight(), Some(0xA0D200));
-        assert!(!zebra_enabled());
-
-        set_high_contrast(Some(0));
-        assert_eq!(marquee_highlight(), Some(0));
-        assert!(!zebra_enabled());
-
-        set_high_contrast(None);
-        assert_eq!(marquee_highlight(), None);
-        assert!(zebra_enabled());
+impl PaintColor {
+    pub const TRANSPARENT: Self = Self::rgba(0, 0);
+    pub const fn opaque(rgb: u32) -> Self {
+        Self::rgba(rgb, 255)
     }
+    pub const fn rgba(rgb: u32, alpha: u8) -> Self {
+        Self {
+            rgb: rgb & 0xFFFFFF,
+            alpha,
+        }
+    }
+    pub fn alpha_f32(self) -> f32 {
+        self.alpha as f32 / 255.
+    }
+    /// Composite onto an opaque RGB surface, e.g. a GDI EDIT background.
+    pub fn blend_over(self, base: u32) -> u32 {
+        let a = u32::from(self.alpha);
+        [16, 8, 0].into_iter().fold(0, |out, shift| {
+            out | (((((base >> shift) & 255) * (255 - a) + ((self.rgb >> shift) & 255) * a) / 255)
+                << shift)
+        })
+    }
+}
+impl From<PaintColor> for oriel_render::Paint {
+    fn from(c: PaintColor) -> Self {
+        Self {
+            rgb: c.rgb,
+            opacity: c.alpha_f32(),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SysColors {
+    pub window: u32,
+    pub window_text: u32,
+    pub highlight: u32,
+    pub highlight_text: u32,
+    pub button_face: u32,
+    pub button_text: u32,
+    pub gray_text: u32,
+    pub hot_light: u32,
+}
+impl SysColors {
+    /// Dev simulation on a normal desktop uses Windows' dark contrast colours.
+    pub const DARK_HIGH_CONTRAST: Self = Self {
+        window: 0,
+        window_text: 0xFFFFFF,
+        highlight: 0x1AEBFF,
+        highlight_text: 0,
+        button_face: 0,
+        button_text: 0xFFFFFF,
+        gray_text: 0x3FF23F,
+        hot_light: 0xFFFF00,
+    };
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptionPalette {
+    pub fg: PaintColor,
+    pub hover_fg: PaintColor,
+    pub hover_bg: PaintColor,
+    pub pressed_fg: PaintColor,
+    pub pressed_bg: PaintColor,
+    pub inactive_fg: PaintColor,
+}
+/// Spec 11 HSL derivations for the M9.6 controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlTokens {
+    pub toggle_on: PaintColor,
+    pub toggle_on_hover: PaintColor,
+    pub toggle_on_pressed: PaintColor,
+    pub toggle_off: PaintColor,
+    pub toggle_knob: PaintColor,
+    pub slider_track: PaintColor,
+    pub slider_fill: PaintColor,
+    pub slider_thumb: PaintColor,
+    pub radio: PaintColor,
+    pub radio_hover: PaintColor,
+    pub radio_pressed: PaintColor,
+    pub check_box: PaintColor,
+    pub check_box_hover: PaintColor,
+    pub check_box_pressed: PaintColor,
+    pub accent_button: PaintColor,
+    pub accent_button_hover: PaintColor,
+    pub accent_button_pressed: PaintColor,
+    pub accent_button_text: PaintColor,
+    pub hyperlink: PaintColor,
+    pub hyperlink_hover: PaintColor,
+    pub hyperlink_pressed: PaintColor,
+    pub progress: PaintColor,
+    pub accent_light: [PaintColor; 3],
+    pub accent_dark: [PaintColor; 3],
+}
+impl ControlTokens {
+    fn new(accent: PaintColor, track: PaintColor) -> Self {
+        let hover = PaintColor::opaque(hsl_lightness(
+            accent.rgb,
+            if lightness(accent.rgb) < 0.5 {
+                0.1
+            } else {
+                -0.1
+            },
+        ));
+        let dim = PaintColor::rgba(accent.rgb, 0xB3);
+        let light = [0.15, 0.30, 0.45].map(|d| PaintColor::opaque(hsl_lightness(accent.rgb, d)));
+        Self {
+            toggle_on: accent,
+            toggle_on_hover: hover,
+            toggle_on_pressed: dim,
+            toggle_off: track,
+            toggle_knob: PaintColor::opaque(0xFFFFFF),
+            slider_track: track,
+            slider_fill: accent,
+            slider_thumb: accent,
+            radio: accent,
+            radio_hover: hover,
+            radio_pressed: dim,
+            check_box: accent,
+            check_box_hover: hover,
+            check_box_pressed: dim,
+            accent_button: accent,
+            accent_button_hover: hover,
+            accent_button_pressed: dim,
+            accent_button_text: PaintColor::opaque(0xFFFFFF),
+            hyperlink: light[1],
+            hyperlink_hover: light[2],
+            hyperlink_pressed: accent,
+            progress: accent,
+            accent_light: light,
+            accent_dark: [-0.15, -0.30, -0.45]
+                .map(|d| PaintColor::opaque(hsl_lightness(accent.rgb, d))),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub bg_mica: PaintColor,
+    pub bg_layer1: PaintColor,
+    pub bg_layer2: PaintColor,
+    pub bg_layer3: PaintColor,
+    pub bg_layer2_transparent: PaintColor,
+    pub accent: PaintColor,
+    pub accent_hover: PaintColor,
+    pub accent_dim: PaintColor,
+    pub text_primary: PaintColor,
+    pub text_secondary: PaintColor,
+    pub text_tertiary: PaintColor,
+    pub text_disabled: PaintColor,
+    pub scrollbar_thumb: PaintColor,
+    pub selected_text: PaintColor,
+    pub hover_text: PaintColor,
+    pub hyperlink: PaintColor,
+    pub chrome: PaintColor,
+    pub matte: PaintColor,
+    pub content: PaintColor,
+    pub card: PaintColor,
+    pub menu_background: PaintColor,
+    pub flyout_background: PaintColor,
+    pub dialog_background: PaintColor,
+    pub bg_hover: PaintColor,
+    pub bg_active: PaintColor,
+    pub bg_selected: PaintColor,
+    pub bg_selected_hover: PaintColor,
+    pub path_highlight: PaintColor,
+    pub list_selected: PaintColor,
+    pub list_selected_pointer_over: PaintColor,
+    pub list_selected_pressed: PaintColor,
+    pub focus_visual: PaintColor,
+    pub focus_stroke_width: f32,
+    pub textbox_focus_border: PaintColor,
+    pub selection_rect_fill: PaintColor,
+    pub selection_rect_stroke: PaintColor,
+    pub border_subtle: PaintColor,
+    pub border_card: PaintColor,
+    pub border_control: PaintColor,
+    pub column_shadow: PaintColor,
+    pub sidebar_shadow: PaintColor,
+    pub zebra: PaintColor,
+    pub zebra_enabled: bool,
+    pub home_card_shadow_opacity: f32,
+    pub toolbar_hover: PaintColor,
+    pub toolbar_pressed: PaintColor,
+    pub tab_folder_icon: PaintColor,
+    pub miller_grip_hover: PaintColor,
+    pub drag_target_row: PaintColor,
+    pub scrim_help: PaintColor,
+    pub scrim_modal: PaintColor,
+    pub danger_caption_close: PaintColor,
+    pub danger_caption_close_pressed: PaintColor,
+    pub danger_caption_close_fg: PaintColor,
+    pub danger_toast: PaintColor,
+    pub caption: CaptionPalette,
+    pub dwm_border: u32,
+    pub dwm_caption: u32,
+    pub is_dark: bool,
+    pub is_high_contrast: bool,
+}
+impl Palette {
+    pub fn light(system_accent: Option<u32>) -> Self {
+        Self::normal(false, system_accent)
+    }
+    pub fn dark(system_accent: Option<u32>) -> Self {
+        Self::normal(true, system_accent)
+    }
+    fn normal(dark: bool, system_accent: Option<u32>) -> Self {
+        let c = PaintColor::opaque;
+        let ac = system_accent.unwrap_or(if dark { 0x68A9FF } else { 0x1769D2 });
+        let a = |alpha| PaintColor::rgba(ac, alpha);
+        let neutral = if dark { 0xFFFFFF } else { 0 };
+        let mica = c(if dark { 0x202124 } else { 0xFFFFFF });
+        let layer1 = c(if dark { 0x26272B } else { 0xFFFFFF });
+        let layer2 = c(if dark { 0x303136 } else { 0xF4F6F9 });
+        let text = c(if dark { 0xF5F5F7 } else { 0x242428 });
+        let matte = if dark { layer2 } else { layer1 };
+        let control = PaintColor::rgba(neutral, 0x1A);
+        Self {
+            bg_mica: mica,
+            bg_layer1: layer1,
+            bg_layer2: layer2,
+            bg_layer3: c(if dark { 0x3A3B41 } else { 0xE7E6E3 }),
+            bg_layer2_transparent: PaintColor::rgba(if dark { 0x303136 } else { 0xF5F4F2 }, 0),
+            accent: c(ac),
+            accent_hover: c(system_accent.map_or(if dark { 0x8DBFFF } else { 0x0F58B8 }, rgb_hover)),
+            accent_dim: a(0xB3),
+            text_primary: text,
+            text_secondary: c(if dark { 0xBCBEC5 } else { 0x62626A }),
+            text_tertiary: c(if dark { 0x989BA5 } else { 0x6C6C75 }),
+            text_disabled: c(if dark { 0x636670 } else { 0xA4A4AA }),
+            scrollbar_thumb: c(if dark { 0x636670 } else { 0xA4A4AA }),
+            selected_text: text,
+            hover_text: text,
+            hyperlink: c(ac),
+            chrome: mica,
+            matte,
+            content: layer1,
+            card: layer1,
+            menu_background: matte,
+            flyout_background: matte,
+            dialog_background: layer1,
+            bg_hover: a(0x0F),
+            bg_active: a(0x1A),
+            bg_selected: a(0x25),
+            bg_selected_hover: a(0x30),
+            path_highlight: a(0x60),
+            list_selected: a(0x25),
+            list_selected_pointer_over: a(0x30),
+            list_selected_pressed: a(0x1A),
+            focus_visual: a(0xB3),
+            focus_stroke_width: 1.,
+            textbox_focus_border: c(ac),
+            selection_rect_fill: a(38),
+            selection_rect_stroke: a(153),
+            border_subtle: PaintColor::rgba(neutral, 0x0F),
+            border_card: PaintColor::rgba(neutral, 0x14),
+            border_control: control,
+            column_shadow: PaintColor::rgba(0, if dark { 0x1C } else { 0x0C }),
+            sidebar_shadow: PaintColor::rgba(0, if dark { 0x1C } else { 0x0C }),
+            zebra: layer2,
+            zebra_enabled: true,
+            home_card_shadow_opacity: if dark { 0.75 } else { 0.28 },
+            toolbar_hover: PaintColor::rgba(neutral, if dark { 15 } else { 9 }),
+            toolbar_pressed: PaintColor::rgba(neutral, if dark { 10 } else { 6 }),
+            tab_folder_icon: c(0xFFD54F),
+            miller_grip_hover: PaintColor::rgba(0x808080, 77),
+            drag_target_row: a(0x30),
+            scrim_help: PaintColor::rgba(0, 0x80),
+            scrim_modal: PaintColor::rgba(0, 0x40),
+            danger_caption_close: c(0xC42B1C),
+            danger_caption_close_pressed: PaintColor::rgba(0xC42B1C, 0xE6),
+            danger_caption_close_fg: c(0xFFFFFF),
+            danger_toast: c(0xEB5757),
+            caption: CaptionPalette {
+                fg: c(if dark { 0xFFFFFF } else { 0x1A1A1A }),
+                hover_fg: c(if dark { 0xFFFFFF } else { 0 }),
+                hover_bg: PaintColor::rgba(neutral, if dark { 0x0F } else { 0x14 }),
+                pressed_fg: c(if dark { 0xFFFFFF } else { 0 }),
+                pressed_bg: PaintColor::rgba(neutral, if dark { 0x14 } else { 0x28 }),
+                inactive_fg: c(if dark { 0x787878 } else { 0x8C8C8C }),
+            },
+            dwm_border: if dark { 0x202124 } else { 0xF1F0EE },
+            dwm_caption: if dark { 0x202124 } else { 0xF1F0EE },
+            is_dark: dark,
+            is_high_contrast: false,
+        }
+    }
+    pub fn high_contrast(sys: SysColors) -> Self {
+        let c = PaintColor::opaque;
+        let window = c(sys.window);
+        let text = c(sys.window_text);
+        let selected = c(sys.highlight);
+        let face = c(sys.button_face);
+        let mut p = Self::normal(lightness(sys.window) < 0.5, None);
+        p.is_high_contrast = true;
+        p.bg_mica = window;
+        p.bg_layer1 = window;
+        p.bg_layer2 = window;
+        p.bg_layer3 = face;
+        p.bg_layer2_transparent = PaintColor::TRANSPARENT;
+        p.chrome = window;
+        p.matte = window;
+        p.content = window;
+        p.card = window;
+        p.menu_background = window;
+        p.flyout_background = window;
+        p.dialog_background = window;
+        p.text_primary = text;
+        p.text_secondary = text;
+        p.text_tertiary = text;
+        p.text_disabled = c(sys.gray_text);
+        p.scrollbar_thumb = text;
+        p.accent = selected;
+        p.accent_hover = selected;
+        p.accent_dim = selected;
+        p.bg_hover = face;
+        p.bg_active = face;
+        p.bg_selected = face;
+        p.bg_selected_hover = face;
+        p.path_highlight = selected;
+        p.list_selected = selected;
+        p.list_selected_pointer_over = selected;
+        p.list_selected_pressed = selected;
+        p.selected_text = c(sys.highlight_text);
+        p.hover_text = c(sys.button_text);
+        p.hyperlink = c(sys.hot_light);
+        p.focus_visual = selected;
+        p.focus_stroke_width = 2.;
+        p.textbox_focus_border = selected;
+        p.selection_rect_fill = PaintColor::TRANSPARENT;
+        p.selection_rect_stroke = selected;
+        p.border_subtle = text;
+        p.border_card = text;
+        p.border_control = text;
+        p.column_shadow = PaintColor::TRANSPARENT;
+        p.sidebar_shadow = PaintColor::TRANSPARENT;
+        p.zebra = window;
+        p.zebra_enabled = false;
+        p.home_card_shadow_opacity = 0.;
+        p.toolbar_hover = face;
+        p.toolbar_pressed = face;
+        p.tab_folder_icon = text;
+        p.miller_grip_hover = selected;
+        p.drag_target_row = selected;
+        p.scrim_help = PaintColor::TRANSPARENT;
+        p.scrim_modal = PaintColor::TRANSPARENT;
+        p.caption = CaptionPalette {
+            fg: text,
+            hover_fg: c(sys.highlight_text),
+            hover_bg: selected,
+            pressed_fg: c(sys.highlight_text),
+            pressed_bg: selected,
+            inactive_fg: c(sys.gray_text),
+        };
+        p.dwm_border = sys.window;
+        p.dwm_caption = sys.window;
+        p
+    }
+    pub fn controls(self) -> ControlTokens {
+        if !self.is_high_contrast {
+            return ControlTokens::new(self.accent, self.border_control);
+        }
+        let selected = self.accent;
+        let face = self.bg_layer3;
+        let text = self.text_primary;
+        let highlight_text = self.selected_text;
+        let hot_light = self.hyperlink;
+        ControlTokens {
+            toggle_on: selected,
+            toggle_on_hover: selected,
+            toggle_on_pressed: selected,
+            toggle_off: face,
+            toggle_knob: highlight_text,
+            slider_track: text,
+            slider_fill: selected,
+            slider_thumb: selected,
+            radio: selected,
+            radio_hover: selected,
+            radio_pressed: selected,
+            check_box: selected,
+            check_box_hover: selected,
+            check_box_pressed: selected,
+            accent_button: selected,
+            accent_button_hover: selected,
+            accent_button_pressed: selected,
+            accent_button_text: highlight_text,
+            hyperlink: hot_light,
+            hyperlink_hover: hot_light,
+            hyperlink_pressed: hot_light,
+            progress: selected,
+            accent_light: [selected; 3],
+            accent_dark: [selected; 3],
+        }
+    }
+    pub fn row_text(self, selected: bool, hover: bool) -> PaintColor {
+        if selected {
+            self.selected_text
+        } else if hover {
+            self.hover_text
+        } else {
+            self.text_primary
+        }
+    }
+}
+pub fn rgb_hover(rgb: u32) -> u32 {
+    [16, 8, 0].into_iter().fold(0, |out, shift| {
+        out | ((((rgb >> shift) & 255) + 30).min(255) << shift)
+    })
+}
+pub const fn abgr_to_rgb(value: u32) -> u32 {
+    ((value & 255) << 16) | (value & 0xFF00) | ((value >> 16) & 255)
+}
+pub const fn argb_to_rgb(value: u32) -> u32 {
+    value & 0xFFFFFF
+}
+pub const fn colorref_to_rgb(value: u32) -> u32 {
+    abgr_to_rgb(value)
+}
+pub const fn rgb_to_colorref(value: u32) -> u32 {
+    abgr_to_rgb(value)
+}
+fn lightness(rgb: u32) -> f64 {
+    let c = [((rgb >> 16) & 255), ((rgb >> 8) & 255), (rgb & 255)];
+    (*c.iter().max().unwrap_or(&0) + *c.iter().min().unwrap_or(&0)) as f64 / 510.
+}
+pub fn hsl_lightness(rgb: u32, delta: f64) -> u32 {
+    let c = [16, 8, 0].map(|s| ((rgb >> s) & 255) as f64 / 255.);
+    let max = c.into_iter().fold(0f64, f64::max);
+    let min = c.into_iter().fold(1f64, f64::min);
+    let l = (max + min) * 0.5;
+    let next = (l + delta).clamp(0., 1.);
+    let scale = if l <= 0. || l >= 1. {
+        0.
+    } else {
+        (1. - (2. * next - 1.).abs()) / (1. - (2. * l - 1.).abs())
+    };
+    c.into_iter().zip([16, 8, 0]).fold(0, |out, (v, shift)| {
+        out | (((((v - l) * scale + next).clamp(0., 1.) * 255.).round() as u32) << shift)
+    })
+}
+#[derive(Clone, Debug)]
+pub struct PaletteSnapshot {
+    pub palette: Palette,
+    pub name: &'static str,
+    pub base: &'static str,
+    pub generation: u64,
+}
+pub fn theme_name(name: &str) -> &'static str {
+    match name {
+        "light" => "light",
+        "dark" => "dark",
+        "solarized-light" => "solarized-light",
+        "nord" => "nord",
+        "onedark" => "onedark",
+        "dracula" => "dracula",
+        "tokyonight" => "tokyonight",
+        "catppuccin" => "catppuccin",
+        "gruvbox" => "gruvbox",
+        "monokai" => "monokai",
+        _ => "system",
+    }
+}
+pub fn resolve(
+    name: &str,
+    system_dark: bool,
+    accent: Option<u32>,
+    high_contrast: Option<SysColors>,
+) -> Palette {
+    if let Some(sys) = high_contrast {
+        return Palette::high_contrast(sys);
+    }
+    let name = theme_name(name);
+    let dark = match name {
+        "system" => system_dark,
+        "light" | "solarized-light" => false,
+        _ => true,
+    };
+    if dark {
+        Palette::dark(accent)
+    } else {
+        Palette::light(accent)
+    }
+}
+thread_local! { static CURRENT: Cell<Palette> = Cell::new(Palette::light(None)); static GENERATION: Cell<u64> = const { Cell::new(0) }; }
+pub fn palette() -> Palette {
+    CURRENT.get()
+}
+pub fn generation() -> u64 {
+    GENERATION.get()
+}
+pub(crate) fn apply(palette: Palette, generation: u64) {
+    CURRENT.set(palette);
+    GENERATION.set(generation);
+}
+pub(crate) fn marquee_highlight() -> Option<u32> {
+    let p = palette();
+    p.is_high_contrast.then_some(p.accent.rgb)
+}
+pub fn zebra_enabled() -> bool {
+    palette().zebra_enabled
 }

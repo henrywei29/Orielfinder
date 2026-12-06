@@ -137,8 +137,19 @@ pub struct CardColors {
 }
 pub fn card_colors(highlight: Option<u32>, hovered: bool) -> CardColors {
     CardColors {
-        border: highlight.map_or(0xe0e0e0, |h| if hovered { h } else { theme::TEXT }),
-        focus: highlight.unwrap_or(theme::FOCUS),
+        border: highlight.map_or(
+            crate::theme::palette()
+                .border_subtle
+                .blend_over(crate::theme::palette().content.rgb),
+            |h| {
+                if hovered {
+                    h
+                } else {
+                    theme::palette().text_primary.rgb
+                }
+            },
+        ),
+        focus: highlight.unwrap_or(theme::palette().accent.rgb),
         shadow: highlight.is_none(),
     }
 }
@@ -187,7 +198,7 @@ impl HomePage {
         let kind = crate::window::favorites::kind(&self.favorites.known, &card.path);
         (
             strings.favorite_name(kind, &card.name),
-            oriel_shell::quick_access::favorite_color(kind),
+            crate::theme::badges::favorite(kind),
         )
     }
     pub(crate) fn snapshot_paint_ms(&self) -> Option<u128> {
@@ -483,9 +494,9 @@ impl HomePage {
         for c in &self.cards {
             let (label, glyph, width, size, icon_color) = if let Some(d) = &c.drive {
                 let color = if c.section == SectionKind::Network {
-                    0x62626a
+                    crate::theme::palette().text_secondary.rgb
                 } else {
-                    theme::FOCUS
+                    theme::palette().accent.rgb
                 };
                 (
                     drive_name(d, strings),
@@ -555,7 +566,12 @@ impl HomePage {
         };
         frame.clip(self.rect);
         for (s, t) in self.sections.iter().zip(&texts.sections) {
-            frame.text_layout(t, scrolled(s.rect, self.scroll), theme::TEXT, 1.);
+            frame.text_layout(
+                t,
+                scrolled(s.rect, self.scroll),
+                theme::palette().text_primary.rgb,
+                1.,
+            );
         }
         let shadow = self.hover.shadow;
         for i in 0..self.cards.len() {
@@ -565,7 +581,12 @@ impl HomePage {
         }
         if let Some(i) = shadow.filter(|&i| i < self.cards.len()) {
             if card_colors(theme::marquee_highlight(), true).shadow {
-                frame.rounded_shadow(self.screen_rect(i), 10., 18., self.hover.value * 0.28);
+                frame.rounded_shadow(
+                    self.screen_rect(i),
+                    10.,
+                    18.,
+                    self.hover.value * theme::palette().home_card_shadow_opacity,
+                );
             }
             self.draw_card(frame, texts, i, cues);
         }
@@ -576,7 +597,11 @@ impl HomePage {
                 .max(20.)
                 .min(height);
             let y = r[1] + (height - thumb) * self.scroll / self.max_scroll();
-            frame.rounded_fill([r[2] - 5., y, r[2] - 2., y + thumb], 1.5, 0xa4a4aa);
+            frame.rounded_fill(
+                [r[2] - 5., y, r[2] - 2., y + thumb],
+                1.5,
+                crate::theme::palette().scrollbar_thumb.rgb,
+            );
         }
         frame.unclip();
     }
@@ -588,13 +613,13 @@ impl HomePage {
             return;
         }
         let colors = card_colors(theme::marquee_highlight(), self.hover.hovered == Some(i));
-        frame.rounded_fill(r, 10., theme::SURFACE);
+        frame.rounded_fill(r, 10., theme::palette().content.rgb);
         frame.rounded_outline(r, 10., 1. / frame.dpi_scale(), colors.border);
         if cues && self.focus == Some(i) {
             frame.rounded_outline(
                 [r[0] - 2., r[1] - 2., r[2] + 2., r[3] + 2.],
                 10.,
-                2.,
+                theme::palette().focus_stroke_width,
                 colors.focus,
             );
         }
@@ -609,11 +634,15 @@ impl HomePage {
             frame.text_layout(
                 &t.name,
                 [x + 56., y + 12., r[2] - 16., y + 32.],
-                theme::TEXT,
+                theme::palette().text_primary.rgb,
                 1.,
             );
             if let Some(percent) = usage(d, c.section) {
-                frame.rounded_fill([x + 56., y + 36., r[2] - 16., y + 40.], 2., 0xe5e5e5);
+                frame.rounded_fill(
+                    [x + 56., y + 36., r[2] - 16., y + 40.],
+                    2.,
+                    crate::theme::palette().bg_layer3.rgb,
+                );
                 frame.rounded_fill(
                     [
                         x + 56.,
@@ -622,11 +651,16 @@ impl HomePage {
                         y + 40.,
                     ],
                     2.,
-                    theme::FOCUS,
+                    theme::palette().accent,
                 );
             }
             if let Some(size) = &t.size {
-                frame.text_layout(size, [x + 56., y + 44., r[2] - 16., y + 64.], 0x62626a, 1.);
+                frame.text_layout(
+                    size,
+                    [x + 56., y + 44., r[2] - 16., y + 64.],
+                    crate::theme::palette().text_secondary.rgb,
+                    1.,
+                );
             }
         } else {
             let rect = [x + 48., y + 12., x + 72., y + 36.];
@@ -642,7 +676,7 @@ impl HomePage {
             frame.text_layout(
                 &t.name,
                 [x + 12., y + 42., r[2] - 12., y + 66.],
-                theme::TEXT,
+                theme::palette().text_primary.rgb,
                 1.,
             );
         }

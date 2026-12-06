@@ -872,7 +872,8 @@ impl Pane<'_> {
         };
         let r = rect.map(|v| v / scale);
         frame.clip(clip.map(|v| v / scale));
-        let accent = crate::theme::marquee_highlight().unwrap_or(0x0078D4);
+        let accent =
+            crate::theme::marquee_highlight().unwrap_or(crate::theme::palette().accent.rgb);
         frame.rounded_fill_alpha(r, 4.0, accent, 0.16);
         frame.rounded_outline_alpha(
             [r[0] + 0.5, r[1] + 0.5, r[2] - 0.5, r[3] - 0.5],

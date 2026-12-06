@@ -71,7 +71,8 @@ impl App {
                 _ => action.apply(settings),
             });
         match action {
-            SettingAction::Language(_)
+            SettingAction::Theme(_)
+            | SettingAction::Language(_)
             | SettingAction::Toggle("ShelfEnabled" | "ShelfSaveEnabled", _) => {} // Applied by the broadcast on every window.
             SettingAction::Toggle(key, _) => self.settings.set_bool(key, value == Some(true)),
             SettingAction::Density(_) => {

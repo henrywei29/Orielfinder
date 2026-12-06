@@ -154,12 +154,17 @@ impl State {
         if !self.open {
             return;
         }
-        frame.rounded_fill_alpha([0.0, 0.0, w, h], 0.0, 0, 64.0 / 255.0);
+        frame.fill([0., 0., w, h], theme::palette().scrim_modal);
         if theme::marquee_highlight().is_none() {
             frame.rounded_shadow(self.card_rect, CARD_RADIUS, 16.0, 0.20);
         }
-        frame.rounded_fill(self.card_rect, CARD_RADIUS, theme::SURFACE);
-        frame.rounded_outline(self.card_rect, CARD_RADIUS, 1.0, theme::BORDER);
+        frame.rounded_fill(self.card_rect, CARD_RADIUS, theme::palette().content.rgb);
+        frame.rounded_outline(
+            self.card_rect,
+            CARD_RADIUS,
+            1.0,
+            theme::palette().border_subtle,
+        );
 
         let sep_y = self.card_rect[1] + INPUT_HEIGHT;
         frame.fill(
@@ -169,7 +174,7 @@ impl State {
                 self.card_rect[2] - 1.0,
                 sep_y + SEPARATOR_H,
             ],
-            theme::BORDER,
+            theme::palette().border_subtle,
         );
 
         let clip = [
@@ -181,7 +186,7 @@ impl State {
         frame.clip(clip);
         if self.results.is_empty() {
             if let Some(empty) = &self.paint.empty {
-                frame.text_layout(empty, clip, theme::TEXT_TERTIARY, 1.0);
+                frame.text_layout(empty, clip, theme::palette().text_tertiary.rgb, 1.0);
             }
             frame.unclip();
             return;
@@ -196,14 +201,15 @@ impl State {
             }
             let selected = row_idx == self.selected;
             let hot = self.hover == Some(row_idx);
+            let row_ink = theme::palette().row_text(selected, hot).rgb;
             if selected || hot {
                 frame.rounded_fill(
                     [card_l + 6.0, y + 1.0, card_r - 6.0, y + ROW_HEIGHT - 1.0],
                     6.0,
                     if selected {
-                        theme::SELECTION
+                        theme::palette().list_selected
                     } else {
-                        theme::HOVER
+                        theme::palette().bg_hover
                     },
                 );
             }
@@ -217,7 +223,11 @@ impl State {
             frame.text_layout(
                 &layout.glyph,
                 [card_l + 12.0, y, card_l + 28.0, y + ROW_HEIGHT],
-                0x62626A,
+                if theme::palette().is_high_contrast {
+                    row_ink
+                } else {
+                    theme::palette().text_secondary.rgb
+                },
                 alpha,
             );
             let mut right_cursor = card_r - 12.0;
@@ -230,7 +240,7 @@ impl State {
                     right_cursor,
                     badge_y + badge_h,
                 ];
-                frame.rounded_fill_alpha(badge_rect, 4.0, theme::ZEBRA, alpha);
+                frame.rounded_fill_alpha(badge_rect, 4.0, theme::palette().zebra.rgb, alpha);
                 frame.text_layout(
                     shortcut,
                     [
@@ -239,7 +249,7 @@ impl State {
                         badge_rect[2] - 6.0,
                         badge_rect[3],
                     ],
-                    0x62626A,
+                    crate::theme::palette().text_secondary.rgb,
                     alpha,
                 );
                 right_cursor = badge_rect[0] - 10.0;
@@ -248,19 +258,23 @@ impl State {
             frame.text_layout(
                 &layout.category,
                 [cat_left, y, right_cursor, y + ROW_HEIGHT],
-                theme::TEXT_TERTIARY,
+                if theme::palette().is_high_contrast {
+                    row_ink
+                } else {
+                    theme::palette().text_tertiary.rgb
+                },
                 alpha * 0.7,
             );
             let title_right = (cat_left - 10.0).max(card_l + 48.0);
             frame.text_layout(
                 &layout.title,
                 [card_l + 38.0, y, title_right, y + ROW_HEIGHT],
-                theme::TEXT,
+                row_ink,
                 alpha,
             );
         }
         if let Some(thumb) = self.scroll_thumb() {
-            frame.rounded_fill_alpha(thumb, 2.0, theme::TEXT_TERTIARY, 0.6);
+            frame.rounded_fill_alpha(thumb, 2.0, theme::palette().text_tertiary.rgb, 0.6);
         }
         frame.unclip();
     }
@@ -1041,18 +1055,6 @@ pub(super) fn message(wp: WPARAM) -> LRESULT {
             LRESULT(0)
         }
         _ => LRESULT(0),
-    }
-}
-
-pub(super) fn edit_brush(wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-    // SAFETY: WM_CTLCOLOREDIT passes live child HWND and HDC on the UI thread.
-    unsafe {
-        if GetDlgCtrlID(HWND(lp.0 as _)) != EDIT_ID as i32 {
-            return None;
-        }
-        SetTextColor(HDC(wp.0 as _), COLORREF(theme::TEXT.swap_bytes() >> 8));
-        SetBkColor(HDC(wp.0 as _), COLORREF(theme::SURFACE.swap_bytes() >> 8));
-        Some(LRESULT(GetSysColorBrush(COLOR_WINDOW).0 as isize))
     }
 }
 

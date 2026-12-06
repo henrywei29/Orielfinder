@@ -137,16 +137,20 @@ impl Panel {
         let top = self.rect[1] + 20.0 + offset[1];
         let opacity = if page == Page::Empty { 0.5 } else { 1.0 };
         if page == Page::Loading {
-            frame.spinner([x, top + 16.0], self.phase, 0x0078D4);
+            frame.spinner(
+                [x, top + 16.0],
+                self.phase,
+                crate::theme::palette().accent.rgb,
+            );
         }
         if let Some(icon) = &self.icon {
             frame.text_layout(
                 icon,
                 [x - 16.0, top, x + 16.0, top + 32.0],
                 if matches!(page, Page::Error(_)) {
-                    0x9D5D00
+                    crate::theme::badges::WARNING
                 } else {
-                    0x62626A
+                    crate::theme::palette().text_secondary.rgb
                 },
                 opacity,
             );
@@ -156,7 +160,7 @@ impl Panel {
             frame.text_layout(
                 text,
                 [x - w * 0.5, top + 34.0, x + w * 0.5, top + 94.0],
-                0x62626A,
+                crate::theme::palette().text_secondary.rgb,
                 opacity,
             );
         }
@@ -169,18 +173,18 @@ impl Panel {
                 rect: r,
                 radius: 6.0,
                 color: if self.pressed {
-                    theme::PRESSED
+                    theme::palette().bg_active.into()
                 } else if self.hovered {
-                    theme::HOVER
+                    theme::palette().bg_hover.into()
                 } else {
-                    theme::BUTTON
+                    theme::palette().bg_layer3.into()
                 },
             }]));
-            frame.text_layout(retry, r, theme::TEXT, 1.0);
+            frame.text_layout(retry, r, theme::palette().text_primary.rgb, 1.0);
             if focus {
                 frame.outline(
                     [r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0],
-                    theme::FOCUS,
+                    theme::palette().focus_visual,
                 );
             }
         }

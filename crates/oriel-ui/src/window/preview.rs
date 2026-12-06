@@ -175,6 +175,12 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(super) fn retheme(&mut self, dark: bool, strings: &'static crate::strings::Strings) {
+        self.dark = dark;
+        self.relocalize(strings);
+        self.font = None;
+        self.pending_highlight = None;
+    }
     pub(super) fn relocalize(&mut self, strings: &'static crate::strings::Strings) {
         if let Some(result) = &mut self.result {
             result.relocalize(strings);
@@ -229,7 +235,7 @@ impl State {
             ocr_notice: None,
             ocr_status: None,
             zoom_modifier: zoom_modifier(settings),
-            dark: false,
+            dark: crate::theme::palette().is_dark,
             image_view: None,
             image_text: None,
             hires: image::HiRes::None,
@@ -1283,27 +1289,7 @@ impl App {
     }
 
     pub(super) fn refresh_preview_theme(&mut self) {
-        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-        if !self.first_frame || self.win.preview_theme_override {
-            return;
-        }
-        let mut light = 1u32;
-        let mut size = 4;
-        // SAFETY: registry lookup is read-only and the output is one DWORD.
-        let _ = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                windows::core::w!(
-                    "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
-                ),
-                windows::core::w!("AppsUseLightTheme"),
-                RRF_RT_REG_DWORD,
-                None,
-                Some((&mut light as *mut u32).cast()),
-                Some(&mut size),
-            )
-        };
-        self.set_preview_dark(light == 0);
+        self.set_preview_dark(crate::theme::palette().is_dark);
     }
 
     fn set_preview_dark(&mut self, dark: bool) {

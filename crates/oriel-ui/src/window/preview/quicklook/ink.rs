@@ -49,9 +49,9 @@ pub(super) fn mark(item: &Annotation, aspect: f32) -> InkMark {
             let [l, t, r, b] = item.rect().unwrap_or_default();
             let shape = InkShape::Rect([l, t * aspect, r, b * aspect]);
             if item.tool.mosaic() {
-                InkMark::Mosaic(shape)
+                InkMark::Mosaic(shape, crate::theme::viewer::REDACT)
             } else {
-                InkMark::Redact(shape)
+                InkMark::Redact(shape, crate::theme::viewer::REDACT)
             }
         }
         Tool::MosaicPen | Tool::RedactPen => {
@@ -60,9 +60,9 @@ pub(super) fn mark(item: &Annotation, aspect: f32) -> InkMark {
                 radius: geometry::brush_radius(item.width, 1.0),
             };
             if item.tool.mosaic() {
-                InkMark::Mosaic(shape)
+                InkMark::Mosaic(shape, crate::theme::viewer::REDACT)
             } else {
-                InkMark::Redact(shape)
+                InkMark::Redact(shape, crate::theme::viewer::REDACT)
             }
         }
         _ => InkMark::Line {
@@ -88,7 +88,7 @@ impl PageInk {
         self.last_mosaic = self
             .marks
             .iter()
-            .rposition(|m| matches!(m, InkMark::Mosaic(_)));
+            .rposition(|m| matches!(m, InkMark::Mosaic(..)));
         self.revision += 1;
     }
 }
@@ -277,7 +277,7 @@ impl Ink {
             panel_scroll: 0.0,
             layout: None,
             texts: panel::Texts::default(),
-            custom_colors: [0xFFFFFF; 16],
+            custom_colors: [crate::theme::viewer::WHITE; 16],
             #[cfg(not(feature = "release"))]
             burn_ms: None,
         }
@@ -300,7 +300,7 @@ impl Ink {
     }
 
     pub(super) fn set_color(&mut self, color: u32) {
-        self.color = color & 0xFF_FFFF;
+        self.color = color & 0xFF_FFFF; // non-colour: RGB payload mask for user-selected annotation ink
         self.texts.dirty = true;
     }
 
@@ -1345,7 +1345,7 @@ impl Window {
                 let total = self.ink.doc.as_ref().map_or(1, |doc| doc.aspects.len()) as u32;
                 let tool = self.ink.tool;
                 self.ink.select_tool(Tool::Pen);
-                let mut seed = 0x2545_F491_u32;
+                let mut seed = 0x2545_F491_u32; // non-colour: deterministic Dev image-fixture PRNG seed
                 let mut next = move || {
                     seed ^= seed << 13;
                     seed ^= seed >> 17;

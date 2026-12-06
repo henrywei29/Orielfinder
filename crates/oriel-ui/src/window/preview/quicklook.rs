@@ -130,6 +130,8 @@ pub(in crate::window) struct Window {
     strings: &'static Strings,
     language: Arc<language::Snapshot>,
     lang_painted_generation: u64,
+    appearance: Arc<crate::theme::PaletteSnapshot>,
+    theme_painted_generation: u64,
     theme: paint::Palette,
     logo: Arc<[u8]>,
     worker: Worker,
@@ -301,7 +303,11 @@ impl App {
     pub(in crate::window) fn quick_look_theme(&mut self, dark: bool) {
         if let Some(window) = &mut self.win.quick_look {
             window.theme = paint::Palette::new(dark);
-            window.state.dark = dark;
+            window.state.retheme(dark, window.strings);
+            window.appearance = self.appearance.clone();
+            window.chrome = None;
+            window.gfx.clear_bitmaps();
+            appearance::apply_window_dwm(window.hwnd, &self.appearance.palette);
             invalidate(window.hwnd);
         }
     }

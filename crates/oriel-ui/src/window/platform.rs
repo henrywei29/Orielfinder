@@ -230,35 +230,6 @@ pub(crate) fn click_config(dpi: u32) -> (u32, ClickConfig) {
         )
     }
 }
-/// Reads the current high-contrast Highlight color in RGB order.
-pub(crate) fn high_contrast_highlight() -> Option<u32> {
-    #[repr(C)]
-    struct HighContrast {
-        cb_size: u32,
-        flags: u32,
-        scheme: *mut u16,
-    }
-    let mut value = HighContrast {
-        cb_size: std::mem::size_of::<HighContrast>() as u32,
-        flags: 0,
-        scheme: std::ptr::null_mut(),
-    };
-    // SAFETY: HIGHCONTRASTW-layout stack struct with cbSize set; the call only
-    // fills it (the scheme pointer is system-owned and never dereferenced here).
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETHIGHCONTRAST,
-            value.cb_size,
-            Some(&mut value as *mut HighContrast as *mut _),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    };
-    (ok.is_ok() && value.flags & 1 != 0).then(|| {
-        // SAFETY: reads a predefined system color. COLORREF stores bytes as BGR.
-        let color = unsafe { GetSysColor(COLOR_HIGHLIGHT) };
-        (color << 8).swap_bytes()
-    })
-}
 /// DWM's current colorization accent, with the ARGB alpha byte removed.
 pub(super) fn colorization_accent() -> Option<u32> {
     let mut argb = 0;
@@ -266,7 +237,7 @@ pub(super) fn colorization_accent() -> Option<u32> {
     // SAFETY: both writable stack outputs remain valid through the query.
     unsafe { windows::Win32::Graphics::Dwm::DwmGetColorizationColor(&mut argb, &mut opaque) }
         .ok()
-        .map(|()| argb & 0x00ff_ffff)
+        .map(|()| argb & 0x00ff_ffff) // non-colour: ARGB payload mask, not a UI colour
 }
 pub(crate) fn search_modifiers() -> bool {
     // SAFETY: inspect only the current thread's modifier state.
