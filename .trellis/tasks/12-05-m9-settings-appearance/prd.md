@@ -108,41 +108,41 @@ named in the briefs.
 | Window drag, scroll, nav, preview, search, archive, remote budgets | unchanged (§4.2, M6–M8 prd) |
 | Exe size | recorded per step; translations + fonts are data, not code: fonts / icon packs ship as files next to the exe (not embedded), language tables compiled in (estimate < 1.5 MB) |
 
-## Decisions for M9 (hub proposals 2026-12-05; ⚠ = the user should answer before the step that needs it)
+## Decisions for M9 (hub proposals 2026-12-05; 决定 1–7 原为 ⚠ 待答，2026-12-05 用户确认全部按默认，已定)
 
 Defaults below apply when the user says "按默认". A step that needs an unanswered ⚠ decision asks the user first
 (`gpt-handoff.md` → "停下来问").
 
 **用户答复（2026-12-05）：决定 1–7 全部按本 PRD 默认。当前只授权 M9.1；每步完成并更新 Trellis 后停下，用户明确说“提交”才提交，不自动开始 M9.2。**
 
-1. ⚠ **Who runs M9 and how** (user: "我让gpt做"): proposal — GPT runs **all 17 steps sequentially in the one worktree**
+1. 已定（2026-12-05 用户确认：按默认） **Who runs M9 and how** (user: "我让gpt做"): proposal — GPT runs **all 17 steps sequentially in the one worktree**
    `D:\project\Orielfolder\oriel-v2` (`rewrite/v2`), writing the code itself (it is the Codex). After each step: user
    manual check → commit only on the user's explicit word → next step. Alternative: several steps back to back without
    committing in between (like M8's overnight mode: a patch snapshot per step under `D:\codex\m9-steps\`), the user
    checks and commits later.
-2. ⚠ **D2 legacy data import** (dev plan: "M9 前" open; ADR-011): proposal **B** — import the legacy "配置备份导出" JSON
+2. 已定（2026-12-05 用户确认：按默认） **D2 legacy data import** (dev plan: "M9 前" open; ADR-011): proposal **B** — import the legacy "配置备份导出" JSON
    (`OrielFolder Configuration` / `SPAN Dev Configuration`, version 1) through the same importer as v2 backups,
    mapping legacy PascalCase keys to v2 keys (table in M9.1), workspaces merged; unsupported keys listed as "ignored" in
    the confirm dialog. Not imported: legacy `folder-tags.json`, `connections.json` / `credentials.dat`, action log,
    thumbnail cache, MSIX `settings.dat`. Alternatives: A no migration; C read the legacy MSIX package folder directly
    (`settings.dat` is a registry hive — fragile, needs the package path).
-3. ⚠ **Onboarding implementation**: proposal — **native D2D window** (6 pages as legacy, page transition + a reduced set
+3. 已定（2026-12-05 用户确认：按默认） **Onboarding implementation**: proposal — **native D2D window** (6 pages as legacy, page transition + a reduced set
    of the CSS demo animations redrawn with D2D), no WebView2 (consistent with D4 "no WebView2"). Alternative: WebView2
    hosting the legacy HTML (runtime dependency, slow first open, copied assets).
-4. ⚠ **Bundled fonts** (spec 11 §字体: Inter 0.9 MB, Geist 0.2 MB, Noto Sans SC 17 MB, Pretendard 6.5 MB, all OFL):
+4. 已定（2026-12-05 用户确认：按默认） **Bundled fonts** (spec 11 §字体: Inter 0.9 MB, Geist 0.2 MB, Noto Sans SC 17 MB, Pretendard 6.5 MB, all OFL):
    proposal — ship all four as files under `<exe dir>\fonts\` with their licence texts and a SHA256SUMS check, loaded
    **only when selected** (DirectWrite font set from file, lazily) → no cost for anyone who keeps the default.
    Alternative: ship only Inter + Geist (≈ 1 MB) and offer Noto Sans SC / Pretendard only when installed on the system.
-5. ⚠ **Live vs restart** (ADR-017 open): proposal — language **and** icon pack switch live in every window (own-drawn UI
+5. 已定（2026-12-05 用户确认：按默认） **Live vs restart** (ADR-017 open): proposal — language **and** icon pack switch live in every window (own-drawn UI
    can re-text / re-glyph everything), so the legacy "需要重启" notices are dropped; only system-drawn surfaces keep the
    OS language (Shell context menus, common file dialogs, properties sheets) — the settings page says so in one line.
    Alternative: keep the legacy restart notices (language non-system, icon pack).
-6. ⚠ **Translations** for ko / ja / zh-Hant / de / es / fr / pt-BR / pl: proposal — reuse the legacy translation where
+6. 已定（2026-12-05 用户确认：按默认） **Translations** for ko / ja / zh-Hant / de / es / fr / pt-BR / pl: proposal — reuse the legacy translation where
    the legacy key / English text matches, GPT translates the rest itself (no online translation service), all 10
    languages complete (fixes the legacy Polish gaps); a completeness test + a per-language report (from legacy / new);
    the user spot-checks zh-Hans / zh-Hant / en (and any language they read). Alternative: ship en + zh-Hans + zh-Hant
    only now, others fall back to English until reviewed.
-7. ⚠ **Native menus / scrollbars / common dialogs in dark themes**: Win32 menus (Shell context menu), standard
+7. 已定（2026-12-05 用户确认：按默认） **Native menus / scrollbars / common dialogs in dark themes**: Win32 menus (Shell context menu), standard
    scrollbars in native EDITs and the common file dialogs stay light unless the undocumented `uxtheme` ordinals
    (`SetPreferredAppMode` #135, `AllowDarkModeForWindow` #133, `FlushMenuThemes` #136) are used. Proposal — use them,
    guarded by a Windows build check and loaded dynamically (`GetProcAddress` by ordinal; failure → light, logged once),
