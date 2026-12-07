@@ -356,7 +356,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.toggle.checkboxes",
         Settings,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle("ShowCheckboxes", false)),
         &[]
     ),
     entry!(
@@ -428,7 +428,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.toggle.windowPosition",
         Settings,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle("RememberWindowPosition", true)),
         &[]
     ),
     entry!(
@@ -464,7 +464,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.toggle.copilot",
         Settings,
-        Command::Unavailable,
+        Command::Setting(SettingAction::Toggle("ShowCopilotMenu", false)),
         &[]
     ),
     entry!(

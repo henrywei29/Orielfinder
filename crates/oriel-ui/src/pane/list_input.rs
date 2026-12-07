@@ -100,11 +100,15 @@ impl Pane<'_> {
             if !view.key_move(model, movement, chord.ctrl, chord.shift) {
                 return false;
             }
-        } else if chord.ctrl && chord.vk == 0x20 {
+        } else if chord.vk == 0x20 && (chord.ctrl || view.checkboxes_enabled()) {
             model.typeahead.clear();
-            model.selection.space(true);
-            view.selection_changed();
-            view.ensure_focus_visible(model);
+            if !view.checkboxes_enabled()
+                || matches!(view.focused_item(model), Some(crate::views::Item::Entry(_)))
+            {
+                model.selection.space(true);
+                view.selection_changed();
+                view.ensure_focus_visible(model);
+            }
         } else if !chord.ctrl && chord.vk == 0x0d {
             match view.focused_item(model) {
                 Some(crate::views::Item::Up) => self.navigate_parent(ctx),

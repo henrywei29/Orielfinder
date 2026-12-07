@@ -35,6 +35,11 @@ pub(crate) struct State {
     pub rows_applied: u64,
 }
 impl State {
+    pub(crate) fn set_checkboxes(&mut self, enabled: bool) {
+        if let Some(saved) = &mut self.saved {
+            saved.views.set_checkboxes(enabled);
+        }
+    }
     pub(crate) fn relocate_saved(&mut self, old: &Path, new: &Path) {
         if let Some(saved) = self.saved.as_mut() {
             if let Some(path) = super::rename::relocate(&saved.path, old, new) {
@@ -275,6 +280,7 @@ impl Pane<'_> {
                     self.s.views.details.prefs().clone(),
                 );
                 views.miller.configure(ctx.settings);
+                views.set_checkboxes(ctx.settings.bool_value("ShowCheckboxes").unwrap_or(false));
                 views.list.set_column_width(self.s.views.list.column_width);
                 self.s.search.save_once(
                     &mut self.s.model,

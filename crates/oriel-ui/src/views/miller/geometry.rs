@@ -133,7 +133,12 @@ impl Miller {
         all: bool,
     ) -> windows::core::Result<()> {
         if let Some(c) = self.columns.get(index) {
-            let width = c.measure(model, engine, self.metrics)?;
+            let width = c.measure(
+                model,
+                engine,
+                self.metrics,
+                self.checkboxes.inset(self.metrics),
+            )?;
             self.set_width(index, width, all, true);
             self.relayout(model);
         }
@@ -147,7 +152,12 @@ impl Miller {
     ) -> windows::core::Result<()> {
         for index in 0..self.columns.len() {
             if let Some(column) = self.columns.get(index) {
-                let width = column.measure(model, engine, self.metrics)?;
+                let width = column.measure(
+                    model,
+                    engine,
+                    self.metrics,
+                    self.checkboxes.inset(self.metrics),
+                )?;
                 self.set_width(index, width, false, false);
             }
         }

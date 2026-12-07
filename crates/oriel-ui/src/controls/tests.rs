@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn localized_combo_binds_the_stored_enum_and_reloads_without_writing() {
+    let mut c = Control::new(
+        "general.startupView",
+        "View",
+        Kind::Combo(Combo::with_values(
+            vec!["米勒".into(), "详细".into(), "列表".into(), "图标".into()],
+            vec![0.into(), 1.into(), 8.into(), 3.into()],
+        )),
+    );
+    c.binding = Some("Tab1StartupViewMode");
+    let mut settings = Settings::default();
+    settings.set_json("Tab1StartupViewMode", 8.into());
+    let mut binding = Binding::default();
+    binding.load(std::slice::from_mut(&mut c), &settings);
+    assert_eq!(c.data().value, "列表");
+    assert_eq!(c.value(), Value::from(8));
+    assert!(c.set_value(&Value::from(3)));
+    assert_eq!(binding.change(&c), Some(("Tab1StartupViewMode", 3.into())));
+    binding.loading = true;
+    assert_eq!(binding.change(&c), None);
+}
+
+#[test]
 fn standard_button_has_control_chrome_and_disabled_keeps_its_shape() {
     for p in [
         crate::theme::Palette::light(None),

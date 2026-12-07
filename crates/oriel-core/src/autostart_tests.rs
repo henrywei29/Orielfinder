@@ -1,6 +1,31 @@
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[test]
+fn override_root_is_confined_to_the_private_dev_subtree() {
+    for root in [
+        r"Software\OrielFolderDevTest\one",
+        r"software\orielfolderdevtest\a\b",
+    ] {
+        let keys = RunKeys::test_root(root).unwrap();
+        assert_eq!(keys.run, format!(r"{root}\Run"));
+        assert_eq!(keys.approved, format!(r"{root}\StartupApproved\Run"));
+        assert_eq!(keys.policy_hkcu, format!(r"{root}\UserPolicy"));
+        assert_eq!(keys.policy_hklm.unwrap().0, HKEY_CURRENT_USER);
+    }
+    for root in [
+        RUN,
+        r"Software\OrielFolderDevTest",
+        r"Software\OrielFolderDevTest\",
+        r"Software\OrielFolderDevTestX\x",
+        r"Software\OrielFolderDevTest\..\Run",
+        r"Software/OrielFolderDevTest/a",
+        "Software\\OrielFolderDevTest\\a\0b",
+    ] {
+        assert!(RunKeys::test_root(root).is_err());
+    }
+}
+
 struct TestKey(HSTRING);
 
 impl Drop for TestKey {

@@ -125,7 +125,9 @@ impl SettingSpec {
             {
                 return default()
             }
-            Normalizer::Path if !value.as_str().is_some_and(safe_path) => return default(),
+            Normalizer::Path if !value.as_str().is_some_and(valid_startup_path) => {
+                return default()
+            }
             _ => {}
         }
         match self.kind {
@@ -164,7 +166,8 @@ pub fn find(key: &str) -> Option<&'static SettingSpec> {
         .find(|s| s.key == key)
         .or_else(|| SETTINGS.iter().find(|s| s.legacy_keys.contains(&key)))
 }
-fn safe_path(s: &str) -> bool {
+/// Keep path text verbatim; URI authorities may not contain user information.
+pub fn valid_startup_path(s: &str) -> bool {
     !s.contains('\0')
         && !s.split_once("://").is_some_and(|(_, rest)| {
             rest.split(['/', '\\', '?', '#'])
@@ -239,7 +242,7 @@ fn paths(value: &Value) -> bool {
         v.as_array().is_some_and(|a| {
             a.iter().all(|p| {
                 p.as_str()
-                    .is_some_and(|s| !s.trim().is_empty() && safe_path(s))
+                    .is_some_and(|s| !s.trim().is_empty() && valid_startup_path(s))
             })
         })
     })
@@ -538,7 +541,7 @@ pub static SETTINGS: &[SettingSpec] = &[
         0,
         1252,
         [0, 949, 936, 950, 932, 1252],
-        NextUse,
+        Instant,
         true
     ),
     s!(

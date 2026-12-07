@@ -18,6 +18,16 @@ fn for_column(key: u64, column: u64) -> u64 {
 }
 
 impl Miller {
+    pub(crate) fn reset_thumbnails(&mut self, current: &mut FolderModel) {
+        current.thumbs.reset();
+        for c in &mut self.columns {
+            if let Some(model) = &mut c.model {
+                model.thumbs.reset();
+            }
+        }
+        self.thumb_plan = None;
+        self.thumb_columns.clear();
+    }
     pub(crate) fn invalidate_asset_plans(&mut self) {
         self.thumb_plan = None;
         self.icon_plan = None;

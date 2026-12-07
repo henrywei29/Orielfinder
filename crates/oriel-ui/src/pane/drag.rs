@@ -901,7 +901,7 @@ impl Pane<'_> {
                     .map(|_| (pos, id))
             })?;
             let r = v.item_rect(&self.s.model, column, id, position)?;
-            Some([r[0] + 24.0, (r[1] + r[3]) * 0.5])
+            Some([r[0] + v.test_checkbox_inset() + 24.0, (r[1] + r[3]) * 0.5])
         })
     }
     pub(crate) fn drag_shutdown(&mut self, ctx: &mut PaneContext<'_>) {

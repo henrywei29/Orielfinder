@@ -81,6 +81,46 @@ fn listing(rows: &[(&str, u32)]) -> Arc<FolderListing> {
 }
 
 #[test]
+fn checkbox_toggles_in_old_and_new_columns_keep_the_chain_and_column_selections() {
+    let mut m = FolderModel::new(&crate::strings::EN);
+    m.root = r"C:\".into();
+    m.set_listing(listing(&[("first", 16), ("second", 16)]));
+    let mut v = Miller::default();
+    v.set_checkboxes(true);
+    v.show_path(Path::new(r"C:\"), &mut m, None, true, false);
+    v.layout(&m, [0., 0., 900., 600.], 96, Metrics::default());
+    for p in [0, 1] {
+        let r = v.checkbox_rect(&m, p).unwrap();
+        assert!(v.checkbox_press(&mut m, (r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5));
+    }
+    assert_eq!(m.selection.selected, [0, 1].into());
+    assert_eq!(v.paths(), vec![PathBuf::from(r"C:\")]);
+    v.take_current_model(Path::new(r"C:\"), &mut m);
+    m.root = r"C:\first".into();
+    m.set_listing(listing(&[("child", 16), ("file", 0)]));
+    v.show_path(
+        Path::new(r"C:\first"),
+        &mut m,
+        Some(Path::new(r"C:\")),
+        false,
+        false,
+    );
+    v.layout(&m, [0., 0., 900., 600.], 96, Metrics::default());
+    v.activate_column(1, &mut m);
+    let chain = v.paths();
+    let r = v.checkbox_rect(&m, 0).unwrap();
+    assert!(v.checkbox_press(&mut m, (r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5));
+    assert_eq!(v.paths(), chain);
+    assert_eq!(v.active_model(&m).selection.selected, [0].into());
+    v.activate_column(0, &mut m);
+    let r = v.checkbox_rect(&m, 1).unwrap();
+    assert!(v.checkbox_press(&mut m, (r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5));
+    assert_eq!(v.active_model(&m).selection.selected, [0].into());
+    assert_eq!(m.selection.selected, [0].into());
+    assert_eq!(v.paths(), chain);
+}
+
+#[test]
 fn replace_sibling_keeps_parent_and_ignores_retired_column_result() {
     let mut m = FolderModel::new(&crate::strings::EN);
     let mut view = Miller::default();

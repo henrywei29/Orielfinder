@@ -29,6 +29,41 @@ fn fixture() -> PathBuf {
 }
 
 #[test]
+fn startup_path_write_is_verbatim_and_credential_refusal_keeps_the_previous_value() {
+    let root = fixture();
+    let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    store.on_change(move |change| {
+        let _ = tx.send(change);
+    });
+    let path = r"D:\a folder\ ";
+    store.set("Tab1StartupPath", path.into()).unwrap();
+    assert_eq!(rx.recv().unwrap().keys, ["Tab1StartupPath"]);
+    assert!(store
+        .set(
+            "Tab1StartupPath",
+            "sftp://test-user:test-pass@example.invalid/a".into()
+        )
+        .is_err());
+    assert!(store
+        .set(
+            "Tab1StartupPath",
+            "ftp://test-user@example.invalid/a".into()
+        )
+        .is_err());
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+        store.snapshot().get_string("Tab1StartupPath").as_deref(),
+        Some(path)
+    );
+    store.flush_current().unwrap();
+    let (saved, _) = Settings::load(store.path()).unwrap();
+    assert_eq!(saved.get_string("Tab1StartupPath").as_deref(), Some(path));
+    store.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn custom_accent_color_accepts_optional_hash_and_argb_only() {
     let spec = schema::find("CustomAccentColor").unwrap();
     for raw in ["#123aBC", "123aBC", "#80123aBC", "80123aBC", ""] {

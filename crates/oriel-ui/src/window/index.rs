@@ -18,6 +18,44 @@ static STOPPING: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static RESTART: Mutex<()> = Mutex::new(());
 static LAST_SOURCE: Mutex<&'static str> = Mutex::new("");
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StatusLine {
+    pub state: &'static str,
+    pub entries: usize,
+}
+static STATUS: Mutex<StatusLine> = Mutex::new(StatusLine {
+    state: "idle",
+    entries: 0,
+});
+pub(super) fn status_line() -> StatusLine {
+    *STATUS.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn publish_status(next: StatusLine) {
+    let changed = {
+        let mut status = STATUS.lock().unwrap_or_else(|e| e.into_inner());
+        if *status == next {
+            false
+        } else {
+            *status = next;
+            true
+        }
+    };
+    if changed {
+        super::hub::settings_message(super::settings_window::Message::IndexChanged);
+        hub_event(
+            "index_status_line",
+            &[
+                ("state", next.state),
+                ("entries", &next.entries.to_string()),
+            ],
+        );
+    }
+}
+pub(super) fn rebuild() {
+    if let Some(service) = SERVICE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        service.rebuild();
+    }
+}
 fn idle() -> bool {
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
@@ -46,6 +84,14 @@ pub(super) fn restart(app: &App) {
     }
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     let settings = app.store.snapshot();
+    publish_status(StatusLine {
+        state: if settings.persistent_index_enabled() {
+            "idle"
+        } else {
+            "disabled"
+        },
+        entries: 0,
+    });
     let file = app.paths.name_index();
     if let Err(e) = std::thread::Builder::new()
         .name("oriel-index-restart".into())
@@ -74,7 +120,13 @@ pub(super) fn restart(app: &App) {
                         file,
                         idle_check: Arc::new(idle),
                     },
-                    report,
+                    move |event| {
+                        if generation == GENERATION.load(Ordering::Acquire)
+                            && !STOPPING.load(Ordering::Acquire)
+                        {
+                            report(event);
+                        }
+                    },
                 )
                 .map(Some)
             } else {
@@ -96,7 +148,13 @@ pub(super) fn restart(app: &App) {
                         ],
                     );
                 }
-                Err(e) => hub_event("index_restart_error", &[("error", &e.to_string())]),
+                Err(e) => {
+                    publish_status(StatusLine {
+                        state: "error",
+                        entries: 0,
+                    });
+                    hub_event("index_restart_error", &[("error", &e.to_string())]);
+                }
             }
         })
     {
@@ -137,6 +195,20 @@ pub(super) fn query(ms: f64, entries: usize, source: &'static str) {
 }
 fn report(event: IndexEvent) {
     match event {
+        IndexEvent::State(s) => publish_status(StatusLine {
+            state: if s.scanning {
+                "building"
+            } else if s.ready {
+                "ready"
+            } else {
+                "idle"
+            },
+            entries: s.entries,
+        }),
+        IndexEvent::Error => publish_status(StatusLine {
+            state: "error",
+            entries: 0,
+        }),
         IndexEvent::Load {
             ms,
             entries,
@@ -225,6 +297,7 @@ pub(super) fn test(step: &str) {
                 "index_state",
                 &[
                     ("ready", &s.ready.to_string()),
+                    ("status", status_line().state),
                     ("scanning", &s.scanning.to_string()),
                     ("entries", &s.entries.to_string()),
                     ("dirs", &s.dirs.to_string()),

@@ -73,7 +73,9 @@ pub fn run(
         }
     }
     let no = hub::reserve();
-    let restored = if cli.thumb_bench_ui.is_some() {
+    let restored = if cli.thumb_bench_ui.is_some()
+        || settings.get_bool("RememberWindowPosition") == Some(false)
+    {
         None
     } else {
         placement::restore(settings.placement())
@@ -232,7 +234,7 @@ pub(super) fn run_tool(no: registry::WindowNo, spec: tool::ToolSpec, shared: hub
     let settings = shared.store.snapshot();
     let kind = spec.kind;
     let result = if kind == registry::ToolKind::Settings {
-        super::settings_window::run(no, spec, shared.clone(), diag.clone())
+        super::settings_window::run(no, spec, shared.clone(), diag.clone(), ole.is_ok())
     } else {
         start_load(None).map_err(Error::from).and_then(|load| {
             let spec = Spec {

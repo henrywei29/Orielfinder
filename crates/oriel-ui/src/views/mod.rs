@@ -5,6 +5,7 @@
 //!
 //! Coordinates are physical client pixels (like the M2 Details view); scroll offsets
 //! exchanged with history are DIP along the view's scroll axis.
+pub mod checkbox;
 pub mod details;
 pub mod icon;
 pub mod image;
@@ -91,6 +92,52 @@ impl RenameBox {
 /// first catches up with model changes (generation counters), so callers never
 /// have to notify views explicitly.
 pub trait View {
+    fn set_checkboxes(&mut self, _enabled: bool) {}
+    fn checkboxes_enabled(&self) -> bool {
+        false
+    }
+    /// Item position is in this view's Ctrl+A universe, excluding List's `..`.
+    fn checkbox_rect(&self, _model: &FolderModel, _position: usize) -> Option<[f32; 4]> {
+        None
+    }
+    fn checkbox_header_rect(&self) -> Option<[f32; 4]> {
+        None
+    }
+    fn checkbox_hit(&self, model: &FolderModel, x: f32, y: f32) -> Option<checkbox::Hit> {
+        if !self.checkboxes_enabled() {
+            return None;
+        }
+        if checkbox::hit(self.checkbox_header_rect(), x, y) {
+            return Some(checkbox::Hit::Header);
+        }
+        if !self.in_body(x, y) {
+            return None;
+        }
+        let id = self.item_at(model, x, y)?.entry()?;
+        let position = model.position(id)?;
+        checkbox::hit(self.checkbox_rect(model, position), x, y).then_some(checkbox::Hit::Item(id))
+    }
+    fn checkbox_press(&mut self, model: &mut FolderModel, x: f32, y: f32) -> bool {
+        match self.checkbox_hit(model, x, y) {
+            Some(checkbox::Hit::Item(id)) => model.selection.checkbox_toggle(&model.indices, id),
+            Some(checkbox::Hit::Header) => {
+                if model.indices.is_empty() {
+                    return true;
+                }
+                if checkbox::header_state(&model.selection, &model.indices) == checkbox::Header::All
+                {
+                    model.selection.selected.clear();
+                } else {
+                    self.select_all(model);
+                }
+            }
+            None => return false,
+        }
+        model.typeahead.clear();
+        model.double_click = Default::default();
+        self.selection_changed();
+        true
+    }
     fn rename_box(&self, _model: &FolderModel, _id: u32) -> Option<RenameBox> {
         None
     }
@@ -206,6 +253,12 @@ pub struct Views {
     pub placeholder: placeholder::Placeholder,
 }
 impl Views {
+    pub(crate) fn set_checkboxes(&mut self, enabled: bool) {
+        self.details.set_checkboxes(enabled);
+        self.list.set_checkboxes(enabled);
+        self.icon.set_checkboxes(enabled);
+        self.miller.set_checkboxes(enabled);
+    }
     pub(crate) fn invalidate_text(&mut self) {
         self.details.invalidate_text();
         self.list.invalidate_text();

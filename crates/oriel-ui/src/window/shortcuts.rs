@@ -58,18 +58,30 @@ impl App {
     pub(super) fn setting_shortcut(&mut self, entry: &CommandEntry, action: SettingAction) {
         use crate::pane::toast::ToastKind;
         let name = entry.display_name(self.win.active().model.strings);
-        let value = self
-            .store
-            .edit_shortcut_preference(|settings| match action {
-                SettingAction::Toggle(key, default)
-                    if matches!(key, "showHiddenFiles" | "showFileExtensions") =>
-                {
-                    let next = !self.settings.bool_value(key).unwrap_or(default);
-                    settings.set_bool(key, next);
-                    Some(next)
-                }
-                _ => action.apply(settings),
-            });
+        let value = if let SettingAction::Toggle(
+            key @ ("ShowCheckboxes" | "RememberWindowPosition" | "ShowCopilotMenu"),
+            default,
+        ) = action
+        {
+            let next = !self.store.snapshot().get_bool(key).unwrap_or(default);
+            if let Err(e) = self.store.set(key, next.into()) {
+                error(&self.diag, &format!("settings command: {e}"));
+                return;
+            }
+            Some(next)
+        } else {
+            self.store
+                .edit_shortcut_preference(|settings| match action {
+                    SettingAction::Toggle(key, default)
+                        if matches!(key, "showHiddenFiles" | "showFileExtensions") =>
+                    {
+                        let next = !self.settings.bool_value(key).unwrap_or(default);
+                        settings.set_bool(key, next);
+                        Some(next)
+                    }
+                    _ => action.apply(settings),
+                })
+        };
         match action {
             SettingAction::Theme(_)
             | SettingAction::IconPack(_)

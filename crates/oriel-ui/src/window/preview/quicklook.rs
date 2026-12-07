@@ -215,6 +215,9 @@ impl App {
         }
         if !bound
             || hwnd != self.hwnd
+            || chord.bare(VK_SPACE.0)
+                && self.settings.bool_value("ShowCheckboxes").unwrap_or(false)
+                && self.with_pane(|p, _| p.s.location == crate::pane::special::Location::Folder)
             || self.ui.input.focused != Some(self.ui.content)
             || !self.settings.bool_value("EnableQuickLook").unwrap_or(true)
             || edit::composing(hwnd)
@@ -413,6 +416,11 @@ pub(in crate::window) fn settings_changed(hwnd: HWND) {
             let _ = platform::post(hwnd, crate::window::settings::WM_SETTINGS_CHANGED);
         }
         Some(None) => {}
+    }
+}
+pub(super) fn apply_zoom_preference(app: &mut App, modifier: u8) {
+    if let Some(window) = &mut app.win.quick_look {
+        window.state.zoom_modifier = modifier;
     }
 }
 

@@ -95,6 +95,11 @@ pub fn draw_focus_with(p: &crate::theme::Palette, frame: &oriel_render::Frame<'_
     );
 }
 impl Selection {
+    /// Explorer item-check-box selection: toggle only this identity and move the
+    /// range anchor / keyboard focus, independently of pointer modifiers.
+    pub fn checkbox_toggle(&mut self, view: &[u32], id: u32) {
+        self.click(view, id, true, false);
+    }
     pub fn click(&mut self, view: &[u32], id: u32, ctrl: bool, shift: bool) {
         let Some(end) = view.iter().position(|&row| row == id) else {
             return;

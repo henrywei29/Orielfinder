@@ -26,6 +26,14 @@ impl Pane<'_> {
             return;
         }
         self.s.prefs.switch(mode, true);
+        if let Some(store) = ctx.store {
+            if let Err(e) = store.set(
+                oriel_core::view_mode::KEY_LAST_FOLDER_VIEW,
+                mode.value().into(),
+            ) {
+                error(ctx.diag, &format!("last folder view: {e}"));
+            }
+        }
         self.s.persist_view = true;
         self.finish_marquee(ctx);
         {

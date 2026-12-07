@@ -41,6 +41,9 @@ fn run_prepared<T>(
     if extra.contains(&"--scroll-bench") {
         command.args(["--scroll-bench"]).arg(&folder);
         command.args(extra.iter().filter(|&&arg| arg != "--scroll-bench"));
+    } else if extra.contains(&"--nav-bench") {
+        command.arg("--nav-bench").arg(&folder);
+        command.args(extra.iter().filter(|&&arg| arg != "--nav-bench"));
     } else {
         command.arg(&folder).args(extra);
     }
@@ -65,6 +68,52 @@ fn run_prepared<T>(
     }
     let output = child.wait_with_output().unwrap();
     (output, base, started.elapsed())
+}
+
+#[test]
+fn navigation_and_details_scroll_benches_read_checkbox_mode_from_isolated_settings() {
+    use oriel_core::{
+        identity::CURRENT,
+        json::{self, json, Value},
+    };
+    for extra in [
+        vec!["--nav-bench", "--view", "details"],
+        vec![
+            "--scroll-bench",
+            "--scroll-frames",
+            "4",
+            "--view",
+            "details",
+        ],
+    ] {
+        let scroll = extra.contains(&"--scroll-bench");
+        let (output, base, _) = run_prepared(&extra, |base| {
+            let data = base.join(CURRENT.data_dir_name);
+            fs::create_dir(&data).unwrap();
+            fs::write(data.join("settings.json"), json!({"version":1,"ShowCheckboxes":true,"MinimizeToTray":false,"PersistentIndexEnabled":false,"ShowGitIntegration":false,"DefaultPreviewEnabled":false}).to_string()).unwrap();
+        });
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let events: Vec<Value> = fs::read_to_string(base.join("startup.jsonl"))
+            .unwrap()
+            .lines()
+            .filter_map(|line| json::from_str(line).ok())
+            .collect();
+        let event = if scroll {
+            "scroll_bench_started"
+        } else {
+            "nav_bench"
+        };
+        let samples: Vec<_> = events.iter().filter(|e| e["event"] == event).collect();
+        assert!(!samples.is_empty(), "{events:?}");
+        assert!(
+            samples.iter().all(|e| e["checkboxes"] == "true"),
+            "{samples:?}"
+        );
+    }
 }
 
 #[test]

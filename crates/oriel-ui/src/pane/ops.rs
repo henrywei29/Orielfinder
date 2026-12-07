@@ -109,11 +109,7 @@ impl Ops {
             manager: None,
             window,
             posted: Arc::default(),
-            history: History::with_depth(
-                settings
-                    .number_value("UndoHistorySize")
-                    .map_or(50, |v| v.max(0.0) as usize),
-            ),
+            history: History::with_depth(settings.undo_history_size()),
             jobs: HashMap::new(),
             shelf_jobs: Default::default(),
             shelf_done: vec![],
@@ -1436,6 +1432,7 @@ impl Pane<'_> {
                 | "logwin"
                 | "split"
                 | "multi"
+                | "checkbox"
                 | "session"
                 | "recent"
                 | "ws"

@@ -677,6 +677,8 @@ impl Pane<'_> {
                 },
             );
         }
+        let copilot = ctx.settings.get_bool("ShowCopilotMenu").unwrap_or(false);
+        let nodes = cm::with_copilot(nodes, copilot, strings);
         let mut popup = self.popup(nodes, at, origin, kind, keyboard);
         if let Some((mut info, path, pinned)) = probe {
             crate::window::tags::request_menu(
@@ -1076,6 +1078,15 @@ impl Pane<'_> {
                     self.run_shell(Action::OpenWith(path.clone()), ActionKind::Other);
                 }
             }
+            Cmd::Copilot => self.run_shell(
+                Action::Launch {
+                    file: "ms-copilot:".into(),
+                    params: String::new(),
+                    dir: None,
+                    require_dir: false,
+                },
+                ActionKind::Other,
+            ),
             Cmd::RunAsAdmin => {
                 if let Some((_, path, _)) = clicked {
                     self.run_shell(Action::RunAsAdmin(path.clone()), ActionKind::Other);

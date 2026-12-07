@@ -841,6 +841,22 @@ impl App {
                 } else if self.test_appearance_asset(&step) {
                 } else if let Some(step) = step.strip_prefix("settings:") {
                     self.test_settings(step);
+                } else if let Some(step) = step.strip_prefix("checkbox:") {
+                    if step == "state" {
+                        self.with_pane(|p, ctx| p.checkbox_state(ctx));
+                    } else if step == "all" {
+                        self.each_pane(|p, ctx| p.checkbox_state(ctx));
+                    } else if step == "header" || step.starts_with("click:") {
+                        let index = step.strip_prefix("click:").and_then(|s| s.parse().ok());
+                        if step == "header" || index.is_some() {
+                            if let Some(point) = self.with_pane(|p, _| p.checkbox_point(index)) {
+                                let packed = ((point[1].round() as i32 as u16 as isize) << 16)
+                                    | (point[0].round() as i32 as u16 as isize);
+                                let _ = platform::post_params(self.hwnd, WM_LBUTTONDOWN, 1, packed);
+                                let _ = platform::post_params(self.hwnd, WM_LBUTTONUP, 0, packed);
+                            }
+                        }
+                    }
                 } else if let Some(step) = step.strip_prefix("sys:") {
                     self.test_system_theme(step);
                 } else if let Some(step) = step.strip_prefix("lang:") {

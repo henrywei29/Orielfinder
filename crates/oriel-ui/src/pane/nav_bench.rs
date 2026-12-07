@@ -198,6 +198,10 @@ impl Pane<'_> {
                     ctx.diag,
                     "nav_bench",
                     &[
+                        (
+                            "checkboxes",
+                            &self.s.views.active().checkboxes_enabled().to_string(),
+                        ),
                         ("folder", &sample.step.path.to_string_lossy()),
                         ("pass", pass),
                         ("entries", &entries.to_string()),

@@ -38,6 +38,9 @@ pub struct IndexState {
 }
 #[derive(Debug)]
 pub enum IndexEvent {
+    /// State transitions wake consumers; an idle service needs no UI polling timer.
+    State(IndexState),
+    Error,
     Load {
         ms: f64,
         status: LoadStatus,
@@ -512,6 +515,7 @@ fn run(
         st.scanning = true;
         st.loads += 1;
     }
+    report(IndexEvent::State(shared.state.lock().unwrap().clone()));
     if !rebuild {
         let dirs = s.directory_paths();
         let mut volumes: HashMap<PathBuf, Vec<usize>> = HashMap::new();
@@ -559,6 +563,7 @@ fn run(
         }
     }
     let Ok(pool) = Pool::new(config.clone(), shared.stop.clone()) else {
+        report(IndexEvent::Error);
         return;
     };
     let mut published = Arc::new(s);
@@ -566,6 +571,7 @@ fn run(
     while !shared.stop.is_cancelled() {
         if rebuild || !dirty.is_empty() {
             shared.state.lock().unwrap().scanning = true;
+            report(IndexEvent::State(shared.state.lock().unwrap().clone()));
             let start = Instant::now();
             let mut jobs = Vec::new();
             if rebuild {
@@ -638,6 +644,7 @@ fn run(
                 }
                 disk::save(&config.file, s)
             };
+            let failed = saved.is_err();
             if let Ok(bytes) = saved {
                 report(IndexEvent::Save {
                     ms: ms(start),
@@ -656,6 +663,13 @@ fn run(
             st.dirs = s.directories.len();
             st.distinct = s.strings.len();
             st.roots = s.roots.len();
+            let state = st.clone();
+            drop(st);
+            if failed {
+                report(IndexEvent::Error);
+            } else {
+                report(IndexEvent::State(state));
+            }
             save = false;
         }
         let Ok(mut command) = rx.recv() else { return };

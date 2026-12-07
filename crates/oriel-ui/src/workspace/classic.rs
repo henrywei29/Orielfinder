@@ -184,7 +184,7 @@ pub enum RightStart {
     Folder(PathBuf),
 }
 /// `Tab2StartupBehavior` 0 Home (default) / 1 `RightPanePath` → first drive →
-/// profile / 2 `Tab2StartupPath` when it exists (else as 1).
+/// profile / 2 `Tab2StartupPath` when usable (else Home).
 pub fn right_start(
     behavior: Option<f64>,
     custom: Option<&str>,
@@ -200,29 +200,31 @@ pub fn right_start(
         return RightStart::Home;
     }
     let usable = |p: Option<&str>| {
-        p.map(str::trim)
-            .filter(|p| !p.is_empty() && *p != "PC")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && exists(p))
+        p.filter(|p| {
+            !p.trim().is_empty()
+                && *p != "PC"
+                && oriel_core::settings::schema::valid_startup_path(p)
+        })
+        .map(PathBuf::from)
+        .filter(|p| {
+            oriel_core::location::VirtualLocation::from_path(p).is_some()
+                || p.is_absolute() && exists(p)
+        })
     };
     if behavior == 2 {
-        if let Some(path) = usable(custom) {
-            return RightStart::Folder(path);
-        }
+        return usable(custom).map_or(RightStart::Home, RightStart::Folder);
     }
     usable(saved)
         .or(first_drive)
         .or(profile)
         .map_or(RightStart::Home, RightStart::Folder)
 }
-/// `Tab2StartupViewMode` 1 Details / 2 List / 3 IconMedium, else Miller.
+/// Stored view enum, independent of the settings combo's display index (List = 8).
 pub fn right_view(mode: Option<f64>) -> ViewMode {
-    match mode.filter(|v| v.is_finite()).map_or(0, |v| v as i64) {
-        1 => ViewMode::Details,
-        2 => ViewMode::List,
-        3 => ViewMode::IconMedium,
-        _ => ViewMode::MillerColumns,
-    }
+    mode.filter(|v| v.is_finite() && v.fract() == 0.)
+        .and_then(|v| ViewMode::from_i64(v as i64))
+        .filter(|m| m.is_folder_view())
+        .unwrap_or(ViewMode::MillerColumns)
 }
 
 #[cfg(test)]
@@ -374,7 +376,7 @@ mod tests {
         );
         assert_eq!(
             start(Some(2.0), Some(""), Some("D:\\keep"), drive.clone(), None),
-            RightStart::Folder("D:\\keep".into())
+            RightStart::Home
         );
         assert_eq!(
             start(Some(7.0), Some("E:\\custom"), None, None, None),
@@ -383,7 +385,8 @@ mod tests {
         assert_eq!(start(Some(1.0), None, None, None, None), RightStart::Home);
         assert_eq!(right_view(None), ViewMode::MillerColumns);
         assert_eq!(right_view(Some(1.0)), ViewMode::Details);
-        assert_eq!(right_view(Some(2.0)), ViewMode::List);
+        assert_eq!(right_view(Some(2.0)), ViewMode::IconSmall);
+        assert_eq!(right_view(Some(8.0)), ViewMode::List);
         assert_eq!(right_view(Some(3.0)), ViewMode::IconMedium);
         assert_eq!(right_view(Some(9.0)), ViewMode::MillerColumns);
         assert_eq!(LayoutMode::from_setting(None), LayoutMode::Classic);

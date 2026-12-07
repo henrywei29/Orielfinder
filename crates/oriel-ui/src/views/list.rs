@@ -175,6 +175,7 @@ struct Drag {
 }
 
 pub struct List {
+    checkboxes: crate::views::checkbox::Checkboxes,
     pub x: Axis,
     rect: [f32; 4],
     body: [f32; 4],
@@ -207,6 +208,7 @@ impl Default for List {
 impl List {
     pub fn new() -> Self {
         Self {
+            checkboxes: Default::default(),
             x: Axis::default(),
             rect: [0.0; 4],
             body: [0.0; 4],
@@ -406,18 +408,40 @@ impl List {
         if !model.entry(id)?.is_dir() {
             return None;
         }
-        let left =
-            self.item_rect(position)[0] + (4.0 + self.indent(model, position)) * self.scale();
+        let left = self.item_rect(position)[0]
+            + (self.checkboxes.inset(self.metrics) + 4.0 + self.indent(model, position))
+                * self.scale();
         (x >= left && x < left + 20.0 * self.scale()).then_some(id)
     }
 }
 
 impl View for List {
+    fn set_checkboxes(&mut self, enabled: bool) {
+        if self.checkboxes.set(enabled) {
+            self.invalidate_text();
+            self.release();
+        }
+    }
+    fn checkboxes_enabled(&self) -> bool {
+        self.checkboxes.enabled
+    }
+    fn checkbox_rect(&self, m: &FolderModel, p: usize) -> Option<[f32; 4]> {
+        if p >= m.indices.len() {
+            return None;
+        }
+        self.checkboxes.rect(
+            self.item_rect(p + self.offset()),
+            self.scale(),
+            self.metrics,
+            false,
+        )
+    }
     fn rename_box(&self, model: &FolderModel, id: u32) -> Option<crate::views::RenameBox> {
         let p = model.position(id)? + self.offset();
         let mut r = self.item_rect(p);
         let s = self.scale();
-        r[0] += (4.0 + self.indent(model, p) + 20.0 + 30.0) * s;
+        r[0] +=
+            (self.checkboxes.inset(self.metrics) + 4.0 + self.indent(model, p) + 20.0 + 30.0) * s;
         r[2] -= 4.0 * s;
         crate::views::RenameBox::clipped(r, self.body, self.metrics.item_font, 4.0 * s, false)
     }
@@ -457,7 +481,7 @@ impl View for List {
         };
         let s = self.scale();
         let r = self.item_rect(p);
-        let left = r[0] + (24.0 + self.indent(m, p)) * s;
+        let left = r[0] + (self.checkboxes.inset(self.metrics) + 24.0 + self.indent(m, p)) * s;
         let px = crate::views::image::small_icon_dip(self.metrics) * s;
         let ix = (left + (30.0 * s - px) * 0.5).round();
         let iy = (r[1] + (self.geometry.row_height - px) * 0.5).round();
@@ -706,6 +730,7 @@ impl View for List {
     ) -> windows::core::Result<()> {
         self.catch_up(model);
         self.layouts_created = 0;
+        self.layouts_created += self.checkboxes.prepare(engine, self.metrics, self.dpi)?;
         let scale = self.scale();
         let row = self.geometry.row_height / scale;
         let zoomed = self.metrics.zoom != 0.0;
@@ -725,7 +750,7 @@ impl View for List {
         }
         // Item template (DIP): padding 4 | tree 20 | icon 30 | name (padding 4) … size (≥ 40) | padding 4.
         let inner = self.column_width - 8.0;
-        let name_left = 20.0 + 30.0 + 4.0;
+        let name_left = self.checkboxes.inset(self.metrics) + 20.0 + 30.0 + 4.0;
         if self.up && self.up_text.is_none() {
             let text: Vec<u16> = "..".encode_utf16().collect();
             self.up_text = Some(engine.layout_sized(
@@ -856,7 +881,10 @@ impl View for List {
                     self.pressed == Some(position),
                 );
                 frame.fill(dip(r), bg);
-                let left = r[0] / scale + 4.0 + self.indent(model, position);
+                let left = r[0] / scale
+                    + self.checkboxes.inset(self.metrics)
+                    + 4.0
+                    + self.indent(model, position);
                 let right = r[2] / scale - 4.0;
                 let (top, bottom) = (r[1] / scale, r[3] / scale);
                 let icon_cell = left + 20.0;
@@ -874,6 +902,27 @@ impl View for List {
                     self.hover == Some(position),
                 );
                 frame.clip(dip(r));
+                if let Some(id) = item.entry() {
+                    if let Some(r) = self.checkboxes.rect(dip(r), 1., self.metrics, false) {
+                        self.checkboxes.draw(
+                            frame,
+                            r,
+                            if model.selection.selected.contains(&id) {
+                                crate::views::checkbox::Header::All
+                            } else {
+                                crate::views::checkbox::Header::None
+                            },
+                            crate::controls::Visual {
+                                hover: self.hover == Some(position),
+                                pressed: self.pressed == Some(position),
+                                focused: focus
+                                    && !self.up_focus
+                                    && model.selection.focus == Some(id),
+                            },
+                            true,
+                        );
+                    }
+                }
                 if let (Some(id), Some(glyphs)) = (item.entry(), &self.chevrons) {
                     if model.tree_enabled() && model.entry(id).is_some_and(|e| e.is_dir()) {
                         frame.text_layout(

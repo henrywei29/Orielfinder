@@ -4,6 +4,7 @@ use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 
 /// Prepared only on value/layout/font/language changes, never in steady paint.
 pub struct ControlText {
+    pub width: f32,
     pub name: TextLayout,
     pub description: TextLayout,
     pub value: TextLayout,
@@ -14,6 +15,21 @@ pub struct Visual {
     pub hover: bool,
     pub pressed: bool,
     pub focused: bool,
+}
+#[derive(Clone, Copy)]
+pub struct RowStyle {
+    pub card: bool,
+    pub label: bool,
+    pub description: bool,
+}
+impl Default for RowStyle {
+    fn default() -> Self {
+        Self {
+            card: true,
+            label: true,
+            description: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -112,8 +128,9 @@ impl ControlText {
             110.
         };
         Ok(Self {
+            width,
             name: layout(
-                &control.name,
+                control.row_label.as_deref().unwrap_or(&control.name),
                 14. + level,
                 (width - reserved).max(1.),
                 TextStyle::Strong,
@@ -124,7 +141,11 @@ impl ControlText {
                 (width - reserved).max(1.),
                 TextStyle::Secondary,
             )?,
-            value: layout(&control.data().value, 14. + level, 220., TextStyle::Name)?,
+            value: if matches!(control.kind, Kind::Button(_)) {
+                layout(&control.name, 14. + level, 234., TextStyle::Strong)?
+            } else {
+                layout(&control.data().value, 14. + level, 220., TextStyle::Name)?
+            },
             items: items
                 .iter()
                 .map(|s| layout(s, 14. + level, 220., TextStyle::Name))
@@ -132,6 +153,17 @@ impl ControlText {
         })
     }
     pub fn draw(&self, f: &Frame<'_>, c: &Control, r: [f32; 4], p: &Palette, v: Visual) {
+        self.draw_row(f, c, r, p, v, RowStyle::default());
+    }
+    pub fn draw_row(
+        &self,
+        f: &Frame<'_>,
+        c: &Control,
+        r: [f32; 4],
+        p: &Palette,
+        v: Visual,
+        row: RowStyle,
+    ) {
         if matches!(c.kind, Kind::Info { closed: true, .. }) {
             return;
         }
@@ -140,8 +172,10 @@ impl ControlText {
         let t = p.controls();
         let [l, top, right, bottom] = r;
         let cy = (top + bottom) * 0.5;
-        f.rounded_fill(r, 10., color(p.card));
-        f.rounded_outline(r, 10., 1., color(p.border_subtle));
+        if row.card {
+            f.rounded_fill(r, 10., color(p.card));
+            f.rounded_outline(r, 10., 1., color(p.border_subtle));
+        }
         let header = if matches!(c.kind, Kind::Radio(_)) {
             [l, top, right, top + 64.]
         } else {
@@ -153,14 +187,25 @@ impl ControlText {
         } else {
             p.text_primary
         };
-        f.text_layout(&self.name, label, foreground.rgb, opacity);
+        if row.label {
+            f.text_layout(&self.name, label, foreground.rgb, opacity);
+        }
         let description_y = label[1] + self.name.bounds()[3] + 4. - self.description.bounds()[1];
-        f.text_layout(
-            &self.description,
-            [l + 16., description_y, right - 16., bottom],
-            p.text_secondary.rgb,
-            opacity,
-        );
+        if row.description {
+            f.text_layout(
+                &self.description,
+                if row.label {
+                    [l + 16., description_y, right - 16., bottom]
+                } else {
+                    nav_text_rect(
+                        [l + 16., top, right - 16., bottom],
+                        self.description.bounds(),
+                    )
+                },
+                p.text_secondary.rgb,
+                opacity,
+            );
+        }
         let control = [right - 66., cy - 11., right - 24., cy + 11.];
         match &c.kind {
             Kind::Toggle(on) => {
@@ -301,15 +346,17 @@ impl ControlText {
             }
             Kind::Button(style) => {
                 let style = button_paint(*p, *style, c.enabled, v);
-                let width = (self.name.width() + 24.).min(234.);
+                let width = (self.value.width() + 24.)
+                    .min(234.)
+                    .min((right - l - 32.).max(1.));
                 let button = [right - 16. - width, cy - 18., right - 16., cy + 18.];
                 f.rounded_fill(button, 6., color(style.fill));
                 f.rounded_outline(button, 6., 1., color(style.border));
                 f.text_layout(
-                    &self.name,
+                    &self.value,
                     nav_text_rect(
                         [button[0] + 12., button[1], button[2] - 12., button[3]],
-                        self.name.bounds(),
+                        self.value.bounds(),
                     ),
                     style.foreground.rgb,
                     style.opacity,
@@ -348,12 +395,15 @@ impl ControlText {
             _ => {}
         }
         if v.focused && c.enabled && !matches!(c.kind, Kind::TextBox(_)) {
-            f.rounded_outline(
-                [l + 2., top + 2., right - 2., bottom - 2.],
-                8.,
-                p.focus_stroke_width,
-                color(p.focus_visual),
-            );
+            let focus = if !row.card && matches!(c.kind, Kind::Button(_)) {
+                let width = (self.value.width() + 24.)
+                    .min(234.)
+                    .min((right - l - 32.).max(1.));
+                [right - 18. - width, cy - 20., right - 14., cy + 20.]
+            } else {
+                [l + 2., top + 2., right - 2., bottom - 2.]
+            };
+            f.rounded_outline(focus, 8., p.focus_stroke_width, color(p.focus_visual));
         }
     }
     pub fn popup(&self, f: &Frame<'_>, c: &Combo, anchor: [f32; 4], client: [f32; 2], p: &Palette) {

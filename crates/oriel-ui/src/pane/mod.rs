@@ -5,6 +5,7 @@ mod batch_ops;
 pub mod bench;
 pub mod breadcrumb;
 pub mod browse;
+mod checkbox;
 mod client;
 mod cloud_badge;
 pub mod context_menu;

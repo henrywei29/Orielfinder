@@ -810,3 +810,109 @@ Settings_GalleryMango	Mango
 Settings_GalleryOrange	Orange
 Settings_GalleryPeach	Peach
 Settings_GalleryPear	Pear
+Settings_Language	Language
+Settings_SystemLanguageNote	System menus and dialogs follow the Windows language.
+Language_System	System default
+Language_English	English
+Language_Korean	한국어
+Language_Japanese	日本語
+Language_ChineseSimplified	简体中文
+Language_ChineseTraditional	繁體中文
+Language_German	Deutsch
+Language_Spanish	Español
+Language_French	Français
+Language_Portuguese	Português (Brasil)
+Settings_DefaultView	Default folder view
+Settings_DefaultViewNote	Used when opening a folder from Home without another remembered view.
+Settings_FollowLastView	Follow last folder view
+Settings_AutoFit	Auto-fit column width
+Settings_NextColumn	Applies when the next column loads; manually sized columns keep their width.
+Settings_FolderAlignment	Alignment after opening a folder
+Settings_NextOpen	Applies the next time a folder opens.
+Settings_AlignmentNone	Do not move automatically
+Settings_AlignmentContent	Align contents column left
+Settings_AlignmentParent	Align parent column left
+Settings_Layout	Pane layout
+Settings_LayoutClassic	Classic
+Settings_LayoutTiled	Tiled
+Settings_LayoutFloating	Floating
+Settings_LiveAllWindows	Applies immediately to all main windows.
+Settings_Live	Applies immediately.
+Settings_Restart	Applies on the next start.
+Settings_LeftStartup	Split view · left startup
+Settings_RightStartup	Split view · right startup
+Settings_StartupHome	Home
+Settings_StartupRestore	Restore last session
+Settings_StartupPath	Custom path
+Settings_StartupPathLabel	Path
+Settings_StartupPathNote	Custom path only. Unavailable folders fall back to Home.
+Settings_PickStartupFolder	…
+Settings_StartupView	View
+Settings_InvalidStartupPath	This path was not saved. Remove credentials from the URI authority.
+Settings_DefaultPreview	Preview panel
+Settings_PreviewZoom	Preview zoom modifier
+Settings_ModifierCtrl	Ctrl
+Settings_ModifierAlt	Alt
+Settings_ModifierShift	Shift
+Settings_ShelfSave	Save Shelf items
+Settings_NextExit	Saves items at the next exit and restores them at the next start.
+Settings_SkipOfficeTemporary	Skip Office temporary files when copying
+Settings_NextCopy	Applies to the next copy operation.
+Settings_Autostart	Launch at startup
+Settings_AutostartDescription	Start OrielFolder Dev when you sign in to Windows.
+Settings_AutostartReading	Reading startup status…
+Settings_AutostartWorking	Updating startup registration…
+Settings_AutostartOn	Enabled for Windows sign-in.
+Settings_AutostartOff	Disabled for Windows sign-in.
+Settings_AutostartUser	Disabled by the user. Enable it in Task Manager > Startup apps.
+Settings_AutostartPolicyOff	Disabled by policy; this control cannot change it.
+Settings_AutostartPolicyOn	Enabled by policy; this control cannot change it.
+Settings_AutostartUnavailable	Startup registration is unavailable.
+Settings_AutostartFailed	Startup registration could not be changed. The current state is shown.
+Settings_NextCloseStart	Applies when closing and starting a main window.
+Settings_Backup	Configuration backup
+Settings_BackupLater	Export or import all settings (not available in this build yet).
+Settings_BackupExport	Export configuration…
+Settings_BackupImport	Import configuration…
+Settings_Checkboxes	Checkbox selection
+Settings_MillerClick	Miller column behavior
+Settings_ClickSingle	Single click to expand
+Settings_ClickDouble	Double click to open
+Settings_ZipEncoding	Legacy ZIP filename encoding
+Settings_ZipEncodingNote	Re-decodes open archives immediately; UTF-8 filenames are unchanged.
+Settings_ZipAutomatic	Automatic (system encoding)
+Settings_ZipKorean	Korean (CP949)
+Settings_ZipSimplified	Simplified Chinese (GBK)
+Settings_ZipTraditional	Traditional Chinese (Big5)
+Settings_ZipJapanese	Japanese (CP932)
+Settings_ZipWestern	Western (CP1252)
+Settings_QuickLook	Quick Look
+Settings_NextKey	Applies on the next key press.
+Settings_ConfirmDelete	Confirm deletion
+Settings_NextDelete	Applies to the next delete operation.
+Settings_UndoHistory	Undo history size
+Settings_Undo10	10
+Settings_Undo20	20
+Settings_Undo50	50
+Settings_Undo100	100
+Settings_Shelf	File Shelf
+Settings_NextContextMenu	Applies the next time an app context menu opens.
+Settings_AppContextMenus	Show app context menus
+Settings_AppContextMenusNote	Turning this off hides OrielFolder's own right-click menus.
+Settings_Index	Persistent index
+Settings_IndexEnabled	Enable persistent index
+Settings_IndexRoots	Indexed folders
+Settings_IndexExcluded	Excluded paths
+Settings_IndexPathsNote	Folder changes restart the index service.
+Settings_IndexEnvOverride	ORIEL_INDEX_ROOTS overrides these folders for this Dev process.
+Settings_RemoveFolder	Remove
+Settings_AddFolder	Add folder…
+Settings_IndexRebuild	Rebuild now
+Settings_IndexRebuildNote	Rescan all root folders.
+Settings_IndexIdle	Index: idle
+Settings_IndexBuilding	Index: building ({0} entries)
+Settings_IndexReady	Index: ready ({0} entries)
+Settings_IndexDisabled	Index: disabled
+Settings_IndexError	Index: error
+Settings_PickerFailed	The folder picker could not be opened.
+Settings_AskCopilot	Ask Copilot

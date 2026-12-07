@@ -129,6 +129,7 @@ impl Column {
         scale: f32,
         metrics: Metrics,
         row: f32,
+        inset: f32,
     ) -> windows::core::Result<usize> {
         let model = self.model.as_ref().unwrap_or(current);
         let body = self.body(scale);
@@ -160,7 +161,7 @@ impl Column {
         if self.rows.len() > visible.len() + 400 {
             self.rows.clear();
         }
-        let label_start = 24.0 + small_icon_dip(metrics);
+        let label_start = inset + 24.0 + small_icon_dip(metrics);
         let mut created = 0;
         for &id in &model.indices[visible] {
             let Some(entry) = model.entry(id) else {
@@ -244,6 +245,7 @@ impl Column {
         frame: &Frame<'_>,
         metrics: Metrics,
         row: f32,
+        checkboxes: &crate::views::checkbox::Checkboxes,
         state: super::ColumnPaint,
     ) {
         let palette = crate::theme::palette();
@@ -263,7 +265,8 @@ impl Column {
         } else {
             let row_dip = row / scale;
             let icon = small_icon_dip(metrics);
-            let label_start = body[0] + 24.0 + icon;
+            let inset = checkboxes.inset(metrics);
+            let label_start = body[0] + inset + 24.0 + icon;
             for position in self.visible(model.indices.len(), row) {
                 let Some(&id) = model.indices.get(position) else {
                     continue;
@@ -297,9 +300,31 @@ impl Column {
                     frame.fill([r[0] + 2.0, y + 5.0, r[0] + 5.0, y + row_dip - 5.0], color);
                 }
                 let iy = y + (row_dip - icon) * 0.5;
+                if let Some(r) = checkboxes.rect(r, 1., metrics, false) {
+                    checkboxes.draw(
+                        frame,
+                        r,
+                        if model.selection.selected.contains(&id) {
+                            crate::views::checkbox::Header::All
+                        } else {
+                            crate::views::checkbox::Header::None
+                        },
+                        crate::controls::Visual {
+                            hover: self.hover == Some(id),
+                            pressed: self.pressed == Some(id),
+                            focused: state.focus && model.selection.focus == Some(id),
+                        },
+                        true,
+                    );
+                }
                 draw_entry_icon(
                     frame,
-                    [r[0] + 12.0, iy, r[0] + 12.0 + icon, iy + icon],
+                    [
+                        r[0] + inset + 12.0,
+                        iy,
+                        r[0] + inset + 12.0 + icon,
+                        iy + icon,
+                    ],
                     Fit::Fill,
                     model,
                     id,
@@ -312,7 +337,7 @@ impl Column {
                 crate::views::image::draw_badges(
                     frame,
                     r,
-                    [r[0] + 12., iy, r[0] + 12. + icon, iy + icon],
+                    [r[0] + inset + 12., iy, r[0] + inset + 12. + icon, iy + icon],
                     model.cloud_state(id),
                     model.git_state(id),
                     model.opacity_of(id, entry) * state.opacity,
@@ -386,6 +411,7 @@ impl Column {
         current: &FolderModel,
         engine: &TextEngine,
         metrics: Metrics,
+        inset: f32,
     ) -> windows::core::Result<f32> {
         let model = self.model.as_ref().unwrap_or(current);
         let mut width: f32 = 0.0;
@@ -393,7 +419,8 @@ impl Column {
             let Some(entry) = model.entry(id) else {
                 continue;
             };
-            let extra = 48.0 + small_icon_dip(metrics) + if entry.is_dir() { 44.0 } else { 0.0 };
+            let extra =
+                inset + 48.0 + small_icon_dip(metrics) + if entry.is_dir() { 44.0 } else { 0.0 };
             let text = engine.layout_sized(
                 entry.display_name(model.show_file_extensions()),
                 600.0,

@@ -16,6 +16,7 @@ pub enum Cmd {
     OpenInNewTab,
     Open,
     OpenWith,
+    Copilot,
     RunAsAdmin,
     Cut,
     Copy,
@@ -255,6 +256,12 @@ impl ItemInfo {
             file_menu(strings, self)
         }
     }
+}
+pub(crate) fn with_copilot(mut nodes: Vec<Node>, enabled: bool, labels: &dyn Labels) -> Vec<Node> {
+    if enabled {
+        nodes.insert(1.min(nodes.len()), item(labels, Cmd::Copilot, None, None));
+    }
+    nodes
 }
 /// Seven named colours plus the explicit clear operation.
 fn color_submenu(labels: &dyn Labels, current: oriel_core::tags::FolderTagColor) -> Node {

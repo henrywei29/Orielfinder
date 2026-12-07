@@ -80,12 +80,9 @@ fn first_drive() -> Option<PathBuf> {
     std::env::var("SystemDrive")
         .ok()
         .map(|d| PathBuf::from(format!("{}\\", d.trim_end_matches('\\'))))
-        .filter(|p| p.is_dir())
 }
 pub(super) fn profile() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
+    std::env::var_os("USERPROFILE").map(PathBuf::from)
 }
 use std::path::PathBuf;
 
@@ -321,11 +318,15 @@ impl App {
             self.settings.number_value("Tab2StartupBehavior"),
             self.settings.string_value("Tab2StartupPath"),
             self.settings.string_value("RightPanePath"),
-            |p| p.is_dir(),
+            |_| true, // The pane loader validates asynchronously; failure goes Home.
             first_drive(),
             profile(),
         );
-        let view = classic::right_view(self.settings.number_value("Tab2StartupViewMode"));
+        let view = classic::right_view(
+            self.settings
+                .number_value("Tab2StartupViewMode")
+                .or_else(|| self.settings.number_value("RightViewMode")),
+        );
         let path = match &start {
             RightStart::Folder(p) => Some(p.clone()),
             RightStart::Home => None,
@@ -335,7 +336,12 @@ impl App {
     }
     pub(super) fn start_right_pane(&mut self, id: PaneId, start: RightStart) {
         match start {
-            RightStart::Folder(path) => self.start_pane(id, Location::Folder, Some(path)),
+            RightStart::Folder(path) => {
+                self.start_pane(id, Location::Folder, Some(path));
+                if let Some(p) = self.win.panes.get_mut(id) {
+                    p.session_load = Some(p.load.generation);
+                }
+            }
             RightStart::Home => self.start_pane(id, Location::Home, None),
         }
     }

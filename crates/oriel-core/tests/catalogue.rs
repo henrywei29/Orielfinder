@@ -98,6 +98,24 @@ fn english_and_simplified_chinese_have_every_unique_key() {
 }
 
 #[test]
+fn settings_copy_does_not_expose_internal_milestone_names() {
+    for lang in Lang::ALL {
+        for key in Key::ALL
+            .into_iter()
+            .filter(|key| key.name().starts_with("Settings_"))
+        {
+            let text = t(lang, key);
+            assert!(
+                !text.contains("M9.") && !text.contains("M10"),
+                "{} {}: {text}",
+                lang.code(),
+                key.name()
+            );
+        }
+    }
+}
+
+#[test]
 fn placeholders_are_formatted_once_and_preserve_argument_braces() {
     let args: [&dyn std::fmt::Display; 2] = [&"a{1}", &7];
     assert_eq!(

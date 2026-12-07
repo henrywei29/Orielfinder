@@ -82,6 +82,23 @@ impl Thumbs {
     }
 }
 impl Pane<'_> {
+    pub(crate) fn apply_thumbnails(&mut self, ctx: &mut PaneContext<'_>, data: &Path) {
+        self.s.views.miller.reset_thumbnails(&mut self.s.model);
+        self.s.plan.thumbs_scanned = None;
+        if ctx.settings.get_bool("showThumbnails") == Some(false) {
+            if let Some(service) = &self.w.thumbs.service {
+                service.request_batch(
+                    crate::workspace::route::tag(self.s.id, self.s.model.thumbs.generation),
+                    self.s.model.thumbs.class,
+                    Vec::new(),
+                );
+            }
+        } else if ctx.first_frame {
+            self.start_thumbs(ctx, data);
+        }
+        self.release_thumbs(ctx);
+        ctx.changed(true);
+    }
     pub(crate) fn icon_area_dip(&self) -> f32 {
         use oriel_core::view_mode::ViewMode::*;
         match self.s.views.mode {
@@ -194,6 +211,10 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn prepare_thumbs(&mut self, ctx: &mut PaneContext<'_>) {
+        if ctx.settings.get_bool("showThumbnails") == Some(false) {
+            self.release_thumbs(ctx);
+            return;
+        }
         if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
             return;
         }

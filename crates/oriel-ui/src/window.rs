@@ -600,6 +600,11 @@ unsafe extern "system" fn dispatch_window_message(
     if let Some(result) = frame::message(hwnd, msg, wp, lp) {
         return result;
     }
+    if matches!(msg, WM_RBUTTONUP | WM_CONTEXTMENU)
+        && with_app(|a| a.settings.get_bool("ShowContextMenu") == Some(false)).unwrap_or(false)
+    {
+        return LRESULT(0);
+    }
     if msg == WM_TIMER {
         // M5.7: a pane timer carries the pane that armed it; it runs on that
         // pane (dropped when the pane is gone or hidden).
@@ -723,6 +728,7 @@ unsafe extern "system" fn dispatch_window_message(
         tray::WM_TRAY_SHOW => {
             if !tool::TOOL_THREAD.get() {
                 show_window(hwnd, wp.0 != 0);
+                hub::request_tray(None);
             }
             return LRESULT(0);
         }
@@ -747,7 +753,7 @@ unsafe extern "system" fn dispatch_window_message(
         WM_COPYDATA => return test_navigate::receive(hwnd, lp),
         #[cfg(not(feature = "release"))]
         test_navigate::WM_TEST_NAVIGATE => {
-            test_navigate::drain();
+            test_navigate::drain(hwnd);
             return LRESULT(0);
         }
         #[cfg(not(feature = "release"))]

@@ -128,10 +128,28 @@ fn stored(settings: &Settings, key: &str) -> Option<ViewMode> {
         .flatten()
 }
 impl ViewPrefs {
+    /// Home has no folder memory. This fallback does not overwrite an existing
+    /// pane's view; callers use it only when leaving Home for another folder.
+    pub fn home_fallback(settings: &Settings) -> ViewMode {
+        match settings.get_i64("DefaultViewMode").unwrap_or(0) {
+            1 => ViewMode::Details,
+            2 => ViewMode::List,
+            3 => ViewMode::IconMedium,
+            4 => settings
+                .get_i64(KEY_LAST_FOLDER_VIEW)
+                .and_then(ViewMode::from_i64)
+                .filter(|m| m.is_folder_view())
+                .unwrap_or(STARTUP_DEFAULT),
+            _ => STARTUP_DEFAULT,
+        }
+    }
     /// Invalid, missing or non-persistable stored values are ignored.
     pub fn load(settings: &Settings) -> Self {
         let mut prefs = Self::default();
-        if let Some(mode) = stored(settings, KEY_VIEW_MODE).filter(|m| m.is_startup_persistable()) {
+        if let Some(mode) = stored(settings, KEY_VIEW_MODE)
+            .or_else(|| stored(settings, "LeftViewMode"))
+            .filter(|m| m.is_startup_persistable())
+        {
             prefs.mode = mode;
         }
         if let Some(size) = stored(settings, KEY_ICON_SIZE).filter(|m| m.is_icon()) {

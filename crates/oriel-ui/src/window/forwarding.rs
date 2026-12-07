@@ -385,7 +385,7 @@ pub(super) mod test_navigate {
         });
         LRESULT(isize::from(queued))
     }
-    pub(in crate::window) fn drain() {
+    pub(in crate::window) fn drain(hwnd: HWND) {
         let paths = QUEUE
             .with(|q| q.try_borrow_mut().ok().map(|mut q| std::mem::take(&mut *q)))
             .unwrap_or_default();
@@ -395,6 +395,12 @@ pub(super) mod test_navigate {
                 // path as --test-hook ops. The settings tool still receives +90/inbox.
                 if let Some(op) = String::from_utf16_lossy(&path).strip_prefix("settings:") {
                     with_app(|a| a.test_settings(op));
+                    if op.starts_with("run:") {
+                        // Native hook actions run with the App borrow released;
+                        // targeted IPC does not depend on the CLI's ops timer.
+                        shortcuts::run_pending_test(hwnd);
+                        multi::run_pending_test(hwnd);
+                    }
                     continue;
                 }
                 apply_path(path, true);

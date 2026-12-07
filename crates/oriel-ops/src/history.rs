@@ -132,6 +132,9 @@ impl History {
             self.redo.drain(..self.redo.len() - self.depth);
         }
     }
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
     pub fn peek_undo(&self) -> Option<&Op> {
         self.undo.back()
     }
@@ -210,5 +213,27 @@ mod tests {
         h.redo.push(op(0));
         h.push(op(1));
         assert!(h.redo.is_empty());
+    }
+    #[test]
+    fn live_resize_trims_oldest_undo_and_redo_then_accepts_growth() {
+        let mut h = History::with_depth(100);
+        for n in 0..80 {
+            h.push(op(n));
+        }
+        for _ in 0..30 {
+            h.undo_with::<()>(|o| Ok(o.clone())).unwrap();
+        }
+        h.set_depth(10);
+        assert_eq!((h.len(), h.redo_len(), h.depth()), (10, 10, 10));
+        assert_eq!(h.peek_undo(), Some(&op(49)));
+        assert_eq!(h.peek_redo(), Some(&op(50)));
+        h.set_depth(20);
+        for n in 80..105 {
+            h.push(op(n));
+        }
+        assert_eq!(h.len(), 20);
+        assert_eq!(h.pop_undo(), Some(op(104)));
+        h.set_depth(12);
+        assert_eq!(h.depth(), 50);
     }
 }

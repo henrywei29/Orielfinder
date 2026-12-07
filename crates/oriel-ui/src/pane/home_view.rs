@@ -96,12 +96,18 @@ impl Pane<'_> {
         if self.s.location == Location::Folder {
             return false;
         }
+        let fallback = (self.s.location == Location::Home && self.s.model.listing.is_none())
+            .then(|| oriel_core::view_mode::ViewPrefs::home_fallback(ctx.settings));
         self.record_special_leave(ctx);
         self.clear_home_hover(ctx);
         if self.s.location == Location::RecycleBin {
             self.leave_bin(ctx);
         }
         self.s.location = Location::Folder;
+        if let Some(mode) = fallback {
+            self.s.prefs.mode = mode;
+            self.s.views.set_mode(mode);
+        }
         self.layout(ctx);
         self.sync_navigation_buttons(ctx);
         self.post_path_display(ctx);

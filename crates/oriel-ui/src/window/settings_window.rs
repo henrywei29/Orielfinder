@@ -7,12 +7,12 @@
 //! exit code 0 within 200 ms; no tool join/wait is added to that exit path.
 //! Timer 46 = smooth scroll (only while moving); shared tooltip timer 35. Native
 //! EDIT ids start at 300 (reserved through 349). Timer 47 remains free.
+//! M9.7 startup path EDITs: 310 (left), 311 (right); no additional WM_APP/timer ids.
 use super::*;
 use crate::controls::{
     self, Binding, Control, ControlText, Key, Kind, NavRow, Navigation, Page, Scroll, Visual,
     NAV_ROWS,
 };
-#[cfg(not(feature = "release"))]
 use oriel_core::json::Value;
 use oriel_core::{catalogue::Key as TextKey, settings::SettingsStore};
 use oriel_render::{TextLayout, TextStyle};
@@ -20,9 +20,11 @@ use std::{
     collections::{HashMap, VecDeque},
     time::Instant,
 };
+mod actions;
 #[cfg(not(feature = "release"))]
 mod gallery;
 mod native_edit;
+mod pages;
 
 pub(super) const WM_SETTINGS_WINDOW: u32 = WM_APP + 90;
 const TIMER_SCROLL: usize = 46;
@@ -39,6 +41,17 @@ pub(super) enum Message {
         started: Instant,
     },
     OwnerChanged,
+    IndexChanged,
+    AutostartDone {
+        no: registry::WindowNo,
+        state: oriel_core::autostart::State,
+        failed: bool,
+        ms: f64,
+    },
+    PickFolder {
+        no: registry::WindowNo,
+        id: String,
+    },
     Close,
     #[cfg(not(feature = "release"))]
     Hook(String),
@@ -72,6 +85,7 @@ enum Target {
 struct PageState {
     controls: Vec<Control>,
     text: Vec<ControlText>,
+    layout: controls::PageLayout,
     scroll: Scroll,
 }
 struct NavText {
@@ -128,6 +142,13 @@ pub(super) struct State {
     tooltip_pending: Option<usize>,
     editors: Vec<native_edit::Editor>,
     edit_sync: bool,
+    com_ready: bool,
+    autostart_state: oriel_core::autostart::State,
+    autostart_busy: bool,
+    autostart_loaded: bool,
+    autostart_failed: bool,
+    path_error: Option<String>,
+    picker_error: bool,
 }
 pub(super) fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATE.with(|cell| {
@@ -150,6 +171,7 @@ pub(super) fn run(
     spec: tool::ToolSpec,
     shared: hub::Shared,
     diag: SharedDiagnostics,
+    com_ready: bool,
 ) -> Result<()> {
     THREAD.set(true);
     let settings = shared.store.snapshot();
@@ -242,6 +264,13 @@ pub(super) fn run(
             tooltip_pending: None,
             editors: Vec::new(),
             edit_sync: true,
+            com_ready,
+            autostart_state: oriel_core::autostart::State::Unavailable,
+            autostart_busy: false,
+            autostart_loaded: false,
+            autostart_failed: false,
+            path_error: None,
+            picker_error: false,
         };
         state.icons.apply(hwnd, assets.product);
         state.resize();
@@ -396,15 +425,21 @@ impl State {
                     .collect(),
                 #[cfg(not(feature = "release"))]
                 Page::Gallery => gallery::build(),
-                _ => Vec::new(),
+                _ => pages::build(page, &self.settings),
             };
             self.binding.load(&mut controls, &self.settings);
+            pages::dependencies(&mut controls, &self.settings);
             self.pages[page as usize] = Some(PageState {
                 controls,
                 text: Vec::new(),
+                layout: controls::PageLayout::default(),
                 scroll: Scroll::default(),
             });
         }
+        if page == Page::General && !self.autostart_busy {
+            self.start_autostart(None);
+        }
+        self.decorate_pages();
         self.focus = Focus::Nav;
         #[cfg(not(feature = "release"))]
         if page == Page::Gallery {
@@ -445,10 +480,17 @@ impl State {
                         c.description = strings.t(description).into();
                     }
                 }
+                if let Some(p @ (Page::General | Page::Browsing | Page::Tools)) =
+                    Page::from_index(i)
+                {
+                    page.controls = pages::build(p, &self.settings);
+                }
                 self.binding.load(&mut page.controls, &self.settings);
+                pages::dependencies(&mut page.controls, &self.settings);
                 page.text.clear();
             }
         }
+        self.decorate_pages();
         self.text = None;
         self.request_tooltip(None);
         self.resize();
@@ -468,6 +510,7 @@ impl State {
         self.text = None;
         for page in self.pages.iter_mut().flatten() {
             page.text.clear();
+            page.layout = controls::PageLayout::default();
         }
         if self.pages[self.navigation.page as usize].is_some() {
             self.layout_scroll();
@@ -478,13 +521,43 @@ impl State {
     }
     fn layout_scroll(&mut self) {
         let view = (self.height - CAPTION_HEIGHT.get() - 80.).max(0.);
-        let content = controls::content_height(
+        if let Err(e) = self.prepare_controls() {
+            error(&self.diag, &format!("settings text: {e}"));
+        }
+        let groups = pages::cards(self.navigation.page, &self.page().controls);
+        let widths: Vec<_> = self
+            .page()
+            .text
+            .iter()
+            .map(|t| (t.value.width() + 24.).min(234.))
+            .collect();
+        let layout = controls::PageLayout::new(
             &self.page().controls,
+            &groups,
+            &widths,
             (self.width - self.nav_width() - 44.).max(1.),
             self.level,
             oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing,
         );
-        self.page_mut().scroll.layout(content, view);
+        // A paired picker shortens the path row. Shape its labels for that same
+        // width, so secondary text cannot extend beneath the native EDIT.
+        for (i, slot) in layout
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.visible && (slot.style.label || slot.style.description))
+        {
+            let width = (slot.rect[2] - slot.rect[0]).max(1.);
+            if self.page().text.get(i).is_some_and(|t| t.width != width) {
+                match ControlText::new(&self.engine, &self.page().controls[i], width, self.level) {
+                    Ok(text) => self.page_mut().text[i] = text,
+                    Err(e) => error(&self.diag, &format!("settings text: {e}")),
+                }
+            }
+        }
+        self.page_mut().scroll.layout(layout.height, view);
+        self.page_mut().layout = layout;
+        self.edit_sync = true;
         let height = self.height;
         for control in &mut self.page_mut().controls {
             if let Kind::Combo(combo) = &mut control.kind {
@@ -507,18 +580,17 @@ impl State {
         [0.; 4]
     }
     fn card_rect(&self, index: usize) -> [f32; 4] {
-        let r = controls::row_rect(
-            &self.page().controls,
-            index,
-            (self.width - self.nav_width() - 44.).max(1.),
-            self.level,
-            oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing,
-        );
+        let r = self
+            .page()
+            .layout
+            .slots
+            .get(index)
+            .map_or([0.; 4], |slot| slot.rect);
         let origin = CAPTION_HEIGHT.get() + 80. - self.page().scroll.offset;
         [
-            self.nav_width() + 20.,
+            self.nav_width() + 20. + r[0],
             origin + r[1],
-            self.width - 24.,
+            self.nav_width() + 20. + r[2],
             origin + r[3],
         ]
     }
@@ -619,19 +691,28 @@ impl State {
                 )?,
             });
         }
+        self.prepare_controls()
+    }
+    /// Shape once before positioning native EDITs. Paint and hit-testing then use
+    /// the same cached card layout, including measured side-by-side buttons.
+    fn prepare_controls(&mut self) -> Result<()> {
         let index = self.navigation.page as usize;
         let page = self.pages[index].as_ref().unwrap();
         if page.text.len() != page.controls.len() {
             let text = page
                 .controls
                 .iter()
-                .map(|c| {
-                    ControlText::new(
-                        &self.engine,
-                        c,
-                        (self.width - self.nav_width() - 44.).max(1.),
-                        self.level,
-                    )
+                .enumerate()
+                .map(|(i, c)| {
+                    let width = page
+                        .layout
+                        .slots
+                        .get(i)
+                        .filter(|slot| slot.visible && (slot.style.label || slot.style.description))
+                        .map_or((self.width - self.nav_width() - 44.).max(1.), |slot| {
+                            (slot.rect[2] - slot.rect[0]).max(1.)
+                        });
+                    ControlText::new(&self.engine, c, width, self.level)
                 })
                 .collect::<Result<Vec<_>>>()?;
             self.pages[index].as_mut().unwrap().text = text;
@@ -670,19 +751,18 @@ impl State {
         let tooltip_pending = self.tooltip_pending;
         let header_text = p.settings_header_text();
         let scrollbar = self.scrollbar();
-        let density = oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing;
         let offset = page.scroll.offset;
-        let card_rect = |i: usize| {
-            let r = controls::row_rect(
-                &page.controls,
-                i,
-                (width - nav_width - 44.).max(1.),
-                level,
-                density,
-            );
+        let translated = |r: [f32; 4]| {
             let origin = title_height + 80. - offset;
-            [nav_width + 20., origin + r[1], width - 24., origin + r[3]]
+            [
+                nav_width + 20. + r[0],
+                origin + r[1],
+                nav_width + 20. + r[2],
+                origin + r[3],
+            ]
         };
+        let card_rect =
+            |i: usize| translated(page.layout.slots.get(i).map_or([0.; 4], |slot| slot.rect));
         let combo_anchor = |i| controls::edit_box_rect(card_rect(i));
         let drawn = self.g.draw(
             |frame| {
@@ -793,10 +873,27 @@ impl State {
                         1.,
                     );
                 }
+                for card in page.layout.cards.iter().filter(|c| c.grouped) {
+                    let r = translated(card.rect);
+                    if r[3] > title_height + 76. && r[1] < height {
+                        frame.rounded_fill(r, 10., p.card);
+                        frame.rounded_outline(r, 10., 1., p.border_subtle);
+                    }
+                }
+                for divider in &page.layout.dividers {
+                    let mut r = translated(*divider);
+                    r[3] = r[1] + 1. / frame.dpi_scale();
+                    if r[3] > title_height + 76. && r[1] < height {
+                        frame.fill(r, p.border_subtle);
+                    }
+                }
                 for (i, (control, t)) in page.controls.iter().zip(&page.text).enumerate() {
+                    let Some(slot) = page.layout.slots.get(i).filter(|slot| slot.visible) else {
+                        continue;
+                    };
                     let r = card_rect(i);
                     if r[3] > title_height + 76. && r[1] < height {
-                        t.draw(
+                        t.draw_row(
                             frame,
                             control,
                             r,
@@ -807,6 +904,7 @@ impl State {
                                 focused: focus == Focus::Control(i)
                                     && (keyboard || matches!(control.kind, Kind::TextBox(_))),
                             },
+                            slot.style,
                         );
                     }
                 }
@@ -893,6 +991,9 @@ impl State {
         self.edit_sync = true;
         #[cfg(feature = "release")]
         let _ = start;
+        if self.page_action(page, i) {
+            return;
+        }
         let c = &self.pages[page as usize]
             .as_ref()
             .expect("built page")
@@ -906,7 +1007,7 @@ impl State {
                 &self.diag,
                 "settings_control_changed",
                 &[
-                    ("id", c.id),
+                    ("id", &c.id),
                     ("key", key),
                     (
                         "ms",
@@ -921,7 +1022,7 @@ impl State {
                 &self.diag,
                 "settings_control_changed",
                 &[
-                    ("id", c.id),
+                    ("id", &c.id),
                     ("key", ""),
                     (
                         "ms",
@@ -933,7 +1034,7 @@ impl State {
                 record(
                     &self.diag,
                     "settings_gallery_action",
-                    &[("id", c.id), ("role", &format!("{:?}", c.data().role))],
+                    &[("id", &c.id), ("role", &format!("{:?}", c.data().role))],
                 );
             }
         }
@@ -1187,12 +1288,14 @@ impl State {
         if point[1] < CAPTION_HEIGHT.get() + 76. {
             return None;
         }
+        let origin = CAPTION_HEIGHT.get() + 80. - self.page().scroll.offset;
         self.page()
-            .controls
-            .iter()
-            .enumerate()
-            .find(|(i, c)| c.enabled && c.focusable() && inside(self.card_rect(*i)))
-            .map(|(i, _)| Target::Control(i))
+            .layout
+            .hit(
+                &self.page().controls,
+                [point[0] - self.nav_width() - 20., point[1] - origin],
+            )
+            .map(Target::Control)
     }
 }
 fn now_ms() -> u64 {
@@ -1227,6 +1330,35 @@ fn drain(hwnd: HWND) {
             Message::OwnerChanged => {
                 with(|s| s.dirty = true);
             }
+            Message::IndexChanged => {
+                with(|s| s.decorate_pages());
+            }
+            Message::AutostartDone {
+                no,
+                state,
+                failed,
+                ms,
+            } => {
+                with(|s| {
+                    if s.no == no {
+                        s.autostart_state = state;
+                        s.autostart_busy = false;
+                        s.autostart_loaded = true;
+                        s.autostart_failed = failed;
+                        s.decorate_pages();
+                        record(
+                            &s.diag,
+                            "settings_autostart",
+                            &[
+                                ("state", &format!("{state:?}")),
+                                ("ms", &format!("{ms:.3}")),
+                                ("failed", &failed.to_string()),
+                            ],
+                        );
+                    }
+                });
+            }
+            Message::PickFolder { no, id } => actions::pick_folder(hwnd, no, &id),
             Message::Close => post_close(hwnd),
             Message::EditCommit { page, index, text } => {
                 with(|s| {
@@ -1433,6 +1565,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_ACTIVATE => {
             with(|s| {
                 s.active = wp.0 & 0xffff != WA_INACTIVE as usize;
+                if s.active && s.navigation.page == Page::General && !s.autostart_busy {
+                    s.start_autostart(None);
+                }
                 s.dirty = true;
             });
         }
@@ -1675,6 +1810,7 @@ pub(super) fn test_hook(opener: HWND, op: &str, diag: &SharedDiagnostics) -> boo
         || op.starts_with("key:")
         || op.starts_with("mouse-move:")
         || op.starts_with("wheel:")
+        || op.starts_with("pick-folder:")
     {
         if hub::tool_entry(registry::ToolKind::Settings).is_none() {
             record(diag, "settings_ui_state", &[("open", "false")]);
@@ -1711,7 +1847,11 @@ impl State {
             }));
             let focused = match self.focus {
                 Focus::Nav => format!("nav.{}", self.navigation.page.id()),
-                Focus::Control(i) => self.page().controls[i].id.into(),
+                Focus::Control(i) => self
+                    .page()
+                    .controls
+                    .get(i)
+                    .map_or_else(String::new, |c| c.id.clone()),
             };
             let built = self
                 .navigation
@@ -1725,13 +1865,17 @@ impl State {
                 .join(",");
             let details=self.page().controls.iter().enumerate().map(|(i,c)| {
                 use oriel_core::json::json;
-                match &c.kind {
-                    Kind::Combo(combo)=>json!({"id":c.id,"open":combo.open,"selected":combo.selected,"highlighted":combo.highlight,"highlighted_text":combo.items.get(combo.highlight),"first_visible":combo.first_visible(),"scroll_offset":combo.scroll.offset,"popup_rect":combo.popup(self.combo_anchor(i),[self.width,self.height]),"items":combo.items.len()}),
+                let mut detail = match &c.kind {
+                    Kind::Combo(combo)=>json!({"id":c.id,"value":c.value(),"open":combo.open,"selected":combo.selected,"highlighted":combo.highlight,"highlighted_text":combo.items.get(combo.highlight),"first_visible":combo.first_visible(),"scroll_offset":combo.scroll.offset,"popup_rect":combo.popup(self.combo_anchor(i),[self.width,self.height]),"items":combo.items.len()}),
                     Kind::Slider(slider)=>json!({"id":c.id,"value":slider.value}),
                     Kind::Radio(radio)=>json!({"id":c.id,"selected":radio.selected,"text":radio.items.get(radio.selected)}),
-                    Kind::TextBox(edit)=>json!({"id":c.id,"text":edit.text,"committed":edit.committed,"native_id":300+i,"hosted":native_edit::editor_hosted(&self.editors,self.navigation.page,i)}),
+                    Kind::TextBox(edit)=>json!({"id":c.id,"text":edit.text,"committed":edit.committed,"native_id":native_edit::control_id(self.navigation.page, i, &c.id),"hosted":native_edit::editor_hosted(&self.editors,self.navigation.page,i)}),
                     _=>json!({"id":c.id,"value":c.data().value}),
+                };
+                if let Some(slot) = self.page().layout.slots.get(i) {
+                    detail["group"] = self.page().controls.get(slot.group).map_or("", |c| c.id.as_str()).into();
                 }
+                detail
             }).collect::<Vec<_>>();
             record(
                 &self.diag,
@@ -1739,6 +1883,11 @@ impl State {
                 &[
                     ("open", "true"),
                     ("page", self.navigation.page.id()),
+                    ("autostart", &format!("{:?}", self.autostart_state)),
+                    ("autostart_busy", &self.autostart_busy.to_string()),
+                    ("com_ready", &self.com_ready.to_string()),
+                    ("index_status", index::status_line().state),
+                    ("index_env_override", &pages::env_roots_active().to_string()),
                     ("pages_built", &built),
                     (
                         "owner",
@@ -1749,7 +1898,7 @@ impl State {
                         "tooltip",
                         self.tooltip_pending
                             .filter(|_| self.tooltip.is_some())
-                            .map_or("", |i| self.page().controls[i].id),
+                            .map_or("", |i| self.page().controls[i].id.as_str()),
                     ),
                     ("controls", &controls.join("\n")),
                     (
@@ -1775,11 +1924,24 @@ impl State {
                 ],
             );
         } else if let Some(id) = op.strip_prefix("click:") {
+            if id == "general.autostart" && std::env::var_os("ORIEL_AUTOSTART_TEST_ROOT").is_none()
+            {
+                return;
+            }
             self.activate(id);
+        } else if let Some((id, path)) = op
+            .strip_prefix("pick-folder:")
+            .and_then(|s| s.split_once('='))
+        {
+            self.picked(id, path.into());
         } else if let Some((id, value)) = op
             .strip_prefix("set-control:")
             .and_then(|s| s.split_once('='))
         {
+            if id == "general.autostart" && std::env::var_os("ORIEL_AUTOSTART_TEST_ROOT").is_none()
+            {
+                return;
+            }
             self.edit_sync = true;
             if let Some(i) = self
                 .page()

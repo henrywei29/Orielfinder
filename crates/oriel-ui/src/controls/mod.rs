@@ -1,7 +1,9 @@
 //! Reusable settings/dialog controls. Pure state, geometry and token-based painting;
 //! native EDITs, clocks, capture, cursors and timers belong to `window`.
+mod layout;
 mod paint;
 use crate::theme::PaintColor;
+pub use layout::{Card, CardRow, PageLayout};
 use oriel_core::{
     catalogue::Key as TextKey,
     json::Value,
@@ -9,7 +11,7 @@ use oriel_core::{
 };
 pub use paint::{
     button_paint, card_label_rect, edit_box_rect, edit_content_rect, ButtonPaint, ControlText,
-    Visual,
+    RowStyle, Visual,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,8 +270,10 @@ pub enum Kind {
     Group,
 }
 pub struct Control {
-    pub id: &'static str,
+    pub id: String,
     pub name: String,
+    /// Optional row label distinct from the button's caption / accessible name.
+    pub row_label: Option<String>,
     pub description: String,
     pub tooltip: String,
     pub enabled: bool,
@@ -277,10 +281,11 @@ pub struct Control {
     pub kind: Kind,
 }
 impl Control {
-    pub fn new(id: &'static str, name: &str, kind: Kind) -> Self {
+    pub fn new(id: &str, name: &str, kind: Kind) -> Self {
         Self {
-            id,
+            id: id.into(),
             name: name.into(),
+            row_label: None,
             description: String::new(),
             tooltip: String::new(),
             enabled: true,
@@ -326,8 +331,9 @@ impl Control {
         value: bool,
     ) -> Self {
         Self {
-            id,
+            id: id.into(),
             name: name.into(),
+            row_label: None,
             description: description.into(),
             tooltip: String::new(),
             enabled: true,
@@ -359,7 +365,9 @@ impl Control {
     pub fn value(&self) -> Value {
         match &self.kind {
             Kind::Toggle(v) => Value::Bool(*v),
-            Kind::Combo(c) => Value::String(c.items.get(c.selected).cloned().unwrap_or_default()),
+            Kind::Combo(c) => c.values.get(c.selected).cloned().unwrap_or_else(|| {
+                Value::String(c.items.get(c.selected).cloned().unwrap_or_default())
+            }),
             Kind::Slider(s) => Value::from(s.value),
             Kind::Radio(r) => Value::String(r.items.get(r.selected).cloned().unwrap_or_default()),
             Kind::TextBox(t) => Value::String(t.committed.clone()),
@@ -380,6 +388,7 @@ impl Control {
         };
         let value = match &self.kind {
             Kind::TextBox(t) => t.text.clone(),
+            Kind::Combo(c) => c.items.get(c.selected).cloned().unwrap_or_default(),
             _ => match self.value() {
                 Value::String(s) => s,
                 v => v.to_string(),
@@ -437,8 +446,15 @@ impl Control {
                     s.set(n);
                 }
             }
-            (Kind::Combo(c), Value::String(s)) => {
-                if let Some(i) = c.items.iter().position(|v| v == s) {
+            (Kind::Combo(c), value) => {
+                let index = if c.values.is_empty() {
+                    value
+                        .as_str()
+                        .and_then(|s| c.items.iter().position(|v| v == s))
+                } else {
+                    c.values.iter().position(|v| v == value)
+                };
+                if let Some(i) = index {
                     c.selected = i;
                     c.highlight = i;
                     if c.open {
@@ -505,7 +521,17 @@ impl Binding {
     pub fn load(&mut self, controls: &mut [Control], settings: &Settings) {
         self.loading = true;
         for c in controls {
-            if let Some(value) = c.binding.and_then(|k| settings.get(k)) {
+            if let Some(mut value) = c.binding.and_then(|k| settings.get(k)) {
+                if matches!(
+                    c.binding,
+                    Some("Tab1StartupViewMode" | "Tab2StartupViewMode")
+                ) && matches!(value.as_i64(), Some(2 | 4 | 5))
+                {
+                    value = 3.into();
+                }
+                if c.binding == Some("Language") && value.as_str() == Some("zh") {
+                    value = "zh-Hans".into();
+                }
                 c.set_value(&value);
             }
         }
@@ -521,6 +547,8 @@ impl Binding {
 
 pub struct Combo {
     pub items: Vec<String>,
+    /// Localised display labels and persisted values have independent identities.
+    pub values: Vec<Value>,
     pub selected: usize,
     pub highlight: usize,
     pub open: bool,
@@ -539,12 +567,20 @@ impl Combo {
         );
         Self {
             items,
+            values: Vec::new(),
             selected,
             highlight: selected,
             open: false,
             scroll,
             prefix: String::new(),
             last_type: None,
+        }
+    }
+    pub fn with_values(items: Vec<String>, values: Vec<Value>) -> Self {
+        debug_assert_eq!(items.len(), values.len());
+        Self {
+            values,
+            ..Self::new(items, 0)
         }
     }
     /// Returns a committed value change. Navigation in the popup is provisional.

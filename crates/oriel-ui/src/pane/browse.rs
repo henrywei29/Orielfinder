@@ -97,6 +97,40 @@ impl PaneState {
     }
 }
 
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    #[test]
+    fn missing_startup_folder_falls_back_to_home_only_for_the_requested_load() {
+        let wake = Wake::default();
+        let (tx, results) = mpsc::channel();
+        let loader = FolderLoader::new(move |result| {
+            let _ = tx.send(result);
+        })
+        .unwrap();
+        let load = StartupLoad {
+            loader,
+            results,
+            wake,
+            generation: 7,
+            path: "D:\\missing-m97-folder".into(),
+            initial_error: None,
+            fallback: None,
+        };
+        let mut pane = PaneState::new(
+            crate::workspace::PaneId(1),
+            None,
+            &Settings::default(),
+            load,
+            Arc::default(),
+        );
+        pane.session_load = Some(7);
+        assert_eq!(pane.take_session_failure(), Some(special::Location::Home));
+        assert_eq!(pane.load.generation, 0);
+        assert_eq!(pane.take_session_failure(), None);
+    }
+}
+
 impl Pane<'_> {
     pub(crate) fn restore_home_if_needed(
         &mut self,
@@ -367,6 +401,10 @@ impl Pane<'_> {
                     ctx.diag,
                     "scroll_bench_started",
                     &[
+                        (
+                            "checkboxes",
+                            &self.s.views.active().checkboxes_enabled().to_string(),
+                        ),
                         ("mode", mode),
                         ("rows", &rows.0.to_string()),
                         ("groups", &rows.1.to_string()),

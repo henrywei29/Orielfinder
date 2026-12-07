@@ -17,6 +17,7 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
+static ENABLED: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
 thread_local! { static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) }; }
 
@@ -66,6 +67,14 @@ pub(super) fn class_name() -> String {
 pub(super) fn initialize() -> bool {
     if STOPPED.load(Ordering::Acquire) {
         return false;
+    }
+    ENABLED.store(true, Ordering::Release);
+    if available() {
+        return true;
+    }
+    let existing = TRAY_HWND.load(Ordering::Acquire);
+    if existing != 0 {
+        return add(HWND(existing as _));
     }
     let hwnd = match create_window() {
         Ok(hwnd) => hwnd,
@@ -229,12 +238,28 @@ fn add(hwnd: HWND) -> bool {
         }
     }
     AVAILABLE.store(true, Ordering::Release);
+    hub::hub_event("tray_icon", &[("on", "true")]);
     true
+}
+
+/// Preference changes keep the hub window alive so the icon can be enabled again.
+pub(super) fn disable_live() {
+    ENABLED.store(false, Ordering::Release);
+    let raw = TRAY_HWND.load(Ordering::Acquire);
+    if raw != 0 && AVAILABLE.swap(false, Ordering::AcqRel) {
+        // SAFETY: the hub thread owns this live tray HWND; Shell copies stack data.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(HWND(raw as _)));
+        }
+        hub::hub_event("tray_icon", &[("on", "false")]);
+    }
 }
 
 /// Normal exit and crash handling can remove the icon without waiting on the hub.
 pub(super) fn remove() -> Option<Duration> {
     STOPPED.store(true, Ordering::Release);
+    ENABLED.store(false, Ordering::Release);
+    AVAILABLE.store(false, Ordering::Release);
     let raw = TRAY_HWND.swap(0, Ordering::AcqRel);
     if raw == 0 {
         return None;
@@ -245,6 +270,7 @@ pub(super) fn remove() -> Option<Duration> {
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &data);
     }
+    hub::hub_event("tray_icon", &[("on", "false")]);
     Some(start.elapsed())
 }
 
@@ -254,7 +280,7 @@ pub(super) fn is_show_event(event: u32) -> bool {
 
 unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg != 0 && msg == TASKBAR_CREATED.get() {
-        if TRAY_HWND.load(Ordering::Acquire) == hwnd.0 as isize {
+        if TRAY_HWND.load(Ordering::Acquire) == hwnd.0 as isize && ENABLED.load(Ordering::Acquire) {
             AVAILABLE.store(false, Ordering::Release);
             // SAFETY: same HWND and icon id. Also makes a synthetic restart
             // exercise a full re-add while Explorer is still running.

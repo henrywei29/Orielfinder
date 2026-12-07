@@ -95,6 +95,37 @@ struct RunKeys {
 }
 
 impl RunKeys {
+    fn current() -> io::Result<Self> {
+        #[cfg(not(feature = "release"))]
+        if let Some(root) = std::env::var_os("ORIEL_AUTOSTART_TEST_ROOT") {
+            return Self::test_root(&root.to_string_lossy());
+        }
+        Ok(Self::real())
+    }
+
+    #[cfg(not(feature = "release"))]
+    fn test_root(root: &str) -> io::Result<Self> {
+        let prefix = r"Software\OrielFolderDevTest\";
+        let tail = root.get(prefix.len()..).filter(|_| {
+            root.get(..prefix.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        });
+        if tail.is_none_or(|s| {
+            s.is_empty() || s.split('\\').any(|p| p.is_empty() || p == "." || p == "..")
+        }) || root.contains(['/', '\0'])
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid autostart test root",
+            ));
+        }
+        Ok(Self {
+            run: format!(r"{root}\Run"),
+            approved: format!(r"{root}\StartupApproved\Run"),
+            policy_hkcu: format!(r"{root}\UserPolicy"),
+            policy_hklm: Some((HKEY_CURRENT_USER, format!(r"{root}\MachinePolicy"))),
+        })
+    }
     fn real() -> Self {
         Self {
             run: RUN.into(),
@@ -255,7 +286,13 @@ fn read_value(
 }
 
 pub fn state() -> Status {
-    RunKeys::real().state(std::env::current_exe().is_ok_and(|path| path.is_file()))
+    RunKeys::current().map_or(
+        Status {
+            state: State::Unavailable,
+            command: None,
+        },
+        |keys| keys.state(std::env::current_exe().is_ok_and(|path| path.is_file())),
+    )
 }
 
 #[cfg(not(feature = "release"))]
@@ -265,12 +302,12 @@ pub fn enable() -> io::Result<()> {
     let scope = instance_scope();
     let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
     let self_args = self_launch_args(scope.as_deref(), base.as_deref())?;
-    RunKeys::real().enable(&exe, &self_args)
+    RunKeys::current()?.enable(&exe, &self_args)
 }
 
 #[cfg(not(feature = "release"))]
 pub fn disable() -> io::Result<()> {
-    RunKeys::real().disable()
+    RunKeys::current()?.disable()
 }
 
 #[cfg(not(feature = "release"))]
@@ -293,6 +330,16 @@ impl Action {
     }
 
     pub fn apply(self) -> io::Result<Status> {
+        // Dev automation may only mutate an isolated subtree, never the real Run key.
+        if self != Self::State {
+            let root = std::env::var("ORIEL_AUTOSTART_TEST_ROOT").map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "autostart hook requires a test root",
+                )
+            })?;
+            RunKeys::test_root(&root)?;
+        }
         match self {
             Self::On => enable()?,
             Self::Off => disable()?,

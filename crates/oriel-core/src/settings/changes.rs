@@ -90,6 +90,16 @@ impl SettingsStore {
     pub fn set(&self, key: &str, value: Value) -> io::Result<Option<ChangeRecord>> {
         let spec = schema::find(key)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown global setting"))?;
+        if matches!(spec.normalizer, schema::Normalizer::Path)
+            && value
+                .as_str()
+                .is_some_and(|s| !schema::valid_startup_path(s))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid startup path",
+            ));
+        }
         let next = spec.normalize(value);
         if self
             .changes

@@ -810,3 +810,109 @@ Settings_GalleryMango	芒果
 Settings_GalleryOrange	橙
 Settings_GalleryPeach	桃
 Settings_GalleryPear	梨
+Settings_Language	语言
+Settings_SystemLanguageNote	系统菜单和对话框跟随 Windows 语言
+Language_System	跟随系统
+Language_English	英语
+Language_Korean	韩语
+Language_Japanese	日语
+Language_ChineseSimplified	简体中文
+Language_ChineseTraditional	繁体中文
+Language_German	德语
+Language_Spanish	西班牙语
+Language_French	法语
+Language_Portuguese	葡萄牙语（巴西）
+Settings_DefaultView	默认视图模式
+Settings_DefaultViewNote	从主页进入没有其他视图记忆的文件夹时使用。
+Settings_FollowLastView	跟随上次文件夹视图
+Settings_AutoFit	列宽自动适应
+Settings_NextColumn	下次加载列时生效；手动调整的列保留宽度。
+Settings_FolderAlignment	打开文件夹后的定位
+Settings_NextOpen	下次打开文件夹时生效。
+Settings_AlignmentNone	不自动移动
+Settings_AlignmentContent	内容栏靠左
+Settings_AlignmentParent	文件夹所在栏靠左
+Settings_Layout	窗格布局
+Settings_LayoutClassic	经典
+Settings_LayoutTiled	平铺
+Settings_LayoutFloating	应用内浮动
+Settings_LiveAllWindows	立即应用于所有主窗口。
+Settings_Live	即时生效。
+Settings_Restart	下次启动时生效。
+Settings_LeftStartup	分割视图 · 左侧启动
+Settings_RightStartup	分割视图 · 右侧启动
+Settings_StartupHome	主页
+Settings_StartupRestore	恢复上次会话
+Settings_StartupPath	自定义路径
+Settings_StartupPathLabel	路径
+Settings_StartupPathNote	仅自定义路径时启用；文件夹不可用时回到主页。
+Settings_PickStartupFolder	…
+Settings_StartupView	视图
+Settings_InvalidStartupPath	路径未保存。请移除 URI 地址中的用户名和密码。
+Settings_DefaultPreview	预览面板
+Settings_PreviewZoom	预览缩放键
+Settings_ModifierCtrl	Ctrl
+Settings_ModifierAlt	Alt
+Settings_ModifierShift	Shift
+Settings_ShelfSave	Shelf 项目保存
+Settings_NextExit	下次退出时保存项目，并在启动时恢复。
+Settings_SkipOfficeTemporary	复制时跳过 Office 临时文件
+Settings_NextCopy	下次复制时生效。
+Settings_Autostart	开机启动
+Settings_AutostartDescription	登录 Windows 时启动 OrielFolder Dev。
+Settings_AutostartReading	正在读取启动状态…
+Settings_AutostartWorking	正在更新启动项…
+Settings_AutostartOn	已启用，将在登录 Windows 时启动。
+Settings_AutostartOff	未启用开机启动。
+Settings_AutostartUser	用户已禁用。请在任务管理器的“启动应用”中重新启用。
+Settings_AutostartPolicyOff	策略已禁用，无法在此更改。
+Settings_AutostartPolicyOn	策略已启用，无法在此更改。
+Settings_AutostartUnavailable	开机启动不可用。
+Settings_AutostartFailed	无法更改启动项，当前显示实际状态。
+Settings_NextCloseStart	关闭和启动主窗口时生效。
+Settings_Backup	配置备份
+Settings_BackupLater	导出或导入全部设置（此版本尚不可用）。
+Settings_BackupExport	导出配置…
+Settings_BackupImport	导入配置…
+Settings_Checkboxes	复选框选择
+Settings_MillerClick	Miller 列行为
+Settings_ClickSingle	单击展开
+Settings_ClickDouble	双击打开
+Settings_ZipEncoding	旧 ZIP 文件名编码
+Settings_ZipEncodingNote	立即重新解码已打开的归档；UTF-8 文件名不受影响。
+Settings_ZipAutomatic	自动（系统编码）
+Settings_ZipKorean	韩文（CP949）
+Settings_ZipSimplified	简体中文（GBK）
+Settings_ZipTraditional	繁体中文（Big5）
+Settings_ZipJapanese	日文（CP932）
+Settings_ZipWestern	西欧（CP1252）
+Settings_QuickLook	Quick Look
+Settings_NextKey	下次按键时生效。
+Settings_ConfirmDelete	删除确认
+Settings_NextDelete	下次删除时生效。
+Settings_UndoHistory	撤销历史数量
+Settings_Undo10	10
+Settings_Undo20	20
+Settings_Undo50	50
+Settings_Undo100	100
+Settings_Shelf	文件 Shelf
+Settings_NextContextMenu	下次打开应用右键菜单时生效。
+Settings_AppContextMenus	显示应用右键菜单
+Settings_AppContextMenusNote	关闭后将隐藏 OrielFolder 自身的右键菜单。
+Settings_Index	持久索引
+Settings_IndexEnabled	启用持久索引
+Settings_IndexRoots	索引根目录
+Settings_IndexExcluded	排除路径
+Settings_IndexPathsNote	更改文件夹后将重启索引服务。
+Settings_IndexEnvOverride	此 Dev 进程使用 ORIEL_INDEX_ROOTS 指定的有效根目录。
+Settings_RemoveFolder	移除
+Settings_AddFolder	添加文件夹…
+Settings_IndexRebuild	立即重建
+Settings_IndexRebuildNote	重新扫描所有根目录。
+Settings_IndexIdle	索引：空闲
+Settings_IndexBuilding	索引：正在建立（{0} 项）
+Settings_IndexReady	索引：就绪（{0} 项）
+Settings_IndexDisabled	索引：已禁用
+Settings_IndexError	索引：错误
+Settings_PickerFailed	无法打开文件夹选择器。
+Settings_AskCopilot	询问 Copilot

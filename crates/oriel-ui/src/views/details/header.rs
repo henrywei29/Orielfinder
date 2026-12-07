@@ -76,6 +76,9 @@ impl Details {
     }
     /// Divider under a client point (header row only).
     pub fn divider_hit(&self, x: f32, y: f32) -> Option<Column> {
+        if crate::views::checkbox::hit(crate::views::View::checkbox_header_rect(self), x, y) {
+            return None;
+        }
         if !self.in_header(x, y) {
             return None;
         }
@@ -260,7 +263,7 @@ impl Details {
                     continue;
                 };
                 let inset = if name {
-                    name_inset(model.depth(position))
+                    self.checkboxes.inset(self.metrics) + name_inset(model.depth(position))
                 } else {
                     CELL_PAD
                 } + CELL_PAD;
@@ -329,7 +332,13 @@ impl Details {
             let text: Vec<_> = self.header_text(model, column).encode_utf16().collect();
             let layout = engine.layout_sized(
                 &text,
-                self.columns.width(column) / scale - 2.0 * CELL_PAD,
+                self.columns.width(column) / scale
+                    - 2.0 * CELL_PAD
+                    - if column == Column::Name {
+                        self.checkboxes.inset(self.metrics)
+                    } else {
+                        0.
+                    },
                 row,
                 TextStyle::Header,
                 false,
@@ -340,7 +349,7 @@ impl Details {
         }
         Ok(())
     }
-    pub(super) fn draw_header(&self, frame: &Frame<'_>) {
+    pub(super) fn draw_header(&self, model: &FolderModel, frame: &Frame<'_>) {
         let scale = self.scale();
         let header = [self.rect[0], self.rect[1], self.body[2], self.body[1]];
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
@@ -369,13 +378,31 @@ impl Details {
             frame.text_layout(
                 text,
                 dip([
-                    left + CELL_PAD * scale,
+                    left + (CELL_PAD
+                        + if *column == Column::Name {
+                            self.checkboxes.inset(self.metrics)
+                        } else {
+                            0.
+                        })
+                        * scale,
                     self.rect[1],
                     left + self.columns.width(*column) - CELL_PAD * scale,
                     self.body[1],
                 ]),
                 crate::theme::palette().text_secondary.rgb,
                 opacity,
+            );
+        }
+        if let Some(r) = crate::views::View::checkbox_header_rect(self) {
+            self.checkboxes.draw(
+                frame,
+                dip(r),
+                crate::views::checkbox::header_state(&model.selection, &model.indices),
+                crate::controls::Visual {
+                    hover: self.checkbox_header_hover,
+                    ..Default::default()
+                },
+                !model.indices.is_empty(),
             );
         }
         for &column in &self.columns.visible {

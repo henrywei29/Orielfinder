@@ -232,6 +232,20 @@ impl Pane<'_> {
         }
         if hit == Some(ctx.ui.content) {
             let (x, y) = (point.x as f32, point.y as f32);
+            if self
+                .s
+                .views
+                .active_mut()
+                .checkbox_press(&mut self.s.model, x, y)
+            {
+                self.drag_cancel_press();
+                self.cancel_miller_open(ctx);
+                if self.in_miller() {
+                    self.cancel_miller_load(ctx, None);
+                }
+                ctx.changed(true);
+                return false;
+            }
             let tree = match self.s.views.mode {
                 crate::views::ViewMode::Details => {
                     self.s.views.details.tree_button_at(&self.s.model, x, y)

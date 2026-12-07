@@ -858,6 +858,14 @@ fn initialize_pending_tray() {
         return;
     };
     let setting = h.shared.store.minimize_to_tray();
+    if !setting {
+        // Keep the icon until a main thread has made a hidden window visible.
+        // Its WM_TRAY_SHOW handler requests another reconciliation afterwards.
+        if tray::available() && post_show_hidden(false, true) {
+            return;
+        }
+        tray::disable_live();
+    }
     let available = setting && tray::initialize();
     if startup != 0 {
         let mode = tray::startup_mode(setting, available);

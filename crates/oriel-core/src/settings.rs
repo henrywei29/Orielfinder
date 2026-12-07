@@ -1,5 +1,6 @@
 //! Versioned JSON, unknown-key preservation, atomic Windows replacement and DIP placement.
 mod changes;
+mod pages;
 mod recovery;
 pub mod schema;
 pub use changes::ChangeRecord;

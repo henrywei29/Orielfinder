@@ -20,6 +20,7 @@ struct Cached {
     name: TextLayout,
 }
 pub struct Icon {
+    checkboxes: crate::views::checkbox::Checkboxes,
     mode: ViewMode,
     pub y: Axis,
     pub geometry: IconGeometry,
@@ -41,6 +42,7 @@ impl Icon {
     }
     pub fn new(mode: ViewMode) -> Self {
         Self {
+            checkboxes: Default::default(),
             mode,
             y: Axis::default(),
             geometry: IconGeometry::new(0, 0.0, mode, Metrics::default(), 96),
@@ -164,6 +166,20 @@ impl Icon {
     }
 }
 impl View for Icon {
+    fn set_checkboxes(&mut self, enabled: bool) {
+        self.checkboxes.set(enabled);
+        self.release();
+    }
+    fn checkboxes_enabled(&self) -> bool {
+        self.checkboxes.enabled
+    }
+    fn checkbox_rect(&self, m: &FolderModel, p: usize) -> Option<[f32; 4]> {
+        if p >= m.indices.len() {
+            return None;
+        }
+        self.checkboxes
+            .rect(self.item_rect(p), self.scale(), self.metrics, true)
+    }
     fn rename_box(&self, m: &FolderModel, id: u32) -> Option<crate::views::RenameBox> {
         let p = m.position(id)?;
         let r = self.item_rect(p);
@@ -421,6 +437,7 @@ impl View for Icon {
     ) -> windows::core::Result<()> {
         self.catch_up(m);
         self.layouts_created = 0;
+        self.layouts_created += self.checkboxes.prepare(engine, self.metrics, self.dpi)?;
         let range = self.visible_range(m);
         let keep = range.start.saturating_sub(400)..range.end.saturating_add(400);
         self.cache.retain(|_, c| keep.contains(&c.position));
@@ -531,6 +548,23 @@ impl View for Icon {
                         text,
                         selection::row_text_with(&palette, selected, self.hover == Some(p)),
                         m.opacity_of(id, e),
+                    );
+                }
+                if let Some(r) = self.checkboxes.rect(r, 1., self.metrics, true) {
+                    self.checkboxes.draw(
+                        frame,
+                        r,
+                        if m.selection.selected.contains(&id) {
+                            crate::views::checkbox::Header::All
+                        } else {
+                            crate::views::checkbox::Header::None
+                        },
+                        crate::controls::Visual {
+                            hover: self.hover == Some(p),
+                            pressed: self.pressed == Some(p),
+                            focused: focus && m.selection.focus == Some(id),
+                        },
+                        true,
                     );
                 }
                 if focus && m.selection.focus == Some(id) {

@@ -9,6 +9,15 @@ pub(super) struct Editor {
     text: String,
 }
 
+/// M9.6 uses 309 in the gallery. M9.7 reserves 310/311 for the startup paths.
+pub(super) fn control_id(_page: Page, index: usize, id: &str) -> usize {
+    match id {
+        "general.tab1Path" => 310,
+        "general.tab2Path" => 311,
+        _ => 300 + index,
+    }
+}
+
 pub(super) fn sync() {
     let needed = with(|s| {
         std::mem::replace(&mut s.edit_sync, false)
@@ -40,6 +49,7 @@ pub(super) fn sync() {
                     text.text.clone(),
                     c.enabled,
                     r[1] >= CAPTION_HEIGHT.get() + 76. && r[3] <= s.height,
+                    control_id(s.navigation.page, i, &c.id),
                 ))
             })
             .collect::<Vec<_>>();
@@ -68,7 +78,7 @@ pub(super) fn sync() {
             (r[3] * scale).round() as i32,
         )
     };
-    for (index, outer, text, enabled, visible) in &specs {
+    for (index, outer, text, enabled, visible, native_id) in &specs {
         if *index >= 50 {
             continue;
         }
@@ -80,14 +90,15 @@ pub(super) fn sync() {
                 initial,
                 dpi,
                 &wide,
-                300 + index,
+                *native_id,
                 subclass,
                 14. + level,
             ) {
                 // SAFETY: replace only our subclass's scalar ref-data. It tags blur
                 // commits with their originating page even after navigation/hiding.
                 unsafe {
-                    let _ = SetWindowSubclass(host.hwnd, Some(subclass), 1, page as usize + 1);
+                    let tag = ((page as usize + 1) << 16) | index;
+                    let _ = SetWindowSubclass(host.hwnd, Some(subclass), 1, tag);
                 }
                 editors.push(Editor {
                     host,
@@ -213,9 +224,8 @@ unsafe extern "system" fn subclass(
         // original callback arguments and no settings-state borrow held.
         return unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
     }
-    // SAFETY: child id is the stable scalar id assigned at creation on this thread.
-    let index = unsafe { GetDlgCtrlID(hwnd) }.saturating_sub(300) as usize;
-    let page = Page::from_index(data.saturating_sub(1)).unwrap_or(Page::General);
+    let index = data & 0xffff;
+    let page = Page::from_index((data >> 16).saturating_sub(1)).unwrap_or(Page::General);
     match msg {
         WM_SETFOCUS | WM_LBUTTONDOWN => {
             hub::settings_message(Message::EditFocus(page, index, msg == WM_LBUTTONDOWN));

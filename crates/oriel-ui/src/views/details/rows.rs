@@ -100,6 +100,8 @@ pub(super) fn cell_text(
 /// Details view (03 §5): header (sort, resize, autofit, reorder) + one row per
 /// item, both scroll axes. Column preferences are shared by every instance.
 pub struct Details {
+    pub(super) checkboxes: crate::views::checkbox::Checkboxes,
+    pub(super) checkbox_header_hover: bool,
     pub x: Axis,
     pub y: Axis,
     pub rect: [f32; 4],
@@ -151,6 +153,8 @@ impl Details {
     /// A Details view over the process-wide column preferences.
     pub fn with_prefs(prefs: Shared) -> Self {
         Self {
+            checkboxes: Default::default(),
+            checkbox_header_hover: false,
             x: Axis::default(),
             y: Axis::default(),
             rect: [0.0; 4],
@@ -220,7 +224,8 @@ impl Details {
             return None;
         }
         let s = self.scale();
-        let left = self.column_left(Column::Name) + indent(model.depth(position)) * s;
+        let left = self.column_left(Column::Name)
+            + (self.checkboxes.inset(self.metrics) + indent(model.depth(position))) * s;
         (x >= left && x < left + TREE_BUTTON * s).then_some(id)
     }
     /// Applies model changes: new folder → reset scroll / hover; text → drop cache.
@@ -470,13 +475,57 @@ impl Details {
 }
 
 impl View for Details {
+    fn set_checkboxes(&mut self, enabled: bool) {
+        if self.checkboxes.set(enabled) {
+            self.invalidate_text();
+            self.release();
+        }
+    }
+    fn checkboxes_enabled(&self) -> bool {
+        self.checkboxes.enabled
+    }
+    fn checkbox_rect(&self, m: &FolderModel, p: usize) -> Option<[f32; 4]> {
+        if p >= m.indices.len() || !self.columns.shows(Column::Name) {
+            return None;
+        }
+        let top = self.body[1] + self.row_of(p) as f32 * self.columns.row_height - self.y.position;
+        let left = self.column_left(Column::Name);
+        self.checkboxes.rect(
+            [
+                left,
+                top,
+                left + self.columns.width(Column::Name),
+                top + self.columns.row_height,
+            ],
+            self.scale(),
+            self.metrics,
+            false,
+        )
+    }
+    fn checkbox_header_rect(&self) -> Option<[f32; 4]> {
+        if !self.columns.shows(Column::Name) {
+            return None;
+        }
+        let left = self.column_left(Column::Name);
+        self.checkboxes.rect(
+            [
+                left,
+                self.rect[1],
+                left + self.columns.width(Column::Name),
+                self.body[1],
+            ],
+            self.scale(),
+            self.metrics,
+            false,
+        )
+    }
     fn rename_box(&self, model: &FolderModel, id: u32) -> Option<crate::views::RenameBox> {
         let p = model.position(id)?;
         let s = self.scale();
         let top = self.body[1] + self.row_of(p) as f32 * self.columns.row_height - self.y.position;
         let x = self.body[0] + self.columns.start(Column::Name) - self.x.position;
         let right = (x + self.columns.width(Column::Name)).min(self.body[2]);
-        let left = x + name_inset(model.depth(p)) * s;
+        let left = x + (self.checkboxes.inset(self.metrics) + name_inset(model.depth(p))) * s;
         let (left, right) = if self.columns.shows(Column::Name) && right > left.max(self.body[0]) {
             (left, right)
         } else {
@@ -531,7 +580,8 @@ impl View for Details {
         let left = self.column_left(Column::Name);
         let px = crate::views::image::small_icon_dip(self.metrics) * s;
         let iy = (top + (self.columns.row_height - px) * 0.5).round();
-        let ix = left + (indent(depth) + TREE_BUTTON + ICON_OFFSET) * s;
+        let ix = left
+            + (self.checkboxes.inset(self.metrics) + indent(depth) + TREE_BUTTON + ICON_OFFSET) * s;
         if scroll::contains([ix, iy, ix + px, iy + px], x, y) {
             return true;
         }
@@ -542,7 +592,10 @@ impl View for Details {
         };
         let mut r = crate::views::marquee::translated(
             text.bounds(),
-            [left + name_inset(depth) * s, top],
+            [
+                left + (self.checkboxes.inset(self.metrics) + name_inset(depth)) * s,
+                top,
+            ],
             s,
         );
         r[2] = r[2].min(left + self.columns.width(Column::Name) - CELL_PAD * s);
@@ -709,7 +762,11 @@ impl View for Details {
             return self.header_move(x, y) | changed;
         }
         let divider = self.divider_hit(x, y);
-        let changed = changed | (std::mem::replace(&mut self.divider_hover, divider) != divider);
+        let checkbox_hover = crate::views::checkbox::hit(self.checkbox_header_rect(), x, y);
+        let changed = changed
+            | (std::mem::replace(&mut self.divider_hover, divider) != divider)
+            | (std::mem::replace(&mut self.checkbox_header_hover, checkbox_hover)
+                != checkbox_hover);
         if model.panel.page(model.indices.len()) != Page::Rows {
             return changed;
         }
@@ -792,6 +849,7 @@ impl View for Details {
         self.hover.take().is_some()
             | self.divider_hover.take().is_some()
             | self.pressed.take().is_some()
+            | std::mem::take(&mut self.checkbox_header_hover)
     }
     fn prepare(
         &mut self,
@@ -802,6 +860,7 @@ impl View for Details {
     ) -> windows::core::Result<()> {
         self.sync(model);
         self.layouts_created = 0;
+        self.layouts_created += self.checkboxes.prepare(engine, self.metrics, self.dpi)?;
         if let Some(column) = self.autofit.take() {
             self.apply_autofit(model, engine, date, separator, column)?;
             self.sync(model);
@@ -888,7 +947,11 @@ impl View for Details {
                     continue;
                 }
                 let name = column == Column::Name;
-                let inset = if name { name_inset(depth) } else { CELL_PAD } + CELL_PAD;
+                let inset = if name {
+                    self.checkboxes.inset(self.metrics) + name_inset(depth)
+                } else {
+                    CELL_PAD
+                } + CELL_PAD;
                 let (style, size) = if name {
                     (TextStyle::Name, name_size)
                 } else {
@@ -979,7 +1042,25 @@ impl View for Details {
                     bg,
                 );
                 if name {
-                    let name_left = self.column_left(Column::Name) + indent(depth) * scale;
+                    let name_left = self.column_left(Column::Name)
+                        + (self.checkboxes.inset(self.metrics) + indent(depth)) * scale;
+                    if let Some(r) = self.checkbox_rect(model, position) {
+                        self.checkboxes.draw(
+                            frame,
+                            dip(r),
+                            if model.selection.selected.contains(&id) {
+                                crate::views::checkbox::Header::All
+                            } else {
+                                crate::views::checkbox::Header::None
+                            },
+                            crate::controls::Visual {
+                                hover: self.hover == Some(id),
+                                pressed: self.pressed == Some(id),
+                                focused: focus && model.selection.focus == Some(id),
+                            },
+                            true,
+                        );
+                    }
                     if let (Some(Some(expanded)), Some(glyphs)) =
                         (self.cache.get(&id).map(|r| r.chevron), &self.chevrons)
                     {
@@ -1047,7 +1128,7 @@ impl View for Details {
                         let left = self.column_left(column);
                         let primary = column == Column::Name;
                         let inset = if primary {
-                            name_inset(row.depth)
+                            self.checkboxes.inset(self.metrics) + name_inset(row.depth)
                         } else {
                             CELL_PAD
                         } * scale;
@@ -1091,7 +1172,7 @@ impl View for Details {
         model.panel.draw(frame, focus);
         self.draw_tree_error(model, frame);
         frame.unclip();
-        self.draw_header(frame);
+        self.draw_header(model, frame);
         for bar in self.bars.iter().filter(|_| rows) {
             frame.fill(dip(bar.track), palette.bg_layer2.rgb);
             frame.fill(dip(bar.thumb), palette.scrollbar_thumb.rgb);

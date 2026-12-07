@@ -46,6 +46,19 @@ pub use recycle::ItemResult as RestoreResult;
 pub fn pick_folder(
     owner: windows::Win32::Foundation::HWND,
 ) -> windows::core::Result<Option<PathBuf>> {
+    pick_folder_at(owner, false)
+}
+
+/// Settings' folder picker always starts at Desktop; the caller already owns an STA.
+pub fn pick_folder_from_desktop(
+    owner: windows::Win32::Foundation::HWND,
+) -> windows::core::Result<Option<PathBuf>> {
+    pick_folder_at(owner, true)
+}
+fn pick_folder_at(
+    owner: windows::Win32::Foundation::HWND,
+    desktop: bool,
+) -> windows::core::Result<Option<PathBuf>> {
     let _language = crate::ui_language::SystemUiLanguage::enter();
     // SAFETY: the dialog and its shell item stay on this STA. The owner is live throughout Show.
     unsafe {
@@ -54,6 +67,10 @@ pub fn pick_folder(
         picker.SetOptions(
             picker.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR,
         )?;
+        if desktop {
+            let item: IShellItem = SHGetKnownFolderItem(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)?;
+            picker.SetFolder(&item)?;
+        }
         if let Err(e) = picker.Show(owner) {
             if code(&e) == 1223 {
                 return Ok(None);

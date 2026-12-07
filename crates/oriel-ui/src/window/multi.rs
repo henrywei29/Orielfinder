@@ -86,7 +86,7 @@ impl App {
                             pane.location = Location::Home;
                         }
                     }
-                    RightStart::Folder(path) => self.start_pane(id, Location::Folder, Some(path)),
+                    RightStart::Folder(path) => self.start_right_pane(id, RightStart::Folder(path)),
                 }
             }
         }

@@ -80,6 +80,7 @@ struct ColumnPaint {
 }
 
 pub struct Miller {
+    checkboxes: crate::views::checkbox::Checkboxes,
     columns: Vec<Column>,
     current: usize,
     active: usize,
@@ -128,6 +129,7 @@ pub(crate) fn wheel_zone_dip(value: Option<f64>) -> f32 {
 impl Default for Miller {
     fn default() -> Self {
         Self {
+            checkboxes: Default::default(),
             columns: Vec::new(),
             current: 0,
             active: 0,
@@ -160,6 +162,10 @@ impl Default for Miller {
 }
 
 impl Miller {
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn test_checkbox_inset(&self) -> f32 {
+        self.checkboxes.inset(self.metrics) * self.scale()
+    }
     pub(crate) fn invalidate_text(&mut self) {
         for column in &mut self.columns {
             column.rows.clear();
@@ -224,14 +230,21 @@ impl Miller {
     }
     pub(crate) fn configure(&mut self, settings: &Settings) {
         self.widths = settings.miller_widths();
-        self.alignment = match settings.number_value("millerFolderOpenAlignment") {
-            Some(0.0) => 0,
-            Some(1.0) => 1,
-            _ => 2,
-        };
-        self.auto_fit = settings.bool_value("autoFitColumnWidth").unwrap_or(false);
+        self.update_behavior(settings);
         self.animations = settings.animations_enabled();
         self.wheel_zone = wheel_zone_dip(settings.number_value(WHEEL_ZONE_KEY));
+    }
+    pub(crate) fn update_behavior(&mut self, settings: &Settings) {
+        self.alignment = settings.miller_folder_open_alignment();
+        let auto_fit = settings.get_bool("autoFitColumnWidth").unwrap_or(false);
+        if auto_fit != self.auto_fit {
+            for c in &mut self.columns {
+                if c.loaded {
+                    c.fitted = true;
+                }
+            }
+        }
+        self.auto_fit = auto_fit;
     }
 
     pub(crate) fn set_animations_enabled(&mut self, enabled: bool) {
@@ -625,13 +638,59 @@ fn draw_bar(frame: &Frame<'_>, bar: Bar, scale: f32, slide: f32) {
 }
 
 impl View for Miller {
+    fn set_checkboxes(&mut self, enabled: bool) {
+        if self.checkboxes.set(enabled) {
+            self.invalidate_text();
+            self.release();
+        }
+    }
+    fn checkboxes_enabled(&self) -> bool {
+        self.checkboxes.enabled
+    }
+    fn checkbox_rect(&self, model: &FolderModel, p: usize) -> Option<[f32; 4]> {
+        let id = *self.active_model(model).indices.get(p)?;
+        self.checkboxes.rect(
+            self.item_rect(model, self.active, id, p)?,
+            self.scale(),
+            self.metrics,
+            false,
+        )
+    }
+    fn checkbox_hit(
+        &self,
+        model: &FolderModel,
+        x: f32,
+        y: f32,
+    ) -> Option<crate::views::checkbox::Hit> {
+        if !self.checkboxes.enabled {
+            return None;
+        }
+        let c = self.columns.get(self.active)?;
+        let (p, id) = c.hit(model, [x, y], self.scale(), self.row())?;
+        crate::views::checkbox::hit(self.checkbox_rect(model, p), x, y)
+            .then_some(crate::views::checkbox::Hit::Item(id))
+    }
+    fn checkbox_press(&mut self, model: &mut FolderModel, x: f32, y: f32) -> bool {
+        let Some(crate::views::checkbox::Hit::Item(id)) = self.checkbox_hit(model, x, y) else {
+            return false;
+        };
+        let m = self.active_model_mut(model);
+        m.selection.checkbox_toggle(&m.indices, id);
+        m.typeahead.clear();
+        m.double_click = Default::default();
+        true
+    }
     fn rename_box(&self, model: &FolderModel, id: u32) -> Option<crate::views::RenameBox> {
         let c = self.columns.get(self.active)?;
         let m = c.model.as_ref().unwrap_or(model);
         let p = m.position(id)?;
         let s = self.scale();
         let top = c.bounds[1] + p as f32 * self.row() - c.y.position;
-        let left = c.bounds[0] + (24.0 + crate::views::image::small_icon_dip(self.metrics)) * s;
+        let left = c.bounds[0]
+            + (self.checkboxes.inset(self.metrics)
+                + 24.0
+                + crate::views::image::small_icon_dip(self.metrics))
+                * s;
         crate::views::RenameBox::clipped(
             [left, top, c.body(s)[2] - 2.0 * s, top + self.row()],
             self.body(),
@@ -682,13 +741,13 @@ impl View for Miller {
         };
         let top = c.bounds[1] + p as f32 * self.row() - c.y.position;
         let icon = crate::views::image::small_icon_dip(self.metrics);
-        let left = c.bounds[0] + 12.0 * s;
+        let left = c.bounds[0] + (self.checkboxes.inset(self.metrics) + 12.0) * s;
         let iy = top + (self.row() - icon * s) * 0.5;
         if scroll::contains([left, iy, left + icon * s, iy + icon * s], x, y) {
             return true;
         }
         c.rows.get(&id).is_some_and(|cached| {
-            let text_x = c.bounds[0] + (24.0 + icon) * s;
+            let text_x = c.bounds[0] + (self.checkboxes.inset(self.metrics) + 24.0 + icon) * s;
             scroll::contains(
                 crate::views::marquee::translated(cached.name.bounds(), [text_x, top], s),
                 x,
@@ -915,11 +974,17 @@ impl View for Miller {
         let scale = self.scale();
         let row = self.row();
         self.layouts = 0;
+        self.layouts += self.checkboxes.prepare(engine, self.metrics, self.dpi)?;
         if self.auto_fit {
             let mut fitted = false;
             for c in &mut self.columns {
                 if c.loaded && !c.fitted && self.widths.get(&c.path).is_none() {
-                    c.width = c.measure(model, engine, self.metrics)?;
+                    c.width = c.measure(
+                        model,
+                        engine,
+                        self.metrics,
+                        self.checkboxes.inset(self.metrics),
+                    )?;
                     c.fitted = true;
                     fitted = true;
                 }
@@ -931,7 +996,14 @@ impl View for Miller {
         let [left, _, right, _] = self.rect;
         for c in &mut self.columns {
             if c.bounds[2] > left && c.bounds[0] < right {
-                self.layouts += c.prepare(model, engine, scale, self.metrics, row)?;
+                self.layouts += c.prepare(
+                    model,
+                    engine,
+                    scale,
+                    self.metrics,
+                    row,
+                    self.checkboxes.inset(self.metrics),
+                )?;
             }
         }
         Ok(())
@@ -979,6 +1051,7 @@ impl View for Miller {
                 frame,
                 self.metrics,
                 self.row(),
+                &self.checkboxes,
                 ColumnPaint {
                     slide,
                     opacity,

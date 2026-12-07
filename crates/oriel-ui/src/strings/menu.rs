@@ -17,6 +17,7 @@ impl Labels for Strings {
             Cmd::OpenInNewTab => self.t(Key::Ui_menu_cmd_2),
             Cmd::Open => self.t(Key::Open),
             Cmd::OpenWith => self.t(Key::Ui_menu_cmd_3),
+            Cmd::Copilot => self.t(Key::Settings_AskCopilot),
             Cmd::RunAsAdmin => self.t(Key::RunAsAdmin),
             Cmd::Cut => self.t(Key::Cut),
             Cmd::Copy => self.t(Key::Copy),

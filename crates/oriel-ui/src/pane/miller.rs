@@ -53,6 +53,54 @@ impl State {
 }
 
 impl Pane<'_> {
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn settings_feature_state(&self, ctx: &PaneContext<'_>) {
+        let model = &self.s.model;
+        let (_, thumbs) = model
+            .thumbs
+            .visible_stats(|pixels| ctx.g.bitmap_cached(pixels));
+        record(
+            ctx.diag,
+            "settings_feature_state",
+            &[
+                ("pane", &self.s.id.0.to_string()),
+                ("view", &self.s.views.mode.value().to_string()),
+                ("path", &model.root.to_string_lossy()),
+                ("location", self.s.location.address().unwrap_or("folder")),
+                ("hidden", &model.show_hidden.to_string()),
+                ("extensions", &model.show_file_extensions().to_string()),
+                ("items", &model.indices.len().to_string()),
+                ("miller_single", &self.s.miller.single_click.to_string()),
+                ("undo_limit", &self.w.ops.history.depth().to_string()),
+                ("undo_count", &self.w.ops.history.len().to_string()),
+                ("thumb_bitmaps", &thumbs.bitmaps.to_string()),
+                ("thumb_visible", &thumbs.visible.to_string()),
+                ("thumb_generation", &model.thumbs.generation.to_string()),
+                (
+                    "names",
+                    &model
+                        .indices
+                        .iter()
+                        .take(10)
+                        .map(|id| {
+                            model.entry(*id).map_or_else(String::new, |e| {
+                                String::from_utf16_lossy(
+                                    e.display_name(model.show_file_extensions()),
+                                )
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            ],
+        );
+    }
+    pub(crate) fn apply_miller_preferences(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.miller.single_click =
+            ctx.settings.get_string("millerClickBehavior").as_deref() != Some("double");
+        self.cancel_miller_open(ctx);
+        self.s.views.miller.update_behavior(ctx.settings);
+    }
     pub(crate) fn in_miller(&self) -> bool {
         self.s.views.mode == ViewMode::MillerColumns
     }
@@ -365,7 +413,7 @@ impl Pane<'_> {
                     }
                 }
             }
-            0x20 if chord.ctrl => {
+            0x20 if chord.ctrl || view.checkboxes_enabled() => {
                 let m = view.active_model_mut(&mut self.s.model);
                 m.typeahead.clear();
                 m.selection.space(true);

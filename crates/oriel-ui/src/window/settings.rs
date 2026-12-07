@@ -62,6 +62,19 @@ impl LiveApply {
                 self.register(key, index);
             }
             self.register("ZipLegacyCodePage", zip);
+            self.register("MultiPaneLayoutMode", layout);
+            self.register("MinimizeToTray", tray);
+            self.register("UndoHistorySize", undo);
+            for key in [
+                "millerClickBehavior",
+                "autoFitColumnWidth",
+                "millerFolderOpenAlignment",
+            ] {
+                self.register(key, miller);
+            }
+            self.register("showThumbnails", thumbnails);
+            self.register("ShowCheckboxes", checkboxes);
+            self.register("PreviewZoomModifier", preview_zoom);
             for key in ["showHiddenFiles", "showFileExtensions"] {
                 self.register(key, browsing);
             }
@@ -149,6 +162,35 @@ fn browsing(app: &mut App, keys: &[String]) {
         }
     });
     app.poll_favorites();
+}
+fn layout(app: &mut App, _: &[String]) {
+    let mode = crate::workspace::classic::LayoutMode::from_setting(
+        app.settings.number_value("MultiPaneLayoutMode"),
+    );
+    app.apply_layout_setting(mode);
+}
+fn tray(_app: &mut App, _: &[String]) {
+    hub::request_tray(None);
+}
+fn undo(app: &mut App, _: &[String]) {
+    app.win
+        .services
+        .ops
+        .history
+        .set_depth(app.settings.undo_history_size());
+}
+fn miller(app: &mut App, _: &[String]) {
+    app.each_pane(|p, ctx| p.apply_miller_preferences(ctx));
+}
+fn thumbnails(app: &mut App, _: &[String]) {
+    let data = app.paths.data.clone();
+    app.each_pane(|p, ctx| p.apply_thumbnails(ctx, &data));
+}
+fn checkboxes(app: &mut App, _: &[String]) {
+    app.each_pane(|p, ctx| p.apply_checkboxes(ctx));
+}
+fn preview_zoom(app: &mut App, _: &[String]) {
+    super::preview::apply_zoom_preference(app);
 }
 
 #[derive(Default)]
@@ -381,6 +423,30 @@ fn receive_inbox(hwnd: HWND, owner: Option<registry::WindowNo>) {
 impl App {
     pub(super) fn test_settings(&mut self, step: &str) {
         if super::settings_window::test_hook(self.hwnd, step, &self.diag) {
+            return;
+        }
+        if let Some(op) = step.strip_prefix("run:") {
+            // Targeted IPC driver for existing Dev hooks. Autostart mutations
+            // remain exclusively behind their validated private-registry path.
+            if let Some(name) = op.strip_prefix("click-item:") {
+                if let Some(point) = self.with_pane(|p, _| p.test_item_point(name)) {
+                    let packed = ((point[1].round() as i32 as u16 as isize) << 16)
+                        | (point[0].round() as i32 as u16 as isize);
+                    let _ = platform::post_params(self.hwnd, WM_LBUTTONDOWN, 1, packed);
+                    let _ = platform::post_params(self.hwnd, WM_LBUTTONUP, 0, packed);
+                }
+            } else if ["multi:", "tray:", "shelf:", "index:", "key:", "checkbox:"]
+                .iter()
+                .any(|prefix| op.starts_with(prefix))
+            {
+                self.tab_request(super::tabs::TabRequest::Test(op.into()));
+            } else if let Some((verb @ ("menu" | "menupick"), rest)) = op.split_once(':') {
+                self.with_pane(|p, ctx| p.test_menu_step(ctx, verb, rest));
+            }
+            return;
+        }
+        if step == "feature-state" {
+            self.each_pane(|p, ctx| p.settings_feature_state(ctx));
             return;
         }
         if step == "state" {

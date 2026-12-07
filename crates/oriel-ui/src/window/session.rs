@@ -140,7 +140,7 @@ impl App {
         let placement = self
             .fullscreen
             .placement_for_save(current)
-            .filter(|_| owner);
+            .filter(|_| owner && self.settings.get_bool("RememberWindowPosition") != Some(false));
         if let Some(placement) = placement {
             self.settings.set_placement(placement);
         }

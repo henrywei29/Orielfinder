@@ -391,3 +391,18 @@ fn available_toggles_flip_the_settings_the_app_reads() {
         Some("compact")
     );
 }
+#[test]
+fn m97_page_toggle_commands_are_bound_settings_actions() {
+    for (id, key, default) in [
+        ("span.settings.toggle.checkboxes", "ShowCheckboxes", false),
+        (
+            "span.settings.toggle.windowPosition",
+            "RememberWindowPosition",
+            true,
+        ),
+        ("span.settings.toggle.copilot", "ShowCopilotMenu", false),
+    ] {
+        assert!(matches!(super::entry(id).unwrap().command,
+            super::Command::Setting(super::SettingAction::Toggle(k, d)) if k == key && d == default));
+    }
+}

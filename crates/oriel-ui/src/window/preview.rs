@@ -41,11 +41,12 @@ pub(super) const TIMER_HASH_COPY: usize = 33;
 pub(super) const PREVIEW_GLYPH: u16 = 0xE8A0;
 
 fn zoom_modifier(settings: &Settings) -> u8 {
-    match settings.number_value("PreviewZoomModifier") {
-        Some(1.0) => 1,
-        Some(2.0) => 2,
-        _ => 0,
-    }
+    settings.preview_zoom_modifier()
+}
+pub(super) fn apply_zoom_preference(app: &mut App) {
+    let modifier = zoom_modifier(&app.settings);
+    app.each_pane(|p, _| p.s.preview.zoom_modifier = modifier);
+    quicklook::apply_zoom_preference(app, modifier);
 }
 
 const LEFT_WIDTH: &str = "LeftPreviewWidth";

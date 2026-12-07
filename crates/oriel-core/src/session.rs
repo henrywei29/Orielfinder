@@ -238,7 +238,7 @@ pub fn startup(settings: &Settings, cli: &Cli, dev_split_or_multi: bool) -> Star
         Some(2.0) => {
             let Some(path) = settings
                 .string_value("Tab1StartupPath")
-                .filter(|p| !p.trim().is_empty())
+                .filter(|p| !p.trim().is_empty() && crate::settings::schema::valid_startup_path(p))
             else {
                 return Startup::Home { behaviour: 2 };
             };

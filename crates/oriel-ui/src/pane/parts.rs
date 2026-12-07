@@ -220,6 +220,7 @@ impl PaneState {
                 crate::views::details::columns::Preferences::load(settings),
             ));
         views.miller.configure(settings);
+        views.set_checkboxes(settings.bool_value("ShowCheckboxes").unwrap_or(false));
         views
             .list
             .set_column_width(oriel_core::view_mode::list_column_width(

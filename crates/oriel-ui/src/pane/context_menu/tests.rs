@@ -1,6 +1,19 @@
 use super::*;
 use crate::strings::{EN, ZH};
 
+#[test]
+fn copilot_setting_adds_only_the_requested_menu_item() {
+    let nodes = vec![item(&EN, Cmd::Open, None, None)];
+    assert_eq!(with_copilot(nodes.clone(), false, &EN), nodes);
+    assert!(with_copilot(nodes, true, &EN).iter().any(|n| matches!(
+        n,
+        Node::Item {
+            cmd: Cmd::Copilot,
+            ..
+        }
+    )));
+}
+
 /// (command, access key, enabled, radio-checked) of the top level; `Sub` / separator
 /// / loading rows as marker commands.
 fn rows(nodes: &[Node]) -> Vec<String> {
