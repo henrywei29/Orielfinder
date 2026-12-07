@@ -1934,3 +1934,63 @@ M7 hub: user ran the M7.10 manual package and the dev-plan staging; M7 task mark
 ### Next Steps
 
 - Optional: follow-up staging to update the dev-plan M7 row for 3d77c04 (PR-M7-6/7/8 fixed); next milestone M8
+
+
+## Session 59: M8 主区规划：压缩包与外部集成
+<!-- trellis-session: v=2 fp=54eca4037f1bb4b0 -->
+
+**Date**: 2026-12-03
+**Task**: M8 主区规划：压缩包与外部集成
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Created task 12-03-m8-archives-integrations; prd.md (budgets, 12 decisions, ids, 11 steps / 3 tracks), m8-rules.md, all briefs m8.1-m8.11 (user: write all at once, Antigravity runs part). Waiting for decisions and go.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User answers prd decisions 1-12 and says 开始; then M8.1 child session.
+
+
+## Session 60: M8.2 ZIP reading and browsing
+<!-- trellis-session: v=2 fp=39e2256135e40861 -->
+
+**Date**: 2026-12-03
+**Task**: M8.2 ZIP reading and browsing
+**Branch**: `rewrite/v2`
+
+### Summary
+
+Implemented M8.2 (oriel-archive, oriel-preview migration, ZipLegacyCodePage, oriel-fs::archive, 4-view UI/preview/search integration), verified check.ps1, cold-start, ZIP perf, GUI smoke, and staged D:\codex\m8-manual2 (uncommitted)
+
+### Main Changes
+
+- Added crates/oriel-archive and migrated oriel-preview archive/ooxml ZIP reading onto it
+- Added ZipLegacyCodePage setting, oriel-fs::archive lazy ArchiveProvider/LRU cache/NLS ACP decoder/dynamic time lookup
+- Wired 4-view ZIP browsing, Miller+preview summary, RO gating, M8.3 placeholder toasts, live codepage refresh (WM_APP+77), and archive search
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] tools\check.ps1 (desktop): suites=73 passed=1076 failed=0 ignored=11, 0 warnings; PE imports 36/36 unchanged
+- [OK] Paired cold-start vs e201614: 110.251 -> 111.862 ms, 0 pre-first-frame archive events; 10k 84.033 ms, 100k 87.002 ms, cached nav 2.264 ms
+- [OK] 4-run desktop GUI smoke + PrintWindow shots + manual package D:\codex\m8-manual2: exit 0, bad=0
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- User manual check in D:\codex\m8-manual2 and explicit commit authorization before M8.3

@@ -7,9 +7,9 @@
 ## Current Status
 
 <!-- @@@auto:current-status -->
-- **Active File**: `journal-1.md`
-- **Total Sessions**: 58
-- **Last Active**: 2026-12-03
+- **Active File**: `journal-2.md`
+- **Total Sessions**: 88
+- **Last Active**: 2026-12-06
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,8 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1936 | Active |
+| `journal-2.md` | ~820 | Active |
+| `journal-1.md` | ~1996 | Archived |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +30,36 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 88 | 2026-12-06 | [Antigravity] M9.4 自定义主题与强调色 | - | `rewrite/v2` |
+| 87 | 2026-12-06 | [Antigravity] M9.3 用户验收通过、本地提交与临时构建目录清理 | `2497215` | `rewrite/v2` |
+| 86 | 2026-12-06 | [Antigravity] M9.3 主题令牌：浅色/深色/跟随系统/高对比 | - | `rewrite/v2` |
+| 85 | 2026-12-06 | M9.2 授权清理与本地提交 | `71a9d1a5736d71600d9eab4d9f48dba0146668f9` | `rewrite/v2` |
+| 84 | 2026-12-06 | M9.2 用户人工验收通过 | - | `rewrite/v2` |
+| 83 | 2026-12-06 | M9.2 本地化框架与语言即时切换 | - | `rewrite/v2` |
+| 82 | 2026-12-05 | M9.1 用户验收通过并提交 | `5a9b679769b3754a47c9dadee4530320074c5122` | `rewrite/v2` |
+| 81 | 2026-12-05 | M9.1 设置基础层验收与转储修复 | - | `rewrite/v2` |
+| 80 | 2026-12-05 | M9.1 设置基础层 | - | `rewrite/v2` |
+| 79 | 2026-12-04 | M8.10 commit | `1fc6bab` | `rewrite/v2` |
+| 78 | 2026-12-04 | M8.10 Listary / default FM closeout (watchdog after Antigravity quota, uncommitted) | - | `rewrite/v2` |
+| 77 | 2026-12-04 | M8.9 Git status committed | `a78c14f` | `rewrite/v2` |
+| 76 | 2026-12-04 | M8.9 Git status (uncommitted) | - | `rewrite/v2` |
+| 75 | 2026-12-04 | [Codex] M8.9 Git status Round 2 fixes | - | `rewrite/v2` |
+| 74 | 2026-12-04 | [Codex] M8.9 Git status round 1 | - | `rewrite/v2` |
+| 73 | 2026-12-04 | M8.7 manual-check fix: SMB server-root bookmark (R3) | - | `rewrite/v2` |
+| 72 | 2026-12-04 | [Codex] M8.7 R3 SMB server bookmark registration | - | `rewrite/v2` |
+| 71 | 2026-12-04 | M8.7 network / UNC / WSL desktop acceptance (watchdog, uncommitted) | - | `rewrite/v2` |
+| 70 | 2026-12-04 | [Codex] M8.7 R2/R2b exit release and immediate relaunch | - | `rewrite/v2` |
+| 69 | 2026-12-04 | [Codex] M8.7 round 1 network / UNC / WSL (uncommitted; desktop acceptance pending) | - | `rewrite/v2` |
+| 68 | 2026-12-04 | M8.6 remote file operations (overnight, uncommitted, run by watchdog) | - | `rewrite/v2` |
+| 67 | 2026-12-04 | M8.5 remote core FTP/FTPS/SFTP (overnight, uncommitted) | - | `rewrite/v2` |
+| 66 | 2026-12-03 | M8.8 提交与 Trellis 同步 | `5d49dbb` | `rewrite/v2` |
+| 65 | 2026-12-03 | M8.8 云盘与同步徽标（主区验收） | - | `rewrite/v2` |
+| 64 | 2026-12-03 | M8 主区：验收 M8.1–M8.4 并同步 | `b776efe`, `82b13ae`, `1d8dc15`, `8781af8` | `rewrite/v2` |
+| 63 | 2026-12-03 | M8.4 commit (Track A complete) | `8781af8` | `rewrite/v2` |
+| 62 | 2026-12-03 | M8.3 commit and M8.4 compress and extract | `1d8dc15` | `rewrite/v2` |
+| 61 | 2026-12-03 | M8.2 commit and M8.3 archive entries out | `82b13ae` | `rewrite/v2` |
+| 60 | 2026-12-03 | M8.2 ZIP reading and browsing | - | `rewrite/v2` |
+| 59 | 2026-12-03 | M8 主区规划：压缩包与外部集成 | - | `rewrite/v2` |
 | 58 | 2026-12-03 | M7 收尾：任务关闭 | - | `rewrite/v2` |
 | 57 | 2026-12-02 | M7.10 M7 总验收 | - | `rewrite/v2` |
 | 56 | 2026-12-02 | [Antigravity] M7.9 持久名称索引、USN 追赶与内容搜索 | - | `rewrite/v2` |
