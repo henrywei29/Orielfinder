@@ -26,6 +26,7 @@ struct Pending {
     waiting: HashSet<registry::WindowNo>,
     windows: usize,
     name: &'static str,
+    generation: u64,
     started: Instant,
 }
 #[derive(Default)]
@@ -33,6 +34,7 @@ struct State {
     snapshot: Option<Arc<PaletteSnapshot>>,
     system: SystemState,
     overrides: Overrides,
+    accent_config: (bool, String),
     pending: BTreeMap<u64, Pending>,
 }
 fn state() -> &'static Mutex<State> {
@@ -137,10 +139,15 @@ fn effective(state: &State, name: &str) -> Palette {
         Some(true) => Some(sys.hc.unwrap_or(SysColors::DARK_HIGH_CONTRAST)),
         None => sys.hc,
     };
-    theme::resolve(
+    theme::resolve_with_custom_accent(
         name,
         state.overrides.dark.unwrap_or(sys.dark),
         state.overrides.accent.or(sys.accent),
+        state
+            .accent_config
+            .0
+            .then(|| theme::parse_accent_hex(&state.accent_config.1))
+            .flatten(),
         hc,
     )
 }
@@ -151,6 +158,10 @@ pub(super) fn initialize(settings: &Settings, diag: &SharedDiagnostics) -> Arc<P
     if s.snapshot.is_none() {
         let started = Instant::now();
         s.system = read_system();
+        s.accent_config = (
+            settings.bool_value("UseCustomAccent").unwrap_or(false),
+            settings.get_string("CustomAccentColor").unwrap_or_default(),
+        );
         let name = theme::theme_name(settings.get_string("Theme").as_deref().unwrap_or("system"));
         let palette = effective(&s, name);
         s.snapshot = Some(Arc::new(PaletteSnapshot {
@@ -183,6 +194,7 @@ pub(super) fn initialize(settings: &Settings, diag: &SharedDiagnostics) -> Arc<P
             "theme_applied",
             &[
                 ("theme", snapshot.name),
+                ("generation", &snapshot.generation.to_string()),
                 ("windows", "1"),
                 (
                     "ms",
@@ -200,7 +212,11 @@ pub(super) fn current() -> Option<Arc<PaletteSnapshot>> {
         .snapshot
         .clone()
 }
-pub(super) fn refresh(name: Option<&str>, system_changed: bool) {
+pub(super) fn refresh(
+    name: Option<&str>,
+    accent_config: Option<(bool, String)>,
+    system_changed: bool,
+) {
     static REFRESH: Mutex<()> = Mutex::new(());
     let _serial = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
     let snapshot = {
@@ -210,6 +226,9 @@ pub(super) fn refresh(name: Option<&str>, system_changed: bool) {
         };
         if system_changed {
             s.system = read_system();
+        }
+        if let Some(config) = accent_config {
+            s.accent_config = config;
         }
         let name = name.map(theme::theme_name).unwrap_or(old.name);
         let palette = effective(&s, name);
@@ -231,6 +250,7 @@ pub(super) fn refresh(name: Option<&str>, system_changed: bool) {
             waiting: HashSet::new(),
             windows: 0,
             name: snapshot.name,
+            generation: snapshot.generation,
             started: Instant::now(),
         };
         for (no, hwnd) in targets {
@@ -261,6 +281,7 @@ fn emit(p: &Pending) {
         "theme_applied",
         &[
             ("theme", p.name),
+            ("generation", &p.generation.to_string()),
             ("windows", &p.windows.to_string()),
             (
                 "ms",
@@ -289,6 +310,7 @@ pub(super) fn forget(no: registry::WindowNo) {
     acknowledge(no, u64::MAX);
 }
 pub(super) fn registered(hwnd: HWND) {
+    let _ = platform::post(hwnd, appearance_assets::WM_APPEARANCE_ASSET_READY);
     if let Some(s) = current() {
         // SAFETY: registered process-owned HWND, numeric generation only.
         let _ = unsafe {
@@ -306,7 +328,7 @@ pub(super) fn debounce(hwnd: HWND) {
 }
 pub(super) fn tick(hwnd: HWND) {
     platform::kill_timer(hwnd, TIMER_THEME_DEBOUNCE);
-    refresh(None, true);
+    refresh(None, None, true);
 }
 pub(super) fn receive(hwnd: HWND) {
     let Some(s) = current() else {
@@ -335,7 +357,7 @@ pub(super) fn painted(diag: &SharedDiagnostics, target: &str, s: &PaletteSnapsho
     );
 }
 pub(super) fn apply_window_dwm(hwnd: HWND, p: &Palette) {
-    let dark = BOOL::from(p.is_dark);
+    let dark = BOOL::from(p.is_dark && !p.is_high_contrast);
     let border = theme::rgb_to_colorref(p.dwm_border);
     let caption = theme::rgb_to_colorref(p.dwm_caption);
     // SAFETY: live UI-owned HWND; DWM copies typed DWORD attributes synchronously.
@@ -360,6 +382,14 @@ pub(super) fn apply_window_dwm(hwnd: HWND, p: &Palette) {
         );
     }
 }
+pub(super) fn apply_native(hwnd: HWND, p: &Palette, diag: &SharedDiagnostics) {
+    oriel_shell::dark_mode::set_app(p.is_dark, p.is_high_contrast);
+    oriel_shell::dark_mode::apply_window(hwnd, p.is_dark && !p.is_high_contrast);
+    refresh_edits(hwnd);
+    if let Some(reason) = oriel_shell::dark_mode::take_failure() {
+        record(diag, "native_dark_unavailable", &[("reason", reason)]);
+    }
+}
 
 impl App {
     pub(super) fn apply_theme(&mut self, s: Arc<PaletteSnapshot>) {
@@ -369,6 +399,9 @@ impl App {
         theme::apply(s.palette, s.generation);
         self.appearance = s.clone();
         apply_window_dwm(self.hwnd, &s.palette);
+        if self.first_frame {
+            apply_native(self.hwnd, &s.palette, &self.diag);
+        }
         self.g.clear_bitmaps();
         self.sidebar.relocalize();
         self.tabs.text.clear();
@@ -387,7 +420,6 @@ impl App {
         });
         self.win.preview_theme = Some(s.palette.is_dark);
         self.quick_look_theme(s.palette.is_dark);
-        self.split.multi_accent = Some(s.palette.accent.rgb);
         refresh_edits(self.hwnd);
         dialogs::retheme();
         changed(self, true);
@@ -396,6 +428,11 @@ impl App {
     pub(super) fn test_theme(&mut self, step: &str) {
         if step == "state" {
             let s = &self.appearance;
+            let config = state()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .accent_config
+                .clone();
             record(
                 &self.diag,
                 "theme_state",
@@ -403,16 +440,51 @@ impl App {
                     ("name", s.name),
                     ("base", s.base),
                     ("accent", &format!("#{:06X}", s.palette.accent.rgb)),
+                    (
+                        "custom_theme",
+                        if matches!(s.name, "system" | "light" | "dark") {
+                            ""
+                        } else {
+                            s.name
+                        },
+                    ),
+                    ("custom_accent", &config.1),
+                    (
+                        "accent_override",
+                        &(!s.palette.is_high_contrast
+                            && config.0
+                            && theme::parse_accent_hex(&config.1).is_some())
+                        .to_string(),
+                    ),
+                    ("dwm_border", &format!("#{:06X}", s.palette.dwm_border)),
+                    ("path_alpha", &s.palette.path_highlight.alpha.to_string()),
                     ("hc", &s.palette.is_high_contrast.to_string()),
                     ("zebra", &s.palette.zebra_enabled.to_string()),
                     ("generation", &s.generation.to_string()),
                 ],
             );
+        } else if let Some(raw) = step.strip_prefix("accent:") {
+            self.test_accent(raw);
         } else if let Some(name) = step
             .strip_prefix("set:")
             .or_else(|| matches!(step, "light" | "dark").then_some(step))
         {
             let _ = self.store.set("Theme", name.into());
+        }
+    }
+    #[cfg(not(feature = "release"))]
+    pub(super) fn test_accent(&mut self, raw: &str) {
+        let raw = raw.strip_prefix("set:").unwrap_or(raw);
+        if raw == "off" {
+            let _ = self.store.set("UseCustomAccent", false.into());
+        } else if let Some(ac) = theme::parse_accent_hex(raw) {
+            let normalized = if ac.alpha == 255 {
+                format!("#{:06X}", ac.rgb)
+            } else {
+                format!("#{:02X}{:06X}", ac.alpha, ac.rgb)
+            };
+            let _ = self.store.set("CustomAccentColor", normalized.into());
+            let _ = self.store.set("UseCustomAccent", true.into());
         }
     }
     #[cfg(not(feature = "release"))]
@@ -438,7 +510,7 @@ impl App {
                 return;
             }
         }
-        refresh(None, false);
+        refresh(None, None, false);
     }
 }
 
@@ -489,6 +561,14 @@ pub(super) fn refresh_edits(hwnd: HWND) {
 unsafe extern "system" fn invalidate_edit(hwnd: HWND, _: LPARAM) -> BOOL {
     // SAFETY: EnumChildWindows supplies each live child; invalidation is asynchronous.
     unsafe {
+        let mut class = [0u16; 16];
+        let n = GetClassNameW(hwnd, &mut class) as usize;
+        if class
+            .get(..n)
+            .is_some_and(|c| String::from_utf16_lossy(c).eq_ignore_ascii_case("edit"))
+        {
+            oriel_shell::dark_mode::apply_window(hwnd, oriel_shell::dark_mode::is_active());
+        }
         let _ = InvalidateRect(hwnd, None, true);
     }
     BOOL(1)

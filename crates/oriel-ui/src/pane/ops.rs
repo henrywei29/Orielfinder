@@ -1382,6 +1382,15 @@ impl Pane<'_> {
             || step.starts_with("settings:")
             || step.starts_with("lang:")
             || step.starts_with("sys:")
+            || step.starts_with("accent:")
+            || step.starts_with("theme:accent:")
+            || step.starts_with("font:")
+            || step.starts_with("scale:")
+            || step.starts_with("density:")
+            || step.starts_with("listwidth:")
+            || step.starts_with("iconpack:")
+            || step.starts_with("producticon:")
+            || step == "appearance:state"
         {
             // Unvalidated hook input may contain a misplaced secret; never log it.
             self.w

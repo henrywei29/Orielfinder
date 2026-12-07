@@ -1,6 +1,8 @@
 //! Device-independent DirectWrite layouts with the system collection and fallback.
 use crate::visible_text::VisibleText;
 use std::rc::Rc;
+mod assets;
+pub use assets::{appearance_asset_path, FontRuntimeConfig, LoadedFontSet, LoadedIconFont};
 use windows::{
     core::*,
     Win32::{
@@ -79,6 +81,8 @@ impl TextLayout {
                 self.raw.SetStrikethrough(true, range)?;
             }
             if mono {
+                self.raw
+                    .SetFontCollection(None::<&IDWriteFontCollection>, range)?;
                 self.raw.SetFontFamilyName(w!("Consolas"), range)?;
             }
             if underline {
@@ -196,6 +200,7 @@ impl TextLayout {
         }
     }
 }
+type FormatKey = (u64, usize, u32, bool, i32);
 pub struct TextEngine {
     factory: IDWriteFactory,
     formats: [IDWriteTextFormat; 5],
@@ -206,6 +211,10 @@ pub struct TextEngine {
     preview_mono: std::cell::OnceCell<IDWriteTextFormat>,
     /// In-memory loader for privately loaded preview fonts, registered on first use.
     memory_fonts: std::cell::OnceCell<IDWriteInMemoryFontFileLoader>,
+    pub font_generation: u64,
+    config: Option<FontRuntimeConfig>,
+    fallback: Option<IDWriteFontFallback>,
+    sized_formats: std::cell::RefCell<std::collections::HashMap<FormatKey, IDWriteTextFormat>>,
 }
 /// A font file loaded privately (never installed) for the font preview.
 pub struct PrivateFont {
@@ -302,6 +311,10 @@ impl TextEngine {
                 strong: std::array::from_fn(|_| std::cell::OnceCell::new()),
                 preview_mono: Default::default(),
                 memory_fonts: Default::default(),
+                font_generation: 0,
+                config: None,
+                fallback: None,
+                sized_formats: Default::default(),
             })
         }
     }
@@ -337,6 +350,19 @@ impl TextEngine {
             // Every non-icon style is an index into the fixed ordinary formats.
             &self.formats[style as usize]
         };
+        let sized = size
+            .filter(|s| s.is_finite() && *s > 0.)
+            .map(|size| {
+                self.cached_format(
+                    format,
+                    style as usize,
+                    size,
+                    false,
+                    trailing.then_some(DWRITE_TEXT_ALIGNMENT_TRAILING),
+                )
+            })
+            .transpose()?;
+        let format = sized.as_ref().unwrap_or(format);
         // SAFETY: copied UTF-16 input, immutable factory/format owned here; layout
         // owns its format and trimming references, never a device or back buffer.
         unsafe {
@@ -352,15 +378,6 @@ impl TextEngine {
             )?;
             if trailing {
                 layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
-            }
-            if let Some(size) = size.filter(|s| s.is_finite() && *s > 0.0) {
-                layout.SetFontSize(
-                    size,
-                    DWRITE_TEXT_RANGE {
-                        startPosition: 0,
-                        length: text.len() as u32,
-                    },
-                )?;
             }
             // Force shaping at cache creation, so failures and cost are outside Draw.
             let mut metrics = DWRITE_TEXT_METRICS::default();
@@ -586,23 +603,24 @@ impl TextEngine {
         let max_lines = max_lines.max(1);
         let lines = max_lines as f32;
         let line = (size * 1.2).min(height.max(1.0) / lines);
+        let format = self.cached_format(
+            &self.formats[0],
+            TextStyle::Name as usize,
+            size,
+            true,
+            Some(if centered {
+                DWRITE_TEXT_ALIGNMENT_CENTER
+            } else {
+                DWRITE_TEXT_ALIGNMENT_LEADING
+            }),
+        )?;
         // SAFETY: factory, format and layout are UI-thread owned. The layout
         // copies the input and uses the already-created ellipsis object.
         unsafe {
             let make = |text: &[u16]| -> Result<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
-                let layout = self.factory.CreateTextLayout(
-                    text,
-                    &self.formats[0],
-                    width.max(1.0),
-                    line * lines,
-                )?;
-                layout.SetFontSize(
-                    size,
-                    DWRITE_TEXT_RANGE {
-                        startPosition: 0,
-                        length: text.len() as u32,
-                    },
-                )?;
+                let layout =
+                    self.factory
+                        .CreateTextLayout(text, &format, width.max(1.0), line * lines)?;
                 layout.SetWordWrapping(if max_lines > 1 {
                     DWRITE_WORD_WRAPPING_WRAP
                 } else {
@@ -682,8 +700,11 @@ impl TextEngine {
         // SAFETY: format owned by this UI-thread engine; created once per slot.
         unsafe {
             let format = self.factory.CreateTextFormat(
-                w!("Segoe UI"),
-                None::<&IDWriteFontCollection>,
+                self.active_family(),
+                self.config
+                    .as_ref()
+                    .and_then(|c| c.primary.as_ref())
+                    .map(|f| &f.collection),
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
@@ -692,6 +713,11 @@ impl TextEngine {
             )?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            if let Some(fallback) = &self.fallback {
+                format
+                    .cast::<IDWriteTextFormat1>()?
+                    .SetFontFallback(fallback)?;
+            }
             let _ = self.strong[slot].set(format);
         }
         self.strong[slot]
@@ -787,6 +813,89 @@ pub fn spawn_text_warmup_traced(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bundled_font_collections_fallback_and_cached_sizes_keep_protected_faces() {
+        fn free_threaded<T: Send + Sync>() {}
+        free_threaded::<LoadedFontSet>();
+        free_threaded::<LoadedIconFont>();
+        free_threaded::<FontRuntimeConfig>();
+        let mut engine = TextEngine::new().unwrap();
+        assert_eq!(engine.font_generation, 0);
+        let code = engine
+            .preview_layout(
+                &"let x = 1".encode_utf16().collect::<Vec<_>>(),
+                200.,
+                true,
+                false,
+            )
+            .unwrap();
+        for entry in oriel_core::fonts::FONT_CATALOG
+            .iter()
+            .filter(|e| e.bundled.is_some())
+        {
+            let font = std::sync::Arc::new(LoadedFontSet::load(entry.bundled.unwrap()).unwrap());
+            assert!(font.has_glyph(u32::from('A')).unwrap());
+            if entry.key == "Noto Sans SC" {
+                assert!(font.has_glyph(u32::from('中')).unwrap());
+            }
+            let plan = oriel_core::fonts::resolve_font_spec(Some(entry.key), "zh-Hans");
+            let extra = plan
+                .extra_cjk
+                .map(|s| std::sync::Arc::new(LoadedFontSet::load(s).unwrap()));
+            let config = FontRuntimeConfig::new(plan, "zh-Hans", Some(font), extra);
+            engine.apply_font_config(&config).unwrap();
+            let units: Vec<_> = "中文 😀 sample".encode_utf16().collect();
+            for _ in 0..4 {
+                assert!(
+                    engine
+                        .layout_sized(&units, 300., 28., TextStyle::Name, false, Some(15.5))
+                        .unwrap()
+                        .width()
+                        > 0.
+                );
+            }
+            assert_eq!(engine.sized_formats.borrow().len(), 1);
+            let layout = engine
+                .layout(&units, 300., 28., TextStyle::Name, false)
+                .unwrap();
+            layout
+                .style_span(0..2, false, false, false, true, false)
+                .unwrap();
+            // SAFETY: local layouts and bounded initialized family-name outputs.
+            unsafe {
+                let mut mono = [0u16; 40];
+                code.raw.GetFontFamilyName(0, &mut mono, None).unwrap();
+                assert_eq!(String::from_utf16_lossy(&mono[..8]), "Consolas");
+                let mut span = [0u16; 40];
+                layout.raw.GetFontFamilyName(0, &mut span, None).unwrap();
+                assert_eq!(String::from_utf16_lossy(&span[..8]), "Consolas");
+            }
+        }
+        assert_eq!(engine.font_generation, 4);
+        for pack in [
+            oriel_core::iconpack::IconPackId::Remix,
+            oriel_core::iconpack::IconPackId::Phosphor,
+            oriel_core::iconpack::IconPackId::Tabler,
+        ] {
+            let (_, json) = pack.asset_dir_and_json().unwrap();
+            let map = oriel_core::iconpack::IconPack::parse(
+                pack,
+                &std::fs::read_to_string(appearance_asset_path(&format!(
+                    "iconpacks/{}/{json}",
+                    pack.as_str()
+                )))
+                .unwrap(),
+            )
+            .unwrap();
+            let font = LoadedIconFont::load(&map).unwrap();
+            assert_eq!(
+                font.glyph_count(),
+                map.codepoints().len(),
+                "{} glyph coverage",
+                pack.as_str()
+            );
+        }
+    }
     #[test]
     fn monochrome_archive_layout_keeps_its_visible_glyphs() {
         let engine = TextEngine::new().unwrap();

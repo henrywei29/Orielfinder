@@ -188,6 +188,7 @@ pub struct List {
     /// Keyboard focus is on `..` (the model focus is left untouched).
     pub up_focus: bool,
     hover: Option<usize>,
+    pressed: Option<usize>,
     drag: Option<Drag>,
     pub bar: Option<Bar>,
     cache: HashMap<u32, Cached>,
@@ -216,6 +217,7 @@ impl List {
             up: false,
             up_focus: false,
             hover: None,
+            pressed: None,
             drag: None,
             bar: None,
             cache: HashMap::new(),
@@ -244,6 +246,7 @@ impl List {
     }
     /// Item width from settings (DIP); read-only in M3.1.
     pub fn set_column_width(&mut self, dip: f32) {
+        let dip = dip.clamp(150., 500.);
         if self.column_width != dip {
             self.column_width = dip;
             self.cache.clear();
@@ -661,6 +664,7 @@ impl View for List {
     }
     fn pointer_down(&mut self, model: &mut FolderModel, x: f32, y: f32) -> PointerDown {
         self.catch_up(model);
+        self.pressed = self.position_at(x, y);
         let scale = self.scale();
         if model.panel.page(model.indices.len()) != Page::Rows {
             model.panel.pressed = model.panel.hit_retry(x / scale, y / scale);
@@ -687,10 +691,11 @@ impl View for List {
         PointerDown::default()
     }
     fn release(&mut self) {
+        self.pressed = None;
         self.drag = None;
     }
     fn clear_hover(&mut self) -> bool {
-        self.hover.take().is_some()
+        self.hover.take().is_some() | self.pressed.take().is_some()
     }
     fn prepare(
         &mut self,
@@ -803,7 +808,17 @@ impl View for List {
     fn layouts_created(&self) -> usize {
         self.layouts_created
     }
-    fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+    fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, _active: bool) {
+        self.draw_with_drop_target(model, frame, focus, _active, None);
+    }
+    fn draw_with_drop_target(
+        &self,
+        model: &FolderModel,
+        frame: &Frame<'_>,
+        focus: bool,
+        _active: bool,
+        target: Option<(Option<usize>, u32)>,
+    ) {
         let palette = crate::theme::palette();
         let scale = self.scale();
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
@@ -823,19 +838,22 @@ impl View for List {
                 let r = self.item_rect(position);
                 let selected = match item {
                     Item::Up => self.up_focus && model.selection.selected.is_empty(),
-                    Item::Entry(id) => model.selection.selected.contains(&id),
+                    Item::Entry(id) => {
+                        model.selection.selected.contains(&id)
+                            || palette.is_high_contrast && target.is_some_and(|(_, row)| row == id)
+                    }
                 };
                 let base = if zebra && position % 2 == 1 {
                     palette.zebra.rgb
                 } else {
                     palette.content.rgb
                 };
-                let bg = crate::pane::selection::row_background_with(
+                let bg = crate::pane::selection::row_background_pressed_with(
                     &palette,
                     base,
                     self.hover == Some(position),
                     selected,
-                    active,
+                    self.pressed == Some(position),
                 );
                 frame.fill(dip(r), bg);
                 let left = r[0] / scale + 4.0 + self.indent(model, position);
@@ -874,22 +892,40 @@ impl View for List {
                     let px = crate::views::image::small_icon_dip(self.metrics) * scale;
                     let x = ((icon_cell * scale) + (30.0 * scale - px) * 0.5).round();
                     let y = (r[1] + (self.geometry.row_height - px) * 0.5).round();
-                    let thumb = item.entry().and_then(|id| model.thumbs.bitmap(id));
-                    crate::views::image::draw_thumb_or_icon(
+                    if let Some(id) = item.entry() {
+                        crate::views::image::draw_entry_icon(
+                            frame,
+                            dip([x, y, x + px, y + px]),
+                            crate::views::image::Fit::Fill,
+                            model,
+                            id,
+                            (model.is_expanded(id), row_ink, opacity),
+                        );
+                    } else if !crate::window::appearance_assets::file_icon(
                         frame,
+                        &[],
+                        true,
+                        false,
                         dip([x, y, x + px, y + px]),
-                        crate::views::image::Fit::Fill,
-                        thumb,
-                        icon,
-                        model.icons.generic_icon(
-                            matches!(item, Item::Up)
-                                || item
-                                    .entry()
-                                    .and_then(|id| model.entry(id))
-                                    .is_some_and(|e| e.is_dir()),
-                        ),
+                        row_ink,
                         opacity,
-                    );
+                    ) {
+                        crate::views::image::draw_thumb_or_icon(
+                            frame,
+                            dip([x, y, x + px, y + px]),
+                            crate::views::image::Fit::Fill,
+                            None,
+                            icon,
+                            model.icons.generic_icon(
+                                matches!(item, Item::Up)
+                                    || item
+                                        .entry()
+                                        .and_then(|id| model.entry(id))
+                                        .is_some_and(|e| e.is_dir()),
+                            ),
+                            opacity,
+                        );
+                    }
                     crate::views::image::draw_badges(
                         frame,
                         dip(r),

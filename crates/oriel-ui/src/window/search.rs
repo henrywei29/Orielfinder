@@ -76,6 +76,14 @@ struct Paint {
     ready: Instant,
     applied: Instant,
 }
+impl State {
+    pub(super) fn invalidate_appearance(&mut self) {
+        self.label = None;
+        self.label_key.clear();
+        self.tooltip = None;
+        self.synced_dpi = 0;
+    }
+}
 pub(crate) fn post_sync(hwnd: HWND) {
     let _ = platform::post_with(hwnd, WM_SEARCH, SYNC);
 }
@@ -148,7 +156,7 @@ impl App {
                         28.0,
                         TextStyle::Name,
                         false,
-                        Some(FONT_DIP),
+                        Some(appearance_assets::chrome_font(FONT_DIP)),
                     )
                     .ok();
                 self.search.label_key.clear();
@@ -166,7 +174,7 @@ impl App {
                             100.0,
                             TextStyle::Name,
                             false,
-                            Some(FONT_DIP),
+                            Some(appearance_assets::chrome_font(FONT_DIP)),
                         )
                         .ok()
                 });
@@ -661,7 +669,7 @@ fn sync() -> LRESULT {
         }
     }
     if let Some(host) = edit.as_mut() {
-        if let Err(err) = host.update_sized(rect, dpi, FONT_DIP) {
+        if let Err(err) = host.update_sized(rect, dpi, appearance_assets::chrome_font(FONT_DIP)) {
             error(&diag, &format!("search EDIT layout: {err}"));
         }
         if changed_owner || edit::text(host.hwnd) != text {

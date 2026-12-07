@@ -269,6 +269,9 @@ impl IconStore {
     pub fn folder_icon(&self) -> Option<&IconBitmap> {
         Self::ready(self.folder.as_ref()).or(self.generic[1].as_ref())
     }
+    pub fn per_file_icon(&self, id: u32) -> Option<&IconBitmap> {
+        Self::ready(self.files.get(&id))
+    }
     /// Best icon for a row: its own, else its type placeholder, else the generic one.
     pub fn icon(&self, id: u32, entry: &Entry) -> Option<&IconBitmap> {
         let own = match want(entry) {

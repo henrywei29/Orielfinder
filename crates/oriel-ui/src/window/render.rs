@@ -89,6 +89,9 @@ impl App {
             return;
         }
         self.dirty = false;
+        if self.first_frame {
+            self.apply_appearance_assets();
+        }
         let frame_started = std::time::Instant::now();
         self.refresh_preview_inputs();
         self.sync_git_inputs();
@@ -305,6 +308,8 @@ impl App {
                     self.first_frame = true;
                     self.first_frame_at = Some(std::time::Instant::now());
                     record_at(&self.diag, "first_frame", presented, &[]);
+                    self.start_appearance_assets();
+                    appearance::apply_native(self.hwnd, &self.appearance.palette, &self.diag);
                     language::apply_native();
                     static ZIP_INIT: std::sync::Once = std::sync::Once::new();
                     ZIP_INIT.call_once(|| {

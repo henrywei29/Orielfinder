@@ -635,7 +635,14 @@ impl LogPage {
         let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
         // Each glyph box has the height of the strip it is drawn in (centred).
         let glyph = |c: u16, size: f32, height: f32| {
-            engine.layout_sized(&[c], size * 2.0, height, TextStyle::Icon, false, Some(size))
+            engine.layout_sized(
+                &[c],
+                size * 2.0,
+                height,
+                TextStyle::Icon,
+                false,
+                Some(crate::window::appearance_assets::chrome_font(size)),
+            )
         };
         let labels = strings.log_filters();
         let mut filter_labels = Vec::with_capacity(6);
@@ -651,7 +658,7 @@ impl LogPage {
                 ITEM_H,
                 TextStyle::Name,
                 false,
-                Some(13.0),
+                Some(crate::window::appearance_assets::chrome_font(13.0)),
             )?);
         }
         Ok(Texts {
@@ -663,7 +670,7 @@ impl LogPage {
                 TITLE_H,
                 TextStyle::Header,
                 false,
-                Some(13.0),
+                Some(crate::window::appearance_assets::chrome_font(13.0)),
             )?,
             clear: engine.layout_sized(
                 &wide(strings.log_clear()),
@@ -671,7 +678,7 @@ impl LogPage {
                 TITLE_H - 16.0,
                 TextStyle::Status,
                 false,
-                Some(11.0),
+                Some(crate::window::appearance_assets::chrome_font(11.0)),
             )?,
             filter_glyphs: Filter::ALL
                 .iter()
@@ -695,7 +702,7 @@ impl LogPage {
                 24.0,
                 TextStyle::Name,
                 false,
-                Some(14.0),
+                Some(crate::window::appearance_assets::chrome_font(14.0)),
             )?,
             failed: engine.layout_sized(
                 &wide(strings.log_failed()),
@@ -703,7 +710,7 @@ impl LogPage {
                 24.0,
                 TextStyle::Name,
                 false,
-                Some(14.0),
+                Some(crate::window::appearance_assets::chrome_font(14.0)),
             )?,
         })
     }
@@ -721,7 +728,7 @@ impl LogPage {
             HEADER_H,
             TextStyle::Secondary,
             false,
-            Some(12.0),
+            Some(crate::window::appearance_assets::chrome_font(12.0)),
         )?;
         let fixed = 18.0 + 12.0 + 12.0 + time.width() + 12.0 + 13.0 + 12.0 + EXPAND_W;
         let description = engine.layout_sized(
@@ -730,7 +737,7 @@ impl LogPage {
             HEADER_H,
             TextStyle::Header,
             false,
-            Some(13.0),
+            Some(crate::window::appearance_assets::chrome_font(13.0)),
         )?;
         let error = match (&entry.error, entry.success) {
             (Some(message), false) if !message.is_empty() => Some(engine.layout_wrapped(
@@ -751,7 +758,7 @@ impl LogPage {
                 HEADER_H,
                 TextStyle::Icon,
                 false,
-                Some(18.0),
+                Some(crate::window::appearance_assets::chrome_font(18.0)),
             )?,
             description,
             time,
@@ -767,7 +774,14 @@ impl LogPage {
         let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
         let w = (width - DETAIL_INDENT).max(20.0);
         let line = |s: &str, style: TextStyle| {
-            engine.layout_sized(&wide(s), w, DETAIL_LINE, style, false, Some(12.0))
+            engine.layout_sized(
+                &wide(s),
+                w,
+                DETAIL_LINE,
+                style,
+                false,
+                Some(crate::window::appearance_assets::chrome_font(12.0)),
+            )
         };
         let destination = match (entry.operation.as_str(), &entry.destination) {
             ("Copy" | "Move", Some(d)) => Some(line(&format!("→ {d}"), TextStyle::Header)?),
@@ -784,7 +798,7 @@ impl LogPage {
                 OPEN_H,
                 TextStyle::Secondary,
                 false,
-                Some(12.0),
+                Some(crate::window::appearance_assets::chrome_font(12.0)),
             )?),
             None => None,
         };

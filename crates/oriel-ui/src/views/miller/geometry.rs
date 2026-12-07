@@ -156,7 +156,7 @@ impl Miller {
     }
 
     pub(crate) fn equalize(&mut self, model: &FolderModel) {
-        self.set_width(0, 220.0, true, false);
+        self.set_width(0, self.metrics.miller_column_width(), true, false);
         self.relayout(model);
     }
 

@@ -489,6 +489,7 @@ mod native {
                     module,
                     None,
                 )?;
+                crate::dark_mode::apply_window(hwnd, crate::dark_mode::is_active());
                 Ok(Self(hwnd))
             }
         }

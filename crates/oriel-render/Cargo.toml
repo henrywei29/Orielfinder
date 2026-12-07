@@ -8,6 +8,7 @@ default = []
 release = []
 
 [dependencies]
+oriel-core.workspace = true
 windows-core.workspace = true
 
 [dependencies.windows]

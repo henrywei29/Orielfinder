@@ -156,7 +156,12 @@ impl State {
         }
         frame.fill([0., 0., w, h], theme::palette().scrim_modal);
         if theme::marquee_highlight().is_none() {
-            frame.rounded_shadow(self.card_rect, CARD_RADIUS, 16.0, 0.20);
+            frame.soft_shadow(
+                self.card_rect,
+                CARD_RADIUS,
+                24.0,
+                theme::palette().soft_shadow_opacity,
+            );
         }
         frame.rounded_fill(self.card_rect, CARD_RADIUS, theme::palette().content.rgb);
         frame.rounded_outline(

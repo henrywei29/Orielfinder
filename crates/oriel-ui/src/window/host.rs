@@ -82,11 +82,7 @@ pub(super) fn update_edit_layout() {
             a.ui.rects.get(a.ui.path),
             a.g.dpi() as u32,
             a.diag.clone(),
-            if a.ui.current().multi.is_some() {
-                crate::demo::MULTI_PATH_FONT_DIP
-            } else {
-                crate::demo::EDIT_FONT_DIP
-            },
+            appearance_assets::metrics().address_font(),
         )
     });
     if let Some((Some(mut edit), rect, dpi, diag, font)) = snapshot {

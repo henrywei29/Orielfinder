@@ -82,7 +82,9 @@ pub enum SideHit {
     Workspace,
 }
 
+#[derive(Clone)]
 pub struct SidebarLayout {
+    row_scale: f32,
     pub viewport: [f32; 4],
     pub header_line: Option<f32>,
     pub group_line: Option<f32>,
@@ -98,6 +100,41 @@ pub struct SidebarLayout {
 }
 
 impl SidebarLayout {
+    pub fn compute_scaled(
+        width: f32,
+        height: f32,
+        scroll: f32,
+        expanded: bool,
+        show: Show,
+        drive_count: usize,
+        row_scale: f32,
+    ) -> Self {
+        let row_scale = row_scale.max(1.);
+        let mut layout = Self::compute(
+            width,
+            height / row_scale,
+            scroll / row_scale,
+            expanded,
+            show,
+            drive_count,
+        );
+        layout.scale_y(row_scale);
+        layout.row_scale = row_scale;
+        layout
+    }
+    fn scale_y(&mut self, factor: f32) {
+        self.viewport[1] *= factor;
+        self.viewport[3] *= factor;
+        self.header_line = self.header_line.map(|v| v * factor);
+        self.group_line = self.group_line.map(|v| v * factor);
+        self.bottom_line *= factor;
+        self.scroll *= factor;
+        self.max_scroll *= factor;
+        self.favorites_height *= factor;
+        self.labels_height *= factor;
+        self.drives_height *= factor;
+        self.cloud_height *= factor;
+    }
     pub fn compute(
         width: f32,
         height: f32,
@@ -170,6 +207,7 @@ impl SidebarLayout {
             .max(0.0);
         let scroll = scroll.clamp(0.0, max_scroll);
         Self {
+            row_scale: 1.,
             viewport: [0.0, top, width, bottom],
             header_line: show.home.then_some(top - 1.),
             group_line: (separator > 0.0).then_some(
@@ -194,6 +232,13 @@ impl SidebarLayout {
     }
 
     pub fn rect(&self, item: SideHit) -> Option<[f32; 4]> {
+        if self.row_scale != 1. {
+            let mut base = self.clone();
+            base.scale_y(1. / self.row_scale);
+            base.row_scale = 1.;
+            let [l, t, r, b] = base.rect(item)?;
+            return Some([l, t * self.row_scale, r, b * self.row_scale]);
+        }
         use SideHit::*;
         let top = self.viewport[1] - self.scroll;
         let row = |y, h| [4.0, y, self.viewport[2] - 4.0, y + h];
@@ -288,6 +333,12 @@ impl SidebarLayout {
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<SideHit> {
+        if self.row_scale != 1. {
+            let mut base = self.clone();
+            base.scale_y(1. / self.row_scale);
+            base.row_scale = 1.;
+            return base.hit(x, y / self.row_scale);
+        }
         use SideHit::*;
         let fav = ((y - (self.viewport[1] - self.scroll + 24.0)) / 26.0).floor() as usize;
         let label = ((y - (self.viewport[1] - self.scroll + self.favorites_height + 25.)) / 26.)

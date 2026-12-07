@@ -89,14 +89,16 @@ impl SettingSpec {
                 };
             }
             Normalizer::Density => {
+                let number = value.as_f64().map(|n| n.to_string());
                 return value
                     .as_str()
+                    .or(number.as_deref())
                     .map(|s| {
                         crate::view_mode::density_spacing(Some(s))
                             .to_string()
                             .into()
                     })
-                    .unwrap_or_else(default)
+                    .unwrap_or_else(default);
             }
             Normalizer::Scale => {
                 let n = value
@@ -116,10 +118,9 @@ impl SettingSpec {
             }
             Normalizer::Color
                 if !value.as_str().is_some_and(|s| {
+                    let hex = s.strip_prefix('#').unwrap_or(s);
                     s.is_empty()
-                        || matches!(s.len(), 7 | 9)
-                            && s.starts_with('#')
-                            && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
+                        || matches!(hex.len(), 6 | 8) && hex.bytes().all(|c| c.is_ascii_hexdigit())
                 }) =>
             {
                 return default()
@@ -453,17 +454,17 @@ pub static SETTINGS: &[SettingSpec] = &[
         ["ListColumnWidth"],
         Kind::Int {
             min: 150,
-            max: 600,
+            max: 500,
             allowed: &[]
         },
         Int(250),
         Typed,
-        NextUse,
+        Instant,
         true
     ),
     t!(
         "IconPack",
-        "remix",
+        "system",
         ["system", "remix", "phosphor", "tabler"],
         Instant,
         true

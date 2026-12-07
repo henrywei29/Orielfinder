@@ -76,6 +76,7 @@ struct ColumnPaint {
     focus: bool,
     active: bool,
     grip: bool,
+    drop_target: Option<u32>,
 }
 
 pub struct Miller {
@@ -159,6 +160,11 @@ impl Default for Miller {
 }
 
 impl Miller {
+    pub(crate) fn invalidate_text(&mut self) {
+        for column in &mut self.columns {
+            column.rows.clear();
+        }
+    }
     /// A manually populated search is one column, including when its root is deep.
     pub(crate) fn show_search(&mut self, path: &Path) {
         self.columns.clear();
@@ -443,7 +449,7 @@ impl Miller {
                 c.width = self
                     .widths
                     .get(&c.path)
-                    .unwrap_or(220.0 + self.metrics.zoom * 6.0);
+                    .unwrap_or(self.metrics.miller_column_width());
             }
         }
     }
@@ -697,6 +703,13 @@ impl View for Miller {
         let previous = self.viewport();
         self.rect = rect;
         self.dpi = dpi;
+        if self.metrics.zoom != metrics.zoom {
+            for column in &mut self.columns {
+                if self.widths.get(&column.path).is_none() {
+                    column.fitted = false;
+                }
+            }
+        }
         self.metrics = metrics;
         let ratio = self.scale() / scale;
         self.x.jump(self.x.position * ratio, f32::MAX);
@@ -864,6 +877,11 @@ impl View for Miller {
     }
 
     fn pointer_down(&mut self, model: &mut FolderModel, x: f32, y: f32) -> PointerDown {
+        let scale = self.scale();
+        let row = self.row();
+        for c in &mut self.columns {
+            c.pressed = c.hit(model, [x, y], scale, row).map(|(_, id)| id);
+        }
         PointerDown {
             capture: self.press_bar(model, [x, y]),
             sort: None,
@@ -871,6 +889,9 @@ impl View for Miller {
     }
 
     fn release(&mut self) {
+        for c in &mut self.columns {
+            c.pressed = None;
+        }
         self.drag = None;
         self.outer_resize = None;
     }
@@ -879,6 +900,7 @@ impl View for Miller {
         let mut changed = self.grip.take().is_some();
         for c in &mut self.columns {
             changed |= c.hover.take().is_some();
+            changed |= c.pressed.take().is_some();
         }
         changed
     }
@@ -920,6 +942,16 @@ impl View for Miller {
     }
 
     fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+        self.draw_with_drop_target(model, frame, focus, active, None);
+    }
+    fn draw_with_drop_target(
+        &self,
+        model: &FolderModel,
+        frame: &Frame<'_>,
+        focus: bool,
+        active: bool,
+        target: Option<(Option<usize>, u32)>,
+    ) {
         let scale = self.scale();
         let rect = self.rect.map(|n| n / scale);
         frame.clip(rect);
@@ -953,6 +985,7 @@ impl View for Miller {
                     focus: focus && i == self.active,
                     active: active && i == self.active,
                     grip: self.grip == Some(i),
+                    drop_target: target.and_then(|(column, id)| (column == Some(i)).then_some(id)),
                 },
             );
         }

@@ -67,6 +67,7 @@ impl Default for CommandBarState {
 
 impl App {
     pub(super) fn relocalize_command_bar(&mut self) {
+        self.command_bar.glyphs = None;
         self.command_bar.tooltip = None;
         self.command_bar.workspace_labels = None;
     }

@@ -23,6 +23,19 @@ impl LiveApply {
         if self.entries.is_empty() {
             self.register("Language", language);
             self.register("Theme", theme);
+            self.register("UseCustomAccent", theme);
+            self.register("CustomAccentColor", theme);
+            for key in [
+                "FontFamily",
+                "density",
+                "iconFontScale",
+                "listColumnWidth",
+                "CustomSidebarWidth",
+                "IconPack",
+                "ProductIcon",
+            ] {
+                self.register(key, assets);
+            }
             self.register("Sidebar*", sidebar);
             for key in [
                 "ShowFavoritesTree",
@@ -65,10 +78,36 @@ impl LiveApply {
     }
 }
 fn theme(app: &mut App, _: &[String]) {
-    appearance::refresh(app.settings.get_string("Theme").as_deref(), false);
+    appearance::refresh(
+        app.settings.get_string("Theme").as_deref(),
+        Some((
+            app.settings.bool_value("UseCustomAccent").unwrap_or(false),
+            app.settings
+                .get_string("CustomAccentColor")
+                .unwrap_or_default(),
+        )),
+        false,
+    );
 }
 fn language(app: &mut App, _: &[String]) {
     app.apply_language();
+    app.refresh_appearance_assets();
+}
+fn assets(app: &mut App, keys: &[String]) {
+    if keys.iter().any(|key| {
+        matches!(
+            key.as_str(),
+            "density" | "iconFontScale" | "listColumnWidth" | "CustomSidebarWidth"
+        )
+    }) {
+        app.apply_appearance_metrics(keys.iter().any(|key| key == "iconFontScale"));
+    }
+    if keys
+        .iter()
+        .any(|key| matches!(key.as_str(), "FontFamily" | "IconPack" | "ProductIcon"))
+    {
+        app.refresh_appearance_assets();
+    }
 }
 fn matches_key(pattern: &str, key: &str) -> bool {
     pattern

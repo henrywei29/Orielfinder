@@ -256,13 +256,19 @@ impl Pane<'_> {
     }
     pub(crate) fn set_density(&mut self, ctx: &mut PaneContext<'_>, density: Density) {
         ctx.settings.set_string(KEY_DENSITY, density.key());
+        if let Some(store) = ctx.store {
+            let _ = store.set(KEY_DENSITY, density.key().into());
+        }
         self.apply_metrics(ctx, Metrics::new(density.spacing(), self.s.metrics.zoom));
     }
     pub(crate) fn set_zoom(&mut self, ctx: &mut PaneContext<'_>, level: f32) {
         ctx.settings.set_number(KEY_ZOOM, f64::from(level));
+        if let Some(store) = ctx.store {
+            let _ = store.set(KEY_ZOOM, f64::from(level).into());
+        }
         self.apply_metrics(ctx, Metrics::new(self.s.metrics.spacing, level));
     }
-    fn apply_metrics(&mut self, ctx: &mut PaneContext<'_>, metrics: Metrics) {
+    pub(crate) fn apply_metrics(&mut self, ctx: &mut PaneContext<'_>, metrics: Metrics) {
         if self.s.metrics == metrics {
             return;
         }

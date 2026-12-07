@@ -1,6 +1,7 @@
 //! Spec 12 paint tokens. Windows reads and broadcasts live in window::appearance.
 use std::cell::Cell;
 pub mod badges;
+mod custom;
 pub mod viewer;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,24 +93,22 @@ pub struct ControlTokens {
     pub accent_button: PaintColor,
     pub accent_button_hover: PaintColor,
     pub accent_button_pressed: PaintColor,
+    pub accent_button_disabled: PaintColor,
     pub accent_button_text: PaintColor,
+    pub accent_text_primary: PaintColor,
+    pub accent_text_secondary: PaintColor,
+    pub accent_text_tertiary: PaintColor,
+    pub accent_text_disabled: PaintColor,
     pub hyperlink: PaintColor,
     pub hyperlink_hover: PaintColor,
     pub hyperlink_pressed: PaintColor,
     pub progress: PaintColor,
+    pub progress_hover: PaintColor,
     pub accent_light: [PaintColor; 3],
     pub accent_dark: [PaintColor; 3],
 }
 impl ControlTokens {
-    fn new(accent: PaintColor, track: PaintColor) -> Self {
-        let hover = PaintColor::opaque(hsl_lightness(
-            accent.rgb,
-            if lightness(accent.rgb) < 0.5 {
-                0.1
-            } else {
-                -0.1
-            },
-        ));
+    fn new(accent: PaintColor, hover: PaintColor, track: PaintColor) -> Self {
         let dim = PaintColor::rgba(accent.rgb, 0xB3);
         let light = [0.15, 0.30, 0.45].map(|d| PaintColor::opaque(hsl_lightness(accent.rgb, d)));
         Self {
@@ -130,11 +129,17 @@ impl ControlTokens {
             accent_button: accent,
             accent_button_hover: hover,
             accent_button_pressed: dim,
+            accent_button_disabled: dim,
             accent_button_text: PaintColor::opaque(0xFFFFFF),
+            accent_text_primary: light[2],
+            accent_text_secondary: light[1],
+            accent_text_tertiary: light[1],
+            accent_text_disabled: dim,
             hyperlink: light[1],
             hyperlink_hover: light[2],
             hyperlink_pressed: accent,
             progress: accent,
+            progress_hover: hover,
             accent_light: light,
             accent_dark: [-0.15, -0.30, -0.45]
                 .map(|d| PaintColor::opaque(hsl_lightness(accent.rgb, d))),
@@ -151,6 +156,7 @@ pub struct Palette {
     pub accent: PaintColor,
     pub accent_hover: PaintColor,
     pub accent_dim: PaintColor,
+    pub on_accent: PaintColor,
     pub text_primary: PaintColor,
     pub text_secondary: PaintColor,
     pub text_tertiary: PaintColor,
@@ -187,6 +193,7 @@ pub struct Palette {
     pub zebra: PaintColor,
     pub zebra_enabled: bool,
     pub home_card_shadow_opacity: f32,
+    pub soft_shadow_opacity: f32,
     pub toolbar_hover: PaintColor,
     pub toolbar_pressed: PaintColor,
     pub tab_folder_icon: PaintColor,
@@ -231,6 +238,7 @@ impl Palette {
             accent: c(ac),
             accent_hover: c(system_accent.map_or(if dark { 0x8DBFFF } else { 0x0F58B8 }, rgb_hover)),
             accent_dim: a(0xB3),
+            on_accent: c(0xFFFFFF),
             text_primary: text,
             text_secondary: c(if dark { 0xBCBEC5 } else { 0x62626A }),
             text_tertiary: c(if dark { 0x989BA5 } else { 0x6C6C75 }),
@@ -267,11 +275,12 @@ impl Palette {
             zebra: layer2,
             zebra_enabled: true,
             home_card_shadow_opacity: if dark { 0.75 } else { 0.28 },
+            soft_shadow_opacity: if dark { 0.24 } else { 0.14 },
             toolbar_hover: PaintColor::rgba(neutral, if dark { 15 } else { 9 }),
             toolbar_pressed: PaintColor::rgba(neutral, if dark { 10 } else { 6 }),
             tab_folder_icon: c(0xFFD54F),
             miller_grip_hover: PaintColor::rgba(0x808080, 77),
-            drag_target_row: a(0x30),
+            drag_target_row: PaintColor::rgba(0xFFFFFF, 20),
             scrim_help: PaintColor::rgba(0, 0x80),
             scrim_modal: PaintColor::rgba(0, 0x40),
             danger_caption_close: c(0xC42B1C),
@@ -329,6 +338,7 @@ impl Palette {
         p.list_selected_pointer_over = selected;
         p.list_selected_pressed = selected;
         p.selected_text = c(sys.highlight_text);
+        p.on_accent = p.selected_text;
         p.hover_text = c(sys.button_text);
         p.hyperlink = c(sys.hot_light);
         p.focus_visual = selected;
@@ -344,6 +354,7 @@ impl Palette {
         p.zebra = window;
         p.zebra_enabled = false;
         p.home_card_shadow_opacity = 0.;
+        p.soft_shadow_opacity = 0.;
         p.toolbar_hover = face;
         p.toolbar_pressed = face;
         p.tab_folder_icon = text;
@@ -365,7 +376,7 @@ impl Palette {
     }
     pub fn controls(self) -> ControlTokens {
         if !self.is_high_contrast {
-            return ControlTokens::new(self.accent, self.border_control);
+            return ControlTokens::new(self.accent, self.accent_hover, self.border_control);
         }
         let selected = self.accent;
         let face = self.bg_layer3;
@@ -390,11 +401,17 @@ impl Palette {
             accent_button: selected,
             accent_button_hover: selected,
             accent_button_pressed: selected,
+            accent_button_disabled: self.text_disabled,
             accent_button_text: highlight_text,
+            accent_text_primary: text,
+            accent_text_secondary: text,
+            accent_text_tertiary: text,
+            accent_text_disabled: self.text_disabled,
             hyperlink: hot_light,
             hyperlink_hover: hot_light,
             hyperlink_pressed: hot_light,
             progress: selected,
+            progress_hover: selected,
             accent_light: [selected; 3],
             accent_dark: [selected; 3],
         }
@@ -408,6 +425,48 @@ impl Palette {
             self.text_primary
         }
     }
+    pub fn with_custom_accent(mut self, ac: PaintColor) -> Self {
+        if self.is_high_contrast {
+            return self;
+        }
+        let a = |alpha| PaintColor::rgba(ac.rgb, alpha);
+        self.accent = ac;
+        self.accent_hover = PaintColor::opaque(derive_accent_hover(ac.rgb));
+        self.accent_dim = a(0xB3);
+        self.bg_hover = a(0x0F);
+        self.bg_active = a(0x1A);
+        self.bg_selected = a(0x25);
+        self.bg_selected_hover = a(0x30);
+        self.path_highlight = a(0x20);
+        self.list_selected = a(0x25);
+        self.list_selected_pointer_over = a(0x30);
+        self.list_selected_pressed = a(0x1A);
+        self.focus_visual = self.accent_dim;
+        self.textbox_focus_border = ac;
+        self.selection_rect_fill = a(38);
+        self.selection_rect_stroke = a(153);
+        self.hyperlink = PaintColor::opaque(hsl_lightness(ac.rgb, 0.30));
+        self
+    }
+}
+pub fn parse_accent_hex(raw: &str) -> Option<PaintColor> {
+    let raw = raw.trim();
+    let raw = raw.strip_prefix('#').unwrap_or(raw);
+    if !matches!(raw.len(), 6 | 8) || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(raw, 16).ok()?;
+    Some(PaintColor::rgba(
+        value,
+        if raw.len() == 8 {
+            (value >> 24) as u8
+        } else {
+            255
+        },
+    ))
+}
+pub fn derive_accent_hover(rgb: u32) -> u32 {
+    hsl_lightness(rgb, if lightness(rgb) < 0.5 { 0.10 } else { -0.10 })
 }
 pub fn rgb_hover(rgb: u32) -> u32 {
     [16, 8, 0].into_iter().fold(0, |out, shift| {
@@ -473,6 +532,15 @@ pub fn resolve(
     accent: Option<u32>,
     high_contrast: Option<SysColors>,
 ) -> Palette {
+    resolve_with_custom_accent(name, system_dark, accent, None, high_contrast)
+}
+pub fn resolve_with_custom_accent(
+    name: &str,
+    system_dark: bool,
+    system_accent: Option<u32>,
+    custom_accent: Option<PaintColor>,
+    high_contrast: Option<SysColors>,
+) -> Palette {
     if let Some(sys) = high_contrast {
         return Palette::high_contrast(sys);
     }
@@ -482,11 +550,14 @@ pub fn resolve(
         "light" | "solarized-light" => false,
         _ => true,
     };
-    if dark {
-        Palette::dark(accent)
-    } else {
-        Palette::light(accent)
-    }
+    let base = custom::palette(name).unwrap_or_else(|| {
+        if dark {
+            Palette::dark(system_accent)
+        } else {
+            Palette::light(system_accent)
+        }
+    });
+    custom_accent.map_or(base, |ac| base.with_custom_accent(ac))
 }
 thread_local! { static CURRENT: Cell<Palette> = Cell::new(Palette::light(None)); static GENERATION: Cell<u64> = const { Cell::new(0) }; }
 pub fn palette() -> Palette {

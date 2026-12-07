@@ -104,6 +104,10 @@ impl State {
 }
 
 impl Viewport {
+    pub(super) fn retheme(&mut self) {
+        self.rows.clear();
+        self.nearby_archive_rows.clear();
+    }
     pub(super) fn text_position(
         &self,
         document: &Document,

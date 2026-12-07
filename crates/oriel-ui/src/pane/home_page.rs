@@ -625,12 +625,32 @@ impl HomePage {
         }
         let (x, y) = (r[0], r[1]);
         if let Some(d) = &c.drive {
-            frame.text_layout(
-                &t.icon,
+            if !crate::window::appearance_assets::structural_icon(
+                frame,
+                |g| match d.kind {
+                    DriveKind::Removable => g.removable,
+                    DriveKind::CdRom => g.cd_rom,
+                    DriveKind::Network => g.network,
+                    _ => {
+                        if c.section == SectionKind::Cloud {
+                            g.cloud
+                        } else {
+                            g.drive
+                        }
+                    }
+                },
+                28. + self.metrics.zoom,
                 [x + 16., y + 26., x + 44., y + 54.],
                 t.icon_color,
                 1.,
-            );
+            ) {
+                frame.text_layout(
+                    &t.icon,
+                    [x + 16., y + 26., x + 44., y + 54.],
+                    t.icon_color,
+                    1.,
+                );
+            }
             frame.text_layout(
                 &t.name,
                 [x + 56., y + 12., r[2] - 16., y + 32.],
@@ -670,7 +690,17 @@ impl HomePage {
                 .get(&c.path)
                 .and_then(Option::as_ref)
                 .is_some_and(|b| frame.bitmap(rect, b.width, b.height, b.stride, &b.pixels, 1.));
-            if !drawn {
+            if !drawn
+                && !crate::window::appearance_assets::file_icon(
+                    frame,
+                    &[],
+                    true,
+                    false,
+                    rect,
+                    t.icon_color,
+                    1.,
+                )
+            {
                 frame.text_layout(&t.icon, rect, t.icon_color, 1.);
             }
             frame.text_layout(

@@ -226,10 +226,19 @@ impl Pane<'_> {
             }
             return;
         }
-        self.s
-            .views
-            .active()
-            .draw(&self.s.model, frame, list_focus, ui.input.active);
+        let drop_target = self
+            .w
+            .drag
+            .highlight
+            .filter(|_| self.w.drag.highlight_pane == Some(self.s.id))
+            .map(|h| (h.column, h.id));
+        self.s.views.active().draw_with_drop_target(
+            &self.s.model,
+            frame,
+            list_focus,
+            ui.input.active,
+            drop_target,
+        );
         self.draw_filter_bar(frame);
         if bank.multi.is_none() {
             if let Some(tip) = &self.s.cloud_tip {

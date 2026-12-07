@@ -50,8 +50,23 @@ pub fn row_background_with(
     selected: bool,
     _active: bool,
 ) -> u32 {
+    row_background_pressed_with(p, base, hover, selected, false)
+}
+pub fn row_background_pressed_with(
+    p: &crate::theme::Palette,
+    base: u32,
+    hover: bool,
+    selected: bool,
+    pressed: bool,
+) -> u32 {
     // Spec 12 StateOverlay: selected + pointer-over stays Selected, instant.
-    if selected {
+    if p.is_high_contrast && selected {
+        p.list_selected.blend_over(base)
+    } else if pressed && selected {
+        p.bg_selected_hover.blend_over(base)
+    } else if pressed {
+        p.bg_active.blend_over(base)
+    } else if selected {
         p.list_selected.blend_over(base)
     } else if hover {
         p.bg_hover.blend_over(base)

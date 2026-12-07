@@ -72,6 +72,46 @@ pub fn draw_thumb_or_icon(
         frame.bitmap(dest, i.width, i.height, i.stride, &i.pixels, opacity);
     }
 }
+/// A thumbnail or per-file/custom folder bitmap always wins over a pack glyph.
+pub(crate) fn draw_entry_icon(
+    frame: &Frame<'_>,
+    rect: [f32; 4],
+    fit: Fit,
+    model: &crate::pane::model::FolderModel,
+    id: u32,
+    style: (bool, u32, f32),
+) {
+    let Some(entry) = model.entry(id) else {
+        return;
+    };
+    let (open, ink, opacity) = style;
+    let thumb = model.thumbs.bitmap(id);
+    let custom = model.icons.per_file_icon(id);
+    if thumb.is_some() || custom.is_some() {
+        draw_thumb_or_icon(frame, rect, fit, thumb, custom, None, opacity);
+        return;
+    }
+    if crate::window::appearance_assets::file_icon(
+        frame,
+        entry.extension(),
+        entry.is_dir(),
+        open,
+        rect,
+        ink,
+        opacity,
+    ) {
+        return;
+    }
+    draw_thumb_or_icon(
+        frame,
+        rect,
+        fit,
+        None,
+        model.icons.icon(id, entry),
+        model.icons.generic_icon(entry.is_dir()),
+        opacity,
+    );
+}
 /// 9 DIP at small sizes; up to 18 DIP for large icon cells. The +2 DIP
 /// overhang is Miller's (0,0,-2,-2) margin from spec 10 §5.3.
 pub(crate) fn badge_rect(icon: [f32; 4]) -> [f32; 4] {

@@ -107,6 +107,7 @@ impl Strings {
             "span.settings.language.es" => self.t(Key::Text_Spanish),
             "span.settings.language.fr" => self.t(Key::Text_French),
             "span.settings.language.pt-BR" => self.t(Key::Text_BrazilianPortuguese),
+            "span.settings.iconPack.system" => self.t(Key::Text_SystemIcons),
             "span.settings.iconPack.remix" => self.t(Key::Text_Remix),
             "span.settings.iconPack.phosphor" => self.t(Key::Text_Phosphor),
             "span.settings.iconPack.tabler" => self.t(Key::Text_Tabler),

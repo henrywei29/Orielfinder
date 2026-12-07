@@ -28,6 +28,7 @@ pub struct Icon {
     dpi: u32,
     metrics: Metrics,
     hover: Option<usize>,
+    pressed: Option<usize>,
     drag: Option<f32>,
     bar: Option<Bar>,
     cache: HashMap<u32, Cached>,
@@ -35,6 +36,9 @@ pub struct Icon {
     layouts_created: usize,
 }
 impl Icon {
+    pub(crate) fn invalidate_text(&mut self) {
+        self.cache.clear();
+    }
     pub fn new(mode: ViewMode) -> Self {
         Self {
             mode,
@@ -45,6 +49,7 @@ impl Icon {
             dpi: 96,
             metrics: Metrics::default(),
             hover: None,
+            pressed: None,
             drag: None,
             bar: None,
             cache: HashMap::new(),
@@ -166,7 +171,7 @@ impl View for Icon {
         let s = self.scale();
         let large = matches!(self.mode, ViewMode::IconLarge | ViewMode::IconExtraLarge);
         let font = if self.mode == ViewMode::IconExtraLarge {
-            14.0 + self.metrics.zoom
+            self.metrics.item_font_xl()
         } else {
             self.metrics.item_font
         };
@@ -376,6 +381,7 @@ impl View for Icon {
     }
     fn pointer_down(&mut self, m: &mut FolderModel, x: f32, y: f32) -> PointerDown {
         self.catch_up(m);
+        self.pressed = self.position_at(x, y);
         let s = self.scale();
         if m.panel.page(m.indices.len()) != Page::Rows {
             m.panel.pressed = m.panel.hit_retry(x / s, y / s);
@@ -400,10 +406,11 @@ impl View for Icon {
         PointerDown::default()
     }
     fn release(&mut self) {
+        self.pressed = None;
         self.drag = None;
     }
     fn clear_hover(&mut self) -> bool {
-        self.hover.take().is_some()
+        self.hover.take().is_some() | self.pressed.take().is_some()
     }
     fn prepare(
         &mut self,
@@ -419,7 +426,7 @@ impl View for Icon {
         self.cache.retain(|_, c| keep.contains(&c.position));
         let (_, r) = self.template();
         let font = if self.mode == ViewMode::IconExtraLarge {
-            14.0 + self.metrics.zoom
+            self.metrics.item_font_xl()
         } else {
             self.metrics.item_font
         };
@@ -447,7 +454,17 @@ impl View for Icon {
     fn layouts_created(&self) -> usize {
         self.layouts_created
     }
-    fn draw(&self, m: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+    fn draw(&self, m: &FolderModel, frame: &Frame<'_>, focus: bool, _active: bool) {
+        self.draw_with_drop_target(m, frame, focus, _active, None);
+    }
+    fn draw_with_drop_target(
+        &self,
+        m: &FolderModel,
+        frame: &Frame<'_>,
+        focus: bool,
+        _active: bool,
+        target: Option<(Option<usize>, u32)>,
+    ) {
         let palette = crate::theme::palette();
         let s = self.scale();
         let dip = |r: [f32; 4]| r.map(|v| v / s);
@@ -467,25 +484,30 @@ impl View for Icon {
                     continue;
                 };
                 let r = dip(self.item_rect(p));
-                let bg = selection::row_background_with(
+                let selected = m.selection.selected.contains(&id)
+                    || palette.is_high_contrast && target.is_some_and(|(_, row)| row == id);
+                let bg = selection::row_background_pressed_with(
                     &palette,
                     palette.content.rgb,
                     self.hover == Some(p),
-                    m.selection.selected.contains(&id),
-                    active,
+                    selected,
+                    self.pressed == Some(p),
                 );
                 if bg != palette.content.rgb {
                     frame.rounded_fill(r, 4.0, bg);
                 }
                 let translate = |a: [f32; 4]| [r[0] + a[0], r[1] + a[1], r[0] + a[2], r[1] + a[3]];
-                crate::views::image::draw_thumb_or_icon(
+                crate::views::image::draw_entry_icon(
                     frame,
                     translate(icon),
                     fit,
-                    m.thumbs.bitmap(id),
-                    m.icons.icon(id, e),
-                    m.icons.generic_icon(e.is_dir()),
-                    m.opacity_of(id, e),
+                    m,
+                    id,
+                    (
+                        false,
+                        selection::row_text_with(&palette, selected, self.hover == Some(p)),
+                        m.opacity_of(id, e),
+                    ),
                 );
                 crate::views::image::draw_badges(
                     frame,
@@ -507,11 +529,7 @@ impl View for Icon {
                     frame.text_layout(
                         &c.name,
                         text,
-                        selection::row_text_with(
-                            &palette,
-                            m.selection.selected.contains(&id),
-                            self.hover == Some(p),
-                        ),
+                        selection::row_text_with(&palette, selected, self.hover == Some(p)),
                         m.opacity_of(id, e),
                     );
                 }

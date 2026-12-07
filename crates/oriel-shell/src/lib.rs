@@ -7,6 +7,7 @@
 mod background;
 pub mod clipboard;
 pub mod context_menu;
+pub mod dark_mode;
 pub mod default_fm;
 pub mod dragdrop;
 pub mod fileops;

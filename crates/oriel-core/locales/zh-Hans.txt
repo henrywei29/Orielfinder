@@ -745,3 +745,5 @@ Connection_FingerprintInvalid	服务器 SHA-256 指纹无效
 Connection_DetailsInvalid	连接信息无效
 Connection_ShareInvalid	共享路径无效
 Connection_ProtocolInvalid	连接协议无效
+
+Text_SystemIcons	系统图标

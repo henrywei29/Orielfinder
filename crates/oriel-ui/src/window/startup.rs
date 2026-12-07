@@ -597,6 +597,7 @@ fn run_window(
             lang_painted_generation: 0,
             appearance,
             theme_painted_generation: 0,
+            assets: Default::default(),
             window_active: true,
             first_frame: false,
             first_frame_at: None,

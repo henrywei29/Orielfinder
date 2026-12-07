@@ -31,8 +31,8 @@ struct Active {
 }
 thread_local! {
     static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
-    /// Glyph / icon bitmaps by (key, px); kept for the window's lifetime (a few dozen).
-    static BITMAPS: RefCell<HashMap<(String, i32), HBITMAP>> = RefCell::new(HashMap::new());
+    /// Glyph / icon bitmaps by (key, px, ink RGB), including dark-menu glyphs.
+    static BITMAPS: RefCell<HashMap<(String, i32, u32), HBITMAP>> = RefCell::new(HashMap::new());
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -71,7 +71,14 @@ fn dib(px: i32) -> Option<(HBITMAP, *mut u8)> {
 
 /// The glyph in the menu text colour, antialiased coverage → premultiplied alpha.
 fn glyph_bitmap(glyph: u16, px: i32) -> Option<HBITMAP> {
-    let key = (format!("g{glyph:04x}"), px);
+    let p = crate::theme::palette();
+    let ink = if p.is_dark && !p.is_high_contrast && oriel_shell::dark_mode::is_active() {
+        p.on_accent.rgb
+    } else {
+        // SAFETY: read-only system menu text colour, converted from COLORREF.
+        crate::theme::colorref_to_rgb(unsafe { GetSysColor(COLOR_MENUTEXT) })
+    };
+    let key = (format!("g{glyph:04x}"), px, ink);
     if let Some(b) = BITMAPS.with(|m| m.borrow().get(&key).copied()) {
         return Some(b);
     }
@@ -135,8 +142,7 @@ fn glyph_bitmap(glyph: u16, px: i32) -> Option<HBITMAP> {
         );
         let _ = GdiFlush();
         // White-on-black coverage → the menu text colour with that alpha (premultiplied).
-        let color = GetSysColor(COLOR_MENUTEXT);
-        let (r, g, b) = (color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF);
+        let (r, g, b) = ((ink >> 16) & 255, (ink >> 8) & 255, ink & 255);
         let pixels = std::slice::from_raw_parts_mut(bits, len);
         for p in pixels.as_chunks_mut::<4>().0 {
             let a = u32::from(p[0].max(p[1]).max(p[2]));
@@ -156,7 +162,7 @@ fn glyph_bitmap(glyph: u16, px: i32) -> Option<HBITMAP> {
 
 /// A ShellNew icon (premultiplied BGRA from the scan, scaled to `px` by sampling).
 fn icon_bitmap(ext: &str, icon: &IconBitmap, px: i32) -> Option<HBITMAP> {
-    let key = (format!("e{}", ext.to_lowercase()), px);
+    let key = (format!("e{}", ext.to_lowercase()), px, 0);
     if let Some(b) = BITMAPS.with(|m| m.borrow().get(&key).copied()) {
         return Some(b);
     }
@@ -184,7 +190,11 @@ fn icon_bitmap(ext: &str, icon: &IconBitmap, px: i32) -> Option<HBITMAP> {
 }
 
 fn tag_bitmap(color: oriel_core::tags::FolderTagColor, px: i32) -> Option<HBITMAP> {
-    let key = (format!("tag-{}", color.as_str()), px);
+    let key = (
+        format!("tag-{}", color.as_str()),
+        px,
+        crate::theme::badges::tag(color),
+    );
     if let Some(b) = BITMAPS.with(|m| m.borrow().get(&key).copied()) {
         return Some(b);
     }
@@ -352,6 +362,8 @@ pub(super) fn track(
     popup: &Popup,
     started: Instant,
 ) -> (Option<Cmd>, Option<Duration>) {
+    let p = crate::theme::palette();
+    oriel_shell::dark_mode::apply_window(hwnd, p.is_dark && !p.is_high_contrast);
     let mut builder = Builder {
         commands: vec![],
         labels: vec![],

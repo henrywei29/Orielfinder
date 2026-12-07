@@ -8,7 +8,7 @@ pub struct SyncReport {
     pub renamed: usize,
 }
 use crate::{strings::Strings, theme};
-use oriel_render::{DisplayList, DrawCmd, Frame, TextEngine, TextLayout, TextStyle};
+use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 #[derive(Default)]
 pub struct Panel {
     pub error: Option<ErrorKind>,
@@ -66,7 +66,14 @@ impl Panel {
         self.icon = None;
         self.text = None;
         self.retry = None;
-        let width = (rect[2] - rect[0] - 24.0).clamp(1.0, 360.0);
+        let width = (rect[2] - rect[0] - 24.0).clamp(
+            1.0,
+            if matches!(page, Page::Error(_)) {
+                200.0
+            } else {
+                360.0
+            },
+        );
         let text = match page {
             Page::Rows => None,
             Page::Empty => Some(self.empty_message(strings)),
@@ -97,12 +104,13 @@ impl Panel {
             }
         }
         if matches!(page, Page::Error(_)) {
-            self.retry = Some(engine.layout(
+            self.retry = Some(engine.layout_sized(
                 &strings.retry.encode_utf16().collect::<Vec<_>>(),
                 80.0,
                 28.0,
                 TextStyle::Message,
                 false,
+                Some(11.0),
             )?);
         }
         self.shown = Some(key);
@@ -135,7 +143,15 @@ impl Panel {
         }
         let x = (self.rect[0] + self.rect[2]) * 0.5 + offset[0];
         let top = self.rect[1] + 20.0 + offset[1];
-        let opacity = if page == Page::Empty { 0.5 } else { 1.0 };
+        let opacity = if theme::palette().is_high_contrast {
+            1.0
+        } else {
+            match page {
+                Page::Empty => 0.5,
+                Page::Error(_) => 0.7,
+                _ => 1.0,
+            }
+        };
         if page == Page::Loading {
             frame.spinner(
                 [x, top + 16.0],
@@ -147,7 +163,7 @@ impl Panel {
             frame.text_layout(
                 icon,
                 [x - 16.0, top, x + 16.0, top + 32.0],
-                if matches!(page, Page::Error(_)) {
+                if matches!(page, Page::Error(_)) && !theme::palette().is_high_contrast {
                     crate::theme::badges::WARNING
                 } else {
                     crate::theme::palette().text_secondary.rgb
@@ -156,7 +172,14 @@ impl Panel {
             );
         }
         if let Some(text) = &self.text {
-            let w = (self.rect[2] - self.rect[0] - 24.0).clamp(1.0, 360.0);
+            let w = (self.rect[2] - self.rect[0] - 24.0).clamp(
+                1.0,
+                if matches!(page, Page::Error(_)) {
+                    200.0
+                } else {
+                    360.0
+                },
+            );
             frame.text_layout(
                 text,
                 [x - w * 0.5, top + 34.0, x + w * 0.5, top + 94.0],
@@ -169,18 +192,19 @@ impl Panel {
             for (i, v) in r.iter_mut().enumerate() {
                 *v += offset[i % 2];
             }
-            frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
-                rect: r,
-                radius: 6.0,
-                color: if self.pressed {
-                    theme::palette().bg_active.into()
+            let controls = theme::palette().controls();
+            frame.text_layout(
+                retry,
+                r,
+                if self.pressed {
+                    controls.hyperlink_pressed.rgb
                 } else if self.hovered {
-                    theme::palette().bg_hover.into()
+                    controls.hyperlink_hover.rgb
                 } else {
-                    theme::palette().bg_layer3.into()
+                    controls.hyperlink.rgb
                 },
-            }]));
-            frame.text_layout(retry, r, theme::palette().text_primary.rgb, 1.0);
+                opacity,
+            );
             if focus {
                 frame.outline(
                     [r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0],

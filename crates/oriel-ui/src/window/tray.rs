@@ -51,6 +51,12 @@ pub(super) fn startup_mode(setting: bool, available: bool) -> StartupMode {
 pub(super) fn available() -> bool {
     AVAILABLE.load(Ordering::Acquire) && !STOPPED.load(Ordering::Acquire)
 }
+pub(super) fn appearance_changed() {
+    let raw = TRAY_HWND.load(Ordering::Acquire);
+    if raw != 0 {
+        let _ = platform::post(HWND(raw as _), appearance_assets::WM_APPEARANCE_ASSET_READY);
+    }
+}
 
 pub(super) fn class_name() -> String {
     format!("{}.Tray", hub::hub_names().0)
@@ -132,6 +138,26 @@ struct TrayIcon {
 
 impl TrayIcon {
     fn load() -> Result<Self> {
+        let id = appearance_assets::snapshot().product;
+        let path =
+            HSTRING::from(oriel_render::appearance_asset_path(id.relative_path()).as_os_str());
+        // SAFETY: system metric queries retain no pointers; the owned small icon is
+        // loaded after first_frame without LR_SHARED.
+        if let Ok(handle) = unsafe {
+            LoadImageW(
+                HINSTANCE::default(),
+                &path,
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON).max(16),
+                GetSystemMetrics(SM_CYSMICON).max(16),
+                LR_LOADFROMFILE,
+            )
+        } {
+            return Ok(Self {
+                handle: HICON(handle.0),
+                owned: true,
+            });
+        }
         if let Ok(exe) = std::env::current_exe() {
             let mut handle = HICON::default();
             let path = HSTRING::from(exe.as_os_str());
@@ -245,6 +271,20 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         return LRESULT(0);
     }
     match msg {
+        appearance_assets::WM_APPEARANCE_ASSET_READY => {
+            if available() {
+                if let Ok(icon) = TrayIcon::load() {
+                    let mut data = icon_data(hwnd);
+                    data.uFlags = NIF_ICON;
+                    data.hIcon = icon.handle;
+                    // SAFETY: stack NOTIFYICONDATA and owned handle live until Shell copies the icon.
+                    unsafe {
+                        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+                    }
+                }
+            }
+            return LRESULT(0);
+        }
         WM_TRAY_ICON if ((lp.0 as usize >> 16) as u16) == ICON_ID as u16 => {
             match u32::from(lp.0 as u16) {
                 event if is_show_event(event) => {

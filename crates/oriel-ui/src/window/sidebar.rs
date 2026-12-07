@@ -69,6 +69,22 @@ pub(super) struct SidebarState {
 }
 
 impl SidebarState {
+    #[cfg(not(feature = "release"))]
+    pub(super) fn actual_width(&self) -> f32 {
+        self.width
+    }
+    pub(super) fn apply_metrics(
+        &mut self,
+        metrics: oriel_core::view_mode::Metrics,
+        settings: &Settings,
+    ) {
+        self.width = clamp_width(
+            settings
+                .number_value("CustomSidebarWidth")
+                .unwrap_or(f64::from(metrics.sidebar_default_width())),
+        );
+        self.relocalize();
+    }
     pub(super) fn relocalize(&mut self) {
         self.text = None;
         self.tooltip = None;
@@ -79,7 +95,10 @@ impl SidebarState {
             width: clamp_width(
                 settings
                     .number_value("CustomSidebarWidth")
-                    .unwrap_or(f64::NAN),
+                    .unwrap_or(f64::from(
+                        oriel_core::view_mode::Metrics::from_settings(settings)
+                            .sidebar_default_width(),
+                    )),
             ),
             visible: true,
             favorites: Default::default(),
@@ -144,13 +163,14 @@ impl SidebarState {
     }
 
     fn layout(&self, height: f32) -> SidebarLayout {
-        SidebarLayout::compute(
+        SidebarLayout::compute_scaled(
             self.width,
             height,
             self.scroll,
             self.expanded,
             self.show,
             self.drives.len(),
+            (26. + appearance_assets::metrics().level() as f32) / 26.,
         )
     }
 

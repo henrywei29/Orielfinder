@@ -1,6 +1,6 @@
 use crate::pane::{model::FolderModel, selection, state::Panel};
 use crate::views::{
-    image::{draw_thumb_or_icon, small_icon_dip, Fit},
+    image::{draw_entry_icon, small_icon_dip, Fit},
     scroll::{self, Axis, Bar},
     Metrics,
 };
@@ -20,6 +20,7 @@ pub(super) struct Column {
     pub(super) y: Axis,
     pub(super) bar: Option<Bar>,
     pub(super) hover: Option<u32>,
+    pub(super) pressed: Option<u32>,
     pub(super) rows: HashMap<u32, Row>,
     pub(super) panel: Panel,
     pub(super) on_path: Option<u32>,
@@ -57,6 +58,7 @@ impl Column {
             y: Axis::default(),
             bar: None,
             hover: None,
+            pressed: None,
             rows: HashMap::new(),
             panel: Panel::default(),
             on_path: None,
@@ -215,15 +217,15 @@ impl Column {
     ) -> (u32, Option<u32>) {
         let selected = model.selection.selected.contains(&id);
         let on_path = self.on_path == Some(id);
-        let background = if on_path {
+        let background = if on_path && self.pressed != Some(id) {
             palette.path_highlight.blend_over(base)
         } else {
-            selection::row_background_with(
+            selection::row_background_pressed_with(
                 palette,
                 base,
                 self.hover == Some(id),
                 selected || on_path,
-                active && (selected || !on_path),
+                self.pressed == Some(id),
             )
         };
         let path_marker = on_path.then_some(if palette.is_high_contrast {
@@ -271,14 +273,23 @@ impl Column {
                 };
                 let y = body[1] + (position as f32 * row - self.y.position) / scale;
                 let r = [body[0], y, body[2], y + row_dip];
-                let base = palette.content.rgb;
+                let base = if palette.zebra_enabled && position % 2 == 1 {
+                    palette.zebra.rgb
+                } else {
+                    palette.content.rgb
+                };
                 let row_ink = selection::row_text_with(
                     &palette,
-                    model.selection.selected.contains(&id) || self.on_path == Some(id),
+                    model.selection.selected.contains(&id)
+                        || self.on_path == Some(id)
+                        || palette.is_high_contrast && state.drop_target == Some(id),
                     self.hover == Some(id),
                 );
-                let (background, path_marker) =
+                let (mut background, path_marker) =
                     self.row_highlight(model, id, base, state.active, &palette);
+                if palette.is_high_contrast && state.drop_target == Some(id) {
+                    background = palette.drag_target_row.rgb;
+                }
                 if background != palette.content.rgb {
                     frame.fill(r, background);
                 }
@@ -286,14 +297,17 @@ impl Column {
                     frame.fill([r[0] + 2.0, y + 5.0, r[0] + 5.0, y + row_dip - 5.0], color);
                 }
                 let iy = y + (row_dip - icon) * 0.5;
-                draw_thumb_or_icon(
+                draw_entry_icon(
                     frame,
                     [r[0] + 12.0, iy, r[0] + 12.0 + icon, iy + icon],
                     Fit::Fill,
-                    model.thumbs.bitmap(id),
-                    model.icons.icon(id, entry),
-                    current.icons.generic_icon(entry.is_dir()),
-                    model.opacity_of(id, entry) * state.opacity,
+                    model,
+                    id,
+                    (
+                        self.on_path == Some(id),
+                        row_ink,
+                        model.opacity_of(id, entry) * state.opacity,
+                    ),
                 );
                 crate::views::image::draw_badges(
                     frame,

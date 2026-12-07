@@ -178,8 +178,8 @@ impl State {
     pub(super) fn retheme(&mut self, dark: bool, strings: &'static crate::strings::Strings) {
         self.dark = dark;
         self.relocalize(strings);
+        self.viewport.retheme();
         self.font = None;
-        self.pending_highlight = None;
     }
     pub(super) fn relocalize(&mut self, strings: &'static crate::strings::Strings) {
         if let Some(result) = &mut self.result {
@@ -1293,12 +1293,10 @@ impl App {
     }
 
     fn set_preview_dark(&mut self, dark: bool) {
-        if self.win.preview_theme.replace(dark) == Some(dark) {
-            return;
-        }
+        self.win.preview_theme = Some(dark);
         for id in self.win.preview_slots.into_iter().flatten() {
             if let Some(pane) = self.win.panes.get_mut(id) {
-                pane.preview.dark = dark;
+                pane.preview.retheme(dark, self.language.strings);
             }
         }
         self.quick_look_theme(dark);

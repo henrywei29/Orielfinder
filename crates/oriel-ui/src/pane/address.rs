@@ -107,6 +107,18 @@ struct PathError {
 }
 
 impl AddressBar {
+    pub(crate) fn invalidate_text(&mut self) {
+        self.path = None;
+        self.pieces.clear();
+        self.separator = None;
+        self.icons.clear();
+        self.tooltip = None;
+        self.path_text = None;
+        self.search_title = None;
+        if let Some(error) = &mut self.error {
+            error.text = None;
+        }
+    }
     pub(crate) fn prepare_search_title(
         &mut self,
         engine: &TextEngine,
@@ -190,12 +202,13 @@ impl AddressBar {
             || self.location != location
             || self.multi != multi;
         let layout = |label: &str, width: f32, height: f32| {
-            engine.layout(
+            engine.layout_sized(
                 &label.encode_utf16().collect::<Vec<_>>(),
                 width,
                 height,
                 TextStyle::Name,
                 false,
+                Some(crate::window::appearance_assets::metrics().address_font()),
             )
         };
         if multi && (path_changed || self.rect != r) {
@@ -212,7 +225,7 @@ impl AddressBar {
                 (r[3] - r[1]).max(1.0),
                 TextStyle::Name,
                 false,
-                Some(crate::demo::MULTI_PATH_FONT_DIP),
+                Some(crate::window::appearance_assets::metrics().address_font()),
             )?);
             self.hovered = None;
             self.pressed = None;
@@ -231,7 +244,7 @@ impl AddressBar {
                 breadcrumb::segments(path)
             };
             self.special_icon = if location != Location::Folder {
-                Some(engine.layout(
+                Some(engine.layout_sized(
                     &[if location == Location::Home {
                         0xe80f
                     } else {
@@ -241,6 +254,7 @@ impl AddressBar {
                     28.,
                     TextStyle::Icon,
                     false,
+                    Some(crate::window::appearance_assets::metrics().address_icon_font()),
                 )?)
             } else {
                 None
@@ -253,7 +267,11 @@ impl AddressBar {
                         l.width()
                             + 12.0
                             + if location == Location::Folder {
-                                0.
+                                if crate::window::appearance_assets::has_icon_pack() {
+                                    22.
+                                } else {
+                                    0.
+                                }
                             } else {
                                 28.
                             }
@@ -280,7 +298,11 @@ impl AddressBar {
                         (p.width
                             - 12.0
                             - if location == Location::Folder {
-                                0.
+                                if crate::window::appearance_assets::has_icon_pack() {
+                                    22.
+                                } else {
+                                    0.
+                                }
                             } else {
                                 28.
                             })
@@ -323,7 +345,16 @@ impl AddressBar {
             // Back, Forward, Up, Refresh (Segoe Fluent / MDL2).
             self.icons = [0xE72B, 0xE72A, 0xE74A, 0xE72C]
                 .iter()
-                .map(|&glyph| engine.layout(&[glyph], 28.0, 28.0, TextStyle::Icon, false))
+                .map(|&glyph| {
+                    engine.layout_sized(
+                        &[glyph],
+                        28.0,
+                        28.0,
+                        TextStyle::Icon,
+                        false,
+                        Some(crate::window::appearance_assets::metrics().address_icon_font()),
+                    )
+                })
                 .collect::<Result<_, _>>()?;
         }
         let hovered = ui
@@ -437,12 +468,22 @@ impl AddressBar {
                         r.right as f32 / scale,
                         r.bottom as f32 / scale,
                     ],
-                    theme::palette().text_primary.rgb,
-                    if enabled { 1.0 } else { 0.4 },
+                    if ui.input.hovered == Some(id) || ui.input.pressed == Some(id) {
+                        theme::palette().text_primary.rgb
+                    } else {
+                        theme::palette().text_secondary.rgb
+                    },
+                    if enabled { 1.0 } else { 0.3 },
                 );
             }
         }
         if editing {
+            frame.outline_alpha(
+                self.rect,
+                theme::palette().textbox_focus_border.rgb,
+                1.0,
+                theme::palette().textbox_focus_border.alpha_f32(),
+            );
             return;
         }
         if let Some((_, title)) = &self.search_title {
@@ -473,6 +514,13 @@ impl AddressBar {
         }
         frame.clip(self.rect);
         for (i, p) in self.pieces.iter().enumerate() {
+            if p.segment.is_none() && self.location == Location::Folder {
+                frame.fill_h_gradient(
+                    p.rect,
+                    theme::palette().bg_layer2,
+                    theme::palette().bg_layer2_transparent,
+                );
+            }
             if p.segment.is_some() && (self.hovered == Some(i) || self.pressed == Some(i)) {
                 frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
                     rect: p.rect,
@@ -492,10 +540,40 @@ impl AddressBar {
                     1.,
                 );
             }
+            let packed_icon = self.location == Location::Folder
+                && p.segment.is_some()
+                && crate::window::appearance_assets::structural_icon(
+                    frame,
+                    |g| {
+                        if p.segment == Some(0) {
+                            if self.path.as_ref().is_some_and(|p| {
+                                p.as_os_str().as_encoded_bytes().starts_with(br"\\")
+                            }) {
+                                g.network
+                            } else {
+                                g.drive
+                            }
+                        } else {
+                            g.folder
+                        }
+                    },
+                    crate::window::appearance_assets::metrics().address_icon_font(),
+                    [p.rect[0] + 4., p.rect[1], p.rect[0] + 24., p.rect[3]],
+                    theme::palette().text_secondary.rgb,
+                    1.,
+                );
             frame.text_layout(
                 &p.text,
                 [
-                    p.rect[0] + 6.0 + if self.special_icon.is_some() { 28. } else { 0. },
+                    p.rect[0]
+                        + 6.0
+                        + if self.special_icon.is_some() {
+                            28.
+                        } else if packed_icon {
+                            22.
+                        } else {
+                            0.
+                        },
                     p.rect[1],
                     p.rect[2],
                     p.rect[3],

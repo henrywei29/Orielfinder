@@ -600,9 +600,15 @@ pub static REGISTRY: &[CommandEntry] = &[
         &[]
     ),
     entry!(
+        "span.settings.iconPack.system",
+        IconPack,
+        Command::Setting(SettingAction::IconPack("system")),
+        &[]
+    ),
+    entry!(
         "span.settings.iconPack.remix",
         IconPack,
-        Command::Unavailable,
+        Command::Setting(SettingAction::IconPack("remix")),
         &[]
     ),
     entry!(
@@ -614,13 +620,13 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.iconPack.phosphor",
         IconPack,
-        Command::Unavailable,
+        Command::Setting(SettingAction::IconPack("phosphor")),
         &[]
     ),
     entry!(
         "span.settings.iconPack.tabler",
         IconPack,
-        Command::Unavailable,
+        Command::Setting(SettingAction::IconPack("tabler")),
         &[]
     ),
     entry!(

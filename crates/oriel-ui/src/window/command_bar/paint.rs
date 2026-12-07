@@ -38,7 +38,7 @@ impl WorkspaceLabels {
                 28.0,
                 TextStyle::Name,
                 false,
-                Some(12.0),
+                Some(crate::window::appearance_assets::chrome_font(12.0)),
             )
         };
         Ok(Self {
@@ -115,7 +115,14 @@ impl Glyphs {
             }
             layouts.push((
                 key,
-                engine.layout_sized(&[code], width, 28.0, TextStyle::Icon, false, Some(size))?,
+                engine.layout_sized(
+                    &[code],
+                    width,
+                    28.0,
+                    TextStyle::Icon,
+                    false,
+                    Some(appearance_assets::chrome_font(size)),
+                )?,
             ));
         }
         Ok(Self { dpi, layouts })
@@ -258,14 +265,7 @@ impl CommandBarState {
             frame.fill([l, b - px, r, b], theme::palette().border_subtle);
         }
         if let Some(pill) = bar.pill {
-            let color = if first_frame {
-                theme::palette().bg_layer3.rgb
-            } else {
-                theme::palette()
-                    .bg_hover
-                    .blend_over(crate::theme::palette().content.rgb)
-            };
-            frame.rounded_fill(pill, GROUP_RADIUS, color);
+            frame.rounded_fill(pill, GROUP_RADIUS, theme::palette().bg_layer2);
         }
         if first_frame {
             for [x, t, _, b] in bar.separators.into_iter().flatten() {
@@ -311,14 +311,32 @@ impl CommandBarState {
         }
         let color = if active {
             theme::palette().accent.rgb
-        } else if hit == BarHit::Preview {
-            theme::palette().text_tertiary.rgb
         } else if hit == BarHit::BinEmpty {
             crate::theme::palette().danger_caption_close.rgb
-        } else {
+        } else if enabled && (self.hover == Some(hit) || self.press == Some(hit)) {
             theme::palette().text_primary.rgb
+        } else {
+            theme::palette().text_secondary.rgb
         };
-        let opacity = if enabled { 1.0 } else { 0.4 };
+        let opacity = if enabled { 1.0 } else { 0.3 };
+        if matches!(hit, BarHit::NewFolder | BarHit::Split)
+            && appearance_assets::structural_icon(
+                frame,
+                |g| {
+                    if hit == BarHit::NewFolder {
+                        g.new_folder
+                    } else {
+                        g.split_view
+                    }
+                },
+                appearance_assets::chrome_font(16.),
+                rect,
+                color,
+                opacity,
+            )
+        {
+            return;
+        }
         if matches!(hit, BarHit::AddPane | BarHit::Arrangement) {
             let Some(labels) = &self.workspace_labels else {
                 return;

@@ -183,6 +183,17 @@ pub trait View {
     /// Text layouts created by the last `prepare` (scroll benchmark).
     fn layouts_created(&self) -> usize;
     fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool);
+    /// Opaque HC drop backgrounds must precede the row's contrasting text.
+    fn draw_with_drop_target(
+        &self,
+        model: &FolderModel,
+        frame: &Frame<'_>,
+        focus: bool,
+        active: bool,
+        _target: Option<(Option<usize>, u32)>,
+    ) {
+        self.draw(model, frame, focus, active);
+    }
 }
 
 /// The views of one pane; exactly one is active for the current `ViewMode`.
@@ -195,6 +206,12 @@ pub struct Views {
     pub placeholder: placeholder::Placeholder,
 }
 impl Views {
+    pub(crate) fn invalidate_text(&mut self) {
+        self.details.invalidate_text();
+        self.list.invalidate_text();
+        self.icon.invalidate_text();
+        self.miller.invalidate_text();
+    }
     pub fn new(mode: ViewMode, strings: &'static crate::strings::Strings) -> Self {
         Self {
             mode,

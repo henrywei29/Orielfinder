@@ -6,6 +6,32 @@ if ($args.Count -ne 0) {
 
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    $assetRoot = Join-Path $PWD 'assets'
+    $expectedAssets = @{}
+    foreach ($line in Get-Content -LiteralPath (Join-Path $assetRoot 'SHA256SUMS')) {
+        if ($line -notmatch '^([0-9a-fA-F]{64}) \*(.+)$') { throw 'Invalid assets/SHA256SUMS entry.' }
+        $hash = $Matches[1]
+        $relative = $Matches[2].Replace('\', '/')
+        if ($relative -notmatch '^(fonts|iconpacks|product-icons)/' -or
+            $relative.Split('/') -contains '..' -or $expectedAssets.ContainsKey($relative)) {
+            throw ('Invalid or duplicate asset path: {0}' -f $relative)
+        }
+        $expectedAssets[$relative] = $hash
+    }
+    $actualAssets = @{}
+    foreach ($directory in @('fonts', 'iconpacks', 'product-icons')) {
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $assetRoot $directory) -Recurse -File) {
+            $relative = $file.FullName.Substring($assetRoot.Length + 1).Replace('\', '/')
+            if (-not $expectedAssets.ContainsKey($relative)) { throw ('Unlisted asset: {0}' -f $relative) }
+            if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $expectedAssets[$relative]) {
+                throw ('Asset SHA256 mismatch: {0}' -f $relative)
+            }
+            $actualAssets[$relative] = $true
+        }
+    }
+    foreach ($relative in $expectedAssets.Keys) {
+        if (-not $actualAssets.ContainsKey($relative)) { throw ('Missing asset: {0}' -f $relative) }
+    }
     $compiler = & rustc -vV
     if ($LASTEXITCODE -ne 0) { throw 'rustc -vV failed.' }
     if ($compiler -notcontains 'host: x86_64-pc-windows-msvc') {
@@ -32,6 +58,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }
     $targetDir = ($metadata | ConvertFrom-Json).target_directory
     $exe = Get-Item -LiteralPath (Join-Path $targetDir 'release/OrielFolderDev.exe')
+    foreach ($directory in @('fonts', 'iconpacks/remix', 'iconpacks/phosphor', 'iconpacks/tabler', 'product-icons')) {
+        $destination = [IO.Directory]::CreateDirectory((Join-Path $exe.DirectoryName $directory))
+        Get-ChildItem -LiteralPath (Join-Path $assetRoot $directory) -File |
+            Copy-Item -Destination $destination.FullName -Force
+    }
     Copy-Item -LiteralPath $otter.FullName -Destination $exe.DirectoryName -Force
     $licenses = [IO.Directory]::CreateDirectory((Join-Path $exe.DirectoryName 'Licenses'))
     Copy-Item -LiteralPath (Join-Path $otterRoot 'UNRAR-LICENSE.txt') -Destination $licenses.FullName -Force

@@ -823,7 +823,7 @@ impl Pane<'_> {
     }
 
     // ------------------------------------------------------------- drawing
-    /// The hovered drop folder: accent tint + outline over its cell.
+    /// Spec 12: a white 8% target fill, or the HC selected colour.
     pub(crate) fn draw_drop_highlight(&self, frame: &Frame<'_>) {
         let Some(h) = self
             .w
@@ -874,7 +874,11 @@ impl Pane<'_> {
         frame.clip(clip.map(|v| v / scale));
         let accent =
             crate::theme::marquee_highlight().unwrap_or(crate::theme::palette().accent.rgb);
-        frame.rounded_fill_alpha(r, 4.0, accent, 0.16);
+        // HC's opaque selected fill is drawn by the view before its selected
+        // text. Painting it here would erase the folder name and icon.
+        if !crate::theme::palette().is_high_contrast {
+            frame.rounded_fill(r, 4.0, crate::theme::palette().drag_target_row);
+        }
         frame.rounded_outline_alpha(
             [r[0] + 0.5, r[1] + 0.5, r[2] - 0.5, r[3] - 0.5],
             4.0,

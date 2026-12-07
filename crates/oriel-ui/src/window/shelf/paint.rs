@@ -112,6 +112,18 @@ impl ShelfState {
                 f.text_layout(layout, [x, y, x + w, y + h], color, alpha);
             }
         };
+        if !theme::palette().is_high_contrast {
+            f.clip([0.0, t, r, b]);
+            // Full card footprint slides under the viewport; opacity/position do
+            // not rebuild the blur on every animation tick.
+            f.soft_shadow(
+                [l, t, l + Mode::Full.width(), b],
+                12.0,
+                24.0,
+                theme::palette().soft_shadow_opacity * a,
+            );
+            f.unclip();
+        }
         f.clip(self.rect);
         f.fill(self.rect, theme::palette().content.rgb);
         let border = if self.drag_over {
@@ -186,7 +198,7 @@ impl ShelfState {
             l + 176.,
             t + 8.,
             if keep_open {
-                theme::palette().content.rgb
+                theme::palette().on_accent.rgb
             } else {
                 theme::palette().text_tertiary.rgb
             },
@@ -217,7 +229,11 @@ impl ShelfState {
                 l + 8.,
                 (list[1] + list[3]) * 0.5 - 14.,
                 theme::palette().text_tertiary.rgb,
-                a,
+                if theme::palette().is_high_contrast {
+                    a
+                } else {
+                    a * 0.4
+                },
             );
         }
         for (i, item) in self.items.iter().enumerate() {
@@ -324,17 +340,17 @@ impl ShelfState {
                 b - 74.,
                 Label::Move,
                 theme::palette().accent.rgb,
-                theme::palette().content.rgb,
+                theme::palette().on_accent.rgb,
             ),
             (
                 b - 38.,
                 Label::Copy,
-                theme::palette().bg_layer3.rgb,
+                theme::palette().bg_layer2.rgb,
                 theme::palette().text_primary.rgb,
             ),
         ] {
             let alpha = if self.paint.writable { a } else { a * 0.42 };
-            f.rounded_fill_alpha([l + 8., y, l + 262., y + 31.], 4., bg, alpha);
+            f.rounded_fill_alpha([l + 8., y, l + 262., y + 32.], 4., bg, alpha);
             line(Face::Footer, s.shelf(label), l + 8., y, fg, alpha);
         }
         if let Some(label) = self

@@ -29,6 +29,26 @@ fn fixture() -> PathBuf {
 }
 
 #[test]
+fn custom_accent_color_accepts_optional_hash_and_argb_only() {
+    let spec = schema::find("CustomAccentColor").unwrap();
+    for raw in ["#123aBC", "123aBC", "#80123aBC", "80123aBC", ""] {
+        assert_eq!(spec.normalize(json!(raw)), json!(raw), "{raw}");
+    }
+    for raw in [
+        "#",
+        "12345",
+        "#1234567",
+        "123456789",
+        "#12GG56",
+        "##123456",
+        " 123456",
+        "１２３４５６",
+    ] {
+        assert_eq!(spec.normalize(json!(raw)), spec.default_value(), "{raw}");
+    }
+}
+
+#[test]
 fn m91_unrelated_notification_preserves_dirty_zoom_and_density_until_merge() {
     let root = fixture();
     let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));

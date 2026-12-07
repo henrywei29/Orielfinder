@@ -112,6 +112,7 @@ pub struct Details {
     pub(super) headers: Vec<(Column, TextLayout)>,
     message_layout: Option<TextLayout>,
     pub hover: Option<u32>,
+    pressed: Option<u32>,
     drag: Option<Drag>,
     pub bars: Vec<Bar>,
     pub layouts_created: usize,
@@ -161,6 +162,7 @@ impl Details {
             headers: Vec::new(),
             message_layout: None,
             hover: None,
+            pressed: None,
             drag: None,
             bars: Vec::new(),
             layouts_created: 0,
@@ -739,6 +741,7 @@ impl View for Details {
     }
     fn pointer_down(&mut self, model: &mut FolderModel, x: f32, y: f32) -> PointerDown {
         self.sync(model);
+        self.pressed = self.row_at(model, x, y);
         let scale = self.scale();
         if self.in_header(x, y) {
             return self.header_press(x, y);
@@ -780,12 +783,15 @@ impl View for Details {
         PointerDown::default()
     }
     fn release(&mut self) {
+        self.pressed = None;
         self.drag = None;
         // Capture lost mid header drag: a resize keeps its width, a reorder cancels.
         self.header_cancel();
     }
     fn clear_hover(&mut self) -> bool {
-        self.hover.take().is_some() | self.divider_hover.take().is_some()
+        self.hover.take().is_some()
+            | self.divider_hover.take().is_some()
+            | self.pressed.take().is_some()
     }
     fn prepare(
         &mut self,
@@ -845,12 +851,13 @@ impl View for Details {
             if let RowKind::Header(g) = self.row_kind(row) {
                 if self.group_layouts[g].is_none() {
                     let text: Vec<u16> = model.groups[g].header().encode_utf16().collect();
-                    self.group_layouts[g] = Some(engine.layout(
+                    self.group_layouts[g] = Some(engine.layout_sized(
                         &text,
                         (self.width() / scale - 2.0 * CELL_PAD).max(1.0),
                         row_dip,
                         TextStyle::Header,
                         false,
+                        Some(11. + self.metrics.zoom),
                     )?);
                     self.layouts_created += 1;
                 }
@@ -907,7 +914,17 @@ impl View for Details {
     fn layouts_created(&self) -> usize {
         self.layouts_created
     }
-    fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, active: bool) {
+    fn draw(&self, model: &FolderModel, frame: &Frame<'_>, focus: bool, _active: bool) {
+        self.draw_with_drop_target(model, frame, focus, _active, None);
+    }
+    fn draw_with_drop_target(
+        &self,
+        model: &FolderModel,
+        frame: &Frame<'_>,
+        focus: bool,
+        _active: bool,
+        target: Option<(Option<usize>, u32)>,
+    ) {
         let palette = crate::theme::palette();
         let scale = self.dpi as f32 / 96.0;
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
@@ -933,9 +950,11 @@ impl View for Details {
                     continue;
                 };
                 let depth = model.depth(position);
+                let selected = model.selection.selected.contains(&id)
+                    || palette.is_high_contrast && target.is_some_and(|(_, row)| row == id);
                 let row_ink = crate::pane::selection::row_text_with(
                     &palette,
-                    model.selection.selected.contains(&id),
+                    selected,
                     self.hover == Some(id),
                 );
                 let mut bg = if zebra && position % 2 == 1 {
@@ -943,12 +962,12 @@ impl View for Details {
                 } else {
                     palette.content.rgb
                 };
-                bg = super::selection::row_background_with(
+                bg = super::selection::row_background_pressed_with(
                     &palette,
                     bg,
                     self.hover == Some(id),
-                    model.selection.selected.contains(&id),
-                    active,
+                    selected,
+                    self.pressed == Some(id),
                 );
                 frame.fill(
                     dip([
@@ -983,14 +1002,13 @@ impl View for Details {
                     let px = crate::views::image::small_icon_dip(self.metrics) * scale;
                     let x = (name_left + (TREE_BUTTON + ICON_OFFSET) * scale).round();
                     let y = (top + (self.columns.row_height - px) * 0.5).round();
-                    crate::views::image::draw_thumb_or_icon(
+                    crate::views::image::draw_entry_icon(
                         frame,
                         dip([x, y, x + px, y + px]),
                         crate::views::image::Fit::Fill,
-                        model.thumbs.bitmap(id),
-                        model.icons.icon(id, entry),
-                        model.icons.generic_icon(entry.is_dir()),
-                        model.opacity_of(id, entry),
+                        model,
+                        id,
+                        (model.is_expanded(id), row_ink, model.opacity_of(id, entry)),
                     );
                     crate::views::image::draw_badges(
                         frame,

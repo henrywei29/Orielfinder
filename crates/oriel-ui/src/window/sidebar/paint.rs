@@ -67,16 +67,23 @@ pub(super) struct Tooltip {
 impl Text {
     fn new(engine: &TextEngine, side: &SidebarState, strings: &'static Strings) -> Result<Self> {
         let glyph = |code, size, w, h| {
-            engine.layout_sized(&[code], w, h, TextStyle::Icon, false, Some(size))
+            engine.layout_sized(
+                &[code],
+                w,
+                h,
+                TextStyle::Icon,
+                false,
+                Some(appearance_assets::chrome_font(size)),
+            )
         };
-        let label = |text: &str, w, h, style, size| {
+        let label = |text: &str, w, h, style, size: Option<f32>| {
             engine.layout_sized(
                 &text.encode_utf16().collect::<Vec<_>>(),
                 w,
                 h,
                 style,
                 false,
-                size,
+                Some(appearance_assets::chrome_font(size.unwrap_or(13.))),
             )
         };
         let badge = badge_text(side.items())
@@ -659,7 +666,18 @@ impl SidebarState {
             ] {
                 if let Some(rect) = layout.rect(item) {
                     self.draw_sidebar_background(frame, item, rect);
-                    frame.text_layout(glyph, rect, theme::palette().text_primary.rgb, 1.0);
+                    let hot = self.hover == Some(item)
+                        || self.press.as_ref().is_some_and(|p| p.hit == Some(item));
+                    frame.text_layout(
+                        glyph,
+                        rect,
+                        if hot {
+                            theme::palette().text_primary.rgb
+                        } else {
+                            theme::palette().text_secondary.rgb
+                        },
+                        1.0,
+                    );
                 }
             }
         }
@@ -673,7 +691,12 @@ impl SidebarState {
             frame.rounded_fill(
                 rect,
                 8.0,
-                if hover && pressed {
+                if hover
+                    && pressed
+                    && !matches!(item, SideHit::Help | SideHit::Log | SideHit::Workspace)
+                {
+                    theme::palette().bg_selected
+                } else if hover && pressed {
                     theme::palette().bg_active
                 } else {
                     theme::palette().bg_hover
@@ -738,7 +761,7 @@ impl SidebarState {
             }
         }
         let x = l + 8.0;
-        if !custom.is_some_and(|b| {
+        let bitmap_drawn = custom.is_some_and(|b| {
             frame.bitmap(
                 [x, top + 5., x + 16., top + 21.],
                 b.width,
@@ -747,7 +770,72 @@ impl SidebarState {
                 &b.pixels,
                 1.,
             )
-        }) {
+        });
+        let color = if theme::palette().is_high_contrast {
+            hc_ink.rgb
+        } else {
+            text.color
+        };
+        let packed = !bitmap_drawn
+            && custom.is_none()
+            && matches!(
+                item,
+                SideHit::Drive(_)
+                    | SideHit::Cloud(_)
+                    | SideHit::Network(_)
+                    | SideHit::Bin
+                    | SideHit::Favorite(_)
+            )
+            && {
+                let favorite = match item {
+                    SideHit::Favorite(i) => self.favorites.rows.get(i),
+                    _ => None,
+                };
+                let expanded = self.favorites.tree
+                    && favorite
+                        .is_some_and(|row| self.favorites.expanded.contains(&row.folder.path));
+                if !expanded
+                    && favorite.is_some_and(|row| {
+                        favorites::kind(&self.favorites.view.known, &row.folder.path).is_none()
+                    })
+                {
+                    appearance_assets::folder_icon(
+                        frame,
+                        appearance_assets::chrome_font(16.),
+                        [x, top, l + text.inset - 12., bottom],
+                        color,
+                        1.,
+                    )
+                } else {
+                    appearance_assets::structural_icon(
+                        frame,
+                        |g| match item {
+                            SideHit::Drive(i) => match self.drives.get(i).map(|d| d.kind) {
+                                Some(oriel_shell::home::DriveKind::Removable) => g.removable,
+                                Some(oriel_shell::home::DriveKind::CdRom) => g.cd_rom,
+                                Some(oriel_shell::home::DriveKind::Network) => g.network,
+                                _ => g.drive,
+                            },
+                            SideHit::Cloud(_) => g.cloud,
+                            SideHit::Network(_) => g.network,
+                            SideHit::Bin => {
+                                if self.items().unwrap_or(0) > 0 {
+                                    g.recycle_bin_full
+                                } else {
+                                    g.recycle_bin_empty
+                                }
+                            }
+                            SideHit::Favorite(_) if expanded => g.folder_open,
+                            _ => g.folder,
+                        },
+                        appearance_assets::chrome_font(16.),
+                        [x, top, l + text.inset - 12., bottom],
+                        color,
+                        1.,
+                    )
+                }
+            };
+        if !bitmap_drawn && !packed {
             frame.text_layout(
                 &text.glyph,
                 [x, top, l + text.inset - 12.0, bottom],

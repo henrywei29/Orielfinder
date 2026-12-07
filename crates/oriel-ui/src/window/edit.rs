@@ -115,6 +115,7 @@ impl EditHost {
                 None,
             )?
         };
+        oriel_shell::dark_mode::apply_window(hwnd, oriel_shell::dark_mode::is_active());
         // SAFETY: install exactly once on our own child; app delay-loads comctl32.
         if !unsafe { SetWindowSubclass(hwnd, Some(proc), 1, 0) }.as_bool() {
             // SAFETY: child creation failed before publication; normal destruction.

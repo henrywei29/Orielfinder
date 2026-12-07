@@ -25,6 +25,7 @@ pub enum SettingAction {
     Density(&'static str),
     Language(&'static str),
     Theme(&'static str),
+    IconPack(&'static str),
 }
 
 impl SettingAction {
@@ -41,6 +42,10 @@ impl SettingAction {
             }
             Self::Theme(value) => {
                 settings.set_string("Theme", value);
+                None
+            }
+            Self::IconPack(value) => {
+                settings.set_string("IconPack", value);
                 None
             }
             Self::Language(value) => {

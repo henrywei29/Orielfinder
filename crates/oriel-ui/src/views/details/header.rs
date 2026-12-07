@@ -10,6 +10,25 @@ use oriel_fs::{SortColumn, SortDirection};
 use oriel_render::{Frame, TextEngine, TextStyle};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+    use crate::views::{Metrics, View};
+    #[test]
+    fn zoom_increases_header_text_and_header_row_height() {
+        let engine = TextEngine::new().unwrap();
+        let model = FolderModel::new(&crate::strings::EN);
+        let mut details = Details::new();
+        details.layout(&model, [0., 0., 900., 600.], 96, Metrics::default());
+        details.prepare_headers(&model, &engine, 28.).unwrap();
+        let width = details.headers[0].1.width();
+        details.layout(&model, [0., 0., 900., 600.], 96, Metrics::new(2., 5.));
+        details.prepare_headers(&model, &engine, 33.).unwrap();
+        assert!(details.headers[0].1.width() > width);
+        assert_eq!(details.columns.row_height, 33.);
+    }
+}
+
 /// Header drag threshold (03 §5.4: 6 px) and click suppression after a drag.
 const DRAG_START: f32 = 6.0;
 const CLICK_SUPPRESS: Duration = Duration::from_millis(500);
@@ -216,7 +235,14 @@ impl Details {
         };
         let header: Vec<u16> = self.header_text(model, column).encode_utf16().collect();
         let mut widest = engine
-            .layout(&header, 10_000.0, row, TextStyle::Header, false)?
+            .layout_sized(
+                &header,
+                10_000.0,
+                row,
+                TextStyle::Header,
+                false,
+                Some(11. + self.metrics.zoom),
+            )?
             .width()
             + 2.0 * CELL_PAD;
         if model.listing.is_some() {
@@ -301,12 +327,13 @@ impl Details {
         let scale = self.scale();
         for column in self.columns.visible.clone() {
             let text: Vec<_> = self.header_text(model, column).encode_utf16().collect();
-            let layout = engine.layout(
+            let layout = engine.layout_sized(
                 &text,
                 self.columns.width(column) / scale - 2.0 * CELL_PAD,
                 row,
                 TextStyle::Header,
                 false,
+                Some(11. + self.metrics.zoom),
             )?;
             self.headers.push((column, layout));
             self.layouts_created += 1;

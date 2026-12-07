@@ -108,6 +108,7 @@ impl ParkedQuickLook {
             gpu: None,
             gpu_slot: Arc::new(AtomicIsize::new(0)),
             text,
+            product_icons: Default::default(),
         })
     }
 
@@ -158,11 +159,24 @@ impl Window {
             gfx,
             gpu,
             gpu_slot,
-            text,
+            mut text,
+            mut product_icons,
         } = shell;
+        let assets = appearance_assets::snapshot();
+        product_icons.apply(hwnd, assets.product);
+        let font_generation = if let Some(config) = &assets.font {
+            if text.apply_font_config(config).is_ok() {
+                assets.font_generation
+            } else {
+                0
+            }
+        } else {
+            0
+        };
         let slot = Arc::new(AtomicIsize::new(hwnd.0 as isize));
         let dark = app.appearance.palette.is_dark;
         appearance::apply_window_dwm(hwnd, &app.appearance.palette);
+        appearance::apply_native(hwnd, &app.appearance.palette, &app.diag);
         let mut state = State::new(&app.settings);
         state.dark = dark;
         Self {
@@ -178,6 +192,8 @@ impl Window {
             lang_painted_generation: app.language.generation,
             appearance: app.appearance.clone(),
             theme_painted_generation: 0,
+            product_icons,
+            font_generation,
             state,
             selection,
             diag: app.diag.clone(),
@@ -523,6 +539,25 @@ fn point(hwnd: HWND, lp: LPARAM, screen: bool) -> [f32; 2] {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        appearance_assets::WM_APPEARANCE_ASSET_READY => {
+            let snapshot = appearance_assets::snapshot();
+            let _ = window(hwnd, |w| {
+                w.product_icons.apply(hwnd, snapshot.product);
+                if snapshot.font_generation > w.font_generation {
+                    if let Some(config) = &snapshot.font {
+                        if w.text.apply_font_config(config).is_ok() {
+                            w.font_generation = snapshot.font_generation;
+                            w.chrome = None;
+                            w.document.relocalize();
+                            w.state.relocalize(w.strings);
+                            w.state.viewport.retheme();
+                        }
+                    }
+                }
+                invalidate(hwnd);
+            });
+            return LRESULT(0);
+        }
         appearance::WM_PALETTE_CHANGED => {
             if let Some(snapshot) = appearance::current() {
                 if let Some(no) = window(hwnd, |w| {
@@ -531,8 +566,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     w.theme = paint::Palette::new(snapshot.palette.is_dark);
                     w.chrome = None;
                     w.state.retheme(snapshot.palette.is_dark, w.strings);
+                    w.document.relocalize();
                     w.gfx.clear_bitmaps();
                     appearance::apply_window_dwm(hwnd, &snapshot.palette);
+                    appearance::apply_native(hwnd, &snapshot.palette, &w.diag);
                     invalidate(hwnd);
                     w.no
                 }) {
@@ -597,7 +634,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_DPICHANGED => {
-            if window(hwnd, |window| window.gfx.set_dpi((wp.0 & 0xffff) as u32)).is_none() {
+            if window(hwnd, |window| {
+                window.gfx.set_dpi((wp.0 & 0xffff) as u32);
+                window
+                    .product_icons
+                    .apply(hwnd, appearance_assets::snapshot().product);
+            })
+            .is_none()
+            {
                 // Repositioning a detached shell sets its DPI explicitly.
                 return LRESULT(0);
             }

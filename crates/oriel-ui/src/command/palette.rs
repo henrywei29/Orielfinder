@@ -741,8 +741,13 @@ pub fn build_catalog(
         );
     }
 
-    let icon_pack = settings.string_value("IconPack").unwrap_or("remix");
+    let icon_pack = settings.string_value("IconPack").unwrap_or("system");
     for (id, value, aliases) in [
+        (
+            "span.settings.iconPack.system",
+            "system",
+            &["icon system shell"][..],
+        ),
         ("span.settings.iconPack.remix", "remix", &["icon remix"][..]),
         (
             "span.settings.iconPack.phosphor",
@@ -1127,8 +1132,8 @@ mod tests {
             .iter()
             .filter(|i| i.kind == ItemKind::SettingSelect)
             .collect();
-        // 3 Theme + 3 Density + 11 Language (system + ten) + 3 IconPack = 20.
-        assert_eq!(selects.len(), 20);
+        // 3 Theme + 3 Density + 11 Language (system + ten) + 4 IconPack.
+        assert_eq!(selects.len(), 21);
         let compact = selects
             .iter()
             .find(|i| i.command_id == "span.settings.density.compact")

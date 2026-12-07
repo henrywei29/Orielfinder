@@ -778,6 +778,9 @@ impl SettingsStore {
         }
         let before = shared.clone();
         merge_changes(&mut shared.values, &window.base, &window.values, skip);
+        if before.get("iconFontScale") != shared.get("iconFontScale") {
+            shared.remove("CustomSidebarWidth");
+        }
         for spec in schema::SETTINGS {
             if shared.values.get(spec.key) != before.values.get(spec.key) {
                 if let Some(value) = shared.values.get(spec.key).cloned() {
@@ -855,6 +858,16 @@ impl Settings {
 
     pub fn set_json(&mut self, key: &str, value: Value) {
         self.values.insert(key.into(), value);
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        let spec = schema::find(key);
+        if let Some(spec) = spec {
+            for alias in spec.legacy_keys {
+                self.values.remove(*alias);
+            }
+        }
+        self.values.remove(spec.map_or(key, |s| s.key))
     }
 
     /// Failed reads/backup renames degrade to defaults without granting permission

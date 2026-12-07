@@ -21,10 +21,24 @@ mod alignment_tests {
     fn icon_bounds_center_on_the_title_line_for_all_monitor_scales() {
         let engine = TextEngine::new().unwrap();
         let close = engine
-            .layout_sized(&[0xE711], 24.0, 32.0, TextStyle::Icon, false, Some(9.0))
+            .layout_sized(
+                &[0xE711],
+                24.0,
+                32.0,
+                TextStyle::Icon,
+                false,
+                Some(crate::window::appearance_assets::chrome_font(9.0)),
+            )
             .unwrap();
         let plus = engine
-            .layout_sized(&[0xE710], 34.0, 32.0, TextStyle::Icon, false, Some(12.0))
+            .layout_sized(
+                &[0xE710],
+                34.0,
+                32.0,
+                TextStyle::Icon,
+                false,
+                Some(crate::window::appearance_assets::chrome_font(12.0)),
+            )
             .unwrap();
         let title = engine
             .layout_sized(
@@ -33,7 +47,7 @@ mod alignment_tests {
                 32.0,
                 TextStyle::Secondary,
                 false,
-                Some(12.0),
+                Some(crate::window::appearance_assets::chrome_font(12.0)),
             )
             .unwrap();
         let bounds = title.bounds();
@@ -87,7 +101,14 @@ impl App {
         };
         if self.tabs.glyphs.is_none() {
             let layout = |glyph, size, width| {
-                engine.layout_sized(&[glyph], width, 32.0, TextStyle::Icon, false, Some(size))
+                engine.layout_sized(
+                    &[glyph],
+                    width,
+                    32.0,
+                    TextStyle::Icon,
+                    false,
+                    Some(appearance_assets::chrome_font(size)),
+                )
             };
             let glyphs = (|| -> Result<Glyphs> {
                 Ok(Glyphs {
@@ -115,8 +136,14 @@ impl App {
                 .iter()
                 .any(|tab| matches!(tab.workspace, crate::workspace::Workspace::Multi { .. }))
             {
-                match engine.layout_sized(&[0xF0E2], 16.0, 32.0, TextStyle::Icon, false, Some(12.0))
-                {
+                match engine.layout_sized(
+                    &[0xF0E2],
+                    16.0,
+                    32.0,
+                    TextStyle::Icon,
+                    false,
+                    Some(crate::window::appearance_assets::chrome_font(12.0)),
+                ) {
                     Ok(layout) => glyphs.multi = Some(layout),
                     Err(e) => error(&self.diag, &format!("multi tab marker: {e}")),
                 }
@@ -175,7 +202,7 @@ impl App {
                 32.0,
                 TextStyle::Secondary,
                 false,
-                Some(12.0),
+                Some(crate::window::appearance_assets::chrome_font(12.0)),
             ) {
                 Ok(name) => {
                     self.tabs.text.retain(|t| t.id != tab.id);
@@ -257,12 +284,22 @@ pub(super) fn draw_tab_strip(
                 TabKind::Home => 1,
                 TabKind::Bin => 2,
             };
-            frame.text_layout(
-                &g.kinds[k],
-                [r[0] + 12.0, r[1] + dy, r[0] + 32.0, r[3] + dy],
-                color,
-                alpha,
-            );
+            if kind != TabKind::Folder
+                || !appearance_assets::folder_icon(
+                    frame,
+                    appearance_assets::chrome_font(14.),
+                    [r[0] + 12., r[1] + dy, r[0] + 32., r[3] + dy],
+                    color,
+                    alpha,
+                )
+            {
+                frame.text_layout(
+                    &g.kinds[k],
+                    [r[0] + 12.0, r[1] + dy, r[0] + 32.0, r[3] + dy],
+                    color,
+                    alpha,
+                );
+            }
             if active || hot {
                 let mut close = l.closes[i];
                 close[0] += dx;
@@ -283,7 +320,13 @@ pub(super) fn draw_tab_strip(
                 frame.text_layout(
                     &g.close,
                     centered_glyph(close, g.close.bounds()),
-                    theme::palette().text_primary.rgb,
+                    if tabs.hover == Some(StripHit::Close(i))
+                        || tabs.press == Some(StripHit::Close(i))
+                    {
+                        theme::palette().text_primary.rgb
+                    } else {
+                        theme::palette().text_secondary.rgb
+                    },
                     alpha,
                 );
             }
@@ -337,26 +380,18 @@ pub(super) fn draw_tab_strip(
             },
         );
     }
+    let new_ink = if tabs.hover == Some(StripHit::New) || tabs.press == Some(StripHit::New) {
+        theme::palette().text_primary.rgb
+    } else {
+        theme::palette().text_secondary.rgb
+    };
     if let Some(g) = &tabs.glyphs {
-        frame.text_layout(
-            &g.new,
-            centered_glyph(l_new, g.new.bounds()),
-            theme::palette().text_primary.rgb,
-            1.0,
-        );
+        frame.text_layout(&g.new, centered_glyph(l_new, g.new.bounds()), new_ink, 1.0);
     } else {
         let cx = (l_new[0] + l_new[2]) / 2.0;
         let cy = (l_new[1] + l_new[3]) / 2.0;
-        frame.line(
-            [cx - 5.0, cy],
-            [cx + 5.0, cy],
-            theme::palette().text_primary.rgb,
-        );
-        frame.line(
-            [cx, cy - 5.0],
-            [cx, cy + 5.0],
-            theme::palette().text_primary.rgb,
-        );
+        frame.line([cx - 5.0, cy], [cx + 5.0, cy], new_ink);
+        frame.line([cx, cy - 5.0], [cx, cy + 5.0], new_ink);
     }
 }
 pub(super) fn draw_tab_tooltip(frame: &Frame<'_>, tabs: &tabs::Controller, right: f32) {

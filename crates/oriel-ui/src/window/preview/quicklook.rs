@@ -27,6 +27,7 @@ pub(in crate::window) struct ParkedQuickLook {
     gpu: Option<GpuReceiver>,
     gpu_slot: Arc<AtomicIsize>,
     text: TextEngine,
+    product_icons: appearance_assets::ProductIcons,
 }
 
 struct SelectionSource<'a> {
@@ -132,6 +133,8 @@ pub(in crate::window) struct Window {
     lang_painted_generation: u64,
     appearance: Arc<crate::theme::PaletteSnapshot>,
     theme_painted_generation: u64,
+    product_icons: appearance_assets::ProductIcons,
+    font_generation: u64,
     theme: paint::Palette,
     logo: Arc<[u8]>,
     worker: Worker,
@@ -304,10 +307,12 @@ impl App {
         if let Some(window) = &mut self.win.quick_look {
             window.theme = paint::Palette::new(dark);
             window.state.retheme(dark, window.strings);
+            window.document.relocalize();
             window.appearance = self.appearance.clone();
             window.chrome = None;
             window.gfx.clear_bitmaps();
             appearance::apply_window_dwm(window.hwnd, &self.appearance.palette);
+            appearance::apply_native(window.hwnd, &self.appearance.palette, &self.diag);
             invalidate(window.hwnd);
         }
     }
@@ -517,7 +522,8 @@ pub(in crate::window) fn open_requested(main: HWND) {
 }
 
 impl ParkedQuickLook {
-    fn dispose(self, destroy: bool) {
+    fn dispose(mut self, destroy: bool) {
+        self.product_icons.detach(self.hwnd);
         self.gpu_slot.store(0, Ordering::Release);
         self.gfx.shutdown_quick_look(self.gpu);
         if destroy && platform::post(self.hwnd, native::WM_QUICK_LOOK_DESTROY).is_err() {
@@ -643,6 +649,7 @@ impl Window {
             gpu,
             gpu_slot,
             text,
+            product_icons,
             ..
         } = self;
         gfx.clear_bitmaps();
@@ -652,6 +659,7 @@ impl Window {
             gpu,
             gpu_slot,
             text,
+            product_icons,
         }
     }
 

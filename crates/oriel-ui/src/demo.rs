@@ -21,7 +21,6 @@ mod multi;
 use multi::MultiHost;
 
 pub const EDIT_FONT_DIP: f32 = 13.0;
-pub(crate) const MULTI_PATH_FONT_DIP: f32 = 11.0;
 /// Classic split pane header height (05 §经典分割窗格头部 / 02 §5.2).
 pub const HEADER_DIP: f32 = 32.0;
 /// Pane header buttons (02 §5.2: 26×26).
@@ -710,9 +709,9 @@ impl Demo {
                 }),
                 Kind::Button => {
                     let color = if e.enabled && self.input.pressed == Some(id) {
-                        theme::palette().toolbar_pressed
+                        theme::palette().bg_active
                     } else if e.enabled && self.input.hovered == Some(id) {
-                        theme::palette().toolbar_hover
+                        theme::palette().bg_hover
                     } else {
                         theme::PaintColor::TRANSPARENT
                     };
@@ -729,7 +728,12 @@ impl Demo {
                     });
                     out.0.push(DrawCmd::StrokeRect {
                         rect,
-                        color: theme::palette().border_control.into(),
+                        color: if self.input.focused == Some(id) && self.input.active {
+                            theme::palette().textbox_focus_border
+                        } else {
+                            theme::palette().border_control
+                        }
+                        .into(),
                         width: 1.,
                     });
                 }

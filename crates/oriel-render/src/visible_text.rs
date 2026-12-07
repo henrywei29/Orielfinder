@@ -552,6 +552,7 @@ mod tests {
                 format: None,
                 text_cache: &Default::default(),
                 bitmaps: &Default::default(),
+                shadows: &Default::default(),
                 bitmap_tick: 0,
                 panel: None,
                 bitmap_missed: Default::default(),

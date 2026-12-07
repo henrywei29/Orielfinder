@@ -1,6 +1,7 @@
 //! UI-thread graphics resources. WM_APP + 2 wakes the shell after deferred GPU creation.
 
 mod ink;
+mod shadow;
 mod text;
 pub mod video;
 mod visible_text;
@@ -9,7 +10,8 @@ pub use ink::{
     InkCache, InkMark, InkShape, OutlineOp,
 };
 pub use text::{
-    spawn_text_warmup, spawn_text_warmup_traced, PrivateFont, TextEngine, TextLayout, TextStyle,
+    appearance_asset_path, spawn_text_warmup, spawn_text_warmup_traced, FontRuntimeConfig,
+    LoadedFontSet, LoadedIconFont, PrivateFont, TextEngine, TextLayout, TextStyle,
 };
 
 use std::sync::{
@@ -274,6 +276,7 @@ pub struct Gfx {
     /// Device-bound icon bitmaps keyed by their CPU pixel buffer; the Arc keeps the
     /// key address alive. Dropped before every target/device change.
     bitmaps: BitmapCache,
+    shadows: RefCell<shadow::Cache>,
     bitmap_tick: Cell<u64>,
     upload_bytes: Cell<u64>,
     upload_count: Cell<u32>,
@@ -457,6 +460,7 @@ impl Gfx {
             placeholder: Some(placeholder),
             text_cache: RefCell::new(HashMap::new()),
             bitmaps: RefCell::new(HashMap::new()),
+            shadows: RefCell::default(),
             bitmap_tick: Cell::new(0),
             upload_bytes: Cell::new(0),
             upload_count: Cell::new(0),
@@ -499,6 +503,7 @@ impl Gfx {
         self.bitmaps.borrow().contains_key(&key)
     }
     pub fn upgrade(&mut self, gpu: GpuDevice) -> Result<()> {
+        *self.shadows.get_mut() = shadow::Cache::default();
         self.bitmaps.get_mut().clear();
         self.resources.release();
         let result = self.build_gpu(gpu);
@@ -625,6 +630,7 @@ impl Gfx {
 
     /// A single bounded rebuild attempt, then WARP; failure restores software.
     pub fn recover(&mut self, monitor: HMONITOR) -> Result<()> {
+        *self.shadows.get_mut() = shadow::Cache::default();
         self.bitmaps.get_mut().clear();
         self.resources.release();
         let result = create_device(monitor, false).and_then(|gpu| self.build_gpu(gpu));
@@ -723,6 +729,7 @@ impl Gfx {
             format: self.format.as_ref(),
             text_cache: &self.text_cache,
             bitmaps: &self.bitmaps,
+            shadows: &self.shadows,
             bitmap_tick,
             panel: self.resources.swap.as_ref().map(|_| &self.resources.panel),
             bitmap_missed: Cell::new(false),
@@ -783,8 +790,20 @@ impl Gfx {
 
     pub fn clear_bitmaps(&mut self) {
         self.bitmaps.get_mut().clear();
+        self.shadows.get_mut().clear();
+    }
+    /// Immediate drawing during an active draw session, sharing Frame's GPU cache.
+    pub fn soft_shadow(&self, r: [f32; 4], radius: f32, blur: f32, opacity: f32) {
+        if let (Some(dc), Some(brush)) = (&self.resources.dc, &self.resources.brush) {
+            if !self.is_gpu()
+                || !shadow::draw(dc, &self.shadows, self.dpi / 96.0, r, radius, blur, opacity)
+            {
+                shadow::fallback(dc, brush, r, radius, blur, opacity);
+            }
+        }
     }
     fn release(&mut self) {
+        *self.shadows.get_mut() = shadow::Cache::default();
         self.bitmaps.get_mut().clear();
         self.resources.release();
         drop(self.placeholder.take());
@@ -854,6 +873,7 @@ pub struct Frame<'a> {
     format: Option<&'a IDWriteTextFormat>,
     text_cache: &'a RefCell<HashMap<(String, u32), Placeholder>>,
     bitmaps: &'a BitmapCache,
+    shadows: &'a RefCell<shadow::Cache>,
     bitmap_tick: u64,
     panel: Option<&'a RefCell<Option<std::rc::Rc<ID2D1Bitmap1>>>>,
     bitmap_missed: Cell<bool>,
@@ -870,6 +890,53 @@ pub struct TextEffects<const N: usize>([Option<ID2D1SolidColorBrush>; N]);
 pub struct OpaquePanel(std::rc::Weak<ID2D1Bitmap1>);
 
 impl Frame<'_> {
+    /// One precomputed icon glyph; stack-only run, borrowed UI-thread brush/target.
+    pub fn icon_glyph(
+        &self,
+        font: &LoadedIconFont,
+        codepoint: u16,
+        em_size: f32,
+        rect: [f32; 4],
+        color: u32,
+        opacity: f32,
+    ) -> bool {
+        let Some(&(glyph, advance)) = font.glyphs.get(&codepoint) else {
+            return false;
+        };
+        let advance = advance * em_size;
+        let units = f32::from(font.metrics.designUnitsPerEm).max(1.);
+        let ascent = f32::from(font.metrics.ascent) / units * em_size;
+        let descent = f32::from(font.metrics.descent) / units * em_size;
+        // SAFETY: immutable free-threaded IDWriteFontFace; stack glyph/advance live
+        // through DrawGlyphRun. D2D target and brush belong to this calling UI thread.
+        unsafe {
+            self.brush.SetColor(&rgb(color));
+            self.brush.SetOpacity(opacity);
+            let mut run = DWRITE_GLYPH_RUN {
+                fontFace: std::mem::ManuallyDrop::new(Some(font.face.clone())),
+                fontEmSize: em_size,
+                glyphCount: 1,
+                glyphIndices: &glyph,
+                glyphAdvances: &advance,
+                glyphOffsets: std::ptr::null(),
+                isSideways: BOOL(0),
+                bidiLevel: 0,
+            };
+            ID2D1RenderTarget::DrawGlyphRun(
+                self.dc,
+                D2D_POINT_2F {
+                    x: (rect[0] + rect[2] - advance) * 0.5,
+                    y: (rect[1] + rect[3] - ascent - descent) * 0.5 + ascent,
+                },
+                &run,
+                self.brush,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            std::mem::ManuallyDrop::drop(&mut run.fontFace);
+            self.brush.SetOpacity(1.);
+        }
+        true
+    }
     /// Cache an opaque, pixel-aligned panel at the frame origin. The caller
     /// replaces the handle when its contents, geometry or DPI changes.
     pub fn opaque_panel(&self, handle: &mut OpaquePanel, size: [u32; 2], paint: impl FnOnce()) {
@@ -1100,31 +1167,23 @@ impl Frame<'_> {
     /// Soft, zero-offset rounded shadow using concentric alpha fills. No effects
     /// or transient GPU resources, so the software first-frame path works too.
     pub fn rounded_shadow(&self, r: [f32; 4], radius: f32, blur: f32, opacity: f32) {
-        if opacity <= 0.0 || blur <= 0.0 {
-            return;
-        }
-        let opacity = opacity.clamp(0.0, 1.0);
-        let mut previous = 0.0;
-        // SAFETY: all fills use this frame's borrowed UI-thread brush/context;
-        // no retained pointers or device-specific effects. Restore brush opacity.
-        unsafe {
-            self.brush.SetColor(&rgb(0));
-            for step in (0..18).rev() {
-                let spread = blur * step as f32 / 18.0;
-                let cumulative = opacity * (-4.5 * (spread / blur).powi(2)).exp();
-                let alpha = (cumulative - previous) / (1.0 - previous).max(0.001);
-                self.brush.SetOpacity(alpha);
-                self.dc.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: rect([r[0] - spread, r[1] - spread, r[2] + spread, r[3] + spread]),
-                        radiusX: radius + spread,
-                        radiusY: radius + spread,
-                    },
-                    self.brush,
-                );
-                previous = cumulative;
-            }
-            self.brush.SetOpacity(1.0);
+        shadow::fallback(self.dc, self.brush, r, radius, blur, opacity);
+    }
+    /// One cached premultiplied Shadow-effect bitmap per geometry/DPI/device.
+    /// Position and opacity never invalidate it (Toast fade / Shelf slide).
+    pub fn soft_shadow(&self, r: [f32; 4], radius: f32, blur: f32, opacity: f32) {
+        if self.panel.is_none()
+            || !shadow::draw(
+                self.dc,
+                self.shadows,
+                self.dpi_scale,
+                r,
+                radius,
+                blur,
+                opacity,
+            )
+        {
+            self.rounded_shadow(r, radius, blur, opacity);
         }
     }
     /// `rounded_fill` / `rounded_outline` with a uniform opacity (fading overlays
@@ -1576,6 +1635,49 @@ mod tests {
         let monitor = unsafe { MonitorFromWindow(window.0, MONITOR_DEFAULTTONEAREST) };
         gfx.upgrade(create_device(monitor, true).unwrap()).unwrap();
         assert!(gfx.is_gpu());
+        for id in [
+            oriel_core::iconpack::IconPackId::Remix,
+            oriel_core::iconpack::IconPackId::Phosphor,
+            oriel_core::iconpack::IconPackId::Tabler,
+        ] {
+            let (_, json) = id.asset_dir_and_json().unwrap();
+            let map = oriel_core::iconpack::IconPack::parse(
+                id,
+                &std::fs::read_to_string(appearance_asset_path(&format!(
+                    "iconpacks/{}/{json}",
+                    id.as_str()
+                )))
+                .unwrap(),
+            )
+            .unwrap();
+            let font = LoadedIconFont::load(&map).unwrap();
+            gfx.draw(
+                |frame| {
+                    assert!(frame.icon_glyph(
+                        &font,
+                        id.structural().folder,
+                        24.,
+                        [10., 10., 50., 50.],
+                        0xFFD54F,
+                        0.7
+                    ));
+                    for (i, code) in map.codepoints().iter().enumerate() {
+                        let x = (i % 16) as f32 * 18.;
+                        let y = (i / 16) as f32 * 18.;
+                        let _ = frame.icon_glyph(
+                            &font,
+                            *code,
+                            16.,
+                            [x, y, x + 18., y + 18.],
+                            0x4285C9,
+                            1.,
+                        );
+                    }
+                },
+                false,
+            )
+            .unwrap();
+        }
         assert_cached_panel_pixels(&mut gfx);
         // Device upgrade starts with an empty bitmap cache. Resident generic
         // icons must remain drawable after a burst reaches the upload call ceiling.

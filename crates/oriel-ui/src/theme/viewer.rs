@@ -24,33 +24,16 @@ pub fn document(dark: bool, link: u32) -> [u32; 8] {
     let c = code(dark);
     [c[0], c[1], c[2], c[3], c[4], c[5], link, c[1]]
 }
-pub fn surface(dark: bool) -> (u32, u32, u32) {
+pub fn surface(_dark: bool) -> (u32, u32, u32) {
     let p = palette();
-    if p.is_high_contrast {
-        (p.content.rgb, p.text_primary.rgb, p.text_secondary.rgb)
-    } else if dark {
-        (0x252A32, 0xE7ECF3, 0xAEB6C2)
-    } else {
-        (p.zebra.rgb, p.text_primary.rgb, p.text_tertiary.rgb)
-    }
+    (p.content.rgb, p.text_primary.rgb, p.text_secondary.rgb)
 }
-pub fn selection(dark: bool) -> u32 {
-    if palette().is_high_contrast {
-        palette().list_selected.rgb
-    } else if dark {
-        0x394D68
-    } else {
-        palette().list_selected.blend_over(palette().zebra.rgb)
-    }
+pub fn selection(_dark: bool) -> u32 {
+    let p = palette();
+    p.list_selected.blend_over(p.content.rgb)
 }
-pub fn image_button(dark: bool) -> u32 {
-    if palette().is_high_contrast {
-        palette().bg_layer3.rgb
-    } else if dark {
-        0x343B46
-    } else {
-        palette().bg_layer3.rgb
-    }
+pub fn image_button(_dark: bool) -> u32 {
+    palette().bg_layer3.rgb
 }
 
 #[derive(Clone, Copy)]
@@ -66,51 +49,26 @@ pub struct QuickLookPalette {
 }
 
 impl QuickLookPalette {
-    pub fn new(dark: bool) -> Self {
+    pub fn new(_dark: bool) -> Self {
         let p = palette();
-        if p.is_high_contrast {
-            return Self {
-                background: p.content.rgb,
-                ink: p.text_primary.rgb,
-                subtle: p.text_secondary.rgb,
-                border: p.border_control.rgb,
-                layer: p.bg_layer3.rgb,
-                zebra: p.content.rgb,
-                link: p.hyperlink.rgb,
-                dark: p.is_dark,
-            };
-        }
-        if dark {
-            Self {
-                background: 0x1E1E1E,
-                ink: 0xD4D4D4,
-                subtle: 0xA8A8A8,
-                border: 0x494949,
-                layer: 0x2D2D2D,
-                zebra: 0x252525,
-                link: 0x4FC3F7,
-                dark,
-            }
-        } else {
-            Self {
-                background: 0xFFFFFF,
-                ink: 0x1E1E1E,
-                subtle: 0x595959,
-                border: 0xD3D3D3,
-                layer: 0xF5F5F5,
-                zebra: 0xFAFAFA,
-                link: 0x0366D6,
-                dark,
-            }
+        Self {
+            background: p.content.rgb,
+            ink: p.text_primary.rgb,
+            subtle: p.text_secondary.rgb,
+            border: p.border_control.blend_over(p.content.rgb),
+            layer: p.bg_layer3.rgb,
+            zebra: p.zebra.rgb,
+            link: p.hyperlink.rgb,
+            dark: p.is_dark,
         }
     }
 
     pub fn close_ink(self, active: bool) -> u32 {
-        match (self.dark, active) {
-            (true, true) => 0xFFFFFF,
-            (false, true) => 0,
-            (true, false) => 0x787878,
-            (false, false) => 0x8C8C8C,
+        let p = palette();
+        if active {
+            p.caption.fg.rgb
+        } else {
+            p.caption.inactive_fg.rgb
         }
     }
 
@@ -134,33 +92,78 @@ pub struct PdfPalette {
 }
 
 impl PdfPalette {
-    pub fn panel(dark: bool) -> Self {
+    pub fn panel(_dark: bool) -> Self {
         let p = palette();
-        if p.is_high_contrast {
-            return Self {
-                surround: p.content.rgb,
-                chrome: p.chrome.rgb,
-                border: p.border_control.rgb,
-                ink: p.text_primary.rgb,
-                accent: p.accent.rgb,
-            };
+        Self {
+            surround: p.bg_layer2.rgb,
+            chrome: p.chrome.rgb,
+            border: p.border_control.blend_over(p.bg_layer2.rgb),
+            ink: p.text_primary.rgb,
+            accent: p.accent.rgb,
         }
-        if dark {
-            Self {
-                surround: 0x202020,
-                chrome: 0x303030,
-                border: 0x535353,
-                ink: 0xE4E4E4,
-                accent: 0x529FFF,
-            }
-        } else {
-            Self {
-                surround: 0xE9E9E9,
-                chrome: 0xFAFAFA,
-                border: 0xB6B6B6,
-                ink: 0x222222,
-                accent: 0x166CCE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn all_viewer_surfaces_follow_palette_even_when_dark_bit_stays_the_same() {
+        let old = palette();
+        let generation = crate::theme::generation();
+        for name in [
+            "system",
+            "light",
+            "dark",
+            "dracula",
+            "tokyonight",
+            "catppuccin",
+            "gruvbox",
+            "nord",
+            "onedark",
+            "monokai",
+            "solarized-light",
+        ] {
+            for accent in [None, Some(crate::theme::PaintColor::opaque(0xFF5722))] {
+                for hc in [None, Some(crate::theme::SysColors::DARK_HIGH_CONTRAST)] {
+                    let p = crate::theme::resolve_with_custom_accent(name, true, None, accent, hc);
+                    crate::theme::apply(p, generation + 1);
+                    let q = QuickLookPalette::new(!p.is_dark);
+                    assert_eq!(
+                        [q.background, q.ink, q.subtle, q.layer, q.zebra, q.link],
+                        [
+                            p.content.rgb,
+                            p.text_primary.rgb,
+                            p.text_secondary.rgb,
+                            p.bg_layer3.rgb,
+                            p.zebra.rgb,
+                            p.hyperlink.rgb
+                        ]
+                    );
+                    assert_eq!(q.close_ink(true), p.caption.fg.rgb);
+                    assert_eq!(q.close_ink(false), p.caption.inactive_fg.rgb);
+                    let pdf = PdfPalette::panel(!p.is_dark);
+                    assert_eq!(
+                        [pdf.surround, pdf.chrome, pdf.ink, pdf.accent],
+                        [
+                            p.bg_layer2.rgb,
+                            p.chrome.rgb,
+                            p.text_primary.rgb,
+                            p.accent.rgb
+                        ]
+                    );
+                    assert_eq!(
+                        surface(!p.is_dark),
+                        (p.content.rgb, p.text_primary.rgb, p.text_secondary.rgb)
+                    );
+                    assert_eq!(
+                        selection(!p.is_dark),
+                        p.list_selected.blend_over(p.content.rgb)
+                    );
+                    assert_eq!(image_button(!p.is_dark), p.bg_layer3.rgb);
+                }
             }
         }
+        crate::theme::apply(old, generation);
     }
 }

@@ -179,7 +179,12 @@ impl Toast {
         let r = [r[0], r[1] + dy, r[2], r[3] + dy];
         let contrast = crate::theme::marquee_highlight();
         if contrast.is_none() {
-            frame.rounded_shadow(r, 8.0, 14.0, 0.22 * opacity);
+            frame.soft_shadow(
+                r,
+                8.0,
+                20.0,
+                crate::theme::palette().soft_shadow_opacity * opacity,
+            );
         }
         frame.rounded_fill_alpha(r, 8.0, crate::theme::palette().content.rgb, opacity);
         frame.rounded_outline_alpha(
@@ -195,7 +200,13 @@ impl Toast {
         );
         let icon_color = match kind {
             ToastKind::Success => contrast.unwrap_or(crate::theme::palette().accent.rgb),
-            ToastKind::Info => crate::theme::palette().text_primary.rgb,
+            ToastKind::Info => {
+                if contrast.is_some() {
+                    crate::theme::palette().text_primary.rgb
+                } else {
+                    crate::theme::palette().text_secondary.rgb
+                }
+            }
             ToastKind::Error => crate::theme::palette().danger_toast.rgb,
         };
         let top = r[1] + 10.0;

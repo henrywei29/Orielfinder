@@ -301,7 +301,14 @@ impl Demo {
                 Kind::Container => frame.fill(r, theme::palette().chrome.rgb),
                 Kind::EditHost => {
                     frame.fill(r, theme::palette().content.rgb);
-                    frame.outline(r, theme::palette().border_subtle);
+                    frame.outline(
+                        r,
+                        if self.input.focused == Some(id) && self.input.active {
+                            theme::palette().textbox_focus_border
+                        } else {
+                            theme::palette().border_subtle
+                        },
+                    );
                 }
                 Kind::Button if element.enabled => {
                     if self.input.pressed == Some(id) {

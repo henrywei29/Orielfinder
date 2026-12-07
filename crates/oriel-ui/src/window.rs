@@ -15,6 +15,7 @@
 //! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy and OCR feedback.
 
 mod appearance;
+pub(crate) mod appearance_assets;
 #[cfg(not(feature = "release"))]
 mod autostart_hook;
 mod batch;
@@ -182,6 +183,7 @@ struct App {
     lang_painted_generation: u64,
     appearance: Arc<crate::theme::PaletteSnapshot>,
     theme_painted_generation: u64,
+    assets: appearance_assets::WindowAssets,
     window_active: bool,
     command_bar: command_bar::CommandBarState,
     /// Classic split (M5.7): divider drag, hover / drop pane, header glyphs.
@@ -1210,6 +1212,10 @@ unsafe extern "system" fn dispatch_window_message(
             appearance::receive(hwnd);
             return LRESULT(0);
         }
+        appearance_assets::WM_APPEARANCE_ASSET_READY => {
+            appearance_assets::receive(hwnd);
+            return LRESULT(0);
+        }
         WM_TIMER if wp.0 == appearance::TIMER_THEME_DEBOUNCE => {
             appearance::tick(hwnd);
             return LRESULT(0);
@@ -1265,6 +1271,11 @@ unsafe extern "system" fn dispatch_window_message(
             };
             with_app(|a| {
                 a.g.set_dpi((wp.0 & 0xFFFF) as u32);
+                if a.first_frame {
+                    a.assets
+                        .icons
+                        .apply(hwnd, appearance_assets::snapshot().product);
+                }
                 a.geometry = update_shell_geometry(
                     a.client_dimensions(),
                     a.g.dpi() as u32,

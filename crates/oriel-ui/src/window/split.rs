@@ -35,7 +35,6 @@ pub(super) struct SplitState {
     pub(super) layout_mode: Option<classic::LayoutMode>,
     pub(super) multi_divider: crate::workspace::multi::DividerDrag,
     pub(super) pane_drag: Option<PaneDrag>,
-    pub(super) multi_accent: Option<u32>,
     #[cfg(not(feature = "release"))]
     pub(super) pending_multi_test: Option<String>,
 }
@@ -44,6 +43,11 @@ struct Glyphs {
     dpi: u32,
     multi: bool,
     layouts: Vec<(u16, TextLayout)>,
+}
+impl SplitState {
+    pub(super) fn invalidate_text(&mut self) {
+        self.glyphs = None;
+    }
 }
 /// Header glyphs: copy path, sort fields, view modes.
 const HEADER_GLYPHS: [u16; 11] = [
@@ -509,10 +513,6 @@ impl App {
             self.win.panes.active_tab().workspace,
             crate::workspace::Workspace::Multi { .. }
         );
-        if multi && self.split.multi_accent.is_none() {
-            self.split.multi_accent =
-                Some(platform::colorization_accent().unwrap_or(theme::palette().accent.rgb));
-        }
         if !self.ui.has_headers()
             || !self.first_frame
             || self
@@ -529,7 +529,14 @@ impl App {
             .into_iter()
             .chain(MULTI_HEADER_GLYPHS.into_iter().filter(|_| multi))
         {
-            match engine.layout_sized(&[code], 26.0, 26.0, TextStyle::Icon, false, Some(12.0)) {
+            match engine.layout_sized(
+                &[code],
+                26.0,
+                26.0,
+                TextStyle::Icon,
+                false,
+                Some(appearance_assets::chrome_font(12.0)),
+            ) {
                 Ok(l) => layouts.push((code, l)),
                 Err(e) => {
                     error(&self.diag, &format!("pane header glyphs: {e}"));
@@ -559,27 +566,31 @@ impl App {
             };
             let rect = |e| self.ui.rects.get(e).map(dip);
             let enabled = |e| self.ui.tree.get(e).is_some_and(|e| e.enabled);
+            let ink = |e| {
+                if enabled(e)
+                    && (self.ui.input.hovered == Some(e) || self.ui.input.pressed == Some(e))
+                {
+                    theme::palette().text_primary.rgb
+                } else {
+                    theme::palette().text_secondary.rgb
+                }
+            };
             panes.push(PaneChrome {
                 header: rect(h.row),
                 column: self.ui.column_rect(slot).map(dip),
                 buttons: [
-                    (
-                        rect(h.copy),
-                        0xE8C8,
-                        enabled(h.copy),
-                        theme::palette().text_primary.rgb,
-                    ),
+                    (rect(h.copy), 0xE8C8, enabled(h.copy), ink(h.copy)),
                     (
                         rect(h.sort),
                         crate::command_bar::sort_field_glyph(state.model.effective_order().column),
                         enabled(h.sort),
-                        theme::palette().text_primary.rgb,
+                        ink(h.sort),
                     ),
                     (
                         rect(h.view),
                         view_glyph(state.location, state.views.mode),
                         enabled(h.view),
-                        theme::palette().text_primary.rgb,
+                        ink(h.view),
                     ),
                     (
                         rect(h.preview),
@@ -588,7 +599,7 @@ impl App {
                         if enabled(h.preview) && state.preview.enabled {
                             theme::palette().accent.rgb
                         } else {
-                            theme::palette().text_tertiary.rgb
+                            ink(h.preview)
                         },
                     ),
                 ],
@@ -605,10 +616,8 @@ impl App {
 }
 
 impl SplitState {
-    fn workspace_accent(&self) -> u32 {
-        theme::marquee_highlight()
-            .or(self.multi_accent)
-            .unwrap_or(theme::palette().accent.rgb)
+    fn workspace_accent(&self) -> theme::PaintColor {
+        theme::palette().accent
     }
 
     pub(super) fn draw_multi_pane_chrome(
@@ -634,9 +643,19 @@ impl SplitState {
                     let opacity = if ui.tree.get(id).is_some_and(|e| e.enabled) {
                         1.0
                     } else {
-                        0.4
+                        0.3
                     };
-                    frame.text_layout(layout, rect, theme::palette().text_primary.rgb, opacity);
+                    let hot = ui.input.hovered == Some(id) || ui.input.pressed == Some(id);
+                    frame.text_layout(
+                        layout,
+                        rect,
+                        if hot {
+                            theme::palette().text_primary.rgb
+                        } else {
+                            theme::palette().text_secondary.rgb
+                        },
+                        opacity,
+                    );
                 }
             };
             for (id, code) in [(h.grip, 0xE700), (h.close, 0xE711)] {
@@ -663,9 +682,7 @@ impl SplitState {
         let color = if active {
             accent
         } else {
-            theme::palette()
-                .border_subtle
-                .blend_over(crate::theme::palette().content.rgb)
+            theme::palette().border_subtle
         };
         for edge in [
             [l, t, r, t + px],
@@ -719,7 +736,7 @@ impl SplitState {
                     if let (Some(rect), Some((_, layout))) =
                         (rect, glyphs.layouts.iter().find(|(c, _)| *c == code))
                     {
-                        frame.text_layout(layout, rect, color, if enabled { 1.0 } else { 0.4 });
+                        frame.text_layout(layout, rect, color, if enabled { 1.0 } else { 0.3 });
                     }
                 }
             }

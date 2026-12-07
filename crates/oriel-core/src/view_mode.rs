@@ -233,7 +233,7 @@ pub fn zoom_level(value: Option<f64>) -> f32 {
 /// List item width in DIP (`ListColumnWidth`, default 250).
 pub fn list_column_width(value: Option<f64>) -> f32 {
     match value {
-        Some(v) if v.is_finite() => (v as f32).clamp(150.0, 600.0),
+        Some(v) if v.is_finite() => (v as f32).clamp(150.0, 500.0),
         _ => 250.0,
     }
 }
@@ -250,6 +250,27 @@ pub struct Metrics {
     pub icon_font: f32,
 }
 impl Metrics {
+    pub fn level(&self) -> i32 {
+        self.zoom.round().clamp(0., 5.) as i32
+    }
+    pub fn item_font_xl(&self) -> f32 {
+        14. + self.zoom
+    }
+    pub fn address_font(&self) -> f32 {
+        11. + self.zoom
+    }
+    pub fn address_icon_font(&self) -> f32 {
+        13. + self.zoom
+    }
+    pub fn miller_column_width(&self) -> f32 {
+        220. + 6. * self.zoom
+    }
+    pub fn sidebar_default_width(&self) -> f32 {
+        200. + 6. * self.level() as f32
+    }
+    pub fn chrome_font(&self, baseline: f32) -> f32 {
+        (baseline + self.level() as f32).max(7.)
+    }
     pub fn new(spacing: f32, zoom: f32) -> Self {
         let icon_font = 20.0 + zoom;
         Self {
@@ -264,8 +285,8 @@ impl Metrics {
     }
     pub fn from_settings(settings: &Settings) -> Self {
         Self::new(
-            density_spacing(settings.string_value(KEY_DENSITY)),
-            zoom_level(settings.number_value(KEY_ZOOM)),
+            density_spacing(settings.get_string(KEY_DENSITY).as_deref()),
+            zoom_level(settings.get_f64(KEY_ZOOM)),
         )
     }
     /// The named density this spacing equals, if any (for menu check marks).

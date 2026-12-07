@@ -53,6 +53,26 @@ impl Settings {
 }
 
 impl SettingsStore {
+    pub fn remove(&self, key: &str) -> io::Result<Option<ChangeRecord>> {
+        let spec = schema::find(key)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown global setting"))?;
+        if self
+            .changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closed
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "settings store closed",
+            ));
+        }
+        Ok(self
+            .edit_globals(|shared| {
+                shared.remove(spec.key);
+            })
+            .1)
+    }
     pub fn on_change(&self, listener: impl Fn(ChangeRecord) + Send + Sync + 'static) {
         self.changes
             .lock()
@@ -87,6 +107,9 @@ impl SettingsStore {
                 || shared.json(spec.key).is_some_and(|v| *v != next)
             {
                 shared.set_json(spec.key, next);
+                if spec.key == "iconFontScale" {
+                    shared.remove("CustomSidebarWidth");
+                }
             }
         });
         Ok(change)
@@ -99,6 +122,9 @@ impl SettingsStore {
             let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let before = shared.clone();
             let result = edit(&mut shared);
+            if before.get("iconFontScale") != shared.get("iconFontScale") {
+                shared.remove("CustomSidebarWidth");
+            }
             for spec in schema::SETTINGS {
                 if before.values.get(spec.key) != shared.values.get(spec.key) {
                     if let Some(value) = shared.values.get(spec.key).cloned() {

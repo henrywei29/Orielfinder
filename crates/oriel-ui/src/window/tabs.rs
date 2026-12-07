@@ -838,6 +838,7 @@ impl App {
                     {
                         error(&self.diag, &e.to_string());
                     }
+                } else if self.test_appearance_asset(&step) {
                 } else if let Some(step) = step.strip_prefix("settings:") {
                     self.test_settings(step);
                 } else if let Some(step) = step.strip_prefix("sys:") {
@@ -918,6 +919,8 @@ impl App {
                     self.test_office_host_state();
                 } else if let Some(step) = step.strip_prefix("ql:") {
                     self.test_quick_look_step(step);
+                } else if let Some(raw) = step.strip_prefix("accent:") {
+                    self.test_accent(raw);
                 } else if let Some(theme) = step.strip_prefix("theme:") {
                     self.test_theme(theme);
                 } else {

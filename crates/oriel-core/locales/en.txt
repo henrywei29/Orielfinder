@@ -745,3 +745,5 @@ Connection_FingerprintInvalid	Invalid server SHA-256 fingerprint
 Connection_DetailsInvalid	Invalid connection details
 Connection_ShareInvalid	Invalid share path
 Connection_ProtocolInvalid	Invalid connection protocol
+
+Text_SystemIcons	System Icons

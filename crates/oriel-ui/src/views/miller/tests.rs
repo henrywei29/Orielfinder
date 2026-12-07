@@ -387,3 +387,14 @@ fn bottom_band_leaves_long_columns_alone_when_nothing_overflows() {
         "no overflow: the column keeps its scroll"
     );
 }
+#[test]
+fn scale_updates_default_and_equalized_columns_but_preserves_dragged_widths() {
+    let (mut miller, model) = two_columns(12, 96, 800.);
+    miller.equalize(&model);
+    miller.set_width(0, 333., false, true);
+    miller.layout(&model, [0., 0., 800., 400.], 96, Metrics::new(2., 2.5));
+    assert_eq!(miller.columns[0].width, 333.);
+    assert_eq!(miller.columns[1].width, 235.);
+    miller.equalize(&model);
+    assert!(miller.columns.iter().all(|c| c.width == 235.));
+}

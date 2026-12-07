@@ -86,6 +86,9 @@ pub struct StatusBar {
     right: Vec<TextLayout>,
 }
 impl StatusBar {
+    pub(crate) fn invalidate_text(&mut self) {
+        self.shown = None;
+    }
     pub fn layout(&mut self, rect: [f32; 4], dpi: u32) {
         if self.dpi != dpi || self.rect != rect {
             self.shown = None;
@@ -106,7 +109,14 @@ impl StatusBar {
         let width = ((self.rect[2] - self.rect[0]) / scale).max(1.0);
         let make = |text: &str| {
             let units: Vec<u16> = text.encode_utf16().collect();
-            engine.layout(&units, width, height, TextStyle::Status, false)
+            engine.layout_sized(
+                &units,
+                width,
+                height,
+                TextStyle::Status,
+                false,
+                Some(crate::window::appearance_assets::chrome_font(11.)),
+            )
         };
         self.left = segments
             .left
