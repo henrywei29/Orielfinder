@@ -2,6 +2,7 @@
 
 pub mod command;
 pub mod command_bar;
+pub mod controls;
 pub mod demo;
 pub mod details;
 pub mod geometry;

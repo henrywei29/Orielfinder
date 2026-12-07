@@ -69,6 +69,7 @@ struct Hub {
     reg: Mutex<Registry<Delivery>>,
     empty: Condvar,
     inboxes: Mutex<HashMap<WindowNo, VecDeque<Delivery>>>,
+    settings_window: Mutex<super::settings_window::Inbox>,
     bindings: Mutex<Option<Arc<crate::command::Bindings>>>,
     bindings_save: Mutex<()>,
     recording_shortcut: std::sync::atomic::AtomicBool,
@@ -121,6 +122,7 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             reg: Mutex::new(Registry::default()),
             empty: Condvar::new(),
             inboxes: Mutex::new(HashMap::new()),
+            settings_window: Mutex::new(super::settings_window::Inbox::default()),
             bindings: Mutex::new(None),
             bindings_save: Mutex::new(()),
             recording_shortcut: false.into(),
@@ -571,6 +573,9 @@ pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> b
         drop(reg);
         super::settings::registered(no, hwnd);
         super::appearance::registered(hwnd);
+        if kind == Kind::Tool(ToolKind::Settings) {
+            let _ = platform::post(hwnd, super::settings_window::WM_SETTINGS_WINDOW);
+        }
     }
     true
 }
@@ -663,6 +668,7 @@ pub(crate) fn closed(no: WindowNo) {
             super::tags::stop();
         }
         report_session_owner_transfer(no, successor);
+        refresh_settings_owner();
         close_tools(close);
     }
 }
@@ -673,11 +679,23 @@ fn is_main(reg: &Registry<Delivery>, no: WindowNo) -> bool {
 
 fn close_tools(hwnds: Vec<isize>) {
     for hwnd in hwnds {
-        post_close(HWND(hwnd as *mut _));
+        if tool_entry(ToolKind::Settings).is_some_and(|e| e.hwnd == hwnd) {
+            settings_message(super::settings_window::Message::Close);
+        } else {
+            post_close(HWND(hwnd as *mut _));
+        }
     }
 }
 
 pub(crate) fn open_tool(kind: ToolKind, opener: HWND) {
+    open_tool_at(kind, opener, None);
+}
+
+pub(crate) fn open_settings(opener: HWND, section: Option<crate::controls::Page>) {
+    open_tool_at(ToolKind::Settings, opener, section);
+}
+
+fn open_tool_at(kind: ToolKind, opener: HWND, section: Option<crate::controls::Page>) {
     let started = Instant::now();
     let Some(h) = HUB.get() else {
         return;
@@ -687,18 +705,41 @@ pub(crate) fn open_tool(kind: ToolKind, opener: HWND) {
         if reg.exiting || reg.main_count() == 0 {
             return;
         }
-        match registry::open_tool(&reg, kind) {
-            OpenTool::Starting => return,
-            OpenTool::Activate(hwnd) => {
-                drop(reg);
-                let _ = platform::post(HWND(hwnd as *mut _), tool::WM_TOOL_ACTIVATE);
-                return;
-            }
+        let action = registry::open_tool(&reg, kind);
+        let no = match action {
             OpenTool::Spawn => {
                 let no = reg.reserve();
                 reg.register(no, 0, 0, false, Kind::Tool(kind));
                 no
             }
+            _ => reg.tool(kind).expect("reserved tool").no,
+        };
+        if kind == ToolKind::Settings {
+            let mut state = lock(&h.settings_window);
+            state.owner = reg
+                .targets()
+                .into_iter()
+                .find(|e| e.hwnd == opener.0 as isize)
+                .map(|e| e.no);
+            state
+                .messages
+                .entry(no)
+                .or_default()
+                .push_back(super::settings_window::Message::Open { section, started });
+        }
+        match action {
+            OpenTool::Starting => return,
+            OpenTool::Activate(hwnd) => {
+                drop(reg);
+                let message = if kind == ToolKind::Settings {
+                    super::settings_window::WM_SETTINGS_WINDOW
+                } else {
+                    tool::WM_TOOL_ACTIVATE
+                };
+                let _ = platform::post(HWND(hwnd as *mut _), message);
+                return;
+            }
+            OpenTool::Spawn => no,
         }
     };
     let spec = tool::ToolSpec::new(kind, opener, started);
@@ -715,7 +756,47 @@ pub(crate) fn open_tool(kind: ToolKind, opener: HWND) {
     }
 }
 
-fn tool_entry(kind: ToolKind) -> Option<registry::Entry> {
+pub(super) fn settings_message(message: super::settings_window::Message) {
+    let Some(h) = HUB.get() else {
+        return;
+    };
+    let reg = lock(&h.reg);
+    if let Some(entry) = reg.tool(ToolKind::Settings) {
+        lock(&h.settings_window)
+            .messages
+            .entry(entry.no)
+            .or_default()
+            .push_back(message);
+        if entry.hwnd != 0 {
+            let _ = platform::post(
+                HWND(entry.hwnd as _),
+                super::settings_window::WM_SETTINGS_WINDOW,
+            );
+        }
+    }
+}
+pub(super) fn take_settings_messages(no: WindowNo) -> VecDeque<super::settings_window::Message> {
+    HUB.get()
+        .and_then(|h| lock(&h.settings_window).messages.remove(&no))
+        .unwrap_or_default()
+}
+pub(super) fn settings_owner() -> Option<(WindowNo, isize)> {
+    let h = HUB.get()?;
+    let reg = lock(&h.reg);
+    let mut state = lock(&h.settings_window);
+    let entry = state
+        .owner
+        .and_then(|no| reg.targets().into_iter().find(|e| e.no == no))
+        .or_else(|| reg.targets().into_iter().next());
+    state.owner = entry.as_ref().map(|e| e.no);
+    entry.map(|e| (e.no, e.hwnd))
+}
+fn refresh_settings_owner() {
+    settings_owner();
+    settings_message(super::settings_window::Message::OwnerChanged);
+}
+
+pub(super) fn tool_entry(kind: ToolKind) -> Option<registry::Entry> {
     HUB.get().and_then(|h| lock(&h.reg).tool(kind))
 }
 
@@ -956,8 +1037,10 @@ pub(crate) fn unregister(no: WindowNo) {
             (empty, close, successor)
         };
         report_session_owner_transfer(no, successor);
+        refresh_settings_owner();
         close_tools(close);
         lock(&h.inboxes).remove(&no);
+        lock(&h.settings_window).messages.remove(&no);
         super::settings::forget(no);
         super::appearance::forget(no);
         if empty {

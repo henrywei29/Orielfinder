@@ -97,6 +97,7 @@ pub enum Command {
     Properties,
     /// View menu "Action Log" (04 §操作日志视图); no default shortcut.
     OpenActionLog,
+    OpenSettings(Option<crate::controls::Page>),
     OpenHome,
     OpenRecycleBin,
     SubmitPath,

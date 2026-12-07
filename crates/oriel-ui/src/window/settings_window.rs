@@ -1,0 +1,1849 @@
+//! M9.6: WM_APP + 90 (`WM_SETTINGS_WINDOW`), owned hub inbox only; no raw payloads.
+//! One nonmodal tool UI thread, no browsing App, panes, loaders or browser services.
+//! The last main window closes this tool through the hub; shutdown never joins or
+//! waits for workers. Closing this tool leaves main windows running. M9.8 recording
+//! cleanup hooks into `closed()`; the process recording flag is reset there today.
+//! Exit contract: closing the last main window also closes Settings, with process
+//! exit code 0 within 200 ms; no tool join/wait is added to that exit path.
+//! Timer 46 = smooth scroll (only while moving); shared tooltip timer 35. Native
+//! EDIT ids start at 300 (reserved through 349). Timer 47 remains free.
+use super::*;
+use crate::controls::{
+    self, Binding, Control, ControlText, Key, Kind, NavRow, Navigation, Page, Scroll, Visual,
+    NAV_ROWS,
+};
+#[cfg(not(feature = "release"))]
+use oriel_core::json::Value;
+use oriel_core::{catalogue::Key as TextKey, settings::SettingsStore};
+use oriel_render::{TextLayout, TextStyle};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::Instant,
+};
+#[cfg(not(feature = "release"))]
+mod gallery;
+mod native_edit;
+
+pub(super) const WM_SETTINGS_WINDOW: u32 = WM_APP + 90;
+const TIMER_SCROLL: usize = 46;
+const TIMER_TOOLTIP: usize = 35;
+const TOOLTIP_MS: u32 = 600;
+thread_local! {
+    pub(super) static THREAD: Cell<bool> = const { Cell::new(false) };
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    static CAPTION_HEIGHT: Cell<f32> = const { Cell::new(46.) };
+}
+pub(super) enum Message {
+    Open {
+        section: Option<Page>,
+        started: Instant,
+    },
+    OwnerChanged,
+    Close,
+    #[cfg(not(feature = "release"))]
+    Hook(String),
+    EditCommit {
+        page: Page,
+        index: usize,
+        text: String,
+    },
+    EditCancel(Page, usize),
+    EditTab(Page, bool),
+    EditFocus(Page, usize, bool),
+}
+#[derive(Default)]
+pub(super) struct Inbox {
+    pub owner: Option<registry::WindowNo>,
+    pub messages: HashMap<registry::WindowNo, VecDeque<Message>>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    Nav,
+    Control(usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Nav(Page),
+    Control(usize),
+    Popup(usize),
+    PopupDismiss,
+    Scrollbar,
+}
+struct PageState {
+    controls: Vec<Control>,
+    text: Vec<ControlText>,
+    scroll: Scroll,
+}
+struct NavText {
+    label: TextLayout,
+    icon: Option<TextLayout>,
+}
+struct Text {
+    title: TextLayout,
+    gear: TextLayout,
+    rows: Vec<NavText>,
+    page: TextLayout,
+    #[cfg(not(feature = "release"))]
+    placeholder: TextLayout,
+}
+pub(super) struct State {
+    hwnd: HWND,
+    no: registry::WindowNo,
+    g: Gfx,
+    engine: TextEngine,
+    diag: SharedDiagnostics,
+    store: SettingsStore,
+    settings: Settings,
+    navigation: Navigation,
+    pages: [Option<PageState>; Page::COUNT],
+    binding: Binding,
+    text: Option<Text>,
+    focus: Focus,
+    keyboard: bool,
+    hover: Option<Target>,
+    pressed: Option<Target>,
+    dragging: bool,
+    scrollbar_drag: Option<(f32, f32)>,
+    last_pointer: Option<[f32; 2]>,
+    scroll_timer_running: bool,
+    pub(super) hover_caption: Option<Hit>,
+    pub(super) pressed_caption: Option<Hit>,
+    active: bool,
+    pub(super) dirty: bool,
+    closing: bool,
+    painted: bool,
+    title: &'static str,
+    width: f32,
+    height: f32,
+    level: f32,
+    font_generation: u64,
+    applied_generation: u64,
+    palette: Arc<crate::theme::PaletteSnapshot>,
+    icons: appearance_assets::ProductIcons,
+    pending_open: Vec<Instant>,
+    pending_page: Option<(Page, Instant, bool)>,
+    slot: Arc<AtomicIsize>,
+    gpu: Option<GpuReceiver>,
+    tooltip: Option<TextLayout>,
+    tooltip_pending: Option<usize>,
+    editors: Vec<native_edit::Editor>,
+    edit_sync: bool,
+}
+pub(super) fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    STATE.with(|cell| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut state| state.as_mut().map(f))
+    })
+}
+pub(super) fn frame_geometry(width: i32, height: i32, dpi: u32) -> CaptionGeometry {
+    let mut g = caption_geometry(width, height, dpi, 0);
+    let bottom = (CAPTION_HEIGHT.get() * dpi as f32 / 96.).round() as i32;
+    g.caption.bottom = bottom.min(height);
+    for button in &mut g.buttons {
+        button.bottom = g.caption.bottom;
+    }
+    g
+}
+pub(super) fn run(
+    no: registry::WindowNo,
+    spec: tool::ToolSpec,
+    shared: hub::Shared,
+    diag: SharedDiagnostics,
+) -> Result<()> {
+    THREAD.set(true);
+    let settings = shared.store.snapshot();
+    language::initialize(&settings);
+    let palette = appearance::current().unwrap_or_else(|| appearance::initialize(&settings, &diag));
+    crate::theme::apply(palette.palette, palette.generation);
+    startup::register_class()?;
+    let rect = spec.placement(&settings).map(|p| p.0).unwrap_or(RECT {
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 760,
+    });
+    let title = language::strings().t(TextKey::Settings_Title);
+    let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: class/title buffers live through synchronous creation; this thread
+    // owns the HWND and its renderer for the entire loop and explicit shutdown.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_APPWINDOW,
+            PCWSTR(class.as_ptr()),
+            &HSTRING::from(title),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            None,
+            None,
+            GetModuleHandleW(None)?,
+            None,
+        )?
+    };
+    let result = (|| -> Result<()> {
+        // SAFETY: creation finished, no state borrow across frame recalculation.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )?;
+        }
+        // SAFETY: live, UI-owned window; software resources stay on this thread.
+        let g = unsafe { Gfx::new_quick_look(hwnd, GetDpiForWindow(hwnd).max(96))? };
+        let mut engine = TextEngine::new()?;
+        let assets = appearance_assets::prepare_tool(&settings, &mut engine, 0)?;
+        let mut state = State {
+            hwnd,
+            no,
+            g,
+            engine,
+            diag: diag.clone(),
+            store: shared.store,
+            settings,
+            navigation: Navigation::default(),
+            pages: std::array::from_fn(|_| None),
+            binding: Binding::default(),
+            text: None,
+            focus: Focus::Nav,
+            keyboard: false,
+            hover: None,
+            pressed: None,
+            dragging: false,
+            scrollbar_drag: None,
+            last_pointer: None,
+            scroll_timer_running: false,
+            hover_caption: None,
+            pressed_caption: None,
+            active: true,
+            dirty: true,
+            closing: false,
+            painted: false,
+            title,
+            width: 0.,
+            height: 0.,
+            level: 0.,
+            font_generation: assets.font_generation,
+            applied_generation: 0,
+            palette,
+            icons: Default::default(),
+            pending_open: Vec::new(),
+            pending_page: None,
+            slot: Arc::new(AtomicIsize::new(hwnd.0 as isize)),
+            gpu: None,
+            tooltip: None,
+            tooltip_pending: None,
+            editors: Vec::new(),
+            edit_sync: true,
+        };
+        state.icons.apply(hwnd, assets.product);
+        state.resize();
+        STATE.with(|cell| *cell.borrow_mut() = Some(state));
+        if !hub::register(
+            no,
+            hwnd,
+            false,
+            registry::Kind::Tool(registry::ToolKind::Settings),
+        ) {
+            return Ok(());
+        }
+        appearance::apply_window_dwm(hwnd, &crate::theme::palette());
+        #[cfg(not(feature = "release"))]
+        record(
+            &diag,
+            "settings_window_created",
+            &[("hwnd", &(hwnd.0 as isize).to_string())],
+        );
+        drain(hwnd);
+        with(|s| {
+            if s.pages[s.navigation.page as usize].is_none() {
+                s.visit(Page::General);
+            }
+        });
+        // SAFETY: own window, no state borrow; show without taking test input focus.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        with(|s| s.paint());
+        bring_to_front(hwnd);
+        with(|s| {
+            // SAFETY: read monitor only, renderer publishes payload-free GPU wakes.
+            let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+            s.gpu = spawn_gpu_init(monitor.0 as isize, s.slot.clone()).ok();
+        });
+        let mut msg = MSG::default();
+        loop {
+            // SAFETY: thread-owned queue and live stack MSG; blocks when idle.
+            let got = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
+            if got == 0 {
+                break;
+            }
+            if got < 0 {
+                return Err(Error::from_win32());
+            }
+            // SAFETY: message came from this thread's GetMessageW.
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            native_edit::sync();
+            with(|s| {
+                if s.dirty {
+                    s.paint();
+                }
+            });
+        }
+        Ok(())
+    })();
+    // SAFETY: destroy the owned HWND before taking COM/native state out of TLS.
+    unsafe {
+        if IsWindow(hwnd).as_bool() {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+    let state = STATE.with(|cell| cell.borrow_mut().take());
+    if let Some(mut s) = state {
+        s.slot.store(0, Ordering::Release);
+        s.icons.detach(hwnd);
+        drop(s.editors);
+        drop(s.engine);
+        s.g.shutdown_quick_look(s.gpu.take());
+    }
+    closed();
+    hub::closed(no);
+    result
+}
+fn closed() {
+    hub::set_recording_shortcut(false);
+} // M9.8: reset recorder state here.
+
+const SIDEBAR: [(&str, &str, TextKey, TextKey); 7] = [
+    (
+        "sidebar.showHome",
+        "SidebarShowHome",
+        TextKey::Settings_SidebarHome,
+        TextKey::Settings_SidebarHomeDescription,
+    ),
+    (
+        "sidebar.showFavorites",
+        "SidebarShowFavorites",
+        TextKey::Settings_SidebarFavorites,
+        TextKey::Settings_SidebarFavoritesDescription,
+    ),
+    (
+        "sidebar.showLocalDrives",
+        "SidebarShowLocalDrives",
+        TextKey::Settings_SidebarDrives,
+        TextKey::Settings_SidebarDrivesDescription,
+    ),
+    (
+        "sidebar.showCloud",
+        "SidebarShowCloud",
+        TextKey::Settings_SidebarCloud,
+        TextKey::Settings_SidebarCloudDescription,
+    ),
+    (
+        "sidebar.showNetwork",
+        "SidebarShowNetwork",
+        TextKey::Settings_SidebarNetwork,
+        TextKey::Settings_SidebarNetworkDescription,
+    ),
+    (
+        "sidebar.showRecycleBin",
+        "SidebarShowRecycleBin",
+        TextKey::Settings_SidebarRecycleBin,
+        TextKey::Settings_SidebarRecycleBinDescription,
+    ),
+    (
+        "sidebar.showFavoritesTree",
+        "ShowFavoritesTree",
+        TextKey::Settings_SidebarFavoritesTree,
+        TextKey::Settings_SidebarFavoritesTreeDescription,
+    ),
+];
+impl State {
+    pub(super) fn number(&self) -> registry::WindowNo {
+        self.no
+    }
+    fn page(&self) -> &PageState {
+        self.pages[self.navigation.page as usize]
+            .as_ref()
+            .expect("visited page")
+    }
+    fn page_mut(&mut self) -> &mut PageState {
+        self.pages[self.navigation.page as usize]
+            .as_mut()
+            .expect("visited page")
+    }
+    fn visit(&mut self, page: Page) {
+        let started = Instant::now();
+        let first = self.navigation.visit(page);
+        if first {
+            let strings = language::strings();
+            let mut controls = match page {
+                Page::Sidebar => SIDEBAR
+                    .iter()
+                    .map(|&(id, key, name, description)| {
+                        Control::toggle(id, strings.t(name), strings.t(description), key, false)
+                    })
+                    .collect(),
+                #[cfg(not(feature = "release"))]
+                Page::Gallery => gallery::build(),
+                _ => Vec::new(),
+            };
+            self.binding.load(&mut controls, &self.settings);
+            self.pages[page as usize] = Some(PageState {
+                controls,
+                text: Vec::new(),
+                scroll: Scroll::default(),
+            });
+        }
+        self.focus = Focus::Nav;
+        #[cfg(not(feature = "release"))]
+        if page == Page::Gallery {
+            self.focus = Focus::Control(0);
+        }
+        self.edit_sync = true;
+        self.text = None;
+        self.hover = None;
+        self.pressed = None;
+        self.request_tooltip(None);
+        self.pending_page = Some((page, started, first));
+        self.layout_scroll();
+        self.dirty = true;
+    }
+    fn refresh(&mut self) -> Result<()> {
+        self.settings = self.store.snapshot();
+        language::initialize(&self.settings);
+        let assets = appearance_assets::prepare_tool(
+            &self.settings,
+            &mut self.engine,
+            self.font_generation,
+        )?;
+        self.font_generation = assets.font_generation;
+        self.icons.apply(self.hwnd, assets.product);
+        let strings = language::strings();
+        self.title = strings.t(TextKey::Settings_Title);
+        for (i, page) in self.pages.iter_mut().enumerate() {
+            if let Some(page) = page {
+                #[cfg(not(feature = "release"))]
+                if i == Page::Gallery as usize {
+                    gallery::relocalize(&mut page.controls);
+                }
+                if i == Page::Sidebar as usize {
+                    for (c, &(_, _, name, description)) in
+                        page.controls.iter_mut().zip(SIDEBAR.iter())
+                    {
+                        c.name = strings.t(name).into();
+                        c.description = strings.t(description).into();
+                    }
+                }
+                self.binding.load(&mut page.controls, &self.settings);
+                page.text.clear();
+            }
+        }
+        self.text = None;
+        self.request_tooltip(None);
+        self.resize();
+        self.dirty = true;
+        Ok(())
+    }
+    fn resize(&mut self) {
+        self.request_tooltip(None);
+        self.last_pointer = None;
+        self.edit_sync = true;
+        let size = client_size(self.hwnd);
+        let scale = 96. / self.g.dpi();
+        self.width = size.0 as f32 * scale;
+        self.height = size.1 as f32 * scale;
+        self.level = oriel_core::view_mode::Metrics::from_settings(&self.settings).level() as f32;
+        CAPTION_HEIGHT.set(46. + self.level);
+        self.text = None;
+        for page in self.pages.iter_mut().flatten() {
+            page.text.clear();
+        }
+        if self.pages[self.navigation.page as usize].is_some() {
+            self.layout_scroll();
+        }
+    }
+    fn nav_width(&self) -> f32 {
+        200. + 6. * self.level
+    }
+    fn layout_scroll(&mut self) {
+        let view = (self.height - CAPTION_HEIGHT.get() - 80.).max(0.);
+        let content = controls::content_height(
+            &self.page().controls,
+            (self.width - self.nav_width() - 44.).max(1.),
+            self.level,
+            oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing,
+        );
+        self.page_mut().scroll.layout(content, view);
+        let height = self.height;
+        for control in &mut self.page_mut().controls {
+            if let Kind::Combo(combo) = &mut control.kind {
+                combo.layout(height);
+            }
+        }
+        self.sync_scroll_timer();
+    }
+    fn nav_rect(&self, page: Page) -> [f32; 4] {
+        let mut y = CAPTION_HEIGHT.get() + 12.;
+        for row in NAV_ROWS {
+            if let NavRow::Page(p) = row {
+                let rect = [8., y, self.nav_width() - 8., y + 32. + self.level];
+                if p == page {
+                    return rect;
+                }
+            }
+            y += row.height(self.level);
+        }
+        [0.; 4]
+    }
+    fn card_rect(&self, index: usize) -> [f32; 4] {
+        let r = controls::row_rect(
+            &self.page().controls,
+            index,
+            (self.width - self.nav_width() - 44.).max(1.),
+            self.level,
+            oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing,
+        );
+        let origin = CAPTION_HEIGHT.get() + 80. - self.page().scroll.offset;
+        [
+            self.nav_width() + 20.,
+            origin + r[1],
+            self.width - 24.,
+            origin + r[3],
+        ]
+    }
+    fn combo_anchor(&self, index: usize) -> [f32; 4] {
+        controls::edit_box_rect(self.card_rect(index))
+    }
+    fn request_tooltip(&mut self, index: Option<usize>) {
+        self.tooltip = None;
+        self.tooltip_pending = index.filter(|i| {
+            self.page().controls.get(*i).is_some_and(|c| {
+                c.enabled
+                    && !c.tooltip_text().is_empty()
+                    && !matches!(&c.kind, Kind::Combo(combo) if combo.open)
+            })
+        });
+        // SAFETY: window-owned one-shot timer with no reentrant callback. No timer
+        // remains active after it fires or when there is no tooltip to display.
+        unsafe {
+            let _ = KillTimer(self.hwnd, TIMER_TOOLTIP);
+            if self.tooltip_pending.is_some() {
+                SetTimer(self.hwnd, TIMER_TOOLTIP, TOOLTIP_MS, None);
+            }
+        }
+        self.dirty = true;
+    }
+    fn prepare_text(&mut self) -> Result<()> {
+        if self.text.is_none() {
+            let engine = &self.engine;
+            let strings = language::strings();
+            let level = self.level;
+            let layout = |s: &str, size, width, style| {
+                engine.layout_sized(
+                    &s.encode_utf16().collect::<Vec<_>>(),
+                    width,
+                    46. + level,
+                    style,
+                    false,
+                    Some(size),
+                )
+            };
+            let rows = NAV_ROWS
+                .iter()
+                .map(|row| {
+                    let (key, glyph) = match row {
+                        NavRow::Header(key) => (*key, None),
+                        NavRow::Page(page) => (page.title(), Some(page.glyph())),
+                        NavRow::Separator => (TextKey::Settings_Title, None),
+                    };
+                    Ok(NavText {
+                        label: layout(
+                            strings.t(key),
+                            if matches!(row, NavRow::Header(_)) {
+                                12. + level
+                            } else {
+                                13. + level
+                            },
+                            self.nav_width() - 54.,
+                            TextStyle::Name,
+                        )?,
+                        icon: glyph
+                            .map(|g| {
+                                engine.layout_sized(
+                                    &[g],
+                                    22. + level,
+                                    32. + level,
+                                    TextStyle::Icon,
+                                    false,
+                                    Some(16. + level),
+                                )
+                            })
+                            .transpose()?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.text = Some(Text {
+                title: layout(self.title, 13. + level, 240., TextStyle::Strong)?,
+                gear: engine.layout_sized(
+                    &[0xe713],
+                    24. + level,
+                    46. + level,
+                    TextStyle::Icon,
+                    false,
+                    Some(14. + level),
+                )?,
+                rows,
+                page: layout(
+                    strings.t(self.navigation.page.title()),
+                    22. + level,
+                    (self.width - self.nav_width() - 40.).max(1.),
+                    TextStyle::Strong,
+                )?,
+                #[cfg(not(feature = "release"))]
+                placeholder: layout(
+                    strings.t(TextKey::Settings_LaterStep),
+                    13. + level,
+                    500.,
+                    TextStyle::Name,
+                )?,
+            });
+        }
+        let index = self.navigation.page as usize;
+        let page = self.pages[index].as_ref().unwrap();
+        if page.text.len() != page.controls.len() {
+            let text = page
+                .controls
+                .iter()
+                .map(|c| {
+                    ControlText::new(
+                        &self.engine,
+                        c,
+                        (self.width - self.nav_width() - 44.).max(1.),
+                        self.level,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.pages[index].as_mut().unwrap().text = text;
+        }
+        Ok(())
+    }
+    pub(super) fn paint(&mut self) {
+        if self.closing || !self.dirty {
+            return;
+        }
+        if let Err(e) = self.prepare_text() {
+            error(&self.diag, &format!("settings text: {e}"));
+            return;
+        }
+        let p = self.palette.palette;
+        let geometry = geometry(self.hwnd);
+        // SAFETY: only a synchronous zoom-state query on this thread's HWND.
+        let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
+        let text = self.text.as_ref().unwrap();
+        let page = self.pages[self.navigation.page as usize].as_ref().unwrap();
+        let nav_width = self.nav_width();
+        let title_height = CAPTION_HEIGHT.get();
+        let width = self.width;
+        let height = self.height;
+        let level = self.level;
+        let hover_caption = self.hover_caption;
+        let pressed_caption = self.pressed_caption;
+        let active = self.active;
+        let dpi = self.g.dpi();
+        let selected = self.navigation.page;
+        let hover = self.hover;
+        let pressed = self.pressed;
+        let keyboard = self.keyboard;
+        let focus = self.focus;
+        let tooltip = &self.tooltip;
+        let tooltip_pending = self.tooltip_pending;
+        let header_text = p.settings_header_text();
+        let scrollbar = self.scrollbar();
+        let density = oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing;
+        let offset = page.scroll.offset;
+        let card_rect = |i: usize| {
+            let r = controls::row_rect(
+                &page.controls,
+                i,
+                (width - nav_width - 44.).max(1.),
+                level,
+                density,
+            );
+            let origin = title_height + 80. - offset;
+            [nav_width + 20., origin + r[1], width - 24., origin + r[3]]
+        };
+        let combo_anchor = |i| controls::edit_box_rect(card_rect(i));
+        let drawn = self.g.draw(
+            |frame| {
+                frame.fill([0., 0., width, height], p.bg_mica);
+                frame.fill([0., title_height, nav_width, height], p.chrome);
+                paint_caption(
+                    frame,
+                    &geometry,
+                    hover_caption,
+                    pressed_caption,
+                    zoomed,
+                    dpi,
+                    active,
+                );
+                frame.text_layout(&text.gear, [12., 0., 40., title_height], p.accent.rgb, 1.);
+                frame.text_layout(
+                    &text.title,
+                    [40., 0., width - 160., title_height],
+                    p.text_primary.rgb,
+                    1.,
+                );
+                frame.line([0., title_height], [width, title_height], p.border_subtle);
+                frame.line(
+                    [nav_width, title_height],
+                    [nav_width, height],
+                    p.border_subtle,
+                );
+                let mut y = title_height + 12.;
+                for (row, t) in NAV_ROWS.iter().zip(&text.rows) {
+                    match row {
+                        NavRow::Header(_) => {
+                            frame.text_layout(
+                                &t.label,
+                                controls::nav_text_rect(
+                                    [16., y, nav_width - 12., y + 28. + level],
+                                    t.label.bounds(),
+                                ),
+                                header_text,
+                                1.,
+                            );
+                        }
+                        NavRow::Separator => {
+                            frame.line([16., y + 10.], [nav_width - 16., y + 10.], p.border_subtle);
+                        }
+                        NavRow::Page(id) => {
+                            let r = [8., y, nav_width - 8., y + 32. + level];
+                            let (bg, fg) = controls::nav_colors(
+                                p,
+                                selected == *id,
+                                hover == Some(Target::Nav(*id)),
+                            );
+                            frame.rounded_fill(r, 8., bg);
+                            if let Some(icon) = &t.icon {
+                                frame.text_layout(
+                                    icon,
+                                    controls::nav_text_rect(
+                                        [18., y, 42. + level, y + 32. + level],
+                                        icon.bounds(),
+                                    ),
+                                    fg,
+                                    1.,
+                                );
+                            }
+                            frame.text_layout(
+                                &t.label,
+                                controls::nav_text_rect(
+                                    [50. + level, y, nav_width - 16., y + 32. + level],
+                                    t.label.bounds(),
+                                ),
+                                fg,
+                                1.,
+                            );
+                            if keyboard && focus == Focus::Nav && *id == selected {
+                                let focus = if p.is_high_contrast {
+                                    fg
+                                } else {
+                                    p.focus_visual
+                                };
+                                frame.rounded_outline(
+                                    [r[0] + 2., r[1] + 2., r[2] - 2., r[3] - 2.],
+                                    6.,
+                                    p.focus_stroke_width,
+                                    focus,
+                                );
+                            }
+                        }
+                    }
+                    y += row.height(level);
+                }
+                frame.text_layout(
+                    &text.page,
+                    [
+                        nav_width + 20.,
+                        title_height + 18.,
+                        width - 24.,
+                        title_height + 66.,
+                    ],
+                    p.text_primary.rgb,
+                    1.,
+                );
+                frame.clip([nav_width + 1., title_height + 76., width, height]);
+                #[cfg(not(feature = "release"))]
+                if page.controls.is_empty() {
+                    frame.text_layout(
+                        &text.placeholder,
+                        [nav_width + 20., title_height + 84., width - 24., height],
+                        p.text_secondary.rgb,
+                        1.,
+                    );
+                }
+                for (i, (control, t)) in page.controls.iter().zip(&page.text).enumerate() {
+                    let r = card_rect(i);
+                    if r[3] > title_height + 76. && r[1] < height {
+                        t.draw(
+                            frame,
+                            control,
+                            r,
+                            &p,
+                            Visual {
+                                hover: hover == Some(Target::Control(i)),
+                                pressed: pressed == Some(Target::Control(i)),
+                                focused: focus == Focus::Control(i)
+                                    && (keyboard || matches!(control.kind, Kind::TextBox(_))),
+                            },
+                        );
+                    }
+                }
+                frame.unclip();
+                if page.scroll.max > 0. {
+                    frame.rounded_fill(scrollbar, 2., p.scrollbar_thumb);
+                }
+                for (i, (control, t)) in page.controls.iter().zip(&page.text).enumerate() {
+                    if let Kind::Combo(combo) = &control.kind {
+                        t.popup(frame, combo, combo_anchor(i), [width, height], &p);
+                    }
+                }
+                if let (Some(t), Some(i)) = (&tooltip, tooltip_pending) {
+                    tooltip::draw(frame, t, card_rect(i), [width, height], true);
+                }
+            },
+            false,
+        );
+        if let Err(e) = drawn {
+            error(
+                &self.diag,
+                &format!("settings draw {}: {}", e.source, e.error),
+            );
+            // SAFETY: recovery stays on the owning UI thread.
+            let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+            if let Err(e) = self.g.recover(monitor) {
+                error(&self.diag, &format!("settings recovery: {e}"));
+            }
+            invalidate(self.hwnd);
+            return;
+        }
+        let cold = !self.painted;
+        #[cfg(feature = "release")]
+        let _ = cold;
+        for started in self.pending_open.drain(..) {
+            #[cfg(feature = "release")]
+            let _ = started;
+            #[cfg(not(feature = "release"))]
+            record(
+                &self.diag,
+                "settings_window_open",
+                &[
+                    ("cold", if cold { "1" } else { "0" }),
+                    (
+                        "ms",
+                        &format!("{:.3}", started.elapsed().as_secs_f64() * 1000.),
+                    ),
+                ],
+            );
+        }
+        if let Some((page, start, first)) = self.pending_page.take() {
+            #[cfg(feature = "release")]
+            let _ = (page, start, first);
+            #[cfg(not(feature = "release"))]
+            record(
+                &self.diag,
+                "settings_page",
+                &[
+                    ("page", page.id()),
+                    ("first", if first { "1" } else { "0" }),
+                    (
+                        "ms",
+                        &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+                    ),
+                ],
+            );
+        }
+        self.painted = true;
+        self.dirty = false;
+        appearance::acknowledge(self.no, self.palette.generation);
+    }
+    fn scrollbar(&self) -> [f32; 4] {
+        let scroll = &self.page().scroll;
+        let top = CAPTION_HEIGHT.get() + 80.;
+        let view = (self.height - top).max(1.);
+        let h = (view * view / (view + scroll.max)).max(24.).min(view);
+        let y = top + (view - h) * scroll.offset / scroll.max.max(1.);
+        [self.width - 9., y, self.width - 5., y + h]
+    }
+    fn changed(&mut self, i: usize, start: Instant) {
+        self.changed_page(self.navigation.page, i, start);
+    }
+    fn changed_page(&mut self, page: Page, i: usize, start: Instant) {
+        self.edit_sync = true;
+        #[cfg(feature = "release")]
+        let _ = start;
+        let c = &self.pages[page as usize]
+            .as_ref()
+            .expect("built page")
+            .controls[i];
+        if let Some((key, value)) = self.binding.change(c) {
+            if let Err(e) = self.store.set(key, value) {
+                error(&self.diag, &format!("settings control: {e}"));
+            }
+            #[cfg(not(feature = "release"))]
+            record(
+                &self.diag,
+                "settings_control_changed",
+                &[
+                    ("id", c.id),
+                    ("key", key),
+                    (
+                        "ms",
+                        &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+                    ),
+                ],
+            );
+        }
+        #[cfg(not(feature = "release"))]
+        if page == Page::Gallery && c.enabled && !self.binding.loading {
+            record(
+                &self.diag,
+                "settings_control_changed",
+                &[
+                    ("id", c.id),
+                    ("key", ""),
+                    (
+                        "ms",
+                        &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+                    ),
+                ],
+            );
+            if matches!(c.kind, Kind::Hyperlink | Kind::Button(_)) {
+                record(
+                    &self.diag,
+                    "settings_gallery_action",
+                    &[("id", c.id), ("role", &format!("{:?}", c.data().role))],
+                );
+            }
+        }
+        self.pages[page as usize]
+            .as_mut()
+            .expect("built page")
+            .text
+            .clear();
+        self.dirty = true;
+    }
+    #[cfg(not(feature = "release"))]
+    fn activate(&mut self, id: &str) {
+        if let Some(page) = id.strip_prefix("nav.").and_then(Page::parse) {
+            if Page::ALL.contains(&page) {
+                self.visit(page);
+            }
+            return;
+        }
+        let Some(i) = self
+            .page()
+            .controls
+            .iter()
+            .position(|c| c.id == id && c.enabled)
+        else {
+            return;
+        };
+        self.focus = Focus::Control(i);
+        self.reveal_control(i);
+        self.edit_sync = true;
+        let start = Instant::now();
+        if self.page_mut().controls[i].key(Key::Space, now_ms()) {
+            self.changed(i, start);
+        }
+        self.sync_scroll_timer();
+        self.dirty = true;
+    }
+    fn key(&mut self, key: Key) {
+        self.edit_sync = true;
+        self.keyboard = true;
+        self.request_tooltip(None);
+        self.dirty = true;
+        if let Key::Tab(reverse) = key {
+            self.focus = match self.focus {
+                Focus::Nav => {
+                    let next = controls::next_focus(&self.page().controls, None, reverse);
+                    next.map_or(Focus::Nav, Focus::Control)
+                }
+                Focus::Control(i) => {
+                    let next = controls::next_focus(&self.page().controls, Some(i), reverse);
+                    if next.is_none_or(|n| if reverse { n >= i } else { n <= i }) {
+                        Focus::Nav
+                    } else {
+                        Focus::Control(next.unwrap())
+                    }
+                }
+            };
+            for c in &mut self.page_mut().controls {
+                if let Kind::Combo(c) = &mut c.kind {
+                    c.open = false;
+                }
+            }
+        } else {
+            match self.focus {
+                Focus::Nav if matches!(key, Key::Down | Key::Up) => {
+                    let page = self
+                        .navigation
+                        .move_by(if key == Key::Down { 1 } else { -1 });
+                    self.visit(page);
+                }
+                Focus::Control(i) => {
+                    let consume = match &self.page().controls[i].kind {
+                        Kind::Combo(c) => {
+                            c.open
+                                || matches!(key, Key::Enter | Key::Space | Key::F4 | Key::AltDown)
+                        }
+                        Kind::Slider(_) | Kind::Radio(_) => true,
+                        Kind::TextBox(_) => matches!(key, Key::Enter | Key::Esc | Key::Char(_)),
+                        _ => matches!(key, Key::Space | Key::Enter | Key::Esc),
+                    };
+                    if consume {
+                        let start = Instant::now();
+                        if self.page_mut().controls[i].key(key, now_ms()) {
+                            self.changed(i, start);
+                        }
+                    } else {
+                        self.page_mut().scroll.key(key);
+                    }
+                }
+                _ => {
+                    self.page_mut().scroll.key(key);
+                }
+            }
+        }
+        if let Focus::Control(i) = self.focus {
+            self.reveal_control(i);
+            self.request_tooltip(Some(i));
+        }
+        self.sync_scroll_timer();
+    }
+    fn reveal_control(&mut self, i: usize) {
+        let r = self.card_rect(i);
+        let origin = CAPTION_HEIGHT.get() + 80. - self.page().scroll.offset;
+        self.page_mut().scroll.reveal(r[1] - origin, r[3] - origin);
+    }
+    fn open_combo(&self) -> Option<usize> {
+        self.page()
+            .controls
+            .iter()
+            .position(|c| matches!(&c.kind, Kind::Combo(combo) if combo.open))
+    }
+    fn hover_popup(&mut self) {
+        let (Some(point), Some(i)) = (self.last_pointer, self.open_combo()) else {
+            return;
+        };
+        let Kind::Combo(combo) = &self.page().controls[i].kind else {
+            return;
+        };
+        let r = combo.popup(self.combo_anchor(i), [self.width, self.height]);
+        if point[0] < r[0] || point[0] >= r[2] || point[1] < r[1] || point[1] >= r[3] {
+            return;
+        }
+        if let Kind::Combo(combo) = &mut self.page_mut().controls[i].kind {
+            let changed = combo.hover(point[1] - r[1]);
+            let highlight = combo.highlight;
+            self.dirty |= changed;
+            self.hover = Some(Target::Popup(highlight));
+        }
+    }
+    fn wheel(&mut self, point: [f32; 2], delta: f32) {
+        self.last_pointer = Some(point);
+        self.request_tooltip(None);
+        let delta = delta / 120. * 96.;
+        let animate = self.settings.animations_enabled();
+        if let Some(i) = self.open_combo() {
+            if let Kind::Combo(combo) = &mut self.page_mut().controls[i].kind {
+                combo.scroll.wheel(delta, animate);
+            }
+            self.hover_popup();
+        } else {
+            self.page_mut().scroll.wheel(delta, animate);
+            self.edit_sync = true;
+        }
+        self.dirty = true;
+        self.sync_scroll_timer();
+    }
+    fn mouse_move(&mut self, point: [f32; 2]) {
+        self.last_pointer = Some(point);
+        if self.dragging {
+            if let Some(Target::Control(i)) = self.pressed {
+                let r = self.card_rect(i);
+                let start = Instant::now();
+                if let Kind::Slider(slider) = &mut self.page_mut().controls[i].kind {
+                    if slider.drag(point[0], r[2] - 220., 155.) {
+                        self.changed(i, start);
+                    }
+                }
+            }
+        }
+        if let Some((start, offset)) = self.scrollbar_drag {
+            self.edit_sync = true;
+            let view = (self.height - CAPTION_HEIGHT.get() - 80.).max(1.);
+            let thumb = self.scrollbar();
+            let scroll = &mut self.page_mut().scroll;
+            scroll.offset = (offset
+                + (point[1] - start) * scroll.max / (view - (thumb[3] - thumb[1])).max(1.))
+            .clamp(0., scroll.max);
+            scroll.target = scroll.offset;
+            self.dirty = true;
+        }
+        let hit = self.hit(point);
+        if hit != self.hover {
+            self.hover = hit;
+            self.request_tooltip(if let Some(Target::Control(i)) = hit {
+                Some(i)
+            } else {
+                None
+            });
+        }
+        self.hover_popup();
+        self.sync_scroll_timer();
+    }
+    fn tick_scroll(&mut self) {
+        if self.page().scroll.animating() {
+            self.page_mut().scroll.tick();
+            self.edit_sync = true;
+            self.dirty = true;
+        }
+        let mut popup_moved = false;
+        for control in &mut self.page_mut().controls {
+            if let Kind::Combo(combo) = &mut control.kind {
+                if combo.open && combo.scroll.animating() {
+                    combo.scroll.tick();
+                    popup_moved = true;
+                }
+            }
+        }
+        if popup_moved {
+            self.hover_popup();
+            self.dirty = true;
+        }
+        self.sync_scroll_timer();
+    }
+    fn sync_scroll_timer(&mut self) {
+        let moving = self.pages[self.navigation.page as usize].as_ref().is_some_and(|page| {
+            page.scroll.animating() || page.controls.iter().any(|c| matches!(&c.kind, Kind::Combo(combo) if combo.open && combo.scroll.animating()))
+        });
+        if moving == self.scroll_timer_running {
+            return;
+        }
+        // SAFETY: one window-owned timer, no callback. Repeated wheel input does
+        // not restart/starve its ticks, and idle/closed popups keep no timer alive.
+        unsafe {
+            if moving {
+                SetTimer(self.hwnd, TIMER_SCROLL, 16, None);
+            } else {
+                let _ = KillTimer(self.hwnd, TIMER_SCROLL);
+            }
+        }
+        self.scroll_timer_running = moving;
+    }
+    fn hit(&self, point: [f32; 2]) -> Option<Target> {
+        let inside = |r: [f32; 4]| {
+            point[0] >= r[0] && point[0] < r[2] && point[1] >= r[1] && point[1] < r[3]
+        };
+        for (i, c) in self.page().controls.iter().enumerate() {
+            if let Kind::Combo(combo) = &c.kind {
+                if combo.open {
+                    let r = combo.popup(self.combo_anchor(i), [self.width, self.height]);
+                    if inside(r) {
+                        return combo.hit_row(point[1] - r[1]).map(Target::Popup);
+                    }
+                    return Some(if inside(self.combo_anchor(i)) {
+                        Target::Control(i)
+                    } else {
+                        Target::PopupDismiss
+                    });
+                }
+            }
+        }
+        if self.page().scroll.max > 0.
+            && point[0] >= self.width - 14.
+            && point[1] > CAPTION_HEIGHT.get() + 80.
+        {
+            return Some(Target::Scrollbar);
+        }
+        for page in Page::ALL {
+            if inside(self.nav_rect(page)) {
+                return Some(Target::Nav(page));
+            }
+        }
+        if point[1] < CAPTION_HEIGHT.get() + 76. {
+            return None;
+        }
+        self.page()
+            .controls
+            .iter()
+            .enumerate()
+            .find(|(i, c)| c.enabled && c.focusable() && inside(self.card_rect(*i)))
+            .map(|(i, _)| Target::Control(i))
+    }
+}
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+fn drain(hwnd: HWND) {
+    let Some(no) = with(|s| s.no) else {
+        return;
+    };
+    for message in hub::take_settings_messages(no) {
+        match message {
+            Message::Open { section, started } => {
+                let painted = with(|s| {
+                    if let Err(e) = s.refresh() {
+                        error(&s.diag, &e.to_string());
+                    }
+                    let page = section.unwrap_or(s.navigation.page);
+                    if section.is_some() || s.pages[page as usize].is_none() {
+                        s.visit(page);
+                    }
+                    s.pending_open.push(started);
+                    s.dirty = true;
+                    s.painted
+                })
+                .unwrap_or(false);
+                if painted {
+                    bring_to_front(hwnd);
+                }
+            }
+            Message::OwnerChanged => {
+                with(|s| s.dirty = true);
+            }
+            Message::Close => post_close(hwnd),
+            Message::EditCommit { page, index, text } => {
+                with(|s| {
+                    let start = Instant::now();
+                    if let Some(c) = s.pages[page as usize]
+                        .as_mut()
+                        .and_then(|p| p.controls.get_mut(index))
+                    {
+                        if let Kind::TextBox(t) = &mut c.kind {
+                            t.text = text;
+                            if t.commit() {
+                                s.changed_page(page, index, start);
+                            }
+                        }
+                    }
+                });
+            }
+            Message::EditCancel(page, index) => {
+                with(|s| {
+                    if let Some(c) = s.pages[page as usize]
+                        .as_mut()
+                        .and_then(|p| p.controls.get_mut(index))
+                    {
+                        if let Kind::TextBox(t) = &mut c.kind {
+                            t.revert();
+                        }
+                    }
+                });
+            }
+            Message::EditTab(page, reverse) => {
+                with(|s| {
+                    if s.navigation.page == page {
+                        s.key(Key::Tab(reverse));
+                    }
+                });
+            }
+            Message::EditFocus(page, index, pointer) => {
+                with(|s| {
+                    if s.navigation.page == page && native_edit::focused(&s.editors, page, index) {
+                        s.focus = Focus::Control(index);
+                        if pointer {
+                            s.keyboard = false;
+                        }
+                        s.request_tooltip(None);
+                        s.dirty = true;
+                    }
+                });
+            }
+            #[cfg(not(feature = "release"))]
+            Message::Hook(op) => {
+                native_edit::read_drafts();
+                with(|s| s.hook(&op));
+                native_edit::sync();
+            }
+        }
+    }
+    sync_title(hwnd);
+}
+fn sync_title(hwnd: HWND) {
+    if let Some(title) = with(|s| s.title) {
+        // SAFETY: own window, borrowed title is static, no state borrow across reentry.
+        unsafe {
+            let _ = SetWindowTextW(hwnd, &HSTRING::from(title));
+        }
+    }
+}
+fn receive_settings(hwnd: HWND) {
+    let Some(no) = with(|s| s.no) else {
+        return;
+    };
+    for change in settings::take(no) {
+        let start = Instant::now();
+        with(|s| {
+            if change.generation > s.applied_generation {
+                s.store.apply_change(&mut s.settings, &change);
+                if change.keys.iter().any(|k| {
+                    matches!(
+                        k.as_str(),
+                        "Theme" | "UseCustomAccent" | "CustomAccentColor"
+                    )
+                }) {
+                    appearance::refresh(
+                        s.settings.string_value("Theme"),
+                        Some((
+                            s.settings.bool_value("UseCustomAccent").unwrap_or(false),
+                            s.settings
+                                .string_value("CustomAccentColor")
+                                .unwrap_or_default()
+                                .into(),
+                        )),
+                        false,
+                    );
+                }
+                if let Err(e) = s.refresh() {
+                    error(&s.diag, &e.to_string());
+                }
+                s.applied_generation = change.generation;
+            }
+        });
+        settings::acknowledge(no, change.generation, start.elapsed().as_secs_f64() * 1000.);
+    }
+    sync_title(hwnd);
+}
+pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) = frame::message(hwnd, msg, wp, lp) {
+        return result;
+    }
+    match msg {
+        WM_SETTINGS_WINDOW => drain(hwnd),
+        settings::WM_SETTINGS_CHANGED => receive_settings(hwnd),
+        appearance::WM_PALETTE_CHANGED => {
+            if let Some(p) = appearance::current() {
+                crate::theme::apply(p.palette, p.generation);
+                appearance::apply_window_dwm(hwnd, &p.palette);
+                with(|s| {
+                    s.palette = p;
+                    s.dirty = true;
+                });
+                appearance::refresh_edits(hwnd);
+            }
+        }
+        appearance_assets::WM_APPEARANCE_ASSET_READY => {
+            with(|s| {
+                if let Err(e) = s.refresh() {
+                    error(&s.diag, &e.to_string());
+                }
+            });
+            sync_title(hwnd);
+        }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
+            appearance::debounce(hwnd)
+        }
+        WM_TIMER if wp.0 == appearance::TIMER_THEME_DEBOUNCE => appearance::tick(hwnd),
+        WM_TIMER if wp.0 == TIMER_SCROLL => {
+            with(State::tick_scroll);
+        }
+        WM_TIMER if wp.0 == TIMER_TOOLTIP => {
+            // SAFETY: one-shot tooltip timer belongs to this window.
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_TOOLTIP);
+            }
+            with(|s| {
+                if let Some(c) = s.tooltip_pending.and_then(|i| s.page().controls.get(i)) {
+                    s.tooltip = s
+                        .engine
+                        .layout_wrapped(
+                            &c.tooltip_text().encode_utf16().collect::<Vec<_>>(),
+                            400_f32.min((s.width - 32.).max(1.)),
+                            (12. + s.level) * 1.2 * 4.,
+                            12. + s.level,
+                            4,
+                            false,
+                        )
+                        .ok();
+                    s.dirty = true;
+                }
+            });
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            // SAFETY: paired validation; renderer owns its own draw target.
+            unsafe {
+                let _ = BeginPaint(hwnd, &mut ps);
+                let _ = EndPaint(hwnd, &ps);
+            }
+            with(|s| {
+                s.dirty = true;
+                s.paint();
+            });
+        }
+        WM_SIZE if wp.0 as u32 != SIZE_MINIMIZED => {
+            with(|s| {
+                s.resize();
+                let size = client_size(hwnd);
+                if size.0 > 0 && size.1 > 0 {
+                    if let Err(e) = s.g.resize(size.0 as u32, size.1 as u32) {
+                        error(&s.diag, &e.to_string());
+                    }
+                }
+                s.dirty = true;
+            });
+        }
+        WM_DPICHANGED => {
+            // SAFETY: Windows owns suggested RECT for this callback; copied before reentry.
+            let rect = unsafe { *(lp.0 as *const RECT) };
+            with(|s| {
+                s.g.set_dpi((wp.0 & 0xffff) as u32);
+                s.resize();
+                s.dirty = true;
+            });
+            // SAFETY: our own window; state borrow has ended.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+        }
+        WM_ACTIVATE => {
+            with(|s| {
+                s.active = wp.0 & 0xffff != WA_INACTIVE as usize;
+                s.dirty = true;
+            });
+        }
+        WM_APP_GPU => {
+            with(|s| {
+                if let Some(result) = s.gpu.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                    if let Ok(device) = result {
+                        if let Err(e) = s.g.upgrade(device) {
+                            error(&s.diag, &e.to_string());
+                        }
+                    }
+                    s.gpu = None;
+                    s.dirty = true;
+                }
+            });
+        }
+        WM_CTLCOLOREDIT => {
+            return appearance::edit_brush_background(wp, crate::theme::palette().bg_layer2)
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            // SAFETY: read modifier state only; no injected keyboard input.
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            // SAFETY: read modifier state only.
+            let alt = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
+            if let Some(key) = native_key(wp.0 as u16, shift, alt) {
+                with(|s| s.key(key));
+            } else {
+                return default_proc(hwnd, msg, wp, lp);
+            }
+        }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wp.0 as u32).filter(|c| !c.is_control() && *c != ' ') {
+                with(|s| s.key(Key::Char(ch)));
+            }
+        }
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL
+        | WM_CANCELMODE | WM_SETCURSOR => return pointer(hwnd, msg, wp, lp),
+        WM_CLOSE => {
+            with(|s| {
+                s.closing = true;
+                s.slot.store(0, Ordering::Release);
+                #[cfg(not(feature = "release"))]
+                record(&s.diag, "settings_window_closed", &[]);
+            });
+            closed();
+            // SAFETY: own HWND, all state borrows released; no waits or joins.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+        WM_DESTROY => {
+            if let Some(no) = with(|s| s.no) {
+                hub::closed(no);
+            }
+            // SAFETY: quit only this tool thread's message loop.
+            unsafe {
+                PostQuitMessage(0);
+            }
+        }
+        _ => return default_proc(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+fn native_key(vk: u16, shift: bool, alt: bool) -> Option<Key> {
+    Some(match vk {
+        9 => Key::Tab(shift),
+        13 if !alt => Key::Enter,
+        27 => Key::Esc,
+        32 if !alt => Key::Space,
+        33 => Key::PageUp,
+        34 => Key::PageDown,
+        35 => Key::End,
+        36 => Key::Home,
+        37 => Key::Left,
+        38 => Key::Up,
+        39 => Key::Right,
+        40 if alt => Key::AltDown,
+        40 => Key::Down,
+        115 if !alt => Key::F4,
+        _ => return None,
+    })
+}
+fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let mut pt = screen_point(lp);
+    if msg == WM_MOUSEWHEEL {
+        // SAFETY: WM_MOUSEWHEEL supplies screen pixels, unlike client mouse
+        // messages. Convert a stack point for our window before mapping to DIP.
+        unsafe {
+            let _ = ScreenToClient(hwnd, &mut pt);
+        }
+    }
+    let mut capture = false;
+    let mut release = false;
+    if msg == WM_SETCURSOR {
+        let hand = with(|s| s.hover.is_some()).unwrap_or(false);
+        if lp.0 as u16 as u32 == HTCLIENT && hand {
+            // SAFETY: load shared system cursor without changing physical pointer position.
+            unsafe {
+                if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
+                    SetCursor(cursor);
+                }
+            }
+            return LRESULT(1);
+        }
+        return default_proc(hwnd, msg, wp, lp);
+    }
+    with(|s| {
+        let point = [pt.x as f32 * 96. / s.g.dpi(), pt.y as f32 * 96. / s.g.dpi()];
+        match msg {
+            WM_MOUSEWHEEL => {
+                s.wheel(point, ((wp.0 >> 16) as i16) as f32);
+            }
+            WM_MOUSEMOVE => {
+                s.mouse_move(point);
+            }
+            WM_MOUSELEAVE => {
+                s.last_pointer = None;
+                s.hover = None;
+                s.request_tooltip(None);
+                s.dirty = true;
+            }
+            WM_LBUTTONDOWN => {
+                s.last_pointer = Some(point);
+                s.edit_sync = true;
+                s.keyboard = false;
+                s.request_tooltip(None);
+                s.pressed = s.hit(point);
+                capture = true;
+                if let Some(Target::Control(i)) = s.pressed {
+                    s.focus = Focus::Control(i);
+                    s.dragging = matches!(s.page().controls[i].kind, Kind::Slider(_));
+                    if s.dragging {
+                        let rect = s.card_rect(i);
+                        let start = Instant::now();
+                        if s.page_mut().controls[i].click(point, rect, now_ms()) {
+                            s.changed(i, start);
+                        }
+                    }
+                }
+                if s.pressed == Some(Target::Scrollbar) {
+                    s.scrollbar_drag = Some((point[1], s.page().scroll.offset));
+                }
+                s.dirty = true;
+            }
+            WM_LBUTTONUP => {
+                s.edit_sync = true;
+                let hit = s.hit(point);
+                let pressed = s.pressed.take();
+                release = true;
+                if pressed == hit && !s.dragging {
+                    match hit {
+                        Some(Target::Nav(p)) => s.visit(p),
+                        Some(Target::Control(i)) => {
+                            let r = s.card_rect(i);
+                            let start = Instant::now();
+                            if s.page_mut().controls[i].click(point, r, now_ms()) {
+                                s.changed(i, start);
+                            }
+                        }
+                        Some(Target::Popup(index)) => {
+                            if let Some(i) = s
+                                .page()
+                                .controls
+                                .iter()
+                                .position(|c| matches!(&c.kind,Kind::Combo(c) if c.open))
+                            {
+                                let start = Instant::now();
+                                if let Kind::Combo(combo) = &mut s.page_mut().controls[i].kind {
+                                    combo.highlight =
+                                        index.min(combo.items.len().saturating_sub(1));
+                                    if combo.key(Key::Enter, now_ms()) {
+                                        s.changed(i, start);
+                                    }
+                                }
+                            }
+                        }
+                        Some(Target::PopupDismiss) => {
+                            for control in &mut s.page_mut().controls {
+                                if let Kind::Combo(combo) = &mut control.kind {
+                                    combo.key(Key::Esc, now_ms());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                s.dragging = false;
+                s.scrollbar_drag = None;
+                s.sync_scroll_timer();
+                s.dirty = true;
+            }
+            WM_CANCELMODE => {
+                s.pressed = None;
+                s.dragging = false;
+                s.scrollbar_drag = None;
+                s.hover_caption = None;
+                s.pressed_caption = None;
+                release = true;
+                s.dirty = true;
+            }
+            _ => {}
+        }
+    });
+    // SAFETY: capture/tracking/timers affect only our window; borrows have ended.
+    unsafe {
+        if capture {
+            let _ = SetFocus(hwnd);
+            SetCapture(hwnd);
+        }
+        if release {
+            let _ = ReleaseCapture();
+        }
+        if msg == WM_MOUSEMOVE {
+            let mut t = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                ..Default::default()
+            };
+            let _ = TrackMouseEvent(&mut t);
+        }
+    }
+    LRESULT(0)
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn test_hook(opener: HWND, op: &str, diag: &SharedDiagnostics) -> bool {
+    if op == "open" || op.starts_with("open:") {
+        let section = op.strip_prefix("open:").and_then(Page::parse);
+        hub::open_settings(opener, section);
+        return true;
+    }
+    if op == "close" {
+        hub::settings_message(Message::Close);
+        return true;
+    }
+    if op == "ui-state"
+        || op.starts_with("click:")
+        || op.starts_with("set-control:")
+        || op.starts_with("key:")
+        || op.starts_with("mouse-move:")
+        || op.starts_with("wheel:")
+    {
+        if hub::tool_entry(registry::ToolKind::Settings).is_none() {
+            record(diag, "settings_ui_state", &[("open", "false")]);
+        } else {
+            hub::settings_message(Message::Hook(op.into()));
+        }
+        return true;
+    }
+    false
+}
+#[cfg(not(feature = "release"))]
+impl State {
+    fn hook(&mut self, op: &str) {
+        if op == "ui-state" {
+            self.paint();
+            let mut controls = NAV_ROWS
+                .into_iter()
+                .filter_map(|row| {
+                    let (id, key) = match row {
+                        NavRow::Header(key) => (format!("nav.group.{}", key.name()), key),
+                        NavRow::Page(page) => (format!("nav.{}", page.id()), page.title()),
+                        NavRow::Separator => return None,
+                    };
+                    let a = row.data(language::strings().t(key), self.navigation.page);
+                    Some(format!(
+                        "{id}|{:?}|{}|{}|{}",
+                        a.role, a.name, a.value, a.enabled
+                    ))
+                })
+                .collect::<Vec<_>>();
+            controls.extend(self.page().controls.iter().map(|c| {
+                let a = c.data();
+                format!("{}|{:?}|{}|{}|{}", c.id, a.role, a.name, a.value, a.enabled)
+            }));
+            let focused = match self.focus {
+                Focus::Nav => format!("nav.{}", self.navigation.page.id()),
+                Focus::Control(i) => self.page().controls[i].id.into(),
+            };
+            let built = self
+                .navigation
+                .built
+                .iter()
+                .enumerate()
+                .filter(|(_, built)| **built)
+                .filter_map(|(i, _)| Page::from_index(i))
+                .map(Page::id)
+                .collect::<Vec<_>>()
+                .join(",");
+            let details=self.page().controls.iter().enumerate().map(|(i,c)| {
+                use oriel_core::json::json;
+                match &c.kind {
+                    Kind::Combo(combo)=>json!({"id":c.id,"open":combo.open,"selected":combo.selected,"highlighted":combo.highlight,"highlighted_text":combo.items.get(combo.highlight),"first_visible":combo.first_visible(),"scroll_offset":combo.scroll.offset,"popup_rect":combo.popup(self.combo_anchor(i),[self.width,self.height]),"items":combo.items.len()}),
+                    Kind::Slider(slider)=>json!({"id":c.id,"value":slider.value}),
+                    Kind::Radio(radio)=>json!({"id":c.id,"selected":radio.selected,"text":radio.items.get(radio.selected)}),
+                    Kind::TextBox(edit)=>json!({"id":c.id,"text":edit.text,"committed":edit.committed,"native_id":300+i,"hosted":native_edit::editor_hosted(&self.editors,self.navigation.page,i)}),
+                    _=>json!({"id":c.id,"value":c.data().value}),
+                }
+            }).collect::<Vec<_>>();
+            record(
+                &self.diag,
+                "settings_ui_state",
+                &[
+                    ("open", "true"),
+                    ("page", self.navigation.page.id()),
+                    ("pages_built", &built),
+                    (
+                        "owner",
+                        &hub::settings_owner().map_or(0, |o| o.0).to_string(),
+                    ),
+                    ("focused", &focused),
+                    (
+                        "tooltip",
+                        self.tooltip_pending
+                            .filter(|_| self.tooltip.is_some())
+                            .map_or("", |i| self.page().controls[i].id),
+                    ),
+                    ("controls", &controls.join("\n")),
+                    (
+                        "control_details",
+                        &oriel_core::json::to_string(&details).unwrap_or_default(),
+                    ),
+                    ("scroll", &self.page().scroll.offset.to_string()),
+                    ("palette", self.palette.name),
+                    ("theme", self.palette.base),
+                    ("palette_generation", &self.palette.generation.to_string()),
+                    ("font_generation", &self.font_generation.to_string()),
+                    ("scale_level", &self.level.to_string()),
+                    (
+                        "high_contrast",
+                        &self.palette.palette.is_high_contrast.to_string(),
+                    ),
+                    (
+                        "focus_stroke_width",
+                        &self.palette.palette.focus_stroke_width.to_string(),
+                    ),
+                    ("language", language::strings().lang().code()),
+                    ("window_title", self.title),
+                ],
+            );
+        } else if let Some(id) = op.strip_prefix("click:") {
+            self.activate(id);
+        } else if let Some((id, value)) = op
+            .strip_prefix("set-control:")
+            .and_then(|s| s.split_once('='))
+        {
+            self.edit_sync = true;
+            if let Some(i) = self
+                .page()
+                .controls
+                .iter()
+                .position(|c| c.id == id && c.enabled)
+            {
+                let value = oriel_core::json::from_str(value)
+                    .unwrap_or_else(|_| Value::String(value.into()));
+                let start = Instant::now();
+                if self.page_mut().controls[i].set_value(&value) {
+                    self.changed(i, start);
+                }
+            }
+        } else if let Some(coords) = op.strip_prefix("mouse-move:") {
+            if let Ok(values) = coords
+                .split(',')
+                .map(str::parse::<f32>)
+                .collect::<std::result::Result<Vec<_>, _>>()
+            {
+                if let [x, y] = values.as_slice() {
+                    if x.is_finite() && y.is_finite() {
+                        self.mouse_move([*x, *y]);
+                    }
+                }
+            }
+        } else if let Some(coords) = op.strip_prefix("wheel:") {
+            if let Ok(values) = coords
+                .split(',')
+                .map(str::parse::<f32>)
+                .collect::<std::result::Result<Vec<_>, _>>()
+            {
+                if let [x, y, delta] = values.as_slice() {
+                    if x.is_finite() && y.is_finite() && delta.is_finite() {
+                        self.wheel([*x, *y], *delta);
+                    }
+                }
+            }
+        } else if let Some(name) = op.strip_prefix("key:") {
+            let key = match name {
+                "Tab" => Some(Key::Tab(false)),
+                "Shift+Tab" => Some(Key::Tab(true)),
+                "Up" => Some(Key::Up),
+                "Down" => Some(Key::Down),
+                "Left" => Some(Key::Left),
+                "Right" => Some(Key::Right),
+                "Space" => Some(Key::Space),
+                "Enter" => Some(Key::Enter),
+                "PageUp" => Some(Key::PageUp),
+                "PageDown" => Some(Key::PageDown),
+                "Home" => Some(Key::Home),
+                "End" => Some(Key::End),
+                "Esc" | "Escape" => Some(Key::Esc),
+                "F4" => Some(Key::F4),
+                "Alt+Down" => Some(Key::AltDown),
+                _ => name
+                    .chars()
+                    .next()
+                    .filter(|_| name.chars().count() == 1)
+                    .map(Key::Char),
+            };
+            if let Some(key) = key {
+                self.key(key);
+            }
+        }
+    }
+}

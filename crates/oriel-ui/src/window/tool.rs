@@ -26,7 +26,7 @@ impl ToolSpec {
         let monitor = unsafe { MonitorFromWindow(opener, MONITOR_DEFAULTTONEAREST) };
         let work = placement::work(monitor).rcWork;
         let default_rect = (work.right > work.left && work.bottom > work.top)
-            .then(|| centred_rect(work, placement::dpi(monitor)));
+            .then(|| centred_rect_for(work, placement::dpi(monitor), kind));
         Self {
             kind,
             started,
@@ -35,8 +35,27 @@ impl ToolSpec {
     }
 
     pub(super) fn placement(&self, settings: &Settings) -> Option<(RECT, bool)> {
+        if self.kind == ToolKind::Settings {
+            return self.default_rect.map(|r| (r, false));
+        }
         placement::restore_visible(settings.placement_at(self.kind.placement_key()))
             .or_else(|| self.default_rect.map(|rect| (rect, false)))
+    }
+}
+
+fn centred_rect_for(work: RECT, scale: f64, kind: ToolKind) -> RECT {
+    if kind != ToolKind::Settings {
+        return centred_rect(work, scale);
+    }
+    let width = ((1000. * scale).round() as i32).min(work.right - work.left);
+    let height = ((760. * scale).round() as i32).min(work.bottom - work.top);
+    let left = work.left + (work.right - work.left - width) / 2;
+    let top = work.top + (work.bottom - work.top - height) / 2;
+    RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
     }
 }
 
@@ -60,6 +79,7 @@ impl ToolKind {
         match self {
             Self::ActionLog => browse::strings().log_title(),
             Self::QuickLook => "Quick Look",
+            Self::Settings => language::strings().t(oriel_core::catalogue::Key::Settings_Title),
         }
     }
 
@@ -67,6 +87,7 @@ impl ToolKind {
         match self {
             Self::ActionLog => "ActionLogWindowPlacement",
             Self::QuickLook => unreachable!("Quick Look has no saved placement"),
+            Self::Settings => unreachable!("settings has no saved placement"),
         }
     }
 
@@ -74,6 +95,7 @@ impl ToolKind {
         match self {
             Self::ActionLog => "ActionLog",
             Self::QuickLook => "QuickLook",
+            Self::Settings => "Settings",
         }
     }
 }
@@ -136,7 +158,7 @@ pub(super) fn key(
         (ToolKind::ActionLog, ToolKey::Page) => {
             with_app(|a| a.with_pane(|p, ctx| p.log_page_key(ctx, chord)));
         }
-        (_, ToolKey::Inert) | (ToolKind::QuickLook, _) => {}
+        (_, ToolKey::Inert) | (ToolKind::QuickLook | ToolKind::Settings, _) => {}
     }
     // Preserve the native caption/system commands (e.g. Alt+Space, Alt+F4).
     Some(!(chord.alt && !chord.ctrl && matches!(chord.vk, 0x20 | 0x73 | 0x12)))
@@ -163,6 +185,7 @@ impl Caption {
         let glyph = match kind {
             ToolKind::ActionLog => 0xE81C,
             ToolKind::QuickLook => 0xE8B7,
+            ToolKind::Settings => 0xE713,
         };
         let title: Vec<_> = kind.title().encode_utf16().collect();
         Ok(Self {
@@ -188,6 +211,35 @@ impl Caption {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_default_placement_is_1000_by_760_dip_and_clamps_to_work_area() {
+        let work = RECT {
+            left: -2200,
+            top: 50,
+            right: 0,
+            bottom: 1750,
+        };
+        for scale in [1., 1.5, 2.] {
+            let r = centred_rect_for(work, scale, ToolKind::Settings);
+            let width = (1000. * scale) as i32;
+            let height = (760. * scale) as i32;
+            assert_eq!((r.right - r.left, r.bottom - r.top), (width, height));
+            assert_eq!(r.left, work.left + (2200 - width) / 2);
+            assert_eq!(r.top, work.top + (1700 - height) / 2);
+            let small = RECT {
+                left: -400,
+                top: 60,
+                right: 0,
+                bottom: 400,
+            };
+            let actual = centred_rect_for(small, scale, ToolKind::Settings);
+            assert_eq!(
+                (actual.left, actual.top, actual.right, actual.bottom),
+                (small.left, small.top, small.right, small.bottom)
+            );
+        }
+    }
 
     #[test]
     fn default_placement_centres_and_clamps_at_each_dpi() {

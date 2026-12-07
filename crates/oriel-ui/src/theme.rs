@@ -212,6 +212,40 @@ pub struct Palette {
     pub is_high_contrast: bool,
 }
 impl Palette {
+    pub fn settings_link_text(self, hover: bool, pressed: bool) -> PaintColor {
+        let t = self.controls();
+        // Lightened link-state tokens can lose text contrast on a light card.
+        // Keep a palette-provided accent shade that is readable on this surface.
+        let state = if pressed {
+            t.hyperlink_pressed
+        } else if hover {
+            t.hyperlink_hover
+        } else {
+            t.hyperlink
+        };
+        [
+            state,
+            self.hyperlink,
+            self.accent,
+            t.accent_dark[0],
+            t.accent_dark[1],
+            t.accent_dark[2],
+            self.text_primary,
+        ]
+        .into_iter()
+        .find(|color| contrast_ratio(*color, self.card) >= 4.5)
+        .unwrap_or(self.text_primary)
+    }
+    pub fn settings_header_text(self) -> PaintColor {
+        // Some custom palettes deliberately use low-contrast muted secondary
+        // colours. Preserve those palettes, selecting their readable text token
+        // for the small settings group headings when necessary.
+        if contrast_ratio(self.text_secondary, self.chrome) >= 4.5 {
+            self.text_secondary
+        } else {
+            self.text_primary
+        }
+    }
     pub fn light(system_accent: Option<u32>) -> Self {
         Self::normal(false, system_accent)
     }
@@ -448,6 +482,27 @@ impl Palette {
         self.hyperlink = PaintColor::opaque(hsl_lightness(ac.rgb, 0.30));
         self
     }
+}
+
+pub fn contrast_ratio(foreground: PaintColor, background: PaintColor) -> f64 {
+    let luma = |rgb: u32| {
+        [16, 8, 0]
+            .into_iter()
+            .zip([0.2126, 0.7152, 0.0722])
+            .map(|(shift, weight)| {
+                let channel = f64::from((rgb >> shift) & 255) / 255.;
+                weight
+                    * if channel <= 0.04045 {
+                        channel / 12.92
+                    } else {
+                        ((channel + 0.055) / 1.055).powf(2.4)
+                    }
+            })
+            .sum::<f64>()
+    };
+    let a = luma(foreground.blend_over(background.rgb));
+    let b = luma(background.rgb);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 pub fn parse_accent_hex(raw: &str) -> Option<PaintColor> {
     let raw = raw.trim();

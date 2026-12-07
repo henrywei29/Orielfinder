@@ -80,6 +80,7 @@ pub enum SideHit {
     Help,
     Log,
     Workspace,
+    Settings,
 }
 
 #[derive(Clone)]
@@ -304,6 +305,7 @@ impl SidebarLayout {
             Help => Some(button(8.0)),
             Log => Some(button(40.0)),
             Workspace => Some(button(72.0)),
+            Settings => Some(button(self.viewport[2] - 36.0)),
             _ => None,
         }
     }
@@ -381,6 +383,7 @@ impl SidebarLayout {
             Help,
             Log,
             Workspace,
+            Settings,
         ]
         .into_iter()
         .find(|&item| {

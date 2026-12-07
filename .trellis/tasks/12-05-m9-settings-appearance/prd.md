@@ -242,6 +242,9 @@ plan's "未来方向" / "正式版之后的方向" (via staging). Optimisations 
 | PR-M9-4 | M9.5 图标绘制审查（新增回归） | 快速滚动、设备重建或首次批量显示缩略图时，已有 thumbnail/per-file bitmap 但尚未驻留 GPU 且本帧上传预算耗尽，会暂时没有占位图标，四视图均受影响。 | 静态调用链确认：`crates/oriel-ui/src/views/image.rs:90–92` 调 `draw_thumb_or_icon(..., thumb, custom, None)` 后直接返回；`oriel-render::Frame::bitmap*` 允许返回 false，因此丢失原有 Shell/generic/pack 后备。未执行该条件的自动 GPU 预算复现，无新增耗时数字；属非底层绘制问题。 | 正式版后先补上传等待的回归测试，保留缩略图/自定义位图优先，但在未实际绘制时继续后备路径；M9.5 不扩展修复。 |
 | PR-M9-5 | M9.5 字体即时刷新审查（新增遗漏） | 窗口稳定停留在空目录、过滤为空或错误页后切换字体，提示文字可能保留旧 TextLayout，直到页面或几何状态改变；普通视图与 Miller panel 均可能受影响。 | 静态缓存审查确认：`window/appearance_assets.rs:462` 起只清行文字/视图缓存，未使 `Panel.shown` 失效；`pane/state.rs:61` 的缓存 key 没有字体代号，Miller column.panel 独立缓存亦未处理。未执行该特定桌面复现，无性能数字；非字体广播/加载底层问题。 | 正式版后先补稳定空态/错误页切字体测试，使普通和 Miller panel 缓存随字体变化失效或观察字体代号；M9.5 不扩展修复。 |
 | PR-M9-6 | M9.5 图标语义核验（继承旧版数据） | 部分图标名称与所附字体实际图形不一致：Remix CSV 显示为列车/Wi-Fi，Tabler 分栏显示为 Pac-Man。 | 原有截图及 TTF cmap/post 元数据确认：`iconpack/glyphs.rs:62` 的 Remix table-fill=U+F1B2 实为 subway-wifi-fill；`iconpack.rs:91` 的 Tabler split_view=U+EEBC 实为 pacman。3 份 TTF 与 legacy 一致，82/89/100 项名称映射和结构常量逐项匹配旧版；属于旧数据缺陷，非本次 renderer 转换回归。 | 正式版后按字体实际码点/字形语义核对并修正名称映射，检查 CSV 和分栏等示例；保留资源许可证及旁置加载方式，M9.5 不扩展修复。 |
+| PR-M9-7 | M9.6 控件库截图审查（新增） | 设置窗口文本框是托管原生 EDIT，使用 GDI 字体：只经 DirectWrite 加载的内置字体在 EDIT 内可能回退为系统字体；CJK 字距比 D2D 绘制文字略宽。 | PrintWindow 控件页截图（`D:/codex/m9-work96/shots/`）可见字距差；未测耗时影响；非窗口/线程/渲染底层问题。 | 正式版后为 EDIT 私有注册内置字体（`AddFontMemResourceEx`）或改自绘文本框，并对齐字距；M9.6 不扩展。 |
+| PR-M9-8 | M9.6 控件库对比度审查（新增） | 危险按钮（红底白字）文字对比度低于 4.5:1，浅色与深色主题均如此。 | `contrast_ratio()` 计算与截图确认 < 4.5:1；非底层问题。 | 正式版后调整危险按钮令牌（加深底色或改文字色）使对比度 ≥ 4.5:1，并补令牌测试；M9.6 不扩展。 |
+| PR-M9-9 | M9.6 控件展示页（Dev，新增） | 信息条获得键盘焦点时 tooltip 重复显示其说明文字。 | Dev 控件页人工/截图观察；仅 Dev 控件页可见，无性能影响。 | 正式版后信息条已显示完整说明时不再弹同文 tooltip；M9.6 不扩展。 |
 
 Carried, still open, not M9 work: PR-M7-1 (`thumbs.rs` flake), PR-M7-2, PR-M7-3, PR-M8-1 … PR-M8-15 (see the M8 prd).
 

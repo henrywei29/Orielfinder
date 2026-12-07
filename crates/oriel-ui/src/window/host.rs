@@ -222,6 +222,12 @@ pub(super) fn execute(command: Command) {
             }
             return;
         }
+        Command::OpenSettings(section) => {
+            if let Some(hwnd) = with_app(|a| a.hwnd) {
+                hub::open_settings(hwnd, section);
+            }
+            return;
+        }
         Command::ToggleHelp => {
             help::toggle();
             return;

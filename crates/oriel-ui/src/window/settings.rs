@@ -252,10 +252,19 @@ fn emit(generation: u64, pending: &Pending) {
             ("keys", &pending.keys.join(",")),
             ("windows", &pending.windows.to_string()),
             ("apply_ms_max", &format!("{:.3}", pending.apply_ms_max)),
+            (
+                "ms",
+                &format!(
+                    "{:.3}",
+                    pending
+                        .started
+                        .map_or(0., |start| start.elapsed().as_secs_f64() * 1000.)
+                ),
+            ),
         ],
     );
 }
-fn acknowledge(no: registry::WindowNo, generation: u64, ms: f64) {
+pub(super) fn acknowledge(no: registry::WindowNo, generation: u64, ms: f64) {
     let mut state = broadcasts().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(pending) = state.pending.get_mut(&generation) {
         pending.waiting.remove(&no);
@@ -301,6 +310,18 @@ pub(super) fn receive(hwnd: HWND) {
 }
 pub(super) fn receive_owned(hwnd: HWND, no: registry::WindowNo) {
     receive_inbox(hwnd, Some(no));
+}
+/// A dedicated tool consumes the same owned M9.1 notifications and acknowledges
+/// each generation, without requiring a browsing App or its live-apply handlers.
+pub(super) fn take(no: registry::WindowNo) -> Vec<Arc<ChangeRecord>> {
+    let mut changes = broadcasts()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .inboxes
+        .remove(&no)
+        .unwrap_or_default();
+    changes.sort_by_key(|c| c.generation);
+    changes
 }
 fn receive_inbox(hwnd: HWND, owner: Option<registry::WindowNo>) {
     let applied = with_app(|app| {
@@ -359,6 +380,9 @@ fn receive_inbox(hwnd: HWND, owner: Option<registry::WindowNo>) {
 #[cfg(not(feature = "release"))]
 impl App {
     pub(super) fn test_settings(&mut self, step: &str) {
+        if super::settings_window::test_hook(self.hwnd, step, &self.diag) {
+            return;
+        }
         if step == "state" {
             let state = broadcasts().lock().unwrap_or_else(|e| e.into_inner());
             record(

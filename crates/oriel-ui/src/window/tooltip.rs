@@ -12,7 +12,13 @@ fn rect(anchor: [f32; 4], text: [f32; 2], client: [f32; 2], right_aligned: bool)
         anchor[0]
     }
     .clamp(0.0, w - width);
-    let y = (anchor[3] + 6.0).clamp(0.0, h - height);
+    let below = anchor[3] + 6.0;
+    let y = if below + height <= h {
+        below
+    } else {
+        anchor[1] - 6.0 - height
+    }
+    .clamp(0.0, h - height);
     [x, y, x + width, y + height]
 }
 pub(crate) fn draw(
@@ -51,6 +57,13 @@ pub(crate) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bottom_tooltip_flips_above_its_card_instead_of_covering_its_text() {
+        let anchor = [200., 650., 900., 732.];
+        let r = rect(anchor, [330., 36.], [1000., 760.], true);
+        assert!(r[3] <= anchor[1] - 6., "{r:?}");
+        assert!(r[0] >= 0. && r[2] <= 1000. && r[1] >= 0.);
+    }
     #[test]
     fn multiline_tooltip_uses_text_extent_and_stays_inside_client_at_each_dpi() {
         for dpi in [96, 144, 192] {

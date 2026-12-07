@@ -747,3 +747,66 @@ Connection_ShareInvalid	Invalid share path
 Connection_ProtocolInvalid	Invalid connection protocol
 
 Text_SystemIcons	System Icons
+Settings_Title	Settings
+Settings_NavGroupSettings	Settings
+Settings_NavGroupBrowser	Browser
+Settings_NavGroupAdvanced	Advanced
+Settings_NavGeneral	General
+Settings_NavAppearance	Appearance
+Settings_NavBrowsing	Browsing
+Settings_NavTools	Tools
+Settings_NavShortcuts	Shortcuts
+Settings_NavAdvanced	Advanced
+Settings_NavAbout	About
+Settings_NavOpenSource	Open-source licenses
+Settings_LaterStep	Coming in a later step
+Settings_SidebarHome	Home
+Settings_SidebarHomeDescription	Show Home in the sidebar.
+Settings_SidebarFavorites	Favorites
+Settings_SidebarFavoritesDescription	Show favorites in the sidebar.
+Settings_SidebarDrives	Local drives
+Settings_SidebarDrivesDescription	Show local drives in the sidebar.
+Settings_SidebarCloud	Cloud
+Settings_SidebarCloudDescription	Show cloud drives in the sidebar.
+Settings_SidebarNetwork	Network
+Settings_SidebarNetworkDescription	Show network locations in the sidebar.
+Settings_SidebarRecycleBin	Recycle Bin
+Settings_SidebarRecycleBinDescription	Show the Recycle Bin in the sidebar.
+Settings_SidebarFavoritesTree	Favorites tree view
+Settings_SidebarFavoritesTreeDescription	Show favorites as an expandable folder tree.
+Settings_GalleryTitle	Control gallery
+Settings_GalleryToggle	Toggle switch
+Settings_GalleryDisabledToggle	Disabled toggle switch
+Settings_GalleryCombo	Combo box
+Settings_GallerySlider	Slider
+Settings_GalleryRadio	Theme cards
+Settings_GalleryButton	Button
+Settings_GalleryAccentButton	Accent button
+Settings_GalleryDangerButton	Danger button
+Settings_GalleryDisabledButton	Disabled button
+Settings_GalleryTextBox	Text box
+Settings_GalleryInfo	Information
+Settings_GalleryWarning	Warning
+Settings_GalleryHyperlink	Hyperlink
+Settings_GallerySwatch	Colour swatch
+Settings_GalleryTooltip	Control with a tooltip
+Settings_GalleryInfoDescription	This message is for the control gallery only.
+Settings_GalleryWarningDescription	Gallery values are kept in memory and never saved.
+Settings_GalleryTooltipDescription	Hover to show the shared tooltip. This control changes no settings.
+Settings_GalleryText	Sample text
+Settings_GalleryLight	Light
+Settings_GalleryDark	Dark
+Settings_GalleryDracula	Dracula
+Settings_GalleryNord	Nord
+Settings_GalleryApple	Apple
+Settings_GalleryApricot	Apricot
+Settings_GalleryBanana	Banana
+Settings_GalleryBlueberry	Blueberry
+Settings_GalleryCherry	Cherry
+Settings_GalleryCoconut	Coconut
+Settings_GalleryGrape	Grape
+Settings_GalleryLemon	Lemon
+Settings_GalleryMango	Mango
+Settings_GalleryOrange	Orange
+Settings_GalleryPeach	Peach
+Settings_GalleryPear	Pear

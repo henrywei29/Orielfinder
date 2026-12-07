@@ -435,6 +435,21 @@ pub(super) fn receive(hwnd: HWND) {
         let _ = platform::post(hwnd, WM_APPEARANCE_ASSET_READY);
     }
 }
+pub(super) fn prepare_tool(
+    settings: &Settings,
+    text: &mut TextEngine,
+    applied: u64,
+) -> Result<Snapshot> {
+    METRICS.set(Metrics::from_settings(settings));
+    request(settings, language::strings().lang().code(), false);
+    let s = snapshot();
+    if s.font_generation != applied {
+        if let Some(config) = &s.font {
+            text.apply_font_config(config)?;
+        }
+    }
+    Ok(s)
+}
 impl App {
     pub(super) fn start_appearance_assets(&mut self) {
         METRICS.set(Metrics::from_settings(&self.settings));

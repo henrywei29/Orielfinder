@@ -1,0 +1,815 @@
+//! Reusable settings/dialog controls. Pure state, geometry and token-based painting;
+//! native EDITs, clocks, capture, cursors and timers belong to `window`.
+mod paint;
+use crate::theme::PaintColor;
+use oriel_core::{
+    catalogue::Key as TextKey,
+    json::Value,
+    settings::{schema, Settings},
+};
+pub use paint::{
+    button_paint, card_label_rect, edit_box_rect, edit_content_rect, ButtonPaint, ControlText,
+    Visual,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Tab(bool),
+    Up,
+    Down,
+    Left,
+    Right,
+    Space,
+    Enter,
+    Esc,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    AltDown,
+    F4,
+    Char(char),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Page {
+    General,
+    Appearance,
+    Browsing,
+    Sidebar,
+    Tools,
+    Shortcuts,
+    Advanced,
+    About,
+    OpenSource,
+    #[cfg(not(feature = "release"))]
+    Gallery,
+}
+impl Page {
+    pub const COUNT: usize = 9 + cfg!(not(feature = "release")) as usize;
+    pub const ALL: [Self; 9] = [
+        Self::General,
+        Self::Appearance,
+        Self::Browsing,
+        Self::Sidebar,
+        Self::Tools,
+        Self::Shortcuts,
+        Self::Advanced,
+        Self::About,
+        Self::OpenSource,
+    ];
+    pub fn id(self) -> &'static str {
+        #[cfg(not(feature = "release"))]
+        if self == Self::Gallery {
+            return "gallery";
+        }
+        [
+            "general",
+            "appearance",
+            "browsing",
+            "sidebar",
+            "tools",
+            "shortcuts",
+            "advanced",
+            "about",
+            "opensource",
+        ][self as usize]
+    }
+    pub fn parse(id: &str) -> Option<Self> {
+        #[cfg(not(feature = "release"))]
+        if id == "gallery" {
+            return Some(Self::Gallery);
+        }
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+    pub fn from_index(index: usize) -> Option<Self> {
+        #[cfg(not(feature = "release"))]
+        if index == Self::Gallery as usize {
+            return Some(Self::Gallery);
+        }
+        Self::ALL.get(index).copied()
+    }
+    pub fn title(self) -> TextKey {
+        #[cfg(not(feature = "release"))]
+        if self == Self::Gallery {
+            return TextKey::Settings_GalleryTitle;
+        }
+        [
+            TextKey::Settings_NavGeneral,
+            TextKey::Settings_NavAppearance,
+            TextKey::Settings_NavBrowsing,
+            TextKey::Settings_SidebarNav,
+            TextKey::Settings_NavTools,
+            TextKey::Settings_NavShortcuts,
+            TextKey::Settings_NavAdvanced,
+            TextKey::Settings_NavAbout,
+            TextKey::Settings_NavOpenSource,
+        ][self as usize]
+    }
+    pub fn glyph(self) -> u16 {
+        #[cfg(not(feature = "release"))]
+        if self == Self::Gallery {
+            return 0xe713;
+        }
+        [
+            0xe713, 0xe790, 0xe8b7, 0xe700, 0xe90f, 0xe765, 0xe115, 0xe946, 0xe943,
+        ][self as usize]
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub enum NavRow {
+    Header(TextKey),
+    Page(Page),
+    Separator,
+}
+impl NavRow {
+    pub fn height(self, level: f32) -> f32 {
+        match self {
+            Self::Header(_) => 36. + level,
+            Self::Page(_) => 36. + level,
+            Self::Separator => 20.,
+        }
+    }
+    pub fn focusable(self) -> bool {
+        matches!(self, Self::Page(_))
+    }
+    pub fn data(self, name: &str, selected: Page) -> Accessibility {
+        Accessibility {
+            role: if self.focusable() {
+                Role::TabItem
+            } else {
+                Role::Group
+            },
+            name: name.into(),
+            value: if let Self::Page(page) = self {
+                (page == selected).to_string()
+            } else {
+                String::new()
+            },
+            enabled: true,
+        }
+    }
+}
+pub const NAV_ROWS: [NavRow; 13] = [
+    NavRow::Header(TextKey::Settings_NavGroupSettings),
+    NavRow::Page(Page::General),
+    NavRow::Page(Page::Appearance),
+    NavRow::Header(TextKey::Settings_NavGroupBrowser),
+    NavRow::Page(Page::Browsing),
+    NavRow::Page(Page::Sidebar),
+    NavRow::Header(TextKey::Settings_NavGroupAdvanced),
+    NavRow::Page(Page::Tools),
+    NavRow::Page(Page::Shortcuts),
+    NavRow::Page(Page::Advanced),
+    NavRow::Separator,
+    NavRow::Page(Page::About),
+    NavRow::Page(Page::OpenSource),
+];
+/// Navigation text bounds are measured once by DirectWrite; this origin keeps
+/// fonts with different ascent/descent on the same row centre line.
+pub fn nav_text_rect(row: [f32; 4], bounds: [f32; 4]) -> [f32; 4] {
+    [
+        row[0],
+        (row[1] + row[3] - bounds[1] - bounds[3]) * 0.5,
+        row[2],
+        row[3],
+    ]
+}
+pub fn nav_colors(
+    p: crate::theme::Palette,
+    selected: bool,
+    hover: bool,
+) -> (PaintColor, PaintColor) {
+    if p.is_high_contrast && (selected || hover) {
+        return (p.list_selected, p.selected_text);
+    }
+    (
+        if selected {
+            p.bg_selected
+        } else if hover {
+            p.bg_hover
+        } else {
+            PaintColor::TRANSPARENT
+        },
+        p.row_text(selected, hover),
+    )
+}
+pub struct Navigation {
+    pub page: Page,
+    pub built: [bool; Page::COUNT],
+}
+impl Default for Navigation {
+    fn default() -> Self {
+        Self {
+            page: Page::General,
+            built: [false; Page::COUNT],
+        }
+    }
+}
+impl Navigation {
+    pub fn visit(&mut self, page: Page) -> bool {
+        self.page = page;
+        !std::mem::replace(&mut self.built[page as usize], true)
+    }
+    pub fn move_by(&mut self, delta: isize) -> Page {
+        self.page = if let Some(index) = Page::ALL.iter().position(|p| *p == self.page) {
+            Page::ALL[(index as isize + delta).clamp(0, 8) as usize]
+        } else if delta < 0 {
+            Page::OpenSource
+        } else {
+            Page::General
+        };
+        self.page
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    TabItem,
+    Toggle,
+    ComboBox,
+    Slider,
+    RadioButton,
+    Button,
+    Edit,
+    Hyperlink,
+    Text,
+    Group,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Accessibility {
+    pub role: Role,
+    pub name: String,
+    pub value: String,
+    pub enabled: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum ButtonStyle {
+    Normal,
+    Accent,
+    Danger,
+}
+pub enum Kind {
+    Toggle(bool),
+    Combo(Combo),
+    Slider(Slider),
+    Radio(Radio),
+    Button(ButtonStyle),
+    TextBox(TextBox),
+    Info {
+        warning: bool,
+        closable: bool,
+        closed: bool,
+    },
+    Hyperlink,
+    Swatch(PaintColor),
+    Text,
+    Group,
+}
+pub struct Control {
+    pub id: &'static str,
+    pub name: String,
+    pub description: String,
+    pub tooltip: String,
+    pub enabled: bool,
+    pub binding: Option<&'static str>,
+    pub kind: Kind,
+}
+impl Control {
+    pub fn new(id: &'static str, name: &str, kind: Kind) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            description: String::new(),
+            tooltip: String::new(),
+            enabled: true,
+            binding: None,
+            kind,
+        }
+    }
+    pub fn height(&self, width: f32, level: f32, density: f32) -> f32 {
+        match &self.kind {
+            Kind::Radio(radio) => {
+                86. + radio.items.len().div_ceil(Radio::columns(width)) as f32 * 94.
+            }
+            _ => 82. + level * 3. + density,
+        }
+    }
+    pub fn click(&mut self, point: [f32; 2], rect: [f32; 4], now: u64) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        match &mut self.kind {
+            Kind::Slider(slider) => slider.drag(point[0], rect[2] - 220., 155.),
+            Kind::Radio(radio) => {
+                let selected = (0..radio.items.len()).find(|i| {
+                    let r = Radio::card_rect(*i, rect);
+                    point[0] >= r[0] && point[0] < r[2] && point[1] >= r[1] && point[1] < r[3]
+                });
+                if let Some(index) = selected {
+                    let changed = radio.selected != index;
+                    radio.selected = index;
+                    changed
+                } else {
+                    false
+                }
+            }
+            _ => self.key(Key::Space, now),
+        }
+    }
+    pub fn toggle(
+        id: &'static str,
+        name: &str,
+        description: &str,
+        key: &'static str,
+        value: bool,
+    ) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            description: description.into(),
+            tooltip: String::new(),
+            enabled: true,
+            binding: Some(schema::find(key).expect("registered control setting").key),
+            kind: Kind::Toggle(value),
+        }
+    }
+    pub fn focusable(&self) -> bool {
+        self.enabled
+            && !matches!(
+                self.kind,
+                Kind::Text
+                    | Kind::Group
+                    | Kind::Swatch(_)
+                    | Kind::Info {
+                        closable: false,
+                        ..
+                    }
+                    | Kind::Info { closed: true, .. }
+            )
+    }
+    pub fn tooltip_text(&self) -> &str {
+        if self.tooltip.is_empty() {
+            &self.description
+        } else {
+            &self.tooltip
+        }
+    }
+    pub fn value(&self) -> Value {
+        match &self.kind {
+            Kind::Toggle(v) => Value::Bool(*v),
+            Kind::Combo(c) => Value::String(c.items.get(c.selected).cloned().unwrap_or_default()),
+            Kind::Slider(s) => Value::from(s.value),
+            Kind::Radio(r) => Value::String(r.items.get(r.selected).cloned().unwrap_or_default()),
+            Kind::TextBox(t) => Value::String(t.committed.clone()),
+            _ => Value::String(String::new()),
+        }
+    }
+    pub fn data(&self) -> Accessibility {
+        let role = match self.kind {
+            Kind::Toggle(_) => Role::Toggle,
+            Kind::Combo(_) => Role::ComboBox,
+            Kind::Slider(_) => Role::Slider,
+            Kind::Radio(_) => Role::RadioButton,
+            Kind::Button(_) => Role::Button,
+            Kind::TextBox(_) => Role::Edit,
+            Kind::Hyperlink => Role::Hyperlink,
+            Kind::Group => Role::Group,
+            _ => Role::Text,
+        };
+        let value = match &self.kind {
+            Kind::TextBox(t) => t.text.clone(),
+            _ => match self.value() {
+                Value::String(s) => s,
+                v => v.to_string(),
+            },
+        };
+        Accessibility {
+            role,
+            name: self.name.clone(),
+            value,
+            enabled: self.enabled,
+        }
+    }
+    pub fn key(&mut self, key: Key, now_ms: u64) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        match &mut self.kind {
+            Kind::Toggle(v) if matches!(key, Key::Enter | Key::Space) => {
+                *v = !*v;
+                true
+            }
+            Kind::Combo(c) => c.key(key, now_ms),
+            Kind::Slider(s) => s.key(key),
+            Kind::Radio(r) => r.key(key),
+            Kind::TextBox(t) => match key {
+                Key::Enter => t.commit(),
+                Key::Esc => {
+                    t.revert();
+                    false
+                }
+                Key::Char(ch) => {
+                    t.text.push(ch);
+                    false
+                }
+                _ => false,
+            },
+            Kind::Button(_) | Kind::Hyperlink => matches!(key, Key::Enter | Key::Space),
+            Kind::Info {
+                closable: true,
+                closed,
+                ..
+            } if matches!(key, Key::Enter | Key::Space) => {
+                *closed = true;
+                true
+            }
+            _ => false,
+        }
+    }
+    pub fn set_value(&mut self, value: &Value) -> bool {
+        let before = self.value();
+        match (&mut self.kind, value) {
+            (Kind::Toggle(v), Value::Bool(b)) => *v = *b,
+            (Kind::Slider(s), v) => {
+                if let Some(n) = v.as_f64() {
+                    s.set(n);
+                }
+            }
+            (Kind::Combo(c), Value::String(s)) => {
+                if let Some(i) = c.items.iter().position(|v| v == s) {
+                    c.selected = i;
+                    c.highlight = i;
+                    if c.open {
+                        c.reveal_highlight();
+                    }
+                }
+            }
+            (Kind::Radio(r), Value::String(s)) => {
+                if let Some(i) = r.items.iter().position(|v| v == s) {
+                    r.selected = i;
+                }
+            }
+            (Kind::TextBox(t), Value::String(s)) => *t = TextBox::new(s),
+            _ => {}
+        }
+        before != self.value()
+    }
+}
+pub fn next_focus(controls: &[Control], current: Option<usize>, reverse: bool) -> Option<usize> {
+    let count = controls.len();
+    if count == 0 {
+        return None;
+    }
+    let from = current.unwrap_or(if reverse { 0 } else { count - 1 });
+    (1..=count)
+        .map(|n| {
+            if reverse {
+                (from + count - n) % count
+            } else {
+                (from + n) % count
+            }
+        })
+        .find(|i| controls[*i].focusable())
+}
+pub fn row_rect(
+    controls: &[Control],
+    index: usize,
+    width: f32,
+    level: f32,
+    density: f32,
+) -> [f32; 4] {
+    let top = controls
+        .iter()
+        .take(index)
+        .map(|c| c.height(width, level, density) + 12.)
+        .sum::<f32>();
+    let height = controls
+        .get(index)
+        .map_or(0., |c| c.height(width, level, density));
+    [0., top, width, top + height]
+}
+pub fn content_height(controls: &[Control], width: f32, level: f32, density: f32) -> f32 {
+    controls
+        .iter()
+        .map(|c| c.height(width, level, density) + 12.)
+        .sum::<f32>()
+        + 20.
+}
+#[derive(Default)]
+pub struct Binding {
+    pub loading: bool,
+}
+impl Binding {
+    pub fn load(&mut self, controls: &mut [Control], settings: &Settings) {
+        self.loading = true;
+        for c in controls {
+            if let Some(value) = c.binding.and_then(|k| settings.get(k)) {
+                c.set_value(&value);
+            }
+        }
+        self.loading = false;
+    }
+    pub fn change(&self, c: &Control) -> Option<(&'static str, Value)> {
+        if self.loading || !c.enabled {
+            return None;
+        }
+        Some((c.binding?, c.value()))
+    }
+}
+
+pub struct Combo {
+    pub items: Vec<String>,
+    pub selected: usize,
+    pub highlight: usize,
+    pub open: bool,
+    pub scroll: Scroll,
+    prefix: String,
+    last_type: Option<u64>,
+}
+impl Combo {
+    pub const ROW_HEIGHT: f32 = 32.;
+    pub fn new(items: Vec<String>, selected: usize) -> Self {
+        let selected = selected.min(items.len().saturating_sub(1));
+        let mut scroll = Scroll::default();
+        scroll.layout(
+            items.len() as f32 * Self::ROW_HEIGHT,
+            items.len().min(8) as f32 * Self::ROW_HEIGHT,
+        );
+        Self {
+            items,
+            selected,
+            highlight: selected,
+            open: false,
+            scroll,
+            prefix: String::new(),
+            last_type: None,
+        }
+    }
+    /// Returns a committed value change. Navigation in the popup is provisional.
+    pub fn key(&mut self, key: Key, now: u64) -> bool {
+        if !self.open {
+            if matches!(key, Key::AltDown | Key::F4 | Key::Enter | Key::Space)
+                && !self.items.is_empty()
+            {
+                self.open = true;
+                self.highlight = self.selected;
+                self.scroll.offset = (self.selected as f32 * Self::ROW_HEIGHT).min(self.scroll.max);
+                self.scroll.target = self.scroll.offset;
+                self.prefix.clear();
+                self.last_type = None;
+            }
+            return false;
+        }
+        let last = self.items.len().saturating_sub(1);
+        match key {
+            Key::Enter | Key::Space => {
+                self.open = false;
+                let changed = self.selected != self.highlight;
+                self.selected = self.highlight;
+                return changed;
+            }
+            Key::Esc | Key::F4 | Key::AltDown => {
+                self.open = false;
+                return false;
+            }
+            Key::Up => self.highlight = self.highlight.saturating_sub(1),
+            Key::Down => self.highlight = (self.highlight + 1).min(last),
+            Key::Home => self.highlight = 0,
+            Key::End => self.highlight = last,
+            Key::PageUp => self.highlight = self.highlight.saturating_sub(self.visible_rows()),
+            Key::PageDown => self.highlight = (self.highlight + self.visible_rows()).min(last),
+            Key::Char(c) if !c.is_control() => {
+                if self.last_type.is_none_or(|t| now.saturating_sub(t) >= 1000) {
+                    self.prefix.clear();
+                }
+                self.last_type = Some(now);
+                self.prefix.extend(c.to_lowercase());
+                if let Some(i) = self
+                    .items
+                    .iter()
+                    .position(|s| s.to_lowercase().starts_with(&self.prefix))
+                {
+                    self.highlight = i;
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        self.reveal_highlight();
+        false
+    }
+    /// Layout supplies the available client height; a popup shows at most 8 rows.
+    pub fn layout(&mut self, client_height: f32) {
+        let viewport = self.popup_height(client_height);
+        let changed = self.scroll.viewport != viewport;
+        self.scroll
+            .layout(self.items.len() as f32 * Self::ROW_HEIGHT, viewport);
+        if changed && self.open {
+            self.reveal_highlight();
+        }
+    }
+    fn popup_height(&self, client_height: f32) -> f32 {
+        (self.items.len().min(8) as f32 * Self::ROW_HEIGHT).min(client_height.max(0.))
+    }
+    fn visible_rows(&self) -> usize {
+        (self.scroll.viewport / Self::ROW_HEIGHT).floor().max(1.) as usize
+    }
+    fn reveal_highlight(&mut self) {
+        let top = self.highlight as f32 * Self::ROW_HEIGHT;
+        self.scroll.reveal(top, top + Self::ROW_HEIGHT);
+    }
+    /// `y` is relative to the popup top, before applying its pixel scroll offset.
+    pub fn hit_row(&self, y: f32) -> Option<usize> {
+        if !y.is_finite() || y < 0. || y >= self.scroll.viewport {
+            return None;
+        }
+        let index = ((y + self.scroll.offset) / Self::ROW_HEIGHT) as usize;
+        (index < self.items.len()).then_some(index)
+    }
+    pub fn hover(&mut self, y: f32) -> bool {
+        let Some(index) = self.hit_row(y) else {
+            return false;
+        };
+        let changed = self.highlight != index;
+        self.highlight = index;
+        changed
+    }
+    pub fn popup(&self, anchor: [f32; 4], client: [f32; 2]) -> [f32; 4] {
+        let height = self.popup_height(client[1]);
+        let top = if anchor[3] + height <= client[1] {
+            anchor[3]
+        } else {
+            (anchor[1] - height).max(0.)
+        };
+        [
+            anchor[0].max(0.),
+            top,
+            anchor[2].min(client[0]),
+            top + height,
+        ]
+    }
+    pub fn first_visible(&self) -> usize {
+        (self.scroll.offset / Self::ROW_HEIGHT) as usize
+    }
+}
+pub struct Slider {
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub large: f64,
+    pub value: f64,
+}
+impl Slider {
+    pub fn new(min: f64, max: f64, step: f64, large: f64, value: f64) -> Self {
+        let mut s = Self {
+            min,
+            max: max.max(min),
+            step: step.max(f64::EPSILON),
+            large: large.max(step),
+            value: min,
+        };
+        s.set(value);
+        s
+    }
+    pub fn set(&mut self, value: f64) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let value = (self.min + ((value - self.min) / self.step).round() * self.step)
+            .clamp(self.min, self.max);
+        let changed = (self.value - value).abs() > self.step * 0.0001;
+        self.value = value;
+        changed
+    }
+    pub fn key(&mut self, key: Key) -> bool {
+        let v = match key {
+            Key::Right | Key::Up => self.value + self.step,
+            Key::Left | Key::Down => self.value - self.step,
+            Key::PageUp => self.value + self.large,
+            Key::PageDown => self.value - self.large,
+            Key::Home => self.min,
+            Key::End => self.max,
+            _ => return false,
+        };
+        self.set(v)
+    }
+    pub fn drag(&mut self, x: f32, left: f32, width: f32) -> bool {
+        self.set(
+            self.min
+                + f64::from(((x - left) / width.max(1.)).clamp(0., 1.)) * (self.max - self.min),
+        )
+    }
+}
+pub struct Radio {
+    pub items: Vec<String>,
+    pub selected: usize,
+    pub previews: Vec<PaintColor>,
+}
+impl Radio {
+    pub fn columns(width: f32) -> usize {
+        (((width - 32. + 12.) / 168.).floor() as usize).max(1)
+    }
+    pub fn card_rect(index: usize, bounds: [f32; 4]) -> [f32; 4] {
+        let columns = Self::columns(bounds[2] - bounds[0]);
+        let x = bounds[0] + 16. + (index % columns) as f32 * 168.;
+        let y = bounds[1] + 74. + (index / columns) as f32 * 94.;
+        [x, y, x + 156., y + 82.]
+    }
+    pub fn new(items: Vec<String>, selected: usize) -> Self {
+        let selected = selected.min(items.len().saturating_sub(1));
+        Self {
+            items,
+            selected,
+            previews: Vec::new(),
+        }
+    }
+    pub fn key(&mut self, key: Key) -> bool {
+        let next = match key {
+            Key::Left | Key::Up => self.selected.saturating_sub(1),
+            Key::Right | Key::Down => (self.selected + 1).min(self.items.len().saturating_sub(1)),
+            Key::Home => 0,
+            Key::End => self.items.len().saturating_sub(1),
+            _ => return false,
+        };
+        let changed = self.selected != next;
+        self.selected = next;
+        changed
+    }
+}
+pub struct TextBox {
+    pub text: String,
+    pub committed: String,
+}
+impl TextBox {
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            committed: text.into(),
+        }
+    }
+    pub fn commit(&mut self) -> bool {
+        let changed = self.text != self.committed;
+        self.committed.clone_from(&self.text);
+        changed
+    }
+    pub fn revert(&mut self) {
+        self.text.clone_from(&self.committed);
+    }
+}
+#[derive(Default)]
+pub struct Scroll {
+    pub offset: f32,
+    pub target: f32,
+    pub max: f32,
+    viewport: f32,
+}
+impl Scroll {
+    pub fn layout(&mut self, content: f32, viewport: f32) {
+        self.viewport = viewport.max(0.);
+        self.max = (content - self.viewport).max(0.);
+        self.offset = self.offset.clamp(0., self.max);
+        self.target = self.target.clamp(0., self.max);
+    }
+    pub fn animating(&self) -> bool {
+        (self.offset - self.target).abs() > 0.01
+    }
+    pub fn wheel(&mut self, delta: f32, animate: bool) {
+        self.target = (self.target - delta).clamp(0., self.max);
+        if !animate {
+            self.offset = self.target;
+        }
+    }
+    pub fn tick(&mut self) {
+        self.offset += (self.target - self.offset) * 0.35;
+        if (self.target - self.offset).abs() < 0.25 {
+            self.offset = self.target;
+        }
+    }
+    pub fn key(&mut self, key: Key) -> bool {
+        let v = match key {
+            Key::PageDown => self.offset + self.viewport * 0.9,
+            Key::PageUp => self.offset - self.viewport * 0.9,
+            Key::Home => 0.,
+            Key::End => self.max,
+            _ => return false,
+        };
+        self.offset = v.clamp(0., self.max);
+        self.target = self.offset;
+        true
+    }
+    pub fn reveal(&mut self, top: f32, bottom: f32) {
+        if top < self.offset {
+            self.offset = top;
+        } else if bottom > self.offset + self.viewport {
+            self.offset = bottom - self.viewport;
+        }
+        self.offset = self.offset.clamp(0., self.max);
+        self.target = self.offset;
+    }
+}
+
+#[cfg(test)]
+mod tests;

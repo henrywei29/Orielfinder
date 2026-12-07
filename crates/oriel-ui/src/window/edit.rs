@@ -21,6 +21,8 @@ pub(super) struct EditHost {
     font: HFONT,
     dpi: u32,
     font_dip: f32,
+    family: String,
+    line_height: i32,
 }
 /// Subclass procedure of a hosted EDIT.
 pub(super) type SubclassProc =
@@ -129,6 +131,8 @@ impl EditHost {
             font: HFONT::default(),
             dpi: 0,
             font_dip,
+            family: "Segoe UI".into(),
+            line_height: 0,
         };
         if let Err(error) = edit.set_font(dpi) {
             // SAFETY: unwind only the child this constructor owns, before font drop.
@@ -164,15 +168,42 @@ impl EditHost {
         }
         self.update(rect, dpi)
     }
-    fn set_font(&mut self, dpi: u32) -> Result<()> {
-        let mut desc = LOGFONTW {
-            lfHeight: -(self.font_dip * dpi.max(96) as f32 / 96.0).round() as i32,
-            lfWeight: FW_NORMAL.0 as i32,
-            ..Default::default()
-        };
-        for (dst, src) in desc.lfFaceName.iter_mut().zip("Segoe UI".encode_utf16()) {
-            *dst = src;
+    pub fn update_family_sized(
+        &mut self,
+        rect: Rect,
+        dpi: u32,
+        font_dip: f32,
+        family: &str,
+    ) -> Result<()> {
+        if self.family != family {
+            self.family = family.into();
+            self.dpi = 0;
         }
+        self.update_sized(rect, dpi, font_dip)
+    }
+    pub fn line_height(&mut self) -> i32 {
+        if self.line_height > 0 {
+            return self.line_height;
+        }
+        self.line_height = (self.font_dip * self.dpi.max(96) as f32 / 96.).round() as i32;
+        // SAFETY: lazily borrow our child window's DC, select its owned font,
+        // restore the previous font and release the DC on this UI thread.
+        unsafe {
+            let dc = GetDC(self.hwnd);
+            if !dc.is_invalid() {
+                let previous = SelectObject(dc, self.font);
+                let mut metrics = TEXTMETRICW::default();
+                if GetTextMetricsW(dc, &mut metrics).as_bool() {
+                    self.line_height = metrics.tmHeight;
+                }
+                SelectObject(dc, previous);
+                ReleaseDC(self.hwnd, dc);
+            }
+        }
+        self.line_height
+    }
+    fn set_font(&mut self, dpi: u32) -> Result<()> {
+        let desc = font_descriptor(&self.family, self.font_dip, dpi);
         // SAFETY: descriptor stays alive through CreateFontIndirectW; the new font
         // is selected by the EDIT before deleting the previous owned font.
         unsafe {
@@ -186,9 +217,28 @@ impl EditHost {
                 let _ = DeleteObject(old);
             }
         }
+        self.line_height = 0;
         self.dpi = dpi;
         Ok(())
     }
+}
+fn font_descriptor(family: &str, size: f32, dpi: u32) -> LOGFONTW {
+    let mut desc = LOGFONTW {
+        // Negative height selects the character height, in this window's pixels.
+        lfHeight: -(size * dpi.max(96) as f32 / 96.).round() as i32,
+        lfWeight: FW_NORMAL.0 as i32,
+        lfCharSet: DEFAULT_CHARSET,
+        ..Default::default()
+    };
+    for (dst, src) in desc
+        .lfFaceName
+        .iter_mut()
+        .take(31)
+        .zip(family.encode_utf16())
+    {
+        *dst = src;
+    }
+    desc
 }
 impl Drop for EditHost {
     fn drop(&mut self) {
@@ -402,5 +452,101 @@ mod test_chord {
         let character = usize::from(key - b'A' + 1);
         let suppressed = send(WM_CHAR, WPARAM(character))?;
         Some((!handled, suppressed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_edit_font_uses_negative_window_dpi_height_and_natural_width() {
+        for (dpi, level, expected) in [
+            (96, 0., -14),
+            (144, 0., -21),
+            (144, 5., -29),
+            (192, 5., -38),
+        ] {
+            let font = font_descriptor("Segoe UI Variable", 14. + level, dpi);
+            assert_eq!(font.lfHeight, expected);
+            assert_eq!(
+                font.lfWidth, 0,
+                "GDI must use the font's natural glyph widths"
+            );
+            assert_eq!(font.lfEscapement, 0);
+            assert_eq!(font.lfCharSet.0, DEFAULT_CHARSET.0);
+            let end = font.lfFaceName.iter().position(|c| *c == 0).unwrap();
+            assert_eq!(
+                String::from_utf16_lossy(&font.lfFaceName[..end]),
+                "Segoe UI Variable"
+            );
+        }
+    }
+
+    unsafe extern "system" fn pass_through(
+        hwnd: HWND,
+        msg: u32,
+        wp: WPARAM,
+        lp: LPARAM,
+        _: usize,
+        _: usize,
+    ) -> LRESULT {
+        // SAFETY: forward the unmodified callback arguments for this owned EDIT.
+        unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+    }
+
+    #[test]
+    fn borderless_edit_selects_shared_font_and_measures_its_line_at_150_percent() {
+        // SAFETY: hidden test-only system-class parent and child, owned and
+        // destroyed synchronously on this test thread; no desktop input changes.
+        unsafe {
+            let parent = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                400,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let mut edit = EditHost::create_borderless(
+                parent,
+                Rect::new(8, 8, 300, 40),
+                144,
+                &[0],
+                309,
+                pass_through,
+                14.,
+            )
+            .unwrap();
+            edit.update_family_sized(Rect::new(8, 8, 300, 40), 144, 14., "Segoe UI")
+                .unwrap();
+            let selected =
+                HFONT(SendMessageW(edit.hwnd, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut _);
+            let mut descriptor = LOGFONTW::default();
+            let copied = GetObjectW(
+                selected,
+                std::mem::size_of::<LOGFONTW>() as i32,
+                Some((&mut descriptor as *mut LOGFONTW).cast()),
+            );
+            assert_eq!(
+                edit.line_height, 0,
+                "normal EDIT creation must not measure before first frame"
+            );
+            let line = edit.line_height();
+            let style = GetWindowLongW(edit.hwnd, GWL_STYLE) as u32;
+            let _ = DestroyWindow(parent);
+            assert_eq!(copied as usize, std::mem::size_of::<LOGFONTW>());
+            assert_eq!(descriptor.lfHeight, -21);
+            assert_eq!(descriptor.lfWidth, 0);
+            assert!((21..=32).contains(&line), "actual GDI line height: {line}");
+            assert_eq!(style & WS_BORDER.0, 0);
+        }
     }
 }

@@ -523,17 +523,24 @@ impl Drop for EditBrush {
         }
     }
 }
-thread_local! { static EDIT_BRUSH: RefCell<Option<(u64,EditBrush)>> = const { RefCell::new(None) }; }
+thread_local! { static EDIT_BRUSH: RefCell<Option<(u64,u32,EditBrush)>> = const { RefCell::new(None) }; }
 pub(super) fn edit_brush(wp: WPARAM) -> LRESULT {
+    edit_brush_background(wp, theme::palette().content)
+}
+pub(super) fn edit_brush_background(wp: WPARAM, background: theme::PaintColor) -> LRESULT {
     let p = theme::palette();
     EDIT_BRUSH.with_borrow_mut(|slot| {
-        if slot.as_ref().is_none_or(|(g, _)| *g != theme::generation()) {
+        if slot
+            .as_ref()
+            .is_none_or(|(g, rgb, _)| *g != theme::generation() || *rgb != background.rgb)
+        {
             // SAFETY: only this UI thread uses this owned GDI brush; last paint has finished.
             unsafe {
                 *slot = Some((
                     theme::generation(),
+                    background.rgb,
                     EditBrush(CreateSolidBrush(COLORREF(theme::rgb_to_colorref(
-                        p.content.rgb,
+                        background.rgb,
                     )))),
                 ));
             }
@@ -546,10 +553,10 @@ pub(super) fn edit_brush(wp: WPARAM) -> LRESULT {
             );
             SetBkColor(
                 HDC(wp.0 as _),
-                COLORREF(theme::rgb_to_colorref(p.content.rgb)),
+                COLORREF(theme::rgb_to_colorref(background.rgb)),
             );
         }
-        LRESULT(slot.as_ref().map_or(0, |(_, b)| b.0 .0 as isize))
+        LRESULT(slot.as_ref().map_or(0, |(_, _, b)| b.0 .0 as isize))
     })
 }
 pub(super) fn refresh_edits(hwnd: HWND) {

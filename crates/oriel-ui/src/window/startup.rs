@@ -231,22 +231,26 @@ pub(super) fn run_tool(no: registry::WindowNo, spec: tool::ToolSpec, shared: hub
     }
     let settings = shared.store.snapshot();
     let kind = spec.kind;
-    let result = start_load(None).map_err(Error::from).and_then(|load| {
-        let spec = Spec {
-            no,
-            primary: false,
-            rect: spec.placement(&settings),
-            icon_size: None,
-            started: Some(spec.started),
-            follow: None,
-            transfer: None,
-            tool: Some(kind),
-            session: None,
-            session_id: None,
-            restore_folder: false,
-        };
-        run_window(&Cli::default(), diag.clone(), settings, &shared, load, spec)
-    });
+    let result = if kind == registry::ToolKind::Settings {
+        super::settings_window::run(no, spec, shared.clone(), diag.clone())
+    } else {
+        start_load(None).map_err(Error::from).and_then(|load| {
+            let spec = Spec {
+                no,
+                primary: false,
+                rect: spec.placement(&settings),
+                icon_size: None,
+                started: Some(spec.started),
+                follow: None,
+                transfer: None,
+                tool: Some(kind),
+                session: None,
+                session_id: None,
+                restore_folder: false,
+            };
+            run_window(&Cli::default(), diag.clone(), settings, &shared, load, spec)
+        })
+    };
     if let Err(e) = result {
         error(&diag, &format!("tool window: {e}"));
     }
@@ -303,7 +307,7 @@ static CLASS: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::
 
 /// The main window class, registered once per process (every window thread
 /// uses it; it is never unregistered — process exit cleans up).
-fn register_class() -> Result<()> {
+pub(super) fn register_class() -> Result<()> {
     CLASS
         .get_or_init(|| {
             let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
@@ -702,6 +706,7 @@ fn run_window(
                 registry::ToolKind::ActionLog => {
                     with_app(|a| a.with_pane(|p, ctx| p.show_action_log(ctx)));
                 }
+                registry::ToolKind::Settings => unreachable!("settings has no panes"),
             }
         }
         // A tear-off goes to the cursor's latest position before it shows.

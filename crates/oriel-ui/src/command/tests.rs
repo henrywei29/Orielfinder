@@ -1,5 +1,32 @@
 use super::*;
 #[test]
+fn settings_commands_and_palette_sections_are_enabled_without_changing_defaults() {
+    use crate::controls::Page;
+    let settings = entry("span.window.settings").unwrap();
+    assert_eq!(settings.command, Command::OpenSettings(None));
+    assert_eq!(settings.default_keys, &["Ctrl+,"]);
+    assert_eq!(
+        index(&Bindings::default())
+            .resolve(key("Ctrl+Q"), 51)
+            .unwrap()
+            .id,
+        settings.id
+    );
+    for page in Page::ALL.into_iter().take(7) {
+        assert_eq!(
+            entry(&format!("span.settings.open.{}", page.id()))
+                .unwrap()
+                .command,
+            Command::OpenSettings(Some(page))
+        );
+    }
+    let catalog = build_catalog(&EN, &Bindings::default(), &Settings::default(), &[]);
+    assert!(catalog
+        .iter()
+        .filter(|i| i.kind == ItemKind::SettingsSection)
+        .all(|i| i.is_enabled));
+}
+#[test]
 fn shelf_commands_dispatch_with_the_registered_defaults() {
     for (verb, action) in [
         ("add", ShelfAction::Add),

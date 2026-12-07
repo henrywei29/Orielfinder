@@ -294,6 +294,7 @@ impl App {
                         | SideHit::Network(_)
                         | SideHit::Workspace
                         | SideHit::Help
+                        | SideHit::Settings
                 )
             ) && !self.sidebar.owns_pointer()
             {
@@ -536,6 +537,10 @@ impl App {
             SideHit::Workspace => {
                 super::workspaces::request(self.hwnd, super::workspaces::Entry::Sidebar);
                 "workspace".into()
+            }
+            SideHit::Settings => {
+                hub::open_settings(self.hwnd, None);
+                "settings".into()
             }
         };
         record(&self.diag, "sidebar_click", &[("target", &target)]);

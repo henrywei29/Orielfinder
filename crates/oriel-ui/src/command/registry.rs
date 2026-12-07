@@ -252,7 +252,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.window.settings",
         Window,
-        Command::Unavailable,
+        Command::OpenSettings(None),
         &["Ctrl+,"]
     ),
     entry!(
@@ -632,43 +632,43 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.open.general",
         SettingsSection,
-        Command::Unavailable,
+        Command::OpenSettings(Some(crate::controls::Page::General)),
         &[]
     ),
     entry!(
         "span.settings.open.appearance",
         SettingsSection,
-        Command::Unavailable,
+        Command::OpenSettings(Some(crate::controls::Page::Appearance)),
         &[]
     ),
     entry!(
         "span.settings.open.browsing",
         SettingsSection,
-        Command::Unavailable,
+        Command::OpenSettings(Some(crate::controls::Page::Browsing)),
         &[]
     ),
     entry!(
         "span.settings.open.sidebar",
         SettingsSection,
-        Command::Unavailable,
+        Command::OpenSettings(Some(crate::controls::Page::Sidebar)),
         &[]
     ),
     entry!(
         "span.settings.open.tools",
         SettingsSection,
-        Command::Unavailable,
+        Command::OpenSettings(Some(crate::controls::Page::Tools)),
         &[]
     ),
     entry!(
         "span.settings.open.shortcuts",
         SettingsSection,
-        Command::Unavailable,
+        Command::OpenSettings(Some(crate::controls::Page::Shortcuts)),
         &[]
     ),
     entry!(
         "span.settings.open.advanced",
         SettingsSection,
-        Command::Unavailable,
+        Command::OpenSettings(Some(crate::controls::Page::Advanced)),
         &[]
     ),
 ];

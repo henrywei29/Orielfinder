@@ -2,6 +2,8 @@
 
 ## Current State
 
+- **M9.6 设置窗口外壳与控件库：实现、自动验证与用户人工验收完成，已本地提交（2026-12-07，提交号见 Checkpoint Log；未推送）。** Codex（gpt-6.1-sol）3 轮写码，Claude 子会话审查/检查/性能/人工包。设置窗口独立 UI 线程（`ToolKind::Settings`、`WM_APP+90` hub inbox、共享 `window/frame.rs`），`oriel-ui::controls` 控件库，侧边栏页 7 开关，入口 Ctrl+, / 底栏齿轮 / `span.settings.open.*`，Dev 钩子事件与 Dev 专用控件页。`check.ps1` exit0：89 suites / 1341 passed / 0 failed / 15 ignored / 0 warnings。性能：首次打开 43.6/46.2 ms，再开 1.9/3.0 ms，切页 ≤3.08 ms，其他窗口应用 ≤11.3 ms，带设置窗口退出 ≤85.3 ms 码 0，冷启动配对 140.6 vs 141.7 ms；Dev EXE 9,710,592 B，导入 27+14 不变。新增 PR-M9-7/8/9（prd.md）。记录 `m9.6-notes.md`；证据 `D:/codex/m9-work96/`；人工包 `D:/codex/m9-manual6/demo.cmd`。用户经主区转达原话“通过了，提交”；人工反馈的下拉框滚动/悬停已修正。`build/m96-target` 与 D 盘证据保留，清理需授权。M9.7 未开始。
+
 - **M9.4、M9.5 已完成实现、自动验证及用户人工验收，并合并本地提交。** 产品实现提交为 `533e7d60a10d53efbcd5e06e43467fb9c9bf4f9d`（父提交 `2497215`），共 106 路径（105 产品/资源/测试 + task.json），未推送。用户于 2026-12-07 先确认 M9.5 通过并授权提交，再明确确认 M9.4 人工检查也通过。
 - **工作区与任务**：`D:\project\Orielfolder\oriel-v2`，分支 `rewrite/v2`。M9 整体仍为 `in_progress`；M9.6–M9.17 未开始，本次只收尾 M9.4 / M9.5。
 - **M9.4**：8 套自定义主题、强调色覆盖/派生/精确重置、组件状态矩阵、D2D 缓存阴影、深色原生表面及预览/Quick Look 同步完成；原全检 1302 passed / 0 failed / 15 ignored / 0 warnings，Dev 构建完成，主题切换最大 9.065 ms。完整记录 `D:/codex/m9-work94/m9.4-notes.md`，人工包 `D:/codex/m9-manual4/`。
@@ -15,7 +17,7 @@
   - 前两项来自静态调用链/缓存审查，未声称新增 GPU 预算或空态桌面复现；第三项已有截图、TTF 元数据及与旧版逐项一致的证据。按 M9 规则正式版后修复，无已确认的基础框架阻断。
 - **本次交接与元数据提交**：用户明确要求更新现有 handoff、把三个 PR 写进 Markdown 并提交元数据；本次提交 `handoff.md`、`prd.md` 和 `task.json`。`task.json.commit` 记录产品实现提交 `533e7d6`；文档提交自身以 Git 历史为准，不为回填自身 SHA 再制造未提交元数据。新增备份、报告及 D 盘同步记录均放在 `D:/codex/m9-work95/metadata-followup/`。
 - **保留项**：`build/m94-target`、`build/m95-target`、M9 人工包和全部 D 盘证据保留，没有删除或推送授权。M8 文档、`crates/oriel-shell/tests/thumbs.rs`、混合 workspace journal/index、旧 M9.3 notes 和未跟踪 `skills-lock.json` 不属于本次，不修改、不暂存。
-- **下一动作**：当前没有提交或人工验收待办；等待用户点名下一步骤，不自动开始 M9.6。后续读 `prd.md` 的 PR-M9-1–6 正式表；完整历史和旧测量留在下方 Checkpoint Log 及各步 notes。
+- **下一动作**：M9.6 已提交，无待办；等待用户点名下一步骤，不自动开始 M9.7。正式版后 bug 读 `prd.md` 的 PR-M9-1–9 表；完整历史和旧测量留在下方 Checkpoint Log 及各步 notes。
 
 ## Checkpoint Log
 
@@ -36,6 +38,9 @@
 | 2026-12-06 | M9.4 完成（未提交） | Codex 执行并经协调器修复 `BinEmpty` 危险色；45 产品/测试文件；`check.ps1` 0 (`1302 passed`, 0 warnings)；`build-dev` 0 (`9,511,424 B`, `27 static + 14 delay`, 0 新增导入)；4 视图滚动 p99 `0.746-1.633 ms`；11 主题+强调色带 QL 切换最大 `9.065 ms`；21 张截图核验；`m9-manual4` 就绪；`m9.4-notes.md` 含状态矩阵 `✅/◐` 表 | `2497215`（未提交） | 等用户人工验证与提交/清理 `build\m94-target` 授权；不进入 M9.5 |
 | 2026-12-07 | M9.4 / M9.5 用户验收与本地提交 | 用户分别确认两步人工检查通过；105 产品/资源/测试 + task.json 共106路径提交，未推送；人工包、证据、两步 target 保留 | `533e7d6` | 无验收/提交待办；等待用户点名后续步骤 |
 | 2026-12-07 | 交接、PR 正式登记与元数据提交 | 更新 Current State，PR-M9-4/5/6 写入 prd.md 正式版后表；将产品提交号回填、验收及本次授权的 task.json 一并提交；仅本次3个指定文件 | 本次文档/元数据提交（以 Git 历史为准） | 不推送、不清理、不开始 M9.6 |
+| 2026-12-07 | M9.6 完成（未提交） | 设置窗口外壳 + 控件库 + 侧边栏页 + 入口；check 89 suites/1341 passed/0 failed/15 ignored/0 警告；首开 46.2 ms 最大、再开 3.0、切页 3.08、跨窗口 11.3、退出 85.3 ms 码0、冷启动 Δ−1.1 ms；导入 27+14；PR-M9-7/8/9；manual6 就绪 | 未提交 | 人工检查 M9.6；明确批准后才提交；是否清理 build/m96-target |
+| 2026-12-07 | M9.6 人工反馈修正（未提交） | 下拉框列表独立滚动：滚轮滚列表不移高亮，高亮跟随鼠标；clippy 0 警告，controls 24 / settings_window 8 通过；Dev EXE 9,715,200 B，manual6 已更新，冒烟通过 | 未提交 | 继续人工检查 M9.6；明确批准后才提交 |
+| 2026-12-07 | M9.6 用户验收与本地提交 | 用户原话“通过了，提交”（主区转达）；仅暂存 38 个本步文件（8 新增 + 26 修改 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | COMMIT_PENDING | 停在 M9.6，等用户点名后续步骤；是否清理 build/m96-target |
 
 M9.1历史收尾：target已删除、用户验收通过并完成31文件本地提交5a9b679；提交后task/handoff回填和Session82当时留在工作区，未额外提交。M9.2 target已于2026-12-06另获明确授权后删除，实际结果见本步清理记录。
 

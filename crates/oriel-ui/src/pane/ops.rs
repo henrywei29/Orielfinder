@@ -1265,7 +1265,7 @@ pub(super) fn take_test_op(ops: &mut Vec<String>) -> Option<String> {
         return None;
     }
     let mut step = ops.remove(0);
-    if step.starts_with("key:") {
+    if step.starts_with("key:") || step.starts_with("settings:key:") {
         while step.rsplit([':', '+']).next().is_some_and(|part| {
             ["ctrl", "control", "shift", "alt"]
                 .iter()
@@ -1695,6 +1695,26 @@ mod tests {
             assert_eq!(take_test_op(&mut ops).as_deref(), Some(expected));
         }
         assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn settings_keyboard_hook_preserves_shift_tab_and_alt_down() {
+        let mut ops = vec![
+            "settings:key:Shift".into(),
+            "Tab".into(),
+            "settings:key:Alt".into(),
+            "Down".into(),
+            "settings:ui-state".into(),
+        ];
+        assert_eq!(
+            take_test_op(&mut ops).as_deref(),
+            Some("settings:key:Shift+Tab")
+        );
+        assert_eq!(
+            take_test_op(&mut ops).as_deref(),
+            Some("settings:key:Alt+Down")
+        );
+        assert_eq!(take_test_op(&mut ops).as_deref(), Some("settings:ui-state"));
     }
 
     fn outcome(success: bool, cancelled: bool, errors: usize) -> Outcome {

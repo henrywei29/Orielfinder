@@ -57,6 +57,7 @@ pub(super) struct Text {
     help: TextLayout,
     log: TextLayout,
     workspace: TextLayout,
+    settings: TextLayout,
 }
 
 pub(super) struct Tooltip {
@@ -325,6 +326,7 @@ impl Text {
             help: button(0xE897)?,
             log: button(0xE81C)?,
             workspace: button(0xE737)?,
+            settings: button(0xE713)?,
         })
     }
 }
@@ -418,9 +420,11 @@ impl App {
                 };
                 [Some(drive_name(drive, strings)), size_text(drive, strings)]
             }
-            SideHit::Workspace | SideHit::Help => {
+            SideHit::Workspace | SideHit::Help | SideHit::Settings => {
                 let (label, id) = if hit == SideHit::Help {
                     (strings.t(Key::Text_KeyboardShortcuts), "span.window.help")
+                } else if hit == SideHit::Settings {
+                    (strings.t(Key::Settings_Title), "span.window.settings")
                 } else {
                     (strings.sidebar_workspaces(), "span.workspace.open")
                 };
@@ -663,6 +667,7 @@ impl SidebarState {
                 (SideHit::Help, &text.help),
                 (SideHit::Log, &text.log),
                 (SideHit::Workspace, &text.workspace),
+                (SideHit::Settings, &text.settings),
             ] {
                 if let Some(rect) = layout.rect(item) {
                     self.draw_sidebar_background(frame, item, rect);
@@ -693,7 +698,10 @@ impl SidebarState {
                 8.0,
                 if hover
                     && pressed
-                    && !matches!(item, SideHit::Help | SideHit::Log | SideHit::Workspace)
+                    && !matches!(
+                        item,
+                        SideHit::Help | SideHit::Log | SideHit::Workspace | SideHit::Settings
+                    )
                 {
                     theme::palette().bg_selected
                 } else if hover && pressed {

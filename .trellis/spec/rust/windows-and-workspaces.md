@@ -79,6 +79,8 @@
 
 ## Message and timer ids
 
+- M9.6: `WM_APP + 90` = `WM_SETTINGS_WINDOW` (owned hub inbox: open/section, owner, close and Dev control hooks); timer 46 = active settings scroll, 47 reserved; native settings EDIT ids 300–349. `ToolKind::Settings` has its own UI thread and closes with the last main window, without joins.
+
 - `WM_APP + 1 … + 60` are all taken across the crates (M5 ended at `+60`: tray / startup / Dev autostart are `+56..60`).
   M6: `+61` preview results, `+62` preview media, `+63` Quick Look show, `+64` rotation saved, `+65` Quick Look deferred
   destroy, `+66` `WM_PDF_READY` (main window and Quick Look HWND), `+67` `WM_INK_READY` (Quick Look HWND; Quick Look

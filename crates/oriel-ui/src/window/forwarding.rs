@@ -78,10 +78,15 @@ pub(super) fn bring_to_front(hwnd: HWND) {
 }
 
 pub(super) fn show_window(hwnd: HWND, foreground: bool) {
-    let Some(no) = with_app(|a| {
-        a.startup_pending = false;
-        a.no
-    }) else {
+    let number = if settings_window::THREAD.get() {
+        settings_window::with(|s| s.number())
+    } else {
+        with_app(|a| {
+            a.startup_pending = false;
+            a.no
+        })
+    };
+    let Some(no) = number else {
         return;
     };
     // SAFETY: own window; no APP borrow is held across these re-entrant calls.
@@ -386,6 +391,12 @@ pub(super) mod test_navigate {
             .unwrap_or_default();
         for path in paths {
             if !path.is_empty() {
+                // Dev-only targeted settings hooks use the same deferred main-thread
+                // path as --test-hook ops. The settings tool still receives +90/inbox.
+                if let Some(op) = String::from_utf16_lossy(&path).strip_prefix("settings:") {
+                    with_app(|a| a.test_settings(op));
+                    continue;
+                }
                 apply_path(path, true);
             }
         }

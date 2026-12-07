@@ -36,6 +36,7 @@ mod diagnostics;
 mod drag;
 mod filter;
 mod forwarding;
+mod frame;
 mod fullscreen;
 mod gpu_start;
 mod help;
@@ -63,6 +64,7 @@ mod render;
 pub(crate) mod search;
 mod session;
 mod settings;
+mod settings_window;
 mod shelf;
 mod shortcuts;
 pub use shortcuts::execute_command;
@@ -449,7 +451,11 @@ fn geometry(hwnd: HWND) -> CaptionGeometry {
     let (width, height) = client_size(hwnd);
     // SAFETY: read DPI for the live UI-owned window.
     let dpi = unsafe { GetDpiForWindow(hwnd) };
-    caption_geometry_with(width, height, dpi, SHELL_LEFT.get(), FULLSCREEN.get())
+    if settings_window::THREAD.get() {
+        settings_window::frame_geometry(width, height, dpi)
+    } else {
+        caption_geometry_with(width, height, dpi, SHELL_LEFT.get(), FULLSCREEN.get())
+    }
 }
 fn update_shell_geometry(
     (width, height): (i32, i32),
@@ -588,6 +594,12 @@ unsafe extern "system" fn dispatch_window_message(
     wp: WPARAM,
     lp: LPARAM,
 ) -> LRESULT {
+    if settings_window::THREAD.get() {
+        return settings_window::message(hwnd, msg, wp, lp);
+    }
+    if let Some(result) = frame::message(hwnd, msg, wp, lp) {
+        return result;
+    }
     if msg == WM_TIMER {
         // M5.7: a pane timer carries the pane that armed it; it runs on that
         // pane (dropped when the pane is gone or hidden).
@@ -743,96 +755,6 @@ unsafe extern "system" fn dispatch_window_message(
             crash::trigger(if wp.0 == 0 { "panic" } else { "av" });
             return LRESULT(0);
         }
-        WM_NCCALCSIZE if wp.0 != 0 => {
-            if FULLSCREEN.get() {
-                return LRESULT(0);
-            }
-            // SAFETY: Win32 supplies a live NCCALCSIZE_PARAMS pointer for wParam!=0.
-            unsafe {
-                let params = lp.0 as *mut NCCALCSIZE_PARAMS;
-                let original = (*params).rgrc[0];
-                let result = default_proc(hwnd, msg, wp, lp);
-                (*params).rgrc[0].top = if IsZoomed(hwnd).as_bool() {
-                    original.top + ((*params).rgrc[0].left - original.left).max(0)
-                } else {
-                    original.top
-                };
-                return result;
-            }
-        }
-        WM_NCHITTEST => return nc_hit(hwnd, wp, lp),
-        WM_NCRBUTTONDOWN if wp.0 as u32 == HTCAPTION => return LRESULT(0),
-        WM_NCRBUTTONUP if wp.0 as u32 == HTCAPTION => {
-            system_menu(hwnd, screen_point(lp));
-            return LRESULT(0);
-        }
-        WM_CONTEXTMENU if lp.0 != -1 && nc_hit(hwnd, WPARAM(0), lp).0 as u32 == HTCAPTION => {
-            system_menu(hwnd, screen_point(lp));
-            return LRESULT(0);
-        }
-        WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTCAPTION => {
-            if !FULLSCREEN.get() {
-                toggle_maximize(hwnd);
-            }
-            return LRESULT(0);
-        }
-        WM_SYSCOMMAND
-            if FULLSCREEN.get()
-                && matches!(wp.0 as u32 & 0xfff0, SC_SIZE | SC_MOVE | SC_MAXIMIZE) =>
-        {
-            return LRESULT(0);
-        }
-        WM_NCMOUSEMOVE | WM_NCMOUSELEAVE => {
-            let hover = if msg == WM_NCMOUSEMOVE {
-                hit_from_native(wp.0)
-            } else {
-                None
-            };
-            with_app(|a| {
-                if a.hover != hover || (msg == WM_NCMOUSELEAVE && a.pressed.is_some()) {
-                    a.hover = hover;
-                    if msg == WM_NCMOUSELEAVE {
-                        a.pressed = None;
-                    }
-                    a.dirty = true;
-                    invalidate(hwnd);
-                }
-            });
-            return default_proc(hwnd, msg, wp, lp);
-        }
-        WM_NCLBUTTONDOWN if hit_from_native(wp.0).is_some() => {
-            with_app(|a| {
-                a.pressed = hit_from_native(wp.0);
-                a.hover = a.pressed;
-                a.dirty = true;
-                a.paint();
-            });
-            return LRESULT(0);
-        }
-        WM_NCLBUTTONUP if hit_from_native(wp.0).is_some() => {
-            let hit = hit_from_native(wp.0);
-            let pressed = with_app(|a| {
-                let old = a.pressed.take();
-                a.dirty = true;
-                invalidate(hwnd);
-                old
-            })
-            .flatten();
-            if pressed == hit || hit == Some(Hit::Maximize) {
-                match hit {
-                    Some(Hit::Minimize) => {
-                        // SAFETY: own window; borrow was released before re-entrant ShowWindow.
-                        unsafe {
-                            let _ = ShowWindow(hwnd, SW_MINIMIZE);
-                        }
-                    }
-                    Some(Hit::Maximize) => toggle_maximize(hwnd),
-                    Some(Hit::Close) => post_close(hwnd),
-                    _ => {}
-                }
-            }
-            return LRESULT(0);
-        }
         WM_CANCELMODE => {
             with_app(|a| {
                 a.cancel_bar_press();
@@ -843,7 +765,6 @@ unsafe extern "system" fn dispatch_window_message(
                 invalidate(hwnd);
             });
         }
-        WM_ERASEBKGND => return LRESULT(1),
         shortcuts::WM_BINDINGS_CHANGED => {
             with_app(|a| {
                 a.rebuild_shortcut_index();

@@ -3,6 +3,83 @@ use oriel_ui::theme::{self, PaintColor as C, Palette, SysColors};
 use std::path::Path;
 
 type CustomSpec = (&'static str, [u32; 9], u32, [u32; 6], [u8; 2]);
+
+fn contrast(fg: C, bg: C) -> f64 {
+    let luma = |rgb: u32| {
+        [16, 8, 0]
+            .into_iter()
+            .zip([0.2126, 0.7152, 0.0722])
+            .map(|(shift, weight)| {
+                let v = f64::from((rgb >> shift) & 255) / 255.;
+                weight
+                    * if v <= 0.04045 {
+                        v / 12.92
+                    } else {
+                        ((v + 0.055) / 1.055).powf(2.4)
+                    }
+            })
+            .sum::<f64>()
+    };
+    let a = luma(fg.blend_over(bg.rgb));
+    let b = luma(bg.rgb);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn settings_group_headers_have_readable_contrast_in_all_palettes_and_hc() {
+    for name in [
+        "system",
+        "light",
+        "dark",
+        "dracula",
+        "tokyonight",
+        "catppuccin",
+        "gruvbox",
+        "nord",
+        "onedark",
+        "monokai",
+        "solarized-light",
+    ] {
+        let p = theme::resolve(name, false, None, None);
+        assert!(
+            contrast(p.settings_header_text(), p.chrome) >= 4.5,
+            "{name}: {}",
+            contrast(p.settings_header_text(), p.chrome)
+        );
+    }
+    let p = Palette::high_contrast(SysColors::DARK_HIGH_CONTRAST);
+    assert!(contrast(p.settings_header_text(), p.chrome) >= 4.5);
+}
+
+#[test]
+fn settings_links_keep_readable_contrast_on_cards_in_every_state() {
+    for name in [
+        "system",
+        "light",
+        "dark",
+        "dracula",
+        "tokyonight",
+        "catppuccin",
+        "gruvbox",
+        "nord",
+        "onedark",
+        "monokai",
+        "solarized-light",
+    ] {
+        for hc in [None, Some(SysColors::DARK_HIGH_CONTRAST)] {
+            let p = theme::resolve(name, false, None, hc);
+            for (hover, pressed) in [(false, false), (true, false), (true, true)] {
+                let ink = p.settings_link_text(hover, pressed);
+                assert!(
+                    contrast(ink, p.card) >= 4.5,
+                    "{name} hc={} hover={hover} pressed={pressed}: {}",
+                    p.is_high_contrast,
+                    contrast(ink, p.card)
+                );
+            }
+        }
+    }
+}
 const CUSTOM: &[CustomSpec] = &[
     (
         "dracula",
