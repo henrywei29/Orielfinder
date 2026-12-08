@@ -1,6 +1,6 @@
 //! Lazy, process-shared storage for named tab collections.
 use crate::{
-    session::{EmptyReason, Session},
+    session::{Session, TabKind, TabRecord},
     settings::write_atomic,
 };
 use serde_json::{json, Value};
@@ -29,17 +29,17 @@ impl NamedWorkspace {
     fn parse(value: &Value) -> Option<Self> {
         let string = |key| value.get(key)?.as_str().filter(|s| !s.trim().is_empty());
         let id = string("id")?;
-        if id == "_autosave" {
-            return None;
-        }
-        let session = match Session::parse(value.get("tabs")?, value.get("activeTabIndex")) {
-            Ok(session) => session,
-            Err(EmptyReason::Empty) => Session {
-                tabs: vec![],
-                active: 0,
-            },
-            Err(_) => return None,
-        };
+        let tabs = value
+            .get("tabs")?
+            .as_array()?
+            .iter()
+            .filter_map(parse_stored_tab)
+            .collect::<Vec<_>>();
+        let active = value
+            .get("activeTabIndex")
+            .and_then(Value::as_u64)
+            .map_or(0, |i| i.min(tabs.len().saturating_sub(1) as u64) as usize);
+        let session = Session { tabs, active };
         Some(Self {
             id: id.into(),
             name: string("name")?.into(),
@@ -49,7 +49,7 @@ impl NamedWorkspace {
         })
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         json!({
             "id": self.id,
             "name": self.name,
@@ -59,6 +59,69 @@ impl NamedWorkspace {
             "lastUsedAt": self.last_used_at,
         })
     }
+}
+
+fn parse_stored_tab(value: &Value) -> Option<TabRecord> {
+    // Named collections must retain every enum accepted by the backup validator.
+    // Session::parse is a startup policy: it drops Settings/ActionLog and remaps
+    // special views. Keep that policy unchanged for startup, not stored collections.
+    let Some(view) = value
+        .get("viewMode")
+        .and_then(Value::as_i64)
+        .and_then(crate::view_mode::ViewMode::from_i64)
+    else {
+        // Older v2 collections can omit mode/size on Home records. Preserve
+        // their original TabRecord defaults instead of dropping those tabs.
+        return TabRecord::parse(value);
+    };
+    // Preserve the existing lexical fallback for virtual paths, without resurrecting
+    // a folder view on a tab that was deliberately restored to Home.
+    let virtual_path = value
+        .get("path")
+        .and_then(Value::as_str)
+        .and_then(crate::location::VirtualLocation::parse)
+        .is_some();
+    if virtual_path {
+        let mut neutral = value.clone();
+        neutral["viewMode"] = 0.into();
+        return TabRecord::parse(&neutral);
+    }
+    let path = value.get("path").and_then(Value::as_str);
+    let kind = match value.get("kind") {
+        Some(Value::String(s)) if s == "folder" => TabKind::Folder,
+        Some(Value::String(s)) if s == "home" => TabKind::Home,
+        Some(Value::String(s)) if s == "bin" => TabKind::Bin,
+        None | Some(Value::Null) if path.is_some_and(|s| !s.trim().is_empty()) => TabKind::Folder,
+        None | Some(Value::Null) => TabKind::Home,
+        _ => return None,
+    };
+    // Empty path/header strings are legal legacy backup data. This is storage
+    // decoding, so do not drop a valid record because startup cannot navigate it.
+    Some(TabRecord {
+        id: value
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .into(),
+        header: value
+            .get("header")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .into(),
+        path: if kind == TabKind::Folder {
+            Some(path?.into())
+        } else {
+            None
+        },
+        view,
+        icon_size: value
+            .get("iconSize")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .unwrap_or_else(|| view.icon_pixel_size()),
+        kind,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,9 +143,10 @@ pub enum SaveResult {
 }
 
 pub struct NamedWorkspaceStore {
-    path: PathBuf,
-    entries: Mutex<Option<Vec<NamedWorkspace>>>,
-    closed: AtomicBool,
+    // A settings import holds both stores' locks until the two-file transaction commits.
+    pub(crate) path: PathBuf,
+    pub(crate) entries: Mutex<Option<Vec<NamedWorkspace>>>,
+    pub(crate) closed: AtomicBool,
 }
 
 impl NamedWorkspaceStore {
@@ -97,8 +161,115 @@ impl NamedWorkspaceStore {
 
     pub fn list(&self) -> Vec<NamedWorkspace> {
         let mut entries = self.entries().as_ref().cloned().unwrap_or_default();
+        entries.retain(|entry| entry.id != "_autosave");
         entries.sort_by(|a, b| b.last_used_at.cmp(&a.last_used_at));
         entries
+    }
+
+    /// Worker-only, strict snapshot for export/safety copies. Unlike list(), this
+    /// propagates read/parse failures without recovery, renames or cache changes.
+    pub fn snapshot_for_backup(&self) -> io::Result<Vec<NamedWorkspace>> {
+        let current = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if self.closed.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "workspace store closed",
+            ));
+        }
+        let disk = self.read_backup_file()?;
+        let mut entries = current.as_ref().cloned().unwrap_or(disk);
+        entries.retain(|entry| entry.id != "_autosave");
+        entries.sort_by(|a, b| b.last_used_at.cmp(&a.last_used_at));
+        Ok(entries)
+    }
+
+    /// Worker-only, strict atomic merge. Never recover/rename a corrupt file during import.
+    /// Replace by id or append; on a case-insensitive name collision with another id,
+    /// append the first free ` (2)`, ` (3)`, ... suffix to the incoming name.
+    /// Existing entries, including a reserved autosave entry, are preserved.
+    pub fn merge_imported(&self, incoming: &[NamedWorkspace]) -> io::Result<()> {
+        let mut current = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if self.closed.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "workspace store closed",
+            ));
+        }
+        let disk = self.read_backup_file()?;
+        let next = Self::merged_import(current.as_deref().unwrap_or(&disk), incoming)?;
+        if incoming.is_empty() {
+            return Ok(());
+        }
+        crate::config_backup::write_bytes_atomic(&self.path, &Self::import_bytes(&next)?)?;
+        *current = Some(next);
+        Ok(())
+    }
+
+    pub(crate) fn read_for_import(bytes: Option<&[u8]>) -> io::Result<Vec<NamedWorkspace>> {
+        let Some(bytes) = bytes else {
+            return Ok(Vec::new());
+        };
+        let values: Vec<Value> = serde_json::from_slice(bytes)?;
+        let mut ids = std::collections::HashSet::new();
+        values
+            .iter()
+            .map(|value| {
+                NamedWorkspace::parse(value)
+                    .filter(|w| {
+                        value
+                            .get("tabs")
+                            .and_then(Value::as_array)
+                            .is_some_and(|tabs| tabs.len() == w.session.tabs.len())
+                            && ids.insert(w.id.clone())
+                    })
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "invalid workspace store")
+                    })
+            })
+            .collect()
+    }
+
+    fn read_backup_file(&self) -> io::Result<Vec<NamedWorkspace>> {
+        match fs::read(&self.path) {
+            Ok(bytes) => Self::read_for_import(Some(&bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(crate) fn merged_import(
+        current: &[NamedWorkspace],
+        incoming: &[NamedWorkspace],
+    ) -> io::Result<Vec<NamedWorkspace>> {
+        crate::config_backup::validate_imported_workspaces(incoming)?;
+        let mut next = current.to_vec();
+        for entry in incoming {
+            let mut entry = entry.clone();
+            let base = entry.name.clone();
+            let mut suffix = 2;
+            while next
+                .iter()
+                .any(|w| w.id != entry.id && w.name.to_lowercase() == entry.name.to_lowercase())
+            {
+                entry.name = format!("{base} ({suffix})");
+                suffix += 1;
+            }
+            if let Some(index) = next.iter().position(|w| w.id == entry.id) {
+                next[index] = entry;
+            } else {
+                next.push(entry);
+            }
+        }
+        Ok(next)
+    }
+
+    pub(crate) fn import_bytes(entries: &[NamedWorkspace]) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(
+            &entries
+                .iter()
+                .map(NamedWorkspace::to_json)
+                .collect::<Vec<_>>(),
+        )?)
     }
 
     pub fn find(&self, name: &str) -> Option<NamedWorkspace> {

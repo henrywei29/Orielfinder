@@ -73,12 +73,11 @@ fn two_windows_receive_one_change_and_secondary_sidebar_hides() {
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("sample.txt"), b"M9.1").unwrap();
     let output = root.join("events.jsonl");
+    let scope = format!("m91-{:x}", std::process::id());
+    assert!(oriel_core::identity::valid_scope(&scope));
     let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
         .env("LOCALAPPDATA", &root)
-        .env(
-            "ORIEL_INSTANCE_SCOPE",
-            format!("m91-test-{}", root.file_name().unwrap().to_string_lossy()),
-        )
+        .env("ORIEL_INSTANCE_SCOPE", scope)
         .env("ORIEL_INDEX_ROOTS", &folder)
         .arg(&folder)
         .arg("--out")

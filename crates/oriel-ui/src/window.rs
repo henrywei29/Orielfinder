@@ -26,6 +26,7 @@ pub(crate) mod network;
 pub(crate) mod remote;
 #[cfg(not(feature = "release"))]
 pub use autostart_hook::run_autostart_action;
+mod config_backup;
 mod crash;
 mod crash_notice;
 pub use crate::pane::browse;
@@ -788,6 +789,12 @@ unsafe extern "system" fn dispatch_window_message(
         }
         settings::WM_SETTINGS_CHANGED => {
             settings::receive(hwnd);
+            return LRESULT(0);
+        }
+        config_backup::WM_BACKUP_DONE => {
+            if let Some(no) = with_app(|a| a.no) {
+                config_backup::receive(hwnd, no);
+            }
             return LRESULT(0);
         }
         crash_notice::WM_CRASH_NOTICE => {

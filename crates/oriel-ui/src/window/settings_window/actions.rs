@@ -2,7 +2,7 @@ use super::*;
 use oriel_core::{autostart, catalogue::Key as TextKey, settings::schema};
 
 impl State {
-    pub(super) fn decorate_pages(&mut self) {
+    pub(in crate::window) fn decorate_pages(&mut self) {
         let strings = language::strings();
         if let Some(page) = self.pages[Page::General as usize].as_mut() {
             if let Some(c) = page
@@ -62,6 +62,7 @@ impl State {
                 ));
             }
             page.text.clear();
+            config_backup::decorate(&mut page.controls);
         }
         if let Some(page) = self.pages[Page::Tools as usize].as_mut() {
             let status = index::status_line();
@@ -148,6 +149,15 @@ impl State {
         let id = c.id.clone();
         let value = c.value();
         let key = c.binding;
+        if let Some(op) = match id.as_str() {
+            "general.backupExport" => Some(config_backup::Op::Export),
+            "general.backupImport" => Some(config_backup::Op::Import),
+            _ => None,
+        } {
+            config_backup::pick(self.no, self.store.clone(), op);
+            self.decorate_pages();
+            return true;
+        }
         if page == Page::About && self.about_action(&id, value.clone()) {
             return true;
         }

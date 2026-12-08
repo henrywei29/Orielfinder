@@ -71,6 +71,7 @@ struct Hub {
     inboxes: Mutex<HashMap<WindowNo, VecDeque<Delivery>>>,
     settings_window: Mutex<super::settings_window::Inbox>,
     crash_inboxes: Mutex<HashMap<WindowNo, VecDeque<super::crash_notice::Message>>>,
+    backup_inboxes: Mutex<HashMap<WindowNo, VecDeque<super::config_backup::Update>>>,
     bindings: Mutex<Option<Arc<crate::command::Bindings>>>,
     bindings_save: Mutex<()>,
     recording_shortcut: std::sync::atomic::AtomicBool,
@@ -125,6 +126,7 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             inboxes: Mutex::new(HashMap::new()),
             settings_window: Mutex::new(super::settings_window::Inbox::default()),
             crash_inboxes: Mutex::new(HashMap::new()),
+            backup_inboxes: Mutex::new(HashMap::new()),
             bindings: Mutex::new(None),
             bindings_save: Mutex::new(()),
             recording_shortcut: false.into(),
@@ -1067,6 +1069,35 @@ pub(super) fn take_crash_messages(no: WindowNo) -> VecDeque<super::crash_notice:
         .unwrap_or_default()
 }
 
+/// M9.10 WM_APP+92: the registry and inbox own all stages, never LPARAM pointers.
+pub(super) fn backup_message(no: WindowNo, message: super::config_backup::Update) -> bool {
+    let Some(h) = HUB.get() else {
+        return false;
+    };
+    let reg = lock(&h.reg);
+    let Some(hwnd) = reg.hwnd_of(no) else {
+        return false;
+    };
+    let mut inboxes = lock(&h.backup_inboxes);
+    inboxes.entry(no).or_default().push_back(message);
+    if platform::post(HWND(hwnd as _), super::config_backup::WM_BACKUP_DONE).is_err() {
+        inboxes.get_mut(&no).and_then(VecDeque::pop_back);
+        return false;
+    }
+    true
+}
+pub(super) fn take_backup_messages(no: WindowNo) -> VecDeque<super::config_backup::Update> {
+    HUB.get()
+        .and_then(|h| lock(&h.backup_inboxes).remove(&no))
+        .unwrap_or_default()
+}
+pub(super) fn backup_error(kind: &str) {
+    if let Some(h) = HUB.get() {
+        let mut log = h.shared.log.clone();
+        let _ = log.warn(&format!("config backup: {kind}"));
+    }
+}
+
 /// The window's thread finished its cleanup. The last one wakes the main thread.
 pub(crate) fn unregister(no: WindowNo) {
     if let Some(h) = HUB.get() {
@@ -1087,6 +1118,7 @@ pub(crate) fn unregister(no: WindowNo) {
         lock(&h.inboxes).remove(&no);
         lock(&h.settings_window).messages.remove(&no);
         lock(&h.crash_inboxes).remove(&no);
+        lock(&h.backup_inboxes).remove(&no);
         super::settings::forget(no);
         super::appearance::forget(no);
         if empty {

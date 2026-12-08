@@ -262,10 +262,14 @@ fn spawn(
     folder: Option<&Path>,
     ops: &str,
 ) -> Child {
+    static NEXT_SCOPE: AtomicU64 = AtomicU64::new(0);
+    let serial = NEXT_SCOPE.fetch_add(1, Ordering::Relaxed);
+    let scope = format!("m97-{:x}-{serial:x}", std::process::id());
+    assert!(oriel_core::identity::valid_scope(&scope));
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"));
     cmd.env("LOCALAPPDATA", root)
         .env("USERPROFILE", root)
-        .env("ORIEL_INSTANCE_SCOPE", root.file_name().unwrap())
+        .env("ORIEL_INSTANCE_SCOPE", scope)
         .env("ORIEL_INDEX_ROOTS", root.join("folder"))
         .env("ORIEL_AUTOSTART_TEST_ROOT", registry_root);
     if let Some(folder) = folder {
@@ -316,7 +320,7 @@ fn general_layout_is_live_in_two_main_windows() {
         assert_eq!(state["shape"], "tiled");
     }
     let state = r.state();
-    assert_eq!(control(&state, "general.backupExport")[4], "false");
+    assert_eq!(control(&state, "general.backupExport")[4], "true");
     assert_eq!(control(&state, "general.tab1Path")[4], "false");
     r.close();
 }

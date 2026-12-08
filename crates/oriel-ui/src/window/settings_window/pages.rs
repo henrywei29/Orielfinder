@@ -91,7 +91,11 @@ pub(super) fn cards(page: Page, controls: &[Control]) -> Vec<Card> {
             index("general.backupExport"),
             index("general.backupImport"),
         ) {
-            cards.push(Card::new(header).row(CardRow::buttons(vec![export, import])));
+            let mut card = Card::new(header).row(CardRow::buttons(vec![export, import]));
+            if let Some(status) = index("general.backupStatus") {
+                card = card.row(CardRow::new(vec![status]));
+            }
+            cards.push(card);
         }
     }
     if page == Page::Tools {
@@ -302,10 +306,17 @@ fn general() -> Vec<Control> {
             TextKey::Settings_BackupImport,
             TextKey::Settings_BackupLater,
         ),
+        Control::new(
+            "general.backupStatus",
+            language::strings().t(TextKey::Backup_Ready),
+            Kind::Info {
+                warning: false,
+                closable: false,
+                closed: false,
+            },
+        ),
     ]);
-    for id in ["general.backupExport", "general.backupImport"] {
-        c.iter_mut().find(|c| c.id == id).unwrap().enabled = false;
-    }
+    config_backup::decorate(&mut c);
     c
 }
 fn browsing() -> Vec<Control> {
@@ -686,7 +697,7 @@ mod tests {
         }
     }
     #[test]
-    fn startup_paths_and_views_are_enabled_only_for_custom_paths_and_backup_stays_disabled() {
+    fn startup_paths_depend_on_custom_paths_and_backup_actions_are_available() {
         let mut settings = Settings::default();
         let mut controls = general();
         dependencies(&mut controls, &settings);
@@ -696,10 +707,11 @@ mod tests {
             "general.tab1View",
             "general.tab2Path",
             "general.tab2View",
-            "general.backupExport",
-            "general.backupImport",
         ] {
             assert!(!controls.iter().find(|c| c.id == id).unwrap().enabled);
+        }
+        for id in ["general.backupExport", "general.backupImport"] {
+            assert!(controls.iter().find(|c| c.id == id).unwrap().enabled);
         }
         settings.set_json("Tab1StartupBehavior", 2.into());
         dependencies(&mut controls, &settings);

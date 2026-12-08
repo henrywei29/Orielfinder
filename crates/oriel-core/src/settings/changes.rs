@@ -1,4 +1,5 @@
-//! In-memory publication never holds the disk-write lock. The lazy writer is abandoned at exit.
+//! Ordinary publications avoid the disk-write lock; imports defer publication until commit.
+//! The lazy writer is abandoned at exit.
 use super::*;
 
 #[derive(Clone)]
@@ -8,25 +9,59 @@ pub struct ChangeRecord {
     snapshot: Settings,
 }
 impl ChangeRecord {
+    pub(super) fn for_import(generation: u64, keys: Vec<String>, snapshot: Settings) -> Self {
+        Self {
+            generation,
+            keys,
+            snapshot,
+        }
+    }
     pub fn get(&self, key: &str) -> Option<Value> {
         self.snapshot.get(key)
     }
 }
-type Listener = Arc<dyn Fn(ChangeRecord) + Send + Sync>;
+pub(super) type Listener = Arc<dyn Fn(ChangeRecord) + Send + Sync>;
 type ErrorListener = Arc<dyn Fn(String) + Send + Sync>;
 #[derive(Default)]
 pub(super) struct Changes {
-    generation: u64,
-    listener: Option<Listener>,
+    pub(super) generation: u64,
+    pub(super) listener: Option<Listener>,
     error_listener: Option<ErrorListener>,
     writer: Option<mpsc::Sender<()>>,
     warned: bool,
-    closed: bool,
+    pub(super) closed: bool,
     #[cfg(test)]
     writes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Settings {
+    /// Shared mutation path for ordinary set() and transactional imports.
+    pub(super) fn write_preference(
+        &mut self,
+        spec: &schema::SettingSpec,
+        value: Value,
+    ) -> io::Result<()> {
+        if matches!(spec.normalizer, schema::Normalizer::Path)
+            && value
+                .as_str()
+                .is_some_and(|s| !schema::valid_startup_path(s))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid startup path",
+            ));
+        }
+        let next = spec.normalize(value);
+        if self.get(spec.key).as_ref() != Some(&next)
+            || self.json(spec.key).is_some_and(|v| *v != next)
+        {
+            self.set_json(spec.key, next);
+            if spec.key == "iconFontScale" {
+                self.remove("CustomSidebarWidth");
+            }
+        }
+        Ok(())
+    }
     /// Normalized, typed schema access, including defaults and legacy import aliases.
     pub fn get(&self, key: &str) -> Option<Value> {
         let spec = schema::find(key)?;
@@ -124,7 +159,6 @@ impl SettingsStore {
                 "invalid startup path",
             ));
         }
-        let next = spec.normalize(value);
         if self
             .changes
             .lock()
@@ -136,16 +170,8 @@ impl SettingsStore {
                 "settings store closed",
             ));
         }
-        let (_, change) = self.edit_globals(|shared| {
-            if shared.get(spec.key).as_ref() != Some(&next)
-                || shared.json(spec.key).is_some_and(|v| *v != next)
-            {
-                shared.set_json(spec.key, next);
-                if spec.key == "iconFontScale" {
-                    shared.remove("CustomSidebarWidth");
-                }
-            }
-        });
+        let (result, change) = self.edit_globals(|shared| shared.write_preference(spec, value));
+        result?;
         Ok(change)
     }
     pub(super) fn edit_globals<R>(
@@ -166,11 +192,7 @@ impl SettingsStore {
                     }
                 }
             }
-            let keys: Vec<_> = schema::SETTINGS
-                .iter()
-                .filter(|s| before.values.get(s.key) != shared.values.get(s.key))
-                .map(|s| s.key.to_owned())
-                .collect();
+            let keys = changed_keys(&before, &shared);
             if keys.is_empty() {
                 return (result, None);
             }
@@ -220,11 +242,7 @@ impl SettingsStore {
         window.applied_generation = change.generation;
     }
     pub(super) fn publish_changes(&self, before: &Settings, after: &Settings) {
-        let keys: Vec<_> = schema::SETTINGS
-            .iter()
-            .filter(|s| before.values.get(s.key) != after.values.get(s.key))
-            .map(|s| s.key.to_owned())
-            .collect();
+        let keys = changed_keys(before, after);
         if keys.is_empty() {
             return;
         }
@@ -307,6 +325,14 @@ impl SettingsStore {
         state.closed = true;
         state.writer.take();
     }
+}
+
+pub(super) fn changed_keys(before: &Settings, after: &Settings) -> Vec<String> {
+    schema::SETTINGS
+        .iter()
+        .filter(|s| before.values.get(s.key) != after.values.get(s.key))
+        .map(|s| s.key.to_owned())
+        .collect()
 }
 
 #[cfg(test)]

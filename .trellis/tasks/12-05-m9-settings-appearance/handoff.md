@@ -2,6 +2,8 @@
 
 ## Current State
 
+- **M9.10 配置备份导出 / 导入与旧版导入（D2）：完成并已本地提交（2026-12-08，起点 `ea381ae`）。** Codex 写第 1、2 轮（personal → 额度用完后按用户“切work继续”换 Work）；第 3 轮按用户“不用codex了你自己修”由 Claude 写（自导出再导入不误报“已调整”、钩子路径去 `\\?\` 前缀）。常规页导出 / 导入按钮 + 状态行、IFileSaveDialog / IFileOpenDialog、TaskDialog 确认（默认取消）、安全副本、`import_batch` 事务（设置 + 工作区原字节回滚）、`WM_APP+87` 广播即时生效、`WM_APP+92` 完成消息、旧版 SPAN Dev Configuration 导入、钩子 `backup:*`、事件 `config_export` / `config_import`。check 1514 passed / 0 failed / 15 ignored / 0 警告；第 3 轮目标测试全过；EXE 10,225,152 B、导入 27+14 与 `e32e6a1` 同；导出 ≤17.7、1.1 MB 导入 ≤25.7、UI 线程 ≤0.005、两窗口应用 ≤8.8 ms，冷启动配对 +0.8 ms；PR-M9-16。详见 `m9.10-notes.md`；人工包 `D:/codex/m9-manual10/demo.cmd`。**用户人工检查通过（“通过了，提交”），已本地提交 34 个文件，未推送。** **下一动作**：无待办，等用户点名下一步；是否清理 `build/m910-target`、`D:/codex/m9-work910` 需授权。不开始 M9.11。
+
 - **M9.9 高级 / 关于 / 开源许可 + 日志与崩溃：实现与自动验证完成，未提交（2026-12-08，起点 `e826cba`）。** 由 Codex 写码，共 3 轮，模型 gpt-6.1-sol，按用户要求用 personal 账号。第 2 轮末 personal 额度用完一次，用户告知已重置后继续。
 
   **已完成的内容**
@@ -66,7 +68,7 @@
     - 冷启动比第 3 轮 −2.6 ms。
   - 人工包已更新。
 
-  **验收**：用户复测 4B 通过，原话“通过了，提交”。按路径提交 215 个本步文件，未推送。
+  **验收**：用户复测 4B 通过，原话“通过了，提交”。已按路径本地提交 `ea381aed382d02e723b435c709656ac06929ef91`（父提交 `e826cba`，215 个文件），未推送。
 
   **下一动作**：无待办。等用户点名下一步，不自动开始 M9.10。是否清理 `build/m99-target` 与 `D:/codex/m9-work99` 需用户授权。
 
@@ -120,7 +122,9 @@
 | 2026-12-08 | M9.8 用户验收与本地提交 | 用户原话“通过了，提交”（主区转达）；仅暂存 52 个本步文件（19 新增 + 29 修改 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | `e826cba` | 停在 M9.8，等用户点名后续步骤；是否清理 build/m98-target |
 | 2026-12-08 | M9.9 完成（未提交） | 高级 / 关于 / 开源许可三页 + clean_exit + 上次异常退出提示 + UI 卡顿看门狗；Codex（personal）3 轮；check 1468 passed / 0 failed / 15 ignored / 0 警告；EXE 10,130,944 B、导入 27+14；首开 ≤54.3、页构建 ≤34.7、回切 ≤14.8、Git ≤89.6（后台）、退出 ≤132.3 ms 码 0、空闲 0.019 %、冷启动比 M9.8 +2.9 ms；PR-M9-15；manual9 就绪；注册表未写 | 未提交 | 人工检查（任务管理器结束进程一项由用户做）；明确说“提交”才提交；是否清理 build/m99-target 与 D:/codex/m9-work99 |
 | 2026-12-08 | M9.9 人工反馈修正（未提交） | 4B 强杀日志为空 → Logger 每行直接 write_all（Codex 第 4 轮）；m99 测试 / demo 实例隔离名超 32 字符被忽略 → 缩短并校验（第 4b 轮）；crash_notice 6/6（旁开无隔离 Dev 实例）、oriel-core 全过；EXE 10,130,944 B、导入 27+14；冷启动 −2.6 ms；人工包已更新 | 未提交 | 用户复测 4B；明确说“提交”才提交 |
-| 2026-12-08 | M9.9 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 215 个本步文件（31 修改 + 180 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | 见 Git 历史（提交后回填） | 停在 M9.9，等用户点名后续步骤；是否清理 build/m99-target |
+| 2026-12-08 | M9.9 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 215 个本步文件（31 修改 + 180 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | `ea381ae` | 停在 M9.9，等用户点名后续步骤；是否清理 build/m99-target |
+| 2026-12-08 | M9.10 完成（未提交） | 配置备份导出 / 导入 + 旧版导入；Codex 2 轮（personal→Work）+ Claude 第 3 轮（用户指示）；check 1514 passed / 0 failed / 15 ignored / 0 警告；EXE 10,225,152 B、导入 27+14；导出 ≤17.7、1.1 MB 导入 ≤25.7、UI ≤0.005、广播应用 ≤8.8 ms、冷启动 +0.8 ms；PR-M9-16；manual10 就绪；注册表未写 | 未提交 | 人工检查（真实点击导出 / 导入由用户做）；明确说“提交”才提交；是否清理 build/m910-target 与 D:/codex/m9-work910 |
+| 2026-12-08 | M9.10 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 34 个本步文件（18 修改 + 12 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | 见下一条回填 | 停在 M9.10，等用户点名后续步骤；是否清理 build/m910-target 与 D:/codex/m9-work910 |
 
 M9.1历史收尾：target已删除、用户验收通过并完成31文件本地提交5a9b679；提交后task/handoff回填和Session82当时留在工作区，未额外提交。M9.2 target已于2026-12-06另获明确授权后删除，实际结果见本步清理记录。
 

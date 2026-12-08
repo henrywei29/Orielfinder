@@ -23,6 +23,7 @@ impl LiveApply {
         if self.entries.is_empty() {
             self.register("Language", language);
             self.register("KeyBindingsJson", bindings);
+            self.register("FavoritesOrderJson", favorite_order);
             self.register("Theme", theme);
             self.register("UseCustomAccent", theme);
             self.register("CustomAccentColor", theme);
@@ -95,6 +96,9 @@ fn bindings(app: &mut App, _: &[String]) {
     hub::reload_bindings();
     app.rebuild_shortcut_index();
     app.refresh_help();
+}
+fn favorite_order(_app: &mut App, _: &[String]) {
+    favorites::apply_saved_preference();
 }
 fn theme(app: &mut App, keys: &[String]) {
     appearance::settings_changed(
@@ -385,8 +389,20 @@ fn receive_inbox(hwnd: HWND, owner: Option<registry::WindowNo>) {
                 app.store.apply_change(&mut app.settings, &change);
                 let mut keys = change.keys.clone();
                 for spec in schema::SETTINGS {
-                    if before.get(spec.key) != app.settings.get(spec.key)
-                        && !keys.iter().any(|k| k == spec.key)
+                    if keys.iter().any(|k| k == spec.key) {
+                        continue;
+                    }
+                    let raw_before = before
+                        .json(spec.key)
+                        .or_else(|| spec.legacy_keys.iter().find_map(|key| before.json(key)));
+                    let raw_after = app.settings.json(spec.key).or_else(|| {
+                        spec.legacy_keys
+                            .iter()
+                            .find_map(|key| app.settings.json(key))
+                    });
+                    // The broadcast already names changed preferences. Do not reparse
+                    // large JSON strings for those keys or identical unchanged fields.
+                    if raw_before != raw_after && before.get(spec.key) != app.settings.get(spec.key)
                     {
                         keys.push(spec.key.into());
                     }
@@ -457,6 +473,7 @@ impl App {
                 "tab:",
                 "crash:",
                 "stall:",
+                "backup:",
             ]
             .iter()
             .any(|prefix| op.starts_with(prefix))
@@ -530,6 +547,7 @@ mod tests {
     #[test]
     fn registry_matches_only_requested_keys_and_groups_handlers() {
         let mut registry = LiveApply::default();
+        assert_eq!(registry.handlers(&["FavoritesOrderJson".into()]).len(), 1);
         assert_eq!(
             registry
                 .handlers(&[

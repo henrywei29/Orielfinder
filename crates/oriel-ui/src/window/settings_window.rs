@@ -51,6 +51,7 @@ thread_local! {
     static CAPTION_HEIGHT: Cell<f32> = const { Cell::new(46.) };
 }
 pub(super) enum Message {
+    BackupRefresh,
     Open {
         section: Option<Page>,
         started: Instant,
@@ -1697,6 +1698,9 @@ fn drain(hwnd: HWND) {
     };
     for message in hub::take_settings_messages(no) {
         match message {
+            Message::BackupRefresh => {
+                with(|s| s.decorate_pages());
+            }
             Message::About { no, update } => {
                 with(|s| {
                     if s.no == no {
@@ -1937,6 +1941,11 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     match msg {
         WM_SETTINGS_WINDOW => drain(hwnd),
+        config_backup::WM_BACKUP_DONE => {
+            if let Some(no) = with(|s| s.no) {
+                config_backup::receive(hwnd, no);
+            }
+        }
         settings::WM_SETTINGS_CHANGED => receive_settings(hwnd),
         appearance::WM_PALETTE_CHANGED => {
             if let Some(p) = appearance::current() {
@@ -2464,6 +2473,8 @@ impl State {
                     ),
                     ("autostart", &format!("{:?}", self.autostart_state)),
                     ("autostart_busy", &self.autostart_busy.to_string()),
+                    ("backup_busy", &config_backup::state()["busy"].to_string()),
+                    ("backup", &config_backup::state().to_string()),
                     ("com_ready", &self.com_ready.to_string()),
                     ("index_status", index::status_line().state),
                     ("index_env_override", &pages::env_roots_active().to_string()),

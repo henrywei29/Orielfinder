@@ -871,9 +871,33 @@ Settings_AutostartUnavailable	Startup registration is unavailable.
 Settings_AutostartFailed	Startup registration could not be changed. The current state is shown.
 Settings_NextCloseStart	Applies when closing and starting a main window.
 Settings_Backup	Configuration backup
-Settings_BackupLater	Export or import all settings (not available in this build yet).
+Settings_BackupLater	Portable preferences and named workspaces. Imported workspaces are merged.
 Settings_BackupExport	Export configuration…
 Settings_BackupImport	Import configuration…
+Backup_Ready	Ready to export or import a configuration file.
+Backup_Working	Working…
+Backup_Exported	Exported to {0}
+Backup_Imported	Imported {0} preferences. Safety copy: {1}
+Backup_Failed	Failed: {0}
+Backup_TooLarge	The configuration file exceeds 8 MiB.
+Backup_NotJson	The file is not valid UTF-8 JSON.
+Backup_WrongFormat	The configuration format is not supported.
+Backup_WrongVersion	The configuration version is not supported.
+Backup_InvalidValue	A preference name, type or value is invalid.
+Backup_InvalidWorkspace	A saved workspace or tab is invalid.
+Backup_WriteFailed	The configuration could not be written.
+Backup_SafetyFailed	The safety copy could not be created. Nothing was imported.
+Backup_DialogFailed	The file or confirmation dialog could not be opened.
+Backup_JsonFilter	JSON configuration files (*.json)
+Backup_ConfirmTitle	Import configuration
+Backup_ConfirmHeading	Review configuration import
+Backup_ConfirmBody	Import {0} preferences and {1} workspaces. Included preferences will be overwritten; workspaces will only be merged.
+Backup_ConfirmImport	Import
+Backup_ConfirmCancel	Cancel
+Backup_Ignored	Ignored (no longer supported): {0}
+Backup_Adjusted	Adjusted: {0}
+Backup_ShowDetails	Show details
+Backup_HideDetails	Hide details
 Settings_Checkboxes	Checkbox selection
 Settings_MillerClick	Miller column behavior
 Settings_ClickSingle	Single click to expand

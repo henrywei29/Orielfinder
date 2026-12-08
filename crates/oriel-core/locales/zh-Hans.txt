@@ -871,9 +871,33 @@ Settings_AutostartUnavailable	开机启动不可用。
 Settings_AutostartFailed	无法更改启动项，当前显示实际状态。
 Settings_NextCloseStart	关闭和启动主窗口时生效。
 Settings_Backup	配置备份
-Settings_BackupLater	导出或导入全部设置（此版本尚不可用）。
+Settings_BackupLater	备份可移植偏好与命名工作区；导入时合并工作区。
 Settings_BackupExport	导出配置…
 Settings_BackupImport	导入配置…
+Backup_Ready	可以导出或导入配置文件。
+Backup_Working	正在处理…
+Backup_Exported	已导出至 {0}
+Backup_Imported	已导入 {0} 项设置。安全副本：{1}
+Backup_Failed	失败：{0}
+Backup_TooLarge	配置文件超过 8 MiB。
+Backup_NotJson	文件不是有效的 UTF-8 JSON。
+Backup_WrongFormat	不支持此配置文件格式。
+Backup_WrongVersion	不支持此配置文件版本。
+Backup_InvalidValue	设置名称、类型或值无效。
+Backup_InvalidWorkspace	保存的工作区或标签页无效。
+Backup_WriteFailed	无法写入配置。
+Backup_SafetyFailed	无法创建安全副本，未导入任何内容。
+Backup_DialogFailed	无法打开文件选择或导入确认对话框。
+Backup_JsonFilter	JSON 配置文件 (*.json)
+Backup_ConfirmTitle	导入配置
+Backup_ConfirmHeading	确认导入配置
+Backup_ConfirmBody	将导入 {0} 项设置和 {1} 个工作区；设置会被覆盖，工作区只合并。
+Backup_ConfirmImport	导入
+Backup_ConfirmCancel	取消
+Backup_Ignored	已忽略（旧版不再支持）：{0}
+Backup_Adjusted	已调整：{0}
+Backup_ShowDetails	显示详情
+Backup_HideDetails	隐藏详情
 Settings_Checkboxes	复选框选择
 Settings_MillerClick	Miller 列行为
 Settings_ClickSingle	单击展开

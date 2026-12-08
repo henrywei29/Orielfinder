@@ -27,6 +27,8 @@ pub(crate) struct View {
     icon_epoch: u64,
     reading: bool,
     stopped: bool,
+    /// A user reorder/pin still needs persistence; imported preferences are already saved.
+    order_dirty: bool,
     snapshot: Option<Arc<SnapshotPaint>>,
 }
 struct SnapshotPaint {
@@ -35,6 +37,17 @@ struct SnapshotPaint {
 }
 
 impl View {
+    fn apply_saved_preference(&mut self, order: &[PathBuf]) -> bool {
+        let mut items = self.items.as_ref().clone();
+        apply_saved_order(&mut items, order);
+        self.order_dirty = false;
+        if same_entries(&self.items, &items) {
+            return false;
+        }
+        self.items = Arc::new(items);
+        self.snapshot = None;
+        true
+    }
     pub(crate) fn snapshot_pending(&self) -> bool {
         self.snapshot
             .as_ref()
@@ -109,13 +122,18 @@ fn persist_order(store: &SettingsStore, items: &[QuickFolder]) -> std::io::Resul
     store.save_favorites_order(&items.iter().map(|f| f.path.clone()).collect::<Vec<_>>())
 }
 fn persist(state: &Mutex<View>, file: &Path, rows: &[QuickFolder], store: Option<&SettingsStore>) {
-    let state_lock = lock(state);
+    let mut state_lock = lock(state);
     if state_lock.stopped {
         return;
     }
+    let write_order = state_lock.order_dirty && store.is_some();
     let result = store
+        .filter(|_| write_order)
         .map_or(Ok(()), |store| persist_order(store, rows))
         .and_then(|()| save_snapshot(file, rows));
+    if result.is_ok() && write_order {
+        state_lock.order_dirty = false;
+    }
     drop(state_lock);
     if let Err(e) = result {
         report(state, e.to_string());
@@ -205,6 +223,37 @@ pub(super) fn start(paths: &AppPaths, store: &SettingsStore) -> Result<(), Strin
     *active = Some(c);
     Ok(())
 }
+/// Decode/reorder on the existing worker; every window is notified from its cache.
+/// Do not write the preference back: a backup may include paths not currently pinned.
+pub(super) fn apply_saved_preference() {
+    let active = lock(&ACTIVE);
+    let Some(c) = active.as_ref() else {
+        return;
+    };
+    let version = {
+        let mut s = lock(&c.state);
+        s.order_dirty = false;
+        s.version
+    };
+    let (state, store) = (c.state.clone(), c.store.clone());
+    if c.worker
+        .submit(move |_| {
+            let order = store.favorites_order();
+            let mut s = lock(&state);
+            if s.stopped || s.version != version {
+                return;
+            }
+            let changed = s.apply_saved_preference(&order);
+            drop(s);
+            if changed {
+                hub::favorites_changed();
+            }
+        })
+        .is_err()
+    {
+        hub::hub_event("favorites_settings_error", &[("kind", "worker")]);
+    }
+}
 pub(crate) fn refresh() {
     let active = lock(&ACTIVE);
     let Some(c) = active.as_ref() else { return };
@@ -226,7 +275,7 @@ pub(super) fn stop() {
     if let Some(c) = lock(&ACTIVE).take() {
         let mut state = lock(&c.state);
         // Flush an in-memory reorder even if the Shell queue is still reading.
-        if state.version != 0 {
+        if state.order_dirty {
             let result = persist_order(&c.store, &state.items)
                 .and_then(|()| save_snapshot(&c.file, &state.items));
             if let Err(e) = result {
@@ -241,6 +290,7 @@ pub(crate) fn edit(path: PathBuf, pin: bool) {
     let Some(c) = active.as_ref() else { return };
     let mut s = lock(&c.state);
     s.version += 1;
+    s.order_dirty = true;
     s.reading = true;
     let version = s.version;
     drop(s);
@@ -282,6 +332,7 @@ pub(super) fn reorder(from: usize, to: usize) {
         return;
     }
     s.version += 1;
+    s.order_dirty = true;
     let reconcile = s.reading;
     s.snapshot = None;
     let rows = Arc::make_mut(&mut s.items);
@@ -351,4 +402,39 @@ pub(crate) fn icons(enabled: bool, paths: impl Iterator<Item = PathBuf>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn applying_a_saved_order_rebuilds_rows_without_making_it_a_shutdown_write() {
+        let mut view = View {
+            items: Arc::new(vec![
+                QuickFolder {
+                    name: "A".into(),
+                    path: r"C:\Example\A".into(),
+                },
+                QuickFolder {
+                    name: "B".into(),
+                    path: r"C:\Example\B".into(),
+                },
+            ]),
+            order_dirty: true,
+            version: 3,
+            ..Default::default()
+        };
+        let old = view.items.clone();
+        assert!(view.apply_saved_preference(&[r"C:\Example\B".into(), r"C:\Example\A".into()]));
+        assert_eq!(
+            view.items
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>(),
+            ["B", "A"]
+        );
+        assert_eq!(old[0].name, "A");
+        assert!(!view.order_dirty);
+        assert_eq!(view.version, 3);
+    }
 }

@@ -1,9 +1,11 @@
 //! Versioned JSON, unknown-key preservation, atomic Windows replacement and DIP placement.
 mod changes;
+mod import;
 mod pages;
 mod recovery;
 pub mod schema;
 pub use changes::ChangeRecord;
+pub use import::ImportOutcome;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,

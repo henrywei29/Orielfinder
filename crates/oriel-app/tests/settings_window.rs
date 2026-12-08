@@ -30,6 +30,7 @@ struct Run {
 impl Run {
     fn start(ops: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "m96-{}-{}-{}",
             std::process::id(),
@@ -37,7 +38,7 @@ impl Run {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
+            serial
         ));
         fs::create_dir(&root).unwrap();
         let folder = root.join("folder");
@@ -47,14 +48,13 @@ impl Run {
         fs::create_dir(&data).unwrap();
         fs::write(data.join("settings.json"),br#"{"version":1,"Language":"en","MinimizeToTray":false,"RestoreTabsOnStartup":false,"PersistentIndexEnabled":false,"ShowGitIntegration":false}"#).unwrap();
         let output = root.join("events.jsonl");
+        let scope = format!("m96-{:x}-{serial:x}", std::process::id());
+        assert!(oriel_core::identity::valid_scope(&scope));
         let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
             .env("LOCALAPPDATA", &root)
             .env("USERPROFILE", &root)
             .env("ORIEL_INDEX_ROOTS", &folder)
-            .env(
-                "ORIEL_INSTANCE_SCOPE",
-                format!("m96-{}", root.file_name().unwrap().to_string_lossy()),
-            )
+            .env("ORIEL_INSTANCE_SCOPE", scope)
             .arg(&folder)
             .arg("--out")
             .arg(&output)

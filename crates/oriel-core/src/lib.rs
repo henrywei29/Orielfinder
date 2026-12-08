@@ -4,6 +4,7 @@ pub mod autostart;
 pub mod build_info;
 pub mod catalogue;
 pub mod cli;
+pub mod config_backup;
 pub mod connections;
 pub mod crash_files;
 pub mod crash_session;
