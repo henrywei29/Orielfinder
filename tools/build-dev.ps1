@@ -12,14 +12,14 @@ try {
         if ($line -notmatch '^([0-9a-fA-F]{64}) \*(.+)$') { throw 'Invalid assets/SHA256SUMS entry.' }
         $hash = $Matches[1]
         $relative = $Matches[2].Replace('\', '/')
-        if ($relative -notmatch '^(fonts|iconpacks|product-icons)/' -or
+        if ($relative -notmatch '^(fonts|iconpacks|product-icons|licenses)/' -or
             $relative.Split('/') -contains '..' -or $expectedAssets.ContainsKey($relative)) {
             throw ('Invalid or duplicate asset path: {0}' -f $relative)
         }
         $expectedAssets[$relative] = $hash
     }
     $actualAssets = @{}
-    foreach ($directory in @('fonts', 'iconpacks', 'product-icons')) {
+    foreach ($directory in @('fonts', 'iconpacks', 'product-icons', 'licenses')) {
         foreach ($file in Get-ChildItem -LiteralPath (Join-Path $assetRoot $directory) -Recurse -File) {
             $relative = $file.FullName.Substring($assetRoot.Length + 1).Replace('\', '/')
             if (-not $expectedAssets.ContainsKey($relative)) { throw ('Unlisted asset: {0}' -f $relative) }
@@ -65,6 +65,12 @@ try {
     }
     Copy-Item -LiteralPath $otter.FullName -Destination $exe.DirectoryName -Force
     $licenses = [IO.Directory]::CreateDirectory((Join-Path $exe.DirectoryName 'Licenses'))
+    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $assetRoot 'licenses') -Recurse -File) {
+        $relative = $file.FullName.Substring((Join-Path $assetRoot 'licenses').Length + 1)
+        $target = Join-Path $licenses.FullName $relative
+        [IO.Directory]::CreateDirectory((Split-Path $target -Parent)) | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+    }
     Copy-Item -LiteralPath (Join-Path $otterRoot 'UNRAR-LICENSE.txt') -Destination $licenses.FullName -Force
     $worker = Join-Path $targetDir 'release/OrielFolderDev.Thumbs.exe'
     Copy-Item -LiteralPath (Join-Path $targetDir 'release/OrielFolderDev-Thumbs.exe') -Destination $worker -Force

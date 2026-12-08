@@ -770,6 +770,9 @@ fn run_window(
                 }
             });
         }
+        if spec.tool.is_none() {
+            stall_watch::monitor(spec.no, hwnd, shared);
+        }
         if spec.primary {
             let requested = hub::request_tray(startup.then_some(hwnd));
             if startup && !requested {
@@ -790,7 +793,7 @@ fn run_window(
         with_app(|a| {
             a.start_gpu_if_ready();
             if spec.primary {
-                start_retention(a);
+                start_retention(a, shared);
             }
         });
         #[cfg(not(feature = "release"))]
@@ -938,7 +941,7 @@ pub(super) fn make_pane(
     crate::pane::PaneState::new(id, view, settings, load, window)
 }
 
-fn start_retention(app: &mut App) {
+fn start_retention(app: &mut App, shared: &hub::Shared) {
     let paths = app.paths.clone();
     let path = app
         .diag
@@ -950,9 +953,12 @@ fn start_retention(app: &mut App) {
     };
     let (tx, rx) = mpsc::channel();
     let window = app.window_slot.clone();
+    let no = app.no;
+    let shared = shared.clone();
     match std::thread::Builder::new()
         .name("log-retention".into())
         .spawn(move || {
+            crash_notice::check(no, shared);
             let result = retain_logs(&path)
                 .and_then(|()| oriel_core::crash_files::retain_dumps(&paths.dumps()));
             if tx.send(result).is_ok() {
@@ -967,7 +973,10 @@ fn start_retention(app: &mut App) {
             }
         }) {
         Ok(_) => app.retention_rx = Some(rx),
-        Err(e) => error(&app.diag, &format!("retention worker: {e}")),
+        Err(e) => {
+            record(&app.diag, "crash_check_error", &[("error", &e.to_string())]);
+            error(&app.diag, &format!("retention worker: {e}"));
+        }
     }
 }
 

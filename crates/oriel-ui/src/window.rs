@@ -27,6 +27,7 @@ pub(crate) mod remote;
 #[cfg(not(feature = "release"))]
 pub use autostart_hook::run_autostart_action;
 mod crash;
+mod crash_notice;
 pub use crate::pane::browse;
 pub use crash::install as install_crash_hooks;
 pub use crash::run_helper as run_crash_dump_helper;
@@ -71,6 +72,7 @@ pub use shortcuts::execute_command;
 pub(crate) mod favorites;
 mod sidebar;
 mod split;
+mod stall_watch;
 mod startup;
 mod state;
 mod tab_strip;
@@ -660,6 +662,11 @@ unsafe extern "system" fn dispatch_window_message(
         return LRESULT(0);
     }
     if !tool::TOOL_THREAD.get() {
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP)
+            && crash_notice::toast_pointer(hwnd, msg, lp)
+        {
+            return LRESULT(0);
+        }
         if shelf::message(hwnd, msg, wp, lp) {
             return LRESULT(0);
         }
@@ -781,6 +788,14 @@ unsafe extern "system" fn dispatch_window_message(
         }
         settings::WM_SETTINGS_CHANGED => {
             settings::receive(hwnd);
+            return LRESULT(0);
+        }
+        crash_notice::WM_CRASH_NOTICE => {
+            if wp.0 == 1 {
+                stall_watch::ack(lp.0 as u64);
+            } else {
+                crash_notice::receive(hwnd, wp);
+            }
             return LRESULT(0);
         }
         WM_CREATE_EDIT => {

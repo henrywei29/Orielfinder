@@ -1,4 +1,5 @@
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
+mod build_stamp;
 
 const LANGS: [&str; 10] = [
     "en", "ko", "ja", "zh-Hans", "zh-Hant", "de", "es", "fr", "pt-BR", "pl",
@@ -43,6 +44,7 @@ fn read(path: &std::path::Path) -> BTreeMap<String, String> {
 }
 
 fn main() {
+    build_stamp::emit();
     println!("cargo:rerun-if-changed=build.rs");
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("locales");
     let tables: Vec<_> = LANGS
@@ -59,7 +61,7 @@ fn main() {
     let mut code = format!("#[allow(non_camel_case_types)]\n#[derive(Clone,Copy,Debug,PartialEq,Eq)]\n#[repr(usize)]\npub enum Key {{ {} }}\n", keys.join(","));
     code.push_str(&format!("impl Key {{ pub const ALL: [Self; {count}] = [{}]; pub const fn name(self) -> &'static str {{ KEY_NAMES[self as usize] }} }}\n",
         keys.iter().map(|key|format!("Self::{key}")).collect::<Vec<_>>().join(",")));
-    code.push_str(&format!("const KEY_NAMES: [&str; {count}] = {keys:?};\n"));
+    code.push_str(&format!("static KEY_NAMES: [&str; {count}] = {keys:?};\n"));
     let rows: Vec<Vec<_>> = tables
         .iter()
         .map(|table| {

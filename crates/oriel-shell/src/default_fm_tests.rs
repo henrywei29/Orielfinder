@@ -201,6 +201,62 @@ fn dev_entry_points_and_real_root_guard_return_before_registry_access() {
 }
 
 struct Fixture(ClassesRoot);
+
+#[test]
+fn advanced_page_release_actions_use_only_a_private_classes_root() {
+    let fixture = Fixture::new();
+    let root = &fixture.0;
+    let exe = Path::new(r"D:\OrielFolder.exe");
+    for action in [
+        SettingsAction::Refresh,
+        SettingsAction::Enable,
+        SettingsAction::Disable,
+        SettingsAction::Repair,
+        SettingsAction::ExportSet,
+        SettingsAction::ExportRestore,
+    ] {
+        assert_eq!(
+            settings_action_at(&DEV, root, exe, action, false),
+            Err(DfmError::Disabled)
+        );
+    }
+    let initial = settings_action_at(&RELEASE, root, exe, SettingsAction::Refresh, false).unwrap();
+    assert!(!initial.is_default && !initial.leftovers);
+    let exported = settings_action_at(&RELEASE, root, exe, SettingsAction::ExportSet, false)
+        .unwrap()
+        .reg
+        .unwrap();
+    assert!(
+        exported.contains(&root.subkey.replace('\\', "\\\\")) || exported.contains(&root.subkey)
+    );
+    assert!(!exported.contains(r"HKEY_CURRENT_USER\Software\Classes\"));
+    assert!(
+        settings_action_at(&RELEASE, root, exe, SettingsAction::Enable, false)
+            .unwrap()
+            .is_default
+    );
+    assert!(
+        !settings_action_at(&RELEASE, root, exe, SettingsAction::Disable, false)
+            .unwrap()
+            .is_default
+    );
+    Key::create(root, &open_path("Drive")).unwrap();
+    assert!(
+        settings_action_at(&RELEASE, root, exe, SettingsAction::Refresh, false)
+            .unwrap()
+            .leftovers
+    );
+    assert!(
+        !settings_action_at(&RELEASE, root, exe, SettingsAction::Repair, false)
+            .unwrap()
+            .leftovers
+    );
+    let reg = settings_action_at(&RELEASE, root, exe, SettingsAction::ExportRestore, false)
+        .unwrap()
+        .reg
+        .unwrap();
+    assert!(reg.starts_with(REG_HEADER));
+}
 impl Fixture {
     fn new() -> Self {
         use std::{

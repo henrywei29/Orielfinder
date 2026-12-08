@@ -475,6 +475,65 @@ pub fn export_restore_reg() -> Result<String, DfmError> {
     Ok(generate_restore_reg(&root, &restore_targets(&root)?))
 }
 
+/// Settings uses this worker-only action model. Dev returns before opening a root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsAction {
+    Refresh,
+    Enable,
+    Disable,
+    Repair,
+    ExportSet,
+    ExportRestore,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsState {
+    pub is_default: bool,
+    pub leftovers: bool,
+    pub reg: Option<String>,
+}
+
+pub fn settings_action(action: SettingsAction, exe: &Path) -> Result<SettingsState, DfmError> {
+    settings_action_at(
+        CURRENT,
+        &ClassesRoot::current_user_classes(),
+        exe,
+        action,
+        true,
+    )
+}
+fn settings_action_at(
+    identity: &Identity,
+    root: &ClassesRoot,
+    exe: &Path,
+    action: SettingsAction,
+    notify_shell: bool,
+) -> Result<SettingsState, DfmError> {
+    enabled(identity)?;
+    guard_root(root)?;
+    let reg = match action {
+        SettingsAction::Refresh => None,
+        SettingsAction::Enable => {
+            set_at(identity, root, exe, notify_shell)?;
+            None
+        }
+        SettingsAction::Disable => {
+            unset_at(identity, root, notify_shell)?;
+            None
+        }
+        SettingsAction::Repair => {
+            remove_at(identity, root, notify_shell)?;
+            None
+        }
+        SettingsAction::ExportSet => Some(generate_set_default_reg(root, exe)?),
+        SettingsAction::ExportRestore => Some(generate_restore_reg(root, &restore_targets(root)?)),
+    };
+    Ok(SettingsState {
+        is_default: is_default_at(identity, root)?,
+        leftovers: !leftovers_at(identity, root)?.is_empty(),
+        reg,
+    })
+}
+
 #[cfg(test)]
 #[path = "default_fm_tests.rs"]
 mod tests;

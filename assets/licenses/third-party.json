@@ -1,0 +1,2203 @@
+{
+    "format":  1,
+    "entries":  [
+                    {
+                        "component":  "adler2",
+                        "version":  "2.0.1",
+                        "license":  "0BSD OR MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17.txt",
+                                      "texts/8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/oyvindln/adler2"
+                    },
+                    {
+                        "component":  "aead",
+                        "version":  "0.6.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/b1cf9a3333ca78152b859012cd4a804156e5243e9ca20ad1df7327ba5ea7405c.txt",
+                                      "texts/33b32a251d445c5c03a634e64c53314c55540fc367fabdd45d9b6c8f260c028c.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "aes",
+                        "version":  "0.9.4",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/25f77efa393854f7c15eaf6a2589a2071db2d7337642742763adb12bdecf0445.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/block-ciphers"
+                    },
+                    {
+                        "component":  "aes-gcm",
+                        "version":  "0.11.1",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/AEADs"
+                    },
+                    {
+                        "component":  "aho-corasick",
+                        "version":  "1.1.5",
+                        "license":  "Unlicense OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt",
+                                      "texts/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt",
+                                      "texts/7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c.txt"
+                                  ],
+                        "homepage":  "https://github.com/BurntSushi/aho-corasick",
+                        "repository":  "https://github.com/BurntSushi/aho-corasick"
+                    },
+                    {
+                        "component":  "argon2",
+                        "version":  "0.6.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/password-hashes/tree/master/argon2",
+                        "repository":  "https://github.com/RustCrypto/password-hashes"
+                    },
+                    {
+                        "component":  "base16ct",
+                        "version":  "1.0.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/54fb6dfe99a6906f862aa40282f0e8e9d9d0f22d57d99ab8acbaf4c8ceaa70e0.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/base16ct",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "base64ct",
+                        "version":  "1.8.3",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/2d1c57bff28344b9e698f51063bc8509799cc4c99a4e0cf2aa3f7e7c3e1f9a9d.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/base64ct",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "bcrypt-pbkdf",
+                        "version":  "0.11.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026.txt",
+                                      "texts/36ce5478ce77743cf9be5b0967b2508b593880d9987fd29f6bd814672f95795b.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/password-hashes/tree/master/bcrypt-pbkdf",
+                        "repository":  "https://github.com/RustCrypto/password-hashes"
+                    },
+                    {
+                        "component":  "bitflags",
+                        "version":  "2.13.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "https://github.com/bitflags/bitflags",
+                        "repository":  "https://github.com/bitflags/bitflags"
+                    },
+                    {
+                        "component":  "blake2",
+                        "version":  "0.11.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/3721e5764ca384059a3521d84c0fb40373894a099d8246fe76bf0d7418041846.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/hashes"
+                    },
+                    {
+                        "component":  "block-buffer",
+                        "version":  "0.12.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "block-padding",
+                        "version":  "0.4.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "blowfish",
+                        "version":  "0.10.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/4ff7fc936cdf875209dace77be5f98df16df51d82df7a2069f4d264d1d61c259.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/block-ciphers"
+                    },
+                    {
+                        "component":  "bytemuck",
+                        "version":  "1.25.2",
+                        "license":  "Zlib OR Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb.txt",
+                                      "texts/9df9ba60a11af705f2e451b53762686e615d86f76b169cf075c3237730dbd7e2.txt",
+                                      "texts/84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/Lokathor/bytemuck"
+                    },
+                    {
+                        "component":  "byteorder",
+                        "version":  "1.5.0",
+                        "license":  "Unlicense OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt",
+                                      "texts/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt",
+                                      "texts/7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c.txt"
+                                  ],
+                        "homepage":  "https://github.com/BurntSushi/byteorder",
+                        "repository":  "https://github.com/BurntSushi/byteorder"
+                    },
+                    {
+                        "component":  "bytes",
+                        "version":  "1.12.2",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/45f522cacecb1023856e46df79ca625dfc550c94910078bd8aec6e02880b3d42.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/tokio-rs/bytes"
+                    },
+                    {
+                        "component":  "cbc",
+                        "version":  "0.2.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/63af4bea227c94d021e99427f6ca3a4b8efddadcca93ab6130f708cf6138cf68.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/block-modes"
+                    },
+                    {
+                        "component":  "cfg-if",
+                        "version":  "1.0.5",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rust-lang/cfg-if"
+                    },
+                    {
+                        "component":  "chacha20",
+                        "version":  "0.10.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/stream-ciphers"
+                    },
+                    {
+                        "component":  "chrono",
+                        "version":  "0.4.45",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/946c9835d8034d24404f8cfec5f4654cee5dad17e944afc3d06d742cf2882831.txt"
+                                  ],
+                        "homepage":  "https://github.com/chronotope/chrono",
+                        "repository":  "https://github.com/chronotope/chrono"
+                    },
+                    {
+                        "component":  "cipher",
+                        "version":  "0.5.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/950d712c518a02fcb7cff96950aee304a1cc5283361712c980ea21e8d6d669a5.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "cmov",
+                        "version":  "0.5.4",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+                                      "texts/70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "const-oid",
+                        "version":  "0.10.3",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/const-oid",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "cpubits",
+                        "version":  "0.1.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/003736bc98408b53511b9cc8ff5d1af3bf0a8f17d53841cc39d8ab1b96a195b0.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "cpufeatures",
+                        "version":  "0.3.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "crossbeam-utils",
+                        "version":  "0.8.23",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab.txt"
+                                  ],
+                        "homepage":  "https://github.com/crossbeam-rs/crossbeam/tree/master/crossbeam-utils",
+                        "repository":  "https://github.com/crossbeam-rs/crossbeam"
+                    },
+                    {
+                        "component":  "crypto-bigint",
+                        "version":  "0.7.11",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/crypto-bigint"
+                    },
+                    {
+                        "component":  "crypto-common",
+                        "version":  "0.2.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "crypto-primes",
+                        "version":  "0.7.2",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+                                      "texts/1e860b66ad4646c4f188d5ee6f0be5192089c1c066cb42a6d25285c250543444.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/entropyxyz/crypto-primes"
+                    },
+                    {
+                        "component":  "ctr",
+                        "version":  "0.10.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/63af4bea227c94d021e99427f6ca3a4b8efddadcca93ab6130f708cf6138cf68.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/block-modes"
+                    },
+                    {
+                        "component":  "ctutils",
+                        "version":  "0.4.8",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+                                      "texts/91585c36e4fb9ab4ca0d3dfac5d66d3c0c62cc51f640a0e1196542daf2267eae.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "curve25519-dalek",
+                        "version":  "5.1.0",
+                        "license":  "BSD-3-Clause",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077.txt"
+                                  ],
+                        "homepage":  "https://github.com/dalek-cryptography/curve25519-dalek",
+                        "repository":  "https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek"
+                    },
+                    {
+                        "component":  "dashmap",
+                        "version":  "6.2.1",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/16692e8cee4aa06e3913787497eba2d47c42002014136f5da67be6ee640e28a3.txt"
+                                  ],
+                        "homepage":  "https://github.com/xacrimon/dashmap",
+                        "repository":  "https://github.com/xacrimon/dashmap"
+                    },
+                    {
+                        "component":  "data-encoding",
+                        "version":  "2.11.1",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/b68ad1a3367b825447089e1f8d6829b97f47a89eb78d2f4ebaef4672f5606186.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/ia0/data-encoding"
+                    },
+                    {
+                        "component":  "der",
+                        "version":  "0.8.3",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/der",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "des",
+                        "version":  "0.9.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/15b3f2c71c37b46995aaa90362fe18bff234e6bb3037746319013aaf4174ec5c.txt",
+                                      "texts/39bec22df7525380b392c7ead6f098e8bce157600a020150955fd8aa86d63afb.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/block-ciphers"
+                    },
+                    {
+                        "component":  "digest",
+                        "version":  "0.11.3",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "ecdsa",
+                        "version":  "0.17.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4.txt",
+                                      "texts/9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/signatures/tree/master/ecdsa",
+                        "repository":  "https://github.com/RustCrypto/signatures"
+                    },
+                    {
+                        "component":  "ed25519",
+                        "version":  "3.0.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4.txt",
+                                      "texts/9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/signatures/tree/master/ed25519",
+                        "repository":  "https://github.com/RustCrypto/signatures"
+                    },
+                    {
+                        "component":  "ed25519-dalek",
+                        "version":  "3.0.0",
+                        "license":  "BSD-3-Clause",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/7a313964a6e050794d2ad57f4863c11f6bbe055c0ae6ce2cf3b9fc45150bada3.txt"
+                                  ],
+                        "homepage":  "https://github.com/dalek-cryptography/curve25519-dalek",
+                        "repository":  "https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek"
+                    },
+                    {
+                        "component":  "either",
+                        "version":  "1.19.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rayon-rs/either"
+                    },
+                    {
+                        "component":  "elliptic-curve",
+                        "version":  "0.14.3",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/d8c4ab431f20da8452c9a217084163822e5fd9d134e1343903c929f2859fc8fd.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "ff",
+                        "version":  "0.14.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026.txt",
+                                      "texts/8d0c1d1d4b2bebf5b9211f0e883d5a482b7808f3ed31320da14ddee95811f4ef.txt"
+                                  ],
+                        "homepage":  "https://github.com/zkcrypto/ff",
+                        "repository":  "https://github.com/zkcrypto/ff"
+                    },
+                    {
+                        "component":  "futures",
+                        "version":  "0.3.34",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+                                      "texts/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt"
+                                  ],
+                        "homepage":  "https://rust-lang.github.io/futures-rs",
+                        "repository":  "https://github.com/rust-lang/futures-rs"
+                    },
+                    {
+                        "component":  "futures-channel",
+                        "version":  "0.3.34",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+                                      "texts/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt"
+                                  ],
+                        "homepage":  "https://rust-lang.github.io/futures-rs",
+                        "repository":  "https://github.com/rust-lang/futures-rs"
+                    },
+                    {
+                        "component":  "futures-core",
+                        "version":  "0.3.34",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+                                      "texts/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt"
+                                  ],
+                        "homepage":  "https://rust-lang.github.io/futures-rs",
+                        "repository":  "https://github.com/rust-lang/futures-rs"
+                    },
+                    {
+                        "component":  "futures-executor",
+                        "version":  "0.3.34",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+                                      "texts/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt"
+                                  ],
+                        "homepage":  "https://rust-lang.github.io/futures-rs",
+                        "repository":  "https://github.com/rust-lang/futures-rs"
+                    },
+                    {
+                        "component":  "futures-io",
+                        "version":  "0.3.34",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+                                      "texts/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt"
+                                  ],
+                        "homepage":  "https://rust-lang.github.io/futures-rs",
+                        "repository":  "https://github.com/rust-lang/futures-rs"
+                    },
+                    {
+                        "component":  "futures-sink",
+                        "version":  "0.3.34",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+                                      "texts/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt"
+                                  ],
+                        "homepage":  "https://rust-lang.github.io/futures-rs",
+                        "repository":  "https://github.com/rust-lang/futures-rs"
+                    },
+                    {
+                        "component":  "futures-task",
+                        "version":  "0.3.34",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+                                      "texts/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt"
+                                  ],
+                        "homepage":  "https://rust-lang.github.io/futures-rs",
+                        "repository":  "https://github.com/rust-lang/futures-rs"
+                    },
+                    {
+                        "component":  "futures-util",
+                        "version":  "0.3.34",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+                                      "texts/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt"
+                                  ],
+                        "homepage":  "https://rust-lang.github.io/futures-rs",
+                        "repository":  "https://github.com/rust-lang/futures-rs"
+                    },
+                    {
+                        "component":  "getrandom",
+                        "version":  "0.2.17",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf.txt",
+                                      "texts/42fa16951ce7f24b5a467a40e5b449a1d41e662f97ca779864f053f39e097737.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rust-random/getrandom"
+                    },
+                    {
+                        "component":  "getrandom",
+                        "version":  "0.4.3",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf.txt",
+                                      "texts/523a42c25d245dde9c015f882cec7f4555aad883382a6cf19b4b7d9b2cd5419b.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rust-random/getrandom"
+                    },
+                    {
+                        "component":  "ghash",
+                        "version":  "0.6.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/universal-hashes"
+                    },
+                    {
+                        "component":  "group",
+                        "version":  "0.14.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/7429802d3e67e3308471b91fbea341e484c4e0a23d0fb230a8636c38184cec79.txt",
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "https://github.com/zkcrypto/group",
+                        "repository":  "https://github.com/zkcrypto/group"
+                    },
+                    {
+                        "component":  "hashbrown",
+                        "version":  "0.14.5",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rust-lang/hashbrown"
+                    },
+                    {
+                        "component":  "hex",
+                        "version":  "0.4.3",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08.txt",
+                                      "texts/f7bdb3426d045cd50efd4953026e3eb5a83d0199f458a075602611b9344da5b9.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/KokaKiwi/rust-hex"
+                    },
+                    {
+                        "component":  "hex-literal",
+                        "version":  "1.1.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/054aa61c4259f18e0e1355d88d0bb331d4cb7017251920ad3b126ce7dab65e26.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "hkdf",
+                        "version":  "0.13.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/59013a5c8d3a19c26a457579105915a5d51bb0c09d579f8cdedf12e4203c3018.txt",
+                                      "texts/d288f9c9b4590446ec18c22ead8f8b5a12a3d4025b68f62dc9015063eb9cca69.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/KDFs/",
+                        "repository":  "https://github.com/RustCrypto/KDFs/"
+                    },
+                    {
+                        "component":  "hmac",
+                        "version":  "0.13.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/MACs"
+                    },
+                    {
+                        "component":  "hybrid-array",
+                        "version":  "0.4.15",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/hybrid-array"
+                    },
+                    {
+                        "component":  "inout",
+                        "version":  "0.2.6",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "itertools",
+                        "version":  "0.15.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rust-itertools/itertools"
+                    },
+                    {
+                        "component":  "itoa",
+                        "version":  "1.0.19",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/dtolnay/itoa"
+                    },
+                    {
+                        "component":  "jiff",
+                        "version":  "1.1.0",
+                        "license":  "Unlicense OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt",
+                                      "texts/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt",
+                                      "texts/7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/BurntSushi/jiff"
+                    },
+                    {
+                        "component":  "jiff-core",
+                        "version":  "1.1.0",
+                        "license":  "Unlicense OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt",
+                                      "texts/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt",
+                                      "texts/7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c.txt"
+                                  ],
+                        "homepage":  "https://github.com/BurntSushi/jiff/tree/master/crates/jiff-core",
+                        "repository":  "https://github.com/BurntSushi/jiff"
+                    },
+                    {
+                        "component":  "keccak",
+                        "version":  "0.2.2",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/sponges"
+                    },
+                    {
+                        "component":  "kem",
+                        "version":  "0.3.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/f25e815326bb6e7efb7baf7eeca7f096cd05bc1af9bb7c408984db61bd69e304.txt",
+                                      "texts/d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "lazy-regex",
+                        "version":  "3.6.2",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/89461664ce2aee7d80ea8fba7118fe7abd490d76ba435cf1d81d3128e060711f.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/Canop/lazy-regex"
+                    },
+                    {
+                        "component":  "libloading",
+                        "version":  "0.9.1",
+                        "license":  "ISC",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/b29f8b01452350c20dd1af16ef83b598fea3053578ccc1c7a0ef40e57be2620f.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/nagisa/rust_libloading/"
+                    },
+                    {
+                        "component":  "lock_api",
+                        "version":  "0.4.14",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/Amanieu/parking_lot"
+                    },
+                    {
+                        "component":  "log",
+                        "version":  "0.4.35",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rust-lang/log"
+                    },
+                    {
+                        "component":  "maybe-owned",
+                        "version":  "0.3.4",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/aecc100d0547aa3bcbe04bcf5cb87c7db0be11004602adfa5056edf8bb847b35.txt",
+                                      "texts/ef2b3bbd7b718a7881253226313f103e89b379e1279681a3c1ebcb65a27d209d.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rustonaut/maybe-owned"
+                    },
+                    {
+                        "component":  "md5",
+                        "version":  "0.8.1",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/2096783a9b939ae2a3a4789d9696740cec1a72ac04ccf8a7972d436fd0e7b240.txt"
+                                  ],
+                        "homepage":  "https://github.com/stainless-steel/md5",
+                        "repository":  "https://github.com/stainless-steel/md5"
+                    },
+                    {
+                        "component":  "memchr",
+                        "version":  "2.8.3",
+                        "license":  "Unlicense OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt",
+                                      "texts/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt",
+                                      "texts/7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c.txt"
+                                  ],
+                        "homepage":  "https://github.com/BurntSushi/memchr",
+                        "repository":  "https://github.com/BurntSushi/memchr"
+                    },
+                    {
+                        "component":  "miniz_oxide",
+                        "version":  "0.8.9",
+                        "license":  "MIT OR Zlib OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b.txt",
+                                      "texts/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594.txt",
+                                      "texts/799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d.txt",
+                                      "texts/0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39.txt"
+                                  ],
+                        "homepage":  "https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide",
+                        "repository":  "https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide"
+                    },
+                    {
+                        "component":  "mio",
+                        "version":  "1.2.5",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/07919255c7e04793d8ea760d6c2ce32d19f9ff02bdbdde3ce90b1e1880929a9b.txt"
+                                  ],
+                        "homepage":  "https://github.com/tokio-rs/mio",
+                        "repository":  "https://github.com/tokio-rs/mio"
+                    },
+                    {
+                        "component":  "ml-kem",
+                        "version":  "0.3.4",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/d0fb27c23e807f1fc6f506d161984b294a1f05c9888ae31f056d1712685948ad.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/KEMs/tree/master/ml-kem",
+                        "repository":  "https://github.com/RustCrypto/KEMs"
+                    },
+                    {
+                        "component":  "module-lattice",
+                        "version":  "0.2.4",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/d0fb27c23e807f1fc6f506d161984b294a1f05c9888ae31f056d1712685948ad.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/KEMs/tree/master/module-lattice",
+                        "repository":  "https://github.com/RustCrypto/KEMs"
+                    },
+                    {
+                        "component":  "native-tls",
+                        "version":  "0.2.18",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08.txt",
+                                      "texts/f2ad7982ddbfa8c45eb965315718c55b70b9cc311b49afacb50d5fe84173ae2c.txt"
+                                  ],
+                        "homepage":  "https://lib.rs/crates/native-tls",
+                        "repository":  "https://github.com/rust-native-tls/rust-native-tls"
+                    },
+                    {
+                        "component":  "num-bigint",
+                        "version":  "0.5.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "https://github.com/rust-num/num-bigint",
+                        "repository":  "https://github.com/rust-num/num-bigint"
+                    },
+                    {
+                        "component":  "num-integer",
+                        "version":  "0.1.47",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "https://github.com/rust-num/num-integer",
+                        "repository":  "https://github.com/rust-num/num-integer"
+                    },
+                    {
+                        "component":  "num-traits",
+                        "version":  "0.2.19",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "https://github.com/rust-num/num-traits",
+                        "repository":  "https://github.com/rust-num/num-traits"
+                    },
+                    {
+                        "component":  "once_cell",
+                        "version":  "1.21.4",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/matklad/once_cell"
+                    },
+                    {
+                        "component":  "p256",
+                        "version":  "0.14.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/d8c4ab431f20da8452c9a217084163822e5fd9d134e1343903c929f2859fc8fd.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/elliptic-curves/tree/master/p256",
+                        "repository":  "https://github.com/RustCrypto/elliptic-curves"
+                    },
+                    {
+                        "component":  "p384",
+                        "version":  "0.14.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/02168781a5b59970e3da1784d2eb69f432598a3757f283dbffdafd9d483a9113.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/elliptic-curves/tree/master/p384",
+                        "repository":  "https://github.com/RustCrypto/elliptic-curves"
+                    },
+                    {
+                        "component":  "p521",
+                        "version":  "0.14.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/d8c4ab431f20da8452c9a217084163822e5fd9d134e1343903c929f2859fc8fd.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/elliptic-curves/tree/master/p521",
+                        "repository":  "https://github.com/RustCrypto/elliptic-curves"
+                    },
+                    {
+                        "component":  "pageant",
+                        "version":  "0.2.5",
+                        "license":  "Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/warp-tech/russh"
+                    },
+                    {
+                        "component":  "parking_lot_core",
+                        "version":  "0.9.12",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/Amanieu/parking_lot"
+                    },
+                    {
+                        "component":  "password-hash",
+                        "version":  "0.6.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/d8c4ab431f20da8452c9a217084163822e5fd9d134e1343903c929f2859fc8fd.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "pbkdf2",
+                        "version":  "0.13.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/8ea5cea8ddecc46a64a004406414d25529fca7eb71cfd8c0cfe49c343bff79c5.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2",
+                        "repository":  "https://github.com/RustCrypto/password-hashes"
+                    },
+                    {
+                        "component":  "pdfium-render",
+                        "version":  "0.9.5",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/819dfb7c49a24bec7511f29304478d67f272bfd1f976b728095f2eb2c522791c.txt"
+                                  ],
+                        "homepage":  "https://github.com/ajrcarey/pdfium-render",
+                        "repository":  "https://github.com/ajrcarey/pdfium-render"
+                    },
+                    {
+                        "component":  "pem-rfc7468",
+                        "version":  "1.0.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/4148e7b027fba018131f297b4fe27995386ba317018d6855e182fd0e86cd754f.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/pem-rfc7468",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "phc",
+                        "version":  "0.6.1",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "pin-project-lite",
+                        "version":  "0.2.18",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/taiki-e/pin-project-lite"
+                    },
+                    {
+                        "component":  "piston-float",
+                        "version":  "1.0.1",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/97d06daf5f54a5a5e12776d7f30613b30538c6c7ce4d326731084c27233c6b9b.txt"
+                                  ],
+                        "homepage":  "https://github.com/pistondevelopers/float",
+                        "repository":  "https://github.com/pistondevelopers/float.git"
+                    },
+                    {
+                        "component":  "pkcs1",
+                        "version":  "0.8.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/pkcs1",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "pkcs5",
+                        "version":  "0.8.1",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/pkcs5",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "pkcs8",
+                        "version":  "0.11.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/pkcs8",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "poly1305",
+                        "version":  "0.9.1",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/b67acfaaf787b346e1d3bf7654b4fabfd20360fdeb4351cc5e9d624147824527.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/universal-hashes"
+                    },
+                    {
+                        "component":  "polyval",
+                        "version":  "0.7.3",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/universal-hashes"
+                    },
+                    {
+                        "component":  "primefield",
+                        "version":  "0.14.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/4621bda86773a67b5645bbd25cf1bf8b6820d4fcec3885b23b9ceec612007f63.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/elliptic-curves/tree/master/primefield",
+                        "repository":  "https://github.com/RustCrypto/elliptic-curves"
+                    },
+                    {
+                        "component":  "primeorder",
+                        "version":  "0.14.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/233b95ccbf90dc67e32f3e8995c489f6312d9191ebd141a931c3b684f1e3be6d.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/elliptic-curves/tree/master/primeorder",
+                        "repository":  "https://github.com/RustCrypto/elliptic-curves"
+                    },
+                    {
+                        "component":  "rand",
+                        "version":  "0.10.4",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5.txt",
+                                      "texts/35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab.txt",
+                                      "texts/209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b.txt"
+                                  ],
+                        "homepage":  "https://rust-random.github.io/book",
+                        "repository":  "https://github.com/rust-random/rand"
+                    },
+                    {
+                        "component":  "rand_core",
+                        "version":  "0.10.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/92b81db30f7ab6d693e0af5661a40d273ca1947e891123ed823924192c10cbc7.txt",
+                                      "texts/6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51.txt",
+                                      "texts/8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0.txt"
+                                  ],
+                        "homepage":  "https://rust-random.github.io/book",
+                        "repository":  "https://github.com/rust-random/rand_core"
+                    },
+                    {
+                        "component":  "regex",
+                        "version":  "1.13.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "https://github.com/rust-lang/regex",
+                        "repository":  "https://github.com/rust-lang/regex"
+                    },
+                    {
+                        "component":  "regex-automata",
+                        "version":  "0.4.19",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "https://github.com/rust-lang/regex/tree/master/regex-automata",
+                        "repository":  "https://github.com/rust-lang/regex"
+                    },
+                    {
+                        "component":  "regex-lite",
+                        "version":  "0.1.9",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "https://github.com/rust-lang/regex/tree/master/regex-lite",
+                        "repository":  "https://github.com/rust-lang/regex"
+                    },
+                    {
+                        "component":  "regex-syntax",
+                        "version":  "0.8.12",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt"
+                                  ],
+                        "homepage":  "https://github.com/rust-lang/regex/tree/master/regex-syntax",
+                        "repository":  "https://github.com/rust-lang/regex"
+                    },
+                    {
+                        "component":  "rfc6979",
+                        "version":  "0.6.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4.txt",
+                                      "texts/9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/signatures/tree/master/rfc6979",
+                        "repository":  "https://github.com/RustCrypto/signatures"
+                    },
+                    {
+                        "component":  "ring",
+                        "version":  "0.17.14",
+                        "license":  "Apache-2.0 AND ISC",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/b3d734001a94efff3579978d953391aa7115f877657d25eb54037a43875d078a.txt",
+                                      "texts/005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d.txt",
+                                      "texts/f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/briansmith/ring"
+                    },
+                    {
+                        "component":  "rsa",
+                        "version":  "0.10.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb.txt",
+                                      "texts/30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/RSA"
+                    },
+                    {
+                        "component":  "russh",
+                        "version":  "0.65.4",
+                        "license":  "Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt"
+                                  ],
+                        "homepage":  "https://github.com/warp-tech/russh",
+                        "repository":  "https://github.com/warp-tech/russh"
+                    },
+                    {
+                        "component":  "russh-cryptovec",
+                        "version":  "0.62.0",
+                        "license":  "Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/warp-tech/russh"
+                    },
+                    {
+                        "component":  "russh-sftp",
+                        "version":  "4.0.0",
+                        "license":  "Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/AspectUnk/russh-sftp"
+                    },
+                    {
+                        "component":  "russh-util",
+                        "version":  "0.52.0",
+                        "license":  "Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt"
+                                  ],
+                        "homepage":  "https://github.com/warp-tech/russh",
+                        "repository":  "https://github.com/warp-tech/russh"
+                    },
+                    {
+                        "component":  "salsa20",
+                        "version":  "0.11.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/6bfc9e0412997fc00de5379aa3b2e919449d2adee1aee3b0cb9ee0a5fd367956.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/stream-ciphers"
+                    },
+                    {
+                        "component":  "schannel",
+                        "version":  "0.1.30",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/aa72991ac35b4de0034da0afe943e62b48c4092fc2ba13ae47806d8e9a4ad551.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/steffengy/schannel-rs"
+                    },
+                    {
+                        "component":  "scopeguard",
+                        "version":  "1.2.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/bluss/scopeguard"
+                    },
+                    {
+                        "component":  "scrypt",
+                        "version":  "0.12.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/password-hashes/tree/master/scrypt",
+                        "repository":  "https://github.com/RustCrypto/password-hashes"
+                    },
+                    {
+                        "component":  "sec1",
+                        "version":  "0.8.1",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/sec1",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "serde",
+                        "version":  "1.0.229",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "https://serde.rs",
+                        "repository":  "https://github.com/serde-rs/serde"
+                    },
+                    {
+                        "component":  "serde_bytes",
+                        "version":  "0.11.19",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/serde-rs/bytes"
+                    },
+                    {
+                        "component":  "serde_core",
+                        "version":  "1.0.229",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "https://serde.rs",
+                        "repository":  "https://github.com/serde-rs/serde"
+                    },
+                    {
+                        "component":  "serde_json",
+                        "version":  "1.0.154",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/serde-rs/json"
+                    },
+                    {
+                        "component":  "serdect",
+                        "version":  "0.4.3",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+                                      "texts/2ca9996043628ad4dea1408974e1d92d3932f6acf9db8ffb7faecbfa6d928997.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/serdect",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "sha1",
+                        "version":  "0.11.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/hashes"
+                    },
+                    {
+                        "component":  "sha2",
+                        "version":  "0.11.3",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/hashes"
+                    },
+                    {
+                        "component":  "sha3",
+                        "version":  "0.12.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/6462612d92b861384dcd378168a7a0ef3ef28876d3d380d382cb5a3091e360b8.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/hashes"
+                    },
+                    {
+                        "component":  "shake",
+                        "version":  "0.1.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/083cb05a34eb9c78faf69aa49674ec30d1eadbdc2042473644992786e6c8249b.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/XOFs"
+                    },
+                    {
+                        "component":  "signature",
+                        "version":  "3.0.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "slab",
+                        "version":  "0.4.12",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/tokio-rs/slab"
+                    },
+                    {
+                        "component":  "smallvec",
+                        "version":  "1.16.6",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9.txt"
+                                  ],
+                        "homepage":  "https://smallvec.rs",
+                        "repository":  "https://github.com/smallvec/smallvec"
+                    },
+                    {
+                        "component":  "socket2",
+                        "version":  "0.6.5",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397.txt"
+                                  ],
+                        "homepage":  "https://github.com/rust-lang/socket2",
+                        "repository":  "https://github.com/rust-lang/socket2"
+                    },
+                    {
+                        "component":  "spki",
+                        "version":  "0.8.1",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/formats/tree/master/spki",
+                        "repository":  "https://github.com/RustCrypto/formats"
+                    },
+                    {
+                        "component":  "sponge-cursor",
+                        "version":  "0.1.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/083cb05a34eb9c78faf69aa49674ec30d1eadbdc2042473644992786e6c8249b.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "ssh-cipher",
+                        "version":  "0.3.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/003736bc98408b53511b9cc8ff5d1af3bf0a8f17d53841cc39d8ab1b96a195b0.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/SSH/tree/master/ssh-cipher",
+                        "repository":  "https://github.com/RustCrypto/SSH"
+                    },
+                    {
+                        "component":  "ssh-encoding",
+                        "version":  "0.3.0",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/SSH/tree/master/ssh-encoding",
+                        "repository":  "https://github.com/RustCrypto/SSH"
+                    },
+                    {
+                        "component":  "ssh-key",
+                        "version":  "0.7.0-rc.12",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/SSH/tree/master/ssh-key",
+                        "repository":  "https://github.com/RustCrypto/SSH"
+                    },
+                    {
+                        "component":  "subtle",
+                        "version":  "2.6.1",
+                        "license":  "BSD-3-Clause",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/d1fc1bc0d155df60b2e7705b6b2ae02a05c96f948e1cec6e2fb86360b09f346b.txt"
+                                  ],
+                        "homepage":  "https://dalek.rs/",
+                        "repository":  "https://github.com/dalek-cryptography/subtle"
+                    },
+                    {
+                        "component":  "suppaftp",
+                        "version":  "13.1.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/MIT.txt",
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/veeso/suppaftp"
+                    },
+                    {
+                        "component":  "thiserror",
+                        "version":  "2.0.21",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/dtolnay/thiserror"
+                    },
+                    {
+                        "component":  "tinyvec",
+                        "version":  "1.13.3",
+                        "license":  "Zlib OR Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+                                      "texts/fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc.txt",
+                                      "texts/84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/Lokathor/tinyvec"
+                    },
+                    {
+                        "component":  "tokio",
+                        "version":  "1.54.1",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt"
+                                  ],
+                        "homepage":  "https://tokio.rs",
+                        "repository":  "https://github.com/tokio-rs/tokio"
+                    },
+                    {
+                        "component":  "tokio-util",
+                        "version":  "0.7.20",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt"
+                                  ],
+                        "homepage":  "https://tokio.rs",
+                        "repository":  "https://github.com/tokio-rs/tokio"
+                    },
+                    {
+                        "component":  "typenum",
+                        "version":  "1.20.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a.txt",
+                                      "texts/516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406.txt",
+                                      "texts/a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/paholg/typenum"
+                    },
+                    {
+                        "component":  "unicode-normalization",
+                        "version":  "0.1.26",
+                        "license":  "(MIT OR Apache-2.0) AND Unicode-3.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d.txt",
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0.txt",
+                                      "texts/f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1.txt"
+                                  ],
+                        "homepage":  "https://github.com/unicode-rs/unicode-normalization",
+                        "repository":  "https://github.com/unicode-rs/unicode-normalization"
+                    },
+                    {
+                        "component":  "universal-hash",
+                        "version":  "0.6.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/efa52eb70a774b62c50cf50f5e57e2625c29d375d09b91132f4f020e47b9944e.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/traits"
+                    },
+                    {
+                        "component":  "untrusted",
+                        "version":  "0.9.0",
+                        "license":  "ISC",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/7abd9b6960dcf7d4d0a48606a5b71bfe37d472db68d70637f3a58a56785f1621.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/briansmith/untrusted"
+                    },
+                    {
+                        "component":  "utf16string",
+                        "version":  "0.2.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+                                      "texts/b5dd5bfd08ec04894af18caa0028257b3d868ef223393e5155eb6de140565286.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/getsentry/utf16string"
+                    },
+                    {
+                        "component":  "vecmath",
+                        "version":  "1.0.0",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c7766d2e29f88a4be81b6ac6216c62d2d0918c7d3f2fc98be6fecac8f6595e60.txt"
+                                  ],
+                        "homepage":  "https://github.com/pistondevelopers/vecmath",
+                        "repository":  "https://github.com/pistondevelopers/vecmath.git"
+                    },
+                    {
+                        "component":  "windows",
+                        "version":  "0.58.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows",
+                        "version":  "0.62.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows_x86_64_msvc",
+                        "version":  "0.52.6",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-collections",
+                        "version":  "0.3.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-core",
+                        "version":  "0.58.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-core",
+                        "version":  "0.62.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-future",
+                        "version":  "0.3.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-link",
+                        "version":  "0.2.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-numerics",
+                        "version":  "0.3.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-result",
+                        "version":  "0.2.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-result",
+                        "version":  "0.4.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-strings",
+                        "version":  "0.1.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-strings",
+                        "version":  "0.5.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-sys",
+                        "version":  "0.61.2",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-targets",
+                        "version":  "0.52.6",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "windows-threading",
+                        "version":  "0.2.1",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+                                      "texts/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/microsoft/windows-rs"
+                    },
+                    {
+                        "component":  "wnaf",
+                        "version":  "0.14.1",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+                                      "texts/c1c9d5ca65122bab96e368709f8cfe9b92b443a3c21306c3260fc98eaac7e5fc.txt"
+                                  ],
+                        "homepage":  "https://github.com/RustCrypto/elliptic-curves/tree/master/wnaf",
+                        "repository":  "https://github.com/RustCrypto/elliptic-curves"
+                    },
+                    {
+                        "component":  "zeroize",
+                        "version":  "1.9.2",
+                        "license":  "Apache-2.0 OR MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+                                      "texts/8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/RustCrypto/utils"
+                    },
+                    {
+                        "component":  "zmij",
+                        "version":  "1.0.23",
+                        "license":  "MIT",
+                        "category":  "crate",
+                        "texts":  [
+                                      "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/dtolnay/zmij"
+                    },
+                    {
+                        "component":  "PDFium",
+                        "version":  "Chromium 159.0.8138.0",
+                        "license":  "BSD-3-Clause AND MIT AND LicenseRef-PDFium-ThirdParty",
+                        "category":  "native",
+                        "texts":  [
+                                      "texts/8854f4388f1ca13b3ad9baa42e95f5546b4c0b17109c159256d3eca7be39b09b.txt",
+                                      "texts/f54fff0b905df5b3464527c652a30e903b172d6dcab4d89b5e6f105d5e4a4603.txt",
+                                      "texts/c110d3ea2ad77467ce0dcff7d3337e6c8be8049a5103f4b9bd5fd911a77972e5.txt",
+                                      "texts/4964a7aaf2801a42d2342d2f5bbccd2126be7a5d8d46150e1338a43ea70da5de.txt",
+                                      "texts/beb8e42e9d6b4284e03304d05a81a0755200a965fc8d0a5e0aea1e84cf805d6e.txt",
+                                      "texts/bf1b57355feca8fce77ee95f48002f8d4789fb71b30ec7599c06cda4901fbb2b.txt",
+                                      "texts/f4b133e25df1f86ad3ffea453aa0e613f0474f34778dbbb3e437e7b2724937d8.txt",
+                                      "texts/bd836c0ddca8ea0bab54a03cd32b6ff7256cbb3840fca2edc1249a4ed92c5b02.txt",
+                                      "texts/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+                                      "texts/93679f4389d53b6835d89843f251844fb9bc455b35bab036d3c8e7abe497a47a.txt",
+                                      "texts/7312b68c5b25e9bf2b828706fb4e29588f22705112f411fd42e1f7d84c3d139a.txt",
+                                      "texts/db16a04128171879c60708d171b88d97345a2dd20f9bfc173680a4497c73f704.txt",
+                                      "texts/be2b2b5ab168bce87bc3e31f2a5c5adba4b7f6e9e51d618e958d1d46972ebd95.txt",
+                                      "texts/c5ab0890a737c2dfa7ba675036554f6d17741d98629b0c2a145354d00617e6b2.txt",
+                                      "texts/452390433ba0f88aa3e2b122c647741b72a0c117cd6ed7a329b49785aecb5511.txt",
+                                      "texts/3b6226c32e168c83b891d8d6f0d3c29c2116dc3ef93dc93c307b54f279ecf383.txt",
+                                      "texts/961eacd9633fff6d051db7208b755e9210e30efac7adec3e6a6d52798f0ccf0e.txt",
+                                      "texts/c172a0ba936ff31230febb5dad869e25cb7c1a07480c7a381be8cf011bb52719.txt",
+                                      "texts/33fd641c9f3b0e0be64bc78fea9e94807674cdd70c48477599226cb8956565fe.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://pdfium.googlesource.com/pdfium/",
+                        "notes":  "Includes the distribution wrapper MIT notice and every bundled third-party notice supplied with PDFium."
+                    },
+                    {
+                        "component":  "OtterZip",
+                        "version":  "1.2.3.0",
+                        "license":  "MIT OR Apache-2.0",
+                        "category":  "native",
+                        "texts":  [
+                                      "texts/f973f1c96171f358b72bbcce4b22449b01d3e87fcf1d3ebf0ba42065ffe0ee22.txt",
+                                      "texts/07b023b8ae7f64071cdd390d3daa85c18bab0e59c199af08b20090eb811d9fbf.txt",
+                                      "texts/MIT.txt",
+                                      "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/LumiBearStudio/OtterZip",
+                        "notes":  "Prebuilt DLL. Core licence as declared in the vendored VERSION.txt; the standard licence bodies accompany that declaration. Its statically linked crates are not part of this Cargo.lock. Bundled-dependency notice is an M10 installer follow-up; no dependency inventory has been reconstructed."
+                    },
+                    {
+                        "component":  "UnRAR",
+                        "version":  "bundled with OtterZip 1.2.3.0",
+                        "license":  "LicenseRef-UnRAR",
+                        "category":  "native",
+                        "texts":  [
+                                      "texts/64578d53633622b31d19024184265f01d045b637da98fbd15ca81e39acfba63f.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://www.rarlab.com/",
+                        "notes":  "Used for extraction only; see the exact redistribution and reverse-engineering restrictions."
+                    },
+                    {
+                        "component":  "Inter",
+                        "version":  "bundled snapshot",
+                        "license":  "OFL-1.1",
+                        "category":  "font",
+                        "texts":  [
+                                      "texts/b3195af0fb14368d1b3b10fb9d3fe503b7163ea083859d2ee553bc74da07c320.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/rsms/inter",
+                        "notes":  "Exact licence shipped beside the bundled font. The source bundle does not pin a font release version."
+                    },
+                    {
+                        "component":  "Geist",
+                        "version":  "bundled snapshot",
+                        "license":  "OFL-1.1",
+                        "category":  "font",
+                        "texts":  [
+                                      "texts/c48cdf84ec4da49dea8d3ec98919fe05391f8d224982660f578cf8ba55e6a17e.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/vercel/geist-font",
+                        "notes":  "Exact licence shipped beside the bundled font. The source bundle does not pin a font release version."
+                    },
+                    {
+                        "component":  "NotoSansSC",
+                        "version":  "bundled snapshot",
+                        "license":  "OFL-1.1",
+                        "category":  "font",
+                        "texts":  [
+                                      "texts/e35ffdebb2225b49814c31889cbb3ce69cb3509e6a9f431edaba5e1a6de8cd15.txt"
+                                  ],
+                        "homepage":  "https://www.adobe.com/",
+                        "repository":  "",
+                        "notes":  "Exact licence shipped beside the bundled font. The source bundle does not pin a font release version. The supplied notice names Adobe and the Source reserved font name."
+                    },
+                    {
+                        "component":  "Pretendard",
+                        "version":  "bundled snapshot",
+                        "license":  "OFL-1.1",
+                        "category":  "font",
+                        "texts":  [
+                                      "texts/fb503ebd5fbe8e725380a16201d4f74111756dfe048ca0358cdbed1da86a9892.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/orioncactus/pretendard",
+                        "notes":  "Exact licence shipped beside the bundled font. The source bundle does not pin a font release version."
+                    },
+                    {
+                        "component":  "Remix Icon",
+                        "version":  "bundled snapshot",
+                        "license":  "Apache-2.0",
+                        "category":  "icon pack",
+                        "texts":  [
+                                      "texts/fe217bc3001812841f560f34c11090ea6dc03797a400deb05ee9d31b97bf0780.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/Remix-Design/RemixIcon",
+                        "notes":  "Exact licence shipped with the bundled icon-pack snapshot."
+                    },
+                    {
+                        "component":  "Phosphor Icons",
+                        "version":  "bundled snapshot",
+                        "license":  "MIT",
+                        "category":  "icon pack",
+                        "texts":  [
+                                      "texts/bd618db104d07526fe78a9c28dbc2cc4c4286d756aa8b428e51b82de0f8d6aeb.txt"
+                                  ],
+                        "homepage":  "https://phosphoricons.com/",
+                        "repository":  "",
+                        "notes":  "Exact licence shipped with the bundled icon-pack snapshot."
+                    },
+                    {
+                        "component":  "Tabler Icons",
+                        "version":  "bundled snapshot",
+                        "license":  "MIT",
+                        "category":  "icon pack",
+                        "texts":  [
+                                      "texts/784c84398eb310d370e712938c9f17149cd80f2c0692c50210b9dc6d1b4862c4.txt"
+                                  ],
+                        "homepage":  "https://tabler.io/icons",
+                        "repository":  "",
+                        "notes":  "Exact licence shipped with the bundled icon-pack snapshot."
+                    },
+                    {
+                        "component":  "pinyin-data",
+                        "version":  "0.15.0 (pinyin 0.11.0)",
+                        "license":  "MIT",
+                        "category":  "data",
+                        "texts":  [
+                                      "texts/dbee1336f5286b3b26fb6b4a71ab1e8d89f80b4073d9c8d2b2b33c06abc3bcbe.txt",
+                                      "texts/3669ea89083a47ccbcf425f6c2871a65e2ec2290c7aa685df70b19e3b31b1320.txt"
+                                  ],
+                        "homepage":  "",
+                        "repository":  "https://github.com/mozillazg/pinyin-data",
+                        "notes":  "pinyin.txt header identifies pinyin-data 0.15.0. Redistributed within pinyin 0.11.0 under that package\u0027s MIT declaration; its exact licence and provenance README are included."
+                    }
+                ]
+}

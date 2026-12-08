@@ -97,7 +97,7 @@ fn run() -> io::Result<ExitCode> {
         Err(message) => {
             diagnostics.event("cli_error", &[("message", &message)]);
             diagnostics.error(&message);
-            diagnostics.finish()?;
+            diagnostics.finish_normal()?;
             return Ok(ExitCode::from(2));
         }
     };
@@ -108,12 +108,12 @@ fn run() -> io::Result<ExitCode> {
         match result {
             Ok(result) => {
                 let _ = writeln!(io::stdout().lock(), "{result}");
-                diagnostics.finish()?;
+                diagnostics.finish_normal()?;
                 return Ok(ExitCode::SUCCESS);
             }
             Err(error) => {
                 let _ = writeln!(io::stderr().lock(), "{error}");
-                diagnostics.finish()?;
+                diagnostics.finish_normal()?;
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -121,7 +121,7 @@ fn run() -> io::Result<ExitCode> {
     if cli.startup && instance.existing() {
         diagnostics.event("startup_forward_skipped", &[]);
         diagnostics.log.info("startup_forward_skipped")?;
-        diagnostics.finish()?;
+        diagnostics.finish_normal()?;
         return Ok(ExitCode::SUCCESS);
     }
     if let Launch::Delegate(arg) = &cli.launch {
@@ -129,10 +129,11 @@ fn run() -> io::Result<ExitCode> {
         // activation of a running instance (01 §参数完整表).
         let result = window::instance::delegate_to_explorer(arg);
         diagnostics.event("delegated_to_explorer", &[("arg", arg)]);
+        diagnostics.log.info("delegated_to_explorer")?;
         if let Err(e) = result {
             diagnostics.error(&format!("explorer delegation: {e}"));
         }
-        diagnostics.finish()?;
+        diagnostics.finish_normal()?;
         return Ok(ExitCode::SUCCESS);
     }
     let current = std::env::current_dir()?;
@@ -175,7 +176,7 @@ fn run() -> io::Result<ExitCode> {
         Ok(true) => {
             diagnostics.log.info("forwarded_to_existing")?;
             diagnostics.event("forwarded_to_existing", &[]);
-            diagnostics.finish()?;
+            diagnostics.finish_normal()?;
             return Ok(ExitCode::SUCCESS);
         }
         Err(e) => {
@@ -441,6 +442,7 @@ fn run() -> io::Result<ExitCode> {
     );
     let released = window::hub::release();
     if let Err(e) = &result {
+        diagnostics.borrow().log.mark_unclean();
         diagnostics
             .borrow_mut()
             .error(&format!("startup/window: {e}"));

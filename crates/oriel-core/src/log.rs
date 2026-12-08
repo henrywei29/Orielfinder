@@ -1,10 +1,13 @@
-//! Buffered per-launch logging and age/count retention.
+//! Per-launch logging with immediate OS visibility and age/count retention.
 
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufWriter, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -68,10 +71,14 @@ pub fn log_filename(unix_seconds: u64, pid: u32) -> String {
 
 #[derive(Clone)]
 pub struct Logger {
-    writer: Arc<Mutex<Option<BufWriter<File>>>>,
-    retention_closed: Arc<Mutex<bool>>,
+    writer: Arc<Mutex<Option<File>>>,
+    lifecycle: Arc<Lifecycle>,
     path: PathBuf,
     clock: ProcessClock,
+}
+struct Lifecycle {
+    retention_closed: Mutex<bool>,
+    unclean: AtomicBool,
 }
 
 impl Logger {
@@ -83,15 +90,16 @@ impl Logger {
             .map_err(io::Error::other)?
             .as_secs();
         let path = dir.join(log_filename(seconds, std::process::id()));
-        let writer = BufWriter::new(
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)?,
-        );
+        let writer = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
         Ok(Self {
             writer: Arc::new(Mutex::new(Some(writer))),
-            retention_closed: Arc::new(Mutex::new(false)),
+            lifecycle: Arc::new(Lifecycle {
+                retention_closed: Mutex::new(false),
+                unclean: AtomicBool::new(false),
+            }),
             path,
             clock,
         })
@@ -100,6 +108,7 @@ impl Logger {
     /// Explicitly called by the post-first-frame worker, never by `open`.
     pub fn run_retention(&self) -> io::Result<()> {
         let closed = self
+            .lifecycle
             .retention_closed
             .lock()
             .map_err(|_| io::Error::other("logger poisoned"))?;
@@ -132,11 +141,13 @@ impl Logger {
         let Some(writer) = writer.as_mut() else {
             return Ok(());
         };
-        writeln!(
-            writer,
-            "[{:.3} ms] {level} {message}",
+        // One complete record per write_all, under the shared lock. Returning
+        // hands it to the OS cache; no userspace buffer or durable-sync wait.
+        let line = format!(
+            "[{:.3} ms] {level} {message}\n",
             self.clock.elapsed().as_secs_f64() * 1000.0
-        )
+        );
+        writer.write_all(line.as_bytes())
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
@@ -151,9 +162,15 @@ impl Logger {
         }
     }
 
-    /// Flush and close the process file, including clones retained by abandoned workers.
+    /// Fatal paths and the Dev crash simulation must never write a clean marker.
+    pub fn mark_unclean(&self) {
+        self.lifecycle.unclean.store(true, Ordering::Release);
+    }
+
+    /// Marker and close share one lock, so abandoned workers cannot append after it.
     pub fn close(&mut self) -> io::Result<()> {
         *self
+            .lifecycle
             .retention_closed
             .lock()
             .map_err(|_| io::Error::other("logger poisoned"))? = true;
@@ -162,7 +179,12 @@ impl Logger {
             .lock()
             .map_err(|_| io::Error::other("logger poisoned"))?;
         match writer.take() {
-            Some(mut writer) => writer.flush(),
+            Some(mut writer) => {
+                if !self.lifecycle.unclean.load(Ordering::Acquire) {
+                    writer.write_all(b"clean_exit\n")?;
+                }
+                writer.flush()
+            }
             None => Ok(()),
         }
     }
@@ -170,7 +192,7 @@ impl Logger {
 
 static GLOBAL: OnceLock<Logger> = OnceLock::new();
 
-/// One shared buffered file, including crash paths. No second file or writer.
+/// One shared file, including crash paths. No second file or writer.
 pub fn install_global(logger: &Logger) {
     // A process has one launch logger; a subsequent install keeps that logger.
     let _ = GLOBAL.set(logger.clone());
@@ -191,6 +213,7 @@ pub fn fatal(message: &str) {
 }
 
 fn fatal_to(log: &Logger, message: &str) {
+    log.mark_unclean();
     let deadline = std::time::Instant::now() + Duration::from_millis(50);
     loop {
         if let Ok(mut writer) = log.writer.try_lock() {
@@ -198,11 +221,11 @@ fn fatal_to(log: &Logger, message: &str) {
                 return;
             };
             // Best effort only: a failing disk must not cause a recursive panic.
-            let _ = writeln!(
-                writer,
-                "[{:.3} ms] ERROR {message}",
+            let line = format!(
+                "[{:.3} ms] ERROR {message}\n",
                 log.clock.elapsed().as_secs_f64() * 1000.0
             );
+            let _ = writer.write_all(line.as_bytes());
             let _ = writer.flush();
             return;
         }
@@ -279,6 +302,64 @@ mod tests {
             ProcessClock::new().unwrap(),
         )
         .unwrap()
+    }
+    #[test]
+    fn each_line_is_visible_before_flush_close_or_dropping_any_clone() {
+        let mut log = logger();
+        log.info("first info").unwrap();
+        log.warn("second warning").unwrap();
+        let text = fs::read_to_string(log.path()).unwrap();
+        assert!(text.ends_with('\n'));
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with(" INFO first info"));
+        assert!(lines[1].ends_with(" WARN second warning"));
+
+        let mut clone = log.clone();
+        let mut clone = std::thread::spawn(move || {
+            clone.error("third from worker").unwrap();
+            let text = fs::read_to_string(clone.path()).unwrap();
+            assert!(text.ends_with(" ERROR third from worker\n"));
+            assert_eq!(text.lines().count(), 3);
+            clone
+        })
+        .join()
+        .unwrap();
+        let text = fs::read_to_string(log.path()).unwrap();
+        assert!(text.ends_with(" ERROR third from worker\n"));
+        log.close().unwrap();
+        clone.warn("sealed clone").unwrap();
+        let text = fs::read_to_string(log.path()).unwrap();
+        assert_eq!(text.lines().count(), 4);
+        assert_eq!(text.lines().last(), Some("clean_exit"));
+    }
+    #[test]
+    fn normal_close_leaves_marker_last_even_when_a_clone_writes_later() {
+        let mut log = logger();
+        let mut worker = log.clone();
+        log.info("session started").unwrap();
+        log.close().unwrap();
+        worker.warn("late worker").unwrap();
+        worker.close().unwrap();
+        let text = fs::read_to_string(log.path()).unwrap();
+        assert_eq!(text.lines().last(), Some("clean_exit"));
+        assert_eq!(text.lines().filter(|line| *line == "clean_exit").count(), 1);
+    }
+    #[test]
+    fn fatal_and_simulated_unclean_exit_never_write_the_marker() {
+        for fatal in [false, true] {
+            let mut log = logger();
+            log.info("started").unwrap();
+            if fatal {
+                fatal_to(&log, "fatal error");
+            } else {
+                log.mark_unclean();
+            }
+            log.close().unwrap();
+            assert!(!fs::read_to_string(log.path())
+                .unwrap()
+                .contains("clean_exit"));
+        }
     }
     #[test]
     fn fatal_retries_brief_contention_and_flushes_the_message() {

@@ -268,18 +268,7 @@ impl State {
                     oriel_core::product_icon::ProductIconId::Blue,
                     oriel_core::product_icon::ProductIconId::Classic,
                 ]
-                .map(|id| {
-                    oriel_shell::marked::decode_full(
-                        &oriel_render::appearance_asset_path(id.relative_path()),
-                        1_048_576,
-                    )
-                    .ok()
-                    .map(|image| controls::ControlImage {
-                        size: [image.width, image.height],
-                        stride: image.stride,
-                        pixels: image.pixels,
-                    })
-                })
+                .map(product_preview)
                 .to_vec();
                 hub::settings_message(Message::ProductPreviews { no, images });
             });
@@ -308,6 +297,32 @@ impl State {
             }
         }
     }
+}
+
+/// Worker-only shared decode cache, also used by About's always-blue 64 DIP icon.
+pub(super) fn product_preview(
+    id: oriel_core::product_icon::ProductIconId,
+) -> Option<controls::ControlImage> {
+    use std::sync::{Mutex, OnceLock};
+    static IMAGES: OnceLock<Mutex<[Option<controls::ControlImage>; 2]>> = OnceLock::new();
+    let mut images = IMAGES
+        .get_or_init(|| Mutex::new([None, None]))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let index = usize::from(id == oriel_core::product_icon::ProductIconId::Classic);
+    if images[index].is_none() {
+        images[index] = oriel_shell::marked::decode_icon_largest(
+            &oriel_render::appearance_asset_path(id.relative_path()),
+            1_048_576,
+        )
+        .ok()
+        .map(|image| controls::ControlImage {
+            size: [image.width, image.height],
+            stride: image.stride,
+            pixels: image.pixels,
+        });
+    }
+    images[index].clone()
 }
 
 #[cfg(test)]

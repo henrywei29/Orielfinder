@@ -1,0 +1,354 @@
+//! M9.9 Advanced page model/cards. No I/O, discovery or association work here.
+//! No new native control ids or timers: this page uses existing drawn controls.
+use super::*;
+use crate::controls::{ButtonStyle, Card, CardRow, Combo};
+use oriel_core::{identity::Identity, paths::AppPaths};
+use oriel_shell::default_fm::SettingsState;
+
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub(in crate::window) enum Git {
+    #[default]
+    Unchecked,
+    Pending,
+    Found(String),
+    Missing,
+}
+impl Git {
+    pub fn enabled(&self) -> bool {
+        matches!(self, Self::Found(_))
+    }
+    pub fn state(&self) -> &'static str {
+        match self {
+            Self::Unchecked => "unchecked",
+            Self::Pending => "pending",
+            Self::Found(_) => "found",
+            Self::Missing => "not_found",
+        }
+    }
+    pub fn version(&self) -> Option<&str> {
+        if let Self::Found(version) = self {
+            Some(version)
+        } else {
+            None
+        }
+    }
+    pub fn text(&self) -> String {
+        let s = language::strings();
+        match self {
+            Self::Unchecked | Self::Pending => s.t(TextKey::Settings_GitChecking).into(),
+            Self::Missing => s.t(TextKey::Settings_GitNotInstalled).into(),
+            Self::Found(version) => oriel_core::catalogue::format_pattern(
+                s.t(TextKey::Settings_GitDetected),
+                &[&version],
+            ),
+        }
+    }
+}
+pub(super) struct Model {
+    pub paths: AppPaths,
+    pub git: Git,
+    pub fm: Option<SettingsState>,
+    pub fm_loaded: bool,
+    pub fm_busy: bool,
+    pub message: Option<TextKey>,
+}
+impl Model {
+    pub fn new(paths: AppPaths) -> Self {
+        Self {
+            paths,
+            git: Git::Unchecked,
+            fm: None,
+            fm_loaded: false,
+            fm_busy: false,
+            message: None,
+        }
+    }
+    pub fn fm_enabled(&self) -> bool {
+        default_fm_enabled(CURRENT, self.fm_busy)
+    }
+    pub fn fm_text(&self) -> &'static str {
+        let s = language::strings();
+        s.t(if !CURRENT.allows_default_associations {
+            TextKey::Settings_DefaultFMDevDisabled
+        } else if self.fm_busy || !self.fm_loaded {
+            TextKey::Settings_DefaultFMChecking
+        } else if self.fm.as_ref().is_some_and(|state| state.is_default) {
+            TextKey::Settings_DefaultFMOn
+        } else {
+            TextKey::Settings_DefaultFMOff
+        })
+    }
+}
+fn default_fm_enabled(identity: &Identity, busy: bool) -> bool {
+    identity.allows_default_associations && !busy
+}
+/// Scope diagnostic paths to a system UI format. The rest of Settings retains
+/// the user's selected face and M9.5 font/fallback policy.
+pub(super) fn prepare_text(
+    engine: &TextEngine,
+    c: &Control,
+    width: f32,
+    level: f32,
+) -> Result<ControlText> {
+    let mut text = ControlText::new(engine, c, width, level)?;
+    if matches!(
+        c.id.as_str(),
+        "advanced.logs" | "advanced.dumps" | "advanced.data"
+    ) {
+        text.description =
+            engine.settings_path_layout(&c.description, (width - 110.).max(1.), 12. + level)?;
+    }
+    Ok(text)
+}
+pub(super) fn isolated_thumbs_enabled() -> bool {
+    false
+}
+
+pub(in crate::window) enum Update {
+    Git {
+        state: Git,
+        ms: f64,
+    },
+    #[cfg(feature = "release")]
+    DefaultFM {
+        state: std::result::Result<SettingsState, String>,
+        exported: bool,
+    },
+}
+fn control(id: &str, title: TextKey, description: &str, kind: Kind) -> Control {
+    let mut c = Control::new(id, language::strings().t(title), kind);
+    c.description = description.into();
+    c
+}
+fn button(id: &str, title: TextKey) -> Control {
+    control(id, title, "", Kind::Button(ButtonStyle::Normal))
+}
+pub(super) fn build(model: &Model) -> Vec<Control> {
+    let s = language::strings();
+    let mut terminal = control(
+        "advanced.terminal",
+        TextKey::Settings_DefaultTerminal,
+        s.t(TextKey::Settings_NextTerminal),
+        Kind::Combo(Combo::with_values(
+            [
+                TextKey::Settings_TerminalWT,
+                TextKey::Settings_TerminalPowerShell,
+                TextKey::Settings_TerminalCmd,
+            ]
+            .into_iter()
+            .map(|key| s.t(key).into())
+            .collect(),
+            ["wt", "powershell", "cmd"]
+                .into_iter()
+                .map(Value::from)
+                .collect(),
+        )),
+    );
+    terminal.binding = Some("DefaultTerminal");
+    let mut git = Control::toggle(
+        "advanced.git",
+        s.t(TextKey::Settings_GitIntegration),
+        &model.git.text(),
+        "ShowGitIntegration",
+        false,
+    );
+    git.enabled = model.git.enabled();
+    let mut thumbs = Control::toggle(
+        "advanced.thumbsIsolated",
+        s.t(TextKey::Settings_IsolatedThumbs),
+        s.t(TextKey::Settings_IsolatedThumbsHybrid),
+        "UseIsolatedThumbnails",
+        true,
+    );
+    thumbs.enabled = isolated_thumbs_enabled();
+    let mut fm = control(
+        "advanced.defaultFM",
+        TextKey::Settings_DefaultFM,
+        model.fm_text(),
+        Kind::Toggle(model.fm.as_ref().is_some_and(|state| state.is_default)),
+    );
+    fm.enabled = model.fm_enabled();
+    let mut repair = button(
+        "advanced.defaultFM.repair",
+        TextKey::Settings_DefaultFMRepair,
+    );
+    repair.description = s.t(TextKey::Settings_DefaultFMRepairNote).into();
+    let reg = control(
+        "advanced.defaultFM.reg",
+        TextKey::Settings_DefaultFMRegPanel,
+        s.t(TextKey::Settings_DefaultFMRegNote),
+        Kind::Text,
+    );
+    let mut fm_controls = vec![
+        fm,
+        repair,
+        reg,
+        button(
+            "advanced.defaultFM.exportSet",
+            TextKey::Settings_DefaultFMExportSet,
+        ),
+        button(
+            "advanced.defaultFM.exportRestore",
+            TextKey::Settings_DefaultFMExportRestoreReg,
+        ),
+    ];
+    for c in &mut fm_controls {
+        c.enabled = model.fm_enabled();
+    }
+    let mut c = vec![
+        terminal,
+        git,
+        Control::toggle(
+            "advanced.hex",
+            s.t(TextKey::Settings_HexPreview),
+            s.t(TextKey::Settings_NextPreview),
+            "ShowHexPreview",
+            false,
+        ),
+        Control::toggle(
+            "advanced.hash",
+            s.t(TextKey::Settings_FileHash),
+            s.t(TextKey::Settings_NextPreview),
+            "ShowFileHash",
+            false,
+        ),
+        thumbs,
+        control(
+            "advanced.logs",
+            TextKey::Settings_AdvancedLogs,
+            &model.paths.logs().to_string_lossy(),
+            Kind::Text,
+        ),
+        button("advanced.logs.open", TextKey::Settings_OpenLogs),
+        button("advanced.logs.copy", TextKey::Settings_AdvancedCopyPath),
+        control(
+            "advanced.dumps",
+            TextKey::Settings_AdvancedDumps,
+            &model.paths.dumps().to_string_lossy(),
+            Kind::Text,
+        ),
+        button("advanced.dumps.open", TextKey::Settings_OpenDumps),
+        button("advanced.dumps.copy", TextKey::Settings_AdvancedCopyPath),
+    ];
+    c.append(&mut fm_controls);
+    c.push(control(
+        "advanced.data",
+        TextKey::Settings_AdvancedData,
+        &model.paths.data.to_string_lossy(),
+        Kind::Text,
+    ));
+    let mut data = button("advanced.data.open", TextKey::Settings_OpenData);
+    data.description = s.t(TextKey::Settings_AdvancedDataNote).into();
+    c.push(data);
+    if let Some(message) = model.message {
+        c.push(Control::new(
+            "advanced.status",
+            s.t(message),
+            Kind::Info {
+                warning: message == TextKey::Settings_AdvancedActionFailed,
+                closable: false,
+                closed: false,
+            },
+        ));
+    }
+    c
+}
+pub(super) fn cards(controls: &[Control]) -> Vec<Card> {
+    let index = |id: &str| controls.iter().position(|c| c.id == id).unwrap();
+    let mut cards = Vec::new();
+    for target in ["logs", "dumps"] {
+        cards.push(
+            Card::new(index(&format!("advanced.{target}"))).row(CardRow::buttons(vec![
+                index(&format!("advanced.{target}.open")),
+                index(&format!("advanced.{target}.copy")),
+            ])),
+        );
+    }
+    cards.push(
+        Card::new(index("advanced.defaultFM"))
+            .row(CardRow::buttons(vec![index("advanced.defaultFM.repair")]).description())
+            .row(CardRow::new(vec![index("advanced.defaultFM.reg")]).description())
+            .row(CardRow::buttons(vec![
+                index("advanced.defaultFM.exportSet"),
+                index("advanced.defaultFM.exportRestore"),
+            ])),
+    );
+    cards.push(
+        Card::new(index("advanced.data"))
+            .row(CardRow::buttons(vec![index("advanced.data.open")]).description()),
+    );
+    cards
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn git_states_drive_enabled_state_and_localized_text() {
+        for (git, enabled) in [
+            (Git::Unchecked, false),
+            (Git::Pending, false),
+            (Git::Missing, false),
+            (Git::Found("2.51.0.windows.1".into()), true),
+        ] {
+            let mut model = Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+            model.git = git;
+            let controls = build(&model);
+            let c = controls.iter().find(|c| c.id == "advanced.git").unwrap();
+            assert_eq!(c.enabled, enabled);
+            assert!(!c.description.is_empty());
+            if enabled {
+                assert!(c.description.contains("2.51.0.windows.1"));
+            }
+            if model.git == Git::Missing {
+                assert_eq!(
+                    c.description,
+                    language::strings().t(TextKey::Settings_GitNotInstalled)
+                );
+            }
+        }
+    }
+    #[test]
+    fn dev_default_fm_has_a_reason_and_no_enabled_action() {
+        assert!(!default_fm_enabled(&oriel_core::identity::DEV, false));
+        assert!(default_fm_enabled(&oriel_core::identity::RELEASE, false));
+        assert!(!default_fm_enabled(&oriel_core::identity::RELEASE, true));
+        let model = Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+        let controls = build(&model);
+        if !CURRENT.allows_default_associations {
+            assert!(controls
+                .iter()
+                .filter(|c| c.id.starts_with("advanced.defaultFM"))
+                .all(|c| !c.enabled));
+            assert_eq!(
+                model.fm_text(),
+                language::strings().t(TextKey::Settings_DefaultFMDevDisabled)
+            );
+        }
+    }
+    #[test]
+    fn hybrid_thumbnails_are_disabled_and_every_binding_uses_the_existing_schema() {
+        let model = Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+        let controls = build(&model);
+        let thumbs = controls
+            .iter()
+            .find(|c| c.id == "advanced.thumbsIsolated")
+            .unwrap();
+        assert!(!thumbs.enabled);
+        assert_eq!(
+            thumbs.description,
+            language::strings().t(TextKey::Settings_IsolatedThumbsHybrid)
+        );
+        for c in &controls {
+            if let Some(key) = c.binding {
+                assert!(oriel_core::settings::schema::find(key).is_some(), "{key}");
+            }
+        }
+        let layout = cards(&controls);
+        assert_eq!(layout.len(), 4);
+        assert!(controls
+            .iter()
+            .filter(|c| matches!(c.kind, Kind::Button(_)))
+            .all(|c| c.id.starts_with("advanced.")));
+    }
+}

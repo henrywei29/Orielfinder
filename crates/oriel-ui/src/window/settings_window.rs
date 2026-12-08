@@ -21,8 +21,13 @@ use std::{
     collections::{HashMap, VecDeque},
     time::Instant,
 };
+mod about_page;
 mod accent_picker;
 mod actions;
+mod advanced_actions;
+#[cfg(not(feature = "release"))]
+mod advanced_hooks;
+mod advanced_page;
 #[cfg(not(feature = "release"))]
 mod appearance_hooks;
 mod appearance_page;
@@ -30,6 +35,7 @@ mod edit_faces;
 #[cfg(not(feature = "release"))]
 mod gallery;
 mod native_edit;
+mod opensource_page;
 mod pages;
 mod shortcuts_model;
 mod shortcuts_page;
@@ -52,6 +58,19 @@ pub(super) enum Message {
     OwnerChanged,
     IndexChanged,
     AnimationsChanged,
+    Advanced {
+        no: registry::WindowNo,
+        update: advanced_page::Update,
+    },
+    About {
+        no: registry::WindowNo,
+        update: about_page::Update,
+    },
+    OpenSource {
+        no: registry::WindowNo,
+        update: opensource_page::Update,
+    },
+    LicenseTab(bool),
     ProductPreviews {
         no: registry::WindowNo,
         images: Vec<Option<controls::ControlImage>>,
@@ -102,6 +121,7 @@ enum Focus {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
+    License(usize),
     Nav(Page),
     Control(usize),
     Popup(usize),
@@ -183,6 +203,9 @@ pub(super) struct State {
     slider_flushing: bool,
     shortcuts: Option<shortcuts_page::View>,
     force_close: bool,
+    advanced: advanced_page::Model,
+    about: about_page::Model,
+    opensource: opensource_page::View,
 }
 pub(super) fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATE.with(|cell| {
@@ -262,6 +285,9 @@ pub(super) fn run(
             g,
             engine,
             diag: diag.clone(),
+            advanced: advanced_page::Model::new(shared.paths.clone()),
+            about: Default::default(),
+            opensource: Default::default(),
             store: shared.store,
             settings,
             navigation: Navigation::default(),
@@ -364,6 +390,7 @@ pub(super) fn run(
                 DispatchMessageW(&msg);
             }
             native_edit::sync();
+            opensource_page::sync();
             with(|s| {
                 if s.dirty {
                     s.paint();
@@ -478,6 +505,8 @@ impl State {
                         .cache_previews(self.palette.generation);
                     appearance_page::build(&self.settings, self.appearance_assets.previews.clone())
                 }
+                Page::Advanced => advanced_page::build(&self.advanced),
+                Page::About => about_page::build(&self.about),
                 Page::Shortcuts => {
                     self.shortcuts = Some(shortcuts_page::View::new());
                     Vec::new()
@@ -506,6 +535,16 @@ impl State {
             self.decorate_appearance();
             self.refresh_tag_names(true);
         }
+        if page == Page::Advanced {
+            self.visit_advanced();
+        }
+        if page == Page::About {
+            self.visit_about();
+        }
+        if page == Page::OpenSource {
+            self.visit_opensource();
+        }
+        self.opensource.native_sync = true;
         self.decorate_pages();
         self.focus = Focus::Nav;
         #[cfg(not(feature = "release"))]
@@ -545,6 +584,7 @@ impl State {
         let strings = language::strings();
         self.title = strings.t(TextKey::Settings_Title);
         self.shortcuts_refresh();
+        self.opensource.relocalize();
         for (i, page) in self.pages.iter_mut().enumerate() {
             if let Some(page) = page {
                 #[cfg(not(feature = "release"))]
@@ -593,6 +633,12 @@ impl State {
                 {
                     page.controls = pages::build(p, &self.settings);
                 }
+                if i == Page::Advanced as usize {
+                    page.controls = advanced_page::build(&self.advanced);
+                }
+                if i == Page::About as usize {
+                    page.controls = about_page::build(&self.about);
+                }
                 self.binding.load(&mut page.controls, &self.settings);
                 pages::dependencies(&mut page.controls, &self.settings);
                 page.text.clear();
@@ -602,6 +648,7 @@ impl State {
         self.decorate_appearance();
         self.refresh_tag_names(false);
         self.accent.clear_text();
+        self.opensource.invalidate();
         self.text = None;
         self.request_tooltip(None);
         self.resize();
@@ -632,6 +679,10 @@ impl State {
         200. + 6. * self.level
     }
     fn layout_scroll(&mut self) {
+        if self.navigation.page == Page::OpenSource {
+            self.opensource_layout();
+            return;
+        }
         if self.navigation.page == Page::Shortcuts {
             self.shortcuts_layout();
             return;
@@ -642,6 +693,8 @@ impl State {
         }
         let groups = if self.navigation.page == Page::Appearance {
             appearance_page::cards(&self.page().controls)
+        } else if self.navigation.page == Page::Advanced {
+            advanced_page::cards(&self.page().controls)
         } else {
             pages::cards(self.navigation.page, &self.page().controls)
         };
@@ -669,7 +722,12 @@ impl State {
         {
             let width = (slot.rect[2] - slot.rect[0]).max(1.);
             if self.page().text.get(i).is_some_and(|t| t.width != width) {
-                match ControlText::new(&self.engine, &self.page().controls[i], width, self.level) {
+                match advanced_page::prepare_text(
+                    &self.engine,
+                    &self.page().controls[i],
+                    width,
+                    self.level,
+                ) {
                     Ok(text) => self.page_mut().text[i] = text,
                     Err(e) => error(&self.diag, &format!("settings text: {e}")),
                 }
@@ -831,6 +889,9 @@ impl State {
     /// Shape once before positioning native EDITs. Paint and hit-testing then use
     /// the same cached card layout, including measured side-by-side buttons.
     fn prepare_controls(&mut self) -> Result<()> {
+        if self.navigation.page == Page::OpenSource {
+            return self.opensource_prepare();
+        }
         if self.navigation.page == Page::Shortcuts {
             return self.shortcuts_prepare();
         }
@@ -853,7 +914,7 @@ impl State {
                         .map_or((self.width - self.nav_width() - 44.).max(1.), |slot| {
                             (slot.rect[2] - slot.rect[0]).max(1.)
                         });
-                    ControlText::new(&self.engine, c, width, self.level)
+                    advanced_page::prepare_text(&self.engine, c, width, self.level)
                 })
                 .collect::<Result<Vec<_>>>()?;
             self.pages[index].as_mut().unwrap().text = text;
@@ -893,6 +954,8 @@ impl State {
         let tooltip_pending = self.tooltip_pending;
         let accent = &self.accent;
         let shortcuts = &self.shortcuts;
+        let about = &self.about;
+        let opensource = &self.opensource;
         let base_accent = appearance::unoverridden_accent();
         let custom_accent =
             crate::theme::PaintColor::opaque(accent_picker::initial_hsv(&self.settings).rgb());
@@ -1012,7 +1075,9 @@ impl State {
                 );
                 frame.clip([nav_width + 1., title_height + 76., width, height]);
                 #[cfg(not(feature = "release"))]
-                if page.controls.is_empty() && selected != Page::Shortcuts {
+                if page.controls.is_empty()
+                    && !matches!(selected, Page::Shortcuts | Page::OpenSource)
+                {
                     frame.text_layout(
                         &text.placeholder,
                         [nav_width + 20., title_height + 84., width - 24., height],
@@ -1044,6 +1109,9 @@ impl State {
                         );
                     }
                 }
+                if selected == Page::OpenSource {
+                    opensource.draw(frame, p, keyboard && matches!(focus, Focus::Control(_)));
+                }
                 for card in page.layout.cards.iter().filter(|c| c.grouped) {
                     let r = translated(card.rect);
                     if r[3] > title_height + 76. && r[1] < height {
@@ -1064,6 +1132,10 @@ impl State {
                     };
                     let r = card_rect(i);
                     if r[3] > title_height + 76. && r[1] < height {
+                        if selected == Page::About && control.id == "about.product" {
+                            about_page::draw_product(frame, r, t, about, p);
+                            continue;
+                        }
                         t.draw_row(
                             frame,
                             control,
@@ -1330,6 +1402,9 @@ impl State {
         self.dirty = true;
     }
     fn key(&mut self, key: Key) {
+        if self.opensource_key(key) {
+            return;
+        }
         if self.shortcuts_key(key) {
             return;
         }
@@ -1431,6 +1506,10 @@ impl State {
         }
     }
     fn wheel(&mut self, point: [f32; 2], delta: f32) {
+        if self.navigation.page == Page::OpenSource {
+            self.opensource_wheel(delta);
+            return;
+        }
         self.last_pointer = Some(point);
         self.request_tooltip(None);
         let delta = delta / 120. * 96.;
@@ -1546,11 +1625,18 @@ impl State {
             .map_or((self.width - self.nav_width() - 44.).max(1.), |s| {
                 s.rect[2] - s.rect[0]
             });
-        if let Ok(text) = ControlText::new(&self.engine, &p.controls[index], width, self.level) {
+        if let Ok(text) =
+            advanced_page::prepare_text(&self.engine, &p.controls[index], width, self.level)
+        {
             self.pages[page as usize].as_mut().unwrap().text[index] = text;
         }
     }
     fn hit(&self, point: [f32; 2]) -> Option<Target> {
+        if self.navigation.page == Page::OpenSource {
+            if let Some(hit) = self.opensource_hit(point) {
+                return Some(hit);
+            }
+        }
         let inside = |r: [f32; 4]| {
             point[0] >= r[0] && point[0] < r[2] && point[1] >= r[1] && point[1] < r[3]
         };
@@ -1611,6 +1697,34 @@ fn drain(hwnd: HWND) {
     };
     for message in hub::take_settings_messages(no) {
         match message {
+            Message::About { no, update } => {
+                with(|s| {
+                    if s.no == no {
+                        s.about_result(update);
+                    }
+                });
+            }
+            Message::OpenSource { no, update } => {
+                with(|s| {
+                    if s.no == no {
+                        s.opensource_result(update);
+                    }
+                });
+            }
+            Message::LicenseTab(reverse) => {
+                with(|s| s.opensource_tab(reverse));
+                // SAFETY: native child requested focus back on this owner thread.
+                unsafe {
+                    let _ = SetFocus(hwnd);
+                }
+            }
+            Message::Advanced { no, update } => {
+                with(|s| {
+                    if s.no == no {
+                        s.advanced_result(update);
+                    }
+                });
+            }
             Message::Open { section, started } => {
                 let painted = with(|s| {
                     if let Err(e) = s.refresh() {
@@ -1746,11 +1860,13 @@ fn drain(hwnd: HWND) {
             }
             #[cfg(not(feature = "release"))]
             Message::Hook(op) => {
+                opensource_page::sync();
                 native_edit::read_drafts();
                 if !native_edit::tag_hook(&op) {
                     with(|s| s.hook(&op));
                 }
                 native_edit::sync();
+                opensource_page::sync();
             }
         }
     }
@@ -1960,7 +2076,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
             });
         }
-        WM_CTLCOLOREDIT => {
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
             return appearance::edit_brush_background(wp, crate::theme::palette().bg_layer2)
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
@@ -2125,6 +2241,10 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     match hit {
                         Some(Target::Nav(p)) => s.visit(p),
                         Some(Target::Shortcut(i)) => s.shortcuts_action(i),
+                        Some(Target::License(i)) => {
+                            s.focus = Focus::Control(i);
+                            s.opensource_select(i);
+                        }
                         Some(Target::Control(i)) => {
                             let r = s.card_rect(i);
                             let start = Instant::now();
@@ -2236,6 +2356,9 @@ pub(super) fn test_hook(opener: HWND, op: &str, diag: &SharedDiagnostics) -> boo
 #[cfg(not(feature = "release"))]
 impl State {
     fn hook(&mut self, op: &str) {
+        if self.opensource_hook(op) {
+            return;
+        }
         if self.shortcuts_hook(op) {
             return;
         }
@@ -2263,6 +2386,9 @@ impl State {
                 let a = c.data();
                 format!("{}|{:?}|{}|{}|{}", c.id, a.role, a.name, a.value, a.enabled)
             }));
+            if self.navigation.page == Page::OpenSource {
+                controls.extend(self.opensource_accessibility());
+            }
             if self.navigation.page == Page::Shortcuts {
                 if let Some(view) = &self.shortcuts {
                     controls.extend(view.accessibility().into_iter().map(|(id, a)| {
@@ -2271,6 +2397,9 @@ impl State {
                 }
             }
             let focused = match self.focus {
+                Focus::Control(i) if self.navigation.page == Page::OpenSource => {
+                    format!("opensource.entry:{i}")
+                }
                 Focus::Nav => format!("nav.{}", self.navigation.page.id()),
                 Focus::Control(i) => self
                     .page()
@@ -2305,6 +2434,7 @@ impl State {
                     detail["group"] = self.page().controls.get(slot.group).map_or("", |c| c.id.as_str()).into();
                 }
                 detail["visible"] = c.visible.into();
+                detail["enabled"] = c.enabled.into();
                 detail
             }).collect::<Vec<_>>();
             record(
@@ -2314,6 +2444,9 @@ impl State {
                     ("open", "true"),
                     ("page", self.navigation.page.id()),
                     ("accent_panel", &self.accent_state().to_string()),
+                    ("advanced", &self.advanced_state().to_string()),
+                    ("about", &self.about_state().to_string()),
+                    ("opensource", &self.opensource_state().to_string()),
                     ("tag_names", &self.tag_names_state().to_string()),
                     (
                         "theme_selection",

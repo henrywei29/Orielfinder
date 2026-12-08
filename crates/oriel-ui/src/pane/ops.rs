@@ -1376,6 +1376,8 @@ impl Pane<'_> {
         if step.starts_with("remote:")
             || step.starts_with("network:")
             || step.starts_with("settings:")
+            || step.starts_with("crash:")
+            || step.starts_with("stall:")
             || step.starts_with("lang:")
             || step.starts_with("sys:")
             || step.starts_with("accent:")

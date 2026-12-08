@@ -2,6 +2,7 @@
 use crate::visible_text::VisibleText;
 use std::rc::Rc;
 mod assets;
+mod settings_path;
 pub use assets::{appearance_asset_path, FontRuntimeConfig, LoadedFontSet, LoadedIconFont};
 use windows::{
     core::*,

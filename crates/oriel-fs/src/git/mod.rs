@@ -451,6 +451,10 @@ pub struct Service {
     watchers: HashMap<String, crate::Watcher>,
 }
 impl Service {
+    /// Worker-only lazy discovery, sharing the M8.9 process cache/search list.
+    pub fn discover(&mut self) -> io::Result<bool> {
+        self.detect()
+    }
     pub fn new(control: Arc<Control>, observer: impl Fn(Event) + Send + Sync + 'static) -> Self {
         Self {
             control,

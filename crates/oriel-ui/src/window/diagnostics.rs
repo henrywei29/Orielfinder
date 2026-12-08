@@ -101,6 +101,11 @@ impl Diagnostics {
             Ok(())
         }
     }
+    /// Normal no-window exits (forwarder/startup/delegation) also seal their log.
+    pub fn finish_normal(&mut self) -> io::Result<()> {
+        self.finish()?;
+        self.log.close()
+    }
 }
 pub(crate) type SharedDiagnostics = Rc<RefCell<Diagnostics>>;
 pub(crate) fn record(diag: &SharedDiagnostics, event: &str, fields: &[(&str, &str)]) {

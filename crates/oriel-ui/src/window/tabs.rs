@@ -838,7 +838,10 @@ impl App {
                     {
                         error(&self.diag, &e.to_string());
                     }
-                } else if self.test_appearance_asset(&step) {
+                } else if stall_watch::test_hook(self, &step)
+                    || crash_notice::test_hook(self, &step)
+                    || self.test_appearance_asset(&step)
+                {
                 } else if let Some(step) = step.strip_prefix("settings:") {
                     self.test_settings(step);
                 } else if step.starts_with("keys:") {

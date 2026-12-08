@@ -52,6 +52,44 @@ struct GlyphRun {
 }
 
 impl VisibleText {
+    /// Test-only probe of actual shaped faces/glyphs, not just format families.
+    #[cfg(test)]
+    pub(crate) fn debug_font_runs(&self) -> Vec<(String, Vec<u16>, u16, u16)> {
+        self.runs
+            .iter()
+            .map(|run| {
+                // SAFETY: immutable shared face; getters fill bounded local outputs.
+                unsafe {
+                    let names = run
+                        .face
+                        .cast::<IDWriteFontFace3>()
+                        .unwrap()
+                        .GetFamilyNames()
+                        .unwrap();
+                    let (mut index, mut exists) = (0, BOOL(0));
+                    names
+                        .FindLocaleName(w!("en-us"), &mut index, &mut exists)
+                        .unwrap();
+                    if !exists.as_bool() {
+                        index = 0;
+                    }
+                    let mut name = vec![0; names.GetStringLength(index).unwrap() as usize + 1];
+                    names.GetString(index, &mut name).unwrap();
+                    name.pop();
+                    let mut glyphs = [0u16; 2];
+                    run.face
+                        .GetGlyphIndices([0x5c, 0x20a9].as_ptr(), 2, glyphs.as_mut_ptr())
+                        .unwrap();
+                    (
+                        String::from_utf16_lossy(&name),
+                        run.glyphs.clone(),
+                        glyphs[0],
+                        glyphs[1],
+                    )
+                }
+            })
+            .collect()
+    }
     pub(crate) fn new(layout: &IDWriteTextLayout, factory: &IDWriteFactory) -> Result<Self> {
         let renderer: IDWriteTextRenderer = Collector.into();
         let mut runs: Vec<GlyphRun> = Vec::new();

@@ -1000,3 +1000,65 @@ Settings_AccentRestoreTitle	恢复主题强调色
 Settings_AccentRestoreNote	关闭自定义强调色，保留所选颜色。
 Settings_TagsCategoriesTitle	颜色分类
 Settings_TagsCategoriesNote	在新标签页中打开所有颜色分类。
+Crash_PreviousUncleanLogs	上次异常退出 — 打开日志文件夹
+Crash_PreviousUncleanDumps	上次异常退出 — 打开转储文件夹
+Settings_DefaultTerminal	默认终端
+Settings_TerminalWT	Windows 终端
+Settings_TerminalPowerShell	Windows PowerShell
+Settings_TerminalCmd	命令提示符
+Settings_NextTerminal	下次打开终端时生效。
+Settings_GitIntegration	Git 状态集成
+Settings_GitChecking	正在检测 Git…
+Settings_GitNotInstalled	未检测到 Git
+Settings_GitDetected	已检测到 Git {0}
+Settings_HexPreview	Hex 预览
+Settings_FileHash	文件哈希
+Settings_NextPreview	下次预览时生效。
+Settings_IsolatedThumbs	缩略图隔离（推荐）
+Settings_IsolatedThumbsHybrid	缩略图隔离由应用自动管理。
+Settings_AdvancedLogs	日志
+Settings_AdvancedDumps	崩溃转储
+Settings_OpenLogs	打开日志文件夹
+Settings_OpenDumps	打开转储文件夹
+Settings_AdvancedCopyPath	复制路径
+Settings_DefaultFM	默认文件管理器
+Settings_DefaultFMDevDisabled	Dev 身份不能更改默认文件关联。
+Settings_DefaultFMChecking	正在检查默认文件管理器…
+Settings_DefaultFMOn	OrielFolder 已设为默认文件管理器。
+Settings_DefaultFMOff	OrielFolder 未设为默认文件管理器。
+Settings_DefaultFMRepair	修复
+Settings_DefaultFMRepairNote	修复残留的空文件夹打开关联。
+Settings_DefaultFMRegPanel	注册表文件导出
+Settings_DefaultFMRegNote	导出 .reg 文件，手动设置或恢复文件夹关联。
+Settings_DefaultFMExportSet	导出设为默认 .reg…
+Settings_DefaultFMExportRestoreReg	导出恢复 .reg…
+Settings_AdvancedData	应用数据
+Settings_OpenData	打开数据文件夹
+Settings_AdvancedDataNote	在新标签页中查看设置与缓存文件。
+Settings_AdvancedPathCopied	路径已复制。
+Settings_AdvancedActionFailed	操作未能完成，详情见日志。
+Settings_DefaultFMExported	注册表文件已导出。
+Settings_DefaultFMRegFilter	注册表文件 (*.reg)
+Settings_AboutVersion	版本 {0}
+Settings_VersionCopied	已复制版本信息。
+Settings_OnboardingDisabled	不再显示引导
+Settings_OnboardingDisabledNote	同时将引导标记为已完成。
+Settings_OnboardingReplay	重新查看引导
+Settings_ComingLater	将在后续版本提供。
+Settings_LicensesLoading	正在加载开源许可…
+Settings_LicensesFailed	无法加载许可文件，请打开许可证文件夹检查安装内容。
+Settings_LicensesCrates	Rust crates（{0}）
+Settings_LicensesNative	原生组件
+Settings_LicensesFonts	字体
+Settings_LicensesIcons	图标包
+Settings_LicensesData	数据
+Settings_LicenseTextLoading	正在加载许可文本…
+Settings_LicenseTextFailed	无法读取此许可文本。
+Settings_UnknownBuild	未知版本
+Settings_VersionInformation	版本信息
+Settings_VersionInformationNote	反馈问题时附上这行信息。
+Settings_LicensesTitle	许可证
+Settings_LicensesNote	随程序发布的第三方组件许可证文本。
+Settings_AboutDataNote	设置、日志与缓存所在的文件夹。
+Settings_OpenFolder	打开文件夹
+Settings_OnboardingTitle	引导

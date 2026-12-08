@@ -2,7 +2,75 @@
 
 ## Current State
 
-- **M9.8 外观 / 快捷键页：实现、自动验证与用户人工验收完成，按 52 个路径本地提交（2026-12-08，父提交 `77449c1`；未推送；提交号见 Checkpoint Log / task.json）。** Codex（gpt-6.1-sol，Work）3 轮写码：外观页全部行（应用图标、11 张主题卡、HSV 自定义强调色实时且每帧最多一次重建、三个滑块实时、图标包无重启提示、文件夹颜色标签开关 + 7 个名称回车 / 失焦保存、“颜色分类”在 owner 窗口开 `labels://`、动画、字体）+ 快捷键页（懒构建、M7.1 录制 / 冲突 / 重置规则不变、逐键删除、A12–A14 200 ms 受动画开关控制、保存 / 放弃 + 离页询问、录制期间全窗口屏蔽全局快捷键、写 `KeyBindingsJson`）。第 2 轮恢复了第 1 轮误改的 `iconFontScale` 存储类型（M9.1 schema 与 HEAD 一致）；第 3 轮修截图问题（快捷键文字居中、徽章 / ×、EDIT 字体映射 `edit_faces.rs` 等）。`check.ps1`（第 2 轮后一次）exit0：1422 passed / 0 failed / 15 ignored / 0 warnings；第 3 轮后真实桌面设置集成 32/32；Run 键不变。Dev EXE 10,010,624 B，导入 27+14 与 `e32e6a1` 相同。性能：首开 ≤74.6、快捷键页构建 ≤6.0、切页 ≤13.9、滑块步 ≤2.0、强调色步 ≤2.2、主题切换 ≤28.0 ms，33 次切换 WS 无增长，退出 ≤159.4 ms 码0，冷启动配对 158.3 vs 153.0 ms。用户人工检查发现下拉框被原生 EDIT 盖住 → PR-M9-14（prd.md，用户：M9 结束后一起修）。timer 47/48、native id 312–318。记录 `m9.8-notes.md`（含 52 个待提交路径）；截图 `D:/codex/m9-work98/shots/`；人工包 `D:/codex/m9-manual8/demo.cmd`。`build/m98-target` 与 D 盘证据保留，清理需授权。用户经主区转达原话“通过了，提交”。**下一动作**：无待办；等用户点名下一步，不自动开始 M9.9；PR-M9-14 在 M9 结束后一起修。
+- **M9.9 高级 / 关于 / 开源许可 + 日志与崩溃：实现与自动验证完成，未提交（2026-12-08，起点 `e826cba`）。** 由 Codex 写码，共 3 轮，模型 gpt-6.1-sol，按用户要求用 personal 账号。第 2 轮末 personal 额度用完一次，用户告知已重置后继续。
+
+  **已完成的内容**
+  - 高级页：
+    - 终端选择。
+    - Git 行：首次进入时在后台线程检测，检测不到则禁用。
+    - Hex / 哈希开关。
+    - 缩略图隔离行：禁用并写明原因。
+    - 日志 / 转储：打开、复制路径。
+    - 默认文件管理器卡片：Dev 下全部禁用；release 路径只在私有测试根上做单测。
+    - 打开数据文件夹。
+  - 关于页：
+    - 大图标，显示版本、构建哈希和 Dev 标记，可复制。
+    - “不再显示引导”同时写 `OnboardingDisabled` 和 `OnboardingCompleted`。
+    - “重新查看引导”禁用，留给 M9.11。
+  - 开源许可页：
+    - 清单签入仓库并经人工审核：`assets/licenses/third-party.json`，182 项 + 156 份许可证文本。
+    - 由 `tools/gen-third-party.ps1` 手动生成，构建时不生成。
+    - 有完整性测试。
+  - 日志与崩溃：
+    - 日志末行写 `clean_exit`。
+    - 首帧后弹“上次异常退出”Toast（`WM_APP+91` wParam0）。
+    - UI 卡顿看门狗：每 50 ms ping 一次，延迟 ≥150 ms 记 `ui_stall`。
+
+  **检查**
+  - `check.ps1`（第 2 轮后，一次）exit 0：1468 passed / 0 failed / 15 ignored / 0 warnings。
+  - 第 3 轮：定向测试；真实桌面补跑沙箱受限用例。
+  - Dev EXE 10,130,944 B，导入 27 + 14，与 `e32e6a1` 相同。
+
+  **性能**
+
+  | 项目 | 结果 |
+  |---|---|
+  | 高级页首开 | ≤54.3 ms |
+  | 高级页页构建 | ≤34.7 ms |
+  | 回切 | ≤14.8 ms |
+  | Git 检测（后台线程） | ≤89.6 ms |
+  | 应用到窗口 | ≤2.9 ms |
+  | 许可证文本切换 | ≤1.21 ms |
+  | 阻塞 250 ms / 100 ms | 记 1 条 / 0 条 |
+  | 退出 | ≤132.3 ms，码 0，末行 `clean_exit` |
+  | 崩溃提示 | 首帧后 71.8–91.2 ms |
+  | 空闲 5 分钟 CPU | 0.019 %（全核） |
+  | 冷启动（M9.9 − M9.8 配对中位） | +2.9 ms |
+
+  **记录与注册表**
+  - 新增 PR-M9-15：英文界面中 CJK 回退为 Malgun Gothic，反斜杠显示成 ₩；属 M9.5 既有问题，已写入 prd.md。
+  - 本步记录在 `m9.9-notes.md`，含 215 个待提交路径。
+  - 截图在 `D:/codex/m9-work99/shots/`，人工包为 `D:/codex/m9-manual9/demo.cmd`。
+  - 真实 Run 键不变，未写文件关联或 WER 注册表键。
+  - 以下需授权才能清理：`build/m99-target`、`D:/codex/m9-work99`（含重建的 base / m98 对照构建）。
+
+  **人工检查反馈（同日）**
+  - 4B：被结束进程的日志是 0 字节。原因是 Logger 用了 BufWriter，只在关闭或 fatal 时才写入磁盘。
+  - 用户决定：在 M9.9 里修。
+  - Codex 第 4 轮：改为每写一行就立即写入文件，补了单测和强杀测试。
+  - 第 4b 轮：修正 `tests/support/m99.rs` 的实例隔离名。原来 35 个字符，超过 32 个字符的上限被忽略，测试进程会转发给已经开着的 Dev 窗口。人工包 `demo.ps1` 的同类问题也一起修了。
+  - 真实桌面验证：
+    - 旁边开着一个没有隔离名的 Dev 实例时，crash_notice 6/6 通过。
+    - EXE 大小不变，导入表不变。
+    - 强杀后日志里保留了启动行；plain → 结束 → again 弹出提示。
+    - 冷启动比第 3 轮 −2.6 ms。
+  - 人工包已更新。
+
+  **验收**：用户复测 4B 通过，原话“通过了，提交”。按路径提交 215 个本步文件，未推送。
+
+  **下一动作**：无待办。等用户点名下一步，不自动开始 M9.10。是否清理 `build/m99-target` 与 `D:/codex/m9-work99` 需用户授权。
+
+- **M9.8 外观 / 快捷键页：实现、自动验证与用户人工验收完成，已本地提交 `e826cbabbabf1d283fc479e021a96a2636dc2934`（2026-12-08，父提交 `77449c1`，52 文件；未推送）。** Codex（gpt-6.1-sol，Work）3 轮写码：外观页全部行（应用图标、11 张主题卡、HSV 自定义强调色实时且每帧最多一次重建、三个滑块实时、图标包无重启提示、文件夹颜色标签开关 + 7 个名称回车 / 失焦保存、“颜色分类”在 owner 窗口开 `labels://`、动画、字体）+ 快捷键页（懒构建、M7.1 录制 / 冲突 / 重置规则不变、逐键删除、A12–A14 200 ms 受动画开关控制、保存 / 放弃 + 离页询问、录制期间全窗口屏蔽全局快捷键、写 `KeyBindingsJson`）。第 2 轮恢复了第 1 轮误改的 `iconFontScale` 存储类型（M9.1 schema 与 HEAD 一致）；第 3 轮修截图问题（快捷键文字居中、徽章 / ×、EDIT 字体映射 `edit_faces.rs` 等）。`check.ps1`（第 2 轮后一次）exit0：1422 passed / 0 failed / 15 ignored / 0 warnings；第 3 轮后真实桌面设置集成 32/32；Run 键不变。Dev EXE 10,010,624 B，导入 27+14 与 `e32e6a1` 相同。性能：首开 ≤74.6、快捷键页构建 ≤6.0、切页 ≤13.9、滑块步 ≤2.0、强调色步 ≤2.2、主题切换 ≤28.0 ms，33 次切换 WS 无增长，退出 ≤159.4 ms 码0，冷启动配对 158.3 vs 153.0 ms。用户人工检查发现下拉框被原生 EDIT 盖住 → PR-M9-14（prd.md，用户：M9 结束后一起修）。timer 47/48、native id 312–318。记录 `m9.8-notes.md`（含 52 个待提交路径）；截图 `D:/codex/m9-work98/shots/`；人工包 `D:/codex/m9-manual8/demo.cmd`。`build/m98-target` 与 D 盘证据保留，清理需授权。用户经主区转达原话“通过了，提交”。**下一动作**：无待办；等用户点名下一步，不自动开始 M9.9；PR-M9-14 在 M9 结束后一起修。
 
 - **M9.7 常规 / 浏览 / 工具三页：实现、自动验证与用户人工验收完成，已本地提交 `77449c1fd4d9d9a8ebfa1500212a2f3b9a1f7a4e`（2026-12-07，父提交 `22c80ca`，78 文件；未推送）。** Codex（gpt-6.1-sol）3 轮写码：三页全部接线（开机启动走 Dev 专用 `ORIEL_AUTOSTART_TEST_ROOT` 私有 HKCU 测试键，托盘即时开关，文件夹选择器起始桌面，拒绝带凭据路径，索引卡片，`span.settings.toggle.{checkboxes,windowPosition,copilot}`）、四视图复选框选择模式（勾选 = `Selection.selected`，Details 表头三态）、可复用分组卡片 `controls/layout.rs`。`check.ps1`（第 2 轮后一次）exit0：90 suites / 1383 passed / 0 failed / 15 ignored / 0 warnings；第 3 轮 `settings_pages` 11/11（真实桌面），真实 Run 键始终未变。Dev EXE 9,839,104 B，导入 27+14 不变。性能：首开中位 63.1 / 最大 123.7 ms，切页 ≤8.8 ms（切回常规页 13.8–32.0 ms → PR-M9-12），控件改动 ≤3.1 ms，每窗口应用 ≤10.96 ms，带设置窗口退出 ≤97.4 ms 码 0，复选框开 / 关滚动 p99 1.62 / 1.63 ms，冷启动配对 156.6 vs 181.4 ms。无底层问题；新增 PR-M9-10~13（prd.md）。记录 `m9.7-notes.md`（含 78 个待提交路径）；截图 `D:/codex/m9-work97/shots/`；人工包 `D:/codex/m9-manual7/demo.cmd`。`build/m97-target`、`build/m96-target`、D 盘证据保留，清理需授权。用户经主区转达原话“通过了，提交”。**下一动作**：无待办；等用户点名下一步，不自动开始 M9.8。
 
@@ -49,12 +117,17 @@
 | 2026-12-07 | M9.7 用户验收与本地提交 | 用户原话“通过了，提交”（主区转达）；仅暂存 78 个本步文件（9 新增 + 65 修改 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | `77449c1` | 停在 M9.7，等用户点名后续步骤；是否清理 build/m97-target |
 | 2026-12-08 | M9.8 完成（未提交） | 外观页 + 快捷键页；Codex 3 轮；check 1422 passed/0 failed/15 ignored/0 警告；第 3 轮设置集成 32/32；EXE 10,010,624 B、导入 27+14；快捷键页构建 ≤6.0、滑块 ≤2.0、强调色 ≤2.2、主题 ≤28.0、退出 ≤159.4 ms 码0、冷启动 158.3 vs 153.0 ms；无新 PR；manual8 就绪 | 未提交 | 人工检查；明确批准后才提交；是否清理 build/m98-target |
 | 2026-12-08 | M9.8 人工检查反馈 | 用户发现设置窗口下拉框被原生 EDIT 盖住（常规页右侧启动、外观页字体）→ 记为 PR-M9-14 写入 prd.md，用户：M9 结束后一起修；无代码改动 | 未提交 | 继续人工检查；明确批准后才提交 |
-| 2026-12-08 | M9.8 用户验收与本地提交 | 用户原话“通过了，提交”（主区转达）；仅暂存 52 个本步文件（19 新增 + 29 修改 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | 本次提交（提交号提交后回填） | 停在 M9.8，等用户点名后续步骤；是否清理 build/m98-target |
+| 2026-12-08 | M9.8 用户验收与本地提交 | 用户原话“通过了，提交”（主区转达）；仅暂存 52 个本步文件（19 新增 + 29 修改 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | `e826cba` | 停在 M9.8，等用户点名后续步骤；是否清理 build/m98-target |
+| 2026-12-08 | M9.9 完成（未提交） | 高级 / 关于 / 开源许可三页 + clean_exit + 上次异常退出提示 + UI 卡顿看门狗；Codex（personal）3 轮；check 1468 passed / 0 failed / 15 ignored / 0 警告；EXE 10,130,944 B、导入 27+14；首开 ≤54.3、页构建 ≤34.7、回切 ≤14.8、Git ≤89.6（后台）、退出 ≤132.3 ms 码 0、空闲 0.019 %、冷启动比 M9.8 +2.9 ms；PR-M9-15；manual9 就绪；注册表未写 | 未提交 | 人工检查（任务管理器结束进程一项由用户做）；明确说“提交”才提交；是否清理 build/m99-target 与 D:/codex/m9-work99 |
+| 2026-12-08 | M9.9 人工反馈修正（未提交） | 4B 强杀日志为空 → Logger 每行直接 write_all（Codex 第 4 轮）；m99 测试 / demo 实例隔离名超 32 字符被忽略 → 缩短并校验（第 4b 轮）；crash_notice 6/6（旁开无隔离 Dev 实例）、oriel-core 全过；EXE 10,130,944 B、导入 27+14；冷启动 −2.6 ms；人工包已更新 | 未提交 | 用户复测 4B；明确说“提交”才提交 |
+| 2026-12-08 | M9.9 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 215 个本步文件（31 修改 + 180 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | 见 Git 历史（提交后回填） | 停在 M9.9，等用户点名后续步骤；是否清理 build/m99-target |
 
 M9.1历史收尾：target已删除、用户验收通过并完成31文件本地提交5a9b679；提交后task/handoff回填和Session82当时留在工作区，未额外提交。M9.2 target已于2026-12-06另获明确授权后删除，实际结果见本步清理记录。
 
 Trellis 实际记录：`add_session.py --commit - --no-commit` exit0，Session **83** 已追加到 `journal-2.md` 并更新 `index.md`；未自动提交，混合工作日志仍不暂存。
 
 2026-12-06 人工验收 Trellis 记录：Session **84**，`add_session.py --commit - --no-commit` exit0；仍未暂存/提交。
+
+2026-12-08 M9.9 Trellis 记录：Session **94**，`add_session.py --commit - --no-commit` exit0；未暂存 / 提交，journal / index 仍不暂存。
 
 2026-12-06 提交后记录：实际提交 `71a9d1a`，Trellis Session **85** 使用 `--commit 71a9d1a --no-commit` exit0；task/handoff提交号回填与session未另行提交。

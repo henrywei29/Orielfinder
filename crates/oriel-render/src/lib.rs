@@ -1091,6 +1091,44 @@ impl Frame<'_> {
         opacity: f32,
         source: Option<[f32; 4]>,
     ) -> bool {
+        self.bitmap_region_sampled(
+            r,
+            dimensions,
+            pixels,
+            opacity,
+            source,
+            D2D1_INTERPOLATION_MODE_LINEAR,
+        )
+    }
+    /// Full-opacity product artwork, downsampled from the largest ICO frame.
+    pub fn bitmap_high_quality(
+        &self,
+        r: [f32; 4],
+        dimensions: [u32; 3],
+        pixels: &Arc<[u8]>,
+    ) -> bool {
+        let drawn = self.bitmap_region_sampled(
+            r,
+            dimensions,
+            pixels,
+            1.,
+            None,
+            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+        );
+        if !drawn {
+            self.bitmap_missed.set(true);
+        }
+        drawn
+    }
+    fn bitmap_region_sampled(
+        &self,
+        r: [f32; 4],
+        dimensions: [u32; 3],
+        pixels: &Arc<[u8]>,
+        opacity: f32,
+        source: Option<[f32; 4]>,
+        sampling: D2D1_INTERPOLATION_MODE,
+    ) -> bool {
         let [width, height, stride] = dimensions;
         let key = Arc::as_ptr(pixels) as *const u8 as usize;
         let Ok(mut cache) = self.bitmaps.try_borrow_mut() else {
@@ -1148,7 +1186,7 @@ impl Frame<'_> {
                 &*bitmap,
                 Some(&rect(r)),
                 opacity,
-                D2D1_INTERPOLATION_MODE_LINEAR,
+                sampling,
                 source.as_ref().map(|r| r as *const _),
                 None,
             );

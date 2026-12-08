@@ -1,10 +1,12 @@
 //! Shared identity, paths, diagnostics and command-line parsing without UI dependencies.
 
 pub mod autostart;
+pub mod build_info;
 pub mod catalogue;
 pub mod cli;
 pub mod connections;
 pub mod crash_files;
+pub mod crash_session;
 pub mod favorites;
 pub mod fonts;
 pub mod iconpack;
@@ -21,7 +23,9 @@ pub mod product_icon;
 pub mod session;
 pub mod settings;
 pub mod shelf;
+pub mod stall_watch;
 pub mod tags;
+pub mod third_party;
 pub mod view_mode;
 
 // Reuse the workspace's existing JSON parser in feature crates without another dependency.

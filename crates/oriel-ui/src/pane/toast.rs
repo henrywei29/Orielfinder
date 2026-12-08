@@ -63,6 +63,9 @@ impl Anim {
 
 #[derive(Default)]
 pub struct Toast {
+    /// M9.9 local-diagnostics action; ordinary toasts remain passive.
+    pub(crate) open_folder: Option<std::path::PathBuf>,
+    pub(crate) action_pressed: bool,
     text: String,
     kind: Option<ToastKind>,
     anim: Option<Anim>,
@@ -82,6 +85,8 @@ impl Toast {
     ) {
         let from = self.visual(now).unwrap_or(HIDDEN);
         self.text = text.into();
+        self.open_folder = None;
+        self.action_pressed = false;
         self.kind = Some(kind);
         self.hiding = false;
         self.anim = Some(Anim {
@@ -131,10 +136,23 @@ impl Toast {
             .map(|t| (t.saturating_duration_since(now).as_millis() as u32).clamp(1, u32::MAX / 2))
     }
     pub fn clear(&mut self) {
+        self.open_folder = None;
+        self.action_pressed = false;
         self.kind = None;
         self.anim = None;
         self.hide_at = None;
         self.hiding = false;
+    }
+    pub(crate) fn action_hit(&self, point: [f32; 2], now: Instant) -> bool {
+        if self.open_folder.is_none() || !self.visual(now).is_some_and(|(alpha, _)| alpha > 0.) {
+            return false;
+        }
+        let Some((_, text, _)) = &self.layout else {
+            return false;
+        };
+        let r = self.rect([text.width(), text.height()]);
+        let dy = self.visual(now).map_or(0., |(_, dy)| dy);
+        point[0] >= r[0] && point[0] <= r[2] && point[1] >= r[1] + dy && point[1] <= r[3] + dy
     }
     pub fn prepare(&mut self, engine: &TextEngine) -> windows::core::Result<()> {
         let Some(kind) = self.kind else {

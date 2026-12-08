@@ -1,0 +1,246 @@
+//! Worker-owned Git/default-FM discovery and actions; owner inbox opens folders.
+use super::*;
+use advanced_page::{Git, Update};
+use oriel_shell::default_fm::SettingsAction;
+
+impl State {
+    pub(super) fn visit_advanced(&mut self) {
+        if self.advanced.git == Git::Unchecked {
+            self.advanced.git = Git::Pending;
+            let no = self.no;
+            let spawn = std::thread::Builder::new()
+                .name("oriel-settings-git".into())
+                .spawn(move || {
+                    let started = Instant::now();
+                    let mut service =
+                        oriel_fs::git::Service::new(oriel_fs::git::Control::new(), |_| {});
+                    let state = if service.discover().unwrap_or(false) {
+                        let version = service.version.unwrap_or_default();
+                        Git::Found(
+                            version
+                                .strip_prefix("git version ")
+                                .unwrap_or(&version)
+                                .to_owned(),
+                        )
+                    } else {
+                        Git::Missing
+                    };
+                    hub::settings_message(Message::Advanced {
+                        no,
+                        update: Update::Git {
+                            state,
+                            ms: started.elapsed().as_secs_f64() * 1000.,
+                        },
+                    });
+                });
+            if let Err(e) = spawn {
+                self.advanced.git = Git::Missing;
+                error(&self.diag, &format!("advanced Git discovery: {e}"));
+            }
+        }
+        if CURRENT.allows_default_associations && !self.advanced.fm_loaded && !self.advanced.fm_busy
+        {
+            self.start_default_fm(SettingsAction::Refresh);
+        }
+        self.refresh_advanced();
+    }
+    pub(super) fn refresh_advanced(&mut self) {
+        if let Some(page) = self.pages[Page::Advanced as usize].as_mut() {
+            page.controls = advanced_page::build(&self.advanced);
+            self.binding.load(&mut page.controls, &self.settings);
+            page.text.clear();
+            if self.navigation.page == Page::Advanced {
+                self.layout_scroll();
+            }
+            self.dirty = true;
+        }
+    }
+    pub(super) fn advanced_result(&mut self, update: Update) {
+        match update {
+            Update::Git { state, ms } => {
+                let mut fields = vec![("state", state.state()), ("ms", "")];
+                let elapsed = format!("{ms:.3}");
+                fields[1].1 = &elapsed;
+                if let Some(version) = state.version() {
+                    fields.push(("version", version));
+                }
+                record(&self.diag, "advanced_git", &fields);
+                self.advanced.git = state;
+            }
+            #[cfg(feature = "release")]
+            Update::DefaultFM { state, exported } => {
+                self.advanced.fm_busy = false;
+                self.advanced.fm_loaded = true;
+                match state {
+                    Ok(state) => {
+                        self.advanced.fm = Some(state);
+                        if exported {
+                            self.advanced.message = Some(TextKey::Settings_DefaultFMExported);
+                        }
+                    }
+                    Err(e) => {
+                        self.advanced.message = Some(TextKey::Settings_AdvancedActionFailed);
+                        error(&self.diag, &format!("advanced default file manager: {e}"));
+                    }
+                }
+            }
+        }
+        self.refresh_advanced();
+    }
+    pub(super) fn advanced_action(&mut self, id: &str, value: Value) -> bool {
+        let target = match id {
+            "advanced.logs.open" | "advanced.logs.copy" => {
+                Some(("logs", self.advanced.paths.logs()))
+            }
+            "advanced.dumps.open" | "advanced.dumps.copy" => {
+                Some(("dumps", self.advanced.paths.dumps()))
+            }
+            "advanced.data.open" => Some(("data", self.advanced.paths.data.clone())),
+            _ => None,
+        };
+        if let Some((target, path)) = target {
+            if id.ends_with(".copy") {
+                self.advanced.message = Some(
+                    match oriel_shell::clipboard::set_text(
+                        self.hwnd.0 as isize,
+                        &path.to_string_lossy(),
+                    ) {
+                        Ok(_) => TextKey::Settings_AdvancedPathCopied,
+                        Err(e) => {
+                            error(&self.diag, &format!("copy diagnostic path: {e}"));
+                            TextKey::Settings_AdvancedActionFailed
+                        }
+                    },
+                );
+                self.refresh_advanced();
+            } else if let Some((owner, _)) = hub::settings_owner() {
+                crash_notice::open_folder(owner, path, target);
+            }
+            return true;
+        }
+        let action = match id {
+            "advanced.defaultFM" => {
+                if value.as_bool() == Some(true) {
+                    SettingsAction::Enable
+                } else {
+                    SettingsAction::Disable
+                }
+            }
+            "advanced.defaultFM.repair" => SettingsAction::Repair,
+            "advanced.defaultFM.exportSet" => SettingsAction::ExportSet,
+            "advanced.defaultFM.exportRestore" => SettingsAction::ExportRestore,
+            _ => return false,
+        };
+        if self.advanced.fm_enabled() {
+            self.start_default_fm(action);
+        }
+        true
+    }
+    #[cfg(not(feature = "release"))]
+    fn start_default_fm(&mut self, _action: SettingsAction) {}
+    #[cfg(feature = "release")]
+    fn start_default_fm(&mut self, action: SettingsAction) {
+        if !CURRENT.allows_default_associations || self.advanced.fm_busy {
+            return;
+        }
+        self.advanced.fm_busy = true;
+        self.advanced.message = None;
+        let no = self.no;
+        let owner = self.hwnd.0 as isize;
+        // The whole native association path is compiled out of Dev, in addition
+        // to the service's identity and ClassesRoot guards.
+        let spawned = std::thread::Builder::new()
+            .name("oriel-settings-default-fm".into())
+            .spawn(move || {
+                let mut exported = false;
+                let state = (|| -> std::result::Result<_, String> {
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    let mut state = oriel_shell::default_fm::settings_action(action, &exe)
+                        .map_err(|e| e.to_string())?;
+                    if let Some(reg) = state.reg.take() {
+                        exported = save_reg(owner, action, &reg).map_err(|e| e.to_string())?;
+                    }
+                    Ok(state)
+                })();
+                hub::settings_message(Message::Advanced {
+                    no,
+                    update: Update::DefaultFM { state, exported },
+                });
+            });
+        if let Err(e) = spawned {
+            self.advanced.fm_busy = false;
+            self.advanced.message = Some(TextKey::Settings_AdvancedActionFailed);
+            error(&self.diag, &e.to_string());
+        }
+        self.refresh_advanced();
+    }
+}
+
+/// Native save dialog on its own STA worker; it never executes/imports the .reg.
+#[cfg(feature = "release")]
+fn save_reg(owner: isize, action: SettingsAction, text: &str) -> windows::core::Result<bool> {
+    use windows::{
+        core::w,
+        Win32::{
+            System::Com::*,
+            UI::Shell::{Common::COMDLG_FILTERSPEC, *},
+        },
+    };
+    // SAFETY: this newly spawned worker owns its STA and all dialog interfaces.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+    }
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: balances this worker's successful CoInitializeEx.
+            unsafe {
+                CoUninitialize();
+            }
+        }
+    }
+    let _apartment = Apartment;
+    // SAFETY: dialog lives on this STA, all strings outlive synchronous calls;
+    // the owner is used only by the modal native dialog (no App state access).
+    unsafe {
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(
+            FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT | FOS_NOCHANGEDIR,
+        )?;
+        let desktop: IShellItem = SHGetKnownFolderItem(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)?;
+        dialog.SetFolder(&desktop)?;
+        let filter = HSTRING::from(oriel_core::catalogue::current(
+            TextKey::Settings_DefaultFMRegFilter,
+        ));
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+            pszName: PCWSTR(filter.as_ptr()),
+            pszSpec: w!("*.reg"),
+        }])?;
+        dialog.SetDefaultExtension(w!("reg"))?;
+        dialog.SetFileName(if action == SettingsAction::ExportSet {
+            w!("OrielFolderSetDefault.reg")
+        } else {
+            w!("OrielFolderRestoreDefault.reg")
+        })?;
+        if let Err(e) = dialog.Show(HWND(owner as _)) {
+            if e.code() == windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
+                return Ok(false);
+            }
+            return Err(e);
+        }
+        let item = dialog.GetResult()?;
+        let native = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = native.to_string();
+        CoTaskMemFree(Some(native.0 as _));
+        let path = path?;
+        // UTF-16LE BOM is the native .reg text format, never imported automatically.
+        let bytes = std::iter::once(0xfeffu16)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        std::fs::write(path, bytes)
+            .map_err(|e| windows::core::Error::new(E_FAIL, e.to_string()))?;
+    }
+    Ok(true)
+}

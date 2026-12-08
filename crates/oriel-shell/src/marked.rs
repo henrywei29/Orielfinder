@@ -49,6 +49,61 @@ pub fn decode_full(path: &Path, max_pixels: u64) -> Result<PreviewImage> {
     })
 }
 
+/// Product-icon worker path: choose the largest ICO frame, preserving its
+/// original resolution and converting exactly once to premultiplied BGRA.
+/// General image previews keep their existing frame-zero semantics.
+pub fn decode_icon_largest(path: &Path, max_pixels: u64) -> Result<PreviewImage> {
+    let _apartment = Apartment::initialize()?;
+    // SAFETY: local COM apartment and immutable file; bounded output copied out
+    // before releasing the decoder, converter and apartment on this worker.
+    unsafe {
+        let wic: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let name = windows::core::HSTRING::from(path.as_os_str());
+        let decoder = wic.CreateDecoderFromFilename(
+            &name,
+            None,
+            windows::Win32::Foundation::GENERIC_READ,
+            WICDecodeMetadataCacheOnDemand,
+        )?;
+        let mut best = None;
+        let mut area = 0;
+        for index in 0..decoder.GetFrameCount()? {
+            let frame = decoder.GetFrame(index)?;
+            let (mut width, mut height) = (0, 0);
+            frame.GetSize(&mut width, &mut height)?;
+            let pixels = u64::from(width) * u64::from(height);
+            if pixels > area && pixels <= max_pixels && width <= 16384 && height <= 16384 {
+                area = pixels;
+                best = Some((frame, width, height));
+            }
+        }
+        let (frame, width, height) = best.ok_or_else(|| {
+            windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)
+        })?;
+        let converter = wic.CreateFormatConverter()?;
+        converter.Initialize(
+            &frame,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None::<&IWICPalette>,
+            0.,
+            WICBitmapPaletteTypeMedianCut,
+        )?;
+        let stride = width * 4;
+        let mut pixels = vec![0; stride as usize * height as usize];
+        converter.CopyPixels(std::ptr::null(), stride, &mut pixels)?;
+        Ok(PreviewImage {
+            width,
+            height,
+            stride,
+            pixels: pixels.into(),
+            original: [width, height],
+            orientation: 1,
+        })
+    }
+}
+
 /// Writes `bytes` as `{stem}_标记.pdf`, `{stem}_标记 (2).pdf`, … — each candidate is
 /// created with `CREATE_NEW`, so an existing file is never replaced. A failed write
 /// removes only the file this call created.

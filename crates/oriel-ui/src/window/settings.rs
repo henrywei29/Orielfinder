@@ -455,6 +455,8 @@ impl App {
                 "palette:",
                 "sys:",
                 "tab:",
+                "crash:",
+                "stall:",
             ]
             .iter()
             .any(|prefix| op.starts_with(prefix))

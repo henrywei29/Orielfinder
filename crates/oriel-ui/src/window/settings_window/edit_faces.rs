@@ -13,6 +13,9 @@ struct Face {
 thread_local! { static CACHE: RefCell<Vec<Face>> = const { RefCell::new(Vec::new()) }; }
 
 pub(super) fn candidates<'a>(family: &'a str, language: &str) -> Vec<&'a str> {
+    if family == "Cascadia Mono" {
+        return vec!["Cascadia Mono", "Consolas"];
+    }
     let bundled = oriel_core::fonts::FONT_CATALOG
         .iter()
         .any(|f| f.key == family && f.bundled.is_some());
@@ -81,7 +84,14 @@ pub(super) fn resolve(hwnd: HWND, family: &str, language: &'static str) -> Strin
             ReleaseDC(hwnd, dc);
         }
     }
-    let resolved = resolved.unwrap_or_else(|| "Segoe UI".into());
+    let resolved = resolved.unwrap_or_else(|| {
+        if family == "Cascadia Mono" {
+            "Consolas"
+        } else {
+            "Segoe UI"
+        }
+        .into()
+    });
     CACHE.with_borrow_mut(|cache| {
         cache.push(Face {
             family: family.into(),

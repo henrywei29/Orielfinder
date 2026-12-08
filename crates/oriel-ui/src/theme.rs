@@ -277,6 +277,21 @@ impl Palette {
             self.text_primary
         }
     }
+    /// Disabled explanations remain readable on both an opaque card and its
+    /// disabled blend over mica; muted custom palettes use their readable ink.
+    pub fn settings_reason_text(self) -> PaintColor {
+        [
+            self.text_secondary,
+            self.text_primary,
+            PaintColor::opaque(0),
+            PaintColor::opaque(0xffffff),
+        ]
+        .into_iter()
+        .find(|ink| {
+            contrast_ratio(*ink, self.card) >= 4.5 && contrast_ratio(*ink, self.bg_mica) >= 4.5
+        })
+        .unwrap_or(self.text_primary)
+    }
     pub fn light(system_accent: Option<u32>) -> Self {
         Self::normal(false, system_accent)
     }

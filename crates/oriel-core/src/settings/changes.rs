@@ -55,6 +55,28 @@ impl Settings {
 }
 
 impl SettingsStore {
+    /// One publication and one persistence request for the coupled About toggle.
+    pub fn set_onboarding_disabled(&self, disabled: bool) -> io::Result<Option<ChangeRecord>> {
+        if self
+            .changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closed
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "settings store closed",
+            ));
+        }
+        Ok(self
+            .edit_globals(|settings| {
+                settings.set_bool("OnboardingDisabled", disabled);
+                if disabled {
+                    settings.set_bool("OnboardingCompleted", true);
+                }
+            })
+            .1)
+    }
     pub fn remove(&self, key: &str) -> io::Result<Option<ChangeRecord>> {
         let spec = schema::find(key)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown global setting"))?;

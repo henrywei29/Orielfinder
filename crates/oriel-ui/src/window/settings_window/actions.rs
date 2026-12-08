@@ -148,6 +148,12 @@ impl State {
         let id = c.id.clone();
         let value = c.value();
         let key = c.binding;
+        if page == Page::About && self.about_action(&id, value.clone()) {
+            return true;
+        }
+        if page == Page::Advanced && self.advanced_action(&id, value.clone()) {
+            return true;
+        }
         if page == Page::Appearance {
             if tag_names::color(&id).is_some() {
                 self.save_tag_name(i);

@@ -1000,3 +1000,65 @@ Settings_AccentRestoreTitle	Restore theme accent
 Settings_AccentRestoreNote	Turn off the custom accent and keep the selected colour.
 Settings_TagsCategoriesTitle	Colour categories
 Settings_TagsCategoriesNote	Open all colour categories in a new tab.
+Crash_PreviousUncleanLogs	The previous session ended unexpectedly — Open logs folder
+Crash_PreviousUncleanDumps	The previous session ended unexpectedly — Open crash dumps folder
+Settings_DefaultTerminal	Default terminal
+Settings_TerminalWT	Windows Terminal
+Settings_TerminalPowerShell	Windows PowerShell
+Settings_TerminalCmd	Command Prompt
+Settings_NextTerminal	Applies the next time you open a terminal.
+Settings_GitIntegration	Git status integration
+Settings_GitChecking	Checking for Git…
+Settings_GitNotInstalled	Git was not found.
+Settings_GitDetected	Git {0} detected
+Settings_HexPreview	Hex preview
+Settings_FileHash	File hash
+Settings_NextPreview	Applies the next time you open a preview.
+Settings_IsolatedThumbs	Isolated thumbnails (recommended)
+Settings_IsolatedThumbsHybrid	Thumbnail isolation is managed automatically.
+Settings_AdvancedLogs	Logs
+Settings_AdvancedDumps	Crash dumps
+Settings_OpenLogs	Open logs folder
+Settings_OpenDumps	Open crash dumps folder
+Settings_AdvancedCopyPath	Copy path
+Settings_DefaultFM	Default file manager
+Settings_DefaultFMDevDisabled	Dev cannot change default file associations.
+Settings_DefaultFMChecking	Checking default file manager…
+Settings_DefaultFMOn	OrielFolder is the default file manager.
+Settings_DefaultFMOff	OrielFolder is not the default file manager.
+Settings_DefaultFMRepair	Repair
+Settings_DefaultFMRepairNote	Repair leftover empty folder-open associations.
+Settings_DefaultFMRegPanel	Registry file export
+Settings_DefaultFMRegNote	Export a .reg file to set or restore folder associations manually.
+Settings_DefaultFMExportSet	Export set-default .reg…
+Settings_DefaultFMExportRestoreReg	Export restore .reg…
+Settings_AdvancedData	Application data
+Settings_OpenData	Open data folder
+Settings_AdvancedDataNote	Open settings and cache files in a new tab.
+Settings_AdvancedPathCopied	Path copied.
+Settings_AdvancedActionFailed	The action could not be completed. See the logs for details.
+Settings_DefaultFMExported	Registry file exported.
+Settings_DefaultFMRegFilter	Registry file (*.reg)
+Settings_AboutVersion	Version {0}
+Settings_VersionCopied	Version information copied.
+Settings_OnboardingDisabled	Don't show onboarding again
+Settings_OnboardingDisabledNote	Also marks the introduction as completed.
+Settings_OnboardingReplay	View introduction again
+Settings_ComingLater	Available in a future version.
+Settings_LicensesLoading	Loading licences…
+Settings_LicensesFailed	Unable to load licence files. Open the licences folder to check the installation.
+Settings_LicensesCrates	Rust crates ({0})
+Settings_LicensesNative	Native components
+Settings_LicensesFonts	Fonts
+Settings_LicensesIcons	Icon packs
+Settings_LicensesData	Data
+Settings_LicenseTextLoading	Loading licence text…
+Settings_LicenseTextFailed	Unable to read this licence text.
+Settings_UnknownBuild	unknown build
+Settings_VersionInformation	Version information
+Settings_VersionInformationNote	Include this information when reporting a problem.
+Settings_LicensesTitle	Licences
+Settings_LicensesNote	Third-party licence texts distributed with this application.
+Settings_AboutDataNote	The folder containing settings, logs and caches.
+Settings_OpenFolder	Open folder
+Settings_OnboardingTitle	Introduction

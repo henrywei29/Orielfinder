@@ -273,6 +273,7 @@ impl ControlText {
             }
         }
         let description_y = label[1] + self.name.bounds()[3] + 4. - self.description.bounds()[1];
+        let reason = !c.enabled && !c.description.is_empty();
         if row.description {
             f.text_layout(
                 &self.description,
@@ -286,8 +287,12 @@ impl ControlText {
                         self.description.bounds(),
                     )
                 },
-                p.text_secondary.rgb,
-                opacity,
+                if reason {
+                    p.settings_reason_text().rgb
+                } else {
+                    p.text_secondary.rgb
+                },
+                if reason { 1. } else { opacity },
             );
         }
         let control = [right - 66., cy - 11., right - 24., cy + 11.];

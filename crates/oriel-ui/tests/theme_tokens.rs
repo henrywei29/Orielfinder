@@ -5,6 +5,46 @@ use std::path::Path;
 type CustomSpec = (&'static str, [u32; 9], u32, [u32; 6], [u8; 2]);
 
 #[test]
+fn disabled_row_reasons_have_readable_contrast_on_cards_in_all_themes_and_hc() {
+    for name in [
+        "system",
+        "light",
+        "dark",
+        "solarized-light",
+        "nord",
+        "onedark",
+        "dracula",
+        "tokyonight",
+        "catppuccin",
+        "gruvbox",
+        "monokai",
+    ] {
+        for dark in [false, true] {
+            let p = theme::resolve(name, dark, None, None);
+            let disabled_card = C::opaque(C::rgba(p.card.rgb, 76).blend_over(p.bg_mica.rgb));
+            for bg in [p.card, p.bg_mica, disabled_card] {
+                assert!(
+                    contrast(p.settings_reason_text(), bg) >= 4.5,
+                    "{name}: {}",
+                    contrast(p.settings_reason_text(), bg)
+                );
+            }
+        }
+    }
+    for sys in [
+        SysColors::DARK_HIGH_CONTRAST,
+        SysColors {
+            window: 0xffffff,
+            window_text: 0x000000,
+            ..SysColors::DARK_HIGH_CONTRAST
+        },
+    ] {
+        let p = Palette::high_contrast(sys);
+        assert!(contrast(p.settings_reason_text(), p.card) >= 4.5);
+    }
+}
+
+#[test]
 fn shortcut_badges_and_recording_warnings_are_readable_in_all_themes_and_accents() {
     for name in [
         "system",
