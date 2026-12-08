@@ -9,12 +9,15 @@ pub(super) struct Editor {
     text: String,
 }
 
-/// M9.6 uses 309 in the gallery. M9.7 reserves 310/311 for the startup paths.
+/// M9.6 uses 309 in the gallery. M9.7: 310/311 startup paths. M9.8: 312..318
+/// for Red/Orange/Yellow/Green/Blue/Purple/Gray names (Unicode scalar limit on commit).
 pub(super) fn control_id(_page: Page, index: usize, id: &str) -> usize {
     match id {
         "general.tab1Path" => 310,
         "general.tab2Path" => 311,
-        _ => 300 + index,
+        _ => tag_names::color(id)
+            .and_then(|color| oriel_core::tags::COLORS.iter().position(|c| *c == color))
+            .map_or(300 + index, |i| 312 + i),
     }
 }
 
@@ -32,7 +35,7 @@ pub(super) fn sync() {
     if !needed {
         return;
     }
-    let Some((parent, dpi, level, family, page, focus, mut editors, specs)) = with(|s| {
+    let Some((parent, dpi, level, family, lang, page, focus, mut editors, specs)) = with(|s| {
         let specs = s
             .page()
             .controls
@@ -42,6 +45,9 @@ pub(super) fn sync() {
                 let Kind::TextBox(text) = &c.kind else {
                     return None;
                 };
+                if !c.visible {
+                    return None;
+                }
                 let r = s.combo_anchor(i);
                 Some((
                     i,
@@ -50,6 +56,7 @@ pub(super) fn sync() {
                     c.enabled,
                     r[1] >= CAPTION_HEIGHT.get() + 76. && r[3] <= s.height,
                     control_id(s.navigation.page, i, &c.id),
+                    text.placeholder.clone(),
                 ))
             })
             .collect::<Vec<_>>();
@@ -61,6 +68,7 @@ pub(super) fn sync() {
                 .string_value("FontFamily")
                 .unwrap_or("Segoe UI Variable")
                 .to_owned(),
+            language::strings().lang().code(),
             s.navigation.page,
             s.focus,
             std::mem::take(&mut s.editors),
@@ -70,6 +78,11 @@ pub(super) fn sync() {
         return;
     };
     let scale = dpi as f32 / 96.;
+    let family = if specs.is_empty() {
+        family
+    } else {
+        edit_faces::resolve(parent, &family, lang)
+    };
     let pixels = |r: [f32; 4]| {
         Rect::new(
             (r[0] * scale).round() as i32,
@@ -78,7 +91,7 @@ pub(super) fn sync() {
             (r[3] * scale).round() as i32,
         )
     };
-    for (index, outer, text, enabled, visible, native_id) in &specs {
+    for (index, outer, text, enabled, visible, native_id, placeholder) in &specs {
         if *index >= 50 {
             continue;
         }
@@ -126,6 +139,13 @@ pub(super) fn sync() {
             // SAFETY: owned child, no settings state borrow across reentrant native calls.
             unsafe {
                 let _ = EnableWindow(hwnd, *enabled);
+                let cue: Vec<_> = placeholder.encode_utf16().chain(Some(0)).collect();
+                SendMessageW(
+                    hwnd,
+                    windows::Win32::UI::Controls::EM_SETCUEBANNER,
+                    WPARAM(0),
+                    LPARAM(cue.as_ptr() as isize),
+                );
                 let _ = ShowWindow(hwnd, if *visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
                 if editor.text != *text && read_text(hwnd) != *text {
                     let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
@@ -139,7 +159,16 @@ pub(super) fn sync() {
         }
     }
     editors.retain(|editor| {
-        let keep = editor.page == page && specs.iter().any(|s| s.0 == editor.index);
+        let current = editor.page == page && specs.iter().any(|s| s.0 == editor.index);
+        // Keep this page's seven EDITs warm across page switches/collapse. No
+        // rebuilding fonts or native windows on each visit to Appearance.
+        let keep = current || editor.page == Page::Appearance;
+        if keep && !current {
+            // SAFETY: hidden cached EDIT remains owned by this settings thread.
+            unsafe {
+                let _ = ShowWindow(editor.host.hwnd, SW_HIDE);
+            }
+        }
         if !keep {
             // SAFETY: destroy only this tool's obsolete child.
             unsafe {
@@ -149,11 +178,13 @@ pub(super) fn sync() {
         keep
     });
     let edit_focused = editors.iter().any(|e| {
-        Some(e.index)
-            == match focus {
-                Focus::Control(i) => Some(i),
-                _ => None,
-            }
+        e.page == page
+            && specs.iter().any(|s| s.0 == e.index && s.4 && s.3)
+            && Some(e.index)
+                == match focus {
+                    Focus::Control(i) => Some(i),
+                    _ => None,
+                }
     });
     if !edit_focused {
         // SAFETY: return focus to our tool, never to another thread's window.
@@ -165,7 +196,6 @@ pub(super) fn sync() {
     }
     with(|s| s.editors = editors);
 }
-#[cfg(not(feature = "release"))]
 pub(super) fn read_drafts() {
     let editors = with(|s| {
         s.editors
@@ -189,8 +219,97 @@ pub(super) fn read_drafts() {
     }
 }
 #[cfg(not(feature = "release"))]
+pub(super) fn tag_hook(op: &str) -> bool {
+    let request = op
+        .strip_prefix("tag-name:")
+        .map(|s| (s, true))
+        .or_else(|| op.strip_prefix("tag-name-draft:").map(|s| (s, false)));
+    if let Some((request, commit_now)) = request {
+        let Some((color, text)) = request.split_once('=') else {
+            return true;
+        };
+        let Some(color) = oriel_core::tags::parse_color(color) else {
+            return true;
+        };
+        let index = with(|s| {
+            if s.navigation.page != Page::Appearance || !s.settings.folder_tags_enabled() {
+                return None;
+            }
+            let index = s
+                .page()
+                .controls
+                .iter()
+                .position(|c| tag_names::color(&c.id) == Some(color) && c.visible)?;
+            s.focus = Focus::Control(index);
+            s.reveal_control(index);
+            s.edit_sync = true;
+            Some(index)
+        })
+        .flatten();
+        sync();
+        if let Some((hwnd, index)) = index.and_then(|index| {
+            with(|s| {
+                s.editors
+                    .iter()
+                    .find(|e| e.page == Page::Appearance && e.index == index)
+                    .map(|e| (e.host.hwnd, index))
+            })
+            .flatten()
+        }) {
+            // SAFETY: this settings thread owns the EDIT. Copy text then use the
+            // same commit read/message path as Enter/blur, outside any TLS borrow.
+            unsafe {
+                let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
+            }
+            if commit_now {
+                commit(hwnd, Page::Appearance, index);
+            }
+        }
+        return true;
+    }
+    if let Some((color, key)) = op
+        .strip_prefix("tag-name-key:")
+        .and_then(|s| s.split_once(':'))
+    {
+        let editor = with(|s| {
+            s.editors
+                .iter()
+                .find(|e| {
+                    e.page == Page::Appearance
+                        && s.pages[e.page as usize]
+                            .as_ref()
+                            .and_then(|p| p.controls.get(e.index))
+                            .and_then(|c| tag_names::color(&c.id))
+                            .is_some_and(|c| c.as_str().eq_ignore_ascii_case(color))
+                })
+                .map(|e| e.host.hwnd)
+        })
+        .flatten();
+        if let (Some(hwnd), Some(key)) = (
+            editor,
+            match key {
+                "Enter" => Some(13),
+                "Escape" | "Esc" => Some(27),
+                _ => None,
+            },
+        ) {
+            // SAFETY: posted element key to this tool's native EDIT, no physical input.
+            let _ = platform::post_with(hwnd, WM_KEYDOWN, key);
+        }
+        return true;
+    }
+    false
+}
+#[cfg(not(feature = "release"))]
 pub(super) fn editor_hosted(editors: &[Editor], page: Page, index: usize) -> bool {
     editors.iter().any(|e| e.page == page && e.index == index)
+}
+#[cfg(not(feature = "release"))]
+pub(super) fn editor_face(editors: &[Editor], page: Page, index: usize) -> &str {
+    editors
+        .iter()
+        .find(|e| e.page == page && e.index == index)
+        .map_or("", |e| e.host.font_family())
 }
 pub(super) fn focused(editors: &[Editor], page: Page, index: usize) -> bool {
     // SAFETY: query-only focus on this tool's UI thread.

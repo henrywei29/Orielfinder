@@ -130,15 +130,10 @@ impl ShortcutIndex {
         if chord.modifier_only() {
             return None;
         }
-        self.0.get(&chord).copied().or_else(|| {
-            let vk = match scan_code {
-                41 => 192,
-                40 => 222,
-                51 => 188,
-                _ => return None,
-            };
-            self.0.get(&KeyChord { vk, ..chord }).copied()
-        })
+        self.0
+            .get(&chord)
+            .copied()
+            .or_else(|| self.0.get(&chord.ime_fallback(scan_code)?).copied())
     }
 }
 

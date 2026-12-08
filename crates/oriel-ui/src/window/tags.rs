@@ -143,6 +143,13 @@ pub(crate) fn display_name(strings: &Strings, c: FolderTagColor) -> String {
         .and_then(|s| s.get_name(c))
         .unwrap_or_else(|| strings.tag_name(c).to_owned())
 }
+pub(crate) fn category_name(strings: &Strings, c: FolderTagColor) -> String {
+    if c == FolderTagColor::None {
+        strings.color_labels().into()
+    } else {
+        display_name(strings, c)
+    }
+}
 fn submit(job: impl FnOnce(&FolderTagStore) + Send + 'static) -> bool {
     active()
         .as_ref()
@@ -216,10 +223,30 @@ pub(crate) fn set_tags(hwnd: HWND, paths: Vec<PathBuf>, color: FolderTagColor) {
 /// Updates a custom label asynchronously (also used by the M9 name editor).
 pub fn set_name(hwnd: HWND, c: FolderTagColor, name: String) {
     let h = recipient(hwnd);
-    submit(move |s| {
+    let submitted = submit(move |s| {
         let start = Instant::now();
-        written(start, s.set_name(c, &name).err(), Some(h));
+        let error = s.set_name(c, &name).err();
+        if error.is_none() {
+            hub::hub_event(
+                "tag_name_saved",
+                &[
+                    ("color", c.as_str()),
+                    ("len", &name.chars().count().to_string()),
+                    (
+                        "ms",
+                        &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+                    ),
+                ],
+            );
+        }
+        hub::settings_message(super::settings_window::Message::TagNameSaved {
+            failed: error.is_some(),
+        });
+        written(start, error, Some(h));
     });
+    if !submitted {
+        hub::settings_message(super::settings_window::Message::TagNameSaved { failed: true });
+    }
 }
 pub(crate) fn files_changed() {
     hub::tags_changed();
@@ -310,7 +337,17 @@ fn category_rows(s: &FolderTagStore, c: FolderTagColor, seq: u64) -> Arc<SearchR
     let mut entries = Vec::new();
     let mut locations = Vec::new();
     let mut paths = Vec::new();
-    for path in s.get_tagged_paths(c) {
+    let tagged = if c == FolderTagColor::None {
+        let mut paths: Vec<_> = oriel_core::tags::COLORS
+            .into_iter()
+            .flat_map(|c| s.get_tagged_paths(c))
+            .collect();
+        paths.sort_unstable_by_key(|p| p.to_string_lossy().to_lowercase());
+        paths
+    } else {
+        s.get_tagged_paths(c)
+    };
+    for path in tagged {
         let Ok(m) = path.metadata() else { continue };
         let name = path
             .file_name()

@@ -148,6 +148,25 @@ impl State {
         let id = c.id.clone();
         let value = c.value();
         let key = c.binding;
+        if page == Page::Appearance {
+            if tag_names::color(&id).is_some() {
+                self.save_tag_name(i);
+                return true;
+            }
+            if id == "appearance.tags.view" {
+                if let Some((owner, _)) = hub::settings_owner() {
+                    hub::deliver(owner, hub::Forward::Folder("labels://".into()));
+                }
+                return true;
+            }
+            if id == "appearance.accent.reset" {
+                let _ = self.store.set("UseCustomAccent", false.into());
+                return true;
+            }
+            if id == "appearance.customAccent" && value.as_bool() == Some(true) {
+                self.seed_accent();
+            }
+        }
         if id == "general.autostart" {
             self.start_autostart(value.as_bool());
             return true;

@@ -46,6 +46,16 @@ const KEY_NAMES: &[(u16, &str)] = &[
 ];
 
 impl KeyChord {
+    /// M7.1 OEM scan-code fallback shared by dispatch and the settings recorder.
+    pub(crate) fn ime_fallback(self, scan_code: u8) -> Option<Self> {
+        let vk = match scan_code {
+            41 => 192,
+            40 => 222,
+            51 => 188,
+            _ => return None,
+        };
+        Some(Self { vk, ..self })
+    }
     pub fn bare(self, vk: u16) -> bool {
         self.vk == vk && !self.ctrl && !self.shift && !self.alt
     }

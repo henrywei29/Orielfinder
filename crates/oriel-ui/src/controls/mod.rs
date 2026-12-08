@@ -1,8 +1,10 @@
 //! Reusable settings/dialog controls. Pure state, geometry and token-based painting;
 //! native EDITs, clocks, capture, cursors and timers belong to `window`.
+pub mod color;
 mod layout;
 mod paint;
 use crate::theme::PaintColor;
+use color::{format_hex, parse_hex, Hsv};
 pub use layout::{Card, CardRow, PageLayout};
 use oriel_core::{
     catalogue::Key as TextKey,
@@ -10,8 +12,8 @@ use oriel_core::{
     settings::{schema, Settings},
 };
 pub use paint::{
-    button_paint, card_label_rect, edit_box_rect, edit_content_rect, ButtonPaint, ControlText,
-    RowStyle, Visual,
+    button_paint, card_label_rect, control_box_rect, edit_box_rect, edit_content_rect, ButtonPaint,
+    ControlText, RowStyle, Visual,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,6 +259,8 @@ pub enum Kind {
     Combo(Combo),
     Slider(Slider),
     Radio(Radio),
+    ColorBox(Hsv),
+    Hue(Hsv),
     Button(ButtonStyle),
     TextBox(TextBox),
     Info {
@@ -277,6 +281,8 @@ pub struct Control {
     pub description: String,
     pub tooltip: String,
     pub enabled: bool,
+    pub visible: bool,
+    pub badge: String,
     pub binding: Option<&'static str>,
     pub kind: Kind,
 }
@@ -289,12 +295,16 @@ impl Control {
             description: String::new(),
             tooltip: String::new(),
             enabled: true,
+            visible: true,
+            badge: String::new(),
             binding: None,
             kind,
         }
     }
     pub fn height(&self, width: f32, level: f32, density: f32) -> f32 {
         match &self.kind {
+            Kind::ColorBox(_) => 238.,
+            Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT => 144. + level * 3.,
             Kind::Radio(radio) => {
                 86. + radio.items.len().div_ceil(Radio::columns(width)) as f32 * 94.
             }
@@ -337,12 +347,15 @@ impl Control {
             description: description.into(),
             tooltip: String::new(),
             enabled: true,
+            visible: true,
+            badge: String::new(),
             binding: Some(schema::find(key).expect("registered control setting").key),
             kind: Kind::Toggle(value),
         }
     }
     pub fn focusable(&self) -> bool {
-        self.enabled
+        self.visible
+            && self.enabled
             && !matches!(
                 self.kind,
                 Kind::Text
@@ -369,7 +382,10 @@ impl Control {
                 Value::String(c.items.get(c.selected).cloned().unwrap_or_default())
             }),
             Kind::Slider(s) => Value::from(s.value),
-            Kind::Radio(r) => Value::String(r.items.get(r.selected).cloned().unwrap_or_default()),
+            Kind::Radio(r) => {
+                Value::String(r.values().get(r.selected).cloned().unwrap_or_default())
+            }
+            Kind::ColorBox(hsv) | Kind::Hue(hsv) => format_hex(hsv.rgb()).into(),
             Kind::TextBox(t) => Value::String(t.committed.clone()),
             _ => Value::String(String::new()),
         }
@@ -380,6 +396,7 @@ impl Control {
             Kind::Combo(_) => Role::ComboBox,
             Kind::Slider(_) => Role::Slider,
             Kind::Radio(_) => Role::RadioButton,
+            Kind::ColorBox(_) | Kind::Hue(_) => Role::Slider,
             Kind::Button(_) => Role::Button,
             Kind::TextBox(_) => Role::Edit,
             Kind::Hyperlink => Role::Hyperlink,
@@ -389,6 +406,8 @@ impl Control {
         let value = match &self.kind {
             Kind::TextBox(t) => t.text.clone(),
             Kind::Combo(c) => c.items.get(c.selected).cloned().unwrap_or_default(),
+            Kind::ColorBox(h) => format!("S {:.0}%, V {:.0}%", h.s * 100., h.v * 100.),
+            Kind::Hue(h) => format!("{:.0}°", h.h),
             _ => match self.value() {
                 Value::String(s) => s,
                 v => v.to_string(),
@@ -463,11 +482,19 @@ impl Control {
                 }
             }
             (Kind::Radio(r), Value::String(s)) => {
-                if let Some(i) = r.items.iter().position(|v| v == s) {
+                if let Some(i) = r.values().iter().position(|v| v == s) {
                     r.selected = i;
                 }
             }
-            (Kind::TextBox(t), Value::String(s)) => *t = TextBox::new(s),
+            (Kind::ColorBox(h) | Kind::Hue(h), Value::String(s)) => {
+                if let Some(rgb) = parse_hex(s) {
+                    h.sync_rgb(rgb);
+                }
+            }
+            (Kind::TextBox(t), Value::String(s)) => {
+                t.text.clone_from(s);
+                t.committed.clone_from(s);
+            }
             _ => {}
         }
         before != self.value()
@@ -532,6 +559,12 @@ impl Binding {
                 if c.binding == Some("Language") && value.as_str() == Some("zh") {
                     value = "zh-Hans".into();
                 }
+                if c.binding == Some("density") {
+                    value =
+                        f64::from(oriel_core::view_mode::density_spacing(value.as_str())).into();
+                } else if c.binding == Some("iconFontScale") && matches!(c.kind, Kind::Slider(_)) {
+                    value = (value.as_f64().unwrap_or(0.) + 13.).into();
+                }
                 c.set_value(&value);
             }
         }
@@ -541,8 +574,39 @@ impl Binding {
         if self.loading || !c.enabled {
             return None;
         }
-        Some((c.binding?, c.value()))
+        let key = c.binding?;
+        let value = match key {
+            "density" => number_string(c.value().as_f64()?).into(),
+            "iconFontScale" if matches!(c.kind, Kind::Slider(_)) => {
+                Value::from(c.value().as_f64()? - 13.)
+            }
+            "listColumnWidth" => Value::from(c.value().as_f64()?.round() as i64),
+            _ => c.value(),
+        };
+        Some((key, value))
     }
+}
+pub fn number_string(n: f64) -> String {
+    format!("{n:.2}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+pub fn density_label(n: f64) -> String {
+    format!("{n:.1} px")
+}
+pub fn slider_label(slider: &Slider) -> String {
+    if slider.step.fract() == 0. {
+        format!("{:.0}", slider.value)
+    } else {
+        number_string(slider.value)
+    }
+}
+#[derive(Clone)]
+pub struct ControlImage {
+    pub size: [u32; 2],
+    pub stride: u32,
+    pub pixels: std::sync::Arc<[u8]>,
 }
 
 pub struct Combo {
@@ -553,6 +617,8 @@ pub struct Combo {
     pub highlight: usize,
     pub open: bool,
     pub scroll: Scroll,
+    pub previews: Vec<Option<ControlImage>>,
+    pub row_height: f32,
     prefix: String,
     last_type: Option<u64>,
 }
@@ -572,6 +638,8 @@ impl Combo {
             highlight: selected,
             open: false,
             scroll,
+            previews: Vec::new(),
+            row_height: Self::ROW_HEIGHT,
             prefix: String::new(),
             last_type: None,
         }
@@ -591,7 +659,7 @@ impl Combo {
             {
                 self.open = true;
                 self.highlight = self.selected;
-                self.scroll.offset = (self.selected as f32 * Self::ROW_HEIGHT).min(self.scroll.max);
+                self.scroll.offset = (self.selected as f32 * self.row_height).min(self.scroll.max);
                 self.scroll.target = self.scroll.offset;
                 self.prefix.clear();
                 self.last_type = None;
@@ -642,27 +710,27 @@ impl Combo {
         let viewport = self.popup_height(client_height);
         let changed = self.scroll.viewport != viewport;
         self.scroll
-            .layout(self.items.len() as f32 * Self::ROW_HEIGHT, viewport);
+            .layout(self.items.len() as f32 * self.row_height, viewport);
         if changed && self.open {
             self.reveal_highlight();
         }
     }
     fn popup_height(&self, client_height: f32) -> f32 {
-        (self.items.len().min(8) as f32 * Self::ROW_HEIGHT).min(client_height.max(0.))
+        (self.items.len().min(8) as f32 * self.row_height).min(client_height.max(0.))
     }
     fn visible_rows(&self) -> usize {
-        (self.scroll.viewport / Self::ROW_HEIGHT).floor().max(1.) as usize
+        (self.scroll.viewport / self.row_height).floor().max(1.) as usize
     }
     fn reveal_highlight(&mut self) {
-        let top = self.highlight as f32 * Self::ROW_HEIGHT;
-        self.scroll.reveal(top, top + Self::ROW_HEIGHT);
+        let top = self.highlight as f32 * self.row_height;
+        self.scroll.reveal(top, top + self.row_height);
     }
     /// `y` is relative to the popup top, before applying its pixel scroll offset.
     pub fn hit_row(&self, y: f32) -> Option<usize> {
         if !y.is_finite() || y < 0. || y >= self.scroll.viewport {
             return None;
         }
-        let index = ((y + self.scroll.offset) / Self::ROW_HEIGHT) as usize;
+        let index = ((y + self.scroll.offset) / self.row_height) as usize;
         (index < self.items.len()).then_some(index)
     }
     pub fn hover(&mut self, y: f32) -> bool {
@@ -688,7 +756,7 @@ impl Combo {
         ]
     }
     pub fn first_visible(&self) -> usize {
-        (self.scroll.offset / Self::ROW_HEIGHT) as usize
+        (self.scroll.offset / self.row_height) as usize
     }
 }
 pub struct Slider {
@@ -741,8 +809,12 @@ impl Slider {
 }
 pub struct Radio {
     pub items: Vec<String>,
+    pub values: Vec<String>,
     pub selected: usize,
     pub previews: Vec<PaintColor>,
+    pub theme_previews: std::sync::Arc<[crate::theme::ThemePreview]>,
+    geometry: std::sync::Arc<[[f32; 4]]>,
+    geometry_width: f32,
 }
 impl Radio {
     pub fn columns(width: f32) -> usize {
@@ -758,8 +830,50 @@ impl Radio {
         let selected = selected.min(items.len().saturating_sub(1));
         Self {
             items,
+            values: Vec::new(),
             selected,
             previews: Vec::new(),
+            theme_previews: Default::default(),
+            geometry: Default::default(),
+            geometry_width: 0.,
+        }
+    }
+    pub fn values(&self) -> &[String] {
+        if self.values.is_empty() {
+            &self.items
+        } else {
+            &self.values
+        }
+    }
+    pub fn layout(&mut self, width: f32) {
+        if self.geometry_width != width || self.geometry.len() != self.items.len() {
+            self.geometry = (0..self.items.len())
+                .map(|i| Self::card_rect(i, [0., 0., width, 0.]))
+                .collect::<Vec<_>>()
+                .into();
+            self.geometry_width = width;
+        }
+    }
+    pub fn inherit_geometry(&mut self, old: &Self) {
+        if old.items.len() == self.items.len() {
+            self.geometry = old.geometry.clone();
+            self.geometry_width = old.geometry_width;
+        }
+    }
+    pub fn rect(&self, index: usize, bounds: [f32; 4]) -> [f32; 4] {
+        if let Some(r) = self
+            .geometry
+            .get(index)
+            .filter(|_| self.geometry_width == bounds[2] - bounds[0])
+        {
+            [
+                bounds[0] + r[0],
+                bounds[1] + r[1],
+                bounds[0] + r[2],
+                bounds[1] + r[3],
+            ]
+        } else {
+            Self::card_rect(index, bounds)
         }
     }
     pub fn key(&mut self, key: Key) -> bool {
@@ -778,12 +892,14 @@ impl Radio {
 pub struct TextBox {
     pub text: String,
     pub committed: String,
+    pub placeholder: String,
 }
 impl TextBox {
     pub fn new(text: &str) -> Self {
         Self {
             text: text.into(),
             committed: text.into(),
+            placeholder: String::new(),
         }
     }
     pub fn commit(&mut self) -> bool {

@@ -75,7 +75,7 @@ impl Pane<'_> {
                 .then(|| self.s.model.strings.search_title(&self.s.search.root))
                 .or_else(|| {
                     self.category()
-                        .map(|c| crate::window::tags::display_name(self.s.model.strings, c))
+                        .map(|c| crate::window::tags::category_name(self.s.model.strings, c))
                 });
             if let Err(err) = self.s.address.prepare_search_title(text, title) {
                 error(ctx.diag, &format!("search title: {err}"));

@@ -273,6 +273,8 @@ fn normalizers_preserve_v2_types_and_support_legacy_values() {
         assert_eq!(normalize(key, json!(raw)), json!(expected));
     }
     assert_eq!(normalize("IconFontScale", json!("9")), json!(5.0));
+    assert_eq!(normalize("iconFontScale", json!(2.5)), json!(2.5));
+    assert_eq!(normalize("iconFontScale", json!("2.375")), json!(2.375));
     assert_eq!(normalize("ProductIcon", json!("invalid")), json!("blue"));
     assert_eq!(normalize("FavoritesOrderJson", json!("[3]")), json!("[]"));
     assert_eq!(

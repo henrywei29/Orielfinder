@@ -9,6 +9,7 @@ pub struct ControlText {
     pub description: TextLayout,
     pub value: TextLayout,
     pub items: Vec<TextLayout>,
+    pub badge: Option<TextLayout>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Visual {
@@ -55,7 +56,9 @@ pub fn button_paint(p: Palette, style: ButtonStyle, enabled: bool, v: Visual) ->
             PaintColor::opaque(overlay.blend_over(p.bg_layer2.rgb))
         }
         ButtonStyle::Accent => {
-            if pressed {
+            if !enabled {
+                t.accent_button_disabled
+            } else if pressed {
                 t.accent_button_pressed
             } else if hover {
                 t.accent_button_hover
@@ -97,6 +100,16 @@ pub fn edit_content_rect(outer: [f32; 4], line_height: f32) -> [f32; 4] {
     let y = (outer[1] + outer[3] - height) * 0.5;
     [outer[0] + 8., y, outer[2] - 8., y + height]
 }
+pub fn control_box_rect(control: &Control, card: [f32; 4]) -> [f32; 4] {
+    let mut r = edit_box_rect(card);
+    if matches!(&control.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT) {
+        let cy = card[1] + 38.;
+        r[0] = (card[2] - 346.).max(card[0] + 16.);
+        r[1] = cy - 26.;
+        r[3] = cy + 26.;
+    }
+    r
+}
 impl ControlText {
     pub fn new(
         engine: &TextEngine,
@@ -127,7 +140,25 @@ impl ControlText {
         } else {
             110.
         };
+        let image_combo =
+            matches!(&control.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT);
+        let value_width = if image_combo { 256. } else { 220. };
+        let item_width = if matches!(control.kind, Kind::Radio(_)) {
+            116.
+        } else {
+            value_width
+        };
         Ok(Self {
+            badge: if control.badge.is_empty() {
+                None
+            } else {
+                Some(layout(
+                    &control.badge,
+                    12. + level,
+                    280.,
+                    TextStyle::Secondary,
+                )?)
+            },
             width,
             name: layout(
                 control.row_label.as_deref().unwrap_or(&control.name),
@@ -135,20 +166,39 @@ impl ControlText {
                 (width - reserved).max(1.),
                 TextStyle::Strong,
             )?,
-            description: layout(
-                &control.description,
-                12. + level,
-                (width - reserved).max(1.),
-                TextStyle::Secondary,
-            )?,
+            description: if image_combo {
+                engine.layout_wrapped(
+                    &control.description.encode_utf16().collect::<Vec<_>>(),
+                    (width - 32.).max(1.),
+                    (12. + level) * 1.2 * 3.,
+                    12. + level,
+                    3,
+                    false,
+                )?
+            } else {
+                layout(
+                    &control.description,
+                    12. + level,
+                    (width - reserved).max(1.),
+                    TextStyle::Secondary,
+                )?
+            },
             value: if matches!(control.kind, Kind::Button(_)) {
                 layout(&control.name, 14. + level, 234., TextStyle::Strong)?
             } else {
-                layout(&control.data().value, 14. + level, 220., TextStyle::Name)?
+                let label = match &control.kind {
+                    Kind::Slider(s) if control.id == "appearance.density" => density_label(s.value),
+                    Kind::Slider(s) if control.id == "appearance.scale" => {
+                        format!("{} px", number_string(s.value))
+                    }
+                    Kind::Slider(s) => slider_label(s),
+                    _ => control.data().value,
+                };
+                layout(&label, 14. + level, value_width, TextStyle::Name)?
             },
             items: items
                 .iter()
-                .map(|s| layout(s, 14. + level, 220., TextStyle::Name))
+                .map(|s| layout(s, 14. + level, item_width, TextStyle::Name))
                 .collect::<windows::core::Result<_>>()?,
         })
     }
@@ -171,17 +221,33 @@ impl ControlText {
         let color = |c: PaintColor| PaintColor::rgba(c.rgb, (c.alpha as f32 * opacity) as u8);
         let t = p.controls();
         let [l, top, right, bottom] = r;
-        let cy = (top + bottom) * 0.5;
+        let image_combo = matches!(&c.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT);
+        let cy = if image_combo {
+            top + 38.
+        } else {
+            (top + bottom) * 0.5
+        };
         if row.card {
             f.rounded_fill(r, 10., color(p.card));
             f.rounded_outline(r, 10., 1., color(p.border_subtle));
         }
-        let header = if matches!(c.kind, Kind::Radio(_)) {
+        let header = if image_combo {
+            [l, top, right, top + 76.]
+        } else if matches!(c.kind, Kind::ColorBox(_) | Kind::Hue(_)) {
+            [l, top, right, top + 34.]
+        } else if matches!(c.kind, Kind::Radio(_)) {
             [l, top, right, top + 64.]
         } else {
             r
         };
-        let label = card_label_rect(header, self.name.bounds(), !c.description.is_empty());
+        let mut label = card_label_rect(
+            header,
+            self.name.bounds(),
+            !c.description.is_empty() && !image_combo,
+        );
+        if c.id.starts_with("appearance.tags.name.") {
+            label[0] += 20.;
+        }
         let foreground = if matches!(c.kind, Kind::Hyperlink) {
             p.settings_link_text(v.hover, v.pressed)
         } else {
@@ -189,12 +255,30 @@ impl ControlText {
         };
         if row.label {
             f.text_layout(&self.name, label, foreground.rgb, opacity);
+            if let Some(badge) = &self.badge {
+                let x = label[0] + self.name.width() + 12.;
+                let br = [
+                    x,
+                    label[1],
+                    (x + badge.width() + 12.).min(right - 16.),
+                    label[1] + 24.,
+                ];
+                f.rounded_fill(br, 4., p.bg_selected);
+                f.text_layout(
+                    badge,
+                    [x + 6., label[1], br[2], br[3]],
+                    p.text_primary.rgb,
+                    opacity,
+                );
+            }
         }
         let description_y = label[1] + self.name.bounds()[3] + 4. - self.description.bounds()[1];
         if row.description {
             f.text_layout(
                 &self.description,
-                if row.label {
+                if image_combo {
+                    [l + 16., top + 82., right - 16., bottom - 8.]
+                } else if row.label {
                     [l + 16., description_y, right - 16., bottom]
                 } else {
                     nav_text_rect(
@@ -234,7 +318,7 @@ impl ControlText {
                 );
             }
             Kind::Combo(_) | Kind::TextBox(_) => {
-                let box_r = edit_box_rect(r);
+                let box_r = control_box_rect(c, r);
                 f.rounded_fill(box_r, 6., color(p.bg_layer2));
                 let edit_focused = matches!(c.kind, Kind::TextBox(_)) && v.focused;
                 let border = if edit_focused {
@@ -256,11 +340,26 @@ impl ControlText {
                     },
                     color(border),
                 );
-                if matches!(c.kind, Kind::Combo(_)) {
+                if let Kind::Combo(combo) = &c.kind {
+                    let image_x = if combo.row_height > Combo::ROW_HEIGHT {
+                        50.
+                    } else {
+                        0.
+                    };
+                    if let Some(Some(image)) = combo.previews.get(combo.selected) {
+                        f.bitmap(
+                            [box_r[0] + 6., cy - 20., box_r[0] + 46., cy + 20.],
+                            image.size[0],
+                            image.size[1],
+                            image.stride,
+                            &image.pixels,
+                            1.,
+                        );
+                    }
                     f.text_layout(
                         &self.value,
                         nav_text_rect(
-                            [box_r[0] + 10., box_r[1], box_r[2] - 20., box_r[3]],
+                            [box_r[0] + 10. + image_x, box_r[1], box_r[2] - 20., box_r[3]],
                             self.value.bounds(),
                         ),
                         p.text_primary.rgb,
@@ -299,7 +398,7 @@ impl ControlText {
             }
             Kind::Radio(radio) => {
                 for (i, text) in self.items.iter().enumerate() {
-                    let card = Radio::card_rect(i, r);
+                    let card = radio.rect(i, r);
                     let x = card[0];
                     let selected = i == radio.selected;
                     f.rounded_fill(
@@ -337,11 +436,34 @@ impl ControlText {
                         p.text_primary.rgb,
                         opacity,
                     );
-                    f.rounded_fill(
-                        [x + 8., card[1] + 36., card[2] - 8., card[3] - 6.],
-                        4.,
-                        color(radio.previews.get(i).copied().unwrap_or(p.chrome)),
-                    );
+                    let preview_rect = [x + 8., card[1] + 36., card[2] - 8., card[3] - 6.];
+                    if let Some(preview) = radio.theme_previews.get(i) {
+                        let draw = |r: [f32; 4], colors: [PaintColor; 4]| {
+                            f.fill(r, colors[0]);
+                            f.fill([r[0] + 4., r[1] + 6., r[2] - 4., r[3] - 4.], colors[1]);
+                            f.fill([r[0] + 8., r[1] + 12., r[2] - 16., r[1] + 15.], colors[2]);
+                            f.fill([r[0] + 8., r[1] + 22., r[2] - 8., r[1] + 27.], colors[3]);
+                        };
+                        if let Some(other) = preview.right {
+                            let mid = (preview_rect[0] + preview_rect[2]) * 0.5;
+                            draw(
+                                [preview_rect[0], preview_rect[1], mid, preview_rect[3]],
+                                preview.left,
+                            );
+                            draw(
+                                [mid, preview_rect[1], preview_rect[2], preview_rect[3]],
+                                other,
+                            );
+                        } else {
+                            draw(preview_rect, preview.left);
+                        }
+                    } else {
+                        f.rounded_fill(
+                            preview_rect,
+                            4.,
+                            color(radio.previews.get(i).copied().unwrap_or(p.chrome)),
+                        );
+                    }
                 }
             }
             Kind::Button(style) => {
@@ -394,7 +516,10 @@ impl ControlText {
             Kind::Swatch(swatch) => f.rounded_fill(control, 4., color(*swatch)),
             _ => {}
         }
-        if v.focused && c.enabled && !matches!(c.kind, Kind::TextBox(_)) {
+        if v.focused
+            && c.enabled
+            && !matches!(c.kind, Kind::TextBox(_) | Kind::ColorBox(_) | Kind::Hue(_))
+        {
             let focus = if !row.card && matches!(c.kind, Kind::Button(_)) {
                 let width = (self.value.width() + 24.)
                     .min(234.)
@@ -415,17 +540,37 @@ impl ControlText {
         f.rounded_outline(r, 6., 1., p.border_control);
         f.clip(r);
         for (i, text) in self.items.iter().enumerate().skip(c.first_visible()) {
-            let top = r[1] + i as f32 * Combo::ROW_HEIGHT - c.scroll.offset;
+            let top = r[1] + i as f32 * c.row_height - c.scroll.offset;
             if top >= r[3] {
                 break;
             }
-            let row = [r[0], top, r[2], top + Combo::ROW_HEIGHT];
+            let row = [r[0], top, r[2], top + c.row_height];
             let (bg, fg) = nav_colors(*p, i == c.highlight, false);
             f.fill(row, bg);
+            if let Some(Some(image)) = c.previews.get(i) {
+                f.bitmap(
+                    [r[0] + 6., top + 8., r[0] + 46., top + 48.],
+                    image.size[0],
+                    image.size[1],
+                    image.stride,
+                    &image.pixels,
+                    1.,
+                );
+            }
             f.text_layout(
                 text,
                 nav_text_rect(
-                    [r[0] + 10., top, r[2] - 10., top + Combo::ROW_HEIGHT],
+                    [
+                        r[0] + 10.
+                            + if c.row_height > Combo::ROW_HEIGHT {
+                                50.
+                            } else {
+                                0.
+                            },
+                        top,
+                        r[2] - 10.,
+                        top + c.row_height,
+                    ],
                     text.bounds(),
                 ),
                 fg,
@@ -434,7 +579,7 @@ impl ControlText {
         }
         if c.scroll.max > 0. {
             let height = r[3] - r[1];
-            let thumb = height * height / (c.items.len() as f32 * Combo::ROW_HEIGHT);
+            let thumb = height * height / (c.items.len() as f32 * c.row_height);
             let top = r[1] + (height - thumb) * c.scroll.offset / c.scroll.max;
             f.rounded_fill(
                 [r[2] - 5., top, r[2] - 2., top + thumb],

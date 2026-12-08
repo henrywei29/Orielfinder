@@ -10,6 +10,35 @@ use windows::Win32::{Graphics::Dwm::*, System::Registry::*};
 
 pub(super) const WM_PALETTE_CHANGED: u32 = WM_APP + 88;
 pub(super) const TIMER_THEME_DEBOUNCE: usize = 45;
+// M9.8: one-shot frame wake; no timer exists while the accent is settled.
+pub(super) const TIMER_ACCENT_FRAME: usize = 48;
+type AccentRequest = (u64, String, bool, String);
+thread_local! {
+    static REBUILDS: Cell<u32> = const { Cell::new(0) };
+    static PALETTE_FRAME: Cell<u64> = const { Cell::new(0) };
+}
+pub(super) fn note_rebuild() {
+    REBUILDS.set(REBUILDS.get() + 1);
+}
+pub(super) fn rebuilds_pending() -> u32 {
+    REBUILDS.get()
+}
+pub(super) fn palette_frame(diag: &SharedDiagnostics, target: &str) {
+    PALETTE_FRAME.set(PALETTE_FRAME.get() + 1);
+    let rebuilds = REBUILDS.replace(0);
+    if rebuilds != 0 {
+        record(
+            diag,
+            "accent_rebuilds",
+            &[
+                ("target", target),
+                ("frame", &PALETTE_FRAME.get().to_string()),
+                ("rebuilds", &rebuilds.to_string()),
+                ("hex", &format!("#{:06X}", theme::palette().accent.rgb)),
+            ],
+        );
+    }
+}
 #[derive(Clone, Copy, Default)]
 struct SystemState {
     dark: bool,
@@ -21,6 +50,7 @@ struct Overrides {
     dark: Option<bool>,
     accent: Option<u32>,
     hc: Option<bool>,
+    animations: Option<bool>,
 }
 struct Pending {
     waiting: HashSet<registry::WindowNo>,
@@ -36,6 +66,23 @@ struct State {
     overrides: Overrides,
     accent_config: (bool, String),
     pending: BTreeMap<u64, Pending>,
+    accent_frame: crate::controls::color::FrameCoalescer<AccentRequest>,
+    accent_timer_owner: isize,
+    config_generation: u64,
+    system_animations: Option<bool>,
+}
+impl State {
+    fn stage_accent(&mut self, request: AccentRequest) -> Option<bool> {
+        if request.0 < self.config_generation
+            || self
+                .accent_frame
+                .pending()
+                .is_some_and(|pending| pending.0 > request.0)
+        {
+            return None;
+        }
+        Some(self.accent_frame.push(request))
+    }
 }
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -132,6 +179,29 @@ fn read_system() -> SystemState {
         hc,
     }
 }
+pub(super) fn animations_enabled(settings: &Settings) -> bool {
+    if !settings.animations_enabled() {
+        return false;
+    }
+    let mut state = state().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(enabled) = state.overrides.animations {
+        return enabled;
+    }
+    *state.system_animations.get_or_insert_with(|| {
+        // Lazy: only the settings UI asks, never an additional startup query.
+        let mut enabled = BOOL(1);
+        // SAFETY: read-only SPI query into a live stack BOOL; never changes Windows settings.
+        let _ = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&mut enabled as *mut BOOL).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        enabled.as_bool()
+    })
+}
 fn effective(state: &State, name: &str) -> Palette {
     let sys = state.system;
     let hc = match state.overrides.hc {
@@ -212,10 +282,84 @@ pub(super) fn current() -> Option<Arc<PaletteSnapshot>> {
         .snapshot
         .clone()
 }
+pub(super) fn preview(name: &str) -> theme::ThemePreview {
+    let s = state().lock().unwrap_or_else(|e| e.into_inner());
+    theme::theme_preview(name, s.overrides.accent.or(s.system.accent))
+}
+pub(super) fn unoverridden_accent() -> theme::PaintColor {
+    let s = state().lock().unwrap_or_else(|e| e.into_inner());
+    theme::resolve(
+        s.snapshot.as_ref().map_or("system", |p| p.name),
+        s.overrides.dark.unwrap_or(s.system.dark),
+        s.overrides.accent.or(s.system.accent),
+        None,
+    )
+    .accent
+}
+pub(super) fn settings_changed(hwnd: HWND, settings: &Settings, keys: &[String], generation: u64) {
+    let name = settings
+        .get_string("Theme")
+        .unwrap_or_else(|| "system".into());
+    let on = settings.get_bool("UseCustomAccent").unwrap_or(false);
+    let color = settings.get_string("CustomAccentColor").unwrap_or_default();
+    if keys
+        .iter()
+        .any(|k| matches!(k.as_str(), "Theme" | "UseCustomAccent"))
+    {
+        {
+            let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+            if generation < s.config_generation
+                || s.accent_frame
+                    .pending()
+                    .is_some_and(|pending| pending.0 > generation)
+            {
+                return;
+            }
+            s.accent_frame.take();
+        }
+        refresh_at(Some(&name), Some((on, color)), false, Some(generation));
+    } else {
+        let arm = {
+            let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+            let Some(arm) = s.stage_accent((generation, name, on, color)) else {
+                return;
+            };
+            if arm {
+                s.accent_timer_owner = hwnd.0 as isize;
+            }
+            arm
+        };
+        if arm {
+            platform::set_timer(hwnd, TIMER_ACCENT_FRAME, 16);
+        }
+    }
+}
+pub(super) fn flush_accent(hwnd: HWND) {
+    platform::kill_timer(hwnd, TIMER_ACCENT_FRAME);
+    let request = {
+        let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+        if s.accent_timer_owner != hwnd.0 as isize {
+            return;
+        }
+        s.accent_timer_owner = 0;
+        s.accent_frame.take()
+    };
+    if let Some((generation, name, on, color)) = request {
+        refresh_at(Some(&name), Some((on, color)), false, Some(generation));
+    }
+}
 pub(super) fn refresh(
     name: Option<&str>,
     accent_config: Option<(bool, String)>,
     system_changed: bool,
+) {
+    refresh_at(name, accent_config, system_changed, None);
+}
+fn refresh_at(
+    name: Option<&str>,
+    accent_config: Option<(bool, String)>,
+    system_changed: bool,
+    generation: Option<u64>,
 ) {
     static REFRESH: Mutex<()> = Mutex::new(());
     let _serial = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
@@ -224,8 +368,15 @@ pub(super) fn refresh(
         let Some(old) = s.snapshot.clone() else {
             return;
         };
+        if let Some(generation) = generation {
+            if generation < s.config_generation {
+                return;
+            }
+            s.config_generation = generation;
+        }
         if system_changed {
             s.system = read_system();
+            s.system_animations = None;
         }
         if let Some(config) = accent_config {
             s.accent_config = config;
@@ -233,16 +384,23 @@ pub(super) fn refresh(
         let name = name.map(theme::theme_name).unwrap_or(old.name);
         let palette = effective(&s, name);
         if name == old.name && palette == old.palette {
-            return;
+            None
+        } else {
+            let next = Arc::new(PaletteSnapshot {
+                palette,
+                name,
+                base: if palette.is_dark { "dark" } else { "light" },
+                generation: old.generation + 1,
+            });
+            s.snapshot = Some(next.clone());
+            Some(next)
         }
-        let next = Arc::new(PaletteSnapshot {
-            palette,
-            name,
-            base: if palette.is_dark { "dark" } else { "light" },
-            generation: old.generation + 1,
-        });
-        s.snapshot = Some(next.clone());
-        next
+    };
+    let Some(snapshot) = snapshot else {
+        if system_changed {
+            hub::settings_message(super::settings_window::Message::AnimationsChanged);
+        }
+        return;
     };
     hub::with_settings_targets(|targets| {
         let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -309,6 +467,7 @@ pub(super) fn acknowledge(no: registry::WindowNo, generation: u64) {
 pub(super) fn forget(no: registry::WindowNo) {
     acknowledge(no, u64::MAX);
 }
+
 pub(super) fn registered(hwnd: HWND) {
     let _ = platform::post(hwnd, appearance_assets::WM_APPEARANCE_ASSET_READY);
     if let Some(s) = current() {
@@ -396,6 +555,7 @@ impl App {
         if s.generation <= self.appearance.generation {
             return;
         }
+        note_rebuild();
         theme::apply(s.palette, s.generation);
         self.appearance = s.clone();
         apply_window_dwm(self.hwnd, &s.palette);
@@ -499,6 +659,11 @@ impl App {
             } else if let Some(v) = step.strip_prefix("hc:").filter(|v| matches!(*v, "0" | "1")) {
                 s.overrides.hc = Some(v == "1");
             } else if let Some(v) = step
+                .strip_prefix("anim:")
+                .filter(|v| matches!(*v, "0" | "1"))
+            {
+                s.overrides.animations = Some(v == "1");
+            } else if let Some(v) = step
                 .strip_prefix("accent:")
                 .map(|v| v.strip_prefix('#').unwrap_or(v))
                 .filter(|v| v.len() == 6)
@@ -511,6 +676,9 @@ impl App {
             }
         }
         refresh(None, None, false);
+        if step.starts_with("anim:") {
+            hub::settings_message(super::settings_window::Message::AnimationsChanged);
+        }
     }
 }
 
@@ -579,4 +747,33 @@ unsafe extern "system" fn invalidate_edit(hwnd: HWND, _: LPARAM) -> BOOL {
         let _ = InvalidateRect(hwnd, None, true);
     }
     BOOL(1)
+}
+
+#[cfg(test)]
+mod accent_frame_tests {
+    use super::*;
+    fn request(generation: u64, color: &str) -> AccentRequest {
+        (generation, "light".into(), true, color.into())
+    }
+    #[test]
+    fn frame_retains_last_generation_and_new_values_queued_during_a_rebuild() {
+        let mut s = State::default();
+        assert_eq!(s.stage_accent(request(1, "#110000")), Some(true));
+        for i in 2..=100 {
+            assert_eq!(
+                s.stage_accent(request(i, &format!("#{i:06X}"))),
+                Some(false)
+            );
+        }
+        assert_eq!(s.stage_accent(request(20, "#220000")), None);
+        let in_flight = s.accent_frame.take().unwrap();
+        assert_eq!(in_flight.0, 100);
+        assert_eq!(s.stage_accent(request(101, "#330000")), Some(true));
+        // Finishing the old frame never removes the newly queued frame.
+        s.config_generation = in_flight.0;
+        assert_eq!(s.accent_frame.take().unwrap().0, 101);
+        s.config_generation = 102; // a newer theme/toggle applied immediately
+        assert_eq!(s.stage_accent(request(101, "#440000")), None);
+        assert!(!s.accent_frame.is_pending());
+    }
 }

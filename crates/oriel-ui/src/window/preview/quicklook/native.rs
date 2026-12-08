@@ -561,6 +561,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         appearance::WM_PALETTE_CHANGED => {
             if let Some(snapshot) = appearance::current() {
                 if let Some(no) = window(hwnd, |w| {
+                    if snapshot.generation <= w.appearance.generation {
+                        return w.no;
+                    }
+                    appearance::note_rebuild();
                     crate::theme::apply(snapshot.palette, snapshot.generation);
                     w.appearance = snapshot.clone();
                     w.theme = paint::Palette::new(snapshot.palette.is_dark);

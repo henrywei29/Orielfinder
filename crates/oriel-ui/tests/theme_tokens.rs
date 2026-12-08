@@ -4,6 +4,51 @@ use std::path::Path;
 
 type CustomSpec = (&'static str, [u32; 9], u32, [u32; 6], [u8; 2]);
 
+#[test]
+fn shortcut_badges_and_recording_warnings_are_readable_in_all_themes_and_accents() {
+    for name in [
+        "system",
+        "light",
+        "dark",
+        "solarized-light",
+        "nord",
+        "onedark",
+        "dracula",
+        "tokyonight",
+        "catppuccin",
+        "gruvbox",
+        "monokai",
+    ] {
+        for accent in [
+            None,
+            Some(C::opaque(theme::badges::WHITE)),
+            Some(C::opaque(theme::badges::BLACK)),
+            Some(C::opaque(theme::badges::CLOUD_GREEN)),
+        ] {
+            let p = theme::resolve_with_custom_accent(name, false, None, accent, None);
+            let t = p.shortcut_tokens();
+            for (ink, paper) in [
+                (t.key_text, t.badge),
+                (t.notice_text, t.notice),
+                (t.warning_text, t.notice),
+            ] {
+                assert!(
+                    contrast(ink, paper) >= 4.5,
+                    "{name}: {}",
+                    contrast(ink, paper)
+                );
+                assert_eq!(
+                    paper.alpha, 255,
+                    "zebra rows must not change the background contrast"
+                );
+            }
+        }
+    }
+    let t = Palette::high_contrast(SysColors::DARK_HIGH_CONTRAST).shortcut_tokens();
+    assert!(contrast(t.notice_text, t.notice) >= 4.5);
+    assert!(contrast(t.warning_text, t.notice) >= 4.5);
+}
+
 fn contrast(fg: C, bg: C) -> f64 {
     let luma = |rgb: u32| {
         [16, 8, 0]

@@ -22,6 +22,8 @@ pub(super) struct Changes {
     writer: Option<mpsc::Sender<()>>,
     warned: bool,
     closed: bool,
+    #[cfg(test)]
+    writes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Settings {
@@ -233,6 +235,8 @@ impl SettingsStore {
             } else {
                 let (tx, rx) = mpsc::channel();
                 let store = self.clone();
+                #[cfg(test)]
+                let writes = state.writes.clone();
                 match std::thread::Builder::new()
                     .name("oriel-settings-save".into())
                     .spawn(move || {
@@ -241,6 +245,8 @@ impl SettingsStore {
                             if let Err(e) = store.flush_current() {
                                 store.write_failed(e);
                             }
+                            #[cfg(test)]
+                            writes.fetch_add(1, std::sync::atomic::Ordering::Release);
                         }
                     }) {
                     Ok(_) => {
@@ -278,5 +284,59 @@ impl SettingsStore {
         let mut state = self.changes.lock().unwrap_or_else(|e| e.into_inner());
         state.closed = true;
         state.writer.take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn accent_write_burst_publishes_without_disk_lock_and_writer_coalesces_to_latest() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build")
+            .join(format!(
+                "m98-writer-{}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+        fs::create_dir(&root).unwrap();
+        let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
+        let writes = store.changes.lock().unwrap().writes.clone();
+        let disk = store.io_lock.lock().unwrap();
+        for i in 0..100 {
+            store
+                .set("CustomAccentColor", format!("#{i:06X}").into())
+                .unwrap();
+        }
+        // The real background writer is blocked on I/O, while every UI-side
+        // publication has completed. A synchronous write would deadlock here.
+        assert_eq!(
+            store.snapshot().get_string("CustomAccentColor").as_deref(),
+            Some("#000063")
+        );
+        assert!(!store.path().exists());
+        drop(disk);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while writes.load(Ordering::Acquire) == 0 {
+            assert!(std::time::Instant::now() < until);
+            std::thread::yield_now();
+        }
+        store.close().unwrap();
+        let (loaded, _) = Settings::load(store.path()).unwrap();
+        assert_eq!(
+            loaded.get_string("CustomAccentColor").as_deref(),
+            Some("#000063")
+        );
+        assert!(
+            writes.load(Ordering::Acquire) <= 2,
+            "a blocked first write and one drained burst at most"
+        );
+        // The fixture is retained under build; no real profile is involved.
     }
 }

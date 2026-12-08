@@ -76,17 +76,32 @@ pub fn validate_name(name: &str) -> Result<String, &'static str> {
     }
     Ok(trimmed.to_owned())
 }
+/// Settings EDIT policy: trim, then truncate by Unicode scalar count (not UTF-16).
+/// Retain the store's existing rejection of control characters.
+pub fn editor_name(name: &str) -> Result<String, &'static str> {
+    if name.chars().any(char::is_control) {
+        return Err("Invalid colour label name");
+    }
+    validate_name(&name.trim().chars().take(40).collect::<String>())
+}
 pub fn parse_label_uri(input: &str) -> Option<FolderTagColor> {
-    let s = input
-        .trim_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'')
-        .trim_end_matches('/');
+    let s = input.trim_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'');
     s.get(..9)?
         .eq_ignore_ascii_case("labels://")
         .then_some(())?;
-    parse_color(&s[9..]).filter(|c| *c != FolderTagColor::None)
+    let color = s[9..].trim_end_matches('/');
+    if color.is_empty() {
+        Some(FolderTagColor::None)
+    } else {
+        parse_color(color).filter(|c| *c != FolderTagColor::None)
+    }
 }
 pub fn label_uri(color: FolderTagColor) -> String {
-    format!("labels://{}", color.as_str())
+    if color == FolderTagColor::None {
+        "labels://".into()
+    } else {
+        format!("labels://{}", color.as_str())
+    }
 }
 
 pub fn normalize_path(value: &str) -> Option<PathBuf> {

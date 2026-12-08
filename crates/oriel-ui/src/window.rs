@@ -1135,6 +1135,9 @@ unsafe extern "system" fn dispatch_window_message(
         WM_CONTEXTMENU if lp.0 == -1 && !tool::TOOL_THREAD.get() && client::content_focused() => {
             return client::keyboard_menu(hwnd)
         }
+        WM_TIMER if wp.0 == appearance::TIMER_ACCENT_FRAME => {
+            appearance::flush_accent(hwnd);
+        }
         appearance::WM_PALETTE_CHANGED => {
             appearance::receive(hwnd);
             return LRESULT(0);
@@ -1359,6 +1362,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_CLOSE => {
+            appearance::flush_accent(hwnd);
             with_app(App::suspend_shelf);
             preview::pdf_edit::cancel(hwnd);
             rename::cancel();

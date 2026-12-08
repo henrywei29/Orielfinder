@@ -841,6 +841,8 @@ impl App {
                 } else if self.test_appearance_asset(&step) {
                 } else if let Some(step) = step.strip_prefix("settings:") {
                     self.test_settings(step);
+                } else if step.starts_with("keys:") {
+                    super::settings_window::test_hook(self.hwnd, &step, &self.diag);
                 } else if let Some(step) = step.strip_prefix("checkbox:") {
                     if step == "state" {
                         self.with_pane(|p, ctx| p.checkbox_state(ctx));

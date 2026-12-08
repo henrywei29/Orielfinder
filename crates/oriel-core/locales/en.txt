@@ -916,3 +916,87 @@ Settings_IndexDisabled	Index: disabled
 Settings_IndexError	Index: error
 Settings_PickerFailed	The folder picker could not be opened.
 Settings_AskCopilot	Ask Copilot
+Settings_ProductIcon	Application icon
+Settings_ProductBlue	OrielFolder · Blue (default)
+Settings_ProductClassic	OrielFolder · Classic
+Settings_ProductIconNote	Window and tray icons update immediately. Pinned taskbar and Start icons come from their shortcuts and do not change with this setting.
+Settings_Theme	Theme
+Settings_ThemeSystem	Follow system
+Settings_ThemeLight	Light
+Settings_ThemeDark	Dark
+Settings_ThemeSolarized	Solarized Light
+Settings_ThemeNord	Nord
+Settings_ThemeOneDark	One Dark
+Settings_ThemeDracula	Dracula
+Settings_ThemeTokyoNight	Tokyo Night
+Settings_ThemeCatppuccin	Catppuccin
+Settings_ThemeGruvbox	Gruvbox
+Settings_ThemeMonokai	Monokai
+Settings_AccentOverrideBadge	Custom accent
+Settings_CustomAccent	Custom accent colour
+Settings_AccentSV	Saturation and brightness
+Settings_AccentHue	Hue
+Settings_AccentCurrent	Current theme accent
+Settings_AccentCustom	Custom
+Settings_AccentReset	Reset
+Settings_Density	File spacing
+Settings_IconFontScale	Icon and font size
+Settings_ListColumnWidth	List view item width
+Settings_IconPack	Icon pack
+Settings_IconPackSystem	System
+Settings_IconPackRemix	Remix
+Settings_IconPackPhosphor	Phosphor
+Settings_IconPackTabler	Tabler
+Settings_FolderCustomIcons	Custom folder icons (desktop.ini)
+Settings_FolderTags	Folder colour tags
+Settings_TagNamesNote	Names are trimmed and limited to 40 Unicode characters. Leave empty to use the default.
+Settings_TagNameFailed	The colour tag name could not be saved.
+Settings_TagNameInvalid	Colour tag names cannot contain control characters.
+Settings_TagsView	View categories
+Settings_Animations	Animations
+Settings_FontSegoe	Segoe UI Variable
+Settings_FontInter	Inter
+Settings_FontGeist	Geist
+Settings_FontNoto	Noto Sans SC (Source Han Sans)
+Settings_FontPretendard	Pretendard
+Settings_FontArial	Arial
+Settings_FontVerdana	Verdana
+Settings_FontCalibri	Calibri
+Settings_FontCascadia	Cascadia Code
+Settings_FontConsolas	Consolas
+Settings_FontCourier	Courier New
+Settings_FontMalgun	Malgun Gothic
+Settings_FontYaHei	Microsoft YaHei UI
+Settings_FontYuGothic	Yu Gothic UI
+Settings_KeysNavigation	Navigation
+Settings_KeysEdit	Edit
+Settings_KeysSelection	Selection
+Settings_KeysView	View
+Settings_KeysHelp	Help
+Settings_KeysShelf	Shelf
+Settings_KeysResetAll	Reset all
+Settings_KeysSave	Save
+Settings_KeysDiscard	Discard
+Settings_KeysCancel	Cancel
+Settings_KeysConfirm	Confirm
+Settings_KeysRecord	Record shortcut
+Settings_KeysEditButton	Edit
+Settings_KeysRemove	Remove shortcut
+Settings_ShortcutsResetOne	Reset this command to its default shortcuts
+Settings_ShortcutsNone	(None)
+Settings_KeysWaiting	Press a key…
+Settings_KeysFixed	Cannot be changed
+Settings_KeysReserved	{0} — System reserved
+Settings_KeysStructural	{0} — Cannot be changed
+Settings_KeysConflict	{0} is assigned to “{1}”
+Settings_KeysReplace	Replace
+Settings_KeysResetPrompt	Reset every shortcut to its default? Changes take effect when you save.
+Settings_KeysDiscardPrompt	Discard your unsaved shortcut changes?
+Settings_KeysLeavePrompt	You have unsaved shortcut changes. Save them before leaving?
+Settings_KeysSaveFailed	Could not save shortcuts. Your edits are kept; please try again.
+Settings_KeysSaving	Saving…
+Settings_ShortcutsSaved	Shortcuts saved
+Settings_AccentRestoreTitle	Restore theme accent
+Settings_AccentRestoreNote	Turn off the custom accent and keep the selected colour.
+Settings_TagsCategoriesTitle	Colour categories
+Settings_TagsCategoriesNote	Open all colour categories in a new tab.

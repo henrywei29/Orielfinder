@@ -4,6 +4,37 @@ pub mod badges;
 mod custom;
 pub mod viewer;
 
+/// Preview colours always come from the corresponding palette, without a user's override.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemePreview {
+    pub left: [PaintColor; 4],
+    pub right: Option<[PaintColor; 4]>,
+}
+pub fn theme_preview(name: &str, system_accent: Option<u32>) -> ThemePreview {
+    let colors = |p: Palette| [p.bg_mica, p.bg_layer1, p.text_primary, p.accent];
+    ThemePreview {
+        left: colors(resolve(
+            if name == "system" { "light" } else { name },
+            false,
+            system_accent,
+            None,
+        )),
+        right: (name == "system").then(|| colors(resolve("dark", true, system_accent, None))),
+    }
+}
+/// Spectrum endpoints are colour data, not UI chrome colours.
+pub const PICKER_WHITE: PaintColor = PaintColor::opaque(0xFFFFFF);
+pub const PICKER_BLACK: PaintColor = PaintColor::opaque(0);
+pub const PICKER_HUES: [PaintColor; 7] = [
+    PaintColor::opaque(0xFF0000),
+    PaintColor::opaque(0xFFFF00),
+    PaintColor::opaque(0x00FF00),
+    PaintColor::opaque(0x00FFFF),
+    PaintColor::opaque(0x0000FF),
+    PaintColor::opaque(0xFF00FF),
+    PaintColor::opaque(0xFF0000),
+];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PaintColor {
     pub rgb: u32,
@@ -565,6 +596,40 @@ pub struct PaletteSnapshot {
     pub name: &'static str,
     pub base: &'static str,
     pub generation: u64,
+}
+/// Opaque shortcut surfaces keep the same contrast on ordinary and zebra rows.
+#[derive(Clone, Copy)]
+pub struct ShortcutTokens {
+    pub badge: PaintColor,
+    pub key_text: PaintColor,
+    pub notice: PaintColor,
+    pub notice_text: PaintColor,
+    pub warning_text: PaintColor,
+}
+impl Palette {
+    pub fn shortcut_tokens(self) -> ShortcutTokens {
+        let readable = |background, preferred| {
+            [
+                preferred,
+                self.text_primary,
+                PaintColor::opaque(badges::BLACK),
+                PaintColor::opaque(badges::WHITE),
+            ]
+            .into_iter()
+            .find(|c| contrast_ratio(*c, background) >= 4.5)
+            .unwrap_or(self.text_primary)
+        };
+        let notice = PaintColor::opaque(
+            PaintColor::rgba(self.accent.rgb, 24).blend_over(self.bg_layer2.rgb),
+        );
+        ShortcutTokens {
+            badge: self.bg_layer2,
+            key_text: readable(self.bg_layer2, self.accent),
+            notice,
+            notice_text: readable(notice, self.accent),
+            warning_text: readable(notice, PaintColor::opaque(badges::WARNING)),
+        }
+    }
 }
 pub fn theme_name(name: &str) -> &'static str {
     match name {

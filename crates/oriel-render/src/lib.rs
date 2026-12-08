@@ -1,6 +1,8 @@
 //! UI-thread graphics resources. WM_APP + 2 wakes the shell after deferred GPU creation.
 
+mod gradient;
 mod ink;
+pub use gradient::LinearGradient;
 mod shadow;
 mod text;
 pub mod video;

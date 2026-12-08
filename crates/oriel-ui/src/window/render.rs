@@ -93,6 +93,9 @@ impl App {
             self.apply_appearance_assets();
         }
         let frame_started = std::time::Instant::now();
+        if self.first_frame && appearance::rebuilds_pending() != 0 {
+            appearance::palette_frame(&self.diag, &self.no.to_string());
+        }
         self.refresh_preview_inputs();
         self.sync_git_inputs();
         self.prepare_git();

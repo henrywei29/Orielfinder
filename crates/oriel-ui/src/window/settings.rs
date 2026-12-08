@@ -22,6 +22,7 @@ impl LiveApply {
     fn handlers(&mut self, keys: &[String]) -> Vec<Handler> {
         if self.entries.is_empty() {
             self.register("Language", language);
+            self.register("KeyBindingsJson", bindings);
             self.register("Theme", theme);
             self.register("UseCustomAccent", theme);
             self.register("CustomAccentColor", theme);
@@ -90,16 +91,17 @@ impl LiveApply {
         handlers
     }
 }
-fn theme(app: &mut App, _: &[String]) {
-    appearance::refresh(
-        app.settings.get_string("Theme").as_deref(),
-        Some((
-            app.settings.bool_value("UseCustomAccent").unwrap_or(false),
-            app.settings
-                .get_string("CustomAccentColor")
-                .unwrap_or_default(),
-        )),
-        false,
+fn bindings(app: &mut App, _: &[String]) {
+    hub::reload_bindings();
+    app.rebuild_shortcut_index();
+    app.refresh_help();
+}
+fn theme(app: &mut App, keys: &[String]) {
+    appearance::settings_changed(
+        app.hwnd,
+        &app.store.snapshot(),
+        keys,
+        app.settings_live.generation,
     );
 }
 fn language(app: &mut App, _: &[String]) {
@@ -390,10 +392,10 @@ fn receive_inbox(hwnd: HWND, owner: Option<registry::WindowNo>) {
                     }
                 }
                 let handlers = app.settings_live.handlers(&keys);
+                app.settings_live.generation = change.generation;
                 for handler in handlers {
                     handler(app, &keys);
                 }
-                app.settings_live.generation = change.generation;
                 changed(app, true);
                 record(
                     &app.diag,
@@ -435,9 +437,27 @@ impl App {
                     let _ = platform::post_params(self.hwnd, WM_LBUTTONDOWN, 1, packed);
                     let _ = platform::post_params(self.hwnd, WM_LBUTTONUP, 0, packed);
                 }
-            } else if ["multi:", "tray:", "shelf:", "index:", "key:", "checkbox:"]
-                .iter()
-                .any(|prefix| op.starts_with(prefix))
+            } else if [
+                "multi:",
+                "tray:",
+                "shelf:",
+                "index:",
+                "key:",
+                "keys:",
+                "bindings:",
+                "help:",
+                "focus:",
+                "checkbox:",
+                "tags:",
+                "theme:",
+                "appearance:",
+                "iconpack:",
+                "palette:",
+                "sys:",
+                "tab:",
+            ]
+            .iter()
+            .any(|prefix| op.starts_with(prefix))
             {
                 self.tab_request(super::tabs::TabRequest::Test(op.into()));
             } else if let Some((verb @ ("menu" | "menupick"), rest)) = op.split_once(':') {

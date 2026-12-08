@@ -1,6 +1,47 @@
 use super::*;
 
 #[test]
+fn screenshot_disabled_accent_button_uses_its_disabled_token() {
+    for p in [
+        crate::theme::Palette::light(None),
+        crate::theme::Palette::dark(None),
+    ] {
+        let disabled = button_paint(p, ButtonStyle::Accent, false, Visual::default());
+        assert_eq!(disabled.fill, p.controls().accent_button_disabled);
+    }
+}
+#[test]
+fn integer_slider_labels_do_not_change_density_or_scale_precision() {
+    assert_eq!(slider_label(&Slider::new(150., 500., 1., 25., 250.)), "250");
+    assert_eq!(slider_label(&Slider::new(150., 500., 1., 25., 500.)), "500");
+    assert_eq!(density_label(2.), "2.0 px");
+    assert_eq!(
+        format!("{} px", slider_label(&Slider::new(13., 18., 0.05, 1., 13.))),
+        "13 px"
+    );
+    assert_eq!(slider_label(&Slider::new(13., 18., 0.05, 1., 16.5)), "16.5");
+}
+
+#[test]
+fn radio_geometry_is_reused_after_a_value_refresh_and_rebuilt_only_for_a_new_width() {
+    let mut old = Radio::new(vec!["light".into(), "dark".into()], 0);
+    old.layout(700.);
+    let geometry = old.geometry.clone();
+    let mut refreshed = Radio::new(vec!["Light".into(), "Dark".into()], 1);
+    refreshed.inherit_geometry(&old);
+    for _ in 0..11 {
+        refreshed.layout(700.);
+        assert!(std::sync::Arc::ptr_eq(&geometry, &refreshed.geometry));
+    }
+    assert_eq!(
+        refreshed.rect(1, [10., 20., 710., 400.]),
+        [194., 94., 350., 176.]
+    );
+    refreshed.layout(500.);
+    assert!(!std::sync::Arc::ptr_eq(&geometry, &refreshed.geometry));
+}
+
+#[test]
 fn localized_combo_binds_the_stored_enum_and_reloads_without_writing() {
     let mut c = Control::new(
         "general.startupView",

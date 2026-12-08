@@ -202,6 +202,10 @@ impl EditHost {
         }
         self.line_height
     }
+    #[cfg(not(feature = "release"))]
+    pub fn font_family(&self) -> &str {
+        &self.family
+    }
     fn set_font(&mut self, dpi: u32) -> Result<()> {
         let desc = font_descriptor(&self.family, self.font_dip, dpi);
         // SAFETY: descriptor stays alive through CreateFontIndirectW; the new font
@@ -222,7 +226,7 @@ impl EditHost {
         Ok(())
     }
 }
-fn font_descriptor(family: &str, size: f32, dpi: u32) -> LOGFONTW {
+pub(super) fn font_descriptor(family: &str, size: f32, dpi: u32) -> LOGFONTW {
     let mut desc = LOGFONTW {
         // Negative height selects the character height, in this window's pixels.
         lfHeight: -(size * dpi.max(96) as f32 / 96.).round() as i32,

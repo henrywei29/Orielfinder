@@ -558,6 +558,7 @@ impl Window {
                     invalidate(self.hwnd);
                 }
                 if self.theme_painted_generation != self.appearance.generation {
+                    appearance::palette_frame(&self.diag, &format!("quicklook:{}", self.no));
                     self.theme_painted_generation = self.appearance.generation;
                     appearance::painted(
                         &self.diag,

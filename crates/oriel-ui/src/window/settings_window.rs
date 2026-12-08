@@ -5,8 +5,9 @@
 //! cleanup hooks into `closed()`; the process recording flag is reset there today.
 //! Exit contract: closing the last main window also closes Settings, with process
 //! exit code 0 within 200 ms; no tool join/wait is added to that exit path.
-//! Timer 46 = smooth scroll (only while moving); shared tooltip timer 35. Native
-//! EDIT ids start at 300 (reserved through 349). Timer 47 remains free.
+//! Timer 46 = smooth scroll / Appearance slider writes (only while pending); tooltip 35. Native
+//! EDIT ids start at 300 (reserved through 349). M9.8 borrows unused timer 47
+//! for one-shot shortcut category animation frames; accent frames use 48.
 //! M9.7 startup path EDITs: 310 (left), 311 (right); no additional WM_APP/timer ids.
 use super::*;
 use crate::controls::{
@@ -20,11 +21,19 @@ use std::{
     collections::{HashMap, VecDeque},
     time::Instant,
 };
+mod accent_picker;
 mod actions;
+#[cfg(not(feature = "release"))]
+mod appearance_hooks;
+mod appearance_page;
+mod edit_faces;
 #[cfg(not(feature = "release"))]
 mod gallery;
 mod native_edit;
 mod pages;
+mod shortcuts_model;
+mod shortcuts_page;
+mod tag_names;
 
 pub(super) const WM_SETTINGS_WINDOW: u32 = WM_APP + 90;
 const TIMER_SCROLL: usize = 46;
@@ -42,6 +51,20 @@ pub(super) enum Message {
     },
     OwnerChanged,
     IndexChanged,
+    AnimationsChanged,
+    ProductPreviews {
+        no: registry::WindowNo,
+        images: Vec<Option<controls::ControlImage>>,
+    },
+    TagNameSaved {
+        failed: bool,
+    },
+    KeysSaved {
+        no: registry::WindowNo,
+        bindings: crate::command::Bindings,
+        success: bool,
+        ms: f64,
+    },
     AutostartDone {
         no: registry::WindowNo,
         state: oriel_core::autostart::State,
@@ -52,7 +75,9 @@ pub(super) enum Message {
         no: registry::WindowNo,
         id: String,
     },
-    Close,
+    Close {
+        force: bool,
+    },
     #[cfg(not(feature = "release"))]
     Hook(String),
     EditCommit {
@@ -73,6 +98,7 @@ pub(super) struct Inbox {
 enum Focus {
     Nav,
     Control(usize),
+    Shortcut(usize),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
@@ -81,6 +107,7 @@ enum Target {
     Popup(usize),
     PopupDismiss,
     Scrollbar,
+    Shortcut(usize),
 }
 struct PageState {
     controls: Vec<Control>,
@@ -149,6 +176,13 @@ pub(super) struct State {
     autostart_failed: bool,
     path_error: Option<String>,
     picker_error: bool,
+    appearance_assets: appearance_page::Assets,
+    accent: accent_picker::Picker,
+    tag_error: Option<TextKey>,
+    slider_pending: controls::color::FrameCoalescer<(Page, usize)>,
+    slider_flushing: bool,
+    shortcuts: Option<shortcuts_page::View>,
+    force_close: bool,
 }
 pub(super) fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATE.with(|cell| {
@@ -271,6 +305,13 @@ pub(super) fn run(
             autostart_failed: false,
             path_error: None,
             picker_error: false,
+            appearance_assets: Default::default(),
+            accent: Default::default(),
+            tag_error: None,
+            slider_pending: Default::default(),
+            slider_flushing: false,
+            shortcuts: None,
+            force_close: false,
         };
         state.icons.apply(hwnd, assets.product);
         state.resize();
@@ -350,8 +391,13 @@ pub(super) fn run(
     result
 }
 fn closed() {
+    with(|s| {
+        if let Some(view) = &mut s.shortcuts {
+            view.editor.cancel_recording();
+        }
+    });
     hub::set_recording_shortcut(false);
-} // M9.8: reset recorder state here.
+}
 
 const SIDEBAR: [(&str, &str, TextKey, TextKey); 7] = [
     (
@@ -412,6 +458,10 @@ impl State {
             .expect("visited page")
     }
     fn visit(&mut self, page: Page) {
+        if !self.shortcuts_visit(page) {
+            return;
+        }
+        self.flush_slider();
         let started = Instant::now();
         let first = self.navigation.visit(page);
         if first {
@@ -423,6 +473,15 @@ impl State {
                         Control::toggle(id, strings.t(name), strings.t(description), key, false)
                     })
                     .collect(),
+                Page::Appearance => {
+                    self.appearance_assets
+                        .cache_previews(self.palette.generation);
+                    appearance_page::build(&self.settings, self.appearance_assets.previews.clone())
+                }
+                Page::Shortcuts => {
+                    self.shortcuts = Some(shortcuts_page::View::new());
+                    Vec::new()
+                }
                 #[cfg(not(feature = "release"))]
                 Page::Gallery => gallery::build(),
                 _ => pages::build(page, &self.settings),
@@ -438,6 +497,14 @@ impl State {
         }
         if page == Page::General && !self.autostart_busy {
             self.start_autostart(None);
+        }
+        if page == Page::Appearance {
+            if self.settings.get_bool("UseCustomAccent") == Some(true) {
+                self.seed_accent();
+            }
+            self.request_product_previews();
+            self.decorate_appearance();
+            self.refresh_tag_names(true);
         }
         self.decorate_pages();
         self.focus = Focus::Nav;
@@ -455,7 +522,18 @@ impl State {
         self.dirty = true;
     }
     fn refresh(&mut self) -> Result<()> {
+        self.flush_slider();
         self.settings = self.store.snapshot();
+        if self.navigation.page == Page::Appearance
+            && self.settings.get_bool("UseCustomAccent") == Some(true)
+            && self
+                .settings
+                .get_string("CustomAccentColor")
+                .is_none_or(|s| s.is_empty())
+        {
+            self.seed_accent();
+            self.settings = self.store.snapshot();
+        }
         language::initialize(&self.settings);
         let assets = appearance_assets::prepare_tool(
             &self.settings,
@@ -466,6 +544,7 @@ impl State {
         self.icons.apply(self.hwnd, assets.product);
         let strings = language::strings();
         self.title = strings.t(TextKey::Settings_Title);
+        self.shortcuts_refresh();
         for (i, page) in self.pages.iter_mut().enumerate() {
             if let Some(page) = page {
                 #[cfg(not(feature = "release"))]
@@ -480,6 +559,35 @@ impl State {
                         c.description = strings.t(description).into();
                     }
                 }
+                if i == Page::Appearance as usize {
+                    let mut controls = appearance_page::build(
+                        &self.settings,
+                        self.appearance_assets.previews.clone(),
+                    );
+                    for c in &mut controls {
+                        if let Some(old) = page.controls.iter().find(|old| old.id == c.id) {
+                            match (&mut c.kind, &old.kind) {
+                                (Kind::Radio(new), Kind::Radio(old)) => new.inherit_geometry(old),
+                                (Kind::TextBox(new), Kind::TextBox(old))
+                                    if old.text != old.committed =>
+                                {
+                                    new.text.clone_from(&old.text);
+                                    new.committed.clone_from(&old.committed);
+                                }
+                                (
+                                    Kind::ColorBox(new) | Kind::Hue(new),
+                                    Kind::ColorBox(old) | Kind::Hue(old),
+                                ) => {
+                                    let rgb = new.rgb();
+                                    *new = *old;
+                                    new.sync_rgb(rgb);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    page.controls = controls;
+                }
                 if let Some(p @ (Page::General | Page::Browsing | Page::Tools)) =
                     Page::from_index(i)
                 {
@@ -491,6 +599,9 @@ impl State {
             }
         }
         self.decorate_pages();
+        self.decorate_appearance();
+        self.refresh_tag_names(false);
+        self.accent.clear_text();
         self.text = None;
         self.request_tooltip(None);
         self.resize();
@@ -508,6 +619,7 @@ impl State {
         self.level = oriel_core::view_mode::Metrics::from_settings(&self.settings).level() as f32;
         CAPTION_HEIGHT.set(46. + self.level);
         self.text = None;
+        self.accent.clear_text();
         for page in self.pages.iter_mut().flatten() {
             page.text.clear();
             page.layout = controls::PageLayout::default();
@@ -520,11 +632,19 @@ impl State {
         200. + 6. * self.level
     }
     fn layout_scroll(&mut self) {
+        if self.navigation.page == Page::Shortcuts {
+            self.shortcuts_layout();
+            return;
+        }
         let view = (self.height - CAPTION_HEIGHT.get() - 80.).max(0.);
         if let Err(e) = self.prepare_controls() {
             error(&self.diag, &format!("settings text: {e}"));
         }
-        let groups = pages::cards(self.navigation.page, &self.page().controls);
+        let groups = if self.navigation.page == Page::Appearance {
+            appearance_page::cards(&self.page().controls)
+        } else {
+            pages::cards(self.navigation.page, &self.page().controls)
+        };
         let widths: Vec<_> = self
             .page()
             .text
@@ -564,6 +684,18 @@ impl State {
                 combo.layout(height);
             }
         }
+        let widths: Vec<_> = self
+            .page()
+            .layout
+            .slots
+            .iter()
+            .map(|s| s.rect[2] - s.rect[0])
+            .collect();
+        for (control, width) in self.page_mut().controls.iter_mut().zip(widths) {
+            if let Kind::Radio(radio) = &mut control.kind {
+                radio.layout(width);
+            }
+        }
         self.sync_scroll_timer();
     }
     fn nav_rect(&self, page: Page) -> [f32; 4] {
@@ -595,9 +727,12 @@ impl State {
         ]
     }
     fn combo_anchor(&self, index: usize) -> [f32; 4] {
-        controls::edit_box_rect(self.card_rect(index))
+        controls::control_box_rect(&self.page().controls[index], self.card_rect(index))
     }
     fn request_tooltip(&mut self, index: Option<usize>) {
+        if let Some(view) = &mut self.shortcuts {
+            view.clear_tip();
+        }
         self.tooltip = None;
         self.tooltip_pending = index.filter(|i| {
             self.page().controls.get(*i).is_some_and(|c| {
@@ -696,6 +831,12 @@ impl State {
     /// Shape once before positioning native EDITs. Paint and hit-testing then use
     /// the same cached card layout, including measured side-by-side buttons.
     fn prepare_controls(&mut self) -> Result<()> {
+        if self.navigation.page == Page::Shortcuts {
+            return self.shortcuts_prepare();
+        }
+        if self.navigation.page == Page::Appearance {
+            self.accent.prepare(&self.engine, self.level)?;
+        }
         let index = self.navigation.page as usize;
         let page = self.pages[index].as_ref().unwrap();
         if page.text.len() != page.controls.len() {
@@ -728,6 +869,7 @@ impl State {
             return;
         }
         let p = self.palette.palette;
+        appearance::palette_frame(&self.diag, "settings");
         let geometry = geometry(self.hwnd);
         // SAFETY: only a synchronous zoom-state query on this thread's HWND.
         let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
@@ -749,6 +891,11 @@ impl State {
         let focus = self.focus;
         let tooltip = &self.tooltip;
         let tooltip_pending = self.tooltip_pending;
+        let accent = &self.accent;
+        let shortcuts = &self.shortcuts;
+        let base_accent = appearance::unoverridden_accent();
+        let custom_accent =
+            crate::theme::PaintColor::opaque(accent_picker::initial_hsv(&self.settings).rgb());
         let header_text = p.settings_header_text();
         let scrollbar = self.scrollbar();
         let offset = page.scroll.offset;
@@ -763,7 +910,7 @@ impl State {
         };
         let card_rect =
             |i: usize| translated(page.layout.slots.get(i).map_or([0.; 4], |slot| slot.rect));
-        let combo_anchor = |i| controls::edit_box_rect(card_rect(i));
+        let combo_anchor = |i| controls::control_box_rect(&page.controls[i], card_rect(i));
         let drawn = self.g.draw(
             |frame| {
                 frame.fill([0., 0., width, height], p.bg_mica);
@@ -865,13 +1012,37 @@ impl State {
                 );
                 frame.clip([nav_width + 1., title_height + 76., width, height]);
                 #[cfg(not(feature = "release"))]
-                if page.controls.is_empty() {
+                if page.controls.is_empty() && selected != Page::Shortcuts {
                     frame.text_layout(
                         &text.placeholder,
                         [nav_width + 20., title_height + 84., width - 24., height],
                         p.text_secondary.rgb,
                         1.,
                     );
+                }
+                if selected == Page::Shortcuts {
+                    if let Some(view) = shortcuts {
+                        view.draw(
+                            frame,
+                            p,
+                            if let Some(Target::Shortcut(i)) = hover {
+                                Some(i)
+                            } else {
+                                None
+                            },
+                            if let Some(Target::Shortcut(i)) = pressed {
+                                Some(i)
+                            } else {
+                                None
+                            },
+                            if let Focus::Shortcut(i) = focus {
+                                keyboard.then_some(i)
+                            } else {
+                                None
+                            },
+                            level,
+                        );
+                    }
                 }
                 for card in page.layout.cards.iter().filter(|c| c.grouped) {
                     let r = translated(card.rect);
@@ -906,6 +1077,23 @@ impl State {
                             },
                             slot.style,
                         );
+                        if selected == Page::Appearance {
+                            accent.draw(
+                                frame,
+                                control,
+                                r,
+                                &p,
+                                [base_accent, custom_accent],
+                                focus == Focus::Control(i) && keyboard,
+                            );
+                            if let Some(color) = tag_names::color(&control.id) {
+                                frame.disc(
+                                    [r[0] + 24., (r[1] + r[3]) * 0.5],
+                                    5.,
+                                    crate::theme::badges::tag(color),
+                                );
+                            }
+                        }
                     }
                 }
                 frame.unclip();
@@ -919,6 +1107,12 @@ impl State {
                 }
                 if let (Some(t), Some(i)) = (&tooltip, tooltip_pending) {
                     tooltip::draw(frame, t, card_rect(i), [width, height], true);
+                } else if selected == Page::Shortcuts {
+                    if let (Some(t), Some(r)) =
+                        (&tooltip, shortcuts.as_ref().and_then(|v| v.tooltip_rect()))
+                    {
+                        tooltip::draw(frame, t, r, [width, height], true);
+                    }
                 }
             },
             false,
@@ -988,10 +1182,65 @@ impl State {
         self.changed_page(self.navigation.page, i, start);
     }
     fn changed_page(&mut self, page: Page, i: usize, start: Instant) {
-        self.edit_sync = true;
+        let slider = page == Page::Appearance
+            && matches!(
+                self.pages[page as usize].as_ref().unwrap().controls[i].kind,
+                Kind::Slider(_)
+            );
+        if slider && !self.slider_flushing {
+            if self
+                .slider_pending
+                .pending()
+                .is_some_and(|p| *p != (page, i))
+            {
+                self.flush_slider();
+            }
+            self.slider_pending.push((page, i));
+            self.refresh_control_text(page, i);
+            self.sync_scroll_timer();
+            self.dirty = true;
+            #[cfg(not(feature = "release"))]
+            record(
+                &self.diag,
+                "slider_step",
+                &[
+                    (
+                        "id",
+                        &self.pages[page as usize].as_ref().unwrap().controls[i].id,
+                    ),
+                    (
+                        "ms",
+                        &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+                    ),
+                ],
+            );
+            return;
+        }
+        let picker = matches!(
+            self.pages[page as usize].as_ref().unwrap().controls[i].kind,
+            Kind::ColorBox(_) | Kind::Hue(_)
+        );
+        self.edit_sync |= !picker;
         #[cfg(feature = "release")]
         let _ = start;
         if self.page_action(page, i) {
+            #[cfg(not(feature = "release"))]
+            if self.pages[page as usize].as_ref().unwrap().controls[i].id
+                == "appearance.accent.reset"
+            {
+                record(
+                    &self.diag,
+                    "settings_control_changed",
+                    &[
+                        ("id", "appearance.accent.reset"),
+                        ("key", "UseCustomAccent"),
+                        (
+                            "ms",
+                            &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+                        ),
+                    ],
+                );
+            }
             return;
         }
         let c = &self.pages[page as usize]
@@ -1015,6 +1264,15 @@ impl State {
                     ),
                 ],
             );
+        }
+        if picker {
+            self.dirty = true;
+            return;
+        }
+        if slider {
+            self.refresh_control_text(page, i);
+            self.dirty = true;
+            return;
         }
         #[cfg(not(feature = "release"))]
         if page == Page::Gallery && c.enabled && !self.binding.loading {
@@ -1057,7 +1315,7 @@ impl State {
             .page()
             .controls
             .iter()
-            .position(|c| c.id == id && c.enabled)
+            .position(|c| c.id == id && c.enabled && c.visible)
         else {
             return;
         };
@@ -1072,6 +1330,12 @@ impl State {
         self.dirty = true;
     }
     fn key(&mut self, key: Key) {
+        if self.shortcuts_key(key) {
+            return;
+        }
+        if self.accent_key(key, false) {
+            return;
+        }
         self.edit_sync = true;
         self.keyboard = true;
         self.request_tooltip(None);
@@ -1090,6 +1354,7 @@ impl State {
                         Focus::Control(next.unwrap())
                     }
                 }
+                Focus::Shortcut(_) => Focus::Nav,
             };
             for c in &mut self.page_mut().controls {
                 if let Kind::Combo(c) = &mut c.kind {
@@ -1099,9 +1364,11 @@ impl State {
         } else {
             match self.focus {
                 Focus::Nav if matches!(key, Key::Down | Key::Up) => {
+                    let previous = self.navigation.page;
                     let page = self
                         .navigation
                         .move_by(if key == Key::Down { 1 } else { -1 });
+                    self.navigation.page = previous;
                     self.visit(page);
                 }
                 Focus::Control(i) => {
@@ -1191,6 +1458,7 @@ impl State {
                         self.changed(i, start);
                     }
                 }
+                self.accent_pointer(i, point);
             }
         }
         if let Some((start, offset)) = self.scrollbar_drag {
@@ -1212,11 +1480,15 @@ impl State {
             } else {
                 None
             });
+            if let Some(Target::Shortcut(i)) = hit {
+                self.shortcuts_tip(i);
+            }
         }
         self.hover_popup();
         self.sync_scroll_timer();
     }
     fn tick_scroll(&mut self) {
+        self.flush_slider();
         if self.page().scroll.animating() {
             self.page_mut().scroll.tick();
             self.edit_sync = true;
@@ -1238,7 +1510,7 @@ impl State {
         self.sync_scroll_timer();
     }
     fn sync_scroll_timer(&mut self) {
-        let moving = self.pages[self.navigation.page as usize].as_ref().is_some_and(|page| {
+        let moving = self.slider_pending.is_pending() || self.pages[self.navigation.page as usize].as_ref().is_some_and(|page| {
             page.scroll.animating() || page.controls.iter().any(|c| matches!(&c.kind, Kind::Combo(combo) if combo.open && combo.scroll.animating()))
         });
         if moving == self.scroll_timer_running {
@@ -1255,10 +1527,40 @@ impl State {
         }
         self.scroll_timer_running = moving;
     }
+    fn flush_slider(&mut self) {
+        if let Some((page, index)) = self.slider_pending.take() {
+            self.slider_flushing = true;
+            self.changed_page(page, index, Instant::now());
+            self.slider_flushing = false;
+        }
+    }
+    fn refresh_control_text(&mut self, page: Page, index: usize) {
+        let p = self.pages[page as usize].as_ref().unwrap();
+        if p.text.len() != p.controls.len() {
+            return;
+        }
+        let width = p
+            .layout
+            .slots
+            .get(index)
+            .map_or((self.width - self.nav_width() - 44.).max(1.), |s| {
+                s.rect[2] - s.rect[0]
+            });
+        if let Ok(text) = ControlText::new(&self.engine, &p.controls[index], width, self.level) {
+            self.pages[page as usize].as_mut().unwrap().text[index] = text;
+        }
+    }
     fn hit(&self, point: [f32; 2]) -> Option<Target> {
         let inside = |r: [f32; 4]| {
             point[0] >= r[0] && point[0] < r[2] && point[1] >= r[1] && point[1] < r[3]
         };
+        if self.navigation.page == Page::Shortcuts {
+            if let Some(view) = &self.shortcuts {
+                if let Some(i) = view.hit(point) {
+                    return Some(Target::Shortcut(i));
+                }
+            }
+        }
         for (i, c) in self.page().controls.iter().enumerate() {
             if let Kind::Combo(combo) = &c.kind {
                 if combo.open {
@@ -1333,6 +1635,36 @@ fn drain(hwnd: HWND) {
             Message::IndexChanged => {
                 with(|s| s.decorate_pages());
             }
+            Message::AnimationsChanged => {
+                with(State::shortcuts_animations_changed);
+            }
+            Message::ProductPreviews { no, images } => {
+                with(|s| {
+                    if s.no == no {
+                        s.appearance_assets.images = images;
+                        s.decorate_appearance();
+                        s.dirty = true;
+                    }
+                });
+            }
+            Message::TagNameSaved { failed } => {
+                with(|s| {
+                    s.tag_error = failed.then_some(TextKey::Settings_TagNameFailed);
+                    s.refresh_tag_names(true);
+                });
+            }
+            Message::KeysSaved {
+                no,
+                bindings,
+                success,
+                ms,
+            } => {
+                with(|s| {
+                    if s.no == no {
+                        s.shortcuts_saved(bindings, success, ms);
+                    }
+                });
+            }
             Message::AutostartDone {
                 no,
                 state,
@@ -1359,7 +1691,10 @@ fn drain(hwnd: HWND) {
                 });
             }
             Message::PickFolder { no, id } => actions::pick_folder(hwnd, no, &id),
-            Message::Close => post_close(hwnd),
+            Message::Close { force } => {
+                with(|s| s.force_close = force);
+                post_close(hwnd);
+            }
             Message::EditCommit { page, index, text } => {
                 with(|s| {
                     let start = Instant::now();
@@ -1386,6 +1721,8 @@ fn drain(hwnd: HWND) {
                             t.revert();
                         }
                     }
+                    s.edit_sync = true;
+                    s.dirty = true;
                 });
             }
             Message::EditTab(page, reverse) => {
@@ -1410,7 +1747,9 @@ fn drain(hwnd: HWND) {
             #[cfg(not(feature = "release"))]
             Message::Hook(op) => {
                 native_edit::read_drafts();
-                with(|s| s.hook(&op));
+                if !native_edit::tag_hook(&op) {
+                    with(|s| s.hook(&op));
+                }
                 native_edit::sync();
             }
         }
@@ -1429,35 +1768,49 @@ fn receive_settings(hwnd: HWND) {
     let Some(no) = with(|s| s.no) else {
         return;
     };
-    for change in settings::take(no) {
-        let start = Instant::now();
-        with(|s| {
+    native_edit::read_drafts();
+    let changes = settings::take(no);
+    let start = Instant::now();
+    with(|s| {
+        let mut keys = Vec::new();
+        for change in &changes {
             if change.generation > s.applied_generation {
-                s.store.apply_change(&mut s.settings, &change);
-                if change.keys.iter().any(|k| {
-                    matches!(
-                        k.as_str(),
-                        "Theme" | "UseCustomAccent" | "CustomAccentColor"
-                    )
-                }) {
-                    appearance::refresh(
-                        s.settings.string_value("Theme"),
-                        Some((
-                            s.settings.bool_value("UseCustomAccent").unwrap_or(false),
-                            s.settings
-                                .string_value("CustomAccentColor")
-                                .unwrap_or_default()
-                                .into(),
-                        )),
-                        false,
-                    );
-                }
-                if let Err(e) = s.refresh() {
-                    error(&s.diag, &e.to_string());
+                s.store.apply_change(&mut s.settings, change);
+                for key in &change.keys {
+                    if !keys.contains(key) {
+                        keys.push(key.clone());
+                    }
                 }
                 s.applied_generation = change.generation;
             }
-        });
+        }
+        if keys.is_empty() {
+            return;
+        }
+        if keys.iter().any(|k| {
+            matches!(
+                k.as_str(),
+                "Theme" | "UseCustomAccent" | "CustomAccentColor"
+            )
+        }) {
+            appearance::settings_changed(hwnd, &s.store.snapshot(), &keys, s.applied_generation);
+        }
+        if keys.iter().all(|k| k == "CustomAccentColor") {
+            if let Some(page) = s.pages[Page::Appearance as usize].as_mut() {
+                s.binding.loading = true;
+                for control in &mut page.controls {
+                    if control.binding == Some("CustomAccentColor") {
+                        control.set_value(&s.settings.get("CustomAccentColor").unwrap_or_default());
+                    }
+                }
+                s.binding.loading = false;
+            }
+            s.dirty = true;
+        } else if let Err(e) = s.refresh() {
+            error(&s.diag, &e.to_string());
+        }
+    });
+    for change in changes {
         settings::acknowledge(no, change.generation, start.elapsed().as_secs_f64() * 1000.);
     }
     sync_title(hwnd);
@@ -1474,7 +1827,20 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 crate::theme::apply(p.palette, p.generation);
                 appearance::apply_window_dwm(hwnd, &p.palette);
                 with(|s| {
+                    if s.palette.generation != p.generation {
+                        appearance::note_rebuild();
+                    }
                     s.palette = p;
+                    if !appearance::animations_enabled(&s.settings) {
+                        if let Some(view) = &mut s.shortcuts {
+                            view.settle();
+                        }
+                        if s.navigation.page == Page::Shortcuts {
+                            s.shortcuts_layout();
+                        }
+                        s.shortcuts_timer();
+                    }
+                    s.decorate_appearance();
                     s.dirty = true;
                 });
                 appearance::refresh_edits(hwnd);
@@ -1492,8 +1858,15 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             appearance::debounce(hwnd)
         }
         WM_TIMER if wp.0 == appearance::TIMER_THEME_DEBOUNCE => appearance::tick(hwnd),
+        WM_TIMER if wp.0 == appearance::TIMER_ACCENT_FRAME => appearance::flush_accent(hwnd),
+        tags::WM_TAGS_CHANGED => {
+            with(|s| s.refresh_tag_names(true));
+        }
         WM_TIMER if wp.0 == TIMER_SCROLL => {
             with(State::tick_scroll);
+        }
+        WM_TIMER if wp.0 == shortcuts_page::TIMER => {
+            with(State::shortcuts_tick);
         }
         WM_TIMER if wp.0 == TIMER_TOOLTIP => {
             // SAFETY: one-shot tooltip timer belongs to this window.
@@ -1501,6 +1874,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let _ = KillTimer(hwnd, TIMER_TOOLTIP);
             }
             with(|s| {
+                if s.shortcuts_tip_tick() {
+                    return;
+                }
                 if let Some(c) = s.tooltip_pending.and_then(|i| s.page().controls.get(i)) {
                     s.tooltip = s
                         .engine
@@ -1588,24 +1964,45 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             return appearance::edit_brush_background(wp, crate::theme::palette().bg_layer2)
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let chord = host::recording_chord(wp, lp);
+            if with(|s| s.shortcuts_record(chord)).unwrap_or(false) {
+                return LRESULT(0);
+            }
             // SAFETY: read modifier state only; no injected keyboard input.
             let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             // SAFETY: read modifier state only.
             let alt = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
             if let Some(key) = native_key(wp.0 as u16, shift, alt) {
-                with(|s| s.key(key));
+                with(|s| {
+                    if !s.accent_key(key, shift) {
+                        s.key(key);
+                    }
+                });
             } else {
                 return default_proc(hwnd, msg, wp, lp);
             }
         }
         WM_CHAR => {
+            if with(|s| s.shortcuts.as_ref().is_some_and(|v| v.editor.recording())).unwrap_or(false)
+            {
+                return LRESULT(0);
+            }
             if let Some(ch) = char::from_u32(wp.0 as u32).filter(|c| !c.is_control() && *c != ' ') {
                 with(|s| s.key(Key::Char(ch)));
             }
         }
+        WM_SYSCHAR => return LRESULT(0),
+        WM_SHOWWINDOW if wp.0 == 0 => {
+            with(State::shortcuts_hidden);
+        }
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL
-        | WM_CANCELMODE | WM_SETCURSOR => return pointer(hwnd, msg, wp, lp),
+        | WM_CANCELMODE | WM_CAPTURECHANGED | WM_SETCURSOR => return pointer(hwnd, msg, wp, lp),
         WM_CLOSE => {
+            if !with(State::shortcuts_close).unwrap_or(true) {
+                return LRESULT(0);
+            }
+            with(State::flush_slider);
+            appearance::flush_accent(hwnd);
             with(|s| {
                 s.closing = true;
                 s.slot.store(0, Ordering::Release);
@@ -1698,14 +2095,21 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 capture = true;
                 if let Some(Target::Control(i)) = s.pressed {
                     s.focus = Focus::Control(i);
-                    s.dragging = matches!(s.page().controls[i].kind, Kind::Slider(_));
+                    s.dragging = matches!(
+                        s.page().controls[i].kind,
+                        Kind::Slider(_) | Kind::ColorBox(_) | Kind::Hue(_)
+                    );
                     if s.dragging {
                         let rect = s.card_rect(i);
                         let start = Instant::now();
                         if s.page_mut().controls[i].click(point, rect, now_ms()) {
                             s.changed(i, start);
                         }
+                        s.accent_pointer(i, point);
                     }
+                }
+                if let Some(Target::Shortcut(i)) = s.pressed {
+                    s.focus = Focus::Shortcut(i);
                 }
                 if s.pressed == Some(Target::Scrollbar) {
                     s.scrollbar_drag = Some((point[1], s.page().scroll.offset));
@@ -1720,6 +2124,7 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if pressed == hit && !s.dragging {
                     match hit {
                         Some(Target::Nav(p)) => s.visit(p),
+                        Some(Target::Shortcut(i)) => s.shortcuts_action(i),
                         Some(Target::Control(i)) => {
                             let r = s.card_rect(i);
                             let start = Instant::now();
@@ -1759,13 +2164,13 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 s.sync_scroll_timer();
                 s.dirty = true;
             }
-            WM_CANCELMODE => {
+            WM_CANCELMODE | WM_CAPTURECHANGED => {
                 s.pressed = None;
                 s.dragging = false;
                 s.scrollbar_drag = None;
                 s.hover_caption = None;
                 s.pressed_caption = None;
-                release = true;
+                release = msg == WM_CANCELMODE;
                 s.dirty = true;
             }
             _ => {}
@@ -1801,7 +2206,7 @@ pub(super) fn test_hook(opener: HWND, op: &str, diag: &SharedDiagnostics) -> boo
         return true;
     }
     if op == "close" {
-        hub::settings_message(Message::Close);
+        hub::settings_message(Message::Close { force: false });
         return true;
     }
     if op == "ui-state"
@@ -1810,7 +2215,14 @@ pub(super) fn test_hook(opener: HWND, op: &str, diag: &SharedDiagnostics) -> boo
         || op.starts_with("key:")
         || op.starts_with("mouse-move:")
         || op.starts_with("wheel:")
+        || op.starts_with("scroll:")
         || op.starts_with("pick-folder:")
+        || op.starts_with("accent-drag:")
+        || op == "accent-drag-end"
+        || op.starts_with("tag-name:")
+        || op.starts_with("tag-name-draft:")
+        || op.starts_with("tag-name-key:")
+        || op.starts_with("keys:")
     {
         if hub::tool_entry(registry::ToolKind::Settings).is_none() {
             record(diag, "settings_ui_state", &[("open", "false")]);
@@ -1824,6 +2236,12 @@ pub(super) fn test_hook(opener: HWND, op: &str, diag: &SharedDiagnostics) -> boo
 #[cfg(not(feature = "release"))]
 impl State {
     fn hook(&mut self, op: &str) {
+        if self.shortcuts_hook(op) {
+            return;
+        }
+        if self.appearance_hook(op) {
+            return;
+        }
         if op == "ui-state" {
             self.paint();
             let mut controls = NAV_ROWS
@@ -1845,6 +2263,13 @@ impl State {
                 let a = c.data();
                 format!("{}|{:?}|{}|{}|{}", c.id, a.role, a.name, a.value, a.enabled)
             }));
+            if self.navigation.page == Page::Shortcuts {
+                if let Some(view) = &self.shortcuts {
+                    controls.extend(view.accessibility().into_iter().map(|(id, a)| {
+                        format!("{id}|{:?}|{}|{}|{}", a.role, a.name, a.value, a.enabled)
+                    }));
+                }
+            }
             let focused = match self.focus {
                 Focus::Nav => format!("nav.{}", self.navigation.page.id()),
                 Focus::Control(i) => self
@@ -1852,6 +2277,10 @@ impl State {
                     .controls
                     .get(i)
                     .map_or_else(String::new, |c| c.id.clone()),
+                Focus::Shortcut(i) => self
+                    .shortcuts
+                    .as_ref()
+                    .map_or_else(String::new, |v| v.focused_id(i)),
             };
             let built = self
                 .navigation
@@ -1868,13 +2297,14 @@ impl State {
                 let mut detail = match &c.kind {
                     Kind::Combo(combo)=>json!({"id":c.id,"value":c.value(),"open":combo.open,"selected":combo.selected,"highlighted":combo.highlight,"highlighted_text":combo.items.get(combo.highlight),"first_visible":combo.first_visible(),"scroll_offset":combo.scroll.offset,"popup_rect":combo.popup(self.combo_anchor(i),[self.width,self.height]),"items":combo.items.len()}),
                     Kind::Slider(slider)=>json!({"id":c.id,"value":slider.value}),
-                    Kind::Radio(radio)=>json!({"id":c.id,"selected":radio.selected,"text":radio.items.get(radio.selected)}),
-                    Kind::TextBox(edit)=>json!({"id":c.id,"text":edit.text,"committed":edit.committed,"native_id":native_edit::control_id(self.navigation.page, i, &c.id),"hosted":native_edit::editor_hosted(&self.editors,self.navigation.page,i)}),
+                    Kind::Radio(radio)=>json!({"id":c.id,"selected":radio.selected,"text":radio.items.get(radio.selected),"value":c.value()}),
+                    Kind::TextBox(edit)=>json!({"id":c.id,"text":edit.text,"committed":edit.committed,"native_id":native_edit::control_id(self.navigation.page, i, &c.id),"hosted":native_edit::editor_hosted(&self.editors,self.navigation.page,i),"font_face":native_edit::editor_face(&self.editors,self.navigation.page,i)}),
                     _=>json!({"id":c.id,"value":c.data().value}),
                 };
                 if let Some(slot) = self.page().layout.slots.get(i) {
                     detail["group"] = self.page().controls.get(slot.group).map_or("", |c| c.id.as_str()).into();
                 }
+                detail["visible"] = c.visible.into();
                 detail
             }).collect::<Vec<_>>();
             record(
@@ -1883,6 +2313,22 @@ impl State {
                 &[
                     ("open", "true"),
                     ("page", self.navigation.page.id()),
+                    ("accent_panel", &self.accent_state().to_string()),
+                    ("tag_names", &self.tag_names_state().to_string()),
+                    (
+                        "theme_selection",
+                        &self.settings.get_string("Theme").unwrap_or_default(),
+                    ),
+                    (
+                        "product_previews",
+                        &self
+                            .appearance_assets
+                            .images
+                            .iter()
+                            .flatten()
+                            .count()
+                            .to_string(),
+                    ),
                     ("autostart", &format!("{:?}", self.autostart_state)),
                     ("autostart_busy", &self.autostart_busy.to_string()),
                     ("com_ready", &self.com_ready.to_string()),
@@ -1947,7 +2393,7 @@ impl State {
                 .page()
                 .controls
                 .iter()
-                .position(|c| c.id == id && c.enabled)
+                .position(|c| c.id == id && c.enabled && c.visible)
             {
                 let value = oriel_core::json::from_str(value)
                     .unwrap_or_else(|_| Value::String(value.into()));
@@ -1968,6 +2414,19 @@ impl State {
                     }
                 }
             }
+        } else if let Some(value) = op
+            .strip_prefix("scroll:")
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+        {
+            // Dev-only page scroll is independent of a native EDIT's focus.
+            let scroll = &mut self.page_mut().scroll;
+            scroll.offset = value.clamp(0., scroll.max);
+            scroll.target = scroll.offset;
+            self.edit_sync = true;
+            self.dirty = true;
+            self.request_tooltip(None);
+            self.sync_scroll_timer();
         } else if let Some(coords) = op.strip_prefix("wheel:") {
             if let Ok(values) = coords
                 .split(',')

@@ -105,6 +105,9 @@ impl PageLayout {
         }
         let mut top = 0.;
         for (i, control) in controls.iter().enumerate() {
+            if !control.visible {
+                continue;
+            }
             if owner[i].is_some_and(|header| header != i) {
                 continue;
             }
@@ -133,11 +136,25 @@ impl PageLayout {
                     }
                 }
                 for row in &card.rows {
+                    if !row
+                        .controls
+                        .iter()
+                        .any(|&i| controls.get(i).is_some_and(|c| c.visible))
+                    {
+                        continue;
+                    }
                     layout
                         .dividers
                         .push([16., top, (width - 16.).max(16.), top + 1.]);
                     top += 1.;
-                    let bottom = top + 64. + level * 3. + density;
+                    let height = row
+                        .controls
+                        .iter()
+                        .filter_map(|&i| controls.get(i))
+                        .filter(|c| matches!(c.kind, Kind::ColorBox(_)))
+                        .map(|c| c.height(width, level, density))
+                        .fold(64. + level * 3. + density, f32::max);
+                    let bottom = top + height;
                     let mut right = width;
                     let all_buttons = row.controls.iter().all(|&i| {
                         controls
@@ -191,7 +208,7 @@ impl PageLayout {
                             rect,
                             hit,
                             group: i,
-                            visible: true,
+                            visible: control.visible,
                             style: RowStyle {
                                 card: false,
                                 label: position == 0 && row.label,

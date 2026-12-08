@@ -916,3 +916,87 @@ Settings_IndexDisabled	索引：已禁用
 Settings_IndexError	索引：错误
 Settings_PickerFailed	无法打开文件夹选择器。
 Settings_AskCopilot	询问 Copilot
+Settings_ProductIcon	应用图标
+Settings_ProductBlue	OrielFolder · 蓝色（默认）
+Settings_ProductClassic	OrielFolder · 经典
+Settings_ProductIconNote	窗口和托盘图标立即更新。任务栏固定图标和开始菜单图标来自快捷方式，不随此设置更改。
+Settings_Theme	主题
+Settings_ThemeSystem	跟随系统
+Settings_ThemeLight	浅色
+Settings_ThemeDark	深色
+Settings_ThemeSolarized	Solarized Light
+Settings_ThemeNord	Nord
+Settings_ThemeOneDark	One Dark
+Settings_ThemeDracula	Dracula
+Settings_ThemeTokyoNight	Tokyo Night
+Settings_ThemeCatppuccin	Catppuccin
+Settings_ThemeGruvbox	Gruvbox
+Settings_ThemeMonokai	Monokai
+Settings_AccentOverrideBadge	已覆盖强调色
+Settings_CustomAccent	自定义强调色
+Settings_AccentSV	饱和度与亮度
+Settings_AccentHue	色相
+Settings_AccentCurrent	当前主题强调色
+Settings_AccentCustom	自定义
+Settings_AccentReset	重置
+Settings_Density	文件间距
+Settings_IconFontScale	图标与字体大小
+Settings_ListColumnWidth	列表视图项目宽度
+Settings_IconPack	图标包
+Settings_IconPackSystem	系统
+Settings_IconPackRemix	Remix
+Settings_IconPackPhosphor	Phosphor
+Settings_IconPackTabler	Tabler
+Settings_FolderCustomIcons	文件夹自定义图标（desktop.ini）
+Settings_FolderTags	文件夹颜色标签
+Settings_TagNamesNote	名称去除首尾空白，最多保留 40 个 Unicode 字符。留空恢复默认名称。
+Settings_TagNameFailed	无法保存颜色标签名称。
+Settings_TagNameInvalid	颜色标签名称不能含有控制字符。
+Settings_TagsView	查看分类
+Settings_Animations	动画
+Settings_FontSegoe	Segoe UI Variable
+Settings_FontInter	Inter
+Settings_FontGeist	Geist
+Settings_FontNoto	Noto Sans SC（思源黑体）
+Settings_FontPretendard	Pretendard
+Settings_FontArial	Arial
+Settings_FontVerdana	Verdana
+Settings_FontCalibri	Calibri
+Settings_FontCascadia	Cascadia Code
+Settings_FontConsolas	Consolas
+Settings_FontCourier	Courier New
+Settings_FontMalgun	맑은 고딕（韩文）
+Settings_FontYaHei	微软雅黑 UI
+Settings_FontYuGothic	游ゴシック UI
+Settings_KeysNavigation	导航
+Settings_KeysEdit	编辑
+Settings_KeysEditButton	编辑
+Settings_KeysSelection	选择
+Settings_KeysView	视图
+Settings_KeysHelp	帮助
+Settings_KeysShelf	暂存架
+Settings_KeysResetAll	全部重置
+Settings_KeysSave	保存
+Settings_KeysDiscard	放弃
+Settings_KeysCancel	取消
+Settings_KeysConfirm	确认
+Settings_KeysRecord	记录快捷键
+Settings_KeysRemove	移除快捷键
+Settings_ShortcutsResetOne	重置此命令的快捷键
+Settings_ShortcutsNone	(无)
+Settings_KeysWaiting	请按键…
+Settings_KeysFixed	不可更改
+Settings_KeysReserved	{0} — 系统保留键
+Settings_KeysStructural	{0} — 不可更改
+Settings_KeysConflict	{0} 已用于“{1}”
+Settings_KeysReplace	替换
+Settings_KeysResetPrompt	将所有快捷键恢复为默认值？保存后生效。
+Settings_KeysDiscardPrompt	放弃尚未保存的快捷键修改？
+Settings_KeysLeavePrompt	快捷键有未保存的修改，是否在离开前保存？
+Settings_KeysSaveFailed	无法保存快捷键。修改已保留，请重试。
+Settings_KeysSaving	正在保存…
+Settings_ShortcutsSaved	快捷键已保存
+Settings_AccentRestoreTitle	恢复主题强调色
+Settings_AccentRestoreNote	关闭自定义强调色，保留所选颜色。
+Settings_TagsCategoriesTitle	颜色分类
+Settings_TagsCategoriesNote	在新标签页中打开所有颜色分类。

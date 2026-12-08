@@ -201,6 +201,19 @@ pub(super) fn preload_bindings() {
     }
 }
 
+/// Refresh the process cache after an external in-memory schema publication; no I/O.
+pub(super) fn reload_bindings() {
+    let Some(h) = HUB.get() else {
+        return;
+    };
+    let json = h.shared.store.key_bindings_json().unwrap_or_default();
+    let next = crate::command::Bindings::from_json(&json).unwrap_or_default();
+    let mut current = lock(&h.bindings);
+    if current.as_ref().is_none_or(|old| **old != next) {
+        *current = Some(Arc::new(next));
+    }
+}
+
 /// Save a binding edit through the M5 store, then notify each UI thread.
 /// Call from a worker because the settings save can perform disk I/O.
 pub fn apply_and_save(bindings: &crate::command::Bindings) -> io::Result<()> {
@@ -680,7 +693,7 @@ fn is_main(reg: &Registry<Delivery>, no: WindowNo) -> bool {
 fn close_tools(hwnds: Vec<isize>) {
     for hwnd in hwnds {
         if tool_entry(ToolKind::Settings).is_some_and(|e| e.hwnd == hwnd) {
-            settings_message(super::settings_window::Message::Close);
+            settings_message(super::settings_window::Message::Close { force: true });
         } else {
             post_close(HWND(hwnd as *mut _));
         }

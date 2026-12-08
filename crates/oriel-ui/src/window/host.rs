@@ -360,20 +360,33 @@ pub(super) fn execute(command: Command) {
     }
 }
 
-pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
-    if wp.0 == VK_APPS.0 as usize {
-        // VK_APPS: DefWindowProc sends WM_CONTEXTMENU (lParam == -1), the app menu.
-        return false;
-    }
+pub(super) fn native_chord(wp: WPARAM) -> KeyChord {
     // SAFETY: only reads the current thread's modifier state, never injects input.
-    let chord = unsafe {
+    unsafe {
         KeyChord {
             vk: wp.0 as u16,
             ctrl: GetKeyState(VK_CONTROL.0 as i32) < 0,
             alt: GetKeyState(VK_MENU.0 as i32) < 0,
             shift: GetKeyState(VK_SHIFT.0 as i32) < 0,
         }
-    };
+    }
+}
+/// The recorder uses the same native modifier construction and the M7.1 IME map.
+pub(super) fn recording_chord(wp: WPARAM, lp: LPARAM) -> KeyChord {
+    let chord = native_chord(wp);
+    if chord.to_string().parse::<KeyChord>().is_ok() {
+        return chord;
+    }
+    chord
+        .ime_fallback(((lp.0 as u32 >> 16) & 255) as u8)
+        .unwrap_or(chord)
+}
+pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    if wp.0 == VK_APPS.0 as usize {
+        // VK_APPS: DefWindowProc sends WM_CONTEXTMENU (lParam == -1), the app menu.
+        return false;
+    }
+    let chord = native_chord(wp);
     #[cfg(not(feature = "release"))]
     let chord = edit::test_chord_override(hwnd, msg, wp).unwrap_or(chord);
     dispatch_chord(hwnd, chord, Some((msg, lp)))
