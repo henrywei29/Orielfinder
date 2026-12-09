@@ -49,6 +49,13 @@ impl Fixture {
         }
     }
     pub fn start(&self, ops: &str, no_git: bool) -> Run {
+        self.start_options(ops, no_git, true)
+    }
+    /// M9.11: fresh profiles must exercise the real first-run trigger.
+    pub fn start_onboarding(&self, ops: &str) -> Run {
+        self.start_options(ops, false, false)
+    }
+    fn start_options(&self, ops: &str, no_git: bool, suppress_onboarding: bool) -> Run {
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
         // At most 29 ASCII characters, even for u32::MAX PID / u64::MAX serial.
         let scope = format!("m99-{:x}-{serial:x}", std::process::id());
@@ -71,6 +78,11 @@ impl Fixture {
             .args(["--exit-after-ms", "90000"])
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if suppress_onboarding {
+            command.env("ORIEL_NO_ONBOARDING", "1");
+        } else {
+            command.env_remove("ORIEL_NO_ONBOARDING");
+        }
         if no_git {
             // M8.9 discovery searches PATH and these three roots. Override the
             // existing inputs and the native 64-bit ProgramFiles alias in this

@@ -690,14 +690,14 @@ Text_MillerColumns
 Text_DetailsView	
 Text_ListView	
 Text_IconView	
-Text_ToggleSplitView	
+Text_ToggleSplitView	分割ビュー切替
 Text_Deleted	
 Text_TogglePreview	
 Text_AutoFitColumns	
 Text_OpenSelectionInNewTabs	
 Text_OpenTerminal	
-Text_OpenSettings	
-Text_KeyboardShortcuts	
+Text_OpenSettings	設定を開く
+Text_KeyboardShortcuts	すべてのショートカット
 Text_OpenHelp	
 Text_OpenWorkspace	
 Text_ToggleShelf	
@@ -745,3 +745,40 @@ Connection_FingerprintInvalid
 Connection_DetailsInvalid	
 Connection_ShareInvalid	
 Connection_ProtocolInvalid	
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	システム
+Settings_ThemeLight	ライト
+Settings_ThemeDark	ダーク
+Settings_KeysShelf	Shelf
+Settings_DefaultFM	既定のファイルマネージャー
+Settings_DefaultFMDevDisabled	Dev では既定のファイル関連付けを変更できません。
+Settings_ShortcutsNone	（未設定）
+Settings_OnboardingTitle	紹介
+Settings_OnboardingReplay	紹介をもう一度見る
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	ファイルエクスプローラーを、再構築する。
+Onboarding_MillerTitle	ミラーカラム
+Onboarding_MillerBody	カスケード式カラムビューでフォルダを掘り下げる。\n→キーで進む、←キーで戻る。
+Onboarding_ThisPC	PC
+Onboarding_Projects	プロジェクト
+Onboarding_Notes	メモ
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	タブ & 切り離し
+Onboarding_TabsBody	複数のフォルダをタブで開き、\nタブを外にドラッグして別ウィンドウへ分離。
+Onboarding_ShelfTitle	Shelf & 分割ビュー
+Onboarding_ShelfBody	ファイルをShelf（右端）に一時保管し、\n分割ビューで一つのウィンドウから移動。
+Onboarding_Source	コピー元
+Onboarding_Destination	コピー先
+Onboarding_ThemeTitle	テーマを選択
+Onboarding_ThemeBody	設定からいつでも変更できます。
+Onboarding_ShortcutsTitle	便利なショートカット
+Onboarding_Done	使い始める
+Onboarding_Next	次へ
+Onboarding_ThemeHint	システムは Windows の設定に従います。
+Onboarding_PageDot	ページ {0}: {1}
+Onboarding_DefaultFMNote	紹介を完了すると適用されます。
+Onboarding_BackForward	戻る / 進む

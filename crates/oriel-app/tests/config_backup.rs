@@ -49,6 +49,7 @@ fn start(f: &Fixture, ops: &str, failure: Option<&str>) -> Run {
     let output = f.root.join(format!("backup-events-{serial}.jsonl"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"));
     command
+        .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", &f.root)
         .env("USERPROFILE", &f.root)
         .env("ORIEL_INSTANCE_SCOPE", scope)

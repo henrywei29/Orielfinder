@@ -70,6 +70,7 @@ struct Hub {
     empty: Condvar,
     inboxes: Mutex<HashMap<WindowNo, VecDeque<Delivery>>>,
     settings_window: Mutex<super::settings_window::Inbox>,
+    onboarding_inboxes: Mutex<HashMap<WindowNo, VecDeque<super::onboarding::Message>>>,
     crash_inboxes: Mutex<HashMap<WindowNo, VecDeque<super::crash_notice::Message>>>,
     backup_inboxes: Mutex<HashMap<WindowNo, VecDeque<super::config_backup::Update>>>,
     bindings: Mutex<Option<Arc<crate::command::Bindings>>>,
@@ -125,6 +126,7 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             empty: Condvar::new(),
             inboxes: Mutex::new(HashMap::new()),
             settings_window: Mutex::new(super::settings_window::Inbox::default()),
+            onboarding_inboxes: Mutex::new(HashMap::new()),
             crash_inboxes: Mutex::new(HashMap::new()),
             backup_inboxes: Mutex::new(HashMap::new()),
             bindings: Mutex::new(None),
@@ -593,6 +595,9 @@ pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> b
         if kind == Kind::Tool(ToolKind::Settings) {
             let _ = platform::post(hwnd, super::settings_window::WM_SETTINGS_WINDOW);
         }
+        if kind == Kind::Tool(ToolKind::Onboarding) {
+            let _ = platform::post(hwnd, super::onboarding::WM_ONBOARDING);
+        }
     }
     true
 }
@@ -706,15 +711,24 @@ fn close_tools(hwnds: Vec<isize>) {
 }
 
 pub(crate) fn open_tool(kind: ToolKind, opener: HWND) {
-    open_tool_at(kind, opener, None);
+    open_tool_at(kind, opener, None, None);
 }
 
 pub(crate) fn open_settings(opener: HWND, section: Option<crate::controls::Page>) {
-    open_tool_at(ToolKind::Settings, opener, section);
+    open_tool_at(ToolKind::Settings, opener, section, None);
 }
 
-fn open_tool_at(kind: ToolKind, opener: HWND, section: Option<crate::controls::Page>) {
-    let started = Instant::now();
+pub(super) fn open_onboarding(opener: HWND, reason: super::onboarding::Reason, started: Instant) {
+    open_tool_at(ToolKind::Onboarding, opener, None, Some((reason, started)));
+}
+
+fn open_tool_at(
+    kind: ToolKind,
+    opener: HWND,
+    section: Option<crate::controls::Page>,
+    onboarding: Option<(super::onboarding::Reason, Instant)>,
+) {
+    let started = onboarding.map_or_else(Instant::now, |(_, started)| started);
     let Some(h) = HUB.get() else {
         return;
     };
@@ -745,12 +759,20 @@ fn open_tool_at(kind: ToolKind, opener: HWND, section: Option<crate::controls::P
                 .or_default()
                 .push_back(super::settings_window::Message::Open { section, started });
         }
+        if let Some((reason, started)) = onboarding {
+            lock(&h.onboarding_inboxes)
+                .entry(no)
+                .or_default()
+                .push_back(super::onboarding::Message::Open { reason, started });
+        }
         match action {
             OpenTool::Starting => return,
             OpenTool::Activate(hwnd) => {
                 drop(reg);
                 let message = if kind == ToolKind::Settings {
                     super::settings_window::WM_SETTINGS_WINDOW
+                } else if kind == ToolKind::Onboarding {
+                    super::onboarding::WM_ONBOARDING
                 } else {
                     tool::WM_TOOL_ACTIVATE
                 };
@@ -797,6 +819,35 @@ pub(super) fn take_settings_messages(no: WindowNo) -> VecDeque<super::settings_w
     HUB.get()
         .and_then(|h| lock(&h.settings_window).messages.remove(&no))
         .unwrap_or_default()
+}
+pub(super) fn onboarding_message(no: WindowNo, message: super::onboarding::Message) -> bool {
+    let Some(h) = HUB.get() else {
+        return false;
+    };
+    let reg = lock(&h.reg);
+    let Some(entry) = reg.get(no).filter(|e| !e.closed) else {
+        return false;
+    };
+    let mut inboxes = lock(&h.onboarding_inboxes);
+    inboxes.entry(no).or_default().push_back(message);
+    if entry.hwnd != 0
+        && platform::post(HWND(entry.hwnd as _), super::onboarding::WM_ONBOARDING).is_err()
+    {
+        inboxes.remove(&no);
+        return false;
+    }
+    true
+}
+pub(super) fn take_onboarding_messages(no: WindowNo) -> VecDeque<super::onboarding::Message> {
+    HUB.get()
+        .and_then(|h| lock(&h.onboarding_inboxes).remove(&no))
+        .unwrap_or_default()
+}
+#[cfg(not(feature = "release"))]
+pub(super) fn first_main() -> Option<registry::Entry> {
+    HUB.get()
+        .and_then(|h| lock(&h.reg).get(1).cloned())
+        .filter(|e| e.kind == Kind::Main && !e.closed)
 }
 pub(super) fn settings_owner() -> Option<(WindowNo, isize)> {
     let h = HUB.get()?;
@@ -1117,6 +1168,7 @@ pub(crate) fn unregister(no: WindowNo) {
         close_tools(close);
         lock(&h.inboxes).remove(&no);
         lock(&h.settings_window).messages.remove(&no);
+        lock(&h.onboarding_inboxes).remove(&no);
         lock(&h.crash_inboxes).remove(&no);
         lock(&h.backup_inboxes).remove(&no);
         super::settings::forget(no);

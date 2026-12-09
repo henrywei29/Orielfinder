@@ -474,6 +474,7 @@ impl App {
                 "crash:",
                 "stall:",
                 "backup:",
+                "onboarding:",
             ]
             .iter()
             .any(|prefix| op.starts_with(prefix))

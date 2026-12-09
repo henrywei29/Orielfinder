@@ -375,7 +375,7 @@ impl Frame<'_> {
 }
 
 /// Row-vector 3 × 2 product (`l` applied first, then `r`), the D2D convention.
-fn mul(
+pub(crate) fn mul(
     l: &windows::Foundation::Numerics::Matrix3x2,
     r: &windows::Foundation::Numerics::Matrix3x2,
 ) -> windows::Foundation::Numerics::Matrix3x2 {

@@ -43,7 +43,8 @@ fn fixture() -> (PathBuf, String) {
 }
 fn command(base: &Path, scope: &str, output: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"));
-    cmd.env("LOCALAPPDATA", base.join("local"))
+    cmd.env("ORIEL_NO_ONBOARDING", "1")
+        .env("LOCALAPPDATA", base.join("local"))
         .env("USERPROFILE", base.join("profile"))
         .env("ORIEL_INSTANCE_SCOPE", scope)
         .env("ORIEL_INDEX_ROOTS", base.join("index-root"))

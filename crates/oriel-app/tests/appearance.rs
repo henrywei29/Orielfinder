@@ -41,6 +41,7 @@ impl Run {
         fs::write(data.join("settings.json"), json::to_vec(&settings).unwrap()).unwrap();
         let output = root.join("appearance-events.jsonl");
         let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+            .env("ORIEL_NO_ONBOARDING", "1")
             .env("LOCALAPPDATA", &root)
             .env("USERPROFILE", &root)
             .env("ORIEL_INDEX_ROOTS", &folder)

@@ -690,14 +690,14 @@ Text_MillerColumns
 Text_DetailsView	
 Text_ListView	
 Text_IconView	
-Text_ToggleSplitView	
+Text_ToggleSplitView	切換分割檢視
 Text_Deleted	
 Text_TogglePreview	
 Text_AutoFitColumns	
 Text_OpenSelectionInNewTabs	
 Text_OpenTerminal	
-Text_OpenSettings	
-Text_KeyboardShortcuts	
+Text_OpenSettings	開啟設定
+Text_KeyboardShortcuts	所有快捷鍵
 Text_OpenHelp	
 Text_OpenWorkspace	
 Text_ToggleShelf	
@@ -745,3 +745,40 @@ Connection_FingerprintInvalid
 Connection_DetailsInvalid	
 Connection_ShareInvalid	
 Connection_ProtocolInvalid	
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	系統
+Settings_ThemeLight	淺色
+Settings_ThemeDark	深色
+Settings_KeysShelf	Shelf
+Settings_DefaultFM	預設檔案管理員
+Settings_DefaultFMDevDisabled	Dev 無法變更預設檔案關聯。
+Settings_ShortcutsNone	（未設定）
+Settings_OnboardingTitle	引導介紹
+Settings_OnboardingReplay	重新查看引導
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	重新構想的檔案總管。
+Onboarding_MillerTitle	Miller 欄
+Onboarding_MillerBody	透過層疊欄視圖深入資料夾。\n按 → 進入，按 ← 返回。
+Onboarding_ThisPC	本機
+Onboarding_Projects	專案
+Onboarding_Notes	筆記
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	分頁與分離
+Onboarding_TabsBody	在分頁中開啟多個資料夾，\n將分頁拖出可分離為新視窗。
+Onboarding_ShelfTitle	Shelf 與分割檢視
+Onboarding_ShelfBody	將檔案暫存到 Shelf（右側邊緣），\n分割檢視讓你在同一視窗內移動檔案。
+Onboarding_Source	來源
+Onboarding_Destination	目標
+Onboarding_ThemeTitle	選擇主題
+Onboarding_ThemeBody	可以隨時在設定中變更。
+Onboarding_ShortcutsTitle	常用快捷鍵
+Onboarding_Done	開始使用
+Onboarding_Next	下一步
+Onboarding_ThemeHint	系統主題跟隨 Windows 設定。
+Onboarding_PageDot	第 {0} 頁：{1}
+Onboarding_DefaultFMNote	完成引導時套用。
+Onboarding_BackForward	上一頁 / 下一頁

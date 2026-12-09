@@ -23,6 +23,7 @@ pub(crate) mod cloud;
 mod dialogs;
 pub(crate) mod git;
 pub(crate) mod network;
+mod onboarding;
 pub(crate) mod remote;
 #[cfg(not(feature = "release"))]
 pub use autostart_hook::run_autostart_action;
@@ -597,6 +598,9 @@ unsafe extern "system" fn dispatch_window_message(
     wp: WPARAM,
     lp: LPARAM,
 ) -> LRESULT {
+    if onboarding::THREAD.get() {
+        return onboarding::message(hwnd, msg, wp, lp);
+    }
     if settings_window::THREAD.get() {
         return settings_window::message(hwnd, msg, wp, lp);
     }
@@ -797,6 +801,7 @@ unsafe extern "system" fn dispatch_window_message(
             }
             return LRESULT(0);
         }
+        onboarding::WM_ONBOARDING => onboarding::first_run_idle(hwnd),
         crash_notice::WM_CRASH_NOTICE => {
             if wp.0 == 1 {
                 stall_watch::ack(lp.0 as u64);

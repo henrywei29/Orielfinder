@@ -51,6 +51,7 @@ impl Run {
         let scope = format!("m96-{:x}-{serial:x}", std::process::id());
         assert!(oriel_core::identity::valid_scope(&scope));
         let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+            .env("ORIEL_NO_ONBOARDING", "1")
             .env("LOCALAPPDATA", &root)
             .env("USERPROFILE", &root)
             .env("ORIEL_INDEX_ROOTS", &folder)

@@ -25,6 +25,7 @@ fn bmp() -> Vec<u8> {
 }
 fn run(folder: &Path, profile: &Path, out: &Path) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+        .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", profile)
         .args(["--new-instance", "--thumb-bench-ui"])
         .arg(folder)

@@ -839,6 +839,7 @@ impl App {
                         error(&self.diag, &e.to_string());
                     }
                 } else if config_backup::test_hook(self, &step)
+                    || onboarding::test_hook(self, &step)
                     || stall_watch::test_hook(self, &step)
                     || crash_notice::test_hook(self, &step)
                     || self.test_appearance_asset(&step)

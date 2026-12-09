@@ -690,14 +690,14 @@ Text_MillerColumns
 Text_DetailsView	
 Text_ListView	
 Text_IconView	
-Text_ToggleSplitView	
+Text_ToggleSplitView	Alternar visualização dividida
 Text_Deleted	
 Text_TogglePreview	
 Text_AutoFitColumns	
 Text_OpenSelectionInNewTabs	
 Text_OpenTerminal	
-Text_OpenSettings	
-Text_KeyboardShortcuts	
+Text_OpenSettings	Abrir configurações
+Text_KeyboardShortcuts	Todos os atalhos
 Text_OpenHelp	
 Text_OpenWorkspace	
 Text_ToggleShelf	
@@ -745,3 +745,40 @@ Connection_FingerprintInvalid
 Connection_DetailsInvalid	
 Connection_ShareInvalid	
 Connection_ProtocolInvalid	
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	Sistema
+Settings_ThemeLight	Claro
+Settings_ThemeDark	Escuro
+Settings_KeysShelf	Shelf
+Settings_DefaultFM	Gerenciador de arquivos padrão
+Settings_DefaultFMDevDisabled	Dev não pode alterar as associações de arquivos padrão.
+Settings_ShortcutsNone	(Não definido)
+Settings_OnboardingTitle	Introdução
+Settings_OnboardingReplay	Ver a introdução novamente
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	Seu explorador de arquivos, reimaginado.
+Onboarding_MillerTitle	Colunas Miller
+Onboarding_MillerBody	Explore pastas com uma visualização em colunas em cascata.\nPressione → para entrar, ← para voltar.
+Onboarding_ThisPC	Este PC
+Onboarding_Projects	Projetos
+Onboarding_Notes	Notas
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	Abas e Destacar
+Onboarding_TabsBody	Abra várias pastas em abas.\nArraste uma aba para fora para destacá-la em uma nova janela.
+Onboarding_ShelfTitle	Shelf e Visualização dividida
+Onboarding_ShelfBody	Coloque arquivos no Shelf (borda direita) e\nmova-os entre pastas com a visualização dividida em uma única janela.
+Onboarding_Source	Origem
+Onboarding_Destination	Destino
+Onboarding_ThemeTitle	Escolha um tema
+Onboarding_ThemeBody	Você pode alterar isso a qualquer momento nas configurações.
+Onboarding_ShortcutsTitle	Atalhos úteis
+Onboarding_Done	Começar
+Onboarding_Next	Próximo
+Onboarding_ThemeHint	Sistema segue sua preferência do Windows.
+Onboarding_PageDot	Página {0}: {1}
+Onboarding_DefaultFMNote	Aplicado ao concluir a introdução.
+Onboarding_BackForward	Voltar / Avançar

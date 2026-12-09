@@ -33,7 +33,7 @@ fn about_stamp_blue_icon_and_atomic_onboarding_preference() {
             .iter()
             .find(|c| c["id"] == "about.replay")
             .unwrap()["enabled"],
-        false
+        true
     );
     run.hook("settings:click:about.onboardingDisabled");
     run.wait(|_| {

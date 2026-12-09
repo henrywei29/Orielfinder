@@ -18,6 +18,7 @@ pub enum ToolKind {
     ActionLog,
     QuickLook,
     Settings,
+    Onboarding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

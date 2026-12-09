@@ -2,6 +2,8 @@
 
 ## Current State
 
+- **M9.11 引导页：完成并已本地提交（2026-12-09，起点 `a3fda56`）。** Codex personal 写第 1、2 轮（第 2 轮末额度用完）；第 3 轮按用户“都限额了，你自己写吧”由 Claude 写（开场演示等 GPU / 图标就绪、空闲预热各页、打开分段计时、标签演示外形）。独立线程 1200×780 无边框圆角窗口、6 页、下一步 / 开始使用 / 页点 / → Enter ← Esc、0.45 s 换页 + 精简演示动画（遵守动画开关、Windows 动画、高对比）、10 语言（pl 新写）、首帧后首次运行、打开即写 Completed、关于页重新查看 / 不再显示、钩子 `onboarding:*`、事件 `onboarding_*`、`WM_APP+93`、timer 49、Dev `ORIEL_NO_ONBOARDING`。check 1551 passed / 0 failed / 15 ignored / 0 警告（第一次因真实鼠标点到测试窗口致 theme 测试失败，重跑全绿）；onboarding 集成 11/11；EXE 10,381,824 B、导入 27+14 与 `e32e6a1` 同；首开 243–281 ms、重开 44–59 ms、每帧 ≤4.4 ms；冷启动 vs M9.10 +0.6 ms（vs `e32e6a1` +12.4 ms，差距在 M9.10 构建上已存在，M9.17 复核）、全新 vs 已完成 −0.6 ms。无新 PR-M9。详见 `m9.11-notes.md`；人工包 `D:/codex/m9-manual11/demo.cmd`。**用户人工检查通过（“通过了，提交”；中途反馈的“重新点 demo.cmd 还会弹”是人工包每次新建 profile 所致，已改包并复测）**，已本地提交 51 个路径，未推送。**下一动作**：无待办，等用户点名下一步；是否清理 `build/m911-target`、`D:/codex/m9-work911` 需授权。不开始 M9.12。
+
 - **M9.10 配置备份导出 / 导入与旧版导入（D2）：完成并已本地提交（2026-12-08，起点 `ea381ae`）。** Codex 写第 1、2 轮（personal → 额度用完后按用户“切work继续”换 Work）；第 3 轮按用户“不用codex了你自己修”由 Claude 写（自导出再导入不误报“已调整”、钩子路径去 `\\?\` 前缀）。常规页导出 / 导入按钮 + 状态行、IFileSaveDialog / IFileOpenDialog、TaskDialog 确认（默认取消）、安全副本、`import_batch` 事务（设置 + 工作区原字节回滚）、`WM_APP+87` 广播即时生效、`WM_APP+92` 完成消息、旧版 SPAN Dev Configuration 导入、钩子 `backup:*`、事件 `config_export` / `config_import`。check 1514 passed / 0 failed / 15 ignored / 0 警告；第 3 轮目标测试全过；EXE 10,225,152 B、导入 27+14 与 `e32e6a1` 同；导出 ≤17.7、1.1 MB 导入 ≤25.7、UI 线程 ≤0.005、两窗口应用 ≤8.8 ms，冷启动配对 +0.8 ms；PR-M9-16。详见 `m9.10-notes.md`；人工包 `D:/codex/m9-manual10/demo.cmd`。**用户人工检查通过（“通过了，提交”），已本地提交 34 个文件，未推送。** **下一动作**：无待办，等用户点名下一步；是否清理 `build/m910-target`、`D:/codex/m9-work910` 需授权。不开始 M9.11。
 
 - **M9.9 高级 / 关于 / 开源许可 + 日志与崩溃：实现与自动验证完成，未提交（2026-12-08，起点 `e826cba`）。** 由 Codex 写码，共 3 轮，模型 gpt-6.1-sol，按用户要求用 personal 账号。第 2 轮末 personal 额度用完一次，用户告知已重置后继续。
@@ -124,7 +126,9 @@
 | 2026-12-08 | M9.9 人工反馈修正（未提交） | 4B 强杀日志为空 → Logger 每行直接 write_all（Codex 第 4 轮）；m99 测试 / demo 实例隔离名超 32 字符被忽略 → 缩短并校验（第 4b 轮）；crash_notice 6/6（旁开无隔离 Dev 实例）、oriel-core 全过；EXE 10,130,944 B、导入 27+14；冷启动 −2.6 ms；人工包已更新 | 未提交 | 用户复测 4B；明确说“提交”才提交 |
 | 2026-12-08 | M9.9 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 215 个本步文件（31 修改 + 180 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | `ea381ae` | 停在 M9.9，等用户点名后续步骤；是否清理 build/m99-target |
 | 2026-12-08 | M9.10 完成（未提交） | 配置备份导出 / 导入 + 旧版导入；Codex 2 轮（personal→Work）+ Claude 第 3 轮（用户指示）；check 1514 passed / 0 failed / 15 ignored / 0 警告；EXE 10,225,152 B、导入 27+14；导出 ≤17.7、1.1 MB 导入 ≤25.7、UI ≤0.005、广播应用 ≤8.8 ms、冷启动 +0.8 ms；PR-M9-16；manual10 就绪；注册表未写 | 未提交 | 人工检查（真实点击导出 / 导入由用户做）；明确说“提交”才提交；是否清理 build/m910-target 与 D:/codex/m9-work910 |
-| 2026-12-08 | M9.10 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 34 个本步文件（18 修改 + 12 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | 见下一条回填 | 停在 M9.10，等用户点名后续步骤；是否清理 build/m910-target 与 D:/codex/m9-work910 |
+| 2026-12-08 | M9.10 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 34 个本步文件（18 修改 + 12 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | `a3fda56` | 停在 M9.10，等用户点名后续步骤；是否清理 build/m910-target 与 D:/codex/m9-work910 |
+| 2026-12-09 | M9.11 完成（未提交） | 引导页；Codex 2 轮（personal，额度用完）+ Claude 第 3 轮（用户指示）；check 1551 passed / 0 failed / 15 ignored / 0 警告（首跑被真实点击干扰，重跑全绿）；EXE 10,381,824 B、导入 27+14；首开 243–281、重开 44–59、帧 ≤4.4 ms；冷启动 vs M9.10 +0.6 ms、全新 vs 已完成 −0.6 ms；manual11 就绪；注册表未写 | 未提交 | 人工检查；明确说“提交”才提交；是否清理 build/m911-target 与 D:/codex/m9-work911 |
+| 2026-12-09 | M9.11 用户验收与本地提交 | 用户原话“通过了，提交”；人工包改为默认复用固定 profile（产品未改）；仅暂存 51 个本步路径（40 修改 + 8 新增 + notes/task/handoff），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | 见 task.json | 停在 M9.11，等用户点名后续步骤；是否清理 build/m911-target 与 D:/codex/m9-work911 |
 
 M9.1历史收尾：target已删除、用户验收通过并完成31文件本地提交5a9b679；提交后task/handoff回填和Session82当时留在工作区，未额外提交。M9.2 target已于2026-12-06另获明确授权后删除，实际结果见本步清理记录。
 

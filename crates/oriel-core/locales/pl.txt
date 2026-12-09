@@ -690,14 +690,14 @@ Text_MillerColumns
 Text_DetailsView	
 Text_ListView	
 Text_IconView	
-Text_ToggleSplitView	
+Text_ToggleSplitView	Przełącz widok dzielony
 Text_Deleted	
 Text_TogglePreview	
 Text_AutoFitColumns	
 Text_OpenSelectionInNewTabs	
 Text_OpenTerminal	
-Text_OpenSettings	
-Text_KeyboardShortcuts	
+Text_OpenSettings	Otwórz ustawienia
+Text_KeyboardShortcuts	Skróty klawiaturowe
 Text_OpenHelp	
 Text_OpenWorkspace	
 Text_ToggleShelf	
@@ -745,3 +745,40 @@ Connection_FingerprintInvalid
 Connection_DetailsInvalid	
 Connection_ShareInvalid	
 Connection_ProtocolInvalid	
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	Zgodny z systemem
+Settings_ThemeLight	Jasny
+Settings_ThemeDark	Ciemny
+Settings_KeysShelf	Półka
+Settings_DefaultFM	Domyślny menedżer plików
+Settings_DefaultFMDevDisabled	Wersja Dev nie może zmieniać domyślnych skojarzeń plików.
+Settings_ShortcutsNone	(Nie ustawiono)
+Settings_OnboardingTitle	Wprowadzenie
+Settings_OnboardingReplay	Obejrzyj wprowadzenie ponownie
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	Twój eksplorator plików w nowej odsłonie.
+Onboarding_MillerTitle	Kolumny Millera
+Onboarding_MillerBody	Przeglądaj foldery w kaskadowym widoku kolumnowym.\nNaciśnij →, aby wejść, lub ←, aby wrócić.
+Onboarding_ThisPC	Ten komputer
+Onboarding_Projects	Projekty
+Onboarding_Notes	Notatki
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	Karty i odłączanie
+Onboarding_TabsBody	Otwieraj wiele folderów w kartach.\nPrzeciągnij kartę poza okno, aby otworzyć ją w osobnym oknie.
+Onboarding_ShelfTitle	Półka i widok dzielony
+Onboarding_ShelfBody	Odłóż pliki na półkę przy prawej krawędzi.\nWidok dzielony pozwala przenosić je między folderami w jednym oknie.
+Onboarding_Source	Źródło
+Onboarding_Destination	Cel
+Onboarding_ThemeTitle	Wybierz motyw
+Onboarding_ThemeBody	Możesz go zmienić w dowolnej chwili w ustawieniach.
+Onboarding_ShortcutsTitle	Przydatne skróty
+Onboarding_Done	Zacznij korzystać
+Onboarding_Next	Dalej
+Onboarding_ThemeHint	Motyw systemowy jest zgodny z ustawieniami Windows.
+Onboarding_PageDot	Strona {0}: {1}
+Onboarding_DefaultFMNote	Zostanie zastosowane po zakończeniu wprowadzenia.
+Onboarding_BackForward	Wstecz / Dalej

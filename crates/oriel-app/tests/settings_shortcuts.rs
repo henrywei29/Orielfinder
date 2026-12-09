@@ -64,6 +64,7 @@ impl Run {
         fs::write(data.join("settings.json"),json!({"version":1,"Language":"en","MinimizeToTray":false,"PersistentIndexEnabled":false,"ShowGitIntegration":false,"DefaultPreviewEnabled":false,"UseIsolatedThumbnails":false}).to_string()).unwrap();
         let output = root.join("events.jsonl");
         let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+            .env("ORIEL_NO_ONBOARDING", "1")
             .env("LOCALAPPDATA", &root)
             .env("USERPROFILE", &root)
             .env("ORIEL_INSTANCE_SCOPE", root.file_name().unwrap())

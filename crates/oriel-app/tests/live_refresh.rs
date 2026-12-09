@@ -40,6 +40,7 @@ impl Fixture {
     fn launch(&mut self, args: &[&str]) {
         self.child = Some(
             Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+                .env("ORIEL_NO_ONBOARDING", "1")
                 .env("LOCALAPPDATA", self.base.join("profile"))
                 .args(["--new-instance", "--out"])
                 .arg(self.base.join("events.jsonl"))

@@ -32,6 +32,7 @@ fn run_prepared<T>(
     let started = Instant::now();
     let mut command = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"));
     command
+        .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", &base)
         .env("ORIEL_INSTANCE_SCOPE", base.file_name().unwrap())
         .env("ORIEL_INDEX_ROOTS", &folder)

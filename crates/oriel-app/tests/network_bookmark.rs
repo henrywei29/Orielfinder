@@ -44,6 +44,7 @@ fn register_from(start_at_home: bool) {
     }
     .join("+");
     let mut child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+        .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", &base)
         .env("APPDATA", base.join("roaming"))
         .env("USERPROFILE", &base)

@@ -690,14 +690,14 @@ Text_MillerColumns
 Text_DetailsView	
 Text_ListView	
 Text_IconView	
-Text_ToggleSplitView	
+Text_ToggleSplitView	분할 뷰 토글
 Text_Deleted	
 Text_TogglePreview	
 Text_AutoFitColumns	
 Text_OpenSelectionInNewTabs	
 Text_OpenTerminal	
-Text_OpenSettings	
-Text_KeyboardShortcuts	
+Text_OpenSettings	설정 열기
+Text_KeyboardShortcuts	모든 단축키
 Text_OpenHelp	
 Text_OpenWorkspace	
 Text_ToggleShelf	
@@ -745,3 +745,40 @@ Connection_FingerprintInvalid
 Connection_DetailsInvalid	
 Connection_ShareInvalid	
 Connection_ProtocolInvalid	
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	시스템
+Settings_ThemeLight	라이트
+Settings_ThemeDark	다크
+Settings_KeysShelf	Shelf
+Settings_DefaultFM	기본 파일 관리자
+Settings_DefaultFMDevDisabled	Dev에서는 기본 파일 연결을 변경할 수 없습니다.
+Settings_ShortcutsNone	(없음)
+Settings_OnboardingTitle	소개
+Settings_OnboardingReplay	소개 다시 보기
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	파일 탐색기를 새롭게 상상하다.
+Onboarding_MillerTitle	밀러 컴럼
+Onboarding_MillerBody	계단식 컴럼 뷰로 폴더를 드릴다운.\n→ 키로 진입, ← 키로 뒤로 가기.
+Onboarding_ThisPC	내 PC
+Onboarding_Projects	프로젝트
+Onboarding_Notes	메모
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	탭 & 분리
+Onboarding_TabsBody	여러 폴더를 탭으로 열어두고,\n탭을 바깥으로 드래그하면 새 창으로 분리됩니다.
+Onboarding_ShelfTitle	Shelf & 분할 뷰
+Onboarding_ShelfBody	파일을 Shelf(우측 가장자리)에 잠시 걸어두고,\n분할 뷰로 한 창 안에서 바로 이동하세요.
+Onboarding_Source	원본
+Onboarding_Destination	대상
+Onboarding_ThemeTitle	테마 선택
+Onboarding_ThemeBody	언제든 설정에서 변경할 수 있습니다.
+Onboarding_ShortcutsTitle	유용한 단축키
+Onboarding_Done	시작하기
+Onboarding_Next	다음
+Onboarding_ThemeHint	시스템은 Windows 설정을 따릅니다.
+Onboarding_PageDot	{0}페이지: {1}
+Onboarding_DefaultFMNote	소개를 마치면 적용됩니다.
+Onboarding_BackForward	뒤로 / 앞으로

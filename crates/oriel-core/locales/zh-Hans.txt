@@ -1068,7 +1068,6 @@ Settings_VersionCopied	已复制版本信息。
 Settings_OnboardingDisabled	不再显示引导
 Settings_OnboardingDisabledNote	同时将引导标记为已完成。
 Settings_OnboardingReplay	重新查看引导
-Settings_ComingLater	将在后续版本提供。
 Settings_LicensesLoading	正在加载开源许可…
 Settings_LicensesFailed	无法加载许可文件，请打开许可证文件夹检查安装内容。
 Settings_LicensesCrates	Rust crates（{0}）
@@ -1086,3 +1085,31 @@ Settings_LicensesNote	随程序发布的第三方组件许可证文本。
 Settings_AboutDataNote	设置、日志与缓存所在的文件夹。
 Settings_OpenFolder	打开文件夹
 Settings_OnboardingTitle	引导
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	重新构想的文件资源管理器。
+Onboarding_MillerTitle	Miller 列
+Onboarding_MillerBody	通过级联列视图深入文件夹。\n按 → 进入，按 ← 返回。
+Onboarding_ThisPC	此电脑
+Onboarding_Projects	项目
+Onboarding_Notes	笔记
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	标签页与分离
+Onboarding_TabsBody	在标签页中打开多个文件夹，\n将标签页拖出可分离为新窗口。
+Onboarding_ShelfTitle	Shelf 与分割视图
+Onboarding_ShelfBody	将文件暂存到 Shelf（右侧边缘），\n分割视图让你在同一窗口内移动文件。
+Onboarding_Source	源
+Onboarding_Destination	目标
+Onboarding_ThemeTitle	选择主题
+Onboarding_ThemeBody	可以随时在设置中更改。
+Onboarding_ShortcutsTitle	常用快捷键
+Onboarding_Done	开始使用
+Onboarding_Next	下一步
+Onboarding_ThemeHint	系统主题跟随 Windows 设置。
+Onboarding_PageDot	第 {0} 页：{1}
+Onboarding_DefaultFMNote	完成引导时应用。
+Onboarding_BackForward	后退 / 前进

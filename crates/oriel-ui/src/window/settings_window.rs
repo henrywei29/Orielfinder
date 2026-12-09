@@ -30,7 +30,7 @@ mod advanced_hooks;
 mod advanced_page;
 #[cfg(not(feature = "release"))]
 mod appearance_hooks;
-mod appearance_page;
+pub(super) mod appearance_page;
 mod edit_faces;
 #[cfg(not(feature = "release"))]
 mod gallery;

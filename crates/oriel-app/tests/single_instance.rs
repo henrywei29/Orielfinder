@@ -89,6 +89,7 @@ fn launch_in(scope: &str, base: &std::path::Path, extra: &[&str]) -> BoundedChil
     fs::create_dir_all(base.join("index-root")).unwrap();
     BoundedChild(
         Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+            .env("ORIEL_NO_ONBOARDING", "1")
             .env("LOCALAPPDATA", base)
             // No-target launches fall back to USERPROFILE when the fixture has no settings.
             .env("USERPROFILE", base)
@@ -173,6 +174,7 @@ fn network_close_releases_state_and_forwarding_before_process_rundown() {
     let launch = |output: &str, extra: &[&str]| {
         BoundedChild(
             Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+                .env("ORIEL_NO_ONBOARDING", "1")
                 .env("LOCALAPPDATA", &base)
                 .env("USERPROFILE", &base)
                 .env("ORIEL_INDEX_ROOTS", base.join("index-root"))

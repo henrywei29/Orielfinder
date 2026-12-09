@@ -690,14 +690,14 @@ Text_MillerColumns
 Text_DetailsView	
 Text_ListView	
 Text_IconView	
-Text_ToggleSplitView	
+Text_ToggleSplitView	Geteilte Ansicht umschalten
 Text_Deleted	
 Text_TogglePreview	
 Text_AutoFitColumns	
 Text_OpenSelectionInNewTabs	
 Text_OpenTerminal	
-Text_OpenSettings	
-Text_KeyboardShortcuts	
+Text_OpenSettings	Einstellungen öffnen
+Text_KeyboardShortcuts	Alle Tastenkürzel
 Text_OpenHelp	
 Text_OpenWorkspace	
 Text_ToggleShelf	
@@ -745,3 +745,40 @@ Connection_FingerprintInvalid
 Connection_DetailsInvalid	
 Connection_ShareInvalid	
 Connection_ProtocolInvalid	
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	System
+Settings_ThemeLight	Hell
+Settings_ThemeDark	Dunkel
+Settings_KeysShelf	Shelf
+Settings_DefaultFM	Standard-Dateimanager
+Settings_DefaultFMDevDisabled	Dev kann die Standard-Dateizuordnungen nicht ändern.
+Settings_ShortcutsNone	(Nicht festgelegt)
+Settings_OnboardingTitle	Einführung
+Settings_OnboardingReplay	Einführung erneut ansehen
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	Dein Datei-Explorer, neu gedacht.
+Onboarding_MillerTitle	Miller-Spalten
+Onboarding_MillerBody	Tauche durch Ordner mit kaskadierender Spaltenansicht.\nDrücke → zum Eintauchen, ← zum Zurück.
+Onboarding_ThisPC	Dieser PC
+Onboarding_Projects	Projekte
+Onboarding_Notes	Notizen
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	Tabs & Abreißen
+Onboarding_TabsBody	Öffne mehrere Ordner in Tabs.\nZiehe einen Tab heraus, um ihn als eigenes Fenster zu lösen.
+Onboarding_ShelfTitle	Shelf & Geteilte Ansicht
+Onboarding_ShelfBody	Lege Dateien in der Shelf (rechter Rand) ab und\nverschiebe sie mit der geteilten Ansicht in einem Fenster.
+Onboarding_Source	Quelle
+Onboarding_Destination	Ziel
+Onboarding_ThemeTitle	Design wählen
+Onboarding_ThemeBody	Du kannst dies jederzeit in den Einstellungen ändern.
+Onboarding_ShortcutsTitle	Praktische Tastenkürzel
+Onboarding_Done	Loslegen
+Onboarding_Next	Weiter
+Onboarding_ThemeHint	System folgt deiner Windows-Einstellung.
+Onboarding_PageDot	Seite {0}: {1}
+Onboarding_DefaultFMNote	Wird beim Abschließen der Einführung angewendet.
+Onboarding_BackForward	Zurück / Vorwärts

@@ -1068,7 +1068,6 @@ Settings_VersionCopied	Version information copied.
 Settings_OnboardingDisabled	Don't show onboarding again
 Settings_OnboardingDisabledNote	Also marks the introduction as completed.
 Settings_OnboardingReplay	View introduction again
-Settings_ComingLater	Available in a future version.
 Settings_LicensesLoading	Loading licences…
 Settings_LicensesFailed	Unable to load licence files. Open the licences folder to check the installation.
 Settings_LicensesCrates	Rust crates ({0})
@@ -1086,3 +1085,31 @@ Settings_LicensesNote	Third-party licence texts distributed with this applicatio
 Settings_AboutDataNote	The folder containing settings, logs and caches.
 Settings_OpenFolder	Open folder
 Settings_OnboardingTitle	Introduction
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	Your file explorer, reimagined.
+Onboarding_MillerTitle	Miller Columns
+Onboarding_MillerBody	Drill down through folders with a cascading column view.\nPress → to dive in, ← to go back.
+Onboarding_ThisPC	This PC
+Onboarding_Projects	Projects
+Onboarding_Notes	Notes
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	Tabs & Tear-Off
+Onboarding_TabsBody	Open multiple folders in tabs.\nDrag a tab out to break it into its own window.
+Onboarding_ShelfTitle	Shelf & Split View
+Onboarding_ShelfBody	Park files on the Shelf (right edge), then open a Split View to move them across folders in a single window.
+Onboarding_Source	Source
+Onboarding_Destination	Destination
+Onboarding_ThemeTitle	Pick a Theme
+Onboarding_ThemeBody	You can change this anytime in Settings.
+Onboarding_ShortcutsTitle	Handy Shortcuts
+Onboarding_Done	Get Started
+Onboarding_Next	Next
+Onboarding_ThemeHint	System follows your Windows preference.
+Onboarding_PageDot	Page {0}: {1}
+Onboarding_DefaultFMNote	Applied when you finish the introduction.
+Onboarding_BackForward	Back / Forward

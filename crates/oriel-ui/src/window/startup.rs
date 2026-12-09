@@ -235,6 +235,8 @@ pub(super) fn run_tool(no: registry::WindowNo, spec: tool::ToolSpec, shared: hub
     let kind = spec.kind;
     let result = if kind == registry::ToolKind::Settings {
         super::settings_window::run(no, spec, shared.clone(), diag.clone(), ole.is_ok())
+    } else if kind == registry::ToolKind::Onboarding {
+        super::onboarding::run(no, spec, shared.clone(), diag.clone())
     } else {
         start_load(None).map_err(Error::from).and_then(|load| {
             let spec = Spec {
@@ -709,6 +711,7 @@ fn run_window(
                     with_app(|a| a.with_pane(|p, ctx| p.show_action_log(ctx)));
                 }
                 registry::ToolKind::Settings => unreachable!("settings has no panes"),
+                registry::ToolKind::Onboarding => unreachable!("onboarding has no panes"),
             }
         }
         // A tear-off goes to the cursor's latest position before it shows.
@@ -779,6 +782,7 @@ fn run_window(
                 tray::finish_startup(hwnd, false);
             }
             jump_list::start(cli, shared, first_frame_at);
+            onboarding::schedule_first_run(spec.no);
             if let Err(e) = crash::start_worker() {
                 error(&diag, &format!("crash dump worker: {e}"));
             }

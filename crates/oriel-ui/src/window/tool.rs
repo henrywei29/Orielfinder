@@ -17,6 +17,8 @@ pub(crate) const LOG_CLEAR_WRITTEN: usize = 1;
 pub(super) struct ToolSpec {
     pub kind: ToolKind,
     pub started: Instant,
+    pub opener: isize,
+    pub main_thread: u32,
     default_rect: Option<RECT>,
 }
 
@@ -30,12 +32,15 @@ impl ToolSpec {
         Self {
             kind,
             started,
+            opener: opener.0 as isize,
+            // SAFETY: query only; the requesting main window owns this HWND.
+            main_thread: unsafe { GetWindowThreadProcessId(opener, None) },
             default_rect,
         }
     }
 
     pub(super) fn placement(&self, settings: &Settings) -> Option<(RECT, bool)> {
-        if self.kind == ToolKind::Settings {
+        if matches!(self.kind, ToolKind::Settings | ToolKind::Onboarding) {
             return self.default_rect.map(|r| (r, false));
         }
         placement::restore_visible(settings.placement_at(self.kind.placement_key()))
@@ -44,11 +49,16 @@ impl ToolSpec {
 }
 
 fn centred_rect_for(work: RECT, scale: f64, kind: ToolKind) -> RECT {
-    if kind != ToolKind::Settings {
+    if !matches!(kind, ToolKind::Settings | ToolKind::Onboarding) {
         return centred_rect(work, scale);
     }
-    let width = ((1000. * scale).round() as i32).min(work.right - work.left);
-    let height = ((760. * scale).round() as i32).min(work.bottom - work.top);
+    let (width, height) = if kind == ToolKind::Onboarding {
+        (1200., 780.)
+    } else {
+        (1000., 760.)
+    };
+    let width = ((width * scale).round() as i32).min(work.right - work.left);
+    let height = ((height * scale).round() as i32).min(work.bottom - work.top);
     let left = work.left + (work.right - work.left - width) / 2;
     let top = work.top + (work.bottom - work.top - height) / 2;
     RECT {
@@ -80,6 +90,9 @@ impl ToolKind {
             Self::ActionLog => browse::strings().log_title(),
             Self::QuickLook => "Quick Look",
             Self::Settings => language::strings().t(oriel_core::catalogue::Key::Settings_Title),
+            Self::Onboarding => {
+                language::strings().t(oriel_core::catalogue::Key::Settings_OnboardingTitle)
+            }
         }
     }
 
@@ -88,6 +101,7 @@ impl ToolKind {
             Self::ActionLog => "ActionLogWindowPlacement",
             Self::QuickLook => unreachable!("Quick Look has no saved placement"),
             Self::Settings => unreachable!("settings has no saved placement"),
+            Self::Onboarding => unreachable!("onboarding has no saved placement"),
         }
     }
 
@@ -96,6 +110,7 @@ impl ToolKind {
             Self::ActionLog => "ActionLog",
             Self::QuickLook => "QuickLook",
             Self::Settings => "Settings",
+            Self::Onboarding => "Onboarding",
         }
     }
 }
@@ -158,7 +173,8 @@ pub(super) fn key(
         (ToolKind::ActionLog, ToolKey::Page) => {
             with_app(|a| a.with_pane(|p, ctx| p.log_page_key(ctx, chord)));
         }
-        (_, ToolKey::Inert) | (ToolKind::QuickLook | ToolKind::Settings, _) => {}
+        (_, ToolKey::Inert)
+        | (ToolKind::QuickLook | ToolKind::Settings | ToolKind::Onboarding, _) => {}
     }
     // Preserve the native caption/system commands (e.g. Alt+Space, Alt+F4).
     Some(!(chord.alt && !chord.ctrl && matches!(chord.vk, 0x20 | 0x73 | 0x12)))
@@ -186,6 +202,7 @@ impl Caption {
             ToolKind::ActionLog => 0xE81C,
             ToolKind::QuickLook => 0xE8B7,
             ToolKind::Settings => 0xE713,
+            ToolKind::Onboarding => 0xE8A7,
         };
         let title: Vec<_> = kind.title().encode_utf16().collect();
         Ok(Self {
@@ -211,6 +228,34 @@ impl Caption {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn onboarding_centres_on_the_requested_monitor_and_clamps_at_150_percent() {
+        let work = RECT {
+            left: -2400,
+            top: 60,
+            right: 0,
+            bottom: 1660,
+        };
+        for (scale, width, height) in [(1., 1200, 780), (1.5, 1800, 1170)] {
+            let r = centred_rect_for(work, scale, ToolKind::Onboarding);
+            assert_eq!((r.right - r.left, r.bottom - r.top), (width, height));
+            assert_eq!(
+                (r.left, r.top),
+                (
+                    work.left + (2400 - width) / 2,
+                    work.top + (1600 - height) / 2
+                )
+            );
+        }
+        let small = RECT {
+            left: -900,
+            top: 70,
+            right: -100,
+            bottom: 670,
+        };
+        assert_eq!(centred_rect_for(small, 1.5, ToolKind::Onboarding), small);
+    }
 
     #[test]
     fn settings_default_placement_is_1000_by_760_dip_and_clamps_to_work_area() {

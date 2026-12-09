@@ -1379,6 +1379,7 @@ impl Pane<'_> {
             || step.starts_with("crash:")
             || step.starts_with("stall:")
             || step.starts_with("backup:")
+            || step.starts_with("onboarding:")
             || step.starts_with("lang:")
             || step.starts_with("sys:")
             || step.starts_with("accent:")

@@ -110,6 +110,7 @@ fn all_themes_and_custom_accent_repaint_open_quick_look_in_order() {
     }
     let output = root.join("custom-theme-events.jsonl");
     let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+        .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", &root)
         .env("USERPROFILE", &root)
         .env("ORIEL_INDEX_ROOTS", &folder)
@@ -282,7 +283,8 @@ fn dark_start_hc_simulation_and_three_surface_light_switch() {
     fs::write(data.join("settings.json"),br#"{"version":1,"Theme":"dark","Language":"en","MinimizeToTray":false,"RestoreTabsOnStartup":false}"#).unwrap();
     let output = root.join("theme-events.jsonl");
     let child=Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
-        .env("LOCALAPPDATA",&root).env("USERPROFILE",&root).env("ORIEL_INDEX_ROOTS",&folder)
+        .env("ORIEL_NO_ONBOARDING", "1")
+            .env("LOCALAPPDATA",&root).env("USERPROFILE",&root).env("ORIEL_INDEX_ROOTS",&folder)
         .env("ORIEL_INSTANCE_SCOPE",scope)
         .arg(&folder).arg("--out").arg(&output)
         .args(["--test-hook","ops=theme:state+sys:hc:1+theme:state+sys:accent:#123456+theme:state+sys:hc:0+tab:window+select:sample.txt+ql:open+ql:wait+theme:set:light+theme:state","--exit-after-ms","45000"])

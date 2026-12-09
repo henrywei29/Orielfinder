@@ -76,6 +76,7 @@ fn two_windows_receive_one_change_and_secondary_sidebar_hides() {
     let scope = format!("m91-{:x}", std::process::id());
     assert!(oriel_core::identity::valid_scope(&scope));
     let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+        .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", &root)
         .env("ORIEL_INSTANCE_SCOPE", scope)
         .env("ORIEL_INDEX_ROOTS", &folder)

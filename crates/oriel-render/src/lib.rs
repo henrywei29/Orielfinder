@@ -892,6 +892,41 @@ pub struct TextEffects<const N: usize>([Option<ID2D1SolidColorBrush>; N]);
 pub struct OpaquePanel(std::rc::Weak<ID2D1Bitmap1>);
 
 impl Frame<'_> {
+    /// Apply a local affine transform for cached drawing and restore the frame's
+    /// transform on return (also during unwinding). Uses the existing brush/DC.
+    pub fn with_transform(&self, values: [f32; 6], draw: impl FnOnce(&Self)) {
+        if values == [1., 0., 0., 1., 0., 0.] {
+            draw(self);
+            return;
+        }
+        use windows::Foundation::Numerics::Matrix3x2;
+        struct Restore<'a>(&'a ID2D1DeviceContext, Matrix3x2);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                // SAFETY: borrowed UI-thread context outlives this stack guard.
+                unsafe {
+                    self.0.SetTransform(&self.1);
+                }
+            }
+        }
+        let mut previous = Matrix3x2::default();
+        let [a, b, c, d, x, y] = values;
+        let local = Matrix3x2 {
+            M11: a,
+            M12: b,
+            M21: c,
+            M22: d,
+            M31: x,
+            M32: y,
+        };
+        // SAFETY: this frame's owning UI thread; no retained pointers or resources.
+        unsafe {
+            self.dc.GetTransform(&mut previous);
+            self.dc.SetTransform(&ink::mul(&local, &previous));
+        }
+        let _restore = Restore(self.dc, previous);
+        draw(self);
+    }
     /// One precomputed icon glyph; stack-only run, borrowed UI-thread brush/target.
     pub fn icon_glyph(
         &self,
@@ -1664,6 +1699,7 @@ mod tests {
                 |f| {
                     f.fill([0.0, 0.0, 320.0, 200.0], 0xFFFFFF);
                     assert_paint_helpers_restore_opacity(f);
+                    assert_local_transforms_restore_the_context(f);
                     f.placeholder([16.0, 52.0], 0x1F2937);
                 },
                 inject,
@@ -1759,6 +1795,25 @@ mod tests {
         gfx.recover(monitor).unwrap();
         assert!(draw(&mut gfx, false).is_ok());
         gfx.shutdown();
+    }
+    fn assert_local_transforms_restore_the_context(f: &Frame<'_>) {
+        use windows::Foundation::Numerics::Matrix3x2;
+        let read = || {
+            let mut m = Matrix3x2::default();
+            // SAFETY: test reads its live UI-thread frame only.
+            unsafe {
+                f.dc.GetTransform(&mut m);
+            }
+            [m.M11, m.M12, m.M21, m.M22, m.M31, m.M32]
+        };
+        let previous = read();
+        f.with_transform([0., 0.5, -0.5, 0., 80., 40.], |f| {
+            let outer = read();
+            assert_ne!(outer, previous);
+            f.with_transform([1., 0., 0., 1., 10., 20.], |_| assert_ne!(read(), outer));
+            assert_eq!(read(), outer);
+        });
+        assert_eq!(read(), previous);
     }
     fn assert_paint_helpers_restore_opacity(f: &Frame<'_>) {
         let paint = Paint {

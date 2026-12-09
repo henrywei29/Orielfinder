@@ -45,12 +45,8 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         false,
     );
     disabled.enabled = !model.busy;
-    // M9.11: replay will route to the native onboarding flow when it exists.
     let mut replay = button("about.replay", TextKey::Settings_OnboardingReplay);
     replay.row_label = Some(s.t(TextKey::Settings_OnboardingTitle).into());
-    replay.enabled = false;
-    replay.description = s.t(TextKey::Settings_ComingLater).into();
-    replay.tooltip = replay.description.clone();
     let mut controls = vec![
         product,
         action(
@@ -174,6 +170,15 @@ impl State {
     }
     pub(super) fn about_action(&mut self, id: &str, value: Value) -> bool {
         match id {
+            "about.replay" => {
+                if let Some((_, owner)) = hub::settings_owner() {
+                    hub::open_onboarding(
+                        HWND(owner as _),
+                        super::super::onboarding::Reason::Replay,
+                        Instant::now(),
+                    );
+                }
+            }
             "about.copyVersion" => {
                 let text = format!(
                     "{} {} · {}",
@@ -300,20 +305,15 @@ mod tests {
         }
     }
     #[test]
-    fn about_uses_identity_and_replay_explains_its_disabled_state() {
+    fn about_uses_identity_and_replay_is_available_without_a_coming_later_note() {
         let c = build(&Model::default());
         assert_eq!(c[0].name, CURRENT.display_name);
         assert!(c[0].description.contains(build_info::VERSION));
         assert!(c[0].description.contains(build_info::HASH));
         let replay = c.iter().find(|c| c.id == "about.replay").unwrap();
-        assert!(!replay.enabled);
-        assert!(!replay.description.is_empty());
-        for id in [
-            "about.copyVersion",
-            "about.licenses",
-            "about.data",
-            "about.replay",
-        ] {
+        assert!(replay.enabled);
+        assert!(replay.description.is_empty());
+        for id in ["about.copyVersion", "about.licenses", "about.data"] {
             let row = c.iter().find(|c| c.id == id).unwrap();
             assert_ne!(row.row_label.as_deref(), Some(row.name.as_str()));
             assert!(!row.description.is_empty());

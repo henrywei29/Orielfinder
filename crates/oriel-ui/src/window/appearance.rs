@@ -399,6 +399,7 @@ fn refresh_at(
     let Some(snapshot) = snapshot else {
         if system_changed {
             hub::settings_message(super::settings_window::Message::AnimationsChanged);
+            super::onboarding::animations_changed();
         }
         return;
     };
@@ -678,6 +679,7 @@ impl App {
         refresh(None, None, false);
         if step.starts_with("anim:") {
             hub::settings_message(super::settings_window::Message::AnimationsChanged);
+            super::onboarding::animations_changed();
         }
     }
 }

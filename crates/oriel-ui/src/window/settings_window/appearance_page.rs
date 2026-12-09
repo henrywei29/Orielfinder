@@ -300,7 +300,7 @@ impl State {
 }
 
 /// Worker-only shared decode cache, also used by About's always-blue 64 DIP icon.
-pub(super) fn product_preview(
+pub(in crate::window) fn product_preview(
     id: oriel_core::product_icon::ProductIconId,
 ) -> Option<controls::ControlImage> {
     use std::sync::{Mutex, OnceLock};
