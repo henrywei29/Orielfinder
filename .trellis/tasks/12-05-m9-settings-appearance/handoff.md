@@ -2,7 +2,17 @@
 
 ## Current State
 
-- **M9.11 引导页：完成并已本地提交（2026-12-09，起点 `a3fda56`）。** Codex personal 写第 1、2 轮（第 2 轮末额度用完）；第 3 轮按用户“都限额了，你自己写吧”由 Claude 写（开场演示等 GPU / 图标就绪、空闲预热各页、打开分段计时、标签演示外形）。独立线程 1200×780 无边框圆角窗口、6 页、下一步 / 开始使用 / 页点 / → Enter ← Esc、0.45 s 换页 + 精简演示动画（遵守动画开关、Windows 动画、高对比）、10 语言（pl 新写）、首帧后首次运行、打开即写 Completed、关于页重新查看 / 不再显示、钩子 `onboarding:*`、事件 `onboarding_*`、`WM_APP+93`、timer 49、Dev `ORIEL_NO_ONBOARDING`。check 1551 passed / 0 failed / 15 ignored / 0 警告（第一次因真实鼠标点到测试窗口致 theme 测试失败，重跑全绿）；onboarding 集成 11/11；EXE 10,381,824 B、导入 27+14 与 `e32e6a1` 同；首开 243–281 ms、重开 44–59 ms、每帧 ≤4.4 ms；冷启动 vs M9.10 +0.6 ms（vs `e32e6a1` +12.4 ms，差距在 M9.10 构建上已存在，M9.17 复核）、全新 vs 已完成 −0.6 ms。无新 PR-M9。详见 `m9.11-notes.md`；人工包 `D:/codex/m9-manual11/demo.cmd`。**用户人工检查通过（“通过了，提交”；中途反馈的“重新点 demo.cmd 还会弹”是人工包每次新建 profile 所致，已改包并复测）**，已本地提交 51 个路径，未推送。**下一动作**：无待办，等用户点名下一步；是否清理 `build/m911-target`、`D:/codex/m9-work911` 需授权。不开始 M9.12。
+- **M9.12 导航补全：完成，用户人工检查通过（2026-12-09，“通过了，提交”），已本地提交（起点 `ea9ad79`，提交号见 task.json），未推送。** 详见 `m9.12-notes.md`。
+  - 分工：Codex（gpt-6.1-sol，配置 effort high，非 fast）personal 写第 1、2 轮和第 3 轮大部分；第 3 轮中途 personal、Work 先后额度用完，用户“暂停”后指示 **“你自己做，继续”** → Claude 收尾（编译 / clippy、修集成测试前提、焦点顺序断言、release cfg、建议弹层与地址框同宽）。
+  - 7 项：历史下拉（右键 / 长按，≤15，`Navigation::jump`，每窗格独立）；地址栏建议（空 → 15 最近，输入 → ≤10，worker + 2 s / 64 LRU 缓存，可取消，ZIP 用索引，UNC / 远程只读缓存）；地址栏命令（spec 4.7，先按原规则查存在）；面包屑 `›`（worker，当前子目录打勾，ZIP / 远程可用）；折叠规则 spec 4.6 + 提示 + `…` 渐变；主栏复制路径（同 `Command::CopyPath`，按钮复制当前文件夹，Ctrl+Shift+C 仍复制选中项）；List / Icons 分组 None/Name/Type/Date/Size（`ExplicitViewGroupBy`，可折叠，键盘 / 框选跨组）。
+  - 检查：最终 check.ps1 exit 0，109 段 / 1580 passed / 0 failed / 15 ignored / 0 警告（前 5 次失败原因见 notes）；build-dev exit 0，EXE 10,519,040 B；导入 27 + 14 不变；Run 键无 Oriel 条目。
+  - 性能：弹层 ≤ 17.2 ms（历史中位 2.18，建议中位 2.14 / 最大 8.28，坏 UNC 弹层 10.05 ms 不阻塞）；分组 关 / 开 25k 导航 p95 List 8.8 / 18.3、Icons 8.12 / 15.96 ms，滚动 p99 无差别；冷启动 vs `e32e6a1` 配对中位 +4.7 ms（11 对）。
+  - 截图 `D:/codex/m9-work912/shots/`（浅色 zh + 深色 en 各 12 张）；人工包 `D:/codex/m9-manual12/demo.cmd`（main / fresh / dark / en / zip / unc，中文步骤，`app\` EXE SHA256 `BCBFECC0…D042`）。
+  - 用户人工检查（2026-12-09）：其他都 OK；“zip 不能展开”“列表视图找不到分组”都不是 bug（ZIP：Miller 单击 / 列表双击即可进入，ZIP 无就地展开箭头按 spec；分组：须先切列表视图，入口为工具栏 A↕ 排序 → 分组依据、空白处右键 → 分组依据，已用真实菜单路径验证），已更新 `人工检查步骤.md`；新增 PR-M9-17（Miller 打开 ZIP 后左列图标消失，M9.11 已有）。
+  - 英文 `₩` 沿用 PR-M9-15；after-main 候选：25k 分组导航 +8–10 ms、Details 无组折叠、List 折叠组仍占一列宽。
+  - **下一动作**：停在 M9.12，等用户点名后续步骤（不自动开始 M9.13）；原：用户说“提交”后按 `D:/codex/m9-work912/step-files.txt` + notes / task.json / handoff 逐个暂存。不开始 M9.13。清理 `build/m912-*`、`D:/codex/m9-work912` 需授权。
+
+- **M9.11 引导页：完成并已本地提交（2026-12-09，起点 `a3fda56`）。** Codex personal 写第 1、2 轮（第 2 轮末额度用完）；第 3 轮按用户“都限额了，你自己写吧”由 Claude 写（开场演示等 GPU / 图标就绪、空闲预热各页、打开分段计时、标签演示外形）。独立线程 1200×780 无边框圆角窗口、6 页、下一步 / 开始使用 / 页点 / → Enter ← Esc、0.45 s 换页 + 精简演示动画（遵守动画开关、Windows 动画、高对比）、10 语言（pl 新写）、首帧后首次运行、打开即写 Completed、关于页重新查看 / 不再显示、钩子 `onboarding:*`、事件 `onboarding_*`、`WM_APP+93`、timer 49、Dev `ORIEL_NO_ONBOARDING`。check 1551 passed / 0 failed / 15 ignored / 0 警告（第一次因真实鼠标点到测试窗口致 theme 测试失败，重跑全绿）；onboarding 集成 11/11；EXE 10,381,824 B、导入 27+14 与 `e32e6a1` 同；首开 243–281 ms、重开 44–59 ms、每帧 ≤4.4 ms；冷启动 vs M9.10 +0.6 ms（vs `e32e6a1` +12.4 ms，差距在 M9.10 构建上已存在，M9.17 复核）、全新 vs 已完成 −0.6 ms。无新 PR-M9。详见 `m9.11-notes.md`；人工包 `D:/codex/m9-manual11/demo.cmd`。**用户人工检查通过（“通过了，提交”；中途反馈的“重新点 demo.cmd 还会弹”是人工包每次新建 profile 所致，已改包并复测）**，已本地提交 `ea9ad79`（51 个路径），未推送。**下一动作**：无待办，等用户点名下一步；是否清理 `build/m911-target`、`D:/codex/m9-work911` 需授权。不开始 M9.12。
 
 - **M9.10 配置备份导出 / 导入与旧版导入（D2）：完成并已本地提交（2026-12-08，起点 `ea381ae`）。** Codex 写第 1、2 轮（personal → 额度用完后按用户“切work继续”换 Work）；第 3 轮按用户“不用codex了你自己修”由 Claude 写（自导出再导入不误报“已调整”、钩子路径去 `\\?\` 前缀）。常规页导出 / 导入按钮 + 状态行、IFileSaveDialog / IFileOpenDialog、TaskDialog 确认（默认取消）、安全副本、`import_batch` 事务（设置 + 工作区原字节回滚）、`WM_APP+87` 广播即时生效、`WM_APP+92` 完成消息、旧版 SPAN Dev Configuration 导入、钩子 `backup:*`、事件 `config_export` / `config_import`。check 1514 passed / 0 failed / 15 ignored / 0 警告；第 3 轮目标测试全过；EXE 10,225,152 B、导入 27+14 与 `e32e6a1` 同；导出 ≤17.7、1.1 MB 导入 ≤25.7、UI 线程 ≤0.005、两窗口应用 ≤8.8 ms，冷启动配对 +0.8 ms；PR-M9-16。详见 `m9.10-notes.md`；人工包 `D:/codex/m9-manual10/demo.cmd`。**用户人工检查通过（“通过了，提交”），已本地提交 34 个文件，未推送。** **下一动作**：无待办，等用户点名下一步；是否清理 `build/m910-target`、`D:/codex/m9-work910` 需授权。不开始 M9.11。
 
@@ -129,6 +139,10 @@
 | 2026-12-08 | M9.10 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 34 个本步文件（18 修改 + 12 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | `a3fda56` | 停在 M9.10，等用户点名后续步骤；是否清理 build/m910-target 与 D:/codex/m9-work910 |
 | 2026-12-09 | M9.11 完成（未提交） | 引导页；Codex 2 轮（personal，额度用完）+ Claude 第 3 轮（用户指示）；check 1551 passed / 0 failed / 15 ignored / 0 警告（首跑被真实点击干扰，重跑全绿）；EXE 10,381,824 B、导入 27+14；首开 243–281、重开 44–59、帧 ≤4.4 ms；冷启动 vs M9.10 +0.6 ms、全新 vs 已完成 −0.6 ms；manual11 就绪；注册表未写 | 未提交 | 人工检查；明确说“提交”才提交；是否清理 build/m911-target 与 D:/codex/m9-work911 |
 | 2026-12-09 | M9.11 用户验收与本地提交 | 用户原话“通过了，提交”；人工包改为默认复用固定 profile（产品未改）；仅暂存 51 个本步路径（40 修改 + 8 新增 + notes/task/handoff），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | 见 task.json | 停在 M9.11，等用户点名后续步骤；是否清理 build/m911-target 与 D:/codex/m9-work911 |
+| 2026-12-09 | M9.12 进行中，用户叫停（未提交） | Codex 第 1、2 轮完成并审查通过（历史下拉、折叠规则、复制路径、地址栏命令、子目录 worker、面包屑下拉、地址栏建议）；第 3 轮分组写到一半，personal 与 Work 先后额度用完；用户“暂停”，后台任务已停 | 未提交 | 等用户指示；恢复时同一 Codex 线程续第 3 轮 |
+| 2026-12-09 | M9.12 完成（未提交） | 导航补全 7 项；Codex 2 轮 + 第 3 轮大部分（personal / Work 额度用完）+ Claude 收尾（用户“你自己做，继续”）；check 1580 passed / 0 failed / 15 ignored / 0 警告（第 6 次；前 5 次见 notes）；EXE 10,519,040 B、导入 27+14；弹层 ≤17.2 ms；25k 分组导航 +8–10 ms；冷启动 +4.7 ms；manual12 就绪 | 未提交 | 等用户人工检查；“提交”后逐个暂存本步文件 |
+| 2026-12-09 | M9.12 用户人工检查反馈 | 用户：“zip我不能展开，列表视图我没找到分组。其他都ok了”。两项复现均非 bug（ZIP 单击 / 双击可进入，分组入口在列表视图的排序下拉与空白右键，真实菜单路径 group_set 11 / 5 组）；更新人工步骤；新增 PR-M9-17（既有：Miller 打开 ZIP 后左列图标消失）；产品代码未改 | 未提交 | 等用户复核这两项后说“提交” |
+| 2026-12-09 | M9.12 用户验收与本地提交 | 用户原话“通过了，提交”；仅暂存 65 个本步路径（51 修改 + 10 新增 + notes/task/handoff/prd），排除 thumbs.rs、skills-lock.json、journal/index；未推送，未重复检查 | 见 task.json | 停在 M9.12，等用户点名后续步骤；是否清理 build/m912-* 与 D:/codex/m9-work912 |
 
 M9.1历史收尾：target已删除、用户验收通过并完成31文件本地提交5a9b679；提交后task/handoff回填和Session82当时留在工作区，未额外提交。M9.2 target已于2026-12-06另获明确授权后删除，实际结果见本步清理记录。
 
@@ -139,3 +153,6 @@ Trellis 实际记录：`add_session.py --commit - --no-commit` exit0，Session *
 2026-12-08 M9.9 Trellis 记录：Session **94**，`add_session.py --commit - --no-commit` exit0；未暂存 / 提交，journal / index 仍不暂存。
 
 2026-12-06 提交后记录：实际提交 `71a9d1a`，Trellis Session **85** 使用 `--commit 71a9d1a --no-commit` exit0；task/handoff提交号回填与session未另行提交。
+
+
+2026-12-09 M9.12 Trellis 记录：Session **98**，`add_session.py --commit - --no-commit` exit0；未暂存 / 提交，journal / index 仍不暂存。

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Segment(usize),
+    Chevron(usize),
     Inert,
     Empty,
 }
@@ -17,6 +18,48 @@ pub enum Hit {
 mod tests {
     use super::*;
     use crate::strings::EN;
+
+    #[test]
+    fn compact_layout_keeps_full_width_cache_and_segment_tooltips_in_each_pane() {
+        let engine = TextEngine::new().unwrap();
+        let mut ui = Demo::new((1600, 800), 96);
+        ui.set_workspace(&mut crate::workspace::Workspace::Classic {
+            left: crate::workspace::PaneId(1),
+            right: crate::workspace::PaneId(2),
+            ratio: 0.7,
+            active: crate::workspace::Side::Left,
+        });
+        let path = Path::new(r"C:\Adobe Acrobat Pro DC 2019\一二三四五六七八九十");
+        let mut wide = AddressBar::default();
+        let mut narrow = AddressBar::default();
+        ui.select(crate::demo::Slot::Left);
+        wide.prepare(&engine, path, &ui, true, &EN).unwrap();
+        assert!(!wide.compact);
+        ui.select(crate::demo::Slot::Right);
+        narrow.prepare(&engine, path, &ui, true, &EN).unwrap();
+        assert!(narrow.compact);
+        let widths = narrow.widths.clone();
+        let pointer = narrow.widths.as_ptr();
+        let piece = narrow
+            .pieces
+            .iter()
+            .position(|p| p.segment == Some(2))
+            .unwrap();
+        assert!(narrow.pieces[piece]
+            .tooltip
+            .as_ref()
+            .unwrap()
+            .contains("一二三四五六七八九十"));
+        narrow.hovered = Some(piece);
+        narrow.tooltip_visible = true;
+        for _ in 0..6 {
+            narrow.prepare(&engine, path, &ui, true, &EN).unwrap();
+            assert!(narrow.compact);
+        }
+        assert!(narrow.segment_tip.is_some());
+        assert_eq!(narrow.widths, widths);
+        assert_eq!(narrow.widths.as_ptr(), pointer);
+    }
 
     #[test]
     fn breadcrumbs_hit_segments_padding_and_inert_separators_and_cache_layouts() {
@@ -33,11 +76,12 @@ mod tests {
         assert_eq!(bar.hit(x, y), Hit::Segment(0));
         assert_eq!(bar.target(0), Some(PathBuf::from("C:\\")));
         assert_eq!(bar.target(2), None);
-        assert_eq!(bar.hit(first.rect[2] + 1.0, y), Hit::Inert);
+        assert_eq!(bar.hit(first.rect[2] + 1.0, y), Hit::Chevron(0));
+        assert_eq!(bar.chevron(0).unwrap().1, PathBuf::from(r"C:\"));
         assert_eq!(bar.hit(bar.rect[2] - 2.0, y), Hit::Empty);
         let layout = std::ptr::from_ref(&bar.pieces[0].text);
         bar.prepare(&engine, path, &ui, true, &EN).unwrap();
-        assert_eq!(bar.icons.len(), 4);
+        assert_eq!(bar.icons.len(), 5);
         assert_eq!(std::ptr::from_ref(&bar.pieces[0].text), layout);
         // Keep the 320-DIP workspace used by this breadcrumb truncation case.
         let left = ui.rects.get(ui.content).unwrap().left;
@@ -77,6 +121,7 @@ struct Piece {
     segment: Option<usize>,
     rect: [f32; 4],
     text: TextLayout,
+    tooltip: Option<String>,
 }
 #[derive(Default)]
 pub struct AddressBar {
@@ -88,6 +133,9 @@ pub struct AddressBar {
     rect: [f32; 4],
     segments: Vec<Segment>,
     widths: Vec<f32>,
+    compact_names: Vec<String>,
+    compact_widths: Vec<f32>,
+    compact: bool,
     pieces: Vec<Piece>,
     separator: Option<TextLayout>,
     icons: Vec<TextLayout>,
@@ -95,8 +143,8 @@ pub struct AddressBar {
     pub pressed: Option<usize>,
     pub tooltip_visible: bool,
     tooltip: Option<(ElementId, TextLayout)>,
+    segment_tip: Option<(usize, TextLayout)>,
     multi: bool,
-    path_text: Option<TextLayout>,
     pub(crate) pending_path: Option<PathBuf>,
     error: Option<PathError>,
 }
@@ -107,13 +155,17 @@ struct PathError {
 }
 
 impl AddressBar {
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn test_layout_state(&self) -> (bool, usize, usize) {
+        (self.compact, self.segments.len(), self.pieces.len())
+    }
     pub(crate) fn invalidate_text(&mut self) {
         self.path = None;
         self.pieces.clear();
         self.separator = None;
         self.icons.clear();
         self.tooltip = None;
-        self.path_text = None;
+        self.segment_tip = None;
         self.search_title = None;
         if let Some(error) = &mut self.error {
             error.text = None;
@@ -211,30 +263,13 @@ impl AddressBar {
                 Some(crate::window::appearance_assets::metrics().address_font()),
             )
         };
-        if multi && (path_changed || self.rect != r) {
-            let label = if let Some(mode) = location.mode() {
-                strings.view_name(mode).encode_utf16().collect::<Vec<_>>()
+        let icon_extra =
+            if location != Location::Folder || crate::window::appearance_assets::has_icon_pack() {
+                crate::window::appearance_assets::metrics().address_icon_font() + 4.
             } else {
-                super::navigation::display(path)
-                    .encode_utf16()
-                    .collect::<Vec<_>>()
+                0.
             };
-            self.path_text = Some(engine.layout_sized(
-                &label,
-                (r[2] - r[0] - 8.0).max(1.0),
-                (r[3] - r[1]).max(1.0),
-                TextStyle::Name,
-                false,
-                Some(crate::window::appearance_assets::metrics().address_font()),
-            )?);
-            self.hovered = None;
-            self.pressed = None;
-            self.rect = r;
-            self.path = Some(path.to_path_buf());
-            self.dpi = dpi;
-            self.location = location;
-        }
-        if !multi && path_changed {
+        if path_changed {
             self.segments = if let Some(mode) = location.mode() {
                 vec![Segment {
                     label: strings.view_name(mode).into(),
@@ -262,53 +297,72 @@ impl AddressBar {
             self.widths = self
                 .segments
                 .iter()
-                .map(|s| {
-                    layout(&s.label, 1_000_000.0, 28.0).map(|l| {
-                        l.width()
-                            + 12.0
-                            + if location == Location::Folder {
-                                if crate::window::appearance_assets::has_icon_pack() {
-                                    22.
-                                } else {
-                                    0.
-                                }
-                            } else {
-                                28.
-                            }
-                    })
-                })
+                .map(|s| layout(&s.label, 1_000_000.0, 28.0).map(|l| l.width() + 12.0 + icon_extra))
+                .collect::<Result<_, _>>()?;
+            self.compact_names = self
+                .segments
+                .iter()
+                .map(|s| breadcrumb::compact_label(&s.label))
+                .collect();
+            self.compact_widths = self
+                .compact_names
+                .iter()
+                .map(|label| layout(label, 1_000_000., 28.).map(|l| l.width() + 12. + icon_extra))
                 .collect::<Result<_, _>>()?;
             self.separator = Some(layout("›", breadcrumb::SEPARATOR, 28.0)?);
         }
-        if !multi && (path_changed || self.rect != r) {
+        if path_changed || self.rect != r {
             self.pieces.clear();
             self.hovered = None;
             self.pressed = None;
+            self.segment_tip = None;
+            self.compact = breadcrumb::needs_compact(&self.widths, (r[2] - r[0]).max(0.));
+            let widths = if self.compact {
+                &self.compact_widths
+            } else {
+                &self.widths
+            };
+            let fitted = breadcrumb::fit(widths, (r[2] - r[0] - 8.0).max(0.0));
+            let first_visible = fitted.iter().find_map(|p| p.index).unwrap_or(0);
             let mut x = r[0] + 4.0;
-            for p in breadcrumb::fit(&self.widths, (r[2] - r[0] - 8.0).max(0.0)) {
-                let label = p
-                    .index
-                    .and_then(|i| self.segments.get(i))
-                    .map_or("…", |s| s.label.as_str());
+            for p in fitted {
+                let label = p.index.and_then(|i| self.segments.get(i)).map_or("…", |s| {
+                    if self.compact {
+                        self.compact_names[p.index.unwrap_or(0)].as_str()
+                    } else {
+                        s.label.as_str()
+                    }
+                });
+                let tooltip = if let Some(index) = p.index {
+                    let segment = &self.segments[index];
+                    (p.ellipsized || label != segment.label).then(|| {
+                        format!(
+                            "{}\n{}",
+                            segment.label,
+                            super::navigation::display(&segment.path)
+                        )
+                    })
+                } else {
+                    Some(
+                        self.segments
+                            .iter()
+                            .take(first_visible)
+                            .map(|s| {
+                                format!("{} — {}", s.label, super::navigation::display(&s.path))
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    )
+                };
                 self.pieces.push(Piece {
                     segment: p.index,
                     rect: [x, r[1], x + p.width, r[3]],
                     text: layout(
                         label,
-                        (p.width
-                            - 12.0
-                            - if location == Location::Folder {
-                                if crate::window::appearance_assets::has_icon_pack() {
-                                    22.
-                                } else {
-                                    0.
-                                }
-                            } else {
-                                28.
-                            })
-                        .max(1.0),
+                        (p.width - 12.0 - if p.index.is_some() { icon_extra } else { 0. }).max(1.0),
                         (r[3] - r[1]).max(1.0),
                     )?,
+                    tooltip,
                 });
                 x += p.width + breadcrumb::SEPARATOR;
             }
@@ -343,7 +397,7 @@ impl AddressBar {
         }
         if after_first_frame && self.icons.is_empty() {
             // Back, Forward, Up, Refresh (Segoe Fluent / MDL2).
-            self.icons = [0xE72B, 0xE72A, 0xE74A, 0xE72C]
+            self.icons = [0xE72B, 0xE72A, 0xE74A, 0xE72C, 0xE8C8]
                 .iter()
                 .map(|&glyph| {
                     engine.layout_sized(
@@ -357,6 +411,29 @@ impl AddressBar {
                 })
                 .collect::<Result<_, _>>()?;
         }
+        if !self.tooltip_visible || self.segment_tip.as_ref().map(|t| t.0) != self.hovered {
+            self.segment_tip = None;
+        }
+        if self.tooltip_visible && self.segment_tip.is_none() {
+            if let Some((index, text)) = self.hovered.and_then(|i| {
+                self.pieces
+                    .get(i)
+                    .and_then(|p| p.tooltip.as_deref())
+                    .map(|text| (i, text))
+            }) {
+                self.segment_tip = Some((
+                    index,
+                    engine.layout_wrapped(
+                        &text.encode_utf16().collect::<Vec<_>>(),
+                        600.,
+                        160.,
+                        12.,
+                        6,
+                        false,
+                    )?,
+                ));
+            }
+        }
         let hovered = ui
             .input
             .hovered
@@ -367,13 +444,17 @@ impl AddressBar {
         if self.tooltip_visible && self.tooltip.is_none() {
             if let Some(id) = hovered {
                 let nav = bank.nav().into_iter().zip(strings.navigation);
-                let label = if let Some(h) = bank.multi {
+                let label = if bank.copy == Some(id) || bank.header.is_some_and(|h| h.copy == id) {
+                    Some(strings.t(oriel_core::catalogue::Key::CopyPath))
+                } else if let Some(h) = bank.multi {
                     [
                         (h.grip, strings.pane_grip()),
                         (h.view, strings.pane_view()),
                         (h.close, strings.close_pane()),
                         (bank.up, strings.navigation[2]),
                         (bank.refresh, strings.navigation[3]),
+                        (bank.back, strings.navigation[0]),
+                        (bank.forward, strings.navigation[1]),
                     ]
                     .into_iter()
                     .find_map(|(button, label)| (button == id).then_some(label))
@@ -428,7 +509,8 @@ impl AddressBar {
                     Hit::Inert
                 };
             }
-            if i + 1 < self.pieces.len()
+            if p.segment
+                .is_some_and(|index| index + 1 < self.segments.len())
                 && contains(
                     [
                         p.rect[2],
@@ -440,10 +522,47 @@ impl AddressBar {
                     y,
                 )
             {
-                return Hit::Inert;
+                return Hit::Chevron(i);
             }
         }
         Hit::Empty
+    }
+    pub fn hover_piece(&self, x: f32, y: f32) -> Option<usize> {
+        self.pieces.iter().position(|p| contains(p.rect, x, y))
+    }
+    pub(crate) fn chevron(&self, piece: usize) -> Option<(usize, PathBuf, [f32; 4])> {
+        if self.location != Location::Folder || self.search_title.is_some() {
+            return None;
+        }
+        let p = self.pieces.get(piece)?;
+        let index = p.segment?;
+        (index + 1 < self.segments.len()).then(|| {
+            (
+                index,
+                self.segments[index].path.clone(),
+                [
+                    p.rect[2],
+                    p.rect[1],
+                    p.rect[2] + breadcrumb::SEPARATOR,
+                    p.rect[3],
+                ],
+            )
+        })
+    }
+    /// Dev hook `crumb:menu:<i>` only.
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn segment_menu(&self, index: usize) -> Option<(PathBuf, [f32; 4])> {
+        if self.location != Location::Folder
+            || self.search_title.is_some()
+            || index >= self.segments.len().saturating_sub(1)
+        {
+            return None;
+        }
+        if let Some(piece) = self.pieces.iter().position(|p| p.segment == Some(index)) {
+            return self.chevron(piece).map(|(_, path, rect)| (path, rect));
+        }
+        // Dev segment-index hooks also work when fit has hidden that ancestor.
+        Some((self.segments.get(index)?.path.clone(), self.rect))
     }
     pub fn target(&self, piece: usize) -> Option<PathBuf> {
         if self.location != Location::Folder {
@@ -456,8 +575,7 @@ impl AddressBar {
     }
     pub fn draw(&self, frame: &Frame<'_>, ui: &Demo, bank: &crate::demo::Bank, editing: bool) {
         let scale = self.dpi.max(96) as f32 / 96.0;
-        let start = if bank.multi.is_some() { 2 } else { 0 };
-        for (i, id) in bank.nav().into_iter().enumerate().skip(start) {
+        for (i, id) in bank.nav().into_iter().chain(bank.copy).enumerate() {
             if let (Some(layout), Some(r)) = (self.icons.get(i), ui.rects.get(id)) {
                 let enabled = ui.tree.get(id).is_some_and(|e| e.enabled);
                 frame.text_layout(
@@ -496,20 +614,6 @@ impl AddressBar {
                 1.0,
             );
             frame.unclip();
-            return;
-        }
-        if bank.multi.is_some() {
-            if let Some(layout) = &self.path_text {
-                let [l, t, r, b] = self.rect;
-                frame.clip(self.rect);
-                frame.text_layout(
-                    layout,
-                    [l + 4.0, t, r, b],
-                    theme::palette().text_primary.rgb,
-                    1.0,
-                );
-                frame.unclip();
-            }
             return;
         }
         frame.clip(self.rect);
@@ -567,10 +671,8 @@ impl AddressBar {
                 [
                     p.rect[0]
                         + 6.0
-                        + if self.special_icon.is_some() {
-                            28.
-                        } else if packed_icon {
-                            22.
+                        + if self.special_icon.is_some() || packed_icon {
+                            crate::window::appearance_assets::metrics().address_icon_font() + 4.
                         } else {
                             0.
                         },
@@ -630,6 +732,10 @@ impl AddressBar {
         frame.unclip();
     }
     pub fn draw_tooltip(&self, frame: &Frame<'_>, ui: &Demo, client: [f32; 2]) {
+        if let Some((_, text)) = &self.segment_tip {
+            crate::window::tooltip::draw(frame, text, self.rect, client, false);
+            return;
+        }
         // `tooltip.0` is the hovered element itself, so any bank's rect works.
         let Some((id, layout)) = &self.tooltip else {
             return;

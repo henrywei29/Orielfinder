@@ -76,6 +76,7 @@ impl LiveApply {
             }
             self.register("showThumbnails", thumbnails);
             self.register("ShowCheckboxes", checkboxes);
+            self.register("ExplicitViewGroupBy", grouping);
             self.register("PreviewZoomModifier", preview_zoom);
             for key in ["showHiddenFiles", "showFileExtensions"] {
                 self.register(key, browsing);
@@ -194,6 +195,20 @@ fn thumbnails(app: &mut App, _: &[String]) {
 }
 fn checkboxes(app: &mut App, _: &[String]) {
     app.each_pane(|p, ctx| p.apply_checkboxes(ctx));
+}
+fn grouping(app: &mut App, _: &[String]) {
+    let group = app
+        .settings
+        .string_value("ExplicitViewGroupBy")
+        .and_then(crate::pane::group::GroupBy::from_id)
+        .unwrap_or_default();
+    app.each_pane(|p, ctx| {
+        p.s.views.explicit_group_by = group;
+        p.finish_marquee(ctx);
+        p.apply_grouping();
+        p.layout(ctx);
+        ctx.changed(true);
+    });
 }
 fn preview_zoom(app: &mut App, _: &[String]) {
     super::preview::apply_zoom_preference(app);
@@ -459,6 +474,7 @@ impl App {
                 "shelf:",
                 "index:",
                 "key:",
+                "edit:",
                 "keys:",
                 "bindings:",
                 "help:",
@@ -475,6 +491,10 @@ impl App {
                 "stall:",
                 "backup:",
                 "onboarding:",
+                "nav:",
+                "addr:",
+                "crumb:",
+                "group:",
             ]
             .iter()
             .any(|prefix| op.starts_with(prefix))

@@ -782,3 +782,8 @@ Onboarding_ThemeHint	システムは Windows の設定に従います。
 Onboarding_PageDot	ページ {0}: {1}
 Onboarding_DefaultFMNote	紹介を完了すると適用されます。
 Onboarding_BackForward	戻る / 進む
+
+# M9.12 navigation; non-en/zh-Hans temporarily use English.
+Nav_PopupEmpty	No folders
+Nav_TerminalNeedsFolder	Open a file-system folder to launch a terminal.
+Nav_NotCached	This folder is not cached for offline navigation.

@@ -47,8 +47,12 @@ impl TestDir {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/fs-tests");
         fs::create_dir_all(&root).unwrap();
         let path = root.join(format!(
-            "{}-{}",
+            "{}-{}-{}",
             std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
@@ -65,6 +69,20 @@ impl Drop for TestDir {
         assert!(self.0.starts_with(root));
         fs::remove_dir_all(&self.0).unwrap();
     }
+}
+
+#[test]
+fn directory_only_navigation_listing_preserves_attributes_and_cancels() {
+    let fixture = TestDir::new();
+    fs::create_dir(fixture.0.join("a")).unwrap();
+    fs::write(fixture.0.join("file.txt"), b"test").unwrap();
+    let cancel = CancellationToken::default();
+    let listing = read_subfolders(&fixture.0, &cancel).unwrap().unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert!(listing.entries[0].is_dir());
+    assert_eq!(listing.entries[0].name_string(), "a");
+    cancel.cancel();
+    assert!(read_subfolders(&fixture.0, &cancel).unwrap().is_none());
 }
 
 #[test]

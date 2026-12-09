@@ -283,7 +283,12 @@ fn toolbar_buttons_and_bindings_skip_disabled_and_keep_the_list_origin() {
     use oriel_ui::{command::Command, demo::Demo, input::focus_order};
     let mut d = Demo::new((900, 600), 96);
     d.set_navigation(false, false, true, true);
-    assert_eq!(focus_order(&d.tree), [d.up, d.refresh, d.path, d.content]);
+    // M9.12: the main-bar copy-path button follows the address bar in Tab order.
+    let copy = d.current().copy.expect("main-bar copy-path button");
+    assert_eq!(
+        focus_order(&d.tree),
+        [d.up, d.refresh, d.path, copy, d.content]
+    );
     assert_eq!(d.rects.get(d.content).unwrap().top, 128);
     d.set_command_bar(false);
     d.resize((900, 600), 96);

@@ -47,6 +47,7 @@ pub struct Bank {
     pub refresh: ElementId,
     pub path: ElementId,
     pub content: ElementId,
+    pub copy: Option<ElementId>,
     pub header: Option<HeaderIds>,
     pub multi: Option<MultiHeaderIds>,
 }
@@ -76,6 +77,7 @@ impl Bank {
             self.content,
         ]
         .contains(&id)
+            || self.copy == Some(id)
             || self
                 .header
                 .is_some_and(|h| [h.row, h.copy, h.sort, h.view, h.preview].contains(&id))
@@ -179,6 +181,7 @@ fn header_bank(tree: &mut Tree, column: ElementId, content: ElementId) -> Bank {
         refresh,
         path,
         content,
+        copy: None,
         header: Some(HeaderIds {
             row,
             copy,
@@ -259,6 +262,7 @@ impl Demo {
             },
             "",
         );
+        let copy = button(&mut tree);
         let host = insert(
             &mut tree,
             main,
@@ -308,6 +312,7 @@ impl Demo {
             refresh,
             path,
             content,
+            copy: Some(copy),
             header: None,
             multi: None,
         };
@@ -581,6 +586,12 @@ impl Demo {
             Some(Command::Up)
         } else if id == self.refresh {
             Some(Command::Refresh)
+        } else if self.current().copy == Some(id) {
+            Some(if self.current().multi.is_some() {
+                Command::PaneCopyPath
+            } else {
+                Command::CopyPath
+            })
         } else if let Some(h) = self.current().header {
             if id == h.copy {
                 Some(Command::PaneCopyPath)
@@ -616,10 +627,16 @@ impl Demo {
     }
     /// Enables the current bank's header copy / sort / view buttons (split only).
     pub fn set_header(&mut self, copy: bool, sort: bool, view: bool) {
-        let Some(h) = self.current().header else {
-            return;
-        };
-        for (id, enabled) in [(h.copy, copy), (h.sort, sort), (h.view, view)] {
+        let bank = self.current();
+        for (id, enabled) in [
+            bank.copy.map(|id| (id, copy)),
+            bank.header.map(|h| (h.copy, copy)),
+            bank.header.map(|h| (h.sort, sort)),
+            bank.header.map(|h| (h.view, view)),
+        ]
+        .into_iter()
+        .flatten()
+        {
             if let Some(e) = self.tree.get_mut(id) {
                 e.enabled = enabled;
             }
@@ -643,8 +660,7 @@ impl Demo {
             (self.up, up),
             (self.refresh, refresh),
         ];
-        let start = if self.current().multi.is_some() { 2 } else { 0 };
-        for &(id, enabled) in &buttons[start..] {
+        for &(id, enabled) in &buttons {
             if let Some(e) = self.tree.get_mut(id) {
                 e.enabled = enabled;
             }
@@ -782,12 +798,21 @@ fn bind_bank(keymap: &mut Keymap, bank: Bank) {
     };
     button(bank.up, Command::Up);
     button(bank.refresh, Command::Refresh);
+    button(bank.back, Command::Back);
+    button(bank.forward, Command::Forward);
+    if let Some(copy) = bank.copy {
+        button(
+            copy,
+            if bank.multi.is_some() {
+                Command::PaneCopyPath
+            } else {
+                Command::CopyPath
+            },
+        );
+    }
     if let Some(h) = bank.multi {
         button(h.view, Command::PaneViewMenu);
         button(h.close, Command::ClosePane);
-    } else {
-        button(bank.back, Command::Back);
-        button(bank.forward, Command::Forward);
     }
     if let Some(h) = bank.header {
         button(h.copy, Command::PaneCopyPath);
@@ -802,6 +827,21 @@ fn bind_bank(keymap: &mut Keymap, bank: Bank) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_copy_uses_copy_path_and_obeys_folder_enablement() {
+        let mut ui = Demo::new((1200, 800), 96);
+        let copy = ui.current().copy.unwrap();
+        assert_eq!(ui.button_command(copy), Some(Command::CopyPath));
+        ui.set_header(false, false, true);
+        assert_eq!(ui.button_command(copy), None);
+        ui.set_header(true, true, true);
+        ui.input.focus(&ui.tree, Some(copy), true);
+        assert_eq!(
+            ui.command("Enter".parse().unwrap()),
+            Some(Command::CopyPath)
+        );
+    }
 
     #[test]
     fn split_layout_banks_and_divider_at_three_dpis() {

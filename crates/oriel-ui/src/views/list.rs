@@ -174,7 +174,14 @@ struct Drag {
     grab: f32,
 }
 
+/// Inputs of the cached grouped layout: (model revisions, count, rect, dpi, metrics, column width, `..` row).
+type LayoutKey = ([u64; 2], usize, [f32; 4], u32, Metrics, f32, bool);
+
 pub struct List {
+    grouped: crate::views::grouped::Layout,
+    headers: crate::views::grouped::Headers,
+    layout_key: Option<LayoutKey>,
+    parent: bool,
     checkboxes: crate::views::checkbox::Checkboxes,
     pub x: Axis,
     rect: [f32; 4],
@@ -208,6 +215,10 @@ impl Default for List {
 impl List {
     pub fn new() -> Self {
         Self {
+            grouped: Default::default(),
+            headers: Default::default(),
+            layout_key: None,
+            parent: false,
             checkboxes: Default::default(),
             x: Axis::default(),
             rect: [0.0; 4],
@@ -239,9 +250,9 @@ impl List {
     }
     /// Shows / hides `..` (navigation commit: hidden at drive and share roots).
     pub fn set_up(&mut self, model: &FolderModel, up: bool) {
-        if self.up != up {
-            self.up = up;
-            self.up_focus &= up;
+        if self.parent != up {
+            self.parent = up;
+            self.up_focus &= up && model.groups.is_empty();
             self.hover = None;
             self.relayout(model);
         }
@@ -255,6 +266,7 @@ impl List {
         }
     }
     pub fn invalidate_text(&mut self) {
+        self.headers.clear();
         self.cache.clear();
         self.up_text = None;
         self.chevrons = None;
@@ -296,6 +308,22 @@ impl List {
         }
     }
     fn relayout(&mut self, model: &FolderModel) {
+        let key = (
+            [model.listing_generation, model.text_generation],
+            model.indices.len(),
+            self.rect,
+            self.dpi,
+            self.metrics,
+            self.column_width,
+            self.parent,
+        );
+        if self.layout_key == Some(key) {
+            return;
+        }
+        self.layout_key = Some(key);
+        self.headers.clear();
+        self.up = self.parent && model.groups.is_empty();
+        self.up_focus &= self.up;
         let scale = self.scale();
         let rect = self.rect;
         let w = (rect[2] - rect[0]).max(0.0);
@@ -304,10 +332,31 @@ impl List {
         let row = (self.metrics.row * scale).round();
         let item = (self.column_width * scale).round();
         let total = self.total(model);
-        let mut geometry = Geometry::new(total, h, item, row);
-        let horizontal = geometry.extent() > w;
+        let header = if model.groups.is_empty() {
+            0.
+        } else {
+            22. * scale
+        };
+        let mut geometry = Geometry::new(total, (h - header).max(0.), item, row);
+        let config = |rows| crate::views::grouped::Config {
+            flow: crate::views::grouped::Flow::List {
+                rows,
+                cell: [item, row],
+            },
+            width: w,
+            header,
+        };
+        self.grouped
+            .update(&model.groups, model.text_generation, config(geometry.rows));
+        let horizontal = if self.grouped.enabled() {
+            self.grouped.extent
+        } else {
+            geometry.extent()
+        } > w;
         if horizontal {
-            geometry = Geometry::new(total, (h - bar).max(0.0), item, row);
+            geometry = Geometry::new(total, (h - bar - header).max(0.0), item, row);
+            self.grouped
+                .update(&model.groups, model.text_generation, config(geometry.rows));
         }
         if geometry.rows != self.geometry.rows || geometry.item_width != self.geometry.item_width {
             self.hover = None;
@@ -323,7 +372,21 @@ impl List {
         self.update_bar();
     }
     pub fn max_x(&self) -> f32 {
-        (self.geometry.extent() - self.width()).max(0.0)
+        (self.extent() - self.width()).max(0.0)
+    }
+    fn extent(&self) -> f32 {
+        if self.grouped.enabled() {
+            self.grouped.extent
+        } else {
+            self.geometry.extent()
+        }
+    }
+    fn visible(&self) -> Range<usize> {
+        if self.grouped.enabled() {
+            self.grouped.visible(self.x.position, self.width())
+        } else {
+            self.geometry.visible(self.x.position, self.width())
+        }
     }
     fn width(&self) -> f32 {
         (self.body[2] - self.body[0]).max(0.0)
@@ -334,7 +397,7 @@ impl List {
                 [self.body[0], self.body[3], self.body[2], self.rect[3]],
                 true,
                 self.width(),
-                self.geometry.extent(),
+                self.extent(),
                 self.x.position,
                 24.0 * self.dpi as f32 / 96.0,
             )
@@ -345,8 +408,12 @@ impl List {
         if !scroll::contains(self.body, x, y) {
             return None;
         }
-        self.geometry
-            .hit(x - self.body[0] + self.x.position, y - self.body[1])
+        let (x, y) = (x - self.body[0] + self.x.position, y - self.body[1]);
+        if self.grouped.enabled() {
+            self.grouped.hit(x, y)
+        } else {
+            self.geometry.hit(x, y)
+        }
     }
     fn item(&self, model: &FolderModel, position: usize) -> Option<Item> {
         if self.up && position == 0 {
@@ -366,9 +433,13 @@ impl List {
         }
     }
     fn keep_visible(&mut self, position: usize) {
-        let target = self
-            .geometry
-            .keep_visible(self.x.position, self.width(), position);
+        let target = if self.grouped.enabled() {
+            self.grouped
+                .keep_visible(self.x.position, self.width(), position)
+        } else {
+            self.geometry
+                .keep_visible(self.x.position, self.width(), position)
+        };
         self.x.jump(target, self.max_x());
         self.update_bar();
     }
@@ -381,7 +452,12 @@ impl List {
         }
     }
     fn item_rect(&self, position: usize) -> [f32; 4] {
-        let (x, y) = self.geometry.origin(position);
+        let (x, y) = if self.grouped.enabled() {
+            let r = self.grouped.cells[position].rect;
+            (r[0], r[1])
+        } else {
+            self.geometry.origin(position)
+        };
         let left = (self.body[0] + x - self.x.position).round();
         let top = (self.body[1] + y).round();
         [
@@ -398,7 +474,7 @@ impl List {
     }
     /// Folder expand button in client pixels, including the column and tree indent.
     pub fn tree_button_at(&self, model: &FolderModel, x: f32, y: f32) -> Option<u32> {
-        if !model.tree_enabled() || model.panel.page(model.indices.len()) != Page::Rows {
+        if !model.tree_enabled() || model.panel.page(model.display_count()) != Page::Rows {
             return None;
         }
         let position = self.position_at(x, y)?;
@@ -416,6 +492,14 @@ impl List {
 }
 
 impl View for List {
+    fn group_header_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.in_body(x, y)
+            .then(|| {
+                self.grouped
+                    .header_at(x - self.body[0] + self.x.position, y - self.body[1])
+            })
+            .flatten()
+    }
     fn set_checkboxes(&mut self, enabled: bool) {
         if self.checkboxes.set(enabled) {
             self.invalidate_text();
@@ -453,7 +537,12 @@ impl View for List {
     }
     fn cell_rect(&self, m: &FolderModel, p: usize) -> Option<[f32; 4]> {
         (p < m.indices.len()).then(|| {
-            let (x, y) = self.geometry.origin(p + self.offset());
+            let (x, y) = if self.grouped.enabled() {
+                let r = self.grouped.cells[p].rect;
+                (r[0], r[1])
+            } else {
+                self.geometry.origin(p + self.offset())
+            };
             [
                 x,
                 y,
@@ -463,6 +552,9 @@ impl View for List {
         })
     }
     fn marquee_cells(&self, _m: &FolderModel, r: [f32; 4]) -> crate::views::marquee::Cells {
+        if self.grouped.enabled() {
+            return self.grouped.intersected(r);
+        }
         let mut out = self.geometry.intersected(r);
         let offset = self.offset();
         out.positions = out
@@ -541,7 +633,7 @@ impl View for List {
         self.body
     }
     fn visible_range(&self, model: &FolderModel) -> Range<usize> {
-        let range = self.geometry.visible(self.x.position, self.width());
+        let range = self.visible();
         let offset = self.offset();
         let n = model.indices.len();
         range.start.saturating_sub(offset).min(n)..range.end.saturating_sub(offset).min(n)
@@ -610,7 +702,12 @@ impl View for List {
         }
         let current = self.focus_list_position(model);
         let page = self.geometry.page_columns(self.width());
-        let Some(target) = self.geometry.target(current, movement, page) else {
+        let target = if self.grouped.enabled() {
+            self.grouped.target(current, movement, self.width())
+        } else {
+            self.geometry.target(current, movement, page)
+        };
+        let Some(target) = target else {
             return true;
         };
         model.typeahead.clear();
@@ -673,7 +770,7 @@ impl View for List {
         let scale = self.scale();
         let hover = model.panel.hit_retry(x / scale, y / scale);
         let changed = std::mem::replace(&mut model.panel.hovered, hover) != hover;
-        if model.panel.page(model.indices.len()) != Page::Rows {
+        if model.panel.page(model.display_count()) != Page::Rows {
             return changed;
         }
         if let (Some(drag), Some(bar)) = (self.drag, self.bar) {
@@ -690,7 +787,7 @@ impl View for List {
         self.catch_up(model);
         self.pressed = self.position_at(x, y);
         let scale = self.scale();
-        if model.panel.page(model.indices.len()) != Page::Rows {
+        if model.panel.page(model.display_count()) != Page::Rows {
             model.panel.pressed = model.panel.hit_retry(x / scale, y / scale);
             return PointerDown {
                 capture: model.panel.pressed,
@@ -730,6 +827,14 @@ impl View for List {
     ) -> windows::core::Result<()> {
         self.catch_up(model);
         self.layouts_created = 0;
+        self.layouts_created += self.headers.prepare(
+            &self.grouped,
+            model,
+            engine,
+            self.x.position,
+            self.width(),
+            self.scale(),
+        )?;
         self.layouts_created += self.checkboxes.prepare(engine, self.metrics, self.dpi)?;
         let scale = self.scale();
         let row = self.geometry.row_height / scale;
@@ -847,12 +952,14 @@ impl View for List {
         let palette = crate::theme::palette();
         let scale = self.scale();
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
-        let rows = model.panel.page(model.indices.len()) == Page::Rows;
+        let rows = model.panel.page(model.display_count()) == Page::Rows;
         let zebra = crate::theme::zebra_enabled();
         frame.fill(dip(self.rect), palette.content.rgb);
         frame.clip(dip(self.body));
         if model.listing.is_some() && rows {
-            let range = self.geometry.visible(self.x.position, self.width());
+            self.headers
+                .draw(&self.grouped, frame, self.body, self.x.position, scale);
+            let range = self.visible();
             let offset = self.offset();
             for position in range {
                 let item = if self.up && position == 0 {

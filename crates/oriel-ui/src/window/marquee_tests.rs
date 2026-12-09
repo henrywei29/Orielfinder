@@ -91,12 +91,14 @@ fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
         directory_mtime: 0,
         timings: Default::default(),
     }));
+    let mut nav_popup = Default::default();
     let mut ctx = crate::pane::PaneContext {
         hwnd: window.0,
         g: &g,
         diag: &diag,
         ui: &mut ui,
         text: &mut text,
+        nav_popup: &mut nav_popup,
         settings: &mut settings,
         store: None,
         dirty: &mut dirty,

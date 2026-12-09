@@ -56,6 +56,7 @@ pub(crate) struct Services {
 
 /// Browsing state of one pane.
 pub(crate) struct PaneState {
+    pub(crate) group_present: Option<std::time::Instant>,
     pub(super) cloud_tip: Option<super::cloud_badge::Tooltip>,
     pub(crate) archive_out: Option<Box<super::shell::ArchiveOut>>,
     pub(crate) shortcut: std::cell::LazyCell<super::shell::ShortcutInbox>,
@@ -215,6 +216,10 @@ impl PaneState {
             prefs.mode = mode;
         }
         let mut views = Views::new(prefs.mode, strings);
+        views.explicit_group_by = settings
+            .string_value("ExplicitViewGroupBy")
+            .and_then(super::group::GroupBy::from_id)
+            .unwrap_or_default();
         views.details =
             crate::views::details::Details::with_prefs(crate::views::details::columns::shared(
                 crate::views::details::columns::Preferences::load(settings),
@@ -230,6 +235,8 @@ impl PaneState {
         if views.mode == oriel_core::view_mode::ViewMode::Details {
             let group = views.details.prefs().borrow().prefs.group_by;
             model.set_group_by(group);
+        } else if views.mode == oriel_core::view_mode::ViewMode::List || views.mode.is_icon() {
+            model.configure_groups(views.explicit_group_by, true);
         }
         model.set_tree_enabled(matches!(
             views.mode,
@@ -239,6 +246,7 @@ impl PaneState {
         model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
         Self {
             archive_out: None,
+            group_present: None,
             shortcut: std::cell::LazyCell::new(Default::default),
             category_seq: 0,
             tag_lookup: None,

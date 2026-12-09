@@ -515,7 +515,12 @@ pub fn blank_menu(labels: &dyn Labels, info: &BlankInfo<'_>) -> Vec<Node> {
         (GroupBy::Size, 'S'),
     ]
     .iter()
-    .map(|&(g, k)| radio(item(labels, Cmd::Group(g), Some(k), None), info.group == g))
+    .map(|&(g, k)| {
+        enabled(
+            radio(item(labels, Cmd::Group(g), Some(k), None), info.group == g),
+            info.view != crate::views::ViewMode::MillerColumns,
+        )
+    })
     .collect();
     let select = vec![
         shortcut(

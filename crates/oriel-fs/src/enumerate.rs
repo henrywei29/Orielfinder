@@ -127,6 +127,36 @@ pub fn read_folder(
     }))
 }
 
+/// Directory-only enumeration for navigation popups. No natural-sort key work
+/// for files: the caller applies ordinal ordering on its worker.
+pub fn read_subfolders(
+    path: &Path,
+    cancel: &CancellationToken,
+) -> Result<Option<FolderListing>, FsError> {
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
+    let directory_mtime = directory_mtime(path)?;
+    let mut entries = Vec::new();
+    if !scan(path, true, cancel, |name, data| {
+        if data.dwFileAttributes & 0x10 != 0 {
+            entries.push(Entry::unkeyed(
+                name,
+                data.dwFileAttributes,
+                0,
+                ticks(data.ftLastWriteTime),
+            ));
+        }
+    })? {
+        return Ok(None);
+    }
+    Ok(Some(FolderListing {
+        entries,
+        directory_mtime,
+        timings: Default::default(),
+    }))
+}
+
 /// Count direct children with the same visibility and cancellation rules as a listing.
 pub fn count_children(
     path: &Path,

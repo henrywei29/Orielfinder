@@ -26,7 +26,8 @@ pub use cache::{FolderCache, RACY_MARGIN};
 pub use diff::{diff_listings, DiffPlan, DiffRow};
 pub use entry::{should_hide, Entry};
 pub use enumerate::{
-    count_children, directory_mtime, read_folder, CancellationToken, FolderListing, Timings,
+    count_children, directory_mtime, read_folder, read_subfolders, CancellationToken,
+    FolderListing, Timings,
 };
 pub use error::{ErrorKind, FsError};
 pub use folder_size::{folder_size, skips_size, FolderSizes, CONCURRENCY, MAX_DEPTH};

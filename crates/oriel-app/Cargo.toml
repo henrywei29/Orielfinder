@@ -20,6 +20,9 @@ oriel-ui.workspace = true
 oriel-render.workspace = true
 oriel-fs = { path = "../oriel-fs" }
 
+[dev-dependencies]
+oriel-archive = { path = "../oriel-archive" }
+
 [dev-dependencies.windows]
 workspace = true
 features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"]

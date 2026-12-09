@@ -220,7 +220,7 @@ pub(super) fn pointer_up(hwnd: HWND, lp: LPARAM) -> LRESULT {
         }
     }
     if let Some(command) = command {
-        execute(command);
+        execute_toolbar(command);
     }
     LRESULT(0)
 }
@@ -361,6 +361,7 @@ pub(super) fn edit_blur() -> LRESULT {
     let focused = unsafe { GetFocus() };
     if let Some((edit, owner)) = session {
         if focused != edit {
+            nav_completion::edit_left();
             with_app(|a| a.with_pane_id(owner, |p, ctx| p.edit_blur(ctx, focused)));
             sync_focus(false);
         }

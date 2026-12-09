@@ -562,6 +562,7 @@ fn run_window(
             shortcuts: None,
             help: None,
             palette: Default::default(),
+            nav_popup: Default::default(),
             g,
             diag: diag.clone(),
             geometry,

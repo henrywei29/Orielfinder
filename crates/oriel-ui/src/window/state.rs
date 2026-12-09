@@ -84,6 +84,7 @@ macro_rules! pane_ctx {
             diag: &$a.diag,
             ui: &mut $a.ui,
             text: &mut $a.text,
+            nav_popup: &mut $a.nav_popup,
             settings: &mut $a.settings,
             store: Some(&$a.store),
             dirty: &mut $a.dirty,

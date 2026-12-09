@@ -53,7 +53,10 @@ impl Demo {
             }
             let up = button(&mut self.tree);
             let refresh = button(&mut self.tree);
+            let back = button(&mut self.tree);
+            let forward = button(&mut self.tree);
             let path = insert(&mut self.tree, row, Kind::EditHost, Layout::default(), "");
+            let copy = button(&mut self.tree);
             let view = button(&mut self.tree);
             let close = button(&mut self.tree);
             let content = insert(
@@ -64,12 +67,13 @@ impl Demo {
                 "",
             );
             let bank = Bank {
-                back: row,
-                forward: row,
+                back,
+                forward,
                 up,
                 refresh,
                 path,
                 content,
+                copy: Some(copy),
                 header: None,
                 multi: Some(MultiHeaderIds {
                     row,
@@ -202,18 +206,21 @@ impl Demo {
             let Some(ids) = bank.multi else { continue };
             self.rects
                 .set(ids.row, px(Bounds::new(b.x, b.y, b.w, header)));
-            let shrink = (b.w / 150.0).min(1.0);
+            let shrink = (b.w / 230.0).min(1.0);
             let gap = 2.0 * shrink;
-            let pad = ((b.w - 156.0) / 2.0).clamp(0.0, 3.0);
-            let path = (b.w - 2.0 * pad - 5.0 * gap - 138.0 * shrink).max(0.0);
+            let pad = ((b.w - 234.0) / 2.0).clamp(0.0, 3.0);
+            let path = (b.w - 2.0 * pad - 8.0 * gap - 210.0 * shrink).max(0.0);
             let height = header.min(26.0);
             let y = b.y + (header - height) / 2.0;
             let mut x = b.x + pad;
             for (id, width) in [
                 (ids.grip, 18.0 * shrink),
+                (bank.back, 24.0 * shrink),
+                (bank.forward, 24.0 * shrink),
                 (bank.up, 24.0 * shrink),
                 (bank.refresh, 24.0 * shrink),
                 (bank.path, path),
+                (bank.copy.unwrap_or(bank.path), 24.0 * shrink),
                 (ids.view, 48.0 * shrink),
                 (ids.close, 24.0 * shrink),
             ] {
@@ -286,13 +293,18 @@ impl Demo {
         for id in [
             h.row,
             h.grip,
+            bank.back,
+            bank.forward,
             bank.up,
             bank.refresh,
             bank.path,
             h.view,
             h.close,
             bank.content,
-        ] {
+        ]
+        .into_iter()
+        .chain(bank.copy)
+        {
             let (Some(element), Some(rect)) = (self.tree.get(id), self.rects.get(id)) else {
                 continue;
             };
@@ -409,7 +421,14 @@ mod tests {
         assert_eq!(ui.button_command(first.up), None);
         ui.set_navigation(false, false, false, true);
         assert_eq!(ui.button_command(second.up), None);
+        assert_eq!(ui.button_command(second.back), None);
+        assert_eq!(ui.button_command(second.forward), None);
         assert!(ui.tree.get(first.up).unwrap().enabled);
+        assert!(ui.tree.get(first.back).unwrap().enabled);
+        assert_eq!(
+            ui.button_command(second.copy.unwrap()),
+            Some(Command::PaneCopyPath)
+        );
         for (id, key, command) in [
             (first.path, "Enter", Command::SubmitPath),
             (second.path, "Esc", Command::FocusContent),

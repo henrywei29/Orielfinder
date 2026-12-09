@@ -15,11 +15,16 @@ pub use geometry::IconGeometry;
 use oriel_render::{Frame, TextEngine, TextLayout};
 use std::{collections::HashMap, ops::Range};
 
+/// Inputs of the cached grouped layout: (model revisions, count, rect, dpi, metrics, mode).
+type LayoutKey = ([u64; 2], usize, [f32; 4], u32, Metrics, ViewMode);
 struct Cached {
     position: usize,
     name: TextLayout,
 }
 pub struct Icon {
+    grouped: crate::views::grouped::Layout,
+    headers: crate::views::grouped::Headers,
+    layout_key: Option<LayoutKey>,
     checkboxes: crate::views::checkbox::Checkboxes,
     mode: ViewMode,
     pub y: Axis,
@@ -38,10 +43,14 @@ pub struct Icon {
 }
 impl Icon {
     pub(crate) fn invalidate_text(&mut self) {
+        self.headers.clear();
         self.cache.clear();
     }
     pub fn new(mode: ViewMode) -> Self {
         Self {
+            grouped: Default::default(),
+            headers: Default::default(),
+            layout_key: None,
             checkboxes: Default::default(),
             mode,
             y: Axis::default(),
@@ -73,7 +82,14 @@ impl Icon {
         (self.body[3] - self.body[1]).max(0.0)
     }
     fn max_y(&self) -> f32 {
-        (self.geometry.extent() - self.height()).max(0.0)
+        (self.extent() - self.height()).max(0.0)
+    }
+    fn extent(&self) -> f32 {
+        if self.grouped.enabled() {
+            self.grouped.extent
+        } else {
+            self.geometry.extent()
+        }
     }
     fn catch_up(&mut self, m: &FolderModel) {
         let seen = [m.listing_generation, m.text_generation];
@@ -90,11 +106,40 @@ impl Icon {
         self.relayout(m);
     }
     fn relayout(&mut self, m: &FolderModel) {
+        let key = (
+            [m.listing_generation, m.text_generation],
+            m.indices.len(),
+            self.rect,
+            self.dpi,
+            self.metrics,
+            self.mode,
+        );
+        if self.layout_key == Some(key) {
+            return;
+        }
+        self.layout_key = Some(key);
+        self.headers.clear();
         let width = (self.rect[2] - self.rect[0]).max(0.0);
         let height = (self.rect[3] - self.rect[1]).max(0.0);
         let bar = 14.0 * self.scale();
         let mut g = IconGeometry::new(m.indices.len(), width, self.mode, self.metrics, self.dpi);
-        let scrolling = g.extent() > height;
+        let header = 24. * self.scale();
+        let config = |g: IconGeometry| crate::views::grouped::Config {
+            flow: crate::views::grouped::Flow::Icons {
+                columns: g.columns,
+                cell: g.cell,
+                margin: g.margin,
+                padding: g.padding,
+            },
+            width,
+            header,
+        };
+        self.grouped.update(&m.groups, m.text_generation, config(g));
+        let scrolling = if self.grouped.enabled() {
+            self.grouped.extent
+        } else {
+            g.extent()
+        } > height;
         if scrolling {
             g = IconGeometry::new(
                 m.indices.len(),
@@ -103,6 +148,7 @@ impl Icon {
                 self.metrics,
                 self.dpi,
             );
+            self.grouped.update(&m.groups, m.text_generation, config(g));
         }
         self.geometry = g;
         self.body = [
@@ -120,13 +166,22 @@ impl Icon {
                 [self.body[2], self.body[1], self.rect[2], self.body[3]],
                 false,
                 self.height(),
-                self.geometry.extent(),
+                self.extent(),
                 self.y.position,
                 24.0 * self.scale(),
             )
         });
     }
     fn position_at(&self, x: f32, y: f32) -> Option<usize> {
+        if self.grouped.enabled() {
+            return self
+                .in_body(x, y)
+                .then(|| {
+                    self.grouped
+                        .hit(x - self.body[0], y - self.body[1] + self.y.position)
+                })
+                .flatten();
+        }
         self.in_body(x, y)
             .then(|| {
                 self.geometry
@@ -135,7 +190,11 @@ impl Icon {
             .flatten()
     }
     fn item_rect(&self, p: usize) -> [f32; 4] {
-        let r = self.geometry.rect(p);
+        let r = if self.grouped.enabled() {
+            self.grouped.cells[p].rect
+        } else {
+            self.geometry.rect(p)
+        };
         [
             r[0] + self.body[0],
             r[1] + self.body[1] - self.y.position,
@@ -166,6 +225,14 @@ impl Icon {
     }
 }
 impl View for Icon {
+    fn group_header_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.in_body(x, y)
+            .then(|| {
+                self.grouped
+                    .header_at(x - self.body[0], y - self.body[1] + self.y.position)
+            })
+            .flatten()
+    }
     fn set_checkboxes(&mut self, enabled: bool) {
         self.checkboxes.set(enabled);
         self.release();
@@ -216,10 +283,20 @@ impl View for Icon {
         [0.0, self.y.position]
     }
     fn cell_rect(&self, m: &FolderModel, p: usize) -> Option<[f32; 4]> {
-        (p < m.indices.len()).then(|| self.geometry.rect(p))
+        (p < m.indices.len()).then(|| {
+            if self.grouped.enabled() {
+                self.grouped.cells[p].rect
+            } else {
+                self.geometry.rect(p)
+            }
+        })
     }
     fn marquee_cells(&self, _m: &FolderModel, r: [f32; 4]) -> crate::views::marquee::Cells {
-        self.geometry.intersected(r)
+        if self.grouped.enabled() {
+            self.grouped.intersected(r)
+        } else {
+            self.geometry.intersected(r)
+        }
     }
     fn content_hit(&self, m: &FolderModel, x: f32, y: f32) -> bool {
         let Some(p) = self.position_at(x, y) else {
@@ -283,7 +360,11 @@ impl View for Icon {
         self.body
     }
     fn visible_range(&self, _: &FolderModel) -> Range<usize> {
-        self.geometry.visible(self.y.position, self.height())
+        if self.grouped.enabled() {
+            self.grouped.visible(self.y.position, self.height())
+        } else {
+            self.geometry.visible(self.y.position, self.height())
+        }
     }
     fn wheel(&mut self, m: &FolderModel, delta: i16, horizontal: bool, lines: u32, now: f64) {
         self.catch_up(m);
@@ -330,6 +411,14 @@ impl View for Icon {
     fn ensure_focus_visible(&mut self, m: &FolderModel) {
         self.catch_up(m);
         if let Some(p) = m.focus_position() {
+            if self.grouped.enabled() {
+                self.y.jump(
+                    self.grouped.keep_visible(self.y.position, self.height(), p),
+                    self.max_y(),
+                );
+                self.update_bar();
+                return;
+            }
             self.y.jump(
                 self.geometry
                     .keep_visible(self.y.position, self.height(), p),
@@ -341,10 +430,14 @@ impl View for Icon {
     fn key_move(&mut self, m: &mut FolderModel, movement: Move, ctrl: bool, shift: bool) -> bool {
         self.catch_up(m);
         m.typeahead.clear();
-        if let Some(p) = self
-            .geometry
-            .target(m.focus_position(), movement, self.height())
-        {
+        let target = if self.grouped.enabled() {
+            self.grouped
+                .target(m.focus_position(), movement, self.height())
+        } else {
+            self.geometry
+                .target(m.focus_position(), movement, self.height())
+        };
+        if let Some(p) = target {
             m.selection.move_to(&m.indices, p, ctrl, shift);
             self.ensure_focus_visible(m);
         } else {
@@ -383,7 +476,7 @@ impl View for Icon {
         let s = self.scale();
         let hover = m.panel.hit_retry(x / s, y / s);
         let changed = std::mem::replace(&mut m.panel.hovered, hover) != hover;
-        if m.panel.page(m.indices.len()) != Page::Rows {
+        if m.panel.page(m.display_count()) != Page::Rows {
             return changed;
         }
         if let (Some(grab), Some(bar)) = (self.drag, self.bar) {
@@ -399,7 +492,7 @@ impl View for Icon {
         self.catch_up(m);
         self.pressed = self.position_at(x, y);
         let s = self.scale();
-        if m.panel.page(m.indices.len()) != Page::Rows {
+        if m.panel.page(m.display_count()) != Page::Rows {
             m.panel.pressed = m.panel.hit_retry(x / s, y / s);
             return PointerDown {
                 capture: m.panel.pressed,
@@ -437,6 +530,14 @@ impl View for Icon {
     ) -> windows::core::Result<()> {
         self.catch_up(m);
         self.layouts_created = 0;
+        self.layouts_created += self.headers.prepare(
+            &self.grouped,
+            m,
+            engine,
+            self.y.position,
+            self.height(),
+            self.scale(),
+        )?;
         self.layouts_created += self.checkboxes.prepare(engine, self.metrics, self.dpi)?;
         let range = self.visible_range(m);
         let keep = range.start.saturating_sub(400)..range.end.saturating_add(400);
@@ -494,7 +595,9 @@ impl View for Icon {
         };
         frame.fill(dip(self.rect), palette.content.rgb);
         frame.clip(dip(self.body));
-        if m.panel.page(m.indices.len()) == Page::Rows {
+        if m.panel.page(m.display_count()) == Page::Rows {
+            self.headers
+                .draw(&self.grouped, frame, self.body, self.y.position, s);
             for p in self.visible_range(m) {
                 let id = m.indices[p];
                 let Some(e) = m.entry(id) else {
@@ -580,7 +683,7 @@ impl View for Icon {
         frame.unclip();
         if let Some(bar) = self
             .bar
-            .filter(|_| m.panel.page(m.indices.len()) == Page::Rows)
+            .filter(|_| m.panel.page(m.display_count()) == Page::Rows)
         {
             frame.fill(dip(bar.track), palette.bg_layer2.rgb);
             frame.fill(dip(bar.thumb), palette.scrollbar_thumb.rgb);

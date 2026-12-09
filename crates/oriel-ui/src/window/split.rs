@@ -143,6 +143,10 @@ impl App {
     /// Makes `id` the tab's active pane ("last pointer press / focus").
     pub(super) fn activate_pane(&mut self, id: PaneId, focus: bool) -> bool {
         let old = self.win.panes.active_id();
+        if old != id {
+            let closed = self.nav_popup.close();
+            changed(self, closed);
+        }
         self.raise_floating_pane(id);
         if id == old {
             if focus {
@@ -221,6 +225,7 @@ impl App {
         for timer in [
             TIMER_LOADING,
             TIMER_TOOLTIP,
+            nav_popup::TIMER_TOOLTIP,
             browse::TIMER_SCROLL,
             crate::pane::marquee::TIMER_MARQUEE,
             crate::pane::miller::TIMER_MILLER_OPEN,

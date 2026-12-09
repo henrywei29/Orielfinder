@@ -48,6 +48,43 @@ fn input_target(
 }
 
 impl Pane<'_> {
+    fn try_address_command(&mut self, ctx: &mut PaneContext<'_>, input: &str) -> bool {
+        let current = self
+            .s
+            .location
+            .address()
+            .map(std::path::Path::new)
+            .unwrap_or(&self.s.navigation.current);
+        let Some(command) = super::address_command::classify_address_command(input, current) else {
+            return false;
+        };
+        let origin = self.s.navigation.current.clone();
+        let terminal = ctx
+            .settings
+            .string_value("DefaultTerminal")
+            .map(str::to_owned);
+        let result = ctx.nav_popup.address_command(
+            self.w.window.clone(),
+            self.s.id,
+            origin,
+            input.to_owned(),
+            command,
+            terminal,
+        );
+        if let Err(e) = result {
+            error(ctx.diag, &format!("address command worker: {e}"));
+            self.toast(
+                ctx,
+                self.s
+                    .model
+                    .strings
+                    .t(oriel_core::catalogue::Key::Op_PathNotFoundShort),
+                super::toast::ToastKind::Error,
+                None,
+            );
+        }
+        true
+    }
     pub(crate) fn category(&self) -> Option<oriel_core::tags::FolderTagColor> {
         if self.s.location != special::Location::Folder
             || self.s.log_page.open
@@ -97,6 +134,7 @@ impl Pane<'_> {
         self.s.address.tooltip_visible = false;
         // SAFETY: own one-shot timer, no retained callback or synchronous dispatch.
         platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);
+        platform::kill_timer(ctx.hwnd, crate::window::nav_popup::TIMER_TOOLTIP);
     }
     pub(crate) fn navigation_hover(
         &mut self,
@@ -104,41 +142,44 @@ impl Pane<'_> {
         hit: Option<crate::tree::ElementId>,
         point: POINT,
     ) {
-        if ctx.ui.input.hovered != hit {
+        let hit_changed = ctx.ui.input.hovered != hit;
+        if hit_changed {
             self.hide_tooltip(ctx);
-            let bank = ctx.ui.current();
-            if hit.is_some_and(|id| {
-                bank.multi.map_or_else(
-                    || bank.nav().contains(&id),
-                    |h| [bank.up, bank.refresh, bank.path, h.grip, h.view, h.close].contains(&id),
-                )
-            }) {
-                // SAFETY: unique one-shot hover timer; killed by its handler.
-                platform::set_timer(ctx.hwnd, TIMER_TOOLTIP, 500);
-            }
         }
         let scale = ctx.g.dpi() / 96.0;
-        let hovered = if ctx.ui.current().multi.is_none()
-            && hit == Some(ctx.ui.path)
-            && ctx.ui.input.focused != Some(ctx.ui.path)
-        {
-            match self
-                .s
+        let hovered = if hit == Some(ctx.ui.path) && ctx.ui.input.focused != Some(ctx.ui.path) {
+            self.s
                 .address
-                .hit(point.x as f32 / scale, point.y as f32 / scale)
-            {
-                crate::pane::address::Hit::Segment(i) => Some(i),
-                _ => None,
-            }
+                .hover_piece(point.x as f32 / scale, point.y as f32 / scale)
         } else {
             None
         };
         if self.s.address.hovered != hovered {
+            self.hide_tooltip(ctx);
             self.s.address.hovered = hovered;
+            if hovered.is_some() {
+                platform::set_timer(ctx.hwnd, crate::window::nav_popup::TIMER_TOOLTIP, 500);
+            }
             *ctx.dirty = true;
+        }
+        if hit_changed && hovered.is_none() {
+            let bank = ctx.ui.current();
+            if hit.is_some_and(|id| {
+                bank.nav().contains(&id)
+                    || bank.copy == Some(id)
+                    || bank.header.is_some_and(|h| h.copy == id)
+                    || bank
+                        .multi
+                        .is_some_and(|h| [h.grip, h.view, h.close, bank.path].contains(&id))
+            }) {
+                platform::set_timer(ctx.hwnd, TIMER_TOOLTIP, 500);
+            }
         }
     }
     pub(crate) fn submit_path(&mut self, ctx: &mut PaneContext<'_>, input: &str) -> bool {
+        if self.try_address_command(ctx, input) {
+            return true;
+        }
         let bank = ctx.ui.current();
         if bank.multi.is_none() && bank.header.is_none() {
             return self.navigate_input(ctx, input);
@@ -194,15 +235,7 @@ impl Pane<'_> {
                 true
             }
             Ok(InputTarget::Folder(path)) => {
-                if path.to_str().is_some_and(|p| {
-                    p.starts_with(r"\\")
-                        || p.as_bytes()
-                            .windows(4)
-                            .any(|s| s.eq_ignore_ascii_case(b".zip"))
-                }) {
-                    self.s.address.pending_path = Some(path.clone());
-                }
-                self.request_folder(ctx, path, None);
+                self.navigate_address_folder(ctx, path);
                 true
             }
             Err(e) => {
@@ -212,12 +245,26 @@ impl Pane<'_> {
             }
         }
     }
+    /// Shared typed-address handling, including worker-resolved command candidates.
+    pub(crate) fn navigate_address_folder(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
+        if path.to_str().is_some_and(|p| {
+            p.starts_with(r"\\")
+                || p.as_bytes()
+                    .windows(4)
+                    .any(|s| s.eq_ignore_ascii_case(b".zip"))
+        }) {
+            self.s.address.pending_path = Some(path.clone());
+        }
+        self.request_folder(ctx, path, None);
+    }
     pub(crate) fn request_folder(
         &mut self,
         ctx: &mut PaneContext<'_>,
         path: PathBuf,
         child: Option<Vec<u16>>,
     ) {
+        let closed = ctx.nav_popup.close();
+        ctx.changed(closed);
         self.s.home.cancel_navigation();
         if path
             .to_str()
@@ -270,13 +317,25 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     pub(crate) fn history_step(&mut self, ctx: &mut PaneContext<'_>, kind: NavigationKind) {
+        let target = match kind {
+            NavigationKind::Back => self.s.navigation.index().checked_sub(1),
+            NavigationKind::Forward => self.s.navigation.index().checked_add(1),
+            _ => None,
+        };
+        if let Some(target) = target {
+            self.history_jump(ctx, target);
+        }
+    }
+    pub(crate) fn history_jump(&mut self, ctx: &mut PaneContext<'_>, target: usize) {
+        let closed = ctx.nav_popup.close();
+        ctx.changed(closed);
         if self.s.search.active() {
             self.cancel_search(ctx, false);
         }
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         self.cancel_miller_open(ctx);
-        if self.s.navigation.step(kind) {
+        if self.s.navigation.jump(target) {
             self.s.miller.open = None;
             if let Some(path) = self.s.navigation.loading.clone() {
                 self.load_requested(ctx, path, false);
@@ -331,6 +390,8 @@ impl Pane<'_> {
         path: PathBuf,
         force_refresh: bool,
     ) {
+        let closed = ctx.nav_popup.close();
+        ctx.changed(closed);
         if let Some(color) = path.to_str().and_then(oriel_core::tags::parse_label_uri) {
             if self.category() == Some(color)
                 && self.s.model.search_paths.is_some()
@@ -439,6 +500,16 @@ impl Pane<'_> {
         let Some(commit) = self.s.navigation.commit(path.clone()) else {
             return;
         };
+        #[cfg(not(feature = "release"))]
+        record(
+            ctx.diag,
+            "nav_location",
+            &[
+                ("pane", &self.s.id.0.to_string()),
+                ("path", &path.to_string_lossy()),
+                ("index", &self.s.navigation.index().to_string()),
+            ],
+        );
         self.s.session_load = None;
         if self.s.location == special::Location::Folder
             && oriel_core::location::VirtualLocation::from_path(&path).is_none()
@@ -579,6 +650,29 @@ impl Pane<'_> {
         path: PathBuf,
         e: oriel_fs::FsError,
     ) {
+        if matches!(
+            self.s.navigation.pending_kind(),
+            Some(NavigationKind::Back | NavigationKind::Forward)
+        ) {
+            self.s.navigation.fail();
+            self.s.address.pending_path = None;
+            self.finish_loading(ctx);
+            if self.s.model.listing.is_some() {
+                self.schedule_watch(ctx);
+            }
+            self.sync_navigation_buttons(ctx);
+            self.toast(
+                ctx,
+                self.s
+                    .model
+                    .strings
+                    .pane_path_error(&path.to_string_lossy()),
+                super::toast::ToastKind::Error,
+                None,
+            );
+            self.nav_failed(ctx);
+            return;
+        }
         let reason = match e.kind {
             oriel_fs::ErrorKind::FolderNotFound => "missing",
             oriel_fs::ErrorKind::AccessDenied => "access_denied",

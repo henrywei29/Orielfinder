@@ -838,12 +838,15 @@ impl App {
                     {
                         error(&self.diag, &e.to_string());
                     }
-                } else if config_backup::test_hook(self, &step)
+                } else if nav_popup::test_hook(self, &step)
+                    || config_backup::test_hook(self, &step)
                     || onboarding::test_hook(self, &step)
                     || stall_watch::test_hook(self, &step)
                     || crash_notice::test_hook(self, &step)
                     || self.test_appearance_asset(&step)
                 {
+                } else if let Some(step) = step.strip_prefix("group:") {
+                    self.with_pane(|p, ctx| p.test_group(ctx, step));
                 } else if let Some(step) = step.strip_prefix("settings:") {
                     self.test_settings(step);
                 } else if step.starts_with("keys:") {

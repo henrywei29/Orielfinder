@@ -297,7 +297,7 @@ impl Pane<'_> {
             }
             let scale = ctx.g.dpi().max(96.0) / 96.0;
             let body = self.s.views.active().body().map(|v| v / scale);
-            let count = self.s.model.indices.len();
+            let count = self.s.model.display_count();
             let strings = self.s.model.strings;
             if let Err(e) = self
                 .s
@@ -325,6 +325,23 @@ impl Pane<'_> {
         presented: std::time::Duration,
     ) {
         self.thumbs_presented(ctx);
+        if drawable {
+            if let Some(started) = self.s.group_present.take() {
+                record(
+                    ctx.diag,
+                    "group_set",
+                    &[
+                        ("view", &self.s.views.mode.value().to_string()),
+                        ("mode", self.s.model.group_by().id()),
+                        ("groups", &self.s.model.groups.len().to_string()),
+                        (
+                            "ms",
+                            &format!("{:.3}", started.elapsed().as_secs_f64() * 1000.),
+                        ),
+                    ],
+                );
+            }
+        }
         if drawable && !self.w.first_list_frame {
             self.w.first_list_frame = true;
             self.schedule_watch(ctx);

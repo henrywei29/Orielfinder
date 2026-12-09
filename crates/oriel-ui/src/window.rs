@@ -14,6 +14,7 @@
 //! +72 = folder tags changed (0), lookup (1), or category result (2).
 //! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy and OCR feedback.
 
+mod address_commands;
 mod appearance;
 pub(crate) mod appearance_assets;
 #[cfg(not(feature = "release"))]
@@ -22,6 +23,8 @@ mod batch;
 pub(crate) mod cloud;
 mod dialogs;
 pub(crate) mod git;
+mod nav_completion;
+pub(crate) mod nav_popup;
 pub(crate) mod network;
 mod onboarding;
 pub(crate) mod remote;
@@ -179,6 +182,7 @@ struct App {
     shortcuts: Option<(Arc<crate::command::Bindings>, crate::command::ShortcutIndex)>,
     help: Option<Box<help::Overlay>>,
     palette: palette::State,
+    nav_popup: nav_popup::State,
     /// Services, pane arena and tabs (M5.1).
     win: WindowState,
     tabs: tabs::Controller,
@@ -651,10 +655,16 @@ unsafe extern "system" fn dispatch_window_message(
     // A native EDIT does not lose focus when a painted control is clicked.
     // Run before sidebar/tab/preview interceptors, outside any APP borrow.
     if host::mouse_down(msg)
+        && !nav_completion::keep_edit_focus(screen_point(lp))
         && !(matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
             && with_app(|a| a.over_tag_dot(screen_point(lp))).unwrap_or(false))
     {
         host::release_native_edit_focus(hwnd);
+    }
+    if !tool::TOOL_THREAD.get() {
+        if let Some(result) = nav_popup::message(hwnd, msg, wp, lp) {
+            return result;
+        }
     }
     if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) {
         search::pointer(msg, lp);
@@ -1315,7 +1325,7 @@ unsafe extern "system" fn dispatch_window_message(
             let _ = platform::post_with(hwnd, WM_CLOSE, CLOSE_FORCED);
             return LRESULT(0);
         }
-        WM_TIMER if wp.0 == TIMER_TOOLTIP => {
+        WM_TIMER if wp.0 == TIMER_TOOLTIP || wp.0 == nav_popup::TIMER_TOOLTIP => {
             with_app(|a| a.with_pane(|p, ctx| p.tooltip_tick(ctx)));
             return LRESULT(0);
         }

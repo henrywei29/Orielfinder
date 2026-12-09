@@ -15,10 +15,19 @@ pub(crate) enum PaneFocus {
 }
 
 impl Pane<'_> {
+    pub(crate) fn copy_path_command(&mut self, ctx: &mut PaneContext<'_>, toolbar: bool) {
+        if toolbar {
+            self.copy_pane_path(ctx);
+        } else {
+            self.copy_as_path(ctx);
+        }
+    }
     /// Another pane of the tab became active: transient UI of this pane closes
     /// (view menu, tooltip, hover). The window's one filter EDIT follows the
     /// active pane, so this pane's filter bar closes like on a tab switch.
     pub(crate) fn pane_deactivated(&mut self, ctx: &mut PaneContext<'_>) {
+        let closed = ctx.nav_popup.close();
+        ctx.changed(closed);
         self.s.preview.stop_media(ctx.g);
         self.s.preview.blur();
         self.hide_tooltip(ctx);
@@ -103,7 +112,12 @@ impl Pane<'_> {
                 record(
                     ctx.diag,
                     "pane_path_copied",
-                    &[("pane", &self.s.id.0.to_string())],
+                    &[
+                        ("pane", &self.s.id.0.to_string()),
+                        ("command", "CopyPath"),
+                        ("path", &text),
+                        ("toast", strings.path_copied()),
+                    ],
                 );
             }
             Err(e) => error(ctx.diag, &format!("copy pane path: {e}")),

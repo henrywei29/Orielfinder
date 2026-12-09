@@ -267,6 +267,8 @@ fn demo_regions_commands_and_keyboard_cues() {
             demo.up,
             demo.refresh,
             demo.path,
+            // M9.12: main-bar copy-path button.
+            demo.current().copy.expect("main-bar copy-path button"),
             demo.content
         ]
     );

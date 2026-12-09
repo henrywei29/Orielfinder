@@ -782,3 +782,8 @@ Onboarding_ThemeHint	Système suit votre préférence Windows.
 Onboarding_PageDot	Page {0} : {1}
 Onboarding_DefaultFMNote	Appliqué à la fin de la présentation.
 Onboarding_BackForward	Précédent / Suivant
+
+# M9.12 navigation; non-en/zh-Hans temporarily use English.
+Nav_PopupEmpty	No folders
+Nav_TerminalNeedsFolder	Open a file-system folder to launch a terminal.
+Nav_NotCached	This folder is not cached for offline navigation.

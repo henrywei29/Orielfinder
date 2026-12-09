@@ -139,13 +139,32 @@ impl Navigation {
                 .filter(|i| *i < self.entries.len()),
             _ => None,
         };
-        let Some(path) = target
-            .and_then(|i| self.entries.get(i))
-            .map(|e| e.path.clone())
-        else {
+        target.is_some_and(|index| self.jump(index))
+    }
+    /// Select an existing entry without truncating either history direction.
+    /// The visible index changes only when its listing successfully commits.
+    pub fn jump(&mut self, target: usize) -> bool {
+        if target == self.index
+            || target >= self.entries.len()
+            || self.pending.as_ref().is_some_and(|p| {
+                p.index == target
+                    && matches!(p.kind, NavigationKind::Back | NavigationKind::Forward)
+            })
+        {
             return false;
+        }
+        let kind = if target < self.index {
+            NavigationKind::Back
+        } else {
+            NavigationKind::Forward
         };
-        self.request(path, kind, None)
+        self.loading = Some(self.entries[target].path.clone());
+        self.pending = Some(Pending {
+            kind,
+            index: target,
+            child: None,
+        });
+        true
     }
     pub fn request(
         &mut self,
@@ -294,4 +313,53 @@ pub fn parent_focus_child(listing: &FolderListing, view: &[u32], child: &[u16]) 
             .get(id as usize)
             .is_some_and(|e| e.is_dir() && (e.name() == child || fold(e.name()) == folded))
     })
+}
+
+#[cfg(test)]
+mod jump_tests {
+    use super::*;
+    #[test]
+    fn jump_restores_saved_view_even_for_duplicate_paths_and_replaces_pending_new() {
+        let mut n = Navigation::new(r"C:\a".into());
+        n.finish(r"C:\a".into());
+        let view = ViewState {
+            scroll_y: 42.,
+            focus: Some(vec![65]),
+        };
+        n.save_view(view.clone());
+        for path in [r"C:\b", r"C:\a"] {
+            n.begin(path.into(), None);
+            n.finish(path.into());
+        }
+        n.begin(r"C:\pending".into(), None);
+        assert!(n.jump(0));
+        let committed = n.commit(r"C:\a".into()).unwrap();
+        assert_eq!(committed.view, view);
+        assert_eq!(n.index(), 0);
+        assert_eq!(n.entries().len(), 3);
+    }
+    #[test]
+    fn jump_preserves_forward_entries_and_commits_only_on_success() {
+        let mut n = Navigation::new("C:\\a".into());
+        n.finish("C:\\a".into());
+        for p in ["C:\\b", "C:\\c", "C:\\d"] {
+            assert!(n.begin(p.into(), None));
+            n.finish(p.into());
+        }
+        assert!(n.jump(1));
+        assert_eq!(n.index(), 3);
+        n.fail();
+        assert_eq!(n.index(), 3);
+        assert!(!n.jump(4));
+        assert!(!n.jump(3));
+        assert!(n.jump(0));
+        n.finish("C:\\a".into());
+        assert_eq!(n.index(), 0);
+        assert_eq!(n.entries().len(), 4);
+        assert!(n.jump(2));
+        assert!(!n.jump(2));
+        n.finish("C:\\c".into());
+        assert_eq!(n.index(), 2);
+        assert!(n.can_back() && n.can_forward());
+    }
 }

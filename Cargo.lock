@@ -1143,6 +1143,7 @@ dependencies = [
 name = "oriel-app"
 version = "0.1.0"
 dependencies = [
+ "oriel-archive",
  "oriel-core",
  "oriel-fs",
  "oriel-render",

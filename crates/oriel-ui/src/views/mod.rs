@@ -7,6 +7,7 @@
 //! exchanged with history are DIP along the view's scroll axis.
 pub mod checkbox;
 pub mod details;
+pub(crate) mod grouped;
 pub mod icon;
 pub mod image;
 pub mod list;
@@ -92,6 +93,9 @@ impl RenameBox {
 /// first catches up with model changes (generation counters), so callers never
 /// have to notify views explicitly.
 pub trait View {
+    fn group_header_at(&self, _x: f32, _y: f32) -> Option<usize> {
+        None
+    }
     fn set_checkboxes(&mut self, _enabled: bool) {}
     fn checkboxes_enabled(&self) -> bool {
         false
@@ -245,6 +249,7 @@ pub trait View {
 
 /// The views of one pane; exactly one is active for the current `ViewMode`.
 pub struct Views {
+    pub(crate) explicit_group_by: crate::pane::group::GroupBy,
     pub mode: ViewMode,
     pub details: details::Details,
     pub list: list::List,
@@ -267,6 +272,7 @@ impl Views {
     }
     pub fn new(mode: ViewMode, strings: &'static crate::strings::Strings) -> Self {
         Self {
+            explicit_group_by: Default::default(),
             mode,
             details: details::Details::new(),
             list: list::List::new(),

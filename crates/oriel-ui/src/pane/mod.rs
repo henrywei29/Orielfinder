@@ -1,5 +1,6 @@
 //! Browsing state for one pane; no access to the window's thread-local App.
 pub mod address;
+pub mod address_command;
 pub(crate) mod batch;
 mod batch_ops;
 pub mod bench;
@@ -32,6 +33,7 @@ pub(crate) mod menus;
 pub(crate) mod miller;
 pub mod model;
 pub(crate) mod nav_bench;
+pub mod nav_popup;
 pub(crate) mod navigate;
 pub mod navigation;
 pub(crate) mod ops;
@@ -48,6 +50,7 @@ pub mod special;
 pub(crate) mod split;
 pub mod state;
 pub mod status;
+pub(crate) mod subfolders;
 mod tabs;
 pub(crate) mod thumb_bench;
 pub mod thumbs;
@@ -108,6 +111,7 @@ pub(crate) struct PaneContext<'a> {
     pub diag: &'a SharedDiagnostics,
     pub ui: &'a mut Demo,
     pub text: &'a mut Option<TextEngine>,
+    pub nav_popup: &'a mut crate::window::nav_popup::State,
     pub settings: &'a mut Settings,
     pub store: Option<&'a oriel_core::settings::SettingsStore>,
     pub dirty: &'a mut bool,

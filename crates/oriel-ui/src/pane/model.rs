@@ -191,6 +191,9 @@ pub struct FolderModel {
     /// Grouping of the display order (03 §8); `groups` spans `indices`.
     group_by: super::group::GroupBy,
     pub groups: Vec<super::group::Group>,
+    collapsible: bool,
+    collapse_root: std::path::PathBuf,
+    collapsed: std::collections::HashSet<(super::group::GroupBy, String)>,
     /// Filter bar text (03 §3.4) and the item count before filtering.
     filter: Option<super::filter::Matcher>,
     pub unfiltered: usize,
@@ -420,6 +423,9 @@ impl FolderModel {
             downloads: None,
             group_by: Default::default(),
             groups: Vec::new(),
+            collapsible: false,
+            collapse_root: Default::default(),
+            collapsed: Default::default(),
             filter: None,
             unfiltered: 0,
             folder_sizes: HashMap::new(),
@@ -545,6 +551,30 @@ impl FolderModel {
         self.depths.clear();
         if self.tree_enabled && !self.tree.is_empty() {
             self.project_tree(listing);
+        }
+        if self.collapse_root != self.root {
+            self.collapse_root.clone_from(&self.root);
+            self.collapsed.clear();
+        }
+        if self.collapsible {
+            let mut end = 0;
+            for g in &mut self.groups {
+                let old = g.start;
+                g.start = end;
+                if self.collapsed.contains(&(self.group_by, g.label.clone())) {
+                    g.len = 0;
+                } else {
+                    self.indices.copy_within(old..old + g.len, end);
+                    if !self.depths.is_empty() {
+                        self.depths.copy_within(old..old + g.len, end);
+                    }
+                    end += g.len;
+                }
+            }
+            if !self.groups.is_empty() {
+                self.indices.truncate(end);
+                self.depths.truncate(end);
+            }
         }
         self.panel.filter_empty = self.indices.is_empty() && self.filtered() && self.unfiltered > 0;
         self.message = if self.indices.is_empty() {
@@ -737,12 +767,41 @@ impl FolderModel {
     }
     /// Regroups the display order; selection and focus are identities and stay.
     pub fn set_group_by(&mut self, group_by: super::group::GroupBy) -> bool {
-        if self.group_by == group_by {
+        self.configure_groups(group_by, self.collapsible)
+    }
+    pub(crate) fn configure_groups(
+        &mut self,
+        group_by: super::group::GroupBy,
+        collapsible: bool,
+    ) -> bool {
+        if self.group_by == group_by && self.collapsible == collapsible {
             return false;
         }
         self.group_by = group_by;
+        self.collapsible = collapsible;
         self.resort();
         true
+    }
+    pub(crate) fn group_collapsed(&self, index: usize) -> bool {
+        self.collapsible && self.groups.get(index).is_some_and(|g| g.len == 0)
+    }
+    pub(crate) fn toggle_group(&mut self, index: usize) -> bool {
+        if !self.collapsible {
+            return false;
+        }
+        let Some(g) = self.groups.get(index) else {
+            return false;
+        };
+        let key = (self.group_by, g.label.clone());
+        if !self.collapsed.remove(&key) {
+            self.collapsed.insert(key);
+        }
+        self.resort();
+        true
+    }
+    /// Headers remain interactive even when all their items are collapsed.
+    pub(crate) fn display_count(&self) -> usize {
+        self.indices.len().max(usize::from(!self.groups.is_empty()))
     }
     pub fn filter_text(&self) -> &str {
         self.filter.as_ref().map_or("", |f| f.text())

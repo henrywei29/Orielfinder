@@ -136,6 +136,18 @@ impl App {
             self.prepare_shelf();
             self.prepare_palette();
             self.prepare_help();
+            if let Some(engine) = &self.text {
+                let scale = self.g.dpi().max(96.) / 96.;
+                if let Err(e) = self.nav_popup.prepare(
+                    engine,
+                    [
+                        self.geometry.width as f32 / scale,
+                        self.geometry.height as f32 / scale,
+                    ],
+                ) {
+                    error(&self.diag, &format!("navigation popup text: {e}"));
+                }
+            }
         }
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
@@ -240,6 +252,7 @@ impl App {
                 if sidebar_tooltip {
                     sidebar.draw_tooltip(frame, client);
                 }
+                self.nav_popup.draw(frame, client);
                 self.palette.draw(frame, client);
                 if let Some(help) = &self.help {
                     help.draw(frame, client);
@@ -248,6 +261,7 @@ impl App {
             inject,
         ) {
             Ok(()) => {
+                self.nav_popup.painted(&self.diag);
                 if self.theme_painted_generation != self.appearance.generation {
                     self.theme_painted_generation = self.appearance.generation;
                     appearance::painted(&self.diag, &self.no.to_string(), &self.appearance);

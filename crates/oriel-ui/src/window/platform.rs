@@ -88,6 +88,16 @@ pub(crate) fn equal_prefix(a: &[u16], b: &[u16]) -> bool {
         CompareStringEx(PCWSTR::null(), NORM_IGNORECASE, a, b, None, None, LPARAM(0)) == CSTR_EQUAL
     }
 }
+/// Ordinal (not locale/natural) comparison, matching .NET OrdinalIgnoreCase.
+pub(crate) fn ordinal_ignore_case(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
+    // SAFETY: counted live UTF-16 inputs, no retained buffers or filesystem work.
+    let result = unsafe { CompareStringOrdinal(a, b, true) };
+    match result {
+        CSTR_LESS_THAN => std::cmp::Ordering::Less,
+        CSTR_GREATER_THAN => std::cmp::Ordering::Greater,
+        _ => std::cmp::Ordering::Equal,
+    }
+}
 
 pub(crate) fn post(hwnd: HWND, msg: u32) -> Result<()> {
     // SAFETY: payload-free asynchronous wake, never retains or dereferences a pointer.
@@ -190,6 +200,7 @@ pub(crate) fn is_pane_timer(id: usize) -> bool {
         browse::TIMER_SCROLL
             | TIMER_LOADING
             | TIMER_TOOLTIP
+            | crate::window::nav_popup::TIMER_TOOLTIP
             | marquee::TIMER_MARQUEE
             | miller::TIMER_MILLER_OPEN
             | filter_bar::TIMER_FILTER

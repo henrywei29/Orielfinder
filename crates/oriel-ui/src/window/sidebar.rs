@@ -69,6 +69,14 @@ pub(super) struct SidebarState {
 }
 
 impl SidebarState {
+    pub(super) fn suggestion_drives(&self) -> Vec<std::path::PathBuf> {
+        self.drives
+            .iter()
+            .chain(&self.network_drives)
+            .filter(|d| d.total.is_some())
+            .map(|d| d.root.clone())
+            .collect()
+    }
     #[cfg(not(feature = "release"))]
     pub(super) fn actual_width(&self) -> f32 {
         self.width

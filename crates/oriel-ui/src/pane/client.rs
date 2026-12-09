@@ -165,7 +165,7 @@ impl Pane<'_> {
             return false;
         }
         let hit = ctx.ui.hit_test(point.x, point.y);
-        if hit == Some(ctx.ui.path) && ctx.ui.current().multi.is_none() {
+        if hit == Some(ctx.ui.path) {
             let scale = ctx.g.dpi() / 96.0;
             match self
                 .s
@@ -181,6 +181,7 @@ impl Pane<'_> {
                     return true;
                 }
                 crate::pane::address::Hit::Inert => return false,
+                crate::pane::address::Hit::Chevron(_) => return false,
                 crate::pane::address::Hit::Empty => {}
             }
         }
@@ -263,6 +264,15 @@ impl Pane<'_> {
             if self.s.views.details.clear_tree_error() | self.s.views.list.clear_tree_error() {
                 ctx.changed(true);
             }
+        }
+        if let Some(index) = self
+            .s
+            .views
+            .active()
+            .group_header_at(point.x as f32, point.y as f32)
+        {
+            self.toggle_group(ctx, index);
+            return false;
         }
         let model = &mut self.s.model;
         let down = self
@@ -417,6 +427,7 @@ impl Pane<'_> {
     }
     pub(crate) fn tooltip_tick(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);
+        platform::kill_timer(ctx.hwnd, crate::window::nav_popup::TIMER_TOOLTIP);
         if let Some(tip) = self.s.cloud_tip.as_mut() {
             tip.show();
         } else {
@@ -464,7 +475,7 @@ impl Pane<'_> {
                 Command::Cut => self.clip_copy(ctx, true),
                 Command::Paste => self.clip_paste(ctx),
                 Command::PasteShortcut => self.paste_shortcut(ctx),
-                Command::CopyPath => self.copy_as_path(ctx),
+                Command::CopyPath => self.copy_path_command(ctx, false),
                 Command::Delete => self.delete_selection(ctx, false),
                 Command::DeletePermanent => self.delete_selection(ctx, true),
                 Command::CompressToZip | Command::ExtractHere | Command::ExtractToFolder => {

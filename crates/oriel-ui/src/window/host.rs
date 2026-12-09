@@ -133,7 +133,10 @@ pub(super) fn sync_focus(select_all: bool) {
             let _ = ShowWindow(edit, SW_HIDE);
         }
         if let Some(text) = &text {
-            if let Err(e) = SetWindowTextW(edit, PCWSTR(text.as_ptr())) {
+            nav_completion::replacing(true);
+            let result = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
+            nav_completion::replacing(false);
+            if let Err(e) = result {
                 error(&diag, &format!("edit path: {e}"));
                 if focused.is_some() {
                     execute(Command::FocusContent);
@@ -145,6 +148,13 @@ pub(super) fn sync_focus(select_all: bool) {
             let _ = ShowWindow(edit, SW_SHOW);
             edit::focus(edit, text.is_some());
         }
+    }
+    if let Some(pane) = focused {
+        if text.is_some() {
+            nav_completion::edit_entered(pane, edit::text(edit));
+        }
+    } else {
+        nav_completion::edit_left();
     }
 }
 
@@ -177,6 +187,16 @@ pub(super) fn edit_focus(mouse: bool) {
 }
 
 pub(super) fn execute(command: Command) {
+    execute_source(command, false);
+}
+pub(super) fn execute_toolbar(command: Command) {
+    execute_source(command, true);
+}
+fn execute_source(command: Command, toolbar: bool) {
+    if toolbar && command == Command::CopyPath {
+        with_app(|a| a.with_pane(|p, ctx| p.copy_path_command(ctx, true)));
+        return;
+    }
     use crate::command_bar::BarHit;
     if matches!(
         command,
@@ -326,6 +346,7 @@ pub(super) fn execute(command: Command) {
         .flatten();
         if let Some((edit, owner)) = session {
             let text = edit::text(edit);
+            let text = with_app(|a| a.suggestion_commit(&text)).unwrap_or(text);
             let submitted = with_app(|a| {
                 a.with_pane_id(owner, |p, ctx| {
                     if !p.submit_path(ctx, &text) {
@@ -393,6 +414,20 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
 }
 
 pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, LPARAM)>) -> bool {
+    if nav_completion::key(hwnd, chord) {
+        with_app(|a| {
+            if let Some((msg, lp)) = native {
+                a.suppressed_char.key_down(
+                    hwnd.0 as usize,
+                    msg == WM_SYSKEYDOWN,
+                    (lp.0 as u32) & 0x01FF0000, // non-colour: key scan-code/extended flags
+                    chord,
+                    true,
+                );
+            }
+        });
+        return true;
+    }
     if help::dismiss() {
         return true;
     }
@@ -585,7 +620,7 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
             shortcuts::execute_entry(entry);
         }
     } else if let Some(command) = local {
-        execute(command);
+        execute_toolbar(command);
     }
     handled
 }

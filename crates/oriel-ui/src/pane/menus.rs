@@ -266,7 +266,11 @@ impl Pane<'_> {
             ),
             BarHit::SortDropdown => (
                 "sort",
-                command_bar::sort_dropdown_nodes(strings, state.sort, state.group_by),
+                if self.s.views.mode == crate::views::ViewMode::MillerColumns {
+                    command_bar::sort_dropdown_nodes_without_group(strings, state.sort)
+                } else {
+                    command_bar::sort_dropdown_nodes(strings, state.sort, state.group_by)
+                },
                 None,
             ),
             BarHit::Arrangement => (
@@ -620,7 +624,7 @@ impl Pane<'_> {
                     .request_shellnew(false, Self::menu_icon_px(ctx));
             }
             let entries = self.w.menus.new_entries();
-            let group = self.s.views.details.prefs().borrow().prefs.group_by;
+            let group = self.s.model.group_by();
             let info = cm::BlankInfo {
                 view: self.s.views.mode,
                 sort: self.s.model.effective_order(),

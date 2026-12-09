@@ -1113,3 +1113,8 @@ Onboarding_ThemeHint	系统主题跟随 Windows 设置。
 Onboarding_PageDot	第 {0} 页：{1}
 Onboarding_DefaultFMNote	完成引导时应用。
 Onboarding_BackForward	后退 / 前进
+
+# M9.12 navigation; non-en/zh-Hans temporarily use English.
+Nav_PopupEmpty	没有文件夹
+Nav_TerminalNeedsFolder	请先打开文件系统中的文件夹，再启动终端。
+Nav_NotCached	此文件夹尚未缓存，无法离线浏览。
