@@ -60,8 +60,8 @@ impl Miller {
             let max = self.max_x();
             let target =
                 scroll::wheel_target(self.x.target, delta, lines, row, self.viewport(), max);
-            if self.animations {
-                self.x.retarget(target, now);
+            if self.animations && crate::anim::enabled() {
+                self.x.wheel(target, delta, now, max);
             } else {
                 self.x.jump(target, max);
             }
@@ -76,8 +76,8 @@ impl Miller {
                 c.bounds[3] - c.bounds[1],
                 max,
             );
-            if self.animations {
-                c.y.retarget(target, now);
+            if self.animations && crate::anim::enabled() {
+                c.y.wheel(target, delta, now, max);
             } else {
                 c.y.jump(target, max);
             }

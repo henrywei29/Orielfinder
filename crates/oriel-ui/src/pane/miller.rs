@@ -131,6 +131,13 @@ impl Pane<'_> {
         }
     }
 
+    /// A3 / A4: a smooth horizontal Miller scroll runs on the pane's scroll
+    /// timer (shared with wheel scrolling), only while it moves.
+    pub(crate) fn arm_miller_scroll(&self, ctx: &PaneContext<'_>) {
+        if self.s.views.miller.scrolling_x() {
+            platform::set_timer(ctx.hwnd, super::browse::TIMER_SCROLL, 10);
+        }
+    }
     pub(crate) fn cancel_miller_open(&mut self, ctx: &PaneContext<'_>) {
         if self.s.miller.pending.take().is_some() {
             platform::kill_timer(ctx.hwnd, TIMER_MILLER_OPEN);
@@ -287,7 +294,8 @@ impl Pane<'_> {
                     self.s
                         .views
                         .miller
-                        .focus_column(index, &mut self.s.model, true);
+                        .focus_column_animated(index, &mut self.s.model, true);
+                    self.arm_miller_scroll(ctx);
                     self.miller_selection_changed(ctx);
                 } else if let Some(open) = &mut self.s.miller.open {
                     if self
@@ -354,7 +362,8 @@ impl Pane<'_> {
                     self.s
                         .views
                         .miller
-                        .focus_column(index, &mut self.s.model, true);
+                        .focus_column_animated(index, &mut self.s.model, true);
+                    self.arm_miller_scroll(ctx);
                     self.miller_selection_changed(ctx);
                 }
             } else {
@@ -402,7 +411,8 @@ impl Pane<'_> {
                     self.s
                         .views
                         .miller
-                        .focus_column(previous, &mut self.s.model, true);
+                        .focus_column_animated(previous, &mut self.s.model, true);
+                    self.arm_miller_scroll(ctx);
                 }
             }
             0x27 | 0x0d if !chord.ctrl && !chord.shift => {

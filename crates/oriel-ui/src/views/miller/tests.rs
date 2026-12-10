@@ -438,3 +438,114 @@ fn scale_updates_default_and_equalized_columns_but_preserves_dragged_widths() {
     miller.equalize(&model);
     assert!(miller.columns.iter().all(|c| c.width == 235.));
 }
+
+#[test]
+fn m913_new_column_slides_and_scrolls_smoothly_unless_animations_are_off() {
+    for enabled in [true, false] {
+        crate::anim::set_enabled(enabled);
+        let mut m = FolderModel::new(&crate::strings::EN);
+        m.root = r"C:\".into();
+        m.set_listing(listing(&[("first", 16), ("second", 16)]));
+        // Open alignment 1: the new column is aligned to the left edge.
+        let mut v = Miller {
+            alignment: 1,
+            ..Default::default()
+        };
+        v.show_path(Path::new(r"C:\"), &mut m, None, true, false);
+        // Narrow strip: the second column overflows, so A3 must scroll.
+        v.layout(&m, [0., 0., 250., 600.], 96, Metrics::default());
+        assert!(!v.entrance_active(), "the root column never slides in");
+        v.take_current_model(Path::new(r"C:\"), &mut m);
+        m.root = r"C:\first".into();
+        m.set_listing(listing(&[("child.txt", 0)]));
+        v.show_path(
+            Path::new(r"C:\first"),
+            &mut m,
+            Some(Path::new(r"C:\")),
+            true,
+            false,
+        );
+        let target = v.x.target;
+        assert!(target > 0.0, "aligned to the new column");
+        if enabled {
+            assert!(v.entrance_active(), "A1 / A2 entrance");
+            assert!(v.scrolling_x(), "A3 smooth scroll");
+            assert_eq!(v.x.position, 0.0);
+            v.tick(1000.0);
+            assert!(v.x.position < target);
+            v.tick(1060.0);
+            assert!(v.x.position > 0.0 && v.x.position < target);
+            v.tick(1200.0);
+            assert_eq!(v.x.position, target);
+            // Cancel = jump to the end state.
+            v.entrance = Some((1, Instant::now()));
+            v.x.retarget_deferred(0.0, v.max_x());
+            v.finish_animations();
+            assert!(!v.entrance_active() && !v.scrolling_x());
+            assert_eq!(v.x.position, 0.0);
+            // A4: the keyboard column move scrolls back smoothly.
+            v.focus_column_animated(1, &mut m, false);
+            assert!(v.scrolling_x());
+        } else {
+            assert!(!v.entrance_active() && !v.scrolling_x(), "instant when off");
+            assert_eq!(v.x.position, target);
+            v.x.jump(0.0, v.max_x());
+            v.relayout(&m);
+            v.focus_column_animated(1, &mut m, false);
+            assert!(!v.scrolling_x());
+            assert!(v.x.position > 0.0);
+        }
+    }
+    crate::anim::set_enabled(true);
+}
+
+#[test]
+fn m913_one_level_deeper_slides_in_past_the_deep_path_cap() {
+    crate::anim::set_enabled(true);
+    let mut m = FolderModel::new(&crate::strings::EN);
+    let mut v = Miller::default();
+    // 9 levels below the drive: the 9-column window (8 ancestors + root) is full.
+    let mut path = std::path::PathBuf::from(r"C:\");
+    for i in 0..9 {
+        path.push(format!("l{i}"));
+    }
+    m.root = path.clone();
+    m.set_listing(listing(&[("deeper", 16)]));
+    v.show_path(&path, &mut m, None, true, false);
+    assert_eq!(
+        v.columns.len(),
+        9,
+        "deep path: last 8 levels + start column"
+    );
+    assert!(!v.entrance_active(), "a jump never slides in");
+    v.take_current_model(&path, &mut m);
+    let parent = path.clone();
+    path.push("deeper");
+    m.root = path.clone();
+    m.set_listing(listing(&[("child.txt", 0)]));
+    v.show_path(&path, &mut m, Some(&parent), true, false);
+    assert_eq!(v.columns.len(), 9, "the window slides by one");
+    assert!(
+        v.entrance_active(),
+        "one level deeper still slides in (A1 / A2)"
+    );
+    // A sideways replace at the same depth never slides in.
+    v.finish_animations();
+    let mut sibling = parent.clone();
+    sibling.push("other");
+    m.root = sibling.clone();
+    v.show_path(&sibling, &mut m, Some(&parent), true, false);
+    assert!(!v.entrance_active(), "same-level replace");
+}
+
+#[test]
+fn m913_entrance_visual_follows_the_spring_and_the_fade_curve() {
+    use std::time::Duration;
+    assert_eq!(entrance_visual(Duration::ZERO), (30.0, 0.0));
+    let (slide, opacity) = entrance_visual(Duration::from_millis(40));
+    assert!(slide.abs() < 0.5, "settled within ~40 ms: {slide}");
+    // cubic-bezier(0,0,0.2,1) at x = 0.5.
+    assert!((opacity - 0.839).abs() < 0.002, "{opacity}");
+    let (_, opacity) = entrance_visual(Duration::from_millis(80));
+    assert_eq!(opacity, 1.0, "opaque at 40 % of 200 ms");
+}

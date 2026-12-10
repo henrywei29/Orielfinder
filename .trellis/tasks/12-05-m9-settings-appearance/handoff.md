@@ -2,6 +2,21 @@
 
 ## Current State
 
+- **M9.13 动画补全：完成，等用户人工检查（2026-12-10，起点 `b688c53`，代码由 Claude 编写，用户指示）。未暂存、未提交、未推送。** 详见 `m9.13-notes.md`。人工检查反馈轮（12-10）：侧栏悬停淡入缓存、主页多卡片阴影交叉淡入已修；滚动按显示器刷新出帧 + 触控板增量直接应用已完成（滚动代码由 Codex 编写），check 第 11 遍全绿，等用户人工检查。
+  - 动画：
+    - 每个主窗口一个时钟（timer 52，53 保留；17、36 退役）。
+    - 开关 = 设置 + `SPI_GETCLIENTAREAANIMATION`，`WM_SETTINGCHANGE` 实时生效；钩子 `anim:*` / `sys:anim`；事件 `anim_frame` / `anim_switch` / `anim_state`。
+    - A3 / A4 平滑横向滚动、A15 按钮悬停淡入；Miller / Toast / 主页阴影 / Shelf 迁到时钟并受开关控制；Miller 超过 9 列后往深一级也滑入。
+    - 设置说明文案（en / zh-Hans 正式，其余 8 种 M9.16 翻译）。
+  - 底层修复（用户指示“先修好再跑测试”）：PdfHost 和缩略图宿主改为在 CreateProcess 内加入 kill-on-close 作业（JOB_LIST），不再挂起后才加入。之前父进程在这段窗口里退出会留下挂起孤儿，锁住 exe。加了两个回归测试。
+  - 检查：第 8 遍 `run-check.cmd` exit 0，110 段 / 1593 passed / 0 failed / 15 ignored / 0 警告。
+    - 第 1–7 遍：第 3 遍是我用了非惯例环境；第 4、5 遍被 PdfHost 锁住；其余是既有偶发，记为 PR-M9-18 / 19 / 20。
+    - 之后 Miller 修正补跑了 fmt / clippy / oriel-ui lib 548 / animations 2/2。
+  - build-dev 10,535,424 B；导入 27 + 14 不变。
+  - 性能：动画帧 p99 ≤ 2.12 ms（Shelf 有一帧偏大，after-main 候选）；空闲 0 tick；两种开关关闭时 0 帧。滚动 p99 List 不变、Icons +0.27 ms；冷启动对 M9.12 −3.2 ms。
+  - 人工包 `D:/codex/m9-manual13/demo.cmd`（main / fresh / dark / en / off，11 节中文步骤，Windows 开关由用户手动切换）。
+  - **下一动作**：等用户人工检查。用户说“提交”后，按 notes 第十节逐个路径暂存。清理 `build/m913-target`、`build/m913-perf`、`D:/codex/m9-work913`、人工包冒烟 profile 需授权。不开始 M9.14。
+
 - **M9.12 导航补全：完成，用户人工检查通过（2026-12-09，“通过了，提交”），已本地提交（起点 `ea9ad79`，提交号见 task.json），未推送。** 详见 `m9.12-notes.md`。
   - 分工：Codex（gpt-6.1-sol，配置 effort high，非 fast）personal 写第 1、2 轮和第 3 轮大部分；第 3 轮中途 personal、Work 先后额度用完，用户“暂停”后指示 **“你自己做，继续”** → Claude 收尾（编译 / clippy、修集成测试前提、焦点顺序断言、release cfg、建议弹层与地址框同宽）。
   - 7 项：历史下拉（右键 / 长按，≤15，`Navigation::jump`，每窗格独立）；地址栏建议（空 → 15 最近，输入 → ≤10，worker + 2 s / 64 LRU 缓存，可取消，ZIP 用索引，UNC / 远程只读缓存）；地址栏命令（spec 4.7，先按原规则查存在）；面包屑 `›`（worker，当前子目录打勾，ZIP / 远程可用）；折叠规则 spec 4.6 + 提示 + `…` 渐变；主栏复制路径（同 `Command::CopyPath`，按钮复制当前文件夹，Ctrl+Shift+C 仍复制选中项）；List / Icons 分组 None/Name/Type/Date/Size（`ExplicitViewGroupBy`，可折叠，键盘 / 框选跨组）。
@@ -156,3 +171,27 @@ Trellis 实际记录：`add_session.py --commit - --no-commit` exit0，Session *
 
 
 2026-12-09 M9.12 Trellis 记录：Session **98**，`add_session.py --commit - --no-commit` exit0；未暂存 / 提交，journal / index 仍不暂存。
+
+2026-12-10 M9.13 阻塞：check.ps1 5 遍未过——第 1、2 遍 watchdog 偶发（PR-M9-18，既有）；第 3 遍非惯例环境（我的失误）；第 4、5 遍 run-check.cmd 重新链接被 3 个挂起的 PdfHost 孤儿锁住（launch.rs 挂起 → 加入作业 → 恢复的窗口，M6.6 起，底层问题）。按主区指示停下汇报；证据 D:/codex/m9-work913/。未暂存 / 提交。
+
+2026-12-10 M9.13 完成，等人工检查：PdfHost / 缩略图宿主孤儿按用户“先修好再跑测试”修复（JOB_LIST），check 第 8 遍全绿（1593 passed / 0 failed / 15 ignored / 0 警告），build-dev 10,535,424 B，导入 27+14，动画帧 p99 ≤ 2.12 ms，冷启动对 M9.12 −3.2 ms；新增 PR-M9-18/19/20。未暂存 / 提交。
+
+2026-12-10 M9.13 Trellis 记录：Session **99**，`add_session.py --commit - --no-commit` exit0；未暂存 / 提交，journal / index 仍不暂存。
+
+2026-12-10 M9.13 人工检查反馈轮：侧栏 PanelKey 加淡入指纹（悬停要移出才显示）、主页 Hover 改为每卡片阴影交叉淡入；fmt / clippy 0 / oriel-ui lib 550 passed / animations 2/2；build-dev 10,543,616 B，导入 27+14（ADVAPI32 大小写重复不计）；人工包 app 已换（EXE SHA256 6C8505C9…9047）。滚动卡顿只调查未改，等用户决定。未暂存 / 提交。
+
+2026-12-10 M9.13 反馈轮·滚动：用户“两项都改”（出帧按显示器刷新 + 触控板增量直接应用），做到一半用户说“先暂停，等 codex 好了给他修”。已写未编译：oriel-render VBlank、oriel-ui window/frame_pump.rs（新，占用 WM_APP+96）、window.rs / platform.rs / anim_clock.rs 接线、views/scroll.rs Axis::wheel + 4 个视图调用点。接手说明见 `m9.13-scroll-handoff.md`。未暂存 / 提交。
+
+2026-12-10 M9.13 反馈轮·滚动：非代码部分完成——Codex 任务书 `m9.13-scroll-codex-brief.md`（规则、现状、待做、验收），prd id 表登记 WM_APP+96，notes 第十一节、人工检查步骤第 12 节已更新。等 Codex 可用后按任务书派发（work → personal 账号，gpt-6.1-sol，非 fast）。性能实测和人工包更新留给 Claude 在正常桌面完成。未暂存 / 提交。
+
+2026-12-10 M9.13 反馈轮·滚动：Codex（Work 账号）已补完代码，报告见 `build/m913-scroll-codex-notes.md`：fmt/clippy 0、oriel-render 25、oriel-ui lib 557、视图集成 30、animations 3（+1 ignored）通过；它沙箱里的 check.ps1 因注册表 / 托盘 / 共享权限失败（环境问题）。Claude 在正常桌面重跑 run-check（第 9 遍）时用户说“暂停全部”，已中止，无残留进程。待做：正常桌面 run-check、perf A（脚本已加帧间隔统计）、build-dev、人工包、notes。未暂存 / 提交。
+
+2026-12-10 M9.13 反馈轮·滚动：正常桌面 run-check 第 9 遍在第 15 段停于 settings_window::gallery_controls_are_keyboard_driven_and_never_write_settings（“tooltip focus delay never fired”，设置窗口自己的 timer 35，与 frame pump 无关）；单独重跑 3/3、整文件 3/3 通过 → 偶发，待记 PR-M9-21。第 10 遍开跑后用户说“先暂停全部”，已中止，无残留进程。证据 D:/codex/m9-work913/check-run9-scroll.log。待做不变。未暂存 / 提交。
+
+2026-12-10 M9.13 反馈轮·滚动完成：Codex 补完代码（frame pump 按 vblank 出帧 + 触控板增量直接应用）；正常桌面 run-check 第 11 遍全绿 1605/0/16、0 警告（第 9、10 遍为偶发 PR-M9-21）；build-dev 10,548,736 B，导入 27+14；perf A 帧间隔 p50 4.41 ms（之前约 15 ms），空闲 0 tick；人工包已换（D2D52A81…2620）。等用户人工检查。未暂存 / 提交。
+
+2026-12-10 M9.13 反馈轮 2（滚轮连续转动走走停停，用户视频）：Codex（Work）把整格滚轮改成速度连续的 Hermite 曲线、时长自适应（scroll.rs，新增 9 项测试）；run-check 第 12 遍全绿 1614/0/16；build-dev 10,550,272 B，导入 27+14；perf A 帧间隔 p50 4.45 ms；人工包 1694BA68…E617。等用户人工检查。未暂存 / 提交。
+
+2026-12-10 M9.13 反馈轮 3（开头顿一下）：用户滚轮记录证明输入均匀（12–15 ms），根因是主循环同步 paint + posted 帧消息让输入饥饿；Codex（Work）改主循环为 帧 → 排空输入 → 一条计时器 → 绘制（startup.rs + 新 startup/scheduling.rs，7 项测试）。run-check 第 13 遍全绿 1621/0/16；build-dev 10,550,272 B，导入 27+14；perf A 复测正常（第一次有负载噪声）；人工包 48D026AC…E817。等用户人工检查。未暂存 / 提交。
+
+2026-12-10 M9.13 用户结论：滚动“好一些先这样吧，暂时定位稳定版后修改”→ 剩余差距记 PR-M9-22（prd 正式版后列表）。M9.13 反馈轮结束；等用户说“提交”。未暂存 / 提交。

@@ -787,3 +787,4 @@ Onboarding_BackForward	戻る / 進む
 Nav_PopupEmpty	No folders
 Nav_TerminalNeedsFolder	Open a file-system folder to launch a terminal.
 Nav_NotCached	This folder is not cached for offline navigation.
+Settings_AnimationsDesc	Miller column slide-in and scrolling, toasts, Shelf, Home card shadows, button hover fades, settings and onboarding transitions. Off — or Windows animation effects off — makes them instant.

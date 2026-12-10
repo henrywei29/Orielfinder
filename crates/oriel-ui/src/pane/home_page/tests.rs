@@ -152,30 +152,32 @@ fn drive_formatting_sizes_and_usage_visibility() {
     assert_eq!(usage(&d, SectionKind::Network), None);
 }
 #[test]
-fn hover_curve_press_single_owner_and_immediate_clear() {
+fn hover_curve_press_cross_fade_and_immediate_clear() {
     let mut h = Hover::default();
     h.point(Some(0), 0.);
-    assert_eq!(h.value, 0.);
+    assert_eq!(h.shadow_of(0), 0.);
     h.tick(75.);
-    assert!((h.value - 0.875).abs() < 0.0001);
+    assert!((h.shadow_of(0) - 0.875).abs() < 0.0001);
     h.tick(150.);
-    assert_eq!(h.value, 1.);
+    assert_eq!(h.shadow_of(0), 1.);
     assert!(!h.animating());
     h.press(Some(0), 150.);
     h.tick(300.);
-    assert_eq!(h.value, 0.55);
+    assert_eq!(h.shadow_of(0), 0.55);
+    // Moving to another card: the old shadow fades out from where it was,
+    // the new one fades in from zero.
     h.point(Some(1), 300.);
-    assert_eq!(h.shadow, Some(1));
-    assert_eq!(h.value, 0.);
+    assert_eq!(h.shadow_of(0), 0.55);
+    assert_eq!(h.shadow_of(1), 0.);
+    // Pressing empty space clears at once.
     h.press(None, 310.);
-    assert_eq!(h.shadow, None);
-    assert_eq!(h.value, 0.);
+    assert!(!h.has_shadow());
     h.point(Some(2), 400.);
     h.tick(550.);
     h.point(None, 550.);
     h.tick(700.);
-    assert_eq!(h.shadow, None);
-    assert_eq!(h.value, 0.);
+    assert!(!h.has_shadow());
+    assert_eq!(h.shadow_of(2), 0.);
     h.point(Some(1), 800.);
     h.clear();
     assert!(!h.animating());
@@ -211,10 +213,55 @@ fn wheel_at_boundary_keeps_hover_until_content_actually_moves() {
     p.hover.tick(150.);
     assert!(!p.wheel(120, 3));
     assert_eq!(p.hover.hovered, Some(0));
-    assert_eq!(p.hover.shadow, Some(0));
-    assert_eq!(p.hover.value, 1.);
+    assert_eq!(p.hover.shadow_of(0), 1.);
     assert!(p.wheel(-120, 3));
-    assert_eq!(p.hover.shadow, None);
+    assert!(!p.hover.has_shadow());
+}
+
+/// A11 (M9.13): moving across cards cross-fades the shadows; several cards
+/// fade at once instead of the new card waiting for the old one.
+#[test]
+fn hover_shadows_cross_fade_across_several_cards() {
+    crate::anim::set_enabled(true);
+    let mut h = Hover::default();
+    h.point(Some(0), 0.);
+    h.tick(150.);
+    assert_eq!(h.shadow_of(0), 1.);
+    // To card 1: card 0 fades out while card 1 fades in, both visible.
+    h.point(Some(1), 150.);
+    h.tick(180.);
+    let (a, b) = (h.shadow_of(0), h.shadow_of(1));
+    assert!(a > 0. && a < 1., "card 0 still fading out: {a}");
+    assert!(b > 0. && b < 1., "card 1 already fading in: {b}");
+    // Fast sweep: three cards carry a shadow at the same time.
+    h.point(Some(2), 190.);
+    h.tick(200.);
+    assert!((0..3).all(|i| h.shadow_of(i) > 0.));
+    assert!(h.animating());
+    // Paint order: the hovered card last (on top).
+    assert_eq!(h.shadow_order().last().map(|s| s.0), Some(2));
+    // Everything settles: only the hovered card keeps its shadow.
+    assert!(!h.tick(400.));
+    assert_eq!(
+        (h.shadow_of(0), h.shadow_of(1), h.shadow_of(2)),
+        (0., 0., 1.)
+    );
+    // Press dims to 0.55, leaving clears it.
+    h.press(Some(2), 400.);
+    h.tick(600.);
+    assert_eq!(h.shadow_of(2), 0.55);
+    h.release(None, 600.);
+    h.tick(800.);
+    assert!(!h.has_shadow());
+    // Switch off: instant.
+    crate::anim::set_enabled(false);
+    h.point(Some(4), 900.);
+    assert_eq!(h.shadow_of(4), 1.);
+    assert!(!h.animating());
+    h.point(Some(5), 900.);
+    h.tick(900.);
+    assert_eq!((h.shadow_of(4), h.shadow_of(5)), (0., 1.));
+    crate::anim::set_enabled(true);
 }
 #[test]
 fn data_events_update_progressively_and_drop_stale_generations() {

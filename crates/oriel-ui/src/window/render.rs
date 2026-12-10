@@ -268,6 +268,7 @@ impl App {
                 }
                 self.shelf
                     .painted(&self.diag, prep_cpu + self.g.submission_cpu);
+                self.anim_painted(prep_cpu + self.g.submission_cpu);
                 let snapshot_ms = self
                     .tool
                     .is_none()
@@ -325,6 +326,9 @@ impl App {
                     self.first_frame = true;
                     self.first_frame_at = Some(std::time::Instant::now());
                     record_at(&self.diag, "first_frame", presented, &[]);
+                    // M9.13: the effective animation switch (setting + Windows)
+                    // is resolved after the first frame, never before it.
+                    self.anim_refresh_switch("first_frame");
                     self.start_appearance_assets();
                     appearance::apply_native(self.hwnd, &self.appearance.palette, &self.diag);
                     language::apply_native();
@@ -416,6 +420,7 @@ impl App {
                 self.tab_frame_finished();
             }
             Err(failure) => {
+                self.anim_sync();
                 if self.first_frame {
                     self.handle_device_error(failure);
                 } else {

@@ -1118,3 +1118,4 @@ Onboarding_BackForward	后退 / 前进
 Nav_PopupEmpty	没有文件夹
 Nav_TerminalNeedsFolder	请先打开文件系统中的文件夹，再启动终端。
 Nav_NotCached	此文件夹尚未缓存，无法离线浏览。
+Settings_AnimationsDesc	Miller 新列滑入与滚动、提示、收集架、主页卡片阴影、按钮悬停淡入、设置页与引导页过渡。关闭此项（或关闭 Windows 动画效果）后全部立即完成。

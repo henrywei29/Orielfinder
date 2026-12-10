@@ -73,25 +73,59 @@ impl Miller {
         c.bounds[2] > self.rect[0] && c.bounds[0] < self.rect[2]
     }
 
-    pub(super) fn align(&mut self, model: &FolderModel) {
+    /// `smooth` (A3): scroll to the aligned offset over the next frames instead
+    /// of jumping (the caller arms the pane's scroll timer).
+    pub(super) fn align_animated(&mut self, model: &FolderModel, smooth: bool) {
         let scale = self.scale();
         let widths: Vec<_> = self.columns.iter().map(|c| c.width).collect();
-        let target = open_offset(&widths, self.alignment, self.x.position / scale) * scale;
+        let from = if smooth {
+            self.x.target
+        } else {
+            self.x.position
+        };
+        let target = open_offset(&widths, self.alignment, from / scale) * scale;
         self.spacer_end = target;
-        self.x.jump(target, self.max_x());
+        if smooth {
+            self.x.retarget_deferred(target, self.max_x());
+        } else {
+            self.x.jump(target, self.max_x());
+        }
         self.relayout(model);
     }
 
     pub(crate) fn reveal(&mut self, model: &FolderModel, index: usize) {
+        self.reveal_animated(model, index, false);
+    }
+
+    /// `smooth` (A4): the column scrolls into view over the next frames.
+    pub(crate) fn reveal_animated(&mut self, model: &FolderModel, index: usize, smooth: bool) {
         let Some(c) = self.columns.get(index) else {
             return;
         };
-        let delta = if c.bounds[0] < self.rect[0] || c.bounds[2] - c.bounds[0] > self.viewport() {
-            c.bounds[0] - self.rect[0]
+        // Measured against where the strip is heading, not where it is now.
+        let shift = if smooth {
+            self.x.target - self.x.position
         } else {
-            (c.bounds[2] - self.rect[2]).max(0.0)
+            0.0
         };
-        self.x.jump(self.x.position + delta, self.max_x());
+        let (left, right) = (c.bounds[0] - shift, c.bounds[2] - shift);
+        let delta = if left < self.rect[0] || right - left > self.viewport() {
+            left - self.rect[0]
+        } else {
+            (right - self.rect[2]).max(0.0)
+        };
+        let base = if smooth {
+            self.x.target
+        } else {
+            self.x.position
+        };
+        if smooth {
+            if delta.abs() > 0.05 {
+                self.x.retarget_deferred(base + delta, self.max_x());
+            }
+        } else {
+            self.x.jump(base + delta, self.max_x());
+        }
         self.relayout(model);
     }
 

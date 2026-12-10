@@ -8,7 +8,8 @@ use oriel_core::view_mode::ViewMode;
 use oriel_shell::home::HomeService;
 use std::time::Duration;
 pub(crate) const WM_HOME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 27;
-pub(crate) const TIMER_HOME_HOVER: usize = 17;
+// Timer 17 was the A11 home hover frame timer; M9.13 moved it onto the window
+// animation clock (timer 52). Id 17 stays reserved.
 pub(crate) struct Home {
     service: Option<HomeService>,
     poster: Poster,
@@ -300,34 +301,27 @@ impl Pane<'_> {
         false
     }
     pub(crate) fn clear_home_hover(&mut self, ctx: &mut PaneContext<'_>) {
-        let dirty = self.s.home_page.hover.shadow.is_some();
+        let dirty = self.s.home_page.hover.has_shadow();
         self.s.home_page.hover.clear();
-        platform::kill_timer(ctx.hwnd, TIMER_HOME_HOVER);
         ctx.changed(dirty);
     }
+    /// M9.13: the A11 frames come from the window's animation clock (timer 52,
+    /// armed after the paint this change requests); timer 17 is retired.
     pub(crate) fn sync_home_timer(&self, ctx: &mut PaneContext<'_>) {
         if self.s.location == Location::Home && self.s.home_page.hover.animating() {
-            platform::set_timer(ctx.hwnd, TIMER_HOME_HOVER, 16);
-        } else {
-            platform::kill_timer(ctx.hwnd, TIMER_HOME_HOVER);
+            ctx.changed(true);
         }
-    }
-    pub(crate) fn home_hover_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        let now = self.now_ms(ctx) as f64;
-        let dirty = self.s.home_page.hover.tick(now);
-        self.sync_home_timer(ctx);
-        ctx.changed(dirty);
     }
     pub(crate) fn home_move(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
         let card = self.s.home_page.hit(x, y);
-        let now = self.now_ms(ctx) as f64;
+        let now = crate::anim::now_ms();
         let dirty = self.s.home_page.hover.point(card, now);
         self.sync_home_timer(ctx);
         ctx.changed(dirty);
     }
     pub(crate) fn home_press(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) -> bool {
         let card = self.s.home_page.hit(x, y);
-        let now = self.now_ms(ctx) as f64;
+        let now = crate::anim::now_ms();
         self.s.home_page.hover.press(card, now);
         self.s.home_page.focus = card;
         self.sync_home_timer(ctx);
@@ -336,7 +330,7 @@ impl Pane<'_> {
     }
     pub(crate) fn home_release(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
         let card = self.s.home_page.hit(x, y);
-        let now = self.now_ms(ctx) as f64;
+        let now = crate::anim::now_ms();
         if let Some(i) = self.s.home_page.hover.release(card, now) {
             if let Some(c) = self.s.home_page.cards.get(i) {
                 if c.drive().is_none() {
@@ -348,5 +342,16 @@ impl Pane<'_> {
         }
         self.sync_home_timer(ctx);
         ctx.changed(true);
+    }
+    /// Dev (M9.13 perf): hover card `index` (or none) as a pointer move would.
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn test_home_hover(&mut self, ctx: &mut PaneContext<'_>, index: Option<usize>) {
+        if self.s.location != Location::Home {
+            return;
+        }
+        let card = index.filter(|&i| i < self.s.home_page.cards.len());
+        let dirty = self.s.home_page.hover.point(card, crate::anim::now_ms());
+        self.sync_home_timer(ctx);
+        ctx.changed(dirty);
     }
 }

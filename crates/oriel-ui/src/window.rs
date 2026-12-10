@@ -1,5 +1,6 @@
 //! Win32 shell; WM_APP+2 = GPU ready, WM_APP+3 = retention done,
-//! WM_APP+4 = deferred monitor/topology re-evaluation, +5 = deferred EDIT creation.
+//! WM_APP+4 = deferred monitor/topology re-evaluation, +5 = deferred EDIT creation,
+//! +96 = display-paced frame (M9.13, `frame_pump`),
 //! +13 = coalesced watcher events, +14 = deferred watcher start, +15 = nav bench step.
 //! +30 = file-operation job events (pane::ops); timers 19 feedback, 20 Dev ops hook.
 //! +33..35 = batch-rename dialog (sync, EDIT keys, folder names; pane::batch).
@@ -15,6 +16,7 @@
 //! Timers 31/32 = Dev hold benchmark keys/frames; 33 = preview hash copy and OCR feedback.
 
 mod address_commands;
+mod anim_clock;
 mod appearance;
 pub(crate) mod appearance_assets;
 #[cfg(not(feature = "release"))]
@@ -43,6 +45,7 @@ mod drag;
 mod filter;
 mod forwarding;
 mod frame;
+mod frame_pump;
 mod fullscreen;
 mod gpu_start;
 mod help;
@@ -183,6 +186,8 @@ struct App {
     help: Option<Box<help::Overlay>>,
     palette: palette::State,
     nav_popup: nav_popup::State,
+    /// M9.13: the window's animation clock (timer 52).
+    anim: anim_clock::State,
     /// Services, pane arena and tabs (M5.1).
     win: WindowState,
     tabs: tabs::Controller,
@@ -616,6 +621,14 @@ unsafe extern "system" fn dispatch_window_message(
     {
         return LRESULT(0);
     }
+    if msg == frame_pump::WM_FRAME_PUMP {
+        // M9.13: a display-paced frame runs the armed timers' handlers.
+        for id in frame_pump::due(hwnd).as_slice() {
+            // SAFETY: same-thread re-dispatch as the WM_TIMER the pump replaces.
+            unsafe { dispatch_window_message(hwnd, WM_TIMER, WPARAM(*id), LPARAM(0)) };
+        }
+        return LRESULT(0);
+    }
     if msg == WM_TIMER {
         // M5.7: a pane timer carries the pane that armed it; it runs on that
         // pane (dropped when the pane is gone or hidden).
@@ -623,6 +636,7 @@ unsafe extern "system" fn dispatch_window_message(
             let live = with_app(|a| a.win.panes.visible().contains(&pane));
             if live != Some(true) {
                 if live == Some(false) {
+                    frame_pump::stop(hwnd, wp.0);
                     // SAFETY: stops only this window's own (encoded) timer.
                     let _ = unsafe { KillTimer(hwnd, wp.0) };
                 } else {
@@ -1057,10 +1071,6 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.with_wake(wp, |p, ctx| p.poll_home(ctx)));
             return LRESULT(0);
         }
-        WM_TIMER if wp.0 == crate::pane::home_view::TIMER_HOME_HOVER => {
-            with_app(|a| a.with_pane(|p, ctx| p.home_hover_tick(ctx)));
-            return LRESULT(0);
-        }
         crate::pane::recycle_view::WM_RECYCLE => {
             with_app(|a| a.with_wake(wp, |p, ctx| p.poll_recycle(ctx)));
             return LRESULT(0);
@@ -1185,6 +1195,12 @@ unsafe extern "system" fn dispatch_window_message(
         }
         WM_TIMER if wp.0 == appearance::TIMER_THEME_DEBOUNCE => {
             appearance::tick(hwnd);
+            // Windows "show animations" (SPI_GETCLIENTAREAANIMATION) follows live.
+            with_app(|a| a.anim_refresh_switch("system"));
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == anim_clock::TIMER_FRAME => {
+            with_app(App::anim_frame);
             return LRESULT(0);
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
@@ -1442,6 +1458,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_DESTROY => {
+            frame_pump::forget(hwnd);
             dialogs::close(false);
             with_app(App::suspend_shelf);
             preview::pdf_edit::cancel(hwnd);

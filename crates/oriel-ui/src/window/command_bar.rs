@@ -21,6 +21,8 @@ pub(super) struct CommandBarState {
     state: ToolbarState,
     scroll: f32,
     hover: Option<BarHit>,
+    /// A15: hover overlay fade (150 ms ease-out in and out); press is instant.
+    pub(super) fade: crate::anim::HoverFade<BarHit>,
     press: Option<BarHit>,
     tracking: bool,
     capturing: bool,
@@ -51,6 +53,7 @@ impl Default for CommandBarState {
             }),
             scroll: 0.0,
             hover: None,
+            fade: Default::default(),
             press: None,
             tracking: false,
             capturing: false,
@@ -108,11 +111,19 @@ impl App {
         self.command_bar.tracking = false;
         self.set_bar_hover(None);
     }
+    /// Dev (M9.13 perf): hover command-bar button `index` of `BarHit::ALL`.
+    #[cfg(not(feature = "release"))]
+    pub(super) fn test_bar_hover(&mut self, index: Option<usize>) {
+        self.set_bar_hover(index.and_then(|i| BarHit::ALL.get(i).copied()));
+    }
     fn set_bar_hover(&mut self, hit: Option<BarHit>) {
         if self.command_bar.hover == hit {
             return;
         }
         self.command_bar.hover = hit;
+        self.command_bar
+            .fade
+            .set(hit, crate::anim::now_ms(), crate::anim::enabled());
         self.command_bar.tooltip = None;
         platform::kill_timer(self.hwnd, TIMER_BAR_TOOLTIP);
         if self.first_frame && hit.is_some() && !self.command_bar.capturing {

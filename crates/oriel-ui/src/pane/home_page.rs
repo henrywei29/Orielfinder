@@ -573,19 +573,21 @@ impl HomePage {
                 1.,
             );
         }
-        let shadow = self.hover.shadow;
+        let shadows = self.hover.shadow_order();
         for i in 0..self.cards.len() {
-            if Some(i) != shadow {
+            if !shadows.iter().any(|(c, _)| *c == i) {
                 self.draw_card(frame, texts, i, cues);
             }
         }
-        if let Some(i) = shadow.filter(|&i| i < self.cards.len()) {
-            if card_colors(theme::marquee_highlight(), true).shadow {
+        // Shadowed cards on top: fading-out ones first, the hovered card last.
+        let shadow_on = card_colors(theme::marquee_highlight(), true).shadow;
+        for &(i, value) in shadows.iter().filter(|(i, _)| *i < self.cards.len()) {
+            if shadow_on {
                 frame.rounded_shadow(
                     self.screen_rect(i),
                     10.,
                     18.,
-                    self.hover.value * theme::palette().home_card_shadow_opacity,
+                    value * theme::palette().home_card_shadow_opacity,
                 );
             }
             self.draw_card(frame, texts, i, cues);
@@ -712,81 +714,129 @@ impl HomePage {
         }
     }
 }
+/// A11 card hover shadows (M9.13): every card has its own shadow opacity, so
+/// the card being left fades out while the new one fades in, and several
+/// cards can carry a (fading) shadow at once. 150 ms cubic ease-out.
 #[derive(Default)]
 pub struct Hover {
     pub hovered: Option<usize>,
-    pub shadow: Option<usize>,
     pub pressed: Option<usize>,
-    pub value: f32,
-    from: f32,
-    target: f32,
-    start: f64,
+    /// Cards with a visible or fading shadow, opacity 0..=1 (pressed 0.55).
+    shadows: Vec<(usize, crate::anim::Scalar)>,
+    /// Time of the last `tick`: what `draw` shows.
+    now: f64,
 }
+const SHADOW_MS: f32 = 150.;
+const PRESSED: f32 = 0.55;
 impl Hover {
+    /// Unfinished shadow state: the clock must deliver (at least) the frame
+    /// that writes the end state.
     pub fn animating(&self) -> bool {
-        (self.value - self.target).abs() > f32::EPSILON
+        self.shadows.iter().any(|(_, s)| !s.settled())
+    }
+    /// Any shadow on screen.
+    pub fn has_shadow(&self) -> bool {
+        !self.shadows.is_empty()
+    }
+    /// Shadow opacity of card `i` as drawn (at the last tick).
+    pub fn shadow_of(&self, i: usize) -> f32 {
+        self.shadows
+            .iter()
+            .find(|(c, _)| *c == i)
+            .map_or(0., |(_, s)| s.value(self.now))
     }
     pub fn clear(&mut self) {
         *self = Self::default();
     }
-    fn toward(&mut self, value: f32, now: f64) {
-        self.from = self.value;
-        self.target = value;
-        self.start = now;
+    fn toward(&mut self, card: usize, value: f32, now: f64) {
+        let animate = crate::anim::enabled();
+        let index = match self.shadows.iter().position(|(c, _)| *c == card) {
+            Some(index) => index,
+            None if value > 0. => {
+                self.shadows.push((card, crate::anim::Scalar::at(0.)));
+                self.shadows.len() - 1
+            }
+            None => return,
+        };
+        self.shadows[index].1.set(
+            value,
+            now,
+            SHADOW_MS,
+            crate::anim::Easing::CubicOut,
+            animate,
+        );
+        self.prune();
+    }
+    /// Cancel (animations off): every shadow jumps to its end state at once.
+    pub fn finish(&mut self) {
+        for (_, s) in &mut self.shadows {
+            s.finish();
+        }
+        self.prune();
+    }
+    fn prune(&mut self) {
+        self.shadows
+            .retain(|(_, s)| !(s.settled() && s.target() <= 0.));
+    }
+    /// Cards that carry a shadow, in paint order: fading-out ones (weakest
+    /// first), then the hovered card on top.
+    fn shadow_order(&self) -> Vec<(usize, f32)> {
+        let mut order: Vec<_> = self
+            .shadows
+            .iter()
+            .map(|(c, s)| (*c, s.value(self.now)))
+            .collect();
+        order.sort_by(|a, b| {
+            (Some(a.0) == self.hovered)
+                .cmp(&(Some(b.0) == self.hovered))
+                .then(a.1.total_cmp(&b.1))
+        });
+        order
     }
     pub fn point(&mut self, card: Option<usize>, now: f64) -> bool {
         if self.hovered == card {
             return false;
         }
         self.tick(now);
+        if let Some(old) = self.hovered {
+            self.toward(old, 0., now);
+        }
         self.hovered = card;
         if let Some(i) = card {
-            self.shadow = Some(i);
-            self.value = 0.;
+            let value = if self.pressed == card { PRESSED } else { 1. };
+            self.toward(i, value, now);
         }
-        self.toward(
-            if card.is_some() {
-                if self.pressed == card {
-                    0.55
-                } else {
-                    1.
-                }
-            } else {
-                0.
-            },
-            now,
-        );
         true
     }
     pub fn press(&mut self, card: Option<usize>, now: f64) {
         self.tick(now);
-        if card.is_none() {
+        let Some(i) = card else {
             self.clear();
             return;
-        }
+        };
         self.point(card, now);
         self.pressed = card;
-        self.toward(0.55, now);
+        self.toward(i, PRESSED, now);
     }
     pub fn release(&mut self, card: Option<usize>, now: f64) -> Option<usize> {
         self.tick(now);
         let open = self.pressed.filter(|i| Some(*i) == card);
         self.pressed = None;
         self.point(card, now);
-        self.toward(if card.is_some() { 1. } else { 0. }, now);
+        if let Some(i) = card {
+            self.toward(i, 1., now);
+        }
         open
     }
+    /// Advances to `now`, writing finished shadows' end state; true while
+    /// frames are still needed.
     pub fn tick(&mut self, now: f64) -> bool {
-        let before = self.value;
-        let t = ((now - self.start) / 150.).clamp(0., 1.) as f32;
-        self.value = self.from + (self.target - self.from) * (1. - (1. - t).powi(3));
-        if t >= 1. {
-            self.value = self.target;
-            if self.target == 0. {
-                self.shadow = None;
-            }
+        self.now = now;
+        for (_, s) in &mut self.shadows {
+            s.tick(now);
         }
-        before != self.value
+        self.prune();
+        self.animating()
     }
 }
 #[cfg(test)]

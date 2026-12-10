@@ -1,7 +1,30 @@
 use super::*;
 use crate::workspace::tabs::{TabKind, TabSnapshot};
 use oriel_core::session::Session;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
+
+mod scheduling;
+
+/// Shared by GetMessageW and the messages drained before a frame's paint.
+fn dispatch_message(msg: &MSG) -> ControlFlow<(), bool> {
+    if msg.message == WM_QUIT {
+        return ControlFlow::Break(());
+    }
+    if help::dismiss_message(msg) || dialogs::pre_translate(msg) {
+        return ControlFlow::Continue(false);
+    }
+    let rename_input = rename::pre_dispatch(msg);
+    // SAFETY: MSG came from this UI thread's queue; no App borrow spans dispatch.
+    unsafe {
+        let _ = TranslateMessage(msg);
+        DispatchMessageW(msg);
+    }
+    if rename_input {
+        rename::post_dispatch();
+    }
+    ControlFlow::Continue(true)
+}
 
 /// How a window is created (M5.3): the primary (cold start, main thread) or a
 /// secondary window on its own UI thread (Ctrl+N, `--new-window`).
@@ -563,6 +586,7 @@ fn run_window(
             help: None,
             palette: Default::default(),
             nav_popup: Default::default(),
+            anim: Default::default(),
             g,
             diag: diag.clone(),
             geometry,
@@ -860,46 +884,49 @@ fn run_window(
             if got == -1 {
                 return Err(Error::from_win32());
             }
-            if got == 0 {
+            match dispatch_message(&msg) {
+                ControlFlow::Break(()) => break,
+                ControlFlow::Continue(false) => continue,
+                ControlFlow::Continue(true) => {}
+            }
+            let frame = msg.message == frame_pump::WM_FRAME_PUMP;
+            let timer = false;
+            #[cfg(not(feature = "release"))]
+            let timer =
+                timer || (scroll_hook && msg.hwnd == hwnd && msg.message == browse::WM_BENCH);
+            // Posted frames beat hardware input and WM_TIMER in GetMessageW.
+            // Present(1) can leave the next frame queued: drain input, give one
+            // due timer a turn, then paint once so animation cannot starve them.
+            if !scheduling::finish_turn(
+                frame,
+                timer,
+                |queue| {
+                    let mut pending = MSG::default();
+                    let (window, first, last, flags) = match queue {
+                        scheduling::Queue::Input => {
+                            (HWND::default(), 0, 0, PM_REMOVE | PM_QS_INPUT)
+                        }
+                        scheduling::Queue::Timer => (hwnd, WM_TIMER, WM_TIMER, PM_REMOVE),
+                    };
+                    // SAFETY: live stack MSG on this UI thread; no App borrow.
+                    unsafe {
+                        PeekMessageW(&mut pending, window, first, last, flags)
+                            .as_bool()
+                            .then_some(pending)
+                    }
+                },
+                |pending| dispatch_message(pending).is_continue(),
+                || {
+                    with_app(|a| {
+                        a.poll_retention();
+                        if a.dirty {
+                            a.paint();
+                        }
+                    });
+                },
+            ) {
                 break;
             }
-            if help::dismiss_message(&msg) {
-                continue;
-            }
-            if dialogs::pre_translate(&msg) {
-                continue;
-            }
-            let rename_input = rename::pre_dispatch(&msg);
-            // SAFETY: MSG was filled by GetMessageW and remains live through dispatch.
-            unsafe {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            if rename_input {
-                rename::post_dispatch();
-            }
-            #[cfg(not(feature = "release"))]
-            if scroll_hook && msg.hwnd == hwnd && msg.message == browse::WM_BENCH {
-                // Posted GPU frames can starve WM_TIMER. Give one due timer a
-                // turn, including timers armed by a hook (e.g. preview debounce).
-                let mut timer = MSG::default();
-                // SAFETY: stack MSG, this thread's window, and no App borrow.
-                unsafe {
-                    if PeekMessageW(&mut timer, hwnd, WM_TIMER, WM_TIMER, PM_REMOVE).as_bool() {
-                        if timer.message == WM_QUIT {
-                            PostQuitMessage(timer.wParam.0 as i32);
-                            continue;
-                        }
-                        DispatchMessageW(&timer);
-                    }
-                }
-            }
-            with_app(|a| {
-                a.poll_retention();
-                if a.dirty {
-                    a.paint();
-                }
-            });
         }
         Ok(())
     })();

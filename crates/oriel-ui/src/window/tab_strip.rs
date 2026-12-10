@@ -306,16 +306,20 @@ pub(super) fn draw_tab_strip(
                 close[2] += dx;
                 close[1] += dy;
                 close[3] += dy;
-                if tabs.hover == Some(StripHit::Close(i)) {
-                    frame.rounded_fill(
-                        close,
-                        BUTTON_RADIUS,
-                        if tabs.press == Some(StripHit::Close(i)) {
-                            theme::palette().bg_active
-                        } else {
-                            theme::palette().bg_hover
-                        },
-                    );
+                if tabs.hover == Some(StripHit::Close(i)) && tabs.press == Some(StripHit::Close(i))
+                {
+                    frame.rounded_fill(close, BUTTON_RADIUS, theme::palette().bg_active);
+                } else {
+                    // A15: hover overlay fade (150 ms), instant when animations are off.
+                    let fade = tabs.fade.alpha(StripHit::Close(i), crate::anim::now_ms());
+                    if fade > 0.0 {
+                        frame.rounded_fill_alpha(
+                            close,
+                            BUTTON_RADIUS,
+                            theme::palette().bg_hover,
+                            fade * alpha,
+                        );
+                    }
                 }
                 frame.text_layout(
                     &g.close,
@@ -369,16 +373,13 @@ pub(super) fn draw_tab_strip(
         let dx = ghost.map_or(0.0, |g| g.width);
         [l.new[0] + dx, l.new[1], l.new[2] + dx, l.new[3]]
     };
-    if tabs.hover == Some(StripHit::New) || tabs.press == Some(StripHit::New) {
-        frame.rounded_fill(
-            l_new,
-            BUTTON_RADIUS,
-            if tabs.press == Some(StripHit::New) {
-                theme::palette().bg_active
-            } else {
-                theme::palette().bg_hover
-            },
-        );
+    if tabs.press == Some(StripHit::New) {
+        frame.rounded_fill(l_new, BUTTON_RADIUS, theme::palette().bg_active);
+    } else {
+        let fade = tabs.fade.alpha(StripHit::New, crate::anim::now_ms());
+        if fade > 0.0 {
+            frame.rounded_fill_alpha(l_new, BUTTON_RADIUS, theme::palette().bg_hover, fade);
+        }
     }
     let new_ink = if tabs.hover == Some(StripHit::New) || tabs.press == Some(StripHit::New) {
         theme::palette().text_primary.rgb
@@ -440,6 +441,11 @@ impl App {
     pub(super) fn strip_hover(&mut self, hit: Option<StripHit>) {
         if self.tabs.hover != hit {
             self.tabs.hover = hit;
+            self.tabs.fade.set(
+                hit.filter(|h| matches!(h, StripHit::Close(_) | StripHit::New)),
+                crate::anim::now_ms(),
+                crate::anim::enabled(),
+            );
             self.tabs.tooltip = None;
             self.on_pane(self.win.panes.active_id(), |p, ctx| p.hide_tooltip(ctx));
             if hit.is_some() {

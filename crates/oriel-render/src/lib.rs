@@ -139,6 +139,36 @@ pub fn adapter_luid(monitor: HMONITOR) -> Option<[u32; 2]> {
     })
 }
 
+/// M9.13 (user feedback): the display output that shows a monitor, for frame
+/// pacing at its refresh rate. Created and used on the frame pump thread only.
+pub struct VBlank(IDXGIOutput);
+impl VBlank {
+    pub fn for_monitor(monitor: HMONITOR) -> Option<Self> {
+        // SAFETY: factory/enumeration use owned COM references; monitor is only compared.
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+            let mut index = 0;
+            while let Ok(adapter) = factory.EnumAdapters1(index) {
+                index += 1;
+                let mut output_index = 0;
+                while let Ok(output) = adapter.EnumOutputs(output_index) {
+                    output_index += 1;
+                    if output.GetDesc().is_ok_and(|d| d.Monitor == monitor) {
+                        return Some(Self(output));
+                    }
+                }
+            }
+        }
+        None
+    }
+    /// Blocks until the output's next vertical blank; false when it cannot
+    /// (remote session, output gone).
+    pub fn wait(&self) -> bool {
+        // SAFETY: live output owned by this thread; no other state.
+        unsafe { self.0.WaitForVBlank().is_ok() }
+    }
+}
+
 fn adapter_for_monitor(monitor: HMONITOR) -> Option<IDXGIAdapter1> {
     // SAFETY: factory/enumeration use owned COM references; monitor is only compared.
     unsafe {

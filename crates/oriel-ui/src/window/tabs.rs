@@ -51,6 +51,8 @@ pub(super) struct Controller {
     pub layout: StripLayout,
     pub scroll: f32,
     pub hover: Option<StripHit>,
+    /// A15: hover fade of the close / new-tab `UnifiedButton`s.
+    pub fade: crate::anim::HoverFade<StripHit>,
     pub press: Option<StripHit>,
     pub press_at: [f32; 2],
     pub dragging: bool,
@@ -869,6 +871,11 @@ impl App {
                     }
                 } else if let Some(step) = step.strip_prefix("sys:") {
                     self.test_system_theme(step);
+                    if step.starts_with("anim:") {
+                        self.anim_refresh_switch("hook");
+                    }
+                } else if let Some(step) = step.strip_prefix("anim:") {
+                    self.test_anim(step);
                 } else if let Some(step) = step.strip_prefix("lang:") {
                     self.test_language(step);
                 } else if let Some(step) = step.strip_prefix("shelf:") {

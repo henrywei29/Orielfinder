@@ -663,7 +663,8 @@ impl View for Details {
         let row = self.columns.row_height;
         let axis = if horizontal { &mut self.x } else { &mut self.y };
         let target = scroll::wheel_target(axis.target, delta, lines, row, page, max);
-        axis.retarget(target, now);
+        axis.wheel(target, delta, now, max);
+        self.update_bars(self.count);
     }
     fn animating(&self) -> bool {
         self.x.position != self.x.target || self.y.position != self.y.target

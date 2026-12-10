@@ -164,16 +164,6 @@ impl App {
             return;
         }
         match id {
-            ANIM => {
-                self.shelf.tick(Instant::now());
-                self.shelf.frame_pending = true;
-                self.shelf
-                    .timer(self.hwnd, ANIM, 16, self.shelf.animation.is_some());
-                if self.shelf.mode == Mode::Hidden && self.shelf.animation.is_none() {
-                    self.shelf.stop(self.hwnd)
-                }
-                changed(self, true);
-            }
             POLL => {
                 if self
                     .shelf

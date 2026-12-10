@@ -618,8 +618,12 @@ impl Pane<'_> {
                 .active_mut()
                 .wheel(model, delta, horizontal, lines, now);
         }
-        // SAFETY: only exists while a short scroll animation is in progress.
-        platform::set_timer(ctx.hwnd, TIMER_SCROLL, 10);
+        if self.s.views.active().animating() {
+            platform::set_timer(ctx.hwnd, TIMER_SCROLL, 10);
+        } else {
+            platform::kill_timer(ctx.hwnd, TIMER_SCROLL);
+        }
+        ctx.changed(true);
     }
     pub(crate) fn scroll_tick(&mut self, ctx: &mut PaneContext<'_>) {
         let now = ctx

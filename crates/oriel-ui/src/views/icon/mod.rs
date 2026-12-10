@@ -379,7 +379,8 @@ impl View for Icon {
             self.height(),
             self.max_y(),
         );
-        self.y.retarget(target, now);
+        self.y.wheel(target, delta, now, self.max_y());
+        self.update_bar();
     }
     fn animating(&self) -> bool {
         (self.y.position - self.y.target).abs() > 0.05

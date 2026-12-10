@@ -27,14 +27,15 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Com::CoCreateGuid;
 use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    CreateJobObjectW, IsProcessInJob, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::System::Threading::{
-    CreateProcessW, ResumeThread, TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW,
-    CREATE_SUSPENDED, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, ResumeThread,
+    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW,
+    CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTUPINFOEXW,
 };
 
 pub(super) const SLOTS: usize = 2;
@@ -595,13 +596,18 @@ impl Inner {
         let dir_w: Option<Vec<u16>> = exe
             .parent()
             .map(|d| d.as_os_str().encode_wide().chain([0]).collect());
-        let startup = STARTUPINFOW {
-            cb: size_of::<STARTUPINFOW>() as u32,
-            ..Default::default()
-        };
+        // The worker joins the kill-on-close job inside CreateProcess (JOB_LIST): assigning
+        // after a suspended creation left a window where a parent that died in between
+        // leaked a worker suspended forever (it never ran its parent watch).
+        let jobs = [job];
+        let attrs = JobList::new(&jobs).map_err(SpawnError::Failed)?;
+        let mut startup = STARTUPINFOEXW::default();
+        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        startup.lpAttributeList = attrs.list;
         let mut info = PROCESS_INFORMATION::default();
-        // SAFETY: nul-terminated buffers live across the call; the command buffer is mutable as
-        // CreateProcessW requires; no handles are inherited; returned handles are owned below.
+        // SAFETY: nul-terminated buffers and the job list live across the call; the command
+        // buffer is mutable as CreateProcessW requires; no handles are inherited; returned
+        // handles are owned below.
         unsafe {
             CreateProcessW(
                 PCWSTR(exe_w.as_ptr()),
@@ -609,16 +615,17 @@ impl Inner {
                 None,
                 None,
                 false,
-                CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
                 None,
                 dir_w
                     .as_ref()
                     .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
-                &startup,
+                &startup.StartupInfo,
                 &mut info,
             )
         }
         .map_err(SpawnError::Failed)?;
+        drop(attrs);
         // SAFETY: CreateProcessW transferred ownership of both handles to us.
         let (process, thread) = unsafe {
             (
@@ -627,14 +634,12 @@ impl Inner {
             )
         };
         let process = process.ok_or_else(|| SpawnError::Failed(Error::from_hresult(E_FAIL)))?;
-        // Assign while still suspended: the child can never run outside the job (deviation from
-        // 13's "assign after 100 ms", which left an orphan window).
-        // SAFETY: live job and process handles.
-        if let Err(error) = unsafe { AssignProcessToJobObject(job, process.raw()) } {
-            // SAFETY: owned, suspended process that must not survive.
-            let _ = unsafe { TerminateProcess(process.raw(), 1) }; // Best effort cleanup.
-            return Err(SpawnError::Failed(error));
-        }
+        // Created inside the job (deviation from 13's "assign after 100 ms", which left an
+        // orphan window); the child can never run outside it.
+        debug_assert!(
+            in_job(job, &process),
+            "thumbnail worker created outside its job"
+        );
         if let Some(thread) = &thread {
             // SAFETY: owned primary thread handle of the suspended child.
             unsafe { ResumeThread(thread.raw()) };
@@ -652,6 +657,59 @@ impl Inner {
             pipe,
             write: Mutex::new(()),
         })
+    }
+}
+
+/// The process belongs to the job (checked in debug builds right after creation).
+fn in_job(job: windows::Win32::Foundation::HANDLE, process: &OwnedHandle) -> bool {
+    let mut member = windows::Win32::Foundation::BOOL::default();
+    // SAFETY: both handles are live; the out value is a local BOOL.
+    unsafe { IsProcessInJob(process.raw(), job, &mut member) }.is_ok() && member.as_bool()
+}
+
+/// A one-entry `PROC_THREAD_ATTRIBUTE_JOB_LIST` attribute list.
+struct JobList {
+    list: LPPROC_THREAD_ATTRIBUTE_LIST,
+    _storage: Vec<usize>,
+}
+
+impl JobList {
+    fn new(jobs: &[windows::Win32::Foundation::HANDLE]) -> Result<Self, Error> {
+        // SAFETY: aligned storage is pinned by its Vec allocation; the job slice lives through
+        // CreateProcess at the caller.
+        unsafe {
+            let mut size = 0;
+            let _ = InitializeProcThreadAttributeList(
+                LPPROC_THREAD_ATTRIBUTE_LIST::default(),
+                1,
+                0,
+                &mut size,
+            );
+            let mut storage = vec![0_usize; size.div_ceil(size_of::<usize>())];
+            let list = LPPROC_THREAD_ATTRIBUTE_LIST(storage.as_mut_ptr().cast());
+            InitializeProcThreadAttributeList(list, 1, 0, &mut size)?;
+            let attrs = Self {
+                list,
+                _storage: storage,
+            };
+            UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                Some(jobs.as_ptr().cast()),
+                size_of_val(jobs),
+                None,
+                None,
+            )?;
+            Ok(attrs)
+        }
+    }
+}
+
+impl Drop for JobList {
+    fn drop(&mut self) {
+        // SAFETY: this initialized list is backed by live storage until Drop returns.
+        unsafe { DeleteProcThreadAttributeList(self.list) };
     }
 }
 
@@ -1035,6 +1093,64 @@ fn complete(inner: &Arc<Inner>, worker: &Arc<Worker>, id: u64, error: Option<Err
 mod tests {
     use super::*;
     use crate::thumbs::{ThumbPriority, ThumbRequest, ThumbSize};
+
+    /// M9.13 regression (same gap as the PdfHost orphans): a worker created suspended is
+    /// already inside the kill-on-close job, so the main process going away (its job handle
+    /// closing) ends the worker even if it never ran.
+    #[test]
+    fn suspended_worker_is_in_the_job_and_dies_with_the_job_handle() {
+        // SAFETY: anonymous job object, owned immediately.
+        let job = unsafe { OwnedHandle::new(CreateJobObjectW(None, None).unwrap()) }.unwrap();
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: live job handle and a correctly sized information structure.
+        unsafe {
+            SetInformationJobObject(
+                job.raw(),
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+            .unwrap();
+        }
+        let jobs = [job.raw()];
+        let attrs = JobList::new(&jobs).unwrap();
+        let mut startup = STARTUPINFOEXW::default();
+        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        startup.lpAttributeList = attrs.list;
+        // The worker never runs: any executable works, this test binary is at hand.
+        let exe = std::env::current_exe().unwrap();
+        let image: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+        let mut command: Vec<u16> = format!("\"{}\" --list", exe.display())
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut info = PROCESS_INFORMATION::default();
+        // SAFETY: live buffers and job list; the returned handles are owned below.
+        unsafe {
+            CreateProcessW(
+                PCWSTR(image.as_ptr()),
+                PWSTR(command.as_mut_ptr()),
+                None,
+                None,
+                false,
+                CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                None,
+                PCWSTR::null(),
+                &startup.StartupInfo,
+                &mut info,
+            )
+            .unwrap();
+        }
+        // SAFETY: CreateProcessW transferred ownership of both handles.
+        let process = unsafe { OwnedHandle::new(info.hProcess) }.unwrap();
+        let _thread = unsafe { OwnedHandle::new(info.hThread) };
+        assert!(in_job(job.raw(), &process), "created outside the job");
+        drop(job);
+        // SAFETY: live process handle.
+        let wait = unsafe { WaitForSingleObject(process.raw(), 5000) };
+        assert_eq!(wait, WAIT_OBJECT_0, "suspended worker outlived its job");
+    }
 
     fn job(generation: u64, key: u64) -> Job {
         Job {

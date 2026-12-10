@@ -102,6 +102,9 @@ pub struct Miller {
     /// wheel notch always scrolls the strip sideways (`MillerHorizontalWheelZoneDip`).
     wheel_zone: f32,
     entrance: Option<(usize, Instant)>,
+    /// M9.13: the entrance is timed from the column's first painted frame (a
+    /// slow first paint must not eat the 200 ms), set by `draw`.
+    entrance_painted: std::cell::Cell<Option<Instant>>,
     layouts: usize,
     watch_paths: Vec<PathBuf>,
     thumb_plan: Option<assets::AssetPlan>,
@@ -110,6 +113,19 @@ pub struct Miller {
     outer_resize: Option<i32>,
     icon_columns: Vec<(u64, u64)>,
     thumb_columns: Vec<(u64, u64)>,
+}
+
+/// A1 + A2 (12 §Miller 新列滑入): 200 ms total; the fade reaches 1 at 40 %.
+const ENTRANCE_MS: u128 = 200;
+const ENTRANCE_SLIDE_DIP: f32 = 30.0;
+/// (slide DIP, opacity) of the entering column after `elapsed`: spring
+/// 30 → 0 (period 50 ms, damping 0.82) and `cubic-bezier(0,0,0.2,1)` 0 → 1 in 80 ms.
+pub(crate) fn entrance_visual(elapsed: std::time::Duration) -> (f32, f32) {
+    let ms = elapsed.as_secs_f32() * 1000.0;
+    (
+        ENTRANCE_SLIDE_DIP * crate::anim::Spring::MILLER.residual(ms),
+        crate::anim::ease(crate::anim::Easing::DECELERATE, ms / 80.0),
+    )
 }
 
 /// Settings key for the bottom horizontal-wheel band (UI in M9).
@@ -149,6 +165,7 @@ impl Default for Miller {
             animations: true,
             wheel_zone: WHEEL_ZONE_DEFAULT,
             entrance: None,
+            entrance_painted: std::cell::Cell::new(None),
             layouts: 0,
             watch_paths: Vec::new(),
             thumb_plan: None,
@@ -250,7 +267,39 @@ impl Miller {
     pub(crate) fn set_animations_enabled(&mut self, enabled: bool) {
         self.animations = enabled;
         if !enabled {
+            self.finish_animations();
+        }
+    }
+    /// M9.13: the A1 / A2 entrance still has state for the clock to finish.
+    pub(crate) fn entrance_active(&self) -> bool {
+        self.entrance.is_some()
+    }
+    /// Clock frame: the entrance ends (final state) after its 200 ms fade.
+    pub(crate) fn entrance_tick(&mut self) -> bool {
+        let done = match self.entrance_painted.get() {
+            Some(painted) => painted.elapsed().as_millis() >= ENTRANCE_MS,
+            // Never painted (column off screen, window hidden): give up after 1 s.
+            None => self
+                .entrance
+                .is_some_and(|(_, created)| created.elapsed().as_millis() >= 1000),
+        };
+        if done {
             self.entrance = None;
+            self.entrance_painted.set(None);
+        }
+        self.entrance.is_some()
+    }
+    /// The A3 / A4 horizontal scroll is still moving.
+    pub(crate) fn scrolling_x(&self) -> bool {
+        (self.x.position - self.x.target).abs() > 0.05
+    }
+    /// Cancel (animations off): entrance and smooth scrolls jump to their end.
+    pub(crate) fn finish_animations(&mut self) {
+        self.entrance = None;
+        self.entrance_painted.set(None);
+        self.x.jump(self.x.target, f32::MAX);
+        for c in &mut self.columns {
+            c.y.jump(c.y.target, f32::MAX);
         }
     }
 
@@ -358,8 +407,18 @@ impl Miller {
                 .zip(&paths)
                 .take_while(|(c, p)| navigation::key(&c.path) == navigation::key(p))
                 .count();
-            appended =
-                common == previous_len && paths.len() == previous_len + 1 && previous_len > 0;
+            // One level deeper than the last column is a new column (A1 / A2), also
+            // past the deep-path cap where the 9-column window slides by one.
+            let deeper = self
+                .columns
+                .last()
+                .zip(path.parent())
+                .is_some_and(|(last, parent)| {
+                    navigation::key(&last.path) == navigation::key(parent)
+                });
+            appended = previous_len > 0
+                && ((common == previous_len && paths.len() == previous_len + 1)
+                    || (deeper && paths.len() == previous_len));
             for column in &mut self.columns[common..] {
                 if let Some(model) = &mut column.model {
                     model.thumbs.reset();
@@ -435,7 +494,10 @@ impl Miller {
         self.update_widths();
         self.relayout(model);
         if parent.is_some() && !keep_suffix {
-            self.align(model);
+            // A3: a new column (depth + 1) scrolls into place smoothly; the
+            // same-level replace, root and first show stay instant (legacy).
+            let smooth = appended && self.animations && crate::anim::enabled();
+            self.align_animated(model, smooth);
         } else if !keep_suffix {
             self.spacer_end = 0.0;
             self.x.jump(self.max_x(), self.max_x());
@@ -444,7 +506,9 @@ impl Miller {
         if focus_child && parent.is_none() {
             self.reveal(model, self.active);
         }
-        self.entrance = (appended && self.animations).then(|| (next, Instant::now()));
+        self.entrance =
+            (appended && self.animations && crate::anim::enabled()).then(|| (next, Instant::now()));
+        self.entrance_painted.set(None);
         if focus_child && parent.is_some() && !keep_suffix {
             let m = self.active_model_mut(model);
             if m.selection.selected.is_empty() {
@@ -519,6 +583,36 @@ impl Miller {
         }
         self.ensure_focus_visible(model);
         self.reveal(model, index);
+    }
+    /// Keyboard column move (A4): like `focus_column`, but an off-screen column
+    /// scrolls into view smoothly unless animations are off.
+    pub(crate) fn focus_column_animated(
+        &mut self,
+        index: usize,
+        model: &mut FolderModel,
+        select_first: bool,
+    ) {
+        let smooth = self.animations && crate::anim::enabled();
+        if !smooth {
+            self.focus_column(index, model, select_first);
+            return;
+        }
+        if index >= self.columns.len() {
+            return;
+        }
+        self.activate_column(index, model);
+        let on_path = self.columns[index].on_path;
+        let m = self.active_model_mut(model);
+        if select_first && m.selection.selected.is_empty() {
+            if let Some(id) = on_path
+                .or(m.selection.focus)
+                .or_else(|| m.indices.first().copied())
+            {
+                m.selection.click(&m.indices, id, false, false);
+            }
+        }
+        self.ensure_focus_visible(model);
+        self.reveal_animated(model, index, true);
     }
 
     /// Drop hit-testing over **any** column (M4.6): the column under `p` and the item
@@ -818,8 +912,8 @@ impl View for Miller {
     }
 
     fn animating(&self) -> bool {
-        self.entrance.is_some()
-            || (self.x.position - self.x.target).abs() > 0.05
+        // Scroll axes only: the A1 / A2 entrance runs on the window clock.
+        (self.x.position - self.x.target).abs() > 0.05
             || self
                 .columns
                 .iter()
@@ -827,12 +921,6 @@ impl View for Miller {
     }
 
     fn tick(&mut self, now: f64) -> bool {
-        if self
-            .entrance
-            .is_some_and(|(_, start)| start.elapsed().as_millis() >= 200)
-        {
-            self.entrance = None;
-        }
         self.x.tick(now);
         for c in &mut self.columns {
             c.y.tick(now);
@@ -1040,11 +1128,13 @@ impl View for Miller {
             let (slide, opacity) =
                 self.entrance
                     .filter(|(index, _)| *index == i)
-                    .map_or((0.0, 1.0), |(_, start)| {
-                        let t = start.elapsed().as_secs_f32();
-                        let residual =
-                            (-t * 103.0).exp() * ((t * 72.0).cos() + 1.43 * (t * 72.0).sin());
-                        (30.0 * residual, 1.0 - (1.0 - (t / 0.08).min(1.0)).powi(3))
+                    .map_or((0.0, 1.0), |_| {
+                        let start = self.entrance_painted.get().unwrap_or_else(|| {
+                            let now = Instant::now();
+                            self.entrance_painted.set(Some(now));
+                            now
+                        });
+                        entrance_visual(start.elapsed())
                     });
             c.draw(
                 model,

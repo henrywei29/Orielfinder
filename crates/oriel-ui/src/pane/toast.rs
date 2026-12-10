@@ -1,7 +1,8 @@
 //! Toast overlay (02 §11.2, 12 A5 / A6): bottom-centre of the content area, one
 //! at a time (a new toast replaces the text and animates from the current state),
-//! not hit-testable. Pure timing with an injected clock; the pane drives frames
-//! with `TIMER_FEEDBACK` only while something is visible.
+//! not hit-testable. Pure timing with an injected clock. M9.13: the window's
+//! animation clock (timer 52) delivers the A5 / A6 frames; `TIMER_FEEDBACK`
+//! only waits for the 3 s / 5 s deadline. Animations off → instant show / hide.
 use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,6 @@ const HIDE_MS: f32 = 300.0;
 /// Hidden state of A5 / A6: transparent, 20 DIP below its resting place.
 const HIDDEN: (f32, f32) = (0.0, 20.0);
 const MAX_TEXT_W: f32 = 500.0;
-const FRAME_MS: u32 = 16;
 
 #[derive(Clone, Copy, Debug)]
 struct Anim {
@@ -46,11 +46,14 @@ impl Anim {
         let t = (now.saturating_duration_since(self.start).as_secs_f32() * 1000.0 / self.ms)
             .clamp(0.0, 1.0);
         // Cubic ease-out (show) / ease-in (hide), as the legacy CubicEase.
-        let k = if self.ease_out {
-            1.0 - (1.0 - t).powi(3)
-        } else {
-            t.powi(3)
-        };
+        let k = crate::anim::ease(
+            if self.ease_out {
+                crate::anim::Easing::CubicOut
+            } else {
+                crate::anim::Easing::CubicIn
+            },
+            t,
+        );
         (
             self.from.0 + (self.to.0 - self.from.0) * k,
             self.from.1 + (self.to.1 - self.from.1) * k,
@@ -89,7 +92,7 @@ impl Toast {
         self.action_pressed = false;
         self.kind = Some(kind);
         self.hiding = false;
-        self.anim = Some(Anim {
+        self.anim = crate::anim::enabled().then_some(Anim {
             from,
             to: (1.0, 0.0),
             start: now,
@@ -107,11 +110,16 @@ impl Toast {
         self.kind?;
         Some(self.anim.map_or((1.0, 0.0), |a| a.value(now)))
     }
-    /// Advances the state machine; returns when the next tick is needed
-    /// (`None` = idle, no timer). Starts the hide animation at the deadline.
+    /// Advances the state machine; returns when the deadline timer is needed
+    /// (`None` = no deadline pending). Starts the hide animation at the deadline;
+    /// the animation frames themselves come from the window's animation clock.
     pub fn tick(&mut self, now: Instant) -> Option<u32> {
         self.kind?;
         if !self.hiding && self.hide_at.is_some_and(|t| now >= t) {
+            if !crate::anim::enabled() {
+                self.clear();
+                return None;
+            }
             let from = self.visual(now).unwrap_or((1.0, 0.0));
             self.hiding = true;
             self.anim = Some(Anim {
@@ -122,18 +130,36 @@ impl Toast {
                 ease_out: false,
             });
         }
-        if let Some(a) = self.anim {
-            if !a.done(now) {
-                return Some(FRAME_MS);
-            }
-            if self.hiding {
-                self.clear();
-                return None;
-            }
-            self.anim = None;
+        self.frame(now);
+        if self.kind.is_none() || self.hiding {
+            return None;
         }
         self.hide_at
             .map(|t| (t.saturating_duration_since(now).as_millis() as u32).clamp(1, u32::MAX / 2))
+    }
+    /// An A5 / A6 animation has state to finish: the clock must keep ticking.
+    pub fn animating(&self) -> bool {
+        self.kind.is_some() && self.anim.is_some()
+    }
+    /// Clock frame: writes the end state of a finished show / hide.
+    pub fn frame(&mut self, now: Instant) {
+        if self.anim.is_some_and(|a| a.done(now)) {
+            if self.hiding {
+                self.clear();
+            } else {
+                self.anim = None;
+            }
+        }
+    }
+    /// Cancel (animations switched off): jump to the end state.
+    pub fn finish_animation(&mut self) {
+        if self.anim.is_some() {
+            if self.hiding {
+                self.clear();
+            } else {
+                self.anim = None;
+            }
+        }
     }
     pub fn clear(&mut self) {
         self.open_folder = None;
@@ -259,12 +285,14 @@ mod tests {
         assert_eq!(t.visual(t0), Some(HIDDEN));
         let (o, y) = t.visual(ms(t0, 100)).unwrap();
         assert!(o > 0.8 && o < 1.0 && y > 0.0 && y < 4.0, "{o} {y}");
-        assert_eq!(t.tick(ms(t0, 100)), Some(FRAME_MS));
+        assert_eq!(t.tick(ms(t0, 100)), Some(2900));
+        assert!(t.animating());
         // After the 200 ms show the next tick is the 3 s deadline.
         assert_eq!(t.tick(ms(t0, 250)), Some(2750));
         assert_eq!(t.visual(ms(t0, 250)), Some((1.0, 0.0)));
         // Deadline: ease-in hide over 300 ms, then nothing.
-        assert_eq!(t.tick(ms(t0, 3000)), Some(FRAME_MS));
+        assert_eq!(t.tick(ms(t0, 3000)), None, "the clock drives the hide");
+        assert!(t.animating());
         let (o, y) = t.visual(ms(t0, 3150)).unwrap();
         assert!(o > 0.8 && y < 3.0, "ease-in starts slowly: {o} {y}");
         assert_eq!(t.tick(ms(t0, 3301)), None);
@@ -288,6 +316,18 @@ mod tests {
         // No jump: the new show animation starts where the hide was.
         assert_eq!(t.visual(ms(t0, 3200)), Some(mid));
         assert_eq!(t.tick(ms(t0, 3500)), Some(5000 - 300));
+    }
+    #[test]
+    fn animations_off_shows_and_hides_at_once() {
+        crate::anim::set_enabled(false);
+        let t0 = Instant::now();
+        let mut t = Toast::default();
+        t.show("x", ToastKind::Success, Duration::from_millis(3000), t0);
+        assert_eq!(t.visual(t0), Some((1.0, 0.0)));
+        assert!(!t.animating());
+        assert_eq!(t.tick(ms(t0, 3000)), None);
+        assert!(t.text().is_none());
+        crate::anim::set_enabled(true);
     }
     #[test]
     fn durations_by_kind_and_layout_is_bottom_centre() {

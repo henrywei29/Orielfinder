@@ -120,6 +120,21 @@ fn list_view_lays_out_horizontally_with_up_item_first() {
 }
 
 #[test]
+fn precise_wheel_updates_list_content_and_scrollbar_without_a_tick() {
+    let mut h = Harness::list(&EN);
+    h.layout([0.0, 0.0, 600.0, 300.0], 96);
+    h.set_listing(listing(100));
+    let before = h.v.bar.unwrap().thumb[0];
+    h.v.wheel(&h.m, -30, false, 3, 0.0);
+    assert!(h.v.scroll() > 0.0);
+    assert!(!h.v.animating());
+    assert!(
+        h.v.bar.unwrap().thumb[0] > before,
+        "thumb must follow the immediate movement"
+    );
+}
+
+#[test]
 fn up_item_takes_focus_but_never_enters_the_selection_or_typeahead() {
     let mut h = Harness::list(&EN);
     h.layout([0.0, 0.0, 600.0, 300.0], 96);

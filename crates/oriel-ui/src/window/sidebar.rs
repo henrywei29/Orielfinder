@@ -61,6 +61,8 @@ pub(super) struct SidebarState {
     bin_again: bool,
     tracking: bool,
     hover: Option<SideHit>,
+    /// A15: hover fade of the bottom `UnifiedButton`s (help / log / workspaces / settings).
+    pub(super) fade: crate::anim::HoverFade<SideHit>,
     press: Option<Press>,
     splitter: Option<SplitterDrag>,
     drop_hot: bool,
@@ -142,6 +144,7 @@ impl SidebarState {
             bin_again: false,
             tracking: false,
             hover: None,
+            fade: Default::default(),
             press: None,
             splitter: None,
             drop_hot: false,
@@ -289,6 +292,11 @@ impl App {
     fn set_sidebar_hover(&mut self, hit: Option<SideHit>) {
         if self.sidebar.hover != hit {
             self.sidebar.hover = hit;
+            self.sidebar.fade.set(
+                hit.filter(|h| unified_button(*h)),
+                crate::anim::now_ms(),
+                crate::anim::enabled(),
+            );
             self.sidebar.tooltip = None;
             platform::kill_timer(self.hwnd, TIMER_TOOLTIP);
             if matches!(
@@ -1111,4 +1119,12 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
         _ => return None,
     }
     Some(LRESULT(0))
+}
+
+/// The sidebar's `UnifiedButtonStyle` buttons (12 §按钮): their hover fades (A15).
+pub(super) fn unified_button(hit: SideHit) -> bool {
+    matches!(
+        hit,
+        SideHit::Help | SideHit::Log | SideHit::Workspace | SideHit::Settings
+    )
 }

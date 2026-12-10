@@ -173,12 +173,19 @@ pub(super) fn build(
     }
     c.extend(tag_names::build());
     c.extend([
-        control(
-            "appearance.animations",
-            Some("AnimationsEnabled"),
-            TextKey::Settings_Animations,
-            Kind::Toggle(true),
-        ),
+        {
+            // M9.13: the description names exactly what the switch controls.
+            let mut c = control(
+                "appearance.animations",
+                Some("AnimationsEnabled"),
+                TextKey::Settings_Animations,
+                Kind::Toggle(true),
+            );
+            c.description = language::strings()
+                .t(TextKey::Settings_AnimationsDesc)
+                .into();
+            c
+        },
         combo(
             "appearance.font",
             "FontFamily",

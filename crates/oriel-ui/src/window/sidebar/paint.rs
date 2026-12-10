@@ -34,6 +34,9 @@ struct PanelKey {
     favorite_focus: Option<usize>,
     insertion: Option<usize>,
     label_focus: Option<usize>,
+    /// A15 hover fade of the bottom buttons (M9.13): the cached panel is
+    /// redrawn on every fade step, not only when the hovered item changes.
+    fade: crate::anim::FadeFingerprint<SideHit>,
 }
 
 pub(super) struct Text {
@@ -500,6 +503,7 @@ impl SidebarState {
             favorite_focus: self.favorites.focus,
             insertion: self.favorites.insertion,
             label_focus: self.label_focus,
+            fade: self.fade.fingerprint(crate::anim::now_ms()),
         };
         let mut panel = text.panel.borrow_mut();
         if let Some((previous, handle)) = panel.as_mut() {
@@ -692,6 +696,18 @@ impl SidebarState {
     fn draw_sidebar_background(&self, frame: &Frame<'_>, item: SideHit, rect: [f32; 4]) {
         let hover = self.hover == Some(item);
         let pressed = self.press.as_ref().is_some_and(|p| p.hit == Some(item));
+        if super::unified_button(item) {
+            // A15: the hover overlay fades in / out over 150 ms; press is instant.
+            if hover && pressed {
+                frame.rounded_fill(rect, 8.0, theme::palette().bg_active);
+            } else {
+                let alpha = self.fade.alpha(item, crate::anim::now_ms());
+                if alpha > 0.0 {
+                    frame.rounded_fill_alpha(rect, 8.0, theme::palette().bg_hover, alpha);
+                }
+            }
+            return;
+        }
         if hover || (item == SideHit::Bin && self.drop_hot) {
             frame.rounded_fill(
                 rect,

@@ -145,6 +145,7 @@ fn shelf(app: &mut App, keys: &[String]) {
             pane.s.views.miller.set_animations_enabled(enabled);
             ctx.changed(true);
         });
+        app.anim_refresh_switch("setting");
     }
 }
 fn git(app: &mut App, _: &[String]) {
@@ -486,6 +487,7 @@ impl App {
                 "iconpack:",
                 "palette:",
                 "sys:",
+                "anim:",
                 "tab:",
                 "crash:",
                 "stall:",

@@ -26,6 +26,8 @@ const WM_READY: u32 = WM_APP + 74;
 pub(super) const VISIBILITY: usize = 0;
 pub(super) const SAVE: usize = 1;
 pub(super) const AUTO_COLLAPSE: usize = 3;
+// Timer 36 was the A7–A10 frame timer: since M9.13 the window animation clock
+// (timer 52) drives the Shelf frames. It stays the base of `active_timers`.
 const ANIM: usize = 36;
 const POLL: usize = 37;
 // Timer 38 was the former 500 ms collapse delay; timers 36..=39 stay reserved for Shelf.
@@ -183,15 +185,13 @@ impl ShelfState {
         let ms = now.saturating_duration_since(a.start).as_secs_f32() * 1000.;
         let slide = a.slide;
         let t = (ms / if slide { 200. } else { 250. }).min(1.);
-        let out = |t: f32| 1. - (1. - t).powi(3);
+        let out = |t: f32| crate::anim::ease(crate::anim::Easing::CubicOut, t);
         let eased = if self.mode == Mode::Full {
             out(t)
         } else if slide {
-            t.powi(3)
-        } else if t < 0.5 {
-            4. * t.powi(3)
+            crate::anim::ease(crate::anim::Easing::CubicIn, t)
         } else {
-            1. - (-2. * t + 2.).powi(3) / 2.
+            crate::anim::ease(crate::anim::Easing::CubicInOut, t)
         };
         let end_width = if slide && self.mode != Mode::Full {
             0.
@@ -208,7 +208,7 @@ impl ShelfState {
         } else if self.mode == Mode::Full {
             a.opacity + (1. - a.opacity) * out(((ms - 50.) / 200.).clamp(0., 1.))
         } else {
-            a.opacity * (1. - (ms / 150.).min(1.).powi(3))
+            a.opacity * (1. - crate::anim::ease(crate::anim::Easing::CubicIn, ms / 150.))
         };
         if t >= 1. {
             self.transition(self.mode, false, now)
@@ -378,11 +378,9 @@ impl App {
         }
         self.shelf.transition(
             mode,
-            animate && self.settings.animations_enabled(),
+            animate && self.settings.animations_enabled() && crate::anim::enabled(),
             Instant::now(),
         );
-        self.shelf
-            .timer(self.hwnd, ANIM, 16, self.shelf.animation.is_some());
         self.shelf.timer(
             self.hwnd,
             POLL,
@@ -400,6 +398,28 @@ impl App {
         self.set_shelf_mode(self.shelf.resting(), true);
         if let Some(anim) = &mut self.shelf.animation {
             anim.slide = true;
+        }
+    }
+    /// M9.13: the Shelf has a transition for the window animation clock.
+    pub(super) fn shelf_animating(&self) -> bool {
+        self.shelf.animation.is_some()
+    }
+    /// Clock frame (A7–A10): advance; the last frame writes the end state.
+    pub(super) fn shelf_anim_frame(&mut self) {
+        if self.shelf.animation.is_none() {
+            return;
+        }
+        self.shelf.tick(Instant::now());
+        self.shelf.frame_pending = true;
+        if self.shelf.mode == Mode::Hidden && self.shelf.animation.is_none() {
+            self.shelf.stop(self.hwnd)
+        }
+        changed(self, true);
+    }
+    /// Cancel (animations off): jump to the current mode's end state.
+    pub(super) fn finish_shelf_animation(&mut self) {
+        if self.shelf.animation.is_some() {
+            self.set_shelf_mode(self.shelf.mode, false);
         }
     }
     pub(super) fn suspend_shelf(&mut self) {
@@ -440,7 +460,7 @@ impl App {
             self.set_shelf_mode(Mode::Hidden, false)
         } else if preference == VISIBILITY {
             self.set_shelf_mode(self.shelf.resting(), false)
-        } else if !self.settings.animations_enabled() {
+        } else if !self.settings.animations_enabled() || !crate::anim::enabled() {
             self.set_shelf_mode(self.shelf.mode, false)
         } else if preference == AUTO_COLLAPSE {
             let allow = self

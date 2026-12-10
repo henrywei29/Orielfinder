@@ -130,7 +130,12 @@ pub(super) fn spawn(
     // SAFETY: the new real handle to the parent process carries only SYNCHRONIZE.
     let parent = owned(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, true, std::process::id())? });
     let handles = [raw(&client), raw(&stop), raw(&parent)];
-    let attrs = Attributes::new(&handles)?;
+    let job = job()?;
+    // The child joins the kill-on-close job inside CreateProcess (JOB_LIST), so a parent
+    // that dies at any point after creation takes the child with it. Assigning after a
+    // suspended creation left a window where the child stayed suspended forever.
+    let jobs = [raw(&job)];
+    let attrs = Attributes::new(&handles, &jobs)?;
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     startup.lpAttributeList = attrs.list;
@@ -145,12 +150,12 @@ pub(super) fn spawn(
         command.push(" --allow-test-commands");
     }
     let mut command = wide(Path::new(&command));
-    let job = job()?;
     let done = event(true)?;
     let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW;
     let mut info = PROCESS_INFORMATION::default();
-    // SAFETY: live buffers and initialized handle whitelist. The child cannot run
-    // before assignment to the configured job. Creation is on the IO thread.
+    // SAFETY: live buffers, initialized handle whitelist and job list. The child is
+    // created inside the configured job and stays suspended until resumed below.
+    // Creation is on the IO thread.
     unsafe {
         if let Some(low) = low.as_ref() {
             CreateProcessAsUserW(
@@ -183,13 +188,12 @@ pub(super) fn spawn(
         }
         let process = owned(info.hProcess);
         let thread = owned(info.hThread);
-        let result = AssignProcessToJobObject(raw(&job), raw(&process)).and_then(|()| {
-            if ResumeThread(raw(&thread)) == u32::MAX {
-                Err(Error::from_win32())
-            } else {
-                Ok(())
-            }
-        });
+        debug_assert!(in_job(&job, &process), "PDF host created outside its job");
+        let result = if ResumeThread(raw(&thread)) == u32::MAX {
+            Err(Error::from_win32())
+        } else {
+            Ok(())
+        };
         if let Err(error) = result {
             let _ = TerminateProcess(raw(&process), 1);
             return Err(error.into());
@@ -520,21 +524,28 @@ struct Attributes {
     _storage: Vec<usize>,
 }
 
+/// The process belongs to the job (checked in debug builds right after creation).
+fn in_job(job: &OwnedHandle, process: &OwnedHandle) -> bool {
+    let mut member = BOOL::default();
+    // SAFETY: both handles are live; the out value is a local BOOL.
+    unsafe { IsProcessInJob(raw(process), raw(job), &mut member) }.is_ok() && member.as_bool()
+}
+
 impl Attributes {
-    fn new(handles: &[HANDLE]) -> Result<Self> {
-        // SAFETY: aligned storage is pinned by its Vec allocation; the handle slice lives
-        // through CreateProcess at the caller.
+    fn new(handles: &[HANDLE], jobs: &[HANDLE]) -> Result<Self> {
+        // SAFETY: aligned storage is pinned by its Vec allocation; the handle and job
+        // slices live through CreateProcess at the caller.
         unsafe {
             let mut size = 0;
             let _ = InitializeProcThreadAttributeList(
                 LPPROC_THREAD_ATTRIBUTE_LIST::default(),
-                1,
+                2,
                 0,
                 &mut size,
             );
             let mut storage = vec![0_usize; size.div_ceil(size_of::<usize>())];
             let list = LPPROC_THREAD_ATTRIBUTE_LIST(storage.as_mut_ptr().cast());
-            InitializeProcThreadAttributeList(list, 1, 0, &mut size)?;
+            InitializeProcThreadAttributeList(list, 2, 0, &mut size)?;
             let attrs = Self {
                 list,
                 _storage: storage,
@@ -548,6 +559,15 @@ impl Attributes {
                 None,
                 None,
             )?;
+            UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                Some(jobs.as_ptr().cast()),
+                size_of_val(jobs),
+                None,
+                None,
+            )?;
             Ok(attrs)
         }
     }
@@ -557,5 +577,54 @@ impl Drop for Attributes {
     fn drop(&mut self) {
         // SAFETY: this initialized list is backed by live storage until Drop returns.
         unsafe { DeleteProcThreadAttributeList(self.list) };
+    }
+}
+
+#[cfg(test)]
+mod job_list_tests {
+    use super::*;
+
+    /// M9.13 regression (PdfHost orphans): a host created suspended is already inside its
+    /// kill-on-close job, so the parent going away (its job handle closing) ends the child
+    /// even if it never ran. Before, the child joined the job only after creation and a
+    /// parent that died in between left it suspended forever, locking the executable.
+    #[test]
+    fn suspended_child_is_in_the_job_and_dies_with_the_job_handle() {
+        let job = job().unwrap();
+        let marker = inherited(&event(true).unwrap(), 0, DUPLICATE_SAME_ACCESS).unwrap();
+        let handles = [raw(&marker)];
+        let jobs = [raw(&job)];
+        let attrs = Attributes::new(&handles, &jobs).unwrap();
+        let mut startup = STARTUPINFOEXW::default();
+        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        startup.lpAttributeList = attrs.list;
+        // The child never runs: any executable works, this test binary is at hand.
+        let exe = std::env::current_exe().unwrap();
+        let image = wide(&exe);
+        let mut command = wide(Path::new(&format!("\"{}\" --list", exe.display())));
+        let mut info = PROCESS_INFORMATION::default();
+        // SAFETY: live buffers, handle whitelist and job list; the returned handles are owned.
+        unsafe {
+            CreateProcessW(
+                PCWSTR(image.as_ptr()),
+                PWSTR(command.as_mut_ptr()),
+                None,
+                None,
+                true,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                None,
+                PCWSTR::null(),
+                &startup.StartupInfo,
+                &mut info,
+            )
+            .unwrap();
+        }
+        let process = owned(info.hProcess);
+        let _thread = owned(info.hThread);
+        assert!(in_job(&job, &process), "created outside the job");
+        drop(job);
+        // SAFETY: live process handle.
+        let wait = unsafe { WaitForSingleObject(raw(&process), 5000) };
+        assert_eq!(wait, WAIT_OBJECT_0, "suspended child outlived its job");
     }
 }

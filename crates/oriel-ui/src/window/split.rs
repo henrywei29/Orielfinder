@@ -232,7 +232,6 @@ impl App {
             crate::pane::filter_bar::TIMER_FILTER,
             crate::pane::filter_bar::TIMER_FILTER_NOTICE,
             crate::pane::recycle_view::TIMER_BIN_SCROLL,
-            crate::pane::home_view::TIMER_HOME_HOVER,
             crate::pane::rename::TIMER_RENAME_QUIET,
             crate::pane::drag::TIMER_SPRING,
             crate::pane::drag::TIMER_DRAG_SCROLL,

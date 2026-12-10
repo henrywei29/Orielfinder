@@ -1386,6 +1386,7 @@ impl Pane<'_> {
             || step.starts_with("group:")
             || step.starts_with("lang:")
             || step.starts_with("sys:")
+            || step.starts_with("anim:")
             || step.starts_with("accent:")
             || step.starts_with("theme:accent:")
             || step.starts_with("font:")

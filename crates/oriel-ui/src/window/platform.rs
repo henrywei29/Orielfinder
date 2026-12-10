@@ -126,14 +126,27 @@ pub(crate) fn set_timer(hwnd: HWND, id: usize, ms: u32) -> usize {
     if !pane_timer_allowed(id) {
         return 0;
     }
+    let raw = pane_timer_id(id);
+    // M9.13 (user feedback): scroll / animation frames follow the display refresh.
+    if super::frame_pump::paced(id) && super::frame_pump::start(hwnd, raw) {
+        // SAFETY: remove a previous fallback timer when the pump takes over.
+        unsafe {
+            let _ = KillTimer(hwnd, raw);
+        }
+        return raw;
+    }
     // SAFETY: pane timers are UI-thread window timers with no callback pointer.
-    unsafe { SetTimer(hwnd, pane_timer_id(id), ms, None) }
+    unsafe { SetTimer(hwnd, raw, ms, None) }
 }
 pub(crate) fn kill_timer(hwnd: HWND, id: usize) {
     if !pane_timer_allowed(id) {
         return;
     }
     let encoded = pane_timer_id(id);
+    if super::frame_pump::paced(id) {
+        super::frame_pump::stop(hwnd, encoded);
+        super::frame_pump::stop(hwnd, id);
+    }
     // SAFETY: stops only the specified window timers; no synchronous dispatch.
     unsafe {
         let _ = KillTimer(hwnd, encoded);
@@ -146,6 +159,7 @@ pub(crate) fn kill_timer(hwnd: HWND, id: usize) {
 }
 /// Stops pane `pane`'s instance of a pane timer from window code.
 pub(crate) fn kill_pane_timer(hwnd: HWND, id: usize, pane: crate::workspace::PaneId) {
+    super::frame_pump::stop(hwnd, encode_timer(id, pane));
     // SAFETY: stops only the specified window timer; no synchronous dispatch.
     unsafe {
         let _ = KillTimer(hwnd, encode_timer(id, pane));
@@ -192,7 +206,7 @@ fn pane_timer_id(id: usize) -> usize {
 /// Pane-owned timers (window services / bench / prewarm timers are not).
 pub(crate) fn is_pane_timer(id: usize) -> bool {
     use crate::pane::{
-        browse, drag, filter_bar, home_view, marquee, miller, recycle_view, rename, TIMER_LOADING,
+        browse, drag, filter_bar, marquee, miller, recycle_view, rename, TIMER_LOADING,
         TIMER_TOOLTIP,
     };
     matches!(
@@ -206,7 +220,6 @@ pub(crate) fn is_pane_timer(id: usize) -> bool {
             | filter_bar::TIMER_FILTER
             | filter_bar::TIMER_FILTER_NOTICE
             | rename::TIMER_RENAME_QUIET
-            | home_view::TIMER_HOME_HOVER
             | recycle_view::TIMER_BIN_SCROLL
             | drag::TIMER_SPRING
             | drag::TIMER_DRAG_SCROLL

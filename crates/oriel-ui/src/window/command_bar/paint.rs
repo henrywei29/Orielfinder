@@ -301,13 +301,17 @@ impl CommandBarState {
             Some(theme::palette().bg_selected)
         } else if enabled && self.press == Some(hit) && self.hover == Some(hit) {
             Some(theme::palette().toolbar_pressed)
-        } else if enabled && self.hover == Some(hit) {
-            Some(theme::palette().toolbar_hover)
         } else {
             None
         };
         if let Some(color) = bg {
             frame.rounded_fill(rect, BTN_RADIUS, color);
+        } else if enabled {
+            // A15: the hover overlay fades in / out over 150 ms (instant when off).
+            let alpha = self.fade.alpha(hit, crate::anim::now_ms());
+            if alpha > 0.0 {
+                frame.rounded_fill_alpha(rect, BTN_RADIUS, theme::palette().toolbar_hover, alpha);
+            }
         }
         let color = if active {
             theme::palette().accent.rgb

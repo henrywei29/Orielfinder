@@ -652,7 +652,8 @@ impl View for List {
             self.width(),
             self.max_x(),
         );
-        self.x.retarget(target, now);
+        self.x.wheel(target, delta, now, self.max_x());
+        self.update_bar();
     }
     fn animating(&self) -> bool {
         self.x.position != self.x.target
