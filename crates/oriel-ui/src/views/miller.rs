@@ -561,6 +561,21 @@ impl Miller {
     pub(crate) fn column_count(&self) -> usize {
         self.columns.len()
     }
+    pub(crate) fn uia_generation(&self, index: usize) -> u64 {
+        self.columns
+            .get(index)
+            .map_or(self.generation, |c| c.generation)
+    }
+    /// UIA realization uses the same column geometry as painting.
+    pub(crate) fn uia_visible_range(&self, current: &FolderModel, index: usize) -> Range<usize> {
+        let Some(model) = self.model_at(current, index) else {
+            return 0..0;
+        };
+        self.columns
+            .get(index)
+            .filter(|c| self.shown(c))
+            .map_or(0..0, |c| c.visible(model.indices.len(), self.row()))
+    }
     pub(crate) fn focus_column(
         &mut self,
         index: usize,

@@ -157,6 +157,9 @@ impl FolderModel {
         self.panel.error = None;
         self.load_error = false;
         self.text_generation += 1;
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+        }
         Some(remap)
     }
     #[cfg(test)]

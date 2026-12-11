@@ -721,7 +721,7 @@ impl Pane<'_> {
         }
         let first = safe.iter().next().copied();
         self.s.recycle.selection = super::selection::Selection {
-            selected: safe,
+            selected: safe.into(),
             focus: first,
             anchor: first,
         };

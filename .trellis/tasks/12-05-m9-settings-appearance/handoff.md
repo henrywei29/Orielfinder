@@ -2,6 +2,14 @@
 
 ## Current State
 
+- **M9.14 UI Automation（一）：完成，等用户人工检查（2026-12-11，起点 `3a50df1`，Codex Work 编写，Claude 协调）。未暂存、未提交、未推送。** 详见 `m9.14-notes.md`。
+  - 底层停点 → 用户选方案 A：`#[implement]` 对象是 agile 的，provider 与线程无关，读写状态时用 `SendMessageTimeoutW(WM_APP+95)` 转到界面线程；销毁时 dead + `UiaReturnRawElementProvider(None)` + 断开。timer 54 未用。
+  - 内容区树：Details DataGrid、List / Icons List、Miller 每列一个 List、内联 TreeItem、主页 / 回收站 / 日志列表；焦点 / 选择 / 结构 / 重命名事件；钩子 `uia:state`。
+  - 检查：UIA 客户端测试（真实桌面，四种视图）通过；`run-check.cmd` 第 5 遍全绿 111 段 / 1645 passed / 0 failed / 17 ignored / 0 警告（前 4 遍：偶发 PR-M9-23 / 24 / 20，和一次颜色字面量扫描的真问题，已修）。
+  - build-dev 10,690,560 B；导入 27 静态（不变）+ 15 延迟（+UIAutomationCore）。
+  - 性能：导航 / 滚动对 M9.13 无变化；冷启动对 M9.13 −9.5 ms；带客户端 WS +1.9–4.1 MB、焦点事件客户端 p95 ≤ 19.6 ms、关闭 → 退出 ≤ 131 ms。本机有常驻系统级 UIA 客户端（首帧后约 400 ms 建 root）。
+  - 人工包 `D:/codex/m9-manual14/demo.cmd`（7 节中文步骤，讲述人由用户自己开）。
+  - **下一动作**：等用户人工检查。用户说“提交”后，按 notes 第九节逐个路径暂存。清理 `build/m914-target`、`D:/codex/m9-work914`、人工包冒烟 profile 需授权。不开始 M9.15。
 - **M9.13 动画补全：完成，等用户人工检查（2026-12-10，起点 `b688c53`，代码由 Claude 编写，用户指示）。未暂存、未提交、未推送。** 详见 `m9.13-notes.md`。人工检查反馈轮（12-10）：侧栏悬停淡入缓存、主页多卡片阴影交叉淡入已修；滚动按显示器刷新出帧 + 触控板增量直接应用已完成（滚动代码由 Codex 编写），check 第 11 遍全绿，等用户人工检查。
   - 动画：
     - 每个主窗口一个时钟（timer 52，53 保留；17、36 退役）。
@@ -195,3 +203,5 @@ Trellis 实际记录：`add_session.py --commit - --no-commit` exit0，Session *
 2026-12-10 M9.13 反馈轮 3（开头顿一下）：用户滚轮记录证明输入均匀（12–15 ms），根因是主循环同步 paint + posted 帧消息让输入饥饿；Codex（Work）改主循环为 帧 → 排空输入 → 一条计时器 → 绘制（startup.rs + 新 startup/scheduling.rs，7 项测试）。run-check 第 13 遍全绿 1621/0/16；build-dev 10,550,272 B，导入 27+14；perf A 复测正常（第一次有负载噪声）；人工包 48D026AC…E817。等用户人工检查。未暂存 / 提交。
 
 2026-12-10 M9.13 用户结论：滚动“好一些先这样吧，暂时定位稳定版后修改”→ 剩余差距记 PR-M9-22（prd 正式版后列表）。M9.13 反馈轮结束；等用户说“提交”。未暂存 / 提交。
+
+2026-12-11 M9.14 UIA（一）完成（未提交）：底层停点（windows-rs 0.58 对象强制 agile）→ 用户选方案 A（显式转界面线程）；Codex（Work）4 轮；UIA 客户端测试四视图通过；run-check 第 5 遍全绿 1645/0/17；build-dev 10,690,560 B，导入 27+15；导航 / 滚动对 M9.13 无变化，冷启动 −9.5 ms；带客户端 WS ≤ +4.1 MB、焦点 p95 ≤ 19.6 ms、退出 ≤ 131 ms；PR-M9-23 / 24 登记。人工包 D:/codex/m9-manual14。等用户人工检查。

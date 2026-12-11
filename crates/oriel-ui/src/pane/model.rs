@@ -219,6 +219,10 @@ pub struct FolderModel {
     pub types_generation: u64,
     /// A different folder (or an error page) replaced the listing: reset scrolling.
     pub listing_generation: u64,
+    /// UIA structural identity, independent of text-cache invalidation. A
+    /// rename keeps its entry key alive so Name subscribers retain the element.
+    pub(crate) uia_generation: u64,
+    pub(crate) uia_name_generation: u64,
 }
 impl FolderModel {
     /// Immutable worker cache only. Paths are resolved once when data changes.
@@ -387,7 +391,10 @@ impl FolderModel {
             self.thumbs.invalidate_item(id);
             self.types_generation += 1;
         }
-        self.resort();
+        self.resort_items();
+        if crate::window::uia::active() {
+            self.uia_name_generation += 1;
+        }
         if select && self.position(id).is_some() {
             self.selection.click(&self.indices, id, false, false);
         }
@@ -442,6 +449,8 @@ impl FolderModel {
             text_generation: 0,
             types_generation: 0,
             listing_generation: 0,
+            uia_generation: 0,
+            uia_name_generation: 0,
         }
     }
     fn rebuild(&mut self, listing: &FolderListing) {
@@ -1006,6 +1015,9 @@ impl FolderModel {
         self.load_error = false;
         self.panel.error = None;
         self.text_generation += 1;
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+        }
         #[cfg(not(feature = "release"))]
         self.git_list_ready();
         SyncReport {
@@ -1065,6 +1077,9 @@ impl FolderModel {
     }
     pub fn set_show_file_extensions(&mut self, show: bool) {
         if self.show_file_extensions != show {
+            if crate::window::uia::active() {
+                self.uia_name_generation += 1;
+            }
             self.show_file_extensions = show;
             self.text_generation += 1;
         }
@@ -1075,6 +1090,12 @@ impl FolderModel {
     /// Rebuilds the view order (sort or hidden filter changed); selection, anchor
     /// and focus are identities and survive unless their row left the view.
     pub fn resort(&mut self) {
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+        }
+        self.resort_items();
+    }
+    fn resort_items(&mut self) {
         self.thumbs.invalidate_plan();
         if let Some(listing) = self.listing.clone() {
             self.rebuild(&listing);

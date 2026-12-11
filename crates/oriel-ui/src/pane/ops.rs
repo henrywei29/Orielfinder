@@ -1373,30 +1373,7 @@ impl Pane<'_> {
             self.test_vfs(ctx, spec);
             return;
         }
-        if step.starts_with("remote:")
-            || step.starts_with("network:")
-            || step.starts_with("settings:")
-            || step.starts_with("crash:")
-            || step.starts_with("stall:")
-            || step.starts_with("backup:")
-            || step.starts_with("onboarding:")
-            || step.starts_with("nav:")
-            || step.starts_with("addr:")
-            || step.starts_with("crumb:")
-            || step.starts_with("group:")
-            || step.starts_with("lang:")
-            || step.starts_with("sys:")
-            || step.starts_with("anim:")
-            || step.starts_with("accent:")
-            || step.starts_with("theme:accent:")
-            || step.starts_with("font:")
-            || step.starts_with("scale:")
-            || step.starts_with("density:")
-            || step.starts_with("listwidth:")
-            || step.starts_with("iconpack:")
-            || step.starts_with("producticon:")
-            || step == "appearance:state"
-        {
+        if window_test_step(&step) {
             // Unvalidated hook input may contain a misplaced secret; never log it.
             self.w
                 .tab_requests
@@ -1653,8 +1630,43 @@ impl Pane<'_> {
     }
 }
 
+#[cfg(not(feature = "release"))]
+fn window_test_step(step: &str) -> bool {
+    step.starts_with("remote:")
+        || step.starts_with("network:")
+        || step.starts_with("settings:")
+        || step.starts_with("crash:")
+        || step.starts_with("stall:")
+        || step.starts_with("backup:")
+        || step.starts_with("onboarding:")
+        || step.starts_with("nav:")
+        || step.starts_with("addr:")
+        || step.starts_with("crumb:")
+        || step.starts_with("group:")
+        || step.starts_with("lang:")
+        || step.starts_with("sys:")
+        || step.starts_with("anim:")
+        || step.starts_with("uia:")
+        || step.starts_with("accent:")
+        || step.starts_with("theme:accent:")
+        || step.starts_with("font:")
+        || step.starts_with("scale:")
+        || step.starts_with("density:")
+        || step.starts_with("listwidth:")
+        || step.starts_with("iconpack:")
+        || step.starts_with("producticon:")
+        || step == "appearance:state"
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn uia_hook_routes_to_window_test_dispatch() {
+        assert!(super::window_test_step("anim:state"));
+        assert!(super::window_test_step("uia:state"));
+        assert!(!super::window_test_step("select:sample.txt"));
+    }
     use super::*;
     use crate::strings::ZH;
     use oriel_ops::{action_log::LogEntry, jobs::OpError};

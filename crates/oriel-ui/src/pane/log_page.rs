@@ -247,6 +247,8 @@ struct Texts {
 
 #[derive(Default)]
 pub(crate) struct LogPage {
+    pub(crate) selection: super::selection::Selection,
+    pub(crate) uia_generation: u64,
     pub open: bool,
     pub filter: Filter,
     entries: Vec<LogEntry>,
@@ -289,6 +291,10 @@ impl LogPage {
     }
     /// A read result (newest first); expansion is reset with new data.
     pub fn set_entries(&mut self, mut entries: Vec<LogEntry>, today: i32) {
+        self.selection = Default::default();
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+        }
         entries.truncate(ENTRY_LIMIT);
         self.expanded = vec![false; entries.len()];
         self.row_texts = (0..entries.len()).map(|_| None).collect();
@@ -306,7 +312,6 @@ impl LogPage {
             }
         }
     }
-    #[cfg(test)]
     pub fn entries(&self) -> &[LogEntry] {
         &self.entries
     }
@@ -318,6 +323,9 @@ impl LogPage {
             return false;
         }
         self.filter = filter;
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+        }
         self.scroll = 0.0;
         self.arrange();
         if matches!(self.focus, Some(Focus::Entry(_))) {
@@ -1158,6 +1166,9 @@ impl LogPage {
     }
     /// Optimistic Clear (the store clears on its worker, then a re-read confirms).
     pub fn clear_entries(&mut self, today: i32) {
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+        }
         self.set_entries(Vec::new(), today);
         self.focus = None;
         self.scroll = 0.0;

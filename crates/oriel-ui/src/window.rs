@@ -1,6 +1,7 @@
 //! Win32 shell; WM_APP+2 = GPU ready, WM_APP+3 = retention done,
 //! WM_APP+4 = deferred monitor/topology re-evaluation, +5 = deferred EDIT creation,
 //! +96 = display-paced frame (M9.13, `frame_pump`),
+//! +95 = UIA calls, deferred events and Invoke (M9.14, `uia`); no timer (54 unused).
 //! +13 = coalesced watcher events, +14 = deferred watcher start, +15 = nav bench step.
 //! +30 = file-operation job events (pane::ops); timers 19 feedback, 20 Dev ops hook.
 //! +33..35 = batch-rename dialog (sync, EDIT keys, folder names; pane::batch).
@@ -92,6 +93,7 @@ pub(crate) mod tooltip;
 mod tray;
 #[cfg(test)]
 mod tray_tests;
+pub(crate) mod uia;
 mod workspaces;
 pub(crate) use platform::{close_pane, invalidate_pane};
 use state::WindowState;
@@ -271,9 +273,15 @@ thread_local! {
 }
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
-        cell.try_borrow_mut()
-            .ok()
-            .and_then(|mut a| a.as_deref_mut().map(f))
+        cell.try_borrow_mut().ok().and_then(|mut a| {
+            a.as_deref_mut().map(|app| {
+                let result = f(app);
+                if uia::active() {
+                    uia::observe(app);
+                }
+                result
+            })
+        })
     })
 }
 
@@ -612,6 +620,9 @@ unsafe extern "system" fn dispatch_window_message(
     }
     if settings_window::THREAD.get() {
         return settings_window::message(hwnd, msg, wp, lp);
+    }
+    if let Some(result) = uia::message(hwnd, msg, wp, lp) {
+        return result;
     }
     if let Some(result) = frame::message(hwnd, msg, wp, lp) {
         return result;
@@ -1458,6 +1469,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_DESTROY => {
+            uia::destroy();
             frame_pump::forget(hwnd);
             dialogs::close(false);
             with_app(App::suspend_shelf);

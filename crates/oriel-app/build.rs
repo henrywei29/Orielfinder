@@ -8,6 +8,8 @@ fn main() {
     // The native EDIT is created after first_frame. Keep its subclass DLL there too.
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:comctl32.dll");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:dbghelp.dll");
+    // M9.14: providers start only on the first UIA WM_GETOBJECT request.
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:UIAutomationCore.dll");
     // Only used by later features (M6.8 colour dialog, M6.3 SHA-256); a static import
     // would load them (and comdlg32's comctl32) before main on every start.
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:comdlg32.dll");

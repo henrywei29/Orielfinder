@@ -1113,7 +1113,7 @@ impl Pane<'_> {
             .copied()
             .filter(|id| !m.selection.selected.contains(id))
             .collect();
-        m.selection.selected = inverted;
+        m.selection.selected = inverted.into();
         if let Some(first) = m
             .indices
             .iter()

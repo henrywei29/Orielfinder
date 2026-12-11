@@ -24,6 +24,9 @@ pub struct Card {
     name: String,
 }
 impl Card {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
     pub fn section(&self) -> SectionKind {
         self.section
     }
@@ -43,6 +46,8 @@ struct Texts {
     cards: Vec<CardText>,
 }
 pub struct HomePage {
+    pub(crate) uia_generation: u64,
+    pub(crate) selection: super::selection::Selection,
     pub data: HomeData,
     pub generation: u64,
     pub rect: [f32; 4],
@@ -61,6 +66,8 @@ pub struct HomePage {
 impl Default for HomePage {
     fn default() -> Self {
         Self {
+            uia_generation: 0,
+            selection: Default::default(),
             data: HomeData {
                 drives: crate::window::network::drives(),
                 cloud: vec![],
@@ -259,6 +266,10 @@ impl HomePage {
         self.rect = rect;
         self.dpi = dpi;
         self.metrics = metrics;
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+            self.selection = Default::default();
+        }
         self.cards.clear();
         self.sections.clear();
         self.hover.clear();
@@ -373,7 +384,7 @@ impl HomePage {
         }
         before != self.scroll
     }
-    fn ensure_focus(&mut self) {
+    pub(crate) fn ensure_focus(&mut self) {
         let Some(c) = self.focus.and_then(|i| self.cards.get(i)) else {
             return;
         };

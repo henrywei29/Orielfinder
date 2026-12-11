@@ -1118,4 +1118,11 @@ Onboarding_BackForward	Back / Forward
 Nav_PopupEmpty	No folders
 Nav_TerminalNeedsFolder	Open a file-system folder to launch a terminal.
 Nav_NotCached	This folder is not cached for offline navigation.
+Uia_Hidden	Hidden
+Uia_Cut	Cut
+Uia_GitClean	Clean
+Uia_GitIgnored	Ignored
+Uia_GitRenamed	Renamed
+Uia_GitAdded	Added
+Uia_GitConflicted	Conflicted
 Settings_AnimationsDesc	Miller column slide-in and scrolling, toasts, Shelf, Home card shadows, button hover fades, settings and onboarding transitions. Off — or Windows animation effects off — makes them instant.

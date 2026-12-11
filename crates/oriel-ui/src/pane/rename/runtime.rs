@@ -309,13 +309,51 @@ impl Pane<'_> {
                     )]);
                     record(ctx.diag, "rename_done", &[("name", &job.name)]);
                     let unchanged = self.s.rename.interaction == job.interaction;
+                    let uia = crate::window::uia::active();
+                    let mut name_note = None;
                     if let Some(m) = self.rename_model_mut(&job.target) {
-                        apply_model(
+                        let before = if uia {
+                            resolve_id(m, &job.target).and_then(|id| {
+                                m.entry(id).map(|entry| {
+                                    (
+                                        id,
+                                        String::from_utf16_lossy(
+                                            entry.display_name(m.show_file_extensions()),
+                                        ),
+                                    )
+                                })
+                            })
+                        } else {
+                            None
+                        };
+                        let applied = apply_model(
                             m,
                             &job.target,
                             job.generation,
                             &job.name,
                             unchanged.then_some(&job.selection),
+                        );
+                        if applied {
+                            name_note = before.and_then(|(id, old)| {
+                                m.entry(id).map(|entry| {
+                                    (
+                                        id,
+                                        old,
+                                        String::from_utf16_lossy(
+                                            entry.display_name(m.show_file_extensions()),
+                                        ),
+                                    )
+                                })
+                            });
+                        }
+                    }
+                    if let Some((id, old, new)) = name_note {
+                        crate::window::uia::renamed(
+                            self.s,
+                            job.target.column.unwrap_or(0) as u32,
+                            id,
+                            old,
+                            new,
                         );
                     }
                     // Invalidate the actual owning directory even after navigating

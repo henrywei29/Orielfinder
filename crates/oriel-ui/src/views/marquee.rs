@@ -138,7 +138,7 @@ impl Marquee {
         self.ctrl = p.ctrl;
         self.item = p.item;
         self.snapshot = if p.ctrl {
-            selection.selected.clone()
+            selection.selected.clone().into()
         } else {
             BTreeSet::new()
         };
@@ -179,7 +179,7 @@ impl Marquee {
         s.selected = if self.ctrl {
             self.snapshot.symmetric_difference(&hit).copied().collect()
         } else {
-            hit
+            hit.into()
         };
         if let Some(id) = nearest {
             s.focus = Some(id);

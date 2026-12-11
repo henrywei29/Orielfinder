@@ -469,38 +469,7 @@ impl App {
                     let _ = platform::post_params(self.hwnd, WM_LBUTTONDOWN, 1, packed);
                     let _ = platform::post_params(self.hwnd, WM_LBUTTONUP, 0, packed);
                 }
-            } else if [
-                "multi:",
-                "tray:",
-                "shelf:",
-                "index:",
-                "key:",
-                "edit:",
-                "keys:",
-                "bindings:",
-                "help:",
-                "focus:",
-                "checkbox:",
-                "tags:",
-                "theme:",
-                "appearance:",
-                "iconpack:",
-                "palette:",
-                "sys:",
-                "anim:",
-                "tab:",
-                "crash:",
-                "stall:",
-                "backup:",
-                "onboarding:",
-                "nav:",
-                "addr:",
-                "crumb:",
-                "group:",
-            ]
-            .iter()
-            .any(|prefix| op.starts_with(prefix))
-            {
+            } else if run_window_test_step(op) {
                 self.tab_request(super::tabs::TabRequest::Test(op.into()));
             } else if let Some((verb @ ("menu" | "menupick"), rest)) = op.split_once(':') {
                 self.with_pane(|p, ctx| p.test_menu_step(ctx, verb, rest));
@@ -564,8 +533,51 @@ impl App {
     }
 }
 
+#[cfg(not(feature = "release"))]
+fn run_window_test_step(op: &str) -> bool {
+    [
+        "multi:",
+        "tray:",
+        "shelf:",
+        "index:",
+        "key:",
+        "edit:",
+        "keys:",
+        "bindings:",
+        "help:",
+        "focus:",
+        "checkbox:",
+        "tags:",
+        "theme:",
+        "appearance:",
+        "iconpack:",
+        "palette:",
+        "sys:",
+        "anim:",
+        "uia:",
+        "tab:",
+        "crash:",
+        "stall:",
+        "backup:",
+        "onboarding:",
+        "nav:",
+        "addr:",
+        "crumb:",
+        "group:",
+    ]
+    .iter()
+    .any(|prefix| op.starts_with(prefix))
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn uia_hook_routes_through_settings_run() {
+        assert!(super::run_window_test_step("anim:state"));
+        assert!(super::run_window_test_step("uia:state"));
+        assert!(!super::run_window_test_step("set:Theme=dark"));
+    }
     use super::*;
     #[test]
     fn registry_matches_only_requested_keys_and_groups_handlers() {

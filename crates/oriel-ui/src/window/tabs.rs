@@ -876,6 +876,8 @@ impl App {
                     }
                 } else if let Some(step) = step.strip_prefix("anim:") {
                     self.test_anim(step);
+                } else if let Some(step) = step.strip_prefix("uia:") {
+                    self.test_uia(step);
                 } else if let Some(step) = step.strip_prefix("lang:") {
                     self.test_language(step);
                 } else if let Some(step) = step.strip_prefix("shelf:") {

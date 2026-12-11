@@ -236,6 +236,7 @@ pub struct Status {
 }
 
 pub struct RecyclePage {
+    pub(crate) uia_generation: u64,
     pub items: Vec<BinItem>,
     keys: Vec<Keys>,
     /// Item indices after filter then sort.
@@ -269,6 +270,7 @@ impl Default for RecyclePage {
     fn default() -> Self {
         let metrics = Metrics::new(2.0, 0.0);
         Self {
+            uia_generation: 0,
             items: vec![],
             keys: vec![],
             view: vec![],
@@ -304,6 +306,9 @@ impl RecyclePage {
     /// Fresh state for a bin entry: widths, sort, filter and scroll reset (04: widths
     /// are not persisted); the last listing stays until the new one arrives.
     pub fn reset(&mut self) {
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+        }
         self.widths = Column::ALL.map(Column::default_width);
         self.sort = Sort::default();
         self.filter = Filter::All;
@@ -398,6 +403,9 @@ impl RecyclePage {
     }
     /// Filter, then sort; the selection keeps only visible items.
     fn refresh_view(&mut self) {
+        if crate::window::uia::active() {
+            self.uia_generation += 1;
+        }
         let mut view: Vec<u32> = (0..self.items.len() as u32)
             .filter(|&i| self.filter.matches(&self.keys[i as usize]))
             .filter(|&i| {
@@ -573,7 +581,7 @@ impl RecyclePage {
                     return false;
                 }
                 let base = if ctrl {
-                    self.selection.selected.clone()
+                    self.selection.selected.clone().into()
                 } else {
                     BTreeSet::new()
                 };
@@ -646,7 +654,7 @@ impl RecyclePage {
             );
         }
         let focus = self.view.get(last.saturating_sub(1)).copied();
-        self.selection.selected = selected;
+        self.selection.selected = selected.into();
         if focus.is_some() && last > first {
             self.selection.focus = focus;
         }

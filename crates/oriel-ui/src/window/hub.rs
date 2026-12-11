@@ -577,6 +577,17 @@ pub(crate) fn reserve() -> WindowNo {
     HUB.get().map_or(1, |h| lock(&h.reg).reserve())
 }
 
+/// UIA's first WM_GETOBJECT can arrive during an APP borrow. The registry is
+/// independent of APP and excludes tool windows here.
+pub(super) fn uia_main_window(hwnd: isize) -> Option<WindowNo> {
+    let h = HUB.get()?;
+    lock(&h.reg)
+        .targets()
+        .iter()
+        .find(|e| e.hwnd == hwnd)
+        .map(|e| e.no)
+}
+
 pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> bool {
     if let Some(h) = HUB.get() {
         // SAFETY: thread id of the calling (owning) UI thread.

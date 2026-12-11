@@ -1,11 +1,80 @@
 //! Extended selection stores listing identities; only range/move operations use view order.
 use std::collections::{BTreeSet, HashSet};
+use std::{
+    ops::{Deref, DerefMut},
+    sync::atomic::{AtomicU64, Ordering},
+};
+/// Immutable reads retain BTreeSet's API; every mutable borrow advances the
+/// version. A replacement/clone keeps versions tied to values, including direct
+/// writes in marquee, refresh, menus and UIA rather than only keyboard methods.
+#[derive(Debug, Clone)]
+pub struct Selected {
+    items: BTreeSet<u32>,
+    revision: u64,
+}
+fn next_revision() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+impl Selected {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+impl Default for Selected {
+    fn default() -> Self {
+        Self::from(BTreeSet::new())
+    }
+}
+impl PartialEq for Selected {
+    fn eq(&self, other: &Self) -> bool {
+        self.items == other.items
+    }
+}
+impl Eq for Selected {}
+impl Deref for Selected {
+    type Target = BTreeSet<u32>;
+    fn deref(&self) -> &Self::Target {
+        &self.items
+    }
+}
+impl DerefMut for Selected {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.revision = next_revision();
+        &mut self.items
+    }
+}
+impl From<BTreeSet<u32>> for Selected {
+    fn from(items: BTreeSet<u32>) -> Self {
+        Self {
+            items,
+            revision: next_revision(),
+        }
+    }
+}
+impl From<Selected> for BTreeSet<u32> {
+    fn from(value: Selected) -> Self {
+        value.items
+    }
+}
+impl<const N: usize> From<[u32; N]> for Selected {
+    fn from(value: [u32; N]) -> Self {
+        value.into_iter().collect()
+    }
+}
+impl FromIterator<u32> for Selected {
+    fn from_iter<T: IntoIterator<Item = u32>>(iter: T) -> Self {
+        Self::from(iter.into_iter().collect::<BTreeSet<_>>())
+    }
+}
+
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
-    pub selected: BTreeSet<u32>,
+    pub selected: Selected,
     pub focus: Option<u32>,
     pub anchor: Option<u32>,
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Up,
@@ -195,5 +264,29 @@ impl Selection {
         self.selected.retain(|id| visible.contains(id));
         self.focus = self.focus.filter(|id| visible.contains(id));
         self.anchor = self.anchor.filter(|id| visible.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+    #[test]
+    fn uia_selection_revision_tracks_direct_mutations_replacements_and_restore() {
+        let mut selection = Selection::default();
+        let initial = selection.selected.revision();
+        selection.selected.insert(7);
+        assert_ne!(initial, selection.selected.revision());
+        let saved = selection.clone();
+        selection.selected.clear();
+        assert_ne!(saved.selected.revision(), selection.selected.revision());
+        selection.selected = [9].into();
+        assert_ne!(saved.selected.revision(), selection.selected.revision());
+        selection = saved.clone();
+        assert_eq!(selection, saved);
+        assert_eq!(selection.selected.revision(), saved.selected.revision());
+        selection.select_all(&[1, 2, 3]);
+        let all = selection.selected.revision();
+        selection.retain(&[1, 2]);
+        assert_ne!(all, selection.selected.revision());
     }
 }
