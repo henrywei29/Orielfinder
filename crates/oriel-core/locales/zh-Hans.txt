@@ -192,7 +192,7 @@ Shortcut_NewWindow	新窗口
 Shortcut_PrevTab	上一个标签页
 Shortcut_SaveWorkspace	保存工作区
 Shortcut_Search	搜索
-Shortcut_SwitchPane	切换窗格
+Shortcut_SwitchPane	下一个键盘区域
 Shortcut_ToggleExtensions	切换文件扩展名
 Shortcuts_CommandPalette	命令面板
 Shortcuts_IconPack	图标包
@@ -709,7 +709,7 @@ Text_OpenCommandPalette	打开命令面板
 Text_OpenViewMenu	打开视图菜单
 Text_OpenSortMenu	打开排序菜单
 Text_OpenNewMenu	打开新建菜单
-Text_SwitchPaneBackwards	反向切换窗格
+Text_SwitchPaneBackwards	上一个键盘区域
 Text_Checkboxes	复选框
 Text_ConfirmDeletion	删除确认
 Text_PreviewFolderInfo	预览文件夹信息
@@ -1119,6 +1119,27 @@ Nav_PopupEmpty	没有文件夹
 Nav_TerminalNeedsFolder	请先打开文件系统中的文件夹，再启动终端。
 Nav_NotCached	此文件夹尚未缓存，无法离线浏览。
 Uia_Hidden	隐藏
+Uia_CommandBar	命令栏
+Uia_Address	地址
+Uia_BreadcrumbOverflow	更多父文件夹
+Uia_StatusBar	状态栏
+Uia_NavigationPane	导航窗格
+Uia_Preview	预览
+Uia_Palette	命令面板
+Uia_GitBar	Git 状态
+Uia_Page	第 {0} 页，共 {1} 页
+Uia_ImageDimensions	{0} × {1} 像素
+Uia_PreviousPage	上一页
+Uia_NextPage	下一页
+Uia_ZoomOut	缩小
+Uia_ZoomIn	放大
+Uia_FitPage	适合页面
+Uia_ActualSize	实际大小
+Uia_PageThumbnails	页面缩略图
+Uia_Play	播放
+Uia_PlaybackPosition	播放位置
+Uia_Increase	增大{0}
+Uia_Decrease	减小{0}
 Uia_Cut	已剪切
 Uia_GitClean	无更改
 Uia_GitIgnored	已忽略
@@ -1126,3 +1147,6 @@ Uia_GitRenamed	已重命名
 Uia_GitAdded	已添加
 Uia_GitConflicted	存在冲突
 Settings_AnimationsDesc	Miller 新列滑入与滚动、提示、收集架、主页卡片阴影、按钮悬停淡入、设置页与引导页过渡。关闭此项（或关闭 Windows 动画效果）后全部立即完成。
+Uia_PreviousItem	上一个项目
+Uia_NextItem	下一个项目
+Uia_EmptyCell	空

@@ -192,6 +192,19 @@ pub(super) fn toast_pointer(hwnd: HWND, msg: u32, lp: LPARAM) -> bool {
     used
 }
 
+pub(super) fn activate_toast() {
+    let action = with_app(|a| {
+        let path = a.win.services.ops.toast.open_folder.take()?;
+        a.win.services.ops.toast.clear();
+        changed(a, true);
+        Some((a.no, path))
+    })
+    .flatten();
+    if let Some((owner, path)) = action {
+        open_folder(owner, path, "crash_notice");
+    }
+}
+
 #[cfg(not(feature = "release"))]
 pub(super) fn test_hook(a: &mut App, op: &str) -> bool {
     if op == "crash:simulate-unclean" {

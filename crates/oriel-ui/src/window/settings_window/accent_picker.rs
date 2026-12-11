@@ -203,7 +203,7 @@ impl State {
         }
         self.write_picker(index, hsv, start);
     }
-    fn write_picker(&mut self, index: usize, hsv: Hsv, start: Instant) {
+    pub(super) fn write_picker(&mut self, index: usize, hsv: Hsv, start: Instant) {
         for c in &mut self.page_mut().controls {
             if let Kind::ColorBox(h) | Kind::Hue(h) = &mut c.kind {
                 *h = hsv;

@@ -1,6 +1,8 @@
 //! M9.11 native onboarding. WM_APP + 93 wakes owned hub inboxes on the
 //! primary (post-first-frame idle) and tool threads; timer 49 runs only during
 //! finite page/demo animations. WS_POPUP, independent thread, no native owner/child ids.
+#[path = "uia/onboarding.rs"]
+mod accessibility;
 mod animation;
 #[cfg(not(feature = "release"))]
 mod hooks;
@@ -8,6 +10,7 @@ mod model;
 mod pages;
 use super::*;
 use crate::controls::Key;
+pub(super) use accessibility::{accessibility_access, accessibility_busy, accessibility_ready};
 #[cfg(not(feature = "release"))]
 pub(super) use hooks::test_hook;
 use model::{Action, Navigation, Outcome, Transition, PAGES};
@@ -1105,6 +1108,27 @@ fn receive_settings(hwnd: HWND) {
     }
 }
 pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) = uia::message_for(hwnd, msg, wp, lp, uia::Owner::Onboarding) {
+        return result;
+    }
+    if matches!(
+        msg,
+        WM_KEYDOWN
+            | WM_LBUTTONUP
+            | WM_MOUSEWHEEL
+            | WM_SIZE
+            | WM_DPICHANGED
+            | WM_SETTINGCHANGE
+            | WM_SYSCOLORCHANGE
+            | WM_THEMECHANGED
+            | WM_ONBOARDING
+    ) || msg == appearance::WM_PALETTE_CHANGED
+        || msg == shortcuts::WM_BINDINGS_CHANGED
+        || msg == settings::WM_SETTINGS_CHANGED
+        || (msg == WM_TIMER && wp.0 == TIMER_TRANSITION)
+    {
+        uia::auxiliary::changed(hwnd);
+    }
     match msg {
         WM_ONBOARDING => drain(hwnd),
         settings::WM_SETTINGS_CHANGED => receive_settings(hwnd),
@@ -1244,6 +1268,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_DESTROY => {
+            uia::destroy(hwnd);
             if let Some(no) = with(|s| s.no) {
                 hub::closed(no);
             }
@@ -1251,6 +1276,10 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             unsafe {
                 PostQuitMessage(0);
             }
+        }
+        WM_NCDESTROY => {
+            uia::forget_hwnd(hwnd);
+            return default_proc(hwnd, msg, wp, lp);
         }
         _ => return default_proc(hwnd, msg, wp, lp),
     }

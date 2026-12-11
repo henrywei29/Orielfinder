@@ -579,13 +579,9 @@ pub(crate) fn reserve() -> WindowNo {
 
 /// UIA's first WM_GETOBJECT can arrive during an APP borrow. The registry is
 /// independent of APP and excludes tool windows here.
-pub(super) fn uia_main_window(hwnd: isize) -> Option<WindowNo> {
+pub(super) fn uia_window(hwnd: isize) -> Option<WindowNo> {
     let h = HUB.get()?;
-    lock(&h.reg)
-        .targets()
-        .iter()
-        .find(|e| e.hwnd == hwnd)
-        .map(|e| e.no)
+    lock(&h.reg).window_for_hwnd(hwnd)
 }
 
 pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> bool {

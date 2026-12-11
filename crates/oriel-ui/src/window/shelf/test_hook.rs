@@ -63,6 +63,11 @@ impl App {
                 );
             }
             "toggle" => self.shelf_command(ShelfAction::Toggle),
+            "open" => {
+                if self.shelf_allowed() {
+                    self.set_shelf_mode(Mode::Full, true);
+                }
+            }
             "clear" => self.shelf_command(ShelfAction::Clear),
             "move_here" => self.shelf_command(ShelfAction::MoveHere),
             "copy_here" => self.shelf_command(ShelfAction::CopyHere),

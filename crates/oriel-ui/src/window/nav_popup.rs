@@ -36,8 +36,17 @@ struct Texts {
     icons: Vec<(u16, TextLayout)>,
     status: TextLayout,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AccessibilityKey {
+    generation: u64,
+    revision: u64,
+    hot: Option<usize>,
+    rect: [u32; 4],
+    scroll: u32,
+}
 #[derive(Default)]
 pub(crate) struct State {
+    uia_key: Option<AccessibilityKey>,
     pub popup: Popup,
     pub(super) completion: super::nav_completion::State,
     inbox: Option<Inbox>,
@@ -66,6 +75,10 @@ impl State {
         (inbox.send.clone(), inbox.wake.clone())
     }
     pub(crate) fn close(&mut self) -> bool {
+        if self.popup.is_open() {
+            uia::chrome::invalidate_surface(uia::chrome::Surface::NavPopup);
+            uia::chrome::invalidate_surface(uia::chrome::Surface::AddressBar);
+        }
         self.completion.close_popup();
         self.hold = None;
         self.texts = None;
@@ -88,6 +101,20 @@ impl State {
             return Ok(());
         }
         self.popup.layout(client);
+        if uia::active() {
+            let key = AccessibilityKey {
+                generation: self.popup.generation,
+                revision: self.popup.revision,
+                hot: self.popup.hot,
+                rect: self.popup.rect.map(f32::to_bits),
+                scroll: self.popup.scroll.to_bits(),
+            };
+            if self.uia_key != Some(key) {
+                self.uia_key = Some(key);
+                uia::chrome::invalidate_surface(uia::chrome::Surface::NavPopup);
+                uia::chrome::invalidate_surface(uia::chrome::Surface::AddressBar);
+            }
+        }
         if self
             .texts
             .as_ref()
@@ -297,6 +324,68 @@ fn label(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 impl App {
+    pub(super) fn select_nav_popup_element(&mut self, index: usize) {
+        if index > 0 && index <= self.nav_popup.popup.rows.len() {
+            self.nav_popup.popup.hot = Some(index - 1);
+            uia::chrome::invalidate_surface(uia::chrome::Surface::NavPopup);
+            changed(self, true);
+        }
+    }
+    pub(super) fn nav_popup_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        let p = &self.nav_popup.popup;
+        if !p.is_open() {
+            return Vec::new();
+        }
+        let mut root = ElementInfo::new(
+            Surface::NavPopup,
+            0,
+            0,
+            UIA_ListControlTypeId,
+            self.win.active().model.strings.t(Key::Uia_Address),
+            p.rect,
+        )
+        .scoped(PaneId::WINDOW, p.generation);
+        root.selection = true;
+        let mut out = vec![root];
+        let mut y = p.rect[1] + PAD - p.scroll;
+        for (i, row) in p.rows.iter().enumerate() {
+            let top = y;
+            y += row.height();
+            if row.separator || y <= p.rect[1] || top >= p.rect[3] {
+                continue;
+            }
+            let mut e = ElementInfo::new(
+                Surface::NavPopup,
+                i as u32 + 1,
+                0,
+                UIA_ListItemControlTypeId,
+                row.label.clone(),
+                [
+                    p.rect[0] + PAD,
+                    top.max(p.rect[1]),
+                    p.rect[2] - PAD,
+                    y.min(p.rect[3]),
+                ],
+            )
+            .parent(Surface::NavPopup, 0, 0)
+            .scoped(PaneId::WINDOW, p.generation);
+            e.help = row.full_path.display().to_string();
+            e.enabled = row.enabled;
+            e.focusable = row.enabled;
+            e.selected = Some(p.hot == Some(i));
+            e.focused = p.hot == Some(i);
+            e.invoke = row.enabled;
+            out.push(e);
+        }
+        out
+    }
+    pub(super) fn activate_nav_popup_element(&mut self, index: usize) {
+        if let Some(i) = index.checked_sub(1) {
+            self.pick_nav_row(i);
+        }
+    }
     fn history_button(&self, point: POINT) -> Option<(PaneId, Kind, [f32; 4])> {
         let id = self
             .pointer_pane(point)
@@ -410,6 +499,7 @@ impl App {
         if !self.nav_popup.popup.is_open() {
             return false;
         }
+        uia::chrome::invalidate_surface(uia::chrome::Surface::NavPopup);
         match key {
             38 => self.nav_popup.popup.move_hot(Move::Up),
             40 => self.nav_popup.popup.move_hot(Move::Down),

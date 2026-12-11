@@ -226,6 +226,12 @@ impl<T> Registry<T> {
     pub fn get(&self, no: WindowNo) -> Option<&Entry> {
         self.entries.iter().find(|e| e.no == no)
     }
+    pub(super) fn window_for_hwnd(&self, hwnd: isize) -> Option<WindowNo> {
+        self.entries
+            .iter()
+            .find(|e| e.hwnd == hwnd && hwnd != 0 && !e.closed && !e.closing)
+            .map(|e| e.no)
+    }
     pub fn open_count(&self) -> usize {
         self.entries.iter().filter(|e| !e.closed).count()
     }

@@ -18,6 +18,7 @@ const TIMER_BAR_TOOLTIP: usize = 29;
 const TOOLTIP_MS: u32 = 600;
 
 pub(super) struct CommandBarState {
+    expanded: Option<BarHit>,
     state: ToolbarState,
     scroll: f32,
     hover: Option<BarHit>,
@@ -38,6 +39,7 @@ pub(super) struct CommandBarState {
 impl Default for CommandBarState {
     fn default() -> Self {
         Self {
+            expanded: None,
             state: toolbar_state(ToolbarInput {
                 tab_kind: TabKind::Home,
                 view_mode: ViewMode::Home,
@@ -69,7 +71,84 @@ impl Default for CommandBarState {
 }
 
 impl App {
+    pub(super) fn command_bar_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use crate::command_bar::ViewHighlight;
+        use oriel_core::catalogue::Key;
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::{
+            UIA_ButtonControlTypeId, UIA_ToolBarControlTypeId,
+        };
+        let l = self.bar_layout();
+        if l.viewport[0] >= l.viewport[2] || l.viewport[1] >= l.viewport[3] {
+            return Vec::new();
+        }
+        let strings = self.win.active().model.strings;
+        let mut out = vec![ElementInfo::new(
+            Surface::CommandBar,
+            0,
+            0,
+            UIA_ToolBarControlTypeId,
+            strings.t(Key::Uia_CommandBar),
+            l.viewport,
+        )];
+        let bindings = hub::bindings();
+        for (i, hit) in BarHit::ALL.into_iter().enumerate() {
+            let Some(rect) = l.visible_rect(hit) else {
+                continue;
+            };
+            let (name, shortcut) = paint::accessibility_label(strings, hit);
+            let mut e = ElementInfo::new(
+                Surface::CommandBar,
+                i as u32 + 1,
+                0,
+                UIA_ButtonControlTypeId,
+                name,
+                rect,
+            )
+            .parent(Surface::CommandBar, 0, 0);
+            e.accel = uia::chrome::accelerator(&bindings, shortcut);
+            e.enabled = self.command_bar.state.enabled(hit);
+            e.focusable = true;
+            e.invoke = true;
+            e.expanded = is_dropdown(hit).then_some(self.command_bar.expanded == Some(hit));
+            e.toggle = match hit {
+                BarHit::DirectMiller => {
+                    Some(self.command_bar.state.active_view == Some(ViewHighlight::Miller))
+                }
+                BarHit::DirectDetails => {
+                    Some(self.command_bar.state.active_view == Some(ViewHighlight::Details))
+                }
+                BarHit::DirectList => {
+                    Some(self.command_bar.state.active_view == Some(ViewHighlight::List))
+                }
+                BarHit::DirectIcons => {
+                    Some(self.command_bar.state.active_view == Some(ViewHighlight::Icons))
+                }
+                BarHit::Preview => Some(self.command_bar.state.preview_on),
+                BarHit::Split => Some(self.command_bar.state.split),
+                _ => None,
+            };
+            out.push(e);
+        }
+        // The palette is a keyboard command with no painted launch button.
+        // Give UIA clients the same command through Invoke; a zero rectangle
+        // keeps it offscreen and out of the painted/roving toolbar controls.
+        let mut palette = ElementInfo::new(
+            Surface::CommandBar,
+            u32::MAX,
+            0,
+            UIA_ButtonControlTypeId,
+            strings.t(Key::Text_OpenCommandPalette),
+            [0.; 4],
+        )
+        .parent(Surface::CommandBar, 0, 0);
+        palette.accel = uia::chrome::accelerator(&bindings, "span.commandPalette.open");
+        palette.invoke = true;
+        out.push(palette);
+        out
+    }
     pub(super) fn relocalize_command_bar(&mut self) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::CommandBar);
         self.nav_popup.invalidate_text();
         self.command_bar.glyphs = None;
         self.command_bar.tooltip = None;
@@ -141,6 +220,7 @@ impl App {
         )
         .scroll;
         if self.command_bar.scroll != next {
+            uia::chrome::invalidate_surface(uia::chrome::Surface::CommandBar);
             self.command_bar.scroll = next;
             self.command_bar.press = None;
             self.clear_bar_hover();
@@ -200,6 +280,7 @@ impl App {
                     .multi
                     .map(|m| m.arrangement.is_some());
         self.command_bar.state = state;
+        uia::chrome::invalidate_surface(uia::chrome::Surface::CommandBar);
         if mode_changed {
             self.command_bar.scroll = 0.0;
             self.command_bar.press = None;
@@ -373,7 +454,15 @@ pub(super) fn activate(hwnd: HWND, hit: BarHit, keyboard: bool) {
     })
     .flatten();
     if let Some(popup) = popup {
+        with_app(|a| {
+            a.command_bar.expanded = Some(hit);
+            uia::chrome::invalidate_surface(uia::chrome::Surface::CommandBar);
+        });
         client::show_menu(hwnd, popup, started);
+        with_app(|a| {
+            a.command_bar.expanded = None;
+            uia::chrome::invalidate_surface(uia::chrome::Surface::CommandBar);
+        });
     }
 }
 

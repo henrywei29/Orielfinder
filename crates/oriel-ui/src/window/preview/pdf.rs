@@ -397,6 +397,15 @@ impl Reader {
     pub(super) fn pages(&self) -> usize {
         self.layout.sizes().len()
     }
+    pub(super) fn accessibility_error(&self, strings: &Strings) -> Option<&'static str> {
+        self.error.as_ref().map(|e| error_text(strings, e))
+    }
+    #[cfg(not(feature = "release"))]
+    pub(super) fn accessibility_diagnostic(&self) -> String {
+        self.error
+            .as_ref()
+            .map_or_else(String::new, |e| format!("{e:?}"))
+    }
     pub(super) fn contains(&self, point: [f32; 2]) -> bool {
         inside(self.body, point)
     }

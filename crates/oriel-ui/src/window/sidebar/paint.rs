@@ -356,6 +356,26 @@ impl App {
             self.sidebar.label_focus = None;
         }
         let strings = self.win.active().model.strings;
+        if uia::active() {
+            let s = &self.sidebar;
+            let key = AccessibilityKey {
+                show: s.show,
+                expanded: s.expanded,
+                dots: s.dots_enabled,
+                scroll: s.scroll,
+                width: s.width,
+                size: [self.geometry.width, self.geometry.height],
+                dpi: self.ui.dpi(),
+                favorite: s.favorites.focus,
+                label: s.label_focus,
+                focused: self.ui.input.focused == Some(self.ui.sidebar)
+                    && self.ui.input.keyboard_cues,
+            };
+            if self.sidebar.uia_key != Some(key) {
+                self.sidebar.uia_key = Some(key);
+                uia::chrome::invalidate_surface(uia::chrome::Surface::Sidebar);
+            }
+        }
         if self
             .sidebar
             .text
@@ -366,7 +386,10 @@ impl App {
         }
         if let Some(engine) = &self.text {
             match Text::new(engine, &self.sidebar, strings) {
-                Ok(text) => self.sidebar.text = Some(text),
+                Ok(text) => {
+                    self.sidebar.text = Some(text);
+                    uia::chrome::invalidate_surface(uia::chrome::Surface::Sidebar);
+                }
                 Err(e) => error(&self.diag, &format!("sidebar layouts: {e}")),
             }
         }
@@ -651,18 +674,16 @@ impl SidebarState {
                             self.draw_sidebar_background(frame, hit, rect);
                             1.
                         } else {
-                            0.35
+                            theme::palette().disabled_opacity(false, 0.35)
                         };
-                        if c != oriel_core::tags::FolderTagColor::None {
-                            frame.rounded_fill_alpha(dot, 6., crate::theme::badges::tag(c), alpha);
-                        }
-                        frame.rounded_outline_alpha(
-                            dot,
-                            6.,
-                            1.,
-                            crate::theme::badges::tag(c),
-                            alpha,
+                        let ink = theme::palette().disabled_ink(
+                            theme::PaintColor::opaque(crate::theme::badges::tag(c)),
+                            self.dots_enabled,
                         );
+                        if c != oriel_core::tags::FolderTagColor::None {
+                            frame.rounded_fill_alpha(dot, 6., ink, alpha);
+                        }
+                        frame.rounded_outline_alpha(dot, 6., 1., ink, alpha);
                     }
                 }
                 frame.unclip();

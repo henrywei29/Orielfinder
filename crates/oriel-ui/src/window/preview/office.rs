@@ -348,8 +348,20 @@ impl Card {
             }
         }
         if let (Some(text), Some(button)) = (&self.retry, button) {
-            frame.rounded_fill(button, 5.0, border);
-            frame.text_layout(text, button, ink, 1.0);
+            if crate::theme::palette().is_high_contrast {
+                let p = crate::controls::button_paint(
+                    crate::theme::palette(),
+                    crate::controls::ButtonStyle::Normal,
+                    true,
+                    crate::controls::Visual::default(),
+                );
+                frame.rounded_fill(button, 5., p.fill);
+                frame.rounded_outline(button, 5., 1., p.border);
+                frame.text_layout(text, button, p.foreground, 1.);
+            } else {
+                frame.rounded_fill(button, 5.0, border);
+                frame.text_layout(text, button, ink, 1.0);
+            }
         }
         frame.unclip();
         #[cfg(not(feature = "release"))]

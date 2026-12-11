@@ -9,6 +9,23 @@ use crate::{
 use oriel_render::{TextLayout, TextStyle};
 const BUTTON_RADIUS: f32 = 4.0;
 
+fn accessible_tab_rect(
+    layout: &crate::workspace::tabs::StripLayout,
+    hit: StripHit,
+) -> Option<[f32; 4]> {
+    match hit {
+        StripHit::Tab(i) => layout
+            .tabs
+            .get(i)
+            .map(|r| crate::workspace::tabs::clip(*r, layout.tab_viewport())),
+        StripHit::Close(i) => layout
+            .closes
+            .get(i)
+            .map(|r| crate::workspace::tabs::clip(*r, layout.tab_viewport())),
+        StripHit::New => Some(layout.new),
+    }
+}
+
 fn centered_glyph(button: [f32; 4], bounds: [f32; 4]) -> [f32; 4] {
     let x = (button[0] + button[2] - bounds[0] - bounds[2]) * 0.5;
     let y = (button[1] + button[3] - bounds[1] - bounds[3]) * 0.5;
@@ -17,6 +34,25 @@ fn centered_glyph(button: [f32; 4], bounds: [f32; 4]) -> [f32; 4] {
 #[cfg(test)]
 mod alignment_tests {
     use super::*;
+    #[test]
+    fn uia_offscreen_tab_close_has_no_hit_area_and_focus_can_reveal_it() {
+        use crate::workspace::tabs::StripLayout;
+        for dpi in [96, 144, 192] {
+            let layout = StripLayout::compute(8., 408., 12, 0, 0., dpi);
+            let hidden = accessible_tab_rect(&layout, StripHit::Close(11)).unwrap();
+            assert!(
+                hidden[2] <= hidden[0],
+                "offscreen close must have no hit area: {hidden:?}"
+            );
+            let revealed = StripLayout::compute(8., 408., 12, 0, layout.scroll_into_view(11), dpi);
+            let close = accessible_tab_rect(&revealed, StripHit::Close(11)).unwrap();
+            assert!(close[2] > close[0]);
+            assert_eq!(
+                revealed.hit((close[0] + close[2]) * 0.5, (close[1] + close[3]) * 0.5),
+                Some(StripHit::Close(11))
+            );
+        }
+    }
     #[test]
     fn icon_bounds_center_on_the_title_line_for_all_monitor_scales() {
         let engine = TextEngine::new().unwrap();
@@ -91,6 +127,84 @@ pub(super) struct Glyphs {
 }
 
 impl App {
+    pub(super) fn reveal_tab_focus(&mut self, id: u32) {
+        let Some(index) = self.win.panes.tabs.iter().position(|t| t.id.0 == id) else {
+            return;
+        };
+        let scroll = self.tabs.layout.scroll_into_view(index);
+        if scroll != self.tabs.scroll {
+            self.tabs.scroll = scroll;
+            self.layout_tabs(false);
+            changed(self, true);
+        }
+    }
+    pub(super) fn tab_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use oriel_core::catalogue::Key;
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::{
+            UIA_ButtonControlTypeId, UIA_TabControlTypeId, UIA_TabItemControlTypeId,
+        };
+        let s = self.win.active().model.strings;
+        let mut root = ElementInfo::new(
+            Surface::Tabs,
+            0,
+            0,
+            UIA_TabControlTypeId,
+            s.t(Key::CommandPalette_Tabs),
+            self.tabs.layout.viewport,
+        );
+        root.selection = true;
+        root.selection_required = true;
+        let mut out = vec![root];
+        for (i, tab) in self.win.panes.tabs.iter().enumerate() {
+            let Some(rect) = accessible_tab_rect(&self.tabs.layout, StripHit::Tab(i)) else {
+                continue;
+            };
+            let title = self
+                .tab_snapshot_at(i)
+                .map(|s| s.header)
+                .unwrap_or_default();
+            let mut item = ElementInfo::new(
+                Surface::Tabs,
+                tab.id.0,
+                0,
+                UIA_TabItemControlTypeId,
+                title,
+                rect,
+            )
+            .parent(Surface::Tabs, 0, 0);
+            item.focusable = true;
+            item.selected = Some(i == self.win.panes.active_tab);
+            out.push(item);
+            if let Some(rect) = accessible_tab_rect(&self.tabs.layout, StripHit::Close(i)) {
+                let mut close = ElementInfo::new(
+                    Surface::Tabs,
+                    tab.id.0,
+                    1,
+                    UIA_ButtonControlTypeId,
+                    s.t(Key::Help_CloseTab),
+                    rect,
+                )
+                .parent(Surface::Tabs, tab.id.0, 0);
+                close.focusable = true;
+                close.invoke = true;
+                out.push(close);
+            }
+        }
+        let mut new = ElementInfo::new(
+            Surface::Tabs,
+            0,
+            1,
+            UIA_ButtonControlTypeId,
+            s.t(Key::Help_NewTab),
+            self.tabs.layout.new,
+        )
+        .parent(Surface::Tabs, 0, 0);
+        new.focusable = true;
+        new.invoke = true;
+        out.push(new);
+        out
+    }
     pub(super) fn prepare_tab_strip(&mut self) {
         // Never shape another layout or load an icon font before first_frame.
         if !self.first_frame {
@@ -205,6 +319,7 @@ impl App {
                 Some(crate::window::appearance_assets::chrome_font(12.0)),
             ) {
                 Ok(name) => {
+                    uia::chrome::invalidate_surface(uia::chrome::Surface::Tabs);
                     self.tabs.text.retain(|t| t.id != tab.id);
                     self.tabs.text.push(TabText {
                         id: tab.id,
@@ -738,8 +853,33 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
     handled.then_some(LRESULT(0))
 }
 
+pub(super) fn keyboard_menu(id: u32, point: POINT) {
+    let state = with_app(|a| {
+        a.win
+            .panes
+            .tabs
+            .iter()
+            .position(|t| t.id.0 == id)
+            .map(|index| (a.hwnd, index, a.win.panes.tabs.len()))
+    })
+    .flatten();
+    if let Some((hwnd, index, count)) = state {
+        track_menu(hwnd, point, crate::workspace::TabId(id), index, count);
+    }
+}
 fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usize, count: usize) {
     let labels = browse::strings().tab_menu();
+    let keys = crate::pane::context_menu::access_keys(
+        labels
+            .iter()
+            .zip(['C', 'O', 'R', 'M', 'D', 'S'])
+            .map(|(s, k)| (*s, Some(k))),
+    );
+    let labels: Vec<_> = labels
+        .iter()
+        .zip(keys)
+        .map(|(s, k)| crate::pane::context_menu::menu_text(s, k, None, browse::strings().lang()))
+        .collect();
     // SAFETY: own HMENU, NUL-terminated labels copied by AppendMenuW. The native
     // modal loop runs with no APP borrow and the menu is destroyed on every path.
     let command = unsafe {
@@ -757,7 +897,7 @@ fn track_menu(hwnd: HWND, point: POINT, id: crate::workspace::TabId, index: usiz
                 _ => true,
             };
             let flags = MF_STRING | if enabled { MF_ENABLED } else { MF_GRAYED };
-            let _ = AppendMenuW(menu, flags, i + 1, &HSTRING::from(*label));
+            let _ = AppendMenuW(menu, flags, i + 1, &HSTRING::from(label));
         }
         let p = platform::client_to_screen(hwnd, [point.x, point.y]);
         let cmd = TrackPopupMenu(

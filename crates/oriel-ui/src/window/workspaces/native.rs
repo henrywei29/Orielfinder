@@ -10,28 +10,59 @@ pub(super) fn menu(
     preview: Option<Preview>,
 ) -> usize {
     let [x, y] = platform::client_to_screen(owner, anchor);
+    let lang = browse::strings().lang();
+    let labels: Vec<_> = std::iter::once(model.title)
+        .chain(model.empty)
+        .chain(model.rows.iter().map(|(label, _)| label.as_str()))
+        .chain(std::iter::once(model.save.as_str()))
+        .collect();
+    let formatted: Vec<_> = labels
+        .iter()
+        .zip(crate::pane::context_menu::access_keys(
+            labels.iter().map(|s| (*s, None)),
+        ))
+        .map(|(label, key)| crate::pane::context_menu::menu_text(label, key, None, lang))
+        .collect();
+    let verbs: Vec<_> = model
+        .verbs
+        .iter()
+        .zip(crate::pane::context_menu::access_keys(
+            model.verbs.iter().map(|s| (*s, None)),
+        ))
+        .map(|(label, key)| crate::pane::context_menu::menu_text(label, key, None, lang))
+        .collect();
     // SAFETY: owns the root HMENU and all successfully attached submenus.
     // AppendMenuW copies string labels. TrackPopupMenu returns command IDs.
     unsafe {
         let Ok(root) = CreatePopupMenu() else {
             return 0;
         };
-        let _ = AppendMenuW(root, MF_STRING | MF_GRAYED, 0, &HSTRING::from(model.title));
+        let _ = AppendMenuW(
+            root,
+            MF_STRING | MF_GRAYED,
+            0,
+            &HSTRING::from(&formatted[0]),
+        );
         let _ = AppendMenuW(root, MF_SEPARATOR, 0, PCWSTR::null());
-        if let Some(empty) = model.empty {
-            let _ = AppendMenuW(root, MF_STRING | MF_GRAYED, 0, &HSTRING::from(empty));
+        if model.empty.is_some() {
+            let _ = AppendMenuW(
+                root,
+                MF_STRING | MF_GRAYED,
+                0,
+                &HSTRING::from(&formatted[1]),
+            );
         }
-        for (index, (label, _)) in model.rows.iter().enumerate() {
+        for (index, _) in model.rows.iter().enumerate() {
             let Ok(sub) = CreatePopupMenu() else { continue };
-            for (offset, verb) in model.verbs.iter().enumerate() {
+            for (offset, verb) in verbs.iter().enumerate() {
                 let id = FIRST_ACTION + index * model.verbs.len() + offset;
-                let _ = AppendMenuW(sub, MF_STRING, id, &HSTRING::from(*verb));
+                let _ = AppendMenuW(sub, MF_STRING, id, &HSTRING::from(verb));
             }
             if AppendMenuW(
                 root,
                 MF_STRING | MF_POPUP,
                 sub.0 as usize,
-                &HSTRING::from(label),
+                &HSTRING::from(&formatted[1 + usize::from(model.empty.is_some()) + index]),
             )
             .is_err()
             {
@@ -43,7 +74,7 @@ pub(super) fn menu(
             root,
             MF_STRING,
             SAVE_COMMAND,
-            &HSTRING::from(model.save.as_str()),
+            &HSTRING::from(formatted.last().unwrap()),
         );
         #[cfg(not(feature = "release"))]
         let timer = if let Some(preview) = preview.as_ref() {

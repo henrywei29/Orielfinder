@@ -23,7 +23,10 @@ struct Scope {
     tracker: Tracker,
     names: HashMap<u32, String>,
 }
-struct Monitor {
+pub(super) struct Monitor {
+    chrome_revision: Option<u64>,
+    chrome: Vec<Arc<chrome::ElementInfo>>,
+    progress: events::ProgressChanges,
     panes: Vec<PaneId>,
     scopes: Vec<Scope>,
     focus: Option<Node>,
@@ -37,6 +40,9 @@ struct Monitor {
 impl Monitor {
     fn new(listening: bool) -> Self {
         Self {
+            chrome_revision: None,
+            chrome: Vec::new(),
+            progress: events::ProgressChanges::default(),
             panes: Vec::new(),
             scopes: Vec::new(),
             focus: None,
@@ -50,13 +56,16 @@ impl Monitor {
     }
     fn post(&mut self, hwnd: HWND) {
         if !self.posted
-            && (self.probe || !self.events.is_empty())
+            && (self.probe || !self.events.is_empty() || self.progress.due(Instant::now()))
             && self.gate.due(Instant::now(), true)
         {
             self.posted = super::super::platform::post_with(hwnd, WM_UIA, 0).is_ok();
         }
     }
     fn take_events(&mut self, listening: bool, now: Instant) -> Events {
+        if !listening {
+            self.progress.clear();
+        }
         let discovered = listening && !self.gate.listening && self.probe;
         self.gate.queried(listening, now);
         if discovered {
@@ -88,7 +97,8 @@ impl Monitor {
         std::mem::take(&mut self.events)
     }
     fn unchanged(&self, app: &App) -> bool {
-        if self.focus_key != focus_key(app)
+        if self.chrome_revision != Some(chrome::revision())
+            || self.focus_key != focus_key(app)
             || !app
                 .win
                 .panes
@@ -122,9 +132,10 @@ impl Monitor {
         index == self.scopes.len()
     }
 }
-thread_local! {static MONITOR:RefCell<Option<Monitor>>=const {RefCell::new(None)};}
+static MONITOR: context::Local<RefCell<Option<Monitor>>> = context::Local::new(|c| &c.monitor);
 
 pub(super) fn begin() {
+    chrome::invalidate();
     // SAFETY: root exists; no APP, TLS or cache borrow spans this call.
     let listening = unsafe { UiaClientsAreListening() }.as_bool();
     MONITOR.with(|slot| *slot.borrow_mut() = Some(Monitor::new(listening)));
@@ -291,6 +302,7 @@ fn refresh_identities(state: &Monitor, link: &WindowLink) {
             .keys()
             .filter(|n| match n.kind {
                 Kind::Root => false,
+                Kind::Chrome { .. } => false,
                 Kind::Pane => !state.panes.contains(&n.pane),
                 _ => !state.scopes.iter().any(|s| {
                     s.container
@@ -309,12 +321,146 @@ fn refresh_identities(state: &Monitor, link: &WindowLink) {
     };
     drop(retired);
 }
+fn update_chrome(
+    state: &mut Monitor,
+    link: &Arc<WindowLink>,
+    next: Vec<Arc<chrome::ElementInfo>>,
+    focus: Option<Node>,
+) {
+    let listening = state.gate.listening;
+    if !listening {
+        state.probe = true;
+    }
+    if !state
+        .chrome
+        .iter()
+        .map(|e| (e.node, e.parent))
+        .eq(next.iter().map(|e| (e.node, e.parent)))
+    {
+        state.events.structure(listening, Node::ROOT);
+    }
+    for e in &next {
+        if let Some(old) = state.chrome.iter().find(|old| old.node == e.node) {
+            if let (Some(previous), Some(current)) = (old.range, e.range) {
+                if matches!(
+                    e.node.kind,
+                    Kind::Chrome {
+                        surface: chrome::Surface::Progress,
+                        ..
+                    }
+                ) {
+                    state.progress.update(listening, e.node, previous, current);
+                } else if previous != current {
+                    state.events.range(listening, e.node, previous, current);
+                }
+            }
+            if e.value != old.value {
+                state.events.value(
+                    listening,
+                    e.node,
+                    old.value.clone().unwrap_or_default(),
+                    e.value.clone().unwrap_or_default(),
+                );
+            }
+            if e.selected != old.selected {
+                state.events.selection(
+                    listening,
+                    e.parent,
+                    &[(
+                        e.node,
+                        if e.selected == Some(true) {
+                            SelectionEvent::Selected
+                        } else {
+                            SelectionEvent::Removed
+                        },
+                    )],
+                );
+            }
+            for (property, previous, current) in [
+                (
+                    UIA_ToggleToggleStatePropertyId.0,
+                    old.toggle.map(i32::from),
+                    e.toggle.map(i32::from),
+                ),
+                (
+                    UIA_ExpandCollapseExpandCollapseStatePropertyId.0,
+                    old.expanded.map(i32::from),
+                    e.expanded.map(i32::from),
+                ),
+                (
+                    UIA_IsEnabledPropertyId.0,
+                    Some(i32::from(old.enabled)),
+                    Some(i32::from(e.enabled)),
+                ),
+            ] {
+                if let (Some(previous), Some(current)) = (previous, current) {
+                    state
+                        .events
+                        .state(listening, e.node, property, previous, current);
+                }
+            }
+            if e.name != old.name {
+                state
+                    .events
+                    .property(listening, e.node, old.name.clone(), e.name.clone());
+            }
+        }
+    }
+    if focus != state.focus {
+        if let Some(node) = focus {
+            let now = Instant::now();
+            state.events.focus(listening, node, now);
+            state.focus_at = Some(now);
+        }
+        state.focus = focus;
+    }
+    state
+        .progress
+        .retain(|node| next.iter().any(|e| e.node == *node));
+    *lock(&link.chrome_nodes) = next
+        .iter()
+        .filter(|e| e.node != Node::ROOT)
+        .map(|e| (e.node, e.control_type))
+        .collect();
+    state.chrome = next;
+}
+pub(super) fn observe_external(link: &Arc<WindowLink>, elements: &[Arc<chrome::ElementInfo>]) {
+    MONITOR.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            let focus = elements.iter().rev().find(|e| e.focused).map(|e| e.node);
+            update_chrome(state, link, elements.to_vec(), focus);
+            refresh_identities(state, link);
+            state.post(link.hwnd());
+        }
+    });
+}
+pub(super) fn post_pending(hwnd: HWND) {
+    // Same unchanged-state retry as App observation: a flush rejected while its
+    // holder was busy must be rearmed after the borrow ends, even without a new snapshot.
+    MONITOR.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            state.post(hwnd);
+        }
+    });
+}
 pub(super) fn observe(app: &mut App) {
     MONITOR.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(state) = slot.as_mut() else {
             return;
         };
+        let active = app.win.active();
+        if state
+            .scopes
+            .iter()
+            .find(|s| s.pane == active.id && s.column == 0)
+            .is_none_or(|s| s.path != active.model.root || s.container.view != model::kind(active))
+            || state.focus_key.0 != active.id.0
+        {
+            chrome::invalidate_surface(chrome::Surface::Sidebar);
+            chrome::invalidate_surface(chrome::Surface::AddressBar);
+            chrome::invalidate_surface(chrome::Surface::Preview);
+        }
         if state.unchanged(app) {
             state.post(app.hwnd);
             return;
@@ -324,6 +470,20 @@ pub(super) fn observe(app: &mut App) {
             return;
         };
         let listening = state.gate.listening;
+        if state.chrome_revision != Some(chrome::revision()) {
+            if !listening {
+                state.probe = true;
+            }
+            let next = chrome::snapshot(app);
+            let focus = model::focus(app).ok().flatten().or_else(|| {
+                next.iter()
+                    .rev()
+                    .find(|e| chrome::is_focused(app, e))
+                    .map(|e| e.node)
+            });
+            update_chrome(state, &link, next, focus);
+            state.chrome_revision = Some(chrome::revision());
+        }
         let panes: Vec<_> = app.win.panes.active_tab().workspace.pane_ids().collect();
         let mut candidate = false;
         let mut dropped = [0u64; 4];
@@ -457,12 +617,14 @@ pub(super) fn observe(app: &mut App) {
         let next_focus_key = focus_key(app);
         if next_focus_key != state.focus_key || identity_changed {
             let (pane, column, key, keyboard) = next_focus_key;
-            let next = key.filter(|_| keyboard).and_then(|key| {
-                state
-                    .scopes
-                    .iter()
-                    .find(|s| s.pane.0 == pane && s.column == column)
-                    .map(|s| s.container.row(key, s.tree))
+            let next = chrome::current_focus(app).or_else(|| {
+                key.filter(|_| keyboard).and_then(|key| {
+                    state
+                        .scopes
+                        .iter()
+                        .find(|s| s.pane.0 == pane && s.column == column)
+                        .map(|s| s.container.row(key, s.tree))
+                })
             });
             if next != state.focus {
                 if let Some(node) = next {
@@ -509,19 +671,34 @@ pub(super) fn renamed(node: Node, old: String, new: String) {
         }
     });
 }
+pub(super) fn notify(text: &str) {
+    MONITOR.with(|slot| {
+        if let Some(s) = slot.borrow_mut().as_mut() {
+            s.events.notify(s.gate.listening, text);
+        }
+    });
+}
 pub(super) fn flush(link: &Arc<WindowLink>) {
     MONITOR.with(|slot| {
         if let Some(s) = slot.borrow_mut().as_mut() {
             s.posted = false;
         }
     });
-    if link.dead.load(Ordering::Acquire) || APP.with(|cell| cell.try_borrow_mut().is_err()) {
+    let busy = match link.owner {
+        Owner::Main | Owner::QuickLook => APP.with(|cell| cell.try_borrow_mut().is_err()),
+        Owner::Settings => super::super::settings_window::accessibility_busy(),
+        Owner::Onboarding => super::super::onboarding::accessibility_busy(),
+    };
+    if link.dead.load(Ordering::Acquire) || busy {
         return;
     }
     let due = MONITOR.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|s| s.gate.due(Instant::now(), s.probe || !s.events.is_empty()))
+        slot.borrow().as_ref().is_some_and(|s| {
+            s.gate.due(
+                Instant::now(),
+                s.probe || !s.events.is_empty() || s.progress.due(Instant::now()),
+            )
+        })
     });
     if !due {
         return;
@@ -541,9 +718,27 @@ pub(super) fn flush(link: &Arc<WindowLink>) {
         counts[0].1 += u64::from(pending.focus.is_some());
         counts[1].1 += pending.selection.len() as u64;
         counts[2].1 += pending.structure.len() as u64;
-        counts[3].1 += pending.property.len() as u64;
+        counts[3].1 += (pending.property.len()
+            + pending.state.len()
+            + pending.values.len()
+            + pending.ranges.len()) as u64;
         return;
     }
+    let ranges = MONITOR.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .map(|s| s.progress.drain(Instant::now()))
+            .unwrap_or_default()
+    });
+    let ranges: Vec<_> = ranges
+        .into_iter()
+        .chain(
+            pending
+                .ranges
+                .iter()
+                .map(|(node, (old, new))| (*node, *old, *new)),
+        )
+        .collect();
     link.raising.store(true, Ordering::Release);
     if let Some((node, started)) = pending.focus {
         let raised = raise(link, 0, node, |provider| {
@@ -604,6 +799,54 @@ pub(super) fn flush(link: &Arc<WindowLink>) {
             }
         });
     }
+    for (node, (old, new)) in pending.values {
+        let old = windows::core::VARIANT::from(old.as_str());
+        let new = windows::core::VARIANT::from(new.as_str());
+        raise(link, 3, node, |provider| {
+            // SAFETY: owned variants and live provider, no holder/TLS borrow spans the raise.
+            unsafe {
+                UiaRaiseAutomationPropertyChangedEvent(
+                    provider,
+                    UIA_ValueValuePropertyId,
+                    &old,
+                    &new,
+                )
+            }
+        });
+    }
+    for ((node, property), (old, new)) in pending.state {
+        let old = windows::core::VARIANT::from(old);
+        let new = windows::core::VARIANT::from(new);
+        raise(link, 3, node, |provider| {
+            // SAFETY: owned variants and live provider; no APP/TLS/cache borrow.
+            unsafe {
+                UiaRaiseAutomationPropertyChangedEvent(
+                    provider,
+                    UIA_PROPERTY_ID(property),
+                    &old,
+                    &new,
+                )
+            }
+        });
+    }
+    for (node, old, new) in ranges {
+        let old = windows::core::VARIANT::from(old);
+        let new = windows::core::VARIANT::from(new);
+        raise(link, 3, node, |provider| {
+            // SAFETY: live provider, owned variants, and no APP/TLS borrow.
+            unsafe {
+                UiaRaiseAutomationPropertyChangedEvent(
+                    provider,
+                    UIA_RangeValueValuePropertyId,
+                    &old,
+                    &new,
+                )
+            }
+        });
+    }
+    if let Some(text) = pending.notification {
+        notification::raise(link, &text);
+    }
     link.raising.store(false, Ordering::Release);
 }
 fn raise(
@@ -622,6 +865,7 @@ fn raise(
     result.is_ok()
 }
 pub(super) fn forget() {
+    chrome::forget();
     MONITOR.with(|slot| {
         slot.borrow_mut().take();
     });

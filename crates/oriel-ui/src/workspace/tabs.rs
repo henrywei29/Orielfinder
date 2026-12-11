@@ -290,7 +290,7 @@ pub type DipRect = [f32; 4];
 pub fn contains(r: DipRect, x: f32, y: f32) -> bool {
     x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
 }
-fn clip(r: DipRect, viewport: DipRect) -> DipRect {
+pub(crate) fn clip(r: DipRect, viewport: DipRect) -> DipRect {
     let left = r[0].max(viewport[0]);
     let top = r[1].max(viewport[1]);
     [

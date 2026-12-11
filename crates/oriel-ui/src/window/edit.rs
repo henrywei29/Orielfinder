@@ -23,6 +23,7 @@ pub(super) struct EditHost {
     font_dip: f32,
     family: String,
     line_height: i32,
+    accessible_name: String,
 }
 /// Subclass procedure of a hosted EDIT.
 pub(super) type SubclassProc =
@@ -133,6 +134,7 @@ impl EditHost {
             font_dip,
             family: "Segoe UI".into(),
             line_height: 0,
+            accessible_name: String::new(),
         };
         if let Err(error) = edit.set_font(dpi) {
             // SAFETY: unwind only the child this constructor owns, before font drop.
@@ -142,6 +144,15 @@ impl EditHost {
             return Err(error);
         }
         Ok(edit)
+    }
+    /// Called outside the owner state borrow, only by lazily opened surfaces.
+    pub fn set_accessible_name(&mut self, name: &str) -> Result<()> {
+        if self.accessible_name != name {
+            super::uia::annotation::set(self.hwnd, name)?;
+            self.accessible_name.clear();
+            self.accessible_name.push_str(name);
+        }
+        Ok(())
     }
     pub fn update(&mut self, rect: Rect, dpi: u32) -> Result<()> {
         if dpi != self.dpi {

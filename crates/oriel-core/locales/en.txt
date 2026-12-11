@@ -192,7 +192,7 @@ Shortcut_NewWindow	New window
 Shortcut_PrevTab	Previous tab
 Shortcut_SaveWorkspace	Save workspace
 Shortcut_Search	Search
-Shortcut_SwitchPane	Switch pane
+Shortcut_SwitchPane	Next keyboard region
 Shortcut_ToggleExtensions	Toggle file extensions
 Shortcuts_CommandPalette	Command Palette
 Shortcuts_IconPack	Icon Pack
@@ -709,7 +709,7 @@ Text_OpenCommandPalette	Open command palette
 Text_OpenViewMenu	Open View menu
 Text_OpenSortMenu	Open Sort menu
 Text_OpenNewMenu	Open New menu
-Text_SwitchPaneBackwards	Switch pane backwards
+Text_SwitchPaneBackwards	Previous keyboard region
 Text_Checkboxes	Checkboxes
 Text_ConfirmDeletion	Confirm deletion
 Text_PreviewFolderInfo	Preview folder info
@@ -1119,6 +1119,27 @@ Nav_PopupEmpty	No folders
 Nav_TerminalNeedsFolder	Open a file-system folder to launch a terminal.
 Nav_NotCached	This folder is not cached for offline navigation.
 Uia_Hidden	Hidden
+Uia_CommandBar	Command bar
+Uia_Address	Address
+Uia_BreadcrumbOverflow	More parent folders
+Uia_StatusBar	Status bar
+Uia_NavigationPane	Navigation pane
+Uia_Preview	Preview
+Uia_Palette	Command palette
+Uia_GitBar	Git status
+Uia_Page	Page {0} of {1}
+Uia_ImageDimensions	{0} × {1} pixels
+Uia_PreviousPage	Previous page
+Uia_NextPage	Next page
+Uia_ZoomOut	Zoom out
+Uia_ZoomIn	Zoom in
+Uia_FitPage	Fit page
+Uia_ActualSize	Actual size
+Uia_PageThumbnails	Page thumbnails
+Uia_Play	Play
+Uia_PlaybackPosition	Playback position
+Uia_Increase	Increase {0}
+Uia_Decrease	Decrease {0}
 Uia_Cut	Cut
 Uia_GitClean	Clean
 Uia_GitIgnored	Ignored
@@ -1126,3 +1147,6 @@ Uia_GitRenamed	Renamed
 Uia_GitAdded	Added
 Uia_GitConflicted	Conflicted
 Settings_AnimationsDesc	Miller column slide-in and scrolling, toasts, Shelf, Home card shadows, button hover fades, settings and onboarding transitions. Off — or Windows animation effects off — makes them instant.
+Uia_PreviousItem	Previous item
+Uia_NextItem	Next item
+Uia_EmptyCell	Empty

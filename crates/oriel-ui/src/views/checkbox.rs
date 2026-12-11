@@ -30,6 +30,9 @@ pub fn paint(
     v: crate::controls::Visual,
     enabled: bool,
 ) -> crate::controls::ButtonPaint {
+    if p.is_high_contrast && !enabled {
+        return crate::controls::button_paint(p, crate::controls::ButtonStyle::Normal, false, v);
+    }
     let t = p.controls();
     let checked = state != Header::None;
     let fill = if checked {

@@ -111,6 +111,7 @@ impl State {
     }
 
     fn ensure_selected_visible(&mut self) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Palette);
         let h = self.visible_list_height();
         if self.results.is_empty() || h <= 0.0 {
             self.scroll = 0.0;
@@ -224,7 +225,10 @@ impl State {
             let Some(layout) = self.paint.rows.get(&row_idx) else {
                 continue;
             };
-            let alpha = if item.is_enabled { 1.0 } else { 0.4 };
+            let alpha = theme::palette().disabled_opacity(item.is_enabled, 0.4);
+            let row_ink = theme::palette()
+                .disabled_ink(theme::PaintColor::opaque(row_ink), item.is_enabled)
+                .rgb;
             frame.text_layout(
                 &layout.glyph,
                 [card_l + 12.0, y, card_l + 28.0, y + ROW_HEIGHT],
@@ -254,7 +258,9 @@ impl State {
                         badge_rect[2] - 6.0,
                         badge_rect[3],
                     ],
-                    crate::theme::palette().text_secondary.rgb,
+                    theme::palette()
+                        .disabled_ink(theme::palette().text_secondary, item.is_enabled)
+                        .rgb,
                     alpha,
                 );
                 right_cursor = badge_rect[0] - 10.0;
@@ -268,7 +274,11 @@ impl State {
                 } else {
                     theme::palette().text_tertiary.rgb
                 },
-                alpha * 0.7,
+                if theme::palette().is_high_contrast {
+                    alpha
+                } else {
+                    alpha * 0.7
+                },
             );
             let title_right = (cat_left - 10.0).max(card_l + 48.0);
             frame.text_layout(
@@ -327,6 +337,82 @@ fn contains([l, t, r, b]: [f32; 4], x: f32, y: f32) -> bool {
 }
 
 impl App {
+    pub(super) fn select_palette_element(&mut self, index: usize) {
+        if index > 0 && index <= self.palette.results.len() {
+            self.palette.selected = index - 1;
+            self.palette.ensure_selected_visible();
+            uia::chrome::invalidate_surface(uia::chrome::Surface::Palette);
+            changed(self, true);
+        }
+    }
+    pub(super) fn palette_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        if !self.palette.open {
+            return Vec::new();
+        }
+        let name = self
+            .win
+            .active()
+            .model
+            .strings
+            .t(oriel_core::catalogue::Key::Uia_Palette);
+        let mut out = vec![ElementInfo::new(
+            Surface::Palette,
+            0,
+            0,
+            UIA_WindowControlTypeId,
+            name,
+            self.palette.card_rect,
+        )];
+        let mut list = ElementInfo::new(
+            Surface::Palette,
+            0,
+            1,
+            UIA_ListControlTypeId,
+            name,
+            self.palette.list_rect,
+        )
+        .parent(Surface::Palette, 0, 0);
+        list.selection = true;
+        list.selection_required = !self.palette.results.is_empty();
+        out.push(list);
+        for (i, hit) in self.palette.results.iter().enumerate() {
+            let Some(item) = self.palette.catalog.get(hit.index) else {
+                continue;
+            };
+            let [l, t, r, b] = self.palette.list_rect;
+            let top = t + i as f32 * ROW_HEIGHT - self.palette.scroll;
+            if top + ROW_HEIGHT <= t || top >= b {
+                continue;
+            }
+            let mut e = ElementInfo::new(
+                Surface::Palette,
+                i as u32 + 1,
+                0,
+                UIA_ListItemControlTypeId,
+                item.title.clone(),
+                [l, top.max(t), r, (top + ROW_HEIGHT).min(b)],
+            )
+            .parent(Surface::Palette, 0, 1);
+            e.help = item.category.clone();
+            e.set_generation(uia::chrome::path_identity(std::path::Path::new(
+                if item.command_id.is_empty() {
+                    &item.title
+                } else {
+                    &item.command_id
+                },
+            )));
+            e.accel = item.shortcut.clone();
+            e.enabled = item.is_enabled;
+            e.selected = Some(i == self.palette.selected);
+            e.focusable = true;
+            e.focused = i == self.palette.selected;
+            e.invoke = true;
+            out.push(e);
+        }
+        out
+    }
     pub(super) fn relocalize_palette(&mut self) {
         if !self.palette.open {
             return;
@@ -435,6 +521,8 @@ impl App {
     }
 
     fn open_palette(&mut self) {
+        uia::chrome::clear_focus();
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Palette);
         if self.palette.open
             || !self.first_frame
             || self.tool.is_some()
@@ -489,6 +577,7 @@ impl App {
     }
 
     fn update_palette_geometry(&mut self) {
+        uia::chrome::invalidate();
         let dpi = self.g.dpi().max(96.0);
         let scale = dpi / 96.0;
         let client = [
@@ -718,6 +807,7 @@ pub(super) fn close_and_focus_main() -> bool {
         a.palette.query_paint = None;
         a.palette.paint.clear();
         a.palette.catalog.clear();
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Palette);
         a.palette.results.clear();
         a.palette.query.clear();
         changed(a, true);
@@ -765,6 +855,7 @@ pub(super) fn handle_key_code(code: usize) -> bool {
                     (a.palette.selected + 1).min(len - 1)
                 };
                 if next != a.palette.selected {
+                    uia::chrome::invalidate();
                     a.palette.selected = next;
                     a.palette.ensure_selected_visible();
                     changed(a, true);
@@ -885,6 +976,9 @@ fn execute_row(row_idx: usize) {
         }
     }
 }
+pub(super) fn execute_accessible_row(row_idx: usize) {
+    execute_row(row_idx.saturating_sub(1));
+}
 
 pub(super) fn sync() -> LRESULT {
     let state = with_app(|a| {
@@ -921,6 +1015,12 @@ pub(super) fn sync() -> LRESULT {
             need_layout,
             hide_others,
             a.diag.clone(),
+            a.win
+                .active()
+                .model
+                .strings
+                .t(oriel_core::catalogue::Key::Uia_Palette)
+                .to_owned(),
         ))
     })
     .flatten();
@@ -936,6 +1036,7 @@ pub(super) fn sync() -> LRESULT {
         need_layout,
         hide_others,
         diag,
+        name,
     )) = state
     else {
         return LRESULT(0);
@@ -974,6 +1075,9 @@ pub(super) fn sync() -> LRESULT {
         false
     };
     if let Some(host) = edit.as_mut() {
+        if let Err(err) = host.set_accessible_name(&name) {
+            error(&diag, &format!("palette EDIT annotation: {err}"));
+        }
         if need_layout && !created {
             if let Err(err) = host.update_sized(rect, dpi, FONT_DIP) {
                 error(&diag, &format!("palette EDIT layout: {err}"));
@@ -1184,6 +1288,9 @@ unsafe extern "system" fn subclass(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
+    if msg == WM_DESTROY {
+        super::uia::annotation::clear(hwnd);
+    }
     match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN if handle_key(hwnd, msg, wp, lp) => return LRESULT(0),
         WM_KEYDOWN if !edit::composing(hwnd) => {

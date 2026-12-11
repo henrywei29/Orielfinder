@@ -34,6 +34,9 @@ fn post_sync(hwnd: HWND) {
     let _ = platform::post(hwnd, WM_FILTER_SYNC);
 }
 impl FilterBar {
+    pub(crate) fn accessibility_count(&self) -> Option<&str> {
+        self.count.as_ref().map(|(text, _)| text.as_str())
+    }
     /// The EDIT's rect (physical px): the bar minus padding and the count area.
     pub(crate) fn edit_rect(&self, scale: f32) -> Option<[i32; 4]> {
         let r = self.rect?;
@@ -178,6 +181,7 @@ impl Pane<'_> {
             TextStyle::Secondary,
             true,
         ) {
+            crate::window::uia::search_changed();
             self.s.filter_bar.count = Some((text, layout));
         }
     }

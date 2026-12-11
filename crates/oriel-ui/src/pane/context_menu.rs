@@ -698,6 +698,63 @@ pub fn commands(nodes: &[Node]) -> Vec<Cmd> {
 
 /// Native menu text: `&` escaped, the access key underlined (`打开(&O)` in Chinese,
 /// `&Open` / `Format (&X)` in English) and the shortcut after a tab.
+/// Allocate access keys per menu, preserving explicit keys before filling gaps.
+/// The native builder also uses this for menus with dynamic/localized labels.
+pub(crate) fn access_keys<'a>(
+    labels: impl IntoIterator<Item = (&'a str, Option<char>)>,
+) -> Vec<Option<char>> {
+    let labels: Vec<_> = labels.into_iter().collect();
+    let reserved: std::collections::BTreeSet<_> = labels
+        .iter()
+        .filter_map(|(_, key)| key.map(|c| c.to_ascii_uppercase()))
+        .collect();
+    let mut used = std::collections::BTreeSet::new();
+    labels
+        .into_iter()
+        .map(|(label, preferred)| {
+            if label.is_empty() {
+                return None;
+            }
+            let key = preferred
+                .map(|c| c.to_ascii_uppercase())
+                .filter(|c| !used.contains(c))
+                .or_else(|| {
+                    label
+                        .chars()
+                        .filter(char::is_ascii_alphanumeric)
+                        .map(|c| c.to_ascii_uppercase())
+                        .chain('A'..='Z')
+                        .chain('0'..='9')
+                        .find(|c| !used.contains(c) && !reserved.contains(c))
+                })
+                .unwrap_or('A');
+            used.insert(key);
+            Some(key)
+        })
+        .collect()
+}
+pub(crate) fn menu_keys(nodes: &[Node]) -> Vec<Option<char>> {
+    let labels: Vec<_> = nodes
+        .iter()
+        .map(|node| match node {
+            Node::Item {
+                cmd, label, key, ..
+            } => (
+                if matches!(cmd, Cmd::NewFile(_)) {
+                    label.clone()
+                } else {
+                    crate::strings::EN.cmd(cmd)
+                },
+                *key,
+            ),
+            Node::Sub { kind, key, .. } => (crate::strings::EN.sub(*kind), *key),
+            Node::Loading(label) => (label.clone(), None),
+            Node::Separator => (String::new(), None),
+        })
+        .collect();
+    access_keys(labels.iter().map(|(label, key)| (label.as_str(), *key)))
+}
+
 pub fn menu_text(
     label: &str,
     key: Option<char>,

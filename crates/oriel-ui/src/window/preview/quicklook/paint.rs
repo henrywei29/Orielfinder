@@ -50,7 +50,7 @@ pub(super) struct Chrome {
 }
 
 impl Window {
-    fn size(&self) -> [f32; 2] {
+    pub(super) fn size(&self) -> [f32; 2] {
         let (width, height) = client_size(self.hwnd);
         let dip = 96.0 / self.gfx.dpi();
         [width as f32 * dip, height as f32 * dip]
@@ -92,7 +92,7 @@ impl Window {
             .to_string_lossy()
     }
 
-    fn button_rect(&self, button: Button) -> [f32; 4] {
+    pub(super) fn button_rect(&self, button: Button) -> [f32; 4] {
         let [width, height] = self.size();
         let content = self.content();
         let top = (content[1] + content[3] - 60.0) * 0.5;
@@ -149,7 +149,7 @@ impl Window {
         }
     }
 
-    fn buttons(&self) -> Vec<Button> {
+    pub(super) fn buttons(&self) -> Vec<Button> {
         // The toast floats over everything else: its button is hit-tested first.
         let mut buttons = Vec::with_capacity(12);
         if self.toast_reveal.is_some() {
@@ -163,7 +163,7 @@ impl Window {
         buttons
     }
 
-    fn enabled(&self, button: Button) -> bool {
+    pub(super) fn enabled(&self, button: Button) -> bool {
         match button {
             Button::Close => true,
             Button::Previous => self.selection.siblings.previous().is_some(),
@@ -415,6 +415,17 @@ impl Window {
             self.chrome = Some(self.prepare_chrome());
         }
         self.state.rect = Some(rect);
+        // The first Reader prepare establishes page/control bounds after the
+        // worker-ready message. That message may already have cached an empty
+        // UIA Document, so publish the layout transition after preparation.
+        let uia_pdf_bounds = if crate::window::uia::window_active(self.hwnd) {
+            self.state
+                .pdf
+                .as_ref()
+                .map(|reader| (reader.body(), reader.control_rect(pdf::Control::Page)))
+        } else {
+            None
+        };
         if let Some(reader) = &mut self.state.pdf {
             reader.prepare(
                 (rect, Some([l, b, r, h - INFO_BAR])),
@@ -423,6 +434,11 @@ impl Window {
                 &self.text,
                 self.strings,
             );
+            if uia_pdf_bounds.is_some_and(|before| {
+                before != (reader.body(), reader.control_rect(pdf::Control::Page))
+            }) {
+                crate::window::uia::auxiliary::changed(self.hwnd);
+            }
         }
         if let Some(view) = &mut self.state.image_view {
             view.set_viewport(rect);
@@ -729,11 +745,24 @@ impl Visuals<'_> {
                     0.16
                 };
                 frame.rounded_fill_alpha(button, 4.0, p.background, alpha);
+                let foreground = if crate::theme::palette().is_high_contrast {
+                    let style = crate::controls::button_paint(
+                        crate::theme::palette(),
+                        crate::controls::ButtonStyle::Normal,
+                        true,
+                        crate::controls::Visual::default(),
+                    );
+                    frame.rounded_fill(button, 4., style.fill);
+                    frame.rounded_outline(button, 4., 1., style.border);
+                    style.foreground.rgb
+                } else {
+                    p.background
+                };
                 let top = (button[1] + button[3] - label.height()) * 0.5;
                 frame.text_layout(
                     label,
                     [button[0] + 10.0, top, button[2], button[3]],
-                    p.background,
+                    foreground,
                     1.0,
                 );
             }
@@ -920,13 +949,39 @@ impl Visuals<'_> {
                 }
                 let glyph = self.chrome.glyphs.iter().find(|(a, _)| *a == act);
                 if let Some((_, Some(glyph))) = glyph {
-                    let ink = if enabled { p.ink } else { p.border };
+                    let ink = crate::theme::palette()
+                        .disabled_ink(
+                            crate::theme::PaintColor::opaque(if enabled {
+                                p.ink
+                            } else {
+                                p.border
+                            }),
+                            enabled,
+                        )
+                        .rgb;
                     frame.text_layout(glyph, rect, ink, 1.0);
                 }
             }
             Button::Previous | Button::Next => {
                 let back = button == Button::Previous;
                 let d = if back { -1.0 } else { 1.0 };
+                if crate::theme::palette().is_high_contrast {
+                    let p = crate::controls::button_paint(
+                        crate::theme::palette(),
+                        crate::controls::ButtonStyle::Normal,
+                        enabled,
+                        crate::controls::Visual {
+                            hover,
+                            pressed,
+                            focused: false,
+                        },
+                    );
+                    frame.rounded_fill(rect, 6., p.fill);
+                    frame.rounded_outline(rect, 6., 1., p.border);
+                    frame.line([x - 4. * d, y - 7.], [x + 4. * d, y], p.foreground);
+                    frame.line([x + 4. * d, y], [x - 4. * d, y + 7.], p.foreground);
+                    return;
+                }
                 frame.rounded_fill(
                     rect,
                     6.0,

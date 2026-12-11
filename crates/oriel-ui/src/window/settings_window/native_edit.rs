@@ -57,6 +57,7 @@ pub(super) fn sync() {
                     r[1] >= CAPTION_HEIGHT.get() + 76. && r[3] <= s.height,
                     control_id(s.navigation.page, i, &c.id),
                     text.placeholder.clone(),
+                    c.data().name,
                 ))
             })
             .collect::<Vec<_>>();
@@ -91,7 +92,7 @@ pub(super) fn sync() {
             (r[3] * scale).round() as i32,
         )
     };
-    for (index, outer, text, enabled, visible, native_id, placeholder) in &specs {
+    for (index, outer, text, enabled, visible, native_id, placeholder, name) in &specs {
         if *index >= 50 {
             continue;
         }
@@ -126,6 +127,9 @@ pub(super) fn sync() {
             .find(|e| e.index == *index && e.page == page)
         {
             let hwnd = editor.host.hwnd;
+            if let Err(e) = editor.host.set_accessible_name(name) {
+                with(|s| error(&s.diag, &format!("settings EDIT annotation: {e}")));
+            }
             let _ = editor
                 .host
                 .update_family_sized(initial, dpi, 14. + level, &family);
@@ -338,6 +342,9 @@ unsafe extern "system" fn subclass(
     id: usize,
     data: usize,
 ) -> LRESULT {
+    if msg == WM_DESTROY {
+        uia::annotation::clear(hwnd);
+    }
     if msg == WM_KEYDOWN && matches!(wp.0, 13 | 27) && edit::composing(hwnd) {
         // SAFETY: composition Enter/Esc belong to the native EDIT/IME, with the
         // original callback arguments and no settings-state borrow held.

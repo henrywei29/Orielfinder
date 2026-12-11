@@ -115,6 +115,117 @@ fn contains(r: [f32; 4], point: [f32; 2]) -> bool {
     point[0] >= r[0] && point[0] < r[2] && point[1] >= r[1] && point[1] < r[3]
 }
 impl View {
+    pub(super) fn uia_elements(
+        &self,
+        epoch: u32,
+        active: bool,
+        focus: Option<usize>,
+    ) -> Vec<uia::chrome::ElementInfo> {
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        let mut out = Vec::new();
+        let pane = crate::workspace::PaneId(epoch);
+        let generation = 0;
+        if let Some(prompt) = self.editor.prompt {
+            let key = match prompt {
+                Prompt::ResetAll => TextKey::Settings_KeysResetPrompt,
+                Prompt::Discard => TextKey::Settings_KeysDiscardPrompt,
+                Prompt::Leave(_) => TextKey::Settings_KeysLeavePrompt,
+            };
+            let mut e = ElementInfo::new(
+                Surface::Settings,
+                65534,
+                0,
+                UIA_WindowControlTypeId,
+                language::strings().t(key),
+                self.translated(self.prompt_rect, true),
+            )
+            .parent(Surface::Settings, 3, 0)
+            .scoped(pane, generation);
+            e.modal = true;
+            out.push(e);
+        } else {
+            out.push(
+                ElementInfo::new(
+                    Surface::Settings,
+                    65533,
+                    0,
+                    UIA_ListControlTypeId,
+                    language::strings().t(Page::Shortcuts.title()),
+                    self.frame,
+                )
+                .parent(Surface::Settings, 3, 0)
+                .scoped(pane, generation),
+            );
+            for (i, row) in self.rows.iter().enumerate() {
+                if !self.categories[row.category].collapse.visible() {
+                    continue;
+                }
+                let mut r = self.translated(row.rect, false);
+                if r[3] <= self.frame[1] || r[1] >= self.frame[3] {
+                    r = [0.; 4];
+                }
+                let recording = self.editor.recording() && self.editor.target == Some(row.entry.id);
+                let mut e = ElementInfo::new(
+                    Surface::Settings,
+                    65535,
+                    i as u32 + 1,
+                    UIA_ListItemControlTypeId,
+                    row.data.name.clone(),
+                    r,
+                )
+                .parent(Surface::Settings, 65533, 0)
+                .scoped(pane, generation);
+                e.value = Some(row.data.value.clone());
+                e.accel = row.keys.join("; ");
+                out.push(e);
+                if recording {
+                    let mut editor = ElementInfo::new(
+                        Surface::Settings,
+                        65532,
+                        i as u32 + 1,
+                        UIA_DocumentControlTypeId,
+                        row.data.name.clone(),
+                        r,
+                    )
+                    .parent(Surface::Settings, 65535, i as u32 + 1)
+                    .scoped(pane, generation);
+                    editor.value = Some(row.data.value.clone());
+                    editor.focused = active;
+                    out.push(editor);
+                }
+            }
+        }
+        for (i, button) in self.buttons.iter().enumerate().filter(|(_, b)| b.visible) {
+            let r = self.translated(button.rect, self.editor.prompt.is_some());
+            if r[3] <= self.frame[1] || r[1] >= self.frame[3] {
+                continue;
+            }
+            let mut e = ElementInfo::new(
+                Surface::Settings,
+                65536 + i as u32,
+                0,
+                UIA_ButtonControlTypeId,
+                button.control.data().name,
+                r,
+            )
+            .parent(Surface::Settings, 3, 0)
+            .scoped(pane, generation);
+            e.enabled = button.control.enabled;
+            e.focusable = true;
+            e.invoke = true;
+            e.focused = active && !self.editor.recording() && focus == Some(i);
+            e.help = button.control.tooltip_text().into();
+            if self.editor.prompt.is_some() {
+                e = e.parent(Surface::Settings, 65534, 0);
+            }
+            if let Action::Category(c) = button.action {
+                e.expanded = Some(self.categories[c].collapse.visible());
+            }
+            out.push(e);
+        }
+        out
+    }
     pub fn new() -> Self {
         let categories: Vec<_> = categories()
             .into_iter()

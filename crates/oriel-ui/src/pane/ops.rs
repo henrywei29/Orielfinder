@@ -104,6 +104,18 @@ pub(crate) struct Ops {
     pub client: [f32; 4],
 }
 impl Ops {
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn show_progress_demo(&mut self, strings: &crate::strings::Strings) -> bool {
+        if self
+            .manager
+            .as_ref()
+            .is_some_and(|m| m.snapshots().iter().any(|s| s.visible))
+        {
+            return false;
+        }
+        self.panel.show_demo(strings);
+        true
+    }
     pub fn new(window: Arc<AtomicIsize>, settings: &oriel_core::settings::Settings) -> Self {
         Self {
             manager: None,
@@ -671,6 +683,7 @@ impl Pane<'_> {
         );
     }
     fn dialog_outcome(&mut self, ctx: &mut PaneContext<'_>, outcome: dialog::Outcome) {
+        crate::window::uia::dialogs_changed();
         self.w.ops.dialog = None;
         if let Some(manager) = &self.w.ops.manager {
             match outcome {
@@ -945,6 +958,20 @@ impl Pane<'_> {
     }
     /// Panel rows from the manager's snapshots (visible jobs only).
     fn sync_panel(&mut self) {
+        #[cfg(not(feature = "release"))]
+        if self.w.ops.panel.demo {
+            if self
+                .w
+                .ops
+                .manager
+                .as_ref()
+                .is_none_or(|m| m.snapshots().iter().all(|s| !s.visible))
+            {
+                return;
+            }
+            self.w.ops.panel.demo = false;
+        }
+        crate::window::uia::progress_changed();
         let Some(manager) = &self.w.ops.manager else {
             self.w.ops.panel.rows.clear();
             return;
@@ -1144,27 +1171,36 @@ impl Pane<'_> {
             return false;
         };
         if self.w.ops.panel.hit(x, y) == Some(pressed) {
-            if let Some(m) = &self.w.ops.manager {
-                match pressed {
-                    progress::Hit::CancelAll => m.cancel_all(),
-                    progress::Hit::Cancel(job) => m.cancel(job),
-                    progress::Hit::Pause(job) => {
-                        if m.snapshots()
-                            .iter()
-                            .any(|s| s.id == job && s.status == Status::Paused)
-                        {
-                            m.resume(job)
-                        } else {
-                            m.pause(job)
-                        }
-                    }
-                    progress::Hit::Card => {}
-                }
-            }
-            self.sync_panel();
+            self.progress_action(ctx, pressed);
         }
         ctx.changed(true);
         true
+    }
+    pub(crate) fn progress_action(&mut self, ctx: &mut PaneContext<'_>, hit: progress::Hit) {
+        #[cfg(not(feature = "release"))]
+        if self.w.ops.panel.demo_action(hit) {
+            ctx.changed(true);
+            return;
+        }
+        if let Some(m) = &self.w.ops.manager {
+            match hit {
+                progress::Hit::CancelAll => m.cancel_all(),
+                progress::Hit::Cancel(job) => m.cancel(job),
+                progress::Hit::Pause(job) => {
+                    if m.snapshots()
+                        .iter()
+                        .any(|s| s.id == job && s.status == Status::Paused)
+                    {
+                        m.resume(job)
+                    } else {
+                        m.pause(job)
+                    }
+                }
+                progress::Hit::Card => {}
+            }
+        }
+        self.sync_panel();
+        ctx.changed(true);
     }
     /// Hover over the panel / dialog; true when the pointer is over an overlay.
     pub(crate) fn overlay_move(&mut self, ctx: &mut PaneContext<'_>, point: POINT) -> bool {
@@ -1252,6 +1288,16 @@ impl Pane<'_> {
     }
     pub(crate) fn overlay_modal(&self) -> bool {
         self.w.ops.dialog.is_some() || self.w.ops.batch.is_some()
+    }
+    pub(crate) fn accessible_conflict_action(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        control: dialog::Control,
+    ) {
+        if let Some(outcome) = self.w.ops.dialog.as_mut().and_then(|d| d.activate(control)) {
+            self.dialog_outcome(ctx, outcome);
+        }
+        ctx.changed(true);
     }
 }
 
@@ -1403,6 +1449,7 @@ impl Pane<'_> {
                 | "cloud"
                 | "side"
                 | "shelf"
+                | "progress"
                 | "tags"
                 | "fav"
                 | "index"
@@ -1647,6 +1694,8 @@ fn window_test_step(step: &str) -> bool {
         || step.starts_with("sys:")
         || step.starts_with("anim:")
         || step.starts_with("uia:")
+        || step.starts_with("focus:region:")
+        || step.starts_with("toast:test:")
         || step.starts_with("accent:")
         || step.starts_with("theme:accent:")
         || step.starts_with("font:")
@@ -1665,6 +1714,7 @@ mod tests {
     fn uia_hook_routes_to_window_test_dispatch() {
         assert!(super::window_test_step("anim:state"));
         assert!(super::window_test_step("uia:state"));
+        assert!(super::window_test_step("focus:region:next"));
         assert!(!super::window_test_step("select:sample.txt"));
     }
     use super::*;

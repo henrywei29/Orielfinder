@@ -53,7 +53,7 @@ const PIN_BADGE: &str = "\u{e840}";
 pub(super) struct Panel {
     cache: HashMap<Face, HashMap<String, TextLayout>>,
     pub(super) icon_size: Option<oriel_shell::IconSize>,
-    writable: bool,
+    pub(super) writable: bool,
     auto_collapse: bool,
     strings: Option<&'static Strings>,
 }
@@ -349,6 +349,30 @@ impl ShelfState {
                 theme::palette().text_primary.rgb,
             ),
         ] {
+            if theme::palette().is_high_contrast {
+                let style = crate::controls::button_paint(
+                    theme::palette(),
+                    if matches!(label, Label::Move) {
+                        crate::controls::ButtonStyle::Accent
+                    } else {
+                        crate::controls::ButtonStyle::Normal
+                    },
+                    self.paint.writable,
+                    crate::controls::Visual::default(),
+                );
+                let rect = [l + 8., y, l + 262., y + 32.];
+                f.rounded_fill(rect, 4., style.fill);
+                f.rounded_outline(rect, 4., 1., style.border);
+                line(
+                    Face::Footer,
+                    s.shelf(label),
+                    l + 8.,
+                    y,
+                    style.foreground.rgb,
+                    1.,
+                );
+                continue;
+            }
             let alpha = if self.paint.writable { a } else { a * 0.42 };
             f.rounded_fill_alpha([l + 8., y, l + 262., y + 32.], 4., bg, alpha);
             line(Face::Footer, s.shelf(label), l + 8., y, fg, alpha);
@@ -454,12 +478,16 @@ impl App {
         let scale = self.g.dpi() / 96.;
         self.prepare_shelf_icons(scale);
         let right = self.geometry.width as f32 / scale;
-        self.shelf.rect = [
+        let rect = [
             right - self.shelf.width,
             self.bar_layout().viewport[3],
             right,
             self.geometry.height as f32 / scale,
         ];
+        if self.shelf.rect != rect {
+            uia::chrome::invalidate_surface(uia::chrome::Surface::Shelf);
+        }
+        self.shelf.rect = rect;
         self.shelf.scroll = self.shelf.scroll.clamp(0., self.shelf.max_scroll());
         let writable = self.shelf_destination().is_some() && !self.shelf.items.is_empty();
         let auto_collapse = self.settings.shelf_auto_collapse();

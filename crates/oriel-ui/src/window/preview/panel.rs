@@ -49,7 +49,47 @@ pub(super) struct Layouts {
     office: Option<office::Card>,
 }
 
+pub(super) struct AccessibleMetadata {
+    pub index: usize,
+    pub name: String,
+    pub value: String,
+    pub rect: [f32; 4],
+}
+
 impl State {
+    pub(super) fn accessibility_metadata(&self, strings: &Strings) -> Vec<AccessibleMetadata> {
+        let Some([l, t, r, b]) = self.rect else {
+            return Vec::new();
+        };
+        let Some(layouts) = &self.layouts else {
+            return Vec::new();
+        };
+        let mut y = t - self.scroll + self.rows_top();
+        let labels = strings.preview_rows();
+        let mut out = Vec::new();
+        for (index, row) in layouts.rows.iter().enumerate() {
+            if row.is_none() {
+                continue;
+            }
+            if y + ROW > t && y < b {
+                out.push(AccessibleMetadata {
+                    index,
+                    name: labels[index].into(),
+                    value: self.value(index).unwrap_or_default().into(),
+                    rect: [l + PAD, y.max(t), r - PAD, (y + ROW).min(b)],
+                });
+            }
+            y += ROW;
+        }
+        out
+    }
+    pub(super) fn accessibility_retry(&self) -> Option<[f32; 4]> {
+        self.layouts
+            .as_ref()?
+            .office
+            .as_ref()?
+            .retry_rect(self.office_area()?)
+    }
     pub(super) fn scale(&self) -> f32 {
         self.rect
             .map_or(1.0, |[left, _, right, _]| scale(right - left))
@@ -120,6 +160,9 @@ impl State {
         self.rows_top() + self.row_height() + PAD
     }
 
+    pub(super) fn accessibility_hash_button(&self) -> Option<[f32; 4]> {
+        self.hash_button()
+    }
     fn hash_button(&self) -> Option<[f32; 4]> {
         if !matches!(self.result.as_ref()?.hash, HashState::Done(_)) {
             return None;
@@ -782,6 +825,19 @@ impl State {
                     if let Some((copy, check)) = &layout.hash_icons {
                         if let Some(button) = self.hash_button() {
                             frame.rounded_fill(button, 4.0, theme::palette().bg_layer3.rgb);
+                            let ink = if theme::palette().is_high_contrast {
+                                let p = crate::controls::button_paint(
+                                    theme::palette(),
+                                    crate::controls::ButtonStyle::Normal,
+                                    true,
+                                    crate::controls::Visual::default(),
+                                );
+                                frame.rounded_fill(button, 4., p.fill);
+                                frame.rounded_outline(button, 4., 1., p.border);
+                                p.foreground.rgb
+                            } else {
+                                theme::palette().text_primary.rgb
+                            };
                             frame.text_layout(
                                 if self.hash_copied_until.is_some() {
                                     check
@@ -789,7 +845,7 @@ impl State {
                                     copy
                                 },
                                 button,
-                                theme::palette().text_primary.rgb,
+                                ink,
                                 1.0,
                             );
                         }
@@ -959,6 +1015,9 @@ impl State {
 }
 
 impl App {
+    pub(in crate::window) fn focus_preview_region(&mut self, id: PaneId) {
+        self.focus_preview(id, None);
+    }
     pub(in crate::window) fn preview_header_hit(&self, point: POINT) -> Option<PaneId> {
         if self.strip_blocked() || popup::is_open() {
             return None;
@@ -1938,6 +1997,12 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             edit::focus(hwnd, false);
             if offer_copy {
                 let mut p = screen_point(lp);
+                let label = crate::pane::context_menu::menu_text(
+                    label,
+                    Some('C'),
+                    None,
+                    browse::strings().lang(),
+                );
                 let label: Vec<_> = label.encode_utf16().chain(Some(0)).collect();
                 // SAFETY: a menu owned exclusively by this call; popup can re-enter,
                 // so it must run after releasing App.

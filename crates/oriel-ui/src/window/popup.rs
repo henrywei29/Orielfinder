@@ -240,7 +240,7 @@ impl Builder<'_> {
             .and_then(|g| glyph_bitmap(g, self.px))
             .unwrap_or_default()
     }
-    fn append(&mut self, menu: HMENU, node: &Node) {
+    fn append(&mut self, menu: HMENU, node: &Node, access_key: Option<char>) {
         let mut info = MENUITEMINFOW {
             cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
             ..Default::default()
@@ -253,7 +253,7 @@ impl Builder<'_> {
                 info.fType = MFT_SEPARATOR;
             }
             Node::Loading(label) => {
-                text = wide(label);
+                text = wide(&cm::menu_text(label, access_key, None, self.lang));
                 info.fMask = MIIM_STRING | MIIM_STATE | MIIM_ID;
                 info.fState = MFS_DISABLED;
                 info.wID = 0;
@@ -262,7 +262,7 @@ impl Builder<'_> {
             Node::Item {
                 cmd,
                 label,
-                key,
+                key: _,
                 shortcut,
                 glyph,
                 icon,
@@ -276,7 +276,12 @@ impl Builder<'_> {
                     None => label.clone(),
                 });
                 let binding = shortcut.and_then(|id| super::hub::bindings().first_text(id));
-                text = wide(&cm::menu_text(label, *key, binding.as_deref(), self.lang));
+                text = wide(&cm::menu_text(
+                    label,
+                    access_key,
+                    binding.as_deref(),
+                    self.lang,
+                ));
                 let bitmap = match cmd {
                     Cmd::ColorTag(c) if *c != oriel_core::tags::FolderTagColor::None => {
                         tag_bitmap(*c, self.px).unwrap_or_default()
@@ -307,7 +312,7 @@ impl Builder<'_> {
             Node::Sub {
                 kind,
                 label,
-                key,
+                key: _,
                 glyph,
                 children,
             } => {
@@ -316,7 +321,7 @@ impl Builder<'_> {
                     self.new_menu = Some(sub);
                     self.new_loading = children.iter().any(|c| matches!(c, Node::Loading(_)));
                 }
-                text = wide(&cm::menu_text(label, *key, None, self.lang));
+                text = wide(&cm::menu_text(label, access_key, None, self.lang));
                 info.fMask = MIIM_STRING | MIIM_SUBMENU;
                 if children.is_empty() {
                     info.fMask |= MIIM_STATE;
@@ -341,8 +346,8 @@ impl Builder<'_> {
         // SAFETY: a plain popup menu; destroyed with its root after tracking.
         let menu = unsafe { CreatePopupMenu() }.unwrap_or_default();
         if !menu.is_invalid() {
-            for node in nodes {
-                self.append(menu, node);
+            for (node, key) in nodes.iter().zip(cm::menu_keys(nodes)) {
+                self.append(menu, node, key);
             }
         }
         menu
@@ -501,8 +506,15 @@ pub(super) fn update_new(hwnd: HWND, entries: &[cm::NewEntry], icons: &[(String,
     }
     // Ids continue after the existing commands.
     builder.commands = vec![Cmd::Refresh; base];
-    for node in &nodes {
-        builder.append(menu, node);
+    // Reserve F for the New Folder entry already present in this submenu.
+    let keys = cm::access_keys(
+        std::iter::once(("", Some('F'))).chain(nodes.iter().map(|node| match node {
+            Node::Item { label, key, .. } => (label.as_str(), *key),
+            _ => ("", None),
+        })),
+    );
+    for (node, key) in nodes.iter().zip(keys.into_iter().skip(1)) {
+        builder.append(menu, node, key);
     }
     ACTIVE.with(|a| {
         if let Some(a) = a.borrow_mut().as_mut() {

@@ -163,6 +163,96 @@ impl View {
     }
 }
 impl State {
+    pub(super) fn opensource_uia(&self, epoch: u32) -> Vec<uia::chrome::ElementInfo> {
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        let v = &self.opensource;
+        let pane = crate::workspace::PaneId(epoch);
+        let mut list = ElementInfo::new(
+            Surface::Settings,
+            131072,
+            0,
+            UIA_ListControlTypeId,
+            language::strings().t(Page::OpenSource.title()),
+            v.list_rect(),
+        )
+        .parent(Surface::Settings, 3, 0)
+        .scoped(pane, 0);
+        list.selection = true;
+        list.selection_required = true;
+        let mut out = vec![list];
+        for i in visible_range(
+            v.rows.len(),
+            v.offset,
+            v.frame[3] - v.frame[1],
+            v.row_height,
+        ) {
+            let row = &v.rows[i];
+            let y = v.frame[1] + i as f32 * v.row_height - v.offset;
+            let mut e = ElementInfo::new(
+                Surface::Settings,
+                131072,
+                i as u32 + 1,
+                if row.entry.is_some() {
+                    UIA_ListItemControlTypeId
+                } else {
+                    UIA_HeaderControlTypeId
+                },
+                row.label.clone(),
+                [
+                    v.list_rect()[0],
+                    y.max(v.frame[1]),
+                    v.list_rect()[2],
+                    (y + v.row_height).min(v.frame[3]),
+                ],
+            )
+            .parent(Surface::Settings, 131072, 0)
+            .scoped(pane, 0);
+            e.set_generation(uia::auxiliary::identity(&row.label));
+            e.set_parent_generation(0);
+            if let Some(entry) = row.entry {
+                e.selected = Some(v.selected == Some(entry));
+                e.focusable = true;
+                e.invoke = true;
+                e.focused = self.active && !v.focus_text && self.focus == Focus::Control(entry);
+            }
+            out.push(e);
+        }
+        // The read-only licence EDIT stays native; this Document supplies its context/name.
+        let name = v
+            .selected
+            .and_then(|i| v.manifest.as_ref()?.entries.get(i))
+            .map(|entry| entry.component.clone())
+            .unwrap_or_else(|| language::strings().t(Page::OpenSource.title()).into());
+        out.push(
+            ElementInfo::new(
+                Surface::Settings,
+                131073,
+                0,
+                UIA_DocumentControlTypeId,
+                name,
+                v.text_rect(),
+            )
+            .parent(Surface::Settings, 3, 0)
+            .scoped(pane, v.text_revision),
+        );
+        out
+    }
+    pub(super) fn opensource_uia_action(&mut self, sub: u32) -> windows::core::Result<()> {
+        let row = sub
+            .checked_sub(1)
+            .and_then(|i| self.opensource.rows.get(i as usize))
+            .and_then(|row| row.entry)
+            .ok_or_else(|| {
+                windows::core::Error::from_hresult(windows::Win32::Foundation::E_INVALIDARG)
+            })?;
+        self.focus = Focus::Control(row);
+        self.keyboard = true;
+        self.opensource.focus_text = false;
+        self.opensource_select(row);
+        self.dirty = true;
+        Ok(())
+    }
     pub(super) fn opensource_tab(&mut self, reverse: bool) {
         self.focus = if reverse {
             Focus::Control(self.opensource.selected.unwrap_or(0))

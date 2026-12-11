@@ -12,8 +12,8 @@ use oriel_core::{
     settings::{schema, Settings},
 };
 pub use paint::{
-    button_paint, card_label_rect, control_box_rect, edit_box_rect, edit_content_rect, ButtonPaint,
-    ControlText, RowStyle, Visual,
+    button_paint, card_label_rect, control_box_rect, edit_box_rect, edit_content_rect,
+    toggle_paint, ButtonPaint, ControlText, RowStyle, TogglePaint, Visual,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

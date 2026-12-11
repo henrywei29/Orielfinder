@@ -22,6 +22,8 @@ use std::{
     time::Instant,
 };
 mod about_page;
+mod accessibility;
+pub(super) use accessibility::{accessibility_access, accessibility_busy};
 mod accent_picker;
 mod actions;
 mod advanced_actions;
@@ -210,9 +212,15 @@ pub(super) struct State {
 }
 pub(super) fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATE.with(|cell| {
-        cell.try_borrow_mut()
-            .ok()
-            .and_then(|mut state| state.as_mut().map(f))
+        cell.try_borrow_mut().ok().and_then(|mut state| {
+            state.as_mut().map(|state| {
+                let result = f(state);
+                if uia::active() {
+                    uia::auxiliary::observe_settings(state);
+                }
+                result
+            })
+        })
     })
 }
 pub(super) fn frame_geometry(width: i32, height: i32, dpi: u32) -> CaptionGeometry {
@@ -486,6 +494,7 @@ impl State {
             .expect("visited page")
     }
     fn visit(&mut self, page: Page) {
+        uia::auxiliary::invalidate();
         if !self.shortcuts_visit(page) {
             return;
         }
@@ -562,6 +571,7 @@ impl State {
         self.dirty = true;
     }
     fn refresh(&mut self) -> Result<()> {
+        uia::auxiliary::invalidate();
         self.flush_slider();
         self.settings = self.store.snapshot();
         if self.navigation.page == Page::Appearance
@@ -657,6 +667,7 @@ impl State {
         Ok(())
     }
     fn resize(&mut self) {
+        uia::auxiliary::invalidate();
         self.request_tooltip(None);
         self.last_pointer = None;
         self.edit_sync = true;
@@ -1146,6 +1157,7 @@ impl State {
                                 hover: hover == Some(Target::Control(i)),
                                 pressed: pressed == Some(Target::Control(i)),
                                 focused: focus == Focus::Control(i)
+                                    && !uia::auxiliary::has_focus_override()
                                     && (keyboard || matches!(control.kind, Kind::TextBox(_))),
                             },
                             slot.style,
@@ -1187,6 +1199,7 @@ impl State {
                         tooltip::draw(frame, t, r, [width, height], true);
                     }
                 }
+                uia::auxiliary::draw_focus(frame);
             },
             false,
         );
@@ -1239,6 +1252,9 @@ impl State {
                 ],
             );
         }
+        if !self.painted {
+            uia::auxiliary::first_frame(self.hwnd);
+        }
         self.painted = true;
         self.dirty = false;
         appearance::acknowledge(self.no, self.palette.generation);
@@ -1255,6 +1271,7 @@ impl State {
         self.changed_page(self.navigation.page, i, start);
     }
     fn changed_page(&mut self, page: Page, i: usize, start: Instant) {
+        uia::auxiliary::invalidate();
         let slider = page == Page::Appearance
             && matches!(
                 self.pages[page as usize].as_ref().unwrap().controls[i].kind,
@@ -1403,6 +1420,34 @@ impl State {
         self.dirty = true;
     }
     fn key(&mut self, key: Key) {
+        uia::auxiliary::invalidate();
+        if let Some((index, sub)) = uia::auxiliary::take_focus() {
+            if let Some(Kind::Radio(radio)) = index
+                .checked_sub(4)
+                .and_then(|i| self.page().controls.get(i as usize))
+                .map(|c| &c.kind)
+            {
+                let child = sub.saturating_sub(1) as usize;
+                let target = match key {
+                    Key::Enter | Key::Space => Some(child),
+                    Key::Left | Key::Up => Some(child.saturating_sub(1)),
+                    Key::Right | Key::Down => {
+                        Some((child + 1).min(radio.items.len().saturating_sub(1)))
+                    }
+                    Key::Home => Some(0),
+                    Key::End => Some(radio.items.len().saturating_sub(1)),
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    let _ = self.accessibility_action(
+                        index,
+                        target as u32 + 1,
+                        uia::auxiliary::Action::Select,
+                    );
+                    return;
+                }
+            }
+        }
         if self.opensource_key(key) {
             return;
         }
@@ -1528,6 +1573,9 @@ impl State {
         self.sync_scroll_timer();
     }
     fn mouse_move(&mut self, point: [f32; 2]) {
+        if self.open_combo().is_some() {
+            uia::auxiliary::invalidate();
+        }
         self.last_pointer = Some(point);
         if self.dragging {
             if let Some(Target::Control(i)) = self.pressed {
@@ -1568,6 +1616,7 @@ impl State {
         self.sync_scroll_timer();
     }
     fn tick_scroll(&mut self) {
+        uia::auxiliary::invalidate();
         self.flush_slider();
         if self.page().scroll.animating() {
             self.page_mut().scroll.tick();
@@ -1693,6 +1742,7 @@ fn now_ms() -> u64 {
 }
 
 fn drain(hwnd: HWND) {
+    uia::auxiliary::invalidate();
     let Some(no) = with(|s| s.no) else {
         return;
     };
@@ -1936,6 +1986,9 @@ fn receive_settings(hwnd: HWND) {
     sync_title(hwnd);
 }
 pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) = uia::message_for(hwnd, msg, wp, lp, uia::Owner::Settings) {
+        return result;
+    }
     if let Some(result) = frame::message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -2064,6 +2117,8 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_ACTIVATE => {
+            let _ = uia::auxiliary::take_focus();
+            uia::auxiliary::invalidate();
             with(|s| {
                 s.active = wp.0 & 0xffff != WA_INACTIVE as usize;
                 if s.active && s.navigation.page == Page::General && !s.autostart_busy {
@@ -2141,6 +2196,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_DESTROY => {
+            uia::destroy(hwnd);
             if let Some(no) = with(|s| s.no) {
                 hub::closed(no);
             }
@@ -2173,6 +2229,10 @@ fn native_key(vk: u16, shift: bool, alt: bool) -> Option<Key> {
     })
 }
 fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+        let _ = uia::auxiliary::take_focus();
+        uia::auxiliary::invalidate();
+    }
     let mut pt = screen_point(lp);
     if msg == WM_MOUSEWHEEL {
         // SAFETY: WM_MOUSEWHEEL supplies screen pixels, unlike client mouse

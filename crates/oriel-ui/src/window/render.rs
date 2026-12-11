@@ -253,6 +253,13 @@ impl App {
                     sidebar.draw_tooltip(frame, client);
                 }
                 self.nav_popup.draw(frame, client);
+                if ui.input.keyboard_cues
+                    && !self.nav_popup.popup.is_open()
+                    && !self.palette.is_open()
+                    && self.help.is_none()
+                {
+                    uia::chrome::draw_focus(frame);
+                }
                 self.palette.draw(frame, client);
                 if let Some(help) = &self.help {
                     help.draw(frame, client);
@@ -324,6 +331,7 @@ impl App {
                 if !self.first_frame {
                     // Initial language is part of startup, not a live-switch sample.
                     self.first_frame = true;
+                    uia::auxiliary::first_frame(self.hwnd);
                     self.first_frame_at = Some(std::time::Instant::now());
                     record_at(&self.diag, "first_frame", presented, &[]);
                     // M9.13: the effective animation switch (setting + Windows)

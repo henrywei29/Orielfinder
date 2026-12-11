@@ -22,8 +22,65 @@ pub(super) enum Kind {
     View(ViewKind),
     Header,
     HeaderItem(u32),
-    Row { key: u32, tree: bool },
-    Cell { key: u32, column: u32 },
+    Row {
+        key: u32,
+        tree: bool,
+    },
+    Cell {
+        key: u32,
+        column: u32,
+    },
+    Chrome {
+        surface: Surface,
+        index: u32,
+        sub: u32,
+    },
+}
+
+/// Separate runtime-id namespace from content, including nested chrome parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub(in crate::window) enum Surface {
+    Tabs,
+    CommandBar,
+    AddressBar,
+    Sidebar,
+    StatusBar,
+    GitBar,
+    Preview,
+    Palette,
+    Help,
+    Shelf,
+    NavPopup,
+    Toast,
+    Progress,
+    Dialog,
+    Search,
+    Settings,
+    Onboarding,
+    QuickLook,
+}
+impl Surface {
+    pub const ALL: [Self; 18] = [
+        Self::Tabs,
+        Self::CommandBar,
+        Self::AddressBar,
+        Self::Sidebar,
+        Self::StatusBar,
+        Self::GitBar,
+        Self::Preview,
+        Self::Palette,
+        Self::Help,
+        Self::Shelf,
+        Self::NavPopup,
+        Self::Toast,
+        Self::Progress,
+        Self::Dialog,
+        Self::Search,
+        Self::Settings,
+        Self::Onboarding,
+        Self::QuickLook,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,6 +92,16 @@ pub(super) struct Node {
     pub kind: Kind,
 }
 impl Node {
+    pub fn chrome(surface: Surface, index: u32, sub: u32) -> Self {
+        Self {
+            kind: Kind::Chrome {
+                surface,
+                index,
+                sub,
+            },
+            ..Self::ROOT
+        }
+    }
     pub fn row(self, key: u32, tree: bool) -> Self {
         Self {
             kind: Kind::Row { key, tree },
@@ -58,6 +125,11 @@ impl Node {
             Kind::HeaderItem(c) => (4, 0, c),
             Kind::Row { key, tree } => (5, key, u32::from(tree)),
             Kind::Cell { key, column } => (6, key, column),
+            Kind::Chrome {
+                surface,
+                index,
+                sub,
+            } => (32 + surface as i32, index, sub),
         };
         vec![
             3,
@@ -109,6 +181,31 @@ impl Generations {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uia_chrome_runtime_ids_do_not_alias_content_or_other_parts() {
+        let mut ids = std::collections::HashSet::new();
+        for surface in Surface::ALL {
+            for index in [0, 1, u32::MAX] {
+                for sub in [0, 1, 2, u32::MAX] {
+                    assert!(ids.insert(Node::chrome(surface, index, sub).runtime_id(1)));
+                }
+            }
+        }
+        for kind in [
+            Kind::Root,
+            Kind::Pane,
+            Kind::View(ViewKind::Details),
+            Kind::Header,
+            Kind::HeaderItem(0),
+            Kind::Row {
+                key: 0,
+                tree: false,
+            },
+            Kind::Cell { key: 0, column: 0 },
+        ] {
+            assert!(ids.insert(Node { kind, ..Node::ROOT }.runtime_id(1)));
+        }
+    }
     #[test]
     fn uia_identity_survives_virtualization_and_reorder() {
         let row = Node {

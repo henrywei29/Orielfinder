@@ -5,6 +5,120 @@ use std::path::Path;
 type CustomSpec = (&'static str, [u32; 9], u32, [u32; 6], [u8; 2]);
 
 #[test]
+fn hc_button_states_use_system_ink_without_disabled_alpha() {
+    use oriel_ui::controls::{button_paint, toggle_paint, ButtonStyle, Visual};
+    for sys in [
+        SysColors::AQUATIC_HIGH_CONTRAST,
+        SysColors::DESERT_HIGH_CONTRAST,
+        SysColors::DUSK_HIGH_CONTRAST,
+        SysColors::NIGHT_SKY_HIGH_CONTRAST,
+    ] {
+        let p = Palette::high_contrast(sys);
+        for ink in [
+            p.text_primary,
+            p.border_control,
+            p.controls().toggle_on,
+            p.controls().toggle_knob,
+            p.accent,
+            p.text_secondary,
+        ] {
+            assert_eq!(p.disabled_ink(ink, false), C::opaque(sys.gray_text));
+            assert_eq!(p.disabled_ink(ink, true), ink);
+        }
+        assert_eq!(p.disabled_opacity(false, 0.3), 1.);
+        for state in [
+            oriel_ui::views::checkbox::Header::None,
+            oriel_ui::views::checkbox::Header::Some,
+            oriel_ui::views::checkbox::Header::All,
+        ] {
+            let check = oriel_ui::views::checkbox::paint(p, state, Visual::default(), false);
+            assert_eq!(check.foreground, C::opaque(sys.gray_text));
+            assert_eq!(check.border, C::opaque(sys.gray_text));
+            assert_eq!(check.opacity, 1.);
+        }
+        for on in [false, true] {
+            let toggle = toggle_paint(p, on, false, Visual::default());
+            assert!(toggle.fill.is_none());
+            assert_eq!(toggle.border, C::opaque(sys.gray_text));
+            assert_eq!(toggle.thumb, C::opaque(sys.gray_text));
+        }
+        for style in [
+            ButtonStyle::Normal,
+            ButtonStyle::Accent,
+            ButtonStyle::Danger,
+        ] {
+            let disabled = button_paint(
+                p,
+                style,
+                false,
+                Visual {
+                    hover: true,
+                    pressed: true,
+                    focused: false,
+                },
+            );
+            assert_eq!(disabled.foreground, C::opaque(sys.gray_text));
+            assert_eq!(disabled.border, C::opaque(sys.gray_text));
+            assert_eq!(disabled.opacity, 1.);
+            assert_eq!(disabled.fill, C::opaque(sys.button_face));
+        }
+        let button = button_paint(p, ButtonStyle::Normal, true, Visual::default());
+        assert_eq!(button.foreground, C::opaque(sys.button_text));
+        assert_eq!(button.border, C::opaque(sys.button_text));
+        assert_eq!(button.fill, C::opaque(sys.button_face));
+        let accent = button_paint(p, ButtonStyle::Accent, true, Visual::default());
+        assert_eq!(accent.foreground, C::opaque(sys.highlight_text));
+        assert_eq!(accent.fill, C::opaque(sys.highlight));
+    }
+}
+
+#[test]
+fn non_hc_button_and_disabled_tokens_keep_their_previous_values() {
+    use oriel_ui::controls::{button_paint, ButtonStyle, Visual};
+    for (p, fill, border, text, accent) in [
+        (
+            Palette::light(None),
+            C::opaque(0xF4F6F9),
+            C::rgba(0, 26),
+            C::opaque(0x242428),
+            C::opaque(0x1769D2),
+        ),
+        (
+            Palette::dark(None),
+            C::opaque(0x303136),
+            C::rgba(0xFFFFFF, 26),
+            C::opaque(0xF5F5F7),
+            C::opaque(0x68A9FF),
+        ),
+    ] {
+        for enabled in [true, false] {
+            let normal = button_paint(p, ButtonStyle::Normal, enabled, Visual::default());
+            assert_eq!(
+                [normal.fill, normal.border, normal.foreground],
+                [fill, border, text]
+            );
+            assert_eq!(normal.opacity, if enabled { 1. } else { 0.3 });
+            let primary = button_paint(p, ButtonStyle::Accent, enabled, Visual::default());
+            assert_eq!(
+                [primary.fill, primary.border, primary.foreground],
+                [
+                    if enabled {
+                        accent
+                    } else {
+                        C::rgba(accent.rgb, 179)
+                    },
+                    C::TRANSPARENT,
+                    C::opaque(0xFFFFFF)
+                ]
+            );
+            assert_eq!(primary.opacity, normal.opacity);
+            assert_eq!(p.disabled_ink(text, enabled), text);
+            assert_eq!(p.disabled_opacity(enabled, 0.3), normal.opacity);
+        }
+    }
+}
+
+#[test]
 fn disabled_row_reasons_have_readable_contrast_on_cards_in_all_themes_and_hc() {
     for name in [
         "system",

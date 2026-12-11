@@ -165,10 +165,11 @@ pub(super) fn record_dispatch(_: &App, _: &CommandEntry, _: KeyChord) {}
 
 #[cfg(not(feature = "release"))]
 pub(super) fn test_op(step: &str) -> bool {
-    matches!(
-        step.split_once(':').map(|(verb, _)| verb),
-        Some("key" | "focus" | "edit" | "help" | "bindings")
-    )
+    !step.starts_with("focus:region:")
+        && matches!(
+            step.split_once(':').map(|(verb, _)| verb),
+            Some("key" | "focus" | "edit" | "help" | "bindings")
+        )
 }
 
 #[cfg(not(feature = "release"))]
@@ -214,6 +215,12 @@ pub(super) fn run_pending_test(hwnd: HWND) {
             });
         }
         "help:state" => {
+            with_app(|a| help::log_state(a));
+        }
+        "help:open" => {
+            if with_app(|a| a.help.is_none()).unwrap_or(false) {
+                help::toggle();
+            }
             with_app(|a| help::log_state(a));
         }
         "bindings:state" => {

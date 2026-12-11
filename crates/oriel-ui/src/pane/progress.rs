@@ -65,8 +65,109 @@ pub struct Panel {
     pub pressed: Option<Hit>,
     header: Texts,
     row_texts: Vec<Texts>,
+    #[cfg(not(feature = "release"))]
+    pub(crate) demo: bool,
+}
+pub(crate) struct AccessibleRow {
+    pub row: Row,
+    pub rect: [f32; 4],
+    pub pause: [f32; 4],
+    pub cancel: [f32; 4],
 }
 impl Panel {
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn show_demo(&mut self, strings: &Strings) {
+        self.demo = true;
+        self.scroll = 0.;
+        self.rows = [Status::Running, Status::Paused]
+            .into_iter()
+            .enumerate()
+            .map(|(i, status)| Row {
+                id: u64::MAX - i as u64,
+                description: strings.op_description(crate::strings::OpKind::Copy, 100, ""),
+                status,
+                percent: 42. + i as f64 * 20.,
+                current: format!("{} / {}", 12 + i, 100),
+                index: 12 + i,
+                total: 100,
+                speed: crate::strings::speed(2_000_000.),
+                remaining: strings.remaining(44.),
+                show_pause: true,
+                pausable: true,
+                indeterminate: false,
+            })
+            .collect();
+        crate::window::uia::progress_changed();
+    }
+    #[cfg(not(feature = "release"))]
+    pub(crate) fn demo_action(&mut self, hit: Hit) -> bool {
+        if !self.demo {
+            return false;
+        }
+        match hit {
+            Hit::CancelAll => self.rows.clear(),
+            Hit::Cancel(id) => self.rows.retain(|row| row.id != id),
+            Hit::Pause(id) => {
+                if let Some(row) = self.rows.iter_mut().find(|row| row.id == id) {
+                    row.status = if row.status == Status::Paused {
+                        Status::Running
+                    } else {
+                        Status::Paused
+                    };
+                }
+            }
+            Hit::Card => {}
+        }
+        self.demo = !self.rows.is_empty();
+        self.clamp_scroll();
+        crate::window::uia::progress_changed();
+        true
+    }
+    pub(crate) fn accessibility_rows(&self) -> Vec<AccessibleRow> {
+        let Some(card) = self.rect() else {
+            return Vec::new();
+        };
+        self.rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let top = self.row_top(card, i);
+                let bottom = (top + ROW).min(card[3]);
+                let (pause, cancel) = self.buttons(card, i);
+                let clip = |r: [f32; 4]| {
+                    let r = [r[0], r[1].max(card[1] + HEADER), r[2], r[3].min(card[3])];
+                    if r[1] < r[3] {
+                        r
+                    } else {
+                        [0.; 4]
+                    }
+                };
+                AccessibleRow {
+                    row: row.clone(),
+                    rect: clip([card[0], top, card[2], bottom]),
+                    pause: clip(pause),
+                    cancel: clip(cancel),
+                }
+            })
+            .collect()
+    }
+    pub(crate) fn reveal_job(&mut self, id: JobId) {
+        let Some(i) = self.rows.iter().position(|r| r.id == id) else {
+            return;
+        };
+        let Some(card) = self.rect() else {
+            return;
+        };
+        let top = self.row_top(card, i);
+        let viewport_top = card[1] + HEADER;
+        if top < viewport_top {
+            self.scroll -= viewport_top - top;
+        } else if top + ROW > card[3] {
+            self.scroll += top + ROW - card[3];
+        }
+        self.clamp_scroll();
+        crate::window::uia::progress_changed();
+    }
     pub fn visible(&self) -> bool {
         !self.rows.is_empty()
     }
@@ -97,7 +198,7 @@ impl Panel {
         self.scroll -= dip;
         self.clamp_scroll();
     }
-    fn cancel_all_rect(&self, card: [f32; 4]) -> [f32; 4] {
+    pub(crate) fn cancel_all_rect(&self, card: [f32; 4]) -> [f32; 4] {
         let w = self
             .header
             .layouts
@@ -510,5 +611,47 @@ mod tests {
         p.rows = vec![row(3, Status::Running, false, true)];
         assert!(!p.any_cancellable());
         assert!(p.animating());
+    }
+
+    #[test]
+    fn uia_progress_keeps_offscreen_jobs_and_reveals_the_keyboard_target() {
+        let mut p = Panel {
+            area: [0., 0., 1000., 600.],
+            rows: (1..=20)
+                .map(|id| row(id, Status::Running, true, false))
+                .collect(),
+            ..Default::default()
+        };
+        let entries = p.accessibility_rows();
+        assert_eq!(entries.len(), 20);
+        assert_eq!(entries[19].rect, [0.; 4]);
+        p.reveal_job(20);
+        let entries = p.accessibility_rows();
+        let last = &entries[19];
+        assert!(last.rect[3] > last.rect[1]);
+        assert!(last.pause[3] > last.pause[1]);
+        let (x, y) = (
+            (last.pause[0] + last.pause[2]) * 0.5,
+            (last.pause[1] + last.pause[3]) * 0.5,
+        );
+        assert_eq!(p.hit(x, y), Some(Hit::Pause(20)));
+        p.reveal_job(1);
+        assert_eq!(p.scroll, 0.);
+    }
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn m915_progress_demo_is_in_memory_and_its_actions_only_change_demo_rows() {
+        let mut panel = Panel::default();
+        panel.show_demo(&crate::strings::EN);
+        assert_eq!(panel.rows.len(), 2);
+        let first = panel.rows[0].id;
+        assert!(panel.demo_action(Hit::Pause(first)));
+        assert_eq!(panel.rows[0].status, Status::Paused);
+        assert!(panel.demo_action(Hit::Cancel(first)));
+        assert_eq!(panel.rows.len(), 1);
+        assert!(panel.demo_action(Hit::CancelAll));
+        assert!(!panel.demo);
+        assert!(panel.rows.is_empty());
+        assert!(!panel.demo_action(Hit::CancelAll));
     }
 }

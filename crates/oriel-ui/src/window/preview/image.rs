@@ -379,6 +379,20 @@ impl State {
         }
         if let Some(buttons) = self.image_buttons() {
             for (button, layout) in buttons.iter().zip(&labels.buttons) {
+                if crate::theme::palette().is_high_contrast {
+                    let p = crate::controls::button_paint(
+                        crate::theme::palette(),
+                        crate::controls::ButtonStyle::Normal,
+                        true,
+                        crate::controls::Visual::default(),
+                    );
+                    frame.rounded_fill(*button, 4. * s, p.fill);
+                    frame.rounded_outline(*button, 4. * s, 1., p.border);
+                    if let Some(layout) = layout {
+                        frame.text_layout(layout, *button, p.foreground, 1.);
+                    }
+                    continue;
+                }
                 frame.rounded_fill(
                     *button,
                     4.0 * s,

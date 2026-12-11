@@ -51,11 +51,14 @@ struct Overrides {
     accent: Option<u32>,
     hc: Option<bool>,
     animations: Option<bool>,
+    #[cfg(not(feature = "release"))]
+    hc_set: Option<(&'static str, SysColors)>,
 }
 struct Pending {
     waiting: HashSet<registry::WindowNo>,
     windows: usize,
     name: &'static str,
+    hc_set: &'static str,
     generation: u64,
     started: Instant,
 }
@@ -70,6 +73,8 @@ struct State {
     accent_timer_owner: isize,
     config_generation: u64,
     system_animations: Option<bool>,
+    #[cfg(not(feature = "release"))]
+    hc_set_changed: bool,
 }
 impl State {
     fn stage_accent(&mut self, request: AccentRequest) -> Option<bool> {
@@ -206,7 +211,12 @@ fn effective(state: &State, name: &str) -> Palette {
     let sys = state.system;
     let hc = match state.overrides.hc {
         Some(false) => None,
-        Some(true) => Some(sys.hc.unwrap_or(SysColors::DARK_HIGH_CONTRAST)),
+        Some(true) => {
+            let colors = sys.hc.unwrap_or(SysColors::DARK_HIGH_CONTRAST);
+            #[cfg(not(feature = "release"))]
+            let colors = state.overrides.hc_set.map_or(colors, |(_, colors)| colors);
+            Some(colors)
+        }
         None => sys.hc,
     };
     theme::resolve_with_custom_accent(
@@ -383,7 +393,11 @@ fn refresh_at(
         }
         let name = name.map(theme::theme_name).unwrap_or(old.name);
         let palette = effective(&s, name);
-        if name == old.name && palette == old.palette {
+        #[cfg(not(feature = "release"))]
+        let force = std::mem::take(&mut s.hc_set_changed);
+        #[cfg(feature = "release")]
+        let force = false;
+        if name == old.name && palette == old.palette && !force {
             None
         } else {
             let next = Arc::new(PaletteSnapshot {
@@ -409,6 +423,16 @@ fn refresh_at(
             waiting: HashSet::new(),
             windows: 0,
             name: snapshot.name,
+            hc_set: {
+                #[cfg(not(feature = "release"))]
+                {
+                    s.overrides.hc_set.map_or("default", |(name, _)| name)
+                }
+                #[cfg(feature = "release")]
+                {
+                    "default"
+                }
+            },
             generation: snapshot.generation,
             started: Instant::now(),
         };
@@ -440,6 +464,7 @@ fn emit(p: &Pending) {
         "theme_applied",
         &[
             ("theme", p.name),
+            ("hc_set", p.hc_set),
             ("generation", &p.generation.to_string()),
             ("windows", &p.windows.to_string()),
             (
@@ -657,6 +682,16 @@ impl App {
                 .filter(|v| matches!(*v, "0" | "1"))
             {
                 s.overrides.dark = Some(v == "1");
+            } else if let Some(v) = step.strip_prefix("hcset:") {
+                s.overrides.hc_set = match v {
+                    "aquatic" => Some(("aquatic", SysColors::AQUATIC_HIGH_CONTRAST)),
+                    "desert" => Some(("desert", SysColors::DESERT_HIGH_CONTRAST)),
+                    "dusk" => Some(("dusk", SysColors::DUSK_HIGH_CONTRAST)),
+                    "nightsky" => Some(("nightsky", SysColors::NIGHT_SKY_HIGH_CONTRAST)),
+                    "default" => None,
+                    _ => return,
+                };
+                s.hc_set_changed = true;
             } else if let Some(v) = step.strip_prefix("hc:").filter(|v| matches!(*v, "0" | "1")) {
                 s.overrides.hc = Some(v == "1");
             } else if let Some(v) = step

@@ -53,6 +53,26 @@ struct Controls {
 }
 
 impl PlayerView {
+    pub(super) fn accessibility_control(&self, rect: [f32; 4]) -> Option<([f32; 4], bool)> {
+        (self.current.phase != Phase::Loading).then(|| {
+            (
+                if self.bar_visible() {
+                    self.transport(rect)
+                } else {
+                    self.center(rect)
+                },
+                self.current.phase == Phase::Playing,
+            )
+        })
+    }
+    pub(super) fn accessibility_position(&self, rect: [f32; 4]) -> Option<([f32; 4], f64)> {
+        (self.bar_visible() && self.current.duration > 0.).then(|| {
+            (
+                self.progress_rect(rect),
+                (100. * self.current.position / self.current.duration).clamp(0., 100.),
+            )
+        })
+    }
     pub fn new(options: Options) -> Self {
         Self {
             options,
@@ -507,6 +527,29 @@ fn shape(
 
 fn button(frame: &Frame<'_>, rect: [f32; 4], glyph: &TextLayout, scale: f32) {
     let [l, t, r, b] = rect;
+    if crate::theme::palette().is_high_contrast {
+        let p = crate::controls::button_paint(
+            crate::theme::palette(),
+            crate::controls::ButtonStyle::Normal,
+            true,
+            crate::controls::Visual::default(),
+        );
+        frame.rounded_fill(rect, (r - l) / 2., p.fill);
+        frame.rounded_outline(rect, (r - l) / 2., 1., p.border);
+        let (x, y) = ((l + r) / 2., (t + b) / 2.);
+        frame.text_layout(
+            glyph,
+            [
+                x - 12. * scale,
+                y - 12. * scale,
+                x + 12. * scale,
+                y + 12. * scale,
+            ],
+            p.foreground,
+            1.,
+        );
+        return;
+    }
     frame.rounded_fill_alpha(rect, (r - l) / 2.0, crate::theme::viewer::MEDIA_OSD, 0.88);
     let (x, y) = ((l + r) / 2.0, (t + b) / 2.0);
     frame.text_layout(
@@ -588,6 +631,7 @@ impl App {
     }
 
     pub(in crate::window) fn preview_media_ready(&mut self) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Preview);
         self.win.media_worker.acknowledge();
         #[cfg(not(feature = "release"))]
         while let Some(release) = self.win.media_worker.released() {

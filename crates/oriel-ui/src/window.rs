@@ -292,6 +292,7 @@ fn changed(app: &mut App, dirty: bool) {
     }
 }
 fn relayout(app: &mut App) {
+    uia::chrome::invalidate();
     app.ui.resize(
         (app.geometry.width, app.geometry.height),
         app.g.dpi() as u32,
@@ -671,6 +672,9 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0)
         }
         _ => {}
+    }
+    if host::mouse_down(msg) && uia::chrome::focused().is_some() {
+        uia::chrome::clear_focus();
     }
     if !tool::TOOL_THREAD.get() {
         if let Some(result) = palette::pointer(hwnd, msg, wp, lp) {
@@ -1469,7 +1473,7 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_DESTROY => {
-            uia::destroy();
+            uia::destroy(hwnd);
             frame_pump::forget(hwnd);
             dialogs::close(false);
             with_app(App::suspend_shelf);

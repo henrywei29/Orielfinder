@@ -114,6 +114,7 @@ impl State {
         Ok(())
     }
     fn shortcuts_updated(&mut self) {
+        uia::auxiliary::invalidate();
         self.request_tooltip(None);
         if let Some(v) = &mut self.shortcuts {
             v.rebuild();

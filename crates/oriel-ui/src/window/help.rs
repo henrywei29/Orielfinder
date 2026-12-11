@@ -308,6 +308,62 @@ impl Overlay {
 }
 
 impl App {
+    pub(super) fn help_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        let Some(layout) = self.help.as_ref().and_then(|h| h.layout.as_ref()) else {
+            return Vec::new();
+        };
+        let s = self.win.active().model.strings;
+        let bindings = hub::bindings();
+        let mut root = ElementInfo::new(
+            Surface::Help,
+            0,
+            0,
+            UIA_WindowControlTypeId,
+            s.t(Key::Ui_help_new_1),
+            layout.card,
+        );
+        root.focused = true;
+        let mut out = vec![root];
+        let mut line = 1;
+        for group in &GROUPS {
+            let Some(header) = layout.lines.get(line) else {
+                break;
+            };
+            line += 1;
+            let group_id = out.len() as u32;
+            out.push(
+                ElementInfo::new(
+                    Surface::Help,
+                    group_id,
+                    0,
+                    UIA_GroupControlTypeId,
+                    s.t(group.title),
+                    header.rect,
+                )
+                .parent(Surface::Help, 0, 0),
+            );
+            for row in group.rows {
+                let Some(badge) = layout.lines.get(line) else {
+                    break;
+                };
+                line += 2;
+                let mut e = ElementInfo::new(
+                    Surface::Help,
+                    out.len() as u32,
+                    0,
+                    UIA_TextControlTypeId,
+                    row.label(s),
+                    badge.rect,
+                )
+                .parent(Surface::Help, group_id, 0);
+                e.accel = row.text(&bindings);
+                out.push(e);
+            }
+        }
+        out
+    }
     pub(super) fn refresh_help(&mut self) {
         if let Some(help) = &mut self.help {
             help.layout = None;
@@ -335,7 +391,10 @@ impl App {
                 &hub::bindings(),
                 self.win.active().model.strings,
             ) {
-                Ok(layout) => help.layout = Some(layout),
+                Ok(layout) => {
+                    help.layout = Some(layout);
+                    uia::chrome::invalidate_surface(uia::chrome::Surface::Help);
+                }
                 Err(err) => error(&self.diag, &format!("help layout: {err}")),
             }
         }
@@ -352,6 +411,8 @@ pub(super) fn toggle() {
 
 impl App {
     pub(super) fn open_help(&mut self) {
+        uia::chrome::clear_focus();
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Help);
         if self.help.is_some() || self.palette.is_open() || self.strip_blocked() {
             return;
         }
@@ -404,6 +465,7 @@ pub(super) fn hide_pending_editors() {
 pub(super) fn dismiss() -> bool {
     let Some(help) = with_app(|a| {
         let help = a.help.take()?;
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Help);
         changed(a, true);
         Some(help)
     })

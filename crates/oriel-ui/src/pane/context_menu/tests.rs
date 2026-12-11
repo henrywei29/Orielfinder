@@ -2,6 +2,72 @@ use super::*;
 use crate::strings::{EN, ZH};
 
 #[test]
+fn uia_native_menu_access_keys_cover_labels_and_reserve_preferred_keys() {
+    fn check(nodes: &[Node]) {
+        let keys = menu_keys(nodes);
+        let mut used = std::collections::BTreeSet::new();
+        for (node, key) in nodes.iter().zip(keys) {
+            let label = match node {
+                Node::Item { label, .. } | Node::Loading(label) => label,
+                Node::Sub {
+                    label, children, ..
+                } => {
+                    check(children);
+                    label
+                }
+                Node::Separator => {
+                    assert!(key.is_none());
+                    continue;
+                }
+            };
+            let key = key.expect("every labelled native menu row has an access key");
+            assert!(used.insert(key), "duplicate access key in one menu");
+            for lang in [
+                oriel_core::language::Lang::En,
+                oriel_core::language::Lang::ZhHans,
+            ] {
+                assert!(menu_text(label, Some(key), None, lang).contains('&'));
+            }
+        }
+    }
+    for labels in [&EN, &ZH] {
+        check(&file_menu(labels, &info("exe", 1, true)));
+        check(&folder_menu(labels, &info("", 1, true), Some(false)));
+        check(&favorite_menu(labels, true, false));
+        check(&blank_menu(
+            labels,
+            &BlankInfo {
+                view: ViewMode::List,
+                sort: SortOrder::default(),
+                group: GroupBy::None,
+                paste: true,
+                shellnew: ShellNewState::Loading,
+            },
+        ));
+        let tab = labels.tab_menu();
+        let keys = access_keys(tab.iter().map(|s| (*s, None)));
+        assert!(keys.iter().all(Option::is_some));
+        let shelf = [
+            crate::strings::shelf::Label::Open,
+            crate::strings::shelf::Label::Source,
+            crate::strings::shelf::Label::Pin,
+            crate::strings::shelf::Label::Remove,
+        ];
+        assert!(access_keys(shelf.iter().map(|s| (labels.shelf(*s), None)))
+            .iter()
+            .all(Option::is_some));
+    }
+    assert_eq!(
+        access_keys([("Open", None), ("Other", Some('O')), ("", None)]),
+        [Some('P'), Some('O'), None]
+    );
+    assert_eq!(
+        access_keys([("", Some('F')), ("File", None)]),
+        [None, Some('I')]
+    );
+}
+
+#[test]
 fn copilot_setting_adds_only_the_requested_menu_item() {
     let nodes = vec![item(&EN, Cmd::Open, None, None)];
     assert_eq!(with_copilot(nodes.clone(), false, &EN), nodes);

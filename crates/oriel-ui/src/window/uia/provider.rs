@@ -20,10 +20,10 @@ use windows::{
 #[derive(Clone)]
 pub(super) struct AgileProvider(pub IRawElementProviderSimple);
 // SAFETY: Provider is agile by windows-implement 0.58's IAgileObject QI and
-// contains only Arc<WindowLink> + Node. All APP access explicitly hops. AddRef /
+// contains only Arc<WindowLink> + a plain node identity. State access explicitly hops. AddRef /
 // Release use the macro's atomic refcount; final drop touches no thread-local.
 unsafe impl Send for AgileProvider {}
-// SAFETY: same concrete agile Provider; its shared state is atomic or mutex
+// SAFETY: the same concrete agile provider; shared state is atomic or mutex
 // protected. No generic COM object is made Sync by this wrapper.
 unsafe impl Sync for AgileProvider {}
 
@@ -79,7 +79,10 @@ pub(super) fn get(link: &Arc<WindowLink>, node: Node) -> Result<IRawElementProvi
     ITableProvider,
     IGridItemProvider,
     ITableItemProvider,
-    IExpandCollapseProvider
+    IExpandCollapseProvider,
+    IToggleProvider,
+    IValueProvider,
+    IRangeValueProvider
 )]
 struct Provider {
     link: Arc<WindowLink>,
@@ -110,11 +113,11 @@ impl Provider_Impl {
     }
     fn read(&self) -> Result<model::Data> {
         let id = self.node;
-        on_ui(&self.link, move |app| model::data(app, id))
+        read_data(&self.link, id)
     }
     fn action(&self, action: model::Action) -> Result<()> {
         let id = self.node;
-        on_ui(&self.link, move |app| model::act(app, id, action))
+        dispatch_action(&self.link, id, action)
     }
     fn grid(&self) -> Node {
         Node {
@@ -146,10 +149,11 @@ fn control_type(node: Node) -> i32 {
         Kind::View(_) => UIA_ListControlTypeId.0,
         Kind::Header => UIA_HeaderControlTypeId.0,
         Kind::HeaderItem(_) => UIA_HeaderItemControlTypeId.0,
-        Kind::Row { tree: true, .. } => UIA_TreeItemControlTypeId.0,
         Kind::Row { .. } if node.view == ViewKind::Details => UIA_DataItemControlTypeId.0,
+        Kind::Row { tree: true, .. } => UIA_TreeItemControlTypeId.0,
         Kind::Row { .. } => UIA_ListItemControlTypeId.0,
         Kind::Cell { .. } => UIA_TextControlTypeId.0,
+        Kind::Chrome { .. } => UIA_CustomControlTypeId.0,
     }
 }
 
@@ -244,6 +248,34 @@ impl Simple_Impl for Provider_Impl {
     }
     unsafe fn GetPatternProvider(&self, id: UIA_PATTERN_ID, out: *mut *mut c_void) -> HRESULT {
         let value = self.link.live_node(self.node).and_then(|_| {
+            if matches!(self.node.kind, Kind::Chrome { .. }) {
+                let node = self.node;
+                let e = read_element(&self.link, node)?;
+                return Ok(match id {
+                    UIA_InvokePatternId if e.invoke => {
+                        Some(self.to_interface::<IInvokeProvider>().cast()?)
+                    }
+                    UIA_SelectionPatternId if e.selection => {
+                        Some(self.to_interface::<ISelectionProvider>().cast()?)
+                    }
+                    UIA_SelectionItemPatternId if e.selected.is_some() => {
+                        Some(self.to_interface::<ISelectionItemProvider>().cast()?)
+                    }
+                    UIA_TogglePatternId if e.toggle.is_some() => {
+                        Some(self.to_interface::<IToggleProvider>().cast()?)
+                    }
+                    UIA_ExpandCollapsePatternId if e.expanded.is_some() => {
+                        Some(self.to_interface::<IExpandCollapseProvider>().cast()?)
+                    }
+                    UIA_ValuePatternId if e.value.is_some() => {
+                        Some(self.to_interface::<IValueProvider>().cast()?)
+                    }
+                    UIA_RangeValuePatternId if e.range.is_some() => {
+                        Some(self.to_interface::<IRangeValueProvider>().cast()?)
+                    }
+                    _ => None,
+                });
+            }
             let row = matches!(self.node.kind, Kind::Row { .. });
             let cell = matches!(self.node.kind, Kind::Cell { .. });
             let view = matches!(self.node.kind, Kind::View(_));
@@ -289,6 +321,72 @@ impl Simple_Impl for Provider_Impl {
         interface_out::<IUnknown>(out, value)
     }
     unsafe fn GetPropertyValue(&self, id: UIA_PROPERTY_ID, out: *mut VARIANT) -> HRESULT {
+        if matches!(self.node.kind, Kind::Chrome { .. }) {
+            if id == UIA_ControlTypePropertyId {
+                let value = self
+                    .link
+                    .live_node(self.node)
+                    .and_then(|_| {
+                        lock(&self.link.chrome_nodes)
+                            .get(&self.node)
+                            .copied()
+                            .ok_or_else(|| Error::from_hresult(UNAVAILABLE))
+                    })
+                    .map(VARIANT::from);
+                return value_out(out, value);
+            }
+            let node = self.node;
+            let value = read_element(&self.link, node).map(|e| match id {
+                UIA_ControlTypePropertyId => VARIANT::from(e.control_type),
+                UIA_IsEnabledPropertyId => VARIANT::from(e.enabled),
+                UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => {
+                    VARIANT::from(true)
+                }
+                UIA_IsKeyboardFocusablePropertyId => VARIANT::from(e.focusable),
+                UIA_WindowIsModalPropertyId => VARIANT::from(
+                    e.modal
+                        || matches!(
+                            node.kind,
+                            Kind::Chrome {
+                                surface: chrome::Surface::Palette
+                                    | chrome::Surface::Help
+                                    | chrome::Surface::Dialog,
+                                ..
+                            }
+                        ),
+                ),
+                UIA_NamePropertyId => VARIANT::from(e.name.as_str()),
+                UIA_HelpTextPropertyId => VARIANT::from(e.help.as_str()),
+                UIA_AcceleratorKeyPropertyId => VARIANT::from(e.accel.as_str()),
+                UIA_ValueValuePropertyId => VARIANT::from(e.value.as_deref().unwrap_or_default()),
+                UIA_ValueIsReadOnlyPropertyId => VARIANT::from(e.value_read_only),
+                UIA_RangeValueIsReadOnlyPropertyId => VARIANT::from(e.range_read_only),
+                UIA_RangeValueValuePropertyId => VARIANT::from(e.range.unwrap_or(0.)),
+                UIA_RangeValueMinimumPropertyId => VARIANT::from(e.range_min),
+                UIA_RangeValueMaximumPropertyId => VARIANT::from(e.range_max),
+                UIA_RangeValueSmallChangePropertyId => VARIANT::from(e.range_small),
+                UIA_RangeValueLargeChangePropertyId => VARIANT::from(e.range_large),
+                UIA_HasKeyboardFocusPropertyId => VARIANT::from(e.focused),
+                UIA_IsOffscreenPropertyId => {
+                    VARIANT::from(e.rect[0] >= e.rect[2] || e.rect[1] >= e.rect[3])
+                }
+                UIA_SelectionItemIsSelectedPropertyId => VARIANT::from(e.selected.unwrap_or(false)),
+                UIA_ToggleToggleStatePropertyId => {
+                    VARIANT::from(i32::from(e.toggle.unwrap_or(false)))
+                }
+                UIA_ExpandCollapseExpandCollapseStatePropertyId => {
+                    VARIANT::from(e.expanded.map_or(ExpandCollapseState_LeafNode.0, |v| {
+                        if v {
+                            ExpandCollapseState_Expanded.0
+                        } else {
+                            ExpandCollapseState_Collapsed.0
+                        }
+                    }))
+                }
+                _ => VARIANT::default(),
+            });
+            return value_out(out, value);
+        }
         let value = self.link.live_node(self.node).and_then(|_| match id {
             UIA_ControlTypePropertyId => Ok(VARIANT::from(control_type(self.node))),
             // UIA supplies the OS-localized default for a standard ControlType.
@@ -334,10 +432,7 @@ impl Simple_Impl for Provider_Impl {
 impl Fragment_Impl for Provider_Impl {
     unsafe fn Navigate(&self, direction: NavigateDirection, out: *mut *mut c_void) -> HRESULT {
         let node = self.node;
-        let answer = on_ui(&self.link, move |app| {
-            model::navigate(app, node, direction.0)
-        })
-        .and_then(|node| {
+        let answer = navigate(&self.link, node, direction.0).and_then(|node| {
             node.map(|n| get(&self.link, n).and_then(|p| p.cast()))
                 .transpose()
         });
@@ -385,14 +480,25 @@ impl Fragment_Impl for Provider_Impl {
 }
 impl Root_Impl for Provider_Impl {
     unsafe fn ElementProviderFromPoint(&self, x: f64, y: f64, out: *mut *mut c_void) -> HRESULT {
-        let value = on_ui(&self.link, move |app| model::hit(app, x, y)).and_then(|n| {
+        let value = if self.link.owner == Owner::Main {
+            on_ui(&self.link, move |app| model::hit(app, x, y))
+        } else {
+            let hwnd = self.link.hwnd;
+            auxiliary::read(&self.link, move |s| Ok(s.hit(HWND(hwnd as *mut _), x, y)))
+        }
+        .and_then(|n| {
             n.map(|n| get(&self.link, n).and_then(|p| p.cast()))
                 .transpose()
         });
         interface_out::<IRawElementProviderFragment>(out, value)
     }
     unsafe fn GetFocus(&self, out: *mut *mut c_void) -> HRESULT {
-        let value = on_ui(&self.link, model::focus).and_then(|n| {
+        let value = if self.link.owner == Owner::Main {
+            on_ui(&self.link, model::focus)
+        } else {
+            auxiliary::read(&self.link, |s| Ok(s.focus()))
+        }
+        .and_then(|n| {
             n.map(|n| get(&self.link, n).and_then(|p| p.cast()))
                 .transpose()
         });
@@ -430,13 +536,23 @@ impl ItemContainer_Impl for Provider_Impl {
 impl ISelectionProvider_Impl for Provider_Impl {
     fn GetSelection(&self) -> Result<*mut SAFEARRAY> {
         let node = self.node;
-        let ids = on_ui(&self.link, move |app| model::selection(app, node))?;
+        let ids = selected(&self.link, node)?;
         provider_array(&self.link, &ids)
     }
     fn CanSelectMultiple(&self) -> Result<BOOL> {
-        self.link.live_node(self.node).map(|_| true.into())
+        if matches!(self.node.kind, Kind::Chrome { .. }) {
+            let node = self.node;
+            return read_element(&self.link, node).map(|e| e.selection_multiple.into());
+        }
+        self.link
+            .live_node(self.node)
+            .map(|_| (!matches!(self.node.kind, Kind::Chrome { .. })).into())
     }
     fn IsSelectionRequired(&self) -> Result<BOOL> {
+        if matches!(self.node.kind, Kind::Chrome { .. }) {
+            let node = self.node;
+            return read_element(&self.link, node).map(|e| e.selection_required.into());
+        }
         self.link.live_node(self.node).map(|_| false.into())
     }
 }
@@ -455,7 +571,93 @@ impl ISelectionItemProvider_Impl for Provider_Impl {
     }
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
         self.read()?;
+        if matches!(self.node.kind, Kind::Chrome { .. }) {
+            let node = self.node;
+            let container = selection_owner(&self.link, node)?;
+            return get(&self.link, container);
+        }
         get(&self.link, self.grid())
+    }
+}
+impl IToggleProvider_Impl for Provider_Impl {
+    fn Toggle(&self) -> Result<()> {
+        let node = self.node;
+        let e = read_element(&self.link, node)?;
+        if e.toggle.is_none() {
+            return Err(E_INVALIDARG.into());
+        }
+        if !e.enabled {
+            return Err(HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into());
+        }
+        super::defer_invoke(&self.link, node)
+    }
+    fn ToggleState(&self) -> Result<ToggleState> {
+        let node = self.node;
+        read_element(&self.link, node).map(|e| {
+            if e.toggle == Some(true) {
+                ToggleState_On
+            } else {
+                ToggleState_Off
+            }
+        })
+    }
+}
+impl IValueProvider_Impl for Provider_Impl {
+    fn SetValue(&self, value: &windows::core::PCWSTR) -> Result<()> {
+        let e = read_element(&self.link, self.node)?;
+        if e.value_read_only {
+            return Err(HRESULT(UIA_E_NOTSUPPORTED as i32).into());
+        }
+        if value.is_null() {
+            return Err(E_INVALIDARG.into());
+        }
+        // SAFETY: UIA supplies a valid NUL-terminated UTF-16 input for the callback.
+        // Copy before the owner-thread hop; no borrowed client pointer is queued.
+        let text = unsafe { value.to_string() }?;
+        auxiliary::act(&self.link, self.node, auxiliary::Action::Value(text))
+    }
+    fn Value(&self) -> Result<BSTR> {
+        let node = self.node;
+        read_element(&self.link, node).and_then(|e| {
+            e.value
+                .map(|v| BSTR::from(v.as_str()))
+                .ok_or_else(|| Error::from_hresult(E_INVALIDARG))
+        })
+    }
+    fn IsReadOnly(&self) -> Result<BOOL> {
+        read_element(&self.link, self.node).map(|e| e.value_read_only.into())
+    }
+}
+impl IRangeValueProvider_Impl for Provider_Impl {
+    fn SetValue(&self, value: f64) -> Result<()> {
+        let e = read_element(&self.link, self.node)?;
+        if e.range_read_only {
+            return Err(HRESULT(UIA_E_NOTSUPPORTED as i32).into());
+        }
+        if !value.is_finite() {
+            return Err(E_INVALIDARG.into());
+        }
+        auxiliary::act(&self.link, self.node, auxiliary::Action::Range(value))
+    }
+    fn Value(&self) -> Result<f64> {
+        let node = self.node;
+        read_element(&self.link, node)
+            .and_then(|e| e.range.ok_or_else(|| Error::from_hresult(E_INVALIDARG)))
+    }
+    fn IsReadOnly(&self) -> Result<BOOL> {
+        read_element(&self.link, self.node).map(|e| e.range_read_only.into())
+    }
+    fn Minimum(&self) -> Result<f64> {
+        read_element(&self.link, self.node).map(|e| e.range_min)
+    }
+    fn Maximum(&self) -> Result<f64> {
+        read_element(&self.link, self.node).map(|e| e.range_max)
+    }
+    fn SmallChange(&self) -> Result<f64> {
+        read_element(&self.link, self.node).map(|e| e.range_small)
+    }
+    fn LargeChange(&self) -> Result<f64> {
+        read_element(&self.link, self.node).map(|e| e.range_large)
     }
 }
 impl IScrollItemProvider_Impl for Provider_Impl {
@@ -470,6 +672,13 @@ impl IVirtualizedItemProvider_Impl for Provider_Impl {
 }
 impl IInvokeProvider_Impl for Provider_Impl {
     fn Invoke(&self) -> Result<()> {
+        if matches!(self.node.kind, Kind::Chrome { .. }) {
+            let node = self.node;
+            let e = read_element(&self.link, node)?;
+            if !e.enabled {
+                return Err(HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into());
+            }
+        }
         self.read()?;
         super::defer_invoke(&self.link, self.node)
     }
@@ -568,6 +777,64 @@ impl IExpandCollapseProvider_Impl for Provider_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uia_details_file_is_data_item_without_expand_pattern() {
+        let link = WindowLink::new(HWND::default(), 1);
+        let container = Node {
+            pane: crate::workspace::PaneId(1),
+            generation: 1,
+            view: ViewKind::Details,
+            kind: Kind::View(ViewKind::Details),
+            ..Node::ROOT
+        };
+        lock(&link.scopes).insert((container.pane, 0), (ViewKind::Details, 1));
+        for folder in [false, true] {
+            let node = container.row(u32::from(folder), folder);
+            assert_eq!(control_type(node), UIA_DataItemControlTypeId.0);
+            let p = get(&link, node).unwrap();
+            for id in [
+                UIA_InvokePatternId,
+                UIA_SelectionItemPatternId,
+                UIA_ScrollItemPatternId,
+                UIA_VirtualizedItemPatternId,
+            ] {
+                // SAFETY: owned local provider; these fixed patterns do not hop or call UIA.
+                assert!(unsafe { p.GetPatternProvider(id) }.is_ok());
+            }
+            let mut ptr = std::ptr::null_mut();
+            // SAFETY: local provider and writable output; verify the nullable ABI for a file.
+            let hr = unsafe {
+                (p.vtable().GetPatternProvider)(p.as_raw(), UIA_ExpandCollapsePatternId, &mut ptr)
+            };
+            assert!(hr.is_ok());
+            assert_eq!(!ptr.is_null(), folder);
+            if !ptr.is_null() {
+                // SAFETY: successful callback transferred one IUnknown reference to this test.
+                drop(unsafe { IUnknown::from_raw(ptr) });
+            }
+        }
+        lock(&link.providers).clear();
+    }
+    #[test]
+    fn uia_chrome_provider_rejects_retained_nodes_after_surface_removal() {
+        let link = WindowLink::new(HWND::default(), 1);
+        let node = Node::chrome(chrome::Surface::Tabs, 1, 0);
+        lock(&link.chrome_nodes).insert(node, UIA_TabItemControlTypeId.0);
+        let retained = get(&link, node).unwrap();
+        // SAFETY: fixed identity/type query on our agile provider, with no APP
+        // installed. It must be answered from plain WindowLink metadata.
+        let ty = unsafe { retained.GetPropertyValue(UIA_ControlTypePropertyId) }.unwrap();
+        assert_eq!(i32::try_from(&ty).unwrap(), UIA_TabItemControlTypeId.0);
+        lock(&link.chrome_nodes).remove(&node);
+        // SAFETY: our retained agile provider; deliberately retired plain identity.
+        assert_eq!(
+            unsafe { retained.ProviderOptions() }.unwrap_err().code(),
+            UNAVAILABLE
+        );
+        assert_eq!(get(&link, node).unwrap_err().code(), UNAVAILABLE);
+        assert_eq!(link.hops.load(Ordering::Relaxed), 0);
+        lock(&link.providers).clear();
+    }
     #[test]
     fn uia_nullable_interfaces_match_sdk_abi_and_return_real_null() {
         assert_eq!(Simple::IID, IRawElementProviderSimple::IID);

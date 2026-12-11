@@ -79,6 +79,11 @@ pub struct Toast {
     layout: Option<(String, TextLayout, TextLayout)>,
 }
 impl Toast {
+    pub(crate) fn accessibility(&self) -> Option<(String, [f32; 4])> {
+        self.kind?;
+        let (_, text, _) = self.layout.as_ref()?;
+        Some((self.text.clone(), self.rect([text.width(), text.height()])))
+    }
     pub fn show(
         &mut self,
         text: impl Into<String>,
@@ -88,6 +93,7 @@ impl Toast {
     ) {
         let from = self.visual(now).unwrap_or(HIDDEN);
         self.text = text.into();
+        crate::window::uia::notify(&self.text);
         self.open_folder = None;
         self.action_pressed = false;
         self.kind = Some(kind);
@@ -162,6 +168,7 @@ impl Toast {
         }
     }
     pub fn clear(&mut self) {
+        crate::window::uia::toast_changed();
         self.open_folder = None;
         self.action_pressed = false;
         self.kind = None;
@@ -200,6 +207,7 @@ impl Toast {
             Some(14.0),
         )?;
         self.layout = Some((key, text, icon));
+        crate::window::uia::toast_changed();
         Ok(())
     }
     /// Card rectangle (DIP) at rest, for tests and drawing.

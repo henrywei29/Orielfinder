@@ -191,6 +191,7 @@ impl BatchDialog {
         self.rows.clear();
     }
     pub fn new(serial: u64, folder: PathBuf, items: Vec<Item>) -> Self {
+        crate::window::uia::dialogs_changed();
         let sources = items
             .iter()
             .map(|i| Source {
@@ -275,6 +276,7 @@ impl BatchDialog {
         }
     }
     fn recompute(&mut self) {
+        crate::window::uia::dialogs_changed();
         let empty = HashSet::new();
         self.preview = planner::preview(
             &self.sources,
@@ -378,6 +380,7 @@ impl BatchDialog {
     }
     /// The native focus entered a field's EDIT (click).
     pub fn field_focused(&mut self, field: Field) {
+        crate::window::uia::dialogs_changed();
         if self.focus != Control::Field(field) {
             if let Control::Field(f) = self.focus {
                 self.normalize(f);
@@ -386,6 +389,7 @@ impl BatchDialog {
         }
     }
     pub fn key(&mut self, key: Key) -> Option<Outcome> {
+        crate::window::uia::dialogs_changed();
         self.keyboard = true;
         match key {
             Key::Esc => return Some(Outcome::Cancel),
@@ -435,6 +439,7 @@ impl BatchDialog {
     }
     /// A click (`mouse`) or Space on a control.
     pub fn activate(&mut self, control: Control, mouse: bool) -> Option<Outcome> {
+        crate::window::uia::dialogs_changed();
         match control {
             Control::Tab(i) => {
                 self.set_tab(i);
@@ -486,7 +491,7 @@ impl BatchDialog {
     fn fields_top(&self) -> f32 {
         self.tabs_top() + 32.0 + 16.0
     }
-    fn info_rect(&self) -> [f32; 4] {
+    pub(crate) fn info_rect(&self) -> [f32; 4] {
         let c = self.card();
         let top = self.fields_top() + FIELDS_H + 8.0;
         [c[0] + PAD, top, c[2] - PAD, top + 32.0]
@@ -529,7 +534,7 @@ impl BatchDialog {
         let r = self.field_rect(field).unwrap_or_default();
         [r[0], y, r[2], y + 18.0]
     }
-    fn control_rect(&self, c: Control) -> [f32; 4] {
+    pub(crate) fn control_rect(&self, c: Control) -> [f32; 4] {
         let card = self.card();
         let (left, right) = (card[0] + PAD, card[2] - PAD);
         let y = self.fields_top();
@@ -602,7 +607,7 @@ impl BatchDialog {
 
     // -- text + drawing -----------------------------------------------------
 
-    fn info_text(&self, strings: &Strings) -> (String, bool) {
+    pub(crate) fn info_text(&self, strings: &Strings) -> (String, bool) {
         let p = &self.preview;
         if p.invalid_pattern {
             (strings.batch_invalid_pattern().into(), true)
@@ -616,7 +621,7 @@ impl BatchDialog {
             (strings.batch_ready(p.changed), false)
         }
     }
-    fn reason(&self, state: &State, new: &str, strings: &Strings) -> Option<String> {
+    pub(crate) fn reason(&self, state: &State, new: &str, strings: &Strings) -> Option<String> {
         Some(match state {
             State::Invalid(e) => {
                 strings.rename_error(&oriel_ops::rename::RenameError::Invalid(e.clone()), new)
@@ -1045,6 +1050,28 @@ impl BatchDialog {
             let r = self.control_rect(control);
             let pressed = self.pressed == Some(control);
             let hovered = self.hover == Some(control);
+            if crate::theme::palette().is_high_contrast {
+                let p = crate::controls::button_paint(
+                    crate::theme::palette(),
+                    if primary {
+                        crate::controls::ButtonStyle::Accent
+                    } else {
+                        crate::controls::ButtonStyle::Normal
+                    },
+                    !primary || enabled,
+                    crate::controls::Visual {
+                        hover: hovered,
+                        pressed,
+                        focused: false,
+                    },
+                );
+                frame.rounded_fill(r, 4., p.fill);
+                frame.rounded_outline(r, 4., 1., p.border);
+                if let Some(text) = text {
+                    frame.text_layout(text, r, p.foreground, 1.);
+                }
+                continue;
+            }
             let (fill, ink) = if primary && enabled {
                 (accent, crate::theme::palette().content.rgb)
             } else if primary {

@@ -29,6 +29,10 @@ mod viewport;
 pub(super) use panel::{message, ContentDrag, Drag, ScrollDrag};
 pub(crate) use payload::{load_media, MediaPayload};
 use payload::{HashState, Payload, Update};
+
+pub(in crate::window) fn accessible_page_edit(hwnd: HWND, pane: PaneId) {
+    pdf_edit::start(hwnd, pane);
+}
 #[cfg(not(feature = "release"))]
 mod test_hook;
 mod worker;
@@ -176,6 +180,9 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(in crate::window) fn keyboard_visible(&self) -> bool {
+        self.enabled && self.rect.is_some() && self.visibility != Visibility::Collapsed
+    }
     pub(super) fn retheme(&mut self, dark: bool, strings: &'static crate::strings::Strings) {
         self.dark = dark;
         self.relocalize(strings);
@@ -262,6 +269,7 @@ impl State {
     }
 
     fn start_input(&self, diag: &SharedDiagnostics, kind: InputKind) -> Option<InputFrame> {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Preview);
         if self.input_frame.is_some() {
             return None;
         }
@@ -480,6 +488,306 @@ fn miller_preview_column(
 }
 
 impl App {
+    pub(super) fn activate_preview_element(&mut self, pane: PaneId, sub: u32) {
+        self.focus_preview_region(pane);
+        if let Some(control) = sub
+            .checked_sub(100)
+            .and_then(|i| {
+                [
+                    pdf::Control::Previous,
+                    pdf::Control::Page,
+                    pdf::Control::Next,
+                    pdf::Control::Out,
+                    pdf::Control::Percent,
+                    pdf::Control::In,
+                    pdf::Control::Fit,
+                    pdf::Control::Actual,
+                    pdf::Control::Thumbs,
+                ]
+                .get(i as usize)
+            })
+            .copied()
+        {
+            if let Some(reader) = self
+                .win
+                .panes
+                .get_mut(pane)
+                .and_then(|p| p.preview.pdf.as_mut())
+            {
+                reader.control(control);
+            }
+        } else if sub == 200 {
+            let playing = self
+                .win
+                .panes
+                .get(pane)
+                .and_then(|p| {
+                    let preview = &p.preview;
+                    preview
+                        .player
+                        .as_ref()?
+                        .accessibility_control(preview.type_rect()?)
+                        .map(|(_, playing)| playing)
+                })
+                .unwrap_or(false);
+            self.preview_media_action(
+                pane,
+                if playing {
+                    media::Action::Pause
+                } else {
+                    media::Action::Play
+                },
+            );
+        } else if (300..310).contains(&sub) {
+            self.focus_preview(pane, Some((sub - 300) as usize));
+        } else if sub == 400 {
+            self.retry_office_preview(pane);
+        } else if sub == 402 {
+            self.copy_preview_hash(pane);
+        }
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Preview);
+        changed(self, true);
+    }
+    pub(super) fn preview_keyboard_focused(&self) -> bool {
+        self.win.active().preview.focused
+    }
+    pub(super) fn focus_preview_keyboard(&mut self) {
+        let id = self.win.panes.active_id();
+        self.focus_preview_region(id);
+        uia::chrome::focus_first(self, uia::chrome::Surface::Preview);
+    }
+    pub(super) fn preview_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use oriel_core::catalogue::Key;
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        let mut out = Vec::new();
+        for pane in self.win.panes.visible() {
+            let Some(p) = self.win.panes.get(pane) else {
+                continue;
+            };
+            let preview = &p.preview;
+            let Some(rect) = preview
+                .rect
+                .filter(|_| preview.enabled && preview.visibility != Visibility::Collapsed)
+            else {
+                continue;
+            };
+            let s = p.model.strings;
+            let generation = preview.result.as_ref().map_or(0, |r| r.request.generation);
+            let name = preview
+                .result
+                .as_ref()
+                .map(|r| format!("{}: {}", s.t(Key::Uia_Preview), r.name))
+                .unwrap_or_else(|| s.t(Key::Uia_Preview).into());
+            let mut root =
+                ElementInfo::new(Surface::Preview, 0, 0, UIA_PaneControlTypeId, name, rect)
+                    .scoped(pane, generation);
+            root.focusable = true;
+            out.push(root);
+            for row in preview.accessibility_metadata(s) {
+                let mut e = ElementInfo::new(
+                    Surface::Preview,
+                    0,
+                    300 + row.index as u32,
+                    UIA_TextControlTypeId,
+                    format!("{}: {}", row.name, row.value),
+                    row.rect,
+                )
+                .parent(Surface::Preview, 0, 0)
+                .scoped(pane, generation);
+                e.value = Some(row.value);
+                e.focusable = true;
+                e.invoke = true;
+                e.focused = preview.focused && preview.focused_row == Some(row.index);
+                out.push(e);
+            }
+            if let Some(rect) = preview.accessibility_retry() {
+                let mut e = ElementInfo::new(
+                    Surface::Preview,
+                    0,
+                    400,
+                    UIA_ButtonControlTypeId,
+                    s.retry,
+                    rect,
+                )
+                .parent(Surface::Preview, 0, 0)
+                .scoped(pane, generation);
+                e.focusable = true;
+                e.invoke = true;
+                out.push(e);
+            }
+            if let Some(rect) = preview.accessibility_hash_button() {
+                let mut e = ElementInfo::new(
+                    Surface::Preview,
+                    0,
+                    402,
+                    UIA_ButtonControlTypeId,
+                    s.preview_copy(),
+                    rect,
+                )
+                .parent(Surface::Preview, 0, 0)
+                .scoped(pane, generation);
+                e.invoke = true;
+                e.focusable = true;
+                out.push(e);
+            }
+            let notice = if let Some(status) = preview.office {
+                Some(match status {
+                    office::Status::Preparing(stage) => s.office_progress(stage),
+                    office::Status::Failed(format, reason) => {
+                        s.office_failure(reason.text(format)).into()
+                    }
+                })
+            } else if let Some(result) = &preview.result {
+                matches!(result.payload, Payload::Neutral | Payload::Blank)
+                    .then(|| s.preview_type(result.kind()).to_owned())
+            } else {
+                Some(s.preview_empty().to_owned())
+            };
+            if let Some(notice) = notice {
+                out.push(
+                    ElementInfo::new(
+                        Surface::Preview,
+                        0,
+                        401,
+                        UIA_TextControlTypeId,
+                        notice,
+                        preview.type_rect().unwrap_or(rect),
+                    )
+                    .parent(Surface::Preview, 0, 0)
+                    .scoped(pane, generation),
+                );
+            }
+            if let Some(result) = &preview.result {
+                let ty = match result.payload {
+                    Payload::Image(_) => UIA_ImageControlTypeId,
+                    Payload::Media(_) => UIA_GroupControlTypeId,
+                    Payload::Blank | Payload::Neutral => UIA_TextControlTypeId,
+                    _ => UIA_DocumentControlTypeId,
+                };
+                let mut e = ElementInfo::new(
+                    Surface::Preview,
+                    1,
+                    ty.0 as u32,
+                    ty,
+                    result.name.clone(),
+                    preview.type_rect().unwrap_or(rect),
+                )
+                .parent(Surface::Preview, 0, 0)
+                .scoped(pane, generation);
+                e.help = result
+                    .values
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if let Payload::Image(image) = &result.payload {
+                    e.help = s.fmt(
+                        Key::Uia_ImageDimensions,
+                        &[&image.original[0], &image.original[1]],
+                    );
+                }
+                out.push(e);
+            }
+            if let Some(reader) = &preview.pdf {
+                for (i, (control, key)) in [
+                    (pdf::Control::Previous, Key::Uia_PreviousPage),
+                    (pdf::Control::Page, Key::Uia_Page),
+                    (pdf::Control::Next, Key::Uia_NextPage),
+                    (pdf::Control::Out, Key::Uia_ZoomOut),
+                    (pdf::Control::Percent, Key::Uia_FitPage),
+                    (pdf::Control::In, Key::Uia_ZoomIn),
+                    (pdf::Control::Fit, Key::Uia_FitPage),
+                    (pdf::Control::Actual, Key::Uia_ActualSize),
+                    (pdf::Control::Thumbs, Key::Uia_PageThumbnails),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let Some(rect) = reader.control_rect(control) else {
+                        continue;
+                    };
+                    let name = if control == pdf::Control::Page {
+                        s.fmt(key, &[&(reader.page() + 1), &reader.pages()])
+                    } else {
+                        s.t(key).into()
+                    };
+                    let mut e = ElementInfo::new(
+                        Surface::Preview,
+                        0,
+                        100 + i as u32,
+                        UIA_ButtonControlTypeId,
+                        name,
+                        rect,
+                    )
+                    .parent(Surface::Preview, 0, 0)
+                    .scoped(pane, generation);
+                    e.invoke = true;
+                    e.focusable = e.invoke;
+                    if control == pdf::Control::Page {
+                        e.value = Some((reader.page() + 1).to_string());
+                    }
+                    if control == pdf::Control::Thumbs {
+                        e.toggle = Some(reader.thumbs_open());
+                    }
+                    out.push(e);
+                }
+                for (page, rect) in reader.page_rects() {
+                    let name = s.fmt(Key::Uia_Page, &[&(page + 1), &reader.pages()]);
+                    out.push(
+                        ElementInfo::new(
+                            Surface::Preview,
+                            page as u32 + 2,
+                            0,
+                            UIA_ImageControlTypeId,
+                            name,
+                            rect,
+                        )
+                        .parent(Surface::Preview, 1, UIA_DocumentControlTypeId.0 as u32)
+                        .scoped(pane, generation),
+                    );
+                }
+            }
+            if let (Some(player), Some(rect)) = (&preview.player, preview.type_rect()) {
+                if let Some((rect, playing)) = player.accessibility_control(rect) {
+                    let mut e = ElementInfo::new(
+                        Surface::Preview,
+                        0,
+                        200,
+                        UIA_ButtonControlTypeId,
+                        s.t(if playing {
+                            Key::Progress_Pause
+                        } else {
+                            Key::Uia_Play
+                        }),
+                        rect,
+                    )
+                    .parent(Surface::Preview, 1, UIA_GroupControlTypeId.0 as u32)
+                    .scoped(pane, generation);
+                    e.focusable = true;
+                    e.invoke = true;
+                    e.toggle = Some(playing);
+                    out.push(e);
+                }
+                if let Some((rect, percent)) = player.accessibility_position(rect) {
+                    let mut e = ElementInfo::new(
+                        Surface::Preview,
+                        0,
+                        201,
+                        UIA_SliderControlTypeId,
+                        s.t(Key::Uia_PlaybackPosition),
+                        rect,
+                    )
+                    .parent(Surface::Preview, 1, UIA_GroupControlTypeId.0 as u32)
+                    .scoped(pane, generation);
+                    e.range = Some(percent);
+                    out.push(e);
+                }
+            }
+        }
+        out
+    }
     pub(super) fn zip_codepage_changed(&mut self) {
         self.each_pane(|p, ctx| {
             if p.s
@@ -590,6 +898,7 @@ impl Pane<'_> {
             icon_size: oriel_shell::IconSize::from_scale(f64::from(ctx.g.dpi()) / 96.0),
         });
         if state.source != source || request_model.is_some_and(|m| state.root != m.root) {
+            uia::chrome::invalidate_surface(uia::chrome::Surface::Preview);
             state.clear_content();
             state.source = source;
             if let Some(m) = request_model {
@@ -892,6 +1201,7 @@ impl App {
     }
 
     pub(super) fn preview_ready(&mut self) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Preview);
         if self.closing {
             return;
         }
@@ -1305,6 +1615,7 @@ impl App {
     }
 
     pub(super) fn toggle_preview(&mut self, id: PaneId) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Preview);
         if !self.preview_slots().contains(&Some(id))
             || matches!(
                 self.preview_surface(id),

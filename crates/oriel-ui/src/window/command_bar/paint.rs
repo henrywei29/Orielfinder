@@ -135,7 +135,14 @@ impl Glyphs {
 }
 
 fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
-    let (text, shortcut) = match hit {
+    let (text, shortcut) = accessibility_label(strings, hit);
+    super::super::hub::bindings()
+        .first_text(shortcut)
+        .map_or_else(|| text.clone(), |key| format!("{text} ({key})"))
+}
+
+pub(super) fn accessibility_label(strings: &Strings, hit: BarHit) -> (String, &'static str) {
+    match hit {
         BarHit::DirectMiller => (
             strings.cmd(&Cmd::View(ViewMode::MillerColumns)),
             "span.view.miller",
@@ -177,10 +184,7 @@ fn tooltip_label(strings: &Strings, hit: BarHit) -> String {
             strings.t(Key::Ui_paint_tooltip_label_1).into(),
             "span.view.splitView",
         ),
-    };
-    super::super::hub::bindings()
-        .first_text(shortcut)
-        .map_or_else(|| text.clone(), |key| format!("{text} ({key})"))
+    }
 }
 
 impl App {
@@ -322,7 +326,10 @@ impl CommandBarState {
         } else {
             theme::palette().text_secondary.rgb
         };
-        let opacity = if enabled { 1.0 } else { 0.3 };
+        let color = theme::palette()
+            .disabled_ink(theme::PaintColor::opaque(color), enabled)
+            .rgb;
+        let opacity = theme::palette().disabled_opacity(enabled, 0.3);
         if matches!(hit, BarHit::NewFolder | BarHit::Split)
             && appearance_assets::structural_icon(
                 frame,

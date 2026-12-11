@@ -177,6 +177,7 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     pub(crate) fn batch_outcome(&mut self, ctx: &mut PaneContext<'_>, outcome: Outcome) {
+        crate::window::uia::dialogs_changed();
         let Some(d) = self.w.ops.batch.take() else {
             return;
         };

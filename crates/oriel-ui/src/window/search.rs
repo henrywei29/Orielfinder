@@ -87,6 +87,68 @@ impl State {
 pub(crate) fn post_sync(hwnd: HWND) {
     let _ = platform::post_with(hwnd, WM_SEARCH, SYNC);
 }
+
+impl App {
+    pub(super) fn search_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        let pane = self.win.active();
+        let s = pane.model.strings;
+        let mut search = ElementInfo::new(
+            Surface::Search,
+            0,
+            0,
+            UIA_GroupControlTypeId,
+            s.search_placeholder(
+                pane.location == crate::pane::special::Location::Home,
+                pane.log_page.open,
+            ),
+            self.search.rect,
+        );
+        search.value = Some(pane.search.text.clone());
+        search.enabled = self.search.enabled;
+        search.invoke = true;
+        search.focusable = true;
+        search.accel = uia::chrome::accelerator(&hub::bindings(), "span.navigate.search");
+        let mut out = vec![search];
+        let scale = self.ui.dpi().max(96) as f32 / 96.;
+        for id in self.win.panes.visible() {
+            let Some(p) = self.win.panes.get(id) else {
+                continue;
+            };
+            if let Some(rect) = p.filter_bar.rect {
+                let root = ElementInfo::new(
+                    Surface::Search,
+                    1,
+                    0,
+                    UIA_GroupControlTypeId,
+                    s.t(oriel_core::catalogue::Key::Text_ToggleFilterBar),
+                    rect.map(|v| v / scale),
+                )
+                .scoped(id, p.model.uia_generation);
+                let mut text = ElementInfo::new(
+                    Surface::Search,
+                    1,
+                    1,
+                    UIA_TextControlTypeId,
+                    p.filter_bar.accessibility_count().unwrap_or_default(),
+                    rect.map(|v| v / scale),
+                )
+                .parent(Surface::Search, 1, 0)
+                .scoped(id, p.model.uia_generation);
+                text.value = Some(
+                    if p.location == crate::pane::special::Location::RecycleBin {
+                        p.recycle.filter_text.clone()
+                    } else {
+                        p.model.filter_text().into()
+                    },
+                );
+                out.extend([root, text]);
+            }
+        }
+        out
+    }
+}
 pub(crate) fn post_blur(hwnd: HWND) {
     let _ = platform::post_with(hwnd, WM_SEARCH, BLUR);
 }
@@ -148,6 +210,7 @@ impl App {
             &pane.search.text
         };
         if text != self.search.label_key || self.search.label.is_none() {
+            uia::search_changed();
             if let Some(engine) = &self.text {
                 self.search.label = engine
                     .layout_sized(

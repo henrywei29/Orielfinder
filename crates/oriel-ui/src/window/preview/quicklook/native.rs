@@ -538,7 +538,40 @@ fn point(hwnd: HWND, lp: LPARAM, screen: bool) -> [f32; 2] {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) =
+        crate::window::uia::message_for(hwnd, msg, wp, lp, crate::window::uia::Owner::QuickLook)
+    {
+        return result;
+    }
+    if matches!(
+        msg,
+        WM_KEYDOWN
+            | WM_LBUTTONUP
+            | WM_MOUSEWHEEL
+            | WM_MOUSEHWHEEL
+            | WM_SIZE
+            | WM_DPICHANGED
+            | WM_ACTIVATE
+            | WM_PREVIEW_READY
+            | WM_PREVIEW_MEDIA
+            | WM_COMMAND
+            | WM_SETTEXT
+    ) || msg == pdf::WM_PDF_READY
+        || msg == appearance::WM_PALETTE_CHANGED
+        || msg == appearance_assets::WM_APPEARANCE_ASSET_READY
+        || msg == crate::window::settings::WM_SETTINGS_CHANGED
+        || msg == actions::WM_QUICK_LOOK_SAVED
+    {
+        crate::window::uia::auxiliary::changed(hwnd);
+    }
     match msg {
+        WM_DESTROY => {
+            crate::window::uia::destroy(hwnd);
+        }
+        WM_NCDESTROY => {
+            crate::window::uia::forget_hwnd(hwnd);
+            return default_proc(hwnd, msg, wp, lp);
+        }
         appearance_assets::WM_APPEARANCE_ASSET_READY => {
             let snapshot = appearance_assets::snapshot();
             let _ = window(hwnd, |w| {

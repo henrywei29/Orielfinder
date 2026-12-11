@@ -193,6 +193,9 @@ pub(super) fn execute_toolbar(command: Command) {
     execute_source(command, true);
 }
 fn execute_source(command: Command, toolbar: bool) {
+    if !matches!(command, Command::CycleRegion(_)) {
+        uia::chrome::clear_focus();
+    }
     if toolbar && command == Command::CopyPath {
         with_app(|a| a.with_pane(|p, ctx| p.copy_path_command(ctx, true)));
         return;
@@ -405,7 +408,7 @@ pub(super) fn recording_chord(wp: WPARAM, lp: LPARAM) -> KeyChord {
 pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     if wp.0 == VK_APPS.0 as usize {
         // VK_APPS: DefWindowProc sends WM_CONTEXTMENU (lParam == -1), the app menu.
-        return false;
+        return uia::chrome::context();
     }
     let chord = native_chord(wp);
     #[cfg(not(feature = "release"))]
@@ -414,6 +417,18 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
 }
 
 pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, LPARAM)>) -> bool {
+    let region_trapped = with_app(|a| {
+        (a.help.is_some() || a.nav_popup.popup.is_open())
+            && a.resolve_shortcut(
+                chord,
+                native.map_or(0, |(_, lp)| ((lp.0 as u32 >> 16) & 255) as u8),
+            )
+            .is_some_and(|e| matches!(e.command, Command::CycleRegion(_)))
+    })
+    .unwrap_or(false);
+    if region_trapped {
+        return true;
+    }
     if nav_completion::key(hwnd, chord) {
         with_app(|a| {
             if let Some((msg, lp)) = native {
@@ -487,6 +502,10 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
         if !chord.ctrl && !chord.alt && matches!(chord.vk, 13 | 27 | 38 | 40) {
             palette::handle_key_code(usize::from(chord.vk));
         }
+        with_app(|a| queue_char(a, true));
+        return true;
+    }
+    if uia::chrome::keyboard(chord) {
         with_app(|a| queue_char(a, true));
         return true;
     }

@@ -1,0 +1,6 @@
+Window "tree-document.pdf"
+  ToolBar "Command bar"
+    Button "*" {Invoke}
+  Document "tree-document.pdf"
+    Image "Page * of *"
+  Button "Page * of *" {Invoke,Value}

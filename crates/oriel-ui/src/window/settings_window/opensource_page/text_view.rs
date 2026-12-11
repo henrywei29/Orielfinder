@@ -16,25 +16,30 @@ fn style() -> WINDOW_STYLE {
         | WS_TABSTOP
 }
 pub(in super::super) fn sync() {
-    let Some((parent, dpi, level, rect, visible, text, revision, focus, mut editor)) = with(|s| {
-        let visible = s.navigation.page == Page::OpenSource && !s.closing;
-        if !s.opensource.native_sync {
-            return None;
-        }
-        s.opensource.native_sync = false;
-        Some((
-            s.hwnd,
-            s.g.dpi() as u32,
-            s.level,
-            s.opensource.text_rect(),
-            visible,
-            s.opensource.text.clone(),
-            s.opensource.text_revision,
-            std::mem::take(&mut s.opensource.focus_text),
-            s.opensource.native.take(),
-        ))
-    })
-    .flatten() else {
+    let Some((parent, dpi, level, rect, visible, text, revision, focus, mut editor, name)) =
+        with(|s| {
+            let visible = s.navigation.page == Page::OpenSource && !s.closing;
+            if !s.opensource.native_sync {
+                return None;
+            }
+            s.opensource.native_sync = false;
+            Some((
+                s.hwnd,
+                s.g.dpi() as u32,
+                s.level,
+                s.opensource.text_rect(),
+                visible,
+                s.opensource.text.clone(),
+                s.opensource.text_revision,
+                std::mem::take(&mut s.opensource.focus_text),
+                s.opensource.native.take(),
+                language::strings()
+                    .t(TextKey::Settings_LicensesTitle)
+                    .to_owned(),
+            ))
+        })
+        .flatten()
+    else {
         return;
     };
     let scale = dpi as f32 / 96.;
@@ -75,6 +80,9 @@ pub(in super::super) fn sync() {
         }
     }
     if let Some(editor) = &mut editor {
+        if let Err(e) = editor.host.set_accessible_name(&name) {
+            with(|s| error(&s.diag, &format!("licence EDIT annotation: {e}")));
+        }
         if visible {
             let family = edit_faces::resolve(parent, "Cascadia Mono", "en");
             let _ = editor
@@ -109,6 +117,9 @@ unsafe extern "system" fn subclass(
     id: usize,
     _data: usize,
 ) -> LRESULT {
+    if msg == WM_DESTROY {
+        uia::annotation::clear(hwnd);
+    }
     match msg {
         WM_KEYDOWN if wp.0 == 9 => {
             // SAFETY: query-only modifier state.

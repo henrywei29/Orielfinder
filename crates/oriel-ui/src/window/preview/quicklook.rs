@@ -7,12 +7,17 @@ use oriel_preview::{
     PreviewType,
 };
 
+#[path = "../uia/quicklook.rs"]
+mod accessibility;
 mod actions;
 mod image_text;
 mod ink;
 mod native;
 mod paint;
 mod pdf_reader;
+pub(in crate::window) use accessibility::{
+    accessibility_access, accessibility_action, accessibility_ready,
+};
 #[cfg(not(feature = "release"))]
 mod test_hook;
 
@@ -591,6 +596,7 @@ pub(in crate::window) fn close_with_main(main: HWND, to_tray: bool) {
 }
 
 fn close_window(mut window: Window, reuse: bool, destroy: bool) {
+    crate::window::uia::auxiliary::parked(window.hwnd);
     let started = Instant::now();
     let diag = window.diag.clone();
     window.slot.store(0, Ordering::Release);

@@ -28,7 +28,7 @@ pub(super) struct Data {
     pub column: i32,
 }
 impl Data {
-    fn new(parent: Option<Node>, name: String, rect: [f64; 4]) -> Self {
+    pub(super) fn new(parent: Option<Node>, name: String, rect: [f64; 4]) -> Self {
         Self {
             parent,
             name,
@@ -114,7 +114,8 @@ fn folder_stamp(view: ViewKind, column: u64, model: &FolderModel) -> node::Stamp
         column,
     }
 }
-thread_local! {static GENERATIONS: RefCell<Option<node::Generations>> = const {RefCell::new(None)};}
+static GENERATIONS: context::Local<RefCell<Option<node::Generations>>> =
+    context::Local::new(|c| &c.generations);
 pub(super) fn retain_generations(scopes: &[(crate::workspace::PaneId, u32)]) {
     GENERATIONS.with(|slot| {
         if let Some(g) = slot.borrow_mut().as_mut() {
@@ -169,18 +170,28 @@ fn pane_node(pane: PaneId) -> Node {
 }
 pub(super) fn row_node(pane: &PaneState, column: u32, key: u32) -> Node {
     let container = container(pane, column);
-    let tree = folder_model(pane, column).is_some_and(|m| m.tree_enabled());
+    let tree = folder_model(pane, column).is_some_and(|m| row_expands(m, key));
     container.row(key, tree)
 }
-fn origin(app: &App) -> [f64; 2] {
+fn row_expands(model: &FolderModel, key: u32) -> bool {
+    model.tree_enabled() && model.entry(key).is_some_and(|e| e.is_dir())
+}
+pub(super) fn origin(app: &App) -> [f64; 2] {
+    hwnd_origin(app.hwnd)
+}
+pub(super) fn hwnd_origin(hwnd: HWND) -> [f64; 2] {
     let mut point = POINT::default();
     // SAFETY: app owns a live main HWND, point is writable; no COM or pumping.
     unsafe {
-        let _ = ClientToScreen(app.hwnd, &mut point);
+        let _ = ClientToScreen(hwnd, &mut point);
     }
     [point.x as f64, point.y as f64]
 }
-fn screen(rect: [f32; 4], origin: [f64; 2], scale: f32) -> [f64; 4] {
+pub(super) fn hwnd_scale(hwnd: HWND) -> f32 {
+    // SAFETY: read-only DPI query of this live owner HWND, no message pumping.
+    unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) }.max(96) as f32 / 96.
+}
+pub(super) fn screen(rect: [f32; 4], origin: [f64; 2], scale: f32) -> [f64; 4] {
     [
         origin[0] + (rect[0] * scale) as f64,
         origin[1] + (rect[1] * scale) as f64,
@@ -235,11 +246,18 @@ fn is_special(view: ViewKind) -> bool {
 }
 
 pub(super) fn data(app: &mut App, id: Node) -> Result<Data> {
+    if matches!(id.kind, Kind::Chrome { .. }) {
+        return chrome::data(app, id);
+    }
     let origin = origin(app);
     if id == Node::ROOT {
         return Ok(Data::new(
             None,
-            oriel_core::identity::CURRENT.display_name.into(),
+            if app.tool.is_some() {
+                app.win.active().model.strings.t(Key::Tooltip_Log).into()
+            } else {
+                oriel_core::identity::CURRENT.display_name.into()
+            },
             [
                 origin[0],
                 origin[1],
@@ -311,7 +329,17 @@ pub(super) fn data(app: &mut App, id: Node) -> Result<Data> {
                 },
             )
         } else {
-            (String::new(), rect, container)
+            (
+                details
+                    .columns
+                    .visible
+                    .iter()
+                    .map(|c| p.model.strings.headers[c.index()])
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                rect,
+                container,
+            )
         };
         return Ok(Data::new(Some(parent), name, screen(rect, origin, 1.0)));
     }
@@ -382,13 +410,7 @@ pub(super) fn data(app: &mut App, id: Node) -> Result<Data> {
                 .get(column as usize)
                 .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
             d.column = column as i32;
-            d.parent = Some(Node {
-                kind: Kind::Row {
-                    key,
-                    tree: model.tree_enabled(),
-                },
-                ..id
-            });
+            d.parent = Some(row_node(p, id.column, key));
             let left = details.rect[0] + details.columns.start(col) - details.x.position;
             d.rect = screen(
                 clipped(
@@ -399,6 +421,9 @@ pub(super) fn data(app: &mut App, id: Node) -> Result<Data> {
                 1.0,
             );
             d.name = cell_text(model, key, col, app);
+            if d.name.is_empty() {
+                d.name = model.strings.t(Key::Uia_EmptyCell).into();
+            }
         }
         d
     } else {
@@ -509,7 +534,10 @@ fn special_data(
                 .get(key as usize)
                 .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
             (
-                card.name().into(),
+                card.drive().map_or_else(
+                    || card.name().into(),
+                    |drive| crate::pane::home_page::drive_name(drive, p.model.strings),
+                ),
                 p.home_page.screen_rect(key as usize),
                 p.home_page.selection.selected.contains(&key),
                 p.home_page.focus == Some(key as usize),
@@ -638,7 +666,17 @@ pub(super) fn realized(p: &PaneState, column: u32) -> Vec<u32> {
 }
 pub(super) fn children(app: &mut App, id: Node) -> Result<Vec<Node>> {
     if id == Node::ROOT {
-        return Ok(app.win.panes.visible().into_iter().map(pane_node).collect());
+        let mut children = chrome::roots(app);
+        children.extend(app.win.panes.visible().into_iter().map(pane_node));
+        let mut positions = children
+            .into_iter()
+            .map(|n| data(app, n).map(|d| (n, d.rect)))
+            .collect::<Result<Vec<_>>>()?;
+        positions.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]).then(a.1[0].total_cmp(&b.1[0])));
+        return Ok(positions.into_iter().map(|(n, _)| n).collect());
+    }
+    if matches!(id.kind, Kind::Chrome { .. }) {
+        return chrome::children(app, id);
     }
     let p = scope(app, id)?;
     Ok(match id.kind {
@@ -708,6 +746,9 @@ pub(super) fn navigate(app: &mut App, id: Node, direction: i32) -> Result<Option
     }
 }
 pub(super) fn focus(app: &mut App) -> Result<Option<Node>> {
+    if let Some(node) = chrome::current_focus(app) {
+        return Ok(Some(node));
+    }
     if app.ui.input.focused != Some(app.ui.content) {
         return Ok(None);
     }
@@ -731,6 +772,14 @@ pub(super) fn focus(app: &mut App) -> Result<Option<Node>> {
     Ok(key.map(|key| row_node(p, column, key)))
 }
 pub(super) fn hit(app: &mut App, x: f64, y: f64) -> Result<Option<Node>> {
+    let origin = origin(app);
+    let scale = app.ui.dpi().max(96) as f32 / 96.0;
+    for e in chrome::snapshot(app).into_iter().rev() {
+        let r = screen(e.rect, origin, scale);
+        if x >= r[0] && x < r[2] && y >= r[1] && y < r[3] {
+            return Ok(Some(e.node));
+        }
+    }
     for pane in children(app, Node::ROOT)? {
         for view in children(app, pane)? {
             for row in children(app, view)? {
@@ -754,6 +803,17 @@ pub(super) fn hit(app: &mut App, x: f64, y: f64) -> Result<Option<Node>> {
 }
 
 pub(super) fn selection(app: &mut App, id: Node) -> Result<Vec<Node>> {
+    if matches!(id.kind, Kind::Chrome { .. }) {
+        chrome::element(app, id)?;
+        return Ok(chrome::snapshot(app)
+            .into_iter()
+            .filter(|e| {
+                e.selected == Some(true)
+                    && chrome::selection_container(app, e.node).ok() == Some(id)
+            })
+            .map(|e| e.node)
+            .collect());
+    }
     let p = scope(app, id)?;
     let keys: Vec<u32> = match kind(p) {
         ViewKind::Home => p.home_page.selection.selected.iter().copied().collect(),
@@ -779,7 +839,64 @@ pub(super) enum Action {
     Realize,
 }
 pub(super) fn act(app: &mut App, id: Node, action: Action) -> Result<()> {
+    if matches!(id.kind, Kind::Chrome { .. }) {
+        if let Kind::Chrome {
+            surface: node::Surface::Shelf,
+            index,
+            sub: 0,
+        } = id.kind
+        {
+            if matches!(action, Action::Select | Action::Add | Action::Remove) {
+                chrome::element(app, id)?;
+                return if app.select_shelf_element(
+                    index,
+                    matches!(action, Action::Add),
+                    matches!(action, Action::Remove),
+                ) {
+                    Ok(())
+                } else {
+                    Err(E_INVALIDARG.into())
+                };
+            }
+        }
+        if matches!(action, Action::Remove) {
+            return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
+        }
+        if let Kind::Chrome {
+            surface: node::Surface::Palette,
+            index,
+            ..
+        } = id.kind
+        {
+            if matches!(action, Action::Select | Action::Add | Action::Focus) {
+                chrome::element(app, id)?;
+                app.select_palette_element(index as usize);
+                return Ok(());
+            }
+        }
+        if let Kind::Chrome {
+            surface: node::Surface::NavPopup,
+            index,
+            ..
+        } = id.kind
+        {
+            if matches!(action, Action::Select | Action::Add | Action::Focus) {
+                chrome::element(app, id)?;
+                app.select_nav_popup_element(index as usize);
+                return Ok(());
+            }
+        }
+        chrome::focus(app, id)?;
+        if matches!(action, Action::Select | Action::Add) {
+            let link = LINK
+                .with(|s| s.borrow().clone())
+                .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
+            return defer_invoke(&link, id);
+        }
+        return Ok(());
+    }
     data(app, id)?;
+    chrome::clear_focus();
     let key = match id.kind {
         Kind::Row { key, .. } | Kind::Cell { key, .. } => key,
         _ => return Err(E_INVALIDARG.into()),
@@ -998,6 +1115,23 @@ pub(super) fn grid_item(app: &mut App, id: Node, row: i32, column: i32) -> Resul
 mod tests {
     use super::*;
     use oriel_fs::{Entry, FolderListing, Timings};
+    #[test]
+    fn uia_details_inline_expansion_is_only_for_folder_rows() {
+        let mut model = FolderModel::new(&crate::strings::EN);
+        model.root = "D:/uia-memory-only".into();
+        model.set_listing(Arc::new(FolderListing {
+            entries: vec![
+                Entry::new("folder".encode_utf16().collect(), 16, 0, 0).unwrap(),
+                Entry::new("file.txt".encode_utf16().collect(), 0, 0, 0).unwrap(),
+            ],
+            directory_mtime: 0,
+            timings: Timings::default(),
+        }));
+        assert!(!row_expands(&model, 0));
+        model.set_tree_enabled(true);
+        assert!(row_expands(&model, 0));
+        assert!(!row_expands(&model, 1));
+    }
     #[test]
     fn uia_rename_keeps_live_identity_while_order_changes() {
         struct Restore(bool);

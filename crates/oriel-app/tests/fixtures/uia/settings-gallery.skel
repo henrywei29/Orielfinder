@@ -1,0 +1,6 @@
+Window "Settings"
+  Tab "Settings" {Selection}
+  Pane "Control gallery"
+    CheckBox "*" {Toggle}
+    Slider "*" {RangeValue}
+    RadioButton "*" {SelectionItem}

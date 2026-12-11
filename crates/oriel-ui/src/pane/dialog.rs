@@ -58,6 +58,7 @@ impl ConflictDialog {
         self.texts_key.clear();
     }
     pub fn new(job: JobId, conflict: Conflict, number: usize, total: usize) -> Self {
+        crate::window::uia::dialogs_changed();
         Self {
             job,
             conflict,
@@ -96,6 +97,7 @@ impl ConflictDialog {
         ]
     }
     pub fn key(&mut self, key: Key) -> Option<Outcome> {
+        crate::window::uia::dialogs_changed();
         self.keyboard = true;
         match key {
             Key::Esc => return Some(Outcome::Cancel(self.job)),
@@ -134,6 +136,7 @@ impl ConflictDialog {
         None
     }
     pub fn activate(&mut self, control: Control) -> Option<Outcome> {
+        crate::window::uia::dialogs_changed();
         self.focus = control;
         match control {
             Control::Option(i) => self.choice = CHOICES[i.min(2)],
@@ -174,7 +177,7 @@ impl ConflictDialog {
     fn options_top(&self) -> f32 {
         self.card()[1] + PAD + 22.0 + 10.0 + 18.0 + 22.0 + 12.0 + 96.0 + 16.0
     }
-    fn control_rect(&self, c: Control) -> [f32; 4] {
+    pub(crate) fn control_rect(&self, c: Control) -> [f32; 4] {
         let card = self.card();
         let left = card[0] + PAD;
         let right = card[2] - PAD;
@@ -504,6 +507,26 @@ impl ConflictDialog {
             let r = self.control_rect(control);
             let pressed = self.pressed == Some(control);
             let hovered = self.hover == Some(control);
+            if crate::theme::palette().is_high_contrast {
+                let p = crate::controls::button_paint(
+                    crate::theme::palette(),
+                    if primary {
+                        crate::controls::ButtonStyle::Accent
+                    } else {
+                        crate::controls::ButtonStyle::Normal
+                    },
+                    true,
+                    crate::controls::Visual {
+                        hover: hovered,
+                        pressed,
+                        focused: false,
+                    },
+                );
+                frame.rounded_fill(r, 4., p.fill);
+                frame.rounded_outline(r, 4., 1., p.border);
+                frame.text_layout(text, r, p.foreground, 1.);
+                continue;
+            }
             let (fill, ink) = if primary {
                 (accent, crate::theme::palette().content.rgb)
             } else if pressed {

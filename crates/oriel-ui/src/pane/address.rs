@@ -14,109 +14,6 @@ pub enum Hit {
     Empty,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::strings::EN;
-
-    #[test]
-    fn compact_layout_keeps_full_width_cache_and_segment_tooltips_in_each_pane() {
-        let engine = TextEngine::new().unwrap();
-        let mut ui = Demo::new((1600, 800), 96);
-        ui.set_workspace(&mut crate::workspace::Workspace::Classic {
-            left: crate::workspace::PaneId(1),
-            right: crate::workspace::PaneId(2),
-            ratio: 0.7,
-            active: crate::workspace::Side::Left,
-        });
-        let path = Path::new(r"C:\Adobe Acrobat Pro DC 2019\一二三四五六七八九十");
-        let mut wide = AddressBar::default();
-        let mut narrow = AddressBar::default();
-        ui.select(crate::demo::Slot::Left);
-        wide.prepare(&engine, path, &ui, true, &EN).unwrap();
-        assert!(!wide.compact);
-        ui.select(crate::demo::Slot::Right);
-        narrow.prepare(&engine, path, &ui, true, &EN).unwrap();
-        assert!(narrow.compact);
-        let widths = narrow.widths.clone();
-        let pointer = narrow.widths.as_ptr();
-        let piece = narrow
-            .pieces
-            .iter()
-            .position(|p| p.segment == Some(2))
-            .unwrap();
-        assert!(narrow.pieces[piece]
-            .tooltip
-            .as_ref()
-            .unwrap()
-            .contains("一二三四五六七八九十"));
-        narrow.hovered = Some(piece);
-        narrow.tooltip_visible = true;
-        for _ in 0..6 {
-            narrow.prepare(&engine, path, &ui, true, &EN).unwrap();
-            assert!(narrow.compact);
-        }
-        assert!(narrow.segment_tip.is_some());
-        assert_eq!(narrow.widths, widths);
-        assert_eq!(narrow.widths.as_ptr(), pointer);
-    }
-
-    #[test]
-    fn breadcrumbs_hit_segments_padding_and_inert_separators_and_cache_layouts() {
-        let engine = TextEngine::new().unwrap();
-        let mut ui = Demo::new((900, 600), 96);
-        let path = Path::new("C:\\Windows\\System32");
-        let mut bar = AddressBar::default();
-        bar.prepare(&engine, path, &ui, false, &EN).unwrap();
-        assert!(bar.icons.is_empty(), "icon font must stay off frame 1");
-        assert_eq!(bar.pieces.len(), 3);
-        let first = &bar.pieces[0];
-        let x = first.rect[0] + 1.0;
-        let y = first.rect[1] + 1.0;
-        assert_eq!(bar.hit(x, y), Hit::Segment(0));
-        assert_eq!(bar.target(0), Some(PathBuf::from("C:\\")));
-        assert_eq!(bar.target(2), None);
-        assert_eq!(bar.hit(first.rect[2] + 1.0, y), Hit::Chevron(0));
-        assert_eq!(bar.chevron(0).unwrap().1, PathBuf::from(r"C:\"));
-        assert_eq!(bar.hit(bar.rect[2] - 2.0, y), Hit::Empty);
-        let layout = std::ptr::from_ref(&bar.pieces[0].text);
-        bar.prepare(&engine, path, &ui, true, &EN).unwrap();
-        assert_eq!(bar.icons.len(), 5);
-        assert_eq!(std::ptr::from_ref(&bar.pieces[0].text), layout);
-        // Keep the 320-DIP workspace used by this breadcrumb truncation case.
-        let left = ui.rects.get(ui.content).unwrap().left;
-        ui.resize((left + 320, 600), 96);
-        bar.prepare(&engine, path, &ui, true, &EN).unwrap();
-        assert!(bar.pieces.first().unwrap().segment.is_none());
-        assert_eq!(bar.pieces.last().unwrap().segment, Some(2));
-        let p = &bar.pieces[0];
-        assert_eq!(bar.hit(p.rect[0] + 1.0, y), Hit::Inert);
-    }
-    #[test]
-    fn special_breadcrumb_is_one_inert_glyph_segment_and_folder_restores() {
-        let engine = TextEngine::new().unwrap();
-        let ui = Demo::new((900, 600), 96);
-        let mut bar = AddressBar::default();
-        let path = Path::new("C:\\Windows\\System32");
-        for location in [Location::Home, Location::RecycleBin] {
-            bar.prepare_location(&engine, path, &ui, true, &EN, location)
-                .unwrap();
-            assert_eq!(bar.segments.len(), 1);
-            assert_eq!(
-                bar.segments[0].label,
-                EN.view_name(location.mode().unwrap())
-            );
-            assert!(bar.special_icon.is_some());
-            let r = bar.pieces[0].rect;
-            assert_eq!(bar.hit(r[0] + 1., r[1] + 1.), Hit::Inert);
-            assert_eq!(bar.target(0), None);
-        }
-        bar.prepare(&engine, path, &ui, true, &EN).unwrap();
-        assert_eq!(bar.segments.len(), 3);
-        assert!(bar.special_icon.is_none());
-        assert_eq!(bar.target(0), Some("C:\\".into()));
-    }
-}
 struct Piece {
     segment: Option<usize>,
     rect: [f32; 4],
@@ -155,6 +52,43 @@ struct PathError {
 }
 
 impl AddressBar {
+    pub(crate) fn accessibility_hidden_ancestors(&self) -> impl Iterator<Item = (usize, &Segment)> {
+        self.segments.iter().enumerate().filter(|(index, _)| {
+            self.location == Location::Folder
+                && self.search_title.is_none()
+                && !self.pieces.is_empty()
+                && *index + 1 < self.segments.len()
+                && !self.pieces.iter().any(|p| p.segment == Some(*index))
+        })
+    }
+    pub(crate) fn ancestor_target(&self, index: usize) -> Option<PathBuf> {
+        (self.location == Location::Folder && index + 1 < self.segments.len())
+            .then(|| self.segments.get(index).map(|s| s.path.clone()))
+            .flatten()
+    }
+    /// Realised breadcrumb labels and hit boxes, without exposing text layouts.
+    pub(crate) fn accessibility_pieces(&self) -> Vec<(usize, String, [f32; 4], bool)> {
+        self.pieces
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                (
+                    i,
+                    p.segment
+                        .and_then(|index| self.segments.get(index))
+                        .map(|s| s.label.clone())
+                        .unwrap_or_else(|| {
+                            oriel_core::catalogue::current(
+                                oriel_core::catalogue::Key::Uia_BreadcrumbOverflow,
+                            )
+                            .into()
+                        }),
+                    p.rect,
+                    self.location == Location::Folder && p.segment.is_some(),
+                )
+            })
+            .collect()
+    }
     #[cfg(not(feature = "release"))]
     pub(crate) fn test_layout_state(&self) -> (bool, usize, usize) {
         (self.compact, self.segments.len(), self.pieces.len())
@@ -253,6 +187,9 @@ impl AddressBar {
             || self.dpi != dpi
             || self.location != location
             || self.multi != multi;
+        if path_changed || self.rect != r {
+            crate::window::uia::address_changed();
+        }
         let layout = |label: &str, width: f32, height: f32| {
             engine.layout_sized(
                 &label.encode_utf16().collect::<Vec<_>>(),
@@ -586,12 +523,14 @@ impl AddressBar {
                         r.right as f32 / scale,
                         r.bottom as f32 / scale,
                     ],
-                    if ui.input.hovered == Some(id) || ui.input.pressed == Some(id) {
+                    if !enabled && theme::palette().is_high_contrast {
+                        theme::palette().text_disabled.rgb
+                    } else if ui.input.hovered == Some(id) || ui.input.pressed == Some(id) {
                         theme::palette().text_primary.rgb
                     } else {
                         theme::palette().text_secondary.rgb
                     },
-                    if enabled { 1.0 } else { 0.3 },
+                    theme::palette().disabled_opacity(enabled, 0.3),
                 );
             }
         }
@@ -762,5 +701,116 @@ impl AddressBar {
             1.0,
         );
         frame.unclip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::strings::EN;
+
+    #[test]
+    fn compact_layout_keeps_full_width_cache_and_segment_tooltips_in_each_pane() {
+        let engine = TextEngine::new().unwrap();
+        let mut ui = Demo::new((1600, 800), 96);
+        ui.set_workspace(&mut crate::workspace::Workspace::Classic {
+            left: crate::workspace::PaneId(1),
+            right: crate::workspace::PaneId(2),
+            ratio: 0.7,
+            active: crate::workspace::Side::Left,
+        });
+        let path = Path::new(r"C:\Adobe Acrobat Pro DC 2019\一二三四五六七八九十");
+        let mut wide = AddressBar::default();
+        let mut narrow = AddressBar::default();
+        ui.select(crate::demo::Slot::Left);
+        wide.prepare(&engine, path, &ui, true, &EN).unwrap();
+        assert!(!wide.compact);
+        ui.select(crate::demo::Slot::Right);
+        narrow.prepare(&engine, path, &ui, true, &EN).unwrap();
+        assert!(narrow.compact);
+        let widths = narrow.widths.clone();
+        let pointer = narrow.widths.as_ptr();
+        let piece = narrow
+            .pieces
+            .iter()
+            .position(|p| p.segment == Some(2))
+            .unwrap();
+        assert!(narrow.pieces[piece]
+            .tooltip
+            .as_ref()
+            .unwrap()
+            .contains("一二三四五六七八九十"));
+        narrow.hovered = Some(piece);
+        narrow.tooltip_visible = true;
+        for _ in 0..6 {
+            narrow.prepare(&engine, path, &ui, true, &EN).unwrap();
+            assert!(narrow.compact);
+        }
+        assert!(narrow.segment_tip.is_some());
+        assert_eq!(narrow.widths, widths);
+        assert_eq!(narrow.widths.as_ptr(), pointer);
+    }
+
+    #[test]
+    fn breadcrumbs_hit_segments_padding_and_inert_separators_and_cache_layouts() {
+        let engine = TextEngine::new().unwrap();
+        let mut ui = Demo::new((900, 600), 96);
+        let path = Path::new("C:\\Windows\\System32");
+        let mut bar = AddressBar::default();
+        bar.prepare(&engine, path, &ui, false, &EN).unwrap();
+        assert!(bar.icons.is_empty(), "icon font must stay off frame 1");
+        assert_eq!(bar.pieces.len(), 3);
+        let first = &bar.pieces[0];
+        let x = first.rect[0] + 1.0;
+        let y = first.rect[1] + 1.0;
+        assert_eq!(bar.hit(x, y), Hit::Segment(0));
+        assert_eq!(bar.target(0), Some(PathBuf::from("C:\\")));
+        assert_eq!(bar.target(2), None);
+        assert_eq!(bar.hit(first.rect[2] + 1.0, y), Hit::Chevron(0));
+        assert_eq!(bar.chevron(0).unwrap().1, PathBuf::from(r"C:\"));
+        assert_eq!(bar.hit(bar.rect[2] - 2.0, y), Hit::Empty);
+        let layout = std::ptr::from_ref(&bar.pieces[0].text);
+        bar.prepare(&engine, path, &ui, true, &EN).unwrap();
+        assert_eq!(bar.icons.len(), 5);
+        assert_eq!(std::ptr::from_ref(&bar.pieces[0].text), layout);
+        // Keep the 320-DIP workspace used by this breadcrumb truncation case.
+        let left = ui.rects.get(ui.content).unwrap().left;
+        ui.resize((left + 320, 600), 96);
+        bar.prepare(&engine, path, &ui, true, &EN).unwrap();
+        assert!(bar.pieces.first().unwrap().segment.is_none());
+        assert_eq!(bar.pieces.last().unwrap().segment, Some(2));
+        let p = &bar.pieces[0];
+        assert_eq!(bar.hit(p.rect[0] + 1.0, y), Hit::Inert);
+        let hidden: Vec<_> = bar.accessibility_hidden_ancestors().collect();
+        assert!(!hidden.is_empty());
+        for (index, segment) in hidden {
+            assert!(!bar.pieces.iter().any(|p| p.segment == Some(index)));
+            assert_eq!(bar.ancestor_target(index), Some(segment.path.clone()));
+            assert!(index + 1 < bar.segments.len());
+        }
+    }
+    #[test]
+    fn special_breadcrumb_is_one_inert_glyph_segment_and_folder_restores() {
+        let engine = TextEngine::new().unwrap();
+        let ui = Demo::new((900, 600), 96);
+        let mut bar = AddressBar::default();
+        let path = Path::new("C:\\Windows\\System32");
+        for location in [Location::Home, Location::RecycleBin] {
+            bar.prepare_location(&engine, path, &ui, true, &EN, location)
+                .unwrap();
+            assert_eq!(bar.segments.len(), 1);
+            assert_eq!(
+                bar.segments[0].label,
+                EN.view_name(location.mode().unwrap())
+            );
+            assert!(bar.special_icon.is_some());
+            let r = bar.pieces[0].rect;
+            assert_eq!(bar.hit(r[0] + 1., r[1] + 1.), Hit::Inert);
+            assert_eq!(bar.target(0), None);
+        }
+        bar.prepare(&engine, path, &ui, true, &EN).unwrap();
+        assert_eq!(bar.segments.len(), 3);
+        assert!(bar.special_icon.is_none());
+        assert_eq!(bar.target(0), Some("C:\\".into()));
     }
 }

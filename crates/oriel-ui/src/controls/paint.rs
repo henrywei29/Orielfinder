@@ -40,7 +40,49 @@ pub struct ButtonPaint {
     pub foreground: PaintColor,
     pub opacity: f32,
 }
+#[derive(Clone, Copy, Debug)]
+pub struct TogglePaint {
+    pub fill: Option<PaintColor>,
+    pub border: PaintColor,
+    pub thumb: PaintColor,
+}
+pub fn toggle_paint(p: Palette, on: bool, enabled: bool, v: Visual) -> TogglePaint {
+    let t = p.controls();
+    TogglePaint {
+        fill: if p.is_high_contrast && !enabled {
+            None
+        } else {
+            Some(if !on {
+                t.toggle_off
+            } else if v.pressed {
+                t.toggle_on_pressed
+            } else if v.hover {
+                t.toggle_on_hover
+            } else {
+                t.toggle_on
+            })
+        },
+        border: p.disabled_ink(p.border_control, enabled),
+        thumb: p.disabled_ink(if on { t.toggle_knob } else { p.text_secondary }, enabled),
+    }
+}
 pub fn button_paint(p: Palette, style: ButtonStyle, enabled: bool, v: Visual) -> ButtonPaint {
+    if p.is_high_contrast {
+        let accent = matches!(style, ButtonStyle::Accent) && enabled;
+        let foreground = if !enabled {
+            p.text_disabled
+        } else if accent {
+            p.on_accent
+        } else {
+            p.hover_text
+        };
+        return ButtonPaint {
+            fill: if accent { p.accent } else { p.bg_layer3 },
+            border: foreground,
+            foreground,
+            opacity: 1.,
+        };
+    }
     let t = p.controls();
     let hover = enabled && v.hover;
     let pressed = enabled && v.pressed;
@@ -217,9 +259,9 @@ impl ControlText {
         if matches!(c.kind, Kind::Info { closed: true, .. }) {
             return;
         }
-        let opacity = if c.enabled { 1. } else { 0.3 };
+        let opacity = p.disabled_opacity(c.enabled, 0.3);
         let color = |c: PaintColor| PaintColor::rgba(c.rgb, (c.alpha as f32 * opacity) as u8);
-        let t = p.controls();
+        let ink = |paint: PaintColor| color(p.disabled_ink(paint, c.enabled));
         let [l, top, right, bottom] = r;
         let image_combo = matches!(&c.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT);
         let cy = if image_combo {
@@ -229,7 +271,7 @@ impl ControlText {
         };
         if row.card {
             f.rounded_fill(r, 10., color(p.card));
-            f.rounded_outline(r, 10., 1., color(p.border_subtle));
+            f.rounded_outline(r, 10., 1., ink(p.border_subtle));
         }
         let header = if image_combo {
             [l, top, right, top + 76.]
@@ -254,7 +296,12 @@ impl ControlText {
             p.text_primary
         };
         if row.label {
-            f.text_layout(&self.name, label, foreground.rgb, opacity);
+            f.text_layout(
+                &self.name,
+                label,
+                p.disabled_ink(foreground, c.enabled).rgb,
+                opacity,
+            );
             if let Some(badge) = &self.badge {
                 let x = label[0] + self.name.width() + 12.;
                 let br = [
@@ -267,7 +314,7 @@ impl ControlText {
                 f.text_layout(
                     badge,
                     [x + 6., label[1], br[2], br[3]],
-                    p.text_primary.rgb,
+                    p.disabled_ink(p.text_primary, c.enabled).rgb,
                     opacity,
                 );
             }
@@ -287,7 +334,9 @@ impl ControlText {
                         self.description.bounds(),
                     )
                 },
-                if reason {
+                if p.is_high_contrast && !c.enabled {
+                    p.text_disabled.rgb
+                } else if reason {
                     p.settings_reason_text().rgb
                 } else {
                     p.text_secondary.rgb
@@ -298,29 +347,17 @@ impl ControlText {
         let control = [right - 66., cy - 11., right - 24., cy + 11.];
         match &c.kind {
             Kind::Toggle(on) => {
-                let bg = if *on {
-                    if v.pressed {
-                        t.toggle_on_pressed
-                    } else if v.hover {
-                        t.toggle_on_hover
-                    } else {
-                        t.toggle_on
-                    }
-                } else {
-                    t.toggle_off
-                };
-                f.rounded_fill(control, 11., color(bg));
-                f.rounded_outline(control, 11., 1., color(p.border_control));
+                let style = toggle_paint(*p, *on, c.enabled, v);
+                if let Some(bg) = style.fill {
+                    f.rounded_fill(control, 11., color(bg));
+                }
+                f.rounded_outline(control, 11., 1., color(style.border));
                 let x = if *on {
                     control[2] - 18.
                 } else {
                     control[0] + 4.
                 };
-                f.rounded_fill(
-                    [x, cy - 7., x + 14., cy + 7.],
-                    7.,
-                    color(if *on { t.toggle_knob } else { p.text_secondary }),
-                );
+                f.rounded_fill([x, cy - 7., x + 14., cy + 7.], 7., color(style.thumb));
             }
             Kind::Combo(_) | Kind::TextBox(_) => {
                 let box_r = control_box_rect(c, r);
@@ -343,7 +380,7 @@ impl ControlText {
                     } else {
                         1.
                     },
-                    color(border),
+                    ink(border),
                 );
                 if let Kind::Combo(combo) = &c.kind {
                     let image_x = if combo.row_height > Combo::ROW_HEIGHT {
@@ -367,41 +404,43 @@ impl ControlText {
                             [box_r[0] + 10. + image_x, box_r[1], box_r[2] - 20., box_r[3]],
                             self.value.bounds(),
                         ),
-                        p.text_primary.rgb,
+                        p.disabled_ink(p.text_primary, c.enabled).rgb,
                         opacity,
                     );
                     f.line(
                         [right - 33., cy - 2.],
                         [right - 28., cy + 3.],
-                        color(p.text_secondary),
+                        ink(p.text_secondary),
                     );
                     f.line(
                         [right - 28., cy + 3.],
                         [right - 23., cy - 2.],
-                        color(p.text_secondary),
+                        ink(p.text_secondary),
                     );
                 }
             }
             Kind::Slider(s) => {
+                let t = p.controls();
                 let x = right - 220.;
                 let end = right - 65.;
                 let thumb =
                     x + ((s.value - s.min) / (s.max - s.min).max(f64::EPSILON)) as f32 * (end - x);
-                f.rounded_fill([x, cy - 2., end, cy + 2.], 2., color(t.slider_track));
-                f.rounded_fill([x, cy - 2., thumb, cy + 2.], 2., color(t.slider_fill));
+                f.rounded_fill([x, cy - 2., end, cy + 2.], 2., ink(t.slider_track));
+                f.rounded_fill([x, cy - 2., thumb, cy + 2.], 2., ink(t.slider_fill));
                 f.rounded_fill(
                     [thumb - 7., cy - 7., thumb + 7., cy + 7.],
                     7.,
-                    color(t.slider_thumb),
+                    ink(t.slider_thumb),
                 );
                 f.text_layout(
                     &self.value,
                     [end + 10., cy - 16., right, cy + 16.],
-                    p.text_primary.rgb,
+                    p.disabled_ink(p.text_primary, c.enabled).rgb,
                     opacity,
                 );
             }
             Kind::Radio(radio) => {
+                let t = p.controls();
                 for (i, text) in self.items.iter().enumerate() {
                     let card = radio.rect(i, r);
                     let x = card[0];
@@ -415,7 +454,7 @@ impl ControlText {
                         card,
                         8.,
                         1.,
-                        color(if selected { t.radio } else { p.border_subtle }),
+                        ink(if selected { t.radio } else { p.border_subtle }),
                     );
                     let circle = [x + 8., card[1] + 8., x + 28., card[1] + 28.];
                     let radio_color = if v.pressed {
@@ -426,19 +465,19 @@ impl ControlText {
                         t.radio
                     };
                     if selected {
-                        f.rounded_fill(circle, 10., color(radio_color));
+                        f.rounded_fill(circle, 10., ink(radio_color));
                         f.rounded_fill(
                             [x + 14., card[1] + 14., x + 22., card[1] + 22.],
                             4.,
-                            color(t.toggle_knob),
+                            ink(t.toggle_knob),
                         );
                     } else {
-                        f.rounded_outline(circle, 10., 1., color(p.border_control));
+                        f.rounded_outline(circle, 10., 1., ink(p.border_control));
                     }
                     f.text_layout(
                         text,
                         [x + 34., card[1] + 3., card[2] - 6., card[3]],
-                        p.text_primary.rgb,
+                        p.disabled_ink(p.text_primary, c.enabled).rgb,
                         opacity,
                     );
                     let preview_rect = [x + 8., card[1] + 36., card[2] - 8., card[3] - 6.];
@@ -495,7 +534,7 @@ impl ControlText {
                     l + 16. + self.name.width(),
                     label[1] + self.name.bounds()[3] + 1.,
                 ],
-                color(foreground),
+                ink(foreground),
             ),
             Kind::Info {
                 warning, closable, ..
@@ -509,12 +548,12 @@ impl ControlText {
                     f.line(
                         [right - 32., cy - 5.],
                         [right - 22., cy + 5.],
-                        color(p.text_secondary),
+                        ink(p.text_secondary),
                     );
                     f.line(
                         [right - 32., cy + 5.],
                         [right - 22., cy - 5.],
-                        color(p.text_secondary),
+                        ink(p.text_secondary),
                     );
                 }
             }

@@ -83,6 +83,46 @@ pub struct SysColors {
     pub hot_light: u32,
 }
 impl SysColors {
+    pub const AQUATIC_HIGH_CONTRAST: Self = Self {
+        window: 0x202020,
+        window_text: 0xFFFFFF,
+        highlight: 0x8EE3F0,
+        highlight_text: 0x263B50,
+        button_face: 0x202020,
+        button_text: 0xFFFFFF,
+        gray_text: 0xA6A6A6,
+        hot_light: 0x75E9FC,
+    };
+    pub const DESERT_HIGH_CONTRAST: Self = Self {
+        window: 0xFFFAEF,
+        window_text: 0x3D3D3D,
+        highlight: 0x903909,
+        highlight_text: 0xFFF5E3,
+        button_face: 0xFFFAEF,
+        button_text: 0x202020,
+        gray_text: 0x676767,
+        hot_light: 0x1C5E75,
+    };
+    pub const DUSK_HIGH_CONTRAST: Self = Self {
+        window: 0x2D3236,
+        window_text: 0xFFFFFF,
+        highlight: 0xA1BFDE,
+        highlight_text: 0x212D3B,
+        button_face: 0x2D3236,
+        button_text: 0xB6F6F0,
+        gray_text: 0xA6A6A6,
+        hot_light: 0x70EBDE,
+    };
+    pub const NIGHT_SKY_HIGH_CONTRAST: Self = Self {
+        window: 0x000000,
+        window_text: 0xFFFFFF,
+        highlight: 0xD6B4FD,
+        highlight_text: 0x2B2B2B,
+        button_face: 0x000000,
+        button_text: 0xFFEE32,
+        gray_text: 0xA6A6A6,
+        hot_light: 0x8080FF,
+    };
     /// Dev simulation on a normal desktop uses Windows' dark contrast colours.
     pub const DARK_HIGH_CONTRAST: Self = Self {
         window: 0,
@@ -243,6 +283,22 @@ pub struct Palette {
     pub is_high_contrast: bool,
 }
 impl Palette {
+    /// HC disabled ink is always the opaque system GrayText colour. Other
+    /// themes retain the caller's colour and existing opacity calculation.
+    pub fn disabled_ink(self, ink: PaintColor, enabled: bool) -> PaintColor {
+        if self.is_high_contrast && !enabled {
+            self.text_disabled
+        } else {
+            ink
+        }
+    }
+    pub fn disabled_opacity(self, enabled: bool, faded: f32) -> f32 {
+        if enabled || self.is_high_contrast {
+            1.
+        } else {
+            faded
+        }
+    }
     pub fn settings_link_text(self, hover: bool, pressed: bool) -> PaintColor {
         let t = self.controls();
         // Lightened link-state tokens can lose text contrast on a light card.
@@ -711,4 +767,64 @@ pub(crate) fn marquee_highlight() -> Option<u32> {
 }
 pub fn zebra_enabled() -> bool {
     palette().zebra_enabled
+}
+
+#[cfg(test)]
+mod hc_fixture_tests {
+    use super::*;
+    #[test]
+    fn m915_hc_constants_equal_the_windows_theme_rgb_fixtures() {
+        let mut colors = std::collections::HashMap::new();
+        let mut section = "";
+        for line in include_str!("../tests/fixtures/hc-colors.txt").lines() {
+            if let Some(name) = line.strip_prefix("## ") {
+                section = name.trim();
+                continue;
+            }
+            let Some((name, value)) = line.split_once('=') else {
+                continue;
+            };
+            if !matches!(
+                name,
+                "Window"
+                    | "WindowText"
+                    | "Hilight"
+                    | "HilightText"
+                    | "ButtonFace"
+                    | "ButtonText"
+                    | "GrayText"
+                    | "HotTrackingColor"
+            ) {
+                continue;
+            }
+            let rgb: Vec<u32> = value
+                .split_whitespace()
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(rgb.len(), 3);
+            assert!(rgb.iter().all(|v| *v <= 255));
+            colors.insert((section, name), (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]);
+        }
+        for (name, expected) in [
+            ("hcblack", SysColors::AQUATIC_HIGH_CONTRAST),
+            ("hcwhite", SysColors::DESERT_HIGH_CONTRAST),
+            ("hc1", SysColors::DUSK_HIGH_CONTRAST),
+            ("hc2", SysColors::NIGHT_SKY_HIGH_CONTRAST),
+        ] {
+            let c = |key| colors[&(name, key)];
+            assert_eq!(
+                expected,
+                SysColors {
+                    window: c("Window"),
+                    window_text: c("WindowText"),
+                    highlight: c("Hilight"),
+                    highlight_text: c("HilightText"),
+                    button_face: c("ButtonFace"),
+                    button_text: c("ButtonText"),
+                    gray_text: c("GrayText"),
+                    hot_light: c("HotTrackingColor")
+                }
+            );
+        }
+    }
 }

@@ -472,23 +472,15 @@ impl Scene {
                         0.3
                     };
                 let on = matches!(&w.control.kind, Kind::Toggle(true));
-                let t = p.controls();
+                let style = controls::toggle_paint(p, on, enabled, Visual::default());
                 let cy = (r[1] + r[3]) * 0.5;
                 let toggle = [r[2] - 66., cy - 11., r[2] - 24., cy + 11.];
-                frame.rounded_fill_alpha(
-                    toggle,
-                    11.,
-                    if on { t.toggle_on } else { t.toggle_off },
-                    opacity,
-                );
-                frame.rounded_outline_alpha(toggle, 11., 1., p.border_control, opacity);
+                if let Some(fill) = style.fill {
+                    frame.rounded_fill_alpha(toggle, 11., fill, opacity);
+                }
+                frame.rounded_outline_alpha(toggle, 11., 1., style.border, opacity);
                 let x = if on { toggle[2] - 18. } else { toggle[0] + 4. };
-                frame.rounded_fill_alpha(
-                    [x, cy - 7., x + 14., cy + 7.],
-                    7.,
-                    if on { t.toggle_knob } else { p.text_secondary },
-                    opacity,
-                );
+                frame.rounded_fill_alpha([x, cy - 7., x + 14., cy + 7.], 7., style.thumb, opacity);
             } else if !matches!(w.target, Target::Dot(_)) {
                 let h = text_height(&w.text);
                 let top = if matches!(w.target, Target::Theme(_)) {

@@ -233,8 +233,17 @@ fn checkbox_palette_states_use_control_tokens_and_system_high_contrast_colors() 
         assert_eq!(paint(p, Header::All, normal, false).border, p.text_disabled);
         assert_eq!(
             paint(p, Header::All, normal, false).fill,
-            p.controls().accent_button_disabled
+            if p.is_high_contrast {
+                p.bg_layer3
+            } else {
+                p.controls().accent_button_disabled
+            }
         );
+        if p.is_high_contrast {
+            let disabled = paint(p, Header::All, normal, false);
+            assert_eq!(disabled.foreground, p.text_disabled);
+            assert_eq!(disabled.opacity, 1.);
+        }
         assert_eq!(
             paint(p, Header::All, normal, true).foreground,
             p.controls().accent_button_text

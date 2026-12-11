@@ -517,7 +517,9 @@ impl Ink {
                     frame.icon(
                         icon(hit),
                         [r[0] + 5.0, r[1] + 5.0, r[2] - 5.0, r[3] - 5.0],
-                        if disabled {
+                        if disabled && crate::theme::palette().is_high_contrast {
+                            crate::theme::palette().text_disabled.rgb
+                        } else if disabled {
                             palette.border
                         } else if selected {
                             accent
@@ -545,6 +547,9 @@ impl Ink {
                 }
                 Hit::Slider(slider) => {
                     let disabled = slider == Slider::Opacity && self.tool.mask();
+                    let border = crate::theme::palette()
+                        .disabled_ink(crate::theme::PaintColor::opaque(palette.border), !disabled)
+                        .rgb;
                     let fraction = match slider {
                         Slider::Width => f32::from(self.width - 1) / 23.0,
                         Slider::Opacity if disabled => 1.0,
@@ -552,15 +557,15 @@ impl Ink {
                     };
                     let y = (r[1] + r[3]) * 0.5;
                     let (l, w) = (r[0] + 6.0, r[2] - r[0] - 12.0);
-                    frame.fill([l, y - 1.5, l + w, y + 1.5], palette.border);
+                    frame.fill([l, y - 1.5, l + w, y + 1.5], border);
                     frame.fill(
                         [l, y - 1.5, l + w * fraction, y + 1.5],
-                        if disabled { palette.border } else { accent },
+                        if disabled { border } else { accent },
                     );
                     frame.disc(
                         [l + w * fraction, y],
                         6.5,
-                        if disabled { palette.border } else { accent },
+                        if disabled { border } else { accent },
                     );
                     let value = match slider {
                         Slider::Width => &self.texts.width,
@@ -570,7 +575,12 @@ impl Ink {
                         frame.text_layout(
                             value,
                             [r[2] + 4.0, row[1], row[2] + 44.0, row[3]],
-                            palette.ink,
+                            crate::theme::palette()
+                                .disabled_ink(
+                                    crate::theme::PaintColor::opaque(palette.ink),
+                                    !disabled,
+                                )
+                                .rgb,
                             1.0,
                         );
                     }

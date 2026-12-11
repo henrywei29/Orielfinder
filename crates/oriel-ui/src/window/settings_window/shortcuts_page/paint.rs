@@ -193,7 +193,11 @@ impl View {
                     ButtonStyle::Normal
                 };
                 let paint = controls::button_paint(p, style, b.control.enabled, v);
-                let alpha = paint.opacity * a;
+                let alpha = if p.is_high_contrast {
+                    1.
+                } else {
+                    paint.opacity * a
+                };
                 frame.rounded_fill(r, 4., opacity(paint.fill, alpha));
                 frame.rounded_outline(r, 4., 1., opacity(paint.border, alpha));
                 if matches!(b.action, Action::Remove(..)) {
@@ -202,7 +206,11 @@ impl View {
                         frame.line_alpha(
                             [center[0] - 3., center[1] - 3. * direction],
                             [center[0] + 3., center[1] + 3. * direction],
-                            p.text_secondary.rgb,
+                            if p.is_high_contrast {
+                                paint.foreground.rgb
+                            } else {
+                                p.text_secondary.rgb
+                            },
                             1.5,
                             alpha,
                         );

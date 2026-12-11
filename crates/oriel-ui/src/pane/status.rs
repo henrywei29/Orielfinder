@@ -86,6 +86,30 @@ pub struct StatusBar {
     right: Vec<TextLayout>,
 }
 impl StatusBar {
+    pub(crate) fn accessibility_segments(&self) -> Vec<(String, [f32; 4])> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let scale = self.dpi.max(96) as f32 / 96.;
+        let [l, t, r, b] = self.rect.map(|v| v / scale);
+        let mut out = Vec::new();
+        let mut x = l + 12.;
+        for (name, layout) in shown.left.iter().zip(&self.left) {
+            out.push((name.clone(), [x, t, (x + layout.width()).min(r), b]));
+            x += layout.width() + 16.;
+        }
+        let mut edge = r - 12.;
+        for (name, layout) in shown.right.iter().zip(&self.right).rev() {
+            let left = edge - layout.width();
+            out.push((name.clone(), [left, t, edge, b]));
+            edge = left - 16.;
+        }
+        if let Some(name) = &shown.message {
+            out.push((name.clone(), [x, t, edge.max(x), b]));
+        }
+        out.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+        out
+    }
     pub(crate) fn invalidate_text(&mut self) {
         self.shown = None;
     }
@@ -130,6 +154,7 @@ impl StatusBar {
             .collect::<Result<_, _>>()?;
         self.message = segments.message.as_deref().map(make).transpose()?;
         self.shown = Some(segments);
+        crate::window::uia::status_changed();
         Ok(())
     }
     pub fn draw(&self, frame: &Frame<'_>) {

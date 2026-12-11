@@ -10,7 +10,8 @@ pub(super) fn call<R: Send + 'static>(
     link.live()?;
     // SAFETY: this reads only the caller's OS thread identity.
     if unsafe { GetCurrentThreadId() } == link.thread {
-        return f();
+        return context::in_window(link.hwnd(), false, f)
+            .unwrap_or_else(|| Err(UNAVAILABLE.into()));
     }
     if link.raising.load(Ordering::Acquire) {
         // Never wait for the UI thread while it is inside a synchronous raise.

@@ -304,6 +304,119 @@ fn event(e: Event) {
 }
 
 impl App {
+    pub(super) fn git_elements(&self) -> Vec<super::uia::chrome::ElementInfo> {
+        use super::uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        let mut out = Vec::new();
+        for id in self.win.panes.visible() {
+            let Some(p) = self.win.panes.get(id) else {
+                continue;
+            };
+            if p.git_bar.bar.is_none() {
+                continue;
+            }
+            let b = &p.git_bar;
+            let root = ElementInfo::new(
+                Surface::GitBar,
+                0,
+                0,
+                UIA_ToolBarControlTypeId,
+                p.model.strings.t(oriel_core::catalogue::Key::Uia_GitBar),
+                b.rect,
+            )
+            .scoped(id, 0);
+            out.push(root);
+            let mut summary = ElementInfo::new(
+                Surface::GitBar,
+                1,
+                0,
+                UIA_ButtonControlTypeId,
+                b.text.clone(),
+                b.rect,
+            )
+            .parent(Surface::GitBar, 0, 0)
+            .scoped(id, 0);
+            summary.invoke = true;
+            summary.focusable = true;
+            summary.expanded = Some(b.open);
+            out.push(summary);
+            if b.open {
+                let mut window = ElementInfo::new(
+                    Surface::GitBar,
+                    2,
+                    0,
+                    UIA_WindowControlTypeId,
+                    p.model.strings.t(oriel_core::catalogue::Key::Uia_GitBar),
+                    b.flyout_rect,
+                )
+                .scoped(id, 0);
+                window.focusable = true;
+                out.push(window);
+                if let Some(bar) = &b.bar {
+                    for (i, line) in bar
+                        .flyout(p.model.strings.lang())
+                        .iter()
+                        .flat_map(|s| s.lines())
+                        .enumerate()
+                    {
+                        let y = b.flyout_rect[1] + 8. - b.scroll + i as f32 * 22.;
+                        if y + 22. <= b.flyout_rect[1] + 6. || y >= b.flyout_rect[3] - 6. {
+                            continue;
+                        }
+                        out.push(
+                            ElementInfo::new(
+                                Surface::GitBar,
+                                2,
+                                i as u32 + 1,
+                                UIA_TextControlTypeId,
+                                line,
+                                [
+                                    b.flyout_rect[0] + 12.,
+                                    y.max(b.flyout_rect[1] + 6.),
+                                    b.flyout_rect[2] - 12.,
+                                    (y + 22.).min(b.flyout_rect[3] - 6.),
+                                ],
+                            )
+                            .parent(Surface::GitBar, 2, 0)
+                            .scoped(id, 0),
+                        );
+                    }
+                }
+            }
+        }
+        out
+    }
+    pub(super) fn activate_git_element(&mut self, pane: PaneId) {
+        if let Some(p) = self.win.panes.get_mut(pane) {
+            let r = p.git_bar.rect;
+            let dirty = p.git_bar.click([(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]);
+            super::changed(self, dirty);
+            super::uia::chrome::invalidate();
+        }
+    }
+    pub(super) fn git_keyboard(&mut self, chord: crate::command::KeyChord) -> bool {
+        let b = &mut self.win.active_mut().git_bar;
+        if !b.open {
+            return false;
+        }
+        if chord.vk == 27 {
+            b.open = false;
+        } else {
+            let delta = match chord.vk {
+                38 => 1.,
+                40 => -1.,
+                33 => 8.,
+                34 => -8.,
+                36 => f32::MAX,
+                35 => -f32::MAX,
+                _ => return false,
+            };
+            b.wheel([b.flyout_rect[0] + 16., b.flyout_rect[1] + 16.], delta);
+        }
+        super::uia::chrome::invalidate_surface(super::uia::chrome::Surface::GitBar);
+        super::changed(self, true);
+        true
+    }
     pub(super) fn sync_git_inputs(&mut self) {
         if !self.first_frame || self.closing || self.tool.is_some() {
             return;
@@ -723,6 +836,7 @@ pub(crate) struct PaneBar {
 }
 impl PaneBar {
     fn clear(&mut self) -> bool {
+        super::uia::chrome::invalidate();
         let had = self.bar.take().is_some();
         self.open = false;
         self.layout = None;
@@ -758,6 +872,7 @@ impl PaneBar {
             return;
         }
         self.prepared = Some(k);
+        super::uia::chrome::invalidate();
         self.text = bar.text(width, lang);
         self.layout = engine
             .layout(
@@ -856,6 +971,7 @@ impl PaneBar {
             (self.flyout.len() as f32 * 22. + 16. - (self.flyout_rect[3] - self.flyout_rect[1]))
                 .max(0.),
         );
+        super::uia::chrome::invalidate_surface(super::uia::chrome::Surface::GitBar);
         true
     }
 }

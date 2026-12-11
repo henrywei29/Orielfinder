@@ -260,6 +260,7 @@ plan's "未来方向" / "正式版之后的方向" (via staging). Optimisations 
 | PR-M9-22 | M9.13 人工检查反馈轮（用户：“好一些先这样吧，暂时定位稳定版后修改”） | 滚轮 / 触控板滚动已比之前顺（按 vblank 出帧、速度连续的 Hermite 曲线、动画期间输入不再饥饿），但用户对比 RustyFiles 仍觉得不够顺。 | 用户视频 `explorer_MBtVo2bMna.mp4`、`OrielFolderDev_Lko3MkICgK.mp4`；分析脚本与结果在 `D:/codex/m9-work913/video/`；滚轮记录 `wheel-log.csv`；最后一版 perf A 帧间隔 p50 5.17 ms（之前 4.45 ms，可能是负载影响）。 | 正式版后：①用新包再录视频 / 跑滚轮记录，量化剩余差距；②评估每格距离、曲线时长、惯性；③Present 改为 waitable swap chain / 降低一帧延迟；④查帧间隔 p50 上升的原因。 |
 | PR-M9-23 | M9.14 `check.ps1` 第 1 遍（偶发，非本步回归） | 集成测试 `settings_appearance::custom_accent_drags_save_apply_everywhere_and_reset_keeps_the_last_colour` 在全量检查中 35 s 超时（等主题事件）。 | 单独 3/3、整文件 8/8 通过；日志 `D:/codex/m9-work914/check-run1-accent.log`、`rerun-accent*.log`。 | 正式版后：查等待条件是否依赖帧时序。 |
 | PR-M9-24 | M9.14 `check.ps1` 第 2 遍（偶发，非本步回归） | 集成测试 `nav_completion::archive_index_supplies_crumbs_and_suggestions_without_local_directory_probes` 在全量检查中地址栏建议返回 0 行（应 2）。 | 整文件单独 3/3 通过；日志 `D:/codex/m9-work914/check-run2-navcompletion.log`、`rerun-nav.log`。 | 正式版后：与 PR-M9-20 同类（钩子早于状态就绪），一起修。 |
+| PR-M9-25 | M9.15 `check.ps1` 第 2 遍（偶发，非本步回归） | 集成测试 `onboarding::reduced_motion_is_instant_and_dev_default_fm_is_disabled` 在全量检查中找不到 `onboarding_transition` 事件（`onboarding.rs:250` unwrap None）。 | 单独 3/3、整文件 3/3 通过；日志 `D:/codex/m9-work915/check2.log`、`onb-*.log`、`onbfile-*.log`；`--no-fail-fast` 补跑全绿。 | 正式版后：测试改为等 `onboarding_transition` 事件出现再断言，而不是在 `page` 返回后立即读事件。 |
 
 Carried, still open, not M9 work: PR-M7-1 (`thumbs.rs` flake), PR-M7-2, PR-M7-3, PR-M8-1 … PR-M8-15 (see the M8 prd).
 

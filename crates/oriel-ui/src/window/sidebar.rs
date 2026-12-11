@@ -38,7 +38,21 @@ struct SplitterDrag {
     start_x: f32,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct AccessibilityKey {
+    show: Show,
+    expanded: bool,
+    dots: bool,
+    scroll: f32,
+    width: f32,
+    size: [i32; 2],
+    dpi: u32,
+    favorite: Option<usize>,
+    label: Option<usize>,
+    focused: bool,
+}
 pub(super) struct SidebarState {
+    uia_key: Option<AccessibilityKey>,
     width: f32,
     pub(super) visible: bool,
     favorites: favorite_rows::Favorites,
@@ -102,6 +116,7 @@ impl SidebarState {
     pub(super) fn new(settings: &Settings) -> Self {
         let flag = |key| settings.bool_value(key).unwrap_or(true);
         Self {
+            uia_key: None,
             width: clamp_width(
                 settings
                     .number_value("CustomSidebarWidth")
@@ -191,6 +206,317 @@ impl SidebarState {
 }
 
 impl App {
+    pub(super) fn sidebar_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use crate::pane::home_page::{drive_name, size_text};
+        use oriel_core::catalogue::Key;
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        if !self.sidebar.visible {
+            return Vec::new();
+        }
+        let s = self.win.active().model.strings;
+        let l = self.sidebar_layout();
+        let root = ElementInfo::new(
+            Surface::Sidebar,
+            0,
+            0,
+            UIA_GroupControlTypeId,
+            s.t(Key::Uia_NavigationPane),
+            [
+                0.,
+                0.,
+                self.sidebar.width,
+                self.geometry.height as f32 / self.sidebar_scale(),
+            ],
+        );
+        let mut tree = ElementInfo::new(
+            Surface::Sidebar,
+            0,
+            1,
+            UIA_TreeControlTypeId,
+            s.t(Key::Uia_NavigationPane),
+            root.rect,
+        )
+        .parent(Surface::Sidebar, 0, 0);
+        tree.selection = true;
+        let tags = ElementInfo::new(
+            Surface::Sidebar,
+            0,
+            2,
+            UIA_GroupControlTypeId,
+            s.t(Key::Text_Tags),
+            root.rect,
+        )
+        .parent(Surface::Sidebar, 0, 0);
+        let mut out = vec![root];
+        out.extend([tree, tags]);
+        let mut hits = vec![
+            SideHit::Home,
+            SideHit::ColorLabelsToggle,
+            SideHit::FavoritesCaption,
+            SideHit::GroupToggle,
+            SideHit::CloudToggle,
+            SideHit::NetworkCaption,
+            SideHit::Bin,
+            SideHit::Help,
+            SideHit::Log,
+            SideHit::Workspace,
+            SideHit::Settings,
+        ];
+        hits.extend((0..DOT_COLORS.len()).map(SideHit::TagDot));
+        hits.extend((0..COLORS.len()).map(SideHit::ColorLabel));
+        hits.extend((0..self.sidebar.favorites.rows.len()).map(SideHit::Favorite));
+        hits.extend((0..self.sidebar.drives.len()).map(SideHit::Drive));
+        hits.extend((0..self.sidebar.cloud_drives.len()).map(SideHit::Cloud));
+        hits.extend((0..self.sidebar.network_drives.len()).map(SideHit::Network));
+        for hit in hits {
+            let Some(rect) = l.visible_rect(hit) else {
+                continue;
+            };
+            let (code, name, help, path, expanded, selected) = match hit {
+                SideHit::Home => (
+                    1,
+                    s.t(Key::Home).into(),
+                    String::new(),
+                    None,
+                    None,
+                    self.win.active().location == Location::Home,
+                ),
+                SideHit::Bin => (
+                    2,
+                    s.t(Key::Settings_RecycleBin).into(),
+                    String::new(),
+                    None,
+                    None,
+                    self.win.active().location == Location::RecycleBin,
+                ),
+                SideHit::FavoritesCaption => (
+                    3,
+                    s.t(Key::Favorites).into(),
+                    String::new(),
+                    None,
+                    None,
+                    false,
+                ),
+                SideHit::GroupToggle => (
+                    4,
+                    s.sidebar_local_disks().into(),
+                    String::new(),
+                    None,
+                    Some(self.sidebar.expanded),
+                    false,
+                ),
+                SideHit::CloudToggle => (
+                    5,
+                    s.home_sections()[1].into(),
+                    String::new(),
+                    None,
+                    Some(self.sidebar.show.cloud_expanded),
+                    false,
+                ),
+                SideHit::NetworkCaption => (
+                    6,
+                    s.t(Key::NetworkLocations).into(),
+                    String::new(),
+                    None,
+                    Some(self.sidebar.show.network_expanded),
+                    false,
+                ),
+                SideHit::ColorLabelsToggle => (
+                    7,
+                    s.color_labels().into(),
+                    String::new(),
+                    None,
+                    Some(self.sidebar.show.labels_expanded),
+                    false,
+                ),
+                SideHit::Help => (
+                    8,
+                    s.t(Key::Text_KeyboardShortcuts).into(),
+                    String::new(),
+                    None,
+                    None,
+                    false,
+                ),
+                SideHit::Log => (
+                    9,
+                    s.t(Key::Tooltip_Log).into(),
+                    String::new(),
+                    None,
+                    None,
+                    false,
+                ),
+                SideHit::Workspace => (
+                    10,
+                    s.sidebar_workspaces().into(),
+                    String::new(),
+                    None,
+                    None,
+                    false,
+                ),
+                SideHit::Settings => (
+                    11,
+                    s.t(Key::Settings_Title).into(),
+                    String::new(),
+                    None,
+                    None,
+                    false,
+                ),
+                SideHit::Favorite(i) => {
+                    let row = &self.sidebar.favorites.rows[i];
+                    let path = &row.folder.path;
+                    let kind = favorites::kind(&self.sidebar.favorites.view.known, path);
+                    (
+                        20,
+                        s.favorite_name(kind, &row.folder.name).into(),
+                        path.display().to_string(),
+                        Some(path.as_path()),
+                        self.sidebar
+                            .favorites
+                            .chevron(path)
+                            .then(|| self.sidebar.favorites.expanded.contains(path)),
+                        *path == self.win.active().navigation.current,
+                    )
+                }
+                SideHit::Drive(i) | SideHit::Cloud(i) | SideHit::Network(i) => {
+                    let (code, list) = match hit {
+                        SideHit::Drive(_) => (21, &self.sidebar.drives),
+                        SideHit::Cloud(_) => (22, &self.sidebar.cloud_drives),
+                        _ => (23, &self.sidebar.network_drives),
+                    };
+                    let drive = &list[i];
+                    (
+                        code,
+                        drive_name(drive, s),
+                        size_text(drive, s).unwrap_or_default(),
+                        Some(drive.root.as_path()),
+                        None,
+                        drive.root == self.win.active().navigation.current,
+                    )
+                }
+                SideHit::ColorLabel(i) => (
+                    30 + i as u32,
+                    tags::display_name(s, COLORS[i]),
+                    String::new(),
+                    None,
+                    None,
+                    false,
+                ),
+                SideHit::TagDot(i) => (
+                    40 + i as u32,
+                    tags::display_name(s, DOT_COLORS[i]),
+                    String::new(),
+                    None,
+                    None,
+                    false,
+                ),
+            };
+            let mut e = ElementInfo::new(
+                Surface::Sidebar,
+                code,
+                0,
+                if unified_button(hit) || matches!(hit, SideHit::TagDot(_)) {
+                    UIA_ButtonControlTypeId
+                } else {
+                    UIA_TreeItemControlTypeId
+                },
+                name,
+                rect,
+            )
+            .parent(Surface::Sidebar, 0, 0);
+            e = e.parent(
+                Surface::Sidebar,
+                match hit {
+                    SideHit::Favorite(_) => 3,
+                    SideHit::Drive(_) => 4,
+                    SideHit::Cloud(_) => 5,
+                    SideHit::Network(_) => 6,
+                    SideHit::ColorLabel(_) => 7,
+                    _ => 0,
+                },
+                0,
+            );
+            if matches!(hit, SideHit::TagDot(_)) {
+                e = e.parent(Surface::Sidebar, 0, 2);
+            } else if !unified_button(hit)
+                && !matches!(
+                    hit,
+                    SideHit::Favorite(_)
+                        | SideHit::Drive(_)
+                        | SideHit::Cloud(_)
+                        | SideHit::Network(_)
+                        | SideHit::ColorLabel(_)
+                )
+            {
+                e = e.parent(Surface::Sidebar, 0, 1);
+            }
+            if let SideHit::Favorite(i) = hit {
+                let row = &self.sidebar.favorites.rows[i];
+                if row.depth > 0 {
+                    if let Some(parent) = self.sidebar.favorites.rows[..i]
+                        .iter()
+                        .rev()
+                        .find(|r| r.depth < row.depth)
+                    {
+                        e = e.parent(Surface::Sidebar, 20, 0);
+                        e.set_parent_generation(uia::chrome::path_identity(&parent.folder.path));
+                    }
+                }
+            }
+            if let Some(path) = path {
+                e.set_generation(uia::chrome::path_identity(path));
+            }
+            e.help = help;
+            e.expanded = expanded;
+            e.focusable = hit != SideHit::FavoritesCaption;
+            e.invoke = e.focusable;
+            set_sidebar_selection_pattern(hit, &mut e, selected);
+            e.sidebar_hit = Some(hit);
+            e.focused = self.ui.input.focused == Some(self.ui.sidebar)
+                && self.ui.input.keyboard_cues
+                && match hit {
+                    SideHit::Favorite(i) => self.sidebar.favorites.focus == Some(i),
+                    SideHit::ColorLabel(i) => self.sidebar.label_focus == Some(i),
+                    _ => false,
+                };
+            if matches!(hit, SideHit::TagDot(_)) {
+                e.enabled = self.tag_dots_enabled();
+            }
+            out.push(e);
+        }
+        out[1..].sort_by(|a, b| {
+            a.rect[1]
+                .total_cmp(&b.rect[1])
+                .then(a.rect[0].total_cmp(&b.rect[0]))
+        });
+        out
+    }
+    pub(super) fn activate_sidebar_element(&mut self, hit: SideHit, expand: Option<bool>) {
+        let current = match hit {
+            SideHit::GroupToggle => Some(self.sidebar.expanded),
+            SideHit::CloudToggle => Some(self.sidebar.show.cloud_expanded),
+            SideHit::NetworkCaption => Some(self.sidebar.show.network_expanded),
+            SideHit::ColorLabelsToggle => Some(self.sidebar.show.labels_expanded),
+            SideHit::Favorite(i) => self
+                .sidebar
+                .favorites
+                .rows
+                .get(i)
+                .map(|r| self.sidebar.favorites.expanded.contains(&r.folder.path)),
+            _ => None,
+        };
+        if expand.is_some() && expand == current {
+            return;
+        }
+        if let SideHit::Favorite(i) = hit {
+            if expand.is_some() {
+                self.expand_favorite(i);
+                return;
+            }
+        }
+        self.sidebar_click(hit, false);
+        uia::chrome::invalidate();
+    }
     pub(super) fn sidebar_home_visible(&self) -> bool {
         self.sidebar.show.home
     }
@@ -1122,9 +1448,67 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
 }
 
 /// The sidebar's `UnifiedButtonStyle` buttons (12 §按钮): their hover fades (A15).
+pub(super) fn keyboard_menu(hit: SideHit, point: POINT) {
+    if let Some((hwnd, mut popup)) = with_app(|a| {
+        a.sidebar_popup(Some(hit), [point.x, point.y])
+            .map(|p| (a.hwnd, p))
+    })
+    .flatten()
+    {
+        popup.keyboard = true;
+        client::show_menu(hwnd, popup, Instant::now());
+    }
+}
 pub(super) fn unified_button(hit: SideHit) -> bool {
     matches!(
         hit,
         SideHit::Help | SideHit::Log | SideHit::Workspace | SideHit::Settings
     )
+}
+
+fn set_sidebar_selection_pattern(
+    hit: SideHit,
+    element: &mut uia::chrome::ElementInfo,
+    selected: bool,
+) {
+    element.selected = matches!(
+        hit,
+        SideHit::Home
+            | SideHit::Bin
+            | SideHit::Favorite(_)
+            | SideHit::Drive(_)
+            | SideHit::Cloud(_)
+            | SideHit::Network(_)
+            | SideHit::ColorLabel(_)
+    )
+    .then_some(selected);
+}
+
+#[cfg(test)]
+mod accessibility_tests {
+    use super::*;
+
+    #[test]
+    fn uia_sidebar_collapsible_favorite_keeps_selection_pattern() {
+        use windows::Win32::UI::Accessibility::UIA_TreeItemControlTypeId;
+        for expanded in [false, true] {
+            for selected in [false, true] {
+                let mut element = uia::chrome::ElementInfo::new(
+                    uia::chrome::Surface::Sidebar,
+                    20,
+                    0,
+                    UIA_TreeItemControlTypeId,
+                    String::new(),
+                    [0., 0., 100., 24.],
+                );
+                element.focusable = true;
+                element.expanded = Some(expanded);
+                set_sidebar_selection_pattern(SideHit::Favorite(0), &mut element, selected);
+                assert_eq!(element.selected, Some(selected));
+                assert_eq!(element.expanded, Some(expanded));
+                set_sidebar_selection_pattern(SideHit::GroupToggle, &mut element, false);
+                assert_eq!(element.selected, None);
+            }
+        }
+    }
 }

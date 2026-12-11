@@ -20,6 +20,14 @@ mod paint;
 mod test_hook;
 #[cfg(test)]
 mod tests;
+pub(super) fn keyboard_menu(index: usize, point: POINT) {
+    if let Some((hwnd, mut popup)) =
+        with_app(|a| a.shelf_menu(index, point).map(|p| (a.hwnd, p))).flatten()
+    {
+        popup.keyboard = true;
+        client::show_menu(hwnd, popup, Instant::now());
+    }
+}
 
 pub(crate) const WM_SHELF_CHANGED: u32 = WM_APP + 73;
 const WM_READY: u32 = WM_APP + 74;
@@ -215,6 +223,7 @@ impl ShelfState {
         }
     }
     fn click(&mut self, i: usize, ctrl: bool, shift: bool) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Shelf);
         let Some(id) = self.items.get(i).map(|v| v.id.clone()) else {
             return;
         };
@@ -271,6 +280,170 @@ impl ShelfState {
     }
 }
 impl App {
+    pub(super) fn shelf_keyboard_visible(&self) -> bool {
+        self.shelf_allowed() && self.shelf.mode == Mode::Full && self.shelf.width > 0.
+    }
+    pub(super) fn shelf_keyboard_focused(&self) -> bool {
+        self.shelf.focus
+    }
+    pub(super) fn blur_shelf_keyboard(&mut self) {
+        self.shelf.focus = false;
+    }
+    pub(super) fn focus_shelf_keyboard(&mut self) {
+        self.shelf.focus = true;
+    }
+    pub(super) fn shelf_elements(&self) -> Vec<uia::chrome::ElementInfo> {
+        use uia::chrome::{ElementInfo, Surface};
+        use windows::Win32::UI::Accessibility::*;
+        if !self.shelf_keyboard_visible() {
+            return Vec::new();
+        }
+        let s = self.win.active().model.strings;
+        let panel = &self.shelf;
+        let [l, t, r, b] = panel.rect;
+        let mut root = ElementInfo::new(
+            Surface::Shelf,
+            0,
+            0,
+            UIA_ListControlTypeId,
+            s.shelf(Label::Title),
+            panel.rect,
+        );
+        root.selection = true;
+        root.selection_multiple = true;
+        let mut out = vec![root];
+        for (i, item) in panel.items.iter().enumerate() {
+            let top = t + paint::HEADER + i as f32 * paint::ROW - panel.scroll;
+            let bottom = (top + paint::ROW).min(b - paint::FOOT);
+            if bottom <= t + paint::HEADER || top >= b - paint::FOOT {
+                continue;
+            }
+            let mut e = ElementInfo::new(
+                Surface::Shelf,
+                i as u32 + 1,
+                0,
+                UIA_ListItemControlTypeId,
+                item.name.clone(),
+                [l, top.max(t + paint::HEADER), r, bottom],
+            )
+            .parent(Surface::Shelf, 0, 0);
+            e.set_generation(uia::chrome::path_identity(&item.path));
+            e.help = item
+                .path
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            e.selected = Some(panel.selected.contains(&item.id));
+            e.focusable = true;
+            e.invoke = true;
+            out.push(e);
+            for (sub, label, x) in [
+                (
+                    1,
+                    if item.is_pinned {
+                        Label::Unpin
+                    } else {
+                        Label::Pin
+                    },
+                    l + 208.,
+                ),
+                (2, Label::Remove, l + 234.),
+            ] {
+                let mut e = ElementInfo::new(
+                    Surface::Shelf,
+                    i as u32 + 1,
+                    sub,
+                    UIA_ButtonControlTypeId,
+                    s.shelf(label),
+                    [x, top, x + 24., bottom],
+                )
+                .parent(Surface::Shelf, i as u32 + 1, 0);
+                e.set_generation(uia::chrome::path_identity(&item.path));
+                e.set_parent_generation(uia::chrome::path_identity(&item.path));
+                e.focusable = true;
+                e.invoke = true;
+                out.push(e);
+            }
+        }
+        for (sub, label, rect) in [
+            (
+                1,
+                Label::AutoCollapse,
+                [l + 176., t, l + 204., t + paint::HEADER],
+            ),
+            (2, Label::Clear, [l + 206., t, l + 234., t + paint::HEADER]),
+            (3, Label::Close, [l + 236., t, r, t + paint::HEADER]),
+            (4, Label::Move, [l + 8., b - 74., l + 262., b - 42.]),
+            (5, Label::Copy, [l + 8., b - 38., l + 262., b - 6.]),
+        ] {
+            let mut e = ElementInfo::new(
+                Surface::Shelf,
+                0,
+                sub,
+                UIA_ButtonControlTypeId,
+                s.shelf(label),
+                rect,
+            )
+            .parent(Surface::Shelf, 0, 0);
+            e.focusable = true;
+            e.invoke = true;
+            if sub >= 4 {
+                e.enabled = panel.paint.writable;
+            }
+            out.push(e);
+        }
+        out
+    }
+    pub(super) fn activate_shelf_element(&mut self, index: u32, sub: u32) {
+        if index == 0 {
+            match sub {
+                1 => {
+                    let value = !self.settings.shelf_auto_collapse();
+                    self.set_shelf_auto_collapse(value);
+                }
+                2 => {
+                    self.shelf_command(ShelfAction::Clear);
+                }
+                3 => self.set_shelf_mode(Mode::Hidden, true),
+                4 => self.shelf_command(ShelfAction::MoveHere),
+                5 => self.shelf_command(ShelfAction::CopyHere),
+                _ => {}
+            }
+        } else if let Some(item) = self.shelf.items.get(index as usize - 1).cloned() {
+            use crate::pane::context_menu::Cmd;
+            self.shelf_row_action(
+                &item.id,
+                match sub {
+                    1 => Cmd::Favorite(!item.is_pinned),
+                    2 => Cmd::Delete,
+                    _ => Cmd::Open,
+                },
+            );
+        }
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Shelf);
+    }
+    pub(super) fn select_shelf_element(&mut self, index: u32, add: bool, remove: bool) -> bool {
+        let Some(item) = index
+            .checked_sub(1)
+            .and_then(|i| self.shelf.items.get(i as usize))
+        else {
+            return false;
+        };
+        let id = item.id.clone();
+        if !add && !remove {
+            self.shelf.selected.clear();
+        }
+        if remove {
+            self.shelf.selected.remove(&id);
+        } else {
+            self.shelf.selected.insert(id.clone());
+            self.shelf.anchor = Some(id);
+        }
+        self.shelf.focus = true;
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Shelf);
+        changed(self, true);
+        true
+    }
     pub(super) fn apply_shelf_preferences(&mut self, keys: &[String]) {
         if keys.iter().any(|k| k == KEY_SHELF_ENABLED) {
             self.shelf_settings(VISIBILITY);
@@ -372,6 +545,7 @@ impl App {
             && !self.shelf.tray
     }
     fn set_shelf_mode(&mut self, mode: Mode, animate: bool) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Shelf);
         if mode == Mode::Full && self.shelf.mode != Mode::Full {
             self.validate_shelf(AfterValidation::Show);
             self.shelf.entered = self.shelf_cursor_inside_full();
@@ -570,6 +744,7 @@ impl App {
         });
     }
     fn shelf_mutated(&mut self) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Shelf);
         let s = &mut self.shelf;
         s.selected.retain(|id| s.items.iter().any(|i| i.id == *id));
         if s.items.is_empty() {

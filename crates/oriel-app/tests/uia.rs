@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use support::*;
+use windows::Win32::UI::Accessibility::*;
 
 #[test]
 #[ignore = "requires a real interactive Windows desktop and cross-process UIA; coordinator acceptance"]
@@ -78,6 +79,97 @@ fn uia_content_selection_all_views_and_exit_with_live_client() {
         );
         retained.push(first);
         retained.push(second);
+    }
+    // Chrome checks use app events as barriers. No extra polling sleeps.
+    run.event("uia:dump", "uia_dump");
+    let tab = client.control(UIA_TabItemControlTypeId).unwrap();
+    assert!(!tab.name().unwrap().is_empty());
+    assert!(tab.selected().unwrap());
+    let toolbar = client.control(UIA_ToolBarControlTypeId).unwrap();
+    let button = toolbar.control(&client, UIA_ButtonControlTypeId).unwrap();
+    assert!(!button.accelerator().unwrap().is_empty());
+    let tree = client.control(UIA_TreeControlTypeId).unwrap();
+    client.control(UIA_StatusBarControlTypeId).unwrap();
+    client.control(UIA_SplitButtonControlTypeId).unwrap();
+    run.hook("key:Ctrl+2");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = run.event("checkbox:state", "checkbox_state");
+        if state["view"] == "details" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "view setup did not reach details"
+        );
+    }
+    let before = run.event("checkbox:state", "checkbox_state")["view"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    button.toggle().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = run.event("checkbox:state", "checkbox_state");
+        if state["view"] != before {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "toolbar toggle did not reach existing view command"
+        );
+    }
+    let group = tree.expandable_child(&client).unwrap();
+    let was_expanded = group.expanded().unwrap();
+    group.expand(!was_expanded).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        run.event("uia:dump", "uia_dump");
+        if group.expanded().unwrap() != was_expanded {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "sidebar group expansion did not reach its existing state"
+        );
+    }
+    run.hook("key:Ctrl+K");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        run.event("uia:dump", "uia_dump");
+        if let Ok(palette) = client.find(
+            &client.root(),
+            UIA_WindowControlTypeId,
+            Some("Command palette"),
+        ) {
+            assert!(!palette
+                .control(&client, UIA_ListControlTypeId)
+                .unwrap()
+                .name()
+                .unwrap()
+                .is_empty());
+            break;
+        }
+        if let Ok(palette) = client.find(&client.root(), UIA_WindowControlTypeId, Some("命令面板"))
+        {
+            palette.control(&client, UIA_ListControlTypeId).unwrap();
+            break;
+        }
+        assert!(Instant::now() < deadline, "palette UIA list unavailable");
+    }
+    run.hook("key:Esc");
+    let text = "m915 notification acceptance";
+    run.hook(&format!("toast:test:{text}"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        run.event("uia:state", "uia_state");
+        if client.notifications().iter().any(|s| s == text) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "notification text never reached child-scoped UIA handler"
+        );
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     while client.events() == 0 {

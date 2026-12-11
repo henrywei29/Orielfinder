@@ -539,6 +539,7 @@ fn run_window_test_step(op: &str) -> bool {
         "multi:",
         "tray:",
         "shelf:",
+        "progress:",
         "index:",
         "key:",
         "edit:",
@@ -555,6 +556,8 @@ fn run_window_test_step(op: &str) -> bool {
         "sys:",
         "anim:",
         "uia:",
+        "focus:region:",
+        "toast:test:",
         "tab:",
         "crash:",
         "stall:",
@@ -564,6 +567,8 @@ fn run_window_test_step(op: &str) -> bool {
         "addr:",
         "crumb:",
         "group:",
+        "preview:",
+        "ql:",
     ]
     .iter()
     .any(|prefix| op.starts_with(prefix))
@@ -576,6 +581,15 @@ mod tests {
     fn uia_hook_routes_through_settings_run() {
         assert!(super::run_window_test_step("anim:state"));
         assert!(super::run_window_test_step("uia:state"));
+        assert!(super::run_window_test_step("sys:hcset:aquatic"));
+        assert!(super::run_window_test_step("progress:demo"));
+        assert!(super::run_window_test_step("help:open"));
+        assert!(super::run_window_test_step("shelf:open"));
+        assert!(super::run_window_test_step("focus:region:next"));
+        assert!(super::run_window_test_step("palette:open"));
+        assert!(super::run_window_test_step("preview:toggle"));
+        assert!(super::run_window_test_step("ql:open"));
+        assert!(!super::super::shortcuts::test_op("focus:region:next"));
         assert!(!super::run_window_test_step("set:Theme=dark"));
     }
     use super::*;

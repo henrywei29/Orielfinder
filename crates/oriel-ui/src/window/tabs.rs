@@ -194,6 +194,7 @@ impl Pane<'_> {
 
 impl App {
     pub(super) fn layout_tabs(&mut self, reveal_active: bool) {
+        uia::chrome::invalidate_surface(uia::chrome::Surface::Tabs);
         if self.tool.is_some() {
             TAB_CLIENT.with(|rects| {
                 if let Ok(mut rects) = rects.try_borrow_mut() {
@@ -878,10 +879,31 @@ impl App {
                     self.test_anim(step);
                 } else if let Some(step) = step.strip_prefix("uia:") {
                     self.test_uia(step);
+                } else if let Some(step) = step.strip_prefix("focus:region:") {
+                    self.test_uia(&format!("focus:{step}"));
+                } else if let Some(text) = step.strip_prefix("toast:test:") {
+                    self.test_uia(&format!("toast:{text}"));
                 } else if let Some(step) = step.strip_prefix("lang:") {
                     self.test_language(step);
                 } else if let Some(step) = step.strip_prefix("shelf:") {
                     self.test_shelf_step(step);
+                } else if let Some(step) = step.strip_prefix("progress:") {
+                    if step == "demo" {
+                        let strings = self.win.active().model.strings;
+                        let shown = self.win.services.ops.show_progress_demo(strings);
+                        record(
+                            &self.diag,
+                            "progress_demo",
+                            &[("visible", &shown.to_string())],
+                        );
+                    } else if step == "clear" && self.win.services.ops.panel.demo {
+                        self.win
+                            .services
+                            .ops
+                            .panel
+                            .demo_action(crate::pane::progress::Hit::CancelAll);
+                    }
+                    changed(self, true);
                 } else if let Some(step) = step.strip_prefix("tags:") {
                     self.test_tag_step(step);
                 } else if let Some(step) = step.strip_prefix("fav:") {
@@ -940,6 +962,10 @@ impl App {
                     self.search.pending_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("palette:") {
                     self.palette.pending_test = Some(step.to_owned());
+                    // WM_COPYDATA/settings:run does not pass through the pane
+                    // hook timer; execute the pending native work after APP is released.
+                    let _ =
+                        platform::post_with(self.hwnd, WM_TIMER, crate::pane::ops::TIMER_TEST_OPS);
                 } else if let Some(step) = step.strip_prefix("bar:") {
                     self.command_bar.pending_test = Some(step.to_owned());
                 } else if let Some(step) = step.strip_prefix("preview:") {

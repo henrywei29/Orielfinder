@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn uia_shortcuts_list_exposes_named_commands_and_keys_before_scroll() {
+    use windows::Win32::UI::Accessibility::*;
+    let mut view = View::new();
+    view.frame = [220., 110., 960., 780.];
+    view.layout(740., 0.);
+    let elements = view.uia_elements(1, true, None);
+    let list = elements
+        .iter()
+        .find(|e| e.control_type == UIA_ListControlTypeId.0)
+        .unwrap();
+    assert!(!list.name.is_empty());
+    let rows: Vec<_> = elements
+        .iter()
+        .filter(|e| e.control_type == UIA_ListItemControlTypeId.0)
+        .collect();
+    assert_eq!(rows.len(), view.rows.len());
+    assert!(rows.iter().all(|e| !e.name.is_empty() && e.value.is_some()));
+    assert!(rows.iter().any(|e| !e.accel.is_empty()));
+    view.editor.start("span.edit.copy");
+    view.rebuild();
+    view.layout(740., 0.);
+    let recording = view.uia_elements(1, true, None);
+    assert_eq!(
+        recording
+            .iter()
+            .filter(|e| e.control_type == UIA_ListItemControlTypeId.0)
+            .count(),
+        view.rows.len()
+    );
+    let editor = recording
+        .iter()
+        .find(|e| e.control_type == UIA_DocumentControlTypeId.0)
+        .unwrap();
+    assert!(editor.focused && !editor.name.is_empty() && editor.value.is_some());
+}
+
+#[test]
 fn screenshot_badges_use_shaped_width_and_hide_remove_buttons_during_recording() {
     let mut v = View::new();
     let engine = TextEngine::new().unwrap();

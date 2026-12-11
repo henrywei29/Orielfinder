@@ -204,21 +204,9 @@ impl App {
             self.activate_pane(id, false);
         }
     }
-    /// F6 / Shift+F6 switches panes, staying in the address boxes during an edit.
+    /// The rebindable F6 command traverses chrome and panes in layout order.
     pub(super) fn cycle_pane(&mut self, reverse: bool) -> bool {
-        if !self.ui.has_headers() {
-            return false;
-        }
-        if let Some(id) = self.win.panes.cycle_pane(reverse) {
-            let editing = self.ui.input.focused == Some(self.ui.path);
-            if self.activate_pane(id, !editing) && editing {
-                self.on_pane(id, |p, ctx| {
-                    ctx.changed(p.s.address.clear_error());
-                    p.execute(ctx, &Command::FocusPath, true);
-                });
-            }
-        }
-        true
+        uia::regions::cycle(self, reverse)
     }
     /// Pane timers of `id` (encoded with its id) — stop them all.
     pub(super) fn kill_pane_timers(&self, id: PaneId) {
@@ -746,7 +734,14 @@ impl SplitState {
                     if let (Some(rect), Some((_, layout))) =
                         (rect, glyphs.layouts.iter().find(|(c, _)| *c == code))
                     {
-                        frame.text_layout(layout, rect, color, if enabled { 1.0 } else { 0.3 });
+                        frame.text_layout(
+                            layout,
+                            rect,
+                            theme::palette()
+                                .disabled_ink(theme::PaintColor::opaque(color), enabled)
+                                .rgb,
+                            theme::palette().disabled_opacity(enabled, 0.3),
+                        );
                     }
                 }
             }

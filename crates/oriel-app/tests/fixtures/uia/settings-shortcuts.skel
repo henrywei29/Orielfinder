@@ -1,0 +1,7 @@
+Window "Settings"
+  Tab "Settings" {Selection}
+    TabItem "Shortcuts" {SelectionItem}
+  Pane "Shortcuts"
+    List "Shortcuts"
+      ListItem "*" {Value}
+    Button "Save" {Invoke}

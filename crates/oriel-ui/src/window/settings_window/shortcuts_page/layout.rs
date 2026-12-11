@@ -130,9 +130,13 @@ impl View {
             level.to_bits(),
         );
         if self.cache != Some(cache) {
+            uia::auxiliary::invalidate();
             self.clear_text();
             self.cache = Some(cache);
             self.tokens = crate::theme::palette().shortcut_tokens();
+        }
+        if uia::active() && (self.frame != frame || self.offset != offset) {
+            uia::auxiliary::invalidate();
         }
         self.frame = frame;
         self.offset = offset;

@@ -1,0 +1,6 @@
+Window "Settings"
+  Document "Licences" {Text}
+  Tab "Settings" {Selection}
+    TabItem "Open-source licenses" {SelectionItem}
+  Pane "Open-source licenses"
+    List "*" {Selection}
