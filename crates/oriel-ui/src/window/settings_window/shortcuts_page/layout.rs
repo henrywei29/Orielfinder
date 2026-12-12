@@ -6,11 +6,27 @@ impl View {
             b.visible = false;
         }
         let enabled = self.editor.prompt.is_none();
-        for (i, b) in self.buttons.iter_mut().take(3).enumerate() {
-            b.rect = [i as f32 * 100., 0., i as f32 * 100. + 92., 32. + level];
+        let (mut x, mut top) = (0., 0.);
+        for b in self.buttons.iter_mut().take(3) {
+            let w = b.width.max(92.);
+            if x > 0. && x + w > width {
+                x = 0.;
+                top += 40. + level;
+            }
+            b.rect = [x, top, x + w, top + 32. + level];
             b.visible = enabled;
+            x += w + 8.;
         }
-        let mut y = 48. + level;
+        let mut y = top + 48. + level;
+        if self.editor.saved || self.editor.failed || self.editor.saving {
+            y = y.max(self.status_rect(width, level)[3] + 12.);
+        }
+        let edit_width = self
+            .buttons
+            .iter()
+            .filter(|b| matches!(b.action, Action::Record(_)))
+            .map(|b| b.width)
+            .fold(64_f32, f32::max);
         for cat in 0..self.categories.len() {
             let c = &mut self.categories[cat];
             c.rect = [0., y, width, y + 40. + level];
@@ -24,7 +40,7 @@ impl View {
                 }
                 let recording = self.editor.target == Some(row.entry.id);
                 let name_width = name_width(width);
-                let right = (width - 108.).max(name_width + 1.);
+                let right = (width - edit_width - 44.).max(name_width + 1.);
                 let mut x = name_width;
                 let mut ky = y + 5.;
                 if !recording {
@@ -45,7 +61,7 @@ impl View {
                 row.main_rect = [0., y, width, main_bottom];
                 let cy = (y + main_bottom) * 0.5;
                 self.buttons[row.record].rect = [
-                    width - 100.,
+                    width - 36. - edit_width,
                     cy - 14. - level * 0.5,
                     width - 36.,
                     cy + 14. + level * 0.5,
@@ -79,9 +95,14 @@ impl View {
                             .rev()
                             .filter(|b| matches!(b.action, Action::Replace | Action::Cancel))
                         {
-                            b.rect = [right - 66., bottom, right, bottom + 28. + level];
+                            let w = b.width.max(66.);
+                            if right - w < 20. && right < width - 20. {
+                                bottom += 36. + level;
+                                right = width - 20.;
+                            }
+                            b.rect = [right - w, bottom, right, bottom + 28. + level];
                             b.visible = true;
-                            right -= 74.;
+                            right -= w + 8.;
                         }
                         bottom += 36. + level;
                     }
@@ -99,17 +120,32 @@ impl View {
                 .prompt_text
                 .as_ref()
                 .map_or(20. + level, |t| t.bounds()[3] - t.bounds()[1]);
-            let (panel, buttons_y) = geometry::confirmation(width, text_height, level);
+            let (panel, mut buttons_y) = geometry::confirmation(width, text_height, level);
             self.prompt_rect = panel;
             let mut x = 12.;
             for b in self.buttons.iter_mut().filter(|b| {
                 matches!(b.action, Action::Confirm | Action::Cancel)
                     || b.control.id == "shortcuts.prompt.save"
             }) {
-                b.rect = [x, buttons_y, x + 100., buttons_y + 32. + level];
+                let w = b.width.max(100.);
+                if x > 12. && x + w > width - 12. {
+                    x = 12.;
+                    buttons_y += 40. + level;
+                }
+                b.rect = [x, buttons_y, x + w, buttons_y + 32. + level];
                 b.visible = true;
-                x += 110.;
+                x += w + 10.;
             }
+            self.prompt_rect[3] = buttons_y + 32. + level + 12.;
+        }
+    }
+
+    pub(super) fn status_rect(&self, width: f32, level: f32) -> [f32; 4] {
+        let last = self.buttons.get(2).map_or([0.; 4], |b| b.rect);
+        if width - last[2] > 126. {
+            [last[2] + 8., last[1] + 2., width, last[3]]
+        } else {
+            [0., last[3] + 6., width, last[3] + 38. + level]
         }
     }
 
@@ -141,6 +177,24 @@ impl View {
         self.frame = frame;
         self.offset = offset;
         let strings = language::strings();
+        for b in &mut self.buttons {
+            if b.width == 0.
+                && !matches!(
+                    b.action,
+                    Action::Category(_) | Action::Remove(..) | Action::Reset(_)
+                )
+            {
+                let minimum = match b.action {
+                    Action::Record(_) => 64.,
+                    Action::ResetAll | Action::Save | Action::Discard => 92.,
+                    Action::Confirm => 100.,
+                    _ => 66.,
+                };
+                b.width = (shape(engine, &b.label, 10000., 11. + level)?.width() + 24.)
+                    .ceil()
+                    .max(minimum);
+            }
+        }
         if let Some(prompt) = self.editor.prompt {
             if self.prompt_text.is_none() {
                 let key = match prompt {
@@ -295,7 +349,7 @@ impl View {
             self.status_text = Some(shape(
                 engine,
                 strings.t(key),
-                (width - 306.).max(1.),
+                (self.status_rect(width, level)[2] - self.status_rect(width, level)[0]).max(1.),
                 12. + level,
             )?);
         }

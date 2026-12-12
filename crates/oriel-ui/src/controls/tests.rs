@@ -1,6 +1,103 @@
 use super::*;
 
 #[test]
+fn round3_combo_text_stops_before_chevron_and_popup_scrollbar() {
+    let engine = oriel_render::TextEngine::new().unwrap();
+    for image in [false, true] {
+        let mut combo = Combo::new(
+            vec!["Automatyczne (kodowanie systemowe) — bardzo długi tekst".into()],
+            0,
+        );
+        if image {
+            combo.row_height = 56.;
+        }
+        let c = Control::new("combo", "Encoding", Kind::Combo(combo));
+        let text = ControlText::new(&engine, &c, 700., 4.).unwrap();
+        let box_r = control_box_rect(&c, [0., 0., 700., 100.]);
+        let image_width = if image { 50. } else { 0. };
+        let selected_width = box_r[2] - 25. - (box_r[0] + 10. + image_width);
+        let item_width = box_r[2] - 10. - (box_r[0] + 10. + image_width);
+        assert!(
+            text.value.max_width() <= selected_width,
+            "selected value overlaps chevron"
+        );
+        assert!(
+            text.items[0].max_width() <= item_width,
+            "popup value overlaps scrollbar"
+        );
+        assert_eq!(
+            text.overflow_tooltip(&c),
+            Some("Automatyczne (kodowanie systemowe) — bardzo długi tekst")
+        );
+    }
+}
+
+#[test]
+fn round3_card_button_preserves_measured_padding_until_card_limit() {
+    let engine = oriel_render::TextEngine::new().unwrap();
+    let c = Control::new(
+        "replay",
+        "Obejrzyj wprowadzenie ponownie — pełne wprowadzenie",
+        Kind::Button(ButtonStyle::Normal),
+    );
+    let measured = engine
+        .layout_sized(
+            &c.name.encode_utf16().collect::<Vec<_>>(),
+            10000.,
+            48.,
+            oriel_render::TextStyle::Strong,
+            false,
+            Some(18.),
+        )
+        .unwrap()
+        .width();
+    let controls = [Control::new("header", "About", Kind::Group), c];
+    let cards = [Card::new(0).row(CardRow::buttons(vec![1]))];
+    for width in [700_f32, 300.] {
+        let text = ControlText::new(&engine, &controls[1], width, 4.).unwrap();
+        let layout = PageLayout::new(
+            &controls,
+            &cards,
+            &[0., button_width(text.value.width(), f32::MAX)],
+            width,
+            4.,
+            0.,
+        );
+        let hit = layout.slots[1].hit;
+        assert!(
+            hit[2] - hit[0] >= (measured + 24.).min(width - 32.),
+            "caption padding lost"
+        );
+        assert!(hit[0] >= 16. && hit[2] <= width - 16.);
+        assert!(text.value.max_width() <= hit[2] - hit[0] - 24.);
+        assert_eq!(
+            text.overflow_tooltip(&controls[1]).is_some(),
+            measured + 24. > width - 32.
+        );
+    }
+}
+
+#[test]
+fn round3_truncated_popup_item_exposes_its_own_full_value() {
+    let engine = oriel_render::TextEngine::new().unwrap();
+    let mut combo = Combo::new(
+        vec![
+            "Short".into(),
+            "Übergeordnete Spalte links ausrichten — vollständiger Wert".into(),
+        ],
+        0,
+    );
+    combo.open = true;
+    combo.highlight = 1;
+    let c = Control::new("combo", "Alignment", Kind::Combo(combo));
+    let text = ControlText::new(&engine, &c, 700., 0.).unwrap();
+    assert_eq!(
+        text.overflow_tooltip(&c),
+        Some("Übergeordnete Spalte links ausrichten — vollständiger Wert")
+    );
+}
+
+#[test]
 fn screenshot_disabled_accent_button_uses_its_disabled_token() {
     for p in [
         crate::theme::Palette::light(None),

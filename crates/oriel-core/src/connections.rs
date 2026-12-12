@@ -416,6 +416,8 @@ mod tests {
 
     #[test]
     fn validation_and_ids() {
+        let _language =
+            crate::test_language::ProcessLanguage::set(crate::language::Lang::En, false);
         let mut info = ConnectionInfo::default();
         assert_eq!(info.validate(), Err("Host is required"));
         info.host = "host".into();

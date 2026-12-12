@@ -3,6 +3,9 @@ use oriel_core::{
     language::Lang,
 };
 
+#[path = "support/language.rs"]
+mod test_language;
+
 #[test]
 fn every_key_is_used_by_production_source() {
     fn collect(directory: &std::path::Path, source: &mut String) {
@@ -48,6 +51,7 @@ fn every_key_is_used_by_production_source() {
 #[test]
 fn feature_errors_use_the_process_language_without_changing_explicit_lookups() {
     use oriel_core::catalogue::{current, set_language};
+    let _language = test_language::ProcessLanguage::capture();
     set_language(Lang::En, false);
     assert_eq!(
         oriel_core::connections::ConnectionInfo::default().validate(),
@@ -60,7 +64,31 @@ fn feature_errors_use_the_process_language_without_changing_explicit_lookups() {
     );
     assert_eq!(current(Key::Home), "主页");
     assert_eq!(t(Lang::En, Key::Home), "Home");
-    set_language(Lang::En, false);
+}
+
+#[test]
+fn process_language_scope_restores_previous_language_and_pseudo_mode() {
+    use oriel_core::catalogue::{current, set_language};
+    let _original = test_language::ProcessLanguage::capture();
+    set_language(Lang::Pl, true);
+    {
+        let _scope = test_language::ProcessLanguage::set(Lang::ZhHans, false);
+        assert_eq!(current(Key::Home), t(Lang::ZhHans, Key::Home));
+    }
+    assert_eq!(current(Key::Home), lookup(Lang::Pl, Key::Home, true));
+}
+
+#[test]
+fn process_language_scope_restores_previous_state_on_panic() {
+    use oriel_core::catalogue::{current, set_language};
+    let _original = test_language::ProcessLanguage::capture();
+    set_language(Lang::Ko, true);
+    let result = std::panic::catch_unwind(|| {
+        let _scope = test_language::ProcessLanguage::set(Lang::En, false);
+        panic!("exercise language scope unwinding");
+    });
+    assert!(result.is_err());
+    assert_eq!(current(Key::Home), lookup(Lang::Ko, Key::Home, true));
 }
 
 #[test]
@@ -137,4 +165,112 @@ fn pseudo_strings_are_static_wrapped_and_expanded() {
         .strip_suffix(" !!]")
         .unwrap();
     assert!(body.chars().count() * 10 >= normal.chars().count() * 14);
+}
+
+fn placeholder_tokens(pattern: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut rest = pattern;
+    while !rest.is_empty() {
+        if rest.starts_with("{{") || rest.starts_with("}}") {
+            rest = &rest[2..];
+        } else if let Some(body) = rest.strip_prefix('{') {
+            let Some(end) = body.find('}') else {
+                break;
+            };
+            let token = &body[..end];
+            if !token.is_empty()
+                && token
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            {
+                tokens.push(token);
+            }
+            rest = &body[end + 1..];
+        } else {
+            rest = &rest[rest.chars().next().unwrap().len_utf8()..];
+        }
+    }
+    tokens.sort_unstable();
+    tokens
+}
+
+fn access_key_count(text: &str) -> usize {
+    let mut chars = text.chars().peekable();
+    let mut count = 0;
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            if chars.peek() == Some(&'&') {
+                chars.next();
+            } else if chars.peek().is_some_and(|c| c.is_alphanumeric()) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+#[test]
+fn catalogue_validation_recognises_literal_braces_and_prose_ampersands() {
+    assert_eq!(
+        placeholder_tokens("{{name}} {{{0}}} {name} {1} {0} {unfinished"),
+        ["0", "0", "1", "name"]
+    );
+    assert!(placeholder_tokens("{{0}} / }} / {} / {not a token}").is_empty());
+    assert_eq!(access_key_count("&Show / E&xit / 顯示(&S)"), 3);
+    assert_eq!(access_key_count("Window & tabs / Save && close / &&X"), 0);
+    assert_eq!(access_key_count("&&&A / &1 / 尋找(&尋)"), 3);
+}
+
+#[test]
+fn all_languages_have_every_raw_translation() {
+    let mut incomplete = Vec::new();
+    for lang in Lang::ALL {
+        let empty = Key::ALL
+            .into_iter()
+            .filter(|&key| raw(lang, key).is_empty())
+            .count();
+        assert_eq!(missing_count(lang), empty, "{} missing count", lang.code());
+        if missing_count(lang) != 0 || empty != 0 {
+            incomplete.push(format!("{}={empty}", lang.code()));
+        }
+    }
+    assert!(
+        incomplete.is_empty(),
+        "incomplete catalogues (missing/empty raw values): {}",
+        incomplete.join(", ")
+    );
+}
+
+#[test]
+fn all_present_translations_preserve_format_tokens_and_access_keys() {
+    // The pre-existing Onboarding_ShelfBody en/zh-Hans pair differs in newline
+    // count. Enable this sub-check only when every source pair agrees (M9.16).
+    let check_newlines = Key::ALL.into_iter().all(|key| {
+        raw(Lang::En, key).matches('\n').count() == raw(Lang::ZhHans, key).matches('\n').count()
+    });
+    let mut errors = Vec::new();
+    for lang in Lang::ALL {
+        for key in Key::ALL {
+            let english = raw(Lang::En, key);
+            let translated = raw(lang, key);
+            // Missing values are reported together by the completeness test.
+            if translated.is_empty() {
+                continue;
+            }
+            if placeholder_tokens(english) != placeholder_tokens(translated) {
+                errors.push(format!("{} {}: placeholders", lang.code(), key.name()));
+            }
+            if access_key_count(english) != access_key_count(translated) {
+                errors.push(format!("{} {}: access keys", lang.code(), key.name()));
+            }
+            if check_newlines && english.matches('\n').count() != translated.matches('\n').count() {
+                errors.push(format!("{} {}: newlines", lang.code(), key.name()));
+            }
+        }
+    }
+    assert!(
+        errors.is_empty(),
+        "catalogue format mismatches:\n{}",
+        errors.join("\n")
+    );
 }

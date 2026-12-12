@@ -31,3 +31,9 @@ pub mod view_mode;
 
 // Reuse the workspace's existing JSON parser in feature crates without another dependency.
 pub use serde_json as json;
+
+#[cfg(test)]
+extern crate self as oriel_core;
+#[cfg(test)]
+#[path = "../tests/support/language.rs"]
+mod test_language;

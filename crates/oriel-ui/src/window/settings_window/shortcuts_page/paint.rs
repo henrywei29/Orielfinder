@@ -237,7 +237,13 @@ impl View {
             }
         }
         if let Some(t) = &self.status_text {
-            let r = self.translated([306., 2., self.frame[2] - self.frame[0], 36.], false);
+            let r = self.translated(
+                self.status_rect(
+                    self.frame[2] - self.frame[0],
+                    self.cache.map_or(0., |c| f32::from_bits(c.4)),
+                ),
+                false,
+            );
             draw_text(frame, t, r, p.text_secondary, 1., false);
         }
     }

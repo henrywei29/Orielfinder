@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn l10n_shortcut_buttons_fit_long_captions_and_share_edit_width() {
+    let engine = TextEngine::new().unwrap();
+    let mut view = View::new();
+    let mut first_edit = true;
+    for b in &mut view.buttons {
+        if matches!(b.action, Action::Record(_)) {
+            b.label = if first_edit {
+                "[!! Réinitialiser les raccourcis~~~~ !!]"
+            } else {
+                "Edit"
+            }
+            .into();
+            first_edit = false;
+        } else if !matches!(
+            b.action,
+            Action::Category(_) | Action::Remove(..) | Action::Reset(_)
+        ) {
+            b.label = "[!! Réinitialiser les raccourcis~~~~ !!]".into();
+        }
+    }
+    view.prepare(&engine, [0., 0., 1000., 800.], 0., (1, 1, 96), 0.)
+        .unwrap();
+    let expected = shape(
+        &engine,
+        "[!! Réinitialiser les raccourcis~~~~ !!]",
+        10000.,
+        11.,
+    )
+    .unwrap()
+    .width()
+        + 24.;
+    for b in view.buttons.iter().filter(|b| {
+        b.visible
+            && matches!(
+                b.action,
+                Action::ResetAll | Action::Save | Action::Discard | Action::Record(_)
+            )
+    }) {
+        assert!(
+            b.rect[2] - b.rect[0] >= expected,
+            "caption clipped at {:?}, needs {expected}",
+            b.rect
+        );
+        assert!(b.rect[0] >= 0. && b.rect[2] <= 1000.);
+    }
+    let edit_widths: Vec<_> = view
+        .buttons
+        .iter()
+        .filter(|b| matches!(b.action, Action::Record(_)))
+        .map(|b| b.rect[2] - b.rect[0])
+        .collect();
+    assert!(edit_widths
+        .iter()
+        .all(|w| (*w - edit_widths[0]).abs() < 0.01));
+    view.prepare(&engine, [0., 0., 400., 800.], 0., (1, 1, 96), 0.)
+        .unwrap();
+    let header_bottom = view.buttons[..3]
+        .iter()
+        .map(|b| b.rect[3])
+        .fold(0_f32, f32::max);
+    assert!(view.categories[0].rect[1] >= header_bottom + 16.);
+    assert!(view.buttons[..3].iter().all(|b| b.rect[2] <= 400.));
+}
+
+#[test]
 fn uia_shortcuts_list_exposes_named_commands_and_keys_before_scroll() {
     use windows::Win32::UI::Accessibility::*;
     let mut view = View::new();

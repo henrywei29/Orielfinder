@@ -185,6 +185,8 @@ mod tests {
     use crate::pane::format::folder_size;
     #[test]
     fn folder_size_text_uses_two_decimals_at_most() {
+        let _language =
+            crate::test_language::ProcessLanguage::set(oriel_core::language::Lang::En, false);
         assert_eq!(folder_size(0, "."), "0 B");
         assert_eq!(folder_size(1023, "."), "1023 B");
         assert_eq!(folder_size(1024, "."), "1 KB");

@@ -348,6 +348,8 @@ mod tests {
     use super::*;
     #[test]
     fn dialog_ports_host_and_remember_defaults() {
+        let _language =
+            crate::test_language::ProcessLanguage::set(oriel_core::language::Lang::En, false);
         let mut form = Form::new(ConnectionInfo::default(), Mode::Connect);
         assert!(form.save);
         assert!(!form.remember);

@@ -165,6 +165,18 @@ fn wrapped(
         center,
     )
 }
+fn tab_caption(engine: &TextEngine, text: &str, width: f32, size: f32) -> Result<TextLayout> {
+    let layout = engine.layout_sized(
+        &text.encode_utf16().collect::<Vec<_>>(),
+        width.max(1.),
+        size * 2.,
+        TextStyle::Name,
+        false,
+        Some(size),
+    )?;
+    layout.center()?;
+    Ok(layout)
+}
 impl Scene {
     fn panel(&mut self, rect: [f32; 4], fill: PaintColor, border: PaintColor, radius: f32) {
         self.items.push(Item {
@@ -213,6 +225,24 @@ impl Scene {
             color,
             center,
         )
+    }
+    fn tab_label(
+        &mut self,
+        engine: &TextEngine,
+        key: TextKey,
+        rect: [f32; 4],
+        size: f32,
+        color: PaintColor,
+    ) -> Result<()> {
+        let layout = tab_caption(engine, language::strings().t(key), rect[2] - rect[0], size)?;
+        let height = text_height(&layout);
+        let origin = rect[1] - layout.bounds()[1];
+        self.items.push(Item {
+            rect: [rect[0], origin, rect[2], origin + height],
+            group: self.group,
+            kind: ItemKind::Text { layout, color },
+        });
+        Ok(())
     }
     fn widget(
         &mut self,
@@ -986,13 +1016,17 @@ fn tabs(
             border,
             6.,
         );
-        scene.label(
+        scene.tab_label(
             engine,
             key,
-            [x + 6., a[1] + label_top, x + tab_width - 6., 0.],
+            [
+                x + 6.,
+                a[1] + label_top,
+                x + tab_width - 6.,
+                a[1] + strip - 1.,
+            ],
             12. + level,
             p.text_primary,
-            true,
         )?;
     }
     scene.group = Group::Detached;
@@ -1004,13 +1038,17 @@ fn tabs(
         p.border_control,
         6.,
     );
-    scene.label(
+    scene.tab_label(
         engine,
         TextKey::Onboarding_Projects,
-        [x + 6., b[1] + label_top_b, x + tab_width - 6., 0.],
+        [
+            x + 6.,
+            b[1] + label_top_b,
+            x + tab_width - 6.,
+            b[1] + (b[3] - b[1]) * 0.2 - 1.,
+        ],
         12. + level,
         p.text_primary,
-        true,
     )?;
     Ok(h)
 }
@@ -1224,6 +1262,21 @@ pub(super) fn assert_fits(scene: &Scene, viewport: [f32; 2], scale: f32, context
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn l10n_tab_captions_stay_on_one_line() {
+        let layout = tab_caption(
+            &TextEngine::new().unwrap(),
+            "[!! Documents~~~~~~~~ !!]",
+            58.,
+            12.,
+        )
+        .unwrap();
+        assert!(
+            text_height(&layout) < 24.,
+            "tab caption wrapped: {}",
+            text_height(&layout)
+        );
+    }
     #[test]
     fn hc_scenes_keep_all_text_opaque_and_theme_previews_in_system_colors() {
         let engine = TextEngine::new().unwrap();

@@ -161,24 +161,26 @@ impl PageLayout {
                             .get(i)
                             .is_some_and(|c| matches!(c.kind, Kind::Button(_)))
                     });
-                    let max_button = if all_buttons {
-                        ((width - 32. - 8. * row.controls.len().saturating_sub(1) as f32)
-                            / row.controls.len().max(1) as f32)
-                            .max(1.)
+                    let button_scale = if all_buttons {
+                        let total = row
+                            .controls
+                            .iter()
+                            .map(|&i| button_widths.get(i).copied().unwrap_or(234.).max(1.))
+                            .sum::<f32>();
+                        ((width - 32. - 8. * row.controls.len().saturating_sub(1) as f32).max(1.)
+                            / total.max(1.))
+                        .min(1.)
                     } else {
-                        234.
+                        1.
                     };
                     for (position, &index) in row.controls.iter().enumerate().rev() {
                         let Some(control) = controls.get(index) else {
                             continue;
                         };
                         let button = matches!(control.kind, Kind::Button(_));
-                        let w = button_widths
-                            .get(index)
-                            .copied()
-                            .unwrap_or(234.)
-                            .clamp(1., 234.)
-                            .min(max_button);
+                        let w = (button_widths.get(index).copied().unwrap_or(234.).max(1.)
+                            * button_scale)
+                            .min((width - 32.).max(1.));
                         let rect = [
                             if button && !(position == 0 && (row.label || row.description)) {
                                 (right - w - 32.).max(0.)

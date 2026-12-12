@@ -17,3 +17,7 @@ pub mod tree;
 pub mod views;
 pub mod window;
 pub mod workspace;
+
+#[cfg(test)]
+#[path = "../../oriel-core/tests/support/language.rs"]
+mod test_language;

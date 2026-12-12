@@ -1,8 +1,50 @@
 use super::*;
 use oriel_core::language::Lang;
 
+struct UiLanguageRestore {
+    previous: Lang,
+    _process: crate::test_language::ProcessLanguage,
+}
+impl UiLanguageRestore {
+    fn capture() -> Self {
+        Self {
+            previous: language::strings().lang(),
+            _process: crate::test_language::ProcessLanguage::capture(),
+        }
+    }
+}
+impl Drop for UiLanguageRestore {
+    fn drop(&mut self) {
+        let mut settings = Settings::default();
+        settings.set_string("Language", self.previous.code());
+        language::initialize(&settings);
+        // The process guard then restores its independent language/pseudo state.
+    }
+}
+
+#[test]
+fn language_scopes_restore_distinct_ui_and_process_state_after_panic() {
+    use oriel_core::catalogue::{current, lookup, set_language, Key};
+    let _original = UiLanguageRestore::capture();
+    let mut settings = Settings::default();
+    settings.set_string("Language", "de");
+    language::initialize(&settings);
+    set_language(Lang::Ko, true);
+    let result = std::panic::catch_unwind(|| {
+        let _scope = UiLanguageRestore::capture();
+        let mut settings = Settings::default();
+        settings.set_string("Language", "pl");
+        language::initialize(&settings);
+        panic!("exercise UI language scope unwinding");
+    });
+    assert!(result.is_err());
+    assert_eq!(language::strings().lang(), Lang::De);
+    assert_eq!(current(Key::Home), lookup(Lang::Ko, Key::Home, true));
+}
+
 #[test]
 fn first_present_layout_cost_page_zero_and_all_pages() {
+    let _language = UiLanguageRestore::capture();
     let engine = TextEngine::new().unwrap();
     let settings = Settings::default();
     language::initialize(&settings);
@@ -123,6 +165,7 @@ fn transition_frame_statistics_measure_paint_cpu_and_handle_empty_or_full_buffer
 
 #[test]
 fn static_pages_measure_without_clipping_at_both_dpis_and_max_font_scale() {
+    let _language = UiLanguageRestore::capture();
     let engine = TextEngine::new().unwrap();
     let bindings = crate::command::Bindings::default();
     for lang in Lang::ALL {

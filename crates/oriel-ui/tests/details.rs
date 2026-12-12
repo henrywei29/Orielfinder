@@ -6,6 +6,9 @@ use oriel_ui::details::{
     toggle_sort,
 };
 
+#[path = "../../oriel-core/tests/support/language.rs"]
+mod test_language;
+
 #[test]
 fn visible_range_is_bounded_and_includes_partial_rows() {
     assert_eq!(visible_range(0.0, 100.0, 28.0, 100), 0..4);
@@ -75,6 +78,7 @@ fn column_defaults_minimums_and_physical_rounding() {
 
 #[test]
 fn explorer_sizes_round_up_without_overflow_and_dates_use_locale_output() {
+    let _language = test_language::ProcessLanguage::set(oriel_core::language::Lang::En, false);
     assert_eq!(format::size(0, false, ","), "0 KB");
     assert_eq!(format::size(1, false, ","), "1 KB");
     assert_eq!(format::size(1024, false, ","), "1 KB");

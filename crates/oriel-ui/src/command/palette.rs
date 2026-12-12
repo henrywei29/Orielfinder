@@ -706,29 +706,57 @@ pub fn build_catalog(
         (
             "span.settings.language.system",
             "system",
-            &["language system", "언어 시스템"][..],
+            &["language system", "언어 시스템", "跟随系统 语言"][..],
         ),
-        ("span.settings.language.en", "en", &["english", "영어"]),
-        ("span.settings.language.ko", "ko", &["korean", "한국어"]),
-        ("span.settings.language.ja", "ja", &["japanese", "일본어"]),
+        (
+            "span.settings.language.en",
+            "en",
+            &["english", "영어", "英语"],
+        ),
+        (
+            "span.settings.language.ko",
+            "ko",
+            &["korean", "한국어", "韩语"],
+        ),
+        (
+            "span.settings.language.ja",
+            "ja",
+            &["japanese", "일본어", "日语"],
+        ),
         (
             "span.settings.language.zh-Hans",
             "zh-Hans",
-            &["chinese simplified", "중국어 간체"],
+            &["chinese simplified", "중국어 간체", "简体中文 中文"],
         ),
         (
             "span.settings.language.zh-Hant",
             "zh-Hant",
-            &["chinese traditional", "중국어 번체"],
+            &["chinese traditional", "중국어 번체", "繁体中文"],
         ),
-        ("span.settings.language.de", "de", &["german", "독일어"]),
-        ("span.settings.language.es", "es", &["spanish", "스페인어"]),
-        ("span.settings.language.fr", "fr", &["french", "프랑스어"]),
-        ("span.settings.language.pl", "pl", &["polish"]),
+        (
+            "span.settings.language.de",
+            "de",
+            &["german", "독일어", "德语"],
+        ),
+        (
+            "span.settings.language.es",
+            "es",
+            &["spanish", "스페인어", "西班牙语"],
+        ),
+        (
+            "span.settings.language.fr",
+            "fr",
+            &["french", "프랑스어", "法语"],
+        ),
+        (
+            "span.settings.language.pl",
+            "pl",
+            &["polish", "폴란드어", "波兰语"],
+        ),
         (
             "span.settings.language.pt-BR",
             "pt-BR",
-            &["portuguese", "포르투갈어"],
+            &["portuguese", "포르투갈어", "葡萄牙语 巴西"],
         ),
     ] {
         add_setting_select(
@@ -1067,6 +1095,22 @@ mod tests {
         assert!(yc_init
             .iter()
             .any(|h| catalog[h.index].command_id == "span.settings.toggle.hidden"));
+    }
+
+    #[test]
+    fn chinese_language_queries_find_endonyms() {
+        let mut catalog = build_catalog(&ZH, &Bindings::default(), &Settings::default(), &[]);
+        for (query, command_id) in [
+            ("德语", "span.settings.language.de"),
+            ("波兰语", "span.settings.language.pl"),
+        ] {
+            let hits = filter_catalog(&mut catalog, &PaletteContext::default(), &[], query);
+            assert!(
+                hits.iter()
+                    .any(|hit| catalog[hit.index].command_id == command_id),
+                "{query} should find {command_id}"
+            );
+        }
     }
 
     #[test]

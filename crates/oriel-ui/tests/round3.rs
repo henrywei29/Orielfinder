@@ -13,6 +13,9 @@ use oriel_ui::{
 };
 use std::{path::Path, sync::Arc};
 
+#[path = "../../oriel-core/tests/support/language.rs"]
+mod test_language;
+
 const DIR: u32 = 0x10;
 const HIDDEN: u32 = 0x2;
 const READONLY: u32 = 0x1;
@@ -38,6 +41,7 @@ fn bitmap(tag: u8) -> IconBitmap {
 
 #[test]
 fn sizes_group_and_shorten_like_the_legacy_status_bar() {
+    let _language = test_language::ProcessLanguage::set(oriel_core::language::Lang::En, false);
     assert_eq!(grouped(0, ","), "0");
     assert_eq!(grouped(1234567, ","), "1,234,567");
     assert_eq!(grouped(999, "\u{a0}"), "999");
@@ -53,6 +57,7 @@ fn sizes_group_and_shorten_like_the_legacy_status_bar() {
 
 #[test]
 fn status_segments_hide_empty_parts_and_localize() {
+    let _language = test_language::ProcessLanguage::set(oriel_core::language::Lang::En, false);
     let mut info = Info {
         count: Some(1234),
         ..Info::default()

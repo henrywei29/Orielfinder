@@ -112,3 +112,27 @@ fn button_row_can_keep_secondary_text_on_the_left_without_repeating_its_caption(
     assert!(slot.hit[0] > 500.);
     assert!(!slot.style.label && slot.style.description);
 }
+
+#[test]
+fn round3_paired_buttons_use_free_card_space_before_truncating() {
+    let controls = [
+        Control::new("header", "Logs", Kind::Group),
+        Control::new(
+            "open",
+            "Long translated action",
+            Kind::Button(ButtonStyle::Normal),
+        ),
+        Control::new("copy", "Copy", Kind::Button(ButtonStyle::Normal)),
+    ];
+    let cards = [Card::new(0).row(CardRow::buttons(vec![1, 2]))];
+    for width in [700_f32, 300.] {
+        let layout = PageLayout::new(&controls, &cards, &[0., 420., 64.], width, 0., 0.);
+        let a = layout.slots[1].hit;
+        let b = layout.slots[2].hit;
+        assert!(a[0] >= 15.99 && b[2] <= width - 15.99 && a[2] < b[0]);
+        if width == 700. {
+            assert_eq!(a[2] - a[0], 420.);
+            assert_eq!(b[2] - b[0], 64.);
+        }
+    }
+}

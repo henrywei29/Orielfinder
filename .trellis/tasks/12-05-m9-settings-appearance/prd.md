@@ -261,6 +261,8 @@ plan's "未来方向" / "正式版之后的方向" (via staging). Optimisations 
 | PR-M9-23 | M9.14 `check.ps1` 第 1 遍（偶发，非本步回归） | 集成测试 `settings_appearance::custom_accent_drags_save_apply_everywhere_and_reset_keeps_the_last_colour` 在全量检查中 35 s 超时（等主题事件）。 | 单独 3/3、整文件 8/8 通过；日志 `D:/codex/m9-work914/check-run1-accent.log`、`rerun-accent*.log`。 | 正式版后：查等待条件是否依赖帧时序。 |
 | PR-M9-24 | M9.14 `check.ps1` 第 2 遍（偶发，非本步回归） | 集成测试 `nav_completion::archive_index_supplies_crumbs_and_suggestions_without_local_directory_probes` 在全量检查中地址栏建议返回 0 行（应 2）。 | 整文件单独 3/3 通过；日志 `D:/codex/m9-work914/check-run2-navcompletion.log`、`rerun-nav.log`。 | 正式版后：与 PR-M9-20 同类（钩子早于状态就绪），一起修。 |
 | PR-M9-25 | M9.15 `check.ps1` 第 2 遍（偶发，非本步回归） | 集成测试 `onboarding::reduced_motion_is_instant_and_dev_default_fm_is_disabled` 在全量检查中找不到 `onboarding_transition` 事件（`onboarding.rs:250` unwrap None）。 | 单独 3/3、整文件 3/3 通过；日志 `D:/codex/m9-work915/check2.log`、`onb-*.log`、`onbfile-*.log`；`--no-fail-fast` 补跑全绿。 | 正式版后：测试改为等 `onboarding_transition` 事件出现再断言，而不是在 `page` 返回后立即读事件。 |
+| PR-M9-26 | M9.16 `check.ps1` 第 2 遍（偶发，非本步回归） | 集成测试 `appearance::fonts_scale_density_width_icons_and_product_switch_live_in_two_windows` 在全量检查中结尾读 `settings.json` 报 NotFound（`appearance.rs:221`）。 | 单独 3/3 通过；日志 `D:/codex/m9-work916/check2.log`、`appear-*.log`。 | 正式版后：测试等设置写盘事件（或轮询文件出现）后再读，而不是关窗后立即读。 |
+| PR-M9-27 | M9.16 翻译补全 | 目录的数量词只有单数 / 复数两个键：波兰语 2–4 的形式错误（如 “2 elementów” 应为 “2 elementy”），将来的俄语等同样。 | 由 M9.16 译文审查确认；目前复数一律用复数属格。 | 正式版后：按 CLDR 复数类别（one / few / many / other）选键，目录格式加复数变体。 |
 
 Carried, still open, not M9 work: PR-M7-1 (`thumbs.rs` flake), PR-M7-2, PR-M7-3, PR-M8-1 … PR-M8-15 (see the M8 prd).
 

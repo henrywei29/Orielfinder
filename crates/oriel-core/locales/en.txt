@@ -96,7 +96,7 @@ KnownFolder_Music	Music
 KnownFolder_Pictures	Pictures
 KnownFolder_Videos	Videos
 Label_OpenContainingFolder	Open containing folder
-Language_Polish	Polish
+Language_Polish	Polski
 LargeIcons	Large icons
 LogMore	... and {0} more
 LogRedo	Redo
@@ -570,7 +570,7 @@ Ui_strings_tab_menu_5	Duplicate tab
 Ui_strings_tray_menu_1	&Show
 Ui_strings_tray_menu_2	E&xit
 Ui_strings_view_button_1	View (Ctrl+1…4 / Ctrl+wheel)
-Ui_strings_view_coming_1	{0} view — coming in a later step
+Ui_strings_view_coming_1	The {0} view is not available yet.
 Ui_strings_view_name_1	Miller columns
 Ui_strings_view_name_2	Medium icons
 Ui_strings_write_refusal_1	This operation is not supported yet
@@ -848,8 +848,8 @@ Settings_StartupPathLabel	Path
 Settings_StartupPathNote	Custom path only. Unavailable folders fall back to Home.
 Settings_PickStartupFolder	…
 Settings_StartupView	View
-Settings_InvalidStartupPath	This path was not saved. Remove credentials from the URI authority.
-Settings_DefaultPreview	Preview panel
+Settings_InvalidStartupPath	This path was not saved. Remove the username and password from the address.
+Settings_DefaultPreview	Preview pane
 Settings_PreviewZoom	Preview zoom modifier
 Settings_ModifierCtrl	Ctrl
 Settings_ModifierAlt	Alt

@@ -12,6 +12,19 @@ const PAD: f32 = 12.0;
 const CARD: f32 = 76.0;
 const ROW: f32 = 24.0;
 const LABEL: f32 = 72.0;
+fn label_column_width(measured: f32, inner: f32) -> f32 {
+    (measured + 12.).min(inner * 0.45)
+}
+
+#[cfg(test)]
+mod localisation_tests {
+    #[test]
+    fn l10n_metadata_labels_grow_but_leave_room_for_values() {
+        assert_eq!(super::label_column_width(120., 400.), 132.);
+        assert_eq!(super::label_column_width(220., 400.), 180.);
+        assert_eq!(super::label_column_width(220., 120.), 54.);
+    }
+}
 const HASH_HEIGHT: f32 = 68.0;
 const BAR_THICKNESS: f32 = 5.0;
 
@@ -44,6 +57,10 @@ pub(super) struct Layouts {
     count: Option<TextLayout>,
     rows: [Option<(TextLayout, TextLayout)>; 10],
     widest_value: f32,
+    widest_label: f32,
+    label_width: f32,
+    label_tips: [Option<TextLayout>; 10],
+    hovered_label: Option<usize>,
     hash: Option<(TextLayout, TextLayout)>,
     hash_icons: Option<(TextLayout, TextLayout)>,
     office: Option<office::Card>,
@@ -57,6 +74,42 @@ pub(super) struct AccessibleMetadata {
 }
 
 impl State {
+    fn hover_metadata_label(&mut self, point: [f32; 2]) -> bool {
+        let next = self.rect.and_then(|[left, top, right, bottom]| {
+            let layouts = self.layouts.as_ref()?;
+            if point[0] < left + PAD
+                || point[0] >= (left + PAD + layouts.label_width).min(right - PAD)
+                || point[1] < top
+                || point[1] >= bottom
+            {
+                return None;
+            }
+            let mut y = top - self.scroll + self.rows_top();
+            for (index, row) in layouts.rows.iter().enumerate() {
+                if let Some((label, _)) = row {
+                    if point[1] >= y
+                        && point[1] < y + ROW
+                        && label.width() > layouts.label_width - 12.
+                    {
+                        return Some(index);
+                    }
+                    y += ROW;
+                }
+            }
+            None
+        });
+        let Some(layouts) = &mut self.layouts else {
+            return false;
+        };
+        let changed = layouts.hovered_label != next;
+        layouts.hovered_label = next;
+        changed
+    }
+    fn metadata_label_width(&self) -> f32 {
+        self.layouts
+            .as_ref()
+            .map_or(LABEL * self.scale(), |l| l.label_width)
+    }
     pub(super) fn accessibility_metadata(&self, strings: &Strings) -> Vec<AccessibleMetadata> {
         let Some([l, t, r, b]) = self.rect else {
             return Vec::new();
@@ -202,7 +255,7 @@ impl State {
         let height = self.row_height();
         let y = top - self.scroll + self.rows_top();
         (height > 0.0).then_some([
-            left + PAD + LABEL * self.scale(),
+            left + PAD + self.metadata_label_width(),
             y,
             right - PAD,
             y + height,
@@ -477,6 +530,10 @@ impl State {
             count: None,
             rows: std::array::from_fn(|_| None),
             widest_value: 0.0,
+            widest_label: 0.0,
+            label_width: 0.0,
+            label_tips: std::array::from_fn(|_| None),
+            hovered_label: None,
             hash: None,
             hash_icons: None,
             office: None,
@@ -616,6 +673,7 @@ impl State {
             }
             if reading_changed {
                 layouts.widest_value = 0.0;
+                layouts.widest_label = 0.0;
                 for (i, label) in strings.preview_rows().into_iter().enumerate() {
                     let value = &result.values[i];
                     if !value.is_empty() {
@@ -632,15 +690,27 @@ impl State {
                             layouts.widest_value = layouts.widest_value.max(value.width());
                             Some(value)
                         });
-                        layouts.rows[i] =
-                            shape(label, LABEL * s, ROW, TextStyle::Secondary, 12.0, reading)
-                                .zip(value);
+                        let label = shape(label, 32767., ROW, TextStyle::Secondary, 12.0, reading);
+                        if let Some(label) = &label {
+                            layouts.widest_label = layouts.widest_label.max(label.width());
+                        }
+                        layouts.label_tips[i] = engine
+                            .layout_wrapped(
+                                &strings.preview_rows()[i].encode_utf16().collect::<Vec<_>>(),
+                                400_f32.min(inner.max(120.)),
+                                96.,
+                                12. * reading,
+                                4,
+                                false,
+                            )
+                            .ok();
+                        layouts.rows[i] = label.zip(value);
                     }
                 }
-            } else if visual_changed {
-                for (label, _) in layouts.rows.iter().flatten() {
-                    let _ = label.set_width(LABEL * s);
-                }
+            }
+            layouts.label_width = label_column_width(layouts.widest_label, inner);
+            for (label, _) in layouts.rows.iter().flatten() {
+                let _ = label.set_width((layouts.label_width - 12.).max(1.));
             }
         } else {
             if visual_changed {
@@ -669,7 +739,7 @@ impl State {
             }
         }
         for (_, value) in layouts.rows.iter_mut().flatten() {
-            if value.width() > inner - LABEL * s {
+            if value.width() > inner - layouts.label_width {
                 value.cache_visible_glyphs(engine);
             }
         }
@@ -766,7 +836,7 @@ impl State {
                 );
                 for (index, row) in layout.rows.iter().enumerate() {
                     let Some((label, value)) = row else { continue };
-                    let value_rect = [l + LABEL * s, row_top, r, row_top + ROW];
+                    let value_rect = [l + layout.label_width, row_top, r, row_top + ROW];
                     if self.focused_row == Some(index) {
                         frame.fill(value_rect, theme::palette().list_selected);
                     }
@@ -888,6 +958,21 @@ impl State {
             frame.fill([x, top, x + 44.0, top + 2.0], theme::palette().accent);
         }
         frame.unclip();
+        if let Some(layouts) = &self.layouts {
+            if let Some(index) = layouts.hovered_label {
+                if let Some(text) = &layouts.label_tips[index] {
+                    let rows_before = layouts.rows[..index].iter().filter(|r| r.is_some()).count();
+                    let y = top - self.scroll + self.rows_top() + rows_before as f32 * ROW;
+                    super::super::tooltip::draw(
+                        frame,
+                        text,
+                        [left + PAD, y, left + PAD + layouts.label_width, y + ROW],
+                        [right, bottom],
+                        false,
+                    );
+                }
+            }
+        }
     }
 
     fn draw_type_area(
@@ -951,7 +1036,7 @@ impl State {
 
     fn row_at(&self, [x, y]: [f32; 2]) -> Option<usize> {
         let [left, top, right, _] = self.rect?;
-        if x < left + PAD + LABEL * self.scale() || x >= right - PAD {
+        if x < left + PAD + self.metadata_label_width() || x >= right - PAD {
             return None;
         }
         let offset = y - (top - self.scroll + self.rows_top());
@@ -1853,7 +1938,30 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             }
             Some(LRESULT(0))
         }
+        WM_MOUSELEAVE => {
+            with_app(|a| {
+                let mut dirty = false;
+                for pane in a.win.panes.iter_mut() {
+                    dirty |= pane.preview.hover_metadata_label([-1., -1.]);
+                }
+                changed(a, dirty);
+            });
+            None
+        }
         WM_MOUSEMOVE => {
+            with_app(|a| {
+                // SAFETY: read-only capture query for this UI thread's hover routing.
+                let point = if unsafe { GetCapture() }.0.is_null() {
+                    client_dip(a, lp)
+                } else {
+                    [-1., -1.]
+                };
+                let mut dirty = false;
+                for pane in a.win.panes.iter_mut() {
+                    dirty |= pane.preview.hover_metadata_label(point);
+                }
+                changed(a, dirty);
+            });
             let drag = with_app(|a| {
                 if a.win.preview_content_drag.is_some() {
                     a.move_preview_content(client_dip(a, lp));

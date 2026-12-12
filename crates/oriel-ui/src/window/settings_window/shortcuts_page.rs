@@ -29,6 +29,7 @@ struct Button {
     rect: [f32; 4],
     visible: bool,
     text: Option<TextLayout>,
+    width: f32,
     category: Option<usize>,
 }
 struct CategoryRow {
@@ -316,6 +317,7 @@ impl View {
             rect: [0.; 4],
             visible: false,
             text: None,
+            width: 0.,
             category,
         });
         self.buttons.len() - 1
@@ -513,6 +515,7 @@ impl View {
         self.status_text = None;
         for b in &mut self.buttons {
             b.text = None;
+            b.width = 0.;
         }
         for c in &mut self.categories {
             c.text = None;

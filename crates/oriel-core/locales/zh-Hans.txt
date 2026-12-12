@@ -96,7 +96,7 @@ KnownFolder_Music	音乐
 KnownFolder_Pictures	图片
 KnownFolder_Videos	视频
 Label_OpenContainingFolder	打开所在文件夹
-Language_Polish	波兰语
+Language_Polish	Polski
 LargeIcons	大图标
 LogMore	... 及其他{0}个
 LogRedo	重做
@@ -570,7 +570,7 @@ Ui_strings_tab_menu_5	复制标签
 Ui_strings_tray_menu_1	显示(&S)
 Ui_strings_tray_menu_2	退出(&X)
 Ui_strings_view_button_1	视图 (Ctrl+1…4 / Ctrl+滚轮)
-Ui_strings_view_coming_1	{0}视图将在后续步骤提供
+Ui_strings_view_coming_1	{0}视图尚不可用。
 Ui_strings_view_name_1	Miller 列
 Ui_strings_view_name_2	中图标
 Ui_strings_write_refusal_1	暂不支持此操作
@@ -813,15 +813,15 @@ Settings_GalleryPear	梨
 Settings_Language	语言
 Settings_SystemLanguageNote	系统菜单和对话框跟随 Windows 语言
 Language_System	跟随系统
-Language_English	英语
-Language_Korean	韩语
-Language_Japanese	日语
+Language_English	English
+Language_Korean	한국어
+Language_Japanese	日本語
 Language_ChineseSimplified	简体中文
-Language_ChineseTraditional	繁体中文
-Language_German	德语
-Language_Spanish	西班牙语
-Language_French	法语
-Language_Portuguese	葡萄牙语（巴西）
+Language_ChineseTraditional	繁體中文
+Language_German	Deutsch
+Language_Spanish	Español
+Language_French	Français
+Language_Portuguese	Português (Brasil)
 Settings_DefaultView	默认视图模式
 Settings_DefaultViewNote	从主页进入没有其他视图记忆的文件夹时使用。
 Settings_FollowLastView	跟随上次文件夹视图
@@ -849,7 +849,7 @@ Settings_StartupPathNote	仅自定义路径时启用；文件夹不可用时回�
 Settings_PickStartupFolder	…
 Settings_StartupView	视图
 Settings_InvalidStartupPath	路径未保存。请移除 URI 地址中的用户名和密码。
-Settings_DefaultPreview	预览面板
+Settings_DefaultPreview	预览窗格
 Settings_PreviewZoom	预览缩放键
 Settings_ModifierCtrl	Ctrl
 Settings_ModifierAlt	Alt

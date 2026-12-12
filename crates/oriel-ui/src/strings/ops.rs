@@ -358,6 +358,8 @@ mod tests {
     use crate::strings::{EN, ZH};
     #[test]
     fn descriptions_sizes_speeds_and_remaining() {
+        let _language =
+            crate::test_language::ProcessLanguage::set(oriel_core::language::Lang::En, false);
         assert_eq!(ZH.op_description(OpKind::Copy, 1, "a.txt"), "复制 a.txt");
         assert_eq!(ZH.op_description(OpKind::Recycle, 3, ""), "删除 3 个项目");
         assert_eq!(EN.op_description(OpKind::Move, 2, "x"), "Move 2 items");

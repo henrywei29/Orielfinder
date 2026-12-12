@@ -2,7 +2,15 @@
 
 ## Current State
 
-- **M9.15 UIA（二）+ 高对比度全检 + UIA 冒烟层：用户验收通过（“都通过了，提交”），已本地提交（2026-12-12；完成于 2026-12-11，起点 `a7e63ba`，Codex Work 编写，Claude 协调）。未暂存 / 提交。** 详见 `m9.15-notes.md`；派单 / 结果 `D:/codex/m9-work915/`（`codex-jobs.txt`），Codex 任务书 `build/m915-codex/`。
+- **M9.16 翻译补全：完成，未提交，等用户人工检查（2026-12-12，基线 `11987db`；Codex Work 编写第 1/2/3/3b/3c/3d 轮，Claude 协调）。** 详见 `m9.16-notes.md`。
+  - 10 种语言均 1146/1146，缺译 0；完整性门禁（缺键 / 空值、占位符、访问键）在 `oriel-core/tests/catalogue.rs`，全绿。每种语言另复用旧版 119–129 条，新译 749–783 条；术语表 `crates/oriel-ui/locales/glossary.md`。
+  - 英文原文改了 3 处，10 种语言都已同步；简中改了 2 处。主题名保持原文。语言名称 10 种都用本名（简中由用户 12-12 决定改为本名，命令面板补了中文别名）。
+  - 布局修复：网络 / 远程原生对话框、快捷键页按钮、引导页标签页示意、预览元数据标签列、设置下拉框、卡片按钮。最终 PrintWindow 截图 `D:/codex/m9-work916/shots-final/`（伪本地化 / 德 / 波 / 日）。
+  - 检查：`check.ps1` 第 1 遍真回归（提示框，3b 修复）；第 2 遍偶发 PR-M9-26；`--no-fail-fast` 补跑 1698 passed / 2 failed（PR-M9-20 偶发 + 测试间进程语言泄漏，3d 修复后定向复跑全绿）；fmt / clippy 0 警告；release 特性检查 exit 0。
+  - build-dev 11,562,496 B（+533,504）；导入 27 静态 + 15 延迟，未变；两窗口在 10 种语言间切换，最慢 35.6 ms（≤ 150 ms）。
+  - 人工包 `D:/codex/m9-manual16/demo.cmd`。新增正式版后 bug：PR-M9-26（偶发）、PR-M9-27（波兰语复数）。
+  - **下一动作**：等用户人工检查；用户说“提交”后，按路径暂存 notes 第九节列出的文件。清理 `build/m916-target`、`build/m916-codex*`、`D:/codex/m9-work916`、人工包冒烟 profile，需用户授权。不开始 M9.17。
+- **M9.15 UIA（二）+ 高对比度全检 + UIA 冒烟层：用户验收通过（“都通过了，提交”），已本地提交 `11987db`（2026-12-12，117 个文件，未推送；完成于 2026-12-11，起点 `a7e63ba`，Codex Work 编写，Claude 协调）。未暂存 / 提交。** 详见 `m9.15-notes.md`；派单 / 结果 `D:/codex/m9-work915/`（`codex-jobs.txt`），Codex 任务书 `build/m915-codex/`。
   - 中途用户“先暂停吧” → 取消第 3b 轮；用户“继续塞” → `--resume-last` 续做。全程 Work 账号。
   - 实现：主窗口其余界面全部接 UIA（kind 32–49）；设置 / 引导 / Quick Look / 日志窗口各自 root（按 HWND 隔离上下文，协调者决定，非底层失效）；原生 EDIT / RichEdit 用 `IAccPropServices` 动态注解命名（无新导入）；F6 / Shift+F6 区域循环 + 焦点环（高对比 2 px）；高对比禁用态改不透明 GrayText、按钮 ButtonFace / ButtonText；冒烟层 `tests/uia_smoke.rs` + 树导出 `tests/uia_tree.rs`（19 份骨架）。
   - 检查：桌面 `uia_tree` 19/19、`uia`、`uia_smoke` 通过；check 第 1 遍真失败（catalogue 未使用键，第 4g 轮修）、第 2 遍偶发 PR-M9-25（onboarding），之后 `cargo test --workspace --no-fail-fast` 113 段 1687 passed / 0 failed / 19 ignored / 0 警告 + release check 0。build-dev 11,028,992 B；导入 27 + 15（不变）。
@@ -218,3 +226,7 @@ Trellis 实际记录：`add_session.py --commit - --no-commit` exit0，Session *
 2026-12-11 M9.15 暂停（用户“先暂停吧”）：Codex 第 1/1b/2/3 轮完成（主窗口其余界面、F6 区域循环、设置 / 引导 / Quick Look / 日志窗口 root、高对比夹具、冒烟层与树导出）；桌面 uia 测试通过，uia_smoke / uia_tree 有测试工具问题，第 3b 轮被取消（可能留半成品测试改动）；高对比首轮截图发现禁用态 / ButtonText 问题，第 4 轮任务书已写未派。未暂存 / 提交，无残留进程。
 2026-12-11 M9.15 完成（未提交）：Codex Work 第 3b（续）、4、4b–4g 轮；桌面 uia_tree 19/19、uia、uia_smoke 通过；check 第 1 遍真失败（未使用键，已修）、第 2 遍偶发 PR-M9-25，补跑 --no-fail-fast 全绿 1687 passed / 0 failed / 19 ignored / 0 警告；build-dev 11,028,992 B、导入 27+15；导航 / 滚动对 M9.14 不变、冷启动 +7.9 ms、带客户端关闭 → 退出 107 ms；高对比复拍完成；notes m9.15-notes.md；人工包 D:/codex/m9-manual15/demo.cmd。等用户人工检查，未暂存 / 提交。
 2026-12-12 M9.15 用户验收与本地提交：用户原话“都通过了，提交”；仅按路径暂存 M9.15 文件（排除 thumbs.rs、skills-lock.json、journal/index，以及正在进行的 M9.16 文件：8 个语言文件、catalogue.rs、glossary.md）；未推送。
+2026-12-12 M9.15 提交号回填：`11987db`（父 `a7e63ba`），117 个文件，未推送。
+2026-12-12 M9.16 完成（未提交）：Codex Work 第 1/2/3/3b/3c/3d 轮；10 种语言 1146/1146、门禁全绿；check 第 1 遍真回归（3b 修）、第 2 遍偶发 PR-M9-26，--no-fail-fast 补跑 1698/2（PR-M9-20 + 语言泄漏，3d 修后定向全绿）；build-dev +533,504 B；切换最慢 35.6 ms；人工包 m9-manual16；等用户检查。
+2026-12-12 M9.16 第 4 轮（用户决定“改成本名”）：简中 9 个语言名改为本名，命令面板补中文别名 + 测试，术语表去掉简中例外；Codex Work；catalogue 12/0、palette 8/0、localisation 4/0、fmt/clippy 0 警告；build-dev exit0（exe 大小不变），人工包 app 已更新（SHA256 dfeea793…）。仍未提交。
+2026-12-12 M9.16 用户人工验收：用户原话“验证通过了”。尚未提交，等待用户说“提交”。

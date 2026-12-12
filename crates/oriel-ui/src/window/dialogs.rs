@@ -26,6 +26,147 @@ pub(super) const OK: u16 = 200;
 pub(super) const CANCEL: u16 = 201;
 pub(super) const STATUS: u16 = 215;
 const SPINNER: usize = 41;
+fn padded_width(measured: i32, minimum: i32) -> i32 {
+    (measured + 24).max(minimum)
+}
+
+struct DialogLayout {
+    width: i32,
+    height: i32,
+    fields: Vec<([i32; 4], [i32; 4])>,
+    primary: [i32; 4],
+    cancel: [i32; 4],
+    status: [i32; 4],
+}
+
+fn measure(hwnd: HWND, font: HFONT, text: &str, width: Option<i32>) -> Result<SIZE> {
+    if text.is_empty() {
+        return Ok(SIZE::default());
+    }
+    // SAFETY: the dialog and font belong to this UI thread. DrawText only measures
+    // the supplied buffer; the original font is restored before releasing the DC.
+    unsafe {
+        let dc = GetDC(hwnd);
+        if dc.is_invalid() {
+            return Err(Error::from_win32());
+        }
+        let previous = SelectObject(dc, font);
+        let mut rect = RECT {
+            right: width.unwrap_or(32767),
+            ..Default::default()
+        };
+        let mut units: Vec<_> = text.encode_utf16().collect();
+        DrawTextW(
+            dc,
+            &mut units,
+            &mut rect,
+            DT_CALCRECT
+                | DT_NOPREFIX
+                | if width.is_some() {
+                    DT_WORDBREAK
+                } else {
+                    DT_SINGLELINE
+                },
+        );
+        SelectObject(dc, previous);
+        ReleaseDC(hwnd, dc);
+        Ok(SIZE {
+            cx: rect.right - rect.left,
+            cy: rect.bottom - rect.top,
+        })
+    }
+}
+
+fn measured_layout(hwnd: HWND, font: HFONT, spec: &Spec, scale: f32) -> Result<DialogLayout> {
+    let dip = |px: i32| (px as f32 / scale).ceil() as i32;
+    let width_of = |text: &str| measure(hwnd, font, text, None).map(|s| dip(s.cx));
+    let mut label_width = 130;
+    let mut field_width = 420;
+    for f in &spec.fields {
+        if matches!(f.kind, Kind::Check(_)) {
+            field_width = field_width.max(padded_width(width_of(f.label)?, 420));
+        } else if !f.label.is_empty() {
+            label_width = label_width.max(padded_width(width_of(f.label)?, 130));
+        }
+        if let Kind::Choice { items, .. } = &f.kind {
+            for item in items {
+                field_width = field_width.max(width_of(item)? + 32);
+            }
+        }
+    }
+    let browse_width = padded_width(width_of(current(Key::SshKeyBrowse))?, 76);
+    field_width = field_width.max(browse_width + 18 + 326);
+    let button_width = padded_width(width_of(spec.primary)?, 94).max(if spec.show_cancel {
+        padded_width(width_of(current(Key::Cancel))?, 94)
+    } else {
+        0
+    });
+    let width = (20 + label_width + 8 + field_width + 42)
+        .max(button_width * 2 + 74)
+        .max(620);
+    let field_x = 20 + label_width + 8;
+    let mut extra = BTreeMap::new();
+    for f in &spec.fields {
+        if let Kind::Label(value) = &f.kind {
+            let size = measure(
+                hwnd,
+                font,
+                value,
+                Some((field_width as f32 * scale).round() as i32),
+            )?;
+            extra.insert(f.row, (dip(size.cy) + 4).max(62) - 34);
+        }
+    }
+    let fields = spec
+        .fields
+        .iter()
+        .map(|f| {
+            let y = 18 + f.row * 34 + extra.range(..f.row).map(|(_, h)| h).sum::<i32>();
+            let (x, w, h) = match f.kind {
+                Kind::Browse => (field_x + field_width - browse_width, browse_width, 28),
+                Kind::List { .. } => (field_x, field_width, 250),
+                Kind::Choice { .. } => (field_x, field_width, 180),
+                Kind::Label(_) => (field_x, field_width, 34 + extra[&f.row]),
+                _ => (
+                    field_x,
+                    if f.id == 208 {
+                        field_width - browse_width - 18
+                    } else {
+                        field_width
+                    },
+                    28,
+                ),
+            };
+            ([20, y + 5, label_width, 24], [x, y, w, h])
+        })
+        .collect();
+    let rows = spec.fields.iter().map(|f| f.row).max().unwrap_or(0) + 1;
+    let bottom = rows * 34 + extra.values().sum::<i32>();
+    let cancel_x = width - 32 - button_width;
+    let primary_x = if spec.show_cancel {
+        cancel_x - 10 - button_width
+    } else {
+        cancel_x
+    };
+    Ok(DialogLayout {
+        width,
+        height: bottom + 140,
+        fields,
+        primary: [primary_x, bottom + 70, button_width, 30],
+        cancel: [cancel_x, bottom + 70, button_width, 30],
+        status: [20, bottom + 20, width - 52, 44],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn l10n_native_controls_fit_measured_captions() {
+        assert_eq!(super::padded_width(156, 94), 180);
+        assert_eq!(super::padded_width(30, 94), 94);
+        assert_eq!(super::padded_width(210, 130), 234);
+    }
+}
 pub(super) enum Kind {
     Edit {
         value: String,
@@ -285,22 +426,11 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
     let dpi = unsafe { GetDpiForWindow(owner) }.max(96);
     let scale = dpi as f32 / 96.;
     let px = |n: i32| (n as f32 * scale).round() as i32;
-    let rows = spec.fields.iter().map(|f| f.row).max().unwrap_or(0) + 1;
-    let height = px(rows * 34 + 140);
     let mut rect = RECT::default();
     // SAFETY: native owner on this STA and terminated title. No application state is borrowed.
     unsafe {
         GetWindowRect(owner, &mut rect)?;
         SetWindowTextW(hwnd, PCWSTR(wide(&spec.title).as_ptr()))?;
-        SetWindowPos(
-            hwnd,
-            HWND::default(),
-            rect.left + ((rect.right - rect.left - px(620)) / 2).max(0),
-            rect.top + ((rect.bottom - rect.top - height) / 2).max(0),
-            px(620),
-            height,
-            SWP_NOZORDER,
-        )?;
     }
     let mut font_desc = LOGFONTW {
         lfHeight: -px(14),
@@ -319,10 +449,22 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
         return Err(Error::from_win32());
     }
     modal.font = font;
+    let layout = measured_layout(hwnd, font, &spec, scale)?;
+    // SAFETY: own newly created dialog; geometry is measured with its actual DPI/font.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND::default(),
+            rect.left + ((rect.right - rect.left - px(layout.width)) / 2).max(0),
+            rect.top + ((rect.bottom - rect.top - px(layout.height)) / 2).max(0),
+            px(layout.width),
+            px(layout.height),
+            SWP_NOZORDER,
+        )?;
+    }
     super::appearance::apply_window_dwm(hwnd, &crate::theme::palette());
     let result: Result<()> = (|| {
         for (index, f) in spec.fields.into_iter().enumerate() {
-            let y = 18 + f.row * 34;
             let label = if !f.label.is_empty() && !matches!(f.kind, Kind::Check(_)) {
                 child(
                     hwnd,
@@ -330,7 +472,7 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
                     f.label,
                     WINDOW_STYLE(0),
                     (if network { 250 } else { 220 }) + index as u16,
-                    [20, y + 5, 130, 24],
+                    layout.fields[index].0,
                     scale,
                     font,
                 )?
@@ -392,34 +534,13 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
                     InputKind::List,
                 ),
             };
-            let browse = matches!(f.kind, Kind::Browse);
-            let width = if browse {
-                76
-            } else if f.id == 208 {
-                326
-            } else {
-                420
-            };
             let control = child(
                 hwnd,
                 class,
                 value,
                 style,
                 f.id,
-                [
-                    if browse { 502 } else { 158 },
-                    y,
-                    width,
-                    if matches!(f.kind, Kind::List { .. }) {
-                        250
-                    } else if matches!(f.kind, Kind::Choice { .. }) {
-                        180
-                    } else if matches!(f.kind, Kind::Label(_)) {
-                        62
-                    } else {
-                        28
-                    },
-                ],
+                layout.fields[index].1,
                 scale,
                 font,
             )?;
@@ -482,28 +603,23 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
                 }
             }
         }
-        for (id, label, x, default) in [
+        for (id, label, bounds, default) in [
             (
                 if network { 240 } else { OK },
                 spec.primary,
-                390,
+                layout.primary,
                 !spec.cancel_default,
             ),
             (
                 if network { 241 } else { CANCEL },
                 current(Key::Cancel),
-                494,
+                layout.cancel,
                 spec.cancel_default,
             ),
         ] {
             if id == if network { 241 } else { CANCEL } && !spec.show_cancel {
                 continue;
             }
-            let x = if id == if network { 240 } else { OK } && !spec.show_cancel {
-                494
-            } else {
-                x
-            };
             let button = child(
                 hwnd,
                 w!("BUTTON"),
@@ -515,7 +631,7 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
                         BS_PUSHBUTTON
                     } as u32),
                 id,
-                [x, rows * 34 + 70, 94, 30],
+                bounds,
                 scale,
                 font,
             )?;
@@ -532,7 +648,7 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
             "",
             WINDOW_STYLE(0),
             if network { 244 } else { STATUS },
-            [20, rows * 34 + 20, 568, 44],
+            layout.status,
             scale,
             font,
         )?;
@@ -654,11 +770,63 @@ pub(super) fn relocalize(spec: &Spec) {
     let Some((hwnd, _, children)) = handles() else {
         return;
     };
+    let Some(font) = MODAL.with_borrow(|m| m.as_ref().map(|m| m.font)) else {
+        return;
+    };
+    // SAFETY: read-only DPI query on this thread's live dialog.
+    let scale = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.;
+    let Ok(layout) = measured_layout(hwnd, font, spec, scale) else {
+        return;
+    };
+    let px = |n: i32| (n as f32 * scale).round() as i32;
     // SAFETY: this thread owns all HWNDs. Only labels/buttons and choice entries
     // are rewritten; edit contents, passwords, selection and focus are retained.
     unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            0,
+            0,
+            px(layout.width),
+            px(layout.height),
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
         let _ = SetWindowTextW(hwnd, &HSTRING::from(&spec.title));
         for child in children {
+            let bounds = if matches!(child.id, OK | 240) {
+                Some(layout.primary)
+            } else if matches!(child.id, CANCEL | 241) {
+                Some(layout.cancel)
+            } else if matches!(child.id, STATUS | 244) {
+                Some(layout.status)
+            } else if let Some(index) = spec.fields.iter().position(|f| f.id == child.id) {
+                if !child.label.is_invalid() {
+                    let [x, y, w, h] = layout.fields[index].0;
+                    let _ = SetWindowPos(
+                        child.label,
+                        HWND::default(),
+                        px(x),
+                        px(y),
+                        px(w),
+                        px(h),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                Some(layout.fields[index].1)
+            } else {
+                None
+            };
+            if let Some([x, y, w, h]) = bounds {
+                let _ = SetWindowPos(
+                    child.hwnd,
+                    HWND::default(),
+                    px(x),
+                    px(y),
+                    px(w),
+                    px(h),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
             if matches!(child.id, OK | 240) {
                 let _ = SetWindowTextW(child.hwnd, &HSTRING::from(spec.primary));
             } else if matches!(child.id, CANCEL | 241) {

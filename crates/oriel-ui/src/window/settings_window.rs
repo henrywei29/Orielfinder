@@ -47,6 +47,16 @@ pub(super) const WM_SETTINGS_WINDOW: u32 = WM_APP + 90;
 const TIMER_SCROLL: usize = 46;
 const TIMER_TOOLTIP: usize = 35;
 const TOOLTIP_MS: u32 = 600;
+fn pointer_takes_tooltip(
+    keyboard: bool,
+    previous: Option<[f32; 2]>,
+    point: Option<[f32; 2]>,
+) -> bool {
+    // Queued move/leave messages must not cancel a keyboard-focus tooltip.
+    // Transfer it to hover only when the pointer actually moves.
+    !keyboard || previous.zip(point).is_some_and(|(a, b)| a != b)
+}
+
 thread_local! {
     pub(super) static THREAD: Cell<bool> = const { Cell::new(false) };
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -714,7 +724,7 @@ impl State {
             .page()
             .text
             .iter()
-            .map(|t| (t.value.width() + 24.).min(234.))
+            .map(|t| controls::button_width(t.value.width(), f32::MAX))
             .collect();
         let layout = controls::PageLayout::new(
             &self.page().controls,
@@ -724,13 +734,13 @@ impl State {
             self.level,
             oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing,
         );
-        // A paired picker shortens the path row. Shape its labels for that same
-        // width, so secondary text cannot extend beneath the native EDIT.
+        // Shape every control for its allocated slot, including paired buttons
+        // and path pickers, so captions and secondary text respect that width.
         for (i, slot) in layout
             .slots
             .iter()
             .enumerate()
-            .filter(|(_, slot)| slot.visible && (slot.style.label || slot.style.description))
+            .filter(|(_, slot)| slot.visible)
         {
             let width = (slot.rect[2] - slot.rect[0]).max(1.);
             if self.page().text.get(i).is_some_and(|t| t.width != width) {
@@ -805,11 +815,10 @@ impl State {
         }
         self.tooltip = None;
         self.tooltip_pending = index.filter(|i| {
-            self.page().controls.get(*i).is_some_and(|c| {
-                c.enabled
-                    && !c.tooltip_text().is_empty()
-                    && !matches!(&c.kind, Kind::Combo(combo) if combo.open)
-            })
+            self.page()
+                .controls
+                .get(*i)
+                .is_some_and(|c| c.enabled && self.control_tooltip(*i).is_some())
         });
         // SAFETY: window-owned one-shot timer with no reentrant callback. No timer
         // remains active after it fires or when there is no tooltip to display.
@@ -820,6 +829,20 @@ impl State {
             }
         }
         self.dirty = true;
+    }
+    fn control_tooltip(&self, index: usize) -> Option<&str> {
+        let control = self.page().controls.get(index)?;
+        self.page()
+            .text
+            .get(index)
+            .and_then(|text| text.overflow_tooltip(control))
+            .or_else(|| {
+                if matches!(&control.kind, Kind::Combo(combo) if combo.open) {
+                    return None;
+                }
+                let text = control.tooltip_text();
+                (!text.is_empty()).then_some(text)
+            })
     }
     fn prepare_text(&mut self) -> Result<()> {
         if self.text.is_none() {
@@ -922,7 +945,7 @@ impl State {
                         .layout
                         .slots
                         .get(i)
-                        .filter(|slot| slot.visible && (slot.style.label || slot.style.description))
+                        .filter(|slot| slot.visible)
                         .map_or((self.width - self.nav_width() - 44.).max(1.), |slot| {
                             (slot.rect[2] - slot.rect[0]).max(1.)
                         });
@@ -1191,7 +1214,19 @@ impl State {
                     }
                 }
                 if let (Some(t), Some(i)) = (&tooltip, tooltip_pending) {
-                    tooltip::draw(frame, t, card_rect(i), [width, height], true);
+                    let anchor = if let Kind::Combo(combo) = &page.controls[i].kind {
+                        if combo.open {
+                            let r = combo.popup(combo_anchor(i), [width, height]);
+                            let y = r[1] + combo.highlight as f32 * combo.row_height
+                                - combo.scroll.offset;
+                            [r[0], y, r[2], y + combo.row_height]
+                        } else {
+                            card_rect(i)
+                        }
+                    } else {
+                        card_rect(i)
+                    };
+                    tooltip::draw(frame, t, anchor, [width, height], true);
                 } else if selected == Page::Shortcuts {
                     if let (Some(t), Some(r)) =
                         (&tooltip, shortcuts.as_ref().and_then(|v| v.tooltip_rect()))
@@ -1549,6 +1584,9 @@ impl State {
             let highlight = combo.highlight;
             self.dirty |= changed;
             self.hover = Some(Target::Popup(highlight));
+            if changed || self.tooltip_pending != Some(i) {
+                self.request_tooltip(Some(i));
+            }
         }
     }
     fn wheel(&mut self, point: [f32; 2], delta: f32) {
@@ -1576,7 +1614,12 @@ impl State {
         if self.open_combo().is_some() {
             uia::auxiliary::invalidate();
         }
+        let pointer_tooltip = pointer_takes_tooltip(self.keyboard, self.last_pointer, Some(point));
+        let take_pointer = self.keyboard && pointer_tooltip;
         self.last_pointer = Some(point);
+        if pointer_tooltip {
+            self.keyboard = false;
+        }
         if self.dragging {
             if let Some(Target::Control(i)) = self.pressed {
                 let r = self.card_rect(i);
@@ -1601,18 +1644,22 @@ impl State {
             self.dirty = true;
         }
         let hit = self.hit(point);
-        if hit != self.hover {
+        if hit != self.hover || take_pointer {
             self.hover = hit;
-            self.request_tooltip(if let Some(Target::Control(i)) = hit {
-                Some(i)
-            } else {
-                None
-            });
-            if let Some(Target::Shortcut(i)) = hit {
-                self.shortcuts_tip(i);
+            if pointer_tooltip {
+                self.request_tooltip(match hit {
+                    Some(Target::Control(i)) => Some(i),
+                    Some(Target::Popup(_)) => self.open_combo(),
+                    _ => None,
+                });
+                if let Some(Target::Shortcut(i)) = hit {
+                    self.shortcuts_tip(i);
+                }
             }
         }
-        self.hover_popup();
+        if pointer_tooltip {
+            self.hover_popup();
+        }
         self.sync_scroll_timer();
     }
     fn tick_scroll(&mut self) {
@@ -2055,11 +2102,11 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if s.shortcuts_tip_tick() {
                     return;
                 }
-                if let Some(c) = s.tooltip_pending.and_then(|i| s.page().controls.get(i)) {
+                if let Some(label) = s.tooltip_pending.and_then(|i| s.control_tooltip(i)) {
                     s.tooltip = s
                         .engine
                         .layout_wrapped(
-                            &c.tooltip_text().encode_utf16().collect::<Vec<_>>(),
+                            &label.encode_utf16().collect::<Vec<_>>(),
                             400_f32.min((s.width - 32.).max(1.)),
                             (12. + s.level) * 1.2 * 4.,
                             12. + s.level,
@@ -2266,9 +2313,12 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 s.mouse_move(point);
             }
             WM_MOUSELEAVE => {
+                let pointer_tooltip = pointer_takes_tooltip(s.keyboard, s.last_pointer, None);
                 s.last_pointer = None;
                 s.hover = None;
-                s.request_tooltip(None);
+                if pointer_tooltip {
+                    s.request_tooltip(None);
+                }
                 s.dirty = true;
             }
             WM_LBUTTONDOWN => {
@@ -2670,5 +2720,29 @@ impl State {
                 self.key(key);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tooltip_tests {
+    use super::pointer_takes_tooltip;
+
+    #[test]
+    fn keyboard_tooltip_survives_stationary_pointer_messages_and_mouse_leave() {
+        let point = Some([40., 50.]);
+        assert!(!pointer_takes_tooltip(true, point, point));
+        assert!(!pointer_takes_tooltip(true, None, point));
+        assert!(!pointer_takes_tooltip(true, point, None));
+    }
+
+    #[test]
+    fn actual_pointer_motion_hands_keyboard_tooltip_back_to_hover() {
+        assert!(pointer_takes_tooltip(
+            true,
+            Some([40., 50.]),
+            Some([41., 50.])
+        ));
+        assert!(pointer_takes_tooltip(false, None, Some([40., 50.])));
+        assert!(pointer_takes_tooltip(false, Some([40., 50.]), None));
     }
 }

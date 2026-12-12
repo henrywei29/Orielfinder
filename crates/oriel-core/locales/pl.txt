@@ -12,13 +12,13 @@ BatchRename_ReplacePlaceholder	Zamień na
 BatchRename_Suffix	Przyrostek
 BatchRename_UseRegex	Użyj wyrażeń regularnych
 Cancel	Anuluj
-CloudStatus_Local	
-CloudStatus_Online	
+CloudStatus_Local	Dostępne lokalnie
+CloudStatus_Online	Tylko w trybie online
 CloudStorage	Magazyn w chmurze
 Cmd_Group_GoToSettings	Przejdź do ustawień
 Cmd_StateOff	WYŁ.
 Cmd_StateOn	WŁ.
-ColumnCloudStatus	
+ColumnCloudStatus	Stan
 CommandPalette_Actions	Akcje
 CommandPalette_Placeholder	Wpisz polecenie lub wyszukaj…
 CommandPalette_Tabs	Karty
@@ -49,7 +49,7 @@ FileType_File	Plik
 FileType_Folder	Folder
 FilterAll	Wszystkie
 FilterError	Błędy
-FolderItemCount	Elementy: {0}
+FolderItemCount	{0} elementów
 GitStatus_Untracked	nieśledzone
 Git_Deleted	usunięto
 Git_Modified	zmodyfikowano
@@ -84,7 +84,7 @@ Help_PermanentDelete	Usuń trwale
 Help_Selection	Zaznaczanie
 Help_Settings	Ustawienia
 Help_ToggleHidden	Przełącz widoczność ukrytych plików
-Home	Ten komputer
+Home	Strona główna
 HomeSearch	Przeszukaj stronę główną
 Host	Host
 Icons	Ikony
@@ -95,8 +95,8 @@ KnownFolder_Downloads	Pobrane
 KnownFolder_Music	Muzyka
 KnownFolder_Pictures	Obrazy
 KnownFolder_Videos	Wideo
-Label_OpenContainingFolder	
-Language_Polish	
+Label_OpenContainingFolder	Otwórz folder zawierający
+Language_Polish	Polski
 LargeIcons	Duże ikony
 LogMore	… i jeszcze {0}
 LogRedo	Ponów
@@ -113,17 +113,17 @@ NewFolder	Nowy folder
 NewTextDocument	Dokument tekstowy
 None	Brak
 OK	OK
-Op_ArchiveCorrupted	
-Op_ArchiveDiskFull	
-Op_ArchiveEntryNotFound	
-Op_ArchiveMissingVolume	
-Op_ArchiveNotFound	
-Op_ArchivePasswordRequired	
-Op_ArchivePermissionDenied	
-Op_ArchiveTooLarge	
-Op_ArchiveUnsafePath	
-Op_ArchiveUnsupported	
-Op_ExtractFailed	
+Op_ArchiveCorrupted	Archiwum jest uszkodzone
+Op_ArchiveDiskFull	Dysk jest pełny
+Op_ArchiveEntryNotFound	Tego elementu nie ma w archiwum
+Op_ArchiveMissingVolume	Brakuje części archiwum wieloczęściowego
+Op_ArchiveNotFound	Nie znaleziono pliku archiwum
+Op_ArchivePasswordRequired	To archiwum wymaga hasła
+Op_ArchivePermissionDenied	Brak uprawnień do zapisu w tym folderze
+Op_ArchiveTooLarge	Za mało miejsca, aby wyodrębnić to archiwum
+Op_ArchiveUnsafePath	Archiwum zawiera niebezpieczną ścieżkę pliku
+Op_ArchiveUnsupported	Ten format archiwum nie jest obsługiwany
+Op_ExtractFailed	Nie można wyodrębnić archiwum
 Op_PathNotFoundShort	Nie znaleziono ścieżki
 Op_Rename	Zmień nazwę „{0}” na „{1}”
 Open	Otwórz
@@ -134,7 +134,7 @@ Paste	Wklej
 Port	Port
 Preview_Album	Album
 Preview_ArchiveError	Nie można odczytać archiwum
-Preview_ArchiveFiles	Pliki: {0}, foldery: {1}
+Preview_ArchiveFiles	{0} plików, {1} folderów
 Preview_Artist	Wykonawca
 Preview_BytesShowing	Wyświetlanie pierwszych {0} z {1} bajtów
 Preview_CannotReadArchive	Nie można odczytać archiwum
@@ -192,7 +192,7 @@ Shortcut_NewWindow	Nowe okno
 Shortcut_PrevTab	Poprzednia karta
 Shortcut_SaveWorkspace	Zapisz obszar roboczy
 Shortcut_Search	Wyszukiwanie
-Shortcut_SwitchPane	Przełącz panel
+Shortcut_SwitchPane	Następny obszar obsługi klawiatury
 Shortcut_ToggleExtensions	Przełącz rozszerzenia plików
 Shortcuts_CommandPalette	Paleta poleceń
 Shortcuts_IconPack	Zestaw ikon
@@ -206,545 +206,545 @@ ShowColumns	Pokaż kolumny
 Size	Rozmiar
 SmallIcons	Małe ikony
 SshKeyBrowse	Przeglądaj…
-Tag_Blue	
-Tag_Gray	
-Tag_Green	
-Tag_Orange	
-Tag_Purple	
-Tag_Red	
-Tag_Yellow	
-Text_archive_1	
-Text_archive_2	
-Text_archive_3	
-Text_archive_4	
-Text_archive_5	
-Text_archive_6	
-Text_archive_7	
-Text_archive_8	
-Text_chord_1	
-Text_chord_2	
-Text_chord_3	
-Text_edit_ops_1	
-Text_error_1	
-Text_error_10	
-Text_error_11	
-Text_error_12	
-Text_error_13	
-Text_error_14	
-Text_error_15	
-Text_error_16	
-Text_error_2	
-Text_error_3	
-Text_error_4	
-Text_error_5	
-Text_error_6	
-Text_error_7	
-Text_error_8	
-Text_error_9	
-Text_model_1	
-Text_model_10	
-Text_model_11	
-Text_model_12	
-Text_model_13	
-Text_model_14	
-Text_model_2	
-Text_model_3	
-Text_model_4	
-Text_model_5	
-Text_model_6	
-Text_model_7	
-Text_model_8	
-Text_model_9	
-Text_naming_1	
-Text_network_1	
-Text_network_10	
-Text_network_11	
-Text_network_12	
-Text_network_13	
-Text_network_2	
-Text_network_3	
-Text_network_4	
-Text_network_5	
-Text_network_6	
-Text_network_7	
-Text_network_8	
-Text_network_9	
-Text_ops_1	
-Text_remote_1	
-Text_remote_2	
-Text_remote_3	
-Text_remote_4	
-Text_remote_5	
-Text_remote_6	
+Tag_Blue	Niebieski
+Tag_Gray	Szary
+Tag_Green	Zielony
+Tag_Orange	Pomarańczowy
+Tag_Purple	Fioletowy
+Tag_Red	Czerwony
+Tag_Yellow	Żółty
+Text_archive_1	Typ pliku został zmieniony
+Text_archive_2	Plik został zmodyfikowany
+Text_archive_3	Nie wybrano plików
+Text_archive_4	Brak elementów do skompresowania
+Text_archive_5	Nie można odczytać archiwum ({0})
+Text_archive_6	Nieprawidłowy wpis katalogu
+Text_archive_7	Wyodrębnianie nie powiodło się ({0})
+Text_archive_8	Brak elementów do wyodrębnienia
+Text_chord_1	Nieprawidłowy klawisz: {0}
+Text_chord_2	Nieprawidłowy klawisz modyfikujący: {0}
+Text_chord_3	Powtórzony klawisz modyfikujący: {0}
+Text_edit_ops_1	Brak czytelnych wpisów archiwum
+Text_error_1	Transport SFTP nie jest jeszcze zaimplementowany
+Text_error_10	Nie można połączyć się z serwerem. Należy sprawdzić host i port.
+Text_error_11	Nie można rozpoznać nazwy hosta serwera
+Text_error_12	Połączenie TLS nie powiodło się
+Text_error_13	Odcisk serwera został zmieniony
+Text_error_14	Połączenie anulowane
+Text_error_15	Nieprawidłowe dane połączenia
+Text_error_16	Nie można zapisać połączenia lub poświadczeń
+Text_error_2	Uwierzytelnianie nie powiodło się. Należy sprawdzić nazwę użytkownika i hasło.
+Text_error_3	Wybierz plik klucza SSH
+Text_error_4	Nie znaleziono pliku klucza SSH
+Text_error_5	Brakuje hasła klucza SSH lub jest ono nieprawidłowe
+Text_error_6	Ten typ lub format klucza SSH nie jest obsługiwany
+Text_error_7	Nieprawidłowy plik klucza SSH
+Text_error_8	Uwierzytelnianie kluczem SSH nie powiodło się. Należy sprawdzić nazwę użytkownika i klucz.
+Text_error_9	Nie znaleziono folderu zdalnego
+Text_model_1	Zaufaj ponownie
+Text_model_10	Klucz SSH
+Text_model_11	Hasło klucza (opcjonalne)
+Text_model_12	Nazwa wyświetlana (opcjonalna)
+Text_model_13	Zapisz połączenie
+Text_model_14	Edytuj połączenie
+Text_model_2	Poprzedni SHA-256
+Text_model_3	Nowy SHA-256
+Text_model_4	Usunąć połączenie „{0}”? Zapisane poświadczenia również zostaną usunięte.
+Text_model_5	Połącz z {0}
+Text_model_6	Hasło klucza
+Text_model_7	Zapamiętaj hasło
+Text_model_8	Jawny FTPS
+Text_model_9	Niejawny FTPS
+Text_naming_1	_oznaczone
+Text_network_1	Odłączono lokalizację sieciową
+Text_network_10	Wprowadź prawidłową ścieżkę UNC
+Text_network_11	Ścieżka UNC
+Text_network_12	Komputery sieciowe / udziały
+Text_network_13	Wybierz komputer sieciowy; kliknij go dwukrotnie, aby wyświetlić udziały. Można też wpisać ścieżkę UNC.
+Text_network_2	Nie można odłączyć lokalizacji sieciowej
+Text_network_3	Wyszukiwanie komputerów sieciowych…
+Text_network_4	Wyszukiwanie udziałów…
+Text_network_5	Nie znaleziono udziałów
+Text_network_6	Znaleziono udziałów: {0}
+Text_network_7	Nie znaleziono tej ścieżki sieciowej.
+Text_network_8	Nie znaleziono komputerów sieciowych
+Text_network_9	Znaleziono komputerów: {0}
+Text_ops_1	Wpisy archiwum są niedostępne
+Text_remote_1	{0} (operacja zdalna, nie można cofnąć)
+Text_remote_2	Usuń połączenie…
+Text_remote_3	Odłącz
+Text_remote_4	Zapisywanie…
+Text_remote_5	Usuwanie…
+Text_remote_6	Łączenie…
 Toast_ArchiveReadOnly	Archiwum jest tylko do odczytu
 Toast_Connected	Połączono z {0}
-Toast_NetworkRootReadOnly	
+Toast_NetworkRootReadOnly	Najpierw otwórz folder udostępniony — nie można tu zapisywać
 Toast_NothingToRedo	Brak operacji do ponowienia
 Toast_NothingToUndo	Brak operacji do cofnięcia
 Tooltip_Log	Dziennik operacji
 Type	Typ
-Ui_batch_ops_open_batch_rename_1	
-Ui_help_new_1	
-Ui_help_new_2	
-Ui_help_new_3	
-Ui_help_new_4	
-Ui_help_new_5	
-Ui_help_new_6	
-Ui_help_new_7	
-Ui_help_new_8	
-Ui_ink_ink_exported_1	
-Ui_ink_ink_group_1	
-Ui_ink_ink_group_2	
-Ui_ink_ink_group_3	
-Ui_ink_ink_group_4	
-Ui_ink_ink_group_5	
-Ui_ink_ink_group_6	
-Ui_ink_ink_group_7	
-Ui_ink_ink_reveal_1	
-Ui_menu_cmd_1	
-Ui_menu_cmd_10	
-Ui_menu_cmd_11	
-Ui_menu_cmd_12	
-Ui_menu_cmd_13	
-Ui_menu_cmd_14	
-Ui_menu_cmd_15	
-Ui_menu_cmd_16	
-Ui_menu_cmd_2	
-Ui_menu_cmd_3	
-Ui_menu_cmd_4	
-Ui_menu_cmd_5	
-Ui_menu_cmd_6	
-Ui_menu_cmd_7	
-Ui_menu_cmd_8	
-Ui_menu_cmd_9	
-Ui_menu_color_labels_1	
-Ui_menu_plain_path_copied_1	
-Ui_menu_shell_action_failed_1	
-Ui_menu_shell_menu_busy_1	
-Ui_menu_shell_menu_failed_1	
-Ui_menu_sub_1	
-Ui_menu_sub_2	
-Ui_menu_terminal_failed_1	
-Ui_mod_flyout_1	
-Ui_mod_flyout_2	
-Ui_mod_flyout_4	
-Ui_mod_text_1	
-Ui_mod_text_2	
-Ui_mod_text_3	
-Ui_ocr_ocr_notice_1	
-Ui_ocr_ocr_notice_2	
-Ui_ocr_ocr_running_1	
-Ui_office_office_failure_1	
-Ui_office_office_failure_2	
-Ui_office_office_failure_3	
-Ui_office_office_failure_4	
-Ui_office_office_failure_5	
-Ui_office_office_failure_6	
-Ui_office_office_failure_7	
-Ui_office_office_progress_1	
-Ui_office_office_progress_10	
-Ui_office_office_progress_2	
-Ui_office_office_progress_3	
-Ui_office_office_progress_4	
-Ui_office_office_progress_5	
-Ui_office_office_progress_6	
-Ui_office_office_progress_7	
-Ui_office_office_progress_8	
-Ui_office_office_progress_9	
-Ui_ops_batch_case_1	
-Ui_ops_batch_checking_1	
-Ui_ops_batch_conflict_1	
-Ui_ops_batch_duplicate_1	
-Ui_ops_batch_exists_1	
-Ui_ops_batch_fields_1	
-Ui_ops_batch_fields_2	
-Ui_ops_batch_hints_1	
-Ui_ops_batch_hints_2	
-Ui_ops_batch_hints_3	
-Ui_ops_batch_invalid_pattern_1	
-Ui_ops_batch_mixed_parents_1	
-Ui_ops_batch_nothing_1	
-Ui_ops_batch_ready_1	
-Ui_ops_batch_tabs_1	
-Ui_ops_batch_tabs_2	
-Ui_ops_cancel_all_1	
-Ui_ops_cancelling_1	
-Ui_ops_clipboard_done_1	
-Ui_ops_clipboard_done_2	
-Ui_ops_clipboard_done_3	
-Ui_ops_clipboard_done_4	
-Ui_ops_clipboard_failed_1	
-Ui_ops_columns_autofit_1	
-Ui_ops_columns_equalized_1	
-Ui_ops_conflict_apply_all_1	
-Ui_ops_conflict_counter_1	
-Ui_ops_conflict_existing_1	
-Ui_ops_conflict_message_1	
-Ui_ops_conflict_options_1	
-Ui_ops_conflict_options_2	
-Ui_ops_conflict_options_3	
-Ui_ops_conflict_options_4	
-Ui_ops_conflict_options_5	
-Ui_ops_conflict_options_6	
-Ui_ops_conflict_options_7	
-Ui_ops_conflict_permanent_1	
-Ui_ops_conflict_source_1	
-Ui_ops_conflict_title_1	
-Ui_ops_delete_confirm_1	
-Ui_ops_delete_confirm_2	
-Ui_ops_delete_confirm_3	
-Ui_ops_delete_confirm_4	
-Ui_ops_delete_confirm_5	
-Ui_ops_describe_1	
-Ui_ops_describe_2	
-Ui_ops_drop_copy_1	
-Ui_ops_drop_into_selected_1	
-Ui_ops_drop_invalid_1	
-Ui_ops_drop_link_1	
-Ui_ops_drop_move_1	
-Ui_ops_op_description_1	
-Ui_ops_op_description_2	
-Ui_ops_op_description_3	
-Ui_ops_op_description_4	
-Ui_ops_op_description_5	
-Ui_ops_op_texts_1	
-Ui_ops_op_texts_2	
-Ui_ops_op_texts_3	
-Ui_ops_op_texts_4	
-Ui_ops_panel_resume_1	
-Ui_ops_panel_title_1	
-Ui_ops_paste_failed_1	
-Ui_ops_path_copied_1	
-Ui_ops_redoing_1	
-Ui_ops_remaining_1	
-Ui_ops_remaining_2	
-Ui_ops_remaining_3	
-Ui_ops_shortcut_suffix_1	
-Ui_ops_toast_completed_1	
-Ui_ops_toast_completed_2	
-Ui_ops_toast_failed_1	
-Ui_ops_toast_partial_1	
-Ui_ops_toast_redone_1	
-Ui_ops_toast_undone_1	
-Ui_ops_undoing_1	
-Ui_ops_waiting_answer_1	
-Ui_paint_tooltip_label_1	
-Ui_palette_palette_category_1	
-Ui_palette_palette_category_2	
-Ui_palette_palette_not_available_1	
-Ui_preview_preview_archive_encrypted_1	
-Ui_preview_preview_empty_1	
-Ui_preview_preview_font_fallback_1	
-Ui_preview_preview_media_loading_1	
-Ui_preview_preview_rows_1	
-Ui_preview_preview_rows_2	
-Ui_preview_preview_rows_3	
-Ui_preview_preview_rows_4	
-Ui_preview_preview_toggle_1	
-Ui_preview_preview_zoom_fit_1	
-Ui_preview_quick_look_tips_1	
-Ui_preview_quick_look_tips_2	
-Ui_preview_quick_look_toasts_1	
-Ui_preview_quick_look_toasts_2	
-Ui_preview_quick_look_toasts_3	
-Ui_preview_quick_look_toasts_4	
-Ui_search_search_corpus_cap_1	
-Ui_search_search_limited_1	
-Ui_search_search_placeholder_1	
-Ui_search_search_placeholder_2	
-Ui_search_search_status_1	
-Ui_search_search_status_2	
-Ui_search_search_title_1	
-Ui_search_search_tooltip_1	
-Ui_shortcuts_setting_shortcut_1	
-Ui_shortcuts_setting_shortcut_2	
-Ui_strings_archive_entry_error_1	
-Ui_strings_archive_properties_1	
-Ui_strings_archive_properties_2	
-Ui_strings_archive_properties_3	
-Ui_strings_archive_properties_4	
-Ui_strings_archive_properties_5	
-Ui_strings_archive_staging_1	
-Ui_strings_arrangement_tooltip_1	
-Ui_strings_bin_delete_dialog_1	
-Ui_strings_bin_delete_dialog_2	
-Ui_strings_bin_delete_dialog_3	
-Ui_strings_bin_delete_dialog_4	
-Ui_strings_bin_deleted_1	
-Ui_strings_bin_emptied_1	
-Ui_strings_bin_empty_dialog_1	
-Ui_strings_bin_empty_dialog_2	
-Ui_strings_bin_failed_1	
-Ui_strings_bin_headers_2	
-Ui_strings_bin_headers_3	
-Ui_strings_bin_items_1	
-Ui_strings_bin_location_missing_1	
-Ui_strings_bin_menu_1	
-Ui_strings_bin_menu_2	
-Ui_strings_bin_names_1	
-Ui_strings_bin_no_match_1	
-Ui_strings_bin_properties_failed_1	
-Ui_strings_bin_restored_1	
-Ui_strings_bin_unavailable_1	
-Ui_strings_close_pane_1	
-Ui_strings_disk_1	
-Ui_strings_drive_kind_1	
-Ui_strings_drive_kind_2	
-Ui_strings_filter_unavailable_1	
-Ui_strings_folder_error_1	
-Ui_strings_folder_error_10	
-Ui_strings_folder_error_11	
-Ui_strings_folder_error_12	
-Ui_strings_folder_error_13	
-Ui_strings_folder_error_14	
-Ui_strings_folder_error_15	
-Ui_strings_folder_error_16	
-Ui_strings_folder_error_17	
-Ui_strings_folder_error_18	
-Ui_strings_folder_error_19	
-Ui_strings_folder_error_2	
-Ui_strings_folder_error_20	
-Ui_strings_folder_error_21	
-Ui_strings_folder_error_22	
-Ui_strings_folder_error_23	
-Ui_strings_folder_error_24	
-Ui_strings_folder_error_25	
-Ui_strings_folder_error_3	
-Ui_strings_folder_error_4	
-Ui_strings_folder_error_5	
-Ui_strings_folder_error_6	
-Ui_strings_folder_error_7	
-Ui_strings_folder_error_8	
-Ui_strings_folder_error_9	
-Ui_strings_folder_failed_1	
-Ui_strings_home_sections_1	
-Ui_strings_home_size_1	
-Ui_strings_log_failed_1	
-Ui_strings_menu_1	
-Ui_strings_menu_2	
-Ui_strings_menu_3	
-Ui_strings_menu_4	
-Ui_strings_menu_5	
-Ui_strings_menu_6	
-Ui_strings_menu_7	
-Ui_strings_move_to_recycle_bin_1	
-Ui_strings_new_tab_1	
-Ui_strings_open_failed_1	
-Ui_strings_pane_arrangement_1	
-Ui_strings_pane_arrangement_2	
-Ui_strings_pane_arrangement_3	
-Ui_strings_pane_grip_1	
-Ui_strings_pane_path_error_1	
-Ui_strings_pane_view_1	
-Ui_strings_pdf_corrupt_1	
-Ui_strings_pdf_drawing_1	
-Ui_strings_pdf_loading_1	
-Ui_strings_pdf_pages_1	
-Ui_strings_pdf_reloading_1	
-Ui_strings_pdf_too_large_1	
-Ui_strings_pdf_unavailable_1	
-Ui_strings_quick_look_csv_footer_1	
-Ui_strings_quick_look_csv_footer_2	
-Ui_strings_quick_look_csv_footer_3	
-Ui_strings_quick_look_more_items_1	
-Ui_strings_quick_look_title_with_name_1	
-Ui_strings_recent_folders_category_1	
-Ui_strings_rename_error_1	
-Ui_strings_rename_error_10	
-Ui_strings_rename_error_11	
-Ui_strings_rename_error_2	
-Ui_strings_rename_error_3	
-Ui_strings_rename_error_4	
-Ui_strings_rename_error_5	
-Ui_strings_rename_error_6	
-Ui_strings_rename_error_7	
-Ui_strings_rename_error_8	
-Ui_strings_rename_error_9	
-Ui_strings_selected_1	
-Ui_strings_sidebar_local_disks_1	
-Ui_strings_tab_menu_1	
-Ui_strings_tab_menu_2	
-Ui_strings_tab_menu_3	
-Ui_strings_tab_menu_4	
-Ui_strings_tab_menu_5	
-Ui_strings_tray_menu_1	
-Ui_strings_tray_menu_2	
-Ui_strings_view_button_1	
-Ui_strings_view_coming_1	
-Ui_strings_view_name_1	
-Ui_strings_view_name_2	
-Ui_strings_write_refusal_1	
-Ui_workspaces_workspace_confirm_1	
-Ui_workspaces_workspace_confirm_2	
-Ui_workspaces_workspace_confirm_3	
-Ui_workspaces_workspace_confirm_4	
-Ui_workspaces_workspace_empty_1	
-Ui_workspaces_workspace_menu_actions_1	
-Ui_workspaces_workspace_menu_actions_2	
-Ui_workspaces_workspace_name_dialog_1	
-Ui_workspaces_workspace_name_dialog_2	
-Text_EnterAWorkspaceName	
-Text_ItemsRestored	
-Text_LocalDrives	
-Text_CloudDrives	
-Text_SystemTheme	
-Text_LightTheme	
-Text_DarkTheme	
-Text_SystemLanguage	
-Text_English	
-Text_Korean	
-Text_Japanese	
-Text_SimplifiedChinese	
-Text_ItemPermanentlyDeleted	
-Text_TraditionalChinese	
-Text_German	
-Text_Spanish	
-Text_French	
-Text_BrazilianPortuguese	
-Text_Remix	
-Text_Phosphor	
-Text_Tabler	
-Text_GeneralSettings	
-Text_AppearanceSettings	
-Text_ItemsPermanentlyDeleted	
-Text_BrowsingSettings	
-Text_SidebarSettings	
-Text_ToolsSettings	
-Text_ShortcutSettings	
-Text_AdvancedSettings	
-Text_Tab	
-Text_Tabs	
-Text_AlwaysAvailableOnThisDevice	
-Text_Location	
-Text_Tags	
-Text_Item	
-Text_FileFolder	
-Text_Loading	
-Text_ThisFolderIsEmpty	
-Text_NoItemsMatchTheFilter	
-Text_BackAltLeftArrow	
-Text_ForwardAltRightArrow	
-Text_UpAltUpArrow	
-Text_RefreshF	
-Text_UnsupportedMediaOrMissingCodec	
-Text_GraphicsDeviceUnavailableForVideo	
-Text_ImageCopied	
-Text_AutoCollapseClickToKeepOpen	
-Text_KeepOpenClickToAutoCollapse	
-Text_CopyingTheImageFailedTryAgain	
-Text_ExportingThePdfFailedTryAgain	
-Text_ThePreviousCopyOrExportIsStillRunning	
-Text_ExportingPdf	
-Text_CopyingImage	
-Text_AWorkspaceWithThatNameAlreadyExists	
-Text_AnnotationTools	
-Text_SavedLabels	
-Text_NoSavedLabels	
-Text_CopyImage	
-Text_ExportPdf	
-Text_CustomColour	
-Text_ToolSettingsDragGroupsToReorder	
-Text_DragGroupsToReorderInsideThePanel	
-Text_OrderSaved	
-Text_OrderNotSavedTryAgain	
-Text_WorkspaceNoLongerExists	
-Text_SelectText	
-Text_Hand	
-Text_Pen	
-Text_Rectangle	
-Text_Highlighter	
-Text_Text	
-Text_MosaicRectangle	
-Text_MosaicBrush	
-Text_BlackRedactionRectangle	
-Text_BlackRedactionBrush	
-Text_CouldnTRestoreWorkspace	
-Text_Image	
-Text_Text_2	
-Text_Pdf	
-Text_Media	
-Text_Hex	
-Text_Archive	
-Text_Markdown	
-Text_CsvTsv	
-Text_Office	
-Text_AudioDeviceUnavailable	
-Text_CouldnTWriteWorkspaces	
-Text_FileUnavailableOrInUse	
-Text_MediaFileIsEmpty	
-Text_CannotPlayMedia	
-Text_ClearUnpinnedItems	
-Text_CloseShelf	
-Text_DropFilesHere	
-Text_Pin	
-Text_Unpin	
-Text_ShelfIsFullItemsMaximum	
-Text_AddToShelf	
-Text_Restored	
-Text_UpOneLevel	
-Text_ToggleFilterBar	
-Text_CopyAsPath	
-Text_ClearSelection	
-Text_InvertSelection	
-Text_MillerColumns	
-Text_DetailsView	
-Text_ListView	
-Text_IconView	
+Ui_batch_ops_open_batch_rename_1	Nazwy elementów zdalnych należy zmieniać pojedynczo
+Ui_help_new_1	Skróty klawiaturowe
+Ui_help_new_2	Naciśnij dowolny klawisz lub kliknij, aby zamknąć
+Ui_help_new_3	Otwórz plik lub folder
+Ui_help_new_4	Przejdź do folderu nadrzędnego
+Ui_help_new_5	Przejdź do pierwszego / ostatniego elementu
+Ui_help_new_6	Cofnij / ponów
+Ui_help_new_7	Okno i karty
+Ui_help_new_8	Następna / poprzednia karta
+Ui_ink_ink_exported_1	Wyeksportowano: {0}
+Ui_ink_ink_group_1	Nawigacja
+Ui_ink_ink_group_2	Pędzle
+Ui_ink_ink_group_3	Kształty
+Ui_ink_ink_group_4	Kolor
+Ui_ink_ink_group_5	Szerokość
+Ui_ink_ink_group_6	Nieprzezroczystość
+Ui_ink_ink_group_7	Etykiety
+Ui_ink_ink_reveal_1	Pokaż w folderze
+Ui_menu_cmd_1	Usuń z Ulubionych
+Ui_menu_cmd_10	Wyczyść zaznaczenie
+Ui_menu_cmd_11	Cofnij
+Ui_menu_cmd_12	Połącz z serwerem…
+Ui_menu_cmd_13	Przeglądaj sieć…
+Ui_menu_cmd_14	Edytuj połączenie…
+Ui_menu_cmd_15	Usuń połączenie…
+Ui_menu_cmd_16	Formatuj…
+Ui_menu_cmd_2	Otwórz w nowej karcie
+Ui_menu_cmd_3	Otwórz za pomocą
+Ui_menu_cmd_4	Otwórz w Eksploratorze plików
+Ui_menu_cmd_5	Pokaż więcej opcji
+Ui_menu_cmd_6	Otwórz w terminalu
+Ui_menu_cmd_7	Wypakuj do folderu…
+Ui_menu_cmd_8	Rosnąco
+Ui_menu_cmd_9	Malejąco
+Ui_menu_color_labels_1	Etykiety kolorów
+Ui_menu_plain_path_copied_1	Skopiowano ścieżkę
+Ui_menu_shell_action_failed_1	Operacja nie powiodła się: {0}
+Ui_menu_shell_menu_busy_1	Nie można otworzyć menu systemu Windows
+Ui_menu_shell_menu_failed_1	Błąd menu systemu Windows
+Ui_menu_sub_1	Sortuj według
+Ui_menu_sub_2	Etykiety kolorów
+Ui_menu_terminal_failed_1	Nie można otworzyć terminalu ({0})
+Ui_mod_flyout_1	Repozytorium
+Ui_mod_flyout_2	Jeszcze {0} plików
+Ui_mod_flyout_4	\n… +{0} więcej
+Ui_mod_text_1	Bez zmian
+Ui_mod_text_2	{0} zmian
+Ui_mod_text_3	przygotowane dodatki
+Ui_ocr_ocr_notice_1	Nie zainstalowano języka rozpoznawania OCR.
+Ui_ocr_ocr_notice_2	Nie można ukończyć rozpoznawania tekstu na tej stronie.
+Ui_ocr_ocr_running_1	Rozpoznawanie tekstu…
+Ui_office_office_failure_1	Program Word jest uruchomiony. Należy go zamknąć i spróbować ponownie.
+Ui_office_office_failure_2	Program Excel jest uruchomiony. Należy go zamknąć i spróbować ponownie.
+Ui_office_office_failure_3	Program PowerPoint jest uruchomiony. Należy go zamknąć i spróbować ponownie.
+Ui_office_office_failure_4	Podgląd układu dokumentu Office jest niedostępny. Należy sprawdzić instalację odpowiedniej aplikacji Office lub zapisać kopię jako PDF do podglądu.
+Ui_office_office_failure_5	Nie można bezpiecznie przekonwertować tego starszego dokumentu Office. Należy zamknąć odpowiednią aplikację i spróbować ponownie lub zapisać kopię jako DOCX/XLSX/PPTX.
+Ui_office_office_failure_6	Dokument zawiera zasoby lub łącza zewnętrzne, których nie można bezpiecznie przetworzyć. Należy zapisać kopię jako PDF do podglądu.
+Ui_office_office_failure_7	Nie można wyświetlić podglądu dokumentu. Może być niedostępny, chroniony hasłem lub uszkodzony.
+Ui_office_office_progress_1	Kopiowanie dokumentu…
+Ui_office_office_progress_10	Przygotowywanie dokumentu: ukończono {0}/5 kroków · {1}
+Ui_office_office_progress_2	Kopiowanie dokumentu, {0}/{1} bajtów
+Ui_office_office_progress_3	Sprawdzanie łączy dokumentu…
+Ui_office_office_progress_4	Oczekiwanie na zakończenie poprzedniego podglądu Office…
+Ui_office_office_progress_5	Uruchamianie Office…
+Ui_office_office_progress_6	Otwieranie dokumentu w Office…
+Ui_office_office_progress_7	Dokument otwarty. Generowanie PDF…
+Ui_office_office_progress_8	Generowanie PDF, zapisano {0} bajtów
+Ui_office_office_progress_9	Plik podglądu jest gotowy. Wyświetlanie stron…
+Ui_ops_batch_case_1	Uwzględniaj wielkość liter
+Ui_ops_batch_checking_1	Sprawdzanie folderu…
+Ui_ops_batch_conflict_1	Niektóre nazwy są powtórzone lub nieprawidłowe
+Ui_ops_batch_duplicate_1	Duplikat innej nowej nazwy
+Ui_ops_batch_exists_1	Element o tej nazwie już istnieje
+Ui_ops_batch_fields_1	Początek
+Ui_ops_batch_fields_2	Krok
+Ui_ops_batch_hints_1	Dotyczy pełnej nazwy z rozszerzeniem; zamiany wyrażeń regularnych mogą używać $1, ${name}
+Ui_ops_batch_hints_2	Pliki: prefiks + nazwa + sufiks + rozszerzenie; foldery: prefiks + nazwa + sufiks
+Ui_ops_batch_hints_3	{name} oryginalna nazwa (bez rozszerzenia)  {n} numer  {ext} rozszerzenie
+Ui_ops_batch_invalid_pattern_1	Wyrażenie regularne jest nieprawidłowe
+Ui_ops_batch_mixed_parents_1	Można jednocześnie zmieniać nazwy elementów tylko jednego folderu
+Ui_ops_batch_nothing_1	Żadna nazwa się nie zmieni
+Ui_ops_batch_ready_1	Nazwy {0} elementów zostaną zmienione
+Ui_ops_batch_tabs_1	Znajdź i zamień
+Ui_ops_batch_tabs_2	Prefiks i sufiks
+Ui_ops_cancel_all_1	Anuluj wszystko
+Ui_ops_cancelling_1	Anulowanie…
+Ui_ops_clipboard_done_1	Skopiowano: {0}
+Ui_ops_clipboard_done_2	Skopiowano {0} elementów
+Ui_ops_clipboard_done_3	Wycięto: {0}
+Ui_ops_clipboard_done_4	Wycięto {0} elementów
+Ui_ops_clipboard_failed_1	Operacja schowka nie powiodła się
+Ui_ops_columns_autofit_1	Automatycznie dopasowano szerokość kolumn
+Ui_ops_columns_equalized_1	Wyrównano szerokość kolumn
+Ui_ops_conflict_apply_all_1	Zastosuj do wszystkich konfliktów
+Ui_ops_conflict_counter_1	Konflikt {0} z {1}
+Ui_ops_conflict_existing_1	Istniejący
+Ui_ops_conflict_message_1	W tej lokalizacji istnieje już element o tej samej nazwie:
+Ui_ops_conflict_options_1	Scal
+Ui_ops_conflict_options_2	Scal oba foldery; pliki o tych samych nazwach będą rozpatrywane pojedynczo
+Ui_ops_conflict_options_3	Zastąp istniejący element (trafi do Kosza)
+Ui_ops_conflict_options_4	Zachowaj oba
+Ui_ops_conflict_options_5	Nowy element otrzyma nazwę z numerem
+Ui_ops_conflict_options_6	Pomiń
+Ui_ops_conflict_options_7	Pozostaw ten element bez zmian
+Ui_ops_conflict_permanent_1	Uwaga: ta lokalizacja nie ma Kosza; zastępowany element zostanie trwale usunięty.
+Ui_ops_conflict_source_1	Źródło
+Ui_ops_conflict_title_1	Element o tej nazwie już istnieje
+Ui_ops_delete_confirm_1	Tej operacji nie można cofnąć.
+Ui_ops_delete_confirm_2	„{0}”
+Ui_ops_delete_confirm_3	te {0} elementów
+Ui_ops_delete_confirm_4	Trwale usunąć {0}?
+Ui_ops_delete_confirm_5	Przenieść {0} do Kosza?
+Ui_ops_describe_1	Kompresuj do
+Ui_ops_describe_2	Wyodrębnij
+Ui_ops_drop_copy_1	Kopiuj do %1
+Ui_ops_drop_into_selected_1	Nie można umieścić elementów wewnątrz jednego z zaznaczonych elementów
+Ui_ops_drop_invalid_1	Nie można tu upuścić
+Ui_ops_drop_link_1	Utwórz łącze w %1
+Ui_ops_drop_move_1	Przenieś do %1
+Ui_ops_op_description_1	Duplikuj
+Ui_ops_op_description_2	Utwórz skrót
+Ui_ops_op_description_3	Zmień nazwy zbiorczo
+Ui_ops_op_description_4	{0} „{1}”
+Ui_ops_op_description_5	{0} {1} elementów
+Ui_ops_op_texts_1	Nie ukończono niektórych elementów
+Ui_ops_op_texts_2	Nie można skopiować folderu do niego samego
+Ui_ops_op_texts_3	Element został zmieniony; operacja nie została cofnięta
+Ui_ops_op_texts_4	Folder nie jest pusty; operacja nie została cofnięta
+Ui_ops_panel_resume_1	Wznów
+Ui_ops_panel_title_1	Operacje na plikach
+Ui_ops_paste_failed_1	Wklejanie nie powiodło się
+Ui_ops_path_copied_1	Ścieżka skopiowana do schowka
+Ui_ops_redoing_1	Ponawianie: {0}
+Ui_ops_remaining_1	Pozostało {0} s
+Ui_ops_remaining_2	Pozostało {0} min
+Ui_ops_remaining_3	Pozostało {0} h
+Ui_ops_shortcut_suffix_1	 - Skrót
+Ui_ops_toast_completed_1	Ukończono: {0} — naciśnij Ctrl+Z, aby cofnąć
+Ui_ops_toast_completed_2	Ukończono: {0}
+Ui_ops_toast_failed_1	Niepowodzenie: {0}\n{1}
+Ui_ops_toast_partial_1	{0}: nie ukończono niektórych elementów\n{1}
+Ui_ops_toast_redone_1	Ponowiono: {0}
+Ui_ops_toast_undone_1	Cofnięto: {0}
+Ui_ops_undoing_1	Cofanie: {0}
+Ui_ops_waiting_answer_1	Oczekiwanie na rozstrzygnięcie konfliktu…
+Ui_paint_tooltip_label_1	Widok podzielony
+Ui_palette_palette_category_1	Widok
+Ui_palette_palette_category_2	Półka
+Ui_palette_palette_not_available_1	Niedostępne w tym kontekście
+Ui_preview_preview_archive_encrypted_1	Archiwum jest zaszyfrowane; nie można wyświetlić zawartości
+Ui_preview_preview_empty_1	Wybierz plik do podglądu
+Ui_preview_preview_font_fallback_1	Nie można załadować pliku czcionki; przykłady używają czcionki systemowej.
+Ui_preview_preview_media_loading_1	Otwieranie multimediów…
+Ui_preview_preview_rows_1	Utworzono
+Ui_preview_preview_rows_2	Zmodyfikowano
+Ui_preview_preview_rows_3	Szybkość transmisji
+Ui_preview_preview_rows_4	Ostatnie zatwierdzenie
+Ui_preview_preview_toggle_1	Okienko podglądu
+Ui_preview_preview_zoom_fit_1	Dopasuj
+Ui_preview_quick_look_tips_1	Otwórz
+Ui_preview_quick_look_tips_2	Otwórz w nowej karcie
+Ui_preview_quick_look_toasts_1	Zapisano obrót
+Ui_preview_quick_look_toasts_2	Nie można zapisać obrotu
+Ui_preview_quick_look_toasts_3	Skopiowano tekst
+Ui_preview_quick_look_toasts_4	Kopiowanie nie powiodło się
+Ui_search_search_corpus_cap_1	 · Osiągnięto limit zbioru: 1000000 wpisów
+Ui_search_search_limited_1	Wyszukiwanie zakończone: znaleziono {0} (limit wyświetlania: 10000)
+Ui_search_search_placeholder_1	Wyszukiwanie jest niedostępne na tej stronie
+Ui_search_search_placeholder_2	Szukaj (kind: size: ext: date: content:)
+Ui_search_search_status_1	Wyszukiwanie... Znaleziono {0} ({1} folderów)
+Ui_search_search_status_2	Wyszukiwanie zakończone: znaleziono {0}
+Ui_search_search_title_1	Wyniki wyszukiwania
+Ui_search_search_tooltip_1	Wpisz tekst, aby przeszukać ten folder i podfoldery\nEnter / Down: przejdź do wyników · Ctrl+Enter: katalog główny pierwszej kolumny\nEsc / pusty Enter: anuluj i przywróć\nPrzykład: kind:doc size:>1mb ext:pdf date:thisyear content:budget
+Ui_shortcuts_setting_shortcut_1	włączone
+Ui_shortcuts_setting_shortcut_2	wyłączone
+Ui_strings_archive_entry_error_1	Nie znaleziono wpisu archiwum
+Ui_strings_archive_properties_1	Właściwości wpisu archiwum
+Ui_strings_archive_properties_2	Rozmiar (bajty)
+Ui_strings_archive_properties_3	Rozmiar po kompresji (bajty)
+Ui_strings_archive_properties_4	Zmodyfikowano
+Ui_strings_archive_properties_5	Ścieżka
+Ui_strings_archive_staging_1	Wyodrębnianie wpisów archiwum…
+Ui_strings_arrangement_tooltip_1	Rozmieść okienka
+Ui_strings_bin_delete_dialog_1	Trwale usunąć ten element?
+Ui_strings_bin_delete_dialog_2	Element „{0}” zostanie trwale usunięty. Nie można tego cofnąć.
+Ui_strings_bin_delete_dialog_3	Trwale usunąć zaznaczone elementy ({0})?
+Ui_strings_bin_delete_dialog_4	Te elementy zostaną trwale usunięte. Nie można tego cofnąć.
+Ui_strings_bin_deleted_1	{0}; nie można usunąć {1}: {2}
+Ui_strings_bin_emptied_1	Nie można opróżnić Kosza (błąd 0x{0})
+Ui_strings_bin_empty_dialog_1	Opróżnić Kosz?
+Ui_strings_bin_empty_dialog_2	Wszystkie elementy w Koszu zostaną trwale usunięte. Nie można tego cofnąć.
+Ui_strings_bin_failed_1	Nie można uzyskać dostępu do Kosza
+Ui_strings_bin_headers_2	Lokalizacja oryginalna
+Ui_strings_bin_headers_3	Data usunięcia
+Ui_strings_bin_items_1	{0} z {1} elementów
+Ui_strings_bin_location_missing_1	Nie znaleziono oryginalnej lokalizacji: {0}
+Ui_strings_bin_menu_1	Usuń trwale
+Ui_strings_bin_menu_2	Otwórz lokalizację oryginalną
+Ui_strings_bin_names_1	, 
+Ui_strings_bin_no_match_1	Brak pasujących elementów
+Ui_strings_bin_properties_failed_1	Nie można wyświetlić właściwości
+Ui_strings_bin_restored_1	{0}; nie można przywrócić {1}: {2}
+Ui_strings_bin_unavailable_1	Kosz jest niedostępny
+Ui_strings_close_pane_1	Zamknij okienko
+Ui_strings_disk_1	{0} wolne z {1}
+Ui_strings_drive_kind_1	Dysk USB
+Ui_strings_drive_kind_2	Stacja dysków CD
+Ui_strings_filter_unavailable_1	Pasek filtrów jest niedostępny w kolumnach Millera
+Ui_strings_folder_error_1	Brak połączenia z serwerem. Najpierw należy się połączyć.
+Ui_strings_folder_error_10	Upłynął limit czasu połączenia. Należy sprawdzić serwer.
+Ui_strings_folder_error_11	Połączenie TLS nie powiodło się.
+Ui_strings_folder_error_12	Odcisk serwera został zmieniony.
+Ui_strings_folder_error_13	Połączenie nie powiodło się. Należy sprawdzić serwer.
+Ui_strings_folder_error_14	Plik ZIP jest uszkodzony lub używa nieobsługiwanego formatu wieloczęściowego.
+Ui_strings_folder_error_15	Ten plik ZIP jest zaszyfrowany.
+Ui_strings_folder_error_16	Katalog ZIP przekracza limit przeglądania.
+Ui_strings_folder_error_17	Plik ZIP jest używany.
+Ui_strings_folder_error_18	Ta lokalizacja nie jest jeszcze dostępna.
+Ui_strings_folder_error_19	Brak uprawnień do dostępu do tego folderu.
+Ui_strings_folder_error_2	Transport SFTP nie jest jeszcze zaimplementowany.
+Ui_strings_folder_error_20	Ścieżka tego folderu jest zbyt długa.
+Ui_strings_folder_error_21	Nie znaleziono tego folderu.
+Ui_strings_folder_error_22	Nie znaleziono tej ścieżki sieciowej.
+Ui_strings_folder_error_23	Połączenie sieciowe jest niedostępne.
+Ui_strings_folder_error_24	Serwer nie odpowiada.
+Ui_strings_folder_error_25	Nie można załadować tego folderu.
+Ui_strings_folder_error_3	Uwierzytelnianie nie powiodło się. Należy sprawdzić poświadczenia.
+Ui_strings_folder_error_4	Brakuje pliku klucza SSH lub go nie wskazano.
+Ui_strings_folder_error_5	Brakuje hasła klucza SSH lub jest ono nieprawidłowe.
+Ui_strings_folder_error_6	Nieobsługiwany typ lub format klucza SSH.
+Ui_strings_folder_error_7	Plik klucza SSH jest nieprawidłowy.
+Ui_strings_folder_error_8	Uwierzytelnianie kluczem SSH nie powiodło się. Należy sprawdzić użytkownika i klucz.
+Ui_strings_folder_error_9	Nie można się połączyć. Należy sprawdzić sieć, host i port.
+Ui_strings_folder_failed_1	Nie można otworzyć folderu „{0}”: {1}
+Ui_strings_home_sections_1	Ulubione
+Ui_strings_home_size_1	{0} wolne z {1}
+Ui_strings_log_failed_1	Nie można odczytać dziennika operacji
+Ui_strings_menu_1	Gęstość
+Ui_strings_menu_2	Zwarty
+Ui_strings_menu_3	Standardowy
+Ui_strings_menu_4	Przestronny
+Ui_strings_menu_5	Rozmiar tekstu
+Ui_strings_menu_6	Mniejszy
+Ui_strings_menu_7	Większy
+Ui_strings_move_to_recycle_bin_1	Przenieś do Kosza
+Ui_strings_new_tab_1	Nowa karta
+Ui_strings_open_failed_1	Nie można otworzyć „{0}”: {1}
+Ui_strings_pane_arrangement_1	Poziomo
+Ui_strings_pane_arrangement_2	Pionowo
+Ui_strings_pane_arrangement_3	Siatka
+Ui_strings_pane_grip_1	Przenieś okienko
+Ui_strings_pane_path_error_1	Nie znaleziono folderu: {0}
+Ui_strings_pane_view_1	Widok okienka
+Ui_strings_pdf_corrupt_1	Nie można wyświetlić pliku PDF. Może być chroniony hasłem lub uszkodzony.
+Ui_strings_pdf_drawing_1	Renderowanie strony {0}
+Ui_strings_pdf_loading_1	Odczytywanie dokumentu…
+Ui_strings_pdf_pages_1	Strony
+Ui_strings_pdf_reloading_1	Ponowne ładowanie…
+Ui_strings_pdf_too_large_1	Dokument przekracza limit podglądu wynoszący 100 MB.
+Ui_strings_pdf_unavailable_1	Składnik podglądu PDF jest niedostępny.
+Ui_strings_quick_look_csv_footer_1	… {0}+ wierszy (wyświetlono pierwsze {1})
+Ui_strings_quick_look_csv_footer_2	{0}+ wierszy · {1}
+Ui_strings_quick_look_csv_footer_3	{0} wierszy
+Ui_strings_quick_look_more_items_1	… jeszcze {0} elementów
+Ui_strings_quick_look_title_with_name_1	Szybki podgląd — {0}
+Ui_strings_recent_folders_category_1	Ostatnie foldery
+Ui_strings_rename_error_1	Wprowadź nazwę pliku lub folderu
+Ui_strings_rename_error_10	Nie można przywrócić oryginalnej nazwy. Element jest zachowany w {0}
+Ui_strings_rename_error_11	Nie można zmienić nazwy: błąd {0}
+Ui_strings_rename_error_2	Nazwa nie może zawierać żadnego z tych znaków: \\ / : * ? " < > |
+Ui_strings_rename_error_3	„{0}” to zastrzeżona nazwa urządzenia
+Ui_strings_rename_error_4	Nazwa nie może kończyć się kropką
+Ui_strings_rename_error_5	Nazwa jest zbyt długa
+Ui_strings_rename_error_6	Plik lub folder o nazwie „{0}” już istnieje
+Ui_strings_rename_error_7	Odmowa dostępu
+Ui_strings_rename_error_8	Plik jest używany
+Ui_strings_rename_error_9	Element już nie istnieje
+Ui_strings_selected_1	Zaznaczono: {0}
+Ui_strings_sidebar_local_disks_1	Dyski lokalne
+Ui_strings_tab_menu_1	Zamknij kartę
+Ui_strings_tab_menu_2	Zamknij pozostałe karty
+Ui_strings_tab_menu_3	Zamknij karty po prawej
+Ui_strings_tab_menu_4	Przenieś do nowego okna
+Ui_strings_tab_menu_5	Duplikuj kartę
+Ui_strings_tray_menu_1	&Pokaż
+Ui_strings_tray_menu_2	&Zakończ
+Ui_strings_view_button_1	Widok (Ctrl+1…4 / Ctrl+kółko)
+Ui_strings_view_coming_1	Widok {0} nie jest jeszcze dostępny.
+Ui_strings_view_name_1	Kolumny Millera
+Ui_strings_view_name_2	Średnie ikony
+Ui_strings_write_refusal_1	Ta operacja nie jest jeszcze obsługiwana
+Ui_workspaces_workspace_confirm_1	Usunąć obszar roboczy?
+Ui_workspaces_workspace_confirm_2	Nadpisać obszar roboczy?
+Ui_workspaces_workspace_confirm_3	Obszar „{0}” zostanie usunięty. Nie można tego cofnąć.
+Ui_workspaces_workspace_confirm_4	Obszar roboczy o nazwie „{0}” już istnieje. Nadpisać go?
+Ui_workspaces_workspace_empty_1	Brak zapisanych obszarów roboczych
+Ui_workspaces_workspace_menu_actions_1	Zmień nazwę…
+Ui_workspaces_workspace_menu_actions_2	Usuń…
+Ui_workspaces_workspace_name_dialog_1	Zmień nazwę obszaru roboczego
+Ui_workspaces_workspace_name_dialog_2	Zapisz układ kart
+Text_EnterAWorkspaceName	Wprowadź nazwę obszaru roboczego
+Text_ItemsRestored	Przywrócono {0} elementów
+Text_LocalDrives	Dyski lokalne
+Text_CloudDrives	Dyski w chmurze
+Text_SystemTheme	Motyw systemowy
+Text_LightTheme	Jasny motyw
+Text_DarkTheme	Ciemny motyw
+Text_SystemLanguage	Język systemu
+Text_English	Angielski
+Text_Korean	Koreański
+Text_Japanese	Japoński
+Text_SimplifiedChinese	Chiński uproszczony
+Text_ItemPermanentlyDeleted	Trwale usunięto {0} element
+Text_TraditionalChinese	Chiński tradycyjny
+Text_German	Niemiecki
+Text_Spanish	Hiszpański
+Text_French	Francuski
+Text_BrazilianPortuguese	Portugalski brazylijski
+Text_Remix	Remix
+Text_Phosphor	Phosphor
+Text_Tabler	Tabler
+Text_GeneralSettings	Ustawienia ogólne
+Text_AppearanceSettings	Ustawienia wyglądu
+Text_ItemsPermanentlyDeleted	Trwale usunięto {0} elementów
+Text_BrowsingSettings	Ustawienia przeglądania
+Text_SidebarSettings	Ustawienia paska bocznego
+Text_ToolsSettings	Ustawienia narzędzi
+Text_ShortcutSettings	Ustawienia skrótów
+Text_AdvancedSettings	Ustawienia zaawansowane
+Text_Tab	{0} karta
+Text_Tabs	{0} kart
+Text_AlwaysAvailableOnThisDevice	Zawsze dostępne na tym urządzeniu
+Text_Location	Lokalizacja
+Text_Tags	Tagi
+Text_Item	{0} element
+Text_FileFolder	Folder plików
+Text_Loading	Ładowanie…
+Text_ThisFolderIsEmpty	Ten folder jest pusty
+Text_NoItemsMatchTheFilter	Żaden element nie pasuje do filtru
+Text_BackAltLeftArrow	Wstecz (Alt+Left Arrow)
+Text_ForwardAltRightArrow	Dalej (Alt+Right Arrow)
+Text_UpAltUpArrow	W górę (Alt+Up Arrow)
+Text_RefreshF	Odśwież (F5)
+Text_UnsupportedMediaOrMissingCodec	Nieobsługiwane multimedia lub brak kodeka
+Text_GraphicsDeviceUnavailableForVideo	Urządzenie graficzne do odtwarzania wideo jest niedostępne
+Text_ImageCopied	Skopiowano obraz.
+Text_AutoCollapseClickToKeepOpen	Zwijaj automatycznie (kliknij, aby pozostawić otwarte)
+Text_KeepOpenClickToAutoCollapse	Pozostaw otwarte (kliknij, aby zwijać automatycznie)
+Text_CopyingTheImageFailedTryAgain	Kopiowanie obrazu nie powiodło się. Należy spróbować ponownie.
+Text_ExportingThePdfFailedTryAgain	Eksport PDF nie powiódł się. Należy spróbować ponownie.
+Text_ThePreviousCopyOrExportIsStillRunning	Poprzednie kopiowanie lub eksport nadal trwa. Należy zaczekać.
+Text_ExportingPdf	Eksportowanie PDF…
+Text_CopyingImage	Kopiowanie obrazu…
+Text_AWorkspaceWithThatNameAlreadyExists	Obszar roboczy o tej nazwie już istnieje
+Text_AnnotationTools	Narzędzia adnotacji
+Text_SavedLabels	Zapisane etykiety
+Text_NoSavedLabels	(Brak zapisanych etykiet)
+Text_CopyImage	Kopiuj obraz
+Text_ExportPdf	Eksportuj PDF
+Text_CustomColour	Kolor niestandardowy
+Text_ToolSettingsDragGroupsToReorder	Ustawienia narzędzi: przeciągnij grupy, aby zmienić kolejność
+Text_DragGroupsToReorderInsideThePanel	Przeciągnij grupy, aby zmienić kolejność (wewnątrz panelu)
+Text_OrderSaved	Zapisano kolejność
+Text_OrderNotSavedTryAgain	Nie zapisano kolejności, należy spróbować ponownie
+Text_WorkspaceNoLongerExists	Obszar roboczy już nie istnieje
+Text_SelectText	Zaznacz tekst
+Text_Hand	Rączka
+Text_Pen	Pióro
+Text_Rectangle	Prostokąt
+Text_Highlighter	Zakreślacz
+Text_Text	Tekst
+Text_MosaicRectangle	Prostokąt mozaiki
+Text_MosaicBrush	Pędzel mozaiki
+Text_BlackRedactionRectangle	Prostokąt zaczernienia
+Text_BlackRedactionBrush	Pędzel zaczernienia
+Text_CouldnTRestoreWorkspace	Nie można przywrócić obszaru roboczego
+Text_Image	Obraz
+Text_Text_2	Tekst
+Text_Pdf	PDF
+Text_Media	Multimedia
+Text_Hex	Szesnastkowy
+Text_Archive	Archiwum
+Text_Markdown	Markdown
+Text_CsvTsv	CSV / TSV
+Text_Office	Office
+Text_AudioDeviceUnavailable	Urządzenie audio jest niedostępne
+Text_CouldnTWriteWorkspaces	Nie można zapisać obszarów roboczych
+Text_FileUnavailableOrInUse	Plik jest niedostępny lub używany
+Text_MediaFileIsEmpty	Plik multimedialny jest pusty
+Text_CannotPlayMedia	Nie można odtworzyć multimediów
+Text_ClearUnpinnedItems	Wyczyść nieprzypięte elementy
+Text_CloseShelf	Zamknij półkę
+Text_DropFilesHere	Upuść pliki tutaj
+Text_Pin	Przypnij
+Text_Unpin	Odepnij
+Text_ShelfIsFullItemsMaximum	Półka jest pełna (maksymalnie 50 elementów)
+Text_AddToShelf	Dodaj do półki
+Text_Restored	Przywrócono
+Text_UpOneLevel	Poziom wyżej
+Text_ToggleFilterBar	Pokaż lub ukryj pasek filtrów
+Text_CopyAsPath	Kopiuj jako ścieżkę
+Text_ClearSelection	Wyczyść zaznaczenie
+Text_InvertSelection	Odwróć zaznaczenie
+Text_MillerColumns	Kolumny Millera
+Text_DetailsView	Widok szczegółów
+Text_ListView	Widok listy
+Text_IconView	Widok ikon
 Text_ToggleSplitView	Przełącz widok dzielony
-Text_Deleted	
-Text_TogglePreview	
-Text_AutoFitColumns	
-Text_OpenSelectionInNewTabs	
-Text_OpenTerminal	
+Text_Deleted	Usunięto
+Text_TogglePreview	Pokaż lub ukryj podgląd
+Text_AutoFitColumns	Automatycznie dopasuj kolumny
+Text_OpenSelectionInNewTabs	Otwórz zaznaczenie w nowych kartach
+Text_OpenTerminal	Otwórz terminal
 Text_OpenSettings	Otwórz ustawienia
 Text_KeyboardShortcuts	Skróty klawiaturowe
-Text_OpenHelp	
-Text_OpenWorkspace	
-Text_ToggleShelf	
-Text_MoveShelfItemsHere	
-Text_	
-Text_CopyShelfItemsHere	
-Text_ClearShelf	
-Text_OpenCommandPalette	
-Text_OpenViewMenu	
-Text_OpenSortMenu	
-Text_OpenNewMenu	
-Text_SwitchPaneBackwards	
-Text_Checkboxes	
-Text_ConfirmDeletion	
-Text_PreviewFolderInfo	
-Text_ItemRestored	
-Text_OpenPreviewByDefault	
-Text_FavoritesTree	
-Text_SaveShelf	
-Text_ContextMenu	
-Text_MinimizeToTray	
-Text_GitIntegration	
-Text_HexPreview	
-Text_FileHashes	
-Text_ShellExtensions	
-Text_ShellExtras	
-Ui_workspaces_workspace_save_item_1	
+Text_OpenHelp	Otwórz pomoc
+Text_OpenWorkspace	Otwórz obszar roboczy
+Text_ToggleShelf	Przełącz półkę
+Text_MoveShelfItemsHere	Przenieś tutaj elementy z półki
+Text_	{0} „{1}”
+Text_CopyShelfItemsHere	Skopiuj tutaj elementy z półki
+Text_ClearShelf	Wyczyść półkę
+Text_OpenCommandPalette	Otwórz paletę poleceń
+Text_OpenViewMenu	Otwórz menu Widok
+Text_OpenSortMenu	Otwórz menu sortowania
+Text_OpenNewMenu	Otwórz menu Nowy
+Text_SwitchPaneBackwards	Poprzedni obszar obsługi klawiatury
+Text_Checkboxes	Pola wyboru
+Text_ConfirmDeletion	Potwierdź usunięcie
+Text_PreviewFolderInfo	Podgląd informacji o folderze
+Text_ItemRestored	Przywrócono {0} element
+Text_OpenPreviewByDefault	Domyślnie otwieraj podgląd
+Text_FavoritesTree	Drzewo Ulubionych
+Text_SaveShelf	Zapisz półkę
+Text_ContextMenu	Menu kontekstowe
+Text_MinimizeToTray	Minimalizuj do obszaru powiadomień
+Text_GitIntegration	Integracja z Git
+Text_HexPreview	Podgląd szesnastkowy
+Text_FileHashes	Skróty plików
+Text_ShellExtensions	Rozszerzenia powłoki
+Text_ShellExtras	Dodatki powłoki
+Ui_workspaces_workspace_save_item_1	Zapisz układ kart…
 Username	Nazwa użytkownika
 View	Widok
 ViewMode_List	Lista
-Workspace_AddPane	
+Workspace_AddPane	Dodaj okienko
 Workspace_PaletteTitle	Obszary robocze
 Workspace_Restore	Przywróć
-Unit_B	
-Unit_KB	
-Unit_MB	
-Unit_GB	
-Unit_TB	
-Unit_PB	
-Unit_PerSecond	
-Connection_HostRequired	
-Connection_PortRange	
-Connection_SftpKeyOnly	
-Connection_FingerprintInvalid	
-Connection_DetailsInvalid	
-Connection_ShareInvalid	
-Connection_ProtocolInvalid	
+Unit_B	B
+Unit_KB	KB
+Unit_MB	MB
+Unit_GB	GB
+Unit_TB	TB
+Unit_PB	PB
+Unit_PerSecond	{0}/s
+Connection_HostRequired	Host jest wymagany
+Connection_PortRange	Port musi mieścić się w zakresie 1–65535
+Connection_SftpKeyOnly	Tylko SFTP obsługuje uwierzytelnianie kluczem SSH
+Connection_FingerprintInvalid	Nieprawidłowy odcisk SHA-256 serwera
+Connection_DetailsInvalid	Nieprawidłowe dane połączenia
+Connection_ShareInvalid	Nieprawidłowa ścieżka udziału
+Connection_ProtocolInvalid	Nieprawidłowy protokół połączenia
 
 # M9.11 native onboarding; legacy copy, Polish authored locally.
 Settings_ThemeSystem	Zgodny z systemem
@@ -757,7 +757,7 @@ Settings_ShortcutsNone	(Nie ustawiono)
 Settings_OnboardingTitle	Wprowadzenie
 Settings_OnboardingReplay	Obejrzyj wprowadzenie ponownie
 Onboarding_WelcomeTitle	OrielFolder
-Onboarding_WelcomeSubtitle	Twój eksplorator plików w nowej odsłonie.
+Onboarding_WelcomeSubtitle	Eksplorator plików w nowej odsłonie.
 Onboarding_MillerTitle	Kolumny Millera
 Onboarding_MillerBody	Przeglądaj foldery w kaskadowym widoku kolumnowym.\nNaciśnij →, aby wejść, lub ←, aby wrócić.
 Onboarding_ThisPC	Ten komputer
@@ -769,8 +769,8 @@ Onboarding_AppSource	main.rs
 Onboarding_Assets	assets
 Onboarding_TabsTitle	Karty i odłączanie
 Onboarding_TabsBody	Otwieraj wiele folderów w kartach.\nPrzeciągnij kartę poza okno, aby otworzyć ją w osobnym oknie.
-Onboarding_ShelfTitle	Półka i widok dzielony
-Onboarding_ShelfBody	Odłóż pliki na półkę przy prawej krawędzi.\nWidok dzielony pozwala przenosić je między folderami w jednym oknie.
+Onboarding_ShelfTitle	Półka i widok podzielony
+Onboarding_ShelfBody	Odłóż pliki na półkę (prawa krawędź).\nOtwórz widok podzielony, aby przenosić je między folderami w jednym oknie.
 Onboarding_Source	Źródło
 Onboarding_Destination	Cel
 Onboarding_ThemeTitle	Wybierz motyw
@@ -784,7 +784,368 @@ Onboarding_DefaultFMNote	Zostanie zastosowane po zakończeniu wprowadzenia.
 Onboarding_BackForward	Wstecz / Dalej
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
-Nav_PopupEmpty	No folders
-Nav_TerminalNeedsFolder	Open a file-system folder to launch a terminal.
-Nav_NotCached	This folder is not cached for offline navigation.
-Settings_AnimationsDesc	Miller column slide-in and scrolling, toasts, Shelf, Home card shadows, button hover fades, settings and onboarding transitions. Off — or Windows animation effects off — makes them instant.
+Nav_PopupEmpty	Brak folderów
+Nav_TerminalNeedsFolder	Aby uruchomić terminal, należy otworzyć folder systemu plików.
+Nav_NotCached	Ten folder nie jest zapisany w pamięci podręcznej do przeglądania offline.
+Settings_AnimationsDesc	Wsuwanie i przewijanie kolumn Millera, powiadomienia, półka, cienie kart strony głównej, zanikanie po najechaniu na przyciski oraz przejścia ustawień i wprowadzenia. Wyłączenie tej opcji lub animacji Windows powoduje natychmiastowe zmiany.
+Settings_Title	Ustawienia
+Settings_NavGroupSettings	Ustawienia
+Settings_NavGroupAdvanced	Zaawansowane
+Settings_NavGeneral	Ogólne
+Settings_NavAppearance	Wygląd
+Settings_NavBrowsing	Przeglądanie
+Settings_NavTools	Narzędzia
+Settings_NavShortcuts	Skróty
+Settings_NavAdvanced	Zaawansowane
+Settings_NavAbout	Informacje
+Settings_SidebarHome	Strona główna
+Settings_SidebarFavorites	Ulubione
+Settings_SidebarCloud	Chmura
+Settings_SidebarNetwork	Sieć
+Settings_SidebarRecycleBin	Kosz
+Settings_SidebarFavoritesTree	Drzewo ulubionych
+Settings_GalleryLight	Jasny
+Settings_GalleryDark	Ciemny
+Settings_GalleryNord	Nord
+Settings_Language	Język
+Settings_AutoFit	Automatycznie dopasuj szerokość kolumn
+Settings_StartupHome	Strona główna
+Settings_StartupRestore	Przywróć ostatnią sesję
+Settings_StartupPath	Niestandardowa ścieżka
+Settings_StartupView	Widok
+Settings_DefaultPreview	Okienko podglądu
+Settings_Autostart	Uruchamiaj przy starcie
+Backup_ConfirmCancel	Anuluj
+Settings_QuickLook	Szybki podgląd
+Settings_Shelf	Półka plików
+Settings_RemoveFolder	Usuń
+Settings_Theme	Motyw
+Settings_ThemeNord	Nord
+Settings_ThemeOneDark	One Dark
+Settings_ThemeMonokai	Monokai
+Settings_AccentReset	Resetuj
+Settings_Density	Gęstość układu
+Settings_ListColumnWidth	Szerokość elementów widoku listy
+Settings_IconPack	Zestaw ikon
+Settings_IconPackSystem	Systemowy
+Settings_Animations	Animacje
+Settings_KeysNavigation	Nawigacja
+Settings_KeysSelection	Zaznaczanie
+Settings_KeysView	Widok
+Settings_KeysHelp	Pomoc
+Settings_KeysSave	Zapisz
+Settings_KeysCancel	Anuluj
+Settings_KeysReplace	Zamień
+Settings_ShortcutsSaved	Skróty zostały zapisane
+Settings_GitIntegration	Integracja stanu Git
+Settings_GitDetected	Wykryto Git {0}
+Settings_FileHash	Suma kontrolna pliku
+Settings_AdvancedCopyPath	Kopiuj ścieżkę
+Settings_DefaultFMRepair	Napraw
+Settings_LicensesFonts	Czcionki
+Uia_Preview	Podgląd
+Uia_GitBar	Status Git
+Uia_Cut	Wytnij
+Settings_GalleryOrange	Pomarańczowy
+Language_Korean	한국어
+Language_Japanese	日本語
+Language_ChineseSimplified	简体中文
+Language_ChineseTraditional	繁體中文
+Language_German	Deutsch
+Language_Spanish	Español
+Language_French	Français
+Language_Portuguese	Português (Brasil)
+Settings_PickStartupFolder	…
+Settings_Undo10	10
+Settings_Undo20	20
+Settings_Undo50	50
+Settings_Undo100	100
+Settings_IconPackRemix	Remix
+Settings_IconPackPhosphor	Phosphor
+Settings_IconPackTabler	Tabler
+Settings_FontSegoe	Segoe UI Variable
+Settings_FontInter	Inter
+Settings_FontGeist	Geist
+Settings_FontNoto	Noto Sans SC (Source Han Sans)
+Settings_FontPretendard	Pretendard
+Settings_FontArial	Arial
+Settings_FontVerdana	Verdana
+Settings_FontCalibri	Calibri
+Settings_FontCascadia	Cascadia Code
+Settings_FontConsolas	Consolas
+Settings_FontCourier	Courier New
+Settings_FontMalgun	Malgun Gothic
+Settings_FontYaHei	Microsoft YaHei UI
+Settings_FontYuGothic	Yu Gothic UI
+Settings_KeysSaving	Zapisywanie…
+Settings_TerminalWT	Windows Terminal
+Settings_TerminalPowerShell	Windows PowerShell
+Settings_InvalidStartupPath	Nie zapisano tej ścieżki. Należy usunąć nazwę użytkownika i hasło z adresu.
+Settings_GalleryDracula	Dracula
+Settings_ThemeSolarized	Solarized Light
+Settings_ThemeDracula	Dracula
+Settings_ThemeTokyoNight	Tokyo Night
+Settings_ThemeCatppuccin	Catppuccin
+Settings_ThemeGruvbox	Gruvbox
+Settings_AdvancedPathCopied	Skopiowano ścieżkę.
+Uia_GitClean	Bez zmian
+Settings_StartupPathLabel	Ścieżka
+Text_SystemIcons	Ikony systemowe
+Settings_SidebarDrives	Dyski lokalne
+Language_English	English
+Settings_ConfirmDelete	Potwierdź usunięcie
+Settings_HexPreview	Podgląd szesnastkowy
+Settings_NavGroupBrowser	Przeglądanie
+Settings_NavOpenSource	Licencje open source
+Settings_LaterStep	Dostępne na późniejszym etapie
+Settings_SidebarHomeDescription	Pokaż stronę główną na pasku bocznym.
+Settings_SidebarFavoritesDescription	Pokaż Ulubione na pasku bocznym.
+Settings_SidebarDrivesDescription	Pokaż dyski lokalne na pasku bocznym.
+Settings_SidebarCloudDescription	Pokaż dyski w chmurze na pasku bocznym.
+Settings_SidebarNetworkDescription	Pokaż lokalizacje sieciowe na pasku bocznym.
+Settings_SidebarRecycleBinDescription	Pokaż Kosz na pasku bocznym.
+Settings_SidebarFavoritesTreeDescription	Pokaż Ulubione jako rozwijane drzewo folderów.
+Settings_GalleryTitle	Galeria kontrolek
+Settings_GalleryToggle	Przełącznik
+Settings_GalleryDisabledToggle	Nieaktywny przełącznik
+Settings_GalleryCombo	Pole kombi
+Settings_GallerySlider	Suwak
+Settings_GalleryRadio	Karty motywów
+Settings_GalleryButton	Przycisk
+Settings_GalleryAccentButton	Przycisk wyróżniony
+Settings_GalleryDangerButton	Przycisk niebezpiecznej operacji
+Settings_GalleryDisabledButton	Nieaktywny przycisk
+Settings_GalleryTextBox	Pole tekstowe
+Settings_GalleryInfo	Informacje
+Settings_GalleryWarning	Ostrzeżenie
+Settings_GalleryHyperlink	Hiperłącze
+Settings_GallerySwatch	Próbka koloru
+Settings_GalleryTooltip	Kontrolka z etykietką narzędzia
+Settings_GalleryInfoDescription	Ten komunikat dotyczy wyłącznie galerii kontrolek.
+Settings_GalleryWarningDescription	Wartości galerii są przechowywane w pamięci i nigdy nie są zapisywane.
+Settings_GalleryTooltipDescription	Najedź wskaźnikiem, aby wyświetlić wspólną etykietkę. Ta kontrolka nie zmienia ustawień.
+Settings_GalleryText	Przykładowy tekst
+Settings_GalleryApple	Jabłko
+Settings_GalleryApricot	Morela
+Settings_GalleryBanana	Banan
+Settings_GalleryBlueberry	Borówka
+Settings_GalleryCherry	Wiśnia
+Settings_GalleryCoconut	Kokos
+Settings_GalleryGrape	Winogrono
+Settings_GalleryLemon	Cytryna
+Settings_GalleryMango	Mango
+Settings_GalleryPeach	Brzoskwinia
+Settings_GalleryPear	Gruszka
+Settings_SystemLanguageNote	Menu i okna dialogowe systemu używają języka Windows.
+Language_System	Domyślny język systemu
+Settings_DefaultView	Domyślny widok folderu
+Settings_DefaultViewNote	Używany przy otwieraniu folderu ze strony głównej, gdy nie zapamiętano innego widoku.
+Settings_FollowLastView	Użyj ostatniego widoku folderu
+Settings_NextColumn	Obowiązuje od wczytania następnej kolumny; ręcznie ustawione szerokości zostaną zachowane.
+Settings_FolderAlignment	Wyrównanie po otwarciu folderu
+Settings_NextOpen	Obowiązuje przy następnym otwarciu folderu.
+Settings_AlignmentNone	Nie przesuwaj automatycznie
+Settings_AlignmentContent	Wyrównaj kolumnę zawartości do lewej
+Settings_AlignmentParent	Wyrównaj kolumnę nadrzędną do lewej
+Settings_Layout	Układ okienek
+Settings_LayoutClassic	Klasyczny
+Settings_LayoutTiled	Kafelkowy
+Settings_LayoutFloating	Pływający
+Settings_LiveAllWindows	Obowiązuje od razu we wszystkich oknach głównych.
+Settings_Live	Obowiązuje od razu.
+Settings_Restart	Obowiązuje przy następnym uruchomieniu.
+Settings_LeftStartup	Widok podzielony · początek po lewej
+Settings_RightStartup	Widok podzielony · początek po prawej
+Settings_StartupPathNote	Tylko dla ścieżek niestandardowych. Gdy folder jest niedostępny, otwierana jest strona główna.
+Settings_PreviewZoom	Modyfikator powiększenia podglądu
+Settings_ModifierCtrl	Ctrl
+Settings_ModifierAlt	Alt
+Settings_ModifierShift	Shift
+Settings_ShelfSave	Zapisuj elementy półki
+Settings_NextExit	Zapisuje elementy przy następnym zamknięciu i przywraca przy następnym uruchomieniu.
+Settings_SkipOfficeTemporary	Pomijaj pliki tymczasowe Office podczas kopiowania
+Settings_NextCopy	Obowiązuje przy następnym kopiowaniu.
+Settings_AutostartDescription	Uruchamiaj OrielFolder Dev przy logowaniu do systemu Windows.
+Settings_AutostartReading	Odczytywanie stanu autostartu…
+Settings_AutostartWorking	Aktualizowanie rejestracji autostartu…
+Settings_AutostartOn	Włączone przy logowaniu do systemu Windows.
+Settings_AutostartOff	Wyłączone przy logowaniu do systemu Windows.
+Settings_AutostartUser	Wyłączone przez użytkownika. Należy włączyć w Menedżerze zadań > Aplikacje autostartu.
+Settings_AutostartPolicyOff	Wyłączone przez zasady; ta kontrolka nie może tego zmienić.
+Settings_AutostartPolicyOn	Włączone przez zasady; ta kontrolka nie może tego zmienić.
+Settings_AutostartUnavailable	Rejestracja autostartu jest niedostępna.
+Settings_AutostartFailed	Nie można zmienić rejestracji autostartu. Wyświetlono bieżący stan.
+Settings_NextCloseStart	Obowiązuje przy zamykaniu i uruchamianiu okna głównego.
+Settings_Backup	Kopia zapasowa konfiguracji
+Settings_BackupLater	Przenośne preferencje i nazwane obszary robocze. Importowane obszary są scalane.
+Settings_BackupExport	Eksportuj konfigurację…
+Settings_BackupImport	Importuj konfigurację…
+Backup_Ready	Gotowe do eksportu lub importu pliku konfiguracji.
+Backup_Working	Przetwarzanie…
+Backup_Exported	Wyeksportowano do {0}
+Backup_Imported	Zaimportowano {0} preferencji. Kopia bezpieczeństwa: {1}
+Backup_Failed	Niepowodzenie: {0}
+Backup_TooLarge	Plik konfiguracji przekracza 8 MiB.
+Backup_NotJson	Plik nie jest prawidłowym dokumentem JSON UTF-8.
+Backup_WrongFormat	Format konfiguracji nie jest obsługiwany.
+Backup_WrongVersion	Wersja konfiguracji nie jest obsługiwana.
+Backup_InvalidValue	Nazwa, typ lub wartość preferencji jest nieprawidłowa.
+Backup_InvalidWorkspace	Zapisany obszar roboczy lub karta są nieprawidłowe.
+Backup_WriteFailed	Nie można zapisać konfiguracji.
+Backup_SafetyFailed	Nie można utworzyć kopii bezpieczeństwa. Niczego nie zaimportowano.
+Backup_DialogFailed	Nie można otworzyć okna wyboru pliku lub potwierdzenia.
+Backup_JsonFilter	Pliki konfiguracji JSON (*.json)
+Backup_ConfirmTitle	Importuj konfigurację
+Backup_ConfirmHeading	Sprawdź import konfiguracji
+Backup_ConfirmBody	Importuj {0} preferencji i {1} obszarów roboczych. Uwzględnione preferencje zostaną nadpisane; obszary zostaną tylko scalone.
+Backup_ConfirmImport	Importuj
+Backup_Ignored	Pominięto (już nieobsługiwane): {0}
+Backup_Adjusted	Dostosowano: {0}
+Backup_ShowDetails	Pokaż szczegóły
+Backup_HideDetails	Ukryj szczegóły
+Settings_Checkboxes	Zaznaczanie polami wyboru
+Settings_MillerClick	Zachowanie kolumn Millera
+Settings_ClickSingle	Jedno kliknięcie rozwija
+Settings_ClickDouble	Dwukrotne kliknięcie otwiera
+Settings_ZipEncoding	Kodowanie nazw starszych plików ZIP
+Settings_ZipEncodingNote	Od razu dekoduje ponownie otwarte archiwa; nazwy UTF-8 pozostają bez zmian.
+Settings_ZipAutomatic	Automatyczne (kodowanie systemowe)
+Settings_ZipKorean	Koreański (CP949)
+Settings_ZipSimplified	Chiński uproszczony (GBK)
+Settings_ZipTraditional	Chiński tradycyjny (Big5)
+Settings_ZipJapanese	Japoński (CP932)
+Settings_ZipWestern	Zachodni (CP1252)
+Settings_NextKey	Obowiązuje od następnego naciśnięcia klawisza.
+Settings_NextDelete	Obowiązuje przy następnym usuwaniu.
+Settings_UndoHistory	Rozmiar historii cofania
+Settings_NextContextMenu	Obowiązuje przy następnym otwarciu menu kontekstowego aplikacji.
+Settings_AppContextMenus	Pokazuj menu kontekstowe aplikacji
+Settings_AppContextMenusNote	Wyłączenie ukrywa własne menu kontekstowe OrielFolder.
+Settings_Index	Trwały indeks
+Settings_IndexEnabled	Włącz trwały indeks
+Settings_IndexRoots	Indeksowane foldery
+Settings_IndexExcluded	Wykluczone ścieżki
+Settings_IndexPathsNote	Zmiany folderów powodują ponowne uruchomienie usługi indeksowania.
+Settings_IndexEnvOverride	ORIEL_INDEX_ROOTS zastępuje te foldery w tym procesie Dev.
+Settings_AddFolder	Dodaj folder…
+Settings_IndexRebuild	Odbuduj teraz
+Settings_IndexRebuildNote	Ponownie przeskanuj wszystkie foldery główne.
+Settings_IndexIdle	Indeks: bezczynny
+Settings_IndexBuilding	Indeks: tworzenie ({0} wpisów)
+Settings_IndexReady	Indeks: gotowy ({0} wpisów)
+Settings_IndexDisabled	Indeks: wyłączony
+Settings_IndexError	Indeks: błąd
+Settings_PickerFailed	Nie można otworzyć okna wyboru folderu.
+Settings_AskCopilot	Zapytaj Copilot
+Settings_ProductIcon	Ikona aplikacji
+Settings_ProductBlue	OrielFolder · Niebieski (domyślny)
+Settings_ProductClassic	OrielFolder · Klasyczny
+Settings_ProductIconNote	Ikony okna i obszaru powiadomień zmieniają się od razu. Ikony przypięte do paska zadań i menu Start pochodzą ze skrótów i nie zmieniają się wraz z tym ustawieniem.
+Settings_AccentOverrideBadge	Niestandardowy kolor wiodący
+Settings_CustomAccent	Niestandardowy kolor wiodący
+Settings_AccentSV	Nasycenie i jasność
+Settings_AccentHue	Odcień
+Settings_AccentCurrent	Kolor wiodący bieżącego motywu
+Settings_AccentCustom	Niestandardowy
+Settings_IconFontScale	Rozmiar ikon i czcionki
+Settings_FolderCustomIcons	Niestandardowe ikony folderów (desktop.ini)
+Settings_FolderTags	Kolorowe tagi folderów
+Settings_TagNamesNote	Spacje na początku i końcu są usuwane, a nazwy są ograniczone do 40 znaków Unicode. Puste pole oznacza nazwę domyślną.
+Settings_TagNameFailed	Nie można zapisać nazwy kolorowego tagu.
+Settings_TagNameInvalid	Nazwy kolorowych tagów nie mogą zawierać znaków sterujących.
+Settings_TagsView	Wyświetl kategorie
+Settings_KeysEdit	Edytuj
+Settings_KeysResetAll	Resetuj wszystko
+Settings_KeysDiscard	Odrzuć
+Settings_KeysConfirm	Potwierdź
+Settings_KeysRecord	Zarejestruj skrót
+Settings_KeysEditButton	Edytuj
+Settings_KeysRemove	Usuń skrót
+Settings_ShortcutsResetOne	Przywróć domyślne skróty tego polecenia
+Settings_KeysWaiting	Naciśnij klawisz…
+Settings_KeysFixed	Nie można zmienić
+Settings_KeysReserved	{0} — Zarezerwowane przez system
+Settings_KeysStructural	{0} — Nie można zmienić
+Settings_KeysConflict	{0} przypisano do „{1}”
+Settings_KeysResetPrompt	Przywrócić wszystkie skróty domyślne? Zmiany wejdą w życie po zapisaniu.
+Settings_KeysDiscardPrompt	Odrzucić niezapisane zmiany skrótów?
+Settings_KeysLeavePrompt	Istnieją niezapisane zmiany skrótów. Zapisać je przed opuszczeniem strony?
+Settings_KeysSaveFailed	Nie można zapisać skrótów. Zmiany są zachowane; należy spróbować ponownie.
+Settings_AccentRestoreTitle	Przywróć kolor wiodący motywu
+Settings_AccentRestoreNote	Wyłącz niestandardowy kolor wiodący, zachowując wybrany kolor.
+Settings_TagsCategoriesTitle	Kategorie kolorów
+Settings_TagsCategoriesNote	Otwórz wszystkie kategorie kolorów w nowej karcie.
+Crash_PreviousUncleanLogs	Poprzednia sesja zakończyła się nieoczekiwanie — Otwórz folder dzienników
+Crash_PreviousUncleanDumps	Poprzednia sesja zakończyła się nieoczekiwanie — Otwórz folder zrzutów awarii
+Settings_DefaultTerminal	Domyślny terminal
+Settings_TerminalCmd	Wiersz polecenia
+Settings_NextTerminal	Obowiązuje przy następnym otwarciu terminalu.
+Settings_GitChecking	Sprawdzanie Git…
+Settings_GitNotInstalled	Nie znaleziono Git.
+Settings_NextPreview	Obowiązuje przy następnym otwarciu podglądu.
+Settings_IsolatedThumbs	Izolowane miniatury (zalecane)
+Settings_IsolatedThumbsHybrid	Izolacją miniatur system zarządza automatycznie.
+Settings_AdvancedLogs	Dzienniki
+Settings_AdvancedDumps	Zrzuty awarii
+Settings_OpenLogs	Otwórz folder dzienników
+Settings_OpenDumps	Otwórz folder zrzutów awarii
+Settings_DefaultFMChecking	Sprawdzanie domyślnego menedżera plików…
+Settings_DefaultFMOn	OrielFolder jest domyślnym menedżerem plików.
+Settings_DefaultFMOff	OrielFolder nie jest domyślnym menedżerem plików.
+Settings_DefaultFMRepairNote	Napraw pozostałe puste skojarzenia otwierania folderów.
+Settings_DefaultFMRegPanel	Eksport pliku rejestru
+Settings_DefaultFMRegNote	Wyeksportuj plik .reg, aby ręcznie ustawić lub przywrócić skojarzenia folderów.
+Settings_DefaultFMExportSet	Eksportuj .reg ustawiający jako domyślny…
+Settings_DefaultFMExportRestoreReg	Eksportuj .reg przywracania…
+Settings_AdvancedData	Dane aplikacji
+Settings_OpenData	Otwórz folder danych
+Settings_AdvancedDataNote	Otwórz pliki ustawień i pamięci podręcznej w nowej karcie.
+Settings_AdvancedActionFailed	Nie można ukończyć operacji. Szczegóły znajdują się w dziennikach.
+Settings_DefaultFMExported	Wyeksportowano plik rejestru.
+Settings_DefaultFMRegFilter	Plik rejestru (*.reg)
+Settings_AboutVersion	Wersja {0}
+Settings_VersionCopied	Skopiowano informacje o wersji.
+Settings_OnboardingDisabled	Nie pokazuj ponownie wprowadzenia
+Settings_OnboardingDisabledNote	Oznacza też wprowadzenie jako ukończone.
+Settings_LicensesLoading	Ładowanie licencji…
+Settings_LicensesFailed	Nie można załadować plików licencji. Należy otworzyć folder licencji, aby sprawdzić instalację.
+Settings_LicensesCrates	Pakiety Rust ({0})
+Settings_LicensesNative	Składniki natywne
+Settings_LicensesIcons	Pakiety ikon
+Settings_LicensesData	Dane
+Settings_LicenseTextLoading	Ładowanie tekstu licencji…
+Settings_LicenseTextFailed	Nie można odczytać tego tekstu licencji.
+Settings_UnknownBuild	Nieznana kompilacja
+Settings_VersionInformation	Informacje o wersji
+Settings_VersionInformationNote	Należy dołączyć te informacje przy zgłaszaniu problemu.
+Settings_LicensesTitle	Licencje
+Settings_LicensesNote	Teksty licencji stron trzecich dołączone do aplikacji.
+Settings_AboutDataNote	Folder zawierający ustawienia, dzienniki i pamięci podręczne.
+Settings_OpenFolder	Otwórz folder
+Uia_Hidden	Ukryte
+Uia_CommandBar	Pasek poleceń
+Uia_Address	Adres
+Uia_BreadcrumbOverflow	Więcej folderów nadrzędnych
+Uia_StatusBar	Pasek stanu
+Uia_NavigationPane	Okienko nawigacji
+Uia_Palette	Paleta poleceń
+Uia_Page	Strona {0} z {1}
+Uia_ImageDimensions	{0} × {1} pikseli
+Uia_PreviousPage	Poprzednia strona
+Uia_NextPage	Następna strona
+Uia_ZoomOut	Pomniejsz
+Uia_ZoomIn	Powiększ
+Uia_FitPage	Dopasuj stronę
+Uia_ActualSize	Rozmiar rzeczywisty
+Uia_PageThumbnails	Miniatury stron
+Uia_Play	Odtwórz
+Uia_PlaybackPosition	Pozycja odtwarzania
+Uia_Increase	Zwiększ {0}
+Uia_Decrease	Zmniejsz {0}
+Uia_GitIgnored	Ignorowane
+Uia_GitRenamed	Zmieniono nazwę
+Uia_GitAdded	Dodane
+Uia_GitConflicted	Konflikt
+Uia_PreviousItem	Poprzedni element
+Uia_NextItem	Następny element
+Uia_EmptyCell	Puste
