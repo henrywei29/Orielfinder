@@ -155,6 +155,48 @@ fn placeholders_are_formatted_once_and_preserve_argument_braces() {
 }
 
 #[test]
+fn compiled_blobs_and_lazy_pseudo_preserve_every_source_string() {
+    for lang in Lang::ALL {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("locales")
+            .join(format!("{}.txt", lang.code()));
+        let source = std::fs::read_to_string(path).unwrap();
+        for line in source
+            .lines()
+            .filter(|s| !s.is_empty() && !s.starts_with('#'))
+        {
+            let (name, escaped) = line.split_once('\t').unwrap();
+            let key = Key::ALL.into_iter().find(|k| k.name() == name).unwrap();
+            let mut text = String::new();
+            let mut chars = escaped.chars();
+            while let Some(c) = chars.next() {
+                text.push(if c == '\\' {
+                    match chars.next().unwrap() {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        '\\' => '\\',
+                        c => panic!("invalid escape {c}"),
+                    }
+                } else {
+                    c
+                });
+            }
+            assert_eq!(raw(lang, key), text, "{} {name}", lang.code());
+            let expected = format!(
+                "[!! {text}{} !!]",
+                "~".repeat((text.chars().count() * 2).div_ceil(5))
+            );
+            assert_eq!(lookup(lang, key, true), expected, "{} {name}", lang.code());
+            assert!(std::ptr::eq(
+                lookup(lang, key, true),
+                lookup(lang, key, true)
+            ));
+        }
+    }
+}
+
+#[test]
 fn pseudo_strings_are_static_wrapped_and_expanded() {
     let normal = lookup(Lang::En, Key::Home, false);
     let pseudo = lookup(Lang::En, Key::Home, true);

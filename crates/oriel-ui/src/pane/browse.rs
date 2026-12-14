@@ -366,7 +366,7 @@ impl Pane<'_> {
                 record(ctx.diag, "load_error_shown", &[]);
             }
             if self.s.model.load_error && self.w.bench.is_some() {
-                post_close(ctx.hwnd);
+                post_close_forced(ctx.hwnd);
             }
         }
     }
@@ -525,7 +525,7 @@ impl Pane<'_> {
             self.w.bench = None;
             // SAFETY: stop only this window's benchmark timer; normal close path.
             platform::kill_timer(ctx.hwnd, TIMER_BENCH);
-            post_close(ctx.hwnd);
+            post_close_forced(ctx.hwnd);
         } else {
             // SAFETY: GPU Present paces posted frames. Software has no vsync wait,
             // so a window timer supplies its measured fallback frame cadence.

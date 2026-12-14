@@ -581,6 +581,8 @@ impl App {
         if s.generation <= self.appearance.generation {
             return;
         }
+        #[cfg(not(feature = "release"))]
+        let started = Instant::now();
         note_rebuild();
         theme::apply(s.palette, s.generation);
         self.appearance = s.clone();
@@ -588,7 +590,10 @@ impl App {
         if self.first_frame {
             apply_native(self.hwnd, &s.palette, &self.diag);
         }
-        self.g.clear_bitmaps();
+        #[cfg(not(feature = "release"))]
+        let native_ms = started.elapsed().as_secs_f64() * 1000.;
+        // Uploaded image pixels and shadow masks do not depend on the palette.
+        // Preserve them; the render path reads fresh paint tokens each frame.
         self.sidebar.relocalize();
         self.tabs.text.clear();
         self.tabs.tooltip = None;
@@ -597,6 +602,8 @@ impl App {
         self.refresh_help();
         self.relocalize_palette();
         self.shelf.relocalize();
+        #[cfg(not(feature = "release"))]
+        let text_ms = started.elapsed().as_secs_f64() * 1000. - native_ms;
         let strings = self.language.strings;
         self.each_pane(|p, _| {
             p.s.preview.retheme(s.palette.is_dark, strings);
@@ -606,9 +613,24 @@ impl App {
         });
         self.win.preview_theme = Some(s.palette.is_dark);
         self.quick_look_theme(s.palette.is_dark);
-        refresh_edits(self.hwnd);
         dialogs::retheme();
         changed(self, true);
+        #[cfg(not(feature = "release"))]
+        record(
+            &self.diag,
+            "theme_apply_steps",
+            &[
+                ("native_ms", &format!("{native_ms:.3}")),
+                ("text_ms", &format!("{text_ms:.3}")),
+                (
+                    "views_ms",
+                    &format!(
+                        "{:.3}",
+                        started.elapsed().as_secs_f64() * 1000. - native_ms - text_ms
+                    ),
+                ),
+            ],
+        );
     }
     #[cfg(not(feature = "release"))]
     pub(super) fn test_theme(&mut self, step: &str) {

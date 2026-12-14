@@ -152,6 +152,16 @@ impl WindowLink {
     }
 }
 
+#[cfg(not(feature = "release"))]
+#[derive(Clone, Copy)]
+struct SlowCall {
+    query: &'static str,
+    query_ms: f64,
+    observe_ms: f64,
+}
+#[cfg(not(feature = "release"))]
+thread_local! { static SLOW_CALL: Cell<Option<SlowCall>> = const { Cell::new(None) }; }
+
 fn access<R>(link: &WindowLink, f: impl FnOnce(&mut App) -> Result<R>) -> Result<R> {
     link.live()?;
     // SAFETY: GetCurrentThreadId has no pointer or lifetime preconditions.
@@ -167,9 +177,33 @@ fn access<R>(link: &WindowLink, f: impl FnOnce(&mut App) -> Result<R>) -> Result
             .as_deref_mut()
             .filter(|a| a.no == link.window && !a.closing)
             .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
+        #[cfg(not(feature = "release"))]
+        let (started, query) = (std::time::Instant::now(), std::any::type_name_of_val(&f));
         let result = f(app);
+        #[cfg(not(feature = "release"))]
+        let query_ms = started.elapsed().as_secs_f64() * 1000.;
         if active() {
             observe(app);
+        }
+        #[cfg(not(feature = "release"))]
+        {
+            let total = started.elapsed().as_secs_f64() * 1000.;
+            if total >= 4. {
+                let next = SlowCall {
+                    query,
+                    query_ms,
+                    observe_ms: total - query_ms,
+                };
+                let previous = SLOW_CALL.get();
+                if previous.is_none_or(|old| old.query_ms + old.observe_ms < total) {
+                    SLOW_CALL.set(Some(next));
+                }
+                if previous.is_none() {
+                    // Provider calls only store plain timings and post a wake;
+                    // diagnostics I/O runs later, outside the provider request.
+                    let _ = super::platform::post_with(app.hwnd, WM_UIA, 5);
+                }
+            }
         }
         result
     })
@@ -487,6 +521,23 @@ fn message_in_context(
         return Some(unsafe { UiaReturnRawElementProvider(hwnd, wp, lp, &root) });
     }
     if msg == WM_UIA {
+        #[cfg(not(feature = "release"))]
+        if wp.0 == 5 {
+            if let Some(call) = SLOW_CALL.take() {
+                super::with_app(|app| {
+                    super::record(
+                        &app.diag,
+                        "uia_call",
+                        &[
+                            ("query", call.query),
+                            ("query_ms", &format!("{:.3}", call.query_ms)),
+                            ("observe_ms", &format!("{:.3}", call.observe_ms)),
+                        ],
+                    )
+                });
+            }
+            return Some(LRESULT(0));
+        }
         if wp.0 == 4 {
             // SAFETY: owned main HWND, deferred native focus outside APP/TLS
             // borrows; SetFocus can re-enter the normal wndproc safely here.

@@ -15,11 +15,8 @@ impl App {
             return;
         }
         self.gpu_waiting = true;
-        let delay = gpu_delay(
-            self.win.services.first_list_frame,
-            self.first_frame_at
-                .map_or(std::time::Duration::ZERO, |t| t.elapsed()),
-        );
+        let elapsed = self.first_frame_at.map_or(Duration::ZERO, |t| t.elapsed());
+        let delay = gpu_delay(self.win.services.first_list_frame, elapsed);
         if !delay.is_zero() {
             // SAFETY: local one-shot cap, no callback; repeated requests keep the
             // same first-frame deadline rather than extending the waiting time.
@@ -45,7 +42,26 @@ impl App {
         }
         self.gpu_waiting = false;
         super::record(&self.diag, "gpu_init_started", &[]);
-        match super::spawn_gpu_init(self.monitor.0 as isize, self.window_slot.clone()) {
+        let primary_frame = self.first_frame_at.filter(|_| self.no == 1);
+        let worker = oriel_render::spawn_gpu_init_with(
+            self.monitor.0 as isize,
+            self.window_slot.clone(),
+            move || {
+                #[cfg(not(feature = "release"))]
+                hub::hub_event("gpu_worker_start", &[]);
+                let _ready = primary_frame.is_none_or(onboarding::wait_for_renderer);
+                #[cfg(not(feature = "release"))]
+                hub::hub_event(
+                    "gpu_device_start",
+                    &[("onboarding_timeout", if _ready { "false" } else { "true" })],
+                );
+            },
+            || {
+                #[cfg(not(feature = "release"))]
+                hub::hub_event("gpu_worker_end", &[]);
+            },
+        );
+        match worker {
             Ok(rx) => self.gpu_rx = Some(rx),
             Err(e) => {
                 super::error(&self.diag, &format!("gpu worker: {e}"));

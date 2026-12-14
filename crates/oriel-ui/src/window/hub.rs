@@ -692,10 +692,20 @@ pub(crate) fn closed(no: WindowNo) {
             (close, successor)
         };
         if lock(&h.reg).main_count() == 0 {
+            #[cfg(not(feature = "release"))]
+            let mut step = super::shutdown_trace(None);
             super::index::stop();
+            #[cfg(not(feature = "release"))]
+            step("index_stop");
             oriel_fs::remote::Service::shutdown_global();
+            #[cfg(not(feature = "release"))]
+            step("remote_stop");
             super::favorites::stop();
+            #[cfg(not(feature = "release"))]
+            step("favorites");
             super::tags::stop();
+            #[cfg(not(feature = "release"))]
+            step("tags");
         }
         report_session_owner_transfer(no, successor);
         refresh_settings_owner();
@@ -709,6 +719,24 @@ fn is_main(reg: &Registry<Delivery>, no: WindowNo) -> bool {
 
 fn close_tools(hwnds: Vec<isize>) {
     for hwnd in hwnds {
+        #[cfg(not(feature = "release"))]
+        {
+            let kind = [
+                ToolKind::Settings,
+                ToolKind::Onboarding,
+                ToolKind::QuickLook,
+                ToolKind::ActionLog,
+            ]
+            .into_iter()
+            .find(|&kind| tool_entry(kind).is_some_and(|e| e.hwnd == hwnd));
+            hub_event(
+                "tool_close_request",
+                &[
+                    ("kind", kind.map_or("tool", ToolKind::diagnostic_name)),
+                    ("hwnd", &hwnd.to_string()),
+                ],
+            );
+        }
         if tool_entry(ToolKind::Settings).is_some_and(|e| e.hwnd == hwnd) {
             settings_message(super::settings_window::Message::Close { force: true });
         } else {
@@ -967,7 +995,29 @@ pub(super) fn begin_close(no: WindowNo, allow_tray: bool) -> CloseToTray {
     let setting = available && h.shared.store.minimize_to_tray();
     let mut registry = lock(&h.reg);
     // Recheck under the same lock used to find windows if a re-add fails.
-    registry.begin_close(no, setting, available && tray::available())
+    let answer = registry.begin_close(no, setting, available && tray::available());
+    let close = if registry.exiting {
+        [
+            ToolKind::Settings,
+            ToolKind::Onboarding,
+            ToolKind::QuickLook,
+            ToolKind::ActionLog,
+        ]
+        .into_iter()
+        .filter_map(|kind| registry.tool(kind))
+        .filter(|entry| entry.hwnd != 0)
+        .map(|entry| entry.hwnd)
+        .collect()
+    } else {
+        Vec::new()
+    };
+    drop(registry);
+    close_tools(close);
+    answer
+}
+
+pub(crate) fn process_exiting() -> bool {
+    HUB.get().is_some_and(|h| lock(&h.reg).exiting)
 }
 
 fn post_show_hidden(activate: bool, only_if_all_hidden: bool) -> bool {
@@ -1210,7 +1260,11 @@ pub(crate) fn retain_action_log(log: Arc<oriel_ops::action_log::ActionLog>) {
 /// Called after every UI window and its state have gone, before releasing Instance.
 /// Only local persistence and the hub message loop are drained; network/Shell workers are abandoned.
 pub fn release() -> io::Result<()> {
+    #[cfg(not(feature = "release"))]
+    let mut step = super::shutdown_trace(None);
     super::stall_watch::stop();
+    #[cfg(not(feature = "release"))]
+    step("watchdog");
     let Some(h) = HUB.get() else { return Ok(()) };
     lock(&h.reg).exiting = true;
     lock(&h.probe).take();
@@ -1223,9 +1277,17 @@ pub fn release() -> io::Result<()> {
             .join()
             .map_err(|_| io::Error::other("hub shutdown failed"))?;
     }
+    #[cfg(not(feature = "release"))]
+    step("hub_join");
     super::index::release();
+    #[cfg(not(feature = "release"))]
+    step("index_release");
     oriel_fs::remote::Service::release_global();
+    #[cfg(not(feature = "release"))]
+    step("remote_release");
     let logs = std::mem::take(&mut *lock(&h.action_logs));
+    #[cfg(not(feature = "release"))]
+    step("collect_logs");
     for log in logs {
         if !log.shutdown(Duration::from_secs(30)) {
             return Err(io::Error::new(
@@ -1234,7 +1296,12 @@ pub fn release() -> io::Result<()> {
             ));
         }
     }
-    h.shared.store.close()
+    #[cfg(not(feature = "release"))]
+    step("action_logs");
+    let result = h.shared.store.close();
+    #[cfg(not(feature = "release"))]
+    step("settings_close");
+    result
 }
 
 /// Starts a secondary window on its own UI thread (`ui-window-N`).

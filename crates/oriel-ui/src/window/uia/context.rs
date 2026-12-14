@@ -92,6 +92,12 @@ impl Drop for Restore {
     }
 }
 pub(super) fn in_window<R>(hwnd: HWND, create: bool, f: impl FnOnce() -> R) -> Option<R> {
+    let _restore = enter_window(hwnd, create)?;
+    Some(f())
+}
+// HWND selection is independent of the caller's closure/result type.
+#[inline(never)]
+fn enter_window(hwnd: HWND, create: bool) -> Option<Restore> {
     if create {
         bind_default(hwnd);
     }
@@ -112,8 +118,7 @@ pub(super) fn in_window<R>(hwnd: HWND, create: bool, f: impl FnOnce() -> R) -> O
         .map_or_else(|| DEFAULT.with(|c| c.root.get()), |c| c.root.get());
     let old = CURRENT.with(|c| c.replace(next));
     ACTIVE.set(active);
-    let _restore = Restore(old);
-    Some(f())
+    Some(Restore(old))
 }
 pub(super) fn in_default<R>(f: impl FnOnce() -> R) -> R {
     let old = CURRENT.with(|c| c.replace(None));

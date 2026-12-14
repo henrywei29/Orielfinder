@@ -23,12 +23,25 @@ pub(super) fn call<R: Send + 'static>(
     let receiver = slot.clone();
     // The queue owns the job and result even if SendMessageTimeout returns
     // before dispatch. No LPARAM points into the sender's stack.
+    enqueue_and_wait(
+        link,
+        Box::new(move |_| {
+            *lock(&receiver) = Some(f().map_err(|e| e.code()));
+        }),
+        timeout,
+    )?;
+    let result = lock(&slot).take().unwrap_or(Err(UNAVAILABLE));
+    result.map_err(Error::from_hresult)
+}
+
+// Share the OS hop for every result/closure type. The queue already owns an
+// erased job; only result-slot creation/extraction needs monomorphisation.
+#[inline(never)]
+fn enqueue_and_wait(link: &WindowLink, job: queue::Job<()>, timeout: u32) -> Result<()> {
     let enqueued = {
         let mut jobs = lock(&link.jobs);
         link.live()?;
-        jobs.push(Box::new(move |_| {
-            *lock(&receiver) = Some(f().map_err(|e| e.code()));
-        }))
+        jobs.push(job)
     };
     if !enqueued {
         return Err(if link.dead.load(Ordering::Acquire) {
@@ -60,8 +73,7 @@ pub(super) fn call<R: Send + 'static>(
         }
         .into());
     }
-    let result = lock(&slot).take().unwrap_or(Err(UNAVAILABLE));
-    result.map_err(Error::from_hresult)
+    Ok(())
 }
 
 pub(super) fn drain(link: &WindowLink) {

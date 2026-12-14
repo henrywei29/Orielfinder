@@ -666,12 +666,10 @@ pub(super) fn realized(p: &PaneState, column: u32) -> Vec<u32> {
 }
 pub(super) fn children(app: &mut App, id: Node) -> Result<Vec<Node>> {
     if id == Node::ROOT {
-        let mut children = chrome::roots(app);
-        children.extend(app.win.panes.visible().into_iter().map(pane_node));
-        let mut positions = children
-            .into_iter()
-            .map(|n| data(app, n).map(|d| (n, d.rect)))
-            .collect::<Result<Vec<_>>>()?;
+        let mut positions = chrome::roots(app);
+        for node in app.win.panes.visible().into_iter().map(pane_node) {
+            positions.push((node, data(app, node)?.rect));
+        }
         positions.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]).then(a.1[0].total_cmp(&b.1[0])));
         return Ok(positions.into_iter().map(|(n, _)| n).collect());
     }

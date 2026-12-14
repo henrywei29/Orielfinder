@@ -134,7 +134,7 @@ impl Pane<'_> {
                     error(ctx.diag, "navigation benchmark failed");
                 }
             }
-            post_close(ctx.hwnd);
+            post_close_forced(ctx.hwnd);
         }
     }
     pub(crate) fn nav_accepted(&mut self, ctx: &mut PaneContext<'_>, from_cache: bool) {

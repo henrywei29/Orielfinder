@@ -331,69 +331,32 @@ impl App {
                 if !self.first_frame {
                     // Initial language is part of startup, not a live-switch sample.
                     self.first_frame = true;
-                    uia::auxiliary::first_frame(self.hwnd);
                     self.first_frame_at = Some(std::time::Instant::now());
                     record_at(&self.diag, "first_frame", presented, &[]);
-                    // M9.13: the effective animation switch (setting + Windows)
-                    // is resolved after the first frame, never before it.
-                    self.anim_refresh_switch("first_frame");
-                    self.start_appearance_assets();
+                    #[cfg(not(feature = "release"))]
+                    let native_start = std::time::Instant::now();
                     appearance::apply_native(self.hwnd, &self.appearance.palette, &self.diag);
+                    #[cfg(not(feature = "release"))]
+                    let native_ms = native_start.elapsed().as_secs_f64() * 1000.;
                     language::apply_native();
-                    static ZIP_INIT: std::sync::Once = std::sync::Once::new();
-                    ZIP_INIT.call_once(|| {
-                        oriel_fs::archive::set_code_page(self.settings.zip_legacy_code_page());
-                        #[cfg(not(feature = "release"))]
-                        oriel_fs::archive::observe_lists(|m| {
-                            if let Some(t) = m.index_time {
-                                hub::hub_event(
-                                    "archive_index",
-                                    &[
-                                        ("entries", &m.indexed.to_string()),
-                                        ("ms", &(t.as_secs_f64() * 1000.).to_string()),
-                                        ("bytes", &m.bytes.to_string()),
-                                        ("codepage", &m.codepage.to_string()),
-                                    ],
-                                );
-                            }
-                            hub::hub_event(
-                                "archive_list",
-                                &[
-                                    ("ms", &(m.list_time.as_secs_f64() * 1000.).to_string()),
-                                    ("entries", &m.entries.to_string()),
-                                    ("from_cache", &m.from_cache.to_string()),
-                                ],
-                            );
-                        });
-                    });
+                    #[cfg(not(feature = "release"))]
+                    record(
+                        &self.diag,
+                        "post_first_frame_native",
+                        &[
+                            ("native_ms", &format!("{native_ms:.3}")),
+                            (
+                                "language_ms",
+                                &format!(
+                                    "{:.3}",
+                                    native_start.elapsed().as_secs_f64() * 1000. - native_ms
+                                ),
+                            ),
+                        ],
+                    );
+                    self.post_frame_navigation();
                     invalidate(self.hwnd);
                     if self.tool.is_none() {
-                        let pane = self.win.active();
-                        if pane.load.generation == 0
-                            && pane.location == crate::pane::special::Location::Folder
-                            && (pane
-                                .load
-                                .path
-                                .as_os_str()
-                                .as_encoded_bytes()
-                                .starts_with(br"\\")
-                                || oriel_core::location::VirtualLocation::from_path(
-                                    &pane.load.path,
-                                )
-                                .is_some())
-                        {
-                            self.with_pane(|p, ctx| {
-                                let path = p.s.load.path.clone();
-                                p.s.navigation.request(
-                                    path.clone(),
-                                    crate::pane::navigation::NavigationKind::Refresh,
-                                    None,
-                                );
-                                p.s.address.pending_path = Some(path.clone());
-                                p.load_requested(ctx, path, false)
-                            });
-                        }
-                        preview::pdf::prewarm();
                         let _ = platform::post(self.hwnd, WM_CREATE_EDIT);
                     }
                 }

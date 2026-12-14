@@ -354,6 +354,11 @@ impl State {
             Update::Text { .. } => return,
         }
         self.opensource_layout();
+        if self.navigation.page != Page::OpenSource {
+            if let Err(e) = self.opensource_prepare() {
+                error(&self.diag, &format!("licence prepare: {e}"));
+            }
+        }
         self.dirty = true;
     }
     pub(super) fn opensource_select(&mut self, index: usize) {

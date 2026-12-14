@@ -40,25 +40,55 @@ pub const fn fallback(
     }
 }
 
+// Offsets are generated at UTF-8 boundaries. str::split_at checks only a
+// boundary, rather than validating the entire string on every UI lookup.
+#[inline(never)]
 pub const fn raw(lang: Lang, key: Key) -> &'static str {
-    RAW[lang.index()][key as usize]
+    let offsets = &RAW_OFFSETS[lang.index()];
+    let start = offsets[key as usize] as usize;
+    let len = offsets[key as usize + 1] as usize - start;
+    RAW_BLOBS[lang.index()].split_at(start).1.split_at(len).0
 }
 
-pub const fn lookup(lang: Lang, key: Key, pseudo: bool) -> &'static str {
+#[cfg(not(feature = "release"))]
+fn pseudo_raw(lang: Lang, key: Key) -> &'static str {
+    use std::sync::OnceLock;
+    static PSEUDO: [OnceLock<Vec<String>>; 10] = [const { OnceLock::new() }; 10];
+    PSEUDO[lang.index()].get_or_init(|| {
+        Key::ALL
+            .into_iter()
+            .map(|key| {
+                let value = raw(lang, key);
+                if value.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "[!! {value}{} !!]",
+                        "~".repeat((value.chars().count() * 2).div_ceil(5))
+                    )
+                }
+            })
+            .collect()
+    })[key as usize]
+        .as_str()
+}
+
+pub fn lookup(lang: Lang, key: Key, pseudo: bool) -> &'static str {
     let _ = pseudo;
     #[cfg(not(feature = "release"))]
     if pseudo {
-        return fallback(
-            PSEUDO[lang.index()][key as usize],
-            PSEUDO[0][key as usize],
-            key.name(),
-        );
+        let selected = pseudo_raw(lang, key);
+        return if selected.is_empty() {
+            fallback(selected, pseudo_raw(Lang::En, key), key.name())
+        } else {
+            selected
+        };
     }
-    fallback(raw(lang, key), raw(Lang::En, key), key.name())
+    t(lang, key)
 }
 
 pub const fn t(lang: Lang, key: Key) -> &'static str {
-    lookup(lang, key, false)
+    fallback(raw(lang, key), raw(Lang::En, key), key.name())
 }
 
 pub const fn missing_count(lang: Lang) -> usize {

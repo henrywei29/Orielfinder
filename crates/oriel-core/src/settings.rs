@@ -621,7 +621,7 @@ impl SettingsStore {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .bool_value("MinimizeToTray")
-            .unwrap_or(false)
+            .unwrap_or(true)
     }
 
     /// A fresh snapshot for a new window (its base = the store now).

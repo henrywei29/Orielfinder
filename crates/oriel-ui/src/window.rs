@@ -95,7 +95,7 @@ mod tray;
 mod tray_tests;
 pub(crate) mod uia;
 mod workspaces;
-pub(crate) use platform::{close_pane, invalidate_pane};
+pub(crate) use platform::{close_pane_forced, invalidate_pane};
 use state::WindowState;
 pub(crate) mod edit;
 pub mod instance;
@@ -110,7 +110,7 @@ pub use diagnostics::{debug_error, Diagnostics};
 pub(crate) use diagnostics::{error, record, record_at, SharedDiagnostics};
 use forwarding::*;
 use host::*;
-pub use startup::{run, set_app_user_model_id};
+pub use startup::{run, set_app_user_model_id, terminate_current_process};
 
 use crate::geometry::{
     caption_geometry, caption_geometry_with, hit_test, CaptionGeometry, Hit, Rect,
@@ -324,6 +324,51 @@ fn capture_for_save(hwnd: HWND) -> Option<oriel_core::settings::Placement> {
     }
 }
 
+#[cfg(not(feature = "release"))]
+pub(crate) fn shutdown_trace(diag: Option<SharedDiagnostics>) -> impl FnMut(&str) {
+    let mut tick = std::time::Instant::now();
+    move |step| {
+        let ms = format!("{:.3}", tick.elapsed().as_secs_f64() * 1000.);
+        let fields = [("step", step), ("ms", ms.as_str())];
+        if let Some(diag) = &diag {
+            diagnostics::record_buffered(diag, "shutdown_step", &fields);
+        } else {
+            hub::hub_event("shutdown_step", &fields);
+        }
+        tick = std::time::Instant::now();
+    }
+}
+
+fn exit_gpu_log(event: &str, fields: &[(&str, &str)]) {
+    #[cfg(not(feature = "release"))]
+    hub::hub_event(event, fields);
+    #[cfg(feature = "release")]
+    let _ = (event, fields);
+}
+
+fn shutdown_tool_graphics(
+    g: Gfx,
+    gpu: Option<GpuReceiver>,
+    #[cfg(not(feature = "release"))] step: &mut impl FnMut(&str),
+) {
+    if hub::process_exiting() {
+        // No new driver cleanup thread during process rundown. Use the same
+        // final-device release policy as the main window, on the owning STA.
+        drop(gpu);
+        #[cfg(not(feature = "release"))]
+        step("tool_gpu_receiver");
+        g.shutdown_window(
+            true,
+            #[cfg(not(feature = "release"))]
+            step,
+            #[cfg(feature = "release")]
+            |_| {},
+        );
+    } else {
+        g.shutdown_quick_look(gpu);
+    }
+}
+
 fn save_placement(hwnd: HWND) {
     let current = with_app(|a| a.tray_placement)
         .flatten()
@@ -498,6 +543,12 @@ fn post_close(hwnd: HWND) {
     // SAFETY: asynchronous normal shutdown, no borrowed app state is re-entered.
     unsafe {
         let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+fn post_close_forced(hwnd: HWND) {
+    // SAFETY: asynchronous forced shutdown (bypasses minimize-to-tray), no borrowed app state is re-entered.
+    unsafe {
+        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(CLOSE_FORCED), LPARAM(0));
     }
 }
 fn default_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -840,7 +891,6 @@ unsafe extern "system" fn dispatch_window_message(
             }
             return LRESULT(0);
         }
-        onboarding::WM_ONBOARDING => onboarding::first_run_idle(hwnd),
         crash_notice::WM_CRASH_NOTICE => {
             if wp.0 == 1 {
                 stall_watch::ack(lp.0 as u64);
@@ -1430,10 +1480,16 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_CLOSE => {
+            #[cfg(not(feature = "release"))]
+            let mut step = shutdown_trace(with_app(|a| a.diag.clone()));
             appearance::flush_accent(hwnd);
             with_app(App::suspend_shelf);
+            #[cfg(not(feature = "release"))]
+            step("shelf");
             preview::pdf_edit::cancel(hwnd);
             rename::cancel();
+            #[cfg(not(feature = "release"))]
+            step("cancel_edits");
             if let Some((no, allow_tray)) = with_app(|a| {
                 (
                     a.no,
@@ -1454,31 +1510,66 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| {
                 if !a.closing {
                     record(&a.diag, "close_requested", &[]);
+                    #[cfg(not(feature = "release"))]
+                    step("begin_close");
                     a.closing = true;
                     a.stop_preview_media();
                     a.win.media_worker.abandon();
                     a.win.services.preview.abandon();
+                    #[cfg(not(feature = "release"))]
+                    step("preview");
                     a.win.services.search.shutdown();
+                    #[cfg(not(feature = "release"))]
+                    step("search");
                 }
             });
+            #[cfg(not(feature = "release"))]
+            let quicklook_start = std::time::Instant::now();
             preview::quicklook::close_with_main(hwnd, false);
+            #[cfg(not(feature = "release"))]
+            with_app(|a| {
+                record(
+                    &a.diag,
+                    "shutdown_quicklook",
+                    &[(
+                        "ms",
+                        &format!("{:.3}", quicklook_start.elapsed().as_secs_f64() * 1000.),
+                    )],
+                )
+            });
             if !with_app(|a| a.win.services.thumb_bench.is_some() || a.discard).unwrap_or(false) {
                 save_placement(hwnd);
+                #[cfg(not(feature = "release"))]
+                step("placement_session");
+            }
+            if hub::process_exiting() {
+                with_app(|a| a.g.detach_window_target_for_exit(a.no, exit_gpu_log));
+                #[cfg(not(feature = "release"))]
+                step("detach_target");
             }
             // WM_DESTROY hands off session ownership after the save.
-            // SAFETY: no state borrow held across destruction/re-entrant messages.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
+            diagnostics::destroy_window(
+                hwnd,
+                #[cfg(not(feature = "release"))]
+                with_app(|a| a.diag.clone()),
+            );
+            #[cfg(not(feature = "release"))]
+            step("destroy_window");
             return LRESULT(0);
         }
         WM_DESTROY => {
+            #[cfg(not(feature = "release"))]
+            let mut step = shutdown_trace(with_app(|a| a.diag.clone()));
             uia::destroy(hwnd);
+            #[cfg(not(feature = "release"))]
+            step("uia_disconnect");
             frame_pump::forget(hwnd);
             dialogs::close(false);
             with_app(App::suspend_shelf);
             preview::pdf_edit::cancel(hwnd);
             preview::quicklook::close_with_main(hwnd, false);
+            #[cfg(not(feature = "release"))]
+            step("dialogs");
             with_app(|a| {
                 a.closing = true;
                 a.each_pane(|p, _| {
@@ -1491,12 +1582,20 @@ unsafe extern "system" fn dispatch_window_message(
                 a.win.media_worker.abandon();
                 a.win.services.preview.abandon();
                 a.win.services.search.shutdown();
+                #[cfg(not(feature = "release"))]
+                step("cancel_workers");
                 a.cloud.close();
                 a.git.close();
                 a.remote.close();
                 a.network.close();
+                #[cfg(not(feature = "release"))]
+                step("network");
                 a.sidebar.close(&a.window_slot);
+                #[cfg(not(feature = "release"))]
+                step("sidebar");
                 hub::closed(a.no);
+                #[cfg(not(feature = "release"))]
+                step("hub_closed");
                 if let Some(kind) = a.tool {
                     record(
                         &a.diag,
@@ -1509,6 +1608,8 @@ unsafe extern "system" fn dispatch_window_message(
             });
             // RevokeDragDrop + release of the drop target (before OleUninitialize).
             drag::revoke();
+            #[cfg(not(feature = "release"))]
+            step("drag_revoke");
             // SAFETY: our timer and thread message queue.
             unsafe {
                 let _ = KillTimer(hwnd, TIMER_EXIT);

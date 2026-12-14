@@ -32,45 +32,57 @@ pub struct Strings {
     lang: Lang,
     pseudo: bool,
 }
-impl Strings {
-    const fn new(lang: Lang, pseudo: bool) -> Self {
-        Self {
+// Share the field/key mapping between const normal views and lazy Dev pseudo
+// views; only the latter may call the runtime catalogue lookup.
+macro_rules! string_view {
+    ($lang:expr, $pseudo:expr, $lookup:path) => {{
+        let lang = $lang;
+        let pseudo = $pseudo;
+        Strings {
             lang,
             pseudo,
             cloud_status: [
-                catalogue::lookup(lang, Key::CloudStatus_Online, pseudo),
-                catalogue::lookup(lang, Key::Text_AlwaysAvailableOnThisDevice, pseudo),
-                catalogue::lookup(lang, Key::CloudStatus_Local, pseudo),
+                $lookup(lang, Key::CloudStatus_Online, pseudo),
+                $lookup(lang, Key::Text_AlwaysAvailableOnThisDevice, pseudo),
+                $lookup(lang, Key::CloudStatus_Local, pseudo),
             ],
-            retry: catalogue::lookup(lang, Key::Retry, pseudo),
+            retry: $lookup(lang, Key::Retry, pseudo),
             headers: [
-                catalogue::lookup(lang, Key::Name, pseudo),
-                catalogue::lookup(lang, Key::DateModified, pseudo),
-                catalogue::lookup(lang, Key::Type, pseudo),
-                catalogue::lookup(lang, Key::Size, pseudo),
-                catalogue::lookup(lang, Key::Text_Location, pseudo),
-                catalogue::lookup(lang, Key::ColumnCloudStatus, pseudo),
-                catalogue::lookup(lang, Key::Text_Tags, pseudo),
-                catalogue::lookup(lang, Key::Preview_Git, pseudo),
+                $lookup(lang, Key::Name, pseudo),
+                $lookup(lang, Key::DateModified, pseudo),
+                $lookup(lang, Key::Type, pseudo),
+                $lookup(lang, Key::Size, pseudo),
+                $lookup(lang, Key::Text_Location, pseudo),
+                $lookup(lang, Key::ColumnCloudStatus, pseudo),
+                $lookup(lang, Key::Text_Tags, pseudo),
+                $lookup(lang, Key::Preview_Git, pseudo),
             ],
-            folder: catalogue::lookup(lang, Key::Text_FileFolder, pseudo),
-            file: catalogue::lookup(lang, Key::FileType_File, pseudo),
-            loading: catalogue::lookup(lang, Key::Text_Loading, pseudo),
-            empty: catalogue::lookup(lang, Key::Text_ThisFolderIsEmpty, pseudo),
-            filter_empty: catalogue::lookup(lang, Key::Text_NoItemsMatchTheFilter, pseudo),
-            view_details: catalogue::lookup(lang, Key::Details, pseudo),
+            folder: $lookup(lang, Key::Text_FileFolder, pseudo),
+            file: $lookup(lang, Key::FileType_File, pseudo),
+            loading: $lookup(lang, Key::Text_Loading, pseudo),
+            empty: $lookup(lang, Key::Text_ThisFolderIsEmpty, pseudo),
+            filter_empty: $lookup(lang, Key::Text_NoItemsMatchTheFilter, pseudo),
+            view_details: $lookup(lang, Key::Details, pseudo),
             navigation: [
-                catalogue::lookup(lang, Key::Text_BackAltLeftArrow, pseudo),
-                catalogue::lookup(lang, Key::Text_ForwardAltRightArrow, pseudo),
-                catalogue::lookup(lang, Key::Text_UpAltUpArrow, pseudo),
-                catalogue::lookup(lang, Key::Text_RefreshF, pseudo),
+                $lookup(lang, Key::Text_BackAltLeftArrow, pseudo),
+                $lookup(lang, Key::Text_ForwardAltRightArrow, pseudo),
+                $lookup(lang, Key::Text_UpAltUpArrow, pseudo),
+                $lookup(lang, Key::Text_RefreshF, pseudo),
             ],
         }
+    }};
+}
+const fn normal_lookup(lang: Lang, key: Key, _pseudo: bool) -> &'static str {
+    catalogue::t(lang, key)
+}
+impl Strings {
+    const fn new(lang: Lang) -> Self {
+        string_view!(lang, false, normal_lookup)
     }
     pub const fn lang(&self) -> Lang {
         self.lang
     }
-    pub(crate) const fn t(&self, key: Key) -> &'static str {
+    pub(crate) fn t(&self, key: Key) -> &'static str {
         catalogue::lookup(self.lang, key, self.pseudo)
     }
     pub(crate) fn fmt(&self, key: Key, values: &[&dyn std::fmt::Display]) -> String {
@@ -80,33 +92,33 @@ impl Strings {
         self.fmt(if singular { one } else { other }, &[value])
     }
 }
-pub const EN: Strings = Strings::new(Lang::En, false);
-pub const ZH: Strings = Strings::new(Lang::ZhHans, false);
-pub const KO: Strings = Strings::new(Lang::Ko, false);
-const fn tables(pseudo: bool) -> [Strings; 10] {
+pub const EN: Strings = Strings::new(Lang::En);
+pub const ZH: Strings = Strings::new(Lang::ZhHans);
+pub const KO: Strings = Strings::new(Lang::Ko);
+const fn tables() -> [Strings; 10] {
     [
-        Strings::new(Lang::En, pseudo),
-        Strings::new(Lang::Ko, pseudo),
-        Strings::new(Lang::Ja, pseudo),
-        Strings::new(Lang::ZhHans, pseudo),
-        Strings::new(Lang::ZhHant, pseudo),
-        Strings::new(Lang::De, pseudo),
-        Strings::new(Lang::Es, pseudo),
-        Strings::new(Lang::Fr, pseudo),
-        Strings::new(Lang::PtBr, pseudo),
-        Strings::new(Lang::Pl, pseudo),
+        Strings::new(Lang::En),
+        Strings::new(Lang::Ko),
+        Strings::new(Lang::Ja),
+        Strings::new(Lang::ZhHans),
+        Strings::new(Lang::ZhHant),
+        Strings::new(Lang::De),
+        Strings::new(Lang::Es),
+        Strings::new(Lang::Fr),
+        Strings::new(Lang::PtBr),
+        Strings::new(Lang::Pl),
     ]
 }
-static STRINGS: [Strings; 10] = tables(false);
+static STRINGS: [Strings; 10] = tables();
 #[cfg(not(feature = "release"))]
-static PSEUDO: [Strings; 10] = tables(true);
+static PSEUDO: [std::sync::OnceLock<Strings>; 10] = [const { std::sync::OnceLock::new() }; 10];
 pub fn for_language(lang: Lang) -> &'static Strings {
     &STRINGS[lang.index()]
 }
 pub(crate) fn for_language_preview(lang: Lang, pseudo: bool) -> &'static Strings {
     #[cfg(not(feature = "release"))]
     if pseudo {
-        return &PSEUDO[lang.index()];
+        return PSEUDO[lang.index()].get_or_init(|| string_view!(lang, true, catalogue::lookup));
     }
     #[cfg(feature = "release")]
     let _ = pseudo;

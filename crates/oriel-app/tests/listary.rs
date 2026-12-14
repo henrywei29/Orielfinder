@@ -33,6 +33,13 @@ fn fixture() -> (PathBuf, String) {
     ] {
         fs::create_dir(base.join(name)).unwrap();
     }
+    let data = base.join("local").join(CURRENT.data_dir_name);
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("settings.json"),
+        br#"{"version":1,"MinimizeToTray":false}"#,
+    )
+    .unwrap();
     let scope = format!(
         "l{}-{}-{seq}",
         std::process::id(),

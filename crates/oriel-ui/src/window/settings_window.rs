@@ -63,6 +63,9 @@ thread_local! {
     static CAPTION_HEIGHT: Cell<f32> = const { Cell::new(46.) };
 }
 pub(super) enum Message {
+    PrepareOpenSource,
+    CheckAutostart,
+    Refresh,
     BackupRefresh,
     Open {
         section: Option<Page>,
@@ -160,7 +163,21 @@ struct Text {
     #[cfg(not(feature = "release"))]
     placeholder: TextLayout,
 }
+#[cfg(not(feature = "release"))]
+#[derive(Default)]
+struct PageTiming {
+    model: Duration,
+    layout: Duration,
+    edits: Duration,
+    hook_edit: Duration,
+    hook_license: Duration,
+    title: Duration,
+    queue: Duration,
+}
+
 pub(super) struct State {
+    #[cfg(not(feature = "release"))]
+    timing: PageTiming,
     hwnd: HWND,
     no: registry::WindowNo,
     g: Gfx,
@@ -185,6 +202,7 @@ pub(super) struct State {
     active: bool,
     pub(super) dirty: bool,
     closing: bool,
+    hidden_for_exit: bool,
     painted: bool,
     title: &'static str,
     width: f32,
@@ -196,6 +214,9 @@ pub(super) struct State {
     icons: appearance_assets::ProductIcons,
     pending_open: Vec<Instant>,
     pending_page: Option<(Page, Instant, bool)>,
+    refresh_pending: bool,
+    palette_pending: bool,
+    refresh_posted: bool,
     slot: Arc<AtomicIsize>,
     gpu: Option<GpuReceiver>,
     tooltip: Option<TextLayout>,
@@ -248,6 +269,7 @@ pub(super) fn run(
     shared: hub::Shared,
     diag: SharedDiagnostics,
     com_ready: bool,
+    kept_hwnd: &mut bool,
 ) -> Result<()> {
     THREAD.set(true);
     let settings = shared.store.snapshot();
@@ -326,6 +348,7 @@ pub(super) fn run(
             active: true,
             dirty: true,
             closing: false,
+            hidden_for_exit: false,
             painted: false,
             title,
             width: 0.,
@@ -337,6 +360,11 @@ pub(super) fn run(
             icons: Default::default(),
             pending_open: Vec::new(),
             pending_page: None,
+            #[cfg(not(feature = "release"))]
+            timing: PageTiming::default(),
+            refresh_pending: false,
+            palette_pending: false,
+            refresh_posted: false,
             slot: Arc::new(AtomicIsize::new(hwnd.0 as isize)),
             gpu: None,
             tooltip: None,
@@ -388,6 +416,7 @@ pub(super) fn run(
         }
         with(|s| s.paint());
         bring_to_front(hwnd);
+        hub::settings_message(Message::PrepareOpenSource);
         with(|s| {
             // SAFETY: read monitor only, renderer publishes payload-free GPU wakes.
             let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
@@ -408,9 +437,18 @@ pub(super) fn run(
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            if with(|s| s.hidden_for_exit).unwrap_or(false) {
+                break;
+            }
+            #[cfg(not(feature = "release"))]
+            let sync = with(|s| s.pending_page.map(|_| Instant::now())).flatten();
             native_edit::sync();
             opensource_page::sync();
             with(|s| {
+                #[cfg(not(feature = "release"))]
+                if let Some(start) = sync {
+                    s.timing.edits += start.elapsed();
+                }
                 if s.dirty {
                     s.paint();
                 }
@@ -418,22 +456,77 @@ pub(super) fn run(
         }
         Ok(())
     })();
-    // SAFETY: destroy the owned HWND before taking COM/native state out of TLS.
-    unsafe {
-        if IsWindow(hwnd).as_bool() {
-            let _ = DestroyWindow(hwnd);
+    let skip_destroy = with(|s| s.hidden_for_exit).unwrap_or(false) || hub::process_exiting();
+    if skip_destroy {
+        // Whole-process exit: keep the hidden HWND and its child EDITs for OS
+        // teardown instead of paying DestroyWindow's user32/IME cost.
+        // SAFETY: hide our own tool HWND in case startup exited before WM_CLOSE.
+        unsafe {
+            if IsWindow(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                *kept_hwnd = true;
+            }
+        }
+    } else {
+        // SAFETY: destroy the owned HWND before taking COM/native state out of TLS.
+        unsafe {
+            if IsWindow(hwnd).as_bool() {
+                let _ = DestroyWindow(hwnd);
+            }
         }
     }
+    #[cfg(not(feature = "release"))]
+    let mut step = shutdown_trace(Some(diag.clone()));
+    #[cfg(not(feature = "release"))]
+    step(if skip_destroy {
+        "tool_exit_loop_done"
+    } else {
+        "settings_loop_done"
+    });
     let state = STATE.with(|cell| cell.borrow_mut().take());
     if let Some(mut s) = state {
         s.slot.store(0, Ordering::Release);
-        s.icons.detach(hwnd);
-        drop(s.editors);
+        if skip_destroy {
+            // Do not send WM_SETICON or DeleteObject(HFONT) against live hidden
+            // HWNDs; OS process termination reclaims them.
+            std::mem::forget(s.icons);
+        } else {
+            s.icons.detach(hwnd);
+        }
+        #[cfg(not(feature = "release"))]
+        step("tool_icons");
+        if skip_destroy {
+            std::mem::forget(s.editors);
+            std::mem::forget(s.opensource.native.take());
+        } else {
+            drop(s.editors);
+            drop(s.opensource.native.take());
+        }
+        #[cfg(not(feature = "release"))]
+        step("settings_edit_drop");
+        drop(s.pages);
+        drop(s.text);
+        drop(s.opensource);
+        #[cfg(not(feature = "release"))]
+        step("settings_pages_drop");
         drop(s.engine);
-        s.g.shutdown_quick_look(s.gpu.take());
+        #[cfg(not(feature = "release"))]
+        step("settings_engine_drop");
+        shutdown_tool_graphics(
+            s.g,
+            s.gpu.take(),
+            #[cfg(not(feature = "release"))]
+            &mut step,
+        );
+        #[cfg(not(feature = "release"))]
+        step("settings_gfx_drop");
     }
+    #[cfg(not(feature = "release"))]
+    step("settings_state_drop");
     closed();
     hub::closed(no);
+    #[cfg(not(feature = "release"))]
+    step("settings_closed");
     result
 }
 fn closed() {
@@ -503,13 +596,25 @@ impl State {
             .as_mut()
             .expect("visited page")
     }
+    fn returning_to_general(&self) -> bool {
+        matches!(self.pending_page, Some((Page::General, _, false)))
+    }
     fn visit(&mut self, page: Page) {
+        let started = Instant::now();
+        #[cfg(not(feature = "release"))]
+        {
+            self.timing = PageTiming::default();
+        }
+        if self.navigation.page == page && self.pages[page as usize].is_some() {
+            self.pending_page = Some((page, started, false));
+            self.dirty = true;
+            return;
+        }
         uia::auxiliary::invalidate();
         if !self.shortcuts_visit(page) {
             return;
         }
         self.flush_slider();
-        let started = Instant::now();
         let first = self.navigation.visit(page);
         if first {
             let strings = language::strings();
@@ -544,8 +649,13 @@ impl State {
                 scroll: Scroll::default(),
             });
         }
-        if page == Page::General && !self.autostart_busy {
-            self.start_autostart(None);
+        if page == Page::General {
+            if first {
+                self.start_autostart(None);
+            } else if !self.autostart_busy {
+                // Retain the last state for this frame, then recheck external changes.
+                hub::settings_message(Message::CheckAutostart);
+            }
         }
         if page == Page::Appearance {
             if self.settings.get_bool("UseCustomAccent") == Some(true) {
@@ -565,22 +675,45 @@ impl State {
             self.visit_opensource();
         }
         self.opensource.native_sync = true;
-        self.decorate_pages();
+        if first && page == Page::Tools {
+            self.decorate_pages();
+        }
         self.focus = Focus::Nav;
         #[cfg(not(feature = "release"))]
         if page == Page::Gallery {
             self.focus = Focus::Control(0);
         }
         self.edit_sync = true;
-        self.text = None;
+        if self.text.is_some() {
+            match self.page_title() {
+                Ok(title) => {
+                    if let Some(text) = &mut self.text {
+                        text.page = title;
+                    }
+                }
+                Err(_) => self.text = None,
+            }
+        }
         self.hover = None;
         self.pressed = None;
         self.request_tooltip(None);
         self.pending_page = Some((page, started, first));
-        self.layout_scroll();
+        // General/Tools initialization and Appearance tag sync already lay out.
+        if !(first && matches!(page, Page::General | Page::Tools)) && page != Page::Appearance {
+            self.layout_scroll();
+        }
+        #[cfg(not(feature = "release"))]
+        {
+            self.timing.model = started.elapsed().saturating_sub(self.timing.layout);
+        }
         self.dirty = true;
     }
+    #[cfg_attr(not(feature = "release"), track_caller)]
     fn refresh(&mut self) -> Result<()> {
+        self.refresh_pending = false;
+        self.palette_pending = false;
+        #[cfg(not(feature = "release"))]
+        let started = Instant::now();
         uia::auxiliary::invalidate();
         self.flush_slider();
         self.settings = self.store.snapshot();
@@ -601,6 +734,8 @@ impl State {
             self.font_generation,
         )?;
         self.font_generation = assets.font_generation;
+        #[cfg(not(feature = "release"))]
+        let assets_ms = started.elapsed().as_secs_f64() * 1000.;
         self.icons.apply(self.hwnd, assets.product);
         let strings = language::strings();
         self.title = strings.t(TextKey::Settings_Title);
@@ -672,8 +807,30 @@ impl State {
         self.opensource.invalidate();
         self.text = None;
         self.request_tooltip(None);
+        #[cfg(not(feature = "release"))]
+        let model_ms = started.elapsed().as_secs_f64() * 1000. - assets_ms;
         self.resize();
         self.dirty = true;
+        #[cfg(not(feature = "release"))]
+        record(
+            &self.diag,
+            "settings_refresh",
+            &[
+                (
+                    "source_line",
+                    &std::panic::Location::caller().line().to_string(),
+                ),
+                ("assets_ms", &format!("{assets_ms:.3}")),
+                ("model_ms", &format!("{model_ms:.3}")),
+                (
+                    "layout_ms",
+                    &format!(
+                        "{:.3}",
+                        started.elapsed().as_secs_f64() * 1000. - assets_ms - model_ms
+                    ),
+                ),
+            ],
+        );
         Ok(())
     }
     fn resize(&mut self) {
@@ -701,6 +858,15 @@ impl State {
         200. + 6. * self.level
     }
     fn layout_scroll(&mut self) {
+        #[cfg(not(feature = "release"))]
+        let start = Instant::now();
+        self.layout_page();
+        #[cfg(not(feature = "release"))]
+        {
+            self.timing.layout += start.elapsed();
+        }
+    }
+    fn layout_page(&mut self) {
         if self.navigation.page == Page::OpenSource {
             self.opensource_layout();
             return;
@@ -844,6 +1010,17 @@ impl State {
                 (!text.is_empty()).then_some(text)
             })
     }
+    fn page_title(&self) -> Result<TextLayout> {
+        let title = language::strings().t(self.navigation.page.title());
+        self.engine.layout_sized(
+            &title.encode_utf16().collect::<Vec<_>>(),
+            (self.width - self.nav_width() - 40.).max(1.),
+            46. + self.level,
+            TextStyle::Strong,
+            false,
+            Some(22. + self.level),
+        )
+    }
     fn prepare_text(&mut self) -> Result<()> {
         if self.text.is_none() {
             let engine = &self.engine;
@@ -904,12 +1081,7 @@ impl State {
                     Some(14. + level),
                 )?,
                 rows,
-                page: layout(
-                    strings.t(self.navigation.page.title()),
-                    22. + level,
-                    (self.width - self.nav_width() - 40.).max(1.),
-                    TextStyle::Strong,
-                )?,
+                page: self.page_title()?,
                 #[cfg(not(feature = "release"))]
                 placeholder: layout(
                     strings.t(TextKey::Settings_LaterStep),
@@ -960,6 +1132,15 @@ impl State {
         if self.closing || !self.dirty {
             return;
         }
+        #[cfg(not(feature = "release"))]
+        let dispatch = self.pending_page.map(|(_, start, _)| {
+            let t = &self.timing;
+            start.elapsed().saturating_sub(
+                t.model + t.layout + t.edits + t.hook_edit + t.hook_license + t.title,
+            )
+        });
+        #[cfg(not(feature = "release"))]
+        let shape = self.pending_page.map(|_| Instant::now());
         if let Err(e) = self.prepare_text() {
             error(&self.diag, &format!("settings text: {e}"));
             return;
@@ -1009,6 +1190,11 @@ impl State {
         let card_rect =
             |i: usize| translated(page.layout.slots.get(i).map_or([0.; 4], |slot| slot.rect));
         let combo_anchor = |i| controls::control_box_rect(&page.controls[i], card_rect(i));
+        #[cfg(not(feature = "release"))]
+        let draw = shape.map(|start| {
+            self.timing.layout += start.elapsed();
+            Instant::now()
+        });
         let drawn = self.g.draw(
             |frame| {
                 frame.fill([0., 0., width, height], p.bg_mica);
@@ -1251,6 +1437,10 @@ impl State {
             invalidate(self.hwnd);
             return;
         }
+        #[cfg(not(feature = "release"))]
+        let present = draw.map(|start| start.elapsed().saturating_sub(self.g.submission_cpu));
+        #[cfg(not(feature = "release"))]
+        let open_events = Instant::now();
         let cold = !self.painted;
         #[cfg(feature = "release")]
         let _ = cold;
@@ -1281,6 +1471,50 @@ impl State {
                     ("page", page.id()),
                     ("first", if first { "1" } else { "0" }),
                     (
+                        "queue_ms",
+                        &format!("{:.3}", self.timing.queue.as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "model_ms",
+                        &format!("{:.3}", self.timing.model.as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "layout_ms",
+                        &format!("{:.3}", self.timing.layout.as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "edit_ms",
+                        &format!("{:.3}", self.timing.edits.as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "hook_edit_ms",
+                        &format!("{:.3}", self.timing.hook_edit.as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "hook_license_ms",
+                        &format!("{:.3}", self.timing.hook_license.as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "title_ms",
+                        &format!("{:.3}", self.timing.title.as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "dispatch_ms",
+                        &format!("{:.3}", dispatch.unwrap_or_default().as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "open_event_ms",
+                        &format!("{:.3}", open_events.elapsed().as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "draw_ms",
+                        &format!("{:.3}", self.g.submission_cpu.as_secs_f64() * 1000.),
+                    ),
+                    (
+                        "present_ms",
+                        &format!("{:.3}", present.unwrap_or_default().as_secs_f64() * 1000.),
+                    ),
+                    (
                         "ms",
                         &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
                     ),
@@ -1293,6 +1527,15 @@ impl State {
         self.painted = true;
         self.dirty = false;
         appearance::acknowledge(self.no, self.palette.generation);
+        // A queued palette must be presented before page rebuilding. Coalesce
+        // imported keys and palette decoration into one existing inbox turn.
+        if (self.refresh_pending || self.palette_pending)
+            && !self.refresh_posted
+            && appearance::current().is_none_or(|p| p.generation == self.palette.generation)
+        {
+            self.refresh_posted = true;
+            hub::settings_message(Message::Refresh);
+        }
     }
     fn scrollbar(&self) -> [f32; 4] {
         let scroll = &self.page().scroll;
@@ -1304,6 +1547,20 @@ impl State {
     }
     fn changed(&mut self, i: usize, start: Instant) {
         self.changed_page(self.navigation.page, i, start);
+    }
+    fn commit_edit(&mut self, page: Page, index: usize, text: String) {
+        let start = Instant::now();
+        if let Some(c) = self.pages[page as usize]
+            .as_mut()
+            .and_then(|p| p.controls.get_mut(index))
+        {
+            if let Kind::TextBox(t) = &mut c.kind {
+                t.text = text;
+                if t.commit() {
+                    self.changed_page(page, index, start);
+                }
+            }
+        }
     }
     fn changed_page(&mut self, page: Page, i: usize, start: Instant) {
         uia::auxiliary::invalidate();
@@ -1789,12 +2046,52 @@ fn now_ms() -> u64 {
 }
 
 fn drain(hwnd: HWND) {
-    uia::auxiliary::invalidate();
-    let Some(no) = with(|s| s.no) else {
+    let Some((no, previous_title)) = with(|s| (s.no, s.title)) else {
         return;
     };
-    for message in hub::take_settings_messages(no) {
+    let messages = hub::take_settings_messages(no);
+    let activating = messages.iter().any(|m| matches!(m, Message::Open { .. }));
+    for message in messages {
+        if !matches!(&message, Message::Open { .. }) {
+            uia::auxiliary::invalidate();
+        }
         match message {
+            Message::Refresh => {
+                with(|s| {
+                    s.refresh_posted = false;
+                    if activating
+                        || appearance::current()
+                            .is_some_and(|p| p.generation != s.palette.generation)
+                    {
+                        s.dirty = true;
+                        return;
+                    }
+                    if s.refresh_pending {
+                        if let Err(e) = s.refresh() {
+                            error(&s.diag, &e.to_string());
+                        }
+                    } else if std::mem::take(&mut s.palette_pending) {
+                        s.decorate_appearance();
+                        s.dirty = true;
+                    }
+                });
+            }
+            Message::CheckAutostart => {
+                with(|s| {
+                    if s.navigation.page == Page::General && !s.closing {
+                        s.start_autostart(None);
+                    }
+                });
+            }
+            Message::PrepareOpenSource => {
+                with(|s| {
+                    s.visit_opensource();
+                    s.opensource_layout();
+                    if let Err(e) = s.opensource_prepare() {
+                        error(&s.diag, &format!("licence prepare: {e}"));
+                    }
+                });
+            }
             Message::BackupRefresh => {
                 with(|s| s.decorate_pages());
             }
@@ -1827,13 +2124,16 @@ fn drain(hwnd: HWND) {
                 });
             }
             Message::Open { section, started } => {
+                #[cfg(not(feature = "release"))]
+                let queue = started.elapsed();
                 let painted = with(|s| {
-                    if let Err(e) = s.refresh() {
-                        error(&s.diag, &e.to_string());
-                    }
                     let page = section.unwrap_or(s.navigation.page);
                     if section.is_some() || s.pages[page as usize].is_none() {
                         s.visit(page);
+                    }
+                    #[cfg(not(feature = "release"))]
+                    {
+                        s.timing.queue = queue;
                     }
                     s.pending_open.push(started);
                     s.dirty = true;
@@ -1911,20 +2211,7 @@ fn drain(hwnd: HWND) {
                 post_close(hwnd);
             }
             Message::EditCommit { page, index, text } => {
-                with(|s| {
-                    let start = Instant::now();
-                    if let Some(c) = s.pages[page as usize]
-                        .as_mut()
-                        .and_then(|p| p.controls.get_mut(index))
-                    {
-                        if let Kind::TextBox(t) = &mut c.kind {
-                            t.text = text;
-                            if t.commit() {
-                                s.changed_page(page, index, start);
-                            }
-                        }
-                    }
-                });
+                with(|s| s.commit_edit(page, index, text));
             }
             Message::EditCancel(page, index) => {
                 with(|s| {
@@ -1966,15 +2253,37 @@ fn drain(hwnd: HWND) {
                 if !native_edit::tag_hook(&op) {
                     with(|s| s.hook(&op));
                 }
+                // Hooks also synchronize inside dispatch, before the loop's
+                // measured EDIT pass. Attribute those native calls separately.
+                let start = Instant::now();
                 native_edit::sync();
+                let edit = start.elapsed();
+                let start = Instant::now();
                 opensource_page::sync();
+                with(|s| {
+                    if s.pending_page.is_some() {
+                        s.timing.hook_edit += edit;
+                        s.timing.hook_license += start.elapsed();
+                    }
+                });
             }
         }
     }
-    sync_title(hwnd);
+    #[cfg(not(feature = "release"))]
+    let start = Instant::now();
+    sync_title(hwnd, Some(previous_title));
+    #[cfg(not(feature = "release"))]
+    with(|s| {
+        if s.pending_page.is_some() {
+            s.timing.title += start.elapsed();
+        }
+    });
 }
-fn sync_title(hwnd: HWND) {
-    if let Some(title) = with(|s| s.title) {
+fn sync_title(hwnd: HWND, previous: Option<&str>) {
+    if let Some((title, returning)) = with(|s| (s.title, s.returning_to_general())) {
+        if returning && previous == Some(title) {
+            return;
+        }
         // SAFETY: own window, borrowed title is static, no state borrow across reentry.
         unsafe {
             let _ = SetWindowTextW(hwnd, &HSTRING::from(title));
@@ -2023,14 +2332,22 @@ fn receive_settings(hwnd: HWND) {
                 s.binding.loading = false;
             }
             s.dirty = true;
-        } else if let Err(e) = s.refresh() {
-            error(&s.diag, &e.to_string());
+        } else if keys
+            .iter()
+            .any(|k| matches!(k.as_str(), "Language" | "FontFamily"))
+        {
+            if let Err(e) = s.refresh() {
+                error(&s.diag, &e.to_string());
+            }
+        } else {
+            s.refresh_pending = true;
+            s.dirty = true;
         }
     });
     for change in changes {
         settings::acknowledge(no, change.generation, start.elapsed().as_secs_f64() * 1000.);
     }
-    sync_title(hwnd);
+    sync_title(hwnd, None);
 }
 pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = uia::message_for(hwnd, msg, wp, lp, uia::Owner::Settings) {
@@ -2065,7 +2382,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         }
                         s.shortcuts_timer();
                     }
-                    s.decorate_appearance();
+                    s.palette_pending = true;
                     s.dirty = true;
                 });
                 appearance::refresh_edits(hwnd);
@@ -2073,11 +2390,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         appearance_assets::WM_APPEARANCE_ASSET_READY => {
             with(|s| {
-                if let Err(e) = s.refresh() {
-                    error(&s.diag, &e.to_string());
-                }
+                s.refresh_pending = true;
+                s.dirty = true;
             });
-            sync_title(hwnd);
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
             appearance::debounce(hwnd)
@@ -2225,22 +2540,58 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL
         | WM_CANCELMODE | WM_CAPTURECHANGED | WM_SETCURSOR => return pointer(hwnd, msg, wp, lp),
         WM_CLOSE => {
+            let exiting = hub::process_exiting();
+            if exiting {
+                with(|s| s.force_close = true);
+            }
             if !with(State::shortcuts_close).unwrap_or(true) {
                 return LRESULT(0);
+            }
+            #[cfg(not(feature = "release"))]
+            let mut step = shutdown_trace(with(|s| s.diag.clone()));
+            if exiting {
+                native_edit::commit_all();
             }
             with(State::flush_slider);
             appearance::flush_accent(hwnd);
             with(|s| {
                 s.closing = true;
+                s.hidden_for_exit = exiting;
                 s.slot.store(0, Ordering::Release);
                 #[cfg(not(feature = "release"))]
                 record(&s.diag, "settings_window_closed", &[]);
             });
             closed();
-            // SAFETY: own HWND, all state borrows released; no waits or joins.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
+            if exiting {
+                #[cfg(not(feature = "release"))]
+                step("tool_exit_commit");
+                with(|s| s.g.detach_window_target_for_exit(s.no, exit_gpu_log));
+                #[cfg(not(feature = "release"))]
+                step("detach_target");
+                // SAFETY: hide our own tool window; skip DestroyWindow on whole-process exit.
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+                #[cfg(not(feature = "release"))]
+                step("tool_exit_hide");
+                uia::destroy(hwnd);
+                uia::forget_hwnd(hwnd);
+                if let Some(no) = with(|s| s.no) {
+                    hub::closed(no);
+                }
+                // SAFETY: quit only this tool thread's message loop.
+                unsafe {
+                    PostQuitMessage(0);
+                }
+                return LRESULT(0);
             }
+            #[cfg(not(feature = "release"))]
+            step("settings_shortcuts_close");
+            diagnostics::destroy_window(
+                hwnd,
+                #[cfg(not(feature = "release"))]
+                with(|s| s.diag.clone()),
+            );
         }
         WM_DESTROY => {
             uia::destroy(hwnd);

@@ -38,10 +38,17 @@ impl Fixture {
         Self { base, child: None }
     }
     fn launch(&mut self, args: &[&str]) {
+        let profile = self.base.join("profile");
+        let data = profile.join(oriel_core::identity::CURRENT.data_dir_name);
+        fs::create_dir_all(&data).unwrap();
+        let settings = data.join("settings.json");
+        if !settings.exists() {
+            fs::write(&settings, br#"{"version":1,"MinimizeToTray":false}"#).unwrap();
+        }
         self.child = Some(
             Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
                 .env("ORIEL_NO_ONBOARDING", "1")
-                .env("LOCALAPPDATA", self.base.join("profile"))
+                .env("LOCALAPPDATA", &profile)
                 .args(["--new-instance", "--out"])
                 .arg(self.base.join("events.jsonl"))
                 .args(args)

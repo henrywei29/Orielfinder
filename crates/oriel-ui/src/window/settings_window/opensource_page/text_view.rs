@@ -8,6 +8,11 @@ pub(in super::super) struct Editor {
     host: edit::EditHost,
     revision: u64,
 }
+impl Editor {
+    pub(in super::super) fn hwnd(&self) -> HWND {
+        self.host.hwnd
+    }
+}
 fn style() -> WINDOW_STYLE {
     WINDOW_STYLE(
         ES_READONLY as u32 | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32 | ES_AUTOHSCROLL as u32,
@@ -49,7 +54,9 @@ pub(in super::super) fn sync() {
         (rect[2] * scale).round() as i32,
         (rect[3] * scale).round() as i32,
     );
-    if visible && editor.is_none() {
+    // Create the hidden multiline child once the worker supplies its text.
+    // CreateWindowExW uses WS_CHILD without WS_VISIBLE. Only a visit shows it.
+    if (visible || revision != 0) && editor.is_none() {
         match edit::EditHost::create_styled(
             parent,
             rect,
@@ -83,7 +90,7 @@ pub(in super::super) fn sync() {
         if let Err(e) = editor.host.set_accessible_name(&name) {
             with(|s| error(&s.diag, &format!("licence EDIT annotation: {e}")));
         }
-        if visible {
+        if visible || editor.revision != revision {
             let family = edit_faces::resolve(parent, "Cascadia Mono", "en");
             let _ = editor
                 .host
@@ -91,16 +98,19 @@ pub(in super::super) fn sync() {
         }
         // SAFETY: owned child, synchronous copies; no RefCell borrow is held.
         unsafe {
-            if visible && editor.revision != revision {
+            if editor.revision != revision {
                 let value = if text.is_empty() { &[0][..] } else { &text };
                 let _ = SetWindowTextW(editor.host.hwnd, PCWSTR(value.as_ptr()));
                 SendMessageW(editor.host.hwnd, EM_SETSEL, WPARAM(0), LPARAM(0));
                 editor.revision = revision;
             }
-            let _ = ShowWindow(
-                editor.host.hwnd,
-                if visible { SW_SHOWNOACTIVATE } else { SW_HIDE },
-            );
+            // General's native batch may already have hidden this child.
+            if visible || GetWindowLongW(editor.host.hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
+                let _ = ShowWindow(
+                    editor.host.hwnd,
+                    if visible { SW_SHOWNOACTIVATE } else { SW_HIDE },
+                );
+            }
             if visible && focus {
                 let _ = SetFocus(editor.host.hwnd);
             }

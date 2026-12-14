@@ -131,9 +131,23 @@ pub fn run(
             &[("open", &others.to_string())],
         );
     }
+    #[cfg(not(feature = "release"))]
+    let wait = std::time::Instant::now();
     hub::wait_empty();
+    #[cfg(not(feature = "release"))]
+    shutdown_step(&diag, "shutdown_wait_windows_and_saves", wait);
+    #[cfg(not(feature = "release"))]
+    let stage = std::time::Instant::now();
     oriel_shell::pdf::PdfHost::shutdown_global();
+    #[cfg(not(feature = "release"))]
+    shutdown_step(&diag, "shutdown_pdf", stage);
+    #[cfg(not(feature = "release"))]
+    let stage = std::time::Instant::now();
     oriel_shell::office::OfficeHost::shutdown_global();
+    #[cfg(not(feature = "release"))]
+    shutdown_step(&diag, "shutdown_office", stage);
+    #[cfg(not(feature = "release"))]
+    let stage = std::time::Instant::now();
     if let Some(elapsed) = tray::remove() {
         record(
             &diag,
@@ -141,10 +155,25 @@ pub fn run(
             &[("us", &elapsed.as_micros().to_string())],
         );
     }
+    #[cfg(not(feature = "release"))]
+    shutdown_step(&diag, "shutdown_tray", stage);
     record(&diag, "shutdown_done", &[]);
     if let Ok(mut d) = diag.try_borrow_mut() {
+        #[cfg(not(feature = "release"))]
+        let stage = std::time::Instant::now();
         d.log.info("shutdown")?;
         d.finish()?;
+        #[cfg(not(feature = "release"))]
+        {
+            d.event(
+                "shutdown_diagnostics",
+                &[(
+                    "ms",
+                    &format!("{:.3}", stage.elapsed().as_secs_f64() * 1000.),
+                )],
+            );
+            d.finish()?;
+        }
     }
     result
 }
@@ -167,9 +196,72 @@ pub fn set_app_user_model_id(diag: &mut Diagnostics) {
     }
 }
 
+/// Ends the current process immediately with exit code 0, bypassing DLL unload
+/// and driver/COM rundown. Call only on a clean exit after every durable file,
+/// log, tray icon, and single-instance handle has been flushed and closed.
+pub fn terminate_current_process() -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    // SAFETY: GetCurrentProcess returns the current process pseudo-handle.
+    // The caller has already flushed and closed all persistent state and IPC handles.
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0)
+}
+
+#[cfg(not(feature = "release"))]
+fn shutdown_step(diag: &SharedDiagnostics, event: &str, started: std::time::Instant) {
+    record(
+        diag,
+        event,
+        &[(
+            "ms",
+            &format!("{:.3}", started.elapsed().as_secs_f64() * 1000.),
+        )],
+    );
+}
+
 fn ole_uninitialize(diag: &SharedDiagnostics, initialized: bool) {
-    // SAFETY: run_window destroyed HWND and explicitly dropped graphics/state
-    // on this same UI thread. No worker owns an STA object or is joined here.
+    #[cfg(not(feature = "release"))]
+    let stage = std::time::Instant::now();
+    // File-copy workers call OleSetClipboard and immediately flush their own
+    // IDataObject. This STA has no retained IDataObject for OleIsCurrentClipboard.
+    // Check the owner HWND instead, including OLE's hidden clipboard window.
+    let exiting = initialized && hub::process_exiting();
+    let mut skip = exiting;
+    if exiting {
+        use windows::Win32::System::{
+            DataExchange::GetClipboardOwner, Threading::GetCurrentThreadId,
+        };
+        // SAFETY: query only the owner thread. Never fetch another STA's data.
+        // RevokeDragDrop has already run and we are still in our OLE apartment.
+        unsafe {
+            if GetClipboardOwner()
+                .is_ok_and(|owner| GetWindowThreadProcessId(owner, None) == GetCurrentThreadId())
+            {
+                if let Err(e) = OleFlushClipboard() {
+                    error(diag, &format!("exit clipboard flush: {e}"));
+                    skip = false;
+                }
+                #[cfg(not(feature = "release"))]
+                shutdown_step(diag, "shutdown_clipboard_flush", stage);
+            }
+        }
+    }
+    #[cfg(not(feature = "release"))]
+    if skip {
+        diagnostics::record_buffered(
+            diag,
+            "shutdown_step",
+            &[
+                ("step", "ole_process_exit"),
+                (
+                    "ms",
+                    &format!("{:.3}", stage.elapsed().as_secs_f64() * 1000.),
+                ),
+            ],
+        );
+    }
     // A Shell menu / action STA still running (a stuck extension may wait on this
     // STA) would make OleUninitialize block: skip it, process exit cleans up.
     let shell_threads = oriel_shell::context_menu::active_threads();
@@ -180,11 +272,15 @@ fn ole_uninitialize(diag: &SharedDiagnostics, initialized: bool) {
             &[("shell_threads", &shell_threads.to_string())],
         );
     }
-    if initialized && shell_threads == 0 {
+    if initialized && !skip && shell_threads == 0 {
+        // SAFETY: balance this UI thread's successful OleInitialize after
+        // normal window closure or if the clipboard could not be flushed.
         unsafe {
             OleUninitialize();
         }
     }
+    #[cfg(not(feature = "release"))]
+    shutdown_step(diag, "shutdown_ole", stage);
 }
 
 /// A secondary window's thread (`ui-window-N`): own OLE apartment, `Gfx`,
@@ -256,10 +352,18 @@ pub(super) fn run_tool(no: registry::WindowNo, spec: tool::ToolSpec, shared: hub
     }
     let settings = shared.store.snapshot();
     let kind = spec.kind;
+    let mut kept_hwnd = false;
     let result = if kind == registry::ToolKind::Settings {
-        super::settings_window::run(no, spec, shared.clone(), diag.clone(), ole.is_ok())
+        super::settings_window::run(
+            no,
+            spec,
+            shared.clone(),
+            diag.clone(),
+            ole.is_ok(),
+            &mut kept_hwnd,
+        )
     } else if kind == registry::ToolKind::Onboarding {
-        super::onboarding::run(no, spec, shared.clone(), diag.clone())
+        super::onboarding::run(no, spec, shared.clone(), diag.clone(), &mut kept_hwnd)
     } else {
         start_load(None).map_err(Error::from).and_then(|load| {
             let spec = Spec {
@@ -281,11 +385,26 @@ pub(super) fn run_tool(no: registry::WindowNo, spec: tool::ToolSpec, shared: hub
     if let Err(e) = result {
         error(&diag, &format!("tool window: {e}"));
     }
+    #[cfg(not(feature = "release"))]
+    record(
+        &diag,
+        "shutdown_tool_thread",
+        &[("kind", kind.diagnostic_name())],
+    );
     ole_uninitialize(&diag, ole.is_ok());
     if let Ok(mut d) = diag.try_borrow_mut() {
         let _ = d.finish();
     }
     hub::unregister(no);
+    if kept_hwnd {
+        // Whole-process exit intentionally skipped DestroyWindow on this tool
+        // HWND; park after unregistering so exiting the OS thread does not
+        // cause win32k to destroy the hidden HWND and invoke wndproc after
+        // Rust TLS has already been torn down.
+        loop {
+            std::thread::park();
+        }
+    }
 }
 
 /// The first pane's loader; `None` = no folder listing (Home / bin).
@@ -798,6 +917,31 @@ fn run_window(
                 }
             });
         }
+        if spec.primary {
+            onboarding::schedule_first_run(hwnd, first_frame_at);
+        }
+        #[cfg(not(feature = "release"))]
+        let post_show = std::time::Instant::now();
+        uia::auxiliary::first_frame(hwnd);
+        #[cfg(not(feature = "release"))]
+        let uia_ms = post_show.elapsed().as_secs_f64() * 1000.;
+        with_app(|a| a.anim_refresh_switch("first_frame"));
+        #[cfg(not(feature = "release"))]
+        record(
+            &diag,
+            "post_first_frame",
+            &[
+                ("uia_ms", &format!("{uia_ms:.3}")),
+                (
+                    "animations_ms",
+                    &format!("{:.3}", post_show.elapsed().as_secs_f64() * 1000. - uia_ms),
+                ),
+            ],
+        );
+        if spec.tool.is_some() {
+            let _ = platform::post(hwnd, appearance_assets::WM_APPEARANCE_ASSET_READY);
+        }
+
         if spec.tool.is_none() {
             stall_watch::monitor(spec.no, hwnd, shared);
         }
@@ -807,7 +951,6 @@ fn run_window(
                 tray::finish_startup(hwnd, false);
             }
             jump_list::start(cli, shared, first_frame_at);
-            onboarding::schedule_first_run(spec.no);
             if let Err(e) = crash::start_worker() {
                 error(&diag, &format!("crash dump worker: {e}"));
             }
@@ -933,7 +1076,11 @@ fn run_window(
     if cloaked {
         cloak(hwnd, false);
     }
+    #[cfg(not(feature = "release"))]
+    let mut step = shutdown_trace(Some(diag.clone()));
     hub::closed(spec.no);
+    #[cfg(not(feature = "release"))]
+    step("loop_cleanup");
     // SAFETY: clean up even on a startup error; destruction precedes resource drop.
     unsafe {
         if IsWindow(hwnd).as_bool() {
@@ -956,8 +1103,14 @@ fn run_window(
         drop(app.gpu_rx.take());
         drop(app.retention_rx.take());
         app.shutdown_panes();
-        app.g.shutdown();
+        #[cfg(not(feature = "release"))]
+        step("services");
+        #[cfg(feature = "release")]
+        let mut step = |_: &str| {};
+        app.g.shutdown_window(hub::process_exiting(), &mut step);
     }
+    #[cfg(not(feature = "release"))]
+    step("app_drop");
     result
 }
 
@@ -1009,6 +1162,104 @@ fn start_retention(app: &mut App, shared: &hub::Shared) {
             record(&app.diag, "crash_check_error", &[("error", &e.to_string())]);
             error(&app.diag, &format!("retention worker: {e}"));
         }
+    }
+}
+
+impl App {
+    /// Deferred through the existing asset wake, after keyboard readiness.
+    pub(super) fn post_edit_startup(&mut self) {
+        #[cfg(not(feature = "release"))]
+        let started = std::time::Instant::now();
+        self.start_appearance_assets();
+        #[cfg(not(feature = "release"))]
+        let assets_ms = started.elapsed().as_secs_f64() * 1000.;
+        if self.tool.is_none() {
+            preview::pdf::prewarm();
+        }
+        #[cfg(not(feature = "release"))]
+        record(
+            &self.diag,
+            "post_first_frame_assets",
+            &[
+                ("assets_ms", &format!("{assets_ms:.3}")),
+                (
+                    "pdf_ms",
+                    &format!("{:.3}", started.elapsed().as_secs_f64() * 1000. - assets_ms),
+                ),
+            ],
+        );
+    }
+
+    /// Issue the first remote/virtual listing as soon as software presentation
+    /// succeeds. ZIP decoding must use the configured code page from that request.
+    pub(super) fn post_frame_navigation(&mut self) {
+        #[cfg(not(feature = "release"))]
+        let started = std::time::Instant::now();
+        static ZIP_INIT: std::sync::Once = std::sync::Once::new();
+        ZIP_INIT.call_once(|| {
+            oriel_fs::archive::set_code_page(self.settings.zip_legacy_code_page());
+            #[cfg(not(feature = "release"))]
+            oriel_fs::archive::observe_lists(|m| {
+                if let Some(t) = m.index_time {
+                    hub::hub_event(
+                        "archive_index",
+                        &[
+                            ("entries", &m.indexed.to_string()),
+                            ("ms", &(t.as_secs_f64() * 1000.).to_string()),
+                            ("bytes", &m.bytes.to_string()),
+                            ("codepage", &m.codepage.to_string()),
+                        ],
+                    );
+                }
+                hub::hub_event(
+                    "archive_list",
+                    &[
+                        ("ms", &(m.list_time.as_secs_f64() * 1000.).to_string()),
+                        ("entries", &m.entries.to_string()),
+                        ("from_cache", &m.from_cache.to_string()),
+                    ],
+                );
+            });
+        });
+
+        #[cfg(not(feature = "release"))]
+        let zip_ms = started.elapsed().as_secs_f64() * 1000.;
+        if self.tool.is_none() {
+            let pane = self.win.active();
+            if pane.load.generation == 0
+                && pane.location == crate::pane::special::Location::Folder
+                && (pane
+                    .load
+                    .path
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .starts_with(br"\\")
+                    || oriel_core::location::VirtualLocation::from_path(&pane.load.path).is_some())
+            {
+                self.with_pane(|p, ctx| {
+                    let path = p.s.load.path.clone();
+                    p.s.navigation.request(
+                        path.clone(),
+                        crate::pane::navigation::NavigationKind::Refresh,
+                        None,
+                    );
+                    p.s.address.pending_path = Some(path.clone());
+                    p.load_requested(ctx, path, false)
+                });
+            }
+        }
+        #[cfg(not(feature = "release"))]
+        diagnostics::record_buffered(
+            &self.diag,
+            "post_first_frame_navigation",
+            &[
+                ("zip_ms", &format!("{zip_ms:.3}")),
+                (
+                    "navigation_ms",
+                    &format!("{:.3}", started.elapsed().as_secs_f64() * 1000. - zip_ms),
+                ),
+            ],
+        );
     }
 }
 

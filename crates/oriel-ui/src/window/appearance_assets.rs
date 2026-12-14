@@ -425,13 +425,28 @@ impl Drop for ProductIcons {
 }
 #[derive(Default)]
 pub(super) struct WindowAssets {
+    started: bool,
     font: u64,
     icon: u64,
     product: u64,
     pub icons: ProductIcons,
 }
 pub(super) fn receive(hwnd: HWND) {
-    if with_app(|a| a.apply_appearance_assets()).is_none() {
+    if with_app(|a| {
+        if !a.first_frame
+            || a.closing
+            || (a.tool.is_none() && a.edit.is_none() && !a.assets.started)
+        {
+            return;
+        }
+        if a.assets.started {
+            a.apply_appearance_assets();
+        } else {
+            a.post_edit_startup();
+        }
+    })
+    .is_none()
+    {
         let _ = platform::post(hwnd, WM_APPEARANCE_ASSET_READY);
     }
 }
@@ -452,6 +467,7 @@ pub(super) fn prepare_tool(
 }
 impl App {
     pub(super) fn start_appearance_assets(&mut self) {
+        self.assets.started = true;
         METRICS.set(Metrics::from_settings(&self.settings));
         request(&self.settings, self.language.strings.lang().code(), true);
         self.apply_appearance_assets();

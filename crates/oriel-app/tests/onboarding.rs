@@ -22,6 +22,14 @@ fn set(f: &Fixture, key: &str, value: Value) {
 fn disk(f: &Fixture) -> Value {
     json::from_slice(&fs::read(f.paths.settings()).unwrap()).unwrap()
 }
+fn completion_saved(f: &Fixture) -> bool {
+    // During the existing bounded poll, the writer can briefly own the file.
+    match fs::read(f.paths.settings()) {
+        Ok(bytes) => json::from_slice::<Value>(&bytes).unwrap()["OnboardingCompleted"] == true,
+        Err(e) if e.raw_os_error() == Some(32) => false, // ERROR_SHARING_VIOLATION
+        Err(e) => panic!("reading onboarding settings: {e}"),
+    }
+}
 fn state(run: &mut Run) -> Value {
     object(&run.event("onboarding:state", "onboarding_state"), "data")
 }
@@ -80,10 +88,38 @@ fn first_run_follows_first_frame_owns_thread_and_persists_then_restart_stays_clo
     let open = &events[open_index];
     assert!(open_index > frame_index);
     assert!(number(open, "t_ms") > number(&events[frame_index], "t_ms"));
+    let request_index = events
+        .iter()
+        .position(|e| e["event"] == "onboarding_request")
+        .unwrap();
+    let shown_index = events
+        .iter()
+        .position(|e| e["event"] == "window_shown")
+        .unwrap();
+    assert!(request_index > shown_index);
+    let trace = run.wait(|e| count(e, "gpu_device_start") > 0);
+    let gpu = trace
+        .iter()
+        .find(|e| e["event"] == "gpu_device_start")
+        .unwrap();
+    let renderer = trace
+        .iter()
+        .find(|e| e["event"] == "onboarding_init" && e["step"] == "text_engine_ready")
+        .unwrap();
+    assert!(
+        number(gpu, "t_ms") >= number(renderer, "t_ms") || gpu["onboarding_timeout"] == "true",
+        "GPU started while the first-run renderer was initializing"
+    );
+    if let Some(edit_index) = events.iter().position(|e| e["event"] == "edit_ready") {
+        assert!(
+            request_index < edit_index,
+            "first-run request waited for edit startup"
+        );
+    }
     assert_eq!(open["reason"], "first_run");
     assert_eq!(open["thread_id_differs_from_main"], "true");
     assert_eq!(number(open, "prepared_pages"), 1.);
-    run.wait(|_| disk(&f)["OnboardingCompleted"] == true);
+    run.wait(|_| completion_saved(&f));
     let s = state(&mut run);
     assert_eq!(s["thread_id_differs_from_main"], true);
     assert_eq!(s["owner"], 0);
@@ -140,7 +176,7 @@ fn enter_on_last_finishes_and_escape_closes_and_sets_flags() {
     let hwnd = HWND(state(&mut run)["hwnd"].as_i64().unwrap() as isize as _);
     let done = run.event("onboarding:key:Esc", "onboarding_finish");
     assert_eq!(done["via"], "esc");
-    run.wait(|_| disk(&f)["OnboardingCompleted"] == true);
+    run.wait(|_| completion_saved(&f));
     // SAFETY: read-only liveness query of this child's recorded tool HWND.
     run.wait(|_| !unsafe { IsWindow(hwnd) }.as_bool());
     assert_eq!(state(&mut run)["open"], false);

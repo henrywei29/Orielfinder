@@ -85,8 +85,17 @@ fn scope(label: &str) -> String {
     assert!(oriel_core::identity::valid_scope(&scope));
     scope
 }
+fn ensure_no_tray(base: &std::path::Path) {
+    let data = base.join(CURRENT.data_dir_name);
+    let settings = data.join("settings.json");
+    if !settings.exists() {
+        fs::create_dir_all(&data).unwrap();
+        fs::write(settings, br#"{"version":1,"MinimizeToTray":false}"#).unwrap();
+    }
+}
 fn launch_in(scope: &str, base: &std::path::Path, extra: &[&str]) -> BoundedChild {
     fs::create_dir_all(base.join("index-root")).unwrap();
+    ensure_no_tray(base);
     BoundedChild(
         Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
             .env("ORIEL_NO_ONBOARDING", "1")
@@ -171,6 +180,7 @@ fn network_close_releases_state_and_forwarding_before_process_rundown() {
         .join(&scope);
     fs::create_dir_all(base.join("index-root")).unwrap();
     fs::create_dir(base.join("folder")).unwrap();
+    ensure_no_tray(&base);
     let launch = |output: &str, extra: &[&str]| {
         BoundedChild(
             Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
@@ -459,4 +469,76 @@ fn new_window_closing_primary_first_exits_zero() {
 #[test]
 fn new_window_closing_secondary_first_exits_zero() {
     new_window_then_close(false);
+}
+
+#[test]
+fn clean_exit_releases_mutex_and_allows_immediate_new_primary() {
+    let scope = scope("reacquire");
+    let base = temp("reacquire");
+    fs::create_dir_all(base.join("index-root")).unwrap();
+    let launch = |out: &str, extra: &[&str]| {
+        BoundedChild(
+            Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+                .env("ORIEL_NO_ONBOARDING", "1")
+                .env("LOCALAPPDATA", &base)
+                .env("USERPROFILE", &base)
+                .env("ORIEL_INDEX_ROOTS", base.join("index-root"))
+                .env("ORIEL_INSTANCE_SCOPE", &scope)
+                .arg("--out")
+                .arg(base.join(out))
+                .args(extra)
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let mut first = launch("first.jsonl", &["--exit-after-first-frame"]);
+    let first_status = first.wait().unwrap();
+    assert_eq!(first_status.code(), Some(0));
+    let first_perf = fs::read_to_string(base.join("first.jsonl")).unwrap();
+    assert!(
+        first_perf
+            .lines()
+            .last()
+            .is_some_and(|line| line.contains(r#""event":"exit_released""#)),
+        "{first_perf}"
+    );
+    let data = base.join(CURRENT.data_dir_name);
+    let first_logs: Vec<_> = fs::read_dir(data.join("logs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(first_logs.len(), 1, "{first_logs:?}");
+    assert_eq!(
+        fs::read_to_string(&first_logs[0]).unwrap().lines().last(),
+        Some("clean_exit")
+    );
+    assert!(!data.join("dumps").exists());
+
+    // Immediately start a second instance in the same scope: it must acquire
+    // the single-instance mutex as a fresh primary and report no crash notice.
+    let mut second = launch("second.jsonl", &["--exit-after-first-frame"]);
+    let second_status = second.wait().unwrap();
+    assert_eq!(second_status.code(), Some(0));
+    let second_perf = fs::read_to_string(base.join("second.jsonl")).unwrap();
+    assert!(
+        second_perf.contains(r#""event":"first_frame""#),
+        "{second_perf}"
+    );
+    assert!(
+        !second_perf.contains(r#""event":"forwarded_to_existing""#),
+        "{second_perf}"
+    );
+    assert!(
+        !second_perf.contains(r#""event":"crash_notice""#),
+        "{second_perf}"
+    );
+    assert!(
+        second_perf
+            .lines()
+            .last()
+            .is_some_and(|line| line.contains(r#""event":"exit_released""#)),
+        "{second_perf}"
+    );
+    assert!(oriel_core::settings::Settings::load(&data.join("settings.json")).is_ok());
+    assert!(!data.join("dumps").exists());
 }

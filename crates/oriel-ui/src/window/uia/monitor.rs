@@ -339,8 +339,12 @@ fn update_chrome(
     {
         state.events.structure(listening, Node::ROOT);
     }
+    let mut previous = HashMap::with_capacity(state.chrome.len());
+    for e in &state.chrome {
+        previous.entry(e.node).or_insert(e);
+    }
     for e in &next {
-        if let Some(old) = state.chrome.iter().find(|old| old.node == e.node) {
+        if let Some(old) = previous.get(&e.node) {
             if let (Some(previous), Some(current)) = (old.range, e.range) {
                 if matches!(
                     e.node.kind,
@@ -875,6 +879,50 @@ pub(super) fn forget() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn translated_chrome_preserves_identity_and_queues_each_changed_name_once() {
+        let link = WindowLink::new(HWND::default(), 1);
+        let mut state = Monitor::new(true);
+        let old: Vec<_> = (0..1000)
+            .map(|i| {
+                Arc::new(chrome::ElementInfo::new(
+                    chrome::Surface::Sidebar,
+                    i,
+                    0,
+                    UIA_ButtonControlTypeId,
+                    format!("old {i}"),
+                    [0., 0., 100., 20.],
+                ))
+            })
+            .collect();
+        update_chrome(&mut state, &link, old.clone(), None);
+        state.events = Events::default();
+        update_chrome(&mut state, &link, old.clone(), None);
+        assert!(state.events.is_empty());
+        let translated: Vec<_> = old
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut next = (**e).clone();
+                next.name = format!("translated {i}");
+                Arc::new(next)
+            })
+            .collect();
+        update_chrome(&mut state, &link, translated.clone(), None);
+        assert!(state.events.structure.is_empty());
+        assert_eq!(state.events.property.len(), 1000);
+        for (i, e) in translated.iter().enumerate() {
+            assert_eq!(
+                state.events.property.get(&e.node),
+                Some(&(format!("old {i}"), format!("translated {i}")))
+            );
+        }
+        state.events = Events::default();
+        state.gate.listening = false;
+        update_chrome(&mut state, &link, old, None);
+        assert!(state.events.is_empty());
+    }
+
     #[test]
     fn uia_listening_positive_probe_publishes_current_state_without_queuing_while_false() {
         let mut state = Monitor::new(false);

@@ -5,6 +5,9 @@ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindow
 pub(super) struct Editor {
     host: edit::EditHost,
     index: usize,
+    native_id: usize,
+    placement: Option<(Rect, u32, f32, String)>,
+    cue: String,
     page: Page,
     text: String,
 }
@@ -18,6 +21,40 @@ pub(super) fn control_id(_page: Page, index: usize, id: &str) -> usize {
         _ => tag_names::color(id)
             .and_then(|color| oriel_core::tags::COLORS.iter().position(|c| *c == color))
             .map_or(300 + index, |i| 312 + i),
+    }
+}
+
+// Returning to General can swap the visible licence EDIT for both startup
+// paths. Apply the visibility changes in one native update without changing
+// z-order or focus. The ordinary ShowWindow path handles a failed batch.
+fn apply_visibility(changes: &[(HWND, bool)]) {
+    if changes.is_empty() {
+        return;
+    }
+    // SAFETY: these live sibling EDITs belong to the current UI thread. No
+    // settings state borrow spans the synchronous window messages.
+    unsafe {
+        let mut batch = BeginDeferWindowPos(changes.len() as i32);
+        for &(hwnd, show) in changes {
+            batch = batch.and_then(|handle| {
+                let visibility = if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+                DeferWindowPos(
+                    handle,
+                    hwnd,
+                    HWND::default(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | visibility,
+                )
+            });
+        }
+        if batch.and_then(|handle| EndDeferWindowPos(handle)).is_err() {
+            for &(hwnd, show) in changes {
+                let _ = ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            }
+        }
     }
 }
 
@@ -35,47 +72,51 @@ pub(super) fn sync() {
     if !needed {
         return;
     }
-    let Some((parent, dpi, level, family, lang, page, focus, mut editors, specs)) = with(|s| {
-        let specs = s
-            .page()
-            .controls
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| {
-                let Kind::TextBox(text) = &c.kind else {
-                    return None;
-                };
-                if !c.visible {
-                    return None;
-                }
-                let r = s.combo_anchor(i);
-                Some((
-                    i,
-                    r,
-                    text.text.clone(),
-                    c.enabled,
-                    r[1] >= CAPTION_HEIGHT.get() + 76. && r[3] <= s.height,
-                    control_id(s.navigation.page, i, &c.id),
-                    text.placeholder.clone(),
-                    c.data().name,
-                ))
-            })
-            .collect::<Vec<_>>();
-        (
-            s.hwnd,
-            s.g.dpi() as u32,
-            s.level,
-            s.settings
-                .string_value("FontFamily")
-                .unwrap_or("Segoe UI Variable")
-                .to_owned(),
-            language::strings().lang().code(),
-            s.navigation.page,
-            s.focus,
-            std::mem::take(&mut s.editors),
-            specs,
-        )
-    }) else {
+    let Some((parent, dpi, level, family, lang, page, focus, mut editors, specs, batch, licence)) =
+        with(|s| {
+            let specs = s
+                .page()
+                .controls
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    let Kind::TextBox(text) = &c.kind else {
+                        return None;
+                    };
+                    if !c.visible {
+                        return None;
+                    }
+                    let r = s.combo_anchor(i);
+                    Some((
+                        i,
+                        r,
+                        text.text.clone(),
+                        c.enabled,
+                        r[1] >= CAPTION_HEIGHT.get() + 76. && r[3] <= s.height,
+                        control_id(s.navigation.page, i, &c.id),
+                        text.placeholder.clone(),
+                        c.data().name,
+                    ))
+                })
+                .collect::<Vec<_>>();
+            (
+                s.hwnd,
+                s.g.dpi() as u32,
+                s.level,
+                s.settings
+                    .string_value("FontFamily")
+                    .unwrap_or("Segoe UI Variable")
+                    .to_owned(),
+                language::strings().lang().code(),
+                s.navigation.page,
+                s.focus,
+                std::mem::take(&mut s.editors),
+                specs,
+                s.returning_to_general() && s.focus == Focus::Nav,
+                s.opensource.native.as_ref().map(|e| e.hwnd()),
+            )
+        })
+    else {
         return;
     };
     let scale = dpi as f32 / 96.;
@@ -92,12 +133,32 @@ pub(super) fn sync() {
             (r[3] * scale).round() as i32,
         )
     };
+    let mut changes = Vec::new();
+    let mut visibility = |hwnd, show| {
+        // SAFETY: check WS_VISIBLE on the owned child itself, even if the
+        // parent is minimized. Never call ShowWindow under a TLS borrow.
+        unsafe {
+            if !batch {
+                let _ = ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            } else if (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0) != show {
+                changes.push((hwnd, show));
+            }
+        }
+    };
+    if batch {
+        if let Some(hwnd) = licence {
+            visibility(hwnd, false);
+        }
+    }
     for (index, outer, text, enabled, visible, native_id, placeholder, name) in &specs {
         if *index >= 50 {
             continue;
         }
         let initial = pixels(controls::edit_content_rect(*outer, 14. + level));
-        if !editors.iter().any(|e| e.index == *index && e.page == page) {
+        if !editors
+            .iter()
+            .any(|e| e.native_id == *native_id && e.page == page)
+        {
             let wide: Vec<_> = text.encode_utf16().chain(Some(0)).collect();
             if let Ok(host) = edit::EditHost::create_borderless(
                 parent,
@@ -117,6 +178,9 @@ pub(super) fn sync() {
                 editors.push(Editor {
                     host,
                     index: *index,
+                    native_id: *native_id,
+                    placement: None,
+                    cue: String::new(),
                     page,
                     text: text.clone(),
                 });
@@ -124,33 +188,57 @@ pub(super) fn sync() {
         }
         if let Some(editor) = editors
             .iter_mut()
-            .find(|e| e.index == *index && e.page == page)
+            .find(|e| e.native_id == *native_id && e.page == page)
         {
+            let moved = editor.index != *index;
+            editor.index = *index;
             let hwnd = editor.host.hwnd;
+            // SAFETY: refresh the cached child's index after dynamic error rows
+            // moved controls; native_id remains the stable 310/311 identity.
+            if moved {
+                // SAFETY: scalar subclass data belongs to this cached child.
+                unsafe {
+                    let tag = ((page as usize + 1) << 16) | index;
+                    let _ = SetWindowSubclass(hwnd, Some(subclass), 1, tag);
+                }
+            }
             if let Err(e) = editor.host.set_accessible_name(name) {
                 with(|s| error(&s.diag, &format!("settings EDIT annotation: {e}")));
             }
-            let _ = editor
-                .host
-                .update_family_sized(initial, dpi, 14. + level, &family);
-            // The shared EditHost measures its selected GDI font once per font/DPI
-            // change. Keep the child inside the renderer's complete outer border.
-            let rect = pixels(controls::edit_content_rect(
-                *outer,
-                editor.host.line_height() as f32 / scale,
-            ));
-            let _ = editor.host.update(rect, dpi);
+            // Re-show a cached child in place. A DPI, face, level or geometry
+            // change still remeasures the font and aligns the final content rect.
+            if editor.placement.as_ref().is_none_or(|(rect, d, l, f)| {
+                *rect != initial || *d != dpi || *l != level || f != &family
+            }) {
+                editor.placement = None;
+                if editor
+                    .host
+                    .update_family_sized(initial, dpi, 14. + level, &family)
+                    .is_ok()
+                {
+                    let rect = pixels(controls::edit_content_rect(
+                        *outer,
+                        editor.host.line_height() as f32 / scale,
+                    ));
+                    if editor.host.update(rect, dpi).is_ok() {
+                        editor.placement = Some((initial, dpi, level, family.clone()));
+                    }
+                }
+            }
             // SAFETY: owned child, no settings state borrow across reentrant native calls.
             unsafe {
                 let _ = EnableWindow(hwnd, *enabled);
-                let cue: Vec<_> = placeholder.encode_utf16().chain(Some(0)).collect();
-                SendMessageW(
-                    hwnd,
-                    windows::Win32::UI::Controls::EM_SETCUEBANNER,
-                    WPARAM(0),
-                    LPARAM(cue.as_ptr() as isize),
-                );
-                let _ = ShowWindow(hwnd, if *visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+                if editor.cue != *placeholder {
+                    let cue: Vec<_> = placeholder.encode_utf16().chain(Some(0)).collect();
+                    SendMessageW(
+                        hwnd,
+                        windows::Win32::UI::Controls::EM_SETCUEBANNER,
+                        WPARAM(0),
+                        LPARAM(cue.as_ptr() as isize),
+                    );
+                    editor.cue.clone_from(placeholder);
+                }
+                visibility(hwnd, *visible);
                 if editor.text != *text && read_text(hwnd) != *text {
                     let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
                 }
@@ -163,15 +251,12 @@ pub(super) fn sync() {
         }
     }
     editors.retain(|editor| {
-        let current = editor.page == page && specs.iter().any(|s| s.0 == editor.index);
-        // Keep this page's seven EDITs warm across page switches/collapse. No
-        // rebuilding fonts or native windows on each visit to Appearance.
-        let keep = current || editor.page == Page::Appearance;
+        let current = editor.page == page && specs.iter().any(|s| s.5 == editor.native_id);
+        // Keep startup paths and tag names for the settings lifetime.
+        // EditHost reuses fonts until the family, size or DPI changes.
+        let keep = current || matches!(editor.page, Page::General | Page::Appearance);
         if keep && !current {
-            // SAFETY: hidden cached EDIT remains owned by this settings thread.
-            unsafe {
-                let _ = ShowWindow(editor.host.hwnd, SW_HIDE);
-            }
+            visibility(editor.host.hwnd, false);
         }
         if !keep {
             // SAFETY: destroy only this tool's obsolete child.
@@ -181,6 +266,7 @@ pub(super) fn sync() {
         }
         keep
     });
+    apply_visibility(&changes);
     let edit_focused = editors.iter().any(|e| {
         e.page == page
             && specs.iter().any(|s| s.0 == e.index && s.4 && s.3)
@@ -204,20 +290,52 @@ pub(super) fn read_drafts() {
     let editors = with(|s| {
         s.editors
             .iter()
-            .map(|e| (e.host.hwnd, e.page, e.index))
+            .map(|e| (e.host.hwnd, e.page, e.native_id))
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
-    for (hwnd, page, index) in editors {
+    for (hwnd, page, native_id) in editors {
         let text = read_text(hwnd);
         with(|s| {
-            if let Some(c) = s.pages[page as usize]
-                .as_mut()
-                .and_then(|p| p.controls.get_mut(index))
-            {
+            if let Some(c) = s.pages[page as usize].as_mut().and_then(|p| {
+                p.controls
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(i, c)| {
+                        matches!(c.kind, Kind::TextBox(_))
+                            && control_id(page, *i, &c.id) == native_id
+                    })
+                    .map(|(_, c)| c)
+            }) {
                 if let Kind::TextBox(edit) = &mut c.kind {
                     edit.text = text;
                 }
+            }
+        });
+    }
+}
+/// Synchronously commits every hosted native EDIT's current text into settings
+/// state and `SettingsStore`. Used on whole-process exit when `DestroyWindow`
+/// (and therefore `WM_KILLFOCUS` → posted `EditCommit`) is skipped.
+pub(super) fn commit_all() {
+    let editors = with(|s| {
+        s.editors
+            .iter()
+            .map(|e| (e.host.hwnd, e.page, e.native_id))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    for (hwnd, page, native_id) in editors {
+        let text = read_text(hwnd);
+        with(|s| {
+            let index = s.pages[page as usize].as_ref().and_then(|p| {
+                p.controls.iter().enumerate().find_map(|(i, c)| {
+                    (matches!(c.kind, Kind::TextBox(_)) && control_id(page, i, &c.id) == native_id)
+                        .then_some(i)
+                })
+            });
+            if let Some(index) = index {
+                s.commit_edit(page, index, text);
             }
         });
     }

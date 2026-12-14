@@ -694,6 +694,7 @@ pub(super) fn create_edit() {
         Ok(edit) => {
             with_app(|a| a.edit = Some(edit));
             record(&diag, "edit_ready", &[]);
+            let _ = platform::post(hwnd, appearance_assets::WM_APPEARANCE_ASSET_READY);
             let initial = with_app(|a| {
                 a.pending_path
                     .take()
@@ -717,7 +718,12 @@ pub(super) fn create_edit() {
                 sync_focus(false);
             }
         }
-        Err(e) => error(&diag, &format!("create EDIT: {e}")),
+        Err(e) => {
+            error(&diag, &format!("create EDIT: {e}"));
+            // A failed path EDIT must not suppress configured appearance or
+            // archive initialization for the rest of the window lifetime.
+            with_app(|a| a.post_edit_startup());
+        }
     }
 }
 

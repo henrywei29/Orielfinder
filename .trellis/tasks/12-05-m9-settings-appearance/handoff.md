@@ -2,6 +2,19 @@
 
 ## Current State
 
+- **M9 完成，M10 可以开工（2026-12-14，用户批准提交）。** M9.17 总验收 + M9.18 性能修复一起本地提交（未推送）。正式版后 bug 见 `prd.md` 的 PR-M9 表（PR-M9-28/29/34/35 已修、31/32 撤销、30 观察、33 部分修复）；验收证据 `m9.17-notes.md`、`m9-checklist.md`、`m9.17-manual-checks.md`、`m9.18-notes.md`、`m9.18-manual-checks.md`。docs 已由用户两次 staging 更新（docs 不在 git 中）。待用户授权清理：`build/m910…m918-target`、`build/m918-codex*`、`D:/codex/m9-acc`、`D:/codex/m9-work9*`、`D:/codex/m9-manual*`。
+
+- **M9.18 性能修复：完成，未提交（2026-12-14，起点 1f07311 + M9.17 未提交收尾；Codex 第 1–3 轮、agy 第 4–7 轮编写，Claude 协调与普通桌面测量）。** 详见 D:/codex/m9-work918/m9.18-notes.md。
+  - PR-M9-28 首次引导 508–556 → 99–151 ms；PR-M9-29 热激活 83–95 → 1–4 ms、各页 ≤11.4、常规页回访 ≤10.6；PR-M9-35 主题最慢 65、语言 ≤144；PR-M9-34 关闭 → 退出各场景 52–194 ms（动画 9 次中 1 次 232，用户确认通过）。
+  - PR-M9-33 对 e32e6a1 配对 6×10：键盘就绪 235.3 → 234.9 回基线；首列表 156.9 → 171.9 仍 +15，其中 main 前 +8.9 是杀毒按 exe 体积扫描，记部分修复。
+  - 退出契约变化（用户批准）：数据全部落盘后 TerminateProcess；整个程序退出时设置 / 引导窗口先提交再隐藏、不 DestroyWindow，线程 unregister 后 park；显卡设备后台释放并在 exit_released 前等待（≤300 ms）。用户决定 MinimizeToTray 默认开。
+  - 检查：完整 check 1,717 通过 / 0 失败 / 19 忽略 / 0 警告；导入 27 + 15 不变；exe 11,562,496 → 10,771,456 B。
+  - 用户 2026-12-14 人工检查 8 项全部通过。
+  - 用户 2026-12-14 20:18 已运行 D:/codex/m9-18-staging/install-m918.ps1，三份 docs 已更新（备份 D:/codex/m918-docs-backup-20261214-201810-584）。
+  - **下一动作**：已提交（见最上方）。prd-addendum.md 已由主区并入 prd.md。清理 build/m918-target、build/m918-codex*、D:/codex/m9-work918 需授权。不开 M10。
+
+- **M9.17 部分验收，仍 in_progress**（2026-12-13 Codex 沙箱内测；2026-12-14 Claude 普通桌面复测，1f07311 对 e32e6a1）。check5、check6 连续两遍全绿（1,704 通过 / 19 忽略 / 0 警告），check4 只因 PR-M9-18 看门狗偶发失败（串行也会出现）。5k 导航、滚动、UIA、备份、语言达标；PR-M9-31、32 撤销，28、29 保留，30 保留为观察。用户 12-14 决定“接受，记入待修”：冷启动相对基线 +15 / +32 ms → PR-M9-33，有附属窗口时关闭 → 退出 209–314 ms → PR-M9-34，多窗主题更新 115–130 ms → PR-M9-35，都在正式版后修（暂记在 D:/codex/m9-acc/prd-addendum.md，提交时由主区并入 prd.md）。用户 12-14 人工清单全部通过。剩下的是用户决定是否运行 staging（D:/codex/m9close-staging/install-m9close.ps1）、清理、提交。暂不安装 staging，不开 M10。详见 D:/codex/m9-acc/m9.17-notes.md「普通桌面复测」和 codex-final.md。
+
 - **M9.16 翻译补全：完成，未提交，等用户人工检查（2026-12-12，基线 `11987db`；Codex Work 编写第 1/2/3/3b/3c/3d 轮，Claude 协调）。** 详见 `m9.16-notes.md`。
   - 10 种语言均 1146/1146，缺译 0；完整性门禁（缺键 / 空值、占位符、访问键）在 `oriel-core/tests/catalogue.rs`，全绿。每种语言另复用旧版 119–129 条，新译 749–783 条；术语表 `crates/oriel-ui/locales/glossary.md`。
   - 英文原文改了 3 处，10 种语言都已同步；简中改了 2 处。主题名保持原文。语言名称 10 种都用本名（简中由用户 12-12 决定改为本名，命令面板补了中文别名）。
@@ -9,7 +22,7 @@
   - 检查：`check.ps1` 第 1 遍真回归（提示框，3b 修复）；第 2 遍偶发 PR-M9-26；`--no-fail-fast` 补跑 1698 passed / 2 failed（PR-M9-20 偶发 + 测试间进程语言泄漏，3d 修复后定向复跑全绿）；fmt / clippy 0 警告；release 特性检查 exit 0。
   - build-dev 11,562,496 B（+533,504）；导入 27 静态 + 15 延迟，未变；两窗口在 10 种语言间切换，最慢 35.6 ms（≤ 150 ms）。
   - 人工包 `D:/codex/m9-manual16/demo.cmd`。新增正式版后 bug：PR-M9-26（偶发）、PR-M9-27（波兰语复数）。
-  - **下一动作**：等用户人工检查；用户说“提交”后，按路径暂存 notes 第九节列出的文件。清理 `build/m916-target`、`build/m916-codex*`、`D:/codex/m9-work916`、人工包冒烟 profile，需用户授权。不开始 M9.17。
+  - **下一动作**：已验收并本地提交 `1f07311`（未推送）；下一步 M9.17 总验收，由主区开子会话。清理 `build/m916-target`、`build/m916-codex*`、`D:/codex/m9-work916`、人工包冒烟 profile，需用户授权。不开始 M9.17。
 - **M9.15 UIA（二）+ 高对比度全检 + UIA 冒烟层：用户验收通过（“都通过了，提交”），已本地提交 `11987db`（2026-12-12，117 个文件，未推送；完成于 2026-12-11，起点 `a7e63ba`，Codex Work 编写，Claude 协调）。未暂存 / 提交。** 详见 `m9.15-notes.md`；派单 / 结果 `D:/codex/m9-work915/`（`codex-jobs.txt`），Codex 任务书 `build/m915-codex/`。
   - 中途用户“先暂停吧” → 取消第 3b 轮；用户“继续塞” → `--resume-last` 续做。全程 Work 账号。
   - 实现：主窗口其余界面全部接 UIA（kind 32–49）；设置 / 引导 / Quick Look / 日志窗口各自 root（按 HWND 隔离上下文，协调者决定，非底层失效）；原生 EDIT / RichEdit 用 `IAccPropServices` 动态注解命名（无新导入）；F6 / Shift+F6 区域循环 + 焦点环（高对比 2 px）；高对比禁用态改不透明 GrayText、按钮 ButtonFace / ButtonText；冒烟层 `tests/uia_smoke.rs` + 树导出 `tests/uia_tree.rs`（19 份骨架）。
@@ -230,3 +243,22 @@ Trellis 实际记录：`add_session.py --commit - --no-commit` exit0，Session *
 2026-12-12 M9.16 完成（未提交）：Codex Work 第 1/2/3/3b/3c/3d 轮；10 种语言 1146/1146、门禁全绿；check 第 1 遍真回归（3b 修）、第 2 遍偶发 PR-M9-26，--no-fail-fast 补跑 1698/2（PR-M9-20 + 语言泄漏，3d 修后定向全绿）；build-dev +533,504 B；切换最慢 35.6 ms；人工包 m9-manual16；等用户检查。
 2026-12-12 M9.16 第 4 轮（用户决定“改成本名”）：简中 9 个语言名改为本名，命令面板补中文别名 + 测试，术语表去掉简中例外；Codex Work；catalogue 12/0、palette 8/0、localisation 4/0、fmt/clippy 0 警告；build-dev exit0（exe 大小不变），人工包 app 已更新（SHA256 dfeea793…）。仍未提交。
 2026-12-12 M9.16 用户人工验收：用户原话“验证通过了”。尚未提交，等待用户说“提交”。
+2026-12-12 M9.16 提交：用户原话“提交”；按路径暂存 40 个文件（排除 thumbs.rs、skills-lock.json、journal/index、build/），本地提交 `1f07311`（父 `11987db`），未推送。
+
+2026-12-13 M9.17 检查点（Codex）　check1 exit 0，check2 看门狗 2 次而预期 1 次，定向 3/3，check3 通过该项后因复制路径被拒退出。私有注册表也被拒。两版 build-dev 及 imports 通过，证据 D:/codex/m9-acc/logs。继续隔离测量，未改产品、未提交。
+
+2026-12-13 M9.17 交接（Codex）　两轮配对、三轮双窗、UIA 和 ZIP 补测已留证。§11/12 共 56 完成、14 部分、3 不适用。PR-M9-28…32 见 D:/codex/m9-acc/prd-addendum.md。未取得连续两次全绿，真实讲述人和系统开关等待测。人工包 D:/codex/m9-manual917，文档仅备于 D:/codex/m9close-staging。未删文件，未改产品，未提交。会话仅记录在验收目录的独立 Trellis 副本。
+
+2026-12-14 M9.17 普通桌面复测（Claude）　rerun.cmd：check4 看门狗偶发（PR-M9-18，串行），check5/6 全绿。M8 方法冷启动配对 6×10：203.2 → 218.3 ms，键盘 316.6 → 348.7，WS +2.37 MiB（后台 CPU 31–39%）。cross.py 两轮。PR-M9-31/32 撤销。未改产品，未提交，未清理。
+
+2026-12-14 M9.17 用户决定　“接受，记入待修”：启动相对变慢、有附属窗口时退出超 200、多窗主题更新超 100 记为 PR-M9-33/34/35（prd-addendum.md），正式版后修。
+
+2026-12-14 M9.17 人工验收　用户“人工清单我做完了，都通过”（D:/codex/m9-manual917，6 项）。等用户决定 staging、清理、提交。
+
+2026-12-14 M9.18 性能修复　28/29/34/35 达标，33 部分修复（exe 体积）；退出改为落盘后 TerminateProcess、附属窗口隐藏不销毁；MinimizeToTray 默认开；完整 check 全绿；未提交，等用户人工检查与 staging。
+
+2026-12-14 M9.18 人工验收　用户“人工检查做完了，都通过”（D:/codex/m9-manual918，8 项）。等用户决定 staging、清理、提交。
+
+2026-12-14 M9.18 docs 安装　用户运行 install-m918.ps1 成功（development-plan.md、spec/01、spec/11）；第二次运行因哈希已变在核对处停止，未改文件。等用户决定清理、提交。
+
+2026-12-14 M9 主区收尾　用户“提交”。PR-M9-28…35 并入 prd.md，验收文件复制进任务目录，task.json → completed，M9.17 + M9.18 本地提交（未推送）。M9 完成，M10 可以开工。

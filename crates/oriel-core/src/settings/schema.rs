@@ -392,7 +392,7 @@ pub static SETTINGS: &[SettingSpec] = &[
     i!("PreviewZoomModifier", 0, 0, 2, [], Instant, true),
     b!("ShelfSaveEnabled", true, NextUse, true),
     b!("SkipOfficeTemporaryFilesDuringCopy", true, NextUse, true),
-    b!("MinimizeToTray", false, Instant, true),
+    b!("MinimizeToTray", true, Instant, true),
     b!("RememberWindowPosition", true, NextUse, true),
     s!(
         "ProductIcon",

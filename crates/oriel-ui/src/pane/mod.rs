@@ -65,8 +65,8 @@ mod vfs_hook;
 mod view_ops;
 pub(crate) mod watch;
 use crate::window::{
-    close_pane as post_close, error, invalidate_pane as invalidate, record, record_at,
-    SharedDiagnostics,
+    close_pane_forced as post_close_forced, error, invalidate_pane as invalidate, record,
+    record_at, SharedDiagnostics,
 };
 use crate::window::{edit, platform};
 use crate::{
@@ -397,11 +397,21 @@ impl Pane<'_> {
     /// Window close, run on the active pane: window services plus this pane's
     /// workers (the window calls [`Self::shutdown_pane`] for every other pane).
     pub(crate) fn shutdown(&mut self, ctx: &mut PaneContext<'_>) {
+        #[cfg(not(feature = "release"))]
+        let mut step = crate::window::shutdown_trace(Some(ctx.diag.clone()));
         self.w.ops.shutdown();
+        #[cfg(not(feature = "release"))]
+        step("ops");
         self.w.menus.shutdown();
+        #[cfg(not(feature = "release"))]
+        step("menus");
         platform::kill_timer(ctx.hwnd, menus::TIMER_PREWARM);
         self.drag_shutdown(ctx);
+        #[cfg(not(feature = "release"))]
+        step("drag");
         self.shutdown_pane(ctx);
+        #[cfg(not(feature = "release"))]
+        step("pane");
         platform::kill_timer(ctx.hwnd, thumb_bench::TIMER_THUMB_BENCH);
         let thumb_start = std::time::Instant::now();
         let thumbs = self.w.thumbs.stop_service();
@@ -412,7 +422,24 @@ impl Pane<'_> {
         let thumb_ms = thumb_start.elapsed().as_secs_f64() * 1000.0;
         let icon_start = std::time::Instant::now();
         if let Some(service) = self.w.shell.take_service() {
-            let _ = service.shutdown(Duration::from_millis(50));
+            let exiting = crate::window::hub::process_exiting();
+            let budget = if exiting {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(50)
+            };
+            #[cfg(not(feature = "release"))]
+            record(
+                ctx.diag,
+                "shutdown_icon_stop",
+                &[
+                    ("exiting", &exiting.to_string()),
+                    ("budget_ms", &budget.as_millis().to_string()),
+                ],
+            );
+            // Icon workers own only in-memory queues/caches and STA resources;
+            // no file writer or durable state needs a shutdown grace period.
+            let _ = service.shutdown(budget);
         }
         record(
             ctx.diag,
@@ -428,6 +455,8 @@ impl Pane<'_> {
     }
     /// This pane's own workers (home, bin, rename, Miller, loader, watchers, sizes).
     pub(crate) fn shutdown_pane(&mut self, ctx: &mut PaneContext<'_>) {
+        #[cfg(not(feature = "release"))]
+        let mut step = crate::window::shutdown_trace(Some(ctx.diag.clone()));
         self.s.search.token.cancel();
         self.w.search.cancel(self.s.id);
         self.s.preview.close_pdf(ctx.g);
@@ -436,13 +465,24 @@ impl Pane<'_> {
         self.s.home.shutdown();
         self.shutdown_bin(ctx.hwnd);
         self.shutdown_rename();
+        #[cfg(not(feature = "release"))]
+        step("pane_workers");
         self.finish_marquee(ctx);
         self.cancel_miller_open(ctx);
         self.clear_miller_watchers();
         self.s.miller.work.cancel();
         self.s.load.loader.cancel();
-        self.stop_watch(ctx, true);
+        #[cfg(not(feature = "release"))]
+        step("loader_miller");
+        // Watchers publish notifications only. During process exit the existing
+        // reaper can cancel outstanding reads without sending the UI an ack.
+        let wait = !crate::window::hub::process_exiting();
+        self.stop_watch(ctx, wait);
+        #[cfg(not(feature = "release"))]
+        step(if wait { "watcher" } else { "watcher_no_wait" });
         self.s.sizes.shutdown();
+        #[cfg(not(feature = "release"))]
+        step("sizes");
     }
     /// Pane work routed by the window (`Services::outbox`, workspace::route).
     pub(crate) fn run_task(

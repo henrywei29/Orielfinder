@@ -245,13 +245,15 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
             s.dirty &= !(1 << surface as u32);
         });
     }
-    let mut out = CACHE.with(|s| s.borrow().elements.clone());
-    out.sort_by_key(|e| {
-        surfaces
-            .iter()
-            .position(|s| matches!(e.node.kind,Kind::Chrome { surface,.. } if surface == *s))
-            .unwrap_or(usize::MAX)
-    });
+    if surfaces
+        .iter()
+        .any(|surface| dirty & (1 << *surface as u32) != 0)
+    {
+        CACHE.with(|s| s.borrow_mut().elements.sort_by_key(|e| {
+            surfaces.iter().position(|surface| matches!(e.node.kind, Kind::Chrome { surface: current, .. } if current == *surface)).unwrap_or(usize::MAX)
+        }));
+    }
+    let out = CACHE.with(|s| s.borrow().elements.clone());
     if let Some(old) = FOCUS.get() {
         let current=out.iter().find(|e| e.node==old)
             .or_else(|| out.iter().find(|e| matches!((e.node.kind,old.kind),(Kind::Chrome {surface:Surface::Tabs,index,sub:0},Kind::Chrome {surface:Surface::Tabs,..}) if index==app.win.panes.active_tab().id.0)))
@@ -573,11 +575,13 @@ pub(super) fn element(app: &App, node: Node) -> Result<ElementInfo> {
         })
         .ok_or_else(|| Error::from_hresult(UNAVAILABLE))
 }
-pub(super) fn roots(app: &App) -> Vec<Node> {
+pub(super) fn roots(app: &App) -> Vec<(Node, [f64; 4])> {
+    let origin = model::origin(app);
+    let scale = app.ui.dpi().max(96) as f32 / 96.0;
     snapshot(app)
         .into_iter()
         .filter(|e| e.parent == Node::ROOT)
-        .map(|e| e.node)
+        .map(|e| (e.node, model::screen(e.rect, origin, scale)))
         .collect()
 }
 pub(super) fn children(app: &App, node: Node) -> Result<Vec<Node>> {

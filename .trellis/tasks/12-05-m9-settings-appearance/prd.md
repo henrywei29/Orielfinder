@@ -263,6 +263,16 @@ plan's "未来方向" / "正式版之后的方向" (via staging). Optimisations 
 | PR-M9-25 | M9.15 `check.ps1` 第 2 遍（偶发，非本步回归） | 集成测试 `onboarding::reduced_motion_is_instant_and_dev_default_fm_is_disabled` 在全量检查中找不到 `onboarding_transition` 事件（`onboarding.rs:250` unwrap None）。 | 单独 3/3、整文件 3/3 通过；日志 `D:/codex/m9-work915/check2.log`、`onb-*.log`、`onbfile-*.log`；`--no-fail-fast` 补跑全绿。 | 正式版后：测试改为等 `onboarding_transition` 事件出现再断言，而不是在 `page` 返回后立即读事件。 |
 | PR-M9-26 | M9.16 `check.ps1` 第 2 遍（偶发，非本步回归） | 集成测试 `appearance::fonts_scale_density_width_icons_and_product_switch_live_in_two_windows` 在全量检查中结尾读 `settings.json` 报 NotFound（`appearance.rs:221`）。 | 单独 3/3 通过；日志 `D:/codex/m9-work916/check2.log`、`appear-*.log`。 | 正式版后：测试等设置写盘事件（或轮询文件出现）后再读，而不是关窗后立即读。 |
 | PR-M9-27 | M9.16 翻译补全 | 目录的数量词只有单数 / 复数两个键：波兰语 2–4 的形式错误（如 “2 elementów” 应为 “2 elementy”），将来的俄语等同样。 | 由 M9.16 译文审查确认；目前复数一律用复数属格。 | 正式版后：按 CLDR 复数类别（one / few / many / other）选键，目录格式加复数变体。 |
+| ~~PR-M9-28~~ | M9.17 验收 → **M9.18 已修** | 首次自动引导打开 / 翻页过渡超预算。 | 普通桌面：修前 508–556 ms → 99–151 ms（预算 300）。证据 `m9.17-notes.md`「普通桌面复测」、`m9.18-notes.md`。 | 已修：引导请求不再排在首帧后工作之后；首次运行 GPU 初始化有界等待引导渲染器（≤150 ms）。 |
+| ~~PR-M9-29~~ | M9.17 验收 → **M9.18 已修** | 设置窗口热激活与非“常规”页切换超预算。 | 热激活 83–95 → 1–4 ms（50）；开源 7–13、外观 ≤11.4、其余页 ≤9.9、常规页回访 ≤10.6 ms（16）；冷开 74–136 ms（150）。 | 已修：原生 EDIT 隐藏保留复用、几何 / 字体缓存、开源许可 EDIT 首帧后预建、热激活延后刷新。 |
+| PR-M9-30 | M9.17 验收（观察） | 带自动引导的首次运行时 List 滚动 p99 略超。 | 沙箱 4.31 / 4.50 ms（预算 4）；普通桌面日常 p99 3.49（基线 2.73），初测条件未在普通桌面复测。 | 正式版后：在普通桌面按首次运行 + 自动引导条件复测，仍超再查。 |
+| ~~PR-M9-31~~ | M9.17 验收 → **撤销** | 自动引导同场打开文本 Quick Look 首开 >150 ms。 | 普通桌面基线 155–232、M9 180–274 ms，两版都超，非 M9 回归。 | 不在 M9 处理（Quick Look 首开属 M6 范围）。 |
+| ~~PR-M9-32~~ | M9.17 验收 → **撤销** | 已打开 ZIP 进入子目录再返回根 >16 ms。 | 普通桌面基线 13.4 / 19.0、M9 18.6 / 14.8 ms，同样波动。 | 不处理。 |
+| PR-M9-33 | M9.17 验收 → **M9.18 部分修复** | 冷启动相对 M8 基线变慢。 | 对 `e32e6a1` 配对 6×10：键盘就绪 235.3 → 234.9 ms（已回到基线，原 +32）；首列表 156.9 → 171.9 ms 仍 +15：其中进入 main 之前 +8.9 ms 是杀毒软件按 exe 大小扫描（约 5.4 ms/MB；exe 8,899,584 → 10,771,456 B），main 之后 +3.9 ms。 | 正式版后：继续压 exe 体积（M9 新增的 UIA、设置窗口、引导、十语目录），剩余视为 M9 功能的已知代价。 |
+| ~~PR-M9-34~~ | M9.17 验收 → **M9.18 已修**（用户批准改退出契约） | 有附属窗口时关闭 → 进程退出超 200 ms。 | 普通桌面：空闲 52–116、开过设置 116–130、开着引导 80–133、首次运行 87–123、两主窗 + 设置 + 引导 + QL 118–181、动画后 108–194 ms（9 次中 1 次 232，用户确认算通过）。 | 已修：退出跳过 OleUninitialize（先 flush 剪贴板）、显卡设备后台释放、数据全部落盘后 TerminateProcess、整个程序退出时设置 / 引导窗口先提交再隐藏不销毁（后两项 agy 编写）。同步：`MinimizeToTray` 改为默认开（用户 12-14）。 |
+| ~~PR-M9-35~~ | M9.17 验收 → **M9.18 已修** | 多窗口主题 / 语言更新偶尔超预算。 | 五窗深色最慢 65 ms、其余主题 ≤58 ms、语言 ≤144 ms（预算 100 / 150）；修前 115–130 / 187 ms。 | 已修：主题先画后刷新、去掉重复刷新、不再清空位图缓存。 |
+
+PR-M9-18（看门狗测试偶发）补充：M9.17 在普通桌面 `RUST_TEST_THREADS=1` 串行下也出现过一次（`crash_notice.rs:142`，计数 2 / 期望 1），不只限于并行。
 
 Carried, still open, not M9 work: PR-M7-1 (`thumbs.rs` flake), PR-M7-2, PR-M7-3, PR-M8-1 … PR-M8-15 (see the M8 prd).
 
@@ -281,10 +291,18 @@ PrintWindow screenshots only, never move the mouse; Chinese reports.
 
 ## Acceptance
 
-- [ ] Budgets above (paired vs `e32e6a1`, same settings, normal desktop).
-- [ ] `tools/check.ps1` green twice, 0 warnings.
-- [ ] Manual §4.3 M9 (user): every setting applies immediately or at its documented time; 10 languages switched one by
+Status 2026-12-14: accepted by the user (M9.17 acceptance + M9.18 performance fixes). Evidence: `m9.17-notes.md`,
+`m9-checklist.md`, `m9.17-manual-checks.md`, `m9.18-notes.md`, `m9.18-manual-checks.md`.
+
+- [x] Budgets above (paired vs `e32e6a1`, same settings, normal desktop) — all met after M9.18 except PR-M9-33 (partial,
+      +15 ms first list, mostly antivirus scan of the larger exe) and PR-M9-30 (observation).
+- [x] `tools/check.ps1` green twice, 0 warnings — M9.17 check5 + check6 on the normal desktop (1,704 passed); M9.18
+      final check 1,717 passed / 0 failed / 19 ignored / 0 warnings.
+- [x] Manual §4.3 M9 (user): every setting applies immediately or at its documented time; 10 languages switched one by
       one; themes and accent colours; high contrast; Narrator reads list items and selection; backup export → import;
       import from the legacy backup; plus §4.4 regression baseline 1–10; M2–M8 behaviour unchanged.
-- [ ] 11 ×42 and 12 ×31 recorded ✅ / ◐ / ⏭ / n/a in `m9-checklist.md` (+ items moved here by M3–M8, + known issues).
-- [ ] Decisions 1–7 answered by the user; dev plan updated via the M9.17 staging (D2 recorded, ADR-017 answer).
+      M9.17 manual list passed 2026-12-14; M9.18 manual list (8 items) passed 2026-12-14.
+- [x] 11 ×42 and 12 ×31 recorded ✅ / ◐ / ⏭ / n/a in `m9-checklist.md` (+ items moved here by M3–M8, + known issues) —
+      73 items: 56 ✅ / 14 ◐ / 0 ⏭ / 3 n/a.
+- [x] Decisions 1–7 answered by the user; dev plan updated via the M9.17 staging (D2 recorded, ADR-017 answer) and the
+      M9.18 staging (`development-plan.md`, spec 01, spec 11; user ran both 2026-12-14).

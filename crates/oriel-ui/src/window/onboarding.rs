@@ -1,5 +1,5 @@
 //! M9.11 native onboarding. WM_APP + 93 wakes owned hub inboxes on the
-//! primary (post-first-frame idle) and tool threads; timer 49 runs only during
+//! tool threads; timer 49 runs only during
 //! finite page/demo animations. WS_POPUP, independent thread, no native owner/child ids.
 #[path = "uia/onboarding.rs"]
 mod accessibility;
@@ -47,10 +47,6 @@ impl Reason {
     }
 }
 pub(super) enum Message {
-    FirstIdle {
-        started: Instant,
-        painted: bool,
-    },
     Open {
         reason: Reason,
         started: Instant,
@@ -62,72 +58,58 @@ pub(super) enum Message {
     Hook(hooks::Op),
 }
 
-/// Called only after the primary's successful first frame. The first posted
-/// message paints an idle frame; only the following message may request a tool.
-pub(super) fn schedule_first_run(no: registry::WindowNo) {
-    hub::onboarding_message(
-        no,
-        Message::FirstIdle {
-            started: Instant::now(),
-            painted: false,
-        },
-    );
-}
-pub(super) fn first_run_idle(hwnd: HWND) {
-    let Some(no) = with_app(|a| a.no) else {
-        return;
+// Set once, only by the eligible first-run primary. Never wait on a UI thread.
+use std::sync::{Condvar, Mutex, OnceLock};
+static FIRST_RENDERER: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+pub(super) fn wait_for_renderer(frame: Instant) -> bool {
+    let Some((ready, signal)) = FIRST_RENDERER.get() else {
+        return true;
     };
-    for message in hub::take_onboarding_messages(no) {
-        if let Message::FirstIdle { started, painted } = message {
-            let open = with_app(|a| {
-                if a.closing || !a.first_frame {
-                    return false;
-                }
-                let settings = a.store.snapshot();
-                let kind = a.tool.map_or(registry::Kind::Main, registry::Kind::Tool);
-                let eligible = model::should_open(
-                    a.no == 1,
-                    kind,
-                    settings.get_bool("OnboardingCompleted").unwrap_or(false),
-                    settings.get_bool("OnboardingDisabled").unwrap_or(false),
-                );
-                if !eligible || suppressed() {
-                    return false;
-                }
-                if !painted {
-                    a.dirty = true;
-                    a.paint();
-                }
-                true
-            })
-            .unwrap_or(false);
-            if open {
-                if painted {
-                    with_app(|a| {
-                        record(
-                            &a.diag,
-                            "onboarding_request",
-                            &[
-                                ("reason", "first_run"),
-                                (
-                                    "queue_ms",
-                                    &format!("{:.3}", started.elapsed().as_secs_f64() * 1000.),
-                                ),
-                            ],
-                        )
-                    });
-                    hub::open_onboarding(hwnd, Reason::FirstRun, started);
-                } else {
-                    hub::onboarding_message(
-                        no,
-                        Message::FirstIdle {
-                            started,
-                            painted: true,
-                        },
-                    );
-                }
-            }
-        }
+    let remaining = Duration::from_millis(150).saturating_sub(frame.elapsed());
+    let (ready, _) = signal
+        .wait_timeout_while(
+            ready.lock().unwrap_or_else(|e| e.into_inner()),
+            remaining,
+            |ready| !*ready,
+        )
+        .unwrap_or_else(|e| e.into_inner());
+    *ready
+}
+
+/// Called after the primary's successful first frame and ShowWindow. Eligibility
+/// uses the existing snapshot; the hub starts the tool without another UI turn.
+pub(super) fn schedule_first_run(hwnd: HWND, started: Instant) {
+    let eligible = with_app(|a| {
+        let kind = a.tool.map_or(registry::Kind::Main, registry::Kind::Tool);
+        !a.closing
+            && a.first_frame
+            && model::should_open(
+                a.no == 1,
+                kind,
+                a.settings.get_bool("OnboardingCompleted").unwrap_or(false),
+                a.settings.get_bool("OnboardingDisabled").unwrap_or(false),
+            )
+            && !suppressed()
+    })
+    .unwrap_or(false);
+    if eligible {
+        #[cfg(not(feature = "release"))]
+        with_app(|a| {
+            record(
+                &a.diag,
+                "onboarding_request",
+                &[
+                    ("reason", "first_run"),
+                    (
+                        "queue_ms",
+                        &format!("{:.3}", started.elapsed().as_secs_f64() * 1000.),
+                    ),
+                ],
+            )
+        });
+        FIRST_RENDERER.get_or_init(|| (Mutex::new(false), Condvar::new()));
+        hub::open_onboarding(hwnd, Reason::FirstRun, started);
     }
 }
 fn suppressed() -> bool {
@@ -243,6 +225,7 @@ struct State {
     painted: bool,
     dirty: bool,
     closing: bool,
+    hidden_for_exit: bool,
     epoch: Instant,
 }
 impl State {
@@ -814,6 +797,7 @@ pub(super) fn run(
     spec: tool::ToolSpec,
     shared: hub::Shared,
     diag: SharedDiagnostics,
+    kept_hwnd: &mut bool,
 ) -> Result<()> {
     THREAD.set(true);
     let since = |at: Instant| at.saturating_duration_since(spec.started).as_secs_f64() * 1000.;
@@ -831,6 +815,8 @@ pub(super) fn run(
     });
     let class: Vec<_> = CURRENT.window_class.encode_utf16().chain(Some(0)).collect();
     let title = language::strings().t(oriel_core::catalogue::Key::Settings_OnboardingTitle);
+    #[cfg(not(feature = "release"))]
+    let mut tick = Instant::now();
     // SAFETY: this UI thread owns the independent, non-resizable popup and its message loop.
     let hwnd = unsafe {
         CreateWindowExW(
@@ -850,10 +836,37 @@ pub(super) fn run(
     };
     marks[1] = since(Instant::now());
     let result = (|| -> Result<()> {
+        #[cfg(not(feature = "release"))]
+        let (g, engine) = {
+            let mut trace = |step: &str| {
+                let ms = tick.elapsed().as_secs_f64() * 1000.;
+                diagnostics::record_buffered(
+                    &diag,
+                    "onboarding_init",
+                    &[("step", step), ("ms", &format!("{ms:.3}"))],
+                );
+                tick = Instant::now();
+            };
+            trace("create_window");
+            // SAFETY: live popup and renderer are owned by this thread.
+            let g = unsafe {
+                Gfx::new_quick_look_traced(hwnd, GetDpiForWindow(hwnd).max(96), &mut trace)?
+            };
+            let engine = TextEngine::new_traced(&mut trace)?;
+            trace("text_engine_ready");
+            (g, engine)
+        };
+        #[cfg(feature = "release")]
         // SAFETY: live UI-owned HWND; independent threaded D2D target, matching Settings.
-        let g = unsafe { Gfx::new_quick_look(hwnd, GetDpiForWindow(hwnd).max(96))? };
-        let engine = TextEngine::new()?;
+        let (g, engine) = (
+            unsafe { Gfx::new_quick_look(hwnd, GetDpiForWindow(hwnd).max(96))? },
+            TextEngine::new()?,
+        );
         marks[2] = since(Instant::now());
+        if let Some((ready, signal)) = FIRST_RENDERER.get() {
+            *ready.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            signal.notify_one();
+        }
         let mut state = State {
             hwnd,
             no,
@@ -900,6 +913,7 @@ pub(super) fn run(
             painted: false,
             dirty: true,
             closing: false,
+            hidden_for_exit: false,
             epoch: Instant::now(),
         };
         state.rebuild()?;
@@ -966,6 +980,9 @@ pub(super) fn run(
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            if with(|s| s.hidden_for_exit).unwrap_or(false) {
+                break;
+            }
             with(|s| {
                 if s.dirty {
                     s.paint();
@@ -974,22 +991,63 @@ pub(super) fn run(
         }
         Ok(())
     })();
-    // SAFETY: destroy before dropping TLS/graphics; no state borrow crosses destruction.
-    unsafe {
-        if IsWindow(hwnd).as_bool() {
-            let _ = DestroyWindow(hwnd);
+    let skip_destroy = with(|s| s.hidden_for_exit).unwrap_or(false) || hub::process_exiting();
+    if skip_destroy {
+        // Whole-process exit: hide and leave HWND teardown to OS process exit.
+        // SAFETY: hide our own tool HWND in case startup exited before WM_CLOSE.
+        unsafe {
+            if IsWindow(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                *kept_hwnd = true;
+            }
+        }
+    } else {
+        // SAFETY: destroy before dropping TLS/graphics; no state borrow crosses destruction.
+        unsafe {
+            if IsWindow(hwnd).as_bool() {
+                let _ = DestroyWindow(hwnd);
+            }
         }
     }
+    #[cfg(not(feature = "release"))]
+    let mut step = shutdown_trace(Some(diag.clone()));
+    #[cfg(not(feature = "release"))]
+    step(if skip_destroy {
+        "tool_exit_loop_done"
+    } else {
+        "onboarding_loop_done"
+    });
     let state = STATE.with(|cell| cell.borrow_mut().take());
     if let Some(mut s) = state {
         s.slot.store(0, Ordering::Release);
-        s.icons.detach(hwnd);
+        if skip_destroy {
+            std::mem::forget(s.icons);
+        } else {
+            s.icons.detach(hwnd);
+        }
+        #[cfg(not(feature = "release"))]
+        step("tool_icons");
         drop(s.pages);
         drop(s.bar);
+        #[cfg(not(feature = "release"))]
+        step("onboarding_pages_drop");
         drop(s.engine);
-        s.g.shutdown_quick_look(s.gpu.take());
+        #[cfg(not(feature = "release"))]
+        step("onboarding_engine_drop");
+        shutdown_tool_graphics(
+            s.g,
+            s.gpu.take(),
+            #[cfg(not(feature = "release"))]
+            &mut step,
+        );
+        #[cfg(not(feature = "release"))]
+        step("onboarding_gfx_drop");
     }
+    #[cfg(not(feature = "release"))]
+    step("onboarding_state_drop");
     hub::closed(no);
+    #[cfg(not(feature = "release"))]
+    step("onboarding_closed");
     result
 }
 fn drain(hwnd: HWND) {
@@ -1039,7 +1097,6 @@ fn drain(hwnd: HWND) {
             Message::Hook(op) => {
                 with(|s| s.hook(op));
             }
-            Message::FirstIdle { .. } => {}
         }
     }
     if activate {
@@ -1261,11 +1318,42 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_CLOSE => {
-            with(|s| s.finish("close"));
-            // SAFETY: all state borrows released; destroy only this popup.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
+            if hub::process_exiting() {
+                #[cfg(not(feature = "release"))]
+                let mut step = shutdown_trace(with(|s| s.diag.clone()));
+                with(|s| {
+                    s.finish("close");
+                    s.hidden_for_exit = true;
+                    s.slot.store(0, Ordering::Release);
+                });
+                #[cfg(not(feature = "release"))]
+                step("tool_exit_commit");
+                with(|s| s.g.detach_window_target_for_exit(s.no, exit_gpu_log));
+                #[cfg(not(feature = "release"))]
+                step("detach_target");
+                // SAFETY: hide our own onboarding window; skip DestroyWindow on process exit.
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+                #[cfg(not(feature = "release"))]
+                step("tool_exit_hide");
+                uia::destroy(hwnd);
+                uia::forget_hwnd(hwnd);
+                if let Some(no) = with(|s| s.no) {
+                    hub::closed(no);
+                }
+                // SAFETY: stop this tool's queue; no joins or waits on a main UI thread.
+                unsafe {
+                    PostQuitMessage(0);
+                }
+                return LRESULT(0);
             }
+            with(|s| s.finish("close"));
+            diagnostics::destroy_window(
+                hwnd,
+                #[cfg(not(feature = "release"))]
+                with(|s| s.diag.clone()),
+            );
         }
         WM_DESTROY => {
             uia::destroy(hwnd);

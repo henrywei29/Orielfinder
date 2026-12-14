@@ -285,8 +285,8 @@ pub(crate) fn control_pressed() -> bool {
 pub(crate) fn invalidate_pane(hwnd: HWND) {
     super::invalidate(hwnd);
 }
-pub(crate) fn close_pane(hwnd: HWND) {
-    super::post_close(hwnd);
+pub(crate) fn close_pane_forced(hwnd: HWND) {
+    super::post_close_forced(hwnd);
 }
 
 #[cfg(test)]

@@ -21,6 +21,35 @@ use windows::Win32::{
     Foundation::*, System::DataExchange::COPYDATASTRUCT, UI::WindowsAndMessaging::*,
 };
 
+#[test]
+fn settings_theme_frame_precedes_its_page_model_refresh() {
+    let f = Fixture::new();
+    let mut run = f.start("settings:open:general", false);
+    let before = run.wait(|events| count(events, "settings_window_open") > 0);
+    let refreshes = count(&before, "settings_refresh");
+    run.hook("theme:set:dark");
+    let events = run.wait(|events| {
+        count(events, "settings_refresh") > refreshes
+            && events[before.len()..]
+                .iter()
+                .any(|e| e["event"] == "accent_rebuilds" && e["target"] == "settings")
+    });
+    let changes = &events[before.len()..];
+    let frame = changes
+        .iter()
+        .position(|e| e["event"] == "accent_rebuilds" && e["target"] == "settings")
+        .unwrap();
+    let refresh = changes
+        .iter()
+        .position(|e| e["event"] == "settings_refresh")
+        .unwrap();
+    assert!(
+        frame < refresh,
+        "settings rebuilt page before painting theme: {changes:?}"
+    );
+    run.close();
+}
+
 fn fixture() -> Fixture {
     let f = Fixture::new();
     NamedWorkspaceStore::new(&f.paths.data)

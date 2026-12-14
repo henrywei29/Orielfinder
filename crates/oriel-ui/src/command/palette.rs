@@ -564,7 +564,7 @@ pub fn build_catalog(
         (
             "span.settings.toggle.tray",
             "MinimizeToTray",
-            false,
+            true,
             &["tray", "트레이"],
         ),
         (

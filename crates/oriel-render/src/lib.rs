@@ -109,11 +109,24 @@ pub type GpuReceiver = mpsc::Receiver<Result<GpuDevice>>;
 
 /// The slot is cleared by WM_DESTROY. No worker is joined on exit.
 pub fn spawn_gpu_init(monitor: isize, window: Arc<AtomicIsize>) -> std::io::Result<GpuReceiver> {
+    spawn_gpu_init_with(monitor, window, || {}, || {})
+}
+
+/// Run optional startup coordination inside the existing worker. The device,
+/// receiver and HWND wake have the same ownership as in spawn_gpu_init.
+pub fn spawn_gpu_init_with(
+    monitor: isize,
+    window: Arc<AtomicIsize>,
+    before: impl FnOnce() + Send + 'static,
+    after: impl FnOnce() + Send + 'static,
+) -> std::io::Result<GpuReceiver> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("gpu-init".into())
         .spawn(move || {
+            before();
             let result = create_device(HMONITOR(monitor as *mut _), false);
+            after();
             if tx.send(result).is_ok() {
                 let raw = window.load(Ordering::Acquire);
                 if raw != 0 {
@@ -301,6 +314,7 @@ pub struct Gfx {
     resources: Resources,
     factory: Option<ID2D1Factory1>,
     threaded_factory: bool,
+    d3d_bg_detached: bool,
     write: Option<IDWriteFactory>,
     format: Option<IDWriteTextFormat>,
     placeholder: Option<Placeholder>,
@@ -442,6 +456,17 @@ impl Gfx {
         Self::new_soft_with_factory(hwnd, dpi, true, |_| {})
     }
 
+    /// # Safety
+    /// Same HWND ownership and lifetime requirements as new_quick_look.
+    #[cfg(not(feature = "release"))]
+    pub unsafe fn new_quick_look_traced(
+        hwnd: HWND,
+        dpi: u32,
+        trace: impl FnMut(&str),
+    ) -> Result<Self> {
+        Self::new_soft_with_factory(hwnd, dpi, true, trace)
+    }
+
     fn new_soft_with_factory(
         hwnd: HWND,
         dpi: u32,
@@ -459,7 +484,12 @@ impl Gfx {
             factory
         };
         record("d2d_factory_ready");
-        let resources = soft_resources(&factory, dpi as f32)?;
+        let resources = soft_resources(&factory, dpi as f32, || {
+            #[cfg(not(feature = "release"))]
+            if threaded_factory {
+                record("dc_target_ready");
+            }
+        })?;
         record("software_target_ready");
         // SAFETY: DirectWrite factory/format stay on the UI thread with this Gfx.
         let (write, format) = unsafe {
@@ -467,6 +497,10 @@ impl Gfx {
             record("dwrite_factory_ready");
             // Missing/unusable Windows font file keeps the ordinary system path.
             let fonts = placeholder_fonts(&write).ok();
+            #[cfg(not(feature = "release"))]
+            if threaded_factory {
+                record("placeholder_fonts");
+            }
             let format = write.CreateTextFormat(
                 w!("Segoe UI"),
                 fonts.as_ref(),
@@ -480,13 +514,22 @@ impl Gfx {
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             (write, format)
         };
+        #[cfg(not(feature = "release"))]
+        if threaded_factory {
+            record("text_format");
+        }
         let placeholder = placeholder_glyphs(&format)?;
+        #[cfg(not(feature = "release"))]
+        if threaded_factory {
+            record("placeholder_glyphs");
+        }
         Ok(Self {
             hwnd,
             dpi: dpi as f32,
             resources,
             factory: Some(factory),
             threaded_factory,
+            d3d_bg_detached: false,
             write: Some(write),
             format: Some(format),
             placeholder: Some(placeholder),
@@ -680,7 +723,7 @@ impl Gfx {
     fn restore_soft(&mut self) {
         self.resources.release();
         if let Some(factory) = &self.factory {
-            if let Ok(resources) = soft_resources(factory, self.dpi) {
+            if let Ok(resources) = soft_resources(factory, self.dpi, || {}) {
                 self.resources = resources;
             }
         }
@@ -799,6 +842,100 @@ impl Gfx {
         self.release();
     }
 
+    /// Only after painting has stopped for final process exit. Release the
+    /// back buffer and swap chain while the owning HWND is still valid.
+    pub fn detach_window_target(&mut self) {
+        if self.resources.swap.is_some() {
+            self.clear_bitmaps();
+            self.resources.release_target();
+            drop(self.resources.d2d.take());
+        }
+    }
+
+    /// Detaches window-bound targets/D2D on this UI thread, then (under the
+    /// default `background` exit policy) immediately hands the free-threaded
+    /// D3D11 device to a background drop thread so driver teardown overlaps
+    /// with `DestroyWindow` and other shutdown work.
+    pub fn detach_window_target_for_exit(
+        &mut self,
+        window: u32,
+        log: impl Fn(&str, &[(&str, &str)]) + Send + 'static,
+    ) {
+        self.detach_window_target();
+        if exit_d3d_policy() != ExitD3dPolicy::Background {
+            return;
+        }
+        if let Some(device) = self.resources.d3d.take() {
+            match spawn_exit_d3d_drop(device, window, log) {
+                Ok(()) => self.d3d_bg_detached = true,
+                Err(device) => self.resources.d3d = Some(device),
+            }
+        }
+    }
+
+    /// Release the HWND target and device-bound resources on this UI thread.
+    /// At final process exit, follows the configured D3D exit policy (`background`
+    /// by default; Dev `ORIEL_DEV_EXIT_D3D` can also select `release` or `forget`).
+    /// D2D objects stay on the owning UI thread; only free-threaded `ID3D11Device`
+    /// may cross to a background drop thread.
+    pub fn shutdown_window(mut self, exiting: bool, mut step: impl FnMut(&str)) {
+        self.clear_bitmaps();
+        step("gfx_bitmaps");
+        if self.resources.dc.is_some() {
+            self.resources.release_target();
+        }
+        step("gfx_target");
+        drop(self.resources.d2d.take());
+        step("gfx_d2d");
+        let device = self.resources.d3d.take();
+        if exiting && self.d3d_bg_detached {
+            drop(device);
+            step("gfx_d3d_background_exit");
+        } else if exiting && device.is_some() {
+            match exit_d3d_policy() {
+                ExitD3dPolicy::Background => {
+                    let device = device.expect("checked Some");
+                    match spawn_exit_d3d_drop(device, 0, |_, _| {}) {
+                        Ok(()) => {
+                            self.d3d_bg_detached = true;
+                            step("gfx_d3d_background_exit");
+                        }
+                        Err(device) => {
+                            drop(device);
+                            step("gfx_d3d_release_exit");
+                        }
+                    }
+                }
+                ExitD3dPolicy::Release => {
+                    drop(device);
+                    step("gfx_d3d_release_exit");
+                }
+                ExitD3dPolicy::Forget => {
+                    // Final process exit only. Leave this one driver reference to OS
+                    // cleanup instead of starting a driver thread during OLE rundown.
+                    std::mem::forget(device);
+                    step("gfx_d3d_process_exit");
+                }
+            }
+        } else {
+            drop(device);
+            step("gfx_d3d");
+            if exiting {
+                if exit_d3d_policy() == ExitD3dPolicy::Release {
+                    drop(self.factory.take());
+                    step("gfx_factory_release_exit");
+                } else {
+                    // On a software frame with GPU init still in flight, the final
+                    // factory release may serialize with the driver loading DLLs.
+                    std::mem::forget(self.factory.take());
+                    step("gfx_factory_process_exit");
+                }
+            }
+        }
+        self.release();
+        step("gfx_text_factory");
+    }
+
     /// Releases the HWND target immediately and detaches the free-threaded
     /// devices. The optional GPU receiver can contain another initialized device.
     pub fn shutdown_quick_look(mut self, gpu: Option<GpuReceiver>) {
@@ -851,7 +988,140 @@ impl Drop for Gfx {
     }
 }
 
-fn soft_resources(factory: &ID2D1Factory1, dpi: f32) -> Result<Resources> {
+#[cfg_attr(feature = "release", allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExitD3dPolicy {
+    Background,
+    Release,
+    Forget,
+}
+
+#[cfg(not(feature = "release"))]
+impl ExitD3dPolicy {
+    fn parse(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("forget") => Self::Forget,
+            Some(v) if v.eq_ignore_ascii_case("release") => Self::Release,
+            _ => Self::Background,
+        }
+    }
+
+    fn current() -> Self {
+        static POLICY: std::sync::OnceLock<ExitD3dPolicy> = std::sync::OnceLock::new();
+        *POLICY.get_or_init(|| Self::parse(std::env::var("ORIEL_DEV_EXIT_D3D").ok().as_deref()))
+    }
+}
+
+#[cfg(not(feature = "release"))]
+fn exit_d3d_policy() -> ExitD3dPolicy {
+    ExitD3dPolicy::current()
+}
+
+#[cfg(feature = "release")]
+fn exit_d3d_policy() -> ExitD3dPolicy {
+    ExitD3dPolicy::Background
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExitReleaseWait {
+    pub timed_out: bool,
+    pub remaining: usize,
+    pub waited: std::time::Duration,
+}
+
+struct ExitD3dDevice {
+    _device: ID3D11Device,
+}
+
+// SAFETY: Constructed only after checking GetCreationFlags() lacks
+// D3D11_CREATE_DEVICE_SINGLETHREADED. ID3D11Device is free-threaded and
+// requires no COM STA apartment to drop.
+unsafe impl Send for ExitD3dDevice {}
+
+fn exit_release_tracker() -> &'static (std::sync::Mutex<usize>, std::sync::Condvar) {
+    static TRACKER: std::sync::OnceLock<(std::sync::Mutex<usize>, std::sync::Condvar)> =
+        std::sync::OnceLock::new();
+    TRACKER.get_or_init(|| (std::sync::Mutex::new(0), std::sync::Condvar::new()))
+}
+
+fn spawn_exit_d3d_drop(
+    device: ID3D11Device,
+    window: u32,
+    log: impl Fn(&str, &[(&str, &str)]) + Send + 'static,
+) -> std::result::Result<(), ID3D11Device> {
+    // SAFETY: query creation flags on this live UI-owned device.
+    let single_threaded =
+        unsafe { device.GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED.0 != 0 };
+    if single_threaded {
+        return Err(device);
+    }
+    let (lock, cvar) = exit_release_tracker();
+    *lock.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    let wrapped = ExitD3dDevice { _device: device };
+    let spawned = std::thread::Builder::new()
+        .name(format!("oriel-exit-d3d-{window}"))
+        .spawn(move || {
+            let win = window.to_string();
+            log("gpu_exit_release_start", &[("window", &win)]);
+            let started = std::time::Instant::now();
+            drop(wrapped);
+            let ms = format!("{:.3}", started.elapsed().as_secs_f64() * 1000.);
+            log("gpu_exit_release_end", &[("window", &win), ("ms", &ms)]);
+            let (lock, cvar) = exit_release_tracker();
+            let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *pending = pending.saturating_sub(1);
+            cvar.notify_all();
+        });
+    if spawned.is_err() {
+        let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *pending = pending.saturating_sub(1);
+        cvar.notify_all();
+        // Spawn failed: device was moved into the closure and already dropped on failure.
+        return Ok(());
+    }
+    Ok(())
+}
+
+/// Waits up to `timeout` for every background exit D3D device release thread
+/// to finish before `exit_released` and `TerminateProcess`.
+pub fn wait_exit_releases(timeout: std::time::Duration) -> ExitReleaseWait {
+    let started = std::time::Instant::now();
+    let (lock, cvar) = exit_release_tracker();
+    let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let deadline = started + timeout;
+    while *pending > 0 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return ExitReleaseWait {
+                timed_out: true,
+                remaining: *pending,
+                waited: started.elapsed(),
+            };
+        }
+        let (guard, result) = cvar
+            .wait_timeout(pending, left)
+            .unwrap_or_else(|e| e.into_inner());
+        pending = guard;
+        if result.timed_out() && *pending > 0 && std::time::Instant::now() >= deadline {
+            return ExitReleaseWait {
+                timed_out: true,
+                remaining: *pending,
+                waited: started.elapsed(),
+            };
+        }
+    }
+    ExitReleaseWait {
+        timed_out: false,
+        remaining: 0,
+        waited: started.elapsed(),
+    }
+}
+
+fn soft_resources(
+    factory: &ID2D1Factory1,
+    dpi: f32,
+    target_ready: impl FnOnce(),
+) -> Result<Resources> {
     // SAFETY: single-threaded factory is called on its owning UI thread.
     unsafe {
         let props = D2D1_RENDER_TARGET_PROPERTIES {
@@ -866,6 +1136,7 @@ fn soft_resources(factory: &ID2D1Factory1, dpi: f32) -> Result<Resources> {
             minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
         };
         let soft = factory.CreateDCRenderTarget(&props)?;
+        target_ready();
         let dc: ID2D1DeviceContext = soft.cast()?;
         let brush = dc.CreateSolidColorBrush(&rgb(0), None)?;
         Ok(Resources {
@@ -2076,5 +2347,39 @@ mod tests {
             let width: f32 = text.advances.iter().sum();
             assert!(width > 0.0 && width < 200.0 && text.baseline > 0.0);
         }
+    }
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn exit_d3d_policy_parses_all_modes_and_defaults_to_background() {
+        assert_eq!(ExitD3dPolicy::parse(None), ExitD3dPolicy::Background);
+        assert_eq!(ExitD3dPolicy::parse(Some("")), ExitD3dPolicy::Background);
+        assert_eq!(
+            ExitD3dPolicy::parse(Some("background")),
+            ExitD3dPolicy::Background
+        );
+        assert_eq!(
+            ExitD3dPolicy::parse(Some(" BACKGROUND ")),
+            ExitD3dPolicy::Background
+        );
+        assert_eq!(
+            ExitD3dPolicy::parse(Some("other")),
+            ExitD3dPolicy::Background
+        );
+        assert_eq!(ExitD3dPolicy::parse(Some("forget")), ExitD3dPolicy::Forget);
+        assert_eq!(
+            ExitD3dPolicy::parse(Some(" FORGET ")),
+            ExitD3dPolicy::Forget
+        );
+        assert_eq!(
+            ExitD3dPolicy::parse(Some("release")),
+            ExitD3dPolicy::Release
+        );
+        assert_eq!(
+            ExitD3dPolicy::parse(Some(" RELEASE ")),
+            ExitD3dPolicy::Release
+        );
+        let waited = wait_exit_releases(std::time::Duration::from_millis(50));
+        assert!(!waited.timed_out);
+        assert_eq!(waited.remaining, 0);
     }
 }

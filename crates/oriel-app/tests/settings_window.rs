@@ -16,11 +16,183 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     System::DataExchange::COPYDATASTRUCT,
     UI::HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext},
+    UI::Input::KeyboardAndMouse::IsWindowEnabled,
     UI::WindowsAndMessaging::{
-        GetWindowThreadProcessId, PostMessageW, SendMessageW, WM_CLOSE, WM_COPYDATA,
-        WM_LBUTTONDOWN, WM_LBUTTONUP,
+        GetDlgItem, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW,
+        SendMessageW, WM_CLOSE, WM_COPYDATA, WM_GETFONT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_SETTEXT,
     },
 };
+
+#[test]
+fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
+    let mut run = Run::start("settings:open:general");
+    let events = run.wait(|e| count(e, "opensource_text") > 0);
+    let created = events
+        .iter()
+        .find(|e| e["event"] == "settings_window_created")
+        .unwrap();
+    let tool = HWND(created["hwnd"].as_str().unwrap().parse::<isize>().unwrap() as _);
+    // A state request goes through the settings inbox after the text result.
+    assert_eq!(run.state("1")["page"], "general");
+    // SAFETY: query this private settings window and its own read-only EDIT.
+    let edit = unsafe { GetDlgItem(tool, 319) }.expect("licence EDIT not prepared");
+    // SAFETY: this test owns the isolated process and keeps its window alive.
+    assert!(!unsafe { IsWindowVisible(edit) }.as_bool());
+    run.hook("1", "open:opensource");
+    let events = run.wait(|e| {
+        e.iter().any(|v| {
+            v["event"] == "settings_page" && v["page"] == "opensource" && v["first"] == "1"
+        })
+    });
+    assert_eq!(count(&events, "opensource_loaded"), 1);
+    // SAFETY: read-only inspection of the live child after the page paint.
+    unsafe {
+        assert_eq!(GetDlgItem(tool, 319).unwrap(), edit);
+        assert!(IsWindowVisible(edit).as_bool());
+    }
+    run.hook("1", "click:nav.general");
+    let events = run.wait(|events| {
+        events
+            .iter()
+            .any(|e| e["event"] == "settings_page" && e["page"] == "general" && e["first"] == "0")
+    });
+    let page = events
+        .iter()
+        .rev()
+        .find(|e| e["event"] == "settings_page")
+        .unwrap();
+    assert!(page["hook_license_ms"].is_string());
+    // SAFETY: check the same test-owned children after the navigation frame.
+    unsafe {
+        assert!(!IsWindowVisible(edit).as_bool());
+        assert!(IsWindowVisible(GetDlgItem(tool, 310).unwrap()).as_bool());
+    }
+    run.hook("1", "close");
+    let events = run.wait(|e| count(e, "settings_window_closed") == 1);
+    run.close_main("1");
+    let exit_events = run.exit();
+    let _ = events;
+    assert!(exit_events.iter().any(|e| e["event"] == "shutdown_message"
+        && e["target"] == "child"
+        && e["id"] == "319"
+        && e["msg"] == "0x0082"));
+}
+
+#[test]
+fn settings_native_edits_reuse_handles_and_preserve_drafts() {
+    let mut run = Run::start("settings:open:general+settings:ui-state");
+    let events = run.wait(|e| count(e, "settings_ui_state") > 0);
+    let created = events
+        .iter()
+        .find(|e| e["event"] == "settings_window_created")
+        .unwrap();
+    let tool = HWND(created["hwnd"].as_str().unwrap().parse::<isize>().unwrap() as _);
+    // SAFETY: read-only queries/messages on this isolated child's native EDIT.
+    let (edit, font) = unsafe {
+        let edit = GetDlgItem(tool, 310).unwrap();
+        (edit, SendMessageW(edit, WM_GETFONT, WPARAM(0), LPARAM(0)))
+    };
+    run.hook("1", "set-control:general.tab1Behavior=2");
+    let enabled_until = Instant::now() + Duration::from_secs(8);
+    // SAFETY: read-only query of this private child's recorded left EDIT.
+    while !unsafe { IsWindowEnabled(edit) }.as_bool() {
+        assert!(
+            Instant::now() < enabled_until,
+            "left startup EDIT did not enable"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run.hook("1", r#"set-control:general.tab1Path="invalid\u0000path""#);
+    assert!(run.state("1")["controls"]
+        .as_str()
+        .unwrap()
+        .contains("general.pathError"));
+    let draft: Vec<_> = "M918 right draft".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: WM_SETTEXT is OS-marshalled to this child's right startup EDIT;
+    // the UTF-16 buffer remains live through this synchronous message.
+    unsafe {
+        SendMessageW(
+            GetDlgItem(tool, 311).unwrap(),
+            WM_SETTEXT,
+            WPARAM(0),
+            LPARAM(draft.as_ptr() as isize),
+        );
+    }
+    assert!(
+        run.state("1")["control_details"]
+            .as_str()
+            .unwrap()
+            .contains("M918 right draft"),
+        "right startup draft was read from a non-EDIT control sharing its fallback ID"
+    );
+    run.hook("1", "open:sidebar");
+    run.wait(|e| {
+        e.iter()
+            .rev()
+            .any(|e| e["event"] == "settings_page" && e["page"] == "sidebar")
+    });
+    // SAFETY: the cached child should remain owned by this live tool, hidden.
+    unsafe {
+        assert!(
+            IsWindow(edit).as_bool(),
+            "General EDIT was destroyed on navigation"
+        );
+        assert!(!IsWindowVisible(edit).as_bool());
+    }
+    for _ in 0..2 {
+        let before = count(&run.events(), "settings_window_open");
+        run.hook("1", "open:general");
+        let events = run.wait(|e| {
+            count(e, "settings_window_open") > before
+                && e.iter()
+                    .rfind(|v| v["event"] == "settings_page")
+                    .is_some_and(|v| v["page"] == "general" && v["first"] == "0")
+        });
+        let page = events
+            .iter()
+            .rev()
+            .find(|v| v["event"] == "settings_page")
+            .unwrap();
+        for key in ["hook_edit_ms", "dispatch_ms", "title_ms"] {
+            assert!(page[key].as_str().unwrap().parse::<f64>().unwrap() >= 0.);
+        }
+        // SAFETY: verify both HWND and selected GDI font are reused.
+        unsafe {
+            assert_eq!(GetDlgItem(tool, 310).unwrap(), edit);
+            assert_eq!(SendMessageW(edit, WM_GETFONT, WPARAM(0), LPARAM(0)), font);
+        }
+    }
+    run.hook("1", "open:appearance");
+    run.hook("1", "set-control:appearance.tags=true");
+    let red_until = Instant::now() + Duration::from_secs(8);
+    let red = loop {
+        // SAFETY: query only this test child's native tag-name EDIT.
+        if let Ok(red) = unsafe { GetDlgItem(tool, 312) } {
+            break red;
+        }
+        assert!(Instant::now() < red_until, "tag-name EDIT was not created");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let red_draft: Vec<_> = "M918 red draft".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: synchronous, OS-marshalled text to this child's cached EDIT.
+    unsafe {
+        SendMessageW(
+            red,
+            WM_SETTEXT,
+            WPARAM(0),
+            LPARAM(red_draft.as_ptr() as isize),
+        );
+    }
+    assert!(
+        run.state("1")["control_details"]
+            .as_str()
+            .unwrap()
+            .contains("M918 red draft"),
+        "tag draft lookup matched a non-EDIT fallback ID"
+    );
+    run.close_main("1");
+    run.exit();
+}
 
 struct Run {
     child: Child,
@@ -224,6 +396,12 @@ fn singleton_uses_own_thread_changes_owner_and_survives_opener_close() {
         e.iter()
             .any(|e| e["event"] == "window_thread_done" && window(e) == "2")
     });
+    assert!(!run.events().iter().any(|e| window(e) == "2"
+        && e["event"] == "shutdown_step"
+        && matches!(
+            e["step"].as_str(),
+            Some("ole_process_exit" | "detach_target")
+        )));
     let state = run.state("1");
     assert_eq!(state["open"], "true");
     assert_eq!(state["owner"], "1");
@@ -325,6 +503,18 @@ fn last_main_close_exits_with_settings_open_within_budget() {
             .unwrap()
     };
     assert_eq!(count(&events, "settings_window_closed"), 1);
+    for step in [
+        "settings_edit_drop",
+        "settings_engine_drop",
+        "settings_state_drop",
+    ] {
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "shutdown_step" && e["step"] == step),
+            "{step}"
+        );
+    }
     assert!(
         t("exit_released") - t("close_requested") <= 200.,
         "close -> exit {} ms",
@@ -616,4 +806,94 @@ fn external_appearance_scale_font_and_language_refresh_the_tool() {
     run.wait(|e| count(e, "settings_window_closed") == 1);
     run.close_main("1");
     run.exit();
+}
+
+#[test]
+fn whole_app_exit_commits_uncommitted_settings_edit_and_hides_without_destroy() {
+    let mut run = Run::start("settings:open:general+settings:ui-state");
+    let events = run.wait(|e| count(e, "settings_ui_state") == 1);
+    let first_tool = events
+        .iter()
+        .find(|e| e["event"] == "settings_window_created")
+        .unwrap()["hwnd"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // 1. Ordinary close of Settings alone still destroys the window (DestroyWindow).
+    run.hook("1", "close");
+    let after_solo = run.wait(|e| {
+        count(e, "settings_window_closed") == 1
+            && e.iter()
+                .any(|v| v["event"] == "shutdown_destroy_begin" && v["hwnd"] == first_tool)
+            && e.iter()
+                .any(|v| v["event"] == "shutdown_step" && v["step"] == "settings_loop_done")
+    });
+    assert!(
+        !after_solo
+            .iter()
+            .any(|v| v["event"] == "shutdown_step" && v["step"] == "tool_exit_hide"),
+        "solo close must not use process-exit hide path"
+    );
+
+    // 2. Reopen Settings, type an uncommitted path into the left startup EDIT
+    // without pressing Enter or blurring, then close the main window to exit.
+    run.hook("1", "open:general");
+    let events = run.wait(|e| count(e, "settings_window_created") == 2);
+    let second_tool_str = events
+        .iter()
+        .rfind(|e| e["event"] == "settings_window_created")
+        .unwrap()["hwnd"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second_tool = HWND(second_tool_str.parse::<isize>().unwrap() as _);
+    run.hook("1", "set-control:general.tab1Behavior=2");
+    run.wait(|e| {
+        e.iter().any(|ev| {
+            ev["event"] == "settings_control_changed" && ev["id"] == "general.tab1Behavior"
+        })
+    });
+    let enabled_until = Instant::now() + Duration::from_secs(8);
+    let edit = loop {
+        // SAFETY: query our isolated Settings window's left startup EDIT (310).
+        if let Ok(edit) = unsafe { GetDlgItem(second_tool, 310) } {
+            if unsafe { IsWindowEnabled(edit) }.as_bool() {
+                break edit;
+            }
+        }
+        assert!(
+            Instant::now() < enabled_until,
+            "startup EDIT did not enable"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let custom_dir = run.root.join("uncommitted-startup");
+    fs::create_dir(&custom_dir).unwrap();
+    let expected_path = custom_dir.to_string_lossy().into_owned();
+    let wide: Vec<_> = expected_path.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: set text directly in our isolated child's EDIT without Enter/blur.
+    unsafe {
+        SendMessageW(edit, WM_SETTEXT, WPARAM(0), LPARAM(wide.as_ptr() as isize));
+    }
+
+    run.close_main("1");
+    let events = run.exit();
+    for step in ["tool_exit_commit", "tool_exit_hide", "tool_exit_loop_done"] {
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "shutdown_step" && e["step"] == step),
+            "missing {step}"
+        );
+    }
+    assert!(
+        !events
+            .iter()
+            .any(|e| e["event"] == "shutdown_destroy_begin" && e["hwnd"] == second_tool_str),
+        "whole-app exit must hide settings instead of calling DestroyWindow"
+    );
+    let persisted: Value =
+        json::from_slice(&fs::read(run.root.join("OrielFolderDev/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(persisted["Tab1StartupPath"], expected_path);
 }

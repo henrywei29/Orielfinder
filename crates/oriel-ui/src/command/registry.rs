@@ -422,7 +422,7 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.toggle.tray",
         Settings,
-        Command::Setting(SettingAction::Toggle("MinimizeToTray", false)),
+        Command::Setting(SettingAction::Toggle("MinimizeToTray", true)),
         &[]
     ),
     entry!(

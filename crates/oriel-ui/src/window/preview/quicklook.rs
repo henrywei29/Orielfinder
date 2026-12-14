@@ -536,9 +536,20 @@ pub(in crate::window) fn open_requested(main: HWND) {
 
 impl ParkedQuickLook {
     fn dispose(mut self, destroy: bool) {
+        #[cfg(not(feature = "release"))]
+        let mut step = crate::window::shutdown_trace(with_app(|a| a.diag.clone()));
         self.product_icons.detach(self.hwnd);
         self.gpu_slot.store(0, Ordering::Release);
+        #[cfg(not(feature = "release"))]
+        step("quicklook_icons");
         self.gfx.shutdown_quick_look(self.gpu);
+        #[cfg(not(feature = "release"))]
+        step("quicklook_gfx");
+        #[cfg(not(feature = "release"))]
+        {
+            drop(self.text);
+            step("quicklook_engine");
+        }
         if destroy && platform::post(self.hwnd, native::WM_QUICK_LOOK_DESTROY).is_err() {
             // SAFETY: this detached HWND still belongs to the calling UI thread.
             unsafe {
@@ -599,9 +610,13 @@ fn close_window(mut window: Window, reuse: bool, destroy: bool) {
     crate::window::uia::auxiliary::parked(window.hwnd);
     let started = Instant::now();
     let diag = window.diag.clone();
+    #[cfg(not(feature = "release"))]
+    let mut step = crate::window::shutdown_trace(Some(diag.clone()));
     window.slot.store(0, Ordering::Release);
     window.gpu_slot.store(0, Ordering::Release);
     window.retire();
+    #[cfg(not(feature = "release"))]
+    step("quicklook_retire");
     for edit in [window.pdf_edit.take(), window.ink.label_edit.take()]
         .into_iter()
         .flatten()
@@ -612,11 +627,19 @@ fn close_window(mut window: Window, reuse: bool, destroy: bool) {
         }
     }
     let retired = started.elapsed();
+    #[cfg(not(feature = "release"))]
+    step("quicklook_edits");
     window.worker.abandon();
+    #[cfg(not(feature = "release"))]
+    step("quicklook_worker");
     window.media_worker.abandon();
+    #[cfg(not(feature = "release"))]
+    step("quicklook_media");
     hub::closed(window.no);
     hub::unregister(window.no);
     let abandoned = started.elapsed();
+    #[cfg(not(feature = "release"))]
+    step("quicklook_unregister");
     let hwnd = window.hwnd;
     // SAFETY: the detached tool is owned by this thread. Release only its capture
     // and stop its timers before hiding it, with no borrow across re-entrancy.
@@ -634,9 +657,13 @@ fn close_window(mut window: Window, reuse: bool, destroy: bool) {
         let _ = ShowWindow(hwnd, SW_HIDE);
         !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool()
     };
+    #[cfg(not(feature = "release"))]
+    step("quicklook_hide");
     let drop_started = Instant::now();
     let recovering = window.recovering;
     let shell = window.into_shell();
+    #[cfg(not(feature = "release"))]
+    step("quicklook_state");
     if reuse && normal && !recovering {
         park(shell);
     } else {

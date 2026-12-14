@@ -440,7 +440,24 @@ fn run() -> io::Result<ExitCode> {
         session,
         restore_folder,
     );
+    #[cfg(not(feature = "release"))]
+    let mut mark = {
+        let mut start = std::time::Instant::now();
+        let diagnostics = &diagnostics;
+        move |name| {
+            diagnostics.borrow_mut().event(
+                name,
+                &[(
+                    "ms",
+                    &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+                )],
+            );
+            start = std::time::Instant::now();
+        }
+    };
     let released = window::hub::release();
+    #[cfg(not(feature = "release"))]
+    mark("shutdown_hub_release");
     if let Err(e) = &result {
         diagnostics.borrow().log.mark_unclean();
         diagnostics
@@ -449,9 +466,31 @@ fn run() -> io::Result<ExitCode> {
     }
     diagnostics.borrow_mut().finish()?;
     released?;
+    #[cfg(not(feature = "release"))]
+    mark("shutdown_final_finish");
     diagnostics.borrow_mut().log.close()?;
+    #[cfg(not(feature = "release"))]
+    mark("shutdown_log_close");
     drop(instance);
     let mut diagnostics = diagnostics.borrow_mut();
+    let gpu_wait = oriel_render::wait_exit_releases(Duration::from_millis(300));
+    #[cfg(not(feature = "release"))]
+    diagnostics.event(
+        "shutdown_wait_gpu_release",
+        &[
+            (
+                "ms",
+                &format!("{:.3}", gpu_wait.waited.as_secs_f64() * 1000.),
+            ),
+            (
+                "timed_out",
+                if gpu_wait.timed_out { "true" } else { "false" },
+            ),
+            ("remaining", &gpu_wait.remaining.to_string()),
+        ],
+    );
+    #[cfg(feature = "release")]
+    let _ = gpu_wait;
     let released_at = diagnostics.clock.elapsed();
     if let Some(perf) = &mut diagnostics.perf {
         #[cfg(not(feature = "release"))]
@@ -463,5 +502,10 @@ fn run() -> io::Result<ExitCode> {
         };
         perf.close(event)?;
     }
-    result.map(|()| ExitCode::SUCCESS)
+    result?;
+    drop(diagnostics);
+    use io::Write as _;
+    let _ = io::stdout().flush();
+    let _ = io::stderr().flush();
+    window::terminate_current_process()
 }

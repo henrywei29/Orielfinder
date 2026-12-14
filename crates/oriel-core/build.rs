@@ -70,30 +70,31 @@ fn main() {
                 .collect()
         })
         .collect();
-    code.push_str(&format!("static RAW: [[&str; {count}]; 10] = {rows:?};\n"));
+    let blobs: Vec<String> = rows.iter().map(|row| row.concat()).collect();
+    let offsets: Vec<Vec<u32>> = rows
+        .iter()
+        .map(|row| {
+            let mut offsets = vec![0];
+            let mut offset = 0u32;
+            for value in row {
+                offset = offset
+                    .checked_add(u32::try_from(value.len()).expect("catalogue length"))
+                    .expect("catalogue length");
+                offsets.push(offset);
+            }
+            offsets
+        })
+        .collect();
+    code.push_str(&format!("static RAW_BLOBS: [&str; 10] = {blobs:?};\n"));
+    code.push_str(&format!(
+        "static RAW_OFFSETS: [[u32; {}]; 10] = {offsets:?};\n",
+        count + 1
+    ));
     let missing: Vec<_> = rows
         .iter()
         .map(|row| row.iter().filter(|v| v.is_empty()).count())
         .collect();
     code.push_str(&format!("const MISSING: [usize; 10] = {missing:?};\n"));
-    let pseudo: Vec<Vec<_>> = rows
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|value| {
-                    if value.is_empty() {
-                        String::new()
-                    } else {
-                        let extra = (value.chars().count() * 2).div_ceil(5);
-                        format!("[!! {value}{} !!]", "~".repeat(extra))
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    code.push_str(&format!(
-        "#[cfg(not(feature = \"release\"))]\nstatic PSEUDO: [[&str; {count}]; 10] = {pseudo:?};\n"
-    ));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("catalogue.rs"), code).expect("write compiled catalogue");
 }

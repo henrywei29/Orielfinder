@@ -215,7 +215,7 @@ impl Pane<'_> {
         }
         if self.w.thumb_bench.as_ref().is_some_and(Run::done) {
             platform::kill_timer(ctx.hwnd, TIMER_THUMB_BENCH);
-            post_close(ctx.hwnd);
+            post_close_forced(ctx.hwnd);
         }
     }
     pub(crate) fn thumb_bench_tick(&mut self, ctx: &mut PaneContext<'_>) {
@@ -264,7 +264,7 @@ impl Pane<'_> {
                 if let Ok(mut d) = ctx.diag.try_borrow_mut() {
                     d.failure = Some("thumbnail bench timer failed".into());
                 }
-                post_close(ctx.hwnd);
+                post_close_forced(ctx.hwnd);
                 return;
             }
         }

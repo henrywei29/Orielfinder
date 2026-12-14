@@ -547,7 +547,7 @@ mod tests {
         // single-threaded Direct2D target. All objects stay on this thread.
         unsafe {
             let factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
-            let resources = crate::soft_resources(&factory, DPI).unwrap();
+            let resources = crate::soft_resources(&factory, DPI, || {}).unwrap();
             let soft = resources.soft.as_ref().unwrap();
             let dc = resources.dc.as_ref().unwrap();
             let hdc = CreateCompatibleDC(HDC::default());
