@@ -141,8 +141,10 @@ impl View for Placeholder {
         }
         frame.unclip();
         if focus {
-            frame.outline(
+            frame.rounded_outline(
                 [r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0],
+                crate::theme::metrics::ROW_RADIUS,
+                1.,
                 crate::theme::palette().accent.rgb,
             );
         }

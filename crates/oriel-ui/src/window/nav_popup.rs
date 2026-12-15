@@ -200,8 +200,13 @@ impl State {
         let p = &self.popup;
         let palette = theme::palette();
         frame.clip([0., 0., client[0], client[1]]);
-        frame.rounded_fill(p.rect, 8., palette.content.rgb);
-        frame.rounded_outline(p.rect, 8., 1., palette.border_subtle);
+        frame.rounded_fill(p.rect, theme::metrics::POPUP_RADIUS, palette.content.rgb);
+        frame.rounded_outline(
+            p.rect,
+            theme::metrics::POPUP_RADIUS,
+            1.,
+            palette.border_subtle,
+        );
         frame.clip([
             p.rect[0] + PAD,
             p.rect[1] + PAD,
@@ -231,7 +236,7 @@ impl State {
                     continue;
                 }
                 if p.hot == Some(i) && row.enabled {
-                    frame.rounded_fill(r, 4., palette.bg_hover.rgb);
+                    frame.rounded_fill(r, theme::metrics::ROW_RADIUS, palette.bg_hover.rgb);
                 }
                 let color = if row.enabled || row.checked {
                     palette.text_primary.rgb

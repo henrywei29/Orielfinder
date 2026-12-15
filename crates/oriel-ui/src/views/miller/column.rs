@@ -131,6 +131,10 @@ impl Column {
         row: f32,
         inset: f32,
     ) -> windows::core::Result<usize> {
+        // Ancestors loaded directly for a deep path own independent models.
+        if let Some(parent) = &mut self.model {
+            parent.tags_enabled = current.tags_enabled;
+        }
         let model = self.model.as_ref().unwrap_or(current);
         let body = self.body(scale);
         let width = ((body[2] - body[0]) / scale).max(1.0);
@@ -195,9 +199,9 @@ impl Column {
                                 &n.to_string().encode_utf16().collect::<Vec<_>>(),
                                 33.0,
                                 row / scale,
-                                TextStyle::Secondary,
+                                TextStyle::Name,
                                 true,
-                                Some(10.0),
+                                Some(metrics.item_font),
                             )
                             .map(|text| (n, text))
                     })
@@ -213,12 +217,11 @@ impl Column {
         model: &FolderModel,
         id: u32,
         base: u32,
-        active: bool,
         palette: &crate::theme::Palette,
-    ) -> (u32, Option<u32>) {
+    ) -> u32 {
         let selected = model.selection.selected.contains(&id);
         let on_path = self.on_path == Some(id);
-        let background = if on_path && self.pressed != Some(id) {
+        if on_path && self.pressed != Some(id) {
             palette.path_highlight.blend_over(base)
         } else {
             selection::row_background_pressed_with(
@@ -228,15 +231,7 @@ impl Column {
                 selected || on_path,
                 self.pressed == Some(id),
             )
-        };
-        let path_marker = on_path.then_some(if palette.is_high_contrast {
-            palette.selected_text.rgb
-        } else if selected && active {
-            palette.accent.rgb
-        } else {
-            palette.text_tertiary.rgb
-        });
-        (background, path_marker)
+        }
     }
 
     pub(super) fn draw(
@@ -288,16 +283,20 @@ impl Column {
                         || palette.is_high_contrast && state.drop_target == Some(id),
                     self.hover == Some(id),
                 );
-                let (mut background, path_marker) =
-                    self.row_highlight(model, id, base, state.active, &palette);
+                let mut background = self.row_highlight(model, id, base, &palette);
                 if palette.is_high_contrast && state.drop_target == Some(id) {
                     background = palette.drag_target_row.rgb;
                 }
-                if background != palette.content.rgb {
-                    frame.fill(r, background);
-                }
-                if let Some(color) = path_marker {
-                    frame.fill([r[0] + 2.0, y + 5.0, r[0] + 5.0, y + row_dip - 5.0], color);
+                selection::draw_row(frame, r, base, background, palette.content.rgb);
+                if palette.is_high_contrast && self.on_path == Some(id) {
+                    let px = 1. / scale;
+                    let [l, t, right, bottom] = selection::row_rect(r);
+                    frame.rounded_outline(
+                        [l + px, t + px, right - px, bottom - px],
+                        crate::theme::metrics::ROW_RADIUS,
+                        px,
+                        palette.selected_text,
+                    );
                 }
                 let iy = y + (row_dip - icon) * 0.5;
                 if let Some(r) = checkboxes.rect(r, 1., metrics, false) {
@@ -374,12 +373,9 @@ impl Column {
                     frame.line([x + 1.0, middle], [x - 2.0, middle + 3.0], color);
                 }
                 if state.focus && model.selection.focus == Some(id) {
-                    selection::draw_focus_with(
-                        &palette,
-                        frame,
-                        [r[0] + 2.0, r[1] + 1.0, r[2] - 2.0, r[3] - 1.0],
-                    );
+                    selection::draw_focus_with(&palette, frame, selection::row_rect(r));
                 }
+                crate::views::tag_marker::draw(frame, r, model, id);
             }
         }
         frame.unclip();
@@ -396,11 +392,11 @@ impl Column {
             frame.fill([grip, rect[1], rect[2], rect[3]], palette.miller_grip_hover);
         }
         if state.active && rect[2] > rect[0] + 4. {
-            frame.outline_alpha(
+            frame.rounded_outline(
                 [rect[0] + 0.5, rect[1] + 0.5, grip - 0.5, rect[3] - 0.5],
-                palette.accent_dim.rgb,
+                crate::theme::metrics::ROW_RADIUS,
                 1.,
-                palette.accent_dim.alpha_f32(),
+                palette.accent_dim,
             );
         }
         frame.unclip();

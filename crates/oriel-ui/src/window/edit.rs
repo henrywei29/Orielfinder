@@ -8,13 +8,27 @@ use windows::{
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::EM_SETSEL,
+            Controls::{EM_SETMARGINS, EM_SETSEL},
             Input::{Ime::*, KeyboardAndMouse::*},
             Shell::*,
             WindowsAndMessaging::*,
         },
     },
 };
+
+fn line_rect(outer: Rect, dpi: u32, height: i32, left_dip: f32) -> Rect {
+    let scale = dpi as f32 / 96.;
+    let height = height.min((outer.bottom - outer.top - 2).max(0));
+    let top = outer.top + (outer.bottom - outer.top - height) / 2;
+    let right = (outer.right - (crate::theme::metrics::FIELD_PADDING * scale).round() as i32)
+        .max(outer.left);
+    Rect {
+        left: (outer.left + (left_dip * scale).round() as i32).min(right),
+        top,
+        right,
+        bottom: top + height,
+    }
+}
 
 pub(super) struct EditHost {
     pub hwnd: HWND,
@@ -41,15 +55,7 @@ impl EditHost {
         id: usize,
         proc: SubclassProc,
     ) -> Result<Self> {
-        Self::create_styled(
-            parent,
-            rect,
-            dpi,
-            text,
-            id,
-            proc,
-            (WINDOW_STYLE(ES_AUTOHSCROLL as u32), EDIT_FONT_DIP),
-        )
+        Self::create_borderless(parent, rect, dpi, text, id, proc, EDIT_FONT_DIP)
     }
     pub fn create_styled(
         parent: HWND,
@@ -85,7 +91,7 @@ impl EditHost {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn create_with_border(
+    pub(super) fn create_with_border(
         parent: HWND,
         rect: Rect,
         dpi: u32,
@@ -171,6 +177,26 @@ impl EditHost {
             )?;
         }
         Ok(())
+    }
+    /// Single-line EDIT ignores EM_SETRECT. Centre the child itself and let
+    /// the parent own the complete rounded field, including its focus stroke.
+    pub fn update_line(
+        &mut self,
+        outer: Rect,
+        dpi: u32,
+        font_dip: f32,
+        left_dip: f32,
+    ) -> Result<()> {
+        if self.dpi != dpi || self.font_dip != font_dip {
+            self.font_dip = font_dip;
+            self.set_font(dpi)?;
+        }
+        let rect = line_rect(outer, dpi, self.line_height(), left_dip);
+        // SAFETY: synchronous message to our own live child, both margins zero.
+        unsafe {
+            SendMessageW(self.hwnd, EM_SETMARGINS, WPARAM(3), LPARAM(0));
+        }
+        self.update(rect, dpi)
     }
     pub fn update_sized(&mut self, rect: Rect, dpi: u32, font_dip: f32) -> Result<()> {
         if self.font_dip != font_dip {
@@ -473,6 +499,26 @@ mod test_chord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_line_edit_centers_measured_text_and_scales_padding() {
+        let outer = Rect {
+            left: 20,
+            top: 10,
+            right: 320,
+            bottom: 52,
+        };
+        let r = line_rect(outer, 144, 24, 8.);
+        assert_eq!(
+            r,
+            Rect {
+                left: 32,
+                top: 19,
+                right: 308,
+                bottom: 43
+            }
+        );
+    }
 
     #[test]
     fn ui_edit_font_uses_negative_window_dpi_height_and_natural_width() {

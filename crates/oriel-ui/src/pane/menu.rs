@@ -5,7 +5,7 @@
 //! Coordinates are DIP. Pure state + layout; actions are applied by the pane.
 use crate::{pane::group::GroupBy, strings::Strings, theme, views::details::columns::Column};
 use oriel_core::view_mode::{Density, ViewMode};
-use oriel_render::{DisplayList, DrawCmd, Frame, TextEngine, TextLayout, TextStyle};
+use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MenuAction {
@@ -413,12 +413,17 @@ impl ViewMenu {
         let Some(texts) = &self.texts else {
             return;
         };
-        frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
-            rect: self.rect,
-            radius: 8.0,
-            color: theme::palette().content.into(),
-        }]));
-        frame.outline(self.rect, theme::palette().border_subtle);
+        frame.rounded_fill(
+            self.rect,
+            theme::metrics::POPUP_RADIUS,
+            theme::palette().content,
+        );
+        frame.rounded_outline(
+            self.rect,
+            theme::metrics::POPUP_RADIUS,
+            1.,
+            theme::palette().border_subtle,
+        );
         for (i, (row, r)) in self.rows.iter().enumerate() {
             match row {
                 Row::Separator => {
@@ -431,11 +436,7 @@ impl ViewMenu {
                     continue;
                 }
                 Row::Action(_) if self.hover == Some(i) => {
-                    frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
-                        rect: *r,
-                        radius: 4.0,
-                        color: theme::palette().bg_hover.into(),
-                    }]));
+                    frame.rounded_fill(*r, theme::metrics::ROW_RADIUS, theme::palette().bg_hover);
                 }
                 _ => {}
             }

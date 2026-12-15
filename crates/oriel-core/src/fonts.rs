@@ -80,13 +80,6 @@ pub fn cjk_fallback_order(ui_language: &str) -> [&'static str; 4] {
             "Yu Gothic UI",
             "Malgun Gothic",
         ]
-    } else if lang.starts_with("zh") {
-        [
-            "Microsoft YaHei UI",
-            "Microsoft JhengHei UI",
-            "Yu Gothic UI",
-            "Malgun Gothic",
-        ]
     } else if lang.starts_with("ja") {
         [
             "Yu Gothic UI",
@@ -94,12 +87,19 @@ pub fn cjk_fallback_order(ui_language: &str) -> [&'static str; 4] {
             "Microsoft YaHei UI",
             "Microsoft JhengHei UI",
         ]
-    } else {
+    } else if lang.starts_with("ko") {
         [
             "Malgun Gothic",
             "Microsoft YaHei UI",
             "Microsoft JhengHei UI",
             "Yu Gothic UI",
+        ]
+    } else {
+        [
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Yu Gothic UI",
+            "Malgun Gothic",
         ]
     }
 }
@@ -121,7 +121,9 @@ pub fn resolve_font_spec(font_key: Option<&str>, ui_language: &str) -> ResolvedF
         .find(|f| Some(f.key) == font_key.map(str::trim))
         .unwrap_or(&FONT_CATALOG[0]);
     let order = cjk_fallback_order(ui_language);
-    let extra_cjk = (matches!(entry.key, "Inter" | "Geist") && order[0] == "Microsoft YaHei UI")
+    let extra_cjk = (matches!(entry.key, "Inter" | "Geist")
+        && ui_language.to_ascii_lowercase().starts_with("zh")
+        && order[0] == "Microsoft YaHei UI")
         .then_some(FONT_CATALOG[3].bundled)
         .flatten();
     let mut families = vec![entry.bundled.map_or(entry.key, |b| b.family_name)];

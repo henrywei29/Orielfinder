@@ -24,7 +24,7 @@ impl Entry {
         })
     }
 
-    pub(crate) fn unkeyed(name: &[u16], attributes: u32, size: u64, modified: u64) -> Self {
+    pub fn unkeyed(name: &[u16], attributes: u32, size: u64, modified: u64) -> Self {
         Self {
             name: name.into(),
             attributes,

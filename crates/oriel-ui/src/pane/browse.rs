@@ -242,21 +242,30 @@ impl Pane<'_> {
             && oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_none();
         if ctx.first_frame
             && self.s.model.tags_enabled
-            && self.s.views.mode == oriel_core::view_mode::ViewMode::Details
             && self.s.tag_lookup != Some(self.s.model.listing_generation)
         {
             if let Some(store) = crate::window::tags::store().filter(|s| s.load_error().is_none()) {
                 let model = &self.s.model;
-                let paths: Vec<_> = self
-                    .s
-                    .views
-                    .active()
-                    .visible_range(model)
-                    .filter_map(|i| model.path_of(*model.indices.get(i)?))
-                    .filter(|p| {
-                        store.get_cached_tag(p).is_none() && oriel_core::tags::path_key(p).is_some()
-                    })
-                    .collect();
+                let mut paths = Vec::new();
+                let mut collect =
+                    |m: &super::model::FolderModel, range: std::ops::Range<usize>| {
+                        paths.extend(range.filter_map(|i| m.path_of(*m.indices.get(i)?)).filter(
+                            |p| {
+                                store.get_cached_tag(p).is_none()
+                                    && oriel_core::tags::path_key(p).is_some()
+                            },
+                        ));
+                    };
+                if self.in_miller() {
+                    let miller = &self.s.views.miller;
+                    for index in 0..miller.column_count() {
+                        if let Some(column) = miller.model_at(model, index) {
+                            collect(column, miller.uia_visible_range(model, index));
+                        }
+                    }
+                } else {
+                    collect(model, self.s.views.active().visible_range(model));
+                }
                 if !paths.is_empty()
                     && crate::window::tags::request_lookup(
                         ctx.hwnd,

@@ -6,7 +6,7 @@ use crate::{
         build_catalog, filter_catalog, ItemKind, OpenTab, PaletteContext, PaletteItem, ScoredItem,
     },
     pane::toast::ToastKind,
-    theme,
+    theme::{self, metrics::CARD_RADIUS},
 };
 use oriel_render::{TextLayout, TextStyle};
 use std::{collections::HashMap, time::Instant};
@@ -20,7 +20,6 @@ const EDIT_ID: usize = 108;
 const FONT_DIP: f32 = 14.0;
 const CARD_TOP: f32 = 80.0;
 const CARD_WIDTH: f32 = 560.0;
-const CARD_RADIUS: f32 = 12.0;
 const INPUT_HEIGHT: f32 = 42.0;
 const SEPARATOR_H: f32 = 1.0;
 const ROW_HEIGHT: f32 = 36.0;

@@ -344,8 +344,13 @@ impl ControlText {
             (top + bottom) * 0.5
         };
         if row.card {
-            f.rounded_fill(r, 10., color(p.card));
-            f.rounded_outline(r, 10., 1., ink(p.border_subtle));
+            f.rounded_fill(r, crate::theme::metrics::CARD_RADIUS, color(p.card));
+            f.rounded_outline(
+                r,
+                crate::theme::metrics::CARD_RADIUS,
+                1.,
+                ink(p.border_subtle),
+            );
         }
         let header = if image_combo {
             [l, top, right, top + 76.]
@@ -435,7 +440,11 @@ impl ControlText {
             }
             Kind::Combo(_) | Kind::TextBox(_) => {
                 let box_r = control_box_rect(c, r);
-                f.rounded_fill(box_r, 6., color(p.bg_layer2));
+                f.rounded_fill(
+                    box_r,
+                    crate::theme::metrics::CONTROL_RADIUS,
+                    color(p.bg_layer2),
+                );
                 let edit_focused = matches!(c.kind, Kind::TextBox(_)) && v.focused;
                 let border = if edit_focused {
                     if p.is_high_contrast {
@@ -448,7 +457,7 @@ impl ControlText {
                 };
                 f.rounded_outline(
                     box_r,
-                    6.,
+                    crate::theme::metrics::CONTROL_RADIUS,
                     if edit_focused {
                         p.focus_stroke_width
                     } else {
@@ -513,12 +522,12 @@ impl ControlText {
                     let selected = i == radio.selected;
                     f.rounded_fill(
                         card,
-                        8.,
+                        crate::theme::metrics::CARD_RADIUS,
                         color(if selected { p.bg_selected } else { p.bg_layer2 }),
                     );
                     f.rounded_outline(
                         card,
-                        8.,
+                        crate::theme::metrics::CARD_RADIUS,
                         1.,
                         ink(if selected { t.radio } else { p.border_subtle }),
                     );
@@ -580,8 +589,17 @@ impl ControlText {
                 let style = button_paint(*p, *style, c.enabled, v);
                 let width = button_width(self.value.width(), right - l - 32.);
                 let button = [right - 16. - width, cy - 18., right - 16., cy + 18.];
-                f.rounded_fill(button, 6., color(style.fill));
-                f.rounded_outline(button, 6., 1., color(style.border));
+                f.rounded_fill(
+                    button,
+                    crate::theme::metrics::CONTROL_RADIUS,
+                    color(style.fill),
+                );
+                f.rounded_outline(
+                    button,
+                    crate::theme::metrics::CONTROL_RADIUS,
+                    1.,
+                    color(style.border),
+                );
                 f.text_layout(
                     &self.value,
                     nav_text_rect(
@@ -642,8 +660,8 @@ impl ControlText {
             return;
         }
         let r = c.popup(anchor, client);
-        f.rounded_fill(r, 6., p.flyout_background);
-        f.rounded_outline(r, 6., 1., p.border_control);
+        f.rounded_fill(r, crate::theme::metrics::POPUP_RADIUS, p.flyout_background);
+        f.rounded_outline(r, crate::theme::metrics::POPUP_RADIUS, 1., p.border_control);
         f.clip(r);
         for (i, text) in self.items.iter().enumerate().skip(c.first_visible()) {
             let top = r[1] + i as f32 * c.row_height - c.scroll.offset;
@@ -652,7 +670,11 @@ impl ControlText {
             }
             let row = [r[0], top, r[2], top + c.row_height];
             let (bg, fg) = nav_colors(*p, i == c.highlight, false);
-            f.fill(row, bg);
+            f.rounded_fill(
+                crate::pane::selection::row_rect(row),
+                crate::theme::metrics::ROW_RADIUS,
+                bg,
+            );
             if let Some(Some(image)) = c.previews.get(i) {
                 f.bitmap(
                     [r[0] + 6., top + 8., r[0] + 46., top + 48.],

@@ -838,7 +838,11 @@ impl State {
                     let Some((label, value)) = row else { continue };
                     let value_rect = [l + layout.label_width, row_top, r, row_top + ROW];
                     if self.focused_row == Some(index) {
-                        frame.fill(value_rect, theme::palette().list_selected);
+                        frame.rounded_fill(
+                            value_rect,
+                            theme::metrics::ROW_RADIUS,
+                            theme::palette().list_selected,
+                        );
                     }
                     frame.text_layout(
                         label,

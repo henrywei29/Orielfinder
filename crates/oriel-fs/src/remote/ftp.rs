@@ -34,6 +34,7 @@ struct TlsSocket {
     control: Option<ControlTrace>,
     data: bool,
     closed: bool,
+    aborting: bool,
 }
 impl TlsSocket {
     fn close_data(&mut self, abort: bool) -> std::io::Result<()> {
@@ -189,7 +190,7 @@ impl Write for TlsSocket {
 impl Drop for TlsSocket {
     fn drop(&mut self) {
         // LIST and other library-owned data streams also need a clean close.
-        let _ = self.close_data(false);
+        let _ = self.close_data(self.aborting);
         if let Some(diagnostic) = &self.diagnostic {
             diagnostic.event(if self.control.is_some() {
                 "control_tls_stream_drop"
@@ -238,6 +239,7 @@ impl suppaftp::TlsConnector for TofuConnector {
             control: (control && self.diagnostic.is_some()).then(ControlTrace::default),
             data: !control,
             closed: false,
+            aborting: false,
         };
         let cert = stream
             .stream
@@ -640,6 +642,29 @@ impl Session for FtpSession {
             .rm(path)
             .map_err(|e| self.error(e))
     }
+    fn remove_partial(
+        &mut self,
+        path: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), RemoteError> {
+        let mut retries = 4;
+        loop {
+            self.check(path, cancel)?;
+            let result = self
+                .stream
+                .as_mut()
+                .ok_or(RemoteError::Disconnected)?
+                .rm(path);
+            if retries > 0
+                && matches!(&result, Err(FtpError::UnexpectedResponse(r)) if r.status.code() == 550)
+            {
+                retries -= 1;
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            return result.map_err(|e| self.error(e));
+        }
+    }
     fn remove_dir(&mut self, path: &str, cancel: &CancellationToken) -> Result<(), RemoteError> {
         self.check(path, cancel)?;
         self.stream
@@ -772,6 +797,27 @@ impl Session for FtpSession {
     fn cancel(&mut self) {
         if let Some(diagnostic) = &self.diagnostic {
             diagnostic.event("cancel_socket_shutdown_start");
+        }
+        // suppaftp sends ABOR before dropping the TLS data socket and consumes
+        // 426/226. Bound both control reads and writes even on a silent peer.
+        if self
+            .file
+            .as_ref()
+            .is_some_and(|f| matches!(f.get_ref(), DataStream::Ssl(_)))
+        {
+            if let (Some(socket), Some(ftp)) = (&self.socket, &mut self.stream) {
+                let timeout = Some(Duration::from_millis(100));
+                if socket.set_read_timeout(timeout).is_ok()
+                    && socket.set_write_timeout(timeout).is_ok()
+                {
+                    if let Some(mut file) = self.file.take() {
+                        if let DataStream::Ssl(tls) = file.get_mut() {
+                            tls.aborting = true;
+                        }
+                        let _ = ftp.abort(file);
+                    }
+                }
+            }
         }
         // A TransferStream drop can read/drain sockets. Close both before dropping it.
         if let Some(file) = &mut self.file {
@@ -1000,6 +1046,34 @@ mod tests {
         });
         assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     }
+    #[test]
+    fn partial_cleanup_retries_busy_data_handler_only() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            control
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            control.write_all(b"220 ready\r\n").unwrap();
+            let mut reader = BufReader::new(control.try_clone().unwrap());
+            for reply in ["550 busy", "550 busy", "250 deleted"] {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line, "DELE /partial\r\n");
+                writeln!(control, "{reply}\r").unwrap();
+            }
+        });
+        let stream =
+            ImplFtpStream::connect_with_stream(TcpStream::connect(address).unwrap()).unwrap();
+        let mut session = FtpSession::default();
+        session.stream = Some(stream);
+        session
+            .remove_partial("/partial", &CancellationToken::default())
+            .unwrap();
+        server.join().unwrap();
+    }
+
     #[test]
     fn raw_mdtm_server_time() {
         assert_eq!(

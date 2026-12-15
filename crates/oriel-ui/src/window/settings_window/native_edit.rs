@@ -58,6 +58,10 @@ fn apply_visibility(changes: &[(HWND, bool)]) {
     }
 }
 
+fn uncovered(r: [f32; 4], popup: Option<[f32; 4]>) -> bool {
+    popup.is_none_or(|p| r[0] >= p[2] || p[0] >= r[2] || r[1] >= p[3] || p[1] >= r[3])
+}
+
 pub(super) fn sync() {
     let needed = with(|s| {
         std::mem::replace(&mut s.edit_sync, false)
@@ -74,6 +78,12 @@ pub(super) fn sync() {
     }
     let Some((parent, dpi, level, family, lang, page, focus, mut editors, specs, batch, licence)) =
         with(|s| {
+            let popup = s.open_combo().and_then(|i| {
+                let Kind::Combo(combo) = &s.page().controls[i].kind else {
+                    return None;
+                };
+                Some(combo.popup(s.combo_anchor(i), [s.width, s.height]))
+            });
             let specs = s
                 .page()
                 .controls
@@ -92,7 +102,9 @@ pub(super) fn sync() {
                         r,
                         text.text.clone(),
                         c.enabled,
-                        r[1] >= CAPTION_HEIGHT.get() + 76. && r[3] <= s.height,
+                        r[1] >= CAPTION_HEIGHT.get() + 76.
+                            && r[3] <= s.height
+                            && uncovered(r, popup),
                         control_id(s.navigation.page, i, &c.id),
                         text.placeholder.clone(),
                         c.data().name,
@@ -134,13 +146,16 @@ pub(super) fn sync() {
         )
     };
     let mut changes = Vec::new();
-    let mut visibility = |hwnd, show| {
+    let mut visibility = |hwnd: HWND, show: bool| {
         // SAFETY: check WS_VISIBLE on the owned child itself, even if the
         // parent is minimized. Never call ShowWindow under a TLS borrow.
         unsafe {
+            if (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0) == show {
+                return;
+            }
             if !batch {
                 let _ = ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            } else if (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0) != show {
+            } else {
                 changes.push((hwnd, show));
             }
         }
@@ -227,7 +242,9 @@ pub(super) fn sync() {
             }
             // SAFETY: owned child, no settings state borrow across reentrant native calls.
             unsafe {
-                let _ = EnableWindow(hwnd, *enabled);
+                if (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_DISABLED.0 == 0) != *enabled {
+                    let _ = EnableWindow(hwnd, *enabled);
+                }
                 if editor.cue != *placeholder {
                     let cue: Vec<_> = placeholder.encode_utf16().chain(Some(0)).collect();
                     SendMessageW(
@@ -245,7 +262,9 @@ pub(super) fn sync() {
                 if focus == Focus::Control(*index) && *visible && *enabled && GetFocus() != hwnd {
                     let _ = SetFocus(hwnd);
                 }
-                let _ = InvalidateRect(hwnd, None, true);
+                if *visible && !batch {
+                    let _ = InvalidateRect(hwnd, None, true);
+                }
             }
             editor.text.clone_from(text);
         }
@@ -520,4 +539,33 @@ unsafe extern "system" fn subclass(
     }
     // SAFETY: unchanged callback arguments, native EDIT owns remaining input/IME.
     unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combo_covers_only_intersecting_startup_and_tag_editors_until_closed() {
+        let mut ids = vec!["general.tab1Path".to_owned(), "general.tab2Path".to_owned()];
+        ids.extend(
+            oriel_core::tags::COLORS
+                .map(|color| format!("appearance.tags.name.{}", color.as_str())),
+        );
+        for (i, id) in ids.iter().enumerate() {
+            let page = if i < 2 {
+                Page::General
+            } else {
+                Page::Appearance
+            };
+            assert_eq!(control_id(page, i, id), 310 + i);
+            let y = 120. + i as f32 * 35.;
+            let rect = [20., y, 260., y + 30.];
+            assert!(uncovered(rect, None));
+            assert!(!uncovered(rect, Some([200., y - 5., 320., y + 1.])));
+            assert!(uncovered(rect, Some([260., y, 310., y + 30.])));
+            assert!(uncovered(rect, Some([20., y + 30., 260., y + 100.])));
+            assert!(uncovered(rect, None));
+        }
+    }
 }

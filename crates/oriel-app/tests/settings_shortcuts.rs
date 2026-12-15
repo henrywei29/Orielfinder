@@ -1,5 +1,7 @@
 //! M9.8 round 2: real isolated Dev processes, owned HWND messages, no real input.
 #![cfg(not(feature = "release"))]
+#[path = "support/instance_scope.rs"]
+mod instance_scope;
 use oriel_core::{
     identity::CURRENT,
     ipc,
@@ -46,15 +48,18 @@ fn keys(state: &Value, id: &str) -> Vec<String> {
 impl Run {
     fn start() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "m98-keys-{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .components()
+            .collect::<PathBuf>()
+            .join(format!(
+                "m98-keys-{}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
         fs::create_dir(&root).unwrap();
         let folder = root.join("folder");
         fs::create_dir(&folder).unwrap();
@@ -67,7 +72,7 @@ impl Run {
             .env("ORIEL_NO_ONBOARDING", "1")
             .env("LOCALAPPDATA", &root)
             .env("USERPROFILE", &root)
-            .env("ORIEL_INSTANCE_SCOPE", root.file_name().unwrap())
+            .env("ORIEL_INSTANCE_SCOPE", instance_scope::new())
             .env("ORIEL_INDEX_ROOTS", &folder)
             .arg(&folder)
             .arg("--out")

@@ -63,7 +63,6 @@ thread_local! {
     static CAPTION_HEIGHT: Cell<f32> = const { Cell::new(46.) };
 }
 pub(super) enum Message {
-    PrepareOpenSource,
     CheckAutostart,
     Refresh,
     BackupRefresh,
@@ -416,14 +415,38 @@ pub(super) fn run(
         }
         with(|s| s.paint());
         bring_to_front(hwnd);
-        hub::settings_message(Message::PrepareOpenSource);
         with(|s| {
             // SAFETY: read monitor only, renderer publishes payload-free GPU wakes.
             let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
             s.gpu = spawn_gpu_init(monitor.0 as isize, s.slot.clone()).ok();
         });
         let mut msg = MSG::default();
+        let mut prefetch = with(|s| !s.opensource.requested).unwrap_or(false);
         loop {
+            // Give opening, input and close messages priority over the hidden
+            // multiline EDIT. A direct visit starts the worker immediately.
+            if prefetch {
+                // SAFETY: wait only on this thread's queue, without a state borrow.
+                let wake = unsafe {
+                    MsgWaitForMultipleObjectsEx(None, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+                };
+                if wake == WAIT_TIMEOUT {
+                    if !hub::process_exiting() {
+                        with(|s| {
+                            if !s.closing && !s.hidden_for_exit && !s.force_close {
+                                s.visit_opensource();
+                            }
+                        });
+                    }
+                    prefetch = false;
+                } else if wake == WAIT_OBJECT_0 {
+                    // SAFETY: service sent messages too. A send alone leaves no
+                    // posted message for GetMessageW and would strand prefetch.
+                    if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) }.as_bool() {
+                        continue;
+                    }
+                }
+            }
             // SAFETY: thread-owned queue and live stack MSG; blocks when idle.
             let got = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
             if got == 0 {
@@ -445,6 +468,7 @@ pub(super) fn run(
             native_edit::sync();
             opensource_page::sync();
             with(|s| {
+                prefetch &= !s.opensource.requested && !s.closing;
                 #[cfg(not(feature = "release"))]
                 if let Some(start) = sync {
                     s.timing.edits += start.elapsed();
@@ -1245,7 +1269,7 @@ impl State {
                                 selected == *id,
                                 hover == Some(Target::Nav(*id)),
                             );
-                            frame.rounded_fill(r, 8., bg);
+                            frame.rounded_fill(r, crate::theme::metrics::ROW_RADIUS, bg);
                             if let Some(icon) = &t.icon {
                                 frame.text_layout(
                                     icon,
@@ -1274,7 +1298,7 @@ impl State {
                                 };
                                 frame.rounded_outline(
                                     [r[0] + 2., r[1] + 2., r[2] - 2., r[3] - 2.],
-                                    6.,
+                                    crate::theme::metrics::ROW_RADIUS,
                                     p.focus_stroke_width,
                                     focus,
                                 );
@@ -1336,8 +1360,13 @@ impl State {
                 for card in page.layout.cards.iter().filter(|c| c.grouped) {
                     let r = translated(card.rect);
                     if r[3] > title_height + 76. && r[1] < height {
-                        frame.rounded_fill(r, 10., p.card);
-                        frame.rounded_outline(r, 10., 1., p.border_subtle);
+                        frame.rounded_fill(r, crate::theme::metrics::CARD_RADIUS, p.card);
+                        frame.rounded_outline(
+                            r,
+                            crate::theme::metrics::CARD_RADIUS,
+                            1.,
+                            p.border_subtle,
+                        );
                     }
                 }
                 for divider in &page.layout.dividers {
@@ -2083,15 +2112,6 @@ fn drain(hwnd: HWND) {
                     }
                 });
             }
-            Message::PrepareOpenSource => {
-                with(|s| {
-                    s.visit_opensource();
-                    s.opensource_layout();
-                    if let Err(e) = s.opensource_prepare() {
-                        error(&s.diag, &format!("licence prepare: {e}"));
-                    }
-                });
-            }
             Message::BackupRefresh => {
                 with(|s| s.decorate_pages());
             }
@@ -2104,7 +2124,7 @@ fn drain(hwnd: HWND) {
             }
             Message::OpenSource { no, update } => {
                 with(|s| {
-                    if s.no == no {
+                    if s.no == no && !s.closing && !s.force_close && !hub::process_exiting() {
                         s.opensource_result(update);
                     }
                 });

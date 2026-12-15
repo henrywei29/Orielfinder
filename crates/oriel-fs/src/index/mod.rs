@@ -225,6 +225,12 @@ impl Subtree {
             if flags & DEAD != 0 || (!self.show_hidden && flags & HIDDEN != 0) {
                 continue;
             }
+            if flags & DIR == 0
+                && s.text(i).contains(crate::remote::PART_MARKER)
+                && crate::remote::is_part(&s.text(i).encode_utf16().collect::<Vec<_>>())
+            {
+                continue;
+            }
             let Some(&parent) = self.parents.get(&s.parent[i]) else {
                 continue;
             };

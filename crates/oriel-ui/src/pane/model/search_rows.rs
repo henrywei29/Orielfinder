@@ -1,10 +1,18 @@
-//! Immutable owner-prepared search rows; UI work visits only selection/caches.
+//! Immutable ranked IDs and first page. Scrolling fills further pages on demand.
 use super::*;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::OnceLock};
+
+const PAGE: usize = 64;
+type DisplayRow = (Entry, PathBuf, String);
+struct Pages {
+    build: Box<dyn Fn(usize) -> DisplayRow + Send + Sync>,
+    tail: Vec<OnceLock<Vec<DisplayRow>>>,
+}
 
 pub(crate) struct SearchRows {
     pub run: u64,
-    pub ids: Vec<u32>,
+    pub ids: Arc<[u32]>,
+    pages: Option<Pages>,
     pub listing: Arc<FolderListing>,
     pub paths: Arc<Vec<PathBuf>>,
     pub locations: Arc<Vec<String>>,
@@ -32,7 +40,8 @@ impl SearchRows {
             .any(|e| oriel_fs::should_hide(e.attributes, false));
         Arc::new(Self {
             run,
-            ids,
+            ids: ids.into(),
+            pages: None,
             listing,
             paths: Arc::new(paths),
             locations: Arc::new(locations),
@@ -40,6 +49,58 @@ impl SearchRows {
             by_id,
             contains_hidden,
         })
+    }
+    pub fn paged(
+        run: u64,
+        ids: Vec<u32>,
+        contains_hidden: bool,
+        build: impl Fn(usize) -> DisplayRow + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        let len = ids.len();
+        let mut entries = Vec::new();
+        let mut paths = Vec::new();
+        let mut locations = Vec::new();
+        for i in 0..len.min(PAGE) {
+            let (entry, path, location) = build(i);
+            entries.push(entry);
+            paths.push(path);
+            locations.push(location);
+        }
+        let listing = Arc::new(FolderListing {
+            entries,
+            directory_mtime: 0,
+            timings: Default::default(),
+        });
+        let mut rows = Self::new(run, ids, listing, paths, locations);
+        if len > PAGE {
+            let rows = Arc::get_mut(&mut rows).expect("new snapshot has a single owner");
+            rows.contains_hidden = contains_hidden;
+            rows.pages = Some(Pages {
+                build: Box::new(build),
+                tail: (1..len.div_ceil(PAGE)).map(|_| OnceLock::new()).collect(),
+            });
+        }
+        rows
+    }
+    fn tail(&self, i: usize) -> Option<&DisplayRow> {
+        let pages = self.pages.as_ref()?;
+        let page = i / PAGE;
+        let slot = pages.tail.get(page.checked_sub(1)?)?;
+        slot.get_or_init(|| {
+            (page * PAGE..((page + 1) * PAGE).min(self.ids.len()))
+                .map(&pages.build)
+                .collect()
+        })
+        .get(i % PAGE)
+    }
+    pub fn entry(&self, i: usize) -> Option<&Entry> {
+        self.listing
+            .entries
+            .get(i)
+            .or_else(|| Some(&self.tail(i)?.0))
+    }
+    pub fn path(&self, i: usize) -> Option<&PathBuf> {
+        self.paths.get(i).or_else(|| Some(&self.tail(i)?.1))
     }
     pub fn key(&self, row: u32) -> Option<(u64, u32)> {
         Some((self.run, *self.ids.get(row as usize)?))
@@ -68,12 +129,53 @@ impl SearchRemap {
         } else {
             self.by_path
                 .as_ref()?
-                .get(&super::super::navigation::key(old.paths.get(row as usize)?))
+                .get(&super::super::navigation::key(old.path(row as usize)?))
                 .copied()
         }
     }
 }
 impl FolderModel {
+    pub(crate) fn paged_search(&self) -> Option<&Arc<SearchRows>> {
+        let rows = self.search_rows.as_ref()?;
+        (self.listing.as_ref()?.entries.len() < rows.ids.len()).then_some(rows)
+    }
+    pub(crate) fn search_location(&self, i: usize) -> Option<&String> {
+        self.search_locations
+            .get(i)
+            .or_else(|| Some(&self.paged_search()?.tail(i)?.2))
+    }
+    pub(crate) fn contains_search_path(&self, path: &PathBuf) -> bool {
+        self.search_paths
+            .as_ref()
+            .is_some_and(|paths| paths.contains(path))
+            || self.paged_search().is_some_and(|rows| {
+                (rows.paths.len()..rows.ids.len()).any(|i| rows.path(i) == Some(path))
+            })
+    }
+    // Explicit sorting, grouping, filters and rename need a contiguous listing.
+    pub(super) fn expand_search(&mut self) {
+        let Some(rows) = self.paged_search() else {
+            return;
+        };
+        let mut entries = rows.listing.entries.clone();
+        let mut paths = (*rows.paths).clone();
+        let mut locations = (*rows.locations).clone();
+        for i in entries.len()..rows.ids.len() {
+            if let Some((entry, path, location)) = rows.tail(i) {
+                entries.push(entry.clone());
+                paths.push(path.clone());
+                locations.push(location.clone());
+            }
+        }
+        self.listing = Some(Arc::new(FolderListing {
+            entries,
+            directory_mtime: 0,
+            timings: Default::default(),
+        }));
+        self.search_paths = Some(Arc::new(paths));
+        self.search_locations = Arc::new(locations);
+    }
+
     pub(crate) fn search_key(&self, row: u32) -> Option<(u64, u32)> {
         self.search_rows.as_ref()?.key(row)
     }
@@ -97,10 +199,8 @@ impl FolderModel {
         }
         let old = self.search_rows.take();
         let by_path = old.as_ref().filter(|old| old.run != rows.run).map(|_| {
-            rows.paths
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (super::super::navigation::key(p), i as u32))
+            (0..rows.ids.len())
+                .filter_map(|i| Some((super::super::navigation::key(rows.path(i)?), i as u32)))
                 .collect()
         });
         let remap = SearchRemap {
@@ -125,6 +225,8 @@ impl FolderModel {
         self.size_generation += 1;
         self.search_paths = Some(rows.paths.clone());
         self.search_locations = rows.locations.clone();
+        self.listing = Some(rows.listing.clone());
+        self.search_rows = Some(rows.clone());
         if new_query {
             self.search_relevance = true;
             self.search_location_desc = None;
@@ -146,10 +248,11 @@ impl FolderModel {
                 String::new()
             };
         } else {
-            self.rebuild(&rows.listing);
+            self.expand_search();
+            if let Some(listing) = self.listing.clone() {
+                self.rebuild(&listing);
+            }
         }
-        self.listing = Some(rows.listing.clone());
-        self.search_rows = Some(rows);
         if self.selection.focus.is_none() {
             self.selection.focus = self.indices.first().copied();
         }

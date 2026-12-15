@@ -237,8 +237,9 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
 | PR-M8-11 | M8.7 (pre-existing) | Close right after the first frame (GPU init still running) → process exit 0.36–0.43 s on base and head; release ~200–240 ms in Codex sandbox runs | > 200 ms in that edge | cancel / skip GPU + OLE init on early close |
 | PR-M8-12 | M8.9 | Cold launch straight into a repo: Git badges 290–420 ms after the list — discovery (`git --version`, ~110–140 ms) runs serially after the first frame before the first status. Warm navigation 42–247 ms | > 300 ms on cold launch only | start the first status as soon as the exe path is found; run / skip `--version` in parallel |
 | PR-M8-13 | M8.9 | Warm nav into a 25 k-entry folder inside a repo with Git on: median 6.7 vs 4.1 ms (Git off), p95 11.9 vs 6.6 ms — cached snapshot applied to every row on the UI thread at navigation (5 k: +0.7 ms) | "unchanged" missed by ~3 ms p95 (still < 1 frame) | resolve badge state lazily per visible row / realised Miller column |
-| PR-M8-14 | M8.11 | 普通5k暖导航p95预算未达 | head18.910/17.652ms vs16；base14.425/12.678；Git窄对照有额外耗时 | 先剖析导航/Git应用热点，再最小修复；本轮不改代码 |
+| PR-M8-14 | M8.11 | 普通5k暖导航p95预算未达 | head18.910/17.652ms vs16；base14.425/12.678；Git窄对照有额外耗时 | 先剖析导航/Git应用热点，再最小修复；本轮不改代码。**M10.0（2026-12-15）已改 git/mod.rs 与 pane/model.rs**：桌面配对测量 p95 head 17.9 / base 21.7 ms（各 30 帧），有改善但仍 >16，保持开放 |
 | PR-M8-15 | M8.11 | Listary优化构建回复尾部超过1ms | 13次median100us、max1178us | 定位同步端点冷分支/调度尾部，保留1ms预算；本轮不改代码 |
+| PR-M8-16 | M10.0（2026-12-15） | 真实 FTP / FTPS / SFTP 服务器集成测试未跑：M8 的本地测试服务器脚本 `D:\codex\m8-servers` 已清理，`ORIEL_M85_SERVERS` 未设，`remote_servers` / `remote_operations` 中依赖外部服务的用例全部 SKIP。M10.0 对 PR-M8-8（FTPS 取消 ABOR + DELE 重试）和 PR-M8-9（临时名 + transfers-pending.json）的验证只覆盖进程内回环 FTP/FTPS 与 SFTP 单测 | 外部服务器实测缺失 | **用户 2026-12-15：目前用不到，正式版后再做**。重建 pyftpdlib + asyncssh 测试服务器（需下载，先问用户），设 `ORIEL_M85_SERVERS` 跑 FTPS 取消清理与传输中关窗用例 |
 
 Carried from M7 (still open, not M8 work): PR-M7-1 (`thumbs.rs` flake), PR-M7-2 (keystroke tail), PR-M7-3 (WS after
 Esc at ~1 M). Doc drift noted at M7 close: the installed dev-plan M7 row still describes PR-M7-6 / 7 / 8 as open — fix

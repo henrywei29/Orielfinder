@@ -12,7 +12,7 @@ use oriel_fs::{SortColumn, SortDirection, SortOrder};
 pub const ROW_HEIGHT: f32 = 36.0;
 pub const PADDING_X: f32 = 8.0;
 pub const BTN_SIZE: f32 = 28.0;
-pub const BTN_RADIUS: f32 = 6.0;
+pub const BTN_RADIUS: f32 = crate::theme::metrics::CONTROL_RADIUS;
 pub const GROUP_RADIUS: f32 = 7.0;
 pub const SORT_BTN_WIDTH: f32 = 38.0;
 pub const DROP_BTN_WIDTH: f32 = 24.0;

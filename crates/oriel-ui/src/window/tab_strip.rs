@@ -7,7 +7,7 @@ use crate::{
     workspace::tabs::{contains, StripHit, TabKind, TabSnapshot},
 };
 use oriel_render::{TextLayout, TextStyle};
-const BUTTON_RADIUS: f32 = 4.0;
+const BUTTON_RADIUS: f32 = theme::metrics::CONTROL_RADIUS;
 
 fn accessible_tab_rect(
     layout: &crate::workspace::tabs::StripLayout,
@@ -526,8 +526,17 @@ pub(super) fn draw_tab_tooltip(frame: &Frame<'_>, tabs: &tabs::Controller, right
     }
     let x = x.min(right - width);
     let rect = [x, 46.0, x + width, 74.0];
-    frame.rounded_fill(rect, 6.0, theme::palette().content.rgb);
-    frame.outline(rect, theme::palette().border_subtle);
+    frame.rounded_fill(
+        rect,
+        theme::metrics::POPUP_RADIUS,
+        theme::palette().content.rgb,
+    );
+    frame.rounded_outline(
+        rect,
+        theme::metrics::POPUP_RADIUS,
+        1.,
+        theme::palette().border_subtle,
+    );
     frame.text_layout(
         text,
         [x + 8.0, 46.0, x + width - 8.0, 74.0],

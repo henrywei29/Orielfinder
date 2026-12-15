@@ -177,12 +177,18 @@ impl Checkboxes {
     ) {
         let p = crate::theme::palette();
         let paint = paint(p, state, visual, enabled);
-        frame.fill_alpha(rect, paint.fill.rgb, paint.fill.alpha_f32() * paint.opacity);
-        frame.outline_alpha(
+        frame.rounded_fill_alpha(
             rect,
-            paint.border.rgb,
+            crate::theme::metrics::CONTROL_RADIUS,
+            paint.fill,
+            paint.opacity,
+        );
+        frame.rounded_outline_alpha(
+            rect,
+            crate::theme::metrics::CONTROL_RADIUS,
             1.,
-            paint.border.alpha_f32() * paint.opacity,
+            paint.border,
+            paint.opacity,
         );
         let ink = paint.foreground;
         if state == Header::All {

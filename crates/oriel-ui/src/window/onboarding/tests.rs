@@ -8,8 +8,8 @@ struct UiLanguageRestore {
 impl UiLanguageRestore {
     fn capture() -> Self {
         Self {
-            previous: language::strings().lang(),
             _process: crate::test_language::ProcessLanguage::capture(),
+            previous: language::strings().lang(),
         }
     }
 }

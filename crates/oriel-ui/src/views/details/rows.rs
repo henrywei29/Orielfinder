@@ -75,8 +75,7 @@ pub(super) fn cell_text(
             })
             .unwrap_or_default(),
         Column::Location => model
-            .search_locations
-            .get(id as usize)
+            .search_location(id as usize)
             .map_or_else(Vec::new, |s| s.encode_utf16().collect()),
         Column::Modified => date(entry.modified).encode_utf16().collect(),
         Column::Type => model
@@ -463,7 +462,7 @@ impl Details {
                 text,
                 dip([
                     self.body[0] + CELL_PAD * scale,
-                    top + 2.0 * scale,
+                    top,
                     self.body[2] - CELL_PAD * scale,
                     bottom,
                 ]),
@@ -1021,27 +1020,25 @@ impl View for Details {
                     selected,
                     self.hover == Some(id),
                 );
-                let mut bg = if zebra && position % 2 == 1 {
+                let base = if zebra && position % 2 == 1 {
                     palette.zebra.rgb
                 } else {
                     palette.content.rgb
                 };
-                bg = super::selection::row_background_pressed_with(
+                let bg = super::selection::row_background_pressed_with(
                     &palette,
-                    bg,
+                    base,
                     self.hover == Some(id),
                     selected,
                     self.pressed == Some(id),
                 );
-                frame.fill(
-                    dip([
-                        self.body[0],
-                        top,
-                        self.body[2],
-                        top + self.columns.row_height,
-                    ]),
-                    bg,
-                );
+                let row_rect = dip([
+                    self.body[0],
+                    top,
+                    self.body[2],
+                    top + self.columns.row_height,
+                ]);
+                super::selection::draw_row(frame, row_rect, base, bg, palette.content.rgb);
                 if name {
                     let name_left = self.column_left(Column::Name)
                         + (self.checkboxes.inset(self.metrics) + indent(depth)) * scale;
@@ -1160,14 +1157,10 @@ impl View for Details {
                     crate::pane::selection::draw_focus_with(
                         &palette,
                         frame,
-                        dip([
-                            self.body[0] + 1.0,
-                            top + 1.0,
-                            self.body[2] - 1.0,
-                            top + self.columns.row_height - 1.0,
-                        ]),
+                        super::selection::row_rect(row_rect),
                     );
                 }
+                crate::views::tag_marker::draw(frame, row_rect, model, id);
             }
         }
         model.panel.draw(frame, focus);
@@ -1184,7 +1177,7 @@ impl View for Details {
             r[1] += 2.0;
             r[2] -= 2.0;
             r[3] -= 2.0;
-            frame.outline(r, palette.accent.rgb);
+            frame.rounded_outline(r, crate::theme::metrics::ROW_RADIUS, 1., palette.accent.rgb);
         }
     }
 }

@@ -23,11 +23,18 @@ fn style() -> WINDOW_STYLE {
 pub(in super::super) fn sync() {
     let Some((parent, dpi, level, rect, visible, text, revision, focus, mut editor, name)) =
         with(|s| {
-            let visible = s.navigation.page == Page::OpenSource && !s.closing;
-            if !s.opensource.native_sync {
+            let visible = s.navigation.page == Page::OpenSource;
+            if !s.opensource.native_sync || s.closing || s.hidden_for_exit || s.force_close {
                 return None;
             }
             s.opensource.native_sync = false;
+            // Never create a hidden child for the temporary loading string.
+            if !visible && s.opensource.native.is_none() && !s.opensource.text_ready {
+                return None;
+            }
+            if hub::process_exiting() {
+                return None;
+            }
             Some((
                 s.hwnd,
                 s.g.dpi() as u32,
@@ -56,7 +63,7 @@ pub(in super::super) fn sync() {
     );
     // Create the hidden multiline child once the worker supplies its text.
     // CreateWindowExW uses WS_CHILD without WS_VISIBLE. Only a visit shows it.
-    if (visible || revision != 0) && editor.is_none() {
+    if editor.is_none() {
         match edit::EditHost::create_styled(
             parent,
             rect,
@@ -85,6 +92,10 @@ pub(in super::super) fn sync() {
                 with(|s| error(&s.diag, &format!("licence EDIT: {e}")));
             }
         }
+    }
+    if hub::process_exiting() {
+        with(|s| s.opensource.native = editor);
+        return;
     }
     if let Some(editor) = &mut editor {
         if let Err(e) = editor.host.set_accessible_name(&name) {

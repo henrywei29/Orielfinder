@@ -615,12 +615,17 @@ impl View for Icon {
                     self.pressed == Some(p),
                 );
                 if bg != palette.content.rgb {
-                    frame.rounded_fill(r, 4.0, bg);
+                    frame.rounded_fill(
+                        selection::row_rect(r),
+                        crate::theme::metrics::ROW_RADIUS,
+                        bg,
+                    );
                 }
                 let translate = |a: [f32; 4]| [r[0] + a[0], r[1] + a[1], r[0] + a[2], r[1] + a[3]];
+                let image = translate(icon);
                 crate::views::image::draw_entry_icon(
                     frame,
-                    translate(icon),
+                    image,
                     fit,
                     m,
                     id,
@@ -633,7 +638,7 @@ impl View for Icon {
                 crate::views::image::draw_badges(
                     frame,
                     r,
-                    translate(icon),
+                    image,
                     m.cloud_state(id),
                     m.git_state(id),
                     m.opacity_of(id, e),
@@ -672,12 +677,9 @@ impl View for Icon {
                     );
                 }
                 if focus && m.selection.focus == Some(id) {
-                    selection::draw_focus_with(
-                        &palette,
-                        frame,
-                        [r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0],
-                    );
+                    selection::draw_focus_with(&palette, frame, selection::row_rect(r));
                 }
+                super::tag_marker::draw_dot(frame, image, m, id, bg);
             }
         }
         m.panel.draw(frame, focus);
@@ -690,7 +692,12 @@ impl View for Icon {
             frame.fill(dip(bar.thumb), palette.scrollbar_thumb.rgb);
         }
         if focus && m.selection.focus.is_none() {
-            frame.outline(dip(self.body), palette.accent.rgb);
+            frame.rounded_outline(
+                dip(self.body),
+                crate::theme::metrics::ROW_RADIUS,
+                1.,
+                palette.accent.rgb,
+            );
         }
     }
 }

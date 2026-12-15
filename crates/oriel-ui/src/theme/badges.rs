@@ -26,15 +26,7 @@ pub fn tag(c: FolderTagColor) -> u32 {
     if palette().is_high_contrast {
         return palette().text_primary.rgb;
     }
-    match c {
-        FolderTagColor::Red => 0xE84855,
-        FolderTagColor::Orange => 0xF5922A,
-        FolderTagColor::Yellow => 0xE2B714,
-        FolderTagColor::Green => 0x3DAA5A,
-        FolderTagColor::Blue => 0x2F8CE0,
-        FolderTagColor::Purple => 0x9B6CD8,
-        _ => 0x8D949E,
-    }
+    c.rgb()
 }
 pub fn git(s: State) -> u32 {
     if palette().is_high_contrast {

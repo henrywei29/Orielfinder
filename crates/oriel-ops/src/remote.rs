@@ -298,66 +298,171 @@ impl Io {
         }
         Ok(())
     }
+    fn replace_existing(
+        &mut self,
+        path: &Path,
+        stamp: &Stamp,
+        shell: &dyn ShellOps,
+        control: &Control,
+    ) -> Result<(), OpError> {
+        if !is_remote(path) && shell.can_recycle(path) {
+            let rows = shell.delete(&[path.to_owned()], true, &mut |_| {}, &|| {
+                control.cancelled()
+            });
+            if !matches!(rows.as_slice(), [DeleteResult::Deleted { .. }]) {
+                return Err(OpError::new(5, path, "cannot replace target"));
+            }
+            Ok(())
+        } else {
+            self.remove_tree(path, stamp)
+        }
+    }
     fn copy(
         &mut self,
         from: &Path,
-        to: &Path,
+        target: &ResolvedItem,
+        shell: &dyn ShellOps,
         size: u64,
         control: &Control,
         emit: &mut dyn FnMut(u64),
     ) -> Result<(), OpError> {
-        let mut reader = self.open(from, false)?;
-        let mut writer = self.open(to, true)?;
-        let result = (|| {
-            let mut buffer = [0u8; 64 * 1024];
-            let mut copied = 0;
-            loop {
-                if !control.checkpoint() {
-                    return Err(OpError::new(1235, to, "cancelled"));
-                }
-                let n = match &mut reader {
-                    Stream::Local(f) => f.read(&mut buffer).map_err(|e| OpError::io(e, from)),
-                    Stream::Remote { session, .. } => session
-                        .read_chunk(&mut buffer, &self.cancel)
-                        .map_err(|e| remote_error(e, from)),
-                }?;
-                if n == 0 {
-                    break;
-                }
-                match &mut writer {
-                    Stream::Local(f) => f.write_all(&buffer[..n]).map_err(|e| OpError::io(e, to)),
-                    Stream::Remote { session, .. } => session
-                        .write_chunk(&buffer[..n], &self.cancel)
-                        .map_err(|e| remote_error(e, to)),
-                }?;
-                copied += n as u64;
-                emit(n as u64);
-            }
-            if copied != size {
-                return Err(OpError::new(1, from, "source size changed during transfer"));
-            }
-            Ok(())
-        })();
-        // Abort streams on the worker, before deleting their partial target. No UI owns them.
-        if result.is_err() {
-            reader.abort();
-            writer.abort();
+        let dest = &target.target;
+        let dir = parent(dest).ok_or_else(|| OpError::new(87, dest, "missing parent"))?;
+        let id = windows::core::GUID::new()
+            .map_err(|_| OpError::new(1, dest, "cannot generate temporary name"))?;
+        let suffix = format!(
+            "{}{:016x}",
+            oriel_fs::remote::PART_MARKER,
+            u64::from_le_bytes(id.data4)
+        );
+        let remote = is_remote(dest);
+        let mut name = file_name(dest);
+        let limit = 255 - suffix.len();
+        while if remote {
+            name.len() > limit
+        } else {
+            name.encode_utf16().count() > limit
+        } {
+            name.pop();
         }
-        let result = result
-            .and_then(|()| self.finish(reader, from))
-            .and_then(|()| self.finish(writer, to));
+        let part = child(&dir, &format!("{name}{suffix}"))?;
+        let to = part.as_path();
+        let mut reader = self.open(from, false)?;
+        if self.stat(to)?.is_some() {
+            return Err(OpError::new(183, to, "temporary name already exists"));
+        }
+        let pending = self
+            .table
+            .register_part(to)
+            .map_err(|e| OpError::io(e, to))?;
+        let writer = self.open(to, true);
+        // CREATE_NEW failed: no local file is ours to remove.
+        if writer.is_err() && !remote {
+            pending.completed().map_err(|e| OpError::io(e, to))?;
+            return writer.map(|_| ());
+        }
+        let result = (|| {
+            let mut writer = writer?;
+            let result = (|| {
+                let mut buffer = [0u8; 64 * 1024];
+                let mut copied = 0;
+                loop {
+                    if !control.checkpoint() {
+                        return Err(OpError::new(1235, to, "cancelled"));
+                    }
+                    let n = match &mut reader {
+                        Stream::Local(f) => f.read(&mut buffer).map_err(|e| OpError::io(e, from)),
+                        Stream::Remote { session, .. } => session
+                            .read_chunk(&mut buffer, &self.cancel)
+                            .map_err(|e| remote_error(e, from)),
+                    }?;
+                    if n == 0 {
+                        break;
+                    }
+                    match &mut writer {
+                        Stream::Local(f) => {
+                            f.write_all(&buffer[..n]).map_err(|e| OpError::io(e, to))
+                        }
+                        Stream::Remote { session, .. } => session
+                            .write_chunk(&buffer[..n], &self.cancel)
+                            .map_err(|e| remote_error(e, to)),
+                    }?;
+                    copied += n as u64;
+                    emit(n as u64);
+                }
+                if copied != size {
+                    return Err(OpError::new(1, from, "source size changed during transfer"));
+                }
+                Ok(())
+            })();
+            // Abort streams on the worker, before deleting their partial target. No UI owns them.
+            if result.is_err() {
+                reader.abort();
+                writer.abort();
+            }
+            result
+                .and_then(|()| self.finish(reader, from))
+                .and_then(|()| self.finish(writer, to))?;
+
+            if !control.checkpoint() {
+                return Err(OpError::new(1235, dest, "cancelled"));
+            }
+            let recycle = !remote && target.replace && shell.can_recycle(dest);
+            if remote || target.replace {
+                if let Some(current) = self.stat(dest)? {
+                    if !target.replace || current.is_dir {
+                        return Err(OpError::new(
+                            183,
+                            dest,
+                            "destination appeared during transfer",
+                        ));
+                    }
+                    if remote || recycle {
+                        self.replace_existing(dest, &current, shell, control)?;
+                    }
+                }
+            }
+            if remote {
+                self.rename(to, dest)
+            } else {
+                gate(dest)?;
+                oriel_fs::remote::publish_download(to, dest, target.replace && !recycle)
+                    .map_err(|e| OpError::io(e, dest))
+            }
+        })();
         if let Err(mut error) = result {
             let cancelled = std::mem::take(&mut self.cancel);
-            if let Err(cleanup) = self.remove(to, false) {
+            let cleanup = if let Some(location) = VirtualLocation::from_path(to) {
+                let cancel = self.cancel.clone();
+                gate(to)
+                    .and_then(|()| self.session(&location))
+                    .and_then(|session| {
+                        let path = location
+                            .remote_path()
+                            .ok_or_else(|| OpError::new(50, to, "unsupported destination"))?;
+                        session
+                            .remove_partial(&path, &cancel)
+                            .map_err(|e| remote_error(e, to))
+                    })
+            } else {
+                self.remove(to, false)
+            };
+            self.cancel = cancelled;
+            if cleanup.as_ref().err().is_none_or(|e| e.code == 2) {
+                if let Err(e) = pending.completed() {
+                    error
+                        .message
+                        .push_str(&format!("; journal cleanup failed: {e}"));
+                }
+            } else if let Err(cleanup) = cleanup {
                 error.message.push_str(&format!(
                     "; partial target cleanup failed: {}",
                     cleanup.message
                 ));
             }
-            self.cancel = cancelled;
             return Err(error);
         }
-        Ok(())
+        pending.completed().map_err(|e| OpError::io(e, to))
     }
 }
 enum Stream {
@@ -690,27 +795,13 @@ pub(crate) fn execute(
                     }
                     gate(&r.target)?;
                     let existing = io.stat(&r.target)?;
+                    let streaming = !item.stamp.is_dir
+                        && !(matches!(spec, JobSpec::Move { .. })
+                            && io.same_connection(&item.source, &r.target));
                     if r.replace {
-                        if let Some(s) = existing.as_ref() {
-                            if VirtualLocation::from_path(&r.target).is_none()
-                                && shell.can_recycle(&r.target)
-                            {
-                                let rows = shell.delete(
-                                    std::slice::from_ref(&r.target),
-                                    true,
-                                    &mut |_| {},
-                                    &|| control.cancelled(),
-                                );
-                                if !matches!(rows.as_slice(), [DeleteResult::Deleted { .. }]) {
-                                    return Err(OpError::new(
-                                        5,
-                                        &r.target,
-                                        "cannot replace target",
-                                    ));
-                                }
-                            } else {
-                                io.remove_tree(&r.target, s)?;
-                            }
+                        // Defer file replacement until the complete stream is closed.
+                        if let Some(s) = existing.as_ref().filter(|s| !streaming || s.is_dir) {
+                            io.replace_existing(&r.target, s, shell, control)?;
                         }
                     } else if existing.as_ref().is_some_and(|s| {
                         !s.is_dir || !item.stamp.is_dir || item.conflict.is_none() || r.rebased
@@ -761,28 +852,22 @@ pub(crate) fn execute(
                         io.rename(&item.source, &r.target)?;
                         bytes += item.stamp.size;
                     } else {
-                        io.copy(
-                            &item.source,
-                            &r.target,
-                            item.stamp.size,
-                            control,
-                            &mut |n| {
-                                bytes += n;
-                                if let Some(p) = meter.update(
-                                    Sample {
-                                        now: start.elapsed(),
-                                        paused: control.paused_time(),
-                                        bytes,
-                                        current_file: item.source.clone(),
-                                        index,
-                                        explicit_percent: None,
-                                    },
-                                    false,
-                                ) {
-                                    progress(p);
-                                }
-                            },
-                        )?;
+                        io.copy(&item.source, r, shell, item.stamp.size, control, &mut |n| {
+                            bytes += n;
+                            if let Some(p) = meter.update(
+                                Sample {
+                                    now: start.elapsed(),
+                                    paused: control.paused_time(),
+                                    bytes,
+                                    current_file: item.source.clone(),
+                                    index,
+                                    explicit_percent: None,
+                                },
+                                false,
+                            ) {
+                                progress(p);
+                            }
+                        })?;
                         if moving {
                             io.remove(&item.source, false)?;
                         }

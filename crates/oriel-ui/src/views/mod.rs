@@ -15,6 +15,7 @@ pub mod marquee;
 pub mod miller;
 pub mod placeholder;
 pub mod scroll;
+mod tag_marker;
 #[doc(hidden)]
 pub mod testing;
 pub(crate) mod tree;

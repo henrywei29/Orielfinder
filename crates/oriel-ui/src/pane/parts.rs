@@ -115,7 +115,7 @@ pub(crate) struct PaneState {
 #[derive(Default)]
 pub(crate) struct PlanKeys {
     /// Listing whose distinct extensions were already planned for type names.
-    pub(crate) typed_listing: (usize, u64),
+    pub(crate) typed_listing: (usize, u64, usize, usize),
     pub(crate) icons: Option<(usize, usize, u64, u64, u64)>,
     /// Listing already scanned for worker-only thumbnail types.
     pub(crate) thumbs_scanned: Option<Arc<oriel_fs::FolderListing>>,

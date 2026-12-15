@@ -15,14 +15,17 @@ pub(crate) fn draw_error(frame: &Frame<'_>, text: &TextLayout, left: f32, top: f
         left + text.width().max(1.0) + 16.0,
         top + text.height() + 12.0,
     ];
-    frame.display_list(&oriel_render::DisplayList(vec![
-        oriel_render::DrawCmd::FillRoundedRect {
-            rect: r,
-            radius: 6.0,
-            color: crate::theme::palette().content.into(),
-        },
-    ]));
-    frame.outline(r, crate::theme::palette().border_subtle);
+    frame.rounded_fill(
+        r,
+        crate::theme::metrics::POPUP_RADIUS,
+        crate::theme::palette().content,
+    );
+    frame.rounded_outline(
+        r,
+        crate::theme::metrics::POPUP_RADIUS,
+        1.,
+        crate::theme::palette().border_subtle,
+    );
     frame.text_layout(
         text,
         [r[0] + 8.0, r[1] + 6.0, r[2] - 8.0, r[3] - 6.0],

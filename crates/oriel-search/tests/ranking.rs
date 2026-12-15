@@ -704,6 +704,53 @@ fn streaming_folder_name_first_seen_as_file_and_changed_hooks() {
 }
 
 #[test]
+fn seeded_parallel_typing_matches_fresh_serial_ranking() {
+    let mut corpus = Corpus::default();
+    let mut seed = 37;
+    for i in 0..oriel_search::THREAD_THRESHOLD + 2000 {
+        let word = ["report", "reporting", "airport", "repo"][(random(&mut seed) % 4) as usize];
+        add(
+            &mut corpus,
+            &format!("{word}-{}-{i}.pdf", random(&mut seed)),
+            None,
+            false,
+        );
+    }
+    let mut session = Session::default();
+    for query in [
+        "rep",
+        "repo",
+        "repor",
+        "report",
+        "rep",
+        "kind:doc rep",
+        "kind:image rep",
+    ] {
+        let single = Session::default()
+            .update(
+                &corpus,
+                query,
+                now(),
+                &SearchHooks {
+                    threading: Threading::Single,
+                    ..Default::default()
+                },
+            )
+            .to_vec();
+        let parallel = session.update(
+            &corpus,
+            query,
+            now(),
+            &SearchHooks {
+                threading: Threading::Parallel,
+                ..Default::default()
+            },
+        );
+        assert_eq!(parallel, single, "{query}");
+    }
+}
+
+#[test]
 fn threads_match_single_and_shared_types() {
     fn shared<T: Send + Sync>() {}
     shared::<Corpus>();

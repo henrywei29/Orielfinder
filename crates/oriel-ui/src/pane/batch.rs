@@ -806,12 +806,16 @@ impl BatchDialog {
         frame.fill(client, crate::theme::palette().scrim_modal);
         let card = self.card();
         if contrast.is_none() {
-            frame.rounded_shadow(card, 12.0, 24.0, 0.3);
+            frame.rounded_shadow(card, crate::theme::metrics::CARD_RADIUS, 24.0, 0.3);
         }
-        frame.rounded_fill(card, 12.0, crate::theme::palette().content.rgb);
+        frame.rounded_fill(
+            card,
+            crate::theme::metrics::CARD_RADIUS,
+            crate::theme::palette().content.rgb,
+        );
         frame.rounded_outline(
             card,
-            12.0,
+            crate::theme::metrics::CARD_RADIUS,
             1.0,
             if contrast.is_some() {
                 crate::theme::palette().text_primary
@@ -843,7 +847,11 @@ impl BatchDialog {
         for (i, l) in t.tabs.iter().enumerate() {
             let r = self.control_rect(Control::Tab(i));
             if self.hover == Some(Control::Tab(i)) {
-                frame.rounded_fill(r, 4.0, crate::theme::palette().bg_hover);
+                frame.rounded_fill(
+                    r,
+                    crate::theme::metrics::CONTROL_RADIUS,
+                    crate::theme::palette().bg_hover,
+                );
             }
             let active = i == self.tab;
             frame.text_layout(
@@ -866,6 +874,22 @@ impl BatchDialog {
         );
         // Labels, hints and check boxes of the current tab.
         for f in Field::fields_of(self.tab) {
+            if let Some(rect) = self.field_rect(*f) {
+                let p = crate::theme::palette();
+                let radius = crate::theme::metrics::CONTROL_RADIUS;
+                frame.rounded_fill(rect, radius, p.content);
+                let focused = self.focus_field() == Some(*f);
+                frame.rounded_outline(
+                    rect,
+                    radius,
+                    if focused { p.focus_stroke_width } else { 1. },
+                    if focused {
+                        p.textbox_focus_border
+                    } else {
+                        p.border_control
+                    },
+                );
+            }
             if let Some(l) = t.labels.get(f.index()) {
                 frame.text_layout(
                     l,
@@ -896,16 +920,25 @@ impl BatchDialog {
             ] {
                 let r = self.control_rect(control);
                 if self.hover == Some(control) {
-                    frame.rounded_fill(r, 4.0, crate::theme::palette().bg_hover);
+                    frame.rounded_fill(
+                        r,
+                        crate::theme::metrics::CONTROL_RADIUS,
+                        crate::theme::palette().bg_hover,
+                    );
                 }
                 let b = [r[0] + 6.0, r[1] + 6.0, r[0] + 22.0, r[1] + 22.0];
                 if on {
-                    frame.rounded_fill(b, 3.0, accent);
+                    frame.rounded_fill(b, crate::theme::metrics::CONTROL_RADIUS, accent);
                     if let Some(c) = &t.check {
                         frame.text_layout(c, b, crate::theme::palette().content.rgb, 1.0);
                     }
                 } else {
-                    frame.rounded_outline(b, 3.0, 1.5, crate::theme::palette().text_secondary.rgb);
+                    frame.rounded_outline(
+                        b,
+                        crate::theme::metrics::CONTROL_RADIUS,
+                        1.5,
+                        crate::theme::palette().text_secondary.rgb,
+                    );
                 }
                 if let Some(l) = label {
                     frame.text_layout(
@@ -1065,8 +1098,8 @@ impl BatchDialog {
                         focused: false,
                     },
                 );
-                frame.rounded_fill(r, 4., p.fill);
-                frame.rounded_outline(r, 4., 1., p.border);
+                frame.rounded_fill(r, crate::theme::metrics::CONTROL_RADIUS, p.fill);
+                frame.rounded_outline(r, crate::theme::metrics::CONTROL_RADIUS, 1., p.border);
                 if let Some(text) = text {
                     frame.text_layout(text, r, p.foreground, 1.);
                 }
@@ -1099,17 +1132,22 @@ impl BatchDialog {
                     crate::theme::palette().text_primary.rgb,
                 )
             };
-            frame.rounded_fill(r, 4.0, fill);
+            frame.rounded_fill(r, crate::theme::metrics::CONTROL_RADIUS, fill);
             if primary && enabled && (hovered || pressed) {
                 frame.rounded_fill_alpha(
                     r,
-                    4.0,
+                    crate::theme::metrics::CONTROL_RADIUS,
                     crate::theme::badges::BLACK,
                     if pressed { 0.2 } else { 0.1 },
                 );
             }
             if primary && !enabled && contrast.is_some() {
-                frame.rounded_outline(r, 4.0, 1.0, crate::theme::palette().text_secondary.rgb);
+                frame.rounded_outline(
+                    r,
+                    crate::theme::metrics::CONTROL_RADIUS,
+                    1.0,
+                    crate::theme::palette().text_secondary.rgb,
+                );
             }
             if let Some(text) = text {
                 frame.text_layout(text, r, ink, 1.0);

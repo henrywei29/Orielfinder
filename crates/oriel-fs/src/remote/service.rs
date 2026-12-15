@@ -140,7 +140,7 @@ impl Service {
     fn start(paths: AppPaths) -> Result<Arc<Self>, RemoteError> {
         let (tx, receive) = mpsc::channel();
         let (done, stopped) = mpsc::channel();
-        let table = Arc::new(Table::default());
+        let table = Arc::new(Table::with_data_dir(paths.data.clone()));
         let service = Arc::new(Self {
             tx: tx.clone(),
             table: table.clone(),
@@ -152,6 +152,7 @@ impl Service {
         std::thread::Builder::new()
             .name("oriel-remote-store".into())
             .spawn(move || {
+                super::pending::recover_local(&paths.data);
                 Owner::new(paths, table, tx).run(receive);
                 let _ = done.send(());
             })

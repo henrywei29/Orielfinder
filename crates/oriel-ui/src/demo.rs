@@ -733,16 +733,18 @@ impl Demo {
                     };
                     out.0.push(DrawCmd::FillRoundedRect {
                         rect,
-                        radius: 6.0,
+                        radius: theme::metrics::CONTROL_RADIUS,
                         color: color.into(),
                     });
                 }
                 Kind::EditHost => {
-                    out.0.push(DrawCmd::FillRect {
+                    out.0.push(DrawCmd::FillRoundedRect {
+                        radius: theme::metrics::CONTROL_RADIUS,
                         rect,
                         color: theme::palette().content.into(),
                     });
-                    out.0.push(DrawCmd::StrokeRect {
+                    out.0.push(DrawCmd::StrokeRoundedRect {
+                        radius: theme::metrics::CONTROL_RADIUS,
                         rect,
                         color: if self.input.focused == Some(id) && self.input.active {
                             theme::palette().textbox_focus_border
@@ -772,7 +774,8 @@ impl Demo {
                 } else {
                     [rect[0] + 2.0, rect[1] + 2.0, rect[2] - 2.0, rect[3] - 2.0]
                 };
-                out.0.push(DrawCmd::StrokeRect {
+                out.0.push(DrawCmd::StrokeRoundedRect {
+                    radius: theme::metrics::CONTROL_RADIUS,
                     rect,
                     color: theme::palette().focus_visual.into(),
                     width: theme::palette().focus_stroke_width,

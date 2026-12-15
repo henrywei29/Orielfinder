@@ -345,12 +345,16 @@ impl ConflictDialog {
         frame.fill(client, crate::theme::palette().scrim_modal);
         let card = self.card();
         if contrast.is_none() {
-            frame.rounded_shadow(card, 12.0, 24.0, 0.3);
+            frame.rounded_shadow(card, crate::theme::metrics::CARD_RADIUS, 24.0, 0.3);
         }
-        frame.rounded_fill(card, 12.0, crate::theme::palette().content.rgb);
+        frame.rounded_fill(
+            card,
+            crate::theme::metrics::CARD_RADIUS,
+            crate::theme::palette().content.rgb,
+        );
         frame.rounded_outline(
             card,
-            12.0,
+            crate::theme::metrics::CARD_RADIUS,
             1.0,
             if contrast.is_some() {
                 crate::theme::palette().text_primary
@@ -431,7 +435,11 @@ impl ConflictDialog {
             let r = self.control_rect(Control::Option(i));
             let hovered = self.hover == Some(Control::Option(i));
             if hovered {
-                frame.rounded_fill(r, 4.0, crate::theme::palette().bg_hover);
+                frame.rounded_fill(
+                    r,
+                    crate::theme::metrics::CONTROL_RADIUS,
+                    crate::theme::palette().bg_hover,
+                );
             }
             let circle = [r[0] + 6.0, r[1] + 4.0, r[0] + 22.0, r[1] + 20.0];
             frame.rounded_outline(
@@ -486,13 +494,22 @@ impl ConflictDialog {
             check[1] + 22.0,
         ];
         if self.hover == Some(Control::ApplyAll) {
-            frame.rounded_fill(check, 4.0, crate::theme::palette().bg_hover);
+            frame.rounded_fill(
+                check,
+                crate::theme::metrics::CONTROL_RADIUS,
+                crate::theme::palette().bg_hover,
+            );
         }
         if self.apply_all {
-            frame.rounded_fill(box_, 3.0, accent);
+            frame.rounded_fill(box_, crate::theme::metrics::CONTROL_RADIUS, accent);
             frame.text_layout(&t[22], box_, crate::theme::palette().content.rgb, 1.0);
         } else {
-            frame.rounded_outline(box_, 3.0, 1.5, crate::theme::palette().text_secondary.rgb);
+            frame.rounded_outline(
+                box_,
+                crate::theme::metrics::CONTROL_RADIUS,
+                1.5,
+                crate::theme::palette().text_secondary.rgb,
+            );
         }
         frame.text_layout(
             &t[19],
@@ -522,8 +539,8 @@ impl ConflictDialog {
                         focused: false,
                     },
                 );
-                frame.rounded_fill(r, 4., p.fill);
-                frame.rounded_outline(r, 4., 1., p.border);
+                frame.rounded_fill(r, crate::theme::metrics::CONTROL_RADIUS, p.fill);
+                frame.rounded_outline(r, crate::theme::metrics::CONTROL_RADIUS, 1., p.border);
                 frame.text_layout(text, r, p.foreground, 1.);
                 continue;
             }
@@ -549,11 +566,11 @@ impl ConflictDialog {
                     crate::theme::palette().text_primary.rgb,
                 )
             };
-            frame.rounded_fill(r, 4.0, fill);
+            frame.rounded_fill(r, crate::theme::metrics::CONTROL_RADIUS, fill);
             if primary && (hovered || pressed) {
                 frame.rounded_fill_alpha(
                     r,
-                    4.0,
+                    crate::theme::metrics::CONTROL_RADIUS,
                     crate::theme::badges::BLACK,
                     if pressed { 0.2 } else { 0.1 },
                 );

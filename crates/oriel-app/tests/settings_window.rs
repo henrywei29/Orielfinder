@@ -9,7 +9,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        RwLock,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows::Win32::{
@@ -23,8 +26,13 @@ use windows::Win32::{
     },
 };
 
+// Only the exit budget needs a Dev process to itself. Take the guard before
+// creating Run so its child is reaped before the guard is dropped.
+static DEV_RUNS: RwLock<()> = RwLock::new(());
+
 #[test]
 fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:open:general");
     let events = run.wait(|e| count(e, "opensource_text") > 0);
     let created = events
@@ -80,6 +88,7 @@ fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
 
 #[test]
 fn settings_native_edits_reuse_handles_and_preserve_drafts() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:open:general+settings:ui-state");
     let events = run.wait(|e| count(e, "settings_ui_state") > 0);
     let created = events
@@ -354,6 +363,7 @@ fn has_value(state: &Value, id: &str, value: &str) -> bool {
 
 #[test]
 fn singleton_uses_own_thread_changes_owner_and_survives_opener_close() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("tab:window+settings:open:sidebar+settings:ui-state");
     let events = run.wait(|e| {
         count(e, "window_created") == 2
@@ -412,6 +422,7 @@ fn singleton_uses_own_thread_changes_owner_and_survives_opener_close() {
 
 #[test]
 fn sidebar_toggle_persists_applies_to_both_mains_and_external_load_does_not_write() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start(
         "tab:window+settings:open:sidebar+settings:click:sidebar.showHome+settings:ui-state",
     );
@@ -463,6 +474,7 @@ fn sidebar_toggle_persists_applies_to_both_mains_and_external_load_does_not_writ
 
 #[test]
 fn keyboard_only_navigation_toggle_paging_and_lazy_pages() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run =
         Run::start("settings:open:sidebar+settings:key:Tab+settings:key:Space+settings:ui-state");
     run.wait(|e| {
@@ -493,6 +505,7 @@ fn keyboard_only_navigation_toggle_paging_and_lazy_pages() {
 
 #[test]
 fn last_main_close_exits_with_settings_open_within_budget() {
+    let _guard = DEV_RUNS.write().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:open:sidebar+settings:ui-state");
     run.wait(|e| count(e, "settings_ui_state") == 1);
     run.close_main("1");
@@ -503,6 +516,19 @@ fn last_main_close_exits_with_settings_open_within_budget() {
             .unwrap()
     };
     assert_eq!(count(&events, "settings_window_closed"), 1);
+    assert_eq!(count(&events, "settings_changed"), 0);
+    let saved: Value =
+        json::from_slice(&fs::read(run.root.join("OrielFolderDev/settings.json")).unwrap())
+            .unwrap();
+    for key in [
+        "showHiddenFiles",
+        "showFileExtensions",
+        "millerColumnWidthsJson",
+        "millerSortColumn",
+        "millerSortAscending",
+    ] {
+        assert!(saved.get(key).is_none(), "unexpected preference {key}");
+    }
     for step in [
         "settings_edit_drop",
         "settings_engine_drop",
@@ -524,6 +550,7 @@ fn last_main_close_exits_with_settings_open_within_budget() {
 
 #[test]
 fn default_startup_never_creates_a_settings_window_or_thread() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:state");
     let events = run.wait(|e| count(e, "settings_state") == 1);
     assert!(events.iter().any(|e| e["event"] == "first_frame"));
@@ -537,6 +564,7 @@ fn default_startup_never_creates_a_settings_window_or_thread() {
 
 #[test]
 fn gallery_controls_are_keyboard_driven_and_never_write_settings() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:open:gallery+settings:ui-state");
     run.wait(|e| {
         e.iter()
@@ -656,6 +684,7 @@ fn gallery_controls_are_keyboard_driven_and_never_write_settings() {
 
 #[test]
 fn gallery_combo_wheel_scrolls_independently_and_mouse_tracks_and_commits_partial_rows() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run =
         Run::start("settings:open:gallery+settings:click:gallery.combo+settings:ui-state");
     run.wait(|e| count(e, "settings_ui_state") == 1);
@@ -770,6 +799,7 @@ fn gallery_combo_wheel_scrolls_independently_and_mouse_tracks_and_commits_partia
 
 #[test]
 fn external_appearance_scale_font_and_language_refresh_the_tool() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:open:sidebar+settings:ui-state");
     run.wait(|e| count(e, "settings_ui_state") == 1);
     let initial_font = run.state("1")["font_generation"]
@@ -810,6 +840,7 @@ fn external_appearance_scale_font_and_language_refresh_the_tool() {
 
 #[test]
 fn whole_app_exit_commits_uncommitted_settings_edit_and_hides_without_destroy() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:open:general+settings:ui-state");
     let events = run.wait(|e| count(e, "settings_ui_state") == 1);
     let first_tool = events

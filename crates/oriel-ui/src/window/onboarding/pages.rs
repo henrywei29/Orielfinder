@@ -381,7 +381,12 @@ impl Scene {
             match w.target {
                 Target::Next | Target::Done => {
                     let bp = controls::button_paint(p, ButtonStyle::Accent, true, v);
-                    frame.rounded_fill_alpha(r, 10., bp.fill, alpha);
+                    frame.rounded_fill_alpha(
+                        r,
+                        crate::theme::metrics::CONTROL_RADIUS,
+                        bp.fill,
+                        alpha,
+                    );
                 }
                 Target::Dot(_) => {
                     let selected = !w.control.badge.is_empty();
@@ -404,14 +409,14 @@ impl Scene {
                 Target::Theme(_) | Target::DefaultFM => {
                     frame.rounded_fill_alpha(
                         r,
-                        12.,
+                        crate::theme::metrics::CARD_RADIUS,
                         if v.hover { p.bg_hover } else { p.card },
                         alpha,
                     );
                     let selected = matches!(&w.control.kind, Kind::Radio(r) if r.selected == 0);
                     frame.rounded_outline_alpha(
                         r,
-                        12.,
+                        crate::theme::metrics::CARD_RADIUS,
                         if selected { 2. } else { 1. },
                         if selected { p.accent } else { p.border_control },
                         alpha,
@@ -571,8 +576,17 @@ impl Scene {
             let height = text_height(tip) + 16.;
             let x = self.widgets.first().map_or(16., |w| w.rect[0]);
             let y = self.origin - height - 8.;
-            frame.rounded_fill([x, y, x + width, y + height], 6., p.flyout_background);
-            frame.rounded_outline([x, y, x + width, y + height], 6., 1., p.border_control);
+            frame.rounded_fill(
+                [x, y, x + width, y + height],
+                crate::theme::metrics::POPUP_RADIUS,
+                p.flyout_background,
+            );
+            frame.rounded_outline(
+                [x, y, x + width, y + height],
+                crate::theme::metrics::POPUP_RADIUS,
+                1.,
+                p.border_control,
+            );
             frame.text_layout(
                 tip,
                 [

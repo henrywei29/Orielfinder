@@ -6,13 +6,7 @@ use std::path::PathBuf;
 
 impl Pane<'_> {
     pub(crate) fn open_path_tab(&mut self, path: PathBuf) {
-        if self
-            .s
-            .model
-            .search_paths
-            .as_ref()
-            .is_some_and(|paths| paths.contains(&path))
-        {
+        if self.s.model.contains_search_path(&path) {
             self.record_search_pick(&path);
         }
         if let Some(location) = oriel_core::location::parse_address(&path.to_string_lossy()) {

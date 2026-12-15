@@ -87,7 +87,7 @@ pub(super) fn update_edit_layout() {
     });
     if let Some((Some(mut edit), rect, dpi, diag, font)) = snapshot {
         if let Some(rect) = rect {
-            if let Err(e) = edit.update_sized(rect, dpi, font) {
+            if let Err(e) = edit.update_line(rect, dpi, font, crate::pane::address::text_inset()) {
                 error(&diag, &format!("EDIT layout/font: {e}"));
             }
         }

@@ -40,7 +40,10 @@ impl Run {
                 .as_nanos(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&name);
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .components()
+            .collect::<PathBuf>()
+            .join(&name);
         fs::create_dir(&root).unwrap();
         let folder = root.join("folder");
         fs::create_dir(&folder).unwrap();
@@ -573,7 +576,7 @@ fn general_picker_saves_verbatim_refuses_credentials_and_starts_the_left_folder(
             && count(e, "first_list_frame") > 0
     });
     assert_eq!(r.saved()["Tab1StartupPath"], path);
-    assert_eq!(r.feature("1")["path"], path);
+    assert_eq!(Path::new(r.feature("1")["path"].as_str().unwrap()), folder);
     r.close();
 }
 

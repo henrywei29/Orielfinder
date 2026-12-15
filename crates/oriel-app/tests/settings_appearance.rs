@@ -1,5 +1,7 @@
 //! M9.8 round 1: isolated Dev processes; no real input, registry or system changes.
 #![cfg(not(feature = "release"))]
+#[path = "support/instance_scope.rs"]
+mod instance_scope;
 use oriel_core::{
     identity::CURRENT,
     ipc,
@@ -52,7 +54,7 @@ impl Run {
             .env("ORIEL_NO_ONBOARDING", "1")
             .env("LOCALAPPDATA", &root)
             .env("USERPROFILE", &root)
-            .env("ORIEL_INSTANCE_SCOPE", root.file_name().unwrap())
+            .env("ORIEL_INSTANCE_SCOPE", instance_scope::new())
             .env("ORIEL_INDEX_ROOTS", &folder)
             .arg(&folder)
             .arg("--out")

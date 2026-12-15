@@ -1015,9 +1015,9 @@ impl RecyclePage {
                 Some(highlight) if selected => highlight,
                 _ => row_background(base, self.hover == Some(id), selected, active),
             };
-            frame.fill(row, bg);
+            super::selection::draw_row(frame, row, base, bg, theme::palette().content.rgb);
             if focus_cues && self.selection.focus == Some(id) {
-                super::selection::draw_focus(frame, row);
+                super::selection::draw_focus(frame, super::selection::row_rect(row));
             }
             let Some(item) = self.items.get(id as usize) else {
                 continue;

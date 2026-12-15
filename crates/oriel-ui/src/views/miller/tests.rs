@@ -176,7 +176,7 @@ fn preserved_suffix_uses_the_clicked_ancestor_selection() {
 }
 
 #[test]
-fn expanded_folder_is_gray_when_its_sibling_file_is_selected() {
+fn path_background_survives_selection_moving_to_sibling() {
     let palette = crate::theme::palette();
     let mut model = FolderModel::new(&crate::strings::EN);
     model.set_listing(listing(&[("folder", 0x10), ("file.txt", 0)]));
@@ -184,37 +184,16 @@ fn expanded_folder_is_gray_when_its_sibling_file_is_selected() {
     column.on_path = Some(0);
     column.hover = Some(0);
 
+    let base = palette.content.rgb;
+    let path = palette.path_highlight.blend_over(base);
     model.selection.click(&model.indices, 0, false, false);
-    assert_eq!(
-        column.row_highlight(&model, 0, palette.content.rgb, true, &palette),
-        (
-            crate::theme::palette()
-                .path_highlight
-                .blend_over(crate::theme::palette().content.rgb),
-            Some(crate::theme::palette().accent.rgb)
-        )
-    );
+    assert_eq!(column.row_highlight(&model, 0, base, &palette), path);
 
     model.selection.click(&model.indices, 1, false, false);
-    let (background, marker) = column.row_highlight(&model, 0, palette.content.rgb, true, &palette);
+    assert_eq!(column.row_highlight(&model, 0, base, &palette), path);
     assert_eq!(
-        background,
-        crate::theme::palette()
-            .path_highlight
-            .blend_over(crate::theme::palette().content.rgb)
-    );
-    assert_eq!(marker, Some(crate::theme::palette().text_tertiary.rgb));
-    assert_eq!(
-        column.row_highlight(&model, 1, palette.content.rgb, true, &palette),
-        (
-            crate::pane::selection::row_background(
-                crate::theme::palette().content.rgb,
-                false,
-                true,
-                true
-            ),
-            None
-        )
+        column.row_highlight(&model, 1, base, &palette),
+        crate::pane::selection::row_background(base, false, true, true)
     );
 }
 
@@ -294,6 +273,18 @@ fn two_columns(rows: usize, dpi: u32, width_dip: f32) -> (Miller, FolderModel) {
         Metrics::default(),
     );
     (v, m)
+}
+
+#[test]
+fn visible_parent_column_follows_the_current_tag_preference() {
+    let (mut view, mut model) = two_columns(1, 96, 900.);
+    let engine = TextEngine::new().unwrap();
+    for enabled in [true, false] {
+        model.tags_enabled = enabled;
+        view.prepare(&model, &engine, &|n| n.to_string(), "")
+            .unwrap();
+        assert_eq!(view.model_at(&model, 0).unwrap().tags_enabled, enabled);
+    }
 }
 
 #[test]

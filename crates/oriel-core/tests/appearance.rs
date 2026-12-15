@@ -28,6 +28,8 @@ fn font_catalogue_fallbacks_and_protected_sources() {
     assert_eq!(resolve_font_spec(Some(" "), "en").key, "Segoe UI Variable");
     assert_eq!(cjk_fallback_order("zh-TW")[0], "Microsoft JhengHei UI");
     assert_eq!(cjk_fallback_order("zh-HK")[0], "Microsoft JhengHei UI");
+    assert_eq!(cjk_fallback_order("en")[0], "Microsoft YaHei UI");
+    assert_eq!(cjk_fallback_order("ko")[0], "Malgun Gothic");
     assert_eq!(cjk_fallback_order("ja-JP")[0], "Yu Gothic UI");
     for source in [
         "Segoe Fluent Icons",

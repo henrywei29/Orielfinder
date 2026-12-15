@@ -72,7 +72,7 @@ pub(super) fn sync() -> LRESULT {
                 } else {
                     WINDOW_STYLE(ES_AUTOHSCROLL as u32)
                 };
-                match edit::EditHost::create_styled(
+                match edit::EditHost::create_with_border(
                     hwnd,
                     to_rect([0; 4]),
                     dpi,
@@ -80,6 +80,7 @@ pub(super) fn sync() -> LRESULT {
                     f.id(),
                     subclass,
                     (style, crate::demo::EDIT_FONT_DIP),
+                    false,
                 ) {
                     Ok(e) => {
                         // SAFETY: own child; the reference data is the field index.
@@ -101,7 +102,12 @@ pub(super) fn sync() -> LRESULT {
             };
             match rect {
                 Some(r) => {
-                    if let Err(err) = e.update(to_rect(r), dpi) {
+                    if let Err(err) = e.update_line(
+                        to_rect(r),
+                        dpi,
+                        crate::demo::EDIT_FONT_DIP,
+                        crate::theme::metrics::FIELD_PADDING,
+                    ) {
                         error(&diag, &format!("batch EDIT layout: {err}"));
                     }
                     // SAFETY: own live child, outside APP.

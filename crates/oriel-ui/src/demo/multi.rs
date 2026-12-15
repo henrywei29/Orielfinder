@@ -312,9 +312,15 @@ impl Demo {
             match element.kind {
                 Kind::Container => frame.fill(r, theme::palette().chrome.rgb),
                 Kind::EditHost => {
-                    frame.fill(r, theme::palette().content.rgb);
-                    frame.outline(
+                    frame.rounded_fill(
                         r,
+                        theme::metrics::CONTROL_RADIUS,
+                        theme::palette().content.rgb,
+                    );
+                    frame.rounded_outline(
+                        r,
+                        theme::metrics::CONTROL_RADIUS,
+                        1.,
                         if self.input.focused == Some(id) && self.input.active {
                             theme::palette().textbox_focus_border
                         } else {
@@ -324,16 +330,26 @@ impl Demo {
                 }
                 Kind::Button if element.enabled => {
                     if self.input.pressed == Some(id) {
-                        frame.rounded_fill(r, 6.0, theme::palette().bg_active);
+                        frame.rounded_fill(
+                            r,
+                            theme::metrics::CONTROL_RADIUS,
+                            theme::palette().bg_active,
+                        );
                     } else if self.input.hovered == Some(id) {
-                        frame.rounded_fill(r, 6.0, theme::palette().bg_hover);
+                        frame.rounded_fill(
+                            r,
+                            theme::metrics::CONTROL_RADIUS,
+                            theme::palette().bg_hover,
+                        );
                     }
                 }
                 _ => {}
             }
             if self.input.focused == Some(id) && self.input.active && self.input.keyboard_cues {
-                frame.outline(
+                frame.rounded_outline(
                     [r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0],
+                    theme::metrics::CONTROL_RADIUS,
+                    theme::palette().focus_stroke_width,
                     theme::palette().focus_visual,
                 );
             }

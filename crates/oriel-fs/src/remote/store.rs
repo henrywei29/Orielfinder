@@ -33,12 +33,12 @@ pub(crate) fn writable(path: &Path) -> Result<(), RemoteError> {
     local(path)?;
     crate::route::write_gate(path).map_err(|_| RemoteError::Store)
 }
-fn wide(path: &Path) -> Vec<u16> {
+pub(super) fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 /// Same-directory temp + atomic replacement. A failed write never replaces the primary.
-fn atomic(path: &Path, bytes: &[u8], backup: bool) -> Result<(), RemoteError> {
+pub(super) fn atomic(path: &Path, bytes: &[u8], backup: bool) -> Result<(), RemoteError> {
     writable(path)?;
     let parent = path.parent().ok_or(RemoteError::Store)?;
     writable(parent)?;

@@ -1,3 +1,5 @@
+#[path = "support/instance_scope.rs"]
+mod instance_scope;
 use oriel_core::{identity::CURRENT, ipc};
 use std::{
     fs,
@@ -67,23 +69,6 @@ fn temp(label: &str) -> PathBuf {
     ));
     fs::create_dir(&dir).unwrap();
     dir
-}
-/// A private instance scope per test: the test primary and its second
-/// processes find each other and never the user's own running Dev instance.
-fn scope(label: &str) -> String {
-    static NEXT_SCOPE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let scope = format!(
-        "t{}-{label:.4}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-            % 1_000_000_000,
-        NEXT_SCOPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
-    assert!(oriel_core::identity::valid_scope(&scope));
-    scope
 }
 fn ensure_no_tray(base: &std::path::Path) {
     let data = base.join(CURRENT.data_dir_name);
@@ -174,10 +159,8 @@ fn created_hwnd(log: &str, window: Option<u32>) -> HWND {
 
 #[test]
 fn network_close_releases_state_and_forwarding_before_process_rundown() {
-    let scope = scope("network-release");
-    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/m87-tmp")
-        .join(&scope);
+    let scope = instance_scope::new();
+    let base = temp("network-release");
     fs::create_dir_all(base.join("index-root")).unwrap();
     fs::create_dir(base.join("folder")).unwrap();
     ensure_no_tray(&base);
@@ -290,7 +273,7 @@ fn network_close_releases_state_and_forwarding_before_process_rundown() {
 
 #[test]
 fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() {
-    let scope = scope("fwd");
+    let scope = instance_scope::new();
     let launch = |base: &std::path::Path, extra: &[&str]| launch_in(&scope, base, extra);
     let a = temp("primary");
     let b = temp("secondary");
@@ -394,7 +377,7 @@ fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() 
 /// both save placement when they close. Closing the secondary first leaves the
 /// primary as the only window that saves placement. Both orders exit with code 0.
 fn new_window_then_close(primary_first: bool) {
-    let scope = scope(if primary_first { "pf" } else { "sf" });
+    let scope = instance_scope::new();
     let a = temp("nw-primary");
     let b = temp("nw-second");
     let mut first = launch_in(&scope, &a, &[]);
@@ -473,7 +456,7 @@ fn new_window_closing_secondary_first_exits_zero() {
 
 #[test]
 fn clean_exit_releases_mutex_and_allows_immediate_new_primary() {
-    let scope = scope("reacquire");
+    let scope = instance_scope::new();
     let base = temp("reacquire");
     fs::create_dir_all(base.join("index-root")).unwrap();
     let launch = |out: &str, extra: &[&str]| {

@@ -323,7 +323,7 @@ impl Headers {
                 engine.layout_sized(
                     &text.encode_utf16().collect::<Vec<_>>(),
                     ((h[2] - h[0]) / scale - 16.).max(1.),
-                    16.,
+                    ((h[3] - h[1]) / scale).max(1.),
                     TextStyle::Header,
                     false,
                     Some(12.),
@@ -348,10 +348,9 @@ impl Headers {
             }
             frame.fill(h, palette.bg_layer2.rgb);
             if let Some(text) = self.labels.get(&i) {
-                let top = if a == 0 { 4. } else { 6. };
                 frame.text_layout(
                     text,
-                    [h[0] + 8., h[1] + top, h[2] - 8., h[3] - 2.],
+                    [h[0] + 8., h[1], h[2] - 8., h[3]],
                     palette.text_secondary.rgb,
                     1.,
                 );

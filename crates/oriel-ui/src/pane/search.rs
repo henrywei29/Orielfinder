@@ -491,12 +491,15 @@ mod tests {
             .iter()
             .map(|id| format!("report_{id:05}_预算.log"))
             .collect();
-        let rows = listing(&names.iter().map(String::as_str).collect::<Vec<_>>());
-        let paths = names
-            .iter()
-            .map(|n| PathBuf::from("D:\\root\\src\\ui").join(n))
-            .collect();
-        model::SearchRows::new(1, ids, rows, paths, vec!["src\\ui".into(); names.len()])
+        model::SearchRows::paged(1, ids, false, move |i| {
+            let name = &names[i];
+            let entry = oriel_fs::Entry::new(name.encode_utf16().collect(), 0, 0, 0).unwrap();
+            (
+                entry,
+                PathBuf::from(r"D:\root\src\ui").join(name),
+                r"src\ui".into(),
+            )
+        })
     }
     #[test]
     fn streaming_keeps_focus_screen_position_cached_cells_and_scroll_animation() {
@@ -531,6 +534,14 @@ mod tests {
             view.remap_search(&model, &|id| remap.row(id));
             anchor.restore(&model, &mut view, dpi as f32);
             assert_eq!(model.focus_position(), Some(670));
+            assert!(model.paged_search().is_some());
+            assert_eq!(model.search_key(670), Some((1, 150)));
+            assert_eq!(model.search_location(670).unwrap(), r"src\ui");
+            assert!(model
+                .entry(670)
+                .unwrap()
+                .name_string()
+                .starts_with("report_00150_"));
             let after = view.cell_rect(&model, 670).unwrap()[1] - view.scroll() * scale;
             assert!((after - before).abs() < 0.01, "focus jumped at {dpi} DPI");
             assert!(

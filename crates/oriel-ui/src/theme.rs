@@ -4,6 +4,25 @@ pub mod badges;
 mod custom;
 pub mod viewer;
 
+/// Shared geometry in device-independent pixels.
+pub mod metrics {
+    pub const CONTROL_RADIUS: f32 = 6.;
+    pub const ROW_RADIUS: f32 = 4.;
+    pub const ROW_INSET: f32 = 4.;
+    pub const POPUP_RADIUS: f32 = 8.;
+    pub const CARD_RADIUS: f32 = 10.;
+    pub const FIELD_PADDING: f32 = 8.;
+    pub const SEARCH_ICON_SIZE: f32 = 12.;
+    pub const ICON_GAP: f32 = 4.;
+    pub const SLIDER_RADIUS: f32 = 1.5;
+    pub const TAG_LEFT: f32 = 2.;
+    pub const TAG_WIDTH: f32 = 3.;
+    pub const TAG_HEIGHT: f32 = 14.;
+    pub const TAG_RADIUS: f32 = TAG_WIDTH / 2.;
+    pub const TAG_DOT_SIZE: f32 = 9.;
+    pub const TAG_DOT_OFFSET: f32 = 3.;
+}
+
 /// Preview colours always come from the corresponding palette, without a user's override.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemePreview {

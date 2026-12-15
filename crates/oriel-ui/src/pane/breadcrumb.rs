@@ -67,6 +67,7 @@ pub fn segments(path: &Path) -> Vec<Segment> {
     }
     out
 }
+pub const PADDING: f32 = 6.;
 pub const SEPARATOR: f32 = 12.0;
 pub const COLLAPSED: f32 = 24.0;
 /// Widths include name, padding and optional icon. Non-last chevrons add 12.

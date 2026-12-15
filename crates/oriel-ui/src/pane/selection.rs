@@ -152,15 +152,46 @@ pub fn row_text(selected: bool, hover: bool) -> u32 {
 pub fn row_text_with(p: &crate::theme::Palette, selected: bool, hover: bool) -> u32 {
     p.row_text(selected, hover).rgb
 }
+pub(crate) fn row_rect([l, t, r, b]: [f32; 4]) -> [f32; 4] {
+    let inset = crate::theme::metrics::ROW_INSET.min((r - l).max(0.) * 0.5);
+    [l + inset, t, r - inset, b]
+}
+
+/// The pane already covers the full width with content. Paint zebra first,
+/// then the interaction colour blended over that base, using the same inset.
+fn row_layers(
+    rect: [f32; 4],
+    base: u32,
+    bg: u32,
+    content: u32,
+) -> impl Iterator<Item = ([f32; 4], u32)> {
+    let rect = row_rect(rect);
+    let zebra = (base != content).then_some((rect, base));
+    let interaction = (bg != base).then_some((rect, bg));
+    zebra.into_iter().chain(interaction)
+}
+
+pub(crate) fn draw_row(
+    frame: &oriel_render::Frame<'_>,
+    rect: [f32; 4],
+    base: u32,
+    bg: u32,
+    content: u32,
+) {
+    for (rect, color) in row_layers(rect, base, bg, content) {
+        frame.rounded_fill(rect, crate::theme::metrics::ROW_RADIUS, color);
+    }
+}
+
 pub fn draw_focus(frame: &oriel_render::Frame<'_>, rect: [f32; 4]) {
     draw_focus_with(&crate::theme::palette(), frame, rect);
 }
 pub fn draw_focus_with(p: &crate::theme::Palette, frame: &oriel_render::Frame<'_>, rect: [f32; 4]) {
-    frame.outline_alpha(
+    frame.rounded_outline(
         rect,
-        p.focus_visual.rgb,
+        crate::theme::metrics::ROW_RADIUS,
         p.focus_stroke_width,
-        p.focus_visual.alpha_f32(),
+        p.focus_visual,
     );
 }
 impl Selection {
@@ -270,6 +301,27 @@ impl Selection {
 #[cfg(test)]
 mod revision_tests {
     use super::*;
+    #[test]
+    fn zebra_and_selection_share_the_inset_row_rect() {
+        let row = [5., 10., 90., 36.];
+        let p = crate::theme::Palette::light(None);
+        let (content, zebra) = (p.content.rgb, p.zebra.rgb);
+        let selected = row_background_pressed_with(&p, zebra, false, true, false);
+        assert_eq!(selected, p.list_selected.blend_over(zebra));
+        let rect = row_rect(row);
+        assert!(row_layers(row, zebra, selected, content).eq([(rect, zebra), (rect, selected)]));
+        assert!(row_layers(row, zebra, zebra, content).eq([(rect, zebra)]));
+        let plain = row_background_pressed_with(&p, content, false, true, false);
+        assert!(row_layers(row, content, plain, content).eq([(rect, plain)]));
+        assert_eq!(row_layers(row, content, content, content).count(), 0);
+    }
+
+    #[test]
+    fn highlight_insets_only_the_sides_and_never_inverts_a_narrow_row() {
+        assert_eq!(row_rect([5., 10., 90., 36.]), [9., 10., 86., 36.]);
+        assert_eq!(row_rect([5., 10., 11., 36.]), [8., 10., 8., 36.]);
+    }
+
     #[test]
     fn uia_selection_revision_tracks_direct_mutations_replacements_and_restore() {
         let mut selection = Selection::default();

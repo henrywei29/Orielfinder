@@ -1,4 +1,6 @@
 //! Real Dev processes, using the Listary plugin's exact bounded message protocol.
+#[path = "support/instance_scope.rs"]
+mod instance_scope;
 use oriel_core::{identity::CURRENT, ipc};
 use std::{
     fs,
@@ -40,13 +42,7 @@ fn fixture() -> (PathBuf, String) {
         br#"{"version":1,"MinimizeToTray":false}"#,
     )
     .unwrap();
-    let scope = format!(
-        "l{}-{}-{seq}",
-        std::process::id(),
-        nanos % 1_000_000_000_000
-    );
-    assert!(oriel_core::identity::valid_scope(&scope));
-    (base, scope)
+    (base, instance_scope::new())
 }
 fn command(base: &Path, scope: &str, output: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"));

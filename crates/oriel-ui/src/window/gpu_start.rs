@@ -11,7 +11,7 @@ fn auto_exit_ready(list_presented: bool, gpu_frame: bool, software_failure: bool
 }
 impl App {
     pub(super) fn start_gpu_if_ready(&mut self) {
-        if !self.first_frame || self.gpu_rx.is_some() || self.gpu_finished {
+        if self.closing || !self.first_frame || self.gpu_rx.is_some() || self.gpu_finished {
             return;
         }
         self.gpu_waiting = true;
@@ -43,13 +43,15 @@ impl App {
         self.gpu_waiting = false;
         super::record(&self.diag, "gpu_init_started", &[]);
         let primary_frame = self.first_frame_at.filter(|_| self.no == 1);
+        let slot = self.window_slot.clone();
         let worker = oriel_render::spawn_gpu_init_with(
             self.monitor.0 as isize,
             self.window_slot.clone(),
             move || {
                 #[cfg(not(feature = "release"))]
                 hub::hub_event("gpu_worker_start", &[]);
-                let _ready = primary_frame.is_none_or(onboarding::wait_for_renderer);
+                let _ready =
+                    primary_frame.is_none_or(|frame| onboarding::wait_for_renderer(frame, &slot));
                 #[cfg(not(feature = "release"))]
                 hub::hub_event(
                     "gpu_device_start",

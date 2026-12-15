@@ -710,7 +710,7 @@ impl TextEngine {
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 if slot == 0 { 15.0 } else { 13.0 },
-                w!(""),
+                self.active_locale(),
             )?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;

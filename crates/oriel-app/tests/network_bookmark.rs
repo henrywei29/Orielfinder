@@ -1,3 +1,5 @@
+#[path = "support/instance_scope.rs"]
+mod instance_scope;
 use oriel_core::{connections, json, paths::AppPaths, view_mode::ViewMode};
 use std::{
     fs,
@@ -48,7 +50,7 @@ fn register_from(start_at_home: bool) {
         .env("LOCALAPPDATA", &base)
         .env("APPDATA", base.join("roaming"))
         .env("USERPROFILE", &base)
-        .env("ORIEL_INSTANCE_SCOPE", base.file_name().unwrap())
+        .env("ORIEL_INSTANCE_SCOPE", instance_scope::new())
         .env("ORIEL_INDEX_ROOTS", &folder)
         .arg(if start_at_home {
             PathBuf::from("::home::")

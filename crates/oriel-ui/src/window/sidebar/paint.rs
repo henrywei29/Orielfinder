@@ -720,11 +720,20 @@ impl SidebarState {
         if super::unified_button(item) {
             // A15: the hover overlay fades in / out over 150 ms; press is instant.
             if hover && pressed {
-                frame.rounded_fill(rect, 8.0, theme::palette().bg_active);
+                frame.rounded_fill(
+                    rect,
+                    theme::metrics::CONTROL_RADIUS,
+                    theme::palette().bg_active,
+                );
             } else {
                 let alpha = self.fade.alpha(item, crate::anim::now_ms());
                 if alpha > 0.0 {
-                    frame.rounded_fill_alpha(rect, 8.0, theme::palette().bg_hover, alpha);
+                    frame.rounded_fill_alpha(
+                        rect,
+                        theme::metrics::CONTROL_RADIUS,
+                        theme::palette().bg_hover,
+                        alpha,
+                    );
                 }
             }
             return;
@@ -732,7 +741,7 @@ impl SidebarState {
         if hover || (item == SideHit::Bin && self.drop_hot) {
             frame.rounded_fill(
                 rect,
-                8.0,
+                theme::metrics::ROW_RADIUS,
                 if hover
                     && pressed
                     && !matches!(
@@ -775,7 +784,7 @@ impl SidebarState {
             if self.favorites.focus == Some(i) {
                 frame.rounded_outline(
                     rect,
-                    8.,
+                    theme::metrics::ROW_RADIUS,
                     theme::palette().focus_stroke_width,
                     theme::palette().focus_visual,
                 );
@@ -987,8 +996,18 @@ impl SidebarState {
         let x = x.clamp(0.0, (w - width).max(0.0));
         let y = y.clamp(0.0, (h - height).max(0.0));
         let rect = [x, y, x + width, y + height];
-        frame.rounded_fill(rect, 6.0, theme::palette().content.rgb);
-        frame.rounded_outline_alpha(rect, 6.0, 1.0, theme::palette().border_subtle, 1.0);
+        frame.rounded_fill(
+            rect,
+            theme::metrics::POPUP_RADIUS,
+            theme::palette().content.rgb,
+        );
+        frame.rounded_outline_alpha(
+            rect,
+            theme::metrics::POPUP_RADIUS,
+            1.0,
+            theme::palette().border_subtle,
+            1.0,
+        );
         frame.clip(rect);
         for (i, line) in tooltip.lines.iter().enumerate() {
             let top = y + 4.0 + i as f32 * 18.0;

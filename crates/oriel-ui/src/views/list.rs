@@ -988,7 +988,7 @@ impl View for List {
                     selected,
                     self.pressed == Some(position),
                 );
-                frame.fill(dip(r), bg);
+                crate::pane::selection::draw_row(frame, dip(r), base, bg, palette.content.rgb);
                 let left = r[0] / scale
                     + self.checkboxes.inset(self.metrics)
                     + 4.0
@@ -1136,8 +1136,11 @@ impl View for List {
                     crate::pane::selection::draw_focus_with(
                         &palette,
                         frame,
-                        dip([r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0]),
+                        crate::pane::selection::row_rect(dip(r)),
                     );
+                }
+                if let Some(id) = item.entry() {
+                    super::tag_marker::draw(frame, dip(r), model, id);
                 }
             }
         }
@@ -1166,7 +1169,7 @@ impl View for List {
             r[1] += 2.0;
             r[2] -= 2.0;
             r[3] -= 2.0;
-            frame.outline(r, palette.accent.rgb);
+            frame.rounded_outline(r, crate::theme::metrics::ROW_RADIUS, 1., palette.accent.rgb);
         }
     }
 }

@@ -53,7 +53,12 @@ pub(super) fn sync() -> LRESULT {
             }
         }
         if let Some(e) = edit.as_mut() {
-            if let Err(err) = e.update(rect, dpi) {
+            if let Err(err) = e.update_line(
+                rect,
+                dpi,
+                crate::demo::EDIT_FONT_DIP,
+                crate::theme::metrics::FIELD_PADDING,
+            ) {
                 error(&diag, &format!("filter EDIT layout: {err}"));
             }
             // SAFETY: our own live child; APP is not borrowed here.

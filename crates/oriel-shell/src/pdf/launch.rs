@@ -189,6 +189,8 @@ pub(super) fn spawn(
         let process = owned(info.hProcess);
         let thread = owned(info.hThread);
         debug_assert!(in_job(&job, &process), "PDF host created outside its job");
+        #[cfg(test)]
+        job_list_tests::pause_before_resume(info.dwProcessId);
         let result = if ResumeThread(raw(&thread)) == u32::MAX {
             Err(Error::from_win32())
         } else {
@@ -583,6 +585,86 @@ impl Drop for Attributes {
 #[cfg(test)]
 mod job_list_tests {
     use super::*;
+
+    const HELPER: &str = "ORIEL_TEST_SUSPENDED_PDF_PARENT";
+
+    pub(super) fn pause_before_resume(pid: u32) {
+        if std::env::var_os(HELPER).is_some() {
+            println!("suspended-pdf={pid}");
+            io::stdout().flush().unwrap();
+            // A broken test driver must not strand the helper indefinitely.
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            panic!("parent termination timed out");
+        }
+    }
+
+    #[test]
+    fn suspended_pdf_dies_when_helper_is_terminated_before_resume() {
+        use std::{
+            io::{BufRead, BufReader},
+            os::windows::io::AsRawHandle,
+            process::{Command, Stdio},
+        };
+        let exe = std::env::current_exe().unwrap();
+        let profile = exe.parent().unwrap().parent().unwrap();
+        let host = profile
+            .with_file_name("release")
+            .join("OrielFolderDev.PdfHost.exe");
+        if std::env::var_os(HELPER).is_some() {
+            let _child = spawn(&host, Arc::new(event(true).unwrap()), false, false).unwrap();
+            panic!("unexpected resume");
+        }
+        assert!(
+            host.is_file(),
+            "build the Dev PdfHost with tools/build-dev.ps1 first"
+        );
+        let mut parent = Command::new(&exe)
+            .args([
+                "suspended_pdf_dies_when_helper_is_terminated_before_resume",
+                "--nocapture",
+            ])
+            .env(HELPER, "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = BufReader::new(parent.stdout.take().unwrap())
+            .lines()
+            .map_while(io::Result::ok)
+            .find_map(|s| s.split_once("suspended-pdf=")?.1.trim().parse::<u32>().ok())
+            .expect("helper did not reach ResumeThread");
+        let helper = HANDLE(parent.as_raw_handle());
+        // SAFETY: verify both images on live handles. Terminate only our helper,
+        // keep the suspended process handle open across the parent's death.
+        unsafe {
+            let child = owned(
+                OpenProcess(
+                    PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    pid,
+                )
+                .unwrap(),
+            );
+            for (handle, expected) in [(helper, &exe), (raw(&child), &host)] {
+                let mut buf = [0u16; 32768];
+                let mut len = buf.len() as u32;
+                QueryFullProcessImageNameW(
+                    handle,
+                    PROCESS_NAME_WIN32,
+                    PWSTR(buf.as_mut_ptr()),
+                    &mut len,
+                )
+                .unwrap();
+                assert_eq!(
+                    Path::new(&String::from_utf16_lossy(&buf[..len as usize])),
+                    expected
+                );
+            }
+            assert_eq!(WaitForSingleObject(raw(&child), 0), WAIT_TIMEOUT);
+            TerminateProcess(helper, 17).unwrap();
+            assert_eq!(WaitForSingleObject(raw(&child), 2000), WAIT_OBJECT_0);
+        }
+        assert_eq!(parent.wait().unwrap().code(), Some(17));
+    }
 
     /// M9.13 regression (PdfHost orphans): a host created suspended is already inside its
     /// kill-on-close job, so the parent going away (its job handle closing) ends the child

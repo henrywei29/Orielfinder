@@ -212,6 +212,7 @@ pub(crate) fn scan(
                 if name != [46]
                     && name != [46, 46]
                     && !should_hide(data.dwFileAttributes, show_hidden)
+                    && (data.dwFileAttributes & 0x10 != 0 || !crate::remote::is_part(name))
                 {
                     visit(name, &data);
                 }

@@ -1,4 +1,4 @@
-//! Explicit loopback fixture only. All generated data belongs to build/m86-tmp.
+//! Explicit loopback fixture only. All generated data belongs to the isolated temp directory.
 use oriel_core::{
     connections::{ConnectionInfo, FtpsMode, Protocol},
     location::{LocationKind, VirtualLocation},
@@ -96,7 +96,17 @@ impl Fixture {
                 .expect("test credential")
                 .to_owned(),
         );
-        let table = Arc::new(Table::default());
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = format!(
+            "m86-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let local = std::env::temp_dir().join(&id);
+        assert!(VirtualLocation::from_path(&local).is_none());
+        fs::create_dir_all(local.parent().unwrap()).unwrap();
+        fs::create_dir(&local).unwrap();
+        let table = Arc::new(Table::with_data_dir(local.join("profile")));
         let mut prefixes = Vec::new();
         let (protocol, mode) = match ftp {
             "ftp" => (Protocol::Ftp, FtpsMode::Explicit),
@@ -137,18 +147,6 @@ impl Fixture {
         for kind in [LocationKind::Ftp, LocationKind::Ftps, LocationKind::Sftp] {
             Registry::shared().register(kind, table.clone());
         }
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = format!(
-            "m86-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let local = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m86-tmp")
-            .join(&id);
-        assert!(VirtualLocation::from_path(&local).is_none());
-        fs::create_dir_all(local.parent().unwrap()).unwrap();
-        fs::create_dir(&local).unwrap();
         let ftp = PathBuf::from(format!("{}/{id}-{ftp}", prefixes[0]));
         let sftp = PathBuf::from(format!("{}/{id}-sftp", prefixes[1]));
         let f = Self {
@@ -221,9 +219,13 @@ impl Drop for Fixture {
             );
         }
         self.backend.0.shutdown();
+        assert_eq!(self.local.parent(), Some(std::env::temp_dir().as_path()));
         assert!(self
             .local
-            .starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/m86-tmp")));
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("m86-"));
         let _ = fs::remove_dir_all(&self.local);
     }
 }
@@ -385,12 +387,10 @@ fn cancel_mid_file_cleans_both_targets_and_browsing_stays_available() {
     cancel_case("ftp");
 }
 #[test]
-#[ignore = "PR-M8-8: FTPS cancel leaves the partial target on the pyftpdlib test server (DELE 550 while its data handler still holds the file)"]
 fn ftps_explicit_cancel_cleans_both_targets_and_keeps_browsing_available() {
     cancel_case("ftps_explicit");
 }
 #[test]
-#[ignore = "PR-M8-8: FTPS cancel leaves the partial target on the pyftpdlib test server (DELE 550 while its data handler still holds the file)"]
 fn ftps_implicit_cancel_cleans_both_targets_and_keeps_browsing_available() {
     cancel_case("ftps_implicit");
 }
@@ -466,11 +466,25 @@ fn cancel_case(protocol: &str) {
                 1,
             )
             .unwrap();
-            assert!(listing.is_some());
+            assert!(listing
+                .unwrap()
+                .entries
+                .iter()
+                .all(|e| !oriel_fs::remote::is_part(e.name())));
+            let journal = f.local.join("profile/transfers-pending.json");
+            let pending: serde_json::Value =
+                serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+            assert_eq!(pending.as_array().unwrap().len(), 1);
+            if download {
+                assert!(!dest.join("payload.bin").exists());
+            } else {
+                assert!(!f.exists(&f.child(&dest, "payload.bin")));
+            }
             assert!(start.elapsed() < Duration::from_secs(1));
             go.send(()).unwrap();
             let r = worker.join().unwrap();
             assert!(r.cancelled);
+            assert_eq!(fs::read(&journal).unwrap(), b"[]");
             assert!(r.record.is_none());
             if download {
                 assert!(!dest.join("payload.bin").exists());
@@ -708,4 +722,136 @@ fn one_gib_streaming_peak_working_set() {
         });
     }
     fs::remove_file(source).unwrap();
+}
+
+// No external service is needed for the download transaction. Exercise the
+// real FTP transport, including the final reply before local publication.
+#[test]
+fn loopback_download_publishes_only_complete_files() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = std::env::temp_dir().join(format!("m86-{:?}", windows::core::GUID::new().unwrap()));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let info = ConnectionInfo {
+        host: "127.0.0.1".into(),
+        protocol: Protocol::Ftp,
+        port: listener.local_addr().unwrap().port(),
+        ..Default::default()
+    };
+    let server = std::thread::spawn(move || {
+        // One browser plus a metadata and a read connection per copy.
+        let handlers: Vec<_> = (0..7)
+            .map(|_| {
+                let (mut socket, _) = listener.accept().unwrap();
+                std::thread::spawn(move || -> std::io::Result<()> {
+                    socket.set_read_timeout(Some(Duration::from_secs(10)))?;
+                    socket.write_all(b"220 loopback\r\n")?;
+                    let mut passive = None;
+                    for line in BufReader::new(socket.try_clone()?).lines() {
+                        let line = line?;
+                        match line.split_whitespace().next().unwrap_or("") {
+                            "USER" => socket.write_all(b"230 OK\r\n")?,
+                            "NOOP" | "TYPE" => socket.write_all(b"200 OK\r\n")?,
+                            "PASV" => {
+                                let l = TcpListener::bind(("127.0.0.1", 0))?;
+                                let port = l.local_addr()?.port();
+                                write!(
+                                    socket,
+                                    "227 Passive (127,0,0,1,{},{})\r\n",
+                                    port / 256,
+                                    port % 256
+                                )?;
+                                passive = Some(l);
+                            }
+                            cmd @ ("LIST" | "RETR") => {
+                                let (mut stream, _) = passive.take().unwrap().accept()?;
+                                socket.write_all(b"150 Data\r\n")?;
+                                if cmd == "LIST" {
+                                    stream.write_all(
+                                        b"-rw-r--r-- 1 ftp ftp 262144 Jan 02 2025 item.bin\r\n",
+                                    )?;
+                                } else {
+                                    stream.write_all(&vec![42; 262144])?;
+                                }
+                                drop(stream);
+                                socket.write_all(b"226 Done\r\n")?;
+                            }
+                            _ => socket.write_all(b"502 Unsupported\r\n")?,
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        for h in handlers {
+            let _ = h.join().unwrap();
+        }
+    });
+    let table = Arc::new(Table::with_data_dir(root.clone()));
+    let prefix = info.prefix().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let conn = table
+        .connect(
+            info,
+            Secret::default(),
+            Secret::default(),
+            Timeouts::default(),
+            move |r| tx.send(r).unwrap(),
+            Arc::new(|_, _| {}),
+        )
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    table.register(&prefix, conn);
+    let backend = Backend(table);
+    for mode in ["cancel", "raced", "complete"] {
+        let dest = root.join(mode);
+        fs::create_dir_all(&dest).unwrap();
+        let target = dest.join("item.bin");
+        let control = Control::default();
+        let spec = JobSpec::Copy {
+            sources: vec![format!("{prefix}/item.bin").into()],
+            dest: dest.clone(),
+        };
+        let plan = plan(spec, &Options::default(), &backend, &control).unwrap();
+        let journal = root.join("transfers-pending.json");
+        let mut observed = false;
+        let result = execute(
+            plan,
+            &[],
+            &Options::default(),
+            &Texts::default(),
+            &backend,
+            &control,
+            &mut |p| {
+                if !observed && p.processed_bytes > 0 {
+                    observed = true;
+                    assert!(!target.exists());
+                    let rows: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+                    assert!(Path::new(rows[0]["path"].as_str().unwrap()).exists());
+                    match mode {
+                        "cancel" => control.cancel(),
+                        "raced" => fs::write(&target, b"existing").unwrap(),
+                        _ => {}
+                    }
+                }
+            },
+        );
+        assert!(observed);
+        assert_eq!(result.success, mode == "complete", "{:?}", result.errors);
+        assert_eq!(result.cancelled, mode == "cancel");
+        assert_eq!(fs::read(&journal).unwrap(), b"[]");
+        assert_eq!(
+            fs::read_dir(&dest).unwrap().count(),
+            usize::from(mode != "cancel")
+        );
+        match mode {
+            "raced" => assert_eq!(fs::read(target).unwrap(), b"existing"),
+            "complete" => assert_eq!(fs::read(target).unwrap(), vec![42; 262144]),
+            _ => assert!(!target.exists()),
+        }
+    }
+    backend.0.shutdown();
+    server.join().unwrap();
 }

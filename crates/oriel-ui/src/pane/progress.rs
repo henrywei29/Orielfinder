@@ -251,7 +251,7 @@ impl Panel {
                 engine.layout(
                     &w16(strings.panel_title()),
                     180.0,
-                    18.0,
+                    HEADER,
                     TextStyle::Strong,
                     false,
                 )?,
@@ -350,15 +350,22 @@ impl Panel {
         let contrast = crate::theme::marquee_highlight();
         let accent = contrast.unwrap_or(crate::theme::palette().accent.rgb);
         if contrast.is_none() {
-            frame.rounded_shadow(card, 12.0, 14.0, 0.18);
+            frame.rounded_shadow(card, crate::theme::metrics::CARD_RADIUS, 14.0, 0.18);
         }
-        frame.rounded_fill(card, 12.0, crate::theme::palette().content.rgb);
+        frame.rounded_fill(
+            card,
+            crate::theme::metrics::CARD_RADIUS,
+            crate::theme::palette().content.rgb,
+        );
         // Header strip with its bottom divider.
         frame.clip(card);
-        frame.fill(
-            [card[0], card[1], card[2], card[1] + HEADER],
+        frame.clip([card[0], card[1], card[2], card[1] + HEADER]);
+        frame.rounded_fill(
+            card,
+            crate::theme::metrics::CARD_RADIUS,
             crate::theme::palette().chrome.rgb,
         );
+        frame.unclip();
         frame.fill(
             [card[0], card[1] + HEADER - 1.0, card[2], card[1] + HEADER],
             crate::theme::palette().border_subtle,
@@ -366,12 +373,7 @@ impl Panel {
         if let [title, cancel_all] = self.header.layouts.as_slice() {
             frame.text_layout(
                 title,
-                [
-                    card[0] + 16.0,
-                    card[1] + 9.0,
-                    card[0] + 200.0,
-                    card[1] + 27.0,
-                ],
+                [card[0] + 16.0, card[1], card[0] + 200.0, card[1] + HEADER],
                 crate::theme::palette().text_primary.rgb,
                 1.0,
             );
@@ -380,7 +382,7 @@ impl Panel {
             if enabled && self.hover == Some(Hit::CancelAll) {
                 frame.rounded_fill(
                     b,
-                    4.0,
+                    crate::theme::metrics::CONTROL_RADIUS,
                     if self.pressed == Some(Hit::CancelAll) {
                         crate::theme::palette().bg_active
                     } else {
@@ -443,7 +445,7 @@ impl Panel {
                 if enabled && self.hover == Some(hit) {
                     frame.rounded_fill(
                         r,
-                        4.0,
+                        crate::theme::metrics::CONTROL_RADIUS,
                         if self.pressed == Some(hit) {
                             crate::theme::palette().bg_active
                         } else {
@@ -524,7 +526,7 @@ impl Panel {
         frame.unclip();
         frame.rounded_outline(
             card,
-            12.0,
+            crate::theme::metrics::CARD_RADIUS,
             1.0,
             if contrast.is_some() {
                 crate::theme::palette().text_primary

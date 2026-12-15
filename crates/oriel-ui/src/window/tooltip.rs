@@ -1,5 +1,5 @@
 //! Shared command-bar / search tooltip chrome. All coordinates are DIP.
-use crate::{command_bar::BTN_RADIUS, theme};
+use crate::{theme, theme::metrics::POPUP_RADIUS};
 use oriel_render::{Frame, TextLayout};
 
 fn rect(anchor: [f32; 4], text: [f32; 2], client: [f32; 2], right_aligned: bool) -> [f32; 4] {
@@ -38,8 +38,8 @@ pub(crate) fn draw(
     if rect[0] >= rect[2] || rect[1] >= rect[3] {
         return;
     }
-    frame.rounded_fill(rect, BTN_RADIUS, theme::palette().content.rgb);
-    frame.rounded_outline_alpha(rect, BTN_RADIUS, 1.0, theme::palette().border_subtle, 1.0);
+    frame.rounded_fill(rect, POPUP_RADIUS, theme::palette().content.rgb);
+    frame.rounded_outline_alpha(rect, POPUP_RADIUS, 1.0, theme::palette().border_subtle, 1.0);
     frame.clip(rect);
     frame.text_layout(
         text,

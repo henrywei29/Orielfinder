@@ -497,8 +497,7 @@ fn cell_text(
             .unwrap_or_default(),
         Size => crate::pane::format::size(entry.size, false, &app.win.services.separator),
         Location => model
-            .search_locations
-            .get(key as usize)
+            .search_location(key as usize)
             .cloned()
             .unwrap_or_default(),
         CloudStatus => model

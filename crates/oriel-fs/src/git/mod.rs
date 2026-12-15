@@ -232,6 +232,19 @@ impl Status {
             exact
         }
     }
+    /// Every changed entry contributes to all its ancestor folders in new().
+    pub fn has_changes_under(&self, folder: &Path) -> bool {
+        if self.changes.is_empty() {
+            return false;
+        }
+        let path = key(folder);
+        let repo = key(&self.repo);
+        path == repo
+            || path
+                .strip_prefix(&repo)
+                .and_then(|p| p.strip_prefix('/'))
+                .is_some_and(|relative| self.folders.contains_key(relative))
+    }
     pub fn state_at(&self, path: &Path, directory: bool) -> State {
         let path = key(path);
         let repo = key(&self.repo);

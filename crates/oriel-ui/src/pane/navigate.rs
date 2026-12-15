@@ -274,13 +274,7 @@ impl Pane<'_> {
             self.s.log_page.open = false;
         }
         if self.s.search.active() {
-            if self
-                .s
-                .model
-                .search_paths
-                .as_ref()
-                .is_some_and(|paths| paths.contains(&path))
-            {
+            if self.s.model.contains_search_path(&path) {
                 self.record_search_pick(&path);
             }
             self.cancel_search(ctx, false);

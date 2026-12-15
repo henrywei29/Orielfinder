@@ -3,8 +3,19 @@ use super::breadcrumb::{self, Segment};
 use super::special::Location;
 use crate::views::scroll::contains;
 use crate::{demo::Demo, theme, tree::ElementId};
-use oriel_render::{DisplayList, DrawCmd, Frame, TextEngine, TextLayout, TextStyle};
+use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 use std::path::{Path, PathBuf};
+
+/// First label and EDIT share the leading icon slot when a pack is active.
+pub(crate) fn text_inset() -> f32 {
+    theme::metrics::FIELD_PADDING
+        + if crate::window::appearance_assets::has_icon_pack() {
+            crate::window::appearance_assets::metrics().address_icon_font()
+                + theme::metrics::ICON_GAP
+        } else {
+            0.
+        }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -202,7 +213,8 @@ impl AddressBar {
         };
         let icon_extra =
             if location != Location::Folder || crate::window::appearance_assets::has_icon_pack() {
-                crate::window::appearance_assets::metrics().address_icon_font() + 4.
+                crate::window::appearance_assets::metrics().address_icon_font()
+                    + theme::metrics::ICON_GAP
             } else {
                 0.
             };
@@ -234,7 +246,10 @@ impl AddressBar {
             self.widths = self
                 .segments
                 .iter()
-                .map(|s| layout(&s.label, 1_000_000.0, 28.0).map(|l| l.width() + 12.0 + icon_extra))
+                .map(|s| {
+                    layout(&s.label, 1_000_000.0, 28.0)
+                        .map(|l| l.width() + 2. * breadcrumb::PADDING + icon_extra)
+                })
                 .collect::<Result<_, _>>()?;
             self.compact_names = self
                 .segments
@@ -244,24 +259,31 @@ impl AddressBar {
             self.compact_widths = self
                 .compact_names
                 .iter()
-                .map(|label| layout(label, 1_000_000., 28.).map(|l| l.width() + 12. + icon_extra))
+                .map(|label| {
+                    layout(label, 1_000_000., 28.)
+                        .map(|l| l.width() + 2. * breadcrumb::PADDING + icon_extra)
+                })
                 .collect::<Result<_, _>>()?;
-            self.separator = Some(layout("›", breadcrumb::SEPARATOR, 28.0)?);
         }
         if path_changed || self.rect != r {
             self.pieces.clear();
             self.hovered = None;
             self.pressed = None;
             self.segment_tip = None;
-            self.compact = breadcrumb::needs_compact(&self.widths, (r[2] - r[0]).max(0.));
+            let separator = layout("\u{203a}", breadcrumb::SEPARATOR, (r[3] - r[1]).max(1.))?;
+            separator.center()?;
+            self.separator = Some(separator);
+            let gutter = theme::metrics::FIELD_PADDING - breadcrumb::PADDING;
+            let available = (r[2] - r[0] - 2. * gutter).max(0.);
+            self.compact = breadcrumb::needs_compact(&self.widths, available);
             let widths = if self.compact {
                 &self.compact_widths
             } else {
                 &self.widths
             };
-            let fitted = breadcrumb::fit(widths, (r[2] - r[0] - 8.0).max(0.0));
+            let fitted = breadcrumb::fit(widths, available);
             let first_visible = fitted.iter().find_map(|p| p.index).unwrap_or(0);
-            let mut x = r[0] + 4.0;
+            let mut x = r[0] + gutter;
             for p in fitted {
                 let label = p.index.and_then(|i| self.segments.get(i)).map_or("…", |s| {
                     if self.compact {
@@ -296,7 +318,10 @@ impl AddressBar {
                     rect: [x, r[1], x + p.width, r[3]],
                     text: layout(
                         label,
-                        (p.width - 12.0 - if p.index.is_some() { icon_extra } else { 0. }).max(1.0),
+                        (p.width
+                            - 2. * breadcrumb::PADDING
+                            - if p.index.is_some() { icon_extra } else { 0. })
+                        .max(1.0),
                         (r[3] - r[1]).max(1.0),
                     )?,
                     tooltip,
@@ -535,11 +560,11 @@ impl AddressBar {
             }
         }
         if editing {
-            frame.outline_alpha(
+            frame.rounded_outline(
                 self.rect,
-                theme::palette().textbox_focus_border.rgb,
-                1.0,
-                theme::palette().textbox_focus_border.alpha_f32(),
+                theme::metrics::CONTROL_RADIUS,
+                theme::palette().focus_stroke_width,
+                theme::palette().textbox_focus_border,
             );
             return;
         }
@@ -548,7 +573,7 @@ impl AddressBar {
             frame.clip(self.rect);
             frame.text_layout(
                 title,
-                [l + 6.0, t, r, b],
+                [l + theme::metrics::FIELD_PADDING, t, r, b],
                 theme::palette().text_primary.rgb,
                 1.0,
             );
@@ -565,15 +590,15 @@ impl AddressBar {
                 );
             }
             if p.segment.is_some() && (self.hovered == Some(i) || self.pressed == Some(i)) {
-                frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
-                    rect: p.rect,
-                    radius: 6.0,
-                    color: if self.pressed == Some(i) {
-                        theme::palette().bg_active.into()
+                frame.rounded_fill(
+                    p.rect,
+                    theme::metrics::CONTROL_RADIUS,
+                    if self.pressed == Some(i) {
+                        theme::palette().bg_active
                     } else {
-                        theme::palette().bg_hover.into()
+                        theme::palette().bg_hover
                     },
-                }]));
+                );
             }
             if let Some(icon) = &self.special_icon {
                 frame.text_layout(
@@ -609,9 +634,10 @@ impl AddressBar {
                 &p.text,
                 [
                     p.rect[0]
-                        + 6.0
+                        + breadcrumb::PADDING
                         + if self.special_icon.is_some() || packed_icon {
-                            crate::window::appearance_assets::metrics().address_icon_font() + 4.
+                            crate::window::appearance_assets::metrics().address_icon_font()
+                                + theme::metrics::ICON_GAP
                         } else {
                             0.
                         },
@@ -659,8 +685,17 @@ impl AddressBar {
         if r[3] <= y {
             return;
         }
-        frame.rounded_fill(r, 4.0, theme::palette().content.rgb);
-        frame.rounded_outline(r, 4.0, 1.0, theme::palette().border_subtle);
+        frame.rounded_fill(
+            r,
+            theme::metrics::POPUP_RADIUS,
+            theme::palette().content.rgb,
+        );
+        frame.rounded_outline(
+            r,
+            theme::metrics::POPUP_RADIUS,
+            1.0,
+            theme::palette().border_subtle,
+        );
         frame.clip(r);
         frame.text_layout(
             text,
@@ -687,12 +722,13 @@ impl AddressBar {
         let x = (r.left as f32 / scale).clamp(0.0, (client[0] - w).max(0.0));
         let y = (r.bottom as f32 / scale + 6.0).min((client[1] - 28.0).max(0.0));
         let rect = [x, y, x + w, (y + 28.0).min(client[1])];
-        frame.display_list(&DisplayList(vec![DrawCmd::FillRoundedRect {
+        frame.rounded_fill(rect, theme::metrics::POPUP_RADIUS, theme::palette().content);
+        frame.rounded_outline(
             rect,
-            radius: 6.0,
-            color: theme::palette().content.into(),
-        }]));
-        frame.outline(rect, theme::palette().border_subtle);
+            theme::metrics::POPUP_RADIUS,
+            1.,
+            theme::palette().border_subtle,
+        );
         frame.clip(rect);
         frame.text_layout(
             layout,
@@ -761,6 +797,11 @@ mod tests {
         assert!(bar.icons.is_empty(), "icon font must stay off frame 1");
         assert_eq!(bar.pieces.len(), 3);
         let first = &bar.pieces[0];
+        assert_eq!(
+            first.rect[0] + breadcrumb::PADDING,
+            bar.rect[0] + text_inset()
+        );
+        assert_eq!(bar.pieces[1].rect[0] - first.rect[2], breadcrumb::SEPARATOR);
         let x = first.rect[0] + 1.0;
         let y = first.rect[1] + 1.0;
         assert_eq!(bar.hit(x, y), Hit::Segment(0));

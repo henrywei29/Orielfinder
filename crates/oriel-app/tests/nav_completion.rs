@@ -5,9 +5,14 @@ mod support;
 use oriel_core::json::Value;
 use std::{
     fs,
+    path::Path,
     process::{Command, Stdio},
 };
 use support::*;
+
+// addr:suggest focuses the native EDIT. Another test taking focus posts
+// WM_EDIT_BLUR and closes the popup before its owner can inspect or pick a row.
+static ADDRESS_FOCUS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn state(run: &mut Run) -> Value {
     object(&run.event("nav:popup-state", "nav_popup_state"), "data")
@@ -49,12 +54,15 @@ fn local(path: &std::path::Path) -> std::path::PathBuf {
         .trim_start_matches(r"\\?\")
         .into()
 }
+fn event_path(value: &Value) -> &Path {
+    Path::new(value.as_str().expect("expected a path in Dev event"))
+}
 fn wait_path(run: &mut Run, path: &std::path::Path) {
     run.wait(|e| {
         e.iter()
             .rev()
             .find(|e| e["event"] == "nav_location")
-            .is_some_and(|e| e["path"].as_str() == path.to_str())
+            .is_some_and(|e| e["path"].as_str().map(Path::new) == Some(path))
     });
 }
 fn suggestion(run: &mut Run, text: &str) -> Value {
@@ -79,53 +87,38 @@ fn history_jump_preserves_forward_copy_folder_and_commands_are_dry_run() {
     let mut run = start(&f, &folder);
     for folder in &folders[1..] {
         run.hook(&format!("nav:go:{}", folder.display()));
-        run.wait(|e| {
-            e.iter()
-                .rev()
-                .find(|e| e["event"] == "nav_location")
-                .is_some_and(|e| e["path"].as_str() == folder.to_str())
-        });
+        wait_path(&mut run, folder);
     }
     run.hook("nav:history:back");
     let s = state(&mut run);
     assert_eq!(s["open"], true);
     assert_eq!(s["kind"], "HistoryBack");
     assert_eq!(s["current"], 3);
-    assert_eq!(s["rows"][0]["path"].as_str(), folders[3].to_str());
+    assert_eq!(event_path(&s["rows"][0]["path"]), folders[3]);
     assert_eq!(s["rows"][0]["enabled"], false);
-    assert_eq!(s["rows"][2]["path"].as_str(), folders[2].to_str());
-    assert_eq!(s["rows"][3]["path"].as_str(), folders[1].to_str());
+    assert_eq!(event_path(&s["rows"][2]["path"]), folders[2]);
+    assert_eq!(event_path(&s["rows"][3]["path"]), folders[1]);
     run.wait(|e| count(e, "nav_popup") > 0);
     run.hook("nav:popup-pick:2");
-    run.wait(|e| {
-        e.iter()
-            .rev()
-            .find(|e| e["event"] == "nav_location")
-            .is_some_and(|e| e["path"].as_str() == folders[2].to_str())
-    });
+    wait_path(&mut run, &folders[2]);
     run.hook("nav:history:fwd");
     let s = state(&mut run);
     assert_eq!(s["current"], 2);
-    assert_eq!(s["rows"][2]["path"].as_str(), folders[3].to_str());
+    assert_eq!(event_path(&s["rows"][2]["path"]), folders[3]);
     run.hook("nav:popup-close");
     let copied = run.event("nav:copy-path", "pane_path_copied");
-    assert_eq!(copied["path"].as_str(), folders[2].to_str());
+    assert_eq!(event_path(&copied["path"]), folders[2]);
     assert_eq!(copied["toast"], "Path copied to clipboard");
     let launched = run.event("addr:submit:cmd", "address_command");
     assert_eq!(launched["file"], "cmd.exe");
-    assert_eq!(launched["cwd"].as_str(), folders[2].to_str());
+    assert_eq!(event_path(&launched["cwd"]), folders[2]);
     assert_eq!(launched["dry_run"], "true");
     // A real folder named like a command retains the existing path semantics.
     let cmd_folder = folders[2].join("cmd");
     fs::create_dir(&cmd_folder).unwrap();
     let launches = count(&run.events(), "address_command");
     run.hook("addr:submit:cmd");
-    run.wait(|e| {
-        e.iter()
-            .rev()
-            .find(|e| e["event"] == "nav_location")
-            .is_some_and(|e| e["path"].as_str() == cmd_folder.to_str())
-    });
+    wait_path(&mut run, &cmd_folder);
     assert_eq!(count(&run.events(), "address_command"), launches);
     run.close();
 }
@@ -171,9 +164,10 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
     run.hook("nav:popup-pick:2");
     wait_path(&mut run, &a.join("c"));
     let input = format!("{}\\", a.display());
+    let _focus = ADDRESS_FOCUS.lock().unwrap_or_else(|e| e.into_inner());
     let s = suggestion(&mut run, &input);
     assert_eq!(s["rows"].as_array().unwrap().len(), 3);
-    assert_eq!(s["rows"][0]["path"].as_str(), a.join("b").to_str());
+    assert_eq!(event_path(&s["rows"][0]["path"]), a.join("b"));
     run.hook("key:Esc");
     run.hook("key:Esc");
     run.hook(&format!("nav:go:{}", a.join("b").display()));
@@ -192,8 +186,8 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
         run.hook("nav:popup-pick:2");
         wait_path(&mut run, &a.join("d"));
         let panes = run.event("multi:state", "multi_state");
-        assert_eq!(panes["pane_0_path"].as_str(), a.join("b").to_str());
-        assert_eq!(panes["pane_1_path"].as_str(), a.join("d").to_str());
+        assert_eq!(event_path(&panes["pane_0_path"]), a.join("b"));
+        assert_eq!(event_path(&panes["pane_1_path"]), a.join("d"));
         run.event("multi:pane:0", "multi_state");
         run.event(&format!("crumb:menu:{index}"), "nav_popup");
         let s = state(&mut run);
@@ -201,7 +195,7 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
         run.hook("nav:popup-pick:2");
         wait_path(&mut run, &a.join("c"));
         let panes = run.event("multi:state", "multi_state");
-        assert_eq!(panes["pane_1_path"].as_str(), a.join("d").to_str());
+        assert_eq!(event_path(&panes["pane_1_path"]), a.join("d"));
         run.hook(&format!("nav:go:{}", a.join("b").display()));
         wait_path(&mut run, &a.join("b"));
     }
@@ -210,8 +204,8 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
     assert_eq!(s["rows"].as_array().unwrap().len(), 1);
     run.hook("key:Down");
     assert_eq!(
-        run.event("edit:state", "shortcut_edit_state")["text"].as_str(),
-        a.join("c").to_str()
+        event_path(&run.event("edit:state", "shortcut_edit_state")["text"]),
+        a.join("c")
     );
     run.hook("key:Esc");
     assert_eq!(state(&mut run)["open"], false);
@@ -228,8 +222,8 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
     let navigations = count(&run.events(), "nav_location");
     run.hook("key:Tab");
     assert_eq!(
-        run.event("edit:state", "shortcut_edit_state")["text"].as_str(),
-        a.join("b").to_str()
+        event_path(&run.event("edit:state", "shortcut_edit_state")["text"]),
+        a.join("b")
     );
     assert_eq!(count(&run.events(), "nav_location"), navigations);
     assert_eq!(state(&mut run)["open"], false);
@@ -237,7 +231,7 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
     wait_path(&mut run, &a.join("b"));
     let s = suggestion(&mut run, "");
     assert!(s["rows"].as_array().unwrap().len() <= 15);
-    assert_eq!(s["rows"][0]["path"].as_str(), a.join("b").to_str());
+    assert_eq!(event_path(&s["rows"][0]["path"]), a.join("b"));
     run.close();
 }
 
@@ -281,6 +275,7 @@ fn archive_index_supplies_crumbs_and_suggestions_without_local_directory_probes(
     assert_eq!(history["rows"][2]["label"], "alpha");
     assert_eq!(history["rows"][3]["label"], "nav.zip");
     run.hook("nav:popup-close");
+    let _focus = ADDRESS_FOCUS.lock().unwrap_or_else(|e| e.into_inner());
     let s = suggestion(&mut run, &format!("{parent}/"));
     assert_eq!(s["rows"].as_array().unwrap().len(), 2);
     assert!(run
@@ -329,7 +324,10 @@ fn grouped_list_icons_broadcast_collapse_and_restart_persist_the_shared_preferen
     run.hook(&format!("nav:go:{}", root.display()));
     run.wait(|e| {
         e.iter()
-            .filter(|e| e["event"] == "nav_location" && e["path"].as_str() == root.to_str())
+            .filter(|e| {
+                e["event"] == "nav_location"
+                    && e["path"].as_str().map(Path::new) == Some(root.as_ref())
+            })
             .count()
             >= 2
     });
@@ -402,8 +400,8 @@ fn split_histories_are_owned_and_long_breadcrumbs_compact_without_changing_paths
     wait_path(&mut run, &left);
     run.event("nav:history:back", "nav_popup");
     let left_history = state(&mut run);
-    assert_eq!(left_history["rows"][0]["path"].as_str(), left.to_str());
-    assert_eq!(left_history["rows"][2]["path"].as_str(), path.to_str());
+    assert_eq!(event_path(&left_history["rows"][0]["path"]), left);
+    assert_eq!(event_path(&left_history["rows"][2]["path"]), path);
     run.hook("nav:popup-close");
     run.event("multi:pane:1", "multi_state");
     // Home is not a history entry: give the right pane its own back entry first.
@@ -413,12 +411,12 @@ fn split_histories_are_owned_and_long_breadcrumbs_compact_without_changing_paths
     wait_path(&mut run, &right);
     run.event("nav:history:back", "nav_popup");
     let right_history = state(&mut run);
-    assert_eq!(right_history["rows"][0]["path"].as_str(), right.to_str());
+    assert_eq!(event_path(&right_history["rows"][0]["path"]), right);
     assert!(!right_history["rows"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|r| r["path"].as_str() == left.to_str()));
+        .any(|r| r["path"].as_str().map(Path::new) == Some(left.as_ref())));
     run.hook("nav:popup-close");
     run.event("multi:pane:0", "multi_state");
     // The root crumb lists [Adobe… (current child, checked), right]; picking `right`
@@ -430,20 +428,22 @@ fn split_histories_are_owned_and_long_breadcrumbs_compact_without_changing_paths
     run.event(&format!("crumb:menu:{index}"), "nav_popup");
     let crumb = state(&mut run);
     assert_eq!(crumb["rows"][0]["checked"], true);
-    assert_eq!(crumb["rows"][1]["path"].as_str(), right.to_str());
+    assert_eq!(event_path(&crumb["rows"][1]["path"]), right);
     run.hook("nav:popup-pick:1");
     run.wait(|e| {
         e.iter()
             .rev()
             .find(|e| e["event"] == "nav_location")
-            .is_some_and(|e| e["pane"] == "1" && e["path"].as_str() == right.to_str())
+            .is_some_and(|e| {
+                e["pane"] == "1" && e["path"].as_str().map(Path::new) == Some(right.as_ref())
+            })
     });
     let panes = run.event("multi:state", "multi_state");
-    assert_eq!(panes["pane_0_path"].as_str(), right.to_str());
-    assert_eq!(panes["pane_1_path"].as_str(), right.to_str());
+    assert_eq!(event_path(&panes["pane_0_path"]), right);
+    assert_eq!(event_path(&panes["pane_1_path"]), right);
     // Each pane keeps its own history: pane 0 can go back to `left`.
     run.event("nav:history:back", "nav_popup");
-    assert_eq!(state(&mut run)["rows"][2]["path"].as_str(), left.to_str());
+    assert_eq!(event_path(&state(&mut run)["rows"][2]["path"]), left);
     run.close();
 }
 
@@ -453,6 +453,10 @@ fn dead_unc_queries_are_cache_only_and_state_keeps_answering_without_toast_storm
     let f = Fixture::new();
     let dead = std::path::Path::new(r"\\oriel-nonexistent-912.invalid\share\x");
     let mut run = start(&f, dead);
+    // edit_ready precedes deferred startup work. Wait for the first GPU frame
+    // or software fallback before timing the complete request and state read.
+    run.wait(|e| count(e, "first_gpu_frame") > 0 || count(e, "gpu_unavailable") > 0);
+    let _focus = ADDRESS_FOCUS.lock().unwrap_or_else(|e| e.into_inner());
     let begin = Instant::now();
     let s = suggestion(&mut run, r"\\oriel-nonexistent-912.invalid\share\x\");
     assert!(begin.elapsed() < Duration::from_secs(1));

@@ -913,7 +913,7 @@ impl LogPage {
                 rounded(
                     frame,
                     r,
-                    8.0,
+                    theme::metrics::ROW_RADIUS,
                     hc.unwrap_or(
                         theme::palette()
                             .bg_active
@@ -927,14 +927,19 @@ impl LogPage {
                 rounded(
                     frame,
                     r,
-                    8.0,
+                    theme::metrics::ROW_RADIUS,
                     theme::palette()
                         .bg_hover
                         .blend_over(crate::theme::palette().content.rgb),
                 );
             }
             if keyboard && self.focus == Some(Focus::Filters) && selected {
-                frame.outline(r, theme::palette().focus_visual);
+                frame.rounded_outline(
+                    r,
+                    theme::metrics::ROW_RADIUS,
+                    theme::palette().focus_stroke_width,
+                    theme::palette().focus_visual,
+                );
             }
             let glyph_color = if f == Filter::Errors {
                 crate::theme::palette().danger_toast.rgb
@@ -1024,15 +1029,20 @@ impl LogPage {
         if hovered && theme::marquee_highlight().is_none() {
             rounded(
                 frame,
-                r,
-                4.0,
+                super::selection::row_rect(r),
+                theme::metrics::ROW_RADIUS,
                 crate::theme::palette()
                     .bg_hover
                     .blend_over(crate::theme::palette().content.rgb),
             );
         }
         if keyboard && self.focus == Some(Focus::Entry(row)) {
-            frame.outline(r, theme::palette().focus_visual);
+            frame.rounded_outline(
+                super::selection::row_rect(r),
+                theme::metrics::ROW_RADIUS,
+                theme::palette().focus_stroke_width,
+                theme::palette().focus_visual,
+            );
         }
         let x = r[0] + ENTRY_PAD_X;
         let header = [r[1], r[1] + HEADER_H];

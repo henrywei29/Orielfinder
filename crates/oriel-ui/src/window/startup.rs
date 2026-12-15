@@ -962,8 +962,19 @@ fn run_window(
                 let _ = PostMessageW(hwnd, WM_CRASH, WPARAM(usize::from(kind == "av")), LPARAM(0));
             }
         }
+        // A close may already be queued while the software first frame is
+        // shown. Let it run before loading a graphics driver. A close-to-tray
+        // window still gets the deferred GPU start on its next message.
+        // SAFETY: own HWND and stack MSG, no application borrow across PeekMessage.
+        let closing = unsafe {
+            PeekMessageW(&mut MSG::default(), hwnd, WM_CLOSE, WM_CLOSE, PM_NOREMOVE).as_bool()
+        };
+        let deferred =
+            closing && platform::post_with(hwnd, WM_TIMER, browse::TIMER_GPU_CAP).is_ok();
         with_app(|a| {
-            a.start_gpu_if_ready();
+            if !deferred {
+                a.start_gpu_if_ready();
+            }
             if spec.primary {
                 start_retention(a, shared);
             }
@@ -1100,7 +1111,11 @@ fn run_window(
         app.remote.close();
         app.network.close();
         app.sidebar.close(&app.window_slot);
-        drop(app.gpu_rx.take());
+        if let Some(rx) = app.gpu_rx.take() {
+            // The cleared slot cancels startup at the next checkpoint. Never
+            // join a worker that is still inside a driver call.
+            let _ = rx.recv_timeout(Duration::from_millis(5));
+        }
         drop(app.retention_rx.take());
         app.shutdown_panes();
         #[cfg(not(feature = "release"))]

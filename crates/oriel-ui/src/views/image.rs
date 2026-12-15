@@ -54,23 +54,32 @@ pub fn draw_thumb_or_icon(
     icon: Option<&IconBitmap>,
     generic: Option<&IconBitmap>,
     opacity: f32,
-) {
+) -> bool {
     if let Some(t) = thumb {
         let (dest, src) = placement(r, [t.width, t.height], fit);
         if frame.bitmap_region(dest, [t.width, t.height, t.stride], &t.pixels, opacity, src) {
-            return;
+            return true;
         }
     }
     if let Some(i) = icon {
         let dest = icon_placement(r, [i.width, i.height], frame.dpi_scale());
         if frame.bitmap(dest, i.width, i.height, i.stride, &i.pixels, opacity) {
-            return;
+            return true;
         }
     }
     if let Some(i) = generic {
         let dest = icon_placement(r, [i.width, i.height], frame.dpi_scale());
-        frame.bitmap(dest, i.width, i.height, i.stride, &i.pixels, opacity);
+        return frame.bitmap(dest, i.width, i.height, i.stride, &i.pixels, opacity);
     }
+    false
+}
+
+fn draw_in_order(
+    preferred: impl FnOnce() -> bool,
+    pack: impl FnOnce() -> bool,
+    shell: impl FnOnce() -> bool,
+) -> bool {
+    preferred() || pack() || shell()
 }
 /// A thumbnail or per-file/custom folder bitmap always wins over a pack glyph.
 pub(crate) fn draw_entry_icon(
@@ -87,29 +96,30 @@ pub(crate) fn draw_entry_icon(
     let (open, ink, opacity) = style;
     let thumb = model.thumbs.bitmap(id);
     let custom = model.icons.per_file_icon(id);
-    if thumb.is_some() || custom.is_some() {
-        draw_thumb_or_icon(frame, rect, fit, thumb, custom, None, opacity);
-        return;
-    }
-    if crate::window::appearance_assets::file_icon(
-        frame,
-        entry.extension(),
-        entry.is_dir(),
-        open,
-        rect,
-        ink,
-        opacity,
-    ) {
-        return;
-    }
-    draw_thumb_or_icon(
-        frame,
-        rect,
-        fit,
-        None,
-        model.icons.icon(id, entry),
-        model.icons.generic_icon(entry.is_dir()),
-        opacity,
+    draw_in_order(
+        || draw_thumb_or_icon(frame, rect, fit, thumb, custom, None, opacity),
+        || {
+            crate::window::appearance_assets::file_icon(
+                frame,
+                entry.extension(),
+                entry.is_dir(),
+                open,
+                rect,
+                ink,
+                opacity,
+            )
+        },
+        || {
+            draw_thumb_or_icon(
+                frame,
+                rect,
+                fit,
+                None,
+                model.icons.icon(id, entry),
+                model.icons.generic_icon(entry.is_dir()),
+                opacity,
+            )
+        },
     );
 }
 /// 9 DIP at small sizes; up to 18 DIP for large icon cells. The +2 DIP
@@ -200,6 +210,91 @@ pub(crate) fn draw_cloud(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exhausted_upload_budget_falls_through_to_a_resident_icon() {
+        use windows::{
+            core::w,
+            Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+        };
+        struct TestWindow(HWND);
+        impl Drop for TestWindow {
+            fn drop(&mut self) {
+                // SAFETY: test window owned by this thread, destroyed after Gfx.
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+        // SAFETY: private test window, used only on this thread.
+        let window = TestWindow(unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                32,
+                32,
+                HWND::default(),
+                HMENU::default(),
+                HINSTANCE::default(),
+                None,
+            )
+            .unwrap()
+        });
+        // SAFETY: D2D needs a visible client DC. Keep the test window inactive.
+        let mut gfx = unsafe {
+            let gfx = oriel_render::Gfx::new_soft(window.0, 96, |_| {}).unwrap();
+            let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+            gfx
+        };
+        gfx.draw(
+            |frame| {
+                let r = [0., 0., 16., 16.];
+                let icon = || IconBitmap {
+                    width: 1,
+                    height: 1,
+                    stride: 4,
+                    pixels: vec![255; 4].into(),
+                };
+                let cached = icon();
+                let custom = icon();
+                let thumb = ThumbBitmap {
+                    width: 1,
+                    height: 1,
+                    stride: 4,
+                    pixels: vec![255; 4].into(),
+                };
+                let shell =
+                    || draw_thumb_or_icon(frame, r, Fit::Fit, None, None, Some(&cached), 1.);
+                assert!(shell());
+                for _ in 1..oriel_render::UPLOADS_PER_FRAME_MAX {
+                    assert!(draw_thumb_or_icon(
+                        frame,
+                        r,
+                        Fit::Fit,
+                        None,
+                        Some(&icon()),
+                        None,
+                        1.
+                    ));
+                }
+                let upload = || {
+                    draw_thumb_or_icon(frame, r, Fit::Fit, Some(&thumb), Some(&custom), None, 1.)
+                };
+                assert!(!upload());
+                assert!(draw_in_order(upload, || false, shell));
+                assert!(draw_in_order(
+                    upload,
+                    || true,
+                    || panic!("pack already drawn")
+                ));
+            },
+            false,
+        )
+        .unwrap();
+    }
     #[test]
     fn small_icons_keep_m2_size_and_native_pixels_are_never_upscaled() {
         assert_eq!(small_icon_dip(crate::views::Metrics::default()), 16.0);

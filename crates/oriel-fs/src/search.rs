@@ -348,7 +348,11 @@ fn scan_directory(
             .position(|&c| c == 0)
             .unwrap_or(data.cFileName.len());
         let name = &data.cFileName[..length];
-        if name != [46] && name != [46, 46] && !should_hide(data.dwFileAttributes, hidden) {
+        if name != [46]
+            && name != [46, 46]
+            && !should_hide(data.dwFileAttributes, hidden)
+            && (data.dwFileAttributes & 0x10 != 0 || !crate::remote::is_part(name))
+        {
             let id = shared
                 .count
                 .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {

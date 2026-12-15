@@ -51,11 +51,18 @@ pub(super) fn sync_path_display() {
             if hwnd.is_invalid() {
                 continue;
             }
-            if hwnd == listary {
-                with_app(|a| a.listary_last = None);
-            }
             // SAFETY: own live child HWND, NUL-terminated buffer, no APP borrow.
-            if let Err(e) = unsafe { SetWindowTextW(hwnd, PCWSTR(text.as_ptr())) } {
+            let result = unsafe { SetWindowTextW(hwnd, PCWSTR(text.as_ptr())) };
+            if hwnd == listary {
+                // Cache exactly what the child received. The synchronous query
+                // still rechecks the active pane, including Miller and search.
+                let last = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|_| String::from_utf16(&text[..text.len() - 1]).ok());
+                with_app(|a| a.listary_last = last);
+            }
+            if let Err(e) = result {
                 error(&diag, &format!("path display: {e}"));
             }
         }

@@ -12,6 +12,8 @@ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 pub(crate) const WM_SEARCH: u32 = WM_APP + 70;
 const EDIT_ID: usize = 104;
 const FONT_DIP: f32 = 12.0;
+const TEXT_LEFT: f32 =
+    theme::metrics::FIELD_PADDING + theme::metrics::SEARCH_ICON_SIZE + theme::metrics::ICON_GAP;
 pub(super) const TIMER_TOOLTIP: usize = 35;
 const SYNC: usize = 1;
 const CHANGE: usize = 2;
@@ -44,8 +46,6 @@ pub(super) struct State {
     enabled: bool,
     label: Option<TextLayout>,
     label_color: u32,
-    // Relative to the outer box in DIP, available after first EDIT creation.
-    edit_line: Option<[f32; 4]>,
     label_key: String,
     tooltip: Option<TextLayout>,
     tooltip_key: &'static str,
@@ -215,8 +215,11 @@ impl App {
                 self.search.label = engine
                     .layout_sized(
                         &text.encode_utf16().collect::<Vec<_>>(),
-                        self.search.edit_line.map_or(208.0, |r| r[2] - r[0]),
-                        28.0,
+                        self.search.rect[2]
+                            - self.search.rect[0]
+                            - TEXT_LEFT
+                            - theme::metrics::FIELD_PADDING,
+                        self.search.rect[3] - self.search.rect[1],
                         TextStyle::Name,
                         false,
                         Some(appearance_assets::chrome_font(FONT_DIP)),
@@ -394,39 +397,42 @@ impl State {
         self.show_tooltip = std::mem::take(&mut self.tooltip_pending) && self.hover;
     }
     pub fn draw(&self, frame: &Frame<'_>) {
-        frame.fill(
+        let p = theme::palette();
+        let radius = theme::metrics::CONTROL_RADIUS;
+        frame.rounded_fill(
             self.rect,
-            if self.enabled {
-                crate::theme::palette().content.rgb
-            } else {
-                crate::theme::palette().bg_layer3.rgb
-            },
+            radius,
+            if self.enabled { p.content } else { p.bg_layer3 },
         );
-        frame.outline(self.rect, crate::theme::palette().border_control);
+        frame.rounded_outline(self.rect, radius, 1., p.border_control);
+        let [l, t, r, b] = self.rect;
+        let x = l + theme::metrics::FIELD_PADDING;
+        let size = theme::metrics::SEARCH_ICON_SIZE;
+        let y = (t + b - size) * 0.5;
+        let lens = size * 0.75;
+        let ink = if self.enabled {
+            p.text_secondary
+        } else {
+            p.text_disabled
+        };
+        frame.rounded_outline([x, y, x + lens, y + lens], lens * 0.5, 1., ink);
+        frame.line(
+            [x + lens * 0.85, y + lens * 0.85],
+            [x + size, y + size],
+            ink,
+        );
         if self.focused {
-            let p = crate::theme::palette();
-            frame.outline_alpha(
+            frame.rounded_outline(
                 self.rect,
-                p.textbox_focus_border.rgb,
+                radius,
                 p.focus_stroke_width,
-                p.textbox_focus_border.alpha_f32(),
+                p.textbox_focus_border,
             );
-        }
-        if !self.focused {
-            if let Some(label) = &self.label {
-                let [x, y, _, _] = self.rect;
-                let [l, t, r, b] = self.edit_line.unwrap_or([6.0, 0.0, 214.0, 28.0]);
-                let clip = [x + l, y + t, x + r, y + b];
-                let mut origin = clip;
-                if self.edit_line.is_some() {
-                    // The EDIT format rect starts at the line top. DirectWrite
-                    // centers that same line within its 28 DIP layout.
-                    origin[1] -= label.bounds()[1];
-                }
-                frame.clip(clip);
-                frame.text_layout(label, origin, self.label_color, 1.0);
-                frame.unclip();
-            }
+        } else if let Some(label) = &self.label {
+            let line = [l + TEXT_LEFT, t, r - theme::metrics::FIELD_PADDING, b];
+            frame.clip(line);
+            frame.text_layout(label, line, self.label_color, 1.);
+            frame.unclip();
         }
     }
     pub fn draw_tooltip(&self, frame: &Frame<'_>, client: [f32; 2]) {
@@ -613,42 +619,6 @@ fn key(key: usize) {
         }
     }
 }
-// Keep Windows' DPI-scaled border and font margins when DirectWrite takes
-// over from the single-line EDIT. Only query geometry on creation or resize.
-fn edit_line(hwnd: HWND, parent: HWND, outer: [f32; 4], scale: f32) -> Option<[f32; 4]> {
-    let mut rect = RECT::default();
-    // SAFETY: both HWNDs are live on this thread. The EDIT fills a stack RECT
-    // synchronously and MapWindowPoints writes the two supplied corners.
-    unsafe {
-        SendMessageW(
-            hwnd,
-            windows::Win32::UI::Controls::EM_GETRECT,
-            WPARAM(0),
-            LPARAM(&mut rect as *mut _ as isize),
-        );
-        let mut points = [
-            POINT {
-                x: rect.left,
-                y: rect.top,
-            },
-            POINT {
-                x: rect.right,
-                y: rect.bottom,
-            },
-        ];
-        MapWindowPoints(hwnd, parent, &mut points);
-        let [a, b] = points;
-        (a.x < b.x && a.y < b.y).then(|| {
-            [
-                a.x as f32 / scale - outer[0],
-                a.y as f32 / scale - outer[1],
-                b.x as f32 / scale - outer[0],
-                b.y as f32 / scale - outer[1],
-            ]
-        })
-    }
-}
-
 fn sync() -> LRESULT {
     if with_app(|a| a.search.text_change.is_some()).unwrap_or(false) {
         apply_text();
@@ -668,9 +638,6 @@ fn sync() -> LRESULT {
         a.search.owner = Some(owner);
         a.search.synced_text = text.clone();
         let dpi = a.g.dpi() as u32;
-        let measure_line = a.search.edit_line.is_none()
-            || a.search.synced_rect != a.search.rect
-            || a.search.synced_dpi != dpi;
         a.search.synced_dpi = dpi;
         a.search.synced_rect = a.search.rect;
         a.search.synced_enabled = enabled;
@@ -687,52 +654,38 @@ fn sync() -> LRESULT {
             a.search.focused,
             a.search.rect,
             dpi,
-            measure_line,
             a.diag.clone(),
         ))
     })
     .flatten();
-    let Some((
-        main,
-        mut edit,
-        text,
-        enabled,
-        focus,
-        changed_owner,
-        focused,
-        outer,
-        dpi,
-        measure_line,
-        diag,
-    )) = state
+    let Some((main, mut edit, text, enabled, focus, changed_owner, focused, outer, dpi, diag)) =
+        state
     else {
         return LRESULT(0);
     };
     let scale = dpi as f32 / 96.0;
     let [left, top, right, bottom] = outer.map(|v| (v * scale).round() as i32);
     let rect = Rect {
-        left: left + 2,
-        top: top + 2,
-        right: right - 2,
-        bottom: bottom - 2,
+        left,
+        top,
+        right,
+        bottom,
     };
     if edit.is_none() && focus {
         let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-        match edit::EditHost::create_styled(
-            main,
-            rect,
-            dpi,
-            &wide,
-            EDIT_ID,
-            subclass,
-            (WINDOW_STYLE(ES_AUTOHSCROLL as u32), FONT_DIP),
-        ) {
+        match edit::EditHost::create_borderless(main, rect, dpi, &wide, EDIT_ID, subclass, FONT_DIP)
+        {
             Ok(host) => edit = Some(host),
             Err(err) => error(&diag, &format!("search EDIT: {err}")),
         }
     }
     if let Some(host) = edit.as_mut() {
-        if let Err(err) = host.update_sized(rect, dpi, appearance_assets::chrome_font(FONT_DIP)) {
+        if let Err(err) = host.update_line(
+            rect,
+            dpi,
+            appearance_assets::chrome_font(FONT_DIP),
+            TEXT_LEFT,
+        ) {
             error(&diag, &format!("search EDIT layout: {err}"));
         }
         if changed_owner || edit::text(host.hwnd) != text {
@@ -760,15 +713,7 @@ fn sync() -> LRESULT {
             }
         }
     }
-    let line = edit
-        .as_ref()
-        .filter(|_| measure_line)
-        .and_then(|e| edit_line(e.hwnd, main, outer, scale));
     with_app(|a| {
-        if measure_line && a.search.edit_line != line {
-            a.search.edit_line = line;
-            a.search.label = None;
-        }
         a.search.edit = edit;
         a.search.syncing = false;
         a.search.focused = enabled && (focus || focused);

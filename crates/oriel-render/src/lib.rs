@@ -82,6 +82,12 @@ pub enum DrawCmd {
         radius: f32,
         color: Paint,
     },
+    StrokeRoundedRect {
+        rect: [f32; 4],
+        radius: f32,
+        width: f32,
+        color: Paint,
+    },
     StrokeRect {
         rect: [f32; 4],
         color: Paint,
@@ -124,10 +130,14 @@ pub fn spawn_gpu_init_with(
     std::thread::Builder::new()
         .name("gpu-init".into())
         .spawn(move || {
+            let closed = || window.load(Ordering::Acquire) == 0;
+            if closed() {
+                return;
+            }
             before();
-            let result = create_device(HMONITOR(monitor as *mut _), false);
+            let result = create_device_until(HMONITOR(monitor as *mut _), false, closed);
             after();
-            if tx.send(result).is_ok() {
+            if !closed() && tx.send(result).is_ok() {
                 let raw = window.load(Ordering::Acquire);
                 if raw != 0 {
                     // SAFETY: PostMessage only queues the payload-free wake-up. The UI
@@ -202,9 +212,23 @@ fn adapter_for_monitor(monitor: HMONITOR) -> Option<IDXGIAdapter1> {
 }
 
 fn create_device(monitor: HMONITOR, warp: bool) -> Result<GpuDevice> {
+    create_device_until(monitor, warp, || false)
+}
+
+fn create_device_until(
+    monitor: HMONITOR,
+    warp: bool,
+    closed: impl Fn() -> bool,
+) -> Result<GpuDevice> {
+    if closed() {
+        return Err(E_ABORT.into());
+    }
     let mut device = None;
     if !warp {
         if let Some(adapter) = adapter_for_monitor(monitor) {
+            if closed() {
+                return Err(E_ABORT.into());
+            }
             // SAFETY: D3D creates a free-threaded device; output lives through the call.
             unsafe {
                 let desc = adapter.GetDesc1()?;
@@ -230,6 +254,9 @@ fn create_device(monitor: HMONITOR, warp: bool) -> Result<GpuDevice> {
                 }
             }
         }
+    }
+    if closed() {
+        return Err(E_ABORT.into());
     }
     // Never ask for a default hardware adapter: it can select the iGPU on a
     // dGPU-driven display. Missing monitor ownership degrades directly to WARP.
@@ -1719,6 +1746,12 @@ impl Frame<'_> {
         for command in &list.0 {
             match command {
                 DrawCmd::FillRect { rect, color } => self.fill(*rect, *color),
+                DrawCmd::StrokeRoundedRect {
+                    rect,
+                    radius,
+                    width,
+                    color,
+                } => self.rounded_outline(*rect, *radius, *width, *color),
                 DrawCmd::StrokeRect { rect, color, width } => {
                     self.outline_alpha(*rect, color.rgb, *width, color.opacity)
                 }
@@ -1912,6 +1945,18 @@ impl Frame<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closed_window_skips_device_creation_after_startup_coordination() {
+        let slot = Arc::new(AtomicIsize::new(1));
+        let close = slot.clone();
+        let rx =
+            spawn_gpu_init_with(0, slot, move || close.store(0, Ordering::Release), || {}).unwrap();
+        assert!(matches!(
+            rx.recv_timeout(std::time::Duration::from_secs(1)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
+
     #[test]
     fn upload_budget_always_allows_the_first_nonzero_bitmap() {
         for bytes in [1, 589_824, 512 * 512 * 4, u64::MAX] {

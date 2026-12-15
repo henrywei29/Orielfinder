@@ -63,6 +63,12 @@ fn aggregation_is_component_bounded_case_insensitive_and_has_explicit_precedence
         Change::new("loose/", State::Untracked),
     ];
     let snapshot = Status::new(PathBuf::from(r"D:\repo"), changes, true);
+    assert!(snapshot.has_changes_under(Path::new(r"d:\REPO")));
+    assert!(snapshot.has_changes_under(Path::new(r"D:\repo\DIR")));
+    assert!(snapshot.has_changes_under(Path::new(r"D:\repo\dir\sub")));
+    assert!(!snapshot.has_changes_under(Path::new(r"D:\repo\di")));
+    assert!(!snapshot.has_changes_under(Path::new(r"D:\repo\dir\clean")));
+    assert!(!snapshot.has_changes_under(Path::new(r"D:\repo2\dir")));
     assert_eq!(snapshot.state("DIR", true), State::Modified);
     assert_eq!(snapshot.state("dir/sub", true), State::Modified);
     assert_eq!(snapshot.state("dir2", true), State::Conflicted);

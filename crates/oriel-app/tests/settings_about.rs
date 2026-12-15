@@ -107,7 +107,7 @@ fn about_licenses_opens_a_new_owner_tab_and_leaves_data_intact() {
     run.wait(|e| {
         e.iter().any(|e| {
             e["event"] == "forwarded_path_applied"
-                && e["path"] == expected.to_string_lossy().as_ref()
+                && e["path"].as_str().map(std::path::Path::new) == Some(expected.as_path())
         })
     });
     assert_eq!(

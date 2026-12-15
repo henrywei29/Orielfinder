@@ -294,18 +294,21 @@ impl FolderModel {
             }
             return;
         };
-        for (id, entry) in listing.entries.iter().enumerate() {
-            let state = status.state_at(&self.root.join(os_name(entry.name())), entry.is_dir());
-            if state != oriel_fs::git::State::Clean {
-                self.git_states.insert(id as u32, state);
+        if status.has_changes_under(&self.root) {
+            for (id, entry) in listing.entries.iter().enumerate() {
+                let state = status.state_at(&self.root.join(os_name(entry.name())), entry.is_dir());
+                if state != oriel_fs::git::State::Clean {
+                    self.git_states.insert(id as u32, state);
+                }
             }
-        }
-        for path in self.tree.loaded_paths() {
-            if let Some((listing, base)) = self.tree.children(&path) {
-                for (id, entry) in listing.entries.iter().enumerate() {
-                    let state = status.state_at(&path.join(os_name(entry.name())), entry.is_dir());
-                    if state != oriel_fs::git::State::Clean {
-                        self.git_states.insert(base + id as u32, state);
+            for path in self.tree.loaded_paths() {
+                if let Some((listing, base)) = self.tree.children(&path) {
+                    for (id, entry) in listing.entries.iter().enumerate() {
+                        let state =
+                            status.state_at(&path.join(os_name(entry.name())), entry.is_dir());
+                        if state != oriel_fs::git::State::Clean {
+                            self.git_states.insert(base + id as u32, state);
+                        }
                     }
                 }
             }
@@ -366,6 +369,7 @@ impl FolderModel {
         name: &str,
         committed: Option<&Selection>,
     ) -> Option<()> {
+        self.expand_search();
         let old_path = self.path_of(id)?;
         let old_extension = self.entry(id)?.extension().to_vec();
         let name: Vec<u16> = name.encode_utf16().collect();
@@ -708,7 +712,10 @@ impl FolderModel {
     pub fn path_of(&self, id: u32) -> Option<std::path::PathBuf> {
         if let Some(paths) = &self.search_paths {
             if id < super::tree::BASE {
-                return paths.get(id as usize).cloned();
+                return paths
+                    .get(id as usize)
+                    .or_else(|| self.paged_search()?.path(id as usize))
+                    .cloned();
             }
         }
         if id >= super::tree::BASE {
@@ -1096,6 +1103,7 @@ impl FolderModel {
         self.resort_items();
     }
     fn resort_items(&mut self) {
+        self.expand_search();
         self.thumbs.invalidate_plan();
         if let Some(listing) = self.listing.clone() {
             self.rebuild(&listing);
@@ -1163,7 +1171,11 @@ impl FolderModel {
         if id >= super::tree::BASE {
             return self.tree.entry(id).map(|(e, _)| e);
         }
-        self.listing.as_ref()?.entries.get(id as usize)
+        self.listing
+            .as_ref()?
+            .entries
+            .get(id as usize)
+            .or_else(|| self.paged_search()?.entry(id as usize))
     }
     /// Real items the selection holds (never a view's pseudo items such as `..`).
     pub fn selected_items(&self) -> impl Iterator<Item = u32> + '_ {

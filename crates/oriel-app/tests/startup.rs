@@ -1,3 +1,5 @@
+#[path = "support/instance_scope.rs"]
+mod instance_scope;
 use std::{
     fs,
     path::PathBuf,
@@ -34,7 +36,7 @@ fn run_prepared<T>(
     command
         .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", &base)
-        .env("ORIEL_INSTANCE_SCOPE", base.file_name().unwrap())
+        .env("ORIEL_INSTANCE_SCOPE", instance_scope::new())
         .env("ORIEL_INDEX_ROOTS", &folder)
         .arg("--new-instance")
         .args(["--out"])
@@ -566,7 +568,7 @@ fn exit_d3d_release_switch_drops_device_and_emits_timing_step() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
         .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", &base)
-        .env("ORIEL_INSTANCE_SCOPE", base.file_name().unwrap())
+        .env("ORIEL_INSTANCE_SCOPE", instance_scope::new())
         .env("ORIEL_INDEX_ROOTS", &folder)
         .env("ORIEL_DEV_EXIT_D3D", "release")
         .arg("--new-instance")
@@ -668,7 +670,7 @@ fn minimize_to_tray_defaults_to_true_and_hides_last_window_on_close() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
         .env("ORIEL_NO_ONBOARDING", "1")
         .env("LOCALAPPDATA", &base)
-        .env("ORIEL_INSTANCE_SCOPE", base.file_name().unwrap())
+        .env("ORIEL_INSTANCE_SCOPE", instance_scope::new())
         .env("ORIEL_INDEX_ROOTS", &folder)
         .arg("--new-instance")
         .args(["--out"])

@@ -473,9 +473,14 @@ impl Ink {
         let width = tip.width() + 16.0;
         let left = anchor[0].min(layout.toggle[2] - width);
         let r = [left, anchor[3] + 4.0, left + width, anchor[3] + 30.0];
-        frame.rounded_fill(r, 4.0, palette.background);
-        frame.outline(r, palette.border);
-        frame.text_layout(tip, [r[0] + 8.0, r[1] + 4.0, r[2], r[3]], palette.ink, 1.0);
+        frame.rounded_fill(r, crate::theme::metrics::POPUP_RADIUS, palette.background);
+        frame.rounded_outline(r, crate::theme::metrics::POPUP_RADIUS, 1., palette.border);
+        frame.text_layout(
+            tip,
+            crate::controls::nav_text_rect([r[0] + 8., r[1], r[2], r[3]], tip.bounds()),
+            palette.ink,
+            1.0,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -557,9 +562,14 @@ impl Ink {
                     };
                     let y = (r[1] + r[3]) * 0.5;
                     let (l, w) = (r[0] + 6.0, r[2] - r[0] - 12.0);
-                    frame.fill([l, y - 1.5, l + w, y + 1.5], border);
-                    frame.fill(
+                    frame.rounded_fill(
+                        [l, y - 1.5, l + w, y + 1.5],
+                        crate::theme::metrics::SLIDER_RADIUS,
+                        border,
+                    );
+                    frame.rounded_fill(
                         [l, y - 1.5, l + w * fraction, y + 1.5],
+                        crate::theme::metrics::SLIDER_RADIUS,
                         if disabled { border } else { accent },
                     );
                     frame.disc(
@@ -586,14 +596,27 @@ impl Ink {
                     }
                 }
                 Hit::TextBox => {
-                    frame.rounded_fill(r, 4.0, palette.layer);
-                    frame.rounded_outline(r, 4.0, 1.0, palette.border);
+                    frame.rounded_fill(r, crate::theme::metrics::CONTROL_RADIUS, palette.layer);
+                    frame.rounded_outline(
+                        r,
+                        crate::theme::metrics::CONTROL_RADIUS,
+                        1.0,
+                        palette.border,
+                    );
                     if self.label_edit.is_none() {
                         if let Some(label) = &self.texts.label {
                             frame.clip(r);
                             frame.text_layout(
                                 label,
-                                [r[0] + 5.0, r[1], r[2] - 2.0, r[3]],
+                                crate::controls::nav_text_rect(
+                                    [
+                                        r[0] + crate::theme::metrics::FIELD_PADDING,
+                                        r[1],
+                                        r[2] - 2.0,
+                                        r[3],
+                                    ],
+                                    label.bounds(),
+                                ),
                                 palette.ink,
                                 1.0,
                             );
@@ -603,14 +626,32 @@ impl Ink {
                 }
                 Hit::Presets => {
                     if hovered(hit) && !self.editing {
-                        frame.rounded_fill_alpha(r, 4.0, palette.ink, 0.08);
+                        frame.rounded_fill_alpha(
+                            r,
+                            crate::theme::metrics::CONTROL_RADIUS,
+                            palette.ink,
+                            0.08,
+                        );
                     }
-                    frame.rounded_outline(r, 4.0, 1.0, palette.border);
+                    frame.rounded_outline(
+                        r,
+                        crate::theme::metrics::CONTROL_RADIUS,
+                        1.0,
+                        palette.border,
+                    );
                     if let Some(presets) = &self.texts.presets {
                         frame.clip(r);
                         frame.text_layout(
                             presets,
-                            [r[0] + 5.0, r[1], r[2] - 2.0, r[3]],
+                            crate::controls::nav_text_rect(
+                                [
+                                    r[0] + crate::theme::metrics::FIELD_PADDING,
+                                    r[1],
+                                    r[2] - 2.0,
+                                    r[3],
+                                ],
+                                presets.bounds(),
+                            ),
                             if self.presets.is_empty() {
                                 palette.subtle
                             } else {
@@ -663,17 +704,18 @@ pub(in crate::window::preview::quicklook) fn try_start_label_edit(
         bottom: bounds[3],
     };
     let text: Vec<_> = text.encode_utf16().chain([0]).collect();
-    let Ok(host) = edit::EditHost::create_styled(
+    let Ok(mut host) = edit::EditHost::create_borderless(
         hwnd,
         rect,
         dpi as u32,
         &text,
         CMD_LABEL.into(),
         subclass,
-        (WINDOW_STYLE(ES_AUTOHSCROLL as u32), 12.),
+        12.,
     ) else {
         return true;
     };
+    let _ = host.update_line(rect, dpi as u32, 12., crate::theme::metrics::FIELD_PADDING);
     let child = host.hwnd;
     let mut unowned = Some(host);
     native::window(hwnd, |view| view.ink.label_edit = unowned.take());

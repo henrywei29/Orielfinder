@@ -656,9 +656,17 @@ impl Pane<'_> {
             return;
         }
         // Type names for the listing and the loaded inline-tree folders.
+        let pages = self.s.model.paged_search().cloned();
+        let visible = if pages.is_some() {
+            self.s.views.active().visible_range(&self.s.model)
+        } else {
+            0..0
+        };
         let listing_id = (
             Arc::as_ptr(&listing) as usize,
             self.s.model.tree.generation(),
+            visible.start,
+            visible.end,
         );
         if self.s.plan.typed_listing != listing_id {
             self.s.plan.typed_listing = listing_id;
@@ -666,6 +674,7 @@ impl Pane<'_> {
             let entries = listing
                 .entries
                 .iter()
+                .chain(visible.filter_map(|i| pages.as_ref()?.entry(i)))
                 .chain(nested.iter().flat_map(|l| l.entries.iter()));
             let (extensions, folder) = self.s.model.types.missing(entries);
             let mut resolved = false;
@@ -725,10 +734,14 @@ impl Pane<'_> {
                     tree.entry(id)
                 } else {
                     Some((
-                        listing.entries.get(id as usize)?,
+                        listing
+                            .entries
+                            .get(id as usize)
+                            .or_else(|| pages.as_ref()?.entry(id as usize))?,
                         search_paths
                             .as_ref()
                             .and_then(|paths| paths.get(id as usize))
+                            .or_else(|| pages.as_ref()?.path(id as usize))
                             .and_then(|p| p.parent())
                             .unwrap_or(folder),
                     ))
@@ -842,15 +855,22 @@ impl Pane<'_> {
     /// never change `prefs.mode`, so a special location is never written as the
     /// startup view (90 §04), while settings changed this session are still saved.
     pub(crate) fn store_browse_settings(&mut self, settings: &mut Settings) {
-        store_sort(settings, &self.s.sort);
+        // Do not materialize missing defaults as user preference changes.
+        for (keys, order) in SORT_KEYS
+            .into_iter()
+            .zip([self.s.sort.details, self.s.sort.miller_list])
+        {
+            if read_sort(settings, keys) != order {
+                write_sort(settings, keys, order);
+            }
+        }
         self.s.views.details.take_prefs_dirty();
         self.s.views.details.prefs().borrow().prefs.save(settings);
         self.s.views.miller.store(settings);
         if self.s.persist_view {
             self.s.prefs.store(settings);
         }
-        settings.set_bool("showHiddenFiles", self.s.model.show_hidden);
-        settings.set_bool("showFileExtensions", self.s.model.show_file_extensions());
+        // apply_hidden / apply_extensions already update the window snapshot.
         if self.s.model.listing.is_some() {
             let current = self.s.navigation.current.to_string_lossy().into_owned();
             settings.set_string("lastFolder", &current);

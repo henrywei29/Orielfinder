@@ -62,7 +62,14 @@ pub(super) enum Message {
 use std::sync::{Condvar, Mutex, OnceLock};
 static FIRST_RENDERER: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
 
-pub(super) fn wait_for_renderer(frame: Instant) -> bool {
+pub(super) fn cancel_renderer_wait() {
+    if let Some((ready, signal)) = FIRST_RENDERER.get() {
+        let _guard = ready.lock().unwrap_or_else(|e| e.into_inner());
+        signal.notify_one();
+    }
+}
+
+pub(super) fn wait_for_renderer(frame: Instant, window: &AtomicIsize) -> bool {
     let Some((ready, signal)) = FIRST_RENDERER.get() else {
         return true;
     };
@@ -71,7 +78,7 @@ pub(super) fn wait_for_renderer(frame: Instant) -> bool {
         .wait_timeout_while(
             ready.lock().unwrap_or_else(|e| e.into_inner()),
             remaining,
-            |ready| !*ready,
+            |ready| !*ready && window.load(Ordering::Acquire) != 0,
         )
         .unwrap_or_else(|e| e.into_inner());
     *ready

@@ -134,12 +134,36 @@ fn watchdog_threshold_and_exit_marker() {
     let state = run.event("stall:state", "stall_state");
     assert_eq!(state["running"], "true");
     assert_eq!(state["monitored"], "1");
-    std::thread::sleep(Duration::from_millis(100));
+    run.wait(|e| count(e, "gpu_ready") + count(e, "gpu_unavailable") > 0);
+    // Wait through several watchdog ticks with no new startup reports.
+    let mut previous = run.event("stall:state", "stall_state");
+    let quiet = std::time::Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let next = run.event("stall:state", "stall_state");
+        if next["stalls"] == previous["stalls"]
+            && number(&next, "ticks") >= number(&previous, "ticks") + 2.
+        {
+            break;
+        }
+        assert!(
+            quiet.elapsed() < Duration::from_secs(10),
+            "startup never settled"
+        );
+        previous = next;
+    }
+    // stall_block is emitted *after* the sleep. Snapshot before dispatch.
+    let startup = run.events();
+    let start = startup.len();
+    let log = run.log_path();
+    let stalls = |s: &str| s.lines().filter(|line| line.contains("ui_stall")).count();
+    let initial = count(&startup, "ui_stall");
     run.hook("stall:block:250");
-    run.wait(|e| count(e, "ui_stall") >= 1);
+    run.wait(|e| count(&e[start..], "ui_stall") >= 1 && count(&e[start..], "stall_block") >= 1);
     std::thread::sleep(Duration::from_millis(150));
     let events = run.events();
-    assert_eq!(count(&events, "ui_stall"), 1);
+    let events = &events[start..];
+    assert_eq!(count(events, "ui_stall"), 1);
     assert!(
         number(
             events.iter().find(|e| e["event"] == "ui_stall").unwrap(),
@@ -148,8 +172,7 @@ fn watchdog_threshold_and_exit_marker() {
     );
     run.event("stall:block:100", "stall_block");
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(count(&run.events(), "ui_stall"), 1);
-    let log = run.log_path();
+    assert_eq!(count(&run.events()[start..], "ui_stall"), 1);
     let events = run.close();
     let close = events
         .iter()
@@ -164,5 +187,5 @@ fn watchdog_threshold_and_exit_marker() {
     assert!(number(exit, "t_ms") - close <= 200., "{events:?}");
     let text = fs::read_to_string(log).unwrap();
     assert_eq!(text.lines().last(), Some("clean_exit"));
-    assert_eq!(text.lines().filter(|s| s.contains("ui_stall")).count(), 1);
+    assert_eq!(stalls(&text), initial + 1);
 }

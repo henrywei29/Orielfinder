@@ -197,6 +197,13 @@ impl Pane<'_> {
             [r[2], r[3] - 0.5],
             crate::theme::palette().border_subtle,
         );
+        if let Some(box_rect) = self.s.filter_bar.edit_rect(scale) {
+            let field = box_rect.map(|v| v as f32 / scale);
+            let p = crate::theme::palette();
+            let radius = crate::theme::metrics::CONTROL_RADIUS;
+            frame.rounded_fill(field, radius, p.content);
+            frame.rounded_outline(field, radius, 1., p.border_control);
+        }
         if let Some((_, count)) = &self.s.filter_bar.count {
             frame.text_layout(
                 count,

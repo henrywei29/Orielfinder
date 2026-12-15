@@ -10,6 +10,7 @@
 #![allow(dead_code)]
 #[path = "../../../oriel-ui/src/window/uia/client_test.rs"]
 pub mod client;
+mod instance_scope;
 #[path = "m99.rs"]
 mod process;
 pub use client::{Client, Item, Watch};
@@ -17,7 +18,7 @@ pub use process::{Fixture, Run};
 use std::{
     fs,
     process::{Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use windows::Win32::UI::Accessibility::*;
 
@@ -44,21 +45,12 @@ impl Smoke {
             oriel_core::json::to_vec(&settings).unwrap(),
         )
         .unwrap();
-        let scope = format!(
-            "m915-{:x}-{:x}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos() as u64
-        );
-        assert!(oriel_core::identity::valid_scope(&scope));
         let output = fixture.root.join("uia-smoke-events.jsonl");
         let profile = profile_root(fixture);
         let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
             .env("LOCALAPPDATA", &profile)
             .env("USERPROFILE", &profile)
-            .env("ORIEL_INSTANCE_SCOPE", scope)
+            .env("ORIEL_INSTANCE_SCOPE", instance_scope::new())
             .env("ORIEL_INDEX_ROOTS", &fixture.folder)
             .env("ORIEL_NO_ONBOARDING", "1")
             .arg(&fixture.folder)

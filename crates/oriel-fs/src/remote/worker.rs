@@ -24,6 +24,7 @@ enum Work {
         cancel: CancellationToken,
         reply: mpsc::Sender<Result<FolderListing, RemoteError>>,
     },
+    Recover(std::path::PathBuf),
     Stop,
 }
 pub struct Connection {
@@ -107,12 +108,19 @@ impl Drop for Connection {
 }
 #[derive(Default)]
 pub struct Table {
+    pub(super) data: std::path::PathBuf,
     active: RwLock<BTreeMap<String, Arc<Connection>>>,
     // Includes connecting workers, which are not registered in the active table yet.
     workers: Mutex<Vec<Weak<Connection>>>,
 }
 pub type FailureCallback = Arc<dyn Fn(ConnectionInfo, RemoteError) + Send + Sync>;
 impl Table {
+    pub fn with_data_dir(data: std::path::PathBuf) -> Self {
+        Self {
+            data,
+            ..Self::default()
+        }
+    }
     pub fn active(&self) -> Vec<String> {
         self.active
             .read()
@@ -131,6 +139,9 @@ impl Table {
             .map(|(_, connection)| connection.clone())
     }
     pub fn register(&self, prefix: &str, connection: Arc<Connection>) {
+        if !self.data.as_os_str().is_empty() {
+            let _ = connection.tx.send(Work::Recover(self.data.clone()));
+        }
         let old = self
             .active
             .write()
@@ -178,7 +189,7 @@ impl Table {
         done: impl FnOnce(Result<ConnectionInfo, RemoteError>) + Send + 'static,
         failed: FailureCallback,
     ) -> Result<Arc<Connection>, RemoteError> {
-        info.prefix().map_err(|_| RemoteError::InvalidInput)?;
+        let prefix = info.prefix().map_err(|_| RemoteError::InvalidInput)?;
         let (tx, rx) = mpsc::channel();
         let stop = CancellationToken::default();
         let shared_info = Arc::new(Mutex::new(info.clone()));
@@ -233,6 +244,10 @@ impl Table {
                 while let Ok(work) = rx.recv() {
                     if stop.is_cancelled() {
                         break;
+                    }
+                    if let Work::Recover(data) = work {
+                        super::pending::recover_remote(&data, &prefix, &mut *session, &stop);
+                        continue;
                     }
                     let Work::List {
                         path,
@@ -307,7 +322,8 @@ fn list(
         session.cancel();
         session.connect(info, secret, passphrase, timeouts, cancel)?;
     }
-    let entries = session.list(path, cancel)?;
+    let mut entries = session.list(path, cancel)?;
+    entries.retain(|e| e.is_dir() || !super::is_part(e.name()));
     if cancel.is_cancelled() {
         return Err(RemoteError::Cancelled);
     }

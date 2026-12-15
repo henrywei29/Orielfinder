@@ -103,6 +103,7 @@ impl LoadedFontSet {
 pub struct FontRuntimeConfig {
     pub plan: ResolvedFontPlan,
     pub language: String,
+    locale: Vec<u16>,
     pub primary: Option<Arc<LoadedFontSet>>,
     pub extra_cjk: Option<Arc<LoadedFontSet>>,
     family_wide: Vec<u16>,
@@ -119,6 +120,7 @@ impl FontRuntimeConfig {
         Self {
             plan,
             language: language.into(),
+            locale: language.encode_utf16().chain([0]).collect(),
             primary,
             extra_cjk,
             family_wide,
@@ -209,6 +211,11 @@ impl LoadedIconFont {
     }
 }
 impl TextEngine {
+    pub(super) fn active_locale(&self) -> PCWSTR {
+        self.config
+            .as_ref()
+            .map_or(w!("en-US"), |c| PCWSTR(c.locale.as_ptr()))
+    }
     pub(super) fn active_family(&self) -> PCWSTR {
         self.config
             .as_ref()
@@ -233,7 +240,7 @@ impl TextEngine {
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
                     [13., 12., 11., 11., 12.][slot],
-                    w!(""),
+                    PCWSTR(config.locale.as_ptr()),
                 )?;
                 f.SetWordWrapping(if slot == 4 {
                     DWRITE_WORD_WRAPPING_WRAP
@@ -288,7 +295,7 @@ impl TextEngine {
                 base.GetFontStyle(),
                 base.GetFontStretch(),
                 centi as f32 / 100.,
-                w!(""),
+                self.active_locale(),
             )?;
             f.SetWordWrapping(if wrap {
                 DWRITE_WORD_WRAPPING_WRAP

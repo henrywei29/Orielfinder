@@ -2,6 +2,8 @@
 //! No joins, QUIT, TLS shutdown, disk I/O or server waits on handle drop.
 mod error;
 mod ftp;
+mod pending;
+pub use pending::{is_part, publish_download, Pending, PART_MARKER};
 mod secret;
 mod service;
 mod sftp;
@@ -79,6 +81,14 @@ pub trait Session: Send {
     }
     fn remove_file(&mut self, _path: &str, _cancel: &CancellationToken) -> Result<(), RemoteError> {
         Err(RemoteError::NotBuiltYet)
+    }
+    /// Only for a failed upload, after its data stream has closed.
+    fn remove_partial(
+        &mut self,
+        path: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), RemoteError> {
+        self.remove_file(path, cancel)
     }
     fn remove_dir(&mut self, _path: &str, _cancel: &CancellationToken) -> Result<(), RemoteError> {
         Err(RemoteError::NotBuiltYet)

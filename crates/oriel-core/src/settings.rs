@@ -320,7 +320,7 @@ impl Placement {
 
 const MILLER_WIDTHS: &str = "millerColumnWidthsJson";
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct MillerWidths(BTreeMap<String, f32>);
 
 impl MillerWidths {
@@ -1058,6 +1058,9 @@ impl Settings {
     }
 
     pub fn set_miller_widths(&mut self, widths: &MillerWidths) {
+        if *widths == self.miller_widths() {
+            return;
+        }
         if let Ok(json) = serde_json::to_string(&widths.0) {
             self.set_string(MILLER_WIDTHS, &json);
         }

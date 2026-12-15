@@ -464,7 +464,7 @@ fn paint_caption(
             palette.caption.hover_bg
         };
         if hot || down {
-            frame.fill(r(*rect), bg);
+            frame.rounded_fill(r(*rect), crate::theme::metrics::CONTROL_RADIUS, bg);
         }
         let color = if hit == Hit::Close && (hot || down) {
             palette.danger_caption_close_fg
@@ -1513,6 +1513,12 @@ unsafe extern "system" fn dispatch_window_message(
                     #[cfg(not(feature = "release"))]
                     step("begin_close");
                     a.closing = true;
+                    // The close is committed. Stop deferred GPU work before
+                    // teardown starts, using the existing live window slot.
+                    a.sidebar.close(&a.window_slot);
+                    if a.no == 1 && a.gpu_rx.is_some() {
+                        onboarding::cancel_renderer_wait();
+                    }
                     a.stop_preview_media();
                     a.win.media_worker.abandon();
                     a.win.services.preview.abandon();

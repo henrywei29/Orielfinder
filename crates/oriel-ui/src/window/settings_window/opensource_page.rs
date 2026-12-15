@@ -23,7 +23,7 @@ struct Row {
 }
 #[derive(Default)]
 pub(super) struct View {
-    requested: bool,
+    pub(super) requested: bool,
     manifest: Option<Arc<Manifest>>,
     root: PathBuf,
     rows: Vec<Row>,
@@ -37,6 +37,7 @@ pub(super) struct View {
     failed: bool,
     request: u64,
     text_len: usize,
+    text_ready: bool,
     text: Arc<[u16]>,
     text_revision: u64,
     pub(super) native: Option<text_view::Editor>,
@@ -342,6 +343,7 @@ impl State {
                     }
                 };
                 self.opensource.text_len = len;
+                self.opensource.text_ready = true;
                 self.opensource.text = text;
                 self.opensource.text_revision += 1;
                 self.opensource.native_sync = true;
@@ -373,6 +375,7 @@ impl State {
         self.opensource.selected = Some(index);
         self.opensource.request += 1;
         self.opensource.text_len = 0;
+        self.opensource.text_ready = false;
         self.opensource.text = language::strings()
             .t(TextKey::Settings_LicenseTextLoading)
             .encode_utf16()

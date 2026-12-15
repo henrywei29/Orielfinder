@@ -7,8 +7,7 @@ use oriel_fs::{
     CancellationToken, Entry, FolderListing,
 };
 use oriel_search::{
-    AppendEntry, Corpus, EntryFlags, EntryId, LocalDateTime, Picks, SearchHooks, SearchResult,
-    Session,
+    AppendEntry, Corpus, EntryFlags, EntryId, LocalDateTime, Picks, SearchHooks, Session,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -217,6 +216,7 @@ impl Drop for Owner {
     }
 }
 struct Search {
+    initial_ws: usize,
     request: Request,
     input: Input,
     row_identity: u64,
@@ -225,8 +225,8 @@ struct Search {
     session: Session,
     ids: Vec<Option<EntryId>>,
     facts: Vec<(u32, u64, f32)>,
-    directories: HashMap<EntryId, DirectoryPath>,
-    root_path: DirectoryPath,
+    directories: HashMap<EntryId, Arc<DirectoryPath>>,
+    root_path: Arc<DirectoryPath>,
     recent: Vec<(String, f32)>,
     root_boost: f32,
     done: bool,
@@ -503,6 +503,16 @@ pub(crate) fn working_set() -> usize {
         0
     }
 }
+// One owner handles one active search. A queued request replaces the current
+// query even when the old query is already being ranked or materialized.
+fn superseded(inbox: &Mutex<Inbox>) -> bool {
+    inbox
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .latest
+        .is_some()
+}
+
 fn run(
     (rx, wake): (mpsc::Receiver<()>, mpsc::SyncSender<()>),
     inbox: Arc<Mutex<Inbox>>,
@@ -516,6 +526,7 @@ fn run(
     // The settings snapshot and recent folders are read here, never on startup/UI.
     let mut picks = Picks::default();
     let mut pending_stops = Vec::new();
+    let mut idle_trim = None;
     loop {
         if quit.load(Ordering::Acquire) {
             return;
@@ -549,7 +560,7 @@ fn run(
                 .is_some_and(|s| s.request.pane == cancelled.pane && s.request.run == cancelled.run)
             {
                 if let Some(search) = current.take() {
-                    retire(
+                    idle_trim = retire(
                         search,
                         cancelled,
                         &mut pending_stops,
@@ -586,7 +597,7 @@ fn run(
                 if let Some(search) = current.take() {
                     let cancelled =
                         take_cancellation(&inbox, search.request.pane, search.request.run);
-                    retire(
+                    idle_trim = retire(
                         search,
                         cancelled,
                         &mut pending_stops,
@@ -629,13 +640,16 @@ fn run(
                     })
                     .collect();
                 let root_boost = boost_for(&request.root, &recent);
+                idle_trim = None;
+                let initial_ws = working_set();
                 match Input::start(&request, content.as_deref(), wake.clone()) {
                     Ok(input) => {
                         current = Some(Search {
-                            root_path: DirectoryPath {
+                            initial_ws,
+                            root_path: Arc::new(DirectoryPath {
                                 relative: String::new(),
                                 absolute: request.root.clone(),
-                            },
+                            }),
                             request,
                             input,
                             row_identity,
@@ -711,7 +725,7 @@ fn run(
         {
             if let Some(search) = current.take() {
                 let cancelled = take_cancellation(&inbox, search.request.pane, search.request.run);
-                retire(
+                idle_trim = retire(
                     search,
                     cancelled,
                     &mut pending_stops,
@@ -791,7 +805,7 @@ fn run(
                                                     .2
                                                     .max(boost_for(&path.absolute, &search.recent));
                                             }
-                                            search.directories.insert(id, path);
+                                            search.directories.insert(id, Arc::new(path));
                                         }
                                     }
                                     search.facts.push(fact);
@@ -844,9 +858,15 @@ fn run(
                     .session
                     .update(&search.corpus, &search.request.text, now(), &hooks);
                 let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
+                if superseded(&inbox) {
+                    continue;
+                }
                 if !search.request.cancel.is_cancelled() {
                     let snapshot_started = Instant::now();
                     let mut result = snapshot(search);
+                    if superseded(&inbox) || search.request.cancel.is_cancelled() {
+                        continue;
+                    }
                     result.update_ms = update_ms;
                     result.snapshot_ms = snapshot_started.elapsed().as_secs_f64() * 1000.0;
                     result.ready = Instant::now();
@@ -874,11 +894,21 @@ fn run(
             .filter(|s| s.dirty && (!s.corpus.is_empty() || s.done))
         {
             Duration::from_millis(100).saturating_sub(search.published.elapsed())
+        } else if idle_trim.is_some() {
+            Duration::from_millis(250)
         } else {
             Duration::from_secs(60)
         };
-        if let Err(mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(timeout) {
-            return;
+        match rx.recv_timeout(timeout) {
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Timeout)
+                if pending_stops.is_empty() && current.is_none() =>
+            {
+                if let Some(initial_ws) = idle_trim.take() {
+                    trim_large_walk(initial_ws);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -906,10 +936,11 @@ fn retire(
     mailbox: &Mutex<Mailbox>,
     posted: &AtomicBool,
     window: &AtomicIsize,
-) {
+) -> Option<usize> {
     let Input::Walk(walk) = &search.input else {
-        return;
+        return None;
     };
+    let trim = (search.corpus.len() >= 500_000).then_some(search.initial_ws);
     let completion = walk.completion();
     let already_stopped = completion.is_finished();
     let observed_ms = cancelled.started.elapsed().as_secs_f64() * 1000.0;
@@ -930,6 +961,40 @@ fn retire(
             cancelled,
             completion,
         });
+    }
+    trim
+}
+
+fn trim_large_walk(initial_ws: usize) {
+    use windows::Win32::System::Memory::{
+        GetProcessHeap, HeapCompact, HeapOptimizeResources, HeapSetInformation, HEAP_FLAGS,
+    };
+    // SAFETY: after dropping the corpus on its worker, ask the process
+    // heap to return free pages before considering a working-set trim.
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            HeapCompact(heap, HEAP_FLAGS(0));
+            let optimize = [1_u32, 0]; // HEAP_OPTIMIZE_RESOURCES_INFORMATION
+            let _ = HeapSetInformation(
+                heap,
+                HeapOptimizeResources,
+                Some(optimize.as_ptr().cast()),
+                std::mem::size_of_val(&optimize),
+            );
+        }
+    }
+    // A process-wide trim also evicts hot pages. Only use the fallback
+    // after the owner is idle and the freed walk still exceeds its budget.
+    if initial_ws != 0 && working_set().saturating_sub(initial_ws) > 10 * 1024 * 1024 {
+        // SAFETY: the current process pseudo-handle needs no CloseHandle.
+        // SIZE_T(-1) for both limits requests a one-time trim.
+        unsafe {
+            let _ = windows::Win32::System::Threading::SetProcessWorkingSetSize(
+                GetCurrentProcess(),
+                usize::MAX,
+                usize::MAX,
+            );
+        }
     }
 }
 fn publish_stopped(
@@ -963,57 +1028,9 @@ fn wake_window(posted: &AtomicBool, window: &AtomicIsize) {
         }
     }
 }
-#[derive(Default)]
-struct Rows {
-    entries: Vec<Entry>,
-    paths: Vec<PathBuf>,
-    locations: Vec<String>,
-    ids: Vec<u32>,
-}
 fn snapshot(search: &mut Search) -> Snapshot {
     let (total, folders) = search.session.match_counts();
-    let (corpus, facts, directories, root) = (
-        &search.corpus,
-        &search.facts,
-        &search.directories,
-        &search.root_path,
-    );
-    let build = |results: &[SearchResult]| {
-        let mut rows = Rows {
-            entries: Vec::with_capacity(results.len()),
-            paths: Vec::with_capacity(results.len()),
-            locations: Vec::with_capacity(results.len()),
-            ids: Vec::with_capacity(results.len()),
-        };
-        for result in results {
-            let Some(row) = corpus.entry(result.entry) else {
-                continue;
-            };
-            let Some(name) = corpus.name_text(row.name) else {
-                continue;
-            };
-            let Some(&(attributes, ticks, _)) = facts.get(result.entry.0 as usize) else {
-                continue;
-            };
-            let Ok(entry) = Entry::new(name.encode_utf16().collect(), attributes, row.size, ticks)
-            else {
-                continue;
-            };
-            let parent = row
-                .parent
-                .and_then(|id| directories.get(&id))
-                .unwrap_or(root);
-            rows.entries.push(entry);
-            rows.paths.push(parent.absolute_child(name));
-            rows.locations.push(parent.relative.clone());
-            rows.ids.push(result.entry.0);
-        }
-        rows
-    };
     let results = search.session.results();
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
     let unchanged = search.rows.as_ref().is_some_and(|rows| {
         rows.ids.len() == results.len()
             && rows
@@ -1023,49 +1040,56 @@ fn snapshot(search: &mut Search) -> Snapshot {
                 .all(|(&id, result)| id == result.entry.0)
     });
     if !unchanged {
-        let rows = if results.len() < 2000 || workers == 1 {
-            build(results)
-        } else {
-            // NLS sort keys + owned row construction are CPU jobs on the owner,
-            // like Session's scoped matching; no UI/exit path waits on these jobs.
-            std::thread::scope(|scope| {
-                let jobs: Vec<_> = results
-                    .chunks(results.len().div_ceil(workers))
-                    .enumerate()
-                    .map(|(i, part)| {
-                        let build = &build;
-                        (
-                            part,
-                            std::thread::Builder::new()
-                                .name(format!("search-snapshot-{i}"))
-                                .spawn_scoped(scope, move || build(part)),
-                        )
-                    })
-                    .collect();
-                let mut rows = Rows::default();
-                for (part, job) in jobs {
-                    let chunk = match job {
-                        Ok(job) => job.join().unwrap_or_else(|_| build(part)),
-                        Err(_) => build(part),
-                    };
-                    rows.entries.extend(chunk.entries);
-                    rows.paths.extend(chunk.paths);
-                    rows.locations.extend(chunk.locations);
-                    rows.ids.extend(chunk.ids);
-                }
-                rows
-            })
-        };
-        search.rows = Some(SearchRows::new(
+        // Copy only compact inputs for the capped hits. A snapshot must neither
+        // borrow the growing walk nor keep a million-entry corpus alive on Esc.
+        let mut names = String::new();
+        let mut hits = Vec::with_capacity(results.len());
+        let mut ids = Vec::with_capacity(results.len());
+        let mut hidden = false;
+        for result in results {
+            let Some(row) = search.corpus.entry(result.entry) else {
+                continue;
+            };
+            let Some(name) = search.corpus.name_text(row.name) else {
+                continue;
+            };
+            let Some(&(attributes, ticks, _)) = search.facts.get(result.entry.0 as usize) else {
+                continue;
+            };
+            let parent = row
+                .parent
+                .and_then(|id| search.directories.get(&id))
+                .unwrap_or(&search.root_path);
+            let start = names.len();
+            names.push_str(name);
+            hidden |= oriel_fs::should_hide(attributes, false);
+            ids.push(result.entry.0);
+            hits.push((
+                start..names.len(),
+                attributes,
+                row.size,
+                ticks,
+                parent.clone(),
+            ));
+        }
+        search.rows = Some(SearchRows::paged(
             search.row_identity,
-            rows.ids,
-            Arc::new(FolderListing {
-                entries: rows.entries,
-                directory_mtime: 0,
-                timings: Default::default(),
-            }),
-            rows.paths,
-            rows.locations,
+            ids,
+            hidden,
+            move |i| {
+                let (range, attributes, size, ticks, parent) = &hits[i];
+                let name = &names[range.clone()];
+                let entry = Entry::new(name.encode_utf16().collect(), *attributes, *size, *ticks)
+                    .unwrap_or_else(|_| {
+                        Entry::unkeyed(
+                            &name.encode_utf16().collect::<Vec<_>>(),
+                            *attributes,
+                            *size,
+                            *ticks,
+                        )
+                    });
+                (entry, parent.absolute_child(name), parent.relative.clone())
+            },
         ));
     }
     let rows = search.rows.as_ref().expect("prepared search rows").clone();
@@ -1108,17 +1132,15 @@ mod tests {
     use super::*;
     fn fixture() -> (PathBuf, SettingsStore) {
         static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m74/owner-tests")
-            .join(format!(
-                "{}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
+        let path = std::env::temp_dir().join("m74-owner-tests").join(format!(
+            "{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::create_dir(&path).unwrap();
         std::fs::create_dir_all(path.join("src/ui")).unwrap();
@@ -1156,6 +1178,24 @@ mod tests {
             child.absolute_child("item").to_str(),
             Some(r"archive://D:\outer.zip\real.zip/docs/sub/item")
         );
+    }
+    #[test]
+    fn queued_typing_supersedes_an_in_flight_result() {
+        let inbox = Mutex::new(Inbox::default());
+        assert!(!superseded(&inbox));
+        inbox.lock().unwrap().latest = Some(Request {
+            pane: PaneId(1),
+            run: 1,
+            generation: 2,
+            root: PathBuf::new(),
+            text: "report".into(),
+            hidden: false,
+            started: Instant::now(),
+            cancel: CancellationToken::default(),
+        });
+        assert!(superseded(&inbox));
+        assert_eq!(inbox.lock().unwrap().latest.take().unwrap().generation, 2);
+        assert!(!superseded(&inbox));
     }
     #[test]
     fn cancellation_after_request_drain_keeps_ui_timestamp_and_has_no_duplicate() {
@@ -1271,17 +1311,29 @@ mod tests {
             .unwrap();
         let reports = wait(&owner, 3);
         assert_eq!(reports.rows.ids.len(), 2500);
-        assert_eq!(reports.rows.listing.entries.len(), 2500);
-        for (entry, path) in reports
-            .rows
-            .listing
-            .entries
-            .iter()
-            .zip(reports.rows.paths.iter())
-        {
+        assert_eq!(reports.rows.listing.entries.len(), 64);
+        let mut model = crate::pane::model::FolderModel::new(&crate::strings::EN);
+        model.set_search_rows(reports.rows.clone(), reports.order.clone(), true);
+        assert_eq!(model.indices.len(), 2500);
+        for id in [0, 63, 64, 2499, 1750, 125, 64] {
+            let path = model.path_of(id).unwrap();
             assert_eq!(
                 path.file_name().unwrap().to_string_lossy(),
-                entry.name_string()
+                model.entry(id).unwrap().name_string()
+            );
+            assert_eq!(
+                model.search_position(model.search_key(id).unwrap()),
+                Some(id as usize)
+            );
+        }
+        assert!(model.entry(2500).is_none());
+        model.resort();
+        assert_eq!(model.indices.len(), 2500);
+        for id in 0..2500 {
+            let path = model.path_of(id).unwrap();
+            assert_eq!(
+                path.file_name().unwrap().to_string_lossy(),
+                model.entry(id).unwrap().name_string()
             );
         }
         let mut unchanged = request.clone();

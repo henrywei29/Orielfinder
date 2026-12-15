@@ -274,8 +274,17 @@ impl Overlay {
     pub(super) fn draw(&self, frame: &Frame<'_>, [w, h]: [f32; 2]) {
         frame.fill([0., 0., w, h], theme::palette().scrim_help);
         let Some(layout) = &self.layout else { return };
-        frame.rounded_fill(layout.card, 12.0, theme::palette().content.rgb);
-        frame.rounded_outline(layout.card, 12.0, 1.0, theme::palette().border_subtle);
+        frame.rounded_fill(
+            layout.card,
+            crate::theme::metrics::CARD_RADIUS,
+            theme::palette().content.rgb,
+        );
+        frame.rounded_outline(
+            layout.card,
+            crate::theme::metrics::CARD_RADIUS,
+            1.0,
+            theme::palette().border_subtle,
+        );
         for line in &layout.lines {
             let rect = line.rect;
             if line.badge {

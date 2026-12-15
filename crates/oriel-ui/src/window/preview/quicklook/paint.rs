@@ -725,9 +725,14 @@ impl Visuals<'_> {
             let width = tip.width() + 16.0;
             let left = l.min(w - width - 4.0).max(4.0);
             let r = [left, t - 30.0, left + width, t - 4.0];
-            frame.rounded_fill(r, 4.0, p.background);
-            frame.outline(r, p.border);
-            frame.text_layout(tip, [r[0] + 8.0, r[1] + 4.0, r[2], r[3]], p.ink, 1.0);
+            frame.rounded_fill(r, crate::theme::metrics::POPUP_RADIUS, p.background);
+            frame.rounded_outline(r, crate::theme::metrics::POPUP_RADIUS, 1., p.border);
+            frame.text_layout(
+                tip,
+                crate::controls::nav_text_rect([r[0] + 8., r[1], r[2], r[3]], tip.bounds()),
+                p.ink,
+                1.0,
+            );
         }
         if let Some(toast) = &self.chrome.toast {
             let reveal = self.chrome.reveal.as_ref();
@@ -924,8 +929,9 @@ impl Visuals<'_> {
             Button::Close => {
                 let palette = crate::theme::palette();
                 if hover {
-                    frame.fill(
+                    frame.rounded_fill(
                         rect,
+                        crate::theme::metrics::CONTROL_RADIUS,
                         if pressed {
                             palette.danger_caption_close_pressed
                         } else {
@@ -945,7 +951,12 @@ impl Visuals<'_> {
             }
             Button::Action(act) => {
                 if hover && enabled {
-                    frame.rounded_fill_alpha(rect, 8.0, p.ink, if pressed { 0.16 } else { 0.08 });
+                    frame.rounded_fill_alpha(
+                        rect,
+                        crate::theme::metrics::CONTROL_RADIUS,
+                        p.ink,
+                        if pressed { 0.16 } else { 0.08 },
+                    );
                 }
                 let glyph = self.chrome.glyphs.iter().find(|(a, _)| *a == act);
                 if let Some((_, Some(glyph))) = glyph {

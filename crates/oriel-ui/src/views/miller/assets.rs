@@ -90,14 +90,19 @@ impl Miller {
             let height = (c.bounds[3] - c.bounds[1]).max(0.0);
             let range = scroll::visible_range(visible, height, row, model.indices.len());
             model.icons.replan();
+            let pages = model.paged_search().cloned();
             let paths = &model.search_paths;
             if let Some(items) = model.icons.plan_resolved(
                 &|id| {
                     Some((
-                        listing.entries.get(id as usize)?,
+                        listing
+                            .entries
+                            .get(id as usize)
+                            .or_else(|| pages.as_ref()?.entry(id as usize))?,
                         paths
                             .as_ref()
                             .and_then(|p| p.get(id as usize))
+                            .or_else(|| pages.as_ref()?.path(id as usize))
                             .and_then(|p| p.parent())
                             .unwrap_or(&c.path),
                     ))
@@ -210,11 +215,15 @@ impl Miller {
             } else {
                 [icons::PREFETCH_ROWS; 2]
             };
+            let pages = model.paged_search().cloned();
             let paths = &model.search_paths;
             if let Some(items) = model
                 .thumbs
                 .plan(&model.indices, range, prefetch, |entry_id| {
-                    let entry = listing.entries.get(entry_id as usize)?;
+                    let entry = listing
+                        .entries
+                        .get(entry_id as usize)
+                        .or_else(|| pages.as_ref()?.entry(entry_id as usize))?;
                     if entry.is_dir() || !thumbs::supports_thumbnail_utf16(entry.extension()) {
                         return None;
                     }
@@ -223,6 +232,7 @@ impl Miller {
                         path: paths
                             .as_ref()
                             .and_then(|paths| paths.get(entry_id as usize))
+                            .or_else(|| pages.as_ref()?.path(entry_id as usize))
                             .cloned()
                             .unwrap_or_else(|| {
                                 c.path.join(std::ffi::OsString::from_wide(entry.name()))
