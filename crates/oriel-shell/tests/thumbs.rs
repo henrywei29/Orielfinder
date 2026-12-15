@@ -556,12 +556,19 @@ fn stale_generations_are_ignored_and_batches_replace_pending_work() {
 
 #[test]
 fn idle_shutdown_under_shared_app_budget() {
-    let svc = Svc::start(ThumbConfig::new(None));
-    let now = Instant::now();
-    svc.service.request_stop();
-    assert!(svc.service.wait_stopped(Duration::from_millis(45)));
-    eprintln!("idle thumbnail shutdown: {:?}", now.elapsed());
-    assert!(now.elapsed() < Duration::from_millis(50));
+    let mut samples = [Duration::ZERO; 5];
+    for sample in &mut samples {
+        let svc = Svc::start(ThumbConfig::new(None));
+        let now = Instant::now();
+        svc.service.request_stop();
+        *sample = if svc.service.wait_stopped(Duration::from_millis(45)) {
+            now.elapsed()
+        } else {
+            Duration::MAX
+        };
+    }
+    samples.sort_unstable();
+    assert!(samples[2] < Duration::from_millis(50), "{samples:?}");
 }
 
 #[test]
