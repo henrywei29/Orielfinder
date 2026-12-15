@@ -10,7 +10,7 @@ pub(super) fn recover(path: &Path, bytes: &[u8]) -> io::Result<(Settings, Option
     // If preservation fails, the caller disables saving; never overwrite the input.
     fs::rename(path, &backup)?;
     let mut warning = format!("corrupt settings preserved at {}", backup.display());
-    if let Err(e) = retain_three(path.parent().unwrap_or_else(|| Path::new("."))) {
+    if let Err(e) = retain_three(path.parent().unwrap_or_else(|| Path::new(".")), false) {
         warning.push_str(&format!("; corrupt backup retention: {e}"));
     }
     let mut settings = Settings::default();
@@ -55,7 +55,27 @@ pub(super) fn recover(path: &Path, bytes: &[u8]) -> io::Result<(Settings, Option
     Ok((settings, Some(warning)))
 }
 
-fn retain_three(root: &Path) -> io::Result<()> {
+pub(super) fn backup_newer(path: &Path, version: u64) -> io::Result<()> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let backup = path.with_file_name(format!("settings.json.v{version}-{stamp}"));
+    let mut input = fs::File::open(path)?;
+    let mut output = fs::File::create_new(&backup)?;
+    io::copy(&mut input, &mut output)?;
+    output.sync_all()?;
+    crate::log::warn(&format!(
+        "Newer settings version {version} preserved at {}",
+        backup.display()
+    ));
+    if let Err(e) = retain_three(path.parent().unwrap_or_else(|| Path::new(".")), true) {
+        crate::log::warn(&format!("Settings version backup retention failed: {e}"));
+    }
+    Ok(())
+}
+
+fn retain_three(root: &Path, newer: bool) -> io::Result<()> {
     let mut files = Vec::new();
     for entry in fs::read_dir(root)? {
         let entry = entry?;
@@ -63,7 +83,14 @@ fn retain_three(root: &Path) -> io::Result<()> {
             if let Some(stamp) = entry
                 .file_name()
                 .to_str()
-                .and_then(|s| s.strip_prefix("settings.json.corrupt-"))
+                .and_then(|s| {
+                    if !newer {
+                        return s.strip_prefix("settings.json.corrupt-");
+                    }
+                    let (version, stamp) = s.strip_prefix("settings.json.v")?.split_once('-')?;
+                    (!version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()))
+                        .then_some(stamp)
+                })
                 .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|s| s.parse::<u128>().ok())
             {

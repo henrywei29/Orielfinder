@@ -744,6 +744,7 @@ Connection_SftpKeyOnly	SSH キー認証は SFTP のみ対応しています
 Connection_FingerprintInvalid	サーバーの SHA-256 フィンガープリントが無効です
 Connection_DetailsInvalid	接続情報が無効です
 Connection_ShareInvalid	共有パスが無効です
+Connection_ReadOnly	一部の接続を読み込めませんでした。再起動するまで接続一覧は読み取り専用です。
 Connection_ProtocolInvalid	接続プロトコルが無効です
 
 # M9.11 native onboarding; legacy copy, Polish authored locally.
@@ -776,6 +777,8 @@ Onboarding_Destination	コピー先
 Onboarding_ThemeTitle	テーマを選択
 Onboarding_ThemeBody	設定からいつでも変更できます。
 Onboarding_ShortcutsTitle	便利なショートカット
+Onboarding_LegacyImport	旧バージョンから設定をインポート…
+Onboarding_LegacyHint	先に旧バージョンで「設定 → 設定をエクスポート」からファイルを書き出してください。
 Onboarding_Done	使い始める
 Onboarding_Next	次へ
 Onboarding_ThemeHint	システムは Windows の設定に従います。

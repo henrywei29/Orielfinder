@@ -1,5 +1,7 @@
 //! Private M9.9 child processes. Files stay under build; no real input/registry.
 #![allow(dead_code)]
+#[path = "isolated.rs"]
+mod isolated;
 use oriel_core::{
     ipc,
     json::{self, json, Value},
@@ -24,7 +26,8 @@ pub struct Fixture {
 }
 impl Fixture {
     pub fn new() -> Self {
-        let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/m99-tests");
+        let parent =
+            isolated::root(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/m99-tests"));
         fs::create_dir_all(&parent).unwrap();
         let root = parent.join(format!(
             "{}-{}-{}",
@@ -81,7 +84,9 @@ impl Fixture {
         if suppress_onboarding {
             command.env("ORIEL_NO_ONBOARDING", "1");
         } else {
-            command.env_remove("ORIEL_NO_ONBOARDING");
+            command
+                .env_remove("ORIEL_NO_ONBOARDING")
+                .env("ORIEL_TEST_CANCEL_BACKUP_PICKER", "1");
         }
         if no_git {
             // M8.9 discovery searches PATH and these three roots. Override the
@@ -231,8 +236,9 @@ impl Run {
 impl Drop for Run {
     fn drop(&mut self) {
         if self.child.try_wait().is_ok_and(|s| s.is_none()) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            if isolated::kill_dev(&mut self.child).is_ok() {
+                let _ = self.child.wait();
+            }
         }
     }
 }

@@ -208,7 +208,11 @@ impl Owner {
     fn new(paths: AppPaths, table: Arc<Table>, tx: mpsc::Sender<Message>) -> Self {
         let store = Store::new(&paths);
         let loaded = store.load();
-        let load_error = loaded.as_ref().err().cloned();
+        let load_error = loaded
+            .as_ref()
+            .err()
+            .cloned()
+            .or_else(|| store.read_only().then_some(RemoteError::Store));
         let rows = loaded.unwrap_or_default();
         Self {
             store,

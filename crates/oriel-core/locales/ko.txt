@@ -744,6 +744,7 @@ Connection_SftpKeyOnly	SSH 키 인증은 SFTP에서만 지원됩니다
 Connection_FingerprintInvalid	서버 SHA-256 지문이 올바르지 않습니다
 Connection_DetailsInvalid	연결 정보가 올바르지 않습니다
 Connection_ShareInvalid	공유 경로가 올바르지 않습니다
+Connection_ReadOnly	일부 연결을 불러올 수 없습니다. 다시 시작할 때까지 연결 목록은 읽기 전용입니다.
 Connection_ProtocolInvalid	연결 프로토콜이 올바르지 않습니다
 
 # M9.11 native onboarding; legacy copy, Polish authored locally.
@@ -776,6 +777,8 @@ Onboarding_Destination	대상
 Onboarding_ThemeTitle	테마 선택
 Onboarding_ThemeBody	언제든 설정에서 변경할 수 있습니다.
 Onboarding_ShortcutsTitle	유용한 단축키
+Onboarding_LegacyImport	이전 버전에서 설정 가져오기…
+Onboarding_LegacyHint	먼저 이전 버전의 설정 → 설정 내보내기에서 파일을 내보내세요.
 Onboarding_Done	시작하기
 Onboarding_Next	다음
 Onboarding_ThemeHint	시스템은 Windows 설정을 따릅니다.

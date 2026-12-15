@@ -744,6 +744,7 @@ Connection_SftpKeyOnly	只有 SFTP 支持 SSH 密钥认证
 Connection_FingerprintInvalid	服务器 SHA-256 指纹无效
 Connection_DetailsInvalid	连接信息无效
 Connection_ShareInvalid	共享路径无效
+Connection_ReadOnly	部分连接无法读取。本次运行期间，连接列表为只读。
 Connection_ProtocolInvalid	连接协议无效
 
 Text_SystemIcons	系统图标
@@ -1107,6 +1108,8 @@ Onboarding_Destination	目标
 Onboarding_ThemeTitle	选择主题
 Onboarding_ThemeBody	可以随时在设置中更改。
 Onboarding_ShortcutsTitle	常用快捷键
+Onboarding_LegacyImport	从旧版导入配置…
+Onboarding_LegacyHint	先在旧版的 设置 → 导出配置 中导出文件
 Onboarding_Done	开始使用
 Onboarding_Next	下一步
 Onboarding_ThemeHint	系统主题跟随 Windows 设置。

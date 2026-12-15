@@ -744,6 +744,7 @@ Connection_SftpKeyOnly	Only SFTP supports SSH key authentication
 Connection_FingerprintInvalid	Invalid server SHA-256 fingerprint
 Connection_DetailsInvalid	Invalid connection details
 Connection_ShareInvalid	Invalid share path
+Connection_ReadOnly	Some connections could not be loaded. The connection list is read-only until you restart.
 Connection_ProtocolInvalid	Invalid connection protocol
 
 Text_SystemIcons	System Icons
@@ -1107,6 +1108,8 @@ Onboarding_Destination	Destination
 Onboarding_ThemeTitle	Pick a Theme
 Onboarding_ThemeBody	You can change this anytime in Settings.
 Onboarding_ShortcutsTitle	Handy Shortcuts
+Onboarding_LegacyImport	Import settings from the previous version…
+Onboarding_LegacyHint	First, open Settings → Export settings in the previous version and export a file.
 Onboarding_Done	Get Started
 Onboarding_Next	Next
 Onboarding_ThemeHint	System follows your Windows preference.

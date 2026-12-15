@@ -51,6 +51,7 @@ pub(super) enum Message {
         reason: Reason,
         started: Instant,
     },
+    LegacyDetected(bool),
     Artwork(Option<crate::controls::ControlImage>),
     Prepare,
     AnimationsChanged,
@@ -197,6 +198,7 @@ struct State {
     /// or when the request could not be spawned).
     gpu_pending: bool,
     artwork_ready: bool,
+    legacy: bool,
     /// The opening demo is held at its first frame until the GPU target and the
     /// product icon are ready (cap `DEMO_HOLD_CAP`).
     hold: Option<Instant>,
@@ -293,6 +295,7 @@ impl State {
             self.palette.palette,
             &self.settings,
             &bindings,
+            self.legacy,
         )?;
         self.prepared[page] = true;
         if let Some(widget) = self
@@ -514,6 +517,13 @@ impl State {
             Target::Dot(page) => self.navigate(Action::Jump(page)),
             Target::Next => self.navigate(Action::Next),
             Target::Done => self.finish("done"),
+            Target::LegacyImport => {
+                hub::open_settings(
+                    HWND(self.requested_by as _),
+                    Some(crate::controls::Page::General),
+                );
+                hub::settings_message(settings_window::Message::ImportSettings);
+            }
             Target::Theme(i) => {
                 let Some(theme) = ["system", "light", "dark"].get(i) else {
                     return false;
@@ -891,6 +901,7 @@ pub(super) fn run(
             gpu: None,
             gpu_pending: true,
             artwork_ready: false,
+            legacy: false,
             hold: None,
             warmed: [false; PAGES],
             open_marks: marks,
@@ -967,6 +978,7 @@ pub(super) fn run(
                     oriel_core::product_icon::ProductIconId::Blue,
                 );
                 hub::onboarding_message(no, Message::Artwork(image));
+                hub::onboarding_message(no, Message::LegacyDetected(legacy_installed()));
             })
         {
             error(&diag, &format!("onboarding icon: {e}"));
@@ -1057,6 +1069,32 @@ pub(super) fn run(
     step("onboarding_closed");
     result
 }
+// Called after the first paint on the existing artwork worker. Never enter a package.
+fn legacy_installed() -> bool {
+    let Ok(paths) = oriel_core::paths::AppPaths::new() else {
+        return false;
+    };
+    let Some(base) = paths.data.parent() else {
+        return false;
+    };
+    let prefix = if cfg!(feature = "release") {
+        "OrielFolder.Desktop_"
+    } else {
+        "LocalDevelopment.OrielFolderDev_"
+    };
+    std::fs::read_dir(base.join("Packages")).is_ok_and(|mut entries| {
+        entries.any(|entry| {
+            entry.is_ok_and(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .get(..prefix.len())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(prefix))
+                    && e.file_type().is_ok_and(|ty| ty.is_dir())
+            })
+        })
+    })
+}
+
 fn drain(hwnd: HWND) {
     let Some(no) = with(|s| s.no) else {
         return;
@@ -1071,6 +1109,29 @@ fn drain(hwnd: HWND) {
                     s.painted
                 })
                 .unwrap_or(false);
+            }
+            Message::LegacyDetected(found) => {
+                with(|s| {
+                    if found {
+                        s.legacy = true;
+                        let last = PAGES - 1;
+                        if s.prepared[last] {
+                            s.prepared[last] = false;
+                            s.warmed[last] = false;
+                            if let Err(e) = s.prepare_page(last, "legacy") {
+                                error(&s.diag, &e.to_string());
+                            }
+                            uia::auxiliary::invalidate();
+                            s.dirty = true;
+                        }
+                    }
+                    #[cfg(not(feature = "release"))]
+                    record(
+                        &s.diag,
+                        "onboarding_legacy_checked",
+                        &[("found", &found.to_string())],
+                    );
+                });
             }
             Message::Artwork(image) => {
                 with(|s| {

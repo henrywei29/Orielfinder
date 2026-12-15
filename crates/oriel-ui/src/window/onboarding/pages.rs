@@ -42,6 +42,7 @@ pub(super) const SHORTCUTS: [(&[&str], TextKey); 8] = [
 pub(in crate::window) enum Target {
     Theme(usize),
     DefaultFM,
+    LegacyImport,
     Dot(usize),
     Next,
     Done,
@@ -60,6 +61,7 @@ impl Target {
             Self::Dot(4) => "dot.4",
             Self::Dot(_) => "dot.5",
             Self::Next => "next",
+            Self::LegacyImport => "legacyImport",
             Self::Done => "done",
         }
     }
@@ -71,6 +73,7 @@ impl Target {
             "theme.dark" => Some(Self::Theme(2)),
             "defaultFM" => Some(Self::DefaultFM),
             "next" => Some(Self::Next),
+            "legacyImport" => Some(Self::LegacyImport),
             "done" => Some(Self::Done),
             _ => id
                 .strip_prefix("dot.")
@@ -406,7 +409,7 @@ impl Scene {
                         alpha,
                     );
                 }
-                Target::Theme(_) | Target::DefaultFM => {
+                Target::Theme(_) | Target::DefaultFM | Target::LegacyImport => {
                     frame.rounded_fill_alpha(
                         r,
                         crate::theme::metrics::CARD_RADIUS,
@@ -602,6 +605,7 @@ impl Scene {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build(
     engine: &TextEngine,
     page: usize,
@@ -610,6 +614,7 @@ pub(super) fn build(
     p: Palette,
     settings: &Settings,
     bindings: &crate::command::Bindings,
+    legacy: bool,
 ) -> Result<Scene> {
     let [width, viewport] = size;
     let mut scene = Scene::default();
@@ -856,6 +861,30 @@ pub(super) fn build(
             }
             scene.group = Group::Still;
             y += 14.;
+            if legacy {
+                y += scene.label(
+                    engine,
+                    TextKey::Onboarding_LegacyHint,
+                    [left, y, left + content, 0.],
+                    13. + level,
+                    p.text_secondary,
+                    true,
+                )? + 8.;
+                let title = s.t(TextKey::Onboarding_LegacyImport);
+                let text = wrapped(engine, title, content - 32., 14. + level, true)?;
+                let width = (text.width() + 64.).min(content);
+                let height = (text_height(&text) + 20.).max(44.);
+                let x = left + (content - width) * 0.5;
+                scene.widget(
+                    engine,
+                    Target::LegacyImport,
+                    title,
+                    [x, y, x + width, y + height],
+                    Kind::Button(ButtonStyle::Normal),
+                    14. + level,
+                )?;
+                y += height + 16.;
+            }
             let done = wrapped(
                 engine,
                 s.t(TextKey::Onboarding_Done),
@@ -1309,7 +1338,17 @@ mod tests {
             sys.hot_light,
         ];
         for page in 0..PAGES {
-            let scene = build(&engine, page, [1200., 708.], 0., p, &settings, &bindings).unwrap();
+            let scene = build(
+                &engine,
+                page,
+                [1200., 708.],
+                0.,
+                p,
+                &settings,
+                &bindings,
+                true,
+            )
+            .unwrap();
             for item in &scene.items {
                 let check = |color: PaintColor| {
                     assert!(
@@ -1341,6 +1380,7 @@ mod tests {
             Palette::light(None),
             &Settings::default(),
             &crate::command::Bindings::default(),
+            false,
         )
         .unwrap();
         let card = &scene.widgets[0];

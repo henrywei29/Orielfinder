@@ -338,7 +338,12 @@ fn injected_settings_workspace_and_safety_failures_preserve_files_and_live_state
 fn legacy_preview_reports_ignored_keys_and_import_applies_normalized_values() {
     let f = fixture();
     let mut run = start(&f, "settings:open:general", None);
-    let path = f.root.join("legacy.json");
+    // Keep the import source under the existing hook allowlist even with an isolated profile.
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../build/m99-tests")
+        .join(f.root.file_name().unwrap());
+    fs::create_dir_all(&input).unwrap();
+    let path = input.join("legacy.json");
     fs::write(
         &path,
         include_bytes!("../../oriel-core/tests/fixtures/legacy-config-span-v1.json"),

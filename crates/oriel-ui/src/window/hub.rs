@@ -346,12 +346,21 @@ fn hub_thread(owner: bool) {
     unsafe {
         SetTimer(hwnd, WM_HUB_VALVE, VALVE_MS, None);
     }
+    // SAFETY: registration copies the name. Handle only queued posts below:
+    // SendMessage goes straight to hub_proc and never reaches this branch.
+    let update = unsafe { RegisterWindowMessageW(&HSTRING::from(CURRENT.exit_for_update)) };
     hub_event("hub_ready", &[]);
     initialize_pending_tray();
     let mut msg = MSG::default();
     // SAFETY: stack MSG, blocking loop of the hub thread; it lives until exit.
     unsafe {
         while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+            if update != 0 && msg.hwnd == hwnd && msg.message == update {
+                if msg.wParam.0 == 0 && msg.lParam.0 == 0 && !process_exiting() {
+                    exit_from_tray();
+                }
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

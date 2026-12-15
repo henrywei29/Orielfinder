@@ -39,6 +39,7 @@ fn target(index: u32) -> Option<Target> {
         10..=15 => Some(Target::Dot((index - 10) as usize)),
         20 => Some(Target::Next),
         21 => Some(Target::Done),
+        22 => Some(Target::LegacyImport),
         30..=32 => Some(Target::Theme((index - 30) as usize)),
         40 => Some(Target::DefaultFM),
         _ => None,
@@ -49,6 +50,7 @@ fn index(target: Target) -> u32 {
         Target::Dot(i) => 10 + i as u32,
         Target::Next => 20,
         Target::Done => 21,
+        Target::LegacyImport => 22,
         Target::Theme(i) => 30 + i as u32,
         Target::DefaultFM => 40,
     }
@@ -144,7 +146,11 @@ impl SurfaceState for State {
             e.focusable = e.enabled;
             e.focused = self.focus == Some(w.target);
             e.invoke = true;
-            e.help = w.control.tooltip_text().into();
+            e.help = if w.target == Target::LegacyImport {
+                strings.t(K::Onboarding_LegacyHint).into()
+            } else {
+                w.control.tooltip_text().into()
+            };
             if let Target::Dot(page) = w.target {
                 e.selected = Some(self.nav.page == page);
             }
@@ -187,7 +193,12 @@ mod tests {
         for t in (0..PAGES)
             .map(Target::Dot)
             .chain((0..3).map(Target::Theme))
-            .chain([Target::Next, Target::Done, Target::DefaultFM])
+            .chain([
+                Target::Next,
+                Target::Done,
+                Target::LegacyImport,
+                Target::DefaultFM,
+            ])
         {
             assert_eq!(target(index(t)), Some(t));
         }

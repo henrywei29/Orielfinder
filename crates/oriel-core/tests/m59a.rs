@@ -439,3 +439,125 @@ fn bad_named_workspace_file_is_preserved_and_saving_recovers() {
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn failed_workspace_quarantine_blocks_later_saves() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = fixture();
+    let file = dir.join("named-workspaces.json");
+    fs::write(&file, b"{broken").unwrap();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&file)
+        .unwrap();
+    let settings = SettingsStore::new(&Settings::default(), dir.join("settings.json"));
+    let store = settings.named_workspaces();
+    assert!(store.list().is_empty());
+    drop(lock);
+    let session = Session {
+        tabs: vec![tab(TabKind::Home, ViewMode::Home, 48)],
+        active: 0,
+    };
+    assert!(store.save("new", session).is_err());
+    assert_eq!(fs::read(&file).unwrap(), b"{broken");
+    // A subsequent readable file must not clear the session's write refusal.
+    fs::write(&file, b"[]").unwrap();
+    assert!(settings.import_batch(&[], &[]).is_err());
+    assert!(!settings.path().exists());
+    assert_eq!(fs::read(file).unwrap(), b"[]");
+}
+
+#[test]
+fn workspace_save_preserves_unknown_record_and_tab_fields() {
+    let dir = fixture();
+    let file = dir.join("named-workspaces.json");
+    let session = Session {
+        tabs: vec![tab(TabKind::Home, ViewMode::Home, 48)],
+        active: 0,
+    };
+    NamedWorkspaceStore::new(&dir)
+        .save("one", session.clone())
+        .unwrap();
+    let mut rows: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    rows[0]["future"] = json!({"a":[1,2]});
+    rows[0]["tabs"][0]["futureTab"] = json!(42);
+    fs::write(&file, rows.to_string()).unwrap();
+    NamedWorkspaceStore::new(&dir).save("one", session).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(saved[0]["future"], rows[0]["future"]);
+    assert_eq!(saved[0]["tabs"][0]["futureTab"], 42);
+}
+
+#[test]
+fn newer_settings_preserved_once_across_snapshots_and_pruned() {
+    let dir = fixture();
+    let file = dir.join("settings.json");
+    let original = br#"{ "version":2, "future":[42] }"#;
+    fs::write(&file, original).unwrap();
+    let (mut settings, _) = Settings::load(&file).unwrap();
+    let backups = || {
+        fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("settings.json.v")
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(backups().is_empty());
+    let mut other = settings.clone();
+    settings.set_bool("changed", true);
+    settings.save(&file).unwrap();
+    other.save(&file).unwrap();
+    assert_eq!(backups().len(), 1);
+    assert_eq!(fs::read(&backups()[0]).unwrap(), original);
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["version"], 2);
+    assert_eq!(saved["future"], json!([42]));
+    for v in 3..7 {
+        fs::write(&file, json!({"version": v}).to_string()).unwrap();
+        Settings::load(&file).unwrap().0.save(&file).unwrap();
+    }
+    assert_eq!(backups().len(), 3);
+}
+
+#[test]
+fn import_as_first_write_preserves_newer_settings_and_workspace_extensions() {
+    let dir = fixture();
+    let path = dir.join("settings.json");
+    let original = br#"{ "version":2, "future":true }"#;
+    fs::write(&path, original).unwrap();
+    let store = SettingsStore::new(&Settings::load(&path).unwrap().0, path.clone());
+    let file = dir.join("named-workspaces.json");
+    fs::write(&file, br#"[{"id":"w","name":"old","createdAt":"a","lastUsedAt":"b","extra":42,"tabs":[{"kind":"home","id":"t","futureTab":true}]}]"#).unwrap();
+    let mut rows = store.named_workspaces().list();
+    rows[0].name = "new".into();
+    store
+        .import_batch(&[("Theme".into(), json!("dark"))], &rows)
+        .unwrap();
+    store.flush_current().unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["version"], 2);
+    assert_eq!(saved["future"], true);
+    assert_eq!(saved["Theme"], "dark");
+    let backups: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("settings.json.v2-")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(fs::read(backups[0].path()).unwrap(), original);
+    let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(saved[0]["name"], "new");
+    assert_eq!(saved[0]["extra"], 42);
+    assert_eq!(saved[0]["tabs"][0]["futureTab"], true);
+}

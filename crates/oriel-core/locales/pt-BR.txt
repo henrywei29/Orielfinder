@@ -744,6 +744,7 @@ Connection_SftpKeyOnly	Somente SFTP oferece autenticação por chave SSH
 Connection_FingerprintInvalid	Impressão digital SHA-256 do servidor inválida
 Connection_DetailsInvalid	Dados de conexão inválidos
 Connection_ShareInvalid	Caminho de compartilhamento inválido
+Connection_ReadOnly	Não foi possível carregar algumas conexões. A lista ficará somente para leitura até reiniciar o aplicativo.
 Connection_ProtocolInvalid	Protocolo de conexão inválido
 
 # M9.11 native onboarding; legacy copy, Polish authored locally.
@@ -776,6 +777,8 @@ Onboarding_Destination	Destino
 Onboarding_ThemeTitle	Escolha um tema
 Onboarding_ThemeBody	Você pode alterar isso a qualquer momento nas configurações.
 Onboarding_ShortcutsTitle	Atalhos úteis
+Onboarding_LegacyImport	Importar configurações da versão anterior…
+Onboarding_LegacyHint	Na versão anterior, exporte primeiro um arquivo em Configurações → Exportar configurações.
 Onboarding_Done	Começar
 Onboarding_Next	Próximo
 Onboarding_ThemeHint	Sistema segue sua preferência do Windows.

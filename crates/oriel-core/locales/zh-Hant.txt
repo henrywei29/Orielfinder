@@ -744,6 +744,7 @@ Connection_SftpKeyOnly	只有 SFTP 支援 SSH 金鑰驗證
 Connection_FingerprintInvalid	伺服器 SHA-256 指紋無效
 Connection_DetailsInvalid	連線資訊無效
 Connection_ShareInvalid	共用路徑無效
+Connection_ReadOnly	部分連線無法讀取。重新啟動前，連線清單為唯讀。
 Connection_ProtocolInvalid	連線通訊協定無效
 
 # M9.11 native onboarding; legacy copy, Polish authored locally.
@@ -776,6 +777,8 @@ Onboarding_Destination	目標
 Onboarding_ThemeTitle	選擇主題
 Onboarding_ThemeBody	可以隨時在設定中變更。
 Onboarding_ShortcutsTitle	常用快捷鍵
+Onboarding_LegacyImport	從舊版匯入設定…
+Onboarding_LegacyHint	請先在舊版的「設定 → 匯出設定」中匯出檔案。
 Onboarding_Done	開始使用
 Onboarding_Next	下一步
 Onboarding_ThemeHint	系統主題跟隨 Windows 設定。

@@ -147,6 +147,7 @@ pub struct NamedWorkspaceStore {
     pub(crate) path: PathBuf,
     pub(crate) entries: Mutex<Option<Vec<NamedWorkspace>>>,
     pub(crate) closed: AtomicBool,
+    save_allowed: AtomicBool,
 }
 
 impl NamedWorkspaceStore {
@@ -156,6 +157,7 @@ impl NamedWorkspaceStore {
             path: data.join(FILE),
             entries: Mutex::new(None),
             closed: AtomicBool::new(false),
+            save_allowed: AtomicBool::new(true),
         }
     }
 
@@ -195,12 +197,17 @@ impl NamedWorkspaceStore {
                 "workspace store closed",
             ));
         }
-        let disk = self.read_backup_file()?;
+        self.check_writable()?;
+        let original = self.original_bytes()?;
+        let disk = Self::read_for_import(original.as_deref())?;
         let next = Self::merged_import(current.as_deref().unwrap_or(&disk), incoming)?;
         if incoming.is_empty() {
             return Ok(());
         }
-        crate::config_backup::write_bytes_atomic(&self.path, &Self::import_bytes(&next)?)?;
+        crate::config_backup::write_bytes_atomic(
+            &self.path,
+            &Self::import_bytes(&next, original.as_deref())?,
+        )?;
         *current = Some(next);
         Ok(())
     }
@@ -230,9 +237,13 @@ impl NamedWorkspaceStore {
     }
 
     fn read_backup_file(&self) -> io::Result<Vec<NamedWorkspace>> {
+        Self::read_for_import(self.original_bytes()?.as_deref())
+    }
+
+    fn original_bytes(&self) -> io::Result<Option<Vec<u8>>> {
         match fs::read(&self.path) {
-            Ok(bytes) => Self::read_for_import(Some(&bytes)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -263,13 +274,61 @@ impl NamedWorkspaceStore {
         Ok(next)
     }
 
-    pub(crate) fn import_bytes(entries: &[NamedWorkspace]) -> io::Result<Vec<u8>> {
-        Ok(serde_json::to_vec_pretty(
-            &entries
-                .iter()
-                .map(NamedWorkspace::to_json)
-                .collect::<Vec<_>>(),
-        )?)
+    pub(crate) fn check_writable(&self) -> io::Result<()> {
+        if !self.save_allowed.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "workspace backup failed",
+            ));
+        }
+        Ok(())
+    }
+
+    // Keep extensions on disk only. Do not expose arbitrary fields in portable exports.
+    pub(crate) fn import_bytes(
+        entries: &[NamedWorkspace],
+        original: Option<&[u8]>,
+    ) -> io::Result<Vec<u8>> {
+        fn preserve(new: &mut Value, old: &Value) {
+            if let (Some(new), Some(old)) = (new.as_object_mut(), old.as_object()) {
+                for (key, value) in old {
+                    if !new.contains_key(key) {
+                        new.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        let old: Vec<Value> = serde_json::from_slice(original.unwrap_or(b"[]"))?;
+        let by_id: std::collections::HashMap<_, _> = old
+            .iter()
+            .filter_map(|v| Some((v["id"].as_str()?, v)))
+            .collect();
+        let mut rows = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let mut row = entry.to_json();
+            if let Some(previous) = by_id.get(entry.id.as_str()) {
+                preserve(&mut row, previous);
+                if let (Some(tabs), Some(before)) =
+                    (row["tabs"].as_array_mut(), previous["tabs"].as_array())
+                {
+                    for (index, tab) in tabs.iter_mut().enumerate() {
+                        let id = tab["id"].as_str().unwrap_or_default();
+                        let source = if id.is_empty() {
+                            before
+                                .get(index)
+                                .filter(|t| t["id"].as_str().unwrap_or_default().is_empty())
+                        } else {
+                            before.iter().find(|t| t["id"] == id)
+                        };
+                        if let Some(source) = source {
+                            preserve(tab, source);
+                        }
+                    }
+                }
+            }
+            rows.push(row);
+        }
+        Ok(serde_json::to_vec_pretty(&rows)?)
     }
 
     pub fn find(&self, name: &str) -> Option<NamedWorkspace> {
@@ -440,6 +499,7 @@ impl NamedWorkspaceStore {
                         backup.display()
                     )),
                     Err(rename) => {
+                        self.save_allowed.store(false, Ordering::Release);
                         crate::log::warn(&format!("{FILE}: {error}; backup failed: {rename}"))
                     }
                 }
@@ -459,8 +519,11 @@ impl NamedWorkspaceStore {
                 "workspace store closed",
             ));
         }
-        let array = Value::Array(next.iter().map(NamedWorkspace::to_json).collect());
-        write_atomic(&self.path, &serde_json::to_vec_pretty(&array)?)?;
+        self.check_writable()?;
+        write_atomic(
+            &self.path,
+            &Self::import_bytes(&next, self.original_bytes()?.as_deref())?,
+        )?;
         *current = Some(next);
         Ok(())
     }

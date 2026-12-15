@@ -244,7 +244,17 @@ impl App {
                     self.remote.rows = rows;
                     self.remote.active = active;
                     if let Some(error) = error {
-                        self.remote.last_error = Some(error);
+                        if self.remote.last_error.is_none() {
+                            self.remote.last_error = Some(error);
+                            self.with_pane(|p, ctx| {
+                                p.toast(
+                                    ctx,
+                                    current(Key::Connection_ReadOnly),
+                                    ToastKind::Error,
+                                    None,
+                                )
+                            });
+                        }
                     }
                     self.refresh_remote_sidebar();
                 }

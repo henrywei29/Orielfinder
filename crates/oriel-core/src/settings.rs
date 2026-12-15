@@ -27,6 +27,8 @@ use windows::{
     },
 };
 
+pub const SETTINGS_VERSION: u64 = 1;
+
 pub const KEY_PERSISTENT_INDEX_ENABLED: &str = "PersistentIndexEnabled";
 pub const KEY_INDEX_ROOTS_JSON: &str = "IndexRootsJson";
 pub const KEY_INDEX_EXCLUDED_PATHS_JSON: &str = "IndexExcludedPathsJson";
@@ -349,6 +351,8 @@ pub struct Settings {
     values: Map<String, Value>,
     applied_generation: u64,
     save_allowed: bool,
+    // All window snapshots and the lazy writer share a single pending backup.
+    newer: Option<Arc<Mutex<Option<u64>>>>,
     /// The values this snapshot started from (load / last merge): a merge
     /// writes only the keys that differ from it (M5.3, several windows).
     base: Map<String, Value>,
@@ -359,6 +363,7 @@ impl Default for Settings {
             values: Map::new(),
             applied_generation: 0,
             save_allowed: true,
+            newer: None,
             base: Map::new(),
         }
     }
@@ -903,11 +908,14 @@ impl Settings {
             .and_then(|v| v.as_object().cloned())
             .filter(|v| v.get("version").is_none_or(|v| v.as_u64().is_some()));
         if let Some(mut values) = parsed {
-            if values.get("version").and_then(Value::as_u64).unwrap_or(0) <= 1 {
-                values.insert("version".into(), 1.into());
+            let version = values.get("version").and_then(Value::as_u64).unwrap_or(0);
+            if version <= SETTINGS_VERSION {
+                values.insert("version".into(), SETTINGS_VERSION.into());
             }
             return Ok((
                 Self {
+                    newer: (version > SETTINGS_VERSION)
+                        .then(|| Arc::new(Mutex::new(Some(version)))),
                     base: values.clone(),
                     values,
                     applied_generation: 0,
@@ -1066,6 +1074,17 @@ impl Settings {
         }
     }
 
+    fn preserve_newer(&self, path: &Path) -> io::Result<()> {
+        if let Some(pending) = &self.newer {
+            let mut pending = pending.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(version) = *pending {
+                recovery::backup_newer(path, version)?;
+                *pending = None;
+            }
+        }
+        Ok(())
+    }
+
     pub fn save(&mut self, path: &Path) -> io::Result<()> {
         if !self.save_allowed {
             return Err(io::Error::new(
@@ -1073,7 +1092,10 @@ impl Settings {
                 "settings save disabled after failed load",
             ));
         }
-        self.values.entry("version").or_insert(1.into());
+        self.preserve_newer(path)?;
+        self.values
+            .entry("version")
+            .or_insert(SETTINGS_VERSION.into());
         write_atomic(path, &serde_json::to_vec(&self.values)?)
     }
 }

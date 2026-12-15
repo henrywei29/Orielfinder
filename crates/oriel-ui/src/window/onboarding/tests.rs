@@ -61,6 +61,7 @@ fn first_present_layout_cost_page_zero_and_all_pages() {
             crate::theme::Palette::light(None),
             &settings,
             &bindings,
+            true,
         )
         .unwrap();
         let bar = pages::navigation(&engine, 1200., 708., 0, 0.).unwrap();
@@ -76,6 +77,7 @@ fn first_present_layout_cost_page_zero_and_all_pages() {
                     crate::theme::Palette::light(None),
                     &settings,
                     &bindings,
+                    true,
                 )
                 .unwrap()
             })
@@ -100,6 +102,7 @@ fn moving_theme_card_uses_displayed_bounds_when_hit_tested() {
         crate::theme::Palette::light(None),
         &Settings::default(),
         &crate::command::Bindings::default(),
+        true,
     )
     .unwrap();
     let card = &scene.widgets[0];
@@ -184,6 +187,7 @@ fn static_pages_measure_without_clipping_at_both_dpis_and_max_font_scale() {
                         crate::theme::Palette::light(None),
                         &settings,
                         &bindings,
+                        true,
                     )
                     .unwrap();
                     pages::assert_fits(
@@ -213,6 +217,7 @@ fn theme_cards_preserve_custom_none_selected_and_dev_toggle_cannot_receive_focus
             crate::theme::Palette::light(None),
             &settings,
             &bindings,
+            true,
         )
         .unwrap();
         let selected: Vec<_> = scene

@@ -744,6 +744,7 @@ Connection_SftpKeyOnly	Seul SFTP prend en charge l’authentification par clé S
 Connection_FingerprintInvalid	Empreinte SHA-256 du serveur non valide
 Connection_DetailsInvalid	Informations de connexion non valides
 Connection_ShareInvalid	Chemin de partage non valide
+Connection_ReadOnly	Certaines connexions n’ont pas pu être chargées. La liste est en lecture seule jusqu’au redémarrage.
 Connection_ProtocolInvalid	Protocole de connexion non valide
 
 # M9.11 native onboarding; legacy copy, Polish authored locally.
@@ -776,6 +777,8 @@ Onboarding_Destination	Destination
 Onboarding_ThemeTitle	Choisir un thème
 Onboarding_ThemeBody	Vous pouvez le modifier à tout moment dans les paramètres.
 Onboarding_ShortcutsTitle	Raccourcis pratiques
+Onboarding_LegacyImport	Importer les paramètres de la version précédente…
+Onboarding_LegacyHint	Dans l’ancienne version, exportez d’abord un fichier via Paramètres → Exporter les paramètres.
 Onboarding_Done	Commencer
 Onboarding_Next	Suivant
 Onboarding_ThemeHint	Système suit votre préférence Windows.

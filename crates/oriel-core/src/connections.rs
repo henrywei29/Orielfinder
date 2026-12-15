@@ -303,20 +303,39 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<ConnectionInfo>, &'static str> {
     let rows = value.as_array().ok_or("连接文件损坏")?;
     rows.iter().map(ConnectionInfo::from_json).collect()
 }
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadState {
+    Current,
+    Recovered,
+    ReadOnly,
+}
+
 pub fn recover(
     primary: Option<&[u8]>,
-    backup: Option<&[u8]>,
-) -> Result<(Vec<ConnectionInfo>, bool), &'static str> {
-    if primary.is_none() && backup.is_none() {
-        return Ok((Vec::new(), false));
+    backup: impl FnOnce() -> Option<Vec<u8>>,
+) -> Result<(Vec<ConnectionInfo>, LoadState), &'static str> {
+    let Some(bytes) = primary else {
+        return Ok((Vec::new(), LoadState::Current));
+    };
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(Value::Array(values)) => {
+            let rows: Vec<_> = values
+                .iter()
+                .filter_map(|v| ConnectionInfo::from_json(v).ok())
+                .collect();
+            let state = if rows.len() == values.len() {
+                LoadState::Current
+            } else {
+                LoadState::ReadOnly
+            };
+            Ok((rows, state))
+        }
+        Ok(_) => Err("连接文件损坏"),
+        Err(_) => backup()
+            .and_then(|b| decode(&b).ok())
+            .map(|rows| (rows, LoadState::Recovered))
+            .ok_or("连接文件及备份均已损坏"),
     }
-    if let Some(rows) = primary.and_then(|b| decode(b).ok()) {
-        return Ok((rows, false));
-    }
-    backup
-        .and_then(|b| decode(b).ok())
-        .map(|rows| (rows, true))
-        .ok_or("连接文件及备份均已损坏")
 }
 
 #[cfg(test)]
@@ -406,11 +425,14 @@ mod tests {
         let rows = vec![info];
         let bytes = encode(&rows).unwrap();
         assert_eq!(decode(&bytes).unwrap(), rows);
-        let (recovered, backup) = recover(Some(b"broken"), Some(&bytes)).unwrap();
-        assert!(backup);
+        let (recovered, backup) = recover(Some(b"broken"), || Some(bytes.clone())).unwrap();
+        assert_eq!(backup, LoadState::Recovered);
         assert_eq!(recovered, rows);
-        assert!(recover(Some(b"broken"), Some(b"broken")).is_err());
-        assert_eq!(recover(None, None).unwrap(), (vec![], false));
+        assert!(recover(Some(b"broken"), || Some(b"broken".to_vec())).is_err());
+        assert_eq!(
+            recover(None, || None).unwrap(),
+            (vec![], LoadState::Current)
+        );
         assert!(!String::from_utf8(bytes).unwrap().contains("password"));
     }
 

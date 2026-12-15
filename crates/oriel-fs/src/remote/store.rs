@@ -9,6 +9,7 @@ use oriel_core::{
     paths::AppPaths,
 };
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs::{self, OpenOptions},
     io::Write,
@@ -92,6 +93,8 @@ pub(super) fn atomic(path: &Path, bytes: &[u8], backup: bool) -> Result<(), Remo
 pub struct Store {
     connections: PathBuf,
     credentials: PathBuf,
+    read_only: Cell<bool>,
+    credentials_failed: Cell<bool>,
 }
 impl Store {
     /// Pure construction; callers start load after the first frame on the store worker.
@@ -99,7 +102,12 @@ impl Store {
         Self {
             connections: paths.connections(),
             credentials: paths.credentials(),
+            read_only: Cell::new(false),
+            credentials_failed: Cell::new(false),
         }
+    }
+    pub fn read_only(&self) -> bool {
+        self.read_only.get()
     }
     pub fn load(&self) -> Result<Vec<ConnectionInfo>, RemoteError> {
         local(&self.connections)?;
@@ -110,20 +118,19 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(RemoteError::Store),
         };
-        let primary = read(&self.connections);
-        let backup = read(&bak);
-        let (rows, recovered) = connections::recover(
-            primary.as_ref().ok().and_then(|b| b.as_deref()),
-            backup.as_ref().ok().and_then(|b| b.as_deref()),
-        )
+        let primary = read(&self.connections)?;
+        let (rows, state) = connections::recover(primary.as_deref(), || {
+            if self.read_only() {
+                None
+            } else {
+                read(&bak).ok().flatten()
+            }
+        })
         .map_err(|_| RemoteError::Store)?;
-        if (primary.is_err() || backup.is_err())
-            && primary.as_ref().ok().is_none_or(|b| b.is_none())
-            && backup.as_ref().ok().is_none_or(|b| b.is_none())
-        {
-            return Err(RemoteError::Store);
+        if state == connections::LoadState::ReadOnly {
+            self.read_only.set(true);
         }
-        if recovered {
+        if state == connections::LoadState::Recovered {
             atomic(
                 &self.connections,
                 &connections::encode(&rows).map_err(|_| RemoteError::Store)?,
@@ -133,6 +140,9 @@ impl Store {
         Ok(rows)
     }
     pub fn save(&self, rows: &[ConnectionInfo]) -> Result<(), RemoteError> {
+        if self.read_only() {
+            return Err(RemoteError::Store);
+        }
         for row in rows {
             row.validate().map_err(|_| RemoteError::InvalidInput)?;
         }
@@ -143,11 +153,11 @@ impl Store {
         )
     }
     pub fn credential(&self, id: &str) -> Option<Secret> {
-        self.read_credentials().remove(id)
+        self.read_credentials()?.remove(id)
     }
     pub fn set_credential(&self, id: &str, secret: Option<&Secret>) -> Result<(), RemoteError> {
         writable(&self.credentials)?;
-        let mut rows = self.read_credentials();
+        let mut rows = self.read_credentials().ok_or(RemoteError::Store)?;
         if let Some(secret) = secret.filter(|s| !s.is_empty()) {
             rows.insert(id.into(), secret.duplicate());
         } else {
@@ -181,10 +191,17 @@ impl Store {
         let blob = protect(&plaintext)?;
         atomic(&self.credentials, blob.expose(), false)
     }
-    fn read_credentials(&self) -> BTreeMap<String, Secret> {
+    fn read_credentials(&self) -> Option<BTreeMap<String, Secret>> {
+        if self.credentials_failed.get() {
+            return None;
+        }
         let read = || -> Option<BTreeMap<String, Secret>> {
             local(&self.credentials).ok()?;
-            let encrypted = Secret::from_bytes(fs::read(&self.credentials).ok()?);
+            let encrypted = match fs::read(&self.credentials) {
+                Ok(bytes) => Secret::from_bytes(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(BTreeMap::new()),
+                Err(_) => return None,
+            };
             let decrypted = unprotect(encrypted.expose())?;
             let mut bytes = decrypted.expose();
             let mut rows = BTreeMap::new();
@@ -203,7 +220,14 @@ impl Store {
             }
             Some(rows)
         };
-        read().unwrap_or_default()
+        let rows = read();
+        if rows.is_none() {
+            self.credentials_failed.set(true);
+            oriel_core::log::warn(
+                "Remote credential store unreadable. Changes disabled for this session.",
+            );
+        }
+        rows
     }
 }
 #[cfg(test)]
@@ -222,6 +246,49 @@ pub(super) fn test_dir(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unreadable_credentials_disable_changes_for_store_lifetime() {
+        let paths = AppPaths::from_local_app_data(&test_dir("credentials"));
+        let store = Store::new(&paths);
+        let secret = Secret::new("fixture".into());
+        store.set_credential("a", Some(&secret)).unwrap();
+        store.set_credential("b", Some(&secret)).unwrap();
+        fs::write(paths.credentials(), b"broken").unwrap();
+        assert!(store.credential("a").is_none());
+        assert!(store.set_credential("c", Some(&secret)).is_err());
+        assert!(store.set_credential("a", None).is_err());
+        assert_eq!(fs::read(paths.credentials()).unwrap(), b"broken");
+        fs::remove_file(paths.credentials()).unwrap();
+        assert!(store.set_credential("a", Some(&secret)).is_err());
+    }
+
+    #[test]
+    fn unknown_protocol_keeps_readable_rows_and_both_files() {
+        let paths = AppPaths::from_local_app_data(&test_dir("unknown"));
+        let store = Store::new(&paths);
+        let row = ConnectionInfo {
+            host: "localhost".into(),
+            ..Default::default()
+        };
+        let bytes = format!(r#"[{}, {{"protocol":"future"}}]"#, row.to_json());
+        let backup = paths.connections().with_extension("json.bak");
+        store.save(&[]).unwrap();
+        fs::write(&backup, b"[]").unwrap();
+        fs::write(paths.connections(), &bytes).unwrap();
+        assert_eq!(store.load().unwrap(), [row]);
+        assert!(store.save(&[]).is_err());
+        assert_eq!(fs::read(paths.connections()).unwrap(), bytes.as_bytes());
+        assert_eq!(fs::read(&backup).unwrap(), b"[]");
+        // An inaccessible backup must not hide readable primary rows, either.
+        use std::os::windows::fs::OpenOptionsExt;
+        let _lock = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&backup)
+            .unwrap();
+        assert_eq!(Store::new(&paths).load().unwrap().len(), 1);
+    }
+
     #[test]
     fn atomic_backup_recovery_and_empty_credentials() {
         let root = test_dir("store");

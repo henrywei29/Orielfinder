@@ -21,6 +21,16 @@ const CLIENT: windows::core::GUID =
     windows::core::GUID::from_u128(0x6feec249_384b_4841_898f_f58cd72fd910);
 
 pub(super) fn pick(owner: HWND, op: Op) -> windows::core::Result<Option<PathBuf>> {
+    #[cfg(not(feature = "release"))]
+    {
+        if op == Op::Import {
+            hub::hub_event("backup_import_picker_show", &[]);
+        }
+        // Cancel before activating COM, including third-party dialog replacements.
+        if std::env::var("ORIEL_TEST_CANCEL_BACKUP_PICKER").as_deref() == Ok("1") {
+            return Ok(None);
+        }
+    }
     // SAFETY: the caller's STA owns every COM interface. Strings/filter items
     // outlive each synchronous call; the owner HWND belongs to this thread.
     unsafe {

@@ -39,6 +39,11 @@ fn build_identity_map_matches_both_identities() {
                 ("app_user_model_id", identity.app_user_model_id),
                 ("run_value_name", identity.run_value_name),
                 ("mutex_name", identity.mutex_name),
+                ("hub_class", identity.hub_class),
+                ("exit_for_update", identity.exit_for_update),
+                ("archive_staging_prefix", identity.archive_staging_prefix),
+                ("archive_open_dir", identity.archive_open_dir),
+                ("archive_preview_dir", identity.archive_preview_dir),
                 ("data_dir_name", identity.data_dir_name),
             ]),
             "{name}"

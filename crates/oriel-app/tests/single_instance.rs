@@ -1,5 +1,7 @@
 #[path = "support/instance_scope.rs"]
 mod instance_scope;
+#[path = "support/isolated.rs"]
+mod isolated;
 use oriel_core::{identity::CURRENT, ipc};
 use std::{
     fs,
@@ -20,7 +22,7 @@ impl BoundedChild {
                 return Ok(status);
             }
             if Instant::now() >= deadline {
-                self.0.kill()?; // Only this test's own child, after its normal exit deadline.
+                isolated::kill_dev(&mut self.0)?; // Only this test's own child, after its normal exit deadline.
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
                     "GUI test child exceeded 20 s",
@@ -48,7 +50,7 @@ impl Drop for BoundedChild {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let _ = self.0.kill(); // Panic/timeout cleanup cannot orphan a hung test child.
+        let _ = isolated::kill_dev(&mut self.0); // Panic/timeout cleanup cannot orphan a hung test child.
     }
 }
 use windows::{
@@ -58,7 +60,7 @@ use windows::{
 
 fn temp(label: &str) -> PathBuf {
     static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+    let dir = isolated::root(PathBuf::from(env!("CARGO_TARGET_TMPDIR"))).join(format!(
         "{label}-{}-{}-{}",
         std::process::id(),
         SystemTime::now()
@@ -524,4 +526,90 @@ fn clean_exit_releases_mutex_and_allows_immediate_new_primary() {
     );
     assert!(oriel_core::settings::Settings::load(&data.join("settings.json")).is_ok());
     assert!(!data.join("dumps").exists());
+}
+
+fn update_exit(hidden: bool) {
+    use oriel_core::{
+        identity::scoped,
+        json::{self, Value},
+    };
+    let scope = instance_scope::new();
+    let base = temp("update");
+    let data = base.join(CURRENT.data_dir_name);
+    fs::create_dir(&data).unwrap();
+    let settings = data.join("settings.json");
+    fs::write(
+        &settings,
+        br#"{"version":1,"MinimizeToTray":true,"PersistentIndexEnabled":false}"#,
+    )
+    .unwrap();
+    let mut child = launch_in(
+        &scope,
+        &base,
+        &[base.to_str().unwrap(), "--exit-after-ms", "15000"],
+    );
+    assert!(wait_event(&base, "first_frame"));
+    assert!(wait_event(&base, "hub_ready"));
+    assert!(wait_event(&base, "tray_icon"));
+    if hidden {
+        close(window_for(child.id()).unwrap());
+        assert!(wait_event(&base, "close_to_tray"));
+    }
+    let class = HSTRING::from(scoped(CURRENT.hub_class, Some(&scope)));
+    // SAFETY: lookup scoped message window and verify the owner before posting parameterless messages.
+    unsafe {
+        let hub = FindWindowExW(HWND_MESSAGE, HWND::default(), &class, PCWSTR::null()).unwrap();
+        let mut pid = 0;
+        GetWindowThreadProcessId(hub, Some(&mut pid));
+        assert_eq!(pid, child.id());
+        let msg = RegisterWindowMessageW(&HSTRING::from(CURRENT.exit_for_update));
+        assert_ne!(msg, 0);
+        let _ = SendMessageW(hub, msg, WPARAM(0), LPARAM(0));
+        PostMessageW(hub, msg, WPARAM(1), LPARAM(0)).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!perf(&base).contains("close_requested"));
+        PostMessageW(hub, msg, WPARAM(0), LPARAM(0)).unwrap();
+        let _ = PostMessageW(hub, msg, WPARAM(0), LPARAM(0));
+    }
+    assert!(
+        wait_until(|| child.0.try_wait().unwrap().is_some()),
+        "update exit timed out"
+    );
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let log = perf(&base);
+    let events: Vec<Value> = log
+        .lines()
+        .filter_map(|line| json::from_str(line).ok())
+        .collect();
+    let time = |name: &str| {
+        events.iter().rev().find(|e| e["event"] == name).unwrap()["t_ms"]
+            .as_f64()
+            .unwrap()
+    };
+    assert!(time("shutdown_done") <= time("exit_released"));
+    assert!(time("exit_released") - time("close_requested") <= 200.);
+    assert!(time("tray_removed") <= time("shutdown_done"));
+    for on in ["true", "false"] {
+        assert!(events
+            .iter()
+            .any(|e| e["event"] == "tray_icon" && e["on"] == on));
+    }
+    assert!(fs::read_dir(data.join("logs"))
+        .unwrap()
+        .flatten()
+        .any(
+            |e| fs::read_to_string(e.path()).is_ok_and(|s| s.lines().last() == Some("clean_exit"))
+        ));
+    let saved: Value = json::from_slice(&fs::read(settings).unwrap()).unwrap();
+    assert!(saved["TabsJson"]
+        .as_array()
+        .is_some_and(|tabs| !tabs.is_empty()));
+}
+#[test]
+fn update_exit_with_visible_main() {
+    update_exit(false);
+}
+#[test]
+fn update_exit_from_tray() {
+    update_exit(true);
 }

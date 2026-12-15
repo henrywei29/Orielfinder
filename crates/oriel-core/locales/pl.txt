@@ -744,6 +744,7 @@ Connection_SftpKeyOnly	Tylko SFTP obsługuje uwierzytelnianie kluczem SSH
 Connection_FingerprintInvalid	Nieprawidłowy odcisk SHA-256 serwera
 Connection_DetailsInvalid	Nieprawidłowe dane połączenia
 Connection_ShareInvalid	Nieprawidłowa ścieżka udziału
+Connection_ReadOnly	Nie można wczytać części połączeń. Do ponownego uruchomienia lista jest tylko do odczytu.
 Connection_ProtocolInvalid	Nieprawidłowy protokół połączenia
 
 # M9.11 native onboarding; legacy copy, Polish authored locally.
@@ -776,6 +777,8 @@ Onboarding_Destination	Cel
 Onboarding_ThemeTitle	Wybierz motyw
 Onboarding_ThemeBody	Możesz go zmienić w dowolnej chwili w ustawieniach.
 Onboarding_ShortcutsTitle	Przydatne skróty
+Onboarding_LegacyImport	Importuj ustawienia z poprzedniej wersji…
+Onboarding_LegacyHint	Najpierw wyeksportuj plik w poprzedniej wersji, wybierając Ustawienia → Eksportuj ustawienia.
 Onboarding_Done	Zacznij korzystać
 Onboarding_Next	Dalej
 Onboarding_ThemeHint	Motyw systemowy jest zgodny z ustawieniami Windows.

@@ -66,6 +66,7 @@ pub(super) enum Message {
     CheckAutostart,
     Refresh,
     BackupRefresh,
+    ImportSettings,
     Open {
         section: Option<Page>,
         started: Instant,
@@ -2109,6 +2110,13 @@ fn drain(hwnd: HWND) {
                 with(|s| {
                     if s.navigation.page == Page::General && !s.closing {
                         s.start_autostart(None);
+                    }
+                });
+            }
+            Message::ImportSettings => {
+                with(|s| {
+                    if !s.closing && !hub::process_exiting() {
+                        config_backup::pick(s.no, s.store.clone(), config_backup::Op::Import);
                     }
                 });
             }

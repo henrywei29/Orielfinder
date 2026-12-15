@@ -5,6 +5,10 @@ param(
     [string]$Identity = 'Dev',
     [switch]$SkipBuild,
     [string]$IsccPath = 'D:\project\Orielfolder\.tools\InnoSetup\ISCC.exe',
+    [string]$VersionOverride,
+    [string]$TestExtraFile,
+    [string]$DataRoot = 'D:\codex\m10-3\lad',
+    [string]$TempRoot = 'D:\codex\m10-3\tmp',
     [string]$OutputDir
 )
 
@@ -15,8 +19,36 @@ $root = Split-Path $PSScriptRoot -Parent
 if (-not $OutputDir) { $OutputDir = Join-Path $root 'build\installer\dev\out' }
 $compiler = (Get-Item -LiteralPath $IsccPath).FullName
 $outDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
+function Resolve-TestDirectory([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if (-not $full.StartsWith('D:\codex\m10-3\', [StringComparison]::OrdinalIgnoreCase) -or
+        $full -match "['{}\r\n]" -or $full -match '[. ](\\|$)') {
+        throw 'Dev test paths must be under D:\codex\m10-3\.'
+    }
+    for ($dir = $full; $dir; $dir = Split-Path $dir -Parent) {
+        if ((Test-Path -LiteralPath $dir) -and
+            ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing test path through a reparse point: $dir"
+        }
+    }
+    return $full
+}
+$DataRoot = Resolve-TestDirectory $DataRoot
+$TempRoot = Resolve-TestDirectory $TempRoot
+if ($PSBoundParameters.ContainsKey('TestExtraFile') -or $PSBoundParameters.ContainsKey('VersionOverride')) {
+    $outDir = Resolve-TestDirectory $outDir
+}
+if ($PSBoundParameters.ContainsKey('TestExtraFile') -and -not (Test-Path -LiteralPath $TestExtraFile -PathType Leaf)) {
+    throw 'TestExtraFile must be a file.'
+}
+if ($PSBoundParameters.ContainsKey('VersionOverride')) {
+    if ($VersionOverride -notmatch '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$' -or
+        ($VersionOverride.Split('.') | Where-Object { [int]$_ -gt 65535 })) { throw 'Invalid VersionOverride.' }
+    Write-Warning 'Test installer version override: reusing existing Dev binaries without VERSIONINFO checks.'
+    $SkipBuild = $true
+}
 if (-not $SkipBuild) { & (Join-Path $PSScriptRoot 'build-dev.ps1') }
-$version = & (Join-Path $PSScriptRoot 'print-version.ps1')
+$version = if ($VersionOverride) { $VersionOverride } else { & (Join-Path $PSScriptRoot 'print-version.ps1') }
 . (Join-Path $PSScriptRoot 'build-support\identity-map.ps1')
 $dev = $identityMap.Dev
 Push-Location $root
@@ -58,13 +90,24 @@ foreach ($line in Get-Content -LiteralPath (Join-Path $root 'assets\SHA256SUMS')
 }
 Copy-Item -LiteralPath "$binDir\Licenses\UNRAR-LICENSE.txt" -Destination "$payload\Licenses"
 
-foreach ($bin in $identityMap.bins) {
-    $info = (Get-Item -LiteralPath (Join-Path $payload $bin.Dev)).VersionInfo
-    $fileVersion = '{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
-    $productVersion = '{0}.{1}.{2}.{3}' -f $info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart
-    if ($fileVersion -ne "$version.0" -or $productVersion -ne "$version.0" -or
-        $info.ProductName -cne $dev.display_name -or $info.OriginalFilename -cne $bin.Dev) {
-        throw "Unexpected VERSIONINFO in $($bin.Dev): $fileVersion, $productVersion, $($info.ProductName), $($info.OriginalFilename)"
+if ($TestExtraFile) {
+    Copy-Item -LiteralPath $TestExtraFile -Destination "$payload\m10-3-stale.txt"
+}
+$manifest = 'install-manifest.txt'
+[string[]]$files = @($manifest) + @(Get-ChildItem -LiteralPath $payload -File -Recurse -Force |
+    ForEach-Object { $_.FullName.Substring($payload.Length + 1) })
+[Array]::Sort($files, [StringComparer]::OrdinalIgnoreCase)
+[IO.File]::WriteAllLines("$payload\$manifest", $files, [Text.UTF8Encoding]::new($true))
+
+if (-not $VersionOverride) {
+    foreach ($bin in $identityMap.bins) {
+        $info = (Get-Item -LiteralPath (Join-Path $payload $bin.Dev)).VersionInfo
+        $fileVersion = '{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
+        $productVersion = '{0}.{1}.{2}.{3}' -f $info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart
+        if ($fileVersion -ne "$version.0" -or $productVersion -ne "$version.0" -or
+            $info.ProductName -cne $dev.display_name -or $info.OriginalFilename -cne $bin.Dev) {
+            throw "Unexpected VERSIONINFO in $($bin.Dev): $fileVersion, $productVersion, $($info.ProductName), $($info.OriginalFilename)"
+        }
     }
 }
 
@@ -73,7 +116,12 @@ $defines = @(
     '/DIdentity=Dev', "/DAppVersion=$version", "/DPayload=$payload", "/DOutput=$outDir",
     "/DMainExe=$($identityMap.bins[0].Dev)", "/DDisplayName=$($dev.display_name)",
     "/DAumid=$($dev.app_user_model_id)", "/DRunValueName=$($dev.run_value_name)",
-    "/DMutexName=$($dev.mutex_name)", "/DDataDirName=$($dev.data_dir_name)"
+    "/DMutexName=$($dev.mutex_name)", "/DDataDirName=$($dev.data_dir_name)",
+    "/DHubClass=$($dev.hub_class)", "/DExitMessage=$($dev.exit_for_update)",
+    "/DThumbsExe=$($identityMap.bins[1].Dev)", "/DPdfExe=$($identityMap.bins[2].Dev)",
+    "/DOfficeExe=$($identityMap.bins[3].Dev)", "/DDataRoot=$DataRoot", "/DTempRoot=$TempRoot",
+    "/DArchivePrefix=$($dev.archive_staging_prefix)", "/DArchiveOpen=$($dev.archive_open_dir)",
+    "/DArchivePreview=$($dev.archive_preview_dir)"
 )
 & $compiler --no-ide-signtools --no-signing @defines (Join-Path $PSScriptRoot 'installer\OrielFolder.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }

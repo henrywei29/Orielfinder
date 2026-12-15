@@ -45,6 +45,7 @@ impl SettingsStore {
                     "settings save disabled",
                 ));
             }
+            named.check_writable()?;
             let original_settings = file_bytes(&self.path)?;
             let original_workspaces = file_bytes(&named.path)?;
             // Strict read even if the normal cache is loaded: never overwrite a corrupt file.
@@ -75,9 +76,13 @@ impl SettingsStore {
                 next.write_preference(spec, value.clone())?;
             }
             let keys = changes::changed_keys(&shared, &next);
-            next.values.entry("version").or_insert(1.into());
+            next.values
+                .entry("version")
+                .or_insert(SETTINGS_VERSION.into());
             let settings_bytes = serde_json::to_vec(&next.values)?;
-            let workspace_bytes = NamedWorkspaceStore::import_bytes(&next_entries)?;
+            let workspace_bytes =
+                NamedWorkspaceStore::import_bytes(&next_entries, original_workspaces.as_deref())?;
+            next.preserve_newer(&self.path)?;
             let result = (|| {
                 write_bytes_atomic(&self.path, &settings_bytes)?;
                 simulated_failure("settings")?;

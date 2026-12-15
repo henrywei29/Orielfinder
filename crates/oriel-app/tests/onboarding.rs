@@ -409,3 +409,62 @@ fn hook_driver_ipc_reaches_state_and_rejects_malformed_op() {
     run.event("onboarding:bad", "onboarding_hook_rejected");
     run.close();
 }
+
+fn legacy_page(present: bool) -> Run {
+    let f = Fixture::new();
+    let packages = f.root.join("Packages");
+    fs::create_dir_all(packages.join("OrielFolder.Desktop_decoy")).unwrap();
+    fs::write(packages.join("LocalDevelopment.OrielFolderDev_file"), []).unwrap();
+    if present {
+        fs::create_dir(packages.join("LocalDevelopment.OrielFolderDev_test")).unwrap();
+    }
+    let mut run = f.start_onboarding("onboarding:state");
+    opened(&mut run);
+    disable_motion(&mut run);
+    run.wait(|e| count(e, "onboarding_legacy_checked") == 1);
+    // First-run completion is persisted independently of any import.
+    run.wait(|_| completion_saved(&f));
+    run.hook("onboarding:click:dot.5");
+    let s = page(&mut run, 5);
+    let button = s["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == "legacyImport");
+    assert_eq!(button.is_some(), present);
+    if let Some(button) = button {
+        assert_eq!(button["name"], "Import settings from the previous version…");
+    }
+    run
+}
+
+#[test]
+fn legacy_import_is_scoped_to_matching_package_directories() {
+    for present in [false, true] {
+        legacy_page(present).close();
+    }
+}
+
+#[test]
+fn legacy_import_is_scoped_and_requests_import_picker() {
+    let mut run = legacy_page(true);
+    let settings = run.paths.settings();
+    let before = fs::read(&settings).unwrap();
+    let changes = count(&run.events(), "settings_changed");
+    run.hook("onboarding:click:legacyImport");
+    run.wait(|e| {
+        count(e, "settings_window_open") == 1
+            && e.iter()
+                .any(|v| v["event"] == "settings_page" && v["page"] == "general")
+            && count(e, "backup_import_picker_show") == 1
+    });
+    // The Settings thread processes this query after the picker lease is released.
+    let ui = run.state();
+    assert_eq!(ui["backup_busy"], "false");
+    assert!(object(&ui, "backup")["last"].is_null());
+    let events = run.events();
+    assert_eq!(count(&events, "config_import"), 0);
+    assert_eq!(count(&events, "settings_changed"), changes);
+    assert_eq!(fs::read(settings).unwrap(), before);
+    assert_eq!(count(&run.close(), "backup_import_picker_show"), 1);
+}

@@ -26,6 +26,8 @@ pub struct Identity {
     pub window_class: &'static str,
     /// Message-only process hub (M5.3): the single-instance receiver.
     pub hub_class: &'static str,
+    /// Parameterless registered message posted to the hub by Setup.
+    pub exit_for_update: &'static str,
     pub registered_messages: &'static [&'static str],
 }
 
@@ -52,6 +54,7 @@ pub const DEV: Identity = Identity {
     mutex_name: "Local\\OrielFolderDev.SingleInstance.v1",
     window_class: "OrielFolderDev.Main",
     hub_class: "OrielFolderDev.Hub.v1",
+    exit_for_update: "OrielFolderDev.ExitForUpdate.v1",
     registered_messages: &["OrielFolderDev.Listary.GetCurrentFolder.v1"],
 };
 
@@ -78,6 +81,7 @@ pub const RELEASE: Identity = Identity {
     mutex_name: "Local\\OrielFolder.SingleInstance.v1",
     window_class: "OrielFolder.Main",
     hub_class: "OrielFolder.Hub.v1",
+    exit_for_update: "OrielFolder.ExitForUpdate.v1",
     registered_messages: &["OrielFolder.Listary.GetCurrentFolder.v1"],
 };
 
@@ -256,6 +260,7 @@ mod tests {
         assert_ne!(DEV.mutex_name, RELEASE.mutex_name);
         assert_ne!(DEV.window_class, RELEASE.window_class);
         assert_ne!(DEV.hub_class, RELEASE.hub_class);
+        assert_ne!(DEV.exit_for_update, RELEASE.exit_for_update);
         assert_ne!(DEV.hub_class, DEV.window_class);
         assert_ne!(DEV.registered_messages, RELEASE.registered_messages);
         assert_ne!(DEV.pdfhost_exe_name, RELEASE.pdfhost_exe_name);
