@@ -131,7 +131,12 @@ Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
 
 [Files]
 Source: "{#Payload}\install-manifest.txt"; DestDir: "{app}"; Flags: ignoreversion
+#if Identity == "Dev"
+Source: "{#Payload}\{#MainExe}"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: MaybeTestFailAfterMainExe
+Source: "{#Payload}\*"; Excludes: "\install-manifest.txt,\{#MainExe}"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "{#Payload}\*"; Excludes: "\install-manifest.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#DisplayName}"; Filename: "{app}\{#MainExe}"; AppUserModelID: "{#Aumid}"
@@ -346,6 +351,11 @@ function LongPath(Path, Buffer: String; Size: Cardinal): Cardinal;
 
 var
   SilentBlocked, KeptData: Boolean;
+  UpdateMode, AppWasClosed, UpdateBackupReady, InstallCompleted: Boolean;
+  UpdateAppDir, UpdateBackupDir: String;
+#if Identity == "Dev"
+  TestFailLock: TFileStream;
+#endif
 
 function SwitchPresent(Name: String): Boolean;
 var
@@ -546,6 +556,7 @@ begin
         Exit;
       end;
     until False;
+    AppWasClosed := True;
   end;
   Result := True;
 end;
@@ -554,7 +565,8 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   SilentBlocked := False;
-  if not SafeInstallDir(ExpandConstant('{app}')) then
+  UpdateAppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if not SafeInstallDir(UpdateAppDir) then
     Result := CustomMessage('UnsafeDir')
   else if not CloseForChange(WizardSilent, 'CloseInstall') then
     Result := CustomMessage('ExitRetry');
@@ -599,6 +611,15 @@ var
   Installed, Incoming: Int64;
 begin
   Result := True;
+  UpdateMode := WizardSilent and SwitchPresent('UPDATE');
+  AppWasClosed := False;
+  UpdateBackupReady := False;
+  InstallCompleted := False;
+  UpdateAppDir := '';
+  UpdateBackupDir := '';
+#if Identity == "Dev"
+  TestFailLock := nil;
+#endif
   if not RegQueryStringValue(HKCU,
       'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#ProductId}}_is1',
       'DisplayVersion', Previous) then Exit;
@@ -681,31 +702,108 @@ begin
   end;
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+function CopyTreeNoReparse(SrcDir, DstDir: String): Boolean;
+var
+  Attr, DstAttr: Cardinal;
+  Find: TFindRec;
+  SrcPath, DstPath: String;
 begin
-  if CurStep = ssInstall then begin
-    if SilentBlocked then Abort;
-    RemoveStale;
+  Result := False;
+  Attr := GetFileAttributes(SrcDir);
+  if (Attr = $FFFFFFFF) or ((Attr and $10) = 0) or ((Attr and $400) <> 0) then begin
+    Log('Update copy: unsafe or missing source directory: ' + SrcDir);
+    Exit;
+  end;
+  if not DirExists(DstDir) then begin
+    if not CreateDir(DstDir) then begin
+      Log('Update copy: failed to create directory: ' + DstDir);
+      Exit;
+    end;
+  end;
+  DstAttr := GetFileAttributes(DstDir);
+  if (DstAttr = $FFFFFFFF) or ((DstAttr and $10) = 0) or ((DstAttr and $400) <> 0) then begin
+    Log('Update copy: unsafe destination directory: ' + DstDir);
+    Exit;
+  end;
+  Result := True;
+  if FindFirst(AddBackslash(SrcDir) + '*', Find) then begin
+    try
+      repeat
+        if (Find.Name = '.') or (Find.Name = '..') then Continue;
+        SrcPath := AddBackslash(SrcDir) + Find.Name;
+        DstPath := AddBackslash(DstDir) + Find.Name;
+        if (Find.Attributes and $400) <> 0 then begin
+          Log('Update copy: skipping reparse point: ' + SrcPath);
+          Continue;
+        end;
+        if (Find.Attributes and $10) <> 0 then begin
+          if not CopyTreeNoReparse(SrcPath, DstPath) then begin
+            Result := False;
+            Break;
+          end;
+        end else begin
+          DstAttr := GetFileAttributes(DstPath);
+          if (DstAttr <> $FFFFFFFF) and (((DstAttr and $400) <> 0) or ((DstAttr and $10) <> 0)) then begin
+            Log('Update copy: refusing to overwrite link or directory: ' + DstPath);
+            Result := False;
+            Break;
+          end;
+          if not FileCopy(SrcPath, DstPath, False) then begin
+            Log('Update copy: FileCopy failed: ' + SrcPath + ' -> ' + DstPath);
+            Result := False;
+            Break;
+          end;
+        end;
+      until not FindNext(Find);
+    finally
+      FindClose(Find);
+    end;
   end;
 end;
 
-function AbsoluteFolder(Path: String): Boolean;
+function PruneExtraFiles(AppDir, BackupDir: String): Boolean;
+var
+  Attr, BackupAttr: Cardinal;
+  Find: TFindRec;
+  AppPath, BackupPath: String;
 begin
-  Result := (Length(Path) > 3) and (Copy(Path, 2, 2) = ':\') and
-    (Pos(Uppercase(Copy(Path, 1, 1)), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') > 0) and
-    (Pos(':', Copy(Path, 3, Length(Path))) = 0) and
-    (Pos('\..\', AddBackslash(Path)) = 0) and
-    PathSame(RemoveBackslashUnlessRoot(ExpandFileName(Path)), Path);
-#if Identity == "Dev"
-  Result := Result and (CompareText(Copy(Path, 1, Length('D:\codex\m10-3\')), 'D:\codex\m10-3\') = 0);
-#endif
-end;
-
-function SafeRoot(Path, Expected: String): Boolean;
-begin
-  Result := AbsoluteFolder(Path) and (CompareText(ExtractFileName(Path), Expected) = 0)
-    and SafeInstallDir(ExtractFileDir(Path));
-  if not Result then Log('Skipping unsafe cleanup root: ' + Path);
+  Result := False;
+  Attr := GetFileAttributes(AppDir);
+  if (Attr = $FFFFFFFF) or ((Attr and $10) = 0) or ((Attr and $400) <> 0) then begin
+    Log('Update restore: unsafe directory: ' + AppDir);
+    Exit;
+  end;
+  Result := True;
+  if FindFirst(AddBackslash(AppDir) + '*', Find) then begin
+    try
+      repeat
+        if (Find.Name = '.') or (Find.Name = '..') then Continue;
+        AppPath := AddBackslash(AppDir) + Find.Name;
+        BackupPath := AddBackslash(BackupDir) + Find.Name;
+        if (Find.Attributes and $400) <> 0 then begin
+          Log('Update restore: skipping reparse point: ' + AppPath);
+          Continue;
+        end;
+        BackupAttr := GetFileAttributes(BackupPath);
+        if (Find.Attributes and $10) <> 0 then begin
+          if BackupAttr = $FFFFFFFF then begin
+            if not PruneExtraFiles(AppPath, BackupPath) then Result := False
+            else if not RemoveDir(AppPath) then
+              Log('Update restore: could not remove extra directory: ' + AppPath);
+          end else if ((BackupAttr and $10) <> 0) and ((BackupAttr and $400) = 0) then begin
+            if not PruneExtraFiles(AppPath, BackupPath) then Result := False;
+          end;
+        end else if BackupAttr = $FFFFFFFF then begin
+          if not DeleteFile(AppPath) then begin
+            Log('Update restore: failed to remove extra file: ' + AppPath);
+            Result := False;
+          end;
+        end;
+      until not FindNext(Find);
+    finally
+      FindClose(Find);
+    end;
+  end;
 end;
 
 procedure RemoveEntry(Path: String; AllowDirectory: Boolean);
@@ -741,6 +839,178 @@ begin
     Deleted := RemoveDir(Path);
   end else Deleted := DeleteFile(Path);
   if not Deleted then Log('Cleanup failed: ' + Path);
+end;
+
+function CreateUpdateBackup: Boolean;
+var
+  Attr: Cardinal;
+begin
+  Result := False;
+  if (UpdateAppDir = '') or not SafeInstallDir(UpdateAppDir) or
+     not SafeInstallDir(ExtractFileDir(UpdateAppDir)) then begin
+    Log('Update backup: unsafe install directory.');
+    Exit;
+  end;
+  UpdateBackupDir := UpdateAppDir + '.update-backup';
+  if GetFileAttributes(UpdateBackupDir) <> $FFFFFFFF then begin
+    RemoveEntry(UpdateBackupDir, True);
+    if GetFileAttributes(UpdateBackupDir) <> $FFFFFFFF then begin
+      Log('Update backup: could not remove previous backup: ' + UpdateBackupDir);
+      Exit;
+    end;
+  end;
+  Attr := GetFileAttributes(UpdateAppDir);
+  if Attr = $FFFFFFFF then begin
+    Log('Update backup: target directory does not exist yet; skipping backup.');
+    Result := True;
+    Exit;
+  end;
+  if ((Attr and $10) = 0) or ((Attr and $400) <> 0) then begin
+    Log('Update backup: target is not a regular directory.');
+    Exit;
+  end;
+  if not CopyTreeNoReparse(UpdateAppDir, UpdateBackupDir) then begin
+    if GetFileAttributes(UpdateBackupDir) <> $FFFFFFFF then
+      RemoveEntry(UpdateBackupDir, True);
+    Exit;
+  end;
+  UpdateBackupReady := True;
+  Log('Update backup created: ' + UpdateBackupDir);
+  Result := True;
+end;
+
+procedure RestoreUpdateBackup;
+var
+  Restored: Boolean;
+begin
+  if not UpdateBackupReady or (UpdateAppDir = '') or (UpdateBackupDir = '') then Exit;
+  Log('Update did not complete; restoring backup from ' + UpdateBackupDir);
+  Restored := False;
+  if SafeInstallDir(UpdateAppDir) and SafeInstallDir(UpdateBackupDir) then begin
+    if CopyTreeNoReparse(UpdateBackupDir, UpdateAppDir) then
+      if PruneExtraFiles(UpdateAppDir, UpdateBackupDir) then
+        Restored := True;
+  end;
+  if Restored then begin
+    RemoveEntry(UpdateBackupDir, True);
+    UpdateBackupReady := False;
+    Log('Update backup restored and removed.');
+  end else
+    Log('Update restore failed; keeping backup at: ' + UpdateBackupDir);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then begin
+    if SilentBlocked then Abort;
+    if UpdateMode then begin
+      if not CreateUpdateBackup then begin
+        Log('Aborting update because backup failed.');
+        Abort;
+      end;
+    end;
+    RemoveStale;
+  end else if CurStep = ssPostInstall then begin
+    InstallCompleted := True;
+    if UpdateMode and UpdateBackupReady then begin
+      RemoveEntry(UpdateBackupDir, True);
+      UpdateBackupReady := False;
+      Log('Update completed; removed backup directory.');
+    end;
+  end;
+end;
+
+procedure DeinitializeSetup;
+var
+  ExePath: String;
+  ResultCode: Integer;
+begin
+#if Identity == "Dev"
+  if TestFailLock <> nil then begin
+    try
+      TestFailLock.Free;
+    except
+      Log('M10TESTFAIL: release lock exception: ' + GetExceptionMessage);
+    end;
+    TestFailLock := nil;
+    Log('M10TESTFAIL: released lock');
+  end;
+#endif
+  if not UpdateMode then Exit;
+  if UpdateBackupReady and not InstallCompleted then begin
+    try
+      RestoreUpdateBackup;
+    except
+      Log('Update restore exception: ' + GetExceptionMessage);
+    end;
+  end;
+  if (AppWasClosed or InstallCompleted) and (UpdateAppDir <> '') then begin
+    try
+      ExePath := AddBackslash(UpdateAppDir) + '{#MainExe}';
+      if FileExists(ExePath) then begin
+        if not Exec(ExePath, '', UpdateAppDir, SW_SHOWNORMAL, ewNoWait, ResultCode) then
+          Log(Format('Update relaunch failed for %s (code=%d).', [ExePath, ResultCode]))
+        else
+          Log('Update relaunched: ' + ExePath);
+      end else
+        Log('Update relaunch skipped; executable missing: ' + ExePath);
+    except
+      Log('Update relaunch exception: ' + GetExceptionMessage);
+    end;
+  end;
+end;
+
+#if Identity == "Dev"
+procedure MaybeTestFailAfterMainExe;
+var
+  TargetPath: String;
+begin
+  if not (UpdateMode and SwitchPresent('M10TESTFAIL')) then Exit;
+  if TestFailLock <> nil then begin
+    try
+      TestFailLock.Free;
+    except
+      Log('M10TESTFAIL: previous lock free exception: ' + GetExceptionMessage);
+    end;
+    TestFailLock := nil;
+  end;
+  TargetPath := ExpandConstant('{app}\{#PdfExe}');
+  if not FileExists(TargetPath) then
+    TargetPath := ExpandConstant('{app}\{#ThumbsExe}');
+  if not FileExists(TargetPath) then begin
+    Log('M10TESTFAIL: main exe replaced; no target helper exe found to lock');
+    Exit;
+  end;
+  Log('M10TESTFAIL: main exe replaced; locking ' + TargetPath + ' so the next file copy fails');
+  try
+    TestFailLock := TFileStream.Create(TargetPath, fmOpenRead or fmShareExclusive);
+  except
+    Log('M10TESTFAIL: failed to lock ' + TargetPath + ': ' + GetExceptionMessage);
+    TestFailLock := nil;
+  end;
+end;
+#endif
+
+function AbsoluteFolder(Path: String): Boolean;
+begin
+  Result := (Length(Path) > 3) and (Copy(Path, 2, 2) = ':\') and
+    (Pos(Uppercase(Copy(Path, 1, 1)), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') > 0) and
+    (Pos(':', Copy(Path, 3, Length(Path))) = 0) and
+    (Pos('\..\', AddBackslash(Path)) = 0) and
+    PathSame(RemoveBackslashUnlessRoot(ExpandFileName(Path)), Path);
+#if Identity == "Dev"
+  Result := Result and (
+    (CompareText(Copy(Path, 1, Length('D:\codex\m10-3\')), 'D:\codex\m10-3\') = 0) or
+    (CompareText(Copy(Path, 1, Length('D:\codex\m10-4\')), 'D:\codex\m10-4\') = 0)
+  );
+#endif
+end;
+
+function SafeRoot(Path, Expected: String): Boolean;
+begin
+  Result := AbsoluteFolder(Path) and (CompareText(ExtractFileName(Path), Expected) = 0)
+    and SafeInstallDir(ExtractFileDir(Path));
+  if not Result then Log('Skipping unsafe cleanup root: ' + Path);
 end;
 
 function UserData: String;
@@ -797,6 +1067,7 @@ begin
       RemoveEntry(Root + '\name-index.bin.tmp', False);
       RemoveEntry(Root + '\preview-cache-v2', True);
       RemoveEntry(Root + '\favorites-snapshot.json', False);
+      RemoveEntry(Root + '\updates', True);
     end else Log('Skipping caches under linked data directory.');
   end;
 #if Identity == "Release"

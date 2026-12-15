@@ -30,6 +30,9 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:ws2_32.dll");
     // russh's Windows dependency chain (pageant/windows 0.62); first used by SFTP workers.
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:combase.dll");
+    // M10.4: updater networking and Authenticode signature checks load on demand only.
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:winhttp.dll");
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:wintrust.dll");
     println!("cargo:rustc-link-lib=delayimp");
     println!(
         "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",

@@ -278,6 +278,34 @@ pub(super) fn is_show_event(event: u32) -> bool {
     matches!(event, NIN_SELECT | NIN_KEYSELECT)
 }
 
+/// Show a tray balloon notification using the existing tray icon.
+/// Must be called on the hub thread; returns `false` if the tray icon is unavailable.
+pub(super) fn show_balloon(title: &str, body: &str) -> bool {
+    if !available() {
+        return false;
+    }
+    let raw = TRAY_HWND.load(Ordering::Acquire);
+    if raw == 0 {
+        return false;
+    }
+    let mut data = icon_data(HWND(raw as _));
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_INFO;
+    for (to, from) in data
+        .szInfoTitle
+        .iter_mut()
+        .take(63)
+        .zip(title.encode_utf16())
+    {
+        *to = from;
+    }
+    for (to, from) in data.szInfo.iter_mut().take(255).zip(body.encode_utf16()) {
+        *to = from;
+    }
+    // SAFETY: hub-owned live tray HWND and NUL-terminated UTF-16 stack buffers.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() }
+}
+
 unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg != 0 && msg == TASKBAR_CREATED.get() {
         if TRAY_HWND.load(Ordering::Acquire) == hwnd.0 as isize && ENABLED.load(Ordering::Acquire) {
@@ -315,6 +343,9 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             match u32::from(lp.0 as u16) {
                 event if is_show_event(event) => {
                     hub::show_hidden(true);
+                }
+                NIN_BALLOONUSERCLICK => {
+                    hub::open_about_from_tray();
                 }
                 WM_CONTEXTMENU => popup(hwnd, point(wp.0 as isize)),
                 _ => {}
@@ -409,6 +440,14 @@ pub(super) fn test_step(step: &str, diag: &SharedDiagnostics) {
                 WM_TRAY_ICON,
                 0,
                 (NIN_SELECT | (ICON_ID << 16)) as isize,
+            );
+        }
+        "balloon-click" if raw != 0 => {
+            let _ = platform::post_params(
+                hwnd,
+                WM_TRAY_ICON,
+                0,
+                (NIN_BALLOONUSERCLICK | (ICON_ID << 16)) as isize,
             );
         }
         "show" if raw != 0 => {

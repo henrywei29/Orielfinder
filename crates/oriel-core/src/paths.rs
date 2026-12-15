@@ -63,6 +63,10 @@ impl AppPaths {
         self.data.join("ActionLogV2").join("action_log.json")
     }
 
+    pub fn updates(&self) -> PathBuf {
+        self.data.join("updates")
+    }
+
     pub fn ensure_logs(&self) -> io::Result<PathBuf> {
         let path = self.logs();
         fs::create_dir_all(&path)?;

@@ -81,6 +81,7 @@ struct Hub {
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     action_logs: Mutex<Vec<Arc<oriel_ops::action_log::ActionLog>>>,
     tray_init: Mutex<Option<isize>>,
+    updater_init: std::sync::atomic::AtomicBool,
     #[cfg(not(feature = "release"))]
     autostart_actions: Mutex<VecDeque<oriel_core::autostart::Action>>,
     diag: Mutex<Diagnostics>,
@@ -137,6 +138,7 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             thread: Mutex::new(None),
             action_logs: Mutex::new(Vec::new()),
             tray_init: Mutex::new(None),
+            updater_init: false.into(),
             #[cfg(not(feature = "release"))]
             autostart_actions: Mutex::new(VecDeque::new()),
             diag: Mutex::new(diag),
@@ -351,6 +353,12 @@ fn hub_thread(owner: bool) {
     let update = unsafe { RegisterWindowMessageW(&HSTRING::from(CURRENT.exit_for_update)) };
     hub_event("hub_ready", &[]);
     initialize_pending_tray();
+    if HUB
+        .get()
+        .is_some_and(|h| h.updater_init.swap(false, Ordering::AcqRel))
+    {
+        updater::on_hub_message(hwnd, 1);
+    }
     let mut msg = MSG::default();
     // SAFETY: stack MSG, blocking loop of the hub thread; it lives until exit.
     unsafe {
@@ -382,6 +390,10 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         tray::WM_TRAY_INIT => {
             initialize_pending_tray();
+            LRESULT(0)
+        }
+        updater::WM_UPDATE_HUB => {
+            updater::on_hub_message(hwnd, wp.0);
             LRESULT(0)
         }
         #[cfg(not(feature = "release"))]
@@ -425,6 +437,10 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 hub_event("activation_valve", &[]);
             }
             mark_ready();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == updater::TIMER_HUB_UPDATE => {
+            updater::on_hub_timer(hwnd);
             LRESULT(0)
         }
         // SAFETY: unchanged arguments of our own window procedure.
@@ -954,6 +970,35 @@ pub(super) fn request_tray(startup: Option<HWND>) -> bool {
         0 => true,
         raw => platform::post(HWND(raw as *mut _), tray::WM_TRAY_INIT).is_ok(),
     }
+}
+
+/// Schedule post-first-frame pending-update check and hourly auto-check timer on the hub.
+pub(super) fn start_updater() {
+    let Some(h) = HUB.get() else { return };
+    match h.hwnd.load(Ordering::Acquire) {
+        HUB_UNAVAILABLE => {}
+        0 => h.updater_init.store(true, Ordering::Release),
+        raw => {
+            let _ = platform::post_with(HWND(raw as *mut _), updater::WM_UPDATE_HUB, 1);
+        }
+    }
+}
+
+pub(super) fn post_update_balloon() {
+    let Some(h) = HUB.get() else { return };
+    let raw = h.hwnd.load(Ordering::Acquire);
+    if raw > 0 {
+        let _ = platform::post_with(HWND(raw as *mut _), updater::WM_UPDATE_HUB, 2);
+    }
+}
+
+pub(super) fn open_about_from_tray() {
+    show_hidden(true);
+    let opener = HUB
+        .get()
+        .and_then(|h| lock(&h.reg).targets().into_iter().next())
+        .map_or(HWND::default(), |e| HWND(e.hwnd as *mut _));
+    open_settings(opener, Some(crate::controls::Page::About));
 }
 
 fn tray_hub_unavailable() {

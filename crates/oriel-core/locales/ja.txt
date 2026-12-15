@@ -1152,3 +1152,42 @@ Uia_GitConflicted	競合
 Uia_PreviousItem	前の項目
 Uia_NextItem	次の項目
 Uia_EmptyCell	空
+Settings_UpdateTitle	アップデート
+Settings_UpdateAutoCheck	自動的にアップデートを確認する
+Settings_UpdateAutoCheckNote	1時間ごとに update.json のみを読み込みます。端末やユーザーの識別情報は送信されません。
+Settings_UpdateCheck	アップデートを確認
+Settings_UpdateDownloadInstall	ダウンロードしてインストール
+Settings_UpdateDownload	ダウンロード
+Settings_UpdateCancel	キャンセル
+Settings_UpdateRetry	再試行
+Settings_UpdateOpenFolder	フォルダーを開く
+Settings_UpdateConfirmInstall	インストールして再起動
+Settings_UpdateStatusUnchecked	未確認です。
+Settings_UpdateStatusChecking	アップデートを確認中…
+Settings_UpdateStatusUpToDate	最新バージョン（{0}）です。
+Settings_UpdateStatusAvailable	新しいバージョン {0} が利用可能です。
+Settings_UpdateStatusReleasePageOnly	新しいバージョン {0} が利用可能です。リリースページからダウンロードしてください。
+Settings_UpdateStatusDownloading	バージョン {0} をダウンロード中… {1}%
+Settings_UpdateStatusVerifying	バージョン {0} を検証中…
+Settings_UpdateStatusDownloaded	バージョン {0} をダウンロードしました。
+Settings_UpdateStatusLaunching	バージョン {0} のインストーラーを起動中…
+Settings_UpdateStatusCheckFailed	確認に失敗しました：{0}
+Settings_UpdateStatusDownloadFailed	ダウンロードに失敗しました：{0}
+Settings_UpdateStatusVerifyFailed	検証に失敗しました：{0}
+Settings_UpdateStatusPendingIncomplete	前回の {0} へのアップデートが完了していません。ログ：{1}
+Settings_UpdateStatusDevUnconfigured	Dev ビルドでは更新元が設定されていません。
+Settings_UpdateConfirmPrompt	{0} を終了してバージョン {1} をインストールし、完了後に自動で再起動します。
+Settings_UpdateErrNetwork	ネットワーク要求に失敗しました。
+Settings_UpdateErrManifest	更新マニフェストが無効です。
+Settings_UpdateErrPolicy	更新 URL は許可されていません。
+Settings_UpdateErrHttp	サーバーが HTTP {0} を返しました。
+Settings_UpdateErrSize	ダウンロードしたファイルサイズが一致しません。
+Settings_UpdateErrHash	SHA-256 チェックサムが一致しません。
+Settings_UpdateErrUnsigned	インストーラーに署名がありません。
+Settings_UpdateErrSigInvalid	インストーラーの署名が無効です。
+Settings_UpdateErrUntrustedSigner	インストーラーの署名者が一致しません。
+Settings_UpdateErrIo	インストーラーの保存または起動に失敗しました。
+Settings_UpdateNotifyTitle	{0} のアップデートがあります
+Settings_UpdateNotifyBody	バージョン {0} が利用可能です。クリックしてバージョン情報を開きます。
+Settings_UpdateCompletedTitle	{0} をアップデートしました
+Settings_UpdateCompletedBody	バージョン {0} にアップデートしました。

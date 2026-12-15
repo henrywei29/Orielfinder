@@ -954,6 +954,7 @@ fn run_window(
             if let Err(e) = crash::start_worker() {
                 error(&diag, &format!("crash dump worker: {e}"));
             }
+            hub::start_updater();
         }
         #[cfg(not(feature = "release"))]
         if let Some(kind) = &cli.crash_test {

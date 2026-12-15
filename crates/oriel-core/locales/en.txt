@@ -1153,3 +1153,42 @@ Settings_AnimationsDesc	Miller column slide-in and scrolling, toasts, Shelf, Hom
 Uia_PreviousItem	Previous item
 Uia_NextItem	Next item
 Uia_EmptyCell	Empty
+Settings_UpdateTitle	Updates
+Settings_UpdateAutoCheck	Check for updates automatically
+Settings_UpdateAutoCheckNote	Checks once per hour by reading update.json only. No device or user identifiers are sent.
+Settings_UpdateCheck	Check for updates
+Settings_UpdateDownloadInstall	Download and install
+Settings_UpdateDownload	Download
+Settings_UpdateCancel	Cancel
+Settings_UpdateRetry	Retry
+Settings_UpdateOpenFolder	Open containing folder
+Settings_UpdateConfirmInstall	Install and restart
+Settings_UpdateStatusUnchecked	Not checked yet.
+Settings_UpdateStatusChecking	Checking for updates…
+Settings_UpdateStatusUpToDate	You are on the latest version ({0}).
+Settings_UpdateStatusAvailable	Version {0} is available.
+Settings_UpdateStatusReleasePageOnly	Version {0} is available. Please download it from the releases page.
+Settings_UpdateStatusDownloading	Downloading version {0}… {1}%
+Settings_UpdateStatusVerifying	Verifying version {0}…
+Settings_UpdateStatusDownloaded	Version {0} has been downloaded.
+Settings_UpdateStatusLaunching	Starting installer for version {0}…
+Settings_UpdateStatusCheckFailed	Update check failed: {0}
+Settings_UpdateStatusDownloadFailed	Download failed: {0}
+Settings_UpdateStatusVerifyFailed	Verification failed: {0}
+Settings_UpdateStatusPendingIncomplete	The previous update to {0} did not complete. Log: {1}
+Settings_UpdateStatusDevUnconfigured	Update source is not configured in Dev build.
+Settings_UpdateConfirmPrompt	This will close {0} and install version {1}, then reopen automatically.
+Settings_UpdateErrNetwork	Network request failed.
+Settings_UpdateErrManifest	Update manifest is invalid.
+Settings_UpdateErrPolicy	Update URL is not allowed.
+Settings_UpdateErrHttp	Server returned HTTP {0}.
+Settings_UpdateErrSize	Downloaded file size does not match.
+Settings_UpdateErrHash	SHA-256 checksum does not match.
+Settings_UpdateErrUnsigned	Installer is not signed.
+Settings_UpdateErrSigInvalid	Installer signature is invalid.
+Settings_UpdateErrUntrustedSigner	Installer signer is not trusted.
+Settings_UpdateErrIo	Could not save or launch the installer.
+Settings_UpdateNotifyTitle	{0} update available
+Settings_UpdateNotifyBody	Version {0} is available. Click to open About.
+Settings_UpdateCompletedTitle	{0} updated
+Settings_UpdateCompletedBody	Updated to version {0}.

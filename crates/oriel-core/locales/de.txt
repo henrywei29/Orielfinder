@@ -1152,3 +1152,42 @@ Uia_GitConflicted	Konflikt
 Uia_PreviousItem	Vorheriges Element
 Uia_NextItem	Nächstes Element
 Uia_EmptyCell	Leer
+Settings_UpdateTitle	Updates
+Settings_UpdateAutoCheck	Automatisch nach Updates suchen
+Settings_UpdateAutoCheckNote	Prüft stündlich nur die Datei update.json. Es werden keine Geräte- oder Benutzerkennungen gesendet.
+Settings_UpdateCheck	Nach Updates suchen
+Settings_UpdateDownloadInstall	Herunterladen und installieren
+Settings_UpdateDownload	Herunterladen
+Settings_UpdateCancel	Abbrechen
+Settings_UpdateRetry	Erneut versuchen
+Settings_UpdateOpenFolder	Ordner öffnen
+Settings_UpdateConfirmInstall	Installieren und neu starten
+Settings_UpdateStatusUnchecked	Noch nicht geprüft.
+Settings_UpdateStatusChecking	Suche nach Updates…
+Settings_UpdateStatusUpToDate	Sie verwenden die neueste Version ({0}).
+Settings_UpdateStatusAvailable	Version {0} ist verfügbar.
+Settings_UpdateStatusReleasePageOnly	Version {0} ist verfügbar. Bitte laden Sie sie von der Release-Seite herunter.
+Settings_UpdateStatusDownloading	Version {0} wird heruntergeladen… {1}%
+Settings_UpdateStatusVerifying	Version {0} wird überprüft…
+Settings_UpdateStatusDownloaded	Version {0} wurde heruntergeladen.
+Settings_UpdateStatusLaunching	Installationsprogramm für Version {0} wird gestartet…
+Settings_UpdateStatusCheckFailed	Update-Prüfung fehlgeschlagen: {0}
+Settings_UpdateStatusDownloadFailed	Download fehlgeschlagen: {0}
+Settings_UpdateStatusVerifyFailed	Überprüfung fehlgeschlagen: {0}
+Settings_UpdateStatusPendingIncomplete	Das vorherige Update auf {0} wurde nicht abgeschlossen. Protokoll: {1}
+Settings_UpdateStatusDevUnconfigured	In der Dev-Version ist keine Update-Quelle konfiguriert.
+Settings_UpdateConfirmPrompt	{0} wird geschlossen, Version {1} wird installiert und danach automatisch wieder geöffnet.
+Settings_UpdateErrNetwork	Netzwerkanfrage fehlgeschlagen.
+Settings_UpdateErrManifest	Update-Manifest ist ungültig.
+Settings_UpdateErrPolicy	Update-URL ist nicht zulässig.
+Settings_UpdateErrHttp	Der Server hat HTTP {0} zurückgegeben.
+Settings_UpdateErrSize	Dateigröße stimmt nicht überein.
+Settings_UpdateErrHash	SHA-256-Prüfsumme stimmt nicht überein.
+Settings_UpdateErrUnsigned	Installationsdatei ist nicht signiert.
+Settings_UpdateErrSigInvalid	Signatur der Installationsdatei ist ungültig.
+Settings_UpdateErrUntrustedSigner	Signierer der Installationsdatei ist nicht vertrauenswürdig.
+Settings_UpdateErrIo	Installationsdatei konnte nicht gespeichert oder gestartet werden.
+Settings_UpdateNotifyTitle	Update für {0} verfügbar
+Settings_UpdateNotifyBody	Version {0} ist verfügbar. Klicken Sie, um „Über“ zu öffnen.
+Settings_UpdateCompletedTitle	{0} aktualisiert
+Settings_UpdateCompletedBody	Auf Version {0} aktualisiert.

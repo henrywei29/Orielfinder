@@ -15,7 +15,8 @@ $identityMap = @{
         archive_staging_prefix = 'OrielFolderDevArchive_';
         archive_open_dir = 'OrielFolderDev_Archive';
         archive_preview_dir = 'OrielFolderDevArchive_preview';
-        data_dir_name = 'OrielFolderDev'
+        data_dir_name = 'OrielFolderDev';
+        product_id = '0CB0E605-C65B-4C45-B4CC-30759391575C'
     }
     Release = @{
         display_name = 'OrielFolder';
@@ -27,6 +28,7 @@ $identityMap = @{
         archive_staging_prefix = 'OrielFolderArchive_';
         archive_open_dir = 'OrielFolder_Archive';
         archive_preview_dir = 'OrielFolderArchive_preview';
-        data_dir_name = 'OrielFolder'
+        data_dir_name = 'OrielFolder';
+        product_id = 'C0DC1E62-1BE8-43CD-AE5D-4ACAC85F009F'
     }
 }

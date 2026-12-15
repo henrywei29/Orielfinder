@@ -28,6 +28,7 @@ pub struct Identity {
     pub hub_class: &'static str,
     /// Parameterless registered message posted to the hub by Setup.
     pub exit_for_update: &'static str,
+    pub product_id: &'static str,
     pub registered_messages: &'static [&'static str],
 }
 
@@ -55,6 +56,7 @@ pub const DEV: Identity = Identity {
     window_class: "OrielFolderDev.Main",
     hub_class: "OrielFolderDev.Hub.v1",
     exit_for_update: "OrielFolderDev.ExitForUpdate.v1",
+    product_id: "0CB0E605-C65B-4C45-B4CC-30759391575C",
     registered_messages: &["OrielFolderDev.Listary.GetCurrentFolder.v1"],
 };
 
@@ -82,6 +84,7 @@ pub const RELEASE: Identity = Identity {
     window_class: "OrielFolder.Main",
     hub_class: "OrielFolder.Hub.v1",
     exit_for_update: "OrielFolder.ExitForUpdate.v1",
+    product_id: "C0DC1E62-1BE8-43CD-AE5D-4ACAC85F009F",
     registered_messages: &["OrielFolder.Listary.GetCurrentFolder.v1"],
 };
 
@@ -261,6 +264,7 @@ mod tests {
         assert_ne!(DEV.window_class, RELEASE.window_class);
         assert_ne!(DEV.hub_class, RELEASE.hub_class);
         assert_ne!(DEV.exit_for_update, RELEASE.exit_for_update);
+        assert_ne!(DEV.product_id, RELEASE.product_id);
         assert_ne!(DEV.hub_class, DEV.window_class);
         assert_ne!(DEV.registered_messages, RELEASE.registered_messages);
         assert_ne!(DEV.pdfhost_exe_name, RELEASE.pdfhost_exe_name);

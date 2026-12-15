@@ -21,9 +21,11 @@ $compiler = (Get-Item -LiteralPath $IsccPath).FullName
 $outDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 function Resolve-TestDirectory([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    if (-not $full.StartsWith('D:\codex\m10-3\', [StringComparison]::OrdinalIgnoreCase) -or
+    $allowed = $full.StartsWith('D:\codex\m10-3\', [StringComparison]::OrdinalIgnoreCase) -or
+        $full.StartsWith('D:\codex\m10-4\', [StringComparison]::OrdinalIgnoreCase)
+    if (-not $allowed -or
         $full -match "['{}\r\n]" -or $full -match '[. ](\\|$)') {
-        throw 'Dev test paths must be under D:\codex\m10-3\.'
+        throw 'Dev test paths must be under D:\codex\m10-3\ or D:\codex\m10-4\.'
     }
     for ($dir = $full; $dir; $dir = Split-Path $dir -Parent) {
         if ((Test-Path -LiteralPath $dir) -and

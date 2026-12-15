@@ -1153,3 +1153,42 @@ Settings_AnimationsDesc	Miller 新列滑入与滚动、提示、收集架、主�
 Uia_PreviousItem	上一个项目
 Uia_NextItem	下一个项目
 Uia_EmptyCell	空
+Settings_UpdateTitle	更新
+Settings_UpdateAutoCheck	自动检查更新
+Settings_UpdateAutoCheckNote	每小时检查一次，仅读取 update.json，不发送任何设备或用户标识。
+Settings_UpdateCheck	检查更新
+Settings_UpdateDownloadInstall	下载并安装
+Settings_UpdateDownload	下载
+Settings_UpdateCancel	取消
+Settings_UpdateRetry	重试
+Settings_UpdateOpenFolder	打开所在文件夹
+Settings_UpdateConfirmInstall	安装并重启
+Settings_UpdateStatusUnchecked	未检查。
+Settings_UpdateStatusChecking	正在检查更新…
+Settings_UpdateStatusUpToDate	已是最新版本（{0}）。
+Settings_UpdateStatusAvailable	发现新版本 {0}。
+Settings_UpdateStatusReleasePageOnly	发现新版本 {0}，请到发布页下载。
+Settings_UpdateStatusDownloading	正在下载 {0}… {1}%
+Settings_UpdateStatusVerifying	正在校验 {0}…
+Settings_UpdateStatusDownloaded	版本 {0} 已下载。
+Settings_UpdateStatusLaunching	正在启动 {0} 安装程序…
+Settings_UpdateStatusCheckFailed	检查失败：{0}
+Settings_UpdateStatusDownloadFailed	下载失败：{0}
+Settings_UpdateStatusVerifyFailed	校验失败：{0}
+Settings_UpdateStatusPendingIncomplete	上次更新到 {0} 没有完成。日志：{1}
+Settings_UpdateStatusDevUnconfigured	Dev 版未配置更新源。
+Settings_UpdateConfirmPrompt	将关闭 {0} 并安装 {1}，完成后自动重新打开。
+Settings_UpdateErrNetwork	网络请求失败。
+Settings_UpdateErrManifest	更新清单损坏或格式无效。
+Settings_UpdateErrPolicy	更新地址不在允许范围内。
+Settings_UpdateErrHttp	服务器返回 HTTP {0}。
+Settings_UpdateErrSize	下载文件大小不匹配。
+Settings_UpdateErrHash	SHA-256 校验和不匹配。
+Settings_UpdateErrUnsigned	安装包没有签名。
+Settings_UpdateErrSigInvalid	安装包签名无效（文件可能已被修改）。
+Settings_UpdateErrUntrustedSigner	安装包签名者不一致。
+Settings_UpdateErrIo	无法保存或启动安装包。
+Settings_UpdateNotifyTitle	{0} 有新版本
+Settings_UpdateNotifyBody	发现新版本 {0}，点击打开关于页。
+Settings_UpdateCompletedTitle	{0} 已更新
+Settings_UpdateCompletedBody	已更新到 {0}。

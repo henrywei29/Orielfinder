@@ -82,6 +82,7 @@ pub(super) enum Message {
         no: registry::WindowNo,
         update: about_page::Update,
     },
+    UpdaterChanged,
     OpenSource {
         no: registry::WindowNo,
         update: opensource_page::Update,
@@ -818,6 +819,7 @@ impl State {
                     page.controls = advanced_page::build(&self.advanced);
                 }
                 if i == Page::About as usize {
+                    self.about.update = updater::snapshot();
                     page.controls = about_page::build(&self.about);
                 }
                 self.binding.load(&mut page.controls, &self.settings);
@@ -908,6 +910,8 @@ impl State {
             appearance_page::cards(&self.page().controls)
         } else if self.navigation.page == Page::Advanced {
             advanced_page::cards(&self.page().controls)
+        } else if self.navigation.page == Page::About {
+            about_page::cards(&self.page().controls)
         } else {
             pages::cards(self.navigation.page, &self.page().controls)
         };
@@ -1291,6 +1295,13 @@ impl State {
                                 fg,
                                 1.,
                             );
+                            if *id == Page::About && updater::has_available_update() {
+                                frame.disc(
+                                    [nav_width - 20., y + (32. + level) * 0.5],
+                                    3.5,
+                                    p.accent.rgb,
+                                );
+                            }
                             if keyboard && focus == Focus::Nav && *id == selected {
                                 let focus = if p.is_high_contrast {
                                     fg
@@ -2129,6 +2140,9 @@ fn drain(hwnd: HWND) {
                         s.about_result(update);
                     }
                 });
+            }
+            Message::UpdaterChanged => {
+                with(|s| s.about_updater_changed());
             }
             Message::OpenSource { no, update } => {
                 with(|s| {

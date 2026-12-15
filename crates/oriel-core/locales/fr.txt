@@ -1152,3 +1152,42 @@ Uia_GitConflicted	En conflit
 Uia_PreviousItem	Élément précédent
 Uia_NextItem	Élément suivant
 Uia_EmptyCell	Vide
+Settings_UpdateTitle	Mises à jour
+Settings_UpdateAutoCheck	Vérifier automatiquement les mises à jour
+Settings_UpdateAutoCheckNote	Vérifie toutes les heures en lisant uniquement update.json. Aucun identifiant d’appareil ou d’utilisateur n’est envoyé.
+Settings_UpdateCheck	Vérifier les mises à jour
+Settings_UpdateDownloadInstall	Télécharger et installer
+Settings_UpdateDownload	Télécharger
+Settings_UpdateCancel	Annuler
+Settings_UpdateRetry	Réessayer
+Settings_UpdateOpenFolder	Ouvrir le dossier contenant
+Settings_UpdateConfirmInstall	Installer et redémarrer
+Settings_UpdateStatusUnchecked	Pas encore vérifié.
+Settings_UpdateStatusChecking	Vérification des mises à jour…
+Settings_UpdateStatusUpToDate	Vous disposez de la dernière version ({0}).
+Settings_UpdateStatusAvailable	La version {0} est disponible.
+Settings_UpdateStatusReleasePageOnly	La version {0} est disponible. Veuillez la télécharger depuis la page des versions.
+Settings_UpdateStatusDownloading	Téléchargement de la version {0}… {1}%
+Settings_UpdateStatusVerifying	Vérification de la version {0}…
+Settings_UpdateStatusDownloaded	La version {0} a été téléchargée.
+Settings_UpdateStatusLaunching	Lancement du programme d’installation pour la version {0}…
+Settings_UpdateStatusCheckFailed	Échec de la vérification : {0}
+Settings_UpdateStatusDownloadFailed	Échec du téléchargement : {0}
+Settings_UpdateStatusVerifyFailed	Échec de la vérification : {0}
+Settings_UpdateStatusPendingIncomplete	La mise à jour précédente vers {0} ne s’est pas terminée. Journal : {1}
+Settings_UpdateStatusDevUnconfigured	Aucune source de mise à jour n’est configurée dans la version Dev.
+Settings_UpdateConfirmPrompt	{0} va être fermé pour installer la version {1}, puis rouvert automatiquement.
+Settings_UpdateErrNetwork	La requête réseau a échoué.
+Settings_UpdateErrManifest	Le manifeste de mise à jour est invalide.
+Settings_UpdateErrPolicy	L’URL de mise à jour n’est pas autorisée.
+Settings_UpdateErrHttp	Le serveur a renvoyé HTTP {0}.
+Settings_UpdateErrSize	La taille du fichier téléchargé ne correspond pas.
+Settings_UpdateErrHash	La somme de contrôle SHA-256 ne correspond pas.
+Settings_UpdateErrUnsigned	Le programme d’installation n’est pas signé.
+Settings_UpdateErrSigInvalid	La signature du programme d’installation est invalide.
+Settings_UpdateErrUntrustedSigner	Le signataire du programme d’installation n’est pas approuvé.
+Settings_UpdateErrIo	Impossible d’enregistrer ou de lancer le programme d’installation.
+Settings_UpdateNotifyTitle	Mise à jour disponible pour {0}
+Settings_UpdateNotifyBody	La version {0} est disponible. Cliquez pour ouvrir À propos.
+Settings_UpdateCompletedTitle	{0} mis à jour
+Settings_UpdateCompletedBody	Mis à jour vers la version {0}.

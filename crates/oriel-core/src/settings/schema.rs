@@ -683,4 +683,16 @@ pub static SETTINGS: &[SettingSpec] = &[
         NextUse,
         true
     ),
+    b!("UpdateAutoCheck", true, Instant, true),
+    // Unix epoch milliseconds of the last update check (0 = never checked).
+    i!(
+        "UpdateLastCheck",
+        0,
+        0,
+        9_000_000_000_000_000,
+        [],
+        Instant,
+        false
+    ),
+    t!("UpdateNotifiedVersion", "", [], Instant, false),
 ];

@@ -1152,3 +1152,42 @@ Uia_GitConflicted	Em conflito
 Uia_PreviousItem	Item anterior
 Uia_NextItem	Próximo item
 Uia_EmptyCell	Vazio
+Settings_UpdateTitle	Atualizações
+Settings_UpdateAutoCheck	Verificar atualizações automaticamente
+Settings_UpdateAutoCheckNote	Verifica a cada hora lendo apenas update.json. Nenhum identificador de dispositivo ou usuário é enviado.
+Settings_UpdateCheck	Verificar atualizações
+Settings_UpdateDownloadInstall	Baixar e instalar
+Settings_UpdateDownload	Baixar
+Settings_UpdateCancel	Cancelar
+Settings_UpdateRetry	Tentar novamente
+Settings_UpdateOpenFolder	Abrir pasta de destino
+Settings_UpdateConfirmInstall	Instalar e reiniciar
+Settings_UpdateStatusUnchecked	Ainda não verificado.
+Settings_UpdateStatusChecking	Verificando atualizações…
+Settings_UpdateStatusUpToDate	Você está na versão mais recente ({0}).
+Settings_UpdateStatusAvailable	A versão {0} está disponível.
+Settings_UpdateStatusReleasePageOnly	A versão {0} está disponível. Baixe-a na página de lançamentos.
+Settings_UpdateStatusDownloading	Baixando versão {0}… {1}%
+Settings_UpdateStatusVerifying	Verificando versão {0}…
+Settings_UpdateStatusDownloaded	A versão {0} foi baixada.
+Settings_UpdateStatusLaunching	Iniciando instalador da versão {0}…
+Settings_UpdateStatusCheckFailed	Falha ao verificar atualizações: {0}
+Settings_UpdateStatusDownloadFailed	Falha no download: {0}
+Settings_UpdateStatusVerifyFailed	Falha na verificação: {0}
+Settings_UpdateStatusPendingIncomplete	A atualização anterior para {0} não foi concluída. Log: {1}
+Settings_UpdateStatusDevUnconfigured	A fonte de atualização não está configurada na compilação Dev.
+Settings_UpdateConfirmPrompt	O {0} será fechado para instalar a versão {1} e reaberto automaticamente ao concluir.
+Settings_UpdateErrNetwork	Falha na solicitação de rede.
+Settings_UpdateErrManifest	O manifesto de atualização é inválido.
+Settings_UpdateErrPolicy	A URL de atualização não é permitida.
+Settings_UpdateErrHttp	O servidor retornou HTTP {0}.
+Settings_UpdateErrSize	O tamanho do arquivo baixado não corresponde.
+Settings_UpdateErrHash	A soma de verificação SHA-256 não corresponde.
+Settings_UpdateErrUnsigned	O instalador não está assinado.
+Settings_UpdateErrSigInvalid	A assinatura do instalador é inválida.
+Settings_UpdateErrUntrustedSigner	O assinante do instalador não é confiável.
+Settings_UpdateErrIo	Não foi possível salvar ou iniciar o instalador.
+Settings_UpdateNotifyTitle	Atualização disponível para {0}
+Settings_UpdateNotifyBody	A versão {0} está disponível. Clique para abrir Sobre.
+Settings_UpdateCompletedTitle	{0} atualizado
+Settings_UpdateCompletedBody	Atualizado para a versão {0}.

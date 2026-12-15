@@ -1152,3 +1152,42 @@ Uia_GitConflicted	衝突
 Uia_PreviousItem	上一個項目
 Uia_NextItem	下一個項目
 Uia_EmptyCell	空白
+Settings_UpdateTitle	更新
+Settings_UpdateAutoCheck	自動檢查更新
+Settings_UpdateAutoCheckNote	每小時檢查一次，僅讀取 update.json，不傳送任何裝置或使用者識別碼。
+Settings_UpdateCheck	檢查更新
+Settings_UpdateDownloadInstall	下載並安裝
+Settings_UpdateDownload	下載
+Settings_UpdateCancel	取消
+Settings_UpdateRetry	重試
+Settings_UpdateOpenFolder	開啟所在資料夾
+Settings_UpdateConfirmInstall	安裝並重新啟動
+Settings_UpdateStatusUnchecked	尚未檢查。
+Settings_UpdateStatusChecking	正在檢查更新…
+Settings_UpdateStatusUpToDate	已是最新版本（{0}）。
+Settings_UpdateStatusAvailable	發現新版本 {0}。
+Settings_UpdateStatusReleasePageOnly	發現新版本 {0}，請前往發布頁面下載。
+Settings_UpdateStatusDownloading	正在下載 {0}… {1}%
+Settings_UpdateStatusVerifying	正在驗證 {0}…
+Settings_UpdateStatusDownloaded	版本 {0} 已下載完成。
+Settings_UpdateStatusLaunching	正在啟動 {0} 安裝程式…
+Settings_UpdateStatusCheckFailed	檢查失敗：{0}
+Settings_UpdateStatusDownloadFailed	下載失敗：{0}
+Settings_UpdateStatusVerifyFailed	驗證失敗：{0}
+Settings_UpdateStatusPendingIncomplete	上次更新至 {0} 未完成。記錄：{1}
+Settings_UpdateStatusDevUnconfigured	Dev 版未設定更新來源。
+Settings_UpdateConfirmPrompt	將關閉 {0} 並安裝 {1}，完成後自動重新開啟。
+Settings_UpdateErrNetwork	網路要求失敗。
+Settings_UpdateErrManifest	更新清單無效或已損毀。
+Settings_UpdateErrPolicy	不允許此更新網址。
+Settings_UpdateErrHttp	伺服器傳回 HTTP {0}。
+Settings_UpdateErrSize	下載檔案大小不相符。
+Settings_UpdateErrHash	SHA-256 雜湊值不相符。
+Settings_UpdateErrUnsigned	安裝程式沒有簽章。
+Settings_UpdateErrSigInvalid	安裝程式簽章無效。
+Settings_UpdateErrUntrustedSigner	安裝程式簽署者不受信任。
+Settings_UpdateErrIo	無法儲存或啟動安裝程式。
+Settings_UpdateNotifyTitle	{0} 有可用更新
+Settings_UpdateNotifyBody	已有新版本 {0}，按一下以開啟關於頁面。
+Settings_UpdateCompletedTitle	{0} 已更新
+Settings_UpdateCompletedBody	已更新至版本 {0}。
