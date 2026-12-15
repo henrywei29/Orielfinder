@@ -87,6 +87,7 @@ fn cli_new_instance_and_dev_crash_triggers() {
     assert!(parse(&["--new-instance"]).unwrap().new_instance);
     assert!(!parse(&[]).unwrap().new_instance);
     for kind in ["panic", "av"] {
+        #[cfg(not(feature = "release"))]
         assert_eq!(
             parse(&["--crash-test", kind])
                 .unwrap()
@@ -94,6 +95,8 @@ fn cli_new_instance_and_dev_crash_triggers() {
                 .as_deref(),
             Some(kind)
         );
+        #[cfg(feature = "release")]
+        assert!(parse(&["--crash-test", kind]).is_err());
     }
     assert!(parse(&["--crash-test"]).is_err());
     assert!(parse(&["--crash-test", "other"]).is_err());

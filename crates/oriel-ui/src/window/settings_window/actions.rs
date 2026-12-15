@@ -111,12 +111,8 @@ impl State {
             .spawn(move || {
                 let start = Instant::now();
                 let failed = match request {
-                    #[cfg(not(feature = "release"))]
                     Some(true) => autostart::enable().is_err(),
-                    #[cfg(not(feature = "release"))]
                     Some(false) => autostart::disable().is_err(),
-                    #[cfg(feature = "release")]
-                    Some(_) => true,
                     None => false,
                 };
                 let state = autostart::state().state;

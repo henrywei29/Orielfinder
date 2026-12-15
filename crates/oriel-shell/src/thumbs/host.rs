@@ -500,7 +500,7 @@ fn worker_candidates(dir: &std::path::Path) -> [PathBuf; 2] {
     let identity = oriel_core::identity::CURRENT;
     [
         dir.join(identity.thumbs_exe_name),
-        dir.join(format!("{}-Thumbs.exe", identity.data_dir_name)),
+        dir.join(oriel_core::identity::CARGO_THUMBS),
     ]
 }
 
@@ -521,13 +521,7 @@ mod resolver_tests {
             paths[0],
             dir.join(oriel_core::identity::CURRENT.thumbs_exe_name)
         );
-        assert_eq!(
-            paths[1],
-            dir.join(format!(
-                "{}-Thumbs.exe",
-                oriel_core::identity::CURRENT.data_dir_name
-            ))
-        );
+        assert_eq!(paths[1], dir.join("OrielFolderDev-Thumbs.exe"));
         assert_ne!(paths[0], paths[1]);
     }
 }

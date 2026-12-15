@@ -1,3 +1,6 @@
+#[path = "../../tools/build-support/win_resource.rs"]
+mod win_resource;
+
 fn main() {
     let manifest = std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest directory"),
@@ -32,4 +35,5 @@ fn main() {
         "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
         manifest.display()
     );
+    win_resource::embed();
 }

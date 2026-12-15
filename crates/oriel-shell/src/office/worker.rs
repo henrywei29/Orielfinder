@@ -121,12 +121,26 @@ struct Worker {
 
 type Paths = OnceLock<(PathBuf, PathBuf)>;
 
+fn host_exe(dir: &Path) -> PathBuf {
+    let packaged = dir.join(identity::CURRENT.officehost_exe_name);
+    if packaged.is_file() {
+        return packaged;
+    }
+    let cargo = dir.join(identity::CARGO_OFFICEHOST);
+    if cargo.is_file() {
+        return cargo;
+    }
+    // Preserve the original launch error when neither file is installed.
+    packaged
+}
+
 fn paths(paths: &Paths) -> io::Result<&(PathBuf, PathBuf)> {
     if let Some(paths) = paths.get() {
         return Ok(paths);
     }
     let root = cache_root()?;
-    let exe = std::env::current_exe()?.with_file_name(identity::CURRENT.officehost_exe_name);
+    let current = std::env::current_exe()?;
+    let exe = host_exe(current.parent().ok_or_else(super::unavailable)?);
     let _ = paths.set((exe, root));
     paths.get().ok_or_else(super::unavailable)
 }
@@ -976,6 +990,20 @@ mod tests {
         ));
         fs::create_dir(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn office_host_prefers_identity_then_cargo_fallback() {
+        let dir = scratch("resolver");
+        let cargo = dir.join("OrielFolderDev-OfficeHost.exe");
+        let packaged = dir.join(identity::CURRENT.officehost_exe_name);
+        fs::write(&cargo, []).unwrap();
+        assert_eq!(host_exe(&dir), cargo);
+        fs::write(&packaged, []).unwrap();
+        assert_eq!(host_exe(&dir), packaged);
+        fs::remove_file(cargo).unwrap();
+        fs::remove_file(packaged).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     fn staged(root: &Path, source: &Path) -> Staging {

@@ -9,6 +9,9 @@ edition.workspace = true
 name = "OrielFolderDev-Thumbs"
 path = "src/main.rs"
 
+[features]
+release = ["oriel-core/release"]
+
 [dependencies]
 oriel-core.workspace = true
 oriel-shell = { path = "../oriel-shell" }

@@ -86,7 +86,22 @@ pub const CURRENT: &Identity = &DEV;
 #[cfg(feature = "release")]
 pub const CURRENT: &Identity = &RELEASE;
 
+// Cargo's bin targets have fixed names even with the release feature.
+pub const CARGO_THUMBS: &str = "OrielFolderDev-Thumbs.exe";
+pub const CARGO_PDFHOST: &str = "OrielFolderDev-PdfHost.exe";
+pub const CARGO_OFFICEHOST: &str = "OrielFolderDev-OfficeHost.exe";
+
 impl Identity {
+    /// Cargo artifact -> filename beside the installed application.
+    pub const fn exe_mapping(&self) -> [(&'static str, &'static str); 4] {
+        [
+            ("OrielFolderDev.exe", self.exe_name),
+            (CARGO_THUMBS, self.thumbs_exe_name),
+            (CARGO_PDFHOST, self.pdfhost_exe_name),
+            (CARGO_OFFICEHOST, self.officehost_exe_name),
+        ]
+    }
+
     /// Takes a verified Dev scratch directory and the caller's isolation decision.
     /// The result includes the identity-specific data directory and the v2 leaf.
     pub fn preview_cache_root(
@@ -200,6 +215,39 @@ pub(crate) fn valid_dev_data_dir(dir: &std::path::Path) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cargo_artifacts_map_to_dev_executables() {
+        assert_eq!(
+            DEV.exe_mapping(),
+            [
+                ("OrielFolderDev.exe", "OrielFolderDev.exe"),
+                ("OrielFolderDev-Thumbs.exe", "OrielFolderDev.Thumbs.exe"),
+                ("OrielFolderDev-PdfHost.exe", "OrielFolderDev.PdfHost.exe"),
+                (
+                    "OrielFolderDev-OfficeHost.exe",
+                    "OrielFolderDev.OfficeHost.exe"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn cargo_artifacts_keep_their_names_for_release_packaging() {
+        assert_eq!(
+            RELEASE.exe_mapping(),
+            [
+                ("OrielFolderDev.exe", "OrielFolder.exe"),
+                ("OrielFolderDev-Thumbs.exe", "OrielFolder.Thumbs.exe"),
+                ("OrielFolderDev-PdfHost.exe", "OrielFolder.PdfHost.exe"),
+                (
+                    "OrielFolderDev-OfficeHost.exe",
+                    "OrielFolder.OfficeHost.exe"
+                ),
+            ]
+        );
+    }
+
     #[test]
     fn dev_and_release_identities_differ_in_every_process_wide_name() {
         const { assert!(!DEV.allows_default_associations && RELEASE.allows_default_associations) };

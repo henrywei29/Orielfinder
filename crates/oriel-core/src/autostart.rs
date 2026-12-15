@@ -1,4 +1,4 @@
-//! Windows login startup status and Dev registration.
+//! Windows login startup status and registration for the current identity.
 
 use crate::identity::CURRENT;
 use std::{io, path::Path};
@@ -103,7 +103,7 @@ impl RunKeys {
         Ok(Self::real())
     }
 
-    #[cfg(not(feature = "release"))]
+    #[cfg(any(test, not(feature = "release")))]
     fn test_root(root: &str) -> io::Result<Self> {
         let prefix = r"Software\OrielFolderDevTest\";
         let tail = root.get(prefix.len()..).filter(|_| {
@@ -187,7 +187,6 @@ impl RunKeys {
         }
     }
 
-    #[cfg(not(feature = "release"))]
     fn enable(&self, exe: &Path, self_args: &str) -> io::Result<()> {
         let state = self.state(exe.is_file()).state;
         if !state.changeable() {
@@ -197,7 +196,7 @@ impl RunKeys {
             ));
         }
         let command = HSTRING::from(run_command(exe, self_args)?);
-        // SAFETY: fixed Dev value name and an HKCU-relative Run path. The UTF-16
+        // SAFETY: fixed identity value name and an HKCU-relative Run path. The UTF-16
         // buffer, including its terminator, stays live through the call.
         let result = unsafe {
             RegSetKeyValueW(
@@ -212,9 +211,8 @@ impl RunKeys {
         result.ok().map_err(io::Error::other)
     }
 
-    #[cfg(not(feature = "release"))]
     fn disable(&self) -> io::Result<()> {
-        // SAFETY: only the Dev value in the HKCU-relative Run path.
+        // SAFETY: only the current identity's value in the HKCU-relative Run path.
         let result = unsafe {
             RegDeleteKeyValueW(
                 HKEY_CURRENT_USER,
@@ -295,7 +293,6 @@ pub fn state() -> Status {
     )
 }
 
-#[cfg(not(feature = "release"))]
 pub fn enable() -> io::Result<()> {
     use crate::identity::{instance_scope, self_launch_args};
     let exe = std::env::current_exe()?;
@@ -305,7 +302,6 @@ pub fn enable() -> io::Result<()> {
     RunKeys::current()?.enable(&exe, &self_args)
 }
 
-#[cfg(not(feature = "release"))]
 pub fn disable() -> io::Result<()> {
     RunKeys::current()?.disable()
 }
@@ -349,6 +345,6 @@ impl Action {
     }
 }
 
-#[cfg(all(test, not(feature = "release")))]
+#[cfg(test)]
 #[path = "autostart_tests.rs"]
 mod tests;

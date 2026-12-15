@@ -791,7 +791,7 @@ fn host_exe(dir: &Path) -> io::Result<PathBuf> {
     if packaged.is_file() {
         return Ok(packaged);
     }
-    let cargo = dir.join(identity::CURRENT.pdfhost_exe_name.replacen('.', "-", 1));
+    let cargo = dir.join(identity::CARGO_PDFHOST);
     if cargo.is_file() {
         return Ok(cargo);
     }
@@ -799,4 +799,21 @@ fn host_exe(dir: &Path) -> io::Result<PathBuf> {
         io::ErrorKind::NotFound,
         "PDF host executable is missing",
     ))
+}
+
+#[test]
+fn pdf_host_prefers_identity_then_cargo_fallback() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("oriel-pdf-resolver-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let cargo = dir.join("OrielFolderDev-PdfHost.exe");
+    let packaged = dir.join(identity::CURRENT.pdfhost_exe_name);
+    assert_eq!(host_exe(&dir).unwrap_err().kind(), io::ErrorKind::NotFound);
+    fs::write(&cargo, []).unwrap();
+    assert_eq!(host_exe(&dir).unwrap(), cargo);
+    fs::write(&packaged, []).unwrap();
+    assert_eq!(host_exe(&dir).unwrap(), packaged);
+    fs::remove_file(cargo).unwrap();
+    fs::remove_file(packaged).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

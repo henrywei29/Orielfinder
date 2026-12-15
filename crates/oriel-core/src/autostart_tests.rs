@@ -65,32 +65,44 @@ fn isolated_registry_state_and_run_value_round_trip() {
         std::process::id()
     );
     let _cleanup = TestKey(HSTRING::from(base.as_str()));
-    let keys = RunKeys {
-        run: format!(r"{base}\Run"),
-        approved: format!(r"{base}\StartupApproved\Run"),
-        policy_hkcu: format!(r"{base}\UserPolicy"),
-        policy_hklm: Some((HKEY_CURRENT_USER, format!(r"{base}\MachinePolicy"))),
-    };
+    let keys = RunKeys::test_root(&base).unwrap();
     let exe = std::env::current_exe().unwrap();
-    let args = r#" --dev-scope test59 --dev-localappdata "D:\isolated profile""#;
+    let args =
+        crate::identity::self_launch_args(Some("test59"), Some(Path::new(r"D:\isolated profile")))
+            .unwrap();
+    let expected = if cfg!(feature = "release") {
+        assert_eq!(CURRENT.run_value_name, "OrielFolder");
+        ""
+    } else {
+        assert_eq!(CURRENT.run_value_name, "OrielFolderDev");
+        r#" --dev-scope test59 --dev-localappdata "D:\isolated profile""#
+    };
+    assert_eq!(args, expected);
     assert_eq!(keys.state(true).state, State::Disabled);
     keys.disable().unwrap();
+    keys.enable(&exe, &args).unwrap();
+    let status = keys.state(true);
+    assert_eq!(status.state, State::Enabled);
+    assert_eq!(
+        status.command,
+        Some(format!("\"{}\" --startup{expected}", exe.display()))
+    );
+    keys.disable().unwrap();
+    assert_eq!(keys.state(true).state, State::Disabled);
 
     let unrelated = "OtherValue";
     set_fixture_value(&keys.run, unrelated, REG_BINARY, &[4]);
     set_fixture_value(&keys.run, CURRENT.run_value_name, REG_SZ, &[b'x', 0, 0, 0]);
     assert_eq!(keys.state(true).state, State::Enabled);
-    keys.enable(&exe, args).unwrap();
-    let status = keys.state(true);
-    assert_eq!(status.state, State::Enabled);
-    assert_eq!(status.command, Some(run_command(&exe, args).unwrap()));
+    keys.enable(&exe, &args).unwrap();
+    assert_eq!(keys.state(true).command, status.command);
 
     set_fixture_value(&keys.approved, CURRENT.run_value_name, REG_BINARY, &[0x06]);
     assert_eq!(keys.state(true).state, State::Enabled);
     set_fixture_value(&keys.approved, CURRENT.run_value_name, REG_BINARY, &[0x03]);
     assert_eq!(keys.state(true).state, State::DisabledByUser);
     assert_eq!(
-        keys.enable(&exe, args).unwrap_err().kind(),
+        keys.enable(&exe, &args).unwrap_err().kind(),
         io::ErrorKind::PermissionDenied
     );
     assert_eq!(keys.state(true).command, status.command);

@@ -22,6 +22,7 @@ fn about_stamp_blue_icon_and_atomic_onboarding_preference() {
     let about = object(&state, "about");
     assert_eq!(state["page"], "about");
     assert_eq!(about["version"], build_info::VERSION);
+    assert_eq!(about["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(about["hash"], build_info::HASH);
     assert_eq!(about["dev"], true);
     assert_eq!(about["icon_ready"], true);

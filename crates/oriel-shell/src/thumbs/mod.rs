@@ -44,8 +44,8 @@ pub struct ThumbConfig {
     pub cache_dir: Option<PathBuf>,
     pub threads: usize,
     pub memory_budget: usize,
-    /// Worker executable; `None` = next to the current exe: `{data dir name}.Thumbs.exe`, then
-    /// `{data dir name}-Thumbs.exe` (the cargo bin name).
+    /// Worker executable; `None` tries the identity name beside the current exe,
+    /// then the fixed Cargo artifact name.
     pub worker_exe: Option<PathBuf>,
     /// Worker log directory; `None` = the worker uses the identity's `logs` directory.
     pub logs_dir: Option<PathBuf>,

@@ -57,7 +57,16 @@ try {
     $metadata = & cargo metadata --format-version 1 --no-deps --locked --offline
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }
     $targetDir = ($metadata | ConvertFrom-Json).target_directory
-    $exe = Get-Item -LiteralPath (Join-Path $targetDir 'release/OrielFolderDev.exe')
+    # M10.2 Inno Setup should reuse this mapping (Cargo -> Release).
+    # This script only copies Cargo -> Dev, matching Identity::exe_mapping.
+    $bins = @(
+        @{ Label = 'exe'; Cargo = 'OrielFolderDev.exe'; Dev = 'OrielFolderDev.exe'; Release = 'OrielFolder.exe' }
+        @{ Label = 'thumbnail worker'; Cargo = 'OrielFolderDev-Thumbs.exe'; Dev = 'OrielFolderDev.Thumbs.exe'; Release = 'OrielFolder.Thumbs.exe' }
+        @{ Label = 'PDF worker'; Cargo = 'OrielFolderDev-PdfHost.exe'; Dev = 'OrielFolderDev.PdfHost.exe'; Release = 'OrielFolder.PdfHost.exe' }
+        @{ Label = 'Office worker'; Cargo = 'OrielFolderDev-OfficeHost.exe'; Dev = 'OrielFolderDev.OfficeHost.exe'; Release = 'OrielFolder.OfficeHost.exe' }
+    )
+    $binDir = Join-Path $targetDir 'release'
+    $exe = Get-Item -LiteralPath (Join-Path $binDir $bins[0].Dev)
     foreach ($directory in @('fonts', 'iconpacks/remix', 'iconpacks/phosphor', 'iconpacks/tabler', 'product-icons')) {
         $destination = [IO.Directory]::CreateDirectory((Join-Path $exe.DirectoryName $directory))
         Get-ChildItem -LiteralPath (Join-Path $assetRoot $directory) -File |
@@ -72,24 +81,19 @@ try {
         Copy-Item -LiteralPath $file.FullName -Destination $target -Force
     }
     Copy-Item -LiteralPath (Join-Path $otterRoot 'UNRAR-LICENSE.txt') -Destination $licenses.FullName -Force
-    $worker = Join-Path $targetDir 'release/OrielFolderDev.Thumbs.exe'
-    Copy-Item -LiteralPath (Join-Path $targetDir 'release/OrielFolderDev-Thumbs.exe') -Destination $worker -Force
-    $worker = Get-Item -LiteralPath $worker
+    foreach ($bin in $bins) {
+        if ($bin.Cargo -ne $bin.Dev) {
+            Copy-Item -LiteralPath (Join-Path $binDir $bin.Cargo) -Destination (Join-Path $binDir $bin.Dev) -Force
+        }
+    }
     # M10 packaging must verify and copy PDFium beside the release host as well.
-    $pdfHost = Join-Path $targetDir 'release/OrielFolderDev.PdfHost.exe'
     $pdfiumCopy = Join-Path $targetDir 'release/pdfium.dll'
-    Copy-Item -LiteralPath (Join-Path $targetDir 'release/OrielFolderDev-PdfHost.exe') -Destination $pdfHost -Force
-    $officeHost = Join-Path $targetDir 'release/OrielFolderDev.OfficeHost.exe'
-    Copy-Item -LiteralPath (Join-Path $targetDir 'release/OrielFolderDev-OfficeHost.exe') -Destination $officeHost -Force
     Copy-Item -LiteralPath $pdfium.FullName -Destination $pdfiumCopy -Force
-    Write-Output ('Dev exe: {0}' -f $exe.FullName)
-    Write-Output ('Size: {0} bytes' -f $exe.Length)
-    Write-Output ('Dev thumbnail worker: {0}' -f $worker.FullName)
-    Write-Output ('Size: {0} bytes' -f $worker.Length)
-    Write-Output ('Dev PDF worker: {0}' -f $pdfHost)
-    Write-Output ('Size: {0} bytes' -f (Get-Item -LiteralPath $pdfHost).Length)
-    Write-Output ('Dev Office worker: {0}' -f $officeHost)
-    Write-Output ('Size: {0} bytes' -f (Get-Item -LiteralPath $officeHost).Length)
+    foreach ($bin in $bins) {
+        $file = Get-Item -LiteralPath (Join-Path $binDir $bin.Dev)
+        Write-Output ('Dev {0}: {1}' -f $bin.Label, $file.FullName)
+        Write-Output ('Size: {0} bytes' -f $file.Length)
+    }
     Write-Output ('PDFium DLL: {0}' -f $pdfiumCopy)
     Write-Output ('Size: {0} bytes' -f (Get-Item -LiteralPath $pdfiumCopy).Length)
 }
