@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "M10.0 完成（2026-12-15，未提交）：A/B 组 + PdfHost 测试 + 主题外观；全量 check 全绿；PR-M8-14 / PR-M8-16 仍开放。 M10.1 完成（2026-12-15，未提交）：版本 2.0.0、VERSIONINFO + 图标、正式版开机启动、exe 名映射、正式身份隔离冒烟通过。",
+  "notes": "M10.0 完成（2026-12-15，未提交）：A/B 组 + PdfHost 测试 + 主题外观；全量 check 全绿；PR-M8-14 / PR-M8-16 仍开放。 M10.1 完成（2026-12-15，未提交）：版本 2.0.0、VERSIONINFO + 图标、正式版开机启动、exe 名映射、正式身份隔离冒烟通过。 M10.2 完成（2026-12-15，未提交）：Inno Setup 7.1.1 按用户安装包（Dev 实机装/启/卸无残留）、identity-map 共享表、静态 CRT。",
   "meta": {}
 }

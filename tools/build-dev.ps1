@@ -57,14 +57,8 @@ try {
     $metadata = & cargo metadata --format-version 1 --no-deps --locked --offline
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }
     $targetDir = ($metadata | ConvertFrom-Json).target_directory
-    # M10.2 Inno Setup should reuse this mapping (Cargo -> Release).
-    # This script only copies Cargo -> Dev, matching Identity::exe_mapping.
-    $bins = @(
-        @{ Label = 'exe'; Cargo = 'OrielFolderDev.exe'; Dev = 'OrielFolderDev.exe'; Release = 'OrielFolder.exe' }
-        @{ Label = 'thumbnail worker'; Cargo = 'OrielFolderDev-Thumbs.exe'; Dev = 'OrielFolderDev.Thumbs.exe'; Release = 'OrielFolder.Thumbs.exe' }
-        @{ Label = 'PDF worker'; Cargo = 'OrielFolderDev-PdfHost.exe'; Dev = 'OrielFolderDev.PdfHost.exe'; Release = 'OrielFolder.PdfHost.exe' }
-        @{ Label = 'Office worker'; Cargo = 'OrielFolderDev-OfficeHost.exe'; Dev = 'OrielFolderDev.OfficeHost.exe'; Release = 'OrielFolder.OfficeHost.exe' }
-    )
+    . (Join-Path $PSScriptRoot 'build-support\identity-map.ps1')
+    $bins = $identityMap.bins
     $binDir = Join-Path $targetDir 'release'
     $exe = Get-Item -LiteralPath (Join-Path $binDir $bins[0].Dev)
     foreach ($directory in @('fonts', 'iconpacks/remix', 'iconpacks/phosphor', 'iconpacks/tabler', 'product-icons')) {
