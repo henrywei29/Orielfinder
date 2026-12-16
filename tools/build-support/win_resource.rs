@@ -61,6 +61,7 @@ pub fn embed() {
     let minor = env!("CARGO_PKG_VERSION_MINOR");
     let patch = env!("CARGO_PKG_VERSION_PATCH");
     let version = format!("{major}.{minor}.{patch}");
+    let product_suffix = if release { ".0" } else { "" };
     let mut source = format!(
         r#"#pragma code_page(65001)
 1 VERSIONINFO
@@ -80,7 +81,7 @@ BEGIN
             VALUE "InternalName", "{filename}"
             VALUE "OriginalFilename", "{filename}"
             VALUE "FileVersion", "{version}.0"
-            VALUE "ProductVersion", "{version}"
+            VALUE "ProductVersion", "{version}{product_suffix}"
         END
     END
     BLOCK "VarFileInfo"

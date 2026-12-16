@@ -1166,7 +1166,6 @@ Settings_UpdateStatusUnchecked	Ainda não verificado.
 Settings_UpdateStatusChecking	Verificando atualizações…
 Settings_UpdateStatusUpToDate	Você está na versão mais recente ({0}).
 Settings_UpdateStatusAvailable	A versão {0} está disponível.
-Settings_UpdateStatusReleasePageOnly	A versão {0} está disponível. Baixe-a na página de lançamentos.
 Settings_UpdateStatusDownloading	Baixando versão {0}… {1}%
 Settings_UpdateStatusVerifying	Verificando versão {0}…
 Settings_UpdateStatusDownloaded	A versão {0} foi baixada.

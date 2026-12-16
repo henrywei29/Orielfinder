@@ -188,7 +188,10 @@ impl Drop for TestServer {
 }
 
 fn temp_updates_dir(tag: &str) -> PathBuf {
-    let dir = PathBuf::from(r"D:\codex\m10-4\test-tmp").join(format!(
+    let root = std::env::var_os("ORIEL_TEST_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\codex\m10-4\test-tmp"));
+    let dir = root.join(format!(
         "{tag}-{}-{}",
         std::process::id(),
         SystemTime::now()

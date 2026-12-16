@@ -623,7 +623,10 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(r"D:\codex\m10-4\test-tmp").join(format!(
+        let root = std::env::var_os("ORIEL_TEST_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\codex\m10-4\test-tmp"));
+        let dir = root.join(format!(
             "{tag}-{}-{}",
             std::process::id(),
             SystemTime::now()
@@ -693,6 +696,35 @@ mod tests {
         assert!(!dir.join(PENDING_FILE_NAME).exists());
         assert!(!dir.join(installer_name).exists());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsigned_launch_rejects_changed_bytes_or_length_before_writing_stub() {
+        let dir = temp_dir("launch-changed");
+        let installer = dir.join("OrielFolderDev-2.0.1-x64-Setup.exe");
+        let stub = dir.join("launch.txt");
+        let sha = Sha256::hash_bytes_hex(b"abc").unwrap();
+        let launch = || {
+            verify_and_launch_installer(
+                &dir,
+                &installer,
+                "2.0.0",
+                "2.0.1",
+                3,
+                &sha,
+                &SignerPolicy::Skip,
+                Some(&stub),
+                None,
+                &[],
+            )
+        };
+        fs::write(&installer, b"abd").unwrap();
+        assert!(matches!(launch(), Err(NetError::HashMismatch { .. })));
+        fs::write(&installer, b"abcd").unwrap();
+        assert!(matches!(launch(), Err(NetError::SizeMismatch { .. })));
+        assert!(!stub.exists());
+        assert!(!dir.join(PENDING_FILE_NAME).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

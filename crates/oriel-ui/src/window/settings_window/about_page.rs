@@ -40,18 +40,9 @@ fn update_status_text(status: &updater::Status, s: &crate::strings::Strings) -> 
         Status::UpToDate { current } => {
             format_pattern(s.t(TextKey::Settings_UpdateStatusUpToDate), &[current])
         }
-        Status::Available {
-            manifest,
-            release_page_only,
-            ..
-        } => {
+        Status::Available { manifest, .. } => {
             let ver = manifest.version.to_string();
-            let key = if *release_page_only {
-                TextKey::Settings_UpdateStatusReleasePageOnly
-            } else {
-                TextKey::Settings_UpdateStatusAvailable
-            };
-            format_pattern(s.t(key), &[&ver])
+            format_pattern(s.t(TextKey::Settings_UpdateStatusAvailable), &[&ver])
         }
         Status::Downloading {
             manifest,
@@ -229,23 +220,17 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
                 TextKey::Settings_UpdateCancel,
             ));
         }
-        updater::Status::Available {
-            can_install,
-            release_page_only,
-            ..
-        } => {
-            if !release_page_only {
-                if *can_install {
-                    controls.push(accent(
-                        "about.update.downloadInstall",
-                        TextKey::Settings_UpdateDownloadInstall,
-                    ));
-                } else {
-                    controls.push(accent(
-                        "about.update.download",
-                        TextKey::Settings_UpdateDownload,
-                    ));
-                }
+        updater::Status::Available { can_install, .. } => {
+            if *can_install {
+                controls.push(accent(
+                    "about.update.downloadInstall",
+                    TextKey::Settings_UpdateDownloadInstall,
+                ));
+            } else {
+                controls.push(accent(
+                    "about.update.download",
+                    TextKey::Settings_UpdateDownload,
+                ));
             }
             controls.push(button("about.update.check", TextKey::Settings_UpdateCheck));
         }
@@ -632,30 +617,16 @@ mod tests {
         )
         .unwrap();
 
-        // Release with empty signers -> release-page-only notice, no install or download button.
+        // Installed Release with no signer pins -> Download and install button.
         let m = Model {
             update: updater::Status::Available {
                 manifest: manifest.clone(),
-                can_install: false,
-                release_page_only: true,
+                can_install: oriel_shell::update::can_one_click_install(true, &[], true),
             },
             ..Default::default()
         };
         let c = build(&m);
-        assert!(!c.iter().any(|x| x.id == "about.update.downloadInstall"));
-        assert!(!c.iter().any(|x| x.id == "about.update.download"));
         assert!(c.iter().any(|x| x.id == "about.update.notes"));
-
-        // Installed copy with valid signer policy -> Download and install button.
-        let m = Model {
-            update: updater::Status::Available {
-                manifest: manifest.clone(),
-                can_install: true,
-                release_page_only: false,
-            },
-            ..Default::default()
-        };
-        let c = build(&m);
         assert!(c.iter().any(|x| x.id == "about.update.downloadInstall"));
         assert!(!c.iter().any(|x| x.id == "about.update.download"));
 
@@ -663,8 +634,7 @@ mod tests {
         let m = Model {
             update: updater::Status::Available {
                 manifest,
-                can_install: false,
-                release_page_only: false,
+                can_install: oriel_shell::update::can_one_click_install(true, &[], false),
             },
             ..Default::default()
         };

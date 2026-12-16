@@ -32,7 +32,9 @@ struct UpdateFixture {
 
 impl UpdateFixture {
     fn new(extra_settings: Value) -> Self {
-        let parent = PathBuf::from(r"D:\codex\m10-4\ui-tests");
+        let parent = std::env::var_os("ORIEL_TEST_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\codex\m10-4\ui-tests"));
         fs::create_dir_all(&parent).unwrap();
         let root = parent.join(format!(
             "u-{}-{}-{}",

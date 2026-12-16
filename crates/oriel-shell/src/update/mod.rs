@@ -40,7 +40,8 @@ pub fn active_manifest_url(
 }
 
 /// Resolve the active Authenticode signer policy.
-/// Release always requires `build_info::RELEASE_SIGNER_FINGERPRINTS`.
+/// With no compiled fingerprints, Release trusts GitHub HTTPS and the manifest
+/// size and SHA-256 without checking Authenticode. Otherwise a pinned signer is required.
 /// Dev skips signature verification unless `dev_env_signers` is set.
 pub fn active_signer_policy(dev_env_signers: Option<&str>) -> verify::SignerPolicy {
     let is_release = !build_info::is_dev(oriel_core::identity::CURRENT);
@@ -51,18 +52,39 @@ pub fn active_signer_policy(dev_env_signers: Option<&str>) -> verify::SignerPoli
     )
 }
 
-/// Whether one-click install is allowed by signing policy + installed-copy state.
+/// Only installed copies can update in place. Signer policy applies during verification.
 pub fn can_one_click_install(
-    is_release: bool,
-    release_signers: &[&str],
+    _is_release: bool,
+    _release_signers: &[&str],
     is_installed_copy: bool,
 ) -> bool {
-    if !is_installed_copy {
-        return false;
+    is_installed_copy
+}
+
+/// Local pending.json cannot replace the HTTPS manifest for an unpinned release.
+pub fn can_reuse_pending_installer(is_release: bool, release_signers: &[&str]) -> bool {
+    !is_release || !release_signers.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsigned_release_retry_needs_a_fresh_manifest() {
+        assert!(!can_reuse_pending_installer(true, &[]));
+        assert!(can_reuse_pending_installer(true, &[&"a".repeat(64)]));
+        assert!(can_reuse_pending_installer(false, &[]));
     }
-    if is_release {
-        !release_signers.is_empty()
-    } else {
-        true
+
+    #[test]
+    fn one_click_requires_an_installed_copy_with_or_without_signers() {
+        let fp = "a".repeat(64);
+        for release in [true, false] {
+            for signers in [&[][..], &[fp.as_str()][..]] {
+                assert!(can_one_click_install(release, signers, true));
+                assert!(!can_one_click_install(release, signers, false));
+            }
+        }
     }
 }

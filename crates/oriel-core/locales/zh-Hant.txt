@@ -1166,7 +1166,6 @@ Settings_UpdateStatusUnchecked	尚未檢查。
 Settings_UpdateStatusChecking	正在檢查更新…
 Settings_UpdateStatusUpToDate	已是最新版本（{0}）。
 Settings_UpdateStatusAvailable	發現新版本 {0}。
-Settings_UpdateStatusReleasePageOnly	發現新版本 {0}，請前往發布頁面下載。
 Settings_UpdateStatusDownloading	正在下載 {0}… {1}%
 Settings_UpdateStatusVerifying	正在驗證 {0}…
 Settings_UpdateStatusDownloaded	版本 {0} 已下載完成。

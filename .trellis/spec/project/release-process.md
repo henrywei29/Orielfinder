@@ -2,8 +2,8 @@
 
 > 适用：`rewrite/v2` 上的 Rust 版 OrielFolder（Inno Setup 普通安装程序 + GitHub Releases 一键更新）。
 > 旧版 MSIX 流程（`package-oriel.ps1`、makeappx）只属于 `legacy/v1/`，v2 不用。
-> 本文只写操作说明。**写这份文档时一步都没执行过**：没做正式构建、没签名、没发布。
-> 最后核对代码：2026-12-16，HEAD 694214f（M10.6）。
+> 本文只写操作说明。第一次按它发布的是 2.0.0（2026-12-16，未签名，见第 8 节"空指纹模式"）。
+> 最后核对代码：2026-12-16，2.0.0 发布（`tools/build-release.ps1` 首次加入）。
 
 ---
 
@@ -28,9 +28,9 @@
   - 推送 `main`。
   - 修改或卸载用户机器上已经装好的正式版。
   - 读写真实的 `%LOCALAPPDATA%\OrielFolder`。
-- 当前代码状态：`tools/build-installer.ps1 -Identity Release` 会直接报错
+- 当前代码状态：`tools/build-installer.ps1 -Identity Release` 仍然直接报错
   （"正式版安装包须用户明说'输出exe'"）；`tools/build-dev.ps1` 不接受参数，也禁止 release feature。
-  也就是说，**正式版的构建和打包脚本还没写**。第 3、4 步列的是第一次发布前需要补的内容。
+  正式版只用 `tools/build-release.ps1`（2.0.0 发布时加入，第 3、4 步）。
 
 ---
 
@@ -66,12 +66,24 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\c
 
 ## 3. 正式身份构建（需要"输出exe"授权）
 
-第一次正式发布前，要先补一个**只允许正式身份用的**构建脚本。建议命名 `tools/build-release.ps1`，
-不要把 Release 分支塞进 `build-dev.ps1`。它应当：
+脚本：`tools/build-release.ps1`（只构建正式身份，从不运行产物；第 3、4 步都由它完成）。
 
-1. 一开始就检查当前工作区干净、版本号和 `print-version.ps1` 一致，并且 `RELEASE_SIGNER_FINGERPRINTS`
-   已经填好（见第 8 节）。指纹为空时可以继续，但必须打印醒目警告：这个版本装上以后只能提示有新版，
-   做不到一键更新。
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\build-release.ps1
+```
+
+- 默认输出 `D:\codex\release-<版本>\out\`；`-OutputDir` 只接受 `D:\codex\` 下的目录。
+- `-Rehearsal`：构建输入不干净时也能出包，但只写到同级的 `rehearsal\`，首尾打印"演练包，不可发布"，
+  嵌入的 git 哈希不强制等于 HEAD。演练包**绝不上传**。
+- Cargo 产物放在 `D:\codex\release-<版本>\tmp\release-target`，不覆盖 `build\oriel-target` 下同名的 Dev 文件。
+
+它依次做下面这些：
+
+1. 检查构建输入干净：`git status --porcelain --untracked-files=all -- Cargo.toml Cargo.lock .cargo
+   rust-toolchain.toml crates tools assets vendor build.rs` 必须为空（`.trellis/`、`docs/`、`skills-lock.json`
+   不是构建输入，不算）；版本号和 `print-version.ps1` 一致；`RELEASE_SIGNER_FINGERPRINTS` 为空时打印提示
+   "本版本不签名；一键更新只靠 GitHub HTTPS + update.json 的 SHA-256"（见第 8 节）。打包前再查一次，
+   HEAD 在构建过程中变了就报错；主程序里嵌入的 9 位 git 哈希必须等于 HEAD。
 2. 构建：
    `cargo build --release --locked --offline -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost --features release`
    （注意各 crate 的 feature 名，参照 `check.ps1` 里的写法）。
@@ -108,8 +120,11 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\c
   - 降级默认是"否"；静默模式下只有 `/ALLOWDOWNGRADE` 才放行。
   - 卸载默认清空全部数据，包括 v1 旧文件和 marked-files；加 `/KEEPUSERDATA` 时保留。
 
-## 5. 签名（用户本人操作）
+## 5. 签名（用户本人操作；2.0.0 起默认跳过）
 
+- 用户 2026-12-16 决定（原话）："签名就不管了，让他显示非验证程序就好"。所以 `RELEASE_SIGNER_FINGERPRINTS`
+  保持为空、不签名时，**跳过本节**，直接用第 4 步的产物做第 6 步（安全取舍见第 8 节"空指纹模式"）。
+  以后如果改为签名，按本节和第 8 节操作。
 - Agent 不碰证书、私钥和签名命令，只把要签的文件路径告诉用户。
 - 用户用自己的代码签名证书，对**最终安装程序** `OrielFolder-X.Y.Z-x64-Setup.exe` 做 Authenticode 签名。
   建议四个 exe 也在打包前先签好。最好用 SHA-256 摘要，加时间戳。
@@ -171,8 +186,23 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\m
   它**不是** `Thumbprint` 属性（那个是 SHA-1）。必须是 64 位十六进制，小写或大写都会被规范化。
   格式不对的指纹会让校验直接失败，任何证书都匹配不上。
 - **这个值要在构建 X.Y.Z 之前填好、编译进去。** 正在运行的 X.Y.Z 用它去校验**下一个**版本的安装程序。
-  第一个正式版（2.0.0）要是没填，2.0.0 的用户只会看到"有新版本，去发布页下载"，
-  要手动装过一个填了指纹的版本之后，一键更新才能用。
+- **空指纹模式（2.0.0 起的默认，用户决定不签名）**：列表为空时，正式版的一键更新**不做 Authenticode
+  签名者校验**（`signer_policy_for(true, &[], _) == Skip`，`crates/oriel-shell/src/update/verify.rs`），
+  其余检查一项不少：
+  - 清单只从写死的 `RELEASE_UPDATE_URL` 取（HTTPS、443、主机白名单 `github.com` /
+    `objects.githubusercontent.com` / `release-assets.githubusercontent.com`），每一跳重定向都重新检查，
+    不能降到 HTTP；正式版忽略所有 `ORIEL_TEST_*` 环境变量。
+  - 下载时核对 Content-Length、实际字节数和 SHA-256；启动安装程序前，在只允许读共享的句柄上**再核对一次**
+    大小和 SHA-256，一直持有到安装程序启动。
+  - 只在清单版本严格大于当前版本时提供更新；应用内拼的命令行不含 `/ALLOWDOWNGRADE`。
+  - "上次更新未完成"时点重试，不再直接用本地 `pending.json` 里记的路径和哈希，而是重新读 GitHub 清单
+    （`update::can_reuse_pending_installer`）：没有签名兜底时，本地可写文件不能代替 HTTPS 清单。
+  - **安全取舍**：安装包的完整性只靠 GitHub 的 HTTPS 和清单里的 SHA-256。谁能改这个仓库的 Release
+    （拿到发布权限或 GitHub 账户），谁就能同时换掉安装包和 `update.json`，已安装的用户会照装不误；
+    签名模式下还需要私钥，这一层在空指纹模式里没有。手动下载时 SmartScreen 会提示"未知发布者"。
+    因此：GitHub 账户必须开两步验证、发布权限只给本人；发现异常立刻按第 10 节撤下 release。
+  - 以后改为签名：只给安装包签名、指纹仍为空是不够的。要把指纹写进某个版本 X 并发布，装了 X 的用户
+    才会对 X 之后的版本要求签名。从空指纹版本升到 X 的那一次，仍然只靠 HTTPS + SHA-256。
 - 更换证书时，分两步走：
   1. 用旧证书签一个版本，指纹列表里**同时放新旧两个**；
   2. 下一个版本再换成新证书签名，并移除旧指纹。
@@ -191,7 +221,7 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\m
 2. 一键更新（第一次走这条路时一定要做）：
    - 装上一个旧的正式版（填了指纹的）；
    - 在关于页点"检查更新"，应当发现 X.Y.Z；
-   - 点"安装"，应当依次完成下载、SHA-256 校验、签名者校验，然后以 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPP /UPDATE /LOG=…` 启动安装程序；
+   - 点"安装"，应当依次完成下载、SHA-256 校验、签名者校验（空指纹模式跳过这一项），然后以 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPP /UPDATE /LOG=…` 启动安装程序；
    - 安装完成后自动重启到 X.Y.Z，用户设置、工作区和标记都保留。
    - 再检查一次 `{app}.update-backup` 已被清除。
 3. 默认文件管理器（90 清单 10-052/053/054、11-034、14-015，用户 2026-12-16 决定在正式版上实机验证）：
@@ -230,11 +260,11 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\m
 - [ ] 用户当前这条消息里有"放进正式版本"或"输出exe"
 - [ ] `Cargo.toml` 版本号已改，`print-version.ps1` 输出一致，更新说明已写
 - [ ] `tools/check.ps1` 全部通过；M10.7（或当次）的人工清单没有阻断项
-- [ ] `RELEASE_SIGNER_FINGERPRINTS` 已填写（或者明确接受这一版不能一键更新）
+- [ ] `RELEASE_SIGNER_FINGERPRINTS` 已填写，或者按用户决定保持为空（空指纹模式，见第 8 节）
 - [ ] 正式身份构建通过，VERSIONINFO 检查通过
 - [ ] Inno 正式安装程序已生成（在 `D:\codex\release-X.Y.Z\out\`）
-- [ ] 用户已签名，`Get-AuthenticodeSignature` 核对通过
-- [ ] 用签名后的文件生成 `update.json`
+- [ ] 用户已签名，`Get-AuthenticodeSignature` 核对通过（不签名时跳过）
+- [ ] 用最终上传的那个文件（签名的话用签名后的）生成 `update.json`
 - [ ] 用户批准后发布到 GitHub Releases（Latest、非 pre-release），文件名与 URL 一致
 - [ ] 在干净环境完成：全新安装、一键更新、默认文件管理器、卸载
 - [ ] 上一版安装程序仍然留在 Releases 上，可以用来回滚

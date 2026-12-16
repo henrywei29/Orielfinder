@@ -101,7 +101,7 @@ pub fn encode_hex(bytes: &[u8]) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignerPolicy {
-    /// Dev default when `ORIEL_TEST_UPDATE_SIGNERS` is unset.
+    /// No signature check. Size and SHA-256 are still mandatory at download and launch.
     Skip,
     /// Require a valid Authenticode signature whose leaf-certificate SHA-256 is in this list.
     Require(Vec<String>),
@@ -114,6 +114,9 @@ pub fn signer_policy_for(
     dev_env_signers: Option<&str>,
 ) -> SignerPolicy {
     if is_release {
+        if release_signers.is_empty() {
+            return SignerPolicy::Skip;
+        }
         SignerPolicy::Require(
             release_signers
                 .iter()
@@ -348,12 +351,18 @@ mod tests {
 
     #[test]
     fn signer_policy_release_vs_dev() {
+        let fp = "A".repeat(64);
+        assert_eq!(signer_policy_for(true, &[], None), SignerPolicy::Skip);
+        assert_eq!(signer_policy_for(true, &[], Some(&fp)), SignerPolicy::Skip);
         assert_eq!(
-            signer_policy_for(true, &[], Some("abc")),
-            SignerPolicy::Require(vec![])
+            signer_policy_for(true, &[&fp], None),
+            SignerPolicy::Require(vec!["a".repeat(64)])
+        );
+        assert_eq!(
+            signer_policy_for(true, &["invalid"], Some(&fp)),
+            SignerPolicy::Require(vec!["<invalid-fingerprint>".into()])
         );
         assert_eq!(signer_policy_for(false, &[], None), SignerPolicy::Skip);
-        let fp = "A".repeat(64);
         assert_eq!(
             signer_policy_for(false, &[], Some(&fp)),
             SignerPolicy::Require(vec!["a".repeat(64)])

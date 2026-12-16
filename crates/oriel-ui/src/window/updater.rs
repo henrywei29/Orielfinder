@@ -115,7 +115,6 @@ pub(super) enum Status {
     Available {
         manifest: Manifest,
         can_install: bool,
-        release_page_only: bool,
     },
     Downloading {
         manifest: Manifest,
@@ -654,8 +653,6 @@ fn start_check(auto: bool) {
                             build_info::RELEASE_SIGNER_FINGERPRINTS,
                             installed,
                         );
-                        let release_page_only =
-                            is_release() && build_info::RELEASE_SIGNER_FINGERPRINTS.is_empty();
                         let ver_str = manifest.version.to_string();
                         hub::hub_event(
                             "update_check_ok",
@@ -664,7 +661,6 @@ fn start_check(auto: bool) {
                                 ("result", "available"),
                                 ("version", &ver_str),
                                 ("can_install", &can_install.to_string()),
-                                ("release_page_only", &release_page_only.to_string()),
                             ],
                         );
                         {
@@ -690,7 +686,6 @@ fn start_check(auto: bool) {
                                 s.status = Status::Available {
                                     manifest,
                                     can_install,
-                                    release_page_only,
                                 };
                             }
                         }
@@ -822,7 +817,6 @@ pub(super) fn start_download_or_install() {
             Status::Available {
                 manifest,
                 can_install,
-                release_page_only: false,
             }
             | Status::DownloadFailed {
                 manifest,
@@ -961,7 +955,6 @@ pub(super) fn start_download_or_install() {
                     s.status = Status::Available {
                         manifest: manifest_bg,
                         can_install,
-                        release_page_only: false,
                     };
                     notify_settings();
                 }
@@ -1256,6 +1249,13 @@ pub(super) fn retry() {
             pending,
             can_install,
         } => {
+            if !update::can_reuse_pending_installer(
+                is_release(),
+                build_info::RELEASE_SIGNER_FINGERPRINTS,
+            ) {
+                check_manual();
+                return;
+            }
             if let Some(shared) = hub::shared() {
                 let installer_path = shared.paths.updates().join(&pending.installer);
                 if can_install && pending.size > 0 && installer_path.is_file() {
@@ -1291,12 +1291,10 @@ pub(super) fn state_json() -> oriel_core::json::Value {
         Status::Available {
             manifest,
             can_install,
-            release_page_only,
         } => json!({
             "state": status.kind_name(),
             "version": manifest.version.to_string(),
             "can_install": can_install,
-            "release_page_only": release_page_only,
             "notes": manifest.notes_for(language::strings().lang().code()),
         }),
         Status::Downloading {

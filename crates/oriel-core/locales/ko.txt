@@ -1166,7 +1166,6 @@ Settings_UpdateStatusUnchecked	아직 확인하지 않았습니다.
 Settings_UpdateStatusChecking	업데이트 확인 중…
 Settings_UpdateStatusUpToDate	최신 버전({0})입니다.
 Settings_UpdateStatusAvailable	새 버전 {0}을(를) 사용할 수 있습니다.
-Settings_UpdateStatusReleasePageOnly	새 버전 {0}을(를) 사용할 수 있습니다. 릴리스 페이지에서 다운로드하세요.
 Settings_UpdateStatusDownloading	버전 {0} 다운로드 중… {1}%
 Settings_UpdateStatusVerifying	버전 {0} 검증 중…
 Settings_UpdateStatusDownloaded	버전 {0} 다운로드가 완료되었습니다.

@@ -1166,7 +1166,6 @@ Settings_UpdateStatusUnchecked	未確認です。
 Settings_UpdateStatusChecking	アップデートを確認中…
 Settings_UpdateStatusUpToDate	最新バージョン（{0}）です。
 Settings_UpdateStatusAvailable	新しいバージョン {0} が利用可能です。
-Settings_UpdateStatusReleasePageOnly	新しいバージョン {0} が利用可能です。リリースページからダウンロードしてください。
 Settings_UpdateStatusDownloading	バージョン {0} をダウンロード中… {1}%
 Settings_UpdateStatusVerifying	バージョン {0} を検証中…
 Settings_UpdateStatusDownloaded	バージョン {0} をダウンロードしました。
