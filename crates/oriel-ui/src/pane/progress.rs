@@ -243,6 +243,16 @@ impl Panel {
         }
         Some(Hit::Card)
     }
+    pub(crate) fn press(&mut self, x: f32, y: f32) -> Option<Hit> {
+        let hit = self.hit(x, y)?;
+        self.pressed = Some(hit);
+        Some(hit)
+    }
+    pub(crate) fn release(&mut self, x: f32, y: f32) -> Option<Hit> {
+        self.pressed
+            .take()
+            .filter(|hit| self.hit(x, y) == Some(*hit))
+    }
     pub fn prepare(&mut self, engine: &TextEngine, strings: &Strings) -> windows::core::Result<()> {
         let w16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
         let key = format!("{}|{}", strings.panel_title(), strings.cancel_all());

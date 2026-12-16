@@ -1,4 +1,17 @@
 use super::*;
+
+impl App {
+    pub(super) fn over_progress(&self, point: POINT) -> bool {
+        let scale = self.g.dpi().max(96.) / 96.;
+        self.win
+            .services
+            .ops
+            .panel
+            .hit(point.x as f32 / scale, point.y as f32 / scale)
+            .is_some()
+    }
+}
+
 pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     with_app(|a| a.with_pane(|p, ctx| p.clear_rename_error(ctx)));
     rename::finish(false, false);
@@ -11,7 +24,8 @@ pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let shift_down = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
     let input = wheel_input(msg, wp.0, shift_down);
     with_app(|a| {
-        if let Some(point) = client_point {
+        let over_progress = client_point.is_some_and(|p| a.over_progress(p));
+        if let Some(point) = client_point.filter(|_| !over_progress) {
             let scale = a.g.dpi().max(96.) / 96.;
             let target = a.pointer_pane(point);
             if state::routed(target, || {
@@ -31,7 +45,9 @@ pub(super) fn wheel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             return;
         }
         // The pane under the pointer scrolls (M5.7); it does not become active.
-        let target = if a.ui.is_floating() && !a.win.active().menu.is_open() {
+        let target = if over_progress {
+            None // Shared overlay, including the gaps between floating panes.
+        } else if a.ui.is_floating() && !a.win.active().menu.is_open() {
             let Some(id) = client_point.and_then(|p| a.pane_at(p.x, p.y)) else {
                 return;
             };
@@ -136,6 +152,9 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
         return false;
     }
     let grip = with_app(|a| {
+        if a.over_progress(p) {
+            return false;
+        }
         let (x, y) = (p.x as f32, p.y as f32);
         // The pane under the cursor (M5.7), else the active one.
         let target = a.pointer_pane(p);

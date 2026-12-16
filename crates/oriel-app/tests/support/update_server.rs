@@ -61,6 +61,9 @@ impl LocalUpdateServer {
                         let hits = hits_bg.clone();
                         let path_hits = path_hits_bg.clone();
                         thread::spawn(move || {
+                            // Windows inherits the listener's nonblocking mode. Wait for the
+                            // request even when accept wins the race with the client's send.
+                            stream.set_nonblocking(false).unwrap();
                             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                             let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
                             let mut buf = [0u8; 4096];

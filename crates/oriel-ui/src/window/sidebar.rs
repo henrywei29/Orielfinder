@@ -1013,7 +1013,7 @@ impl App {
         }
         // Other pointer controllers must receive their own capture traffic.
         let blocked = self.strip_blocked();
-        if (captured || blocked) && !owns {
+        if !owns && (captured || blocked || self.over_progress(point)) {
             self.clear_sidebar_hover();
             return None;
         }
@@ -1158,7 +1158,9 @@ impl App {
     }
 
     fn sidebar_cursor(&self, point: POINT, captured: bool) -> Option<PCWSTR> {
-        if self.strip_blocked() || (captured && !self.sidebar.owns_pointer()) {
+        if self.strip_blocked()
+            || (!self.sidebar.owns_pointer() && (captured || self.over_progress(point)))
+        {
             return None;
         }
         let cols = self.sidebar_columns();

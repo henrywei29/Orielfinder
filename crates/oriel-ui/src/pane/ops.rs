@@ -1135,8 +1135,7 @@ impl Pane<'_> {
             ctx.changed(true);
             return Some(true);
         }
-        let hit = self.w.ops.panel.hit(x, y)?;
-        self.w.ops.panel.pressed = Some(hit);
+        self.w.ops.panel.press(x, y)?;
         ctx.changed(true);
         Some(true)
     }
@@ -1167,10 +1166,10 @@ impl Pane<'_> {
             ctx.changed(true);
             return true;
         }
-        let Some(pressed) = self.w.ops.panel.pressed.take() else {
+        if self.w.ops.panel.pressed.is_none() {
             return false;
-        };
-        if self.w.ops.panel.hit(x, y) == Some(pressed) {
+        }
+        if let Some(pressed) = self.w.ops.panel.release(x, y) {
             self.progress_action(ctx, pressed);
         }
         ctx.changed(true);

@@ -700,6 +700,34 @@ fn launch_process_exit_recovers_from_launching_to_pending_incomplete() {
 
 #[test]
 fn auto_check_preserves_downloaded_and_skips_during_confirming_install() {
+    fn check_and_start_download(run: &mut Run, button: &str) {
+        run.hook("settings:click:about.update.check");
+        // An auto-check may already have succeeded. Wait for the manual check
+        // and the matching UI, since the controls can lag behind the status.
+        run.wait(|events| {
+            events.iter().any(|ev| {
+                ev["event"] == "update_check_ok"
+                    && ev["source"] == "manual"
+                    && ev["result"] == "available"
+            })
+        });
+        for _ in 0..30 {
+            let st = run.state();
+            if object(&st, "about")["update"]["state"] == "available"
+                && object(&st, "control_details")
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["id"] == button && c["visible"] == true && c["enabled"] == true)
+            {
+                run.event(&format!("settings:click:{button}"), "update_download_begin");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("{button} was not ready after the manual check");
+    }
+
     let srv = LocalUpdateServer::start();
     let payload: Vec<u8> = b"auto-check-guard-payload-abcdef".to_vec();
     let sha = sha256_hex(&payload);
@@ -736,16 +764,7 @@ fn auto_check_preserves_downloaded_and_skips_during_confirming_install() {
         );
         run.wait(|e| count(e, "about_icon") == 1);
 
-        run.hook("settings:click:about.update.check");
-        run.wait(|e| count(e, "update_check_ok") >= 1);
-        for _ in 0..30 {
-            let st = run.state();
-            if control_ids(&st).contains(&"about.update.download".to_owned()) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        run.hook("settings:click:about.update.download");
+        check_and_start_download(&mut run, "about.update.download");
         run.wait(|e| count(e, "update_download_ok") == 1);
 
         // Wait for an automatic check that completes AFTER download finished.
@@ -778,16 +797,7 @@ fn auto_check_preserves_downloaded_and_skips_during_confirming_install() {
         );
         run.wait(|e| count(e, "about_icon") == 1);
 
-        run.hook("settings:click:about.update.check");
-        run.wait(|e| count(e, "update_check_ok") >= 1);
-        for _ in 0..30 {
-            let st = run.state();
-            if control_ids(&st).contains(&"about.update.downloadInstall".to_owned()) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        run.hook("settings:click:about.update.downloadInstall");
+        check_and_start_download(&mut run, "about.update.downloadInstall");
         run.wait(|e| count(e, "update_confirm_shown") == 1);
 
         // Wait for an auto-check skip occurring AFTER the confirmation card appeared.

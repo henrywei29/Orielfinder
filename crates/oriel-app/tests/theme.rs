@@ -14,6 +14,9 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW, WM_CLOSE},
 };
 
+// Keep the two Dev processes from competing for CPU/GPU during timed repaints.
+static THEME_TIMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Run {
     child: Child,
     output: PathBuf,
@@ -76,6 +79,7 @@ fn fixture() -> (PathBuf, String) {
 }
 #[test]
 fn all_themes_and_custom_accent_repaint_open_quick_look_in_order() {
+    let _timing = THEME_TIMING.lock().unwrap_or_else(|e| e.into_inner());
     let (root, scope) = fixture();
     let folder = root.join("folder");
     fs::create_dir(&folder).unwrap();
@@ -274,6 +278,7 @@ fn all_themes_and_custom_accent_repaint_open_quick_look_in_order() {
 }
 #[test]
 fn dark_start_hc_simulation_and_three_surface_light_switch() {
+    let _timing = THEME_TIMING.lock().unwrap_or_else(|e| e.into_inner());
     let (root, scope) = fixture();
     let folder = root.join("folder");
     fs::create_dir(&folder).unwrap();

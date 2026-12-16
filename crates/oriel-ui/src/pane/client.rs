@@ -88,11 +88,8 @@ impl Pane<'_> {
     ) -> Option<bool> {
         let scale = ctx.g.dpi().max(96.) / 96.;
         let git_open = self.s.git_bar.open;
-        if self
-            .s
-            .git_bar
-            .click([point.x as f32 / scale, point.y as f32 / scale])
-        {
+        let dip = [point.x as f32 / scale, point.y as f32 / scale];
+        if self.w.ops.panel.hit(dip[0], dip[1]).is_none() && self.s.git_bar.click(dip) {
             ctx.changed(true);
             return Some(false);
         }

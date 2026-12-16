@@ -7,8 +7,13 @@ use std::{
     fs,
     path::PathBuf,
     process::{Child, Command},
+    sync::RwLock,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+// Only the update exit budget needs an isolated run. Take the guard before
+// spawning children so they are reaped before the guard is released.
+static DEV_RUNS: RwLock<()> = RwLock::new(());
 
 struct BoundedChild(Child);
 impl BoundedChild {
@@ -161,6 +166,7 @@ fn created_hwnd(log: &str, window: Option<u32>) -> HWND {
 
 #[test]
 fn network_close_releases_state_and_forwarding_before_process_rundown() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let scope = instance_scope::new();
     let base = temp("network-release");
     fs::create_dir_all(base.join("index-root")).unwrap();
@@ -275,6 +281,7 @@ fn network_close_releases_state_and_forwarding_before_process_rundown() {
 
 #[test]
 fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let scope = instance_scope::new();
     let launch = |base: &std::path::Path, extra: &[&str]| launch_in(&scope, base, extra);
     let a = temp("primary");
@@ -379,6 +386,7 @@ fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() 
 /// both save placement when they close. Closing the secondary first leaves the
 /// primary as the only window that saves placement. Both orders exit with code 0.
 fn new_window_then_close(primary_first: bool) {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let scope = instance_scope::new();
     let a = temp("nw-primary");
     let b = temp("nw-second");
@@ -458,6 +466,7 @@ fn new_window_closing_secondary_first_exits_zero() {
 
 #[test]
 fn clean_exit_releases_mutex_and_allows_immediate_new_primary() {
+    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let scope = instance_scope::new();
     let base = temp("reacquire");
     fs::create_dir_all(base.join("index-root")).unwrap();
@@ -533,6 +542,7 @@ fn update_exit(hidden: bool) {
         identity::scoped,
         json::{self, Value},
     };
+    let _guard = DEV_RUNS.write().unwrap_or_else(|e| e.into_inner());
     let scope = instance_scope::new();
     let base = temp("update");
     let data = base.join(CURRENT.data_dir_name);

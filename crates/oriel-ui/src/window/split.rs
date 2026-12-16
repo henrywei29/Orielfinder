@@ -195,6 +195,7 @@ impl App {
     pub(super) fn press_activates(&mut self, point: POINT) {
         if !self.ui.has_headers()
             || self.win.active_pane().overlay_modal()
+            || self.over_progress(point)
             || (self.ui.is_floating() && self.win.active().menu.is_open())
             || self.ui.multi_divider_hit(point.x, point.y).is_some()
         {
@@ -830,7 +831,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                     Some(divider_cursor(d.axis))
                 } else if a.split.divider.is_some() {
                     Some(IDC_SIZEWE)
-                } else if a.strip_blocked() {
+                } else if a.strip_blocked() || a.over_progress(p) {
                     None
                 } else {
                     a.ui.multi_divider_hit(p.x, p.y)
@@ -852,6 +853,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let point = screen_point(lp);
             let (divider, pane) = with_app(|a| {
+                if a.over_progress(point) {
+                    return (false, false);
+                }
                 let divider = a.divider_press(point);
                 (divider, !divider && a.pane_drag_at(point).is_some())
             })

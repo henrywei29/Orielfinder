@@ -23,9 +23,10 @@ fn disk(f: &Fixture) -> Value {
     json::from_slice(&fs::read(f.paths.settings()).unwrap()).unwrap()
 }
 fn completion_saved(f: &Fixture) -> bool {
-    // During the existing bounded poll, the writer can briefly own the file.
+    // While the writer replaces settings, the path can briefly be missing or locked.
     match fs::read(f.paths.settings()) {
         Ok(bytes) => json::from_slice::<Value>(&bytes).unwrap()["OnboardingCompleted"] == true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) if e.raw_os_error() == Some(32) => false, // ERROR_SHARING_VIOLATION
         Err(e) => panic!("reading onboarding settings: {e}"),
     }
@@ -278,8 +279,9 @@ fn reduced_motion_is_instant_and_dev_default_fm_is_disabled() {
     assert_eq!(s["demo_running"], false);
     assert_eq!(s["dfm_enabled"], false);
     assert_eq!(s["dfm_checked"], false);
+    // The state hook can run before paint reports this sole navigation.
     let transition = run
-        .events()
+        .wait(|e| count(e, "onboarding_transition") > 0)
         .into_iter()
         .rev()
         .find(|e| e["event"] == "onboarding_transition")
@@ -316,11 +318,21 @@ fn disabling_motion_mid_demo_snaps_and_hc_uses_the_broadcast_palette() {
         }
         assert!(Instant::now() < deadline, "motion did not settle: {s}");
     }
-    let frames = count(&run.events(), "onboarding_anim");
+    // Paint reports each demo once, possibly after the stopped state above.
+    let events = run.wait(|events| {
+        events
+            .iter()
+            .any(|e| e["event"] == "onboarding_anim" && e["page"] == "1" && e["settled"] == "true")
+    });
+    let reports = count(&events, "onboarding_anim");
+    assert_eq!(reports, 2); // Welcome and page 1, with no duplicate reports.
     run.hook("sys:anim:1");
     std::thread::sleep(Duration::from_millis(120));
-    assert_eq!(state(&mut run)["timer_running"], false);
-    assert_eq!(count(&run.events(), "onboarding_anim"), frames);
+    let s = state(&mut run);
+    assert_eq!(s["anim"], true);
+    assert_eq!(s["timer_running"], false);
+    assert_eq!(s["demo_running"], false);
+    assert_eq!(count(&run.events(), "onboarding_anim"), reports);
     run.hook("sys:hc:1");
     loop {
         let s = state(&mut run);

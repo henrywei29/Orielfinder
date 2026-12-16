@@ -235,10 +235,10 @@ impl Run {
 }
 impl Drop for Run {
     fn drop(&mut self) {
-        if self.child.try_wait().is_ok_and(|s| s.is_none()) {
-            if isolated::kill_dev(&mut self.child).is_ok() {
-                let _ = self.child.wait();
-            }
+        if self.child.try_wait().is_ok_and(|s| s.is_none())
+            && isolated::kill_dev(&mut self.child).is_ok()
+        {
+            let _ = self.child.wait();
         }
     }
 }

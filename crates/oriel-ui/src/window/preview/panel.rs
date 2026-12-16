@@ -1103,12 +1103,138 @@ impl State {
     }
 }
 
+fn preview_target(
+    rect: Option<[f32; 4]>,
+    p: POINT,
+    dpi: f32,
+    progress: &crate::pane::progress::Panel,
+) -> Option<([f32; 2], bool)> {
+    let [l, t, r, b] = rect?;
+    let scale = dpi.max(96.0) / 96.0;
+    let [x, y] = [p.x as f32 / scale, p.y as f32 / scale];
+    // The window-wide card covers both the preview and its splitter.
+    ((l - SPLITTER..r).contains(&x) && (t..b).contains(&y) && progress.hit(x, y).is_none())
+        .then_some(([x, y], x < l))
+}
+
+#[cfg(all(test, not(feature = "release")))]
+mod progress_tests {
+    use super::{preview_target, POINT};
+    use crate::pane::progress::{Hit, Panel};
+    use oriel_ops::manager::Status;
+
+    fn running_job() -> Panel {
+        let mut panel = Panel::default();
+        panel.show_demo(&crate::strings::EN);
+        panel.area = [0., 0., 1000., 800.];
+        panel.rows.truncate(1);
+        panel.rows[0].id = 2;
+        assert_eq!(panel.rows[0].status, Status::Running);
+        panel
+    }
+
+    fn pixels(x: f32, y: f32, dpi: f32) -> POINT {
+        POINT {
+            x: (x * dpi / 96.) as i32,
+            y: (y * dpi / 96.) as i32,
+        }
+    }
+
+    #[test]
+    fn progress_buttons_receive_each_press_and_release_once_before_preview() {
+        for width in [320., 160.] {
+            let rect = Some([1000. - width, 0., 1000., 800.]);
+            for dpi in [96., 144., 192.] {
+                let mut preview_hits = Vec::new();
+                let mut actions = Vec::new();
+                for (x, y) in [(928., 724.), (958., 724.), (944., 688.)] {
+                    let mut panel = running_job();
+                    if preview_target(rect, pixels(x, y, dpi), dpi, &panel).is_some() {
+                        preview_hits.push((x, y));
+                    } else {
+                        panel.press(x, y).unwrap();
+                    }
+                    if let Some(hit) = panel.release(x, y) {
+                        actions.push(hit);
+                        assert!(panel.demo_action(hit));
+                    }
+                    assert_eq!(panel.release(x, y), None);
+                }
+                assert_eq!(
+                    actions,
+                    [Hit::Pause(2), Hit::Cancel(2), Hit::CancelAll],
+                    "width={width}, dpi={dpi}, preview consumed {preview_hits:?}"
+                );
+                assert!(preview_hits.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn progress_blank_edges_and_cancelled_presses_leave_preview_usable() {
+        let mut panel = running_job();
+        for width in [160., 320.] {
+            let left = 1000. - width;
+            let rect = Some([left, 0., 1000., 800.]);
+            for dpi in [96., 144., 192.] {
+                let target = |x, y| preview_target(rect, pixels(x, y, dpi), dpi, &panel);
+                assert_eq!(target(984., 724.), Some(([984., 724.], false)));
+                assert_eq!(target(left - 2., 400.), Some(([left - 2., 400.], true)));
+                assert_eq!(target(900., 780.), None);
+                assert_eq!(panel.hit(900., 780.), Some(Hit::Card));
+                if width == 160. {
+                    assert_eq!(target(left - 2., 724.), None);
+                }
+                assert_eq!(target(928., 724.), None);
+                panel.press(928., 724.).unwrap();
+                assert_eq!(panel.release(984., 724.), None);
+                assert_eq!(panel.release(928., 724.), None);
+            }
+        }
+        let point = pixels(928., 724., 96.);
+        assert_eq!(preview_target(None, point, 96., &panel), None);
+        panel.press(928., 724.).unwrap();
+        panel.rows.clear();
+        assert_eq!(panel.release(928., 724.), None);
+        let rect = Some([680., 0., 1000., 800.]);
+        assert_eq!(
+            preview_target(rect, point, 96., &panel),
+            Some(([928., 724.], false))
+        );
+    }
+
+    #[test]
+    fn progress_resume_and_single_cancel_preserve_the_other_job() {
+        let mut panel = running_job();
+        let mut other = panel.rows[0].clone();
+        other.id = 3;
+        panel.rows.push(other);
+        let rect = Some([680., 0., 1000., 800.]);
+        let click = |panel: &mut Panel, x, y| {
+            assert_eq!(preview_target(rect, pixels(x, y, 96.), 96., panel), None);
+            panel.press(x, y).unwrap();
+            let action = panel.release(x, y).unwrap();
+            assert!(panel.demo_action(action));
+            action
+        };
+        assert_eq!(click(&mut panel, 928., 638.), Hit::Pause(2));
+        assert_eq!(panel.rows[0].status, Status::Paused);
+        assert_eq!(click(&mut panel, 928., 638.), Hit::Pause(2));
+        assert_eq!(panel.rows[0].status, Status::Running);
+        assert_eq!(click(&mut panel, 958., 638.), Hit::Cancel(2));
+        assert_eq!(panel.rows.len(), 1);
+        assert_eq!(panel.rows[0].id, 3);
+        assert_eq!(click(&mut panel, 944., 688.), Hit::CancelAll);
+        assert!(panel.rows.is_empty());
+    }
+}
+
 impl App {
     pub(in crate::window) fn focus_preview_region(&mut self, id: PaneId) {
         self.focus_preview(id, None);
     }
     pub(in crate::window) fn preview_header_hit(&self, point: POINT) -> Option<PaneId> {
-        if self.strip_blocked() || popup::is_open() {
+        if self.strip_blocked() || popup::is_open() || self.over_progress(point) {
             return None;
         }
         let id = self.pane_at(point.x, point.y)?;
@@ -1131,14 +1257,9 @@ impl App {
             return None;
         }
         let preview = &self.win.panes.get(id)?.preview;
-        let [l, t, r, b] = preview.rect.filter(|_| preview.visible())?;
-        let scale = self.g.dpi().max(96.0) / 96.0;
-        let [x, y] = [p.x as f32 / scale, p.y as f32 / scale];
-        if (l - SPLITTER..r).contains(&x) && (t..b).contains(&y) {
-            Some((id, [x, y], x < l))
-        } else {
-            None
-        }
+        let rect = preview.rect.filter(|_| preview.visible());
+        let (dip, grip) = preview_target(rect, p, self.g.dpi(), &self.win.services.ops.panel)?;
+        Some((id, dip, grip))
     }
 
     pub(in crate::window) fn blur_preview(&mut self) {
@@ -1955,11 +2076,12 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
         WM_MOUSEMOVE => {
             with_app(|a| {
                 // SAFETY: read-only capture query for this UI thread's hover routing.
-                let point = if unsafe { GetCapture() }.0.is_null() {
-                    client_dip(a, lp)
-                } else {
-                    [-1., -1.]
-                };
+                let point =
+                    if unsafe { GetCapture() }.0.is_null() && !a.over_progress(screen_point(lp)) {
+                        client_dip(a, lp)
+                    } else {
+                        [-1., -1.]
+                    };
                 let mut dirty = false;
                 for pane in a.win.panes.iter_mut() {
                     dirty |= pane.preview.hover_metadata_label(point);

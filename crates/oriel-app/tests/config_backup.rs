@@ -25,7 +25,10 @@ use windows::Win32::{
 fn settings_theme_frame_precedes_its_page_model_refresh() {
     let f = Fixture::new();
     let mut run = f.start("settings:open:general", false);
-    let before = run.wait(|events| count(events, "settings_window_open") > 0);
+    // Registration posts an asset notification that can refresh the page after first paint.
+    let before = run.wait(|events| {
+        count(events, "settings_window_open") > 0 && count(events, "settings_refresh") > 0
+    });
     let refreshes = count(&before, "settings_refresh");
     run.hook("theme:set:dark");
     let events = run.wait(|events| {

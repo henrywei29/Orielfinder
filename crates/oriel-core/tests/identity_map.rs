@@ -45,6 +45,7 @@ fn build_identity_map_matches_both_identities() {
                 ("archive_open_dir", identity.archive_open_dir),
                 ("archive_preview_dir", identity.archive_preview_dir),
                 ("data_dir_name", identity.data_dir_name),
+                ("product_id", identity.product_id),
             ]),
             "{name}"
         );

@@ -189,6 +189,14 @@ impl Run {
                     })
         });
     }
+    fn enable_tab1_path(&mut self) {
+        self.set("general.tab1Behavior", 2.into(), "Tab1StartupBehavior");
+        // settings_changed acknowledges the broadcast before the page rebuilds its controls.
+        let until = Instant::now() + Duration::from_secs(8);
+        while control(&self.state(), "general.tab1Path")[4] != "true" {
+            assert!(Instant::now() < until, "left startup path did not enable");
+        }
+    }
     fn open(&mut self, page: &str) {
         let before = count(&self.events(), "settings_page");
         self.hook("1", &format!("settings:open:{page}"));
@@ -543,7 +551,7 @@ fn general_picker_saves_verbatim_refuses_credentials_and_starts_the_left_folder(
             GetWindowThreadProcessId(r.hwnd("1"), None)
         );
     }
-    r.set("general.tab1Behavior", 2.into(), "Tab1StartupBehavior");
+    r.enable_tab1_path();
     r.hook("1", "settings:click:general.tab1Path");
     assert_eq!(r.state()["focused"], "general.tab1Path");
     r.hook("1", "settings:key:Tab");
@@ -614,7 +622,7 @@ fn general_disabling_tray_restores_a_hidden_main_window() {
 fn general_missing_startup_folder_falls_back_to_home() {
     let mut r = Run::start("settings:open:general");
     r.ready("general", 1);
-    r.set("general.tab1Behavior", 2.into(), "Tab1StartupBehavior");
+    r.enable_tab1_path();
     let missing = r.root.join("missing").to_string_lossy().into_owned();
     r.set("general.tab1Path", missing.into(), "Tab1StartupPath");
     r.restart("settings:feature-state");

@@ -248,7 +248,7 @@ mod tests {
     use super::*;
     #[test]
     fn unreadable_credentials_disable_changes_for_store_lifetime() {
-        let paths = AppPaths::from_local_app_data(&test_dir("credentials"));
+        let paths = AppPaths::from_local_app_data(test_dir("credentials"));
         let store = Store::new(&paths);
         let secret = Secret::new("fixture".into());
         store.set_credential("a", Some(&secret)).unwrap();
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn unknown_protocol_keeps_readable_rows_and_both_files() {
-        let paths = AppPaths::from_local_app_data(&test_dir("unknown"));
+        let paths = AppPaths::from_local_app_data(test_dir("unknown"));
         let store = Store::new(&paths);
         let row = ConnectionInfo {
             host: "localhost".into(),
