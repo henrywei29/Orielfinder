@@ -8,6 +8,10 @@ use std::{
 };
 pub(crate) const WM_WATCH: u32 = WM_APP + 13;
 pub(crate) const WM_START_WATCH: u32 = WM_APP + 14;
+#[cfg(all(test, not(feature = "release")))]
+thread_local! {
+    pub(crate) static WATCH_UPDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 struct Reap {
     watcher: Watcher,
     ack: Option<mpsc::Sender<()>>,
@@ -47,6 +51,8 @@ impl Watch {
         }
     }
     fn retire(&mut self, wait: bool) -> bool {
+        #[cfg(all(test, not(feature = "release")))]
+        WATCH_UPDATES.set(WATCH_UPDATES.get() + 1);
         self.serial = 0;
         self.path = None;
         self.pending = false;
@@ -118,6 +124,8 @@ impl Watch {
         Ok((serial, watcher))
     }
     pub(super) fn sync_extra(&mut self, paths: Vec<PathBuf>, diag: &SharedDiagnostics) {
+        #[cfg(all(test, not(feature = "release")))]
+        WATCH_UPDATES.set(WATCH_UPDATES.get() + 1);
         self.failed_extra.retain(|p| paths.contains(p));
         let obsolete: Vec<_> = self
             .extra
@@ -149,6 +157,8 @@ impl Watch {
         }
     }
     fn clear_extra(&mut self) {
+        #[cfg(all(test, not(feature = "release")))]
+        WATCH_UPDATES.set(WATCH_UPDATES.get() + 1);
         let watchers = std::mem::take(&mut self.extra);
         for (_, (_, watcher)) in watchers {
             self.reap(watcher, false);
@@ -167,10 +177,14 @@ impl Pane<'_> {
         self.s.watch.current.as_ref()
     }
     pub(crate) fn schedule_watch(&self, ctx: &mut PaneContext<'_>) {
+        #[cfg(all(test, not(feature = "release")))]
+        WATCH_UPDATES.set(WATCH_UPDATES.get() + 1);
         // SAFETY: defer construction until after first list presentation and APP borrow.
         let _ = platform::post_with(ctx.hwnd, WM_START_WATCH, self.s.id.wparam());
     }
     pub(crate) fn start_watch(&mut self, ctx: &mut PaneContext<'_>) {
+        #[cfg(all(test, not(feature = "release")))]
+        WATCH_UPDATES.set(WATCH_UPDATES.get() + 1);
         if self.s.search.active() {
             return;
         }

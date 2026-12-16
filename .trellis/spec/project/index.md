@@ -44,6 +44,7 @@ file manager. `Span` is a **legacy name**, never the current application name.
 | [Git Workspace Safety](./git-workspace-safety.md) | Non-negotiable rules for the shared, heavily-modified working tree |
 | [Multi-Agent Handoff](./multi-agent-handoff.md) | Codex / Claude Code / Antigravity start + end-of-session protocol |
 | [Dev-only by default](./dev-release-boundary.md) | **User rule:** all changes stay Dev unless the user says "放进正式版本" or "输出exe" |
+| [v2 Release Process](./release-process.md) | v2 (Rust) release steps: version → check → release build → Inno → user signs → update.json → GitHub Releases → verify → rollback; `RELEASE_SIGNER_FINGERPRINTS` |
 
 ---
 

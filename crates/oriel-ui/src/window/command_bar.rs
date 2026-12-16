@@ -17,6 +17,13 @@ use std::time::Instant;
 const TIMER_BAR_TOOLTIP: usize = 29;
 const TOOLTIP_MS: u32 = 600;
 
+#[cfg(all(test, not(feature = "release")))]
+thread_local! {
+    pub(super) static BAR_LAYOUTS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static BAR_SYNCS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static BAR_UPDATES: Cell<usize> = const { Cell::new(0) };
+}
+
 pub(super) struct CommandBarState {
     expanded: Option<BarHit>,
     state: ToolbarState,
@@ -178,6 +185,8 @@ impl App {
         )
     }
     pub(super) fn relayout_command_bar(&mut self) {
+        #[cfg(all(test, not(feature = "release")))]
+        BAR_LAYOUTS.set(BAR_LAYOUTS.get() + 1);
         self.command_bar.scroll = self.bar_layout().scroll;
         self.cancel_bar_press();
     }
@@ -228,6 +237,8 @@ impl App {
         }
     }
     pub(super) fn sync_toolbar_state(&mut self) {
+        #[cfg(all(test, not(feature = "release")))]
+        BAR_SYNCS.set(BAR_SYNCS.get() + 1);
         if self.closing || self.tool.is_some() {
             return;
         }
@@ -279,6 +290,8 @@ impl App {
                     .state
                     .multi
                     .map(|m| m.arrangement.is_some());
+        #[cfg(all(test, not(feature = "release")))]
+        BAR_UPDATES.set(BAR_UPDATES.get() + 1);
         self.command_bar.state = state;
         uia::chrome::invalidate_surface(uia::chrome::Surface::CommandBar);
         if mode_changed {

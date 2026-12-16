@@ -1130,6 +1130,34 @@ mod tests {
     }
 
     #[test]
+    fn every_catalog_item_is_enabled_and_available_with_prerequisites() {
+        let tabs = [OpenTab {
+            index: 0,
+            title: "Docs".into(),
+        }];
+        let catalog = build_catalog(&EN, &Bindings::default(), &Settings::default(), &tabs);
+        let ctx = PaletteContext {
+            compress: true,
+            extract: true,
+            folder_view: true,
+            writable_folder: true,
+            is_category: false,
+            is_recycle_bin: false,
+            selected_count: 1,
+            quick_look_enabled: true,
+            split_active: true,
+            shelf_enabled: true,
+            shelf_writable: true,
+            shelf_has_items: true,
+        };
+        assert!(catalog.iter().any(|item| item.tab_index == Some(0)));
+        for item in &catalog {
+            assert!(item.is_enabled, "disabled at build: {item:?}");
+            assert!(is_available(item, &ctx), "unavailable: {item:?}");
+        }
+    }
+
+    #[test]
     fn catalog_completeness_and_localised_groups() {
         let bindings = Bindings::default();
         let mut settings = Settings::default();

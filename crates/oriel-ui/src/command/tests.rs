@@ -68,6 +68,7 @@ fn registry_defaults_resolve_to_declared_commands() {
     let index = index(&bindings);
     let mut ids = std::collections::HashSet::new();
     for entry in REGISTRY {
+        assert_ne!(entry.command, Command::Unavailable, "{}", entry.id);
         assert!(ids.insert(entry.id), "{}", entry.id);
         assert!(EN.shortcut_name(entry.display_name_key).is_some());
         assert!(ZH.shortcut_name(entry.display_name_key).is_some());

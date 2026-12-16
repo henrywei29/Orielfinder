@@ -858,6 +858,11 @@ fn run_window(
                 registry::ToolKind::Onboarding => unreachable!("onboarding has no panes"),
             }
         }
+        #[cfg(all(test, not(feature = "release")))]
+        if let Some(check) = activation_test::BEFORE_SHOW.take() {
+            with_app(check).expect("hidden test window");
+            return Ok(());
+        }
         // A tear-off goes to the cursor's latest position before it shows.
         place_follower(hwnd, spec.follow.as_deref());
         // SAFETY: show without activation first; software EndDraw completes before
@@ -1278,6 +1283,9 @@ impl App {
         );
     }
 }
+
+#[cfg(all(test, not(feature = "release")))]
+mod activation_test;
 
 #[cfg(test)]
 mod tests {
