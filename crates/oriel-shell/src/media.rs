@@ -4,19 +4,23 @@ use std::{
     io::{BufReader, Read, Seek, SeekFrom},
     os::windows::ffi::OsStrExt,
     path::Path,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 use windows::{
-    core::{Result, PCWSTR},
+    core::{w, Result, PCWSTR},
     Win32::{
         Storage::EnhancedStorage::{
             PKEY_Audio_EncodingBitrate, PKEY_MIMEType, PKEY_Media_Duration, PKEY_Music_AlbumTitle,
             PKEY_Music_Artist, PKEY_Video_EncodingBitrate, PKEY_Video_FrameHeight,
             PKEY_Video_FrameWidth, PKEY_Video_TotalBitrate,
         },
-        System::Com::{
-            CoTaskMemFree, IBindCtx,
-            StructuredStorage::{PropVariantToUInt32, PropVariantToUInt64},
+        System::{
+            Com::{
+                CoTaskMemFree, IBindCtx,
+                StructuredStorage::{PropVariantToUInt32, PropVariantToUInt64},
+            },
+            LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
         },
         UI::Shell::PropertiesSystem::{
             IPropertyStore, PSFormatForDisplayAlloc, SHGetPropertyStoreFromParsingName,
@@ -25,6 +29,23 @@ use windows::{
         },
     },
 };
+
+fn load_system_module(name: PCWSTR) -> bool {
+    // SAFETY: callers pass static, terminated DLL names. Keep the successful
+    // loader reference for the lifetime of the delay-loaded calls.
+    unsafe { LoadLibraryExW(name, None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_ok()
+}
+
+pub(crate) fn media_platform_available() -> bool {
+    static PLATFORM: OnceLock<bool> = OnceLock::new();
+    *PLATFORM.get_or_init(|| load_system_module(w!("mfplat.dll")))
+}
+
+/// Playback uses the source reader in addition to the platform needed by HEVC.
+pub fn media_playback_available() -> bool {
+    static READER: OnceLock<bool> = OnceLock::new();
+    media_platform_available() && *READER.get_or_init(|| load_system_module(w!("mfreadwrite.dll")))
+}
 
 #[derive(Clone, Default)]
 pub struct MediaProperties {

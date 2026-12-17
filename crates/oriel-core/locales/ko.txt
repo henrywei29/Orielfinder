@@ -626,6 +626,7 @@ Text_BackAltLeftArrow	뒤로(Alt+Left Arrow)
 Text_ForwardAltRightArrow	앞으로(Alt+Right Arrow)
 Text_UpAltUpArrow	위로(Alt+Up Arrow)
 Text_RefreshF	새로 고침(F5)
+Text_MissingMediaComponents	시스템에 미디어 구성 요소가 없습니다
 Text_UnsupportedMediaOrMissingCodec	지원되지 않는 미디어이거나 코덱이 없습니다
 Text_GraphicsDeviceUnavailableForVideo	동영상에 사용할 그래픽 장치를 이용할 수 없습니다
 Text_ImageCopied	이미지를 복사했습니다.

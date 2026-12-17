@@ -626,6 +626,7 @@ Text_BackAltLeftArrow	Back (Alt+Left Arrow)
 Text_ForwardAltRightArrow	Forward (Alt+Right Arrow)
 Text_UpAltUpArrow	Up (Alt+Up Arrow)
 Text_RefreshF	Refresh (F5)
+Text_MissingMediaComponents	System media components are missing
 Text_UnsupportedMediaOrMissingCodec	Unsupported media or missing codec
 Text_GraphicsDeviceUnavailableForVideo	Graphics device unavailable for video
 Text_ImageCopied	Image copied.

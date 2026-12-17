@@ -40,7 +40,7 @@ use windows::{
 mod audio;
 mod reader;
 
-static MF_STARTED: OnceLock<Result<(), HRESULT>> = OnceLock::new();
+static MF_STARTED: OnceLock<Result<(), Problem>> = OnceLock::new();
 #[cfg(not(feature = "release"))]
 static LIVE_ENGINES: AtomicU32 = AtomicU32::new(0);
 #[cfg(not(feature = "release"))]
@@ -48,12 +48,23 @@ static CREATED_ENGINES: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Problem {
+    MissingComponents,
     Unsupported,
     AudioDevice,
     File,
     Empty,
     Graphics,
     Playback,
+}
+
+fn start_media(
+    available: bool,
+    start: impl FnOnce() -> windows::core::Result<()>,
+) -> Result<(), Problem> {
+    if !available {
+        return Err(Problem::MissingComponents);
+    }
+    start().map_err(|error| Problem::from_code(error.code()))
 }
 
 impl Problem {
@@ -756,10 +767,12 @@ impl Active {
         } else {
             None
         };
-        // SAFETY: initialized player MTA, one MF startup for the process lifetime.
-        MF_STARTED
-            .get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }.map_err(|e| e.code()))
-            .map_err(Problem::from_code)?;
+        (*MF_STARTED.get_or_init(|| {
+            start_media(oriel_shell::media_playback_available(), || {
+                // SAFETY: both DLLs are loaded, initialized player MTA, one startup per process.
+                unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }
+            })
+        }))?;
         #[cfg(not(feature = "release"))]
         let phase = {
             trace.times[3] = Some(phase.elapsed());
@@ -1345,6 +1358,16 @@ impl Problem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_media_components_have_a_dedicated_playback_message() {
+        let problem = start_media(false, || panic!("must not call MFStartup")).unwrap_err();
+        assert_eq!(problem, Problem::MissingComponents);
+        assert_eq!(
+            crate::strings::ZH.preview_media_error(problem),
+            "系统缺少媒体组件"
+        );
+    }
 
     #[test]
     fn maps_file_device_and_codec_errors() {

@@ -626,6 +626,7 @@ Text_BackAltLeftArrow	Précédent (Alt+Left Arrow)
 Text_ForwardAltRightArrow	Suivant (Alt+Right Arrow)
 Text_UpAltUpArrow	Dossier parent (Alt+Up Arrow)
 Text_RefreshF	Actualiser (F5)
+Text_MissingMediaComponents	Des composants multimédias du système sont manquants
 Text_UnsupportedMediaOrMissingCodec	Média non pris en charge ou codec manquant
 Text_GraphicsDeviceUnavailableForVideo	Périphérique graphique indisponible pour la vidéo
 Text_ImageCopied	Image copiée.

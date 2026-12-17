@@ -626,6 +626,7 @@ Text_BackAltLeftArrow	后退 (Alt+向左键)
 Text_ForwardAltRightArrow	前进 (Alt+向右键)
 Text_UpAltUpArrow	向上 (Alt+向上键)
 Text_RefreshF	刷新 (F5)
+Text_MissingMediaComponents	系统缺少媒体组件
 Text_UnsupportedMediaOrMissingCodec	不支持的媒体格式或缺少解码器
 Text_GraphicsDeviceUnavailableForVideo	视频预览所需的图形设备不可用
 Text_ImageCopied	已复制图片。

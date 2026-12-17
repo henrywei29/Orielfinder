@@ -164,14 +164,22 @@ impl Frame {
 struct Startup;
 impl Startup {
     fn new() -> Result<Self> {
-        Self::retain(&mut crate::lock(&MF_USERS), || {
+        let available = crate::media::media_platform_available();
+        Self::retain(&mut crate::lock(&MF_USERS), available, || {
             // SAFETY: first live user under the process-wide mutex; paired with MFShutdown
             // when the last Startup token drops, after its MFT has been released.
             unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }
         })?;
         Ok(Self)
     }
-    fn retain(users: &mut usize, start: impl FnOnce() -> Result<()>) -> Result<()> {
+    fn retain(
+        users: &mut usize,
+        available: bool,
+        start: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        if !available {
+            return Err(no_decoder_error());
+        }
         if *users == 0 {
             start()?;
         }
@@ -814,6 +822,21 @@ mod tests {
         assert_eq!(NO_DECODER_OVERRIDE.with(std::cell::Cell::get), None);
     }
     #[test]
+    fn missing_media_platform_skips_hevc_startup() {
+        let mut users = 0;
+        let mut started = false;
+        let start = || {
+            started = true;
+            Err(Error::from_hresult(
+                windows::Win32::Foundation::ERROR_MOD_NOT_FOUND.to_hresult(),
+            ))
+        };
+        let error = Startup::retain(&mut users, false, start).unwrap_err();
+        assert!(!started, "must not call MFStartup without mfplat.dll");
+        assert_eq!(error.code(), MF_E_TOPO_CODEC_NOT_FOUND);
+        assert_eq!(users, 0);
+    }
+    #[test]
     fn mf_refcount_pairs_start_stop_for_overlapping_and_sequential_users() {
         let mut users = 0;
         let events = std::cell::RefCell::new(Vec::new());
@@ -822,8 +845,8 @@ mod tests {
             Ok(())
         };
         let stop = || events.borrow_mut().push("stop");
-        Startup::retain(&mut users, start).unwrap();
-        Startup::retain(&mut users, start).unwrap();
+        Startup::retain(&mut users, true, start).unwrap();
+        Startup::retain(&mut users, true, start).unwrap();
         assert_eq!(users, 2);
         Startup::release(&mut users, stop);
         assert_eq!(users, 1);
@@ -831,9 +854,9 @@ mod tests {
         Startup::release(&mut users, stop);
         assert_eq!(users, 0);
         assert_eq!(*events.borrow(), ["start", "stop"]);
-        assert!(Startup::retain(&mut users, || Err(fail())).is_err());
+        assert!(Startup::retain(&mut users, true, || Err(fail())).is_err());
         assert_eq!(users, 0);
-        Startup::retain(&mut users, start).unwrap();
+        Startup::retain(&mut users, true, start).unwrap();
         Startup::release(&mut users, stop);
         assert_eq!(*events.borrow(), ["start", "stop", "start", "stop"]);
     }

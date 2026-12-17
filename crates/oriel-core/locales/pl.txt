@@ -626,6 +626,7 @@ Text_BackAltLeftArrow	Wstecz (Alt+Left Arrow)
 Text_ForwardAltRightArrow	Dalej (Alt+Right Arrow)
 Text_UpAltUpArrow	W górę (Alt+Up Arrow)
 Text_RefreshF	Odśwież (F5)
+Text_MissingMediaComponents	W systemie brakuje składników multimedialnych
 Text_UnsupportedMediaOrMissingCodec	Nieobsługiwane multimedia lub brak kodeka
 Text_GraphicsDeviceUnavailableForVideo	Urządzenie graficzne do odtwarzania wideo jest niedostępne
 Text_ImageCopied	Skopiowano obraz.

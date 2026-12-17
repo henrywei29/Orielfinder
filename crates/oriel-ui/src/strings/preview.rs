@@ -21,6 +21,7 @@ impl Strings {
     ) -> &'static str {
         use crate::window::preview::media_engine::Problem::*;
         match problem {
+            MissingComponents => self.t(Key::Text_MissingMediaComponents),
             Unsupported => self.t(Key::Text_UnsupportedMediaOrMissingCodec),
             AudioDevice => self.t(Key::Text_AudioDeviceUnavailable),
             File => self.t(Key::Text_FileUnavailableOrInUse),

@@ -626,6 +626,7 @@ Text_BackAltLeftArrow	戻る（Alt+Left Arrow）
 Text_ForwardAltRightArrow	進む（Alt+Right Arrow）
 Text_UpAltUpArrow	上へ（Alt+Up Arrow）
 Text_RefreshF	最新の情報に更新（F5）
+Text_MissingMediaComponents	システムにメディア コンポーネントがありません
 Text_UnsupportedMediaOrMissingCodec	未対応のメディア、またはコーデックがありません
 Text_GraphicsDeviceUnavailableForVideo	動画に使用するグラフィックス デバイスを利用できません
 Text_ImageCopied	画像をコピーしました。

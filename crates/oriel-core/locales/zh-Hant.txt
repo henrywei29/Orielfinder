@@ -626,6 +626,7 @@ Text_BackAltLeftArrow	上一頁（Alt+Left Arrow）
 Text_ForwardAltRightArrow	下一頁（Alt+Right Arrow）
 Text_UpAltUpArrow	上一層（Alt+Up Arrow）
 Text_RefreshF	重新整理（F5）
+Text_MissingMediaComponents	系統缺少媒體元件
 Text_UnsupportedMediaOrMissingCodec	不支援的媒體，或缺少轉碼器
 Text_GraphicsDeviceUnavailableForVideo	無法使用圖形裝置播放影片
 Text_ImageCopied	已複製影像。

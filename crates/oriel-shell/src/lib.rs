@@ -21,7 +21,7 @@ pub mod quick_access;
 pub mod ui_language;
 pub mod update;
 pub mod wsearch;
-pub use media::MediaProperties;
+pub use media::{media_playback_available, MediaProperties};
 pub mod office;
 pub mod pdf;
 pub mod recycle;
