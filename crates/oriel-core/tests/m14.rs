@@ -190,6 +190,41 @@ fn corrupt_settings_are_preserved_and_missing_settings_are_lazy() {
 }
 
 #[test]
+fn settings_replacement_loads_only_the_published_file() {
+    let dir = temp();
+    let path = dir.join("settings.json");
+    let pending = dir.join("settings.json.tmp");
+    fs::write(&pending, r#"{"showHiddenFiles":false}"#).unwrap();
+    let unpublished = Settings::load(&path);
+    fs::write(&pending, r#"{"showHiddenFiles":true}"#).unwrap();
+    fs::rename(pending, &path).unwrap();
+    let (settings, warning) = Settings::load(&path).unwrap();
+    assert!(warning.is_none());
+    assert!(settings.can_save());
+    assert_eq!(settings.bool_value("showHiddenFiles"), Some(true));
+    assert!(
+        unpublished.is_err(),
+        "a pending replacement is not first run"
+    );
+}
+
+#[test]
+fn settings_replacement_timeout_protects_a_late_target() {
+    let dir = temp();
+    let path = dir.join("settings.json");
+    let pending = dir.join("settings.json.tmp");
+    let original = r#"{"showHiddenFiles":true}"#;
+    fs::write(&pending, original).unwrap();
+    let (mut settings, warning) = Settings::from_load_result(Settings::load(&path));
+    assert!(warning.is_some(), "missing target during a save must warn");
+    assert!(!settings.can_save());
+    assert_eq!(settings.bool_value("showHiddenFiles"), None);
+    fs::rename(pending, &path).unwrap();
+    assert!(settings.save(&path).is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
 fn settings_save_cannot_truncate_another_active_save_or_modify_published_json() {
     let dir = temp();
     let path = dir.join("settings.json");

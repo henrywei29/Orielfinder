@@ -14,15 +14,17 @@ use std::{
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use windows::{
     core::PCWSTR,
     Win32::{
-        Foundation::HANDLE,
+        Foundation::{
+            ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, ERROR_UNABLE_TO_REMOVE_REPLACED, HANDLE,
+        },
         Storage::FileSystem::{
-            FlushFileBuffers, MoveFileExW, ReplaceFileW, MOVEFILE_REPLACE_EXISTING,
-            MOVEFILE_WRITE_THROUGH, REPLACE_FILE_FLAGS,
+            FlushFileBuffers, MoveFileExW, ReplaceFileW, FILE_FLAG_DELETE_ON_CLOSE,
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, REPLACE_FILE_FLAGS,
         },
     },
 };
@@ -898,10 +900,48 @@ impl Settings {
         self.save_allowed
     }
     pub fn load(path: &Path) -> io::Result<(Self, Option<String>)> {
-        let bytes = match fs::read(path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Self::default(), None)),
-            Err(e) => return Err(e),
+        Self::load_with_wait(path, std::thread::sleep)
+    }
+    fn load_with_wait(
+        path: &Path,
+        mut wait: impl FnMut(Duration),
+    ) -> io::Result<(Self, Option<String>)> {
+        // ReplaceFileW may briefly hide the destination. Never parse the writer's
+        // temporary file or forget evidence of a writer if it later disappears.
+        let markers = std::cell::LazyCell::new(|| [lock_path(path), temp_path(path)]);
+        let mut replacing = false;
+        let mut delays = [1, 2, 4].into_iter();
+        let mut extra = [8, 16, 32, 32].into_iter();
+        let bytes = loop {
+            let error = match fs::read(path) {
+                Ok(bytes) => break bytes,
+                Err(error) => error,
+            };
+            if error.kind() == io::ErrorKind::NotFound {
+                // A first save owns the lock before it creates the temporary file.
+                replacing = replacing || markers.iter().any(|p| p.try_exists().unwrap_or(true));
+            } else if error.raw_os_error().is_some_and(|code| {
+                code as u32 == ERROR_SHARING_VIOLATION.0 || code as u32 == ERROR_LOCK_VIOLATION.0
+            }) {
+                replacing = true;
+            } else {
+                return Err(error);
+            }
+            let delay = delays
+                .next()
+                .or_else(|| if replacing { extra.next() } else { None });
+            if let Some(ms) = delay {
+                wait(Duration::from_millis(ms));
+            } else {
+                // Publication may have consumed the temp between the two probes.
+                match fs::read(path) {
+                    Ok(bytes) => break bytes,
+                    Err(e) if !replacing && e.kind() == io::ErrorKind::NotFound => {
+                        return Ok((Self::default(), None))
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
         };
         let parsed = serde_json::from_slice::<Value>(&bytes)
             .ok()
@@ -1086,24 +1126,77 @@ impl Settings {
     }
 
     pub fn save(&mut self, path: &Path) -> io::Result<()> {
+        self.save_with_wait(path, std::thread::sleep)
+    }
+
+    fn save_with_wait(&mut self, path: &Path, mut wait: impl FnMut(Duration)) -> io::Result<()> {
         if !self.save_allowed {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "settings save disabled after failed load",
             ));
         }
+        // ReplaceFileW needs the exclusive .tmp handle closed. Keep ownership
+        // across that gap and every retry, including in other app instances.
+        let _writer = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
+            .open(lock_path(path))?;
         self.preserve_newer(path)?;
         self.values
             .entry("version")
             .or_insert(SETTINGS_VERSION.into());
-        write_atomic(path, &serde_json::to_vec(&self.values)?)
+        let temp = write_temp(path, &serde_json::to_vec(&self.values)?)?;
+        publish_file(&temp, path, Some(&mut wait))
     }
 }
 
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn retry_settings_replace(
+    mut replace: impl FnMut() -> windows::core::Result<()>,
+    mut wait: impl FnMut(Duration),
+) -> windows::core::Result<()> {
+    for ms in [1, 2, 4] {
+        let Err(error) = replace() else {
+            return Ok(());
+        };
+        // 1175 leaves both names intact. Other replacement failures (notably
+        // 1176/1177) may have moved a file, so never replay them.
+        if ![
+            ERROR_UNABLE_TO_REMOVE_REPLACED,
+            ERROR_SHARING_VIOLATION,
+            ERROR_LOCK_VIOLATION,
+        ]
+        .iter()
+        .any(|code| code.to_hresult() == error.code())
+        {
+            return Err(error);
+        }
+        wait(Duration::from_millis(ms));
+    }
+    replace()
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    let mut lock = path.as_os_str().to_os_string();
+    lock.push(".lock");
+    lock.into()
+}
+
+fn temp_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
-    let temp = path.with_file_name(name);
+    path.with_file_name(name)
+}
+
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temp = write_temp(path, bytes)?;
+    replace_file(&temp, path)
+}
+
+fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let temp = temp_path(path);
     let mut file = OpenOptions::new()
         .write(true)
         // Exclude other writers and deny renaming while a write is live.
@@ -1119,10 +1212,18 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         FlushFileBuffers(HANDLE(file.as_raw_handle())).map_err(io::Error::other)?;
     }
     drop(file);
-    replace_file(&temp, path)
+    Ok(temp)
 }
 
 pub(crate) fn replace_file(temp: &Path, path: &Path) -> io::Result<()> {
+    publish_file(temp, path, None)
+}
+
+fn publish_file(
+    temp: &Path,
+    path: &Path,
+    wait: Option<&mut dyn FnMut(Duration)>,
+) -> io::Result<()> {
     let wide = |p: &Path| {
         p.as_os_str()
             .encode_wide()
@@ -1131,9 +1232,15 @@ pub(crate) fn replace_file(temp: &Path, path: &Path) -> io::Result<()> {
     };
     let src = wide(temp);
     let dst = wide(path);
-    // SAFETY: NUL-terminated paths stay live through synchronous atomic replacement.
-    unsafe {
-        if path.exists() {
+    // Choose the operation once. Never fall back to MoveFileExW on retry.
+    let exists = if wait.is_some() {
+        path.try_exists()?
+    } else {
+        path.exists()
+    };
+    if exists {
+        // SAFETY: NUL-terminated paths stay live through synchronous atomic replacement.
+        let replace = || unsafe {
             ReplaceFileW(
                 PCWSTR(dst.as_ptr()),
                 PCWSTR(src.as_ptr()),
@@ -1142,7 +1249,14 @@ pub(crate) fn replace_file(temp: &Path, path: &Path) -> io::Result<()> {
                 None,
                 None,
             )
-        } else {
+        };
+        match wait {
+            Some(wait) => retry_settings_replace(replace, wait),
+            None => replace(),
+        }
+    } else {
+        // SAFETY: both NUL-terminated paths stay live through the move.
+        unsafe {
             MoveFileExW(
                 PCWSTR(src.as_ptr()),
                 PCWSTR(dst.as_ptr()),
@@ -1151,6 +1265,229 @@ pub(crate) fn replace_file(temp: &Path, path: &Path) -> io::Result<()> {
         }
     }
     .map_err(io::Error::other)
+}
+
+#[cfg(test)]
+fn replacement_test_path() -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../build/tmp")
+        .join(format!(
+            "settings-{}-{}-{}.json",
+            std::process::id(),
+            next_fixture_id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
+#[cfg(test)]
+mod settings_save_tests {
+    use super::*;
+    use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    fn blocked_target() -> (PathBuf, fs::File, Settings) {
+        let path = replacement_test_path();
+        fs::write(&path, r#"{"showHiddenFiles":false}"#).unwrap();
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+            .open(&path)
+            .unwrap();
+        let mut settings = Settings::default();
+        settings.set_bool("showHiddenFiles", true);
+        (path, reader, settings)
+    }
+
+    #[test]
+    fn publishes_new_value_after_reader_releases_target() {
+        let (path, reader, mut settings) = blocked_target();
+        let mut reader = Some(reader);
+        let result = settings.save_with_wait(&path, |_| drop(reader.take().unwrap()));
+        assert!(result.is_ok(), "transient conflict: {result:?}");
+        assert!(reader.is_none());
+        let (loaded, warning) = Settings::load(&path).unwrap();
+        assert!(warning.is_none());
+        assert_eq!(loaded.bool_value("showHiddenFiles"), Some(true));
+        assert!(!temp_path(&path).exists());
+    }
+
+    #[test]
+    fn persistent_conflict_returns_error_and_preserves_target() {
+        let (path, reader, mut settings) = blocked_target();
+        let mut waits = Vec::new();
+        let result = settings.save_with_wait(&path, |delay| waits.push(delay.as_millis()));
+        assert!(result.is_err());
+        assert_eq!(waits, [1, 2, 4]);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            r#"{"showHiddenFiles":false}"#
+        );
+        drop(reader);
+        settings.save(&path).unwrap(); // failure also releases the writer lock
+    }
+
+    #[test]
+    fn competing_save_cannot_take_over_temp_during_retry() {
+        let (path, reader, mut settings) = blocked_target();
+        let mut reader = Some(reader);
+        let mut other = Settings::default();
+        other.set_bool("showHiddenFiles", false);
+        settings
+            .save_with_wait(&path, |_| {
+                drop(reader.take().unwrap());
+                let pending = fs::read(temp_path(&path)).unwrap();
+                assert!(other.save(&path).is_err());
+                assert_eq!(fs::read(temp_path(&path)).unwrap(), pending);
+            })
+            .unwrap();
+        assert!(reader.is_none());
+        assert_eq!(
+            Settings::load(&path)
+                .unwrap()
+                .0
+                .bool_value("showHiddenFiles"),
+            Some(true)
+        );
+        other.save(&path).unwrap();
+    }
+
+    #[test]
+    fn only_safe_replacement_errors_retry() {
+        for code in [1175, 32, 33, 5, 112, 1176, 1177] {
+            let mut calls = 0;
+            let result = retry_settings_replace(
+                || {
+                    calls += 1;
+                    if calls == 1 {
+                        Err(windows::core::Error::from_hresult(
+                            windows::core::HRESULT::from_win32(code),
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_| {},
+            );
+            let retry = matches!(code, 1175 | 32 | 33);
+            assert_eq!(calls, if retry { 2 } else { 1 }, "Win32 {code}");
+            assert_eq!(result.is_ok(), retry, "Win32 {code}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn settings_replacement_no_writer_keeps_first_run_short() {
+    let path = replacement_test_path();
+    let mut waits = Vec::new();
+    let (settings, warning) =
+        Settings::load_with_wait(&path, |delay| waits.push(delay.as_millis())).unwrap();
+    assert!(settings.can_save() && warning.is_none());
+    assert_eq!(waits, [1, 2, 4]);
+}
+
+#[cfg(test)]
+#[test]
+fn settings_replacement_reads_after_slow_release() {
+    let path = replacement_test_path();
+    fs::write(&path, r#"{"showHiddenFiles":true}"#).unwrap();
+    let mut holder = Some(
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap(),
+    );
+    let mut elapsed = Duration::ZERO;
+    let (settings, warning) = Settings::load_with_wait(&path, |delay| {
+        elapsed += delay;
+        if elapsed >= Duration::from_millis(65) {
+            drop(holder.take());
+        }
+    })
+    .unwrap();
+    assert!(warning.is_none() && settings.can_save());
+    assert_eq!(settings.bool_value("showHiddenFiles"), Some(true));
+}
+
+#[cfg(test)]
+#[test]
+fn settings_replacement_persistent_sharing_conflict_preserves_data() {
+    let path = replacement_test_path();
+    let original = r#"{"showHiddenFiles":true}"#;
+    fs::write(&path, original).unwrap();
+    let holder = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let (mut settings, warning) =
+        Settings::from_load_result(Settings::load_with_wait(&path, |_| {}));
+    drop(holder);
+    assert!(!settings.can_save() && warning.is_some());
+    assert!(settings.save(&path).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+}
+
+#[cfg(test)]
+#[test]
+fn settings_replacement_lock_alone_prevents_writable_defaults() {
+    let path = replacement_test_path();
+    let _writer = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
+        .open(lock_path(&path))
+        .unwrap();
+    let mut waits = Vec::new();
+    let result = Settings::load_with_wait(&path, |delay| waits.push(delay.as_millis()));
+    let (settings, warning) = Settings::from_load_result(result);
+    assert!(!settings.can_save() && warning.is_some());
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 32]);
+}
+
+#[cfg(test)]
+#[test]
+fn settings_replacement_published_during_retry() {
+    let path = replacement_test_path();
+    let pending = temp_path(&path);
+    fs::write(&pending, r#"{"showHiddenFiles":false}"#).unwrap();
+    let (settings, warning) = Settings::load_with_wait(&path, |_| {
+        fs::write(&pending, r#"{"showHiddenFiles":true}"#).unwrap();
+        fs::rename(&pending, &path).unwrap();
+    })
+    .unwrap();
+    assert!(warning.is_none());
+    assert_eq!(settings.bool_value("showHiddenFiles"), Some(true));
+}
+
+#[cfg(test)]
+#[test]
+fn settings_replacement_remembers_a_sharing_violation_after_the_target_disappears() {
+    let path = replacement_test_path();
+    let mut writer = Some(
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap(),
+    );
+    let result = Settings::load_with_wait(&path, |_| {
+        if writer.take().is_some() {
+            fs::rename(&path, path.with_extension("old")).unwrap();
+        }
+    });
+    assert!(writer.is_none(), "sharing violation must retry");
+    assert!(
+        result.is_err(),
+        "a missing target after contention is not first run"
+    );
 }
 
 #[cfg(test)]
