@@ -1,12 +1,11 @@
 # Handoff — 12-16-post-release-bugs
 
 ## Current State
-- **TASK_ID:** 12-16-post-release-bugs　**Updated:** 2026-12-17
-- **Agent:** Claude（Bug 区，只登记 / 审查 / 汇报；不写代码）
-- **Status:** 当前状态见 [共享登记表](../../bugs.md)。BUG-001（`e3b9dd0`）、BUG-002（`fa3fd1f`）已由用户验收并在本地提交。
+- **TASK_ID:** 12-16-post-release-bugs　**Updated:** 2026-12-19
+- **Agent:** Codex（Bug 区，只登记 / 审查 / 汇报；不写代码）
+- **Status:** [共享登记表](../../bugs.md) 已登记至 BUG-052。BUG-052 详细信息视图打开短目录闪退已由用户验收，已修（`c682b94`）。
 - **修复记忆**：所有修复会话在[原 BUG 明细](../../bugs.md#修复记忆)记录原因、解决方法、验证和 GitHub 更新说明草稿。发布会话按[发布流程第 7 节](../../spec/project/release-process.md)整理正文、核实后回填版本和链接。
-- **Git:** `rewrite/v2` HEAD `fa3fd1f`。两项修复均未推送，登记表与本任务目录未提交。
-  工作区另有不归本区的未提交项：12-05 task.json、journal-2.md、index.md、`skills-lock.json`。
+- **Git:** `rewrite/v2` 本地修复提交 `c682b94`，未推送。保留其他任务的现有改动。
 - **范围（用户 2026-12-16）：** 本区只记录截图 / bug，不修改、不查找代码、不开修复子会话。登记表：`.trellis/bugs.md`。
 
 ## Checkpoint Log (append-only)
@@ -25,3 +24,7 @@
 - 2026-12-17 Codex（共享记忆）：项目父目录和 v2 的 Agent 入口指向同一登记表，BUG-001、BUG-002 已补原因与发布草稿，仍待验收。核对 46 条编号和状态未变，Git 状态对比只新增项目规范索引、发布流程两项修改。登记表和本交接原已未跟踪，未提交、未发布。
 - 2026-12-17 Codex / Work CLI（BUG-002 追加修复）：保存遇短暂替换冲突会重试，跨进程保护临时文件，读侧增加对较慢占用和首次写入锁的处理。Dev 构建、37 项定向测试通过，最终 6,000 次保存和 201,155 次读取无失败。原两次失败只有一次记录到 1175，详见共享登记表。待验收，未提交。
 - 2026-12-17 Codex（验收提交）：用户确认两项 S1 验收。BUG-001 提交 `e3b9dd0`，BUG-002 提交 `fa3fd1f`。复跑 74 项定向测试、格式和差异检查均通过，复核 Dev 延迟加载导入表。Windows N 缺库实机未测。未推送或发布。
+- 2026-12-18 Codex（独立分析会话，HEAD `709ccb7`）：登记 BUG-052。2.0.1 两份转储与主日志均指向详细信息可见范围计算，UI Automation 查询时旧起点 9 或 24 超过新列表长度 4。未实机重放、未改源码，待修。
+- 2026-12-18 23:43 Codex（独立修复会话，HEAD `21dc964`）：BUG-052 新回归测试在原代码复现 `min = 9, max = 4`。临时方案通过 42 项定向测试，按用户要求由 Work CLI 编写最终修复，主会话复核。
+- 2026-12-18 23:50 Codex + Work（独立修复会话）：Work 仅改 `views/details/rows.rs`，主会话新增 `tests/views.rs` 用例。对比 `work/bug-052-2338/status-before.txt` 只新增这两项 Git 状态，登记表、交接及日志在原有修改上补记，暂存区空。定向 `cargo test -p oriel-ui --test views --test details --test details_groups --test navigation --test refresh` 42 项及 `--lib window::uia::` 39 项通过，fmt、Clippy、Dev 构建通过（无关代理 DLL 有 LNK4104 警告）。首次启动测试因隔离用户目录影响 Rust 工具链定位，保留工具链路径后成功。最终 `oriel-tests/runs/bug052-uia-navigation.ps1` 实测 UIA 可见行、4 项和空目录，退出 0。详见 BUG-052。待用户鼠标复测，未提交、未发布。
+- 2026-12-19 Codex（验收提交）：用户确认 BUG-052 通过。复跑 `details_visible_range_during_navigation_to_a_shorter_folder` 通过，修复和回归测试已在本地提交 `c682b94`，登记表标为已修。未推送、未发布。
