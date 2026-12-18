@@ -94,20 +94,9 @@ prototype's names (`--nav`, `--bench-scroll`, `--gpu`, …) when they are ported
 
 ## Budgets
 
-Adopted by the user 2026-11-11 (`docs/development-plan.md` §4.2); a milestone is not accepted if it misses one.
-
-| Metric | Budget | Measured by | From |
-|---|---|---|---|
-| Cold start → file list (M1: empty window) visible | ≤ 150 ms, median of 5 | `first_frame.t_ms` | M1 |
-| Window accepts keyboard | ≤ 250 ms | activation event (M1.2) | M1 |
-| `WM_CLOSE` → process exit | ≤ 200 ms, exit code 0 | `process_exit − close_requested` + exit code | M1 |
-| Window drag | no work per move; rate ≥ Explorer, same session | drag sampler | M1 |
-| Open 5k / 25k items | ≤ 16 / ≤ 80 ms | nav events | M2 |
-| Scrolling CPU p99 | ≤ 4 ms/frame, no missed frames | scroll bench | M2–M3 |
-| Visible thumbnails 1080p tile 96 | cold ≤ 150 / warm ≤ 60 ms | visuals events | M3 |
-| Working set without thumbnails | ≤ 150 MB | | M2 |
-| Context menu | UI never blocks; warm ≤ 300 ms | | M4 |
-| Search first results | ≤ 200 ms | | M7 |
+Moved 2026-12-18 to the single authoritative table
+[standards/performance-budgets.md](../project/standards/performance-budgets.md) (metric, budget, which event /
+script measures it, later budgets added per milestone). A milestone is not accepted if it misses one.
 
 ## Startup rule (M6 close, 2026-11-30)
 

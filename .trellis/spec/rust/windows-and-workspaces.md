@@ -1,6 +1,6 @@
 # Windows, Tabs & Workspaces
 
-> Contracts established in M5 (tabs, multi-window, workspaces; task `.trellis/tasks/11-17-m5-workspaces/`, accepted
+> Contracts established in M5 (tabs, multi-window, workspaces; task `.trellis/tasks/archive/2026-11/11-17-m5-workspaces/`, accepted
 > 2026-11-23). Decisions: that task's `prd.md` (decisions 1–21, amendment to 13); measurements and per-step details:
 > `m5.1-notes.md` … `m5.10-notes.md`. Later milestones must keep these rules; change them only through a PRD decision.
 

@@ -44,6 +44,8 @@ file manager. `Span` is a **legacy name**, never the current application name.
 | [Git Workspace Safety](./git-workspace-safety.md) | Non-negotiable rules for the shared, heavily-modified working tree |
 | [Multi-Agent Handoff](./multi-agent-handoff.md) | Codex / Claude Code / Antigravity start + end-of-session protocol |
 | [Dev-only by default](./dev-release-boundary.md) | **User rule:** all changes stay Dev unless the user says "放进正式版本" or "输出exe" |
+| [Standards](./standards/index.md) | **v2 single source for standards (2026-12-18)**: performance budgets, testing rules (check.ps1, scope, flaky tests, test folder `D:\codex\oriel-tests`, paired perf, manual baseline), agent workflow |
+| [Testing Summary](./testing-summary.md) | M0–M10 and 2.0.0 / 2.0.1: test layers, tools, results per milestone, flaky list, deferred tests, where evidence lives |
 | [v2 Release Process](./release-process.md) | v2 (Rust) release steps: version → check → release build → Inno → user signs → update.json → GitHub Releases → verify → rollback; `RELEASE_SIGNER_FINGERPRINTS` |
 
 ---
@@ -62,6 +64,7 @@ file manager. `Span` is a **legacy name**, never the current application name.
 - [ ] Check [Rename & Migration Status](./rename-migration-status.md) before touching any
       `Span*` identifier — many are intentionally kept for compatibility.
 - [ ] Discover the real files from the working tree, not from `HEAD` (HEAD still has `src/Span/`).
+- [ ] Read [Standards](./standards/index.md) before testing, measuring or briefing a code agent.
 
 ## Quality Check (before ending a session)
 

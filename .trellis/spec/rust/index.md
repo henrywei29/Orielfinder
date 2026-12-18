@@ -9,7 +9,7 @@
 > [`../project/rewrite-target-architecture.md`](../project/rewrite-target-architecture.md). This layer states the
 > **coding conventions** that make that code safe and consistent; it does not repeat the measurements.
 >
-> Sources: M1 task `.trellis/tasks/11-11-m1-skeleton/prd.md`, `docs/rewrite-architecture.md` §3–4,
+> Sources: M1 task `.trellis/tasks/archive/2026-11/11-11-m1-skeleton/prd.md`, `docs/rewrite-architecture.md` §3–4,
 > `docs/development-plan.md` §4, the M1.1 code (`crates/oriel-core`, `crates/oriel-app`, `tools/*.ps1`) and the M0
 > prototype `D:\project\Orielfolder\prototypes\m0-shell\src\{main.rs,gfx.rs}`.
 
@@ -50,7 +50,7 @@ no `log` / `tracing` crate.
 - [ ] If it adds anything identity-scoped (names, mutexes, registry keys, data files), read
       [Identity & Data](./identity-and-data.md) and add the item to **both** `DEV` and `RELEASE`.
 - [ ] If it is on the startup, shutdown or per-frame path, know the budget it must stay within
-      ([Logging & Perf](./logging-and-perf.md#budgets)) and which perf event measures it.
+      ([Performance budgets](../project/standards/performance-budgets.md)) and which perf event measures it.
 - [ ] Look for the prototype implementation first (`prototypes\m0-shell`, `prototypes\rust-fastlist`); port the
       verified behaviour, do not re-invent it.
 
@@ -63,7 +63,7 @@ no `log` / `tracing` crate.
 - [ ] No `unwrap` / `expect` / indexing that can panic reachable from the window procedure or a COM callback.
 - [ ] `oriel-core` still depends on nothing but `windows` (non-UI features); dependency direction unchanged.
 - [ ] Pure logic has unit tests; new perf-relevant paths emit perf events.
-- [ ] Startup / exit budgets re-measured if the change is on those paths (median of 5 runs).
+- [ ] Startup / exit budgets re-measured if the change is on those paths (paired, alternating — [testing rules](../project/standards/testing-rules.md#配对性能测试)).
 - [ ] Manual regression baseline items affected by the change listed for the user (they run them; agents cannot).
 - [ ] Only builds, tests and measurements that actually ran are reported, with the exact command and result.
 - [ ] Only Dev was built; no release exe, installer, signing or `main` change.

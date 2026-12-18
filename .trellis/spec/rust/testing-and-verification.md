@@ -9,14 +9,9 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\check.ps1
 ```
 
-Runs, stopping at the first failure (Windows PowerShell 5.1, `$LASTEXITCODE` checked after each step):
-
-1. `cargo fmt --all --check`
-2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo test --workspace`
-4. `cargo check -p oriel-app --features release` (compiles the release identity; produces no exe)
-
-Prints `All workspace checks passed.` on success. Must be green before a step is handed back for review.
+Its six steps, the test-scope rule, flaky-failure handling, where test files go and isolation are in
+[standards/testing-rules.md](../project/standards/testing-rules.md) (authoritative since 2026-12-18). Must be green
+before a step is handed back for review.
 
 - **0 warnings** — rustc and clippy (`clippy::all` is `warn` in the workspace, `-D warnings` makes it fail). Do not
   silence with `#[allow(...)]` unless the lint is wrong for that line; then allow it on the smallest item with a
@@ -50,42 +45,20 @@ is testable without COM or an HWND.
 - Use the exe's own instrumentation: `OrielFolderDev.exe --out <file.jsonl> --exit-after-first-frame` (start-up) or
   `--exit-after-ms N` (exit timing), via `tools\run-dev.ps1`. Event names and budgets:
   [Logging & Perf](./logging-and-perf.md).
-- Start-up: **5 runs, report the median** (and min/max) of `first_frame.t_ms`; budget ≤ 150 ms.
+- Start-up: paired with the baseline, alternating (6 × 10 for cold start) — see [testing rules](../project/standards/testing-rules.md#配对性能测试); budget in [performance budgets](../project/standards/performance-budgets.md).
 - Exit: `process_exit − close_requested` ≤ 200 ms and process exit code 0.
 - Launch from a shell is slower if the exe were console-subsystem (100–550 ms console allocation measured in M1.1);
   `oriel-app` is GUI subsystem — keep it that way and measure the GUI exe.
 - Never benchmark the user's installed release OrielFolder (single instance; would open tabs in their session).
-- Output files (jsonl, screenshots, samples) go under `D:\codex\`, never drive C, never into the repo.
-- Screenshots of the app only with `PrintWindow` on its own HWND (`D:\codex\fastlist-bench\capture.ps1`), never
+- Output files (jsonl, screenshots, samples) go under `D:\codex\oriel-tests\runs\`, never drive C, never into the repo.
+- Screenshots of the app only with `PrintWindow` on its own HWND (`D:\codex\oriel-tests\tools\capture\capture.ps1`), never
   screen-region capture.
 
-## Manual regression baseline (§4.4 — rerun at the end of every milestone)
+## Manual regression baseline and reporting
 
-Agents cannot verify these reliably (round-1 M0 probes reported Snap Layouts and Shift+F10 working while both were
-broken; Codex's sandbox cannot read the cursor; moving the user's cursor is not allowed unasked). List the affected
-items for the user and record their result.
-
-| # | Do | Expect |
-|---|---|---|
-| 1 | Hover maximize 1–2 s | Win11 Snap Layouts flyout; close button hover red |
-| 2 | Right-click empty title bar | System menu (restore / minimize / close) |
-| 3 | Drag the window 20 s (drag sampler) | Moves/s ≥ Explorer, 0 freezes |
-| 4 | Drag between 150 % and 200 % monitors | Sharp, correct size, no flicker |
-| 5 | Microsoft Pinyin in F2 rename / Ctrl+L | Candidate window next to the box; Esc clears composition |
-| 6 | Right-click file, Shift+F10, Menu key | Native menu exactly once, submenu icons, commands work |
-| 7 | Drag-drop and copy-paste with Explorer both ways | Drag image; plain drop = copy; source files kept |
-| 8 | Device loss (Dev-only Ctrl+F9 injection) | Recovers, never black |
-| 9 | Click close | Window gone at once, exit ≤ 200 ms, code 0 |
-| 10 | Cold start × 5 | First frame ≤ 150 ms |
-
-M1 exit needs items 1–4 and 9 (user, manual), 8 via Ctrl+F9, 10 via perf runs.
-
-## Reporting
-
-- Report **only what actually ran**: exact command, exit code / summary line, measured numbers. "Should pass",
-  "not run because…", and "manual items pending the user" are stated as such.
-- A failing test or a missed budget is reported with its output, not rounded away.
-- Agent-run checks never replace the user's manual baseline; mark those items "pending user".
+Moved 2026-12-18 to [standards/testing-rules.md](../project/standards/testing-rules.md#手动回归基线) (10 items, rerun
+at the end of every milestone; item 10 now uses the ≤ 200 ms / first-after-boot ≤ 1 s cold-start budget) and its
+"汇报" section (report only what actually ran).
 
 ## M6 Dev hooks and switches (Dev identity only, rejected in release)
 
@@ -125,6 +98,5 @@ since `b99cbad`). Smoke helper scripts live under `D:\codex\m6-smoke6*\` (not in
   outside `D:\codex\m7-*` / repo `build\`); `cargo run --release -p oriel-search --example bench`; owner bench
   `cargo test --release -p oriel-ui --lib bench --offline -- --ignored --nocapture --test-threads=1`.
 
-Within a milestone nothing already tested is re-tested; each step verifies what it changes, and the last step re-runs
-everything once — **except cold start, which is re-measured whenever a dependency or large module is added**
-(see `logging-and-perf.md` → Startup rule).
+Test scope (only what a step changes; full re-run once in the milestone's last step; cold start re-measured whenever a
+dependency or large module is added): [standards/testing-rules.md](../project/standards/testing-rules.md).

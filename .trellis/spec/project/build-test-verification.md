@@ -1,5 +1,8 @@
 # Build, Test & Verification
 
+> **Legacy v1 (C# / WinUI) only.** For v2 (Rust) see [standards/testing-rules.md](./standards/testing-rules.md)
+> and [testing-summary.md](./testing-summary.md).
+
 > Report only what actually ran. "Edited the code" is not "verified". A build of the old
 > `src/Span` tree does not validate the renamed `src/OrielFolder` tree.
 

@@ -166,7 +166,7 @@ Aero snap, and the Win11 Snap Layouts flyout when hovering the maximize button. 
 - Regression ladder: prototype `src/bin/snaptest.rs` + `snap-tools\run-variants.ps1 [-IncludeExtraRungs]
   [-Variants …]` / `close-variants.ps1` (one process per variant, each adds one feature). A variant only counts if its
   close button does NOT turn red on hover (red = native caption still active).
-- Drag rate (measured 2026-11-11 with `D:\codex\Orielfolder-dev\window-drag-stutter-20261106\drag-sampler.ps1` +
+- Drag rate (measured 2026-11-11 with `D:\codex\oriel-tests\tools\drag-sampler\drag-sampler.ps1` +
   `rate.py`): prototype 417 moves/s, interval p50 2.1 / p99 5.6 ms, 0 freezes, lag p50 1 px; Explorer 244 moves/s in
   the same session. The app must do no work per move (`WM_WINDOWPOSCHANGED` only checks for a monitor change).
 
@@ -342,9 +342,9 @@ Folder content cache, file-system watcher, cloud/Git badges, cancellation semant
 - Bad: WIC only on large photos already in the Windows cache: 137–144 ms (decodes every time).
 
 ### 6. Tests Required
-- Orientation: 8 JPEGs with EXIF orientation 1..8 (`D:\codex\fastlist-bench\make-orient.ps1`); WIC grid
+- Orientation: 8 JPEGs with EXIF orientation 1..8 (`D:\codex\oriel-tests\tools\photos\make-orient.ps1`); WIC grid
   screenshot must match the shell-mode screenshot for all eight.
-- Cold/warm: fresh photo sets from `D:\codex\fastlist-bench\make-photos.ps1` (a set is only "cold" for the shell
+- Cold/warm: fresh photo sets from `D:\codex\oriel-tests\tools\photos\make-photos.ps1` (a set is only "cold" for the shell
   cache once); `--view grid --wait-media --nav <set>` → `visuals_ms`; `--bench-scroll 8 --speed 6000` →
   `placeholder_pct` must be 0 for hybrid on 1080p.
 
@@ -360,22 +360,11 @@ Folder content cache, file-system watcher, cloud/Git badges, cancellation semant
 
 ---
 
-## Performance budgets (adopted by the user 2026-11-11 — acceptance thresholds for every milestone)
+## Performance budgets
 
-| Metric | Budget |
-|---|---|
-| Cold start → file list visible | ≤ 150 ms |
-| Window accepts keyboard | ≤ 250 ms |
-| WM_CLOSE → process exit | ≤ 200 ms, exit code 0 |
-| Open folder with 5k items → on screen | ≤ 16 ms; 25k items ≤ 80 ms |
-| Scrolling | CPU p99 ≤ 4 ms/frame; no missed frames in normal scrolling |
-| Visible thumbnails (1080p, tile 96) | cold ≤ 150 ms, warm ≤ 60 ms |
-| Window drag | app does no work per move; rate not below Explorer in the same session |
-| Memory without thumbnails | ≤ 150 MB working set |
-| Shell context menu | UI never blocks while it opens; warm open ≤ 300 ms |
-| Search, first results | ≤ 200 ms |
-
-Milestone order, per-milestone test lists and the regression baseline: `docs/development-plan.md`.
+The single authoritative budget table (cold start: daily ≤ 200 ms / first after boot ≤ 1 s; the old ≤ 150 ms is
+void) is [standards/performance-budgets.md](./standards/performance-budgets.md); test rules and the regression baseline
+are in [standards/testing-rules.md](./standards/testing-rules.md). Milestone order: `docs/development-plan.md`.
 
 ---
 
@@ -384,7 +373,7 @@ Milestone order, per-milestone test lists and the regression baseline: `docs/dev
 ### Common Mistake: Screenshotting the prototype with `CopyFromScreen`
 **Symptom**: the capture contained another (private) application window, because the prototype window was
 not in front. **Fix / Prevention**: capture only the target window with
-`PrintWindow(hwnd, hdc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)` — `D:\codex\fastlist-bench\capture.ps1`.
+`PrintWindow(hwnd, hdc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)` — `D:\codex\oriel-tests\tools\capture\capture.ps1`.
 Never capture screen regions.
 
 ### Common Mistake: Benchmarking the user's installed WinUI app
