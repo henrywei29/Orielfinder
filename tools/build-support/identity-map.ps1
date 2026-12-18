@@ -1,4 +1,5 @@
 $identityMap = @{
+    proxy = @{ Label = 'file dialog adapter'; Cargo = 'oriel_filedlg_proxy.dll'; Dev = 'OrielFolderDev.FileDialogProxy.dll'; Release = 'OrielFolder.FileDialogProxy.dll' }
     bins = @(
         @{ Label = 'exe'; Cargo = 'OrielFolderDev.exe'; Dev = 'OrielFolderDev.exe'; Release = 'OrielFolder.exe' }
         @{ Label = 'thumbnail worker'; Cargo = 'OrielFolderDev-Thumbs.exe'; Dev = 'OrielFolderDev.Thumbs.exe'; Release = 'OrielFolder.Thumbs.exe' }

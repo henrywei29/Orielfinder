@@ -3,7 +3,7 @@
 use super::*;
 use crate::controls::{ButtonStyle, Card, CardRow, Combo};
 use oriel_core::{identity::Identity, paths::AppPaths};
-use oriel_shell::default_fm::SettingsState;
+use oriel_shell::{default_fm::SettingsState, file_dialog_reg::RegState as FileDialogRegState};
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub(in crate::window) enum Git {
@@ -50,6 +50,9 @@ pub(super) struct Model {
     pub fm: Option<SettingsState>,
     pub fm_loaded: bool,
     pub fm_busy: bool,
+    pub filedlg: Option<FileDialogRegState>,
+    pub filedlg_loaded: bool,
+    pub filedlg_busy: bool,
     pub message: Option<TextKey>,
 }
 impl Model {
@@ -60,8 +63,37 @@ impl Model {
             fm: None,
             fm_loaded: false,
             fm_busy: false,
+            filedlg: None,
+            filedlg_loaded: false,
+            filedlg_busy: false,
             message: None,
         }
+    }
+    pub fn filedlg_enabled(&self) -> bool {
+        !self.filedlg_busy
+            && !self
+                .filedlg
+                .as_ref()
+                .is_some_and(|st| st.has_foreign_conflict)
+    }
+    pub fn filedlg_on(&self) -> bool {
+        self.filedlg.as_ref().is_some_and(|st| st.is_enabled)
+    }
+    pub fn filedlg_text(&self) -> &'static str {
+        let s = language::strings();
+        s.t(if self.filedlg_busy || !self.filedlg_loaded {
+            TextKey::Settings_FileDialogTakeoverChecking
+        } else if self
+            .filedlg
+            .as_ref()
+            .is_some_and(|st| st.has_foreign_conflict)
+        {
+            TextKey::Settings_FileDialogTakeoverConflict
+        } else if self.filedlg_on() {
+            TextKey::Settings_FileDialogTakeoverOn
+        } else {
+            TextKey::Settings_FileDialogTakeoverOff
+        })
     }
     pub fn fm_enabled(&self) -> bool {
         default_fm_enabled(CURRENT, self.fm_busy)
@@ -114,6 +146,9 @@ pub(in crate::window) enum Update {
         state: std::result::Result<SettingsState, String>,
         exported: bool,
     },
+    FileDialog {
+        state: std::result::Result<FileDialogRegState, String>,
+    },
 }
 fn control(id: &str, title: TextKey, description: &str, kind: Kind) -> Control {
     let mut c = Control::new(id, language::strings().t(title), kind);
@@ -161,6 +196,13 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         true,
     );
     thumbs.enabled = isolated_thumbs_enabled();
+    let mut filedlg = control(
+        "advanced.fileDialog",
+        TextKey::Settings_FileDialogTakeover,
+        model.filedlg_text(),
+        Kind::Toggle(model.filedlg_on()),
+    );
+    filedlg.enabled = model.filedlg_enabled();
     let mut fm = control(
         "advanced.defaultFM",
         TextKey::Settings_DefaultFM,
@@ -213,6 +255,7 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
             false,
         ),
         thumbs,
+        filedlg,
         control(
             "advanced.logs",
             TextKey::Settings_AdvancedLogs,
@@ -245,7 +288,11 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
             "advanced.status",
             s.t(message),
             Kind::Info {
-                warning: message == TextKey::Settings_AdvancedActionFailed,
+                warning: matches!(
+                    message,
+                    TextKey::Settings_AdvancedActionFailed
+                        | TextKey::Settings_FileDialogTakeoverFailed
+                ),
                 closable: false,
                 closed: false,
             },
@@ -350,5 +397,49 @@ mod tests {
             .iter()
             .filter(|c| matches!(c.kind, Kind::Button(_)))
             .all(|c| c.id.starts_with("advanced.")));
+    }
+
+    #[test]
+    fn file_dialog_toggle_is_available_in_both_identities_and_disables_on_conflict() {
+        let mut model = Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+        let initial = build(&model);
+        let c0 = initial
+            .iter()
+            .find(|c| c.id == "advanced.fileDialog")
+            .unwrap();
+        assert!(c0.enabled);
+        assert_eq!(
+            c0.description,
+            language::strings().t(TextKey::Settings_FileDialogTakeoverChecking)
+        );
+
+        model.filedlg_loaded = true;
+        model.filedlg = Some(FileDialogRegState {
+            is_enabled: true,
+            has_foreign_conflict: false,
+        });
+        let on = build(&model);
+        let c1 = on.iter().find(|c| c.id == "advanced.fileDialog").unwrap();
+        assert!(c1.enabled);
+        assert!(matches!(c1.kind, Kind::Toggle(true)));
+        assert_eq!(
+            c1.description,
+            language::strings().t(TextKey::Settings_FileDialogTakeoverOn)
+        );
+
+        model.filedlg = Some(FileDialogRegState {
+            is_enabled: false,
+            has_foreign_conflict: true,
+        });
+        let conflict = build(&model);
+        let c2 = conflict
+            .iter()
+            .find(|c| c.id == "advanced.fileDialog")
+            .unwrap();
+        assert!(!c2.enabled);
+        assert_eq!(
+            c2.description,
+            language::strings().t(TextKey::Settings_FileDialogTakeoverConflict)
+        );
     }
 }

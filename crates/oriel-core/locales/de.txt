@@ -1191,3 +1191,31 @@ Settings_UpdateNotifyTitle	Update für {0} verfügbar
 Settings_UpdateNotifyBody	Version {0} ist verfügbar. Klicken Sie, um „Über“ zu öffnen.
 Settings_UpdateCompletedTitle	{0} aktualisiert
 Settings_UpdateCompletedBody	Auf Version {0} aktualisiert.
+FileDialog_TitleSave	Speichern unter
+FileDialog_TitleOpen	Öffnen
+FileDialog_TitlePickFolder	Ordner auswählen
+FileDialog_CurrentFolder	Aktueller Ordner
+FileDialog_CurrentFolderTip	Zum aktiven Ordner in OrielFolder wechseln
+FileDialog_NoActiveWindow	Kein OrielFolder-Fenster ist geöffnet.
+FileDialog_NewFolder	Neuer Ordner
+FileDialog_NewFolderPlaceholder	Ordnername
+FileDialog_NativeDialog	Windows-Dialog
+FileDialog_NativeDialogTip	Im Windows-Dateidialog fortfahren
+FileDialog_FileName	Dateiname
+FileDialog_SaveAsType	Dateityp
+FileDialog_FileType	Dateityp
+FileDialog_Save	Speichern
+FileDialog_Open	Öffnen
+FileDialog_SelectFolder	Ordner auswählen
+FileDialog_Cancel	Abbrechen
+FileDialog_OverwriteTitle	Datei ersetzen?
+FileDialog_OverwriteBody	„{0}“ ist bereits vorhanden. Ersetzen?
+FileDialog_FileNotFound	Datei „{0}“ wurde nicht gefunden.
+FileDialog_PathNotFound	Pfad „{0}“ wurde nicht gefunden.
+FileDialog_InvalidFileName	Geben Sie einen gültigen Dateinamen ein.
+Settings_FileDialogTakeover	OrielFolder für Speicher- und Öffnen-Dialoge verwenden
+Settings_FileDialogTakeoverChecking	Wird geprüft…
+Settings_FileDialogTakeoverOn	Aktiviert
+Settings_FileDialogTakeoverOff	Deaktiviert
+Settings_FileDialogTakeoverConflict	Eine andere Anwendung verwaltet diese Dialoge.
+Settings_FileDialogTakeoverFailed	Die Einstellung für Dateidialoge konnte nicht geändert werden.

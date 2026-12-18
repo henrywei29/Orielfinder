@@ -7,6 +7,8 @@ pub struct Identity {
     pub app_user_model_id: &'static str,
     pub run_value_name: &'static str,
     pub exe_name: &'static str,
+    pub filedlg_proxy_dll_name: &'static str,
+    pub filedlg_pipe_name: &'static str,
     pub thumbs_exe_name: &'static str,
     pub pdfhost_exe_name: &'static str,
     pub officehost_exe_name: &'static str,
@@ -38,6 +40,8 @@ pub const DEV: Identity = Identity {
     app_user_model_id: "OrielFolder.Dev",
     run_value_name: "OrielFolderDev",
     exe_name: "OrielFolderDev.exe",
+    filedlg_proxy_dll_name: "OrielFolderDev.FileDialogProxy.dll",
+    filedlg_pipe_name: "OrielFolderDev.FileDialog.v1",
     thumbs_exe_name: "OrielFolderDev.Thumbs.exe",
     pdfhost_exe_name: "OrielFolderDev.PdfHost.exe",
     officehost_exe_name: "OrielFolderDev.OfficeHost.exe",
@@ -66,6 +70,8 @@ pub const RELEASE: Identity = Identity {
     app_user_model_id: "OrielFolder",
     run_value_name: "OrielFolder",
     exe_name: "OrielFolder.exe",
+    filedlg_proxy_dll_name: "OrielFolder.FileDialogProxy.dll",
+    filedlg_pipe_name: "OrielFolder.FileDialog.v1",
     thumbs_exe_name: "OrielFolder.Thumbs.exe",
     pdfhost_exe_name: "OrielFolder.PdfHost.exe",
     officehost_exe_name: "OrielFolder.OfficeHost.exe",
@@ -97,6 +103,7 @@ pub const CURRENT: &Identity = &RELEASE;
 pub const CARGO_THUMBS: &str = "OrielFolderDev-Thumbs.exe";
 pub const CARGO_PDFHOST: &str = "OrielFolderDev-PdfHost.exe";
 pub const CARGO_OFFICEHOST: &str = "OrielFolderDev-OfficeHost.exe";
+pub const CARGO_FILEDLG_PROXY_DLL: &str = "oriel_filedlg_proxy.dll";
 
 impl Identity {
     /// Cargo artifact -> filename beside the installed application.

@@ -1191,3 +1191,31 @@ Settings_UpdateNotifyTitle	Mise à jour disponible pour {0}
 Settings_UpdateNotifyBody	La version {0} est disponible. Cliquez pour ouvrir À propos.
 Settings_UpdateCompletedTitle	{0} mis à jour
 Settings_UpdateCompletedBody	Mis à jour vers la version {0}.
+FileDialog_TitleSave	Enregistrer sous
+FileDialog_TitleOpen	Ouvrir
+FileDialog_TitlePickFolder	Sélectionner un dossier
+FileDialog_CurrentFolder	Dossier actuel
+FileDialog_CurrentFolderTip	Accéder au dossier actif dans OrielFolder
+FileDialog_NoActiveWindow	Aucune fenêtre OrielFolder n’est ouverte.
+FileDialog_NewFolder	Nouveau dossier
+FileDialog_NewFolderPlaceholder	Nom du dossier
+FileDialog_NativeDialog	Fenêtre Windows
+FileDialog_NativeDialogTip	Continuer dans la boîte de dialogue de Windows
+FileDialog_FileName	Nom du fichier
+FileDialog_SaveAsType	Type de fichier
+FileDialog_FileType	Type de fichier
+FileDialog_Save	Enregistrer
+FileDialog_Open	Ouvrir
+FileDialog_SelectFolder	Sélectionner le dossier
+FileDialog_Cancel	Annuler
+FileDialog_OverwriteTitle	Remplacer le fichier ?
+FileDialog_OverwriteBody	« {0} » existe déjà. Le remplacer ?
+FileDialog_FileNotFound	Fichier « {0} » introuvable.
+FileDialog_PathNotFound	Chemin « {0} » introuvable.
+FileDialog_InvalidFileName	Saisissez un nom de fichier valide.
+Settings_FileDialogTakeover	Utiliser OrielFolder pour les boîtes de dialogue Enregistrer et Ouvrir
+Settings_FileDialogTakeoverChecking	Vérification…
+Settings_FileDialogTakeoverOn	Activé
+Settings_FileDialogTakeoverOff	Désactivé
+Settings_FileDialogTakeoverConflict	Une autre application gère ces boîtes de dialogue.
+Settings_FileDialogTakeoverFailed	Impossible de modifier le réglage des boîtes de dialogue.

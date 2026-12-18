@@ -49,6 +49,13 @@ fn run() -> io::Result<ExitCode> {
             std::env::set_var("LOCALAPPDATA", dir);
         }
     }
+    if let Some(pipe) = parsed
+        .as_ref()
+        .ok()
+        .and_then(|cli| cli.file_dialog_picker.as_deref())
+    {
+        return window::run_file_dialog_picker(pipe).map(ExitCode::from);
+    }
     let bypass = parsed.as_ref().map_or(true, |cli| {
         #[cfg(not(feature = "release"))]
         if cli.dev_autostart.is_some() {

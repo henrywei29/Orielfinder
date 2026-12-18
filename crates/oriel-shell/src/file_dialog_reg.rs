@@ -1,0 +1,384 @@
+//! Per-user `HKCU\Software\Classes\CLSID` registration and self-healing cleanup
+//! for `CLSID_FileSaveDialog` and `CLSID_FileOpenDialog`.
+//! Automated tests (`#[cfg(test)]`) strictly reject `ClassesRoot::current_user_classes()`
+//! and operate exclusively inside `HKCU\Software\OrielFolderDevTest\`.
+pub use crate::default_fm::ClassesRoot;
+use crate::default_fm::DfmError;
+use oriel_core::identity::{Identity, CURRENT};
+use std::path::{Path, PathBuf};
+use windows::{
+    core::{HSTRING, PCWSTR, PWSTR},
+    Win32::{Foundation::*, System::Registry::*},
+};
+
+pub const SLOTS: [&str; 2] = [
+    r"CLSID\{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}\InProcServer32",
+    r"CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}\InProcServer32",
+];
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegState {
+    pub is_enabled: bool,
+    pub has_foreign_conflict: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RegError {
+    Forbidden,
+    InvalidDll,
+    MissingHost,
+    Conflict,
+    Registry(DfmError),
+}
+impl std::fmt::Display for RegError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Forbidden => f.write_str("real Software\\Classes root is forbidden in tests"),
+            Self::InvalidDll => f.write_str("proxy DLL path is invalid or missing"),
+            Self::MissingHost => f.write_str("companion OrielFolder executable is missing"),
+            Self::Conflict => f.write_str("another COM server occupies the file dialog CLSID"),
+            Self::Registry(e) => e.fmt(f),
+        }
+    }
+}
+impl std::error::Error for RegError {}
+impl From<DfmError> for RegError {
+    fn from(err: DfmError) -> Self {
+        Self::Registry(err)
+    }
+}
+
+fn guard(root: &ClassesRoot) -> Result<(), RegError> {
+    #[cfg(test)]
+    if root.is_system_classes() {
+        return Err(RegError::Forbidden);
+    }
+    let _ = root;
+    Ok(())
+}
+
+fn win32(status: WIN32_ERROR) -> Result<(), DfmError> {
+    if status == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(DfmError::Registry(status.0))
+    }
+}
+fn missing(status: WIN32_ERROR) -> bool {
+    status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND
+}
+
+pub(crate) struct RegKey(HKEY);
+impl Drop for RegKey {
+    fn drop(&mut self) {
+        // SAFETY: handle was returned by RegOpenKeyExW/RegCreateKeyExW and is closed once.
+        let _ = unsafe { RegCloseKey(self.0) };
+    }
+}
+impl RegKey {
+    pub(crate) fn open(root: &ClassesRoot, relative: &str) -> Result<Option<Self>, RegError> {
+        guard(root)?;
+        let path = HSTRING::from(format!(r"{}\{relative}", root.subkey()));
+        let mut handle = HKEY::default();
+        // SAFETY: HKEY_CURRENT_USER is a predefined handle; path and output outlive the call.
+        let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &path, 0, KEY_READ, &mut handle) };
+        if missing(status) {
+            return Ok(None);
+        }
+        win32(status)?;
+        Ok(Some(Self(handle)))
+    }
+    pub(crate) fn create(root: &ClassesRoot, relative: &str) -> Result<Self, RegError> {
+        guard(root)?;
+        let path = HSTRING::from(format!(r"{}\{relative}", root.subkey()));
+        let mut handle = HKEY::default();
+        // SAFETY: writes only under the guarded HKCU subkey; output handle is uniquely owned.
+        win32(unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                &path,
+                0,
+                PCWSTR::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_READ | KEY_WRITE,
+                None,
+                &mut handle,
+                None,
+            )
+        })?;
+        Ok(Self(handle))
+    }
+    pub(crate) fn set(&self, name: &str, text: &str) -> Result<(), RegError> {
+        let name = HSTRING::from(name);
+        let bytes: Vec<_> = text
+            .encode_utf16()
+            .chain(Some(0))
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        // SAFETY: live owned key, NUL-terminated UTF-16 value bytes.
+        Ok(win32(unsafe {
+            RegSetValueExW(self.0, &name, 0, REG_SZ, Some(&bytes))
+        })?)
+    }
+    pub(crate) fn string(&self, name: &str) -> Result<Option<String>, RegError> {
+        let name = HSTRING::from(name);
+        let mut kind = REG_VALUE_TYPE::default();
+        let mut len = 0;
+        // SAFETY: live owned key; first call probes value type and byte length.
+        let status =
+            unsafe { RegQueryValueExW(self.0, &name, None, Some(&mut kind), None, Some(&mut len)) };
+        if missing(status) {
+            return Ok(None);
+        }
+        win32(status)?;
+        if kind != REG_SZ && kind != REG_EXPAND_SZ {
+            return Ok(None);
+        }
+        let mut bytes = vec![0; len as usize];
+        // SAFETY: output buffer has exact `len` capacity.
+        win32(unsafe {
+            RegQueryValueExW(
+                self.0,
+                &name,
+                None,
+                Some(&mut kind),
+                Some(bytes.as_mut_ptr()),
+                Some(&mut len),
+            )
+        })?;
+        if kind != REG_SZ && kind != REG_EXPAND_SZ {
+            return Ok(None);
+        }
+        bytes.truncate(len as usize);
+        let units: Vec<_> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
+            .take_while(|&u| u != 0)
+            .collect();
+        Ok(Some(String::from_utf16_lossy(&units)))
+    }
+    pub(crate) fn counts(&self) -> Result<(u32, u32), RegError> {
+        let (mut subkeys, mut values) = (0, 0);
+        // SAFETY: live owned key; subkey and value count outputs are valid pointers.
+        win32(unsafe {
+            RegQueryInfoKeyW(
+                self.0,
+                PWSTR::null(),
+                None,
+                None,
+                Some(&mut subkeys),
+                None,
+                None,
+                Some(&mut values),
+                None,
+                None,
+                None,
+                None,
+            )
+        })?;
+        Ok((subkeys, values))
+    }
+}
+
+pub(crate) fn delete_leaf(root: &ClassesRoot, relative: &str) -> Result<(), RegError> {
+    let Some(key) = RegKey::open(root, relative)? else {
+        return Ok(());
+    };
+    if key.counts()?.0 != 0 {
+        return Err(RegError::Conflict);
+    }
+    drop(key);
+    let path = HSTRING::from(format!(r"{}\{relative}", root.subkey()));
+    // SAFETY: leaf key verified to have zero subkeys; RegDeleteKeyW never recurses.
+    let status = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &path) };
+    if missing(status) {
+        Ok(())
+    } else {
+        Ok(win32(status)?)
+    }
+}
+
+fn is_empty_key(root: &ClassesRoot, relative: &str) -> Result<bool, RegError> {
+    Ok(match RegKey::open(root, relative)? {
+        Some(k) => k.counts()? == (0, 0),
+        None => false,
+    })
+}
+
+fn owned(id: &Identity, path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .to_str()
+            .is_some_and(|s| !s.contains(['\0', '\r', '\n', '"']) && !s.ends_with(['\\', '/']))
+        && path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case(id.filedlg_proxy_dll_name))
+}
+
+pub fn expected_proxy_dll(exe_path: &Path, identity: &Identity) -> Option<PathBuf> {
+    exe_path
+        .parent()
+        .map(|d| d.join(identity.filedlg_proxy_dll_name))
+}
+
+pub fn query_at(
+    root: &ClassesRoot,
+    identity: &Identity,
+    expected_dll: &Path,
+) -> Result<RegState, RegError> {
+    guard(root)?;
+    if !owned(identity, expected_dll) {
+        return Err(RegError::InvalidDll);
+    }
+    let mut state = RegState {
+        is_enabled: true,
+        has_foreign_conflict: false,
+    };
+    for slot in SLOTS {
+        let Some(key) = RegKey::open(root, slot)? else {
+            state.is_enabled = false;
+            continue;
+        };
+        let path = key.string("")?.map(PathBuf::from).unwrap_or_default();
+        let ours = owned(identity, &path);
+        state.has_foreign_conflict |= !ours;
+        state.is_enabled &= ours
+            && path
+                .as_os_str()
+                .eq_ignore_ascii_case(expected_dll.as_os_str())
+            && key.string("ThreadingModel")?.as_deref() == Some("Apartment");
+    }
+    Ok(state)
+}
+
+pub fn enable_at(
+    root: &ClassesRoot,
+    identity: &Identity,
+    proxy_dll: &Path,
+) -> Result<(), RegError> {
+    enable_with(root, identity, proxy_dll, |_, key| {
+        key.set("ThreadingModel", "Apartment")
+    })
+}
+
+fn enable_with(
+    root: &ClassesRoot,
+    id: &Identity,
+    dll: &Path,
+    finish: impl Fn(&str, &RegKey) -> Result<(), RegError>,
+) -> Result<(), RegError> {
+    if query_at(root, id, dll)?.has_foreign_conflict {
+        return Err(RegError::Conflict);
+    }
+    let path = dll.to_str().ok_or(RegError::InvalidDll)?;
+    let mut created = Vec::new();
+    for slot in SLOTS {
+        let mut write = || {
+            if let Some(key) = RegKey::open(root, slot)? {
+                if key
+                    .string("")?
+                    .as_ref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(path))
+                    && key.string("ThreadingModel")?.as_deref() == Some("Apartment")
+                {
+                    return Ok(());
+                }
+                if !key.string("")?.is_some_and(|p| owned(id, Path::new(&p))) {
+                    return Err(RegError::Conflict);
+                }
+            }
+            let key = RegKey::create(root, slot)?;
+            if key.counts()?.0 != 0 {
+                return Err(RegError::Conflict);
+            }
+            created.push(slot);
+            key.set("", path)?;
+            finish(slot, &key)
+        };
+        if let Err(error) = write() {
+            for slot in created.into_iter().rev() {
+                if is_empty_key(root, slot)?
+                    || RegKey::open(root, slot)?
+                        .is_some_and(|k| k.string("").ok().flatten().as_deref() == Some(path))
+                {
+                    remove(root, slot)?;
+                }
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn remove(root: &ClassesRoot, slot: &str) -> Result<(), RegError> {
+    delete_leaf(root, slot)?;
+    // `slot` is `CLSID\{GUID}\InProcServer32`; clean up only empty `CLSID\{GUID}`, never `CLSID`.
+    if let Some((clsid_key, _)) = slot.rsplit_once('\\') {
+        if is_empty_key(root, clsid_key)? {
+            delete_leaf(root, clsid_key)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn disable_at(root: &ClassesRoot, identity: &Identity) -> Result<bool, RegError> {
+    guard(root)?;
+    let mut changed = false;
+    for slot in SLOTS {
+        if let Some(key) = RegKey::open(root, slot)? {
+            if key
+                .string("")?
+                .is_some_and(|p| owned(identity, Path::new(&p)))
+                && key.counts()?.0 == 0
+            {
+                drop(key);
+                remove(root, slot)?;
+                changed = true;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+pub fn self_heal_if_host_missing_at(
+    root: &ClassesRoot,
+    identity: &Identity,
+    host_exe: &Path,
+) -> Result<bool, RegError> {
+    guard(root)?;
+    if host_exe.is_file() {
+        Ok(false)
+    } else {
+        disable_at(root, identity)
+    }
+}
+
+pub fn query_current(exe_path: &Path) -> Result<RegState, RegError> {
+    let dll = expected_proxy_dll(exe_path, CURRENT).ok_or(RegError::InvalidDll)?;
+    let root = ClassesRoot::current_user_classes();
+    let _ = self_heal_if_host_missing_at(&root, CURRENT, exe_path)?;
+    query_at(&root, CURRENT, &dll)
+}
+
+pub fn set_current(exe_path: &Path, enable: bool) -> Result<RegState, RegError> {
+    let dll = expected_proxy_dll(exe_path, CURRENT).ok_or(RegError::InvalidDll)?;
+    let root = ClassesRoot::current_user_classes();
+    if enable {
+        if !exe_path.is_file() {
+            return Err(RegError::MissingHost);
+        }
+        if !dll.is_file() {
+            return Err(RegError::InvalidDll);
+        }
+        enable_at(&root, CURRENT, &dll)?;
+    } else {
+        disable_at(&root, CURRENT)?;
+    }
+    query_at(&root, CURRENT, &dll)
+}
+
+#[cfg(test)]
+mod tests;

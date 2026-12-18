@@ -78,7 +78,7 @@ if (Test-Path -LiteralPath $payload) {
     Remove-Item -LiteralPath $payload -Recurse -Force
 }
 [IO.Directory]::CreateDirectory($payload) | Out-Null
-foreach ($file in @($identityMap.bins.Dev) + @('pdfium.dll', 'otterzip_ffi.dll')) {
+foreach ($file in @($identityMap.bins.Dev) + @($identityMap.proxy.Dev, 'pdfium.dll', 'otterzip_ffi.dll')) {
     Copy-Item -LiteralPath (Join-Path $binDir $file) -Destination $payload
 }
 # Use the build-dev asset list, so stale files in release subdirectories stay out too.

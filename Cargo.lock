@@ -1170,6 +1170,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oriel-filedlg-proxy"
+version = "2.0.0"
+dependencies = [
+ "oriel-core",
+ "windows 0.58.0",
+ "windows-core 0.58.0",
+]
+
+[[package]]
 name = "oriel-fs"
 version = "2.0.0"
 dependencies = [

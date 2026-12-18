@@ -237,6 +237,7 @@ fn broadcasts() -> &'static Mutex<Broadcasts> {
 }
 pub(super) fn publish(change: ChangeRecord) {
     hub::with_settings_targets(|targets| fan_out(change, targets));
+    hub::notify_pickers(WM_SETTINGS_CHANGED);
 }
 fn fan_out(change: ChangeRecord, targets: Vec<(registry::WindowNo, isize)>) {
     let change = Arc::new(change);

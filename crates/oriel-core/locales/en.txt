@@ -1192,3 +1192,31 @@ Settings_UpdateNotifyTitle	{0} update available
 Settings_UpdateNotifyBody	Version {0} is available. Click to open About.
 Settings_UpdateCompletedTitle	{0} updated
 Settings_UpdateCompletedBody	Updated to version {0}.
+FileDialog_TitleSave	Save As
+FileDialog_TitleOpen	Open
+FileDialog_TitlePickFolder	Select Folder
+FileDialog_CurrentFolder	Current folder
+FileDialog_CurrentFolderTip	Go to the active folder in OrielFolder
+FileDialog_NoActiveWindow	No OrielFolder window is open.
+FileDialog_NewFolder	New folder
+FileDialog_NewFolderPlaceholder	Folder name
+FileDialog_NativeDialog	Windows dialog
+FileDialog_NativeDialogTip	Continue in the Windows file dialog
+FileDialog_FileName	File name
+FileDialog_SaveAsType	Save as type
+FileDialog_FileType	File type
+FileDialog_Save	Save
+FileDialog_Open	Open
+FileDialog_SelectFolder	Select folder
+FileDialog_Cancel	Cancel
+FileDialog_OverwriteTitle	Replace file?
+FileDialog_OverwriteBody	“{0}” already exists. Replace it?
+FileDialog_FileNotFound	File “{0}” was not found.
+FileDialog_PathNotFound	Path “{0}” was not found.
+FileDialog_InvalidFileName	Enter a valid file name.
+Settings_FileDialogTakeover	Use OrielFolder for Save and Open dialogs
+Settings_FileDialogTakeoverChecking	Checking…
+Settings_FileDialogTakeoverOn	Enabled
+Settings_FileDialogTakeoverOff	Disabled
+Settings_FileDialogTakeoverConflict	Another application manages these dialogs.
+Settings_FileDialogTakeoverFailed	Couldn’t change the file dialog setting.

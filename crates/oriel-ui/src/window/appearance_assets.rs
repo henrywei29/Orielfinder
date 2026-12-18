@@ -145,6 +145,7 @@ pub(crate) fn folder_icon(
     })
 }
 fn notify() {
+    hub::notify_pickers(WM_APPEARANCE_ASSET_READY);
     hub::with_settings_targets(|targets| {
         for (_, hwnd) in targets {
             let _ = platform::post(HWND(hwnd as _), WM_APPEARANCE_ASSET_READY);
@@ -458,6 +459,7 @@ pub(super) fn prepare_tool(
     METRICS.set(Metrics::from_settings(settings));
     request(settings, language::strings().lang().code(), false);
     let s = snapshot();
+    ICON.with_borrow_mut(|icon| *icon = s.icon.clone());
     if s.font_generation != applied {
         if let Some(config) = &s.font {
             text.apply_font_config(config)?;

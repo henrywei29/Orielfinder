@@ -153,6 +153,9 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
         .inspect_err(|_| tray_hub_unavailable())?;
     if let Some(h) = HUB.get() {
         *lock(&h.thread) = Some(thread);
+        if owner {
+            super::file_dialog_picker::ipc::start_listener();
+        }
         h.shared.store.on_change(super::settings::publish);
         h.shared
             .store
@@ -634,6 +637,27 @@ pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> b
     true
 }
 
+// A standalone picker has no Hub, but asynchronous font/icon workers still
+// need a target. These observers own no inbox, acknowledgement or exit vote.
+static PICKERS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+pub(super) struct PickerRegistration(isize);
+
+pub(super) fn register_picker(hwnd: HWND) -> PickerRegistration {
+    let id = hwnd.0 as isize;
+    lock(&PICKERS).push(id);
+    PickerRegistration(id)
+}
+impl Drop for PickerRegistration {
+    fn drop(&mut self) {
+        lock(&PICKERS).retain(|&id| id != self.0);
+    }
+}
+pub(super) fn notify_pickers(message: u32) {
+    for &id in lock(&PICKERS).iter() {
+        let _ = platform::post(HWND(id as _), message);
+    }
+}
+
 pub(super) fn with_settings_targets<R>(publish: impl FnOnce(Vec<(WindowNo, isize)>) -> R) -> R {
     if let Some(h) = HUB.get() {
         // Keep registration/removal serialized until every owned inbox and post exists.
@@ -679,6 +703,7 @@ fn report_session_owner_transfer(from: WindowNo, successor: Option<WindowNo>) {
 }
 
 pub(super) fn tags_changed() {
+    notify_pickers(super::tags::WM_TAGS_CHANGED);
     if let Some(h) = HUB.get() {
         for entry in lock(&h.reg).targets() {
             let _ = platform::post(HWND(entry.hwnd as _), super::tags::WM_TAGS_CHANGED);
@@ -696,6 +721,7 @@ fn git_broadcast(reason: usize) {
     }
 }
 pub(super) fn favorites_changed() {
+    notify_pickers(super::favorites::WM_FAVORITES);
     if let Some(h) = HUB.get() {
         for entry in lock(&h.reg).targets() {
             let _ = platform::post(HWND(entry.hwnd as _), super::favorites::WM_FAVORITES);

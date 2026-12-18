@@ -52,13 +52,13 @@ try {
     if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $otter.FullName -Algorithm SHA256).Hash -ne $entry[0].Substring(0, 64)) {
         throw 'Vendored OtterZip DLL failed SHA256SUMS verification.'
     }
-    & cargo build --release --locked --offline -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost
+    & cargo build --release --locked --offline -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy
     if ($LASTEXITCODE -ne 0) { throw 'Dev build failed.' }
     $metadata = & cargo metadata --format-version 1 --no-deps --locked --offline
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }
     $targetDir = ($metadata | ConvertFrom-Json).target_directory
     . (Join-Path $PSScriptRoot 'build-support\identity-map.ps1')
-    $bins = $identityMap.bins
+    $bins = $identityMap.bins + @($identityMap.proxy)
     $binDir = Join-Path $targetDir 'release'
     $exe = Get-Item -LiteralPath (Join-Path $binDir $bins[0].Dev)
     foreach ($directory in @('fonts', 'iconpacks/remix', 'iconpacks/phosphor', 'iconpacks/tabler', 'product-icons')) {
@@ -77,7 +77,25 @@ try {
     Copy-Item -LiteralPath (Join-Path $otterRoot 'UNRAR-LICENSE.txt') -Destination $licenses.FullName -Force
     foreach ($bin in $bins) {
         if ($bin.Cargo -ne $bin.Dev) {
-            Copy-Item -LiteralPath (Join-Path $binDir $bin.Cargo) -Destination (Join-Path $binDir $bin.Dev) -Force
+            $srcBin = Join-Path $binDir $bin.Cargo
+            $dstBin = Join-Path $binDir $bin.Dev
+            Get-Item -Path "$dstBin.old.*" -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            if ((Test-Path -LiteralPath $dstBin) -and
+                (Get-FileHash -LiteralPath $srcBin -Algorithm SHA256).Hash -eq
+                (Get-FileHash -LiteralPath $dstBin -Algorithm SHA256).Hash) {
+                continue
+            }
+            try {
+                Copy-Item -LiteralPath $srcBin -Destination $dstBin -Force
+            } catch [System.IO.IOException] {
+                if ($dstBin.EndsWith('.dll', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Move-Item -LiteralPath $dstBin -Destination "$dstBin.old.$PID" -Force
+                    Copy-Item -LiteralPath $srcBin -Destination $dstBin -Force
+                } else {
+                    throw
+                }
+            }
         }
     }
     # M10 packaging must verify and copy PDFium beside the release host as well.

@@ -45,6 +45,7 @@ pub struct HoldBench {
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Cli {
+    pub file_dialog_picker: Option<String>,
     pub nav_bench: Vec<PathBuf>,
     pub thumb_bench_ui: Option<PathBuf>,
     #[cfg(not(feature = "release"))]
@@ -135,6 +136,17 @@ impl Cli {
                     if select.is_none() {
                         select = Some(value);
                     }
+                }
+                Some("--file-dialog-picker") => {
+                    if cli.file_dialog_picker.is_some() {
+                        return Err("--file-dialog-picker specified twice".into());
+                    }
+                    let name = args
+                        .next()
+                        .and_then(|s| s.into_string().ok())
+                        .filter(|s| !s.trim().is_empty() && !s.starts_with('-'))
+                        .ok_or("--file-dialog-picker requires a pipe name")?;
+                    cli.file_dialog_picker = Some(name);
                 }
                 Some("--nav-bench") => {
                     if !cli.nav_bench.is_empty() {
@@ -620,6 +632,22 @@ mod location_tests {
     use crate::launch::{Launch, Probe};
     use crate::location::SpecialLocation;
     #[test]
+    fn file_dialog_picker_requires_one_pipe() {
+        let flag = "--file-dialog-picker";
+        let name = r"\\.\pipe\OrielFolderDev.FileDialog.v1.42.1";
+        let cli = Cli::parse([flag.into(), name.into()]).unwrap();
+        assert_eq!(cli.file_dialog_picker.as_deref(), Some(name));
+        assert_eq!(cli.launch, Launch::None);
+        for args in [
+            vec![flag],
+            vec![flag, ""],
+            vec![flag, "--select"],
+            vec![flag, name, flag, name],
+        ] {
+            assert!(Cli::parse(args.into_iter().map(OsString::from)).is_err());
+        }
+    }
+    #[test]
     fn canonical_locations_and_plain_folder_words() {
         for input in [
             "shell:RecycleBinFolder",
@@ -653,34 +681,6 @@ mod location_tests {
     fn raw(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
     }
-    #[test]
-    fn command_line_keeps_flags_and_launch_targets() {
-        let probe = |p: &str| match p {
-            r"D:\a" | r"D:\My Folder" | r"C:\" => Probe::Dir,
-            r"D:\a\x.txt" => Probe::File,
-            _ => Probe::Missing,
-        };
-        let parse = |line: &str| {
-            let mut probe = probe;
-            let tokens = crate::launch::tokenize(&raw(line))
-                .into_iter()
-                .skip(1)
-                .map(|t| OsString::from(t.text))
-                .collect();
-            Cli::parse_tokens(tokens, Some(&raw(line)), &mut probe, &|_| None)
-        };
-        let cli = parse(r#"x.exe --new-instance --out "D:\o.jsonl" "C:\""#).unwrap();
-        assert!(cli.new_instance);
-        assert_eq!(cli.out, Some(r"D:\o.jsonl".into()));
-        assert_eq!(cli.folder, Some("C:\\".into()));
-        let cli = parse(r"x.exe D:\My Folder").unwrap();
-        assert_eq!(cli.launch, Launch::Folder(r"D:\My Folder".into()));
-        let cli = parse(r"x.exe D:\a\x.txt").unwrap();
-        assert_eq!(
-            (cli.folder, cli.select_name),
-            (Some(r"D:\a".into()), Some("x.txt".into()))
-        );
-        let cli = parse(r#"x.exe --select "D:\a""#).unwrap();
     #[test]
     fn explorer_switches_preserve_launch_and_cold_selection() {
         let parse = |args: &str| {
@@ -768,6 +768,34 @@ mod location_tests {
         }
     }
 
+    #[test]
+    fn command_line_keeps_flags_and_launch_targets() {
+        let probe = |p: &str| match p {
+            r"D:\a" | r"D:\My Folder" | r"C:\" => Probe::Dir,
+            r"D:\a\x.txt" => Probe::File,
+            _ => Probe::Missing,
+        };
+        let parse = |line: &str| {
+            let mut probe = probe;
+            let tokens = crate::launch::tokenize(&raw(line))
+                .into_iter()
+                .skip(1)
+                .map(|t| OsString::from(t.text))
+                .collect();
+            Cli::parse_tokens(tokens, Some(&raw(line)), &mut probe, &|_| None)
+        };
+        let cli = parse(r#"x.exe --new-instance --out "D:\o.jsonl" "C:\""#).unwrap();
+        assert!(cli.new_instance);
+        assert_eq!(cli.out, Some(r"D:\o.jsonl".into()));
+        assert_eq!(cli.folder, Some("C:\\".into()));
+        let cli = parse(r"x.exe D:\My Folder").unwrap();
+        assert_eq!(cli.launch, Launch::Folder(r"D:\My Folder".into()));
+        let cli = parse(r"x.exe D:\a\x.txt").unwrap();
+        assert_eq!(
+            (cli.folder, cli.select_name),
+            (Some(r"D:\a".into()), Some("x.txt".into()))
+        );
+        let cli = parse(r#"x.exe --select "D:\a""#).unwrap();
         assert_eq!(cli.launch, Launch::Select(r"D:\a".into()));
         let cli = parse("x.exe --new-window").unwrap();
         assert_eq!(cli.launch, Launch::NewWindow);

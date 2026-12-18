@@ -46,7 +46,7 @@ pub(super) fn candidates<'a>(family: &'a str, language: &str) -> Vec<&'a str> {
     }
     faces
 }
-pub(super) fn resolve(hwnd: HWND, family: &str, language: &'static str) -> String {
+pub(in crate::window) fn resolve(hwnd: HWND, family: &str, language: &'static str) -> String {
     if let Some(face) = CACHE.with_borrow(|cache| {
         cache
             .iter()

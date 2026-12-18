@@ -9,6 +9,7 @@ pub mod connections;
 pub mod crash_files;
 pub mod crash_session;
 pub mod favorites;
+pub mod file_dialog;
 pub mod fonts;
 pub mod iconpack;
 pub mod identity;

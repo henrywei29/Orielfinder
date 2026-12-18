@@ -28,6 +28,20 @@ fn build_identity_map_matches_both_identities() {
         .map(fields)
         .collect();
     for (name, identity) in [("Dev", DEV), ("Release", RELEASE)] {
+        let proxy = fields(
+            script
+                .split_once("proxy = @{")
+                .unwrap()
+                .1
+                .split_once('}')
+                .unwrap()
+                .0,
+        );
+        assert_eq!(
+            proxy["Cargo"],
+            oriel_core::identity::CARGO_FILEDLG_PROXY_DLL
+        );
+        assert_eq!(proxy[name], identity.filedlg_proxy_dll_name);
         let mappings: Vec<_> = bins.iter().map(|row| (row["Cargo"], row[name])).collect();
         assert_eq!(mappings, identity.exe_mapping(), "{name}");
         let (_, block) = script.split_once(&format!("{name} = @{{")).unwrap();

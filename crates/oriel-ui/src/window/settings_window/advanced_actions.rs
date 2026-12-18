@@ -42,6 +42,9 @@ impl State {
         {
             self.start_default_fm(SettingsAction::Refresh);
         }
+        if !self.advanced.filedlg_loaded && !self.advanced.filedlg_busy {
+            self.start_file_dialog_reg(None);
+        }
         self.refresh_advanced();
     }
     pub(super) fn refresh_advanced(&mut self) {
@@ -84,6 +87,19 @@ impl State {
                     }
                 }
             }
+            Update::FileDialog { state } => {
+                self.advanced.filedlg_busy = false;
+                self.advanced.filedlg_loaded = true;
+                match state {
+                    Ok(state) => {
+                        self.advanced.filedlg = Some(state);
+                    }
+                    Err(e) => {
+                        self.advanced.message = Some(TextKey::Settings_FileDialogTakeoverFailed);
+                        error(&self.diag, &format!("advanced file dialog takeover: {e}"));
+                    }
+                }
+            }
         }
         self.refresh_advanced();
     }
@@ -118,6 +134,12 @@ impl State {
             }
             return true;
         }
+        if id == "advanced.fileDialog" {
+            if self.advanced.filedlg_enabled() {
+                self.start_file_dialog_reg(Some(value.as_bool() == Some(true)));
+            }
+            return true;
+        }
         let action = match id {
             "advanced.defaultFM" => {
                 if value.as_bool() == Some(true) {
@@ -138,6 +160,39 @@ impl State {
     }
     #[cfg(not(feature = "release"))]
     fn start_default_fm(&mut self, _action: SettingsAction) {}
+    fn start_file_dialog_reg(&mut self, toggle: Option<bool>) {
+        if self.advanced.filedlg_busy {
+            return;
+        }
+        self.advanced.filedlg_busy = true;
+        if toggle.is_some() {
+            self.advanced.message = None;
+        }
+        let no = self.no;
+        let spawned = std::thread::Builder::new()
+            .name("oriel-settings-filedlg".into())
+            .spawn(move || {
+                let state = (|| -> std::result::Result<_, String> {
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    match toggle {
+                        Some(enable) => oriel_shell::file_dialog_reg::set_current(&exe, enable)
+                            .map_err(|e| e.to_string()),
+                        None => oriel_shell::file_dialog_reg::query_current(&exe)
+                            .map_err(|e| e.to_string()),
+                    }
+                })();
+                hub::settings_message(Message::Advanced {
+                    no,
+                    update: Update::FileDialog { state },
+                });
+            });
+        if let Err(e) = spawned {
+            self.advanced.filedlg_busy = false;
+            self.advanced.message = Some(TextKey::Settings_FileDialogTakeoverFailed);
+            error(&self.diag, &format!("advanced file dialog worker: {e}"));
+        }
+        self.refresh_advanced();
+    }
     #[cfg(feature = "release")]
     fn start_default_fm(&mut self, action: SettingsAction) {
         if !CURRENT.allows_default_associations || self.advanced.fm_busy {

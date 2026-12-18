@@ -1191,3 +1191,31 @@ Settings_UpdateNotifyTitle	{0} のアップデートがあります
 Settings_UpdateNotifyBody	バージョン {0} が利用可能です。クリックしてバージョン情報を開きます。
 Settings_UpdateCompletedTitle	{0} をアップデートしました
 Settings_UpdateCompletedBody	バージョン {0} にアップデートしました。
+FileDialog_TitleSave	名前を付けて保存
+FileDialog_TitleOpen	開く
+FileDialog_TitlePickFolder	フォルダーの選択
+FileDialog_CurrentFolder	現在のフォルダー
+FileDialog_CurrentFolderTip	OrielFolder で開いているフォルダーに移動
+FileDialog_NoActiveWindow	OrielFolder のウィンドウが開いていません。
+FileDialog_NewFolder	新しいフォルダー
+FileDialog_NewFolderPlaceholder	フォルダー名
+FileDialog_NativeDialog	標準ダイアログ
+FileDialog_NativeDialogTip	Windows のファイルダイアログで続ける
+FileDialog_FileName	ファイル名
+FileDialog_SaveAsType	ファイルの種類
+FileDialog_FileType	ファイルの種類
+FileDialog_Save	保存
+FileDialog_Open	開く
+FileDialog_SelectFolder	フォルダーを選択
+FileDialog_Cancel	キャンセル
+FileDialog_OverwriteTitle	ファイルの上書き
+FileDialog_OverwriteBody	「{0}」は既に存在します。上書きしますか？
+FileDialog_FileNotFound	ファイル「{0}」が見つかりません。
+FileDialog_PathNotFound	パス「{0}」が見つかりません。
+FileDialog_InvalidFileName	有効なファイル名を入力してください。
+Settings_FileDialogTakeover	保存と開くダイアログに OrielFolder を使用する
+Settings_FileDialogTakeoverChecking	確認中…
+Settings_FileDialogTakeoverOn	有効
+Settings_FileDialogTakeoverOff	無効
+Settings_FileDialogTakeoverConflict	別のアプリがこれらのダイアログを管理しています。
+Settings_FileDialogTakeoverFailed	ファイルダイアログの設定を変更できませんでした。

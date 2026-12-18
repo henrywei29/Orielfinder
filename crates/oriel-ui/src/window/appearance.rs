@@ -417,6 +417,7 @@ fn refresh_at(
         }
         return;
     };
+    hub::notify_pickers(WM_PALETTE_CHANGED);
     hub::with_settings_targets(|targets| {
         let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
         let mut pending = Pending {

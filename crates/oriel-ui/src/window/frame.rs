@@ -6,7 +6,16 @@ fn change<R>(
     paint: bool,
     f: impl FnOnce(&mut Option<Hit>, &mut Option<Hit>) -> R,
 ) -> Option<R> {
-    if settings_window::THREAD.get() {
+    if file_dialog_picker::THREAD.get() {
+        let before = file_dialog_picker::CAPTION.get();
+        let (mut hover, mut pressed) = before;
+        let result = f(&mut hover, &mut pressed);
+        if before != (hover, pressed) {
+            file_dialog_picker::CAPTION.set((hover, pressed));
+            invalidate(hwnd);
+        }
+        Some(result)
+    } else if settings_window::THREAD.get() {
         settings_window::with(|s| {
             let before = (s.hover_caption, s.pressed_caption);
             let result = f(&mut s.hover_caption, &mut s.pressed_caption);

@@ -72,6 +72,7 @@
     #error Empty Dev cleanup root
   #endif
   #define TargetMutex MutexName + ".scope-m10test"
+  #define ProxyDll "OrielFolderDev.FileDialogProxy.dll"
   #define TargetHub HubClass + ".scope-m10test"
   #define ProductId "0CB0E605-C65B-4C45-B4CC-30759391575C"
   #define ClassesRoot "Software\OrielFolderDevTest\m10-2\Classes"
@@ -79,6 +80,7 @@
   #define JumpListAumid Aumid + ".scope-m10test"
 #elif Identity == "Release"
   #define TargetMutex MutexName
+  #define ProxyDll "OrielFolder.FileDialogProxy.dll"
   #define TargetHub HubClass
   #define ProductId "C0DC1E62-1BE8-43CD-AE5D-4ACAC85F009F"
   #define ClassesRoot "Software\Classes"
@@ -133,7 +135,8 @@ Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
 Source: "{#Payload}\install-manifest.txt"; DestDir: "{app}"; Flags: ignoreversion
 #if Identity == "Dev"
 Source: "{#Payload}\{#MainExe}"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: MaybeTestFailAfterMainExe
-Source: "{#Payload}\*"; Excludes: "\install-manifest.txt,\{#MainExe}"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Payload}\{#ProxyDll}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\*"; Excludes: "\install-manifest.txt,\{#MainExe},\{#ProxyDll}"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 #else
 Source: "{#Payload}\*"; Excludes: "\install-manifest.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
@@ -250,10 +253,10 @@ const
   ApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
   RunName = '{#RunValueName}';
   ClassesKey = '{#ClassesRoot}';
+  WinEClass = 'CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}';
   SHCNE_ASSOCCHANGED = $08000000;
   SHCNF_IDLIST = 0;
   SHCNF_FLUSH = $1000;
-  WinEClass = 'CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}';
   CLSID_DestinationList = '{77F10CF0-3DB5-4966-B520-B7C54FD35ED6}';
 
 type
@@ -1218,6 +1221,27 @@ begin
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST or SHCNF_FLUSH, 0, 0);
 end;
 
+procedure RestoreFileDialogProxy;
+var
+  Ids, Children: TArrayOfString;
+  Parent, Leaf, Server: String;
+  I: Integer;
+begin
+  Ids := ['{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}', '{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}'];
+  for I := 0 to GetArrayLength(Ids)-1 do begin
+    Parent := '{#ClassesRoot}\CLSID\' + Ids[I];
+    Leaf := Parent + '\InProcServer32';
+    if RegQueryStringValue(HKCU, Leaf, '', Server) and
+       (CompareText(Server, ExpandConstant('{app}\{#ProxyDll}')) = 0) and
+       RegGetSubkeyNames(HKCU, Leaf, Children) and (GetArrayLength(Children) = 0) then begin
+      RegDeleteValue(HKCU, Leaf, 'ThreadingModel');
+      RegDeleteValue(HKCU, Leaf, '');
+      if RegDeleteKeyIfEmpty(HKCU, Leaf) then
+        RegDeleteKeyIfEmpty(HKCU, Parent);
+    end;
+  end;
+end;
+
 procedure RemoveJumpList;
 var
   Obj: IUnknown;
@@ -1241,6 +1265,11 @@ begin
       RestoreClasses;
     except
       Log('R2: ' + GetExceptionMessage);
+    end;
+    try
+      RestoreFileDialogProxy;
+    except
+      Log('R2 file dialogs: ' + GetExceptionMessage);
     end;
     try
       RemoveJumpList;

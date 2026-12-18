@@ -99,7 +99,7 @@ try {
     foreach ($path in @($setupPath, "$setupPath.sha256", $log)) { Assert-NoReparsePoint $path }
 
     # Dedicated Cargo directory: Release and Dev have identical Cargo filenames.
-    & cargo build --release --locked --offline -j 6 -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost --features release --target-dir $target
+    & cargo build --release --locked --offline -j 6 -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy --features release --target-dir $target
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
 
     $payload = [IO.Path]::GetFullPath("$root\build\installer\release\payload")
@@ -129,6 +129,7 @@ try {
         }
         $summary
     }
+    Copy-Item -LiteralPath "$target\release\$($identityMap.proxy.Cargo)" -Destination (Join-Path $payload $identityMap.proxy.Release)
     $main = Join-Path $payload $identityMap.bins[0].Release
     $short = $head.Substring(0, 9)
     if (-not [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($main)).Contains($short)) {

@@ -1191,3 +1191,31 @@ Settings_UpdateNotifyTitle	Dostępna aktualizacja {0}
 Settings_UpdateNotifyBody	Dostępna jest wersja {0}. Kliknij, aby otworzyć stronę O programie.
 Settings_UpdateCompletedTitle	Zaktualizowano {0}
 Settings_UpdateCompletedBody	Zaktualizowano do wersji {0}.
+FileDialog_TitleSave	Zapisz jako
+FileDialog_TitleOpen	Otwórz
+FileDialog_TitlePickFolder	Wybierz folder
+FileDialog_CurrentFolder	Bieżący folder
+FileDialog_CurrentFolderTip	Przejdź do aktywnego folderu w OrielFolder
+FileDialog_NoActiveWindow	Nie ma otwartych okien OrielFolder.
+FileDialog_NewFolder	Nowy folder
+FileDialog_NewFolderPlaceholder	Nazwa folderu
+FileDialog_NativeDialog	Okno Windows
+FileDialog_NativeDialogTip	Kontynuuj w systemowym oknie wyboru pliku
+FileDialog_FileName	Nazwa pliku
+FileDialog_SaveAsType	Zapisz jako typ
+FileDialog_FileType	Typ pliku
+FileDialog_Save	Zapisz
+FileDialog_Open	Otwórz
+FileDialog_SelectFolder	Wybierz folder
+FileDialog_Cancel	Anuluj
+FileDialog_OverwriteTitle	Zastąpić plik?
+FileDialog_OverwriteBody	„{0}” już istnieje. Zastąpić plik?
+FileDialog_FileNotFound	Nie znaleziono pliku „{0}”.
+FileDialog_PathNotFound	Nie znaleziono ścieżki „{0}”.
+FileDialog_InvalidFileName	Wprowadź prawidłową nazwę pliku.
+Settings_FileDialogTakeover	Używaj OrielFolder w oknach zapisywania i otwierania plików
+Settings_FileDialogTakeoverChecking	Sprawdzanie…
+Settings_FileDialogTakeoverOn	Włączone
+Settings_FileDialogTakeoverOff	Wyłączone
+Settings_FileDialogTakeoverConflict	Inna aplikacja zarządza tymi oknami.
+Settings_FileDialogTakeoverFailed	Nie udało się zmienić ustawień okien wyboru plików.

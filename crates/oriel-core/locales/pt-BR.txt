@@ -1191,3 +1191,31 @@ Settings_UpdateNotifyTitle	Atualização disponível para {0}
 Settings_UpdateNotifyBody	A versão {0} está disponível. Clique para abrir Sobre.
 Settings_UpdateCompletedTitle	{0} atualizado
 Settings_UpdateCompletedBody	Atualizado para a versão {0}.
+FileDialog_TitleSave	Salvar como
+FileDialog_TitleOpen	Abrir
+FileDialog_TitlePickFolder	Selecionar pasta
+FileDialog_CurrentFolder	Pasta atual
+FileDialog_CurrentFolderTip	Ir para a pasta ativa no OrielFolder
+FileDialog_NoActiveWindow	Nenhuma janela do OrielFolder está aberta.
+FileDialog_NewFolder	Nova pasta
+FileDialog_NewFolderPlaceholder	Nome da pasta
+FileDialog_NativeDialog	Diálogo do Windows
+FileDialog_NativeDialogTip	Continuar na caixa de diálogo de arquivos do Windows
+FileDialog_FileName	Nome do arquivo
+FileDialog_SaveAsType	Salvar como tipo
+FileDialog_FileType	Tipo de arquivo
+FileDialog_Save	Salvar
+FileDialog_Open	Abrir
+FileDialog_SelectFolder	Selecionar pasta
+FileDialog_Cancel	Cancelar
+FileDialog_OverwriteTitle	Substituir arquivo?
+FileDialog_OverwriteBody	“{0}” já existe. Deseja substituí-lo?
+FileDialog_FileNotFound	Arquivo “{0}” não encontrado.
+FileDialog_PathNotFound	Caminho “{0}” não encontrado.
+FileDialog_InvalidFileName	Digite um nome de arquivo válido.
+Settings_FileDialogTakeover	Usar o OrielFolder nas caixas de diálogo Salvar e Abrir
+Settings_FileDialogTakeoverChecking	Verificando…
+Settings_FileDialogTakeoverOn	Ativado
+Settings_FileDialogTakeoverOff	Desativado
+Settings_FileDialogTakeoverConflict	Outro aplicativo gerencia essas caixas de diálogo.
+Settings_FileDialogTakeoverFailed	Não foi possível alterar a configuração das caixas de diálogo.

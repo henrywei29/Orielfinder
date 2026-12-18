@@ -1192,3 +1192,31 @@ Settings_UpdateNotifyTitle	{0} 有新版本
 Settings_UpdateNotifyBody	发现新版本 {0}，点击打开关于页。
 Settings_UpdateCompletedTitle	{0} 已更新
 Settings_UpdateCompletedBody	已更新到 {0}。
+FileDialog_TitleSave	另存为
+FileDialog_TitleOpen	打开
+FileDialog_TitlePickFolder	选择文件夹
+FileDialog_CurrentFolder	当前文件夹
+FileDialog_CurrentFolderTip	转到 OrielFolder 当前打开的文件夹
+FileDialog_NoActiveWindow	当前没有已打开的 OrielFolder 窗口。
+FileDialog_NewFolder	新建文件夹
+FileDialog_NewFolderPlaceholder	文件夹名称
+FileDialog_NativeDialog	原系统框
+FileDialog_NativeDialogTip	在 Windows 系统文件对话框中继续
+FileDialog_FileName	文件名
+FileDialog_SaveAsType	保存类型
+FileDialog_FileType	文件类型
+FileDialog_Save	保存
+FileDialog_Open	打开
+FileDialog_SelectFolder	选择文件夹
+FileDialog_Cancel	取消
+FileDialog_OverwriteTitle	确认替换文件
+FileDialog_OverwriteBody	“{0}”已存在。要替换它吗？
+FileDialog_FileNotFound	找不到文件“{0}”。
+FileDialog_PathNotFound	找不到路径“{0}”。
+FileDialog_InvalidFileName	请输入有效的文件名。
+Settings_FileDialogTakeover	接管系统保存和打开对话框
+Settings_FileDialogTakeoverChecking	正在检查…
+Settings_FileDialogTakeoverOn	已开启
+Settings_FileDialogTakeoverOff	已关闭
+Settings_FileDialogTakeoverConflict	其他应用正在管理这些对话框。
+Settings_FileDialogTakeoverFailed	无法更改文件对话框设置。

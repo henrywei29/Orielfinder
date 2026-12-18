@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/project/git-workspace-safety.md", "reason": "Preserve existing uncommitted BUG-044..048 and spinner changes without git reset/checkout"}
+{"file": ".trellis/spec/project/dev-release-boundary.md", "reason": "Dev-only build rule and user-authorized HKCU file-dialog toggle boundary"}
+{"file": ".trellis/spec/rust/crate-boundaries.md", "reason": "Dependency direction for oriel-core, oriel-filedlg-proxy, oriel-shell, oriel-ui"}
+{"file": ".trellis/spec/rust/unsafe-and-com.md", "reason": "COM STA rules, SAFETY comments, non-panicking FFI, and re-entrancy guards"}
+{"file": ".trellis/spec/rust/threading.md", "reason": "UI thread message pump and worker/pipe IPC contracts"}

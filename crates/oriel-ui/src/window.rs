@@ -43,6 +43,8 @@ mod client;
 mod command_bar;
 mod diagnostics;
 mod drag;
+mod file_dialog_picker;
+pub use file_dialog_picker::run_file_dialog_picker;
 mod filter;
 mod forwarding;
 mod frame;
@@ -521,6 +523,8 @@ fn geometry(hwnd: HWND) -> CaptionGeometry {
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     if settings_window::THREAD.get() {
         settings_window::frame_geometry(width, height, dpi)
+    } else if file_dialog_picker::THREAD.get() {
+        file_dialog_picker::frame_geometry(width, height, dpi)
     } else {
         caption_geometry_with(width, height, dpi, SHELL_LEFT.get(), FULLSCREEN.get())
     }
