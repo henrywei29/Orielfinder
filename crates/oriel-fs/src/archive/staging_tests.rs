@@ -3,16 +3,10 @@ use super::*;
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
-        let build = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build")
-            .canonicalize()
-            .unwrap();
-        let dir = build.join(format!(
-            "m83-staging-{}-{:08x}",
-            std::process::id(),
-            unique()
-        ));
-        fs::create_dir(&dir).unwrap();
+        let dir =
+            oriel_core::test_root::create(&oriel_core::test_root::runs("m83-staging"), "archive")
+                .canonicalize()
+                .unwrap();
         Self(dir)
     }
     fn archive(&self, name: &str, entries: &[(&str, &[u8], u16)]) -> PathBuf {

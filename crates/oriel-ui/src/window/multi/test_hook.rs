@@ -98,12 +98,7 @@ impl App {
                 self.cycle_pane(rest == "back");
             }
             "go" => {
-                if arg
-                    .get(..9)
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"D:\codex\"))
-                    && arg.len() > 9
-                    && !arg.contains("..")
-                {
+                if oriel_core::test_root::is_test_path(std::path::Path::new(arg)) {
                     if let Some(id) = self.pane_at_hook_index(index) {
                         self.with_pane_id(id, |p, ctx| p.request_folder(ctx, arg.into(), None));
                     }

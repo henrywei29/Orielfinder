@@ -1,10 +1,7 @@
 use oriel_fs::*;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    mpsc, Arc,
-};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime};
 
 fn backdate_directory(path: &Path) {
@@ -22,8 +19,6 @@ fn backdate_directory(path: &Path) {
         .set_modified(SystemTime::now() - Duration::from_secs(10))
         .unwrap();
 }
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn system_drive_root_supports_enumeration_mtime_and_disk_space() {
@@ -44,26 +39,14 @@ fn system_drive_root_supports_enumeration_mtime_and_disk_space() {
 struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/fs-tests");
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join(format!(
-            "{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
+        let path =
+            oriel_core::test_root::create(&oriel_core::test_root::runs("fs-tests"), "filesystem");
         Self(path.canonicalize().unwrap())
     }
 }
 impl Drop for TestDir {
     fn drop(&mut self) {
-        // Only this test's unique directory, verified under the worktree build tree.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build")
+        let root = oriel_core::test_root::runs("fs-tests")
             .canonicalize()
             .unwrap();
         assert!(self.0.starts_with(root));
@@ -374,7 +357,7 @@ fn ordinary_listing_watcher_reports_attributes_and_reenumeration_sees_the_change
     })
     .unwrap();
     wait_event(&rx, |event| matches!(event, WatchEvent::Ready));
-    // SAFETY: test-created local file under build; this changes metadata only.
+    // SAFETY: test-created local fixture file; this changes metadata only.
     unsafe {
         SetFileAttributesW(
             &HSTRING::from(path.as_os_str()),

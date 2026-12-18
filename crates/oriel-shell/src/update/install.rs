@@ -622,35 +622,27 @@ fn spawn_installer_process(
 mod tests {
     use super::*;
 
-    fn temp_dir(tag: &str) -> PathBuf {
+    fn temp_dir(tag: &str) -> oriel_core::test_root::TestDir {
         let root = std::env::var_os("ORIEL_TEST_ROOT")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"D:\codex\m10-4\test-tmp"));
-        let dir = root.join(format!(
-            "{tag}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+            .unwrap_or_else(|| oriel_core::test_root::runs("m10-4/test-tmp"));
+        oriel_core::test_root::TestDir::under(&root, tag)
     }
 
     #[test]
     fn installed_copy_matches_normalized_directories_case_insensitively() {
-        let dir = temp_dir("install-dir");
+        let dir_guard = temp_dir("install-dir");
+        let dir = dir_guard.path().to_owned();
         let exe = dir.join("OrielFolderDev.exe");
         let with_slash = PathBuf::from(format!("{}\\", dir.display()));
         assert!(is_installed_copy("unused", &exe, Some(&with_slash)));
         assert!(!is_installed_copy("unused", &exe, Some(&dir.join("other"))));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn pending_marker_completes_or_reports_incomplete() {
-        let dir = temp_dir("pending");
+        let dir_guard = temp_dir("pending");
+        let dir = dir_guard.path().to_owned();
         let installer_name = "OrielFolderDev-2.0.1-x64-Setup.exe";
         fs::write(dir.join(installer_name), b"installer").unwrap();
         let pending = PendingUpdate {
@@ -695,13 +687,12 @@ mod tests {
         );
         assert!(!dir.join(PENDING_FILE_NAME).exists());
         assert!(!dir.join(installer_name).exists());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn unsigned_launch_rejects_changed_bytes_or_length_before_writing_stub() {
-        let dir = temp_dir("launch-changed");
+        let dir_guard = temp_dir("launch-changed");
+        let dir = dir_guard.path().to_owned();
         let installer = dir.join("OrielFolderDev-2.0.1-x64-Setup.exe");
         let stub = dir.join("launch.txt");
         let sha = Sha256::hash_bytes_hex(b"abc").unwrap();
@@ -725,12 +716,12 @@ mod tests {
         assert!(matches!(launch(), Err(NetError::SizeMismatch { .. })));
         assert!(!stub.exists());
         assert!(!dir.join(PENDING_FILE_NAME).exists());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn verify_and_launch_stub_writes_complete_command_line_and_pending() {
-        let dir = temp_dir("launch-stub");
+        let dir_guard = temp_dir("launch-stub");
+        let dir = dir_guard.path().to_owned();
         let installer = dir.join("OrielFolderDev-2.0.1-x64-Setup.exe");
         let payload = b"fake installer payload";
         fs::write(&installer, payload).unwrap();
@@ -771,8 +762,6 @@ mod tests {
         assert_eq!(pending.to, "2.0.1");
         assert_eq!(pending.sha256, sha);
         assert_eq!(pending.size, payload.len() as u64);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -787,7 +776,8 @@ mod tests {
             "Signed Authenticode sample not found at {}",
             sample.display()
         );
-        let dir = temp_dir("launch-signed");
+        let dir_guard = temp_dir("launch-signed");
+        let dir = dir_guard.path().to_owned();
         let copy = dir.join("OrielFolderDev-2.0.1-x64-Setup.exe");
         fs::copy(&sample, &copy).unwrap();
         let bytes = fs::read(&copy).unwrap();
@@ -835,8 +825,6 @@ mod tests {
             err,
             NetError::Signature(SignatureStatus::UntrustedSigner { actual: actual_fp })
         );
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -864,7 +852,8 @@ mod tests {
         );
 
         // Command-line builder appends only allowlisted switches at the end and ignores anything else.
-        let dir = temp_dir("launch-extra-args");
+        let dir_guard = temp_dir("launch-extra-args");
+        let dir = dir_guard.path().to_owned();
         let installer = dir.join("OrielFolderDev-2.0.1-x64-Setup.exe");
         let log = dir.join("install-2.0.1.log");
         let cmd_ok = build_installer_command_line(&installer, &log, &mixed.accepted);
@@ -907,7 +896,5 @@ mod tests {
         };
         assert!(command_line.ends_with(" /M10TESTFAIL"), "{command_line}");
         assert_eq!(fs::read_to_string(&stub).unwrap(), command_line);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

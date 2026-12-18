@@ -274,8 +274,8 @@ mod tests {
     }
     #[test]
     fn validates_caps_deduplicates_and_applies_only_completed_moves() {
-        let dir = std::env::temp_dir().join(format!("oriel-shelf-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-shelf");
+        let dir = dir_guard.path().to_owned();
         let paths: Vec<_> = (0..52).map(|i| dir.join(format!("File{i}"))).collect();
         for p in &paths {
             fs::write(p, b"abc").unwrap();
@@ -337,6 +337,5 @@ mod tests {
         assert_eq!(items.len(), 48);
         assert_eq!(items[0].name, "File2");
         assert_eq!(items[0].source_folder, dir.display().to_string());
-        fs::remove_dir_all(dir).unwrap();
     }
 }

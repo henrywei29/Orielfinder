@@ -12,7 +12,7 @@
 | 冷启动到看到文件列表 | **日常 ≤ 200 ms**（中位数）；**开机后第一次 ≤ 1 s** | `first_frame.t_ms` / 首列表帧；`tools/perf/startup.ps1`；配对时 6 轮 × 10 次交替 | M1（空窗口）、M2（有列表） |
 | 窗口可以接收键盘 | ≤ 250 ms | 激活事件（M1.2）；`startup.ps1` | M1 |
 | 关闭到进程退出 | ≤ 200 ms，退出码 0 | `process_exit − close_requested` + 退出码 | M1 |
-| 窗口拖动 | 每次移动不做额外工作；移动次数不低于同一会话中的资源管理器 | 拖动采样 `D:\codex\oriel-tests\tools\drag-sampler\` | M1 |
+| 窗口拖动 | 每次移动不做额外工作；移动次数不低于同一会话中的资源管理器 | 拖动采样 `D:\project\Orielfolder\oriel-tests\tools\drag-sampler\` | M1 |
 | 打开 5,000 项文件夹 | ≤ 16 ms（暖导航帧 p95） | `tools/perf/nav.ps1`（`build/fs-bench/5000`） | M2 |
 | 打开 25,000 项文件夹 | ≤ 80 ms | 同上（`build/fs-bench/25000`） | M2 |
 | 滚动每帧 CPU | p99 ≤ 4 ms，常规滚动不掉帧 | `tools/perf/scroll.ps1`；240 Hz 屏上 "missed 200" 是基准节拍问题，不算 | M2、M3 |

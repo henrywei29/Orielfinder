@@ -851,13 +851,12 @@ mod archive_tests {
         // Isolate TEMP in a child test process. Other tests and the user's preview cache
         // must not observe this fixture or its cleanup.
         const CHILD: &str = "ORIEL_M83_PREVIEW_FIXTURE";
-        let build = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build")
+        let parent = oriel_core::test_root::runs("m83-preview")
             .canonicalize()
             .unwrap();
         if let Some(root) = std::env::var_os(CHILD) {
             let root = PathBuf::from(root);
-            assert!(root.starts_with(&build));
+            assert_eq!(root.parent(), Some(parent.as_path()));
             let zip = root.join("sample.zip");
             let path: PathBuf = format!(
                 "archive://{}/note.txt",
@@ -899,15 +898,8 @@ mod archive_tests {
             }
             return;
         }
-        let root = build.join(format!(
-            "m83-preview-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&root).unwrap();
+        let root_guard = oriel_core::test_root::TestDir::new("m83-preview", "preview");
+        let root = root_guard.path().canonicalize().unwrap();
         // Stored ZIP containing note.txt, with its directory CRC and local header.
         let name = b"note.txt";
         let text = b"archive preview";
@@ -939,7 +931,6 @@ mod archive_tests {
             .env("TMP", &root)
             .output()
             .unwrap();
-        std::fs::remove_dir_all(root).unwrap();
         assert!(
             result.status.success(),
             "{}",

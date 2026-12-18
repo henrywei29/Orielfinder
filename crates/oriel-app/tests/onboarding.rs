@@ -422,8 +422,7 @@ fn hook_driver_ipc_reaches_state_and_rejects_malformed_op() {
     run.close();
 }
 
-fn legacy_page(present: bool) -> Run {
-    let f = Fixture::new();
+fn legacy_page(f: &Fixture, present: bool) -> Run {
     let packages = f.root.join("Packages");
     fs::create_dir_all(packages.join("OrielFolder.Desktop_decoy")).unwrap();
     fs::write(packages.join("LocalDevelopment.OrielFolderDev_file"), []).unwrap();
@@ -435,7 +434,7 @@ fn legacy_page(present: bool) -> Run {
     disable_motion(&mut run);
     run.wait(|e| count(e, "onboarding_legacy_checked") == 1);
     // First-run completion is persisted independently of any import.
-    run.wait(|_| completion_saved(&f));
+    run.wait(|_| completion_saved(f));
     run.hook("onboarding:click:dot.5");
     let s = page(&mut run, 5);
     let button = s["controls"]
@@ -453,13 +452,15 @@ fn legacy_page(present: bool) -> Run {
 #[test]
 fn legacy_import_is_scoped_to_matching_package_directories() {
     for present in [false, true] {
-        legacy_page(present).close();
+        let f = Fixture::new();
+        legacy_page(&f, present).close();
     }
 }
 
 #[test]
 fn legacy_import_is_scoped_and_requests_import_picker() {
-    let mut run = legacy_page(true);
+    let f = Fixture::new();
+    let mut run = legacy_page(&f, true);
     let settings = run.paths.settings();
     let before = fs::read(&settings).unwrap();
     let changes = count(&run.events(), "settings_changed");

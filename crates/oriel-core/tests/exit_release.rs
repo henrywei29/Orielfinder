@@ -8,28 +8,13 @@ use oriel_core::{
 use std::{
     fs::{self, OpenOptions},
     os::windows::fs::OpenOptionsExt,
-    path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
-
-fn fixture(name: &str) -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/m87-tmp")
-        .join(format!(
-            "r2-{name}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-    fs::create_dir_all(&path).unwrap();
-    path
-}
 
 #[test]
 fn diagnostics_close_flushes_and_closes_all_clones_before_late_worker_output() {
-    let base = fixture("diagnostics-close");
+    let base_guard = oriel_core::test_root::TestDir::new("m87-tmp", "diagnostics-close");
+    let base = base_guard.path().to_owned();
     let mut log = Logger::open(
         &AppPaths::from_local_app_data(base.clone()),
         ProcessClock::new().unwrap(),
@@ -79,7 +64,8 @@ fn diagnostics_close_flushes_and_closes_all_clones_before_late_worker_output() {
 
 #[test]
 fn state_close_preserves_final_values_and_refuses_late_saves_and_lazy_recovery() {
-    let base = fixture("state-close");
+    let base_guard = oriel_core::test_root::TestDir::new("m87-tmp", "state-close");
+    let base = base_guard.path().to_owned();
     let file = base.join("settings.json");
     let mut settings = Settings::default();
     settings.set_string("lastFolder", "D:\\saved");

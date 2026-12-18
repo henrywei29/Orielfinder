@@ -50,8 +50,8 @@ is testable without COM or an HWND.
 - Launch from a shell is slower if the exe were console-subsystem (100–550 ms console allocation measured in M1.1);
   `oriel-app` is GUI subsystem — keep it that way and measure the GUI exe.
 - Never benchmark the user's installed release OrielFolder (single instance; would open tabs in their session).
-- Output files (jsonl, screenshots, samples) go under `D:\codex\oriel-tests\runs\`, never drive C, never into the repo.
-- Screenshots of the app only with `PrintWindow` on its own HWND (`D:\codex\oriel-tests\tools\capture\capture.ps1`), never
+- Output files (jsonl, screenshots, samples) go under `D:\project\Orielfolder\oriel-tests\runs\`, never drive C, never into the repo.
+- Screenshots of the app only with `PrintWindow` on its own HWND (`D:\project\Orielfolder\oriel-tests\tools\capture\capture.ps1`), never
   screen-region capture.
 
 ## Manual regression baseline and reporting

@@ -466,9 +466,7 @@ mod tests {
         log::{install_global, Logger},
         perf::ProcessClock,
     };
-    use std::{fs, path::PathBuf, process::Command};
-
-    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    use std::{fs, process::Command};
 
     #[test]
     fn dump_retry_is_bounded_and_waits_only_between_failed_attempts() {
@@ -530,19 +528,8 @@ mod tests {
 
     #[test]
     fn stalled_dump_worker_times_out_logs_and_terminates_the_faulting_process() {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/crash-timeout-tests")
-            .join(format!(
-                "{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-        fs::create_dir_all(base.parent().unwrap()).unwrap();
-        fs::create_dir(&base).unwrap();
+        let base_guard = oriel_core::test_root::TestDir::new("crash-timeout-tests", "timeout");
+        let base = base_guard.path().to_owned();
         let start = std::time::Instant::now();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -635,19 +622,9 @@ mod tests {
 
     #[test]
     fn stalled_helper_is_terminated_without_publishing_an_unfinished_dump() {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/crash-helper-timeout-tests")
-            .join(format!(
-                "{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-        fs::create_dir_all(base.parent().unwrap()).unwrap();
-        fs::create_dir(&base).unwrap();
+        let base_guard =
+            oriel_core::test_root::TestDir::new("crash-helper-timeout-tests", "helper");
+        let base = base_guard.path().to_owned();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -749,19 +726,8 @@ mod tests {
 
     #[test]
     fn crash_while_holding_loader_lock_writes_dump_and_terminates() {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/loader-lock-crash-tests")
-            .join(format!(
-                "{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-        fs::create_dir_all(base.parent().unwrap()).unwrap();
-        fs::create_dir(&base).unwrap();
+        let base_guard = oriel_core::test_root::TestDir::new("loader-lock-crash-tests", "loader");
+        let base = base_guard.path().to_owned();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -816,19 +782,8 @@ mod tests {
     #[test]
     fn hooks_capture_panic_and_av_before_any_window_or_worker_exists() {
         for kind in ["panic", "av"] {
-            let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../build/early-crash-tests")
-                .join(format!(
-                    "{kind}-{}-{}-{}",
-                    std::process::id(),
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap()
-                        .as_nanos(),
-                    NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                ));
-            fs::create_dir_all(base.parent().unwrap()).unwrap();
-            fs::create_dir(&base).unwrap();
+            let base_guard = oriel_core::test_root::TestDir::new("early-crash-tests", kind);
+            let base = base_guard.path().to_owned();
             let output = Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",

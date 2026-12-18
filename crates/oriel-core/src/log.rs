@@ -282,30 +282,18 @@ fn is_log_filename(name: &str) -> bool {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    fn logger() -> Logger {
-        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/logger-tests")
-            .join(format!(
-                "{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-        fs::create_dir_all(base.parent().unwrap()).unwrap();
-        fs::create_dir(&base).unwrap();
-        Logger::open(
-            &AppPaths::from_local_app_data(base),
+    fn logger() -> (crate::test_root::TestDir, Logger) {
+        let dir = crate::test_root::TestDir::new("logger-tests", "log");
+        let log = Logger::open(
+            &AppPaths::from_local_app_data(dir.path()),
             ProcessClock::new().unwrap(),
         )
-        .unwrap()
+        .unwrap();
+        (dir, log)
     }
     #[test]
     fn each_line_is_visible_before_flush_close_or_dropping_any_clone() {
-        let mut log = logger();
+        let (_dir, mut log) = logger();
         log.info("first info").unwrap();
         log.warn("second warning").unwrap();
         let text = fs::read_to_string(log.path()).unwrap();
@@ -335,7 +323,7 @@ mod tests {
     }
     #[test]
     fn normal_close_leaves_marker_last_even_when_a_clone_writes_later() {
-        let mut log = logger();
+        let (_dir, mut log) = logger();
         let mut worker = log.clone();
         log.info("session started").unwrap();
         log.close().unwrap();
@@ -348,7 +336,7 @@ mod tests {
     #[test]
     fn fatal_and_simulated_unclean_exit_never_write_the_marker() {
         for fatal in [false, true] {
-            let mut log = logger();
+            let (_dir, mut log) = logger();
             log.info("started").unwrap();
             if fatal {
                 fatal_to(&log, "fatal error");
@@ -363,7 +351,7 @@ mod tests {
     }
     #[test]
     fn fatal_retries_brief_contention_and_flushes_the_message() {
-        let log = logger();
+        let (_dir, log) = logger();
         let guard = log.writer.lock().unwrap();
         let worker_log = log.clone();
         let (tx, rx) = mpsc::channel();
@@ -381,7 +369,7 @@ mod tests {
     }
     #[test]
     fn fatal_does_not_deadlock_when_the_faulting_thread_holds_the_lock() {
-        let log = logger();
+        let (_dir, log) = logger();
         let _guard = log.writer.lock().unwrap();
         let start = std::time::Instant::now();
         fatal_to(&log, "held by faulting thread");

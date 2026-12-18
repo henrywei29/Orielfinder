@@ -119,7 +119,7 @@ fn take_launch_roots(steps: &mut Vec<String>) -> Option<String> {
 fn launch_hook_extracts_roots_before_discovery_and_leaves_follow_up_actions() {
     let cli = oriel_core::cli::Cli::parse([
         "--test-hook".into(),
-        r#"ops=cloud:roots:[{"path":"D:\\codex\\m8-cloud\\root","label":"FakeCloud"}]+cloud:state"#
+        r#"ops=cloud:roots:[{"path":"D:\\project\\Orielfolder\\oriel-tests\\runs\\cargo\\m8-cloud\\root","label":"FakeCloud"}]+cloud:state"#
             .into(),
     ])
     .unwrap();
@@ -151,7 +151,7 @@ fn launch_roots_json_keeps_plus_and_semicolon_in_paths_and_labels() {
 #[cfg(all(test, not(feature = "release")))]
 #[test]
 fn launch_extraction_preserves_mid_queue_roots_and_actual_dequeue_order() {
-    let root = r#"cloud:roots:[{"path":"D:\\codex\\m8-cloud\\root","label":"FakeCloud"}]"#;
+    let root = r#"cloud:roots:[{"path":"D:\\project\\Orielfolder\\oriel-tests\\runs\\cargo\\m8-cloud\\root","label":"FakeCloud"}]"#;
     for (actions, expected_start, expected_steps) in [
         (
             format!("{root}+cloud:state+cloud:state"),

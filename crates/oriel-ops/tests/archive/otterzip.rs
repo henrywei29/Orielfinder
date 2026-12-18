@@ -81,10 +81,8 @@ fn vendored_dll_and_7z() {
     ] {
         assert!(names.contains(&export.as_bytes()), "{export}");
     }
-    let dir = root
-        .join("build")
-        .join(format!("m84-native-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
+    let dir_guard = oriel_core::test_root::TestDir::new("m84-native", "otterzip");
+    let dir = dir_guard.path().to_owned();
     let host = dir.join("test.exe");
     fs::copy(exe, &host).unwrap();
     fs::copy(dll, dir.join("otterzip_ffi.dll")).unwrap();
@@ -98,7 +96,6 @@ fn vendored_dll_and_7z() {
         .current_dir(&dir)
         .output()
         .unwrap();
-    fs::remove_dir_all(dir).unwrap();
     assert!(
         result.status.success(),
         "{} {}",

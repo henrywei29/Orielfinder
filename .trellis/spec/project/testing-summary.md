@@ -63,13 +63,13 @@
 - `cargo run -p oriel-shell --example fileops-smoke`：文件操作冒烟（清理根必须是 `D:\codex\m4-*`）。
 - `cargo run --release -p oriel-search --example bench`；所有者基准 `cargo test --release -p oriel-ui --lib bench --offline -- --ignored --nocapture --test-threads=1`
   （`build/m74/bench-100k`）。
-- 拖动采样：`D:\codex\oriel-tests\tools\drag-sampler\drag-sampler.ps1` + `rate.py`（回归基线第 3 项）。
-- 测试照片：`D:\codex\oriel-tests\tools\photos\make-photos.ps1`、`make-orient.ps1`；截图只用 `PrintWindow`：`D:\codex\oriel-tests\tools\capture\capture.ps1`。
+- 拖动采样：`D:\project\Orielfolder\oriel-tests\tools\drag-sampler\drag-sampler.ps1` + `rate.py`（回归基线第 3 项）。
+- 测试照片：`D:\project\Orielfolder\oriel-tests\tools\photos\make-photos.ps1`、`make-orient.ps1`；截图只用 `PrintWindow`：`D:\project\Orielfolder\oriel-tests\tools\capture\capture.ps1`。
 - 配对性能脚本（M10.7 / M10.5 用过的 `build-both.ps1`、`run-perf.ps1`、`aggregate.ps1`、`vhd-cold.ps1`、`cross-gpu.ps1` 等）：
-  `D:\codex\oriel-tests\tools\paired-perf\`（脚本里的默认路径仍是当时的 `D:\codex\m10-7\…`，再用时先改参数）。
-- 发布冒烟脚本：`D:\codex\oriel-tests\tools\release-smoke\`；界面截图脚本：`D:\codex\oriel-tests\tools\screenshots\`。
+  `D:\project\Orielfolder\oriel-tests\tools\paired-perf\`（脚本里的默认路径仍是当时的 `D:\codex\m10-7\…`，再用时先改参数）。
+- 发布冒烟脚本：`D:\project\Orielfolder\oriel-tests\tools\release-smoke\`；界面截图脚本：`D:\project\Orielfolder\oriel-tests\tools\screenshots\`。
 - 用户手测文件夹：`D:\project\Orielfolder\测试文件夹`（13 个分类子文件夹，`README.md` 列明内容）。被弄乱后删掉整个文件夹，
-  运行 `python -I D:\codex\oriel-tests\tools\test-folder-gen\gen.py` 和 `powershell -ExecutionPolicy Bypass -File D:\codex\oriel-tests\tools\test-folder-gen\gen.ps1`
+  运行 `python -I D:\project\Orielfolder\oriel-tests\tools\test-folder-gen\gen.py` 和 `powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-tests\tools\test-folder-gen\gen.ps1`
   重建（`gen.ps1` 必须保持 UTF-8 带 BOM；不用 Office COM）。
 
 ## 3. 配对性能测试方法（M3.7 起，M9.17 定型，M10.7 / 2.0.1 沿用）
@@ -77,7 +77,7 @@
 绝对数字受本机后台负载影响很大（空闲 CPU 常在 26–57%：动态壁纸、浏览器、OneDrive、RazerCortex 等），所以性能结论一律
 来自**与基线版本在同一时间、同一台机器上交替运行**的对比，而不是和历史数字比。
 
-1. **准备基线**：`git archive <基线提交>` 解到单独目录（例如 `build/m3x-base/src`；以后放 `D:\codex\oriel-tests\runs\<名称>\base-src`），
+1. **准备基线**：`git archive <基线提交>` 解到单独目录（例如 `build/m3x-base/src`；以后放 `D:\project\Orielfolder\oriel-tests\runs\<名称>\base-src`），
    用自己的 target 目录构建，不覆盖 `build\oriel-target`。
 2. **对齐设置**：两边的 `tools/perf/startup.ps1` 各用各的 `build/m1-localappdata/OrielFolderDev/settings.json`，
    它会漂移（lastFolder、viewMode），M3.7 因此测出过假的 +4 ms。测之前把当前工作区的 `settings.json` 复制到基线副本里。
@@ -206,7 +206,7 @@
      开始菜单项、App Paths 和测试注册根 `HKCU\Software\OrielFolderDevTest\m10-2\Classes`，程序以 `ORIEL_INSTANCE_SCOPE=m10test` 运行。
 - 真正的"全新安装 → 一键更新 → 默认文件管理器 → 卸载"放在干净环境（别的机器或虚拟机）里做，见 `release-process.md` §9、§11。
   2.0.0 与 2.0.1 的干净环境验证尚未做。
-- 脚本：`D:\codex\oriel-tests\tools\release-smoke\` 下的 `smoke-release.ps1`、`smoke-devinstaller.ps1`、`winhelp.ps1`、`ab-compare.ps1`（`D:\codex\release-2.0.1\` 里留有原件）。
+- 脚本：`D:\project\Orielfolder\oriel-tests\tools\release-smoke\` 下的 `smoke-release.ps1`、`smoke-devinstaller.ps1`、`winhelp.ps1`、`ab-compare.ps1`（`D:\codex\release-2.0.1\` 里留有原件）。
 
 ## 9. 证据存放位置（2026-12-18 整理后）
 
@@ -218,6 +218,6 @@
 | M8–M9 写在 `build\` 根目录的 Codex 日志、脚本和笔记 | `D:\codex\_archive\orielfolder\M8-M9-build-logs.zip`（本次打包） |
 | 2.0.0 / 2.0.1 发布存档（安装包、`.sha256`、`update.json`、发布说明、冒烟脚本） | `D:\codex\release-2.0.0\`、`D:\codex\release-2.0.1\` |
 | v1（C# 版）时期的文字证据（任务书、报告、日志、截图） | `D:\codex\_archive\orielfolder\v1-evidence.zip`（本次打包） |
-| 测试工具、以后的测试运行输出与夹具 | `D:\codex\oriel-tests\`（`tools\`、`runs\`、`fixtures\`，见其 `README.md`） |
+| 测试工具、以后的测试运行输出与夹具 | `D:\project\Orielfolder\oriel-tests\`（`tools\`、`runs\`、`fixtures\`，见其 `README.md`） |
 | 本次收尾的盘点、删除清单与删除日志 | `D:\codex\m1-m10-closeout\` |
 | 会话交接笔记 | Claude 会话笔记目录（不在仓库） |

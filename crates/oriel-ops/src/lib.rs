@@ -16,35 +16,20 @@ pub mod rename;
 
 #[cfg(test)]
 mod test_support {
-    use std::{
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::path::PathBuf;
     pub struct Temp(pub PathBuf);
     impl Temp {
         pub fn new() -> Self {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::var_os("ORIEL_TEST_TMP")
+            let parent = std::env::var_os("ORIEL_TEST_TMP")
                 .map(PathBuf::from)
                 .inspect(|p| {
                     assert!(
-                        p.starts_with(r"D:\codex\m4-tests") || p.starts_with(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("build/m86-tmp")),
-                        "ORIEL_TEST_TMP must stay under D:/codex/m4-tests or workspace build/m86-tmp"
+                        oriel_core::test_root::is_run_path(p),
+                        "ORIEL_TEST_TMP must stay under oriel-tests/runs"
                     )
                 })
-                .unwrap_or_else(|| PathBuf::from(r"D:\codex\m4-tests"))
-                .join(format!(
-                    "oriel-m36-{}-{}-{}",
-                    std::process::id(),
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_nanos(),
-                    NEXT.fetch_add(1, Ordering::Relaxed)
-                ));
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::create_dir(&path).unwrap();
-            Self(path)
+                .unwrap_or_else(|| oriel_core::test_root::runs("m4-tests"));
+            Self(oriel_core::test_root::create(&parent, "oriel-m36"))
         }
     }
     impl Drop for Temp {

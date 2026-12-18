@@ -4,7 +4,7 @@ use oriel_shell::quick_access::{change, QuickAccessBackend, Worker};
 use std::{
     fs,
     os::windows::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::mpsc,
     time::{Duration, SystemTime},
 };
@@ -40,7 +40,7 @@ impl Drop for Fixture {
 #[test]
 #[ignore = "requires an interactive Explorer session and changes Quick Access for a disposable folder"]
 fn desktop_pin_and_unpin_own_folder() {
-    let root = Path::new(r"D:\codex\m7-tests");
+    let root = oriel_core::test_root::runs("m7-tests");
     for ancestor in root.ancestors() {
         assert_eq!(
             ancestor.symlink_metadata().unwrap().file_attributes() & 0x400,

@@ -313,11 +313,7 @@ fn extract_leaf_sha256(state_data: HANDLE) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::{fs, path::PathBuf};
 
     fn signed_sample_path() -> PathBuf {
         std::env::var_os("ORIEL_TEST_SIGNED_SAMPLE")
@@ -325,17 +321,8 @@ mod tests {
             .unwrap_or_else(|| PathBuf::from(r"D:\project\Orielfolder\.tools\InnoSetup\ISCC.exe"))
     }
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(r"D:\codex\m10-4\test-tmp").join(format!(
-            "{tag}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(tag: &str) -> oriel_core::test_root::TestDir {
+        oriel_core::test_root::TestDir::new("m10-4/test-tmp", tag)
     }
 
     #[test]
@@ -378,7 +365,8 @@ mod tests {
             sample.display()
         );
 
-        let dir = temp_dir("verify-sig");
+        let dir_guard = temp_dir("verify-sig");
+        let dir = dir_guard.path().to_owned();
 
         // 1. Unsigned file -> Unsigned
         let unsigned = dir.join("unsigned.bin");
@@ -424,7 +412,5 @@ mod tests {
             ),
             "tampered PE must fail Authenticode verification as Invalid"
         );
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -338,22 +338,11 @@ pub(super) fn changed_keys(before: &Settings, after: &Settings) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
     #[test]
     fn accent_write_burst_publishes_without_disk_lock_and_writer_coalesces_to_latest() {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build")
-            .join(format!(
-                "m98-writer-{}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        fs::create_dir(&root).unwrap();
+        let root_guard = oriel_core::test_root::TestDir::new("m98-writer", "accent");
+        let root = root_guard.path().to_owned();
         let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
         let writes = store.changes.lock().unwrap().writes.clone();
         let disk = store.io_lock.lock().unwrap();

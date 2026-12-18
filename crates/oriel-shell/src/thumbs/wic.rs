@@ -681,10 +681,8 @@ mod tests {
         let native = Native::new().unwrap();
         let _forced = super::hevc::force_no_decoder_for_tests(true);
         let count = super::hevc::enumeration_count_for_tests();
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../build/no-such-heif-{}.heic",
-            std::process::id()
-        ));
+        let path = oriel_core::test_root::runs("tmp")
+            .join(format!("no-such-heif-{}.heic", std::process::id()));
         assert!(!path.exists());
         let error = native
             .decode_heif(&path, ThumbSize::for_pixels(48), &mut Default::default())
@@ -808,11 +806,9 @@ mod tests {
     struct HeifFixtureDir(std::path::PathBuf);
     impl Drop for HeifFixtureDir {
         fn drop(&mut self) {
-            let build = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../build")
-                .canonicalize();
-            // Delete only this test's newly created direct child of the resolved build dir.
-            if build
+            let parent = oriel_core::test_root::runs("heif-test").canonicalize();
+            // Delete only our direct child of the resolved fixture directory.
+            if parent
                 .as_ref()
                 .is_ok_and(|root| self.0.parent() == Some(root.as_path()))
             {
@@ -824,17 +820,9 @@ mod tests {
     fn heif_fixture(native: &Native) -> Option<HeifFixtureDir> {
         use windows::core::Result;
         use windows::Win32::Graphics::Imaging::*;
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let build = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build")
+        let path = oriel_core::test_root::create(&oriel_core::test_root::runs("heif-test"), "heif")
             .canonicalize()
             .unwrap();
-        let path = build.join(format!(
-            "heif-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
         let dir = HeifFixtureDir(path);
         let path = dir.0.join("gradient.heic");
         // SAFETY: live factory on this test's STA; encoder is dropped before the apartment.

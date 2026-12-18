@@ -493,7 +493,8 @@ mod tests {
     use super::*;
     #[test]
     fn smb_registration_deduplicates_unc_on_the_store_worker() {
-        let root = super::super::store::test_dir("smb-register");
+        let root_guard = super::super::store::test_dir("smb-register");
+        let root = root_guard.path().to_owned();
         let paths = AppPaths::from_local_app_data(&root);
         let (tx, _) = mpsc::channel();
         let mut owner = Owner::new(paths, Arc::default(), tx);
@@ -519,7 +520,6 @@ mod tests {
         assert_eq!(owner.rows[0].id, id);
         assert_eq!(owner.store.load().unwrap().len(), 1);
         drop(owner);
-        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn edit_keeps_trust_releases_old_identity_and_delete_erases_credential() {
@@ -528,7 +528,8 @@ mod tests {
             trusted_host_key_fingerprint: Some("AB".repeat(32)),
             ..Default::default()
         };
-        let root = super::super::store::test_dir("service");
+        let root_guard = super::super::store::test_dir("service");
+        let root = root_guard.path().to_owned();
         let paths = AppPaths::from_local_app_data(&root);
         let credential_path = paths.credentials();
         let store = Store::new(&paths);
@@ -596,6 +597,5 @@ mod tests {
         assert!(owner.store.credential(&id).is_none());
         assert!(!credential_path.exists());
         super::super::store::writable(&root).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

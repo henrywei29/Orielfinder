@@ -5,21 +5,12 @@ use std::{
     fs,
     path::PathBuf,
     process::{Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 fn register_from(start_at_home: bool) {
-    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/m87-tmp")
-        .join(format!(
-            "r3-bookmark-{}-{}-{}",
-            std::process::id(),
-            start_at_home,
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+    let base_guard = oriel_core::test_root::TestDir::new("m87-tmp", "bookmark");
+    let base = base_guard.path().to_owned();
     let folder = base.join("folder");
     fs::create_dir_all(&folder).unwrap();
     let output = base.join("events.jsonl");

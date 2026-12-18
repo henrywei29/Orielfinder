@@ -34,7 +34,7 @@ impl UpdateFixture {
     fn new(extra_settings: Value) -> Self {
         let parent = std::env::var_os("ORIEL_TEST_ROOT")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"D:\codex\m10-4\ui-tests"));
+            .unwrap_or_else(|| oriel_core::test_root::runs("m10-4/ui-tests"));
         fs::create_dir_all(&parent).unwrap();
         let root = parent.join(format!(
             "u-{}-{}-{}",
@@ -292,7 +292,7 @@ fn about_up_to_date_and_available_from_build_has_download_without_install_button
             // Explicit non-matching dir guarantees running from build\ is treated as not installed.
             (
                 "ORIEL_TEST_UPDATE_INSTALL_DIR",
-                r"D:\codex\m10-4\not-installed-dir",
+                r"D:\project\Orielfolder\oriel-tests\runs\cargo\m10-4\not-installed-dir",
             ),
         ],
     );
@@ -767,7 +767,7 @@ fn auto_check_preserves_downloaded_and_skips_during_confirming_install() {
                 ("ORIEL_TEST_UPDATE_URL", &url),
                 (
                     "ORIEL_TEST_UPDATE_INSTALL_DIR",
-                    r"D:\codex\m10-4\not-installed-dir",
+                    r"D:\project\Orielfolder\oriel-tests\runs\cargo\m10-4\not-installed-dir",
                 ),
                 ("ORIEL_TEST_UPDATE_FIRST_DELAY_MS", "900"),
                 ("ORIEL_TEST_UPDATE_INTERVAL_MS", "200"),

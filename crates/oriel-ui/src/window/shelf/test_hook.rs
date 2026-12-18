@@ -4,15 +4,7 @@ use oriel_core::perf::json;
 use oriel_core::settings::{KEY_ANIMATIONS_ENABLED, KEY_SHELF_ENABLED};
 fn injected(raw: &str) -> Option<PathBuf> {
     let path = PathBuf::from(raw.trim());
-    let key = path
-        .to_string_lossy()
-        .replace('/', "\\")
-        .to_ascii_lowercase();
-    (key.starts_with("d:\\codex\\")
-        && key.len() > 9
-        && !key.contains("..")
-        && !key[3..].contains(':'))
-    .then_some(path)
+    oriel_core::test_root::is_test_path(&path).then_some(path)
 }
 impl App {
     pub(in crate::window) fn test_shelf_step(&mut self, step: &str) {
@@ -202,5 +194,6 @@ mod tests {
             assert!(injected(s).is_none())
         }
         assert!(injected("D:/codex/demo/file").is_some());
+        assert!(injected(r"D:\project\Orielfolder\oriel-tests\runs\file").is_some());
     }
 }

@@ -1004,8 +1004,7 @@ begin
     PathSame(RemoveBackslashUnlessRoot(ExpandFileName(Path)), Path);
 #if Identity == "Dev"
   Result := Result and (
-    (CompareText(Copy(Path, 1, Length('D:\codex\m10-3\')), 'D:\codex\m10-3\') = 0) or
-    (CompareText(Copy(Path, 1, Length('D:\codex\m10-4\')), 'D:\codex\m10-4\') = 0)
+    (CompareText(Copy(Path, 1, Length('D:\project\Orielfolder\oriel-tests\runs\')), 'D:\project\Orielfolder\oriel-tests\runs\') = 0)
   );
 #endif
 end;

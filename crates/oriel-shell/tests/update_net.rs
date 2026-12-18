@@ -17,7 +17,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 #[derive(Clone)]
@@ -187,20 +187,11 @@ impl Drop for TestServer {
     }
 }
 
-fn temp_updates_dir(tag: &str) -> PathBuf {
+fn temp_updates_dir(tag: &str) -> oriel_core::test_root::TestDir {
     let root = std::env::var_os("ORIEL_TEST_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\codex\m10-4\test-tmp"));
-    let dir = root.join(format!(
-        "{tag}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+        .unwrap_or_else(|| oriel_core::test_root::runs("m10-4/test-tmp"));
+    oriel_core::test_root::TestDir::under(&root, tag)
 }
 
 fn assert_dir_empty(dir: &Path) {
@@ -409,7 +400,8 @@ fn download_success_and_all_failure_modes_leave_no_part_or_installer() {
 
     // 1. Success: uses program-generated filename, never URL name.
     {
-        let dir = temp_updates_dir("dl-ok");
+        let dir_guard = temp_updates_dir("dl-ok");
+        let dir = dir_guard.path().to_owned();
         let manifest = make_manifest(
             &srv.url("/arbitrary-url-name.bin"),
             "2.0.1",
@@ -443,12 +435,12 @@ fn download_success_and_all_failure_modes_leave_no_part_or_installer() {
                 path.file_name().unwrap().to_str().unwrap()
             ))
             .exists());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // 2. SHA-256 mismatch
     {
-        let dir = temp_updates_dir("dl-bad-sha");
+        let dir_guard = temp_updates_dir("dl-bad-sha");
+        let dir = dir_guard.path().to_owned();
         let manifest = make_manifest(
             &srv.url("/arbitrary-url-name.bin"),
             "2.0.1",
@@ -468,12 +460,12 @@ fn download_success_and_all_failure_modes_leave_no_part_or_installer() {
         .unwrap_err();
         assert!(matches!(err, NetError::HashMismatch { .. }), "{err:?}");
         assert_dir_empty(&dir);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // 3. Size mismatch (more bytes than manifest)
     {
-        let dir = temp_updates_dir("dl-too-many");
+        let dir_guard = temp_updates_dir("dl-too-many");
+        let dir = dir_guard.path().to_owned();
         let manifest = make_manifest(
             &srv.url("/too-many-no-cl"),
             "2.0.1",
@@ -493,12 +485,12 @@ fn download_success_and_all_failure_modes_leave_no_part_or_installer() {
         .unwrap_err();
         assert!(matches!(err, NetError::SizeMismatch { .. }), "{err:?}");
         assert_dir_empty(&dir);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // 4. Size mismatch (fewer bytes than manifest)
     {
-        let dir = temp_updates_dir("dl-too-few");
+        let dir_guard = temp_updates_dir("dl-too-few");
+        let dir = dir_guard.path().to_owned();
         let manifest = make_manifest(
             &srv.url("/too-few-no-cl"),
             "2.0.1",
@@ -518,12 +510,12 @@ fn download_success_and_all_failure_modes_leave_no_part_or_installer() {
         .unwrap_err();
         assert!(matches!(err, NetError::SizeMismatch { .. }), "{err:?}");
         assert_dir_empty(&dir);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // 5. Connection dropped midway
     {
-        let dir = temp_updates_dir("dl-drop");
+        let dir_guard = temp_updates_dir("dl-drop");
+        let dir = dir_guard.path().to_owned();
         let manifest = make_manifest(
             &srv.url("/drop-midway"),
             "2.0.1",
@@ -546,12 +538,12 @@ fn download_success_and_all_failure_modes_leave_no_part_or_installer() {
             "{err:?}"
         );
         assert_dir_empty(&dir);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // 6. 404 & 500
     for (route, expected) in [("/err404", 404u32), ("/err500", 500u32)] {
-        let dir = temp_updates_dir(&format!("dl-http-{expected}"));
+        let dir_guard = temp_updates_dir(&format!("dl-http-{expected}"));
+        let dir = dir_guard.path().to_owned();
         let manifest = make_manifest(&srv.url(route), "2.0.1", payload.len() as u64, &sha);
         let err = download_installer(
             &manifest,
@@ -566,7 +558,6 @@ fn download_success_and_all_failure_modes_leave_no_part_or_installer() {
         .unwrap_err();
         assert_eq!(err, NetError::HttpStatus(expected));
         assert_dir_empty(&dir);
-        let _ = fs::remove_dir_all(&dir);
     }
 }
 
@@ -585,7 +576,8 @@ fn download_cancellation_aborts_promptly_and_cleans_part_file() {
         },
     );
 
-    let dir = temp_updates_dir("dl-cancel");
+    let dir_guard = temp_updates_dir("dl-cancel");
+    let dir = dir_guard.path().to_owned();
     let manifest = make_manifest(&srv.url("/slow.exe"), "2.0.1", total, &"0".repeat(64));
     let cancel = CancelToken::new();
     let cancel_bg = cancel.clone();
@@ -607,7 +599,6 @@ fn download_cancellation_aborts_promptly_and_cleans_part_file() {
     .unwrap_err();
     assert_eq!(err, NetError::Cancelled);
     assert_dir_empty(&dir);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -641,7 +632,8 @@ fn download_enforces_authenticode_signer_policy_when_required() {
     let cancel = CancelToken::new();
 
     // Wrong signer rejected & .part cleaned
-    let dir_bad = temp_updates_dir("dl-sig-bad");
+    let dir_bad_guard = temp_updates_dir("dl-sig-bad");
+    let dir_bad = dir_bad_guard.path().to_owned();
     let err = download_installer(
         &manifest,
         UrlPolicy::DevLoopback,
@@ -661,10 +653,10 @@ fn download_enforces_authenticode_signer_policy_when_required() {
         "{err:?}"
     );
     assert_dir_empty(&dir_bad);
-    let _ = fs::remove_dir_all(&dir_bad);
 
     // Matching signer passes
-    let dir_ok = temp_updates_dir("dl-sig-ok");
+    let dir_ok_guard = temp_updates_dir("dl-sig-ok");
+    let dir_ok = dir_ok_guard.path().to_owned();
     let path = download_installer(
         &manifest,
         UrlPolicy::DevLoopback,
@@ -677,12 +669,12 @@ fn download_enforces_authenticode_signer_policy_when_required() {
     )
     .unwrap();
     assert!(path.is_file());
-    let _ = fs::remove_dir_all(&dir_ok);
 }
 
 #[test]
 fn cleanup_only_removes_owned_parts_and_old_installers() {
-    let dir = temp_updates_dir("cleanup");
+    let dir_guard = temp_updates_dir("cleanup");
+    let dir = dir_guard.path().to_owned();
     fs::write(dir.join("OrielFolderDev-2.0.1-x64-Setup.exe.part"), b"part").unwrap();
     fs::write(dir.join("OrielFolderDev-2.0.0-x64-Setup.exe"), b"old").unwrap();
     fs::write(dir.join("OrielFolderDev-1.9.0-x64-Setup.exe"), b"older").unwrap();
@@ -706,5 +698,4 @@ fn cleanup_only_removes_owned_parts_and_old_installers() {
     assert!(dir.join("install-2.0.1.log").exists());
     assert!(dir.join("pending.json").exists());
     assert!(dir.join("user-file.txt").exists());
-    let _ = fs::remove_dir_all(&dir);
 }

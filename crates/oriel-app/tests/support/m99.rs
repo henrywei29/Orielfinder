@@ -1,4 +1,4 @@
-//! Private M9.9 child processes. Files stay under build; no real input/registry.
+//! Private M9.9 child processes in the shared test tree. No real input/registry.
 #![allow(dead_code)]
 #[path = "isolated.rs"]
 mod isolated;
@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::*, System::DataExchange::COPYDATASTRUCT, UI::WindowsAndMessaging::*,
@@ -20,25 +20,16 @@ use windows::Win32::{
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 pub struct Fixture {
+    _guard: oriel_core::test_root::TestDir,
     pub root: PathBuf,
     pub folder: PathBuf,
     pub paths: AppPaths,
 }
 impl Fixture {
     pub fn new() -> Self {
-        let parent =
-            isolated::root(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/m99-tests"));
-        fs::create_dir_all(&parent).unwrap();
-        let root = parent.join(format!(
-            "{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&root).unwrap();
+        let parent = isolated::root(oriel_core::test_root::runs("m99-tests"));
+        let guard = oriel_core::test_root::TestDir::under(&parent, "m99");
+        let root = guard.path().to_owned();
         let folder = root.join("folder");
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("sample.txt"), b"M9.9").unwrap();
@@ -46,6 +37,7 @@ impl Fixture {
         fs::create_dir(&paths.data).unwrap();
         fs::write(paths.settings(), json!({"version":1,"Language":"en","Theme":"light","MinimizeToTray":false,"RestoreTabsOnStartup":false,"PersistentIndexEnabled":false,"ShowGitIntegration":false,"DefaultPreviewEnabled":false,"showThumbnails":false}).to_string()).unwrap();
         Self {
+            _guard: guard,
             root,
             folder,
             paths,

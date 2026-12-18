@@ -306,9 +306,11 @@ mod tests {
     use super::*;
     #[test]
     fn injection_is_pure_and_rejects_virtual_locations() {
-        let roots = injected_roots(r#"[{"path":"D:\\codex\\m8-cloud\\root","label":"FakeCloud"}]"#)
+        let roots = injected_roots(r#"[{"path":"D:\\project\\Orielfolder\\oriel-tests\\runs\\cargo\\m8-cloud\\root","label":"FakeCloud"}]"#)
             .unwrap();
-        assert!(roots.contains(Path::new(r"D:\codex\m8-cloud\root\child")));
+        assert!(roots.contains(Path::new(
+            r"D:\project\Orielfolder\oriel-tests\runs\cargo\m8-cloud\root\child"
+        )));
         assert_eq!(roots.roots[0].label, "FakeCloud");
         assert!(injected_roots(r#"[{"path":"ftp://host/folder"}]"#).is_err());
         assert!(injected_roots("broken").is_err());
@@ -317,8 +319,8 @@ mod tests {
     #[test]
     fn injection_accepts_the_desktop_argument_and_standard_json_path_escaping() {
         for json in [
-            r#"[{"path":"D:\codex\m8-cloud\root","label":"FakeCloud"}]"#,
-            r#"[{"path":"D:\\codex\\m8-cloud\\root","label":"FakeCloud"}]"#,
+            r#"[{"path":"D:\project\Orielfolder\oriel-tests\runs\cargo\m8-cloud\root","label":"FakeCloud"}]"#,
+            r#"[{"path":"D:\\project\\Orielfolder\\oriel-tests\\runs\\cargo\\m8-cloud\\root","label":"FakeCloud"}]"#,
             r#"[{"path":"D:\new\test\root","label":"FakeCloud"}]"#,
         ] {
             let roots = injected_roots(json).unwrap();
@@ -341,19 +343,10 @@ mod tests {
             perf::{PerfWriter, ProcessClock},
             settings::Settings,
         };
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m88-target")
-            .join(format!(
-                "cloud-hook-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+        let root_guard = oriel_core::test_root::TestDir::new("m88-target", "cloud-hook");
+        let root = root_guard.path().to_owned();
         assert!(oriel_core::location::VirtualLocation::from_path(&root).is_none());
         oriel_fs::route::write_gate(&root).unwrap();
-        std::fs::create_dir_all(&root).unwrap();
         let paths = AppPaths::from_local_app_data(&root);
         let clock = ProcessClock::new().unwrap();
         let events_path = root.join("events.jsonl");
@@ -362,8 +355,8 @@ mod tests {
             Some(PerfWriter::create(&events_path).unwrap()),
             clock,
         )));
-        let raw = r#"cloud:roots:[{"path":"D:\codex\m8-cloud\root","label":"FakeCloud"}]"#;
-        let escaped = r#"cloud:roots:[{"path":"D:\\codex\\m8-cloud\\root","label":"FakeCloud"}]"#;
+        let raw = r#"cloud:roots:[{"path":"D:\project\Orielfolder\oriel-tests\runs\cargo\m8-cloud\root","label":"FakeCloud"}]"#;
+        let escaped = r#"cloud:roots:[{"path":"D:\\project\\Orielfolder\\oriel-tests\\runs\\cargo\\m8-cloud\\root","label":"FakeCloud"}]"#;
         for (actions, launch, expected_states) in [
             (
                 format!("{raw}+cloud:state+cloud:state"),
@@ -399,7 +392,7 @@ mod tests {
                 results: rx,
                 wake: wake.clone(),
                 generation: 0,
-                path: r"D:\codex\m8-cloud\root".into(),
+                path: r"D:\project\Orielfolder\oriel-tests\runs\cargo\m8-cloud\root".into(),
                 initial_error: None,
                 fallback: None,
             };
@@ -416,7 +409,9 @@ mod tests {
                     if let Some(roots) = cloud.inject_roots(json, &diag) {
                         assert_eq!(
                             roots.roots[0].path,
-                            std::path::PathBuf::from(r"D:\codex\m8-cloud\root")
+                            std::path::PathBuf::from(
+                                r"D:\project\Orielfolder\oriel-tests\runs\cargo\m8-cloud\root"
+                            )
                         );
                     }
                 } else {
@@ -448,10 +443,6 @@ mod tests {
                 .count(),
             2
         );
-        assert!(
-            root.starts_with(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build"))
-        );
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -237,16 +237,8 @@ fn open_close_and_new_data_reset_page_state() {
 fn store_round_trip_newest_first_and_clear() {
     use oriel_ops::action_log::{read_newest, ActionLog, LogEvent};
     use std::sync::mpsc;
-    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "oriel-log-page-{}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos()),
-        NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&dir).unwrap();
+    let dir_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-log-page");
+    let dir = dir_guard.path().to_owned();
     let path = dir.join("ActionLogV2").join("action_log.json");
     let (tx, rx) = mpsc::channel();
     let log = ActionLog::new(path.clone(), move || {
@@ -274,5 +266,4 @@ fn store_round_trip_newest_first_and_clear() {
     log.clear();
     assert!(log.shutdown(std::time::Duration::from_secs(5)));
     assert!(read_newest(&path, 10).unwrap().is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
 }

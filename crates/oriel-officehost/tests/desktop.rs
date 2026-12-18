@@ -1,5 +1,5 @@
 //! Desktop-only tests. The D4 spike produced the three sample packages in
-//! build/m6-d4-run/docs; each test stages its own input copies under build.
+//! build/m6-d4-run/docs; each test stages its own input copies under the shared test root.
 use oriel_preview::office::{App, Format};
 use oriel_shell::office::{Event, OfficeHost, State, Timings};
 use std::{
@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{atomic::AtomicBool, mpsc, Arc},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0},
@@ -16,27 +16,6 @@ use windows::Win32::{
 };
 
 const HOST: &str = env!("CARGO_BIN_EXE_OrielFolderDev-OfficeHost");
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        let root = workspace().join("build").join("m67-office");
-        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = root.join(format!(
-            "{}-{nonce}-{}",
-            std::process::id(),
-            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&root).unwrap();
-        fs::create_dir(&dir).unwrap();
-        Self(dir)
-    }
-}
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -120,10 +99,10 @@ fn exited(process: &OwnedHandle, timeout: u32) {
 
 #[test]
 fn cold_host_starts_during_preparation_and_wakes_for_state_and_quit() {
-    let scratch = Scratch::new();
-    let input = scratch.0.join("protected.docx");
+    let scratch = oriel_core::test_root::TestDir::new("m67-office", "desktop");
+    let input = scratch.path().join("protected.docx");
     fs::write(&input, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1").unwrap();
-    let client = client(&scratch.0);
+    let client = client(scratch.path());
     let (tx, rx) = mpsc::channel();
     client
         .request(
@@ -158,15 +137,15 @@ fn cold_host_starts_during_preparation_and_wakes_for_state_and_quit() {
 #[test]
 #[ignore = "requires installed desktop Word, Excel and PowerPoint with no existing PowerPoint process"]
 fn real_office_pdf_warm_reuse_and_idle_quit() {
-    let scratch = Scratch::new();
-    let client = client(&scratch.0);
+    let scratch = oriel_core::test_root::TestDir::new("m67-office", "desktop");
+    let client = client(scratch.path());
     for (ext, kind, app) in [
         ("docx", Format::Docx, App::Word),
         ("xlsx", Format::Xlsx, App::Excel),
         ("pptx", Format::Pptx, App::PowerPoint),
     ] {
-        let first = sample(&scratch.0, ext, "first");
-        let second = sample(&scratch.0, ext, "second");
+        let first = sample(scratch.path(), ext, "first");
+        let second = sample(scratch.path(), ext, "second");
         let cold = convert(&client, &first, kind);
         assert!(!cold.warm);
         let ownership = state(&client);
@@ -204,13 +183,13 @@ fn real_office_pdf_warm_reuse_and_idle_quit() {
 #[test]
 #[ignore = "requires installed desktop Word; starts this test executable as the host parent"]
 fn real_office_host_exits_after_parent_death() {
-    let scratch = Scratch::new();
+    let scratch = oriel_core::test_root::TestDir::new("m67-office", "desktop");
     let mut parent = Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "office_parent_child"])
-        .env("ORIEL_M67_OFFICE_CHILD_DATA", &scratch.0)
+        .env("ORIEL_M67_OFFICE_CHILD_DATA", scratch.path())
         .spawn()
         .unwrap();
-    let ready = scratch.0.join("host.pid");
+    let ready = scratch.path().join("host.pid");
     let started = Instant::now();
     let host = loop {
         if let Ok(pid) = fs::read_to_string(&ready) {
@@ -228,7 +207,7 @@ fn real_office_host_exits_after_parent_death() {
         );
         std::thread::sleep(Duration::from_millis(20));
     };
-    fs::write(scratch.0.join("parent-exit.signal"), b"").unwrap();
+    fs::write(scratch.path().join("parent-exit.signal"), b"").unwrap();
     assert!(parent.wait().unwrap().success());
     exited(&host, 15_000);
 }

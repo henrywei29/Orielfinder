@@ -121,29 +121,13 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        sync::atomic::AtomicU64,
-        time::{Duration, SystemTime, UNIX_EPOCH},
-    };
+    use std::{fs, time::Duration};
 
     struct TestDir(PathBuf);
 
     impl TestDir {
         fn new(prefix: &str) -> Self {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/tmp");
-            fs::create_dir_all(&root).unwrap();
-            let dir = root.join(format!(
-                "{prefix}-{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT.fetch_add(1, Ordering::Relaxed),
-            ));
-            fs::create_dir(&dir).unwrap();
+            let dir = oriel_core::test_root::create(&oriel_core::test_root::runs("tmp"), prefix);
             Self(dir)
         }
     }

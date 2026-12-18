@@ -911,7 +911,7 @@ impl Pane<'_> {
     }
 
     /// Dev smoke `dnd:<none|shift|ctrl|alt>:<drop|hover|over|leave>:SRC,SRC>NAME|blank`
-    /// (paths under `D:\codex\` only; NAME = an item of the focused folder / column).
+    /// (paths under test roots only; NAME = an item of the focused folder / column).
     #[cfg(not(feature = "release"))]
     pub(crate) fn test_dnd_step(&mut self, ctx: &mut PaneContext<'_>, rest: &str) {
         let mut parts = rest.splitn(3, ':');
@@ -928,8 +928,7 @@ impl Pane<'_> {
         let safe = |p: &Path| {
             let loc = oriel_core::location::archive_location(p);
             let file = loc.as_ref().map_or(p, |l| Path::new(l.uri_prefix()));
-            let root = Path::new(r"D:\codex").canonicalize().ok();
-            root.is_some_and(|root| file.canonicalize().is_ok_and(|path| path.starts_with(root)))
+            super::ops::archive_test_path(file)
                 && loc.is_none_or(|l| {
                     !l.inner().contains(':') && !l.inner().split('/').any(|c| c == ".." || c == ".")
                 })

@@ -4,33 +4,12 @@ use oriel_core::settings::{
     SettingsStore,
 };
 use serde_json::{json, Value};
-use std::{
-    fs,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
-
-fn fixture() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build")
-        .join(format!(
-            "m91-settings-{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-    fs::create_dir(&path).unwrap();
-    path
-}
+use std::fs;
 
 #[test]
 fn startup_path_write_is_verbatim_and_credential_refusal_keeps_the_previous_value() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m91-settings", "settings");
+    let root = root_guard.path().to_owned();
     let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
     let (tx, rx) = std::sync::mpsc::channel();
     store.on_change(move |change| {
@@ -60,7 +39,6 @@ fn startup_path_write_is_verbatim_and_credential_refusal_keeps_the_previous_valu
     let (saved, _) = Settings::load(store.path()).unwrap();
     assert_eq!(saved.get_string("Tab1StartupPath").as_deref(), Some(path));
     store.close().unwrap();
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -85,7 +63,8 @@ fn custom_accent_color_accepts_optional_hash_and_argb_only() {
 
 #[test]
 fn m91_unrelated_notification_preserves_dirty_zoom_and_density_until_merge() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m91-settings", "settings");
+    let root = root_guard.path().to_owned();
     let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
     let mut window = store.snapshot();
     window.set_number("iconFontScale", 4.0);
@@ -99,12 +78,12 @@ fn m91_unrelated_notification_preserves_dirty_zoom_and_density_until_merge() {
     assert_eq!(loaded.get_f64("iconFontScale"), Some(4.0));
     assert_eq!(loaded.get_string("density").as_deref(), Some("0"));
     store.close().unwrap();
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn m91_memory_publication_remains_ordered_when_persistence_is_disabled() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m91-settings", "settings");
+    let root = root_guard.path().to_owned();
     let (initial, _) = Settings::from_load_result(Err(std::io::ErrorKind::PermissionDenied.into()));
     let store = SettingsStore::new(&initial, root.join("settings.json"));
     let mut window = initial;
@@ -116,12 +95,12 @@ fn m91_memory_publication_remains_ordered_when_persistence_is_disabled() {
     assert!(store.save_merged(&mut window, &[]).is_err());
     assert!(!store.path().exists());
     store.close().unwrap();
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn corrupt_settings_salvage_only_complete_top_level_critical_values() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m91-settings", "settings");
+    let root = root_guard.path().to_owned();
     let path = root.join("settings.json");
     let bad = br#"{"Theme":"dark","Language":"zh-Hans","OnboardingCompleted":true,"OnboardingDisabled":true,"other":{"Theme":"light"},"broken":"#;
     fs::write(&path, bad).unwrap();
@@ -138,12 +117,12 @@ fn corrupt_settings_salvage_only_complete_top_level_critical_values() {
         .collect();
     assert_eq!(backups.len(), 1);
     assert_eq!(fs::read(&backups[0]).unwrap(), bad);
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn corrupt_retention_keeps_three_own_backups_and_preserves_unrelated_files() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m91-settings", "settings");
+    let root = root_guard.path().to_owned();
     let path = root.join("settings.json");
     fs::write(root.join("settings.json.corrupt-user-note"), b"keep").unwrap();
     for i in 0..5 {
@@ -165,7 +144,6 @@ fn corrupt_retention_keeps_three_own_backups_and_preserves_unrelated_files() {
         fs::read(root.join("settings.json.corrupt-user-note")).unwrap(),
         b"keep"
     );
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -236,7 +214,8 @@ fn every_schema_row_has_a_valid_default_and_rejects_wrong_types() {
 
 #[test]
 fn later_notification_includes_earlier_edits_and_stale_delivery_does_not_revert_them() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m91-settings", "settings");
+    let root = root_guard.path().to_owned();
     let initial = Settings::default();
     let store = SettingsStore::new(&initial, root.join("settings.json"));
     let first = store.set("SidebarShowHome", json!(false)).unwrap().unwrap();
@@ -247,7 +226,6 @@ fn later_notification_includes_earlier_edits_and_stale_delivery_does_not_revert_
     assert_eq!(other_window.bool_value("SidebarShowHome"), Some(false));
     assert_eq!(other_window.bool_value("ShelfEnabled"), Some(false));
     store.close().unwrap();
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -304,7 +282,8 @@ fn normalizers_preserve_v2_types_and_support_legacy_values() {
 
 #[test]
 fn failed_persistence_warns_once_and_leaves_the_session_editable() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m91-settings", "settings");
+    let root = root_guard.path().to_owned();
     let (initial, _) = Settings::from_load_result(Err(std::io::ErrorKind::PermissionDenied.into()));
     let store = SettingsStore::new(&initial, root.join("settings.json"));
     let (tx, rx) = std::sync::mpsc::channel();
@@ -322,12 +301,12 @@ fn failed_persistence_warns_once_and_leaves_the_session_editable() {
     store.close().unwrap();
     assert!(rx.try_recv().is_err());
     assert!(!store.path().exists());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn one_write_path_suppresses_noops_broadcasts_monotonic_changes_and_keeps_unknown_keys() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m91-settings", "settings");
+    let root = root_guard.path().to_owned();
     let mut initial = Settings::default();
     initial.set_json("futureUnknown", json!({"keep": 1}));
     let store = SettingsStore::new(&initial, root.join("settings.json"));
@@ -363,5 +342,4 @@ fn one_write_path_suppresses_noops_broadcasts_monotonic_changes_and_keeps_unknow
     assert_eq!(saved.bool_value("showHiddenFiles"), Some(true));
     assert_eq!(saved.json("futureUnknown"), initial.json("futureUnknown"));
     store.close().unwrap();
-    fs::remove_dir_all(root).unwrap();
 }

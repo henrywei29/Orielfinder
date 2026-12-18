@@ -7,8 +7,8 @@ param(
     [string]$IsccPath = 'D:\project\Orielfolder\.tools\InnoSetup\ISCC.exe',
     [string]$VersionOverride,
     [string]$TestExtraFile,
-    [string]$DataRoot = 'D:\codex\m10-3\lad',
-    [string]$TempRoot = 'D:\codex\m10-3\tmp',
+    [string]$DataRoot = 'D:\project\Orielfolder\oriel-tests\runs\installer\lad',
+    [string]$TempRoot = 'D:\project\Orielfolder\oriel-tests\runs\installer\tmp',
     [string]$OutputDir
 )
 
@@ -21,11 +21,10 @@ $compiler = (Get-Item -LiteralPath $IsccPath).FullName
 $outDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 function Resolve-TestDirectory([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    $allowed = $full.StartsWith('D:\codex\m10-3\', [StringComparison]::OrdinalIgnoreCase) -or
-        $full.StartsWith('D:\codex\m10-4\', [StringComparison]::OrdinalIgnoreCase)
+    $allowed = $full.StartsWith('D:\project\Orielfolder\oriel-tests\runs\', [StringComparison]::OrdinalIgnoreCase)
     if (-not $allowed -or
         $full -match "['{}\r\n]" -or $full -match '[. ](\\|$)') {
-        throw 'Dev test paths must be under D:\codex\m10-3\ or D:\codex\m10-4\.'
+        throw 'Dev test paths must be under D:\project\Orielfolder\oriel-tests\runs\.'
     }
     for ($dir = $full; $dir; $dir = Split-Path $dir -Parent) {
         if ((Test-Path -LiteralPath $dir) -and

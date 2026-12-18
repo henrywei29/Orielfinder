@@ -4,30 +4,13 @@ use oriel_core::{
     session::{Session, TabKind, TabRecord},
     view_mode::ViewMode,
 };
-use std::{fs, path::PathBuf, time::SystemTime};
-
-fn fixture() -> PathBuf {
-    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let serial = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/m59a/tests")
-        .join(format!(
-            "ui-{}-{serial}-{}",
-            std::process::id(),
-            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-    fs::create_dir_all(dir.parent().unwrap()).unwrap();
-    fs::create_dir(&dir).unwrap();
-    dir
-}
+use std::fs;
 
 #[test]
 fn menu_uses_localized_rows_literal_ampersands_and_store_order() {
-    let dir = fixture();
-    let store = NamedWorkspaceStore::new(&dir);
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "ui");
+    let dir = dir_guard.path();
+    let store = NamedWorkspaceStore::new(dir);
     for strings in [&EN, &ZH] {
         let menu = MenuModel::new(strings, store.list());
         assert_eq!(menu.empty, Some(strings.workspace_empty()));
@@ -45,7 +28,7 @@ fn menu_uses_localized_rows_literal_ampersands_and_store_order() {
         ]"#,
     )
     .unwrap();
-    let store = NamedWorkspaceStore::new(&dir);
+    let store = NamedWorkspaceStore::new(dir);
     let english = MenuModel::new(&EN, store.list());
     assert_eq!(
         english.rows,
@@ -72,8 +55,9 @@ fn menu_uses_localized_rows_literal_ampersands_and_store_order() {
 
 #[test]
 fn cancelling_delete_keeps_the_saved_layout_on_disk() {
-    let dir = fixture();
-    let store = NamedWorkspaceStore::new(&dir);
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "ui");
+    let dir = dir_guard.path();
+    let store = NamedWorkspaceStore::new(dir);
     let tab = TabRecord {
         id: "home".into(),
         header: "Home".into(),
@@ -94,14 +78,14 @@ fn cancelling_delete_keeps_the_saved_layout_on_disk() {
         .unwrap();
     assert_eq!(delete_confirmed(&store, &entry.id, false).unwrap(), None);
     assert_eq!(
-        NamedWorkspaceStore::new(&dir).find("Keep"),
+        NamedWorkspaceStore::new(dir).find("Keep"),
         Some(entry.clone())
     );
     assert_eq!(
         delete_confirmed(&store, &entry.id, true).unwrap(),
         Some(true)
     );
-    assert!(NamedWorkspaceStore::new(&dir).list().is_empty());
+    assert!(NamedWorkspaceStore::new(dir).list().is_empty());
 }
 
 #[test]

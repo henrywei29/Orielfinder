@@ -256,20 +256,8 @@ mod tests {
             core::PCWSTR,
             Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN},
         };
-        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m75-tmp")
-            .join(format!(
-                "subfolders-{}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
-        std::fs::create_dir(&root).unwrap();
+        let root_guard = oriel_core::test_root::TestDir::new("m75-tmp", "subfolders");
+        let root = root_guard.path().to_owned();
         for name in ["Zulu", "alpha", "Bravo"] {
             std::fs::create_dir(root.join(name)).unwrap();
         }

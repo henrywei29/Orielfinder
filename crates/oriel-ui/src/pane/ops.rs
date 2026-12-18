@@ -25,11 +25,10 @@ use std::{
 
 #[cfg(not(feature = "release"))]
 pub(crate) fn archive_test_path(path: &Path) -> bool {
-    let Ok(root) = Path::new(r"D:\codex").canonicalize() else {
-        return false;
-    };
-    path.canonicalize()
-        .is_ok_and(|p| p != root && p.starts_with(root))
+    oriel_core::test_root::is_test_path(path)
+        && path
+            .canonicalize()
+            .is_ok_and(|p| oriel_core::test_root::is_test_path(&p))
 }
 
 fn tag_moves(record: &oriel_ops::jobs::Record) -> Vec<(PathBuf, PathBuf)> {
@@ -1343,7 +1342,7 @@ impl Pane<'_> {
     /// With `--scroll-bench` the first step is due at warmup, then the same
     /// 1.5 s cadence applies while the benchmark runs.
     /// `pdf:<step>`, `pdfhost:<step>`, `office:<step>`, `officehost:<step>`,
-    /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under `D:\codex\` — anything
+    /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under a test root — anything
     /// else is ignored, so a typo can never touch user data.
     pub(crate) fn test_ops_tick(&mut self, ctx: &mut PaneContext<'_>) {
         let step = self.take_test_op();
@@ -1360,12 +1359,7 @@ impl Pane<'_> {
                     .first()
                     .and_then(|i| oriel_core::location::archive_location(&i.path))
             }) {
-                let root = Path::new(r"D:\codex").canonicalize().ok();
-                if root.is_some_and(|r| {
-                    Path::new(loc.uri_prefix())
-                        .canonicalize()
-                        .is_ok_and(|p| p.starts_with(r))
-                }) {
+                if archive_test_path(Path::new(loc.uri_prefix())) {
                     self.read_archive_properties(ctx, loc, false);
                 }
             }
@@ -1426,12 +1420,7 @@ impl Pane<'_> {
             return;
         }
         record(ctx.diag, "test_ops_step", &[("step", &step)]);
-        let safe = |p: &str| {
-            let p = p.trim();
-            p.len() > 9
-                && p.get(..9).unwrap_or("").eq_ignore_ascii_case(r"D:\codex\")
-                && !p.contains("..")
-        };
+        let safe = |p: &str| oriel_core::test_root::is_test_path(Path::new(p));
         let paths = |s: &str| -> Option<Vec<PathBuf>> {
             let v: Vec<PathBuf> = s
                 .split(',')
@@ -1708,6 +1697,17 @@ fn window_test_step(step: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn archive_hook_checks_both_spelling_and_resolved_location() {
+        let dir = oriel_core::test_root::TestDir::new("tmp", "archive-hook");
+        assert!(super::archive_test_path(dir.path()));
+        assert!(!super::archive_test_path(&dir.path().join("..")));
+        assert!(!super::archive_test_path(Path::new(env!(
+            "CARGO_MANIFEST_DIR"
+        ))));
+    }
+
     #[cfg(not(feature = "release"))]
     #[test]
     fn uia_hook_routes_to_window_test_dispatch() {

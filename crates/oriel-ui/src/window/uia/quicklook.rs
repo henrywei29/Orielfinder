@@ -378,15 +378,9 @@ mod uia_tests {
     use super::*;
     #[test]
     fn uia_pdf_snapshot_rejects_parent_cache_path_and_accepts_canonical_profile() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../build/m915-codex/pdf-profile-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
+        let dir = oriel_core::test_root::TestDir::new("m915-codex", "pdf-profile");
+        // Keep an explicit ParentDir for the rejection case after moving the fixture.
+        let root = dir.path().join("..").join(dir.path().file_name().unwrap());
         let source = root.join("source.pdf");
         std::fs::write(&source, b"%PDF-1.4\n").unwrap();
         let cache = |root: &std::path::Path| {

@@ -273,7 +273,6 @@ pub fn replace(original: &Path, replacement: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use windows::Win32::System::Com::STGC_DEFAULT;
 
     const ROT: [Transform; 4] = [
@@ -373,14 +372,6 @@ mod tests {
         );
         assert_eq!(Transform::from_orientation(0), ROT[0]);
         assert_eq!(Transform::from_orientation(9), ROT[0]);
-    }
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/rotate-tests");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(name);
-        let _ = std::fs::remove_file(&path);
-        path
     }
 
     struct Image {
@@ -526,9 +517,10 @@ mod tests {
 
     #[test]
     fn tiff_orientation_is_applied_then_reset() {
+        let dir = oriel_core::test_root::TestDir::new("rotate-tests", "image");
         let px = pixels();
         for orientation in [1, 2, 5, 6, 8] {
-            let source = scratch(&format!("o{orientation}.tif"));
+            let source = dir.path().join(format!("o{orientation}.tif"));
             encode(
                 &source,
                 &GUID_ContainerFormatTiff,
@@ -539,7 +531,7 @@ mod tests {
             );
             let bytes = std::fs::read(&source).unwrap();
             for turns in 1..=3u8 {
-                let dest = scratch(&format!("o{orientation}-t{turns}.tif"));
+                let dest = dir.path().join(format!("o{orientation}-t{turns}.tif"));
                 reencode_rotated(&bytes, turns, &dest).unwrap();
                 let image = decode(&dest);
                 let t = Transform::from_orientation(orientation).then(ROT[turns as usize]);
@@ -557,8 +549,9 @@ mod tests {
 
     #[test]
     fn png_resolution_swaps_and_text_survives() {
+        let dir = oriel_core::test_root::TestDir::new("rotate-tests", "image");
         let px = pixels();
-        let source = scratch("meta.png");
+        let source = dir.path().join("meta.png");
         encode(
             &source,
             &GUID_ContainerFormatPng,
@@ -578,7 +571,7 @@ mod tests {
             "{:?}",
             original.text
         );
-        let dest = scratch("meta-t1.png");
+        let dest = dir.path().join("meta-t1.png");
         reencode_rotated(&bytes, 1, &dest).unwrap();
         let image = decode(&dest);
         assert_eq!((image.width, image.height), (2, 3));
@@ -588,7 +581,7 @@ mod tests {
             image.dpi
         );
         assert_eq!(image.text, original.text);
-        let dest = scratch("meta-t2.png");
+        let dest = dir.path().join("meta-t2.png");
         reencode_rotated(&bytes, 2, &dest).unwrap();
         let image = decode(&dest);
         assert!(
@@ -600,8 +593,9 @@ mod tests {
 
     #[test]
     fn frame_count_sees_multi_page_tiff() {
+        let dir = oriel_core::test_root::TestDir::new("rotate-tests", "image");
         let px = pixels();
-        let single = scratch("one.tif");
+        let single = dir.path().join("one.tif");
         encode(
             &single,
             &GUID_ContainerFormatTiff,
@@ -610,7 +604,7 @@ mod tests {
             None,
             (96.0, 96.0),
         );
-        let multi = scratch("two.tif");
+        let multi = dir.path().join("two.tif");
         encode(
             &multi,
             &GUID_ContainerFormatTiff,
@@ -622,6 +616,6 @@ mod tests {
         assert_eq!(frame_count(&single).unwrap(), 1);
         assert_eq!(frame_count(&multi).unwrap(), 2);
         let bytes = std::fs::read(&multi).unwrap();
-        assert!(reencode_rotated(&bytes, 1, &scratch("two-t1.tif")).is_err());
+        assert!(reencode_rotated(&bytes, 1, &dir.path().join("two-t1.tif")).is_err());
     }
 }

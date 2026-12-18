@@ -10,7 +10,8 @@ thread_local! {
 
 #[test]
 fn repeated_grid_pane_activation_skips_watch_and_toolbar_updates() {
-    let root = std::env::temp_dir().join(format!("oriel-grid-{}", std::process::id()));
+    let root_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-grid");
+    let root = root_guard.path().to_owned();
     let folder = root.join("folder");
     std::fs::create_dir_all(&folder).unwrap();
     let paths = AppPaths::from_local_app_data(root);

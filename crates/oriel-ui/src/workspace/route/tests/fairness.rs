@@ -146,7 +146,7 @@ impl BitmapFixture {
                 .as_nanos(),
             NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         );
-        let path = std::env::temp_dir().join(name);
+        let path = oriel_core::test_root::runs("tmp").join(name);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)

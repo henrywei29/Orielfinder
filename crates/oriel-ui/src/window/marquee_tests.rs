@@ -42,15 +42,8 @@ fn with_pane(test: fn(&mut OwnedPane, &mut PaneContext<'_>)) {
     let mut text = None;
     let mut dirty = false;
     let clock = oriel_core::perf::ProcessClock::new().unwrap();
-    let paths = AppPaths::from_local_app_data(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build")
-            .join(format!(
-                "r2-pane-test-{}-{:?}",
-                std::process::id(),
-                std::thread::current().id()
-            )),
-    );
+    let dir = oriel_core::test_root::TestDir::new("r2-pane-test", "pane");
+    let paths = AppPaths::from_local_app_data(dir.path());
     let log = oriel_core::log::Logger::open(&paths, clock).unwrap();
     let diag = std::rc::Rc::new(std::cell::RefCell::new(
         super::diagnostics::Diagnostics::new(log, None, clock),

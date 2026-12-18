@@ -696,7 +696,8 @@ impl Pane<'_> {
         if token.chars().count() < 8 {
             return;
         }
-        let root = std::path::Path::new(r"D:\codex\m37-ui-smoke");
+        let root =
+            std::path::Path::new(r"D:\project\Orielfolder\oriel-tests\runs\cargo\m37-ui-smoke");
         let safe: std::collections::BTreeSet<u32> = self
             .s
             .recycle

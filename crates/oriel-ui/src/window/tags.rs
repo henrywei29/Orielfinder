@@ -422,8 +422,8 @@ mod tests {
                 View,
             },
         };
-        let root = std::env::temp_dir().join(format!("oriel-category-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
+        let root_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-category");
+        let root = root_guard.path().to_owned();
         let a = root.join("A");
         let b = root.join("b");
         std::fs::create_dir(&a).unwrap();
@@ -453,6 +453,5 @@ mod tests {
         let mut details = Details::new();
         details.layout(&model, [0., 0., 1000., 500.], 96, Default::default());
         assert!(details.columns.shows(Column::Location));
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

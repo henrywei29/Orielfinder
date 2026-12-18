@@ -27,7 +27,7 @@ impl Fixture {
     }
     fn at(time: SystemTime) -> Self {
         static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        let base = oriel_core::test_root::runs("m24").join(format!(
             "m24-{}-{}-{}",
             std::process::id(),
             time.duration_since(UNIX_EPOCH).unwrap().as_nanos(),
@@ -154,15 +154,8 @@ impl Drop for Fixture {
                 let _ = child.wait();
             }
         }
-        // Only this uniquely named fixture beneath the verified build temp root.
-        let build = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .map(|p| p.join("build"));
-        if self.base.is_absolute()
-            && build.is_some_and(|build| self.base.starts_with(build))
-            && self.base.parent() == Some(Path::new(env!("CARGO_TARGET_TMPDIR")))
-        {
+        // Limit cleanup to our own direct child of the fixture directory.
+        if self.base.parent() == Some(oriel_core::test_root::runs("m24").as_path()) {
             let _ = fs::remove_dir_all(&self.base);
         }
     }

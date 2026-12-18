@@ -544,9 +544,8 @@ mod tests {
     use super::*;
     #[test]
     fn closing_local_persistence_does_not_wait_for_a_legacy_tag_lookup() {
-        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m87-tmp")
-            .join(format!("r2-tag-lookup-release-{}.json", std::process::id()));
+        let dir = crate::test_root::TestDir::new("m87-tmp", "tag-lookup");
+        let file = dir.path().join("release.json");
         let store = FolderTagStore::load(file.clone());
         // A stalled desktop.ini lookup owns this lock, but has no state-file handle.
         let lookup = lock(&store.writer);
@@ -605,8 +604,8 @@ mod tests {
     }
     #[test]
     fn a_two_phase_batch_swap_keeps_both_labels() {
-        let dir = std::env::temp_dir().join(format!("oriel-tag-swap-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        let dir_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-tag-swap");
+        let dir = dir_guard.path().to_owned();
         let a = dir.join("a");
         let b = dir.join("b");
         fs::write(&a, []).unwrap();
@@ -619,12 +618,11 @@ mod tests {
             .unwrap());
         assert_eq!(store.get_tag(&a), Green);
         assert_eq!(store.get_tag(&b), Red);
-        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn legacy_shadow_move_and_external_corruption() {
-        let dir = std::env::temp_dir().join(format!("oriel-tag-test-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        let dir_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-tag-test");
+        let dir = dir_guard.path().to_owned();
         let old = dir.join("old");
         let child = old.join("child");
         let sibling = dir.join("old2");
@@ -661,6 +659,5 @@ mod tests {
         assert!(store.load_error().is_some());
         assert_eq!(store.get_cached_tag(&dest), None);
         assert_eq!(fs::read(&file).unwrap(), b"future or damaged");
-        fs::remove_dir_all(dir).unwrap();
     }
 }

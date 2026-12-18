@@ -207,23 +207,9 @@ pub(super) fn query(ms: f64, entries: usize, source: &'static str) {
 
 #[test]
 fn index_and_diagnostics_outputs_under_root_are_excluded() {
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::mpsc,
-        time::{Duration, SystemTime, UNIX_EPOCH},
-    };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/bug048-outputs")
-        .join(format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-    fs::create_dir_all(&dir).unwrap();
+    use std::{fs, path::PathBuf, sync::mpsc, time::Duration};
+    let dir_guard = oriel_core::test_root::TestDir::new("bug048-outputs", "index");
+    let dir = dir_guard.path();
     let verbatim = dir.canonicalize().unwrap();
     let root = PathBuf::from(verbatim.to_string_lossy().trim_start_matches(r"\\?\"));
     let mut perf = oriel_core::perf::PerfWriter::create(&verbatim.join("PERF.jsonl")).unwrap();

@@ -160,19 +160,8 @@ mod tests {
 
     #[test]
     fn racing_set_and_lazy_flush_cannot_interleave_or_resurrect_imported_values() {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build")
-            .join(format!(
-                "m910-race-{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        fs::create_dir(&root).unwrap();
+        let root_guard = oriel_core::test_root::TestDir::new("m910-race", "import");
+        let root = root_guard.path().to_owned();
         let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
         let (tx, rx) = mpsc::channel();
         store.on_change(move |record| {

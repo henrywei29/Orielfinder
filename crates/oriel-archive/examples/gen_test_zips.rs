@@ -4,6 +4,8 @@ use std::{
     io::{self, Write},
     path::{Component, Path, PathBuf},
 };
+// 与 oriel_core::test_root::ROOT 保持一致。
+const ROOT: &str = r"D:\project\Orielfolder\oriel-tests";
 fn output_path(input: &Path) -> io::Result<PathBuf> {
     if input
         .components()
@@ -39,8 +41,11 @@ fn output_path(input: &Path) -> io::Result<PathBuf> {
         .trim_start_matches(r"\\?\")
         .replace('/', r"\")
         .to_uppercase();
-    if !Path::new(&key).starts_with(r"D:\CODEX\M8-ZIP") {
-        return Err(io::Error::other(r"output must be under D:\codex\m8-zip"));
+    let allowed = Path::new(ROOT).join(r"fixtures\m8-zip");
+    if !Path::new(&key).starts_with(allowed.to_string_lossy().to_uppercase()) {
+        return Err(io::Error::other(
+            "output must be under oriel-tests/fixtures/m8-zip",
+        ));
     }
     Ok(resolved)
 }
@@ -158,7 +163,7 @@ fn main() -> io::Result<()> {
     let input = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\codex\m8-zip"));
+        .unwrap_or_else(|| Path::new(ROOT).join(r"fixtures\m8-zip"));
     let out = output_path(&input)?;
     fs::create_dir_all(&out)?;
     samples(|name, bytes| File::create_new(out.join(name))?.write_all(bytes))
@@ -214,8 +219,8 @@ mod tests {
     #[test]
     fn refuses_sibling_and_parent_components() {
         for p in [
-            r"D:\codex\m8-zip-other",
-            r"D:\codex\m8-zip\..\other",
+            r"D:\project\Orielfolder\oriel-tests\fixtures\m8-zip-other",
+            r"D:\project\Orielfolder\oriel-tests\fixtures\m8-zip\..\other",
             r"C:\",
         ] {
             assert!(output_path(Path::new(p)).is_err());

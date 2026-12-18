@@ -463,15 +463,30 @@ mod tests {
         }
     }
 
-    fn live(cooldown: Duration) -> (IndexService, mpsc::Receiver<IndexEvent>, PathBuf, PathBuf) {
+    fn live(
+        cooldown: Duration,
+    ) -> (
+        oriel_core::test_root::TestDir,
+        IndexService,
+        mpsc::Receiver<IndexEvent>,
+        PathBuf,
+        PathBuf,
+    ) {
         live_with_evict(cooldown, Duration::from_secs(3600))
     }
 
     fn live_with_evict(
         cooldown: Duration,
         evict_idle: Duration,
-    ) -> (IndexService, mpsc::Receiver<IndexEvent>, PathBuf, PathBuf) {
-        let p = fixture();
+    ) -> (
+        oriel_core::test_root::TestDir,
+        IndexService,
+        mpsc::Receiver<IndexEvent>,
+        PathBuf,
+        PathBuf,
+    ) {
+        let guard = fixture();
+        let p = guard.path();
         let root = p.join("tree");
         let file = p.join("index.bin");
         fs::create_dir(&root).unwrap();
@@ -496,7 +511,7 @@ mod tests {
         )
         .unwrap();
         wait_for(&events, |s| s.saves == 1);
-        (service, events, root, file)
+        (guard, service, events, root, file)
     }
 
     fn refresh(service: &IndexService, events: &mpsc::Receiver<IndexEvent>, path: &Path) {
@@ -507,7 +522,7 @@ mod tests {
 
     #[test]
     fn unchanged_directory_refresh_reuses_rows_and_skips_save() {
-        let (service, events, root, file) = live(Duration::ZERO);
+        let (_guard, service, events, root, file) = live(Duration::ZERO);
         let before = service.snapshot().unwrap();
         let mtime = fs::metadata(&file).unwrap().modified().unwrap();
         refresh(&service, &events, &root);
@@ -521,7 +536,7 @@ mod tests {
 
     #[test]
     fn missing_dirty_parent_does_not_save() {
-        let (service, events, root, _) = live(Duration::ZERO);
+        let (_guard, service, events, root, _) = live(Duration::ZERO);
         let before = service.snapshot().unwrap();
         refresh(&service, &events, &root.join("unknown"));
         assert!(Arc::ptr_eq(&before, &service.snapshot().unwrap()));
@@ -530,7 +545,7 @@ mod tests {
 
     #[test]
     fn single_file_change_preserves_siblings() {
-        let (service, events, root, _) = live(Duration::ZERO);
+        let (_guard, service, events, root, _) = live(Duration::ZERO);
         let before = service.snapshot().unwrap();
         fs::write(root.join("3.txt"), b"larger").unwrap();
         wait_for(&events, |s| s.saves == 2);
@@ -550,7 +565,7 @@ mod tests {
 
     #[test]
     fn continuous_changes_coalesce_checkpoints() {
-        let (service, events, root, file) = live(Duration::from_millis(500));
+        let (_guard, service, events, root, file) = live(Duration::from_millis(500));
         for size in 2..=5 {
             fs::write(root.join("3.txt"), vec![0; size]).unwrap();
             // Drive the service directly. The OS watcher has its own 300 ms debounce.
@@ -582,7 +597,7 @@ mod tests {
 
     #[test]
     fn renamed_directory_and_dirty_descendants_keep_their_rows() {
-        let (service, events, root, _) = live(Duration::ZERO);
+        let (_guard, service, events, root, _) = live(Duration::ZERO);
         let old = root.join("old");
         let new = root.join("new");
         fs::create_dir_all(old.join("child")).unwrap();
@@ -642,7 +657,7 @@ mod tests {
     #[test]
     fn rebuild_bypasses_cooldown_and_retries_a_failed_save() {
         use std::os::windows::fs::OpenOptionsExt;
-        let (service, events, _, file) = live(DEFAULT_SAVE_COOLDOWN);
+        let (_guard, service, events, _, file) = live(DEFAULT_SAVE_COOLDOWN);
         let locked = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -670,7 +685,7 @@ mod tests {
 
     #[test]
     fn startup_trusts_existing_index_without_full_scan_or_ram_load_until_search() {
-        let (first, _, root, file) = live(Duration::ZERO);
+        let (_guard, first, _, root, file) = live(Duration::ZERO);
         let initial_entries = first.state().entries;
         first.release();
         let before_mtime = fs::metadata(&file).unwrap().modified().unwrap();
@@ -735,7 +750,7 @@ mod tests {
 
     #[test]
     fn idle_eviction_flushes_and_releases_snapshot_from_memory() {
-        let (service, _, root, file) =
+        let (_guard, service, _, root, file) =
             live_with_evict(Duration::from_secs(60), Duration::from_millis(150));
         assert!(service.shared.snapshot.read().unwrap().is_some());
         // Modify a file while resident; idle eviction must flush it before dropping RAM.
@@ -769,9 +784,8 @@ mod tests {
 
     #[test]
     fn release_abandons_a_delayed_scan_without_a_late_save() {
-        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m87-tmp")
-            .join(format!("r2-index-release-{}.bin", std::process::id()));
+        let guard = oriel_core::test_root::TestDir::new("m87-tmp", "index");
+        let file = guard.path().join("release.bin");
         let shared = Arc::new(Shared::default());
         let service = IndexService {
             shared: shared.clone(),

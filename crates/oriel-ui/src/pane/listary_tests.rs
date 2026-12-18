@@ -1,6 +1,6 @@
 use super::*;
 use crate::views::ViewMode;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) fn pane(mode: ViewMode, double_click: bool) -> parts::OwnedPane {
     let (tx, results) = mpsc::channel();
@@ -29,8 +29,7 @@ pub(super) fn pane(mode: ViewMode, double_click: bool) -> parts::OwnedPane {
         &settings,
         load,
         wake.window,
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m810-tmp/unused-action-log.json"),
+        oriel_core::test_root::runs("m810-tmp").join("unused-action-log.json"),
     )
 }
 

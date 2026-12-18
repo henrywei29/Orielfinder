@@ -90,25 +90,9 @@ fn own_log_and_live_pids_are_excluded() {
 #[test]
 fn filesystem_check_skips_live_and_forwarding_logs_and_is_idempotent_for_same_second_launches() {
     use oriel_core::{crash_session::inspect_previous, paths::AppPaths};
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-        time::SystemTime,
-    };
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/m99-core-tests");
-    fs::create_dir_all(&base).unwrap();
-    let root = base.join(format!(
-        "{}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&root).unwrap();
+    use std::{fs, time::SystemTime};
+    let root_guard = oriel_core::test_root::TestDir::new("m99-core-tests", "crash");
+    let root = root_guard.path();
     let paths = AppPaths::from_local_app_data(root);
     let logs = paths.ensure_logs().unwrap();
     let seconds = SystemTime::now()

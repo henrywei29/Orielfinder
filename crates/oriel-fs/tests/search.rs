@@ -2,7 +2,6 @@ use oriel_fs::search::{Walk, WalkEvent, BATCH_SIZE};
 use std::os::windows::ffi::OsStrExt;
 use std::{
     collections::HashSet,
-    path::PathBuf,
     time::{Duration, Instant},
 };
 use windows::{
@@ -10,23 +9,6 @@ use windows::{
     Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN},
 };
 
-fn tree(label: &str) -> PathBuf {
-    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/m74/walker-tests")
-        .join(format!(
-            "{}-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::create_dir(&path).unwrap();
-    path.canonicalize().unwrap()
-}
 fn collect(walk: &Walk) -> (Vec<String>, bool) {
     let mut seen = HashSet::new();
     let mut names = Vec::new();
@@ -52,7 +34,8 @@ fn collect(walk: &Walk) -> (Vec<String>, bool) {
 }
 #[test]
 fn visibility_missing_folder_and_parent_order() {
-    let root = tree("visibility");
+    let root_guard = oriel_core::test_root::TestDir::new("m74/walker-tests", "visibility");
+    let root = root_guard.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("parent/child")).unwrap();
     std::fs::write(root.join("parent/child/报告.pdf"), b"1").unwrap();
     std::fs::write(root.join("hidden.txt"), b"1").unwrap();
@@ -82,7 +65,8 @@ fn visibility_missing_folder_and_parent_order() {
 }
 #[test]
 fn cap_and_backpressure_cancel_without_join() {
-    let root = tree("cap");
+    let root_guard = oriel_core::test_root::TestDir::new("m74/walker-tests", "cap");
+    let root = root_guard.path().canonicalize().unwrap();
     for index in 0..2500 {
         std::fs::write(root.join(format!("report-{index}.log")), b"x").unwrap();
     }
@@ -104,8 +88,10 @@ fn cap_and_backpressure_cancel_without_join() {
 }
 #[test]
 fn junction_is_listed_and_not_followed() {
-    let root = tree("junction");
-    let outside = tree("junction-target");
+    let root_guard = oriel_core::test_root::TestDir::new("m74/walker-tests", "junction");
+    let root = root_guard.path().canonicalize().unwrap();
+    let outside_guard = oriel_core::test_root::TestDir::new("m74/walker-tests", "junction-target");
+    let outside = outside_guard.path().canonicalize().unwrap();
     std::fs::write(outside.join("must-not-follow.txt"), b"x").unwrap();
     // cmd's mklink is needed to create a junction without administrator rights.
     let status = std::process::Command::new("cmd")
@@ -125,7 +111,8 @@ fn junction_is_listed_and_not_followed() {
 #[test]
 fn inaccessible_directory_does_not_abort_siblings() {
     use std::os::windows::fs::OpenOptionsExt;
-    let root = tree("inaccessible");
+    let root_guard = oriel_core::test_root::TestDir::new("m74/walker-tests", "inaccessible");
+    let root = root_guard.path().canonicalize().unwrap();
     std::fs::create_dir(root.join("locked")).unwrap();
     std::fs::write(root.join("locked/secret.txt"), b"x").unwrap();
     std::fs::write(root.join("visible.txt"), b"x").unwrap();

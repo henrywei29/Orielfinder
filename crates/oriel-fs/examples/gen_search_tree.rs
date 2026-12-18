@@ -45,25 +45,17 @@ fn output_path(input: &Path) -> io::Result<PathBuf> {
     for part in suffix.into_iter().rev() {
         resolved.push(part);
     }
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| io::Error::other("repo path"))?
-        .canonicalize()?;
     let key = resolved
         .to_string_lossy()
-        .trim_start_matches("\\\\?\\")
+        .trim_start_matches(r"\\?\")
         .replace('/', "\\")
-        .to_uppercase();
-    let build = repo
-        .join("build")
-        .to_string_lossy()
-        .trim_start_matches("\\\\?\\")
-        .replace('/', "\\")
-        .to_uppercase();
-    if !key.starts_with("D:\\CODEX\\M7-") && !key.starts_with(&(build + "\\")) {
+        .to_ascii_lowercase();
+    let root = oriel_core::test_root::ROOT.to_ascii_lowercase();
+    if !key.starts_with(&format!(r"{root}\fixtures\"))
+        && !oriel_core::test_root::is_run_path(&resolved)
+    {
         return Err(io::Error::other(
-            "out_dir must be under D:\\codex\\m7-* or the repository build folder",
+            "out_dir must be under oriel-tests/fixtures or oriel-tests/runs",
         ));
     }
     if resolved.exists() && fs::read_dir(&resolved)?.next().is_some() {

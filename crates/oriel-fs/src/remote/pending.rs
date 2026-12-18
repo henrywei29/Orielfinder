@@ -188,8 +188,8 @@ mod tests {
     use super::*;
     #[test]
     fn abandoned_download_is_recovered_but_live_and_unregistered_files_survive() {
-        let root =
-            std::env::temp_dir().join(format!("pending-{:?}", windows::core::GUID::new().unwrap()));
+        let root_guard = oriel_core::test_root::TestDir::new("tmp", "pending");
+        let root = root_guard.path().to_owned();
         let table = Table::with_data_dir(root.clone());
         let target = root.join("example");
         let path = root.join("example.oriel-part-1122334455667788");

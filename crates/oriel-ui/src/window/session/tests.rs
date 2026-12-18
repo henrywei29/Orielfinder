@@ -2,10 +2,6 @@ use super::*;
 use crate::window::registry::{CloseToTray, Kind, Registry, ToolKind};
 use oriel_core::session::{TabKind, TabRecord};
 use oriel_core::settings::{Settings, SettingsStore};
-use std::{
-    fs,
-    time::{SystemTime, UNIX_EPOCH},
-};
 
 fn home(name: &str) -> TabRecord {
     TabRecord {
@@ -20,17 +16,8 @@ fn home(name: &str) -> TabRecord {
 
 #[test]
 fn only_the_session_owner_can_replace_saved_window_settings() {
-    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "window-{}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    fs::create_dir(&dir).unwrap();
+    let dir_guard = oriel_core::test_root::TestDir::new("tmp", "window");
+    let dir = dir_guard.path().to_owned();
     let previous_placement = Placement {
         x: 100.0,
         y: 120.0,

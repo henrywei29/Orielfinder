@@ -12,8 +12,7 @@ use support::*;
 use windows::Win32::UI::Accessibility::*;
 
 fn output(state: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../build/m915-uia-dumps/{state}.txt"))
+    oriel_core::test_root::runs("m915-uia-dumps").join(format!("{state}.txt"))
 }
 fn guarded<T>(f: impl FnOnce() -> T) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|p| {
@@ -159,7 +158,12 @@ fn pdf() -> Vec<u8> {
 #[test]
 fn skeleton_pdf_profile_does_not_pass_parent_components_to_snapshot_cache() {
     use std::path::Component;
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
+    // Exercise the legacy spelling explicitly even though new fixtures have no ParentDir.
+    fixture.root = fixture
+        .root
+        .join("..")
+        .join(fixture.root.file_name().unwrap());
     assert!(fixture.root.components().any(|c| c == Component::ParentDir));
     let profile = profile_root(&fixture);
     assert_eq!(

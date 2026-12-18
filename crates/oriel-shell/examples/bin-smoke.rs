@@ -1,12 +1,12 @@
 //! Dev-only native Recycle Bin smoke (Claude, M3.7). Creates its OWN files under
-//! `D:\codex\m37-bin-smoke\<nonce>\`, sends them to the Recycle Bin, then restores /
+//! `D:\project\Orielfolder\oriel-tests\runs\cargo\m37-bin-smoke\<nonce>\`, sends them to the Recycle Bin, then restores /
 //! permanently deletes ONLY bin items whose original folder is that exact test folder
 //! and whose name carries the nonce. Never empties the bin; never touches other items.
 use oriel_shell::{BinBackend, BinEvent, BinItem, BinItemId, NativeBin, RecycleService};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::mpsc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use windows::core::HSTRING;
 use windows::Win32::System::Com::{
@@ -31,7 +31,10 @@ fn recycle(paths: &[&Path]) {
         )
         .expect("flags");
         for p in paths {
-            assert!(p.starts_with(r"D:\codex\m37-bin-smoke\"), "not a test path");
+            assert!(
+                p.starts_with(oriel_core::test_root::runs("m37-bin-smoke")),
+                "not a test path"
+            );
             let item: IShellItem =
                 SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None).expect("item");
             op.DeleteItem(&item, None).expect("queue");
@@ -70,8 +73,8 @@ impl Bin {
 }
 
 /// `bin-smoke --cleanup`: permanently deletes leftovers of earlier aborted runs —
-/// only bin items whose original folder is `D:\codex\m37-bin-smoke\<nonce>` and
-/// whose name contains that same `<nonce>` (`m37` + digits).
+/// only bin items whose original folder is `D:\project\Orielfolder\oriel-tests\runs\cargo\m37-bin-smoke\<nonce>` and
+/// whose name contains that same nonce (m37-pid-timestamp-counter).
 fn cleanup() {
     let (tx, rx) = mpsc::channel();
     let bin = Bin {
@@ -83,20 +86,21 @@ fn cleanup() {
         ),
         rx,
     };
-    let root = Path::new(r"D:\codex\m37-bin-smoke");
+    let root = oriel_core::test_root::runs("m37-bin-smoke");
     let ours: Vec<BinItem> = bin
         .listing()
         .into_iter()
         .filter(|i| {
-            i.original_folder.parent() == Some(root)
+            i.original_folder.parent() == Some(root.as_path())
                 && i.original_folder
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| {
-                        n.len() > 3
-                            && n.starts_with("m37")
-                            && n[3..].bytes().all(|b| b.is_ascii_digit())
-                            && i.name.contains(n)
+                        n.strip_prefix("m37-").is_some_and(|s| {
+                            s.split('-').count() == 3
+                                && s.split('-')
+                                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                        }) && i.name.contains(n)
                     })
         })
         .collect();
@@ -119,15 +123,10 @@ fn main() {
         cleanup();
         return;
     }
-    let nonce = format!(
-        "m37{}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-    );
-    let dir = PathBuf::from(r"D:\codex\m37-bin-smoke").join(&nonce);
-    std::fs::create_dir_all(dir.join(format!("f-{nonce}"))).unwrap();
+    let dir_guard = oriel_core::test_root::TestDir::new("m37-bin-smoke", "m37");
+    let dir = dir_guard.path().to_owned();
+    let nonce = dir.file_name().unwrap().to_str().unwrap();
+    std::fs::create_dir(dir.join(format!("f-{nonce}"))).unwrap();
     let a = dir.join(format!("a-{nonce}.txt"));
     let b = dir.join(format!("b-{nonce}.txt"));
     let f = dir.join(format!("f-{nonce}"));
@@ -155,7 +154,7 @@ fn main() {
     let mine = |items: &[BinItem]| -> Vec<BinItem> {
         items
             .iter()
-            .filter(|i| i.original_folder == dir && i.name.contains(&nonce))
+            .filter(|i| i.original_folder == dir && i.name.contains(nonce))
             .cloned()
             .collect()
     };
@@ -249,7 +248,5 @@ fn main() {
         println!("totals: {t:?}");
     }
     assert!(bin.service.shutdown(Duration::from_secs(2)));
-    // Our restored files are ours: remove the test folder from disk (not via the bin).
-    std::fs::remove_dir_all(&dir).unwrap();
     println!("OK");
 }

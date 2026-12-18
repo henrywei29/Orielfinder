@@ -11,25 +11,17 @@ use std::{
     time::Duration,
 };
 
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/fs-tests");
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join(format!(
-            "size-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
+        let path =
+            oriel_core::test_root::create(&oriel_core::test_root::runs("fs-tests"), "folder_size");
         Self(path.canonicalize().unwrap())
     }
 }
 impl Drop for TestDir {
     fn drop(&mut self) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build")
+        let root = oriel_core::test_root::runs("fs-tests")
             .canonicalize()
             .unwrap();
         assert!(self.0.starts_with(root));

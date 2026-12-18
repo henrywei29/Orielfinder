@@ -23,19 +23,8 @@ fn fixture(rows: &[(&[u8], u16, u32)]) -> Vec<u8> {
 }
 #[test]
 fn listing_search_typed_errors_and_cache() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build")
-        .canonicalize()
-        .unwrap();
-    let root = root.join(format!(
-        "m82-provider-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&root).unwrap();
+    let root_guard = oriel_core::test_root::TestDir::new("m82-provider", "archive");
+    let root = root_guard.path().canonicalize().unwrap();
     let create = |name: &str, bytes: &[u8]| {
         let p = root.join(name);
         File::create_new(&p).unwrap().write_all(bytes).unwrap();

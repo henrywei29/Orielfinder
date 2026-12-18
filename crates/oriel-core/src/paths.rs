@@ -86,7 +86,8 @@ mod tests {
 
     #[test]
     fn action_log_is_isolated_and_lazy() {
-        let base = env::temp_dir().join(format!("oriel-paths-{}", std::process::id()));
+        let base_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-paths");
+        let base = base_guard.path().to_owned();
         let paths = AppPaths::from_local_app_data(&base);
         assert_eq!(
             paths.action_log(),

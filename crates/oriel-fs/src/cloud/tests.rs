@@ -243,12 +243,9 @@ fn provider_layer_uses_injected_environment_and_real_fixture_files() {
             std::fs::remove_dir_all(&self.0).unwrap();
         }
     }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build")
-        .join(format!("m88-fixture-{}", unique()));
+    let root = oriel_core::test_root::create(&oriel_core::test_root::runs("m88-fixture"), "cloud");
     assert!(oriel_core::location::VirtualLocation::from_path(&root).is_none());
     crate::route::write_gate(&root).unwrap();
-    std::fs::create_dir_all(&root).unwrap();
     let _tree = Tree(root.clone());
     for name in [
         "OneDrive",

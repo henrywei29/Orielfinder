@@ -393,8 +393,7 @@ fn confirmation_handles_parent_directory_overwrite_and_missing_files() {
 fn cold_watcher_follows_atomic_settings_replacement_and_stops() {
     const CHILD: &str = "ORIEL_PICKER_SETTINGS_TEST_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/picker-tests")
+        let root = oriel_core::test_root::runs("picker-tests")
             .canonicalize()
             .unwrap();
         assert!(std::env::current_dir()
@@ -407,16 +406,8 @@ fn cold_watcher_follows_atomic_settings_replacement_and_stops() {
         settings.save(Path::new("settings.json")).unwrap();
         return;
     }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/picker-tests")
-        .join(format!(
-            "{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+    let root_guard = oriel_core::test_root::TestDir::new("picker-tests", "watch");
+    let root = root_guard.path();
     let paths = AppPaths::from_local_app_data(root);
     let file = paths.settings();
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -462,9 +453,8 @@ fn cold_watcher_follows_atomic_settings_replacement_and_stops() {
 
 #[test]
 fn sidebar_visibility_and_order_follow_preferences() {
-    let paths = AppPaths::from_local_app_data(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/picker-tests/empty"),
-    );
+    let paths =
+        AppPaths::from_local_app_data(oriel_core::test_root::runs("picker-tests").join("empty"));
     let mut s = Settings::default();
     for key in [
         "SidebarShowFavorites",
@@ -551,11 +541,8 @@ fn standalone_sta_receives_asset_wakes_and_draws_all_icon_packs() {
     let hwnd = native::create(0, "Picker test").unwrap();
     let registration = hub::register_picker(hwnd);
     let settings = Settings::default();
-    let paths = AppPaths::from_local_app_data(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/picker-tests")
-            .join(format!("sta-{}", std::process::id())),
-    );
+    let dir = oriel_core::test_root::TestDir::new("picker-tests", "sta");
+    let paths = AppPaths::from_local_app_data(dir.path());
     std::fs::create_dir_all(paths.logs()).unwrap();
     let clock = ProcessClock::new().unwrap();
     let diag = Rc::new(RefCell::new(Diagnostics::new(

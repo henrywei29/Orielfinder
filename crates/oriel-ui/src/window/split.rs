@@ -963,7 +963,7 @@ impl App {
     }
     /// Dev hook `split:<step>`: `toggle`, `pane:left|right` (a press), `f6`,
     /// `ratio:<0..1>`, `drag:<dx px>` (a divider drag through the controller),
-    /// `go:<D:\codex\…>`, `column:<i>` (Miller), `header:<left|right>:<copy|back|forward|up>`,
+    /// `go:<test path>`, `column:<i>` (Miller), `header:<left|right>:<copy|back|forward|up>`,
     /// `state` (records `split_state`).
     pub(super) fn test_split_step(&mut self, step: &str) {
         let (verb, rest) = step.split_once(':').unwrap_or((step, ""));
@@ -1017,10 +1017,7 @@ impl App {
                 }
             }
             "go" => {
-                let ok = rest.len() > 9
-                    && rest[..9].eq_ignore_ascii_case(r"D:\codex\")
-                    && !rest.contains("..");
-                if ok {
+                if oriel_core::test_root::is_test_path(std::path::Path::new(rest)) {
                     let path = PathBuf::from(rest);
                     self.with_pane(|p, ctx| p.request_folder(ctx, path, None));
                 }

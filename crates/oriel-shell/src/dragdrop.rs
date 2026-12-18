@@ -815,7 +815,8 @@ mod tests {
         unsafe { OleInitialize(None).unwrap() };
         {
             // Private files with different parents. No desktop window or clipboard is used.
-            let root = std::env::temp_dir().join(format!("oriel-shelf-ole-{}", std::process::id()));
+            let root_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-shelf-ole");
+            let root = root_guard.path().to_owned();
             std::fs::create_dir_all(root.join("other")).unwrap();
             let paths = [root.join("one.txt"), root.join("other").join("two.txt")];
             for path in &paths {
@@ -842,7 +843,6 @@ mod tests {
             set_dword(&data, CFSTR_PERFORMEDDROPEFFECT, M).unwrap();
             assert_eq!(shelf_effect(&data, N), M);
             drop(data);
-            std::fs::remove_dir_all(root).unwrap();
         }
         // SAFETY: balances this thread's successful OleInitialize.
         unsafe { OleUninitialize() };

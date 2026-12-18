@@ -6,44 +6,21 @@ use oriel_ops::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
-    },
+    sync::{atomic::Ordering, Arc, Mutex},
 };
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let p = std::env::var_os("ORIEL_TEST_TMP")
+        let parent = std::env::var_os("ORIEL_TEST_TMP")
             .map(PathBuf::from)
             .inspect(|p| {
                 assert!(
-                    p.starts_with(r"D:\codex\m4-tests")
-                        || p.starts_with(
-                            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                                .parent()
-                                .unwrap()
-                                .parent()
-                                .unwrap()
-                                .join("build/m86-tmp")
-                        ),
-                    "ORIEL_TEST_TMP must stay under D:/codex/m4-tests or workspace build/m86-tmp"
+                    oriel_core::test_root::is_run_path(p),
+                    "ORIEL_TEST_TMP must stay under oriel-tests/runs"
                 )
             })
-            .unwrap_or_else(|| PathBuf::from(r"D:\codex\m4-tests"))
-            .join(format!(
-                "engine-{}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                N.fetch_add(1, Ordering::Relaxed)
-            ));
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::create_dir(&p).unwrap();
-        Self(p)
+            .unwrap_or_else(|| oriel_core::test_root::runs("m4-tests"));
+        Self(oriel_core::test_root::create(&parent, "engine"))
     }
     fn file(&self, n: &str, b: &[u8]) -> PathBuf {
         let p = self.0.join(n);
@@ -156,15 +133,7 @@ fn run(spec: JobSpec, options: &Options, shell: &Fake, answers: &[Answer]) -> Ou
 #[path = "archive/otterzip.rs"]
 mod otterzip;
 fn archive_temp() -> Temp {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build")
-        .join(format!(
-            "m84-job-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-    fs::create_dir(&p).unwrap();
+    let p = oriel_core::test_root::create(&oriel_core::test_root::runs("m84-job"), "archive");
     Temp(p.canonicalize().unwrap())
 }
 

@@ -231,24 +231,18 @@ impl Store {
     }
 }
 #[cfg(test)]
-pub(super) fn test_dir(name: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "oriel-fs-remote-{name}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    writable(&root).unwrap();
-    fs::create_dir(&root).unwrap();
-    root
+pub(super) fn test_dir(name: &str) -> oriel_core::test_root::TestDir {
+    let dir = oriel_core::test_root::TestDir::new("tmp", &format!("oriel-fs-remote-{name}"));
+    writable(dir.path()).unwrap();
+    dir
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn unreadable_credentials_disable_changes_for_store_lifetime() {
-        let paths = AppPaths::from_local_app_data(test_dir("credentials"));
+        let dir = test_dir("credentials");
+        let paths = AppPaths::from_local_app_data(dir.path());
         let store = Store::new(&paths);
         let secret = Secret::new("fixture".into());
         store.set_credential("a", Some(&secret)).unwrap();
@@ -264,7 +258,8 @@ mod tests {
 
     #[test]
     fn unknown_protocol_keeps_readable_rows_and_both_files() {
-        let paths = AppPaths::from_local_app_data(test_dir("unknown"));
+        let dir = test_dir("unknown");
+        let paths = AppPaths::from_local_app_data(dir.path());
         let store = Store::new(&paths);
         let row = ConnectionInfo {
             host: "localhost".into(),
@@ -291,7 +286,8 @@ mod tests {
 
     #[test]
     fn atomic_backup_recovery_and_empty_credentials() {
-        let root = test_dir("store");
+        let root_guard = test_dir("store");
+        let root = root_guard.path().to_owned();
         let paths = AppPaths::from_local_app_data(&root);
         let store = Store::new(&paths);
         writable(&paths.data).unwrap();
@@ -334,6 +330,5 @@ mod tests {
         assert!(fs::read(&legacy_credentials).unwrap() == b"legacy sentinel");
         // Only this exclusively-named test tree is removed.
         writable(&root).unwrap();
-        fs::remove_dir_all(root).unwrap();
     }
 }

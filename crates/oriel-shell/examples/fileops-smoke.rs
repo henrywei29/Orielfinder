@@ -1,17 +1,13 @@
 //! Reviewer only: cargo run -p oriel-shell --example fileops-smoke -- --run-own-files
 //! Never empties the bin. All ids originate from this process's files.
 //! `--cleanup` permanently deletes leftovers of aborted runs: only bin items whose
-//! original folder is `D:\codex\m4-tests\fileops-smoke-<pid>-<nonce>` and whose
+//! original folder is `D:\project\Orielfolder\oriel-tests\runs\cargo\m4-tests\fileops-smoke-<pid>-<nonce>-<counter>` and whose
 //! name is exactly `own-<nonce>.txt` (the bin listing is read, nothing else touched).
 use oriel_shell::{
     fileops::{self, DeleteResult},
     recycle::{BinBackend, NativeBin},
 };
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs, io, path::Path};
 fn guard(root: &Path, path: &Path) -> io::Result<()> {
     if path.parent() != Some(root) || path.file_name().is_none() {
         return Err(io::Error::other("outside smoke root"));
@@ -19,12 +15,17 @@ fn guard(root: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 /// `--cleanup-root <dir>`: permanently deletes Recycle Bin items whose original
-/// folder is `<dir>` or below it; `<dir>` must be a `D:\codex\m4-…` smoke folder
+/// folder is the specified smoke folder beneath m4-tests or a child of it.
 /// (items that M4 UI smoke runs recycled, e.g. by undoing a copy).
 fn cleanup_root(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let text = root.to_string_lossy().to_lowercase();
-    if !text.starts_with(r"d:\codex\m4-") || text.contains("..") || root.components().count() < 3 {
-        return Err("cleanup root must be a D:\\codex\\m4-* folder".into());
+    let parent = oriel_core::test_root::runs("m4-tests");
+    if !text.starts_with(&(parent.to_string_lossy().to_ascii_lowercase() + "\\"))
+        || !oriel_core::test_root::is_run_path(root)
+        || text.contains("..")
+        || root.components().count() <= parent.components().count()
+    {
+        return Err("cleanup root must be below runs/cargo/m4-tests".into());
     }
     // SAFETY: example main thread becomes an STA for the bin backend.
     unsafe {
@@ -72,22 +73,27 @@ fn cleanup() -> Result<(), Box<dyn std::error::Error>> {
         .ok()?
     };
     let mut bin = NativeBin::new().map_err(|e| format!("{e:?}"))?;
-    let root = Path::new(r"D:\codex\m4-tests");
+    let root = oriel_core::test_root::runs("m4-tests");
     let ours: Vec<_> = bin
         .enumerate(&|| false)
         .map_err(|e| format!("{e:?}"))?
         .into_iter()
         .filter(|i| {
-            i.original_folder.parent() == Some(root)
+            i.original_folder.parent() == Some(root.as_path())
                 && i.original_folder
                     .file_name()
                     .and_then(|n| n.to_str())
                     .and_then(|n| n.strip_prefix("fileops-smoke-"))
-                    .and_then(|rest| rest.split_once('-'))
-                    .is_some_and(|(pid, nonce)| {
-                        pid.bytes().all(|b| b.is_ascii_digit())
-                            && !nonce.is_empty()
-                            && nonce.bytes().all(|b| b.is_ascii_digit())
+                    .is_some_and(|rest| {
+                        let mut parts = rest.split('-');
+                        let (Some(pid), Some(nonce), Some(count), None) =
+                            (parts.next(), parts.next(), parts.next(), parts.next())
+                        else {
+                            return false;
+                        };
+                        [pid, nonce, count]
+                            .iter()
+                            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
                             && i.name == format!("own-{nonce}.txt")
                     })
         })
@@ -124,11 +130,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("requires --run-own-files; no other paths accepted".into());
     }
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let root = PathBuf::from(r"D:\codex\m4-tests")
-        .join(format!("fileops-smoke-{}-{nonce}", std::process::id()));
-    fs::create_dir_all(root.parent().ok_or("missing root")?)?;
-    fs::create_dir(&root)?;
+    let root_guard = oriel_core::test_root::TestDir::new("m4-tests", "fileops-smoke");
+    let root = root_guard.path().to_owned();
+    let nonce = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.rsplit('-').nth(1))
+        .ok_or("missing nonce")?;
     let source = root.join(format!("own-{nonce}.txt"));
     guard(&root, &source)?;
     let mut ids = vec![];
@@ -168,7 +176,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("own leftover permanent delete failed".into());
         }
     }
-    fs::remove_dir(&root)?;
     println!("Own-file exact-id recycle / restore / permanent cleanup passed.");
     Ok(())
 }

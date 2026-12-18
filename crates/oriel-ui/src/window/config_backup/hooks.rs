@@ -39,7 +39,7 @@ pub(super) fn run(a: &mut App, op: &str) -> bool {
 
 pub(super) fn guard(path: &Path) -> io::Result<PathBuf> {
     let reject = || io::Error::new(io::ErrorKind::PermissionDenied, "backup hook path");
-    if !path.is_absolute() {
+    if !oriel_core::test_root::is_test_path(path) {
         return Err(reject());
     }
     let canonical = if path.exists() {
@@ -48,24 +48,13 @@ pub(super) fn guard(path: &Path) -> io::Result<PathBuf> {
         let name = path.file_name().ok_or_else(reject)?;
         path.parent().ok_or_else(reject)?.canonicalize()?.join(name)
     };
-    let build = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build")
-        .canonicalize()?;
-    if allowed(&canonical, &build, Path::new(r"D:\codex")) {
+    if allowed(&canonical) {
         // Same spelling as a file-dialog result: the status row, toast and
         // safety-copy path never show the extended-length prefix.
         Ok(plain(&canonical))
     } else {
         Err(reject())
     }
-}
-fn same(a: &Path, b: &Path) -> bool {
-    a.as_os_str()
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
-}
-fn below(path: &Path, root: &Path) -> bool {
-    path.ancestors().skip(1).any(|p| same(p, root))
 }
 fn plain(path: &Path) -> PathBuf {
     // canonicalize returns extended DOS paths. Strip only that well-defined prefix;
@@ -76,24 +65,29 @@ fn plain(path: &Path) -> PathBuf {
     }
     PathBuf::from(raw.strip_prefix(r"\\?\").unwrap_or(&raw))
 }
-pub(super) fn allowed(path: &Path, build: &Path, codex: &Path) -> bool {
+fn allowed(path: &Path) -> bool {
+    if !oriel_core::test_root::is_test_path(path) {
+        return false;
+    }
+    // Preserve the narrower m9-* restriction for legacy backup files.
     let path = plain(path);
-    let build = plain(build);
-    if below(&path, &build) {
-        return true;
-    }
-    let mut current = path.as_path();
-    while let Some(parent) = current.parent() {
-        if same(parent, codex) {
-            return current.file_name().is_some_and(|name| {
-                name.to_string_lossy()
-                    .to_ascii_lowercase()
-                    .starts_with("m9-")
-            }) && current != path;
+    let mut parents = path.ancestors().skip(1);
+    parents.any(|dir| {
+        if dir
+            .as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(oriel_core::test_root::ROOT)
+        {
+            return true;
         }
-        current = parent;
-    }
-    false
+        dir.parent().is_some_and(|p| {
+            p.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(r"D:\codex")
+        }) && dir
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("m9-"))
+    })
 }
 
 #[cfg(test)]
@@ -101,24 +95,24 @@ mod tests {
     use super::*;
     #[test]
     fn canonical_hook_paths_obey_directory_boundaries_and_resolve_parent_traversal() {
-        let build = Path::new(r"D:\repo\build");
-        let codex = Path::new(r"D:\codex");
         for path in [
-            r"D:\repo\build\a.json",
-            r"\\?\D:\repo\build\x\a.json",
+            r"D:\project\Orielfolder\oriel-tests\runs\a.json",
+            r"\\?\D:\project\Orielfolder\oriel-tests\runs\x\a.json",
             r"d:\CODEX\M9-example\a.json",
         ] {
-            assert!(allowed(Path::new(path), build, codex));
+            assert!(allowed(Path::new(path)));
         }
         for path in [
+            r"D:\repo\build\a.json",
             r"D:\repo\build-other\a.json",
+            r"D:\project\Orielfolder\oriel-tests-other\a.json",
             r"D:\codex\other\a.json",
             r"D:\codex\m9-a.json",
             r"D:\codex\m9x\a.json",
         ] {
-            assert!(!allowed(Path::new(path), build, codex));
+            assert!(!allowed(Path::new(path)));
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build");
+        let root = oriel_core::test_root::runs("m99-tests");
         let guarded = guard(&root.join("nonexistent-m910-export.json")).unwrap();
         assert!(!guarded.as_os_str().to_string_lossy().starts_with(r"\\?\"));
         assert_eq!(

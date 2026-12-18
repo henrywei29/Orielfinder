@@ -1130,16 +1130,8 @@ mod tests {
     #[test]
     fn completed_indexed_search_releases_snapshot() {
         use oriel_fs::index::{IndexConfig, IndexService};
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/bug048-search")
-            .join(format!(
-                "{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+        let path_guard = oriel_core::test_root::TestDir::new("bug048-search", "search");
+        let path = path_guard.path();
         std::fs::create_dir_all(path.join("root")).unwrap();
         let root = std::fs::canonicalize(path.join("root")).unwrap();
         let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
@@ -1184,26 +1176,16 @@ mod tests {
             assert_eq!(session.results().len(), expected);
         }
     }
-    fn fixture() -> (PathBuf, SettingsStore) {
-        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = std::env::temp_dir().join("m74-owner-tests").join(format!(
-            "{}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::create_dir(&path).unwrap();
+    fn fixture() -> (oriel_core::test_root::TestDir, PathBuf, SettingsStore) {
+        let guard = oriel_core::test_root::TestDir::new("tmp", "m74-owner-tests");
+        let path = guard.path();
         std::fs::create_dir_all(path.join("src/ui")).unwrap();
         let path = path.canonicalize().unwrap();
         let store = SettingsStore::new(
             &oriel_core::settings::Settings::default(),
             path.join("settings.json"),
         );
-        (path, store)
+        (guard, path, store)
     }
     fn wait(owner: &Owner, generation: u64) -> Snapshot {
         let start = Instant::now();
@@ -1268,7 +1250,7 @@ mod tests {
     }
     #[test]
     fn owner_switches_sources_and_replaces_content_in_one_run() {
-        let (root, store) = fixture();
+        let (_guard, root, store) = fixture();
         std::fs::write(root.join("src/ui/alpha.txt"), "fresh apple").unwrap();
         std::fs::write(root.join("src/ui/beta.txt"), "ripe plum").unwrap();
         std::fs::write(root.join("other.txt"), "fresh apple").unwrap();
@@ -1316,7 +1298,7 @@ mod tests {
     }
     #[test]
     fn owner_streams_prepared_names_reuses_walk_for_typing_and_persists_pick() {
-        let (root, store) = fixture();
+        let (_guard, root, store) = fixture();
         std::fs::write(root.join("报告.pdf"), b"x").unwrap();
         std::fs::write(root.join("Visual Studio Code.txt"), b"x").unwrap();
         std::fs::write(root.join("src/ui/main.rs"), b"x").unwrap();
@@ -1440,7 +1422,7 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(3));
             std::thread::sleep(Duration::from_millis(2));
         }
-        let (replacement, _) = fixture();
+        let (_replacement_guard, replacement, _) = fixture();
         let mut next = request;
         next.run = 2;
         next.generation = 5;
@@ -1479,7 +1461,7 @@ mod tests {
             .canonicalize()
             .expect("generate bench-100k with gen_search_tree first");
         for run in 1..=3 {
-            let (_, store) = fixture();
+            let (_guard, _, store) = fixture();
             let mut owner = Owner::default();
             let mut request = Request {
                 pane: PaneId(1),

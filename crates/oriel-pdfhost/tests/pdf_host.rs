@@ -415,24 +415,7 @@ fn hung_document_is_killed_then_poisoned_without_disabling_other_documents() {
 
 impl Fixture {
     fn new() -> Self {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("build/m66-tests");
-        fs::create_dir_all(&base).unwrap();
-        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = base.join(format!(
-            "{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        fs::create_dir(&dir).unwrap();
+        let dir = oriel_core::test_root::create(&oriel_core::test_root::runs("m66-tests"), "pdf");
         Self(dir)
     }
 

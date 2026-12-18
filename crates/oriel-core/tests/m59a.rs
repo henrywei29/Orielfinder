@@ -10,26 +10,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
-
-fn fixture() -> PathBuf {
-    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/m59a/tests")
-        .join(format!(
-            "{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::create_dir(&path).unwrap();
-    path
-}
 
 fn tab(kind: TabKind, view: ViewMode, size: u32) -> TabRecord {
     TabRecord {
@@ -199,7 +180,8 @@ fn recent_folders_reject_all_virtual_location_kinds_on_load_and_visit() {
         .chain([r"D:\folder", r"\\server\share\folder"])
         .collect();
     settings.set_json("RecentFoldersJson", json!(saved));
-    let store = SettingsStore::new(&settings, fixture().join("settings.json"));
+    let dir = oriel_core::test_root::TestDir::new("m59a/tests", "recent");
+    let store = SettingsStore::new(&settings, dir.path().join("settings.json"));
     assert_eq!(
         store.recent_folders(),
         [
@@ -214,7 +196,8 @@ fn recent_folders_reject_all_virtual_location_kinds_on_load_and_visit() {
 
 #[test]
 fn recent_folders_merge_across_windows_and_notify_only_on_change() {
-    let store = SettingsStore::new(&Settings::default(), fixture().join("settings.json"));
+    let dir = oriel_core::test_root::TestDir::new("m59a/tests", "recent");
+    let store = SettingsStore::new(&Settings::default(), dir.path().join("settings.json"));
     let changes = store.subscribe_recent_folders();
     for path in [
         r"D:\",
@@ -270,10 +253,11 @@ fn recent_folders_merge_across_windows_and_notify_only_on_change() {
 
 #[test]
 fn named_workspace_store_round_trips_and_preserves_identity_on_overwrite() {
-    let dir = fixture();
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "workspace");
+    let dir = dir_guard.path();
     let legacy = dir.join("workspaces.json");
     fs::write(&legacy, b"legacy fixture").unwrap();
-    let store = NamedWorkspaceStore::new(&dir);
+    let store = NamedWorkspaceStore::new(dir);
     let session = Session {
         tabs: vec![tab(TabKind::Folder, ViewMode::Details, 96)],
         active: 0,
@@ -325,7 +309,7 @@ fn named_workspace_store_round_trips_and_preserves_identity_on_overwrite() {
     assert_eq!(item["tabs"][0]["iconSize"], 96);
     assert!(!dir.join("named-workspaces.json.tmp").exists());
     assert_eq!(
-        NamedWorkspaceStore::new(&dir).find("Gamma").unwrap().id,
+        NamedWorkspaceStore::new(dir).find("Gamma").unwrap().id,
         first.id
     );
     assert_eq!(fs::read(legacy).unwrap(), b"legacy fixture");
@@ -333,8 +317,9 @@ fn named_workspace_store_round_trips_and_preserves_identity_on_overwrite() {
 
 #[test]
 fn workspace_with_no_valid_tabs_does_not_hide_healthy_entries() {
-    let dir = fixture();
-    let store = NamedWorkspaceStore::new(&dir);
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "workspace");
+    let dir = dir_guard.path();
+    let store = NamedWorkspaceStore::new(dir);
     store
         .save(
             "Healthy",
@@ -352,7 +337,7 @@ fn workspace_with_no_valid_tabs_does_not_hide_healthy_entries() {
         "tabs": [{"kind": "folder", "path": ""}]
     }));
     fs::write(&file, serde_json::to_vec(&entries).unwrap()).unwrap();
-    let store = NamedWorkspaceStore::new(&dir);
+    let store = NamedWorkspaceStore::new(dir);
     assert_eq!(store.find("Healthy").unwrap().session.tabs[0].icon_size, 96);
     assert!(store.find("Empty").unwrap().session.tabs.is_empty());
     assert!(file.exists());
@@ -361,8 +346,9 @@ fn workspace_with_no_valid_tabs_does_not_hide_healthy_entries() {
 #[test]
 fn workspace_overwrite_requires_confirmation_for_the_current_identity() {
     use oriel_core::named_workspaces::SaveResult;
-    let dir = fixture();
-    let store = NamedWorkspaceStore::new(&dir);
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "workspace");
+    let dir = dir_guard.path();
+    let store = NamedWorkspaceStore::new(dir);
     let session = Session {
         tabs: vec![tab(TabKind::Home, ViewMode::Home, 48)],
         active: 0,
@@ -409,15 +395,16 @@ fn workspace_overwrite_requires_confirmation_for_the_current_identity() {
 
 #[test]
 fn bad_named_workspace_file_is_preserved_and_saving_recovers() {
-    let dir = fixture();
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "workspace");
+    let dir = dir_guard.path();
     fs::write(dir.join("named-workspaces.json"), b"{broken").unwrap();
-    let store = NamedWorkspaceStore::new(&dir);
+    let store = NamedWorkspaceStore::new(dir);
     assert!(
         dir.join("named-workspaces.json").exists(),
         "construction is lazy"
     );
     assert!(store.list().is_empty());
-    let backup = fs::read_dir(&dir)
+    let backup = fs::read_dir(dir)
         .unwrap()
         .map(|item| item.unwrap().path())
         .find(|path| {
@@ -443,7 +430,8 @@ fn bad_named_workspace_file_is_preserved_and_saving_recovers() {
 #[test]
 fn failed_workspace_quarantine_blocks_later_saves() {
     use std::os::windows::fs::OpenOptionsExt;
-    let dir = fixture();
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "workspace");
+    let dir = dir_guard.path();
     let file = dir.join("named-workspaces.json");
     fs::write(&file, b"{broken").unwrap();
     let lock = fs::OpenOptions::new()
@@ -470,20 +458,21 @@ fn failed_workspace_quarantine_blocks_later_saves() {
 
 #[test]
 fn workspace_save_preserves_unknown_record_and_tab_fields() {
-    let dir = fixture();
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "workspace");
+    let dir = dir_guard.path();
     let file = dir.join("named-workspaces.json");
     let session = Session {
         tabs: vec![tab(TabKind::Home, ViewMode::Home, 48)],
         active: 0,
     };
-    NamedWorkspaceStore::new(&dir)
+    NamedWorkspaceStore::new(dir)
         .save("one", session.clone())
         .unwrap();
     let mut rows: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     rows[0]["future"] = json!({"a":[1,2]});
     rows[0]["tabs"][0]["futureTab"] = json!(42);
     fs::write(&file, rows.to_string()).unwrap();
-    NamedWorkspaceStore::new(&dir).save("one", session).unwrap();
+    NamedWorkspaceStore::new(dir).save("one", session).unwrap();
     let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     assert_eq!(saved[0]["future"], rows[0]["future"]);
     assert_eq!(saved[0]["tabs"][0]["futureTab"], 42);
@@ -491,13 +480,14 @@ fn workspace_save_preserves_unknown_record_and_tab_fields() {
 
 #[test]
 fn newer_settings_preserved_once_across_snapshots_and_pruned() {
-    let dir = fixture();
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "workspace");
+    let dir = dir_guard.path();
     let file = dir.join("settings.json");
     let original = br#"{ "version":2, "future":[42] }"#;
     fs::write(&file, original).unwrap();
     let (mut settings, _) = Settings::load(&file).unwrap();
     let backups = || {
-        fs::read_dir(&dir)
+        fs::read_dir(dir)
             .unwrap()
             .flatten()
             .map(|e| e.path())
@@ -528,7 +518,8 @@ fn newer_settings_preserved_once_across_snapshots_and_pruned() {
 
 #[test]
 fn import_as_first_write_preserves_newer_settings_and_workspace_extensions() {
-    let dir = fixture();
+    let dir_guard = oriel_core::test_root::TestDir::new("m59a/tests", "workspace");
+    let dir = dir_guard.path();
     let path = dir.join("settings.json");
     let original = br#"{ "version":2, "future":true }"#;
     fs::write(&path, original).unwrap();
@@ -545,7 +536,7 @@ fn import_as_first_write_preserves_newer_settings_and_workspace_extensions() {
     assert_eq!(saved["version"], 2);
     assert_eq!(saved["future"], true);
     assert_eq!(saved["Theme"], "dark");
-    let backups: Vec<_> = fs::read_dir(&dir)
+    let backups: Vec<_> = fs::read_dir(dir)
         .unwrap()
         .flatten()
         .filter(|e| {

@@ -829,22 +829,8 @@ pub(super) fn test_hook(a: &mut App, step: &str) -> bool {
         a.with_pane(|p, ctx| p.copy_path_command(ctx, true));
     } else if let Some(path) = step.strip_prefix("go:") {
         let path = std::path::PathBuf::from(path);
-        let build = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .map(|p| p.join("build"));
-        // Lexical guard only; hooks never gain write access or probe a path on UI.
-        let key = crate::pane::navigation::key(&path);
-        let root = build
-            .as_deref()
-            .map(crate::pane::navigation::key)
-            .unwrap_or_default();
-        let root = String::from_utf16_lossy(&root);
-        if String::from_utf16_lossy(&key).starts_with(&(root + "\\"))
-            && !path
-                .components()
-                .any(|c| c == std::path::Component::ParentDir)
-        {
+        // Lexical guard only: no filesystem probes on the UI thread.
+        if oriel_core::test_root::is_run_path(&path) {
             a.with_pane(|p, ctx| p.request_folder(ctx, path, None));
         }
     }

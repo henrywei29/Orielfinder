@@ -15,7 +15,7 @@
 
 - 只写这一轮的目标、相关路径、约束、验收标准和还没解决的问题；不重发历史、完整 diff 或已经成功的日志。
 - 必须带上的约束：工具优先级（PowerShell / CLI → agent-desktop → 截图坐标）；只在 Dev；不 `git add` / commit /
-  stash / reset；测试里不弹真实系统对话框；测试文件放 `D:\codex\oriel-tests\`（或已有的写死目录），
+  stash / reset；测试里不弹真实系统对话框；测试文件放 `D:\project\Orielfolder\oriel-tests\`（或已有的写死目录），
   进程设 `ORIEL_INDEX_ROOTS`；只跑相关测试（见 [测试规则](./testing-rules.md)）；动到基础架构之前先停下来报告。
 - 修 bug：先复现，再修，再跑相关测试。
 - 代理的报告要有：改了哪些文件、跑了哪些命令、结果、没验证的项；失败附直接相关的日志行。

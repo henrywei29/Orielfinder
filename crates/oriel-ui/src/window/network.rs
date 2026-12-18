@@ -664,21 +664,7 @@ pub(super) fn sync() {
 
 #[cfg(any(test, not(feature = "release")))]
 fn fixture_path_allowed(path: &Path) -> bool {
-    let task_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build");
-    // Lexical checks only; disconnect independently refuses reparse traversal.
-    let task_root = task_root.components().fold(PathBuf::new(), |mut p, c| {
-        if c == std::path::Component::ParentDir {
-            p.pop();
-        } else {
-            p.push(c.as_os_str());
-        }
-        p
-    });
-    path.is_absolute()
-        && path.starts_with(task_root)
-        && !path
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
+    oriel_core::test_root::is_run_path(path)
 }
 
 #[cfg(test)]
@@ -686,21 +672,19 @@ mod tests {
     use super::*;
     #[test]
     fn fixture_root_survives_the_m87_temporary_directory() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .unwrap();
+        let repo = Path::new(oriel_core::test_root::ROOT);
         assert!(fixture_path_allowed(
-            &repo.join("build/m87-tmp/net/fixture")
+            &repo.join("runs/cargo/m87-tmp/net/fixture")
         ));
         assert!(fixture_path_allowed(
-            &repo.join("build/m88-smoke/net/fixture")
+            &repo.join("runs/cargo/m88-smoke/net/fixture")
         ));
+        assert!(!fixture_path_allowed(&repo.join("runs-other/net/fixture")));
         assert!(!fixture_path_allowed(&repo.join("outside/fixture")));
         assert!(!fixture_path_allowed(&repo.join("build-sibling/fixture")));
         assert!(!fixture_path_allowed(Path::new(r"build\fixture")));
         assert!(!fixture_path_allowed(
-            &repo.join(r"build\m87-tmp\..\fixture")
+            &repo.join(r"runs\cargo\m87-tmp\..\fixture")
         ));
     }
 }

@@ -166,7 +166,7 @@ Aero snap, and the Win11 Snap Layouts flyout when hovering the maximize button. 
 - Regression ladder: prototype `src/bin/snaptest.rs` + `snap-tools\run-variants.ps1 [-IncludeExtraRungs]
   [-Variants …]` / `close-variants.ps1` (one process per variant, each adds one feature). A variant only counts if its
   close button does NOT turn red on hover (red = native caption still active).
-- Drag rate (measured 2026-11-11 with `D:\codex\oriel-tests\tools\drag-sampler\drag-sampler.ps1` +
+- Drag rate (measured 2026-11-11 with `D:\project\Orielfolder\oriel-tests\tools\drag-sampler\drag-sampler.ps1` +
   `rate.py`): prototype 417 moves/s, interval p50 2.1 / p99 5.6 ms, 0 freezes, lag p50 1 px; Explorer 244 moves/s in
   the same session. The app must do no work per move (`WM_WINDOWPOSCHANGED` only checks for a monitor change).
 
@@ -342,9 +342,9 @@ Folder content cache, file-system watcher, cloud/Git badges, cancellation semant
 - Bad: WIC only on large photos already in the Windows cache: 137–144 ms (decodes every time).
 
 ### 6. Tests Required
-- Orientation: 8 JPEGs with EXIF orientation 1..8 (`D:\codex\oriel-tests\tools\photos\make-orient.ps1`); WIC grid
+- Orientation: 8 JPEGs with EXIF orientation 1..8 (`D:\project\Orielfolder\oriel-tests\tools\photos\make-orient.ps1`); WIC grid
   screenshot must match the shell-mode screenshot for all eight.
-- Cold/warm: fresh photo sets from `D:\codex\oriel-tests\tools\photos\make-photos.ps1` (a set is only "cold" for the shell
+- Cold/warm: fresh photo sets from `D:\project\Orielfolder\oriel-tests\tools\photos\make-photos.ps1` (a set is only "cold" for the shell
   cache once); `--view grid --wait-media --nav <set>` → `visuals_ms`; `--bench-scroll 8 --speed 6000` →
   `placeholder_pct` must be 0 for hybrid on 1080p.
 
@@ -373,7 +373,7 @@ are in [standards/testing-rules.md](./standards/testing-rules.md). Milestone ord
 ### Common Mistake: Screenshotting the prototype with `CopyFromScreen`
 **Symptom**: the capture contained another (private) application window, because the prototype window was
 not in front. **Fix / Prevention**: capture only the target window with
-`PrintWindow(hwnd, hdc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)` — `D:\codex\oriel-tests\tools\capture\capture.ps1`.
+`PrintWindow(hwnd, hdc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)` — `D:\project\Orielfolder\oriel-tests\tools\capture\capture.ps1`.
 Never capture screen regions.
 
 ### Common Mistake: Benchmarking the user's installed WinUI app

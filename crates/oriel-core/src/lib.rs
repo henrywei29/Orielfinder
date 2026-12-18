@@ -27,6 +27,8 @@ pub mod settings;
 pub mod shelf;
 pub mod stall_watch;
 pub mod tags;
+#[cfg(any(test, not(feature = "release")))]
+pub mod test_root;
 pub mod third_party;
 pub mod view_mode;
 

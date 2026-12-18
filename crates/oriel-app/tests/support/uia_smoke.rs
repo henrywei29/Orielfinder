@@ -23,8 +23,7 @@ use std::{
 use windows::Win32::UI::Accessibility::*;
 
 pub fn profile_root(fixture: &Fixture) -> std::path::PathBuf {
-    // m99 keeps ../../ in its absolute fixture path. PDF snapshot directories
-    // deliberately reject ParentDir, so pass the actual directory to the app.
+    // PDF snapshots require a canonical profile without parent components.
     fixture.root.canonicalize().unwrap()
 }
 

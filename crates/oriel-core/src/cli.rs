@@ -27,7 +27,7 @@ pub struct TestHook {
     pub bin_fake: Option<usize>,
     /// `bin_act=<token>:<select|restore|delete>`: enters the (real) Recycle Bin and,
     /// once listed, selects ONLY items whose name contains `<token>` (≥ 8 chars) and
-    /// whose original folder is under `D:\codex\m37-ui-smoke\`, then runs the UI
+    /// whose original folder is under `D:\project\Orielfolder\oriel-tests\runs\cargo\m37-ui-smoke\`, then runs the UI
     /// action (delete shows the confirmation). Dev smoke of the real bin with the
     /// session's own test files; never touches any other item.
     pub bin_act: Option<String>,

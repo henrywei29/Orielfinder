@@ -1,17 +1,4 @@
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
-fn fixture() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/m87-tmp/net")
-        .join(format!(
-            "shortcuts-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-    fs::create_dir_all(&path).unwrap();
-    path.canonicalize().unwrap()
-}
 fn url_link(url: &str) -> Vec<u8> {
     let mut data = vec![0u8; 77];
     data[..4].copy_from_slice(&76u32.to_le_bytes());
@@ -21,7 +8,8 @@ fn url_link(url: &str) -> Vec<u8> {
 }
 #[test]
 fn fixture_links_ini_labels_and_disconnect_only_our_shortcuts() {
-    let root = fixture();
+    let root_guard = oriel_core::test_root::TestDir::new("m87-tmp", "shortcuts");
+    let root = root_guard.path().canonicalize().unwrap();
     let link = root.join("链接");
     let ini = root.join("共享");
     fs::create_dir(&link).unwrap();
@@ -66,9 +54,10 @@ fn fixture_links_ini_labels_and_disconnect_only_our_shortcuts() {
 }
 #[test]
 fn disconnect_refuses_outside_root_parent_traversal_and_root_itself() {
-    let root = fixture();
-    let outside = root.with_extension("outside");
-    fs::create_dir(&outside).unwrap();
+    let root_guard = oriel_core::test_root::TestDir::new("m87-tmp", "shortcuts");
+    let root = root_guard.path().canonicalize().unwrap();
+    let outside_guard = oriel_core::test_root::TestDir::new("m87-tmp", "outside");
+    let outside = outside_guard.path().canonicalize().unwrap();
     fs::write(outside.join("keep.txt"), "keep").unwrap();
     for folder in [&outside, &root, &root.join("..\\escape")] {
         assert_eq!(
@@ -82,8 +71,6 @@ fn disconnect_refuses_outside_root_parent_traversal_and_root_itself() {
         fs::read_to_string(outside.join("keep.txt")).unwrap(),
         "keep"
     );
-    fs::remove_file(outside.join("keep.txt")).unwrap();
-    fs::remove_dir(outside).unwrap();
     fs::remove_dir(root).unwrap();
 }
 #[test]

@@ -6,29 +6,7 @@ use oriel_core::{
     view_mode::ViewMode,
 };
 use serde_json::{json, Value};
-use std::{
-    fs,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
-
-fn root() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build")
-        .join(format!(
-            "m910-{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-    fs::create_dir(&path).unwrap();
-    path
-}
+use std::fs;
 
 fn document() -> Value {
     json!({"format":"OrielFolder Configuration", "version":1,
@@ -415,7 +393,8 @@ fn own_export_reimport_reports_no_adjustment_for_legacy_typed_equal_values() {
 
 #[test]
 fn v2_roundtrip_preserves_preferences_workspaces_home_tabs_and_pixel_sizes() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let mut settings = Settings::default();
     settings.set_string("Language", "zh-Hans");
     settings.set_number("iconFontScale", 3.25);
@@ -458,7 +437,8 @@ fn v2_roundtrip_preserves_preferences_workspaces_home_tabs_and_pixel_sizes() {
 
 #[test]
 fn merge_replaces_by_id_appends_suffixes_names_and_preserves_autosave_and_unrelated_data() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let mut initial = Settings::default();
     initial.set_string("TabsJson", "_autosave session sentinel");
     initial.set_string("unrelated", "keep");
@@ -499,7 +479,8 @@ fn merge_replaces_by_id_appends_suffixes_names_and_preserves_autosave_and_unrela
 
 #[test]
 fn successful_batch_publishes_one_record_after_both_files_are_committed() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
     let named = store.named_workspaces();
     let check_store = store.clone();
@@ -535,7 +516,8 @@ fn successful_batch_publishes_one_record_after_both_files_are_committed() {
 
 #[test]
 fn write_document_validates_before_replacing_and_cleans_failed_temporary_files() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let path = root.join("backup.json");
     let doc = backup::export_document(&Settings::default(), &[]);
     let count = backup::write_document(&path, &doc).unwrap();
@@ -563,7 +545,8 @@ fn write_document_validates_before_replacing_and_cleans_failed_temporary_files()
 
 #[test]
 fn corrupt_workspace_store_is_not_recovered_or_overwritten_by_import() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let path = root.join("named-workspaces.json");
     fs::write(&path, b"corrupt existing workspace").unwrap();
     let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
@@ -602,7 +585,8 @@ fn rollback_failure_child() {
     let Ok(existing) = std::env::var("ORIEL_CONFIG_BACKUP_TEST_FILES") else {
         return;
     };
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let settings_path = root.join("settings.json");
     let named_path = root.join("named-workspaces.json");
     let store = SettingsStore::new(&Settings::default(), settings_path.clone());
@@ -673,7 +657,8 @@ fn prepared_export_owns_normalized_defaults_and_is_independent_of_later_edits() 
 
 #[test]
 fn named_store_preserves_older_minimal_home_records() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     fs::write(
         root.join("named-workspaces.json"),
         json!([{
@@ -695,8 +680,10 @@ fn named_store_preserves_older_minimal_home_records() {
 
 #[test]
 fn batch_and_set_publish_equivalent_snapshots_and_normalized_keys() {
-    let first = root();
-    let second = root();
+    let first_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let first = first_guard.path().to_owned();
+    let second_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let second = second_guard.path().to_owned();
     let ordinary = SettingsStore::new(&Settings::default(), first.join("settings.json"));
     let imported = SettingsStore::new(&Settings::default(), second.join("settings.json"));
     let mut window = ordinary.snapshot();
@@ -741,7 +728,8 @@ fn batch_and_set_publish_equivalent_snapshots_and_normalized_keys() {
 
 #[test]
 fn invalid_batch_cannot_publish_or_persist_a_partial_change() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
     let (tx, rx) = std::sync::mpsc::channel();
     store.on_change(move |record| {
@@ -768,7 +756,8 @@ fn invalid_batch_cannot_publish_or_persist_a_partial_change() {
 
 #[test]
 fn every_defined_tab_enum_survives_named_store_reload() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
     let mut w = workspace("all", "All modes");
     w.session.tabs = ViewMode::ALL
@@ -790,7 +779,8 @@ fn every_defined_tab_enum_survives_named_store_reload() {
 
 #[test]
 fn merge_preserves_stored_autosave_and_never_exports_it() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let mut doc = backup::export_document(&Settings::default(), &[workspace("saved", "Saved")]);
     // Convert the portable tab back to the existing store's pixel representation.
     doc["workspaces"][0]["id"] = json!("_autosave");
@@ -817,7 +807,8 @@ fn merge_preserves_stored_autosave_and_never_exports_it() {
 
 #[test]
 fn legacy_empty_path_and_header_survive_import_and_reload() {
-    let root = root();
+    let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+    let root = root_guard.path().to_owned();
     let mut doc =
         backup::export_document(&Settings::default(), &[workspace("empty", "Empty strings")]);
     doc["workspaces"][0]["tabs"][0]["path"] = json!("");
@@ -833,7 +824,8 @@ fn legacy_empty_path_and_header_survive_import_and_reload() {
 #[test]
 fn actual_readonly_write_failures_preserve_both_files_memory_and_listener_silence() {
     for filename in ["settings.json", "named-workspaces.json"] {
-        let root = root();
+        let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+        let root = root_guard.path().to_owned();
         let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
         store
             .import_batch(
@@ -877,7 +869,8 @@ fn actual_readonly_write_failures_preserve_both_files_memory_and_listener_silenc
 #[test]
 fn release_import_ignores_dev_failure_environment() {
     if std::env::var("ORIEL_CONFIG_BACKUP_TEST_RELEASE").is_ok() {
-        let root = root();
+        let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
+        let root = root_guard.path().to_owned();
         let store = SettingsStore::new(&Settings::default(), root.join("settings.json"));
         store
             .import_batch(

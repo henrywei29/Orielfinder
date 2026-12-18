@@ -157,13 +157,8 @@ pub fn decode_search_picks(json: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 #[test]
 fn zip_code_page_store_round_trip() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build")
-        .join(format!(
-            "m82-settings-{}-{}.json",
-            std::process::id(),
-            next_fixture_id()
-        ));
+    let dir = crate::test_root::TestDir::new("m82-settings", "zip");
+    let path = dir.path().join("settings.json");
     let mut settings = Settings::default();
     for cp in [0, 949, 936, 950, 932, 1252, -1, 437, 65001] {
         settings.set_json(KEY_ZIP_LEGACY_CODE_PAGE, cp.into());
@@ -189,34 +184,13 @@ fn zip_code_page_store_round_trip() {
 }
 
 #[cfg(test)]
-fn next_fixture_id() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
-#[cfg(test)]
 mod favorites_order_tests {
     use super::*;
 
-    fn path() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m75-tmp")
-            .join(format!(
-                "favorites-{}-{}-{}.json",
-                std::process::id(),
-                next_fixture_id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ))
-    }
-
     #[test]
     fn order_round_trips_without_losing_unrelated_keys() {
-        let file = path();
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let dir = crate::test_root::TestDir::new("m75-tmp", "favorites");
+        let file = dir.path().join("favorites.json");
         let mut settings = Settings::default();
         settings.set_json("unrelated", serde_json::json!({"nested": [1, 2]}));
         let store = SettingsStore::new(&settings, file.clone());
@@ -238,8 +212,8 @@ mod favorites_order_tests {
 
     #[test]
     fn failed_load_denies_order_save_and_preserves_file() {
-        let file = path();
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let dir = crate::test_root::TestDir::new("m75-tmp", "favorites");
+        let file = dir.path().join("favorites.json");
         fs::write(&file, b"unread settings").unwrap();
         let (settings, _) = Settings::from_load_result(Err(io::ErrorKind::PermissionDenied.into()));
         let store = SettingsStore::new(&settings, file.clone());
@@ -261,19 +235,8 @@ mod search_picks_tests {
     use super::*;
     #[test]
     fn bounded_pick_save_merges_windows_and_preserves_other_settings() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m74/picks-tests")
-            .join(format!(
-                "{}-{}-{}",
-                std::process::id(),
-                next_fixture_id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-        fs::create_dir_all(root.parent().unwrap()).unwrap();
-        fs::create_dir(&root).unwrap();
+        let root_guard = oriel_core::test_root::TestDir::new("m74/picks-tests", "picks");
+        let root = root_guard.path().to_owned();
         let mut settings = Settings::default();
         settings.set_string("unrelated", "preserve");
         let records: Vec<_> = (0..256)
@@ -1268,29 +1231,13 @@ fn publish_file(
 }
 
 #[cfg(test)]
-fn replacement_test_path() -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/tmp")
-        .join(format!(
-            "settings-{}-{}-{}.json",
-            std::process::id(),
-            next_fixture_id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    path
-}
-
-#[cfg(test)]
 mod settings_save_tests {
     use super::*;
     use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
 
-    fn blocked_target() -> (PathBuf, fs::File, Settings) {
-        let path = replacement_test_path();
+    fn blocked_target() -> (crate::test_root::TestDir, PathBuf, fs::File, Settings) {
+        let dir = crate::test_root::TestDir::new("tmp", "settings");
+        let path = dir.path().join("settings.json");
         fs::write(&path, r#"{"showHiddenFiles":false}"#).unwrap();
         let reader = OpenOptions::new()
             .read(true)
@@ -1299,12 +1246,12 @@ mod settings_save_tests {
             .unwrap();
         let mut settings = Settings::default();
         settings.set_bool("showHiddenFiles", true);
-        (path, reader, settings)
+        (dir, path, reader, settings)
     }
 
     #[test]
     fn publishes_new_value_after_reader_releases_target() {
-        let (path, reader, mut settings) = blocked_target();
+        let (_dir, path, reader, mut settings) = blocked_target();
         let mut reader = Some(reader);
         let result = settings.save_with_wait(&path, |_| drop(reader.take().unwrap()));
         assert!(result.is_ok(), "transient conflict: {result:?}");
@@ -1317,7 +1264,7 @@ mod settings_save_tests {
 
     #[test]
     fn persistent_conflict_returns_error_and_preserves_target() {
-        let (path, reader, mut settings) = blocked_target();
+        let (_dir, path, reader, mut settings) = blocked_target();
         let mut waits = Vec::new();
         let result = settings.save_with_wait(&path, |delay| waits.push(delay.as_millis()));
         assert!(result.is_err());
@@ -1332,7 +1279,7 @@ mod settings_save_tests {
 
     #[test]
     fn competing_save_cannot_take_over_temp_during_retry() {
-        let (path, reader, mut settings) = blocked_target();
+        let (_dir, path, reader, mut settings) = blocked_target();
         let mut reader = Some(reader);
         let mut other = Settings::default();
         other.set_bool("showHiddenFiles", false);
@@ -1382,7 +1329,8 @@ mod settings_save_tests {
 #[cfg(test)]
 #[test]
 fn settings_replacement_no_writer_keeps_first_run_short() {
-    let path = replacement_test_path();
+    let dir = crate::test_root::TestDir::new("tmp", "settings");
+    let path = dir.path().join("settings.json");
     let mut waits = Vec::new();
     let (settings, warning) =
         Settings::load_with_wait(&path, |delay| waits.push(delay.as_millis())).unwrap();
@@ -1393,7 +1341,8 @@ fn settings_replacement_no_writer_keeps_first_run_short() {
 #[cfg(test)]
 #[test]
 fn settings_replacement_reads_after_slow_release() {
-    let path = replacement_test_path();
+    let dir = crate::test_root::TestDir::new("tmp", "settings");
+    let path = dir.path().join("settings.json");
     fs::write(&path, r#"{"showHiddenFiles":true}"#).unwrap();
     let mut holder = Some(
         OpenOptions::new()
@@ -1417,7 +1366,8 @@ fn settings_replacement_reads_after_slow_release() {
 #[cfg(test)]
 #[test]
 fn settings_replacement_persistent_sharing_conflict_preserves_data() {
-    let path = replacement_test_path();
+    let dir = crate::test_root::TestDir::new("tmp", "settings");
+    let path = dir.path().join("settings.json");
     let original = r#"{"showHiddenFiles":true}"#;
     fs::write(&path, original).unwrap();
     let holder = OpenOptions::new()
@@ -1436,7 +1386,8 @@ fn settings_replacement_persistent_sharing_conflict_preserves_data() {
 #[cfg(test)]
 #[test]
 fn settings_replacement_lock_alone_prevents_writable_defaults() {
-    let path = replacement_test_path();
+    let dir = crate::test_root::TestDir::new("tmp", "settings");
+    let path = dir.path().join("settings.json");
     let _writer = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -1454,7 +1405,8 @@ fn settings_replacement_lock_alone_prevents_writable_defaults() {
 #[cfg(test)]
 #[test]
 fn settings_replacement_published_during_retry() {
-    let path = replacement_test_path();
+    let dir = crate::test_root::TestDir::new("tmp", "settings");
+    let path = dir.path().join("settings.json");
     let pending = temp_path(&path);
     fs::write(&pending, r#"{"showHiddenFiles":false}"#).unwrap();
     let (settings, warning) = Settings::load_with_wait(&path, |_| {
@@ -1469,7 +1421,8 @@ fn settings_replacement_published_during_retry() {
 #[cfg(test)]
 #[test]
 fn settings_replacement_remembers_a_sharing_violation_after_the_target_disappears() {
-    let path = replacement_test_path();
+    let dir = crate::test_root::TestDir::new("tmp", "settings");
+    let path = dir.path().join("settings.json");
     let mut writer = Some(
         OpenOptions::new()
             .write(true)
@@ -1573,19 +1526,8 @@ mod recent_command_ids_tests {
 
     #[test]
     fn recent_command_store_saves_without_losing_unrelated_keys() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m78/recent-tests")
-            .join(format!(
-                "{}-{}-{}",
-                std::process::id(),
-                next_fixture_id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-        fs::create_dir_all(root.parent().unwrap()).unwrap();
-        fs::create_dir(&root).unwrap();
+        let root_guard = oriel_core::test_root::TestDir::new("m78/recent-tests", "recent");
+        let root = root_guard.path().to_owned();
         let file = root.join("settings.json");
         let mut settings = Settings::default();
         settings.set_string("unrelated", "keep");
@@ -1603,6 +1545,5 @@ mod recent_command_ids_tests {
             decode_recent_command_ids(loaded.string_value(KEY_RECENT_COMMAND_IDS).unwrap()),
             vec!["span.view.details", "span.edit.copy"]
         );
-        let _ = fs::remove_dir_all(&root);
     }
 }

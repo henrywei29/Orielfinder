@@ -648,7 +648,9 @@ mod tests {
                 to_version: "2.0.1".into(),
                 size: 10,
                 sha256: "0".repeat(64),
-                path: std::path::PathBuf::from(r"D:\codex\m10-4\setup.exe"),
+                path: std::path::PathBuf::from(
+                    r"D:\project\Orielfolder\oriel-tests\runs\cargo\m10-4\setup.exe",
+                ),
                 manifest: None,
             },
             ..Default::default()

@@ -731,7 +731,8 @@ fn loopback_download_publishes_only_complete_files() {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let root = std::env::temp_dir().join(format!("m86-{:?}", windows::core::GUID::new().unwrap()));
+    let root_guard = oriel_core::test_root::TestDir::new("tmp", "m86");
+    let root = root_guard.path().to_owned();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let info = ConnectionInfo {
         host: "127.0.0.1".into(),

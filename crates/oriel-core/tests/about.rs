@@ -4,11 +4,7 @@ use oriel_core::{
     paths::AppPaths,
     settings::{Settings, SettingsStore},
 };
-use std::{
-    fs,
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fs;
 
 #[test]
 fn version_stamp_formats_hash_unknown_dirty_and_identity_marker() {
@@ -32,19 +28,8 @@ fn version_stamp_formats_hash_unknown_dirty_and_identity_marker() {
 
 #[test]
 fn disabling_onboarding_publishes_both_keys_once_and_reenabling_preserves_completion() {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/m99-about-tests");
-    fs::create_dir_all(&root).unwrap();
-    let root = root.join(format!(
-        "{}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    fs::create_dir(&root).unwrap();
+    let root_guard = oriel_core::test_root::TestDir::new("m99-about-tests", "onboarding");
+    let root = root_guard.path();
     let path = AppPaths::from_local_app_data(root).settings();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let store = SettingsStore::new(&Settings::default(), path.clone());

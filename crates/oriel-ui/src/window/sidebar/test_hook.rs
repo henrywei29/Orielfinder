@@ -49,7 +49,7 @@ impl App {
     }
     pub(in crate::window) fn test_tag_step(&mut self, step: &str) {
         use crate::views::details::columns::Column;
-        use oriel_core::tags::{normalize_path, parse_color, path_key};
+        use oriel_core::tags::{normalize_path, parse_color};
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
         match verb {
             "state" => {
@@ -119,8 +119,8 @@ impl App {
                 {
                     if verb == "name" {
                         tags::set_name(self.hwnd, c, value.into());
-                    } else if let Some(path) = normalize_path(value)
-                        .filter(|p| path_key(p).is_some_and(|k| k.starts_with(r"d:\codex\")))
+                    } else if let Some(path) =
+                        normalize_path(value).filter(|p| oriel_core::test_root::is_test_path(p))
                     {
                         tags::set_tags(self.hwnd, vec![path], c);
                     }
@@ -444,7 +444,7 @@ impl App {
             record(
                 &self.diag,
                 "sidebar_test",
-                &[("drop", "paths must be under D:\\codex")],
+                &[("drop", "paths must be under a test root")],
             );
             return;
         };
@@ -460,24 +460,24 @@ impl App {
 }
 
 fn test_drop_paths(arg: &str) -> Option<Vec<PathBuf>> {
-    let root = Path::new(r"D:\codex");
-    let resolved_root = root.canonicalize().ok()?;
     arg.split(',')
         .map(|path| {
             let path = path.trim();
-            let rest = path.get(9..)?;
-            if !path.get(..9)?.eq_ignore_ascii_case(r"D:\codex\")
-                || rest.is_empty()
-                || rest.contains([':', '/'])
-                || rest
-                    .split('\\')
-                    .any(|part| part.trim_end_matches(['.', ' ']).is_empty())
-            {
+            if path.contains('/') || !oriel_core::test_root::is_test_path(Path::new(path)) {
                 return None;
             }
             let path = PathBuf::from(path);
             let resolved = path.canonicalize().ok()?;
-            (resolved != resolved_root && resolved.starts_with(&resolved_root)).then_some(path)
+            oriel_core::test_root::is_test_path(&resolved).then_some(path)
         })
         .collect()
+}
+
+#[test]
+fn drop_hook_requires_existing_children_of_test_roots() {
+    let dir = oriel_core::test_root::TestDir::new("tmp", "drop-hook");
+    let path = dir.path().to_str().unwrap();
+    assert_eq!(test_drop_paths(path), Some(vec![dir.path().to_owned()]));
+    assert!(test_drop_paths(&format!(r"{path}\..")).is_none());
+    assert!(test_drop_paths(env!("CARGO_MANIFEST_DIR")).is_none());
 }

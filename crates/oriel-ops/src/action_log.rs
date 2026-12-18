@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn change_hook_observes_published_append_and_clear() {
-        // Test files stay under D:\codex\m4-tests like every other fixture here.
+        // Use the same isolated m4-tests fixture as the other operation tests.
         let temp = Temp::new();
         let path = temp.0.join("action_log.json");
         let observed_path = path.clone();

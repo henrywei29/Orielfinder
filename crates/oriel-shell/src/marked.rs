@@ -268,13 +268,8 @@ mod tests {
 
     #[test]
     fn export_names_never_overwrite() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .unwrap()
-            .join("build/m68-tests")
-            .join(format!("marked-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base_guard = oriel_core::test_root::TestDir::new("m68-tests", "marked");
+        let base = base_guard.path().to_owned();
         let first = write_export(&base, "报告", b"%PDF-1").unwrap();
         let second = write_export(&base, "报告", b"%PDF-2").unwrap();
         assert_eq!(first.file_name().unwrap(), "报告_标记.pdf");
@@ -287,7 +282,6 @@ mod tests {
             fs::read(base.join("报告_标记 (3).pdf")).unwrap(),
             b"user file"
         );
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

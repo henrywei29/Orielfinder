@@ -155,19 +155,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|c| c.service.table.get(&l.identity()).is_some());
             }
-            if p.components()
-                .any(|c| matches!(c, std::path::Component::ParentDir))
-            {
-                return false;
-            }
-            let key = p.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
-            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .and_then(Path::parent)
-                .unwrap()
-                .join("build");
-            key.starts_with(&(root.to_string_lossy().to_ascii_lowercase() + "\\"))
-                || key.starts_with(r"d:\codex\m8-")
+            oriel_core::test_root::is_test_path(p)
         };
         let path = |key: &str| value[key].as_str().map(PathBuf::from).filter(|p| safe(p));
         let paths = || {

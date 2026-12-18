@@ -542,20 +542,8 @@ mod tests {
     }
     #[test]
     fn utf8_boundaries_binary_file_limit_and_cancellation() {
-        static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m79-it")
-            .join(format!(
-                "content-{}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::create_dir(&p).unwrap();
+        let p_guard = oriel_core::test_root::TestDir::new("m79-it", "content");
+        let p = p_guard.path().to_owned();
         let mut b = vec![b'x'; 16383];
         b.extend("预算 Report".as_bytes());
         fs::write(p.join("text.txt"), b).unwrap();

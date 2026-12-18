@@ -3,28 +3,10 @@ use crate::CancellationToken;
 use std::{
     fs,
     sync::{mpsc, Arc},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
-pub(super) fn fixture() -> PathBuf {
-    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../build/m79-it")
-        .join(format!(
-            "{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-    fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::create_dir(&p).unwrap();
-    p.canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .into()
+pub(super) fn fixture() -> oriel_core::test_root::TestDir {
+    oriel_core::test_root::TestDir::new("m79-it", "index")
 }
 fn sample(base: &Path) -> IndexSnapshot {
     let mut s = IndexSnapshot::default();
@@ -64,7 +46,8 @@ fn lazy_tombstone_dedup_and_compaction() {
 }
 #[test]
 fn save_load_and_corruption() {
-    let p = fixture();
+    let p_guard = fixture();
+    let p = p_guard.path().to_owned();
     let path = p.join("index.bin");
     let s = sample(&p);
     let stop = CancellationToken::default();
@@ -92,7 +75,8 @@ fn save_load_and_corruption() {
 }
 #[test]
 fn streamed_orix_save_matches_decode_and_checksum() {
-    let p = fixture();
+    let p_guard = fixture();
+    let p = p_guard.path().to_owned();
     let file = p.join("index.bin");
     let mut s = sample(&p);
     s.excluded.push(p.join("skip"));
@@ -135,7 +119,8 @@ fn streamed_orix_save_matches_decode_and_checksum() {
 
 #[test]
 fn legacy_orix_v1_file_peeks_and_decodes_cleanly() {
-    let p = fixture();
+    let p_guard = fixture();
+    let p = p_guard.path().to_owned();
     let file = p.join("legacy-v1.bin");
     let s = sample(&p);
     let written = disk::save_v1_for_test(&file, &s).unwrap();
@@ -156,7 +141,8 @@ fn legacy_orix_v1_file_peeks_and_decodes_cleanly() {
 #[test]
 fn unchanged_startup_does_not_rewrite_index() {
     // No volumes means a deterministic empty catch-up even without USN access.
-    let file = fixture().join("index.bin");
+    let dir = fixture();
+    let file = dir.path().join("index.bin");
     disk::save(
         &file,
         &IndexSnapshot::default(),
@@ -232,7 +218,8 @@ fn ready(s: &IndexService) {
 }
 #[test]
 fn recursive_watch_publishes_nested_updates_and_stops_promptly() {
-    let p = fixture();
+    let p_guard = fixture();
+    let p = p_guard.path().to_owned();
     let root = p.join("tree");
     let nested = root.join("nested");
     fs::create_dir_all(&nested).unwrap();
@@ -272,7 +259,8 @@ fn recursive_watch_publishes_nested_updates_and_stops_promptly() {
 #[test]
 #[ignore = "requires unprivileged access to the NTFS change journal on the fixture volume"]
 fn real_ntfs_offline_catchup() {
-    let p = fixture();
+    let p_guard = fixture();
+    let p = p_guard.path().to_owned();
     let root = p.join("tree");
     let file = p.join("name-index.bin");
     fs::create_dir_all(root.join("old")).unwrap();

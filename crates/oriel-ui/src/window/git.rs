@@ -1235,17 +1235,8 @@ mod tests {
     fn r2_dev_events_record_shown_toggle_toasts_and_applied_badge_fields() {
         use crate::pane::toast::{Toast, ToastKind};
         let _reset = Reset;
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../build/m89-tmp")
-            .join(format!(
-                "r2-dev-events-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-        std::fs::create_dir_all(&root).unwrap();
+        let root_guard = oriel_core::test_root::TestDir::new("m89-tmp", "r2-dev-events");
+        let root = root_guard.path().to_owned();
         let paths = AppPaths::from_local_app_data(&root);
         let clock = ProcessClock::new().unwrap();
         let events_path = root.join("events.jsonl");
