@@ -51,6 +51,7 @@ file manager. `Span` is a **legacy name**, never the current application name.
 ## Pre-Development Checklist (every agent, every session)
 
 - [ ] Read `AGENTS.md` (via `CLAUDE.md` for Claude Code) and this index.
+- [ ] Read the [shared bug register](../../bugs.md) change log and summary. After each fix, record its cause, solution, verification and GitHub Release draft in the same entry.
 - [ ] Follow [Multi-Agent Handoff → Start](./multi-agent-handoff.md#start-of-session-protocol):
       read the active task's `handoff.md`, the latest journal session, and Git state.
 - [ ] Confirm the previous writer has stopped (single-writer rule).
