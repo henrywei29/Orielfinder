@@ -178,7 +178,7 @@ pub(super) fn delta(
         }
         count += records(&b[8..], |file, parent| {
             for value in [parent, file] {
-                if let Some(&entry) = s.ids.get(&FileId {
+                if let Some(entry) = s.get_id(&FileId {
                     volume: root.serial,
                     id: value,
                 }) {

@@ -11,7 +11,6 @@ pub use service::{IndexConfig, IndexEvent, IndexService, IndexState};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 use windows::Win32::Foundation::FILETIME;
 
@@ -22,13 +21,171 @@ const DEAD: u8 = 4;
 const REPARSE: u8 = 8;
 const ARCHIVE: u8 = 16;
 const UNREADABLE: u8 = 32;
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 struct FileId {
     volume: u64,
     id: [u8; 16],
 }
+
 #[derive(Clone, Copy)]
 struct NameId(u32);
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+struct StringPool {
+    data: String,
+    // offsets.len() == count + 1 when non-empty, with offsets[0] == 0.
+    offsets: Vec<u32>,
+}
+
+impl StringPool {
+    fn with_capacity(strings: usize, bytes: usize) -> Self {
+        let mut offsets = Vec::with_capacity(if strings == 0 { 0 } else { strings + 1 });
+        if strings > 0 {
+            offsets.push(0);
+        }
+        Self {
+            data: String::with_capacity(bytes),
+            offsets,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    fn get(&self, id: u32) -> &str {
+        let i = id as usize;
+        let start = self.offsets[i] as usize;
+        let end = self.offsets[i + 1] as usize;
+        &self.data[start..end]
+    }
+
+    fn try_push(&mut self, text: &str) -> Option<u32> {
+        let end = u32::try_from(self.data.len().checked_add(text.len())?).ok()?;
+        if self.offsets.is_empty() {
+            self.offsets.push(0);
+        }
+        let id = u32::try_from(self.offsets.len() - 1).ok()?;
+        self.data.push_str(text);
+        self.offsets.push(end);
+        Some(id)
+    }
+
+    fn push(&mut self, text: &str) -> u32 {
+        self.try_push(text).expect("index string pool overflow")
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &str> {
+        let count = self.len();
+        (0..count).map(move |i| self.get(i as u32))
+    }
+
+    fn shrink_to_fit(&mut self) {
+        self.data.shrink_to_fit();
+        self.offsets.shrink_to_fit();
+    }
+}
+
+/// Temporary open-addressed string interner (4 bytes/slot, zero string heap allocations).
+/// Built only during full scan, compaction, decode, or large incremental batches, then dropped.
+struct StringInterner {
+    slots: Vec<u32>,
+    count: usize,
+}
+
+impl StringInterner {
+    const EMPTY: u32 = u32::MAX;
+
+    fn with_capacity(expected: usize) -> Self {
+        let cap = expected
+            .saturating_mul(2)
+            .max(64)
+            .checked_next_power_of_two()
+            .unwrap_or(1 << 24);
+        Self {
+            slots: vec![Self::EMPTY; cap],
+            count: 0,
+        }
+    }
+
+    fn from_pool(pool: &StringPool) -> Self {
+        let mut table = Self::with_capacity(pool.len());
+        for id in 0..pool.len() as u32 {
+            let ok = table.insert_existing(pool, id);
+            debug_assert!(ok, "duplicate string in pool");
+        }
+        table
+    }
+
+    fn hash(text: &str) -> usize {
+        let mut h = 0xcbf29ce484222325u64;
+        for b in text.as_bytes() {
+            h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+        }
+        h as usize
+    }
+
+    fn grow(&mut self, pool: &StringPool) {
+        let new_cap = (self.slots.len() * 2).max(64);
+        let mask = new_cap - 1;
+        let mut next = vec![Self::EMPTY; new_cap];
+        for &id in &self.slots {
+            if id == Self::EMPTY {
+                continue;
+            }
+            let mut idx = Self::hash(pool.get(id)) & mask;
+            while next[idx] != Self::EMPTY {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = id;
+        }
+        self.slots = next;
+    }
+
+    fn insert_existing(&mut self, pool: &StringPool, id: u32) -> bool {
+        if (self.count + 1) * 10 >= self.slots.len() * 7 {
+            self.grow(pool);
+        }
+        let text = pool.get(id);
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash(text) & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot == Self::EMPTY {
+                self.slots[idx] = id;
+                self.count += 1;
+                return true;
+            }
+            if pool.get(slot) == text {
+                return false;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn intern(&mut self, pool: &mut StringPool, text: &str) -> NameId {
+        if (self.count + 1) * 10 >= self.slots.len() * 7 {
+            self.grow(pool);
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash(text) & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot == Self::EMPTY {
+                let id = pool.push(text);
+                self.slots[idx] = id;
+                self.count += 1;
+                return NameId(id);
+            }
+            if pool.get(slot) == text {
+                return NameId(slot);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Root {
     path: PathBuf,
@@ -38,23 +195,26 @@ struct Root {
     journal: u64,
     next: i64,
 }
+
 #[derive(Clone, Default)]
 pub struct IndexSnapshot {
     roots: Vec<Root>,
     excluded: Vec<PathBuf>,
-    strings: Vec<Arc<str>>,
-    intern: HashMap<Arc<str>, NameId>,
+    strings: StringPool,
     parent: Vec<u32>,
     name: Vec<u32>,
     flags: Vec<u8>,
     size: Vec<u64>,
     modified_ticks: Vec<u64>,
-    ids: HashMap<FileId, u32>,
+    // Sorted by FileId for compact O(log N) lookup without HashMap overhead.
+    ids: Vec<(FileId, u32)>,
     // Archive fits in the flags byte. Less common Win32 attributes use sparse storage.
     extra_attrs: HashMap<u32, u32>,
-    // Only directories have a path lookup. File paths are reconstructed on demand.
-    directories: HashMap<PathBuf, u32>,
+    // Sorted by (parent_entry, hash_lower32(name), dir_entry) for live readable non-reparse dirs.
+    dir_children: Vec<(u32, u32, u32)>,
+    dir_count: usize,
 }
+
 fn key(path: &Path) -> PathBuf {
     let normalized = path.to_string_lossy().replace('/', "\\").to_lowercase();
     if let Some(unc) = normalized.strip_prefix(r"\\?\unc\") {
@@ -63,6 +223,29 @@ fn key(path: &Path) -> PathBuf {
         PathBuf::from(normalized.strip_prefix(r"\\?\").unwrap_or(&normalized))
     }
 }
+
+fn hash_lower32(s: &str) -> u32 {
+    let mut h: u32 = 0x811c9dc5;
+    if s.is_ascii() {
+        for b in s.bytes() {
+            h = (h ^ u32::from(b.to_ascii_lowercase())).wrapping_mul(0x01000193);
+        }
+    } else {
+        for b in s.to_lowercase().bytes() {
+            h = (h ^ u32::from(b)).wrapping_mul(0x01000193);
+        }
+    }
+    h
+}
+
+fn eq_lower(stored: &str, lowered_want: &str) -> bool {
+    if stored.is_ascii() && lowered_want.is_ascii() {
+        stored.eq_ignore_ascii_case(lowered_want)
+    } else {
+        stored.to_lowercase() == lowered_want
+    }
+}
+
 fn skipped(path: &Path, excluded: &[PathBuf]) -> bool {
     let p = key(path);
     excluded.iter().any(|x| p.starts_with(x))
@@ -87,16 +270,19 @@ fn skipped(path: &Path, excluded: &[PathBuf]) -> bool {
                     .is_some_and(|s| s == "windows"))
         })
 }
+
 impl IndexSnapshot {
-    fn push(&mut self, parent: u32, name: &str, flags: u8, size: u64, ticks: u64) -> u32 {
+    fn push_with(
+        &mut self,
+        intern: &mut StringInterner,
+        parent: u32,
+        name: &str,
+        flags: u8,
+        size: u64,
+        ticks: u64,
+    ) -> u32 {
         let id = self.parent.len() as u32;
-        let name = self.intern.get(name).copied().unwrap_or_else(|| {
-            let value: Arc<str> = name.into();
-            let name = NameId(self.strings.len() as u32);
-            self.strings.push(value.clone());
-            self.intern.insert(value, name);
-            name
-        });
+        let name = intern.intern(&mut self.strings, name);
         self.parent.push(parent);
         self.name.push(name.0);
         self.flags.push(flags);
@@ -104,54 +290,219 @@ impl IndexSnapshot {
         self.modified_ticks.push(ticks);
         id
     }
-    fn text(&self, i: usize) -> &str {
-        &self.strings[self.name[i] as usize]
+
+    fn push_name_id(&mut self, parent: u32, name: u32, flags: u8, size: u64, ticks: u64) -> u32 {
+        let id = self.parent.len() as u32;
+        self.parent.push(parent);
+        self.name.push(name);
+        self.flags.push(flags);
+        self.size.push(size);
+        self.modified_ticks.push(ticks);
+        id
     }
+
+    #[cfg(test)]
+    fn push(&mut self, parent: u32, name: &str, flags: u8, size: u64, ticks: u64) -> u32 {
+        let name_id = self.resolve_or_push_name(name);
+        self.push_name_id(parent, name_id, flags, size, ticks)
+    }
+
+    #[cfg(test)]
+    fn resolve_or_push_name(&mut self, name: &str) -> u32 {
+        for i in 0..self.strings.len() as u32 {
+            if self.strings.get(i) == name {
+                return i;
+            }
+        }
+        self.strings.push(name)
+    }
+
+    fn text(&self, i: usize) -> &str {
+        self.strings.get(self.name[i])
+    }
+
+    fn get_id(&self, fid: &FileId) -> Option<u32> {
+        self.ids
+            .binary_search_by_key(fid, |&(k, _)| k)
+            .ok()
+            .map(|idx| self.ids[idx].1)
+    }
+
+    #[cfg(test)]
+    fn set_id(&mut self, fid: FileId, entry: u32) {
+        match self.ids.binary_search_by_key(&fid, |&(k, _)| k) {
+            Ok(idx) => self.ids[idx].1 = entry,
+            Err(idx) => self.ids.insert(idx, (fid, entry)),
+        }
+    }
+
+    fn push_id_unsorted(&mut self, fid: FileId, entry: u32) {
+        self.ids.push((fid, entry));
+    }
+
+    fn finalize_ids(&mut self) {
+        // Keep the latest entry for any duplicate FileId.
+        self.ids.sort_by_key(|&(k, _)| k);
+        let mut write = 0;
+        let len = self.ids.len();
+        for read in 0..len {
+            if read + 1 < len && self.ids[read].0 == self.ids[read + 1].0 {
+                continue;
+            }
+            self.ids[write] = self.ids[read];
+            write += 1;
+        }
+        self.ids.truncate(write);
+    }
+
     fn alive(&self) -> Vec<bool> {
         let mut alive = Vec::with_capacity(self.flags.len());
         for (&parent, &flags) in self.parent.iter().zip(&self.flags) {
-            alive.push(flags & DEAD == 0 && (parent == ROOT || alive[parent as usize]));
+            alive.push(
+                flags & DEAD == 0
+                    && (parent == ROOT || alive.get(parent as usize).copied().unwrap_or(false)),
+            );
         }
         alive
     }
-    fn directory_paths(&self) -> HashMap<u32, PathBuf> {
-        let mut paths: HashMap<_, _> = self
-            .roots
-            .iter()
-            .filter(|r| self.flags[r.entry as usize] & UNREADABLE == 0)
-            .map(|r| (r.entry, r.path.clone()))
-            .collect();
-        for (i, &flags) in self.flags.iter().enumerate() {
-            if self.parent[i] != ROOT && flags & (DIR | DEAD | REPARSE | UNREADABLE) == DIR {
-                if let Some(parent) = paths.get(&self.parent[i]) {
-                    paths.insert(i as u32, parent.join(self.text(i)));
+
+    fn live_count(&self) -> usize {
+        self.alive().into_iter().filter(|&live| live).count()
+    }
+
+    fn shrink_to_fit(&mut self) {
+        self.roots.shrink_to_fit();
+        self.excluded.shrink_to_fit();
+        self.strings.shrink_to_fit();
+        self.parent.shrink_to_fit();
+        self.name.shrink_to_fit();
+        self.flags.shrink_to_fit();
+        self.size.shrink_to_fit();
+        self.modified_ticks.shrink_to_fit();
+        self.ids.shrink_to_fit();
+        self.extra_attrs.shrink_to_fit();
+        self.dir_children.shrink_to_fit();
+    }
+
+    fn reindex(&mut self) {
+        let n = self.flags.len();
+        let mut reachable = vec![false; n];
+        let mut dir_count = 0usize;
+        for r in &self.roots {
+            let idx = r.entry as usize;
+            if idx < n && self.flags[idx] & (DEAD | UNREADABLE) == 0 {
+                reachable[idx] = true;
+                dir_count += 1;
+            }
+        }
+        let mut children = Vec::new();
+        for i in 0..n {
+            let p = self.parent[i];
+            if p != ROOT
+                && self.flags[i] & (DIR | DEAD | REPARSE | UNREADABLE) == DIR
+                && reachable[p as usize]
+            {
+                reachable[i] = true;
+                children.push((p, hash_lower32(self.text(i)), i as u32));
+                dir_count += 1;
+            }
+        }
+        children.sort_unstable();
+        children.shrink_to_fit();
+        self.dir_children = children;
+        self.dir_count = dir_count;
+    }
+
+    fn lookup_dir(&self, path: &Path) -> Option<u32> {
+        let target = key(path);
+        let mut best: Option<(usize, &Root, PathBuf)> = None;
+        for r in &self.roots {
+            let idx = r.entry as usize;
+            if idx >= self.flags.len() || self.flags[idx] & (DEAD | UNREADABLE) != 0 {
+                continue;
+            }
+            let rk = key(&r.path);
+            if target.starts_with(&rk) {
+                let len = rk.as_os_str().len();
+                if best.as_ref().is_none_or(|(b, _, _)| len > *b) {
+                    best = Some((len, r, rk));
                 }
             }
         }
-        paths
-    }
-    fn reindex(&mut self) {
-        self.directories = self
-            .directory_paths()
-            .into_iter()
-            .map(|(id, p)| (key(&p), id))
-            .collect();
-    }
-    fn compact(&mut self) {
-        let alive = self.alive();
-        if alive.iter().filter(|a| !**a).count() <= alive.len() / 4 {
-            return;
+        let (_, root, root_key) = best?;
+        let rel = target.strip_prefix(&root_key).ok()?;
+        let mut cur = root.entry;
+        for comp in rel.components() {
+            let want = comp.as_os_str().to_str()?;
+            let h = hash_lower32(want);
+            let start = self
+                .dir_children
+                .partition_point(|&(p, ch, _)| (p, ch) < (cur, h));
+            let mut found = None;
+            for &(p, ch, entry) in &self.dir_children[start..] {
+                if p != cur || ch != h {
+                    break;
+                }
+                if eq_lower(self.text(entry as usize), want) {
+                    found = Some(entry);
+                    break;
+                }
+            }
+            cur = found?;
         }
+        Some(cur)
+    }
+
+    /// Reconstruct the absolute path for a live readable non-reparse directory entry on demand.
+    fn path_of(&self, entry: u32) -> Option<PathBuf> {
+        let mut cur = entry;
+        let mut parts = Vec::new();
+        loop {
+            let idx = cur as usize;
+            let flags = *self.flags.get(idx)?;
+            let p = self.parent[idx];
+            if p == ROOT {
+                if flags & (DEAD | UNREADABLE) != 0 {
+                    return None;
+                }
+                let root = self.roots.iter().find(|r| r.entry == cur)?;
+                let mut path = root.path.clone();
+                for part in parts.into_iter().rev() {
+                    path.push(part);
+                }
+                return Some(path);
+            }
+            if flags & (DIR | DEAD | REPARSE | UNREADABLE) != DIR {
+                return None;
+            }
+            parts.push(self.text(idx));
+            cur = p;
+        }
+    }
+
+    fn compact(&mut self, alive: Vec<bool>) {
+        let live_total = alive.iter().filter(|&&live| live).count();
         let mut remap = vec![ROOT; alive.len()];
         let mut next = Self {
             roots: self.roots.clone(),
             excluded: self.excluded.clone(),
+            strings: StringPool::with_capacity(
+                self.strings.len().min(live_total),
+                self.strings.data.len().min(live_total.saturating_mul(24)),
+            ),
+            parent: Vec::with_capacity(live_total),
+            name: Vec::with_capacity(live_total),
+            flags: Vec::with_capacity(live_total),
+            size: Vec::with_capacity(live_total),
+            modified_ticks: Vec::with_capacity(live_total),
             ..Default::default()
         };
+        let mut intern = StringInterner::with_capacity(self.strings.len().min(live_total));
         for (i, live) in alive.into_iter().enumerate() {
             if live {
                 let p = self.parent[i];
-                remap[i] = next.push(
+                remap[i] = next.push_with(
+                    &mut intern,
                     if p == ROOT { ROOT } else { remap[p as usize] },
                     self.text(i),
                     self.flags[i],
@@ -160,6 +511,7 @@ impl IndexSnapshot {
                 );
             }
         }
+        drop(intern);
         for root in &mut next.roots {
             root.entry = remap[root.entry as usize];
         }
@@ -171,14 +523,17 @@ impl IndexSnapshot {
         next.ids = self
             .ids
             .iter()
-            .filter_map(|(k, v)| (remap[*v as usize] != ROOT).then_some((*k, remap[*v as usize])))
+            .filter_map(|&(k, v)| (remap[v as usize] != ROOT).then_some((k, remap[v as usize])))
             .collect();
         next.reindex();
+        next.shrink_to_fit();
         *self = next;
     }
+
     pub fn is_root_covered(&self, root: &Path) -> bool {
-        !skipped(root, &self.excluded) && self.directories.contains_key(&key(root))
+        !skipped(root, &self.excluded) && self.lookup_dir(root).is_some()
     }
+
     /// Parent ids and stored names are relative to the search root.
     pub fn query_subtree(&self, root: &Path, show_hidden: bool, cap: usize) -> Vec<WalkEntry> {
         let mut cursor = self.subtree(root, show_hidden, cap);
@@ -190,7 +545,7 @@ impl IndexSnapshot {
     }
 
     pub fn subtree(&self, root: &Path, show_hidden: bool, cap: usize) -> Subtree {
-        let base = self.directories.get(&key(root)).copied();
+        let base = self.lookup_dir(root);
         Subtree {
             next: base.map_or(self.flags.len(), |i| i as usize + 1),
             count: 0,
@@ -211,6 +566,7 @@ pub struct Subtree {
     parents: HashMap<u32, Option<usize>>,
     dates: HashMap<u64, Option<oriel_search::LocalDateTime>>,
 }
+
 impl Subtree {
     pub fn next_batch(&mut self, s: &IndexSnapshot) -> Option<Vec<WalkEntry>> {
         if self.next >= s.flags.len() || self.count >= self.cap {

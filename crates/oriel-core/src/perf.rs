@@ -67,16 +67,22 @@ impl ProcessClock {
 /// Shared by every window thread of the process (M5.3): one buffered file.
 #[derive(Clone)]
 pub struct PerfWriter {
+    path: std::sync::Arc<Path>,
     writer: std::sync::Arc<std::sync::Mutex<Option<BufWriter<File>>>>,
 }
 
 impl PerfWriter {
     pub fn create(path: &Path) -> io::Result<Self> {
         Ok(Self {
+            path: std::path::absolute(path)?.into(),
             writer: std::sync::Arc::new(std::sync::Mutex::new(Some(BufWriter::new(File::create(
                 path,
             )?)))),
         })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn event_at(

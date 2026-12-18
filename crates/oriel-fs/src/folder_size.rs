@@ -91,14 +91,35 @@ fn key(path: &Path) -> Vec<u16> {
     crate::fold_name(&units)
 }
 
+const MAX_CACHE_ENTRIES: usize = 8_192;
+
 #[derive(Default)]
 struct State {
-    cache: HashMap<Vec<u16>, i64>,
+    cache: HashMap<Vec<u16>, (i64, u64)>,
+    stamp: u64,
     queue: VecDeque<(Vec<u16>, PathBuf)>,
     running: HashMap<Vec<u16>, CancellationToken>,
     done: Vec<(PathBuf, i64)>,
     workers: usize,
     stop: bool,
+}
+impl State {
+    fn cached(&mut self, key: &[u16]) -> Option<i64> {
+        let (bytes, touched) = self.cache.get_mut(key)?;
+        self.stamp += 1;
+        *touched = self.stamp;
+        Some(*bytes)
+    }
+    fn insert(&mut self, key: Vec<u16>, bytes: i64) {
+        self.stamp += 1;
+        self.cache.insert(key, (bytes, self.stamp));
+        if self.cache.len() > MAX_CACHE_ENTRIES {
+            let mut stamps: Vec<_> = self.cache.values().map(|&(_, stamp)| stamp).collect();
+            let discard = stamps.len() - MAX_CACHE_ENTRIES * 3 / 4;
+            let cutoff = *stamps.select_nth_unstable(discard).1;
+            self.cache.retain(|_, (_, stamp)| *stamp >= cutoff);
+        }
+    }
 }
 struct Shared {
     state: Mutex<State>,
@@ -129,7 +150,7 @@ impl FolderSizes {
     }
     /// Cached bytes, or -1 when the calculation failed (shown empty).
     pub fn cached(&self, path: &Path) -> Option<i64> {
-        self.0.lock().cache.get(&key(path)).copied()
+        self.0.lock().cached(&key(path))
     }
     /// Queues a calculation unless cached, queued, running or a server / share.
     /// Returns true when a new calculation was queued.
@@ -140,7 +161,7 @@ impl FolderSizes {
         let k = key(path);
         let mut state = self.0.lock();
         if state.stop
-            || state.cache.contains_key(&k)
+            || state.cached(&k).is_some()
             || state.running.contains_key(&k)
             || state.queue.iter().any(|(q, _)| *q == k)
         {
@@ -219,7 +240,7 @@ fn worker(shared: Arc<Shared>) {
                 false
             } else {
                 let bytes = result.map_or(-1, |b| i64::try_from(b).unwrap_or(i64::MAX));
-                state.cache.insert(k, bytes);
+                state.insert(k, bytes);
                 state.done.push((path, bytes));
                 true
             }
@@ -228,4 +249,18 @@ fn worker(shared: Arc<Shared>) {
             (shared.notify)();
         }
     }
+}
+
+#[test]
+fn folder_size_cache_evicts_when_over_limit() {
+    let mut state = State::default();
+    for i in 0..MAX_CACHE_ENTRIES {
+        state.insert(vec![i as u16], i as i64);
+    }
+    assert_eq!(state.cached(&[0]), Some(0));
+    state.insert(vec![u16::MAX], -1);
+    assert_eq!(state.cache.len(), MAX_CACHE_ENTRIES * 3 / 4);
+    assert_eq!(state.cached(&[0]), Some(0));
+    assert_eq!(state.cached(&[1]), None);
+    assert_eq!(state.cached(&[u16::MAX]), Some(-1));
 }

@@ -12,7 +12,7 @@ use windows::Win32::{
     System::SystemInformation::GetTickCount,
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 };
-static SERVICE: Mutex<Option<IndexService>> = Mutex::new(None);
+static SERVICE: Mutex<Option<Arc<IndexService>>> = Mutex::new(None);
 static STARTED: AtomicBool = AtomicBool::new(false);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -93,6 +93,11 @@ pub(super) fn restart(app: &App) {
         entries: 0,
     });
     let file = app.paths.name_index();
+    let diagnostics = app
+        .diag
+        .try_borrow()
+        .ok()
+        .and_then(|diag| diag.perf.as_ref().map(|perf| perf.path().to_owned()));
     if let Err(e) = std::thread::Builder::new()
         .name("oriel-index-restart".into())
         .spawn(move || {
@@ -118,6 +123,7 @@ pub(super) fn restart(app: &App) {
                         roots: effective_index_roots(&settings),
                         excluded: settings.index_excluded_paths(),
                         file,
+                        diagnostics,
                         idle_check: Arc::new(idle),
                     },
                     move |event| {
@@ -128,7 +134,7 @@ pub(super) fn restart(app: &App) {
                         }
                     },
                 )
-                .map(Some)
+                .map(|s| Some(Arc::new(s)))
             } else {
                 Ok(None)
             };
@@ -171,16 +177,21 @@ pub(super) fn stop() {
 }
 pub(super) fn release() {
     if let Some(s) = SERVICE.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        s.release();
+        // Final process exit has no replacement worker. Only restart needs
+        // the disk I/O barrier, which can wait on a slow flush.
+        s.shutdown();
     }
 }
-pub(super) fn snapshot(root: &Path) -> Option<Arc<IndexSnapshot>> {
-    SERVICE
+pub(super) fn snapshot(
+    root: &Path,
+    cancel: &oriel_fs::CancellationToken,
+) -> Option<Arc<IndexSnapshot>> {
+    let service = SERVICE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .as_ref()?
-        .snapshot()
-        .filter(|s| s.is_root_covered(root))
+        .as_ref()
+        .cloned()?;
+    service.snapshot_for(root, cancel)
 }
 pub(super) fn query(ms: f64, entries: usize, source: &'static str) {
     *LAST_SOURCE.lock().unwrap() = source;
@@ -193,6 +204,65 @@ pub(super) fn query(ms: f64, entries: usize, source: &'static str) {
         ],
     );
 }
+
+#[test]
+fn index_and_diagnostics_outputs_under_root_are_excluded() {
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::mpsc,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../build/bug048-outputs")
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    fs::create_dir_all(&dir).unwrap();
+    let verbatim = dir.canonicalize().unwrap();
+    let root = PathBuf::from(verbatim.to_string_lossy().trim_start_matches(r"\\?\"));
+    let mut perf = oriel_core::perf::PerfWriter::create(&verbatim.join("PERF.jsonl")).unwrap();
+    fs::write(root.join("index.tmp"), []).unwrap();
+    fs::write(root.join("visible.txt"), []).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let service = IndexService::start(
+        IndexConfig {
+            roots: Some(vec![root.clone()]),
+            excluded: vec![],
+            file: verbatim.join("INDEX.bin"),
+            diagnostics: Some(perf.path().to_owned()),
+            idle_check: Arc::new(|| true),
+        },
+        move |event| {
+            if let IndexEvent::State(state) = event {
+                let _ = tx.send(state);
+            }
+        },
+    )
+    .unwrap();
+    for saves in [1, 2] {
+        while rx.recv_timeout(Duration::from_secs(10)).unwrap().saves < saves {}
+        let rows = service.snapshot().unwrap().query_subtree(&root, true, 10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name.as_str(), "visible.txt");
+        if saves == 1 {
+            service.rebuild();
+        }
+    }
+    perf.event_at("index_save", Duration::ZERO, &[]).unwrap();
+    perf.flush().unwrap();
+    // Wait past the watcher debounce and one live batch. No scan should start.
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(2)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+}
+
 fn report(event: IndexEvent) {
     match event {
         IndexEvent::State(s) => publish_status(StatusLine {
@@ -292,7 +362,7 @@ pub(super) fn test(step: &str) {
             }
         }
         "state" => {
-            let s = service.map(IndexService::state).unwrap_or_default();
+            let s = service.map(|s| s.state()).unwrap_or_default();
             hub_event(
                 "index_state",
                 &[

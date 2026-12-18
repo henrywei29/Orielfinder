@@ -244,8 +244,8 @@ enum Input {
         snapshot: Arc<oriel_fs::index::IndexSnapshot>,
         cursor: oriel_fs::index::Subtree,
         count: usize,
-        finished: bool,
     },
+    IndexDone,
     Walk(Walk),
     Ready {
         source: &'static str,
@@ -256,7 +256,7 @@ impl Input {
     fn source(&self) -> &'static str {
         match self {
             Self::Walk(_) => "walk",
-            Self::Index { .. } => "index",
+            Self::Index { .. } | Self::IndexDone => "index",
             Self::Ready { source, .. } => source,
         }
     }
@@ -267,11 +267,7 @@ impl Input {
                 snapshot,
                 cursor,
                 count,
-                finished,
             } => {
-                if *finished {
-                    return Err(mpsc::TryRecvError::Empty);
-                }
                 if let Some(mut rows) = cursor.next_batch(snapshot) {
                     if *count + rows.len() > CORPUS_CAP {
                         rows.truncate(CORPUS_CAP - *count);
@@ -281,13 +277,15 @@ impl Input {
                     }
                     Ok(WalkEvent::Batch(rows))
                 } else {
-                    *finished = true;
-                    Ok(WalkEvent::Done {
+                    let done = WalkEvent::Done {
                         entries: (*count).min(CORPUS_CAP),
                         capped: *count > CORPUS_CAP,
-                    })
+                    };
+                    *self = Self::IndexDone;
+                    Ok(done)
                 }
             }
+            Self::IndexDone => Err(mpsc::TryRecvError::Empty),
             Self::Ready { events, .. } => events.pop_front().ok_or(mpsc::TryRecvError::Empty),
         }
     }
@@ -340,13 +338,12 @@ impl Input {
                 ],
             );
             (source, content_rows(&r.root, result.hits, &r.cancel))
-        } else if let Some(s) = crate::window::index::snapshot(&r.root) {
+        } else if let Some(s) = crate::window::index::snapshot(&r.root, &r.cancel) {
             let cursor = s.subtree(&r.root, r.hidden, CORPUS_CAP + 1);
             return Ok(Self::Index {
                 snapshot: s,
                 cursor,
                 count: 0,
-                finished: false,
             });
         } else {
             // The walk's stop token belongs to this input. Replacing it with content
@@ -1130,6 +1127,63 @@ fn snapshot(search: &mut Search) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completed_indexed_search_releases_snapshot() {
+        use oriel_fs::index::{IndexConfig, IndexService};
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/bug048-search")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        std::fs::create_dir_all(path.join("root")).unwrap();
+        let root = std::fs::canonicalize(path.join("root")).unwrap();
+        let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+        for name in ["report.txt", "readme.txt"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        let service = IndexService::start(
+            IndexConfig {
+                roots: Some(vec![root.clone()]),
+                excluded: vec![],
+                file: path.join("index.bin"),
+                diagnostics: None,
+                idle_check: Arc::new(|| true),
+            },
+            |_| {},
+        )
+        .unwrap();
+        let start = Instant::now();
+        while !service.state().ready {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let snapshot = service.snapshot().unwrap();
+        let owners = Arc::strong_count(&snapshot);
+        let mut input = Input::Index {
+            cursor: snapshot.subtree(&root, true, CORPUS_CAP + 1),
+            snapshot: snapshot.clone(),
+            count: 0,
+        };
+        let mut corpus = Corpus::default();
+        while let WalkEvent::Batch(batch) = input.next().unwrap() {
+            corpus
+                .append_batch(batch.into_iter().map(|r| AppendEntry::new(r.name, None)))
+                .unwrap();
+        }
+        assert_eq!(Arc::strong_count(&snapshot), owners);
+        assert_eq!(input.source(), "index");
+        assert!(matches!(input.next(), Err(mpsc::TryRecvError::Empty)));
+        let mut session = Session::default();
+        for (query, expected) in [("re", 2), ("repo", 1)] {
+            session.update(&corpus, query, now(), &SearchHooks::default());
+            assert_eq!(session.results().len(), expected);
+        }
+    }
     fn fixture() -> (PathBuf, SettingsStore) {
         static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let path = std::env::temp_dir().join("m74-owner-tests").join(format!(

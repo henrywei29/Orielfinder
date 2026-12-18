@@ -1,10 +1,13 @@
 use super::*;
 use crate::{enumerate::scan, CancellationToken, WatchEvent, Watcher};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io,
     os::windows::{ffi::OsStrExt, fs::MetadataExt},
-    sync::{mpsc, Mutex, RwLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Condvar, Mutex, RwLock,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -17,12 +20,15 @@ use windows::{
 };
 
 pub type IdleCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
 pub struct IndexConfig {
     pub roots: Option<Vec<PathBuf>>,
     pub excluded: Vec<PathBuf>,
     pub file: PathBuf,
+    pub diagnostics: Option<PathBuf>,
     pub idle_check: IdleCheck,
 }
+
 #[derive(Clone, Debug, Default)]
 pub struct IndexState {
     pub ready: bool,
@@ -36,6 +42,7 @@ pub struct IndexState {
     pub usn_fallback: bool,
     pub saves: usize,
 }
+
 #[derive(Debug)]
 pub enum IndexEvent {
     /// State transitions wake consumers; an idle service needs no UI polling timer.
@@ -69,62 +76,354 @@ pub enum IndexEvent {
         bytes: usize,
     },
 }
-enum Command {
-    Stop,
-    Rebuild,
-    Save,
-    Dirty(Vec<PathBuf>),
+
+const DEFAULT_SAVE_COOLDOWN: Duration = Duration::from_secs(60);
+const DEFAULT_EVICT_IDLE: Duration = Duration::from_secs(120);
+const SAVE_RETRY: Duration = Duration::from_secs(5);
+const MAX_PENDING_DIRTY: usize = 16_384;
+
+#[derive(Default)]
+struct PendingState {
+    stop: bool,
+    dormant: bool,
+    rebuild: bool,
+    load_requested: bool,
+    dirty_overflow: bool,
+    save_now: bool,
+    dirty: HashSet<PathBuf>,
+    dirty_since: Option<Instant>,
 }
+
+#[derive(Default)]
+struct Work {
+    stop: bool,
+    rebuild: bool,
+    load_requested: bool,
+    dirty_overflow: bool,
+    save_now: bool,
+    dirty: HashSet<PathBuf>,
+}
+
+#[derive(Default)]
+struct Pending {
+    state: Mutex<PendingState>,
+    wake: Condvar,
+}
+
+impl Pending {
+    fn set_dormant(&self, dormant: bool) {
+        let mut state = self.state.lock().unwrap();
+        state.dormant = dormant;
+        if !dormant && !state.dirty.is_empty() && state.dirty_since.is_none() {
+            state.dirty_since = Some(Instant::now());
+        }
+    }
+
+    fn rebuild(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.rebuild = true;
+        state.dirty_overflow = false;
+        state.dirty.clear();
+        state.dirty_since = None;
+        self.wake.notify_one();
+    }
+
+    fn request_load(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.stop {
+            return;
+        }
+        state.load_requested = true;
+        self.wake.notify_one();
+    }
+
+    fn dirty(&self, paths: impl IntoIterator<Item = PathBuf>) {
+        let mut state = self.state.lock().unwrap();
+        if state.stop || state.rebuild || (state.dormant && state.dirty_overflow) {
+            return;
+        }
+        let was_empty = state.dirty.is_empty();
+        for path in paths {
+            if state.dirty.len() == MAX_PENDING_DIRTY && !state.dirty.contains(&path) {
+                state.dirty.clear();
+                state.dirty_since = None;
+                if state.dormant {
+                    // Defer full rebuild while dormant so background churn never scans drives.
+                    state.dirty_overflow = true;
+                } else {
+                    state.rebuild = true;
+                    self.wake.notify_one();
+                }
+                return;
+            }
+            state.dirty.insert(path);
+        }
+        if !state.dormant && was_empty && !state.dirty.is_empty() {
+            state.dirty_since = Some(Instant::now());
+            self.wake.notify_one();
+        }
+    }
+
+    fn take_work(state: &mut PendingState) -> Work {
+        let work = Work {
+            stop: state.stop,
+            rebuild: std::mem::take(&mut state.rebuild),
+            load_requested: std::mem::take(&mut state.load_requested),
+            dirty_overflow: std::mem::take(&mut state.dirty_overflow),
+            save_now: std::mem::take(&mut state.save_now),
+            dirty: std::mem::take(&mut state.dirty),
+        };
+        state.dirty_since = None;
+        work
+    }
+
+    fn wait(&self, batch: Duration, checkpoint: Option<Instant>, evict: Option<Instant>) -> Work {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if state.stop {
+                return Self::take_work(&mut state);
+            }
+            if state.dormant {
+                if state.rebuild || state.load_requested || state.save_now {
+                    return Self::take_work(&mut state);
+                }
+                state = self.wake.wait(state).unwrap();
+                continue;
+            }
+            let due = state.dirty_since.map(|t| t + batch);
+            let now = Instant::now();
+            if state.rebuild
+                || state.save_now
+                || state.load_requested
+                || due.is_some_and(|t| t <= now)
+            {
+                return Self::take_work(&mut state);
+            }
+            // A checkpoint or eviction wake must not restart (or shorten) the live batch.
+            state = match due.into_iter().chain(checkpoint).chain(evict).min() {
+                Some(t) if t <= now => return Work::default(),
+                Some(t) => self.wake.wait_timeout(state, t - now).unwrap().0,
+                None => self.wake.wait(state).unwrap(),
+            };
+        }
+    }
+}
+
+#[derive(Default)]
+struct ScopeMeta {
+    initialized: bool,
+    roots: Vec<PathBuf>,
+    excluded: Vec<PathBuf>,
+}
+
+impl ScopeMeta {
+    fn may_cover(&self, path: &Path) -> bool {
+        if !self.initialized {
+            return true;
+        }
+        if skipped(path, &self.excluded) {
+            return false;
+        }
+        let target = key(path);
+        self.roots.iter().any(|root| target.starts_with(root))
+    }
+}
+
+#[derive(Default)]
+struct LoadGateState {
+    generation: u64,
+    loading: bool,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct LoadGate {
+    state: Mutex<LoadGateState>,
+    cv: Condvar,
+}
+
+impl LoadGate {
+    fn finish(&self, close: bool) {
+        let mut gate = self.state.lock().unwrap();
+        gate.generation = gate.generation.wrapping_add(1);
+        gate.loading = false;
+        if close {
+            gate.closed = true;
+        }
+        self.cv.notify_all();
+    }
+}
+
 struct Shared {
     snapshot: RwLock<Option<Arc<IndexSnapshot>>>,
+    meta: RwLock<ScopeMeta>,
     state: Mutex<IndexState>,
     stop: CancellationToken,
     disk_io: Mutex<()>,
+    pending: Arc<Pending>,
+    load_gate: LoadGate,
+    origin: Instant,
+    last_access_ms: AtomicU64,
 }
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            snapshot: RwLock::default(),
+            meta: RwLock::default(),
+            state: Mutex::default(),
+            stop: CancellationToken::default(),
+            disk_io: Mutex::default(),
+            pending: Arc::default(),
+            load_gate: LoadGate::default(),
+            origin: Instant::now(),
+            last_access_ms: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Shared {
+    fn touch_access(&self) {
+        let ms = self.origin.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        self.last_access_ms.store(ms, Ordering::Release);
+    }
+
+    fn last_access(&self) -> Instant {
+        self.origin + Duration::from_millis(self.last_access_ms.load(Ordering::Acquire))
+    }
+}
+
 pub struct IndexService {
     shared: Arc<Shared>,
-    tx: mpsc::Sender<Command>,
 }
+
 impl IndexService {
     pub fn start(
         config: IndexConfig,
         report: impl Fn(IndexEvent) + Send + 'static,
     ) -> io::Result<Self> {
-        let shared = Arc::new(Shared {
-            snapshot: Default::default(),
-            state: Default::default(),
-            stop: Default::default(),
-            disk_io: Mutex::new(()),
-        });
-        let (tx, rx) = mpsc::channel();
+        Self::start_with_timing(
+            config,
+            report,
+            Duration::from_secs(1),
+            DEFAULT_SAVE_COOLDOWN,
+            DEFAULT_EVICT_IDLE,
+        )
+    }
+
+    fn start_with_timing(
+        config: IndexConfig,
+        report: impl Fn(IndexEvent) + Send + 'static,
+        batch: Duration,
+        save_cooldown: Duration,
+        evict_idle: Duration,
+    ) -> io::Result<Self> {
+        let shared = Arc::new(Shared::default());
         let owner = shared.clone();
-        let notify = tx.clone();
         thread::Builder::new()
             .name("name-index".into())
-            .spawn(move || run(config, &owner, notify, rx, report))?;
-        Ok(Self { shared, tx })
+            .spawn(move || run(config, &owner, batch, save_cooldown, evict_idle, report))?;
+        Ok(Self { shared })
     }
+
+    /// Returns a snapshot covering `root`, lazily loading the saved index from disk if dormant.
+    /// Never wakes or loads the index if `root` is outside configured roots or excluded.
+    pub fn snapshot_for(
+        &self,
+        root: &Path,
+        cancel: &CancellationToken,
+    ) -> Option<Arc<IndexSnapshot>> {
+        self.load_or_get(Some(root), cancel)
+    }
+
+    /// Returns the active snapshot, lazily loading the saved index from disk if dormant.
     pub fn snapshot(&self) -> Option<Arc<IndexSnapshot>> {
-        if self.shared.stop.is_cancelled() {
+        self.load_or_get(None, &CancellationToken::default())
+    }
+
+    fn load_or_get(
+        &self,
+        root: Option<&Path>,
+        cancel: &CancellationToken,
+    ) -> Option<Arc<IndexSnapshot>> {
+        if self.shared.stop.is_cancelled() || cancel.is_cancelled() {
             return None;
         }
-        self.shared.snapshot.try_read().ok()?.clone()
+        if let Some(snap) = self.shared.snapshot.try_read().ok().and_then(|g| g.clone()) {
+            self.shared.touch_access();
+            return root.is_none_or(|r| snap.is_root_covered(r)).then_some(snap);
+        }
+        if let Some(r) = root {
+            if !self.shared.meta.read().unwrap().may_cover(r) {
+                return None;
+            }
+        }
+        if !self.shared.state.lock().unwrap().ready {
+            return None;
+        }
+        let mut gate = self.shared.load_gate.state.lock().unwrap();
+        if gate.closed || self.shared.stop.is_cancelled() || cancel.is_cancelled() {
+            return None;
+        }
+        if let Some(snap) = self.shared.snapshot.read().unwrap().clone() {
+            self.shared.touch_access();
+            return root.is_none_or(|r| snap.is_root_covered(r)).then_some(snap);
+        }
+        let start_gen = gate.generation;
+        if !gate.loading {
+            gate.loading = true;
+            self.shared.pending.request_load();
+        }
+        while gate.generation == start_gen
+            && !gate.closed
+            && !self.shared.stop.is_cancelled()
+            && !cancel.is_cancelled()
+        {
+            gate = self
+                .shared
+                .load_gate
+                .cv
+                .wait_timeout(gate, Duration::from_millis(25))
+                .unwrap()
+                .0;
+        }
+        drop(gate);
+        if self.shared.stop.is_cancelled() || cancel.is_cancelled() {
+            return None;
+        }
+        let snap = self
+            .shared
+            .snapshot
+            .try_read()
+            .ok()
+            .and_then(|g| g.clone())?;
+        self.shared.touch_access();
+        root.is_none_or(|r| snap.is_root_covered(r)).then_some(snap)
     }
+
     pub fn is_root_covered(&self, p: &Path) -> bool {
-        self.snapshot().is_some_and(|s| s.is_root_covered(p))
+        self.snapshot_for(p, &CancellationToken::default())
+            .is_some()
     }
+
     pub fn state(&self) -> IndexState {
         self.shared.state.lock().unwrap().clone()
     }
+
     pub fn rebuild(&self) {
-        let _ = self.tx.send(Command::Rebuild);
+        self.shared.pending.rebuild();
     }
+
     pub fn save(&self) {
-        let _ = self.tx.send(Command::Save);
+        self.shared.pending.state.lock().unwrap().save_now = true;
+        self.shared.pending.wake.notify_one();
     }
+
     pub fn shutdown(&self) {
         self.shared.stop.cancel();
-        let _ = self.tx.send(Command::Stop);
+        self.shared.pending.state.lock().unwrap().stop = true;
+        self.shared.pending.wake.notify_one();
+        self.shared.load_gate.finish(true);
     }
 
     /// Cancel scans, then finish any current local file operation. No scanner is joined.
@@ -137,6 +436,7 @@ impl IndexService {
             .unwrap_or_else(|e| e.into_inner());
     }
 }
+
 impl Drop for IndexService {
     fn drop(&mut self) {
         self.shutdown()
@@ -144,24 +444,337 @@ impl Drop for IndexService {
 }
 
 #[cfg(test)]
-mod release_tests {
+mod tests {
     use super::*;
+    use crate::index::tests::fixture;
+    use std::fs;
+
+    fn wait_for(events: &mpsc::Receiver<IndexEvent>, done: impl Fn(&IndexState) -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let IndexEvent::State(state) = events
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                if done(&state) {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn live(cooldown: Duration) -> (IndexService, mpsc::Receiver<IndexEvent>, PathBuf, PathBuf) {
+        live_with_evict(cooldown, Duration::from_secs(3600))
+    }
+
+    fn live_with_evict(
+        cooldown: Duration,
+        evict_idle: Duration,
+    ) -> (IndexService, mpsc::Receiver<IndexEvent>, PathBuf, PathBuf) {
+        let p = fixture();
+        let root = p.join("tree");
+        let file = p.join("index.bin");
+        fs::create_dir(&root).unwrap();
+        for i in 0..64 {
+            fs::write(root.join(format!("{i}.txt")), b"x").unwrap();
+        }
+        let (tx, events) = mpsc::channel();
+        let service = IndexService::start_with_timing(
+            IndexConfig {
+                roots: Some(vec![root.clone()]),
+                excluded: vec![],
+                file: file.clone(),
+                diagnostics: None,
+                idle_check: Arc::new(|| true),
+            },
+            move |e| {
+                let _ = tx.send(e);
+            },
+            Duration::from_millis(10),
+            cooldown,
+            evict_idle,
+        )
+        .unwrap();
+        wait_for(&events, |s| s.saves == 1);
+        (service, events, root, file)
+    }
+
+    fn refresh(service: &IndexService, events: &mpsc::Receiver<IndexEvent>, path: &Path) {
+        service.shared.pending.dirty([path.to_owned()]);
+        wait_for(events, |s| s.scanning);
+        wait_for(events, |s| !s.scanning);
+    }
+
+    #[test]
+    fn unchanged_directory_refresh_reuses_rows_and_skips_save() {
+        let (service, events, root, file) = live(Duration::ZERO);
+        let before = service.snapshot().unwrap();
+        let mtime = fs::metadata(&file).unwrap().modified().unwrap();
+        refresh(&service, &events, &root);
+        let after = service.snapshot().unwrap();
+        assert!(Arc::ptr_eq(&before, &after));
+        assert_eq!(after.flags.len(), 65);
+        assert!(after.flags.iter().all(|f| f & DEAD == 0));
+        assert_eq!(service.state().saves, 1);
+        assert_eq!(fs::metadata(file).unwrap().modified().unwrap(), mtime);
+    }
+
+    #[test]
+    fn missing_dirty_parent_does_not_save() {
+        let (service, events, root, _) = live(Duration::ZERO);
+        let before = service.snapshot().unwrap();
+        refresh(&service, &events, &root.join("unknown"));
+        assert!(Arc::ptr_eq(&before, &service.snapshot().unwrap()));
+        assert_eq!(service.state().saves, 1);
+    }
+
+    #[test]
+    fn single_file_change_preserves_siblings() {
+        let (service, events, root, _) = live(Duration::ZERO);
+        let before = service.snapshot().unwrap();
+        fs::write(root.join("3.txt"), b"larger").unwrap();
+        wait_for(&events, |s| s.saves == 2);
+        let after = service.snapshot().unwrap();
+        assert_eq!(before.flags, after.flags);
+        assert_eq!(before.name, after.name);
+        assert_eq!(before.parent, after.parent);
+        for i in 0..after.size.len() {
+            if before.text(i) == "3.txt" {
+                assert_eq!(after.size[i], 6);
+            } else {
+                assert_eq!(before.size[i], after.size[i]);
+                assert_eq!(before.modified_ticks[i], after.modified_ticks[i]);
+            }
+        }
+    }
+
+    #[test]
+    fn continuous_changes_coalesce_checkpoints() {
+        let (service, events, root, file) = live(Duration::from_millis(500));
+        for size in 2..=5 {
+            fs::write(root.join("3.txt"), vec![0; size]).unwrap();
+            // Drive the service directly. The OS watcher has its own 300 ms debounce.
+            service.shared.pending.dirty([key(&root)]);
+            let start = Instant::now();
+            while !service.snapshot().is_some_and(|s| {
+                s.query_subtree(&root, true, 100)
+                    .iter()
+                    .any(|r| r.name.as_str() == "3.txt" && r.size == size as u64)
+            }) {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(service.state().saves, 1);
+        }
+        assert!(!disk::load(&file, &CancellationToken::default())
+            .1
+            .unwrap()
+            .size
+            .contains(&5));
+        wait_for(&events, |s| s.saves == 2);
+        assert!(disk::load(&file, &CancellationToken::default())
+            .1
+            .unwrap()
+            .size
+            .contains(&5));
+        assert_eq!(service.state().saves, 2);
+    }
+
+    #[test]
+    fn renamed_directory_and_dirty_descendants_keep_their_rows() {
+        let (service, events, root, _) = live(Duration::ZERO);
+        let old = root.join("old");
+        let new = root.join("new");
+        fs::create_dir_all(old.join("child")).unwrap();
+        fs::write(old.join("child/Test.txt"), b"x").unwrap();
+        refresh(&service, &events, &root);
+        let before = service.snapshot().unwrap();
+        let child = before.lookup_dir(&old.join("child")).unwrap();
+        let row = (0..before.flags.len())
+            .find(|&i| before.text(i) == "Test.txt")
+            .unwrap();
+        fs::rename(&old, &new).unwrap();
+        fs::rename(new.join("child/Test.txt"), new.join("child/TEST.txt")).unwrap();
+        fs::write(new.join("child/TEST.txt"), b"updated").unwrap();
+        service
+            .shared
+            .pending
+            .dirty([key(&root), key(&old), key(&old.join("child"))]);
+        wait_for(&events, |s| s.saves == 3);
+        let after = service.snapshot().unwrap();
+        assert_eq!(after.lookup_dir(&new.join("child")), Some(child));
+        assert!(!after.is_root_covered(&old));
+        assert_eq!(after.flags.len(), before.flags.len());
+        assert_eq!(after.text(row), "TEST.txt");
+        assert_eq!(after.size[row], 7);
+    }
+
+    #[test]
+    fn dirty_backlog_and_overflow_are_bounded_and_coalesced() {
+        let pending = Pending::default();
+        pending.dirty([PathBuf::from("same"), PathBuf::from("same")]);
+        assert_eq!(pending.state.lock().unwrap().dirty.len(), 1);
+        pending.dirty((0..MAX_PENDING_DIRTY).map(|i| PathBuf::from(i.to_string())));
+        assert!(pending.state.lock().unwrap().rebuild);
+        for _ in 0..100 {
+            pending.rebuild();
+        }
+        let work = pending.wait(Duration::ZERO, None, None);
+        assert!(work.rebuild && work.dirty.is_empty());
+        assert!(!pending.state.lock().unwrap().rebuild);
+        pending.rebuild();
+        pending.rebuild();
+        assert!(pending.wait(Duration::ZERO, None, None).rebuild);
+        assert!(!pending.state.lock().unwrap().rebuild);
+    }
+
+    #[test]
+    fn dormant_overflow_does_not_trigger_background_rebuild_until_requested() {
+        let pending = Pending::default();
+        pending.set_dormant(true);
+        pending.dirty((0..=MAX_PENDING_DIRTY).map(|i| PathBuf::from(i.to_string())));
+        let st = pending.state.lock().unwrap();
+        assert!(!st.rebuild);
+        assert!(st.dirty_overflow);
+        assert!(st.dirty.is_empty());
+    }
+
+    #[test]
+    fn rebuild_bypasses_cooldown_and_retries_a_failed_save() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (service, events, _, file) = live(DEFAULT_SAVE_COOLDOWN);
+        let locked = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(file.with_extension("tmp"))
+            .unwrap();
+        service.rebuild();
+        while !matches!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            IndexEvent::Error
+        ) {}
+        assert_eq!(service.state().saves, 1);
+        assert_eq!(
+            disk::load(&file, &CancellationToken::default()).0,
+            LoadStatus::Ok
+        );
+        assert!(events.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(locked);
+        wait_for(&events, |s| s.saves == 2);
+        assert_eq!(
+            disk::load(&file, &CancellationToken::default()).0,
+            LoadStatus::Ok
+        );
+    }
+
+    #[test]
+    fn startup_trusts_existing_index_without_full_scan_or_ram_load_until_search() {
+        let (first, _, root, file) = live(Duration::ZERO);
+        let initial_entries = first.state().entries;
+        first.release();
+        let before_mtime = fs::metadata(&file).unwrap().modified().unwrap();
+
+        let (tx, events) = mpsc::channel();
+        let second = IndexService::start_with_timing(
+            IndexConfig {
+                roots: Some(vec![root.clone()]),
+                excluded: vec![],
+                file: file.clone(),
+                diagnostics: None,
+                idle_check: Arc::new(|| true),
+            },
+            move |e| {
+                let _ = tx.send(e);
+            },
+            Duration::from_millis(10),
+            DEFAULT_SAVE_COOLDOWN,
+            Duration::from_secs(3600),
+        )
+        .unwrap();
+        wait_for(&events, |s| s.ready);
+        // Dormant on startup: no in-memory snapshot, no full-drive scan, no rewrite!
+        assert!(second.shared.snapshot.read().unwrap().is_none());
+        assert_eq!(second.state().entries, initial_entries);
+        assert_eq!(second.state().saves, 0);
+        assert_eq!(
+            fs::metadata(&file).unwrap().modified().unwrap(),
+            before_mtime
+        );
+        let startup_events: Vec<_> = events.try_iter().collect();
+        assert!(
+            !startup_events
+                .iter()
+                .any(|e| matches!(e, IndexEvent::Scan { .. })),
+            "startup scanned disk despite valid saved index: {startup_events:?}"
+        );
+
+        // Searching an excluded or uncovered root does not load the snapshot into RAM.
+        assert!(second
+            .snapshot_for(&root.join("node_modules"), &CancellationToken::default())
+            .is_none());
+        assert!(second.shared.snapshot.read().unwrap().is_none());
+
+        // Creating a file while dormant updates only that directory when search loads the index.
+        fs::write(root.join("dormant-new.txt"), b"hello").unwrap();
+        second.shared.pending.dirty([key(&root)]);
+        let snap = second
+            .snapshot_for(&root, &CancellationToken::default())
+            .unwrap();
+        let rows = snap.query_subtree(&root, true, 200);
+        assert!(rows.iter().any(|r| r.name.as_str() == "dormant-new.txt"));
+        let post_events: Vec<_> = events.try_iter().collect();
+        assert!(
+            !post_events
+                .iter()
+                .any(|e| matches!(e, IndexEvent::Scan { .. })),
+            "on-demand load triggered full scan instead of incremental refresh: {post_events:?}"
+        );
+        second.release();
+    }
+
+    #[test]
+    fn idle_eviction_flushes_and_releases_snapshot_from_memory() {
+        let (service, _, root, file) =
+            live_with_evict(Duration::from_secs(60), Duration::from_millis(150));
+        assert!(service.shared.snapshot.read().unwrap().is_some());
+        // Modify a file while resident; idle eviction must flush it before dropping RAM.
+        fs::write(root.join("evict-flush.txt"), b"flush").unwrap();
+        service.shared.pending.dirty([key(&root)]);
+        let start = Instant::now();
+        while service.shared.snapshot.read().unwrap().is_some() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "snapshot did not evict"
+            );
+            thread::sleep(Duration::from_millis(15));
+        }
+        assert!(service.state().ready);
+        assert_eq!(service.state().saves, 2);
+        let on_disk = disk::load(&file, &CancellationToken::default()).1.unwrap();
+        assert!(on_disk
+            .query_subtree(&root, true, 200)
+            .iter()
+            .any(|r| r.name.as_str() == "evict-flush.txt"));
+        // Subsequent search reloads cleanly on demand.
+        let reloaded = service
+            .snapshot_for(&root, &CancellationToken::default())
+            .unwrap();
+        assert!(reloaded
+            .query_subtree(&root, true, 200)
+            .iter()
+            .any(|r| r.name.as_str() == "evict-flush.txt"));
+        service.release();
+    }
 
     #[test]
     fn release_abandons_a_delayed_scan_without_a_late_save() {
         let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../build/m87-tmp")
             .join(format!("r2-index-release-{}.bin", std::process::id()));
-        let shared = Arc::new(Shared {
-            snapshot: Default::default(),
-            state: Default::default(),
-            stop: Default::default(),
-            disk_io: Mutex::new(()),
-        });
-        let (tx, rx) = mpsc::channel();
+        let shared = Arc::new(Shared::default());
         let service = IndexService {
             shared: shared.clone(),
-            tx: tx.clone(),
         };
         let (loaded, observed) = mpsc::channel();
         let (resume, delayed) = mpsc::channel();
@@ -172,11 +785,13 @@ mod release_tests {
                     roots: Some(vec![]),
                     excluded: vec![],
                     file: path,
+                    diagnostics: None,
                     idle_check: Arc::new(|| false),
                 },
                 &shared,
-                tx,
-                rx,
+                Duration::from_secs(1),
+                DEFAULT_SAVE_COOLDOWN,
+                DEFAULT_EVICT_IDLE,
                 move |event| {
                     if matches!(event, IndexEvent::Load { .. }) {
                         loaded.send(()).unwrap();
@@ -198,17 +813,20 @@ mod release_tests {
         );
     }
 }
+
 fn below_normal() {
     // SAFETY: current thread pseudo-handle is valid for the synchronous priority change.
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
 }
+
 fn drive_type(root: &Path) -> u32 {
     let wide: Vec<_> = root.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: a live NUL-terminated drive root is passed to the synchronous query.
     unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) }
 }
+
 fn roots(config: &IndexConfig) -> Vec<PathBuf> {
     let mut roots = config.roots.clone().unwrap_or_else(|| {
         // SAFETY: no pointers or caller-owned handles.
@@ -243,15 +861,18 @@ fn roots(config: &IndexConfig) -> Vec<PathBuf> {
     }
     chosen
 }
+
 fn safe_directory(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
 }
+
 pub(super) fn wait_idle(gated: bool, idle: &IdleCheck, token: &CancellationToken) -> bool {
     while gated && !token.is_cancelled() && !idle() {
         thread::sleep(Duration::from_millis(40));
     }
     !token.is_cancelled()
 }
+
 struct Item {
     name: String,
     flags: u8,
@@ -260,12 +881,167 @@ struct Item {
     ticks: u64,
     id: Option<FileId>,
 }
+
 #[derive(Clone)]
 struct Job {
     entry: u32,
     path: PathBuf,
     gated: bool,
 }
+
+impl Item {
+    fn same_kind(&self, flags: u8) -> bool {
+        (self.flags ^ flags) & DIR == 0
+            && (self.flags & DIR == 0 || (self.flags ^ flags) & REPARSE == 0)
+    }
+
+    fn unchanged(&self, s: &IndexSnapshot, row: u32) -> bool {
+        let i = row as usize;
+        self.name == s.text(i)
+            && self.flags == s.flags[i] & !UNREADABLE
+            && self.size == s.size[i]
+            && self.ticks == s.modified_ticks[i]
+            && self.extra == s.extra_attrs.get(&row).copied().unwrap_or(0)
+            && self.id.is_none_or(|id| s.get_id(&id) == Some(row))
+    }
+
+    fn append_with_intern(
+        self,
+        s: &mut IndexSnapshot,
+        intern: &mut StringInterner,
+        job: &Job,
+        queue: &mut VecDeque<Job>,
+    ) {
+        let entry = s.push_with(
+            intern, job.entry, &self.name, self.flags, self.size, self.ticks,
+        );
+        if self.extra != 0 {
+            s.extra_attrs.insert(entry, self.extra);
+        }
+        if let Some(id) = self.id {
+            s.push_id_unsorted(id, entry);
+        }
+        if self.flags & (DIR | REPARSE) == DIR {
+            queue.push_back(Job {
+                entry,
+                path: job.path.join(self.name),
+                gated: job.gated,
+            });
+        }
+    }
+
+    fn append_with_name_id(self, s: &mut IndexSnapshot, name_id: u32, job: &Job) {
+        let entry = s.push_name_id(job.entry, name_id, self.flags, self.size, self.ticks);
+        if self.extra != 0 {
+            s.extra_attrs.insert(entry, self.extra);
+        }
+        if let Some(id) = self.id {
+            s.push_id_unsorted(id, entry);
+        }
+    }
+
+    fn update_with_name_id(self, s: &mut IndexSnapshot, row: u32, name_id: u32) {
+        let i = row as usize;
+        s.name[i] = name_id;
+        s.flags[i] = self.flags | (s.flags[i] & UNREADABLE);
+        s.size[i] = self.size;
+        s.modified_ticks[i] = self.ticks;
+        if self.extra == 0 {
+            s.extra_attrs.remove(&row);
+        } else {
+            s.extra_attrs.insert(row, self.extra);
+        }
+        if let Some(id) = self.id {
+            s.push_id_unsorted(id, row);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Changes {
+    updates: Vec<(u32, Item)>,
+    additions: Vec<(Job, Item)>,
+    removed: Vec<u32>,
+    readability: Vec<u32>,
+    structural: bool,
+}
+
+impl Changes {
+    fn compare(
+        &mut self,
+        s: &IndexSnapshot,
+        job: Job,
+        rows: Option<Vec<Item>>,
+        prior: Vec<u32>,
+        identified: &std::cell::OnceCell<HashSet<u32>>,
+    ) {
+        if rows.is_none() != (s.flags[job.entry as usize] & UNREADABLE != 0) {
+            self.readability.push(job.entry);
+            self.structural = true;
+        }
+        let Some(rows) = rows else { return };
+        // Prefer identity for directories. Match ordinary files directly against
+        // this directory's prior children, then fold only unmatched names (e.g. case changes).
+        let mut names: HashMap<&str, u32> = prior
+            .into_iter()
+            .map(|row| (s.text(row as usize), row))
+            .collect();
+        let mut unmatched = Vec::new();
+        for item in rows {
+            let existing = match item.id {
+                Some(id) => s.get_id(&id).filter(|&row| {
+                    let i = row as usize;
+                    s.parent[i] == job.entry && s.flags[i] & DEAD == 0
+                }),
+                None => names.get(item.name.as_str()).copied(),
+            };
+            if let Some(row) = existing {
+                let i = row as usize;
+                if item.same_kind(s.flags[i]) && names.remove(s.text(i)) == Some(row) {
+                    if !item.unchanged(s, row) {
+                        self.structural |= item.flags & DIR != 0 && item.name != s.text(i);
+                        self.updates.push((row, item));
+                    }
+                    continue;
+                }
+            }
+            unmatched.push(item);
+        }
+        let fold = |name: &str| crate::fold_name(&name.encode_utf16().collect::<Vec<_>>());
+        let mut folded: HashMap<_, _> = if unmatched.is_empty() {
+            HashMap::new()
+        } else {
+            names
+                .values()
+                .map(|&row| (fold(s.text(row as usize)), row))
+                .collect()
+        };
+        for item in unmatched {
+            if let Some(row) = folded.remove(&fold(&item.name)) {
+                let i = row as usize;
+                // A replacement directory with another ID must not inherit children.
+                if item.same_kind(s.flags[i])
+                    && (item.id.is_none()
+                        || !identified
+                            .get_or_init(|| s.ids.iter().map(|&(_, r)| r).collect())
+                            .contains(&row))
+                {
+                    names.remove(s.text(i));
+                    self.structural |= item.flags & DIR != 0 && item.name != s.text(i);
+                    self.updates.push((row, item));
+                    continue;
+                }
+            }
+            self.structural |= item.flags & DIR != 0;
+            self.additions.push((job.clone(), item));
+        }
+        for row in names.into_values() {
+            self.structural |= s.flags[row as usize] & DIR != 0;
+            self.removed.push(row);
+        }
+    }
+}
+
 fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option<Vec<Item>> {
     if !wait_idle(job.gated, &config.idle_check, token) || !safe_directory(&job.path) {
         return None;
@@ -283,11 +1059,13 @@ fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option
         let p = job.path.join(&name);
         let dir = data.dwFileAttributes & 16 != 0;
         let reparse = data.dwFileAttributes & 0x400 != 0;
-        if (dir && skipped(&p, &config.excluded))
-            || p == config.file
-            || p == config.file.with_extension("tmp")
-            || config.excluded.iter().any(|e| key(&p).starts_with(e))
-        {
+        let excluded = if dir {
+            skipped(&p, &config.excluded)
+        } else {
+            let path = key(&p);
+            config.excluded.iter().any(|e| path.starts_with(e))
+        };
+        if excluded {
             return;
         }
         let id = (dir && !reparse).then(|| journal::file_id(&p)).flatten();
@@ -308,13 +1086,16 @@ fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option
     .ok()?;
     ok.then_some(rows)
 }
+
 fn threads() -> usize {
     thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8))
 }
+
 struct Pool {
     tx: mpsc::Sender<Job>,
     rx: mpsc::Receiver<(Job, Option<Vec<Item>>)>,
 }
+
 impl Pool {
     fn new(config: Arc<IndexConfig>, token: CancellationToken) -> io::Result<Self> {
         let (tx, input) = mpsc::channel::<Job>();
@@ -339,130 +1120,322 @@ impl Pool {
         }
         Ok(Self { tx, rx })
     }
-    fn refresh(&self, s: &mut IndexSnapshot, initial: Vec<Job>, token: &CancellationToken) {
-        if initial.is_empty() {
-            return;
-        }
-        let mut queue = VecDeque::from(initial);
-        let mut old: HashMap<u32, Vec<u32>> = HashMap::new();
-        let dirty: HashSet<_> = queue.iter().map(|j| j.entry).collect();
-        for (i, &p) in s.parent.iter().enumerate() {
-            if s.flags[i] & DEAD == 0 && dirty.contains(&p) {
-                old.entry(p).or_default().push(i as u32);
-            }
-        }
+
+    fn scan(
+        &self,
+        mut queue: VecDeque<Job>,
+        token: &CancellationToken,
+        mut visit: impl FnMut(Job, Option<Vec<Item>>, &mut VecDeque<Job>),
+    ) -> Option<()> {
         let mut pending = 0;
         let limit = threads() * 2;
-        while (!queue.is_empty() || pending > 0) && !token.is_cancelled() {
+        while !queue.is_empty() || pending > 0 {
+            if token.is_cancelled() {
+                return None;
+            }
             while pending < limit {
                 let Some(job) = queue.pop_front() else { break };
-                if self.tx.send(job).is_err() {
-                    return;
-                }
+                self.tx.send(job).ok()?;
                 pending += 1;
             }
-            let Ok((job, rows)) = self.rx.recv() else {
-                return;
-            };
+            let (job, rows) = self.rx.recv().ok()?;
             pending -= 1;
-            if rows.is_none() {
-                s.flags[job.entry as usize] |= UNREADABLE;
+            visit(job, rows, &mut queue);
+        }
+        Some(())
+    }
+
+    // Stream new trees directly into their unpublished snapshot using a temporary interner.
+    fn populate(
+        &self,
+        s: &mut IndexSnapshot,
+        intern: &mut StringInterner,
+        queue: VecDeque<Job>,
+        token: &CancellationToken,
+    ) -> Option<()> {
+        self.scan(queue, token, |job, rows, queue| {
+            if let Some(rows) = rows {
+                for item in rows {
+                    item.append_with_intern(s, intern, &job, queue);
+                }
             } else {
-                s.flags[job.entry as usize] &= !UNREADABLE;
+                s.flags[job.entry as usize] |= UNREADABLE;
             }
-            let prior = old.remove(&job.entry).unwrap_or_default();
-            let mut retained = HashSet::new();
-            for item in rows.unwrap_or_default() {
-                if let Some(existing) = item.id.and_then(|k| s.ids.get(&k)).copied() {
-                    let i = existing as usize;
-                    if s.parent[i] == job.entry && s.flags[i] & DEAD == 0 && s.text(i) == item.name
-                    {
-                        s.flags[i] = item.flags | (s.flags[i] & UNREADABLE);
-                        if item.extra != 0 {
-                            s.extra_attrs.insert(existing, item.extra);
-                        } else {
-                            s.extra_attrs.remove(&existing);
-                        }
-                        s.modified_ticks[i] = item.ticks;
-                        retained.insert(existing);
-                        continue;
-                    }
-                }
-                let id = s.push(job.entry, &item.name, item.flags, item.size, item.ticks);
-                if item.extra != 0 {
-                    s.extra_attrs.insert(id, item.extra);
-                }
-                if let Some(fid) = item.id {
-                    s.ids.insert(fid, id);
-                }
-                if item.flags & (DIR | REPARSE) == DIR {
-                    queue.push_back(Job {
-                        entry: id,
-                        path: job.path.join(item.name),
-                        gated: job.gated,
-                    });
-                }
-            }
-            for id in prior {
-                if !retained.contains(&id) {
-                    s.flags[id as usize] |= DEAD;
+        })
+    }
+
+    fn refresh(
+        &self,
+        published: &mut Arc<IndexSnapshot>,
+        jobs: VecDeque<Job>,
+        token: &CancellationToken,
+    ) -> Option<bool> {
+        if jobs.is_empty() {
+            return Some(false);
+        }
+        let s = published.as_ref();
+        let mut prior: HashMap<u32, Vec<u32>> =
+            jobs.iter().map(|j| (j.entry, Vec::new())).collect();
+        let mut listings = Vec::with_capacity(jobs.len());
+        self.scan(jobs, token, |job, rows, _| listings.push((job, rows)))?;
+        for (i, &parent) in s.parent.iter().enumerate() {
+            if let Some(children) = prior.get_mut(&parent) {
+                if s.flags[i] & DEAD == 0 {
+                    children.push(i as u32);
                 }
             }
         }
+
+        // A USN batch can name both a renamed directory and dirty descendants
+        // under its old path. Re-read those listings at the new location.
+        listings.sort_unstable_by_key(|(job, _)| job.entry);
+        let mut renamed = HashMap::new();
+        let mut changes = Changes::default();
+        let identified = std::cell::OnceCell::new();
+        for (mut job, mut rows) in listings {
+            if !renamed.is_empty() {
+                let mut entry = job.entry;
+                let mut suffix = Vec::new();
+                while entry != ROOT {
+                    if let Some(path) = renamed.get(&entry) {
+                        job.path = PathBuf::from(path);
+                        job.path.extend(suffix.into_iter().rev());
+                        self.scan(VecDeque::from([job.clone()]), token, |_, new, _| rows = new)?;
+                        break;
+                    }
+                    suffix.push(s.text(entry as usize));
+                    entry = s.parent[entry as usize];
+                }
+            }
+            let children = prior.remove(&job.entry)?;
+            let start = changes.updates.len();
+            let path = job.path.clone();
+            changes.compare(s, job, rows, children, &identified);
+            for (row, item) in &changes.updates[start..] {
+                if item.flags & DIR != 0 && item.name != s.text(*row as usize) {
+                    renamed.insert(*row, path.join(&item.name));
+                }
+            }
+        }
+        let Changes {
+            updates,
+            additions,
+            removed,
+            readability,
+            structural,
+        } = changes;
+        if updates.is_empty()
+            && additions.is_empty()
+            && removed.is_empty()
+            && readability.is_empty()
+        {
+            return Some(false);
+        }
+        drop(identified);
+        let has_dir_addition = additions
+            .iter()
+            .any(|(_, item)| item.flags & (DIR | REPARSE) == DIR);
+        let mut need_names: HashMap<String, Option<u32>> = HashMap::new();
+        for (row, item) in &updates {
+            if item.name != s.text(*row as usize) {
+                need_names.entry(item.name.clone()).or_insert(None);
+            }
+        }
+        for (_, item) in &additions {
+            need_names.entry(item.name.clone()).or_insert(None);
+        }
+        let ids_touched = updates.iter().any(|(_, i)| i.id.is_some())
+            || additions.iter().any(|(_, i)| i.id.is_some())
+            || has_dir_addition;
+        let s = Arc::make_mut(published);
+        for row in readability {
+            s.flags[row as usize] ^= UNREADABLE;
+        }
+        for row in removed {
+            s.flags[row as usize] |= DEAD;
+        }
+        if !has_dir_addition && need_names.len() <= 64 {
+            if !need_names.is_empty() {
+                let mut remaining = need_names.len();
+                for id in 0..s.strings.len() as u32 {
+                    if let Some(slot) = need_names.get_mut(s.strings.get(id)) {
+                        if slot.is_none() {
+                            *slot = Some(id);
+                            remaining -= 1;
+                            if remaining == 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                for (text, slot) in &mut need_names {
+                    if slot.is_none() {
+                        *slot = Some(s.strings.push(text));
+                    }
+                }
+            }
+            for (row, item) in updates {
+                let name_id = need_names
+                    .get(&item.name)
+                    .and_then(|v| *v)
+                    .unwrap_or(s.name[row as usize]);
+                item.update_with_name_id(s, row, name_id);
+            }
+            for (job, item) in additions {
+                let name_id = need_names[&item.name].unwrap();
+                item.append_with_name_id(s, name_id, &job);
+            }
+        } else {
+            let mut intern = StringInterner::from_pool(&s.strings);
+            for (row, item) in updates {
+                let name_id = if item.name == s.text(row as usize) {
+                    s.name[row as usize]
+                } else {
+                    intern.intern(&mut s.strings, &item.name).0
+                };
+                item.update_with_name_id(s, row, name_id);
+            }
+            let mut queue = VecDeque::new();
+            for (job, item) in additions {
+                item.append_with_intern(s, &mut intern, &job, &mut queue);
+            }
+            self.populate(s, &mut intern, queue, token)?;
+            drop(intern);
+        }
+        if ids_touched {
+            s.finalize_ids();
+        }
+        if structural {
+            s.reindex();
+        }
+        Some(true)
     }
 }
+
 fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
+
+fn run_usn_catchup(
+    s: &mut IndexSnapshot,
+    shared: &Shared,
+    dirty: &mut HashSet<PathBuf>,
+    report: &impl Fn(IndexEvent),
+) {
+    let mut volumes: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+    for (i, r) in s.roots.iter().enumerate() {
+        volumes.entry(r.volume.clone()).or_default().push(i);
+    }
+    for (volume, indices) in volumes {
+        let start = Instant::now();
+        let mut cursor = s.roots[indices[0]].clone();
+        let valid = cursor.journal != 0
+            && indices.iter().all(|i| {
+                let root = &s.roots[*i];
+                cursor.next = cursor.next.min(root.next);
+                root.journal == cursor.journal
+                    && root.serial == cursor.serial
+                    && journal::file_id(&root.path).and_then(|id| s.get_id(&id)) == Some(root.entry)
+            });
+        let delta = valid
+            .then(|| journal::delta(s, &cursor, &shared.stop))
+            .flatten();
+        let (count, n, fallback) = match delta {
+            Some((end, count, ids)) => {
+                let n = ids.len();
+                for id in ids {
+                    if let Some(path) = s.path_of(id) {
+                        dirty.insert(key(&path));
+                    }
+                }
+                for i in indices {
+                    s.roots[i].next = end;
+                }
+                (count, n, false)
+            }
+            // Non-admin or wrapped USN: trust the saved index + live watchers
+            // instead of discarding it and rescanning every fixed drive.
+            None => (0, 0, true),
+        };
+        report(IndexEvent::Usn {
+            ms: ms(start),
+            volume,
+            records: count,
+            dirty_dirs: n,
+            fallback,
+        });
+        let mut st = shared.state.lock().unwrap();
+        st.usn_runs += 1;
+        st.usn_fallback |= fallback;
+    }
+}
+
 fn run(
     mut config: IndexConfig,
     shared: &Shared,
-    tx: mpsc::Sender<Command>,
-    rx: mpsc::Receiver<Command>,
+    batch: Duration,
+    save_cooldown: Duration,
+    evict_idle: Duration,
     report: impl Fn(IndexEvent),
 ) {
+    struct FinishGate<'a>(&'a Shared);
+    impl Drop for FinishGate<'_> {
+        fn drop(&mut self) {
+            self.0.load_gate.finish(true);
+        }
+    }
+    let _finish = FinishGate(shared);
+
     below_normal();
     config.excluded = config.excluded.iter().map(|p| key(p)).collect();
     let paths = roots(&config);
+    // Runtime outputs are not part of the persistent user exclusion list.
+    let excluded = config.excluded.clone();
+    for path in [
+        Some(&config.file),
+        Some(&config.file.with_extension("tmp")),
+        Some(&disk::dirty_path(&config.file)),
+        config.diagnostics.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+        config.excluded.push(key(&absolute));
+    }
+    {
+        let mut meta = shared.meta.write().unwrap();
+        meta.roots = paths.iter().map(|p| key(p)).collect();
+        meta.excluded = config.excluded.clone();
+        meta.initialized = true;
+    }
     let config = Arc::new(config);
     let mut watchers = Vec::new();
     for root in &paths {
-        let (base, tx, c) = (root.clone(), tx.clone(), config.clone());
+        let (base, pending, c) = (root.clone(), shared.pending.clone(), config.clone());
         let (armed, ack) = mpsc::sync_channel(1);
         if let Ok(w) = Watcher::start_with_scope(
             root.clone(),
-            move |event| {
-                let cmd = match event {
-                    WatchEvent::Ready => {
-                        let _ = armed.try_send(());
-                        return;
+            move |event| match event {
+                WatchEvent::Ready
+                | WatchEvent::Failed {
+                    abandoned: true, ..
+                } => {
+                    let _ = armed.try_send(());
+                }
+                WatchEvent::Reload => pending.rebuild(),
+                WatchEvent::Changes(changes) => {
+                    let dirs: HashSet<_> = changes
+                        .into_iter()
+                        .map(|e| base.join(e.name))
+                        .filter(|p| !skipped(p, &c.excluded))
+                        .filter_map(|p| p.parent().map(key))
+                        .collect();
+                    if !dirs.is_empty() {
+                        pending.dirty(dirs);
                     }
-                    WatchEvent::Failed {
-                        abandoned: true, ..
-                    } => {
-                        let _ = armed.try_send(());
-                        return;
-                    }
-                    WatchEvent::Reload => Command::Rebuild,
-                    WatchEvent::Changes(changes) => {
-                        let dirs: HashSet<_> = changes
-                            .into_iter()
-                            .map(|e| base.join(e.name))
-                            .filter(|p| {
-                                p != &c.file
-                                    && *p != c.file.with_extension("tmp")
-                                    && !skipped(p, &c.excluded)
-                            })
-                            .filter_map(|p| p.parent().map(Path::to_owned))
-                            .collect();
-                        if dirs.is_empty() {
-                            return;
-                        }
-                        Command::Dirty(dirs.into_iter().collect())
-                    }
-                    _ => return,
-                };
-                let _ = tx.send(cmd);
+                }
+                _ => {}
             },
             true,
         ) {
@@ -477,120 +1450,236 @@ fn run(
             watchers.push(w);
         }
     }
+
     let start = Instant::now();
-    let (status, loaded, bytes) = {
+    let (status, header, bytes) = {
         let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
         if shared.stop.is_cancelled() {
             return;
         }
-        disk::load(&config.file)
+        disk::peek_header(&config.file)
     };
-    let mut s = loaded.unwrap_or_default();
+    let header_matches = status == LoadStatus::Ok
+        && header
+            .as_ref()
+            .is_some_and(|h| h.roots == paths && h.excluded == excluded);
+    let header_stats = header.as_ref().and_then(|h| h.stats);
     report(IndexEvent::Load {
         ms: ms(start),
         status,
-        entries: s.flags.len(),
-        dirs: s.directories.len(),
-        distinct: s.strings.len(),
+        entries: header_stats.map_or(0, |s| s.entries),
+        dirs: header_stats.map_or(0, |s| s.dirs),
+        distinct: header_stats.map_or(0, |s| s.distinct),
         bytes,
     });
-    let mut rebuild = status != LoadStatus::Ok
-        || !s.roots.iter().map(|r| &r.path).eq(paths.iter())
-        || s.excluded != config.excluded;
+
     let gates: HashMap<_, _> = paths
         .iter()
         .filter_map(|p| p.ancestors().last())
-        .map(|p| (p.to_owned(), journal::seek_penalty(p)))
+        .map(|p| (key(p), journal::seek_penalty(p)))
         .collect();
     let gated = |p: &Path| {
         p.ancestors()
             .last()
-            .and_then(|v| gates.get(v))
+            .and_then(|v| gates.get(&key(v)))
             .copied()
             .unwrap_or(false)
     };
-    let mut dirty = HashSet::new();
-    {
-        let mut st = shared.state.lock().unwrap();
-        st.scanning = true;
-        st.loads += 1;
-    }
-    report(IndexEvent::State(shared.state.lock().unwrap().clone()));
-    if !rebuild {
-        let dirs = s.directory_paths();
-        let mut volumes: HashMap<PathBuf, Vec<usize>> = HashMap::new();
-        for (i, r) in s.roots.iter().enumerate() {
-            volumes.entry(r.volume.clone()).or_default().push(i);
-        }
-        for (volume, indices) in volumes {
-            let start = Instant::now();
-            let mut cursor = s.roots[indices[0]].clone();
-            let valid = indices.iter().all(|i| {
-                let root = &s.roots[*i];
-                cursor.next = cursor.next.min(root.next);
-                root.journal == cursor.journal
-                    && root.serial == cursor.serial
-                    && journal::file_id(&root.path).and_then(|id| s.ids.get(&id))
-                        == Some(&root.entry)
-            });
-            let delta = valid
-                .then(|| journal::delta(&s, &cursor, &shared.stop))
-                .flatten();
-            let (count, n, fallback) = match delta {
-                Some((end, count, ids)) => {
-                    let n = ids.len();
-                    dirty.extend(ids.iter().filter_map(|v| dirs.get(v).cloned()));
-                    for i in indices {
-                        s.roots[i].next = end;
-                    }
-                    (count, n, false)
-                }
-                None => {
-                    rebuild = true;
-                    (0, 0, true)
-                }
-            };
-            report(IndexEvent::Usn {
-                ms: ms(start),
-                volume,
-                records: count,
-                dirty_dirs: n,
-                fallback,
-            });
-            let mut st = shared.state.lock().unwrap();
-            st.usn_runs += 1;
-            st.usn_fallback |= fallback;
-        }
-    }
+
     let Ok(pool) = Pool::new(config.clone(), shared.stop.clone()) else {
         report(IndexEvent::Error);
         return;
     };
-    let mut published = Arc::new(s);
-    let mut save = true;
+
+    let mut published: Option<Arc<IndexSnapshot>> = None;
+    let mut dormant_dirty: HashSet<PathBuf> = HashSet::new();
+    let mut dormant_overflow = false;
+    let mut usn_checked = false;
+    let mut rebuild = !header_matches;
+    let mut dirty = HashSet::new();
+    let mut load_requested = false;
+    let mut save_now = false;
+    let mut checkpoint_pending = false;
+    let mut last_saved_at: Option<Instant> = None;
+    let mut retry_at: Option<Instant> = None;
+
+    if header_matches {
+        let (saved_dirty, overflow) = disk::load_dirty(&config.file, MAX_PENDING_DIRTY);
+        dormant_dirty = saved_dirty;
+        dormant_overflow = overflow;
+        shared.pending.set_dormant(true);
+        let mut st = shared.state.lock().unwrap();
+        st.ready = true;
+        st.scanning = false;
+        st.loads += 1;
+        st.roots = paths.len();
+        if let Some(stats) = header_stats {
+            st.entries = stats.entries;
+            st.dirs = stats.dirs;
+            st.distinct = stats.distinct;
+        }
+        let state = st.clone();
+        drop(st);
+        report(IndexEvent::State(state));
+    } else {
+        let mut st = shared.state.lock().unwrap();
+        st.scanning = true;
+        st.loads += 1;
+        let state = st.clone();
+        drop(st);
+        report(IndexEvent::State(state));
+    }
+
+    let mut initial = !header_matches;
     while !shared.stop.is_cancelled() {
-        if rebuild || !dirty.is_empty() {
-            shared.state.lock().unwrap().scanning = true;
-            report(IndexEvent::State(shared.state.lock().unwrap().clone()));
-            let start = Instant::now();
-            let mut jobs = Vec::new();
-            if rebuild {
-                published = Arc::new(IndexSnapshot {
-                    excluded: config.excluded.clone(),
-                    ..Default::default()
-                });
+        // 1. Handle on-demand load while dormant.
+        let mut notify_load = load_requested;
+        if published.is_none() && (load_requested || save_now) && !rebuild {
+            if dormant_overflow {
+                // Do not block the waiting search on a full rebuild; let it live-walk while we rebuild.
+                if notify_load {
+                    shared.load_gate.finish(false);
+                    notify_load = false;
+                }
+                rebuild = true;
+                dormant_overflow = false;
+                dormant_dirty.clear();
+            } else {
+                let load_start = Instant::now();
+                let (load_status, loaded, load_bytes) = {
+                    let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
+                    if shared.stop.is_cancelled() {
+                        return;
+                    }
+                    disk::load(&config.file, &shared.stop)
+                };
+                if shared.stop.is_cancelled() {
+                    return;
+                }
+                let valid = load_status == LoadStatus::Ok
+                    && loaded.as_ref().is_some_and(|s| {
+                        s.roots.iter().map(|r| &r.path).eq(paths.iter()) && s.excluded == excluded
+                    });
+                if let (true, Some(mut s)) = (valid, loaded) {
+                    let loaded_entries = s.live_count();
+                    report(IndexEvent::Load {
+                        ms: ms(load_start),
+                        status: LoadStatus::Ok,
+                        entries: loaded_entries,
+                        dirs: s.dir_count,
+                        distinct: s.strings.len(),
+                        bytes: load_bytes,
+                    });
+                    if !usn_checked {
+                        usn_checked = true;
+                        run_usn_catchup(&mut s, shared, &mut dirty, &report);
+                    }
+                    dirty.extend(dormant_dirty.drain());
+                    let mut snap = Arc::new(s);
+                    let mut mutated = false;
+                    if !dirty.is_empty() {
+                        let mut jobs = VecDeque::new();
+                        let mut seen = HashSet::new();
+                        for path in dirty.drain() {
+                            if let Some(entry) = snap.lookup_dir(&path) {
+                                if seen.insert(entry) {
+                                    jobs.push_back(Job {
+                                        entry,
+                                        gated: gated(&path),
+                                        path,
+                                    });
+                                }
+                            }
+                        }
+                        if !jobs.is_empty() {
+                            let Some(changed) = pool.refresh(&mut snap, jobs, &shared.stop) else {
+                                return;
+                            };
+                            mutated = changed;
+                        }
+                    }
+                    let alive = snap.alive();
+                    let entries = alive.iter().filter(|&&live| live).count();
+                    if mutated && alive.len() - entries > alive.len() / 4 {
+                        Arc::make_mut(&mut snap).compact(alive);
+                    }
+                    let old = shared.snapshot.write().unwrap().replace(snap.clone());
+                    drop(old);
+                    published = Some(snap);
+                    shared.pending.set_dormant(false);
+                    shared.touch_access();
+                    {
+                        let mut st = shared.state.lock().unwrap();
+                        st.ready = true;
+                        st.scanning = false;
+                        st.entries = entries;
+                        st.dirs = published.as_ref().unwrap().dir_count;
+                        st.distinct = published.as_ref().unwrap().strings.len();
+                        st.roots = published.as_ref().unwrap().roots.len();
+                        let state = st.clone();
+                        drop(st);
+                        report(IndexEvent::State(state));
+                    }
+                    if notify_load {
+                        shared.load_gate.finish(false);
+                        notify_load = false;
+                    }
+                    checkpoint_pending |= mutated;
+                    if mutated {
+                        last_saved_at = Some(Instant::now());
+                    }
+                } else {
+                    if notify_load {
+                        shared.load_gate.finish(false);
+                        notify_load = false;
+                    }
+                    rebuild = true;
+                    dormant_dirty.clear();
+                    dormant_overflow = false;
+                }
             }
-            let s = Arc::make_mut(&mut published);
+        }
+
+        // 2. Handle full rebuild or live incremental refresh while resident.
+        let scanning = rebuild || (published.is_some() && !dirty.is_empty());
+        let mut mutated = false;
+        if scanning {
+            if !initial {
+                let mut state = shared.state.lock().unwrap();
+                state.scanning = true;
+                let scanning_state = state.clone();
+                drop(state);
+                report(IndexEvent::State(scanning_state));
+            }
+            let start = Instant::now();
+            let mut jobs = VecDeque::new();
             if rebuild {
+                if initial {
+                    let mut pending = shared.pending.state.lock().unwrap();
+                    if pending.stop {
+                        return;
+                    }
+                    pending.dirty.clear();
+                    pending.dirty_since = None;
+                    pending.dirty_overflow = false;
+                    pending.rebuild = false;
+                }
+                dormant_dirty.clear();
+                dormant_overflow = false;
+                let mut fresh = IndexSnapshot {
+                    excluded: excluded.clone(),
+                    ..Default::default()
+                };
+                let mut intern = StringInterner::with_capacity(4096);
                 for p in &paths {
                     let volume = p.ancestors().last().unwrap_or(p).to_owned();
                     let (journal, _, next) = journal::cursor(&volume).unwrap_or_default();
-                    let entry = s.push(ROOT, "", DIR, 0, 0);
+                    let entry = fresh.push_with(&mut intern, ROOT, "", DIR, 0, 0);
                     let fid = journal::file_id(p);
                     if let Some(id) = fid {
-                        s.ids.insert(id, entry);
+                        fresh.push_id_unsorted(id, entry);
                     }
-                    s.roots.push(Root {
+                    fresh.roots.push(Root {
                         path: p.clone(),
                         entry,
                         volume,
@@ -598,105 +1687,186 @@ fn run(
                         journal,
                         next,
                     });
-                    jobs.push(Job {
+                    jobs.push_back(Job {
                         entry,
                         path: p.clone(),
                         gated: gated(p),
                     });
                 }
-            } else {
-                for path in &dirty {
-                    if let Some(&entry) = s.directories.get(&key(path)) {
-                        jobs.push(Job {
-                            entry,
-                            path: path.clone(),
-                            gated: gated(path),
-                        });
-                    }
+                if pool
+                    .populate(&mut fresh, &mut intern, jobs, &shared.stop)
+                    .is_none()
+                    || shared.stop.is_cancelled()
+                {
+                    return;
                 }
-            }
-            pool.refresh(s, jobs, &shared.stop);
-            if shared.stop.is_cancelled() {
-                return;
-            }
-            s.compact();
-            s.reindex();
-            if rebuild {
+                drop(intern);
+                fresh.finalize_ids();
+                fresh.reindex();
+                fresh.shrink_to_fit();
                 report(IndexEvent::Scan {
                     ms: ms(start),
-                    entries: s.flags.len(),
-                    dirs: s.directories.len(),
+                    entries: fresh.flags.len(),
+                    dirs: fresh.dir_count,
                     threads: threads(),
                     hdd_gated: gates.values().any(|v| *v),
                 });
+                published = Some(Arc::new(fresh));
+                shared.pending.set_dormant(false);
+                shared.touch_access();
+                usn_checked = true;
+                mutated = true;
+                save_now = true;
+            } else if let Some(snap) = published.as_mut() {
+                let mut seen = HashSet::new();
+                for path in dirty.drain() {
+                    if let Some(entry) = snap.lookup_dir(&path) {
+                        if seen.insert(entry) {
+                            jobs.push_back(Job {
+                                entry,
+                                gated: gated(&path),
+                                path,
+                            });
+                        }
+                    }
+                }
+                let Some(changed) = pool.refresh(snap, jobs, &shared.stop) else {
+                    return;
+                };
+                mutated = changed;
             }
-            save = true;
-            rebuild = false;
             dirty.clear();
         }
-        if save {
-            let s = published.as_ref();
-            let start = Instant::now();
-            let saved = {
-                let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
+        if shared.stop.is_cancelled() {
+            return;
+        }
+        if let Some(snap) = published.as_mut() {
+            if initial || mutated {
+                let alive = snap.alive();
+                let entries = alive.iter().filter(|&&live| live).count();
+                if mutated && alive.len() - entries > alive.len() / 4 {
+                    Arc::make_mut(snap).compact(alive);
+                }
+                let old = shared.snapshot.write().unwrap().replace(snap.clone());
+                drop(old);
+                let mut st = shared.state.lock().unwrap();
+                st.entries = entries;
+                st.dirs = snap.dir_count;
+                st.distinct = snap.strings.len();
+                st.roots = snap.roots.len();
+            }
+        }
+        if notify_load {
+            shared.load_gate.finish(false);
+        }
+
+        // 3. Checkpoint save and idle memory eviction when resident.
+        let now = Instant::now();
+        let evict_at = published
+            .as_ref()
+            .map(|_| shared.last_access() + evict_idle);
+        let evict_due = evict_at.is_some_and(|t| t <= now);
+        checkpoint_pending |= mutated || (published.is_some() && save_now);
+        let due = retry_at.or_else(|| last_saved_at.map(|t| t + save_cooldown));
+        let saving = published.is_some()
+            && checkpoint_pending
+            && (save_now || evict_due || due.is_none_or(|t| t <= now));
+        let mut failed = false;
+        if saving {
+            if let Some(snap) = published.as_ref() {
+                let start = Instant::now();
+                let saved = {
+                    let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
+                    if shared.stop.is_cancelled() {
+                        return;
+                    }
+                    disk::save(&config.file, snap, &shared.stop)
+                };
                 if shared.stop.is_cancelled() {
                     return;
                 }
-                disk::save(&config.file, s)
-            };
-            let failed = saved.is_err();
-            if let Ok(bytes) = saved {
-                report(IndexEvent::Save {
-                    ms: ms(start),
-                    entries: s.flags.len(),
-                    bytes,
-                });
-                shared.state.lock().unwrap().saves += 1;
+                if let Ok(bytes) = saved {
+                    disk::remove_dirty(&config.file);
+                    last_saved_at = Some(Instant::now());
+                    checkpoint_pending = false;
+                    retry_at = None;
+                    shared.state.lock().unwrap().saves += 1;
+                    report(IndexEvent::Save {
+                        ms: ms(start),
+                        entries: snap.flags.len(),
+                        bytes,
+                    });
+                } else {
+                    retry_at = Some(Instant::now() + SAVE_RETRY);
+                    failed = true;
+                }
             }
-            let old = shared.snapshot.write().unwrap().replace(published.clone());
-            drop(old);
-            let entries = s.alive().into_iter().filter(|x| *x).count();
+        }
+        if initial || scanning || saving {
             let mut st = shared.state.lock().unwrap();
             st.ready = true;
             st.scanning = false;
-            st.entries = entries;
-            st.dirs = s.directories.len();
-            st.distinct = s.strings.len();
-            st.roots = s.roots.len();
             let state = st.clone();
             drop(st);
-            if failed {
-                report(IndexEvent::Error);
+            report(if failed {
+                IndexEvent::Error
             } else {
-                report(IndexEvent::State(state));
-            }
-            save = false;
+                IndexEvent::State(state)
+            });
         }
-        let Ok(mut command) = rx.recv() else { return };
-        let until = Instant::now() + Duration::from_secs(1);
-        loop {
-            match command {
-                Command::Stop => return,
-                Command::Save => {
-                    save = true;
-                    break;
-                }
-                Command::Rebuild => {
-                    rebuild = true;
-                    break;
-                }
-                Command::Dirty(paths) => dirty.extend(paths),
-            }
-            if Instant::now() >= until {
-                break;
-            }
-            let Ok(next) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) else {
-                break;
-            };
-            command = next;
-            if shared.stop.is_cancelled() {
-                return;
+        initial = false;
+
+        // If resident, idle past evict_idle, and cleanly saved on disk, drop in-memory snapshot.
+        if published.is_some()
+            && !checkpoint_pending
+            && !failed
+            && shared.last_access() + evict_idle <= Instant::now()
+        {
+            let mut pending = shared.pending.state.lock().unwrap();
+            if !pending.stop
+                && !pending.rebuild
+                && !pending.load_requested
+                && !pending.save_now
+                && pending.dirty.is_empty()
+                && shared.last_access() + evict_idle <= Instant::now()
+            {
+                pending.dormant = true;
+                drop(pending);
+                let old = shared.snapshot.write().unwrap().take();
+                drop(old);
+                published = None;
+                last_saved_at = None;
+                retry_at = None;
             }
         }
+
+        let checkpoint_deadline = if published.is_some() && checkpoint_pending {
+            retry_at.or(due)
+        } else {
+            None
+        };
+        let evict_deadline = published
+            .as_ref()
+            .map(|_| shared.last_access() + evict_idle);
+        let work = shared
+            .pending
+            .wait(batch, checkpoint_deadline, evict_deadline);
+        if work.stop {
+            if published.is_none() && !dormant_overflow && !work.dirty_overflow {
+                dormant_dirty.extend(work.dirty);
+                if !dormant_dirty.is_empty() && dormant_dirty.len() <= MAX_PENDING_DIRTY {
+                    disk::save_dirty(&config.file, &dormant_dirty);
+                }
+            }
+            return;
+        }
+        if work.dirty_overflow {
+            dormant_overflow = true;
+            dormant_dirty.clear();
+        }
+        rebuild = work.rebuild;
+        load_requested = work.load_requested;
+        save_now = work.save_now;
+        dirty = work.dirty;
     }
 }

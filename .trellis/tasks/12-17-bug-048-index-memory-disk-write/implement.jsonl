@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/project/index.md", "reason": "Project rules and Dev-only boundary"}
+{"file": ".trellis/spec/rust/index.md", "reason": "Rust layer coding guidelines"}
+{"file": ".trellis/spec/rust/threading.md", "reason": "Threading and nonblocking shutdown rules"}
+{"file": ".trellis/spec/rust/identity-and-data.md", "reason": "Identity and persistent data rules"}
