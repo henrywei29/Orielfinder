@@ -25,6 +25,7 @@ pub struct Layout {
     pub min_height: f32,
     pub axis: Axis,
     pub padding: f32,
+    pub padding_y: Option<f32>,
     pub spacing: f32,
 }
 #[derive(Default)]
@@ -47,11 +48,12 @@ pub fn layout(tree: &Tree, client_size_px: (i32, i32), dpi: u32) -> Rects {
         out.0
             .insert(id, Rect::new(px(r[0]), px(r[1]), px(r[2]), px(r[3])));
         let p = e.layout.padding.max(0.0);
+        let py = e.layout.padding_y.unwrap_or(p).max(0.0);
         let inner = [
             r[0] + p,
-            r[1] + p,
+            r[1] + py,
             (r[2] - p).max(r[0] + p),
-            (r[3] - p).max(r[1] + p),
+            (r[3] - py).max(r[1] + py),
         ];
         let horizontal = e.layout.axis == Axis::Horizontal;
         let children: Vec<_> = e

@@ -342,11 +342,6 @@ pub(super) fn draw_tab_strip(
     active_kind: TabKind,
 ) {
     let l = &tabs.layout;
-    frame.line(
-        [l.viewport[0], 39.5],
-        [l.viewport[2], 39.5],
-        theme::palette().border_subtle,
-    );
     let viewport = l.tab_viewport();
     frame.clip(viewport);
     // Dock ghost (02 §3.8 step 8): neighbours from the insert index make room.
@@ -375,7 +370,7 @@ pub(super) fn draw_tab_strip(
         if active {
             frame.rounded_fill_alpha(card, 8.0, theme::palette().card, alpha);
             frame.rounded_outline_alpha(card, 8.0, 1.0, theme::palette().border_card, alpha);
-            // Square bottom joins the toolbar and covers the caption line.
+            // Square off the active tab at the bottom of the strip.
             frame.rounded_fill_alpha(
                 [card[0] + 0.5, card[3] - 8.0, card[2] - 0.5, card[3] + 1.0],
                 0.0,

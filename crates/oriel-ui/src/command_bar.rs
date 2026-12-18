@@ -9,7 +9,7 @@ use oriel_core::catalogue::Key;
 use oriel_core::{settings::Placement, view_mode::ViewMode};
 use oriel_fs::{SortColumn, SortDirection, SortOrder};
 
-pub const ROW_HEIGHT: f32 = 36.0;
+pub const ROW_HEIGHT: f32 = 34.0;
 pub const PADDING_X: f32 = 8.0;
 pub const BTN_SIZE: f32 = 28.0;
 pub const BTN_RADIUS: f32 = crate::theme::metrics::CONTROL_RADIUS;
@@ -145,7 +145,7 @@ pub struct ToolbarState {
     pub bin_delete: bool,
     pub bin_empty: bool,
     pub bin_refresh: bool,
-    /// A split or multi-pane workspace is shown (accent glyph, no bottom border).
+    /// A split or multi-pane workspace is shown (accent glyph).
     pub split: bool,
     pub preview_enabled: bool,
     pub preview_on: bool,
@@ -227,7 +227,6 @@ pub struct BarLayout {
     pub scroll: f32,
     pub max_scroll: f32,
     pub(crate) pill: Option<[f32; 4]>,
-    pub(crate) separators: [Option<[f32; 4]>; 4],
     buttons: [Option<[f32; 4]>; BarHit::ALL.len()],
 }
 
@@ -254,7 +253,6 @@ impl BarLayout {
             scroll: 0.0,
             max_scroll: 0.0,
             pill: None,
-            separators: [None; 4],
             buttons: [None; BarHit::ALL.len()],
         };
         let [left, top, right, bottom] = rect;
@@ -264,7 +262,6 @@ impl BarLayout {
         let mid_y = (top + bottom) * 0.5;
         let top = mid_y - BTN_SIZE * 0.5;
         let button = |x, w| [x, top, x + w, top + BTN_SIZE];
-        let separator = |x, h: f32| [x, mid_y - h * 0.5, x + 1.0, mid_y + h * 0.5];
         let dropdowns = !split || multi.is_some();
         let pill = 4.0 + BTN_SIZE * 4.0 + if dropdowns { DROP_BTN_WIDTH } else { 0.0 };
         const NEW_DROP: f32 = 20.0;
@@ -316,7 +313,6 @@ impl BarLayout {
                     DROP_BTN_WIDTH,
                 );
             }
-            layout.separators[0] = Some(separator(x + pill + 6.0, 18.0));
             put(BarHit::NewFolder, x + pill + 13.0, BTN_SIZE);
             put(BarHit::NewDropdown, x + pill + 13.0 + BTN_SIZE, NEW_DROP);
             if multi.is_some() {
@@ -325,7 +321,6 @@ impl BarLayout {
             if arrange {
                 put(BarHit::Arrangement, x + file_end + ADD + 12.0, ARRANGE);
             }
-            layout.separators[1] = Some(separator(x + left_w - 5.0, 20.0));
             let x = if layout.max_scroll == 0.0 {
                 right - PADDING_X - right_w
             } else {
@@ -348,10 +343,8 @@ impl BarLayout {
             {
                 put(hit, x + i as f32 * (BTN_SIZE + 2.0), BTN_SIZE);
             }
-            layout.separators[2] = Some(separator(x + EDIT + 4.0, 20.0));
             if dropdowns {
                 put(BarHit::SortDropdown, x + EDIT + 9.0, SORT_BTN_WIDTH);
-                layout.separators[3] = Some(separator(x + EDIT + sort + 4.0, 20.0));
             }
             put(BarHit::Split, x + EDIT + sort + 9.0, BTN_SIZE);
         } else {
@@ -363,9 +356,7 @@ impl BarLayout {
             put(BarHit::BinRestore, x, BTN_SIZE);
             put(BarHit::BinDeletePermanent, x + BTN_SIZE + 2.0, BTN_SIZE);
             let x = x + 2.0 * BTN_SIZE + 2.0;
-            layout.separators[0] = Some(separator(x + 4.0, 20.0));
             put(BarHit::BinEmpty, x + 9.0, BTN_SIZE);
-            layout.separators[1] = Some(separator(x + 9.0 + BTN_SIZE + 4.0, 20.0));
             put(BarHit::BinRefresh, x + 18.0 + BTN_SIZE, BTN_SIZE);
         }
         layout

@@ -38,7 +38,7 @@ fn multi_keeps_active_pane_controls_and_scrolls_to_the_split_button() {
     ] {
         assert!(state.enabled(hit));
     }
-    let rect = [0.0, 0.0, 260.0, 36.0];
+    let rect = [0.0, 0.0, 260.0, ROW_HEIGHT];
     let start = BarLayout::with_workspace(rect, state.mode, 0.0, state.split, state.multi);
     assert!(start.max_scroll > 0.0);
     assert!(start.visible_rect(BarHit::AddPane).is_some());
@@ -213,39 +213,44 @@ fn wide_bar_right_aligns_both_action_groups() {
         (BarMode::FolderOrHome, BarHit::Split, 28.0),
         (BarMode::RecycleBin, BarHit::BinRefresh, 28.0),
     ] {
-        let bar = BarLayout::compute([206.0, 40.0, 900.0, 76.0], mode, 80.0, false);
+        let bar = BarLayout::compute([206.0, 76.0, 900.0, 110.0], mode, 80.0, false);
         assert_eq!((bar.scroll, bar.max_scroll), (0.0, 0.0));
-        assert_eq!(bar.rect(last), Some([892.0 - width, 44.0, 892.0, 72.0]));
+        assert_eq!(bar.rect(last), Some([892.0 - width, 79.0, 892.0, 107.0]));
     }
 }
 
 #[test]
 fn narrow_bar_clamps_scroll_and_clips_hits() {
-    let rect = [200.0, 40.0, 400.0, 76.0];
+    let rect = [200.0, 76.0, 400.0, 110.0];
     let start = BarLayout::compute(rect, BarMode::FolderOrHome, -1.0, false);
     assert_eq!((start.scroll, start.max_scroll), (0.0, 330.0));
-    assert_eq!(start.hit(210.0, 44.0), Some(BarHit::DirectMiller));
+    assert_eq!(start.hit(210.0, 79.0), Some(BarHit::DirectMiller));
     assert_eq!(
         start.visible_rect(BarHit::NewFolder),
-        Some([361.0, 44.0, 389.0, 72.0])
+        Some([361.0, 79.0, 389.0, 107.0])
     );
     assert_eq!(
         start.visible_rect(BarHit::NewDropdown),
-        Some([389.0, 44.0, 400.0, 72.0])
+        Some([389.0, 79.0, 400.0, 107.0])
     );
-    assert_eq!(start.hit(400.0, 50.0), None);
+    assert_eq!(start.hit(400.0, 85.0), None);
     let end = BarLayout::compute(rect, BarMode::FolderOrHome, 999.0, false);
     assert_eq!(end.scroll, end.max_scroll);
     assert_eq!(end.visible_rect(BarHit::DirectMiller), None);
-    assert_eq!(end.hit(380.0, 50.0), Some(BarHit::Split));
-    assert_eq!(end.hit(340.0, 50.0), Some(BarHit::SortDropdown));
-    let bin = BarLayout::compute([0.0, 0.0, 80.0, 36.0], BarMode::RecycleBin, 100.0, false);
+    assert_eq!(end.hit(380.0, 85.0), Some(BarHit::Split));
+    assert_eq!(end.hit(340.0, 85.0), Some(BarHit::SortDropdown));
+    let bin = BarLayout::compute(
+        [0.0, 0.0, 80.0, ROW_HEIGHT],
+        BarMode::RecycleBin,
+        100.0,
+        false,
+    );
     assert_eq!((bin.max_scroll, bin.scroll), (68.0, 68.0));
     assert_eq!(bin.visible_rect(BarHit::BinRestore), None);
     assert_eq!(bin.hit(71.0, 18.0), Some(BarHit::BinRefresh));
     for (rect, mode) in [
-        ([0.0, 0.0, 0.0, 36.0], BarMode::FolderOrHome),
-        ([0.0, 36.0, 400.0, 0.0], BarMode::RecycleBin),
+        ([0.0, 0.0, 0.0, ROW_HEIGHT], BarMode::FolderOrHome),
+        ([0.0, ROW_HEIGHT, 400.0, 0.0], BarMode::RecycleBin),
     ] {
         let bar = BarLayout::compute(rect, mode, 42.0, false);
         assert_eq!((bar.scroll, bar.max_scroll), (0.0, 0.0));
@@ -254,28 +259,47 @@ fn narrow_bar_clamps_scroll_and_clips_hits() {
 }
 
 #[test]
-fn demo_command_bar_occupies_36_dip_in_the_main_column() {
+fn demo_address_and_command_rows_are_compact_and_aligned() {
     for dpi in [96, 144, 192] {
         let px = |dip| dip * dpi as i32 / 96;
         let size = (px(900), px(600));
         let mut demo = Demo::new(size, dpi);
+        let address = demo.rects.get(demo.toolbar).unwrap();
+        assert_eq!((address.top, address.bottom), (px(40), px(76)));
+        let copy = demo.current().copy.unwrap();
+        for id in [
+            demo.back,
+            demo.forward,
+            demo.up,
+            demo.refresh,
+            demo.path,
+            copy,
+        ] {
+            let r = demo.rects.get(id).unwrap();
+            assert_eq!((r.top, r.bottom), (px(44), px(72)));
+        }
+        assert_eq!(
+            demo.rects.get(demo.back).unwrap().left,
+            address.left + px(8)
+        );
+        assert_eq!(demo.rects.get(copy).unwrap().right, address.right - px(8));
         let row = demo.rects.get(demo.command_bar).unwrap();
-        assert_eq!((row.left, row.top, row.bottom), (px(206), px(40), px(76)));
+        assert_eq!((row.left, row.top, row.bottom), (px(206), px(76), px(110)));
         let bar = BarLayout::compute(
-            [206.0, 40.0, 900.0, 76.0],
+            [206.0, 76.0, 900.0, 110.0],
             BarMode::FolderOrHome,
             0.0,
             false,
         );
         assert_eq!(
             bar.rect(BarHit::DirectMiller),
-            Some([216.0, 44.0, 244.0, 72.0])
+            Some([216.0, 79.0, 244.0, 107.0])
         );
-        assert_eq!(demo.rects.get(demo.content).unwrap().top, px(128));
+        assert_eq!(demo.rects.get(demo.content).unwrap().top, px(110));
         demo.set_command_bar(false);
         demo.resize(size, dpi);
         assert!(demo.rects.get(demo.command_bar).is_none());
-        assert_eq!(demo.rects.get(demo.content).unwrap().top, px(92));
+        assert_eq!(demo.rects.get(demo.content).unwrap().top, px(76));
     }
 }
 
@@ -405,25 +429,30 @@ fn view_dropdown_opens_the_log_as_an_unchecked_command() {
 
 #[test]
 fn split_bar_drops_view_and_sort_dropdowns_keeps_the_split_button() {
-    let split = BarLayout::compute([206.0, 40.0, 900.0, 76.0], BarMode::FolderOrHome, 0.0, true);
+    let split = BarLayout::compute([206.0, 40.0, 900.0, 74.0], BarMode::FolderOrHome, 0.0, true);
     assert_eq!(split.rect(BarHit::ViewDropdown), None);
     assert_eq!(split.rect(BarHit::SortDropdown), None);
-    assert_eq!(split.rect(BarHit::Split), Some([864.0, 44.0, 892.0, 72.0]));
+    assert_eq!(split.rect(BarHit::Split), Some([864.0, 43.0, 892.0, 71.0]));
     assert_eq!(
         split.rect(BarHit::Preview),
-        Some([647.0, 44.0, 675.0, 72.0])
+        Some([647.0, 43.0, 675.0, 71.0])
     );
     // Pill: four direct view buttons only; new folder follows it.
     assert_eq!(
         split.pill,
-        Some([214.0, 44.0, 214.0 + 4.0 + 4.0 * 28.0, 72.0])
+        Some([214.0, 43.0, 214.0 + 4.0 + 4.0 * 28.0, 71.0])
     );
     assert_eq!(
         split.rect(BarHit::NewFolder).map(|r| r[0]),
         Some(214.0 + 116.0 + 13.0)
     );
     // The bin has no split button.
-    let bin = BarLayout::compute([0.0, 0.0, 900.0, 36.0], BarMode::RecycleBin, 0.0, true);
+    let bin = BarLayout::compute(
+        [0.0, 0.0, 900.0, ROW_HEIGHT],
+        BarMode::RecycleBin,
+        0.0,
+        true,
+    );
     assert_eq!(bin.rect(BarHit::Split), None);
     assert_eq!(bin.rect(BarHit::Preview), None);
     // State: split hides view ▼ / sort ▼ and is lit; the bin cannot split.

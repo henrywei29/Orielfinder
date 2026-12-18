@@ -381,6 +381,7 @@ mod tests {
             ui.set_workspace(&mut workspace);
             assert!(ui.rects.get(ui.toolbar).is_none());
             let host = ui.rects.get(ui.host).unwrap();
+            assert_eq!(host.top, (74 * scale / 2) as i32);
             let first = ui.column_rect(Slot::Multi(0)).unwrap();
             let last = ui.column_rect(Slot::Multi(3)).unwrap();
             assert_eq!(

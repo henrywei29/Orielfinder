@@ -250,32 +250,16 @@ impl App {
 }
 
 impl CommandBarState {
-    pub(in crate::window) fn draw(
-        &self,
-        frame: &Frame<'_>,
-        bar: &BarLayout,
-        scale: f32,
-        first_frame: bool,
-    ) {
+    pub(in crate::window) fn draw(&self, frame: &Frame<'_>, bar: &BarLayout, first_frame: bool) {
         let [l, t, r, b] = bar.viewport;
         if l >= r || t >= b {
             return;
         }
         frame.clip(bar.viewport);
-        let px = 1.0 / scale;
-        // 02 §7.1: bottom border only for a single pane (split: the pane headers
-        // draw their own).
-        if !self.state.split {
-            frame.fill([l, b - px, r, b], theme::palette().border_subtle);
-        }
         if let Some(pill) = bar.pill {
             frame.rounded_fill(pill, GROUP_RADIUS, theme::palette().bg_layer2);
         }
         if first_frame {
-            for [x, t, _, b] in bar.separators.into_iter().flatten() {
-                let x = (x * scale).round() / scale;
-                frame.fill([x, t, x + px, b], theme::palette().border_subtle);
-            }
             if let Some(glyphs) = &self.glyphs {
                 for hit in BarHit::ALL {
                     if bar.visible_rect(hit).is_some() {

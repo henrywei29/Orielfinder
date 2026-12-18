@@ -1,5 +1,5 @@
-//! F6 uses the rebindable CycleRegion command. Order: tabs → address → command
-//! bar → sidebar → panes in layout order → preview → Shelf → interactive Git.
+//! F6 follows the visible rows. Pane-local addresses follow the shared command
+//! bar, while a single address row precedes it.
 //! Read-only status text is skipped. Reverse traverses exactly the same order.
 //! Consecutive panes retain their M5 relative order; overlays trap the command.
 use super::*;
@@ -15,6 +15,7 @@ enum Region {
 }
 fn order(
     panes: impl IntoIterator<Item = PaneId>,
+    pane_headers: bool,
     sidebar: bool,
     preview: bool,
     shelf: bool,
@@ -25,6 +26,9 @@ fn order(
         Region::Address,
         Region::Chrome(Surface::CommandBar),
     ];
+    if pane_headers {
+        out.swap(1, 2);
+    }
     if sidebar {
         out.push(Region::Chrome(Surface::Sidebar));
     }
@@ -65,6 +69,7 @@ pub(in crate::window) fn cycle(app: &mut App, reverse: bool) -> bool {
     let panes: Vec<_> = app.win.panes.active_tab().workspace.pane_ids().collect();
     let mut regions = order(
         panes,
+        app.ui.rects.get(app.ui.toolbar).is_none(),
         app.sidebar.visible,
         app.win.panes.active_tab().workspace.pane_ids().any(|id| {
             app.win
@@ -146,7 +151,17 @@ mod tests {
     fn uia_region_cycle_skips_hidden_and_preserves_consecutive_panes() {
         for count in [1, 2, 6] {
             let panes: Vec<_> = (1..=count).map(PaneId).collect();
-            let regions = order(panes.clone(), false, false, false, false);
+            let regions = order(panes.clone(), count > 1, false, false, false, false);
+            let command = Region::Chrome(Surface::CommandBar);
+            let address = Region::Address;
+            assert_eq!(
+                regions[1..3],
+                if count == 1 {
+                    [address, command]
+                } else {
+                    [command, address]
+                }
+            );
             assert_eq!(
                 &regions[3..],
                 panes.iter().copied().map(Region::Pane).collect::<Vec<_>>()
@@ -162,13 +177,13 @@ mod tests {
                 assert_eq!(next(&regions, forward, true), Some(*region));
             }
         }
-        let regions = order([PaneId(1), PaneId(2)], true, true, true, true);
+        let regions = order([PaneId(1), PaneId(2)], true, true, true, true, true);
         assert_eq!(
             regions,
             vec![
                 Region::Chrome(Surface::Tabs),
-                Region::Address,
                 Region::Chrome(Surface::CommandBar),
+                Region::Address,
                 Region::Chrome(Surface::Sidebar),
                 Region::Pane(PaneId(1)),
                 Region::Pane(PaneId(2)),

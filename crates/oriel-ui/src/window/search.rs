@@ -18,6 +18,15 @@ pub(super) const TIMER_TOOLTIP: usize = 35;
 const SYNC: usize = 1;
 const CHANGE: usize = 2;
 const BLUR: usize = 3;
+fn search_rect([_, top, right, bottom]: [f32; 4]) -> [f32; 4] {
+    let y = (top + bottom - crate::command_bar::BTN_SIZE) * 0.5;
+    [
+        right - 228.0,
+        y,
+        right - 8.0,
+        y + crate::command_bar::BTN_SIZE,
+    ]
+}
 fn label_color(enabled: bool, query: &str) -> u32 {
     if !enabled {
         crate::theme::palette().text_disabled.rgb
@@ -190,13 +199,7 @@ impl App {
         let Some(rect) = self.ui.rects.get(self.ui.command_bar) else {
             return;
         };
-        let scale = self.g.dpi().max(96.0) / 96.0;
-        self.search.rect = [
-            rect.right as f32 / scale - 228.0,
-            rect.top as f32 / scale + 4.0,
-            rect.right as f32 / scale - 8.0,
-            rect.top as f32 / scale + 32.0,
-        ];
+        self.search.rect = search_rect(self.ui.dip_rect(rect));
         self.search.enabled = self.search_enabled();
         let pane = self.win.active();
         let strings = pane.model.strings;
@@ -953,6 +956,50 @@ pub(super) fn run_pending_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_controls_fit_text_and_icons_at_maximum_zoom() {
+        use oriel_core::view_mode::{Density, Metrics, MAX_ZOOM};
+        let engine = oriel_render::TextEngine::new().unwrap();
+        for density in Density::ALL {
+            let m = Metrics::new(density.spacing(), MAX_ZOOM);
+            for (label, style, size) in [
+                ("Folder \u{6587}\u{4ef6}", TextStyle::Name, m.address_font()),
+                (
+                    "Search \u{641c}\u{7d22}",
+                    TextStyle::Name,
+                    m.chrome_font(FONT_DIP),
+                ),
+                ("\u{e80f}", TextStyle::Icon, m.address_icon_font()),
+                ("\u{e8f4}", TextStyle::Icon, m.chrome_font(16.)),
+            ] {
+                let text = label.encode_utf16().collect::<Vec<_>>();
+                let layout = engine
+                    .layout_sized(&text, 180., 28., style, false, Some(size))
+                    .unwrap();
+                let [_, top, _, bottom] = layout.bounds();
+                assert!(
+                    top >= 0. && bottom <= 28.,
+                    "{label} {size}: {top}..{bottom}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn search_aligns_with_command_buttons_in_both_layouts() {
+        for (top, bottom, split) in [(76., 110., false), (40., 74., true)] {
+            let row = [206., top, 1000., bottom];
+            let [left, y, right, end] = search_rect(row);
+            assert_eq!((left, right), (772., 992.));
+            let bar = crate::command_bar::BarLayout::compute(
+                row,
+                crate::command_bar::BarMode::FolderOrHome,
+                0.,
+                split,
+            );
+            let button = bar.rect(crate::command_bar::BarHit::DirectMiller).unwrap();
+            assert_eq!((y, end), (button[1], button[3]));
+        }
+    }
     #[test]
     fn unfocused_label_color_distinguishes_query_placeholder_and_disabled() {
         assert_eq!(

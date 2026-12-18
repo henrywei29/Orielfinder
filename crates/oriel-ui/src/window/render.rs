@@ -216,7 +216,7 @@ impl App {
                 );
                 frame.display_list(&display_list);
                 if self.tool.is_none() {
-                    command_bar.draw(frame, &bar, dpi / 96.0, first_frame);
+                    command_bar.draw(frame, &bar, first_frame);
                     search.draw(frame);
                     tab_strip::draw_tab_strip(frame, strip, active_index, active_kind);
                 } else if let Some(title) = &self.tool_caption {
@@ -513,7 +513,7 @@ impl App {
                                 self.window_active,
                             );
                             f.display_list(&display_list);
-                            self.command_bar.draw(f, &bar, dpi / 96.0, self.first_frame);
+                            self.command_bar.draw(f, &bar, self.first_frame);
                             self.search.draw(f);
                             if self.tool.is_none() {
                                 tab_strip::draw_tab_strip(f, &self.tabs, active_index, active_kind);

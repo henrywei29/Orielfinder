@@ -289,10 +289,10 @@ fn toolbar_buttons_and_bindings_skip_disabled_and_keep_the_list_origin() {
         focus_order(&d.tree),
         [d.up, d.refresh, d.path, copy, d.content]
     );
-    assert_eq!(d.rects.get(d.content).unwrap().top, 128);
+    assert_eq!(d.rects.get(d.content).unwrap().top, 110);
     d.set_command_bar(false);
     d.resize((900, 600), 96);
-    assert_eq!(d.rects.get(d.content).unwrap().top, 92);
+    assert_eq!(d.rects.get(d.content).unwrap().top, 76);
     for id in [d.back, d.forward, d.up, d.refresh] {
         let r = d.rects.get(id).unwrap();
         assert_eq!((r.right - r.left, r.bottom - r.top), (28, 28));

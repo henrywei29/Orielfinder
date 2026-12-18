@@ -223,24 +223,15 @@ impl Demo {
             },
             "",
         );
-        let command_bar = insert(
-            &mut tree,
-            main,
-            Kind::Container,
-            Layout {
-                height: Size::Fixed(crate::command_bar::ROW_HEIGHT),
-                ..Layout::default()
-            },
-            "",
-        );
         let toolbar = insert(
             &mut tree,
             main,
             Kind::Container,
             Layout {
-                height: Size::Fixed(52.0),
+                height: Size::Fixed(36.0),
                 axis: Axis::Horizontal,
                 padding: 8.0,
+                padding_y: Some(4.0),
                 spacing: 4.0,
                 ..Layout::default()
             },
@@ -263,6 +254,16 @@ impl Demo {
             "",
         );
         let copy = button(&mut tree);
+        let command_bar = insert(
+            &mut tree,
+            main,
+            Kind::Container,
+            Layout {
+                height: Size::Fixed(crate::command_bar::ROW_HEIGHT),
+                ..Layout::default()
+            },
+            "",
+        );
         let host = insert(
             &mut tree,
             main,
@@ -721,7 +722,12 @@ impl Demo {
             match e.kind {
                 Kind::Container => out.0.push(DrawCmd::FillRect {
                     rect,
-                    color: theme::palette().chrome.into(),
+                    color: if id == self.toolbar {
+                        theme::palette().bg_layer2
+                    } else {
+                        theme::palette().chrome
+                    }
+                    .into(),
                 }),
                 Kind::Button => {
                     let color = if e.enabled && self.input.pressed == Some(id) {
@@ -861,6 +867,12 @@ mod tests {
             assert_eq!(ui.slot_at(host.left + 5, host.top + 5), Some(Slot::Single));
             ui.set_split(Some(0.5));
             assert!(ui.rects.get(ui.toolbar).is_none());
+            let bar = ui.rects.get(ui.command_bar).unwrap();
+            assert_eq!(
+                (bar.top, bar.bottom),
+                ((40.0 * s) as i32, (74.0 * s) as i32)
+            );
+            assert_eq!(ui.rects.get(ui.host).unwrap().top, bar.bottom);
             let (l, r, d) = (
                 ui.column_rect(Slot::Left).unwrap(),
                 ui.column_rect(Slot::Right).unwrap(),
