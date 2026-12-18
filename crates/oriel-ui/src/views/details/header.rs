@@ -15,6 +15,52 @@ mod appearance_tests {
     use super::*;
     use crate::views::{Metrics, View};
     #[test]
+    fn details_header_resort_reuses_rows_and_refreshes_arrow_and_positions() {
+        let mut d = crate::views::testing::Harness::details(&crate::strings::EN);
+        let engine = TextEngine::new().unwrap();
+        let listing = std::sync::Arc::new(oriel_fs::FolderListing {
+            entries: ["a.txt", "b.txt", "c.txt"]
+                .into_iter()
+                .map(|name| oriel_fs::Entry::new(name.encode_utf16().collect(), 0, 1, 2).unwrap())
+                .collect(),
+            directory_mtime: 0,
+            timings: Default::default(),
+        });
+        let rect = [0., 0., 900., 600.];
+        d.layout(rect, 96);
+        d.set_listing(listing.clone());
+        let prepare = |v: &mut Details, m: &FolderModel| {
+            v.prepare(m, &engine, &|_| "date".into(), ",").unwrap()
+        };
+        prepare(&mut d.v, &d.m);
+        assert!(d.v.header_text(&d.m, Column::Name).ends_with('▲'));
+        assert_eq!(d.v.cache[&0].position, 0);
+        let generation = d.m.text_generation;
+        let mut order = d.m.effective_order();
+        crate::pane::model::toggle_sort(&mut order, SortColumn::Name);
+        d.set_order(order);
+        assert_ne!(generation, d.m.text_generation);
+        assert_eq!(d.v.cache.len(), 3);
+        assert!(d.v.headers.is_empty());
+        prepare(&mut d.v, &d.m);
+        assert_eq!(d.v.layouts_created, d.v.columns.visible.len());
+        assert!(d.v.header_text(&d.m, Column::Name).ends_with('▼'));
+        assert_eq!(d.v.cache[&0].position, 2);
+
+        d.metrics = Metrics::new(2., 5.);
+        d.layout(rect, 96);
+        assert!(d.v.cache.is_empty());
+        prepare(&mut d.v, &d.m);
+        d.m.set_strings(&crate::strings::ZH);
+        // A subsequent sort before the next frame must not mask a text change.
+        d.set_order(Default::default());
+        assert!(d.v.cache.is_empty());
+        prepare(&mut d.v, &d.m);
+        d.set_listing(listing);
+        assert!(d.v.cache.is_empty());
+    }
+
+    #[test]
     fn zoom_increases_header_text_and_header_row_height() {
         let engine = TextEngine::new().unwrap();
         let model = FolderModel::new(&crate::strings::EN);
@@ -349,12 +395,34 @@ impl Details {
         }
         Ok(())
     }
+    pub(crate) fn pressed_column(&self) -> Option<Column> {
+        match self.header_drag {
+            Some(HeaderDrag::Press {
+                column,
+                moving: false,
+                ..
+            }) if column.sortable() => Some(column),
+            _ => None,
+        }
+    }
     pub(super) fn draw_header(&self, model: &FolderModel, frame: &Frame<'_>) {
         let scale = self.scale();
         let header = [self.rect[0], self.rect[1], self.body[2], self.body[1]];
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
         frame.fill(dip(header), crate::theme::palette().bg_layer2.rgb);
         frame.clip(dip(header));
+        if let Some(column) = self.pressed_column() {
+            let left = self.column_left(column);
+            frame.fill(
+                dip([
+                    left,
+                    header[1],
+                    left + self.columns.width(column),
+                    header[3],
+                ]),
+                crate::theme::palette().toolbar_pressed,
+            );
+        }
         let dragging = match self.header_drag {
             Some(HeaderDrag::Press {
                 column,

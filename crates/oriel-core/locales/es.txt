@@ -976,7 +976,7 @@ Settings_ShelfSave	Guardar elementos de la bandeja
 Settings_NextExit	Guarda los elementos en la próxima salida y los restaura en el siguiente inicio.
 Settings_SkipOfficeTemporary	Omitir archivos temporales de Office al copiar
 Settings_NextCopy	Se aplica a la próxima operación de copia.
-Settings_AutostartDescription	Iniciar OrielFolder Dev al iniciar sesión en Windows.
+Settings_AutostartDescription	Iniciar {0} al iniciar sesión en Windows.
 Settings_AutostartReading	Leyendo estado de inicio automático…
 Settings_AutostartWorking	Actualizando registro de inicio automático…
 Settings_AutostartOn	Habilitado al iniciar sesión en Windows.

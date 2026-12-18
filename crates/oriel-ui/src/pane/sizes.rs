@@ -82,13 +82,11 @@ impl Pane<'_> {
     /// Requests sizes for the folder rows on screen (Details only); cached sizes
     /// fill in immediately, before the view shapes its cells.
     pub(crate) fn request_folder_sizes(&mut self) {
-        if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
-            return;
-        }
-        if self.s.views.mode != crate::views::ViewMode::Details {
-            return;
-        }
-        if self.s.model.listing.is_none() {
+        if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some()
+            || self.s.views.mode != crate::views::ViewMode::Details
+            || self.s.model.listing.is_none()
+        {
+            self.s.model.set_folder_sizes_pending(HashSet::new());
             return;
         }
         let range = crate::views::View::visible_range(&self.s.views.details, &self.s.model);
@@ -102,6 +100,7 @@ impl Pane<'_> {
         }
         self.s.sizes.last = Some(pass);
         if oriel_fs::skips_size(&self.s.navigation.current.join("x")) {
+            self.s.model.set_folder_sizes_pending(HashSet::new());
             return;
         }
         let mut visible = HashSet::new();
@@ -136,6 +135,8 @@ impl Pane<'_> {
             let text = super::format::folder_size(bytes, &self.w.decimal);
             self.s.model.set_folder_size(id, bytes, text);
         }
+        let pending_ids = self.s.sizes.pending.values().copied().collect();
+        self.s.model.set_folder_sizes_pending(pending_ids);
     }
     /// WM_FOLDER_SIZES: apply finished calculations of the current listing.
     pub(crate) fn poll_folder_sizes(&mut self, ctx: &mut PaneContext<'_>) {
@@ -144,6 +145,7 @@ impl Pane<'_> {
             return;
         };
         let mut filled = 0usize;
+        let mut cleared = false;
         for (path, bytes) in service.take_results() {
             let Some(id) = self.s.sizes.pending.remove(&key(&path)) else {
                 continue;
@@ -152,10 +154,14 @@ impl Pane<'_> {
                 let text = super::format::folder_size(bytes as u64, &self.w.decimal);
                 self.s.model.set_folder_size(id, bytes as u64, text);
                 filled += 1;
+            } else {
+                cleared |= self.s.model.finish_folder_size_pending(id);
             }
         }
         if filled > 0 {
             record(ctx.diag, "folder_sizes", &[("filled", &filled.to_string())]);
+        }
+        if filled > 0 || cleared {
             ctx.changed(true);
         }
     }
@@ -176,6 +182,7 @@ impl Pane<'_> {
                 .map(|e| current.join(OsString::from_wide(e.name()))),
         );
         self.s.model.folder_sizes.clear();
+        self.s.model.folder_sizes_pending.clear();
         self.s.model.size_generation += 1;
     }
 }

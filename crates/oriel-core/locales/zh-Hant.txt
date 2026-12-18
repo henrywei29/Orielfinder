@@ -944,7 +944,7 @@ Settings_ShelfSave	儲存暫存架項目
 Settings_NextExit	下次結束時儲存項目，並於下次啟動時還原。
 Settings_SkipOfficeTemporary	複製時略過 Office 暫存檔
 Settings_NextCopy	下次複製作業時套用。
-Settings_AutostartDescription	登入 Windows 時啟動 OrielFolder Dev。
+Settings_AutostartDescription	登入 Windows 時啟動 {0}。
 Settings_AutostartReading	正在讀取啟動狀態…
 Settings_AutostartWorking	正在更新啟動登錄…
 Settings_AutostartOn	已啟用 Windows 登入時啟動。

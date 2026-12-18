@@ -861,7 +861,7 @@ Settings_NextExit	下次退出时保存项目，并在启动时恢复。
 Settings_SkipOfficeTemporary	复制时跳过 Office 临时文件
 Settings_NextCopy	下次复制时生效。
 Settings_Autostart	开机启动
-Settings_AutostartDescription	登录 Windows 时启动 OrielFolder Dev。
+Settings_AutostartDescription	登录 Windows 时启动 {0}。
 Settings_AutostartReading	正在读取启动状态…
 Settings_AutostartWorking	正在更新启动项…
 Settings_AutostartOn	已启用，将在登录 Windows 时启动。

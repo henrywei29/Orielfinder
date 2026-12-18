@@ -39,6 +39,15 @@ pub fn permutation(
 ) -> Vec<u32> {
     arrange(listing, order, false, show_hidden, type_name)
 }
+fn visible_indices(listing: &FolderListing, show_hidden: bool) -> Vec<u32> {
+    listing
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !oriel_fs::should_hide(e.attributes, show_hidden))
+        .filter_map(|(i, _)| u32::try_from(i).ok())
+        .collect()
+}
 /// `permutation` with the Downloads rule: `mixed` drops "folders first" (03 §7.1).
 /// The Downloads override is always Date modified, so Type keeps folders first.
 pub fn arrange(
@@ -48,13 +57,7 @@ pub fn arrange(
     show_hidden: bool,
     type_name: &dyn Fn(&Entry) -> String,
 ) -> Vec<u32> {
-    let mut indices: Vec<u32> = listing
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !oriel_fs::should_hide(e.attributes, show_hidden))
-        .filter_map(|(i, _)| u32::try_from(i).ok())
-        .collect();
+    let mut indices = visible_indices(listing, show_hidden);
     if order.column == SortColumn::Type {
         // One key per distinct extension; no Entry clones, no per-comparison API calls.
         let mut types = HashMap::new();
@@ -206,6 +209,10 @@ pub struct FolderModel {
     pub depths: Vec<u8>,
     /// Computed folder sizes of this listing (03 §5.6): bytes + display text.
     pub folder_sizes: HashMap<u32, (u64, String)>,
+    /// Visible folder rows currently waiting for background size calculation.
+    pub folder_sizes_pending: std::collections::HashSet<u32>,
+    /// Spinner phase (radians) shared by pending folder-size cells while animating.
+    pub folder_size_phase: f32,
     /// Only folder-size text is stale (views drop their Size cells).
     pub size_generation: u64,
     show_file_extensions: bool,
@@ -213,8 +220,10 @@ pub struct FolderModel {
     pub strings: &'static Strings,
     pub message: String,
     pub load_error: bool,
-    /// Every view's cached item text is stale (data, order, filters, extensions).
+    /// Broad revision for views and position-dependent service plans.
     pub text_generation: u64,
+    /// Subset of text_generation increments that only permuted stable row IDs.
+    order_generation: u64,
     /// Only Shell type-name text is stale.
     pub types_generation: u64,
     /// A different folder (or an error page) replaced the listing: reset scrolling.
@@ -440,6 +449,8 @@ impl FolderModel {
             filter: None,
             unfiltered: 0,
             folder_sizes: HashMap::new(),
+            folder_sizes_pending: std::collections::HashSet::new(),
+            folder_size_phase: 0.0,
             size_generation: 0,
             root: Default::default(),
             tree: Default::default(),
@@ -451,6 +462,7 @@ impl FolderModel {
             message: strings.loading.into(),
             load_error: false,
             text_generation: 0,
+            order_generation: 0,
             types_generation: 0,
             listing_generation: 0,
             uia_generation: 0,
@@ -461,17 +473,13 @@ impl FolderModel {
         self.fill_git_states(listing);
         let (types, strings) = (&self.types, self.strings);
         let order = self.effective_order();
-        let mut indices = if self.search_paths.is_some()
-            && (self.search_relevance || self.search_location_desc.is_some())
+        // The Git comparator below already includes folders and the full name
+        // tie-breaker. Preserve input order for identical names in search results.
+        let mut indices = if order.column == SortColumn::Git
+            || (self.search_paths.is_some()
+                && (self.search_relevance || self.search_location_desc.is_some()))
         {
-            (0..listing.entries.len() as u32)
-                .filter(|&id| {
-                    !oriel_fs::should_hide(
-                        listing.entries[id as usize].attributes,
-                        self.show_hidden,
-                    )
-                })
-                .collect()
+            visible_indices(listing, self.show_hidden)
         } else {
             arrange(
                 listing,
@@ -644,14 +652,18 @@ impl FolderModel {
             return;
         };
         let (types, strings) = (&self.types, self.strings);
-        let mut order = arrange(
-            listing,
-            self.effective_order(),
-            self.downloads.is_some(),
-            self.show_hidden,
-            &|e| types.name(e, strings),
-        );
         let sort = self.effective_order();
+        let mut order = if sort.column == SortColumn::Git {
+            visible_indices(listing, self.show_hidden)
+        } else {
+            arrange(
+                listing,
+                sort,
+                self.downloads.is_some(),
+                self.show_hidden,
+                &|e| types.name(e, strings),
+            )
+        };
         if sort.column == SortColumn::Git {
             order.sort_by(|&a, &b| {
                 let primary = self
@@ -772,6 +784,10 @@ impl FolderModel {
                         .into_iter()
                         .map(|(id, size)| (remap(id), size))
                         .collect();
+                    self.folder_sizes_pending = std::mem::take(&mut self.folder_sizes_pending)
+                        .into_iter()
+                        .map(remap)
+                        .collect();
                 }
                 self.resort();
                 true
@@ -848,7 +864,7 @@ impl FolderModel {
             return false;
         }
         self.downloads = Some(order);
-        self.resort();
+        self.resort_order();
         true
     }
     /// Applies the Downloads rule for the folder about to be (or being) shown;
@@ -880,8 +896,27 @@ impl FolderModel {
     }
     /// A folder size arrived for row `id` (display only: no re-sort, no re-layout).
     pub fn set_folder_size(&mut self, id: u32, bytes: u64, text: String) {
+        self.folder_sizes_pending.remove(&id);
         self.folder_sizes.insert(id, (bytes, text));
         self.size_generation += 1;
+    }
+    /// Synchronizes the visible pending folder-size row set; bumps `size_generation` on change.
+    pub fn set_folder_sizes_pending(&mut self, next: std::collections::HashSet<u32>) -> bool {
+        if self.folder_sizes_pending == next {
+            return false;
+        }
+        self.folder_sizes_pending = next;
+        self.size_generation += 1;
+        true
+    }
+    /// Marks a pending folder-size calculation finished without a displayable value (e.g. access denied).
+    pub fn finish_folder_size_pending(&mut self, id: u32) -> bool {
+        if self.folder_sizes_pending.remove(&id) {
+            self.size_generation += 1;
+            true
+        } else {
+            false
+        }
     }
     pub fn set_listing(&mut self, listing: Arc<FolderListing>) {
         self.search_rows = None;
@@ -893,6 +928,7 @@ impl FolderModel {
         // A new root (navigation): the inline tree is cleared (03 §9 SetRoot).
         self.tree.clear();
         self.folder_sizes.clear();
+        self.folder_sizes_pending.clear();
         self.size_generation += 1;
         self.rebuild(&listing);
         self.listing = Some(listing);
@@ -1004,6 +1040,10 @@ impl FolderModel {
         self.folder_sizes = std::mem::take(&mut self.folder_sizes)
             .into_iter()
             .filter_map(|(id, size)| Some((remap(id)?, size)))
+            .collect();
+        self.folder_sizes_pending = std::mem::take(&mut self.folder_sizes_pending)
+            .into_iter()
+            .filter_map(remap)
             .collect();
         self.size_generation += 1;
         let report = SyncReport {
@@ -1117,6 +1157,25 @@ impl FolderModel {
         self.typeahead.clear();
         self.text_generation += 1;
     }
+    /// Keep the broad revision for all existing consumers. Only Details rows
+    /// can ignore pure permutations, including several between two paints.
+    pub(crate) fn row_text_generation(&self) -> u64 {
+        self.text_generation - self.order_generation
+    }
+    pub(crate) fn resort_order(&mut self) {
+        // Rebuilding can pick up new Git glyphs or materialize a paged search.
+        let snapshot = self.git_snapshot.clone();
+        let paged = self.paged_search().is_some();
+        self.resort();
+        let same_git = match (&snapshot, &self.git_snapshot) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !paged && same_git {
+            self.order_generation += 1;
+        }
+    }
     /// Returns true when the order changed (and the model was re-sorted).
     pub fn set_order(&mut self, order: SortOrder) -> bool {
         if self.search_paths.is_some() {
@@ -1127,7 +1186,7 @@ impl FolderModel {
             return false;
         }
         self.order = order;
-        self.resort();
+        self.resort_order();
         true
     }
     /// Re-filters the loaded snapshot (hidden entries are always enumerated), so

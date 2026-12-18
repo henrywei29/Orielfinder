@@ -5,6 +5,16 @@ use crate::{
     workspace::{multi::LIMIT, PaneId, Workspace},
 };
 
+/// A direct frame covers the whole client, just like a WM_PAINT frame.
+/// Validate before preparing it so new invalidations survive this frame.
+pub(super) fn validate_direct_paint(hwnd: HWND) {
+    // SAFETY: Live HWND on its owning UI thread. None covers the client area
+    // and ValidateRect neither borrows a DC nor retains any pointers.
+    unsafe {
+        let _ = ValidateRect(hwnd, None);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct PanePaint {
     id: PaneId,
@@ -84,11 +94,17 @@ impl App {
     }
 
     pub(super) fn paint(&mut self) {
+        if !self.closing && !self.render_suspended {
+            validate_direct_paint(self.hwnd);
+        }
+        self.paint_validated();
+    }
+
+    pub(super) fn paint_validated(&mut self) {
+        self.dirty = false;
         if self.closing || self.render_suspended {
-            self.dirty = false;
             return;
         }
-        self.dirty = false;
         if self.first_frame {
             self.apply_appearance_assets();
         }

@@ -28,29 +28,29 @@ pub fn tokenize(raw: &[u16]) -> Vec<Token> {
             break;
         }
         let start = i;
-        let end;
-        if raw[i] == b'"' as u16 {
+        // Only Explorer switches can attach a quoted path after a comma.
+        // Keep literal quotes in other unquoted tokens (e.g. JSON test hooks).
+        while i < raw.len() && !space(raw[i]) {
+            if raw[i] == b'"' as u16
+                && (i == start || raw[start] == b'/' as u16 && raw[i - 1] == b',' as u16)
+            {
+                break;
+            }
+            i += 1;
+        }
+        let mut text = clean(&raw[start..i]);
+        if i < raw.len() && raw[i] == b'"' as u16 {
             i += 1;
             let body = i;
             while i < raw.len() && raw[i] != b'"' as u16 {
                 i += 1;
             }
-            end = i;
-            let text = clean(&raw[body..end]);
+            text.push_str(&clean(&raw[body..i]));
             if i < raw.len() {
-                i += 1; // closing quote
+                i += 1;
             }
-            tokens.push(Token { text, start });
-            continue;
         }
-        while i < raw.len() && !space(raw[i]) {
-            i += 1;
-        }
-        end = i;
-        tokens.push(Token {
-            text: clean(&raw[start..end]),
-            start,
-        });
+        tokens.push(Token { text, start });
     }
     tokens
 }
@@ -96,7 +96,8 @@ pub fn is_this_pc(text: &str) -> bool {
     contains_ci(text, THIS_PC_CLSID)
 }
 pub fn is_shell_prefix(text: &str) -> bool {
-    text.len() >= 6 && text[..6].eq_ignore_ascii_case("shell:")
+    text.get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("shell:"))
 }
 pub fn is_virtual_folder(text: &str) -> bool {
     text.starts_with("::{") && !is_this_pc(text)
@@ -127,6 +128,42 @@ pub enum Target {
     Path(String),
 }
 
+pub(crate) fn select_target(path: Option<&str>) -> Target {
+    match path {
+        Some(p) if !p.is_empty() && !is_namespace(p) => Target::Select(p.into()),
+        _ => Target::None,
+    }
+}
+
+/// Consume only leading Explorer switches. Once the path starts, all remaining
+/// commas belong to its name. Never probe opaque /idlist or /root payloads.
+fn explorer_target(tokens: &[Token]) -> Target {
+    let mut select = false;
+    for token in tokens {
+        let mut part = token.text.as_str();
+        while part.starts_with('/') && !part.starts_with("//") {
+            let (flag, rest) = part.split_once(',').unwrap_or((part, ""));
+            if flag.eq_ignore_ascii_case("/select") {
+                select = true;
+            } else if !flag.eq_ignore_ascii_case("/e") && !flag.eq_ignore_ascii_case("/n") {
+                return Target::None;
+            }
+            part = rest.trim_start();
+        }
+        if !part.is_empty() {
+            let path = part.trim_matches('"');
+            return if select {
+                select_target(Some(path))
+            } else if path.is_empty() || is_package_path(path) {
+                Target::None
+            } else {
+                Target::Path(path.into())
+            };
+        }
+    }
+    Target::None
+}
+
 /// Rules 3–6 on the argument tokens (argv0 already removed; flags other than
 /// `--new-window` / `--select` removed by the caller). `raw_tail` is the raw
 /// text from the first token to the end (rule 5), when it is contiguous.
@@ -142,10 +179,10 @@ pub fn target(
             return Target::NewWindow;
         }
         if t.eq_ignore_ascii_case("--select") {
-            return match tokens.get(i + 1).map(|t| t.text.as_str()) {
-                Some(p) if !p.is_empty() && !is_namespace(p) => Target::Select(p.into()),
-                _ => Target::None,
-            };
+            return select_target(tokens.get(i + 1).map(|t| t.text.as_str()));
+        }
+        if t.starts_with('/') && !t.starts_with("//") {
+            return explorer_target(&tokens[i..]);
         }
         i += 1;
     }
@@ -340,6 +377,16 @@ mod tests {
                 .then(|| PathBuf::from("C:\\Users\\u\\Downloads"))
         };
         classify(target, &mut probe, &shell)
+    }
+
+    #[test]
+    fn explorer_unicode_and_attached_quotes() {
+        assert!(!is_shell_prefix(r"D:\ab中文\file.txt"));
+        assert!(is_shell_prefix("ShElL:Downloads"));
+        assert_eq!(
+            texts(r#"/e,/select,"D:\My Downloads\a,b 中文.txt" --new-window"#),
+            [r"/e,/select,D:\My Downloads\a,b 中文.txt", "--new-window"]
+        );
     }
 
     #[test]

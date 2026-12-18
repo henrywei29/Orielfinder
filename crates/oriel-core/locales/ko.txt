@@ -943,7 +943,7 @@ Settings_ShelfSave	선반 항목 저장
 Settings_NextExit	다음 종료 시 항목을 저장하고 다음 시작 시 복원합니다.
 Settings_SkipOfficeTemporary	복사 시 Office 임시 파일 제외
 Settings_NextCopy	다음 복사 작업에 적용됩니다.
-Settings_AutostartDescription	Windows 로그인 시 OrielFolder Dev를 시작합니다.
+Settings_AutostartDescription	Windows 로그인 시 {0}를 시작합니다.
 Settings_AutostartReading	시작 상태 읽는 중…
 Settings_AutostartWorking	시작 등록 업데이트 중…
 Settings_AutostartOn	Windows 로그인 시 시작이 활성화되었습니다.

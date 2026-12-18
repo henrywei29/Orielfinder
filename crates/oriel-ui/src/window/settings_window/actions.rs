@@ -1,6 +1,37 @@
 use super::*;
 use oriel_core::{autostart, catalogue::Key as TextKey, settings::schema};
 
+fn decorate_autostart(
+    c: &mut Control,
+    strings: &crate::strings::Strings,
+    state: autostart::State,
+    loaded: bool,
+    busy: bool,
+    failed: bool,
+) {
+    let (on, enabled, _) = pages::autostart_presentation(state);
+    c.kind = Kind::Toggle(on);
+    c.enabled = enabled && !busy;
+    c.description = if loaded {
+        pages::autostart_description(strings, state)
+    } else {
+        pages::autostart_base_description(strings)
+    };
+    c.tooltip = if busy {
+        strings
+            .t(if loaded {
+                TextKey::Settings_AutostartWorking
+            } else {
+                TextKey::Settings_AutostartReading
+            })
+            .into()
+    } else if failed && state.changeable() {
+        strings.t(TextKey::Settings_AutostartFailed).into()
+    } else {
+        pages::autostart_base_description(strings)
+    };
+}
+
 impl State {
     pub(in crate::window) fn decorate_pages(&mut self) {
         let strings = language::strings();
@@ -10,27 +41,14 @@ impl State {
                 .iter_mut()
                 .find(|c| c.id == "general.autostart")
             {
-                let (on, enabled, _) = pages::autostart_presentation(self.autostart_state);
-                c.kind = Kind::Toggle(on);
-                c.enabled = enabled && !self.autostart_busy;
-                c.description = if self.autostart_loaded {
-                    pages::autostart_description(strings, self.autostart_state)
-                } else {
-                    strings.t(TextKey::Settings_AutostartDescription).into()
-                };
-                c.tooltip = strings
-                    .t(if self.autostart_busy {
-                        if self.autostart_loaded {
-                            TextKey::Settings_AutostartWorking
-                        } else {
-                            TextKey::Settings_AutostartReading
-                        }
-                    } else if self.autostart_failed && self.autostart_state.changeable() {
-                        TextKey::Settings_AutostartFailed
-                    } else {
-                        TextKey::Settings_AutostartDescription
-                    })
-                    .into();
+                decorate_autostart(
+                    c,
+                    strings,
+                    self.autostart_state,
+                    self.autostart_loaded,
+                    self.autostart_busy,
+                    self.autostart_failed,
+                );
             }
             page.controls
                 .retain(|c| c.id != "general.pathError" && c.id != "general.pickerError");
@@ -337,6 +355,31 @@ pub(super) fn pick_folder(hwnd: HWND, no: registry::WindowNo, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn autostart_initial_loading_and_tooltip_text() {
+        use autostart::State::{Disabled, Unavailable};
+        let mut c = pages::build(Page::General, &Settings::default())
+            .into_iter()
+            .find(|c| c.id == "general.autostart")
+            .unwrap();
+        assert!(c
+            .description
+            .contains(oriel_core::identity::CURRENT.display_name));
+        assert!(!c.description.contains("{0}"));
+        for lang in oriel_core::language::Lang::ALL {
+            let strings = crate::strings::for_language(lang);
+            let base = pages::autostart_base_description(strings);
+            decorate_autostart(&mut c, strings, Unavailable, false, true, false);
+            assert_eq!(c.description, base);
+            assert_eq!(c.tooltip, strings.t(TextKey::Settings_AutostartReading));
+            decorate_autostart(&mut c, strings, Unavailable, true, false, false);
+            assert_eq!(c.tooltip, base);
+            decorate_autostart(&mut c, strings, Disabled, true, true, false);
+            assert_eq!(c.tooltip, strings.t(TextKey::Settings_AutostartWorking));
+            decorate_autostart(&mut c, strings, Disabled, true, false, true);
+            assert_eq!(c.tooltip, strings.t(TextKey::Settings_AutostartFailed));
+        }
+    }
     #[test]
     fn all_six_autostart_states_have_the_expected_control_mapping() {
         use autostart::State::*;

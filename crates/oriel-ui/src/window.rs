@@ -1279,7 +1279,7 @@ unsafe extern "system" fn dispatch_window_message(
                 let _ = BeginPaint(hwnd, &mut ps);
                 let _ = EndPaint(hwnd, &ps);
             }
-            with_app(|a| a.paint());
+            with_app(App::paint_validated);
             return LRESULT(0);
         }
         WM_SHOWWINDOW if wp.0 == 0 => preview::pdf_edit::cancel(hwnd),

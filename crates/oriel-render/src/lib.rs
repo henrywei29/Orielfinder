@@ -1843,6 +1843,17 @@ impl Frame<'_> {
     }
     /// 20-DIP dotted indeterminate ring; used only by a visible loading panel.
     pub fn spinner(&self, center: [f32; 2], phase: f32, color: impl Into<Paint>) {
+        self.spinner_sized(center, 8.0, 2.0, phase, color);
+    }
+    /// Dotted indeterminate ring with caller-specified ring radius and dot radius (DIP).
+    pub fn spinner_sized(
+        &self,
+        center: [f32; 2],
+        radius: f32,
+        dot_radius: f32,
+        phase: f32,
+        color: impl Into<Paint>,
+    ) {
         let color = color.into();
         // SAFETY: UI-thread frame resources live until EndDraw; no retained data.
         unsafe {
@@ -1853,11 +1864,11 @@ impl Frame<'_> {
                 self.dc.FillEllipse(
                     &D2D1_ELLIPSE {
                         point: D2D_POINT_2F {
-                            x: center[0] + angle.cos() * 8.0,
-                            y: center[1] + angle.sin() * 8.0,
+                            x: center[0] + angle.cos() * radius,
+                            y: center[1] + angle.sin() * radius,
                         },
-                        radiusX: 2.0,
-                        radiusY: 2.0,
+                        radiusX: dot_radius,
+                        radiusY: dot_radius,
                     },
                     self.brush,
                 );

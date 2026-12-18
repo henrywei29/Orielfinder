@@ -68,6 +68,9 @@ impl ClassesRoot {
     pub fn is_system_classes(&self) -> bool {
         self.is_system_classes
     }
+    pub(crate) fn subkey(&self) -> &str {
+        &self.subkey
+    }
 }
 
 fn enabled(identity: &Identity) -> Result<(), DfmError> {
@@ -94,14 +97,45 @@ fn win32(status: WIN32_ERROR) -> Result<(), DfmError> {
 fn missing(status: WIN32_ERROR) -> bool {
     status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND
 }
-fn open_path(class: &str) -> String {
-    format!(r"{class}\shell\open")
-}
-fn command_path(class: &str) -> String {
-    format!(r"{}\command", open_path(class))
+const WIN_E_CLASS: &str = r"CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Verb(&'static str, &'static str);
+
+const VERBS: [Verb; 5] = [
+    Verb(SHELL_OPEN_CLASSES[0], "open"),
+    Verb(SHELL_OPEN_CLASSES[1], "open"),
+    Verb(SHELL_OPEN_CLASSES[2], "open"),
+    Verb("Folder", "explore"),
+    Verb(WIN_E_CLASS, "opennewwindow"),
+];
+
+impl Verb {
+    fn path(self) -> String {
+        format!(r"{}\shell\{}", self.0, self.1)
+    }
+    fn command_path(self) -> String {
+        format!(r"{}\command", self.path())
+    }
+    fn command(self, exe: &str) -> String {
+        if self.0 == WIN_E_CLASS {
+            format!(r#""{exe}""#)
+        } else {
+            format!(r#""{exe}" "%1""#)
+        }
+    }
+    fn matches(self, identity: &Identity, command: &str, delegate: Option<&str>) -> bool {
+        let Some((exe, _)) = command.strip_prefix('"').and_then(|s| s.split_once('"')) else {
+            return false;
+        };
+        delegate == Some("")
+            && Path::new(exe).is_absolute()
+            && command == self.command(exe)
+            && command_matches_exe_name(command, identity.exe_name)
+    }
 }
 
-struct Key(HKEY);
+pub(crate) struct Key(HKEY);
 impl Drop for Key {
     fn drop(&mut self) {
         // SAFETY: this handle was transferred by a successful open/create and is closed once.
@@ -109,7 +143,7 @@ impl Drop for Key {
     }
 }
 impl Key {
-    fn open(root: &ClassesRoot, relative: &str) -> Result<Option<Self>, DfmError> {
+    pub(crate) fn open(root: &ClassesRoot, relative: &str) -> Result<Option<Self>, DfmError> {
         guard_root(root)?;
         let path = HSTRING::from(format!(r"{}\{relative}", root.subkey));
         let mut handle = HKEY::default();
@@ -121,7 +155,7 @@ impl Key {
         win32(status)?;
         Ok(Some(Self(handle)))
     }
-    fn create(root: &ClassesRoot, relative: &str) -> Result<Self, DfmError> {
+    pub(crate) fn create(root: &ClassesRoot, relative: &str) -> Result<Self, DfmError> {
         guard_root(root)?;
         let path = HSTRING::from(format!(r"{}\{relative}", root.subkey));
         let mut handle = HKEY::default();
@@ -141,7 +175,7 @@ impl Key {
         })?;
         Ok(Self(handle))
     }
-    fn set(&self, name: &str, text: &str) -> Result<(), DfmError> {
+    pub(crate) fn set(&self, name: &str, text: &str) -> Result<(), DfmError> {
         let name = HSTRING::from(name);
         let bytes: Vec<_> = text
             .encode_utf16()
@@ -151,7 +185,7 @@ impl Key {
         // SAFETY: owned live key, terminated value name, and a REG_SZ buffer including its NUL.
         win32(unsafe { RegSetValueExW(self.0, &name, 0, REG_SZ, Some(&bytes)) })
     }
-    fn string(&self, name: &str) -> Result<Option<String>, DfmError> {
+    pub(crate) fn string(&self, name: &str) -> Result<Option<String>, DfmError> {
         let name = HSTRING::from(name);
         let mut kind = REG_VALUE_TYPE::default();
         let mut len = 0;
@@ -190,78 +224,65 @@ impl Key {
             .collect();
         Ok(Some(String::from_utf16_lossy(&units)))
     }
-}
 
-#[derive(Debug, Default)]
-struct OpenShape {
-    values: u32,
-    subkeys: Vec<String>,
-}
-fn shape(root: &ClassesRoot, relative: &str) -> Result<Option<OpenShape>, DfmError> {
-    guard_root(root)?;
-    let Some(key) = Key::open(root, relative)? else {
-        return Ok(None);
-    };
-    let mut out = OpenShape::default();
-    // SAFETY: live owned key; only value count is requested in initialized storage.
-    win32(unsafe {
-        RegQueryInfoKeyW(
-            key.0,
-            PWSTR::null(),
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(&mut out.values),
-            None,
-            None,
-            None,
-            None,
-        )
-    })?;
-    for index in 0..u32::MAX {
-        let mut name = [0u16; 256];
-        let mut len = name.len() as u32;
-        // SAFETY: live key and bounded writable name/length outputs; no mutation.
-        let status = unsafe {
-            RegEnumKeyExW(
-                key.0,
-                index,
-                PWSTR(name.as_mut_ptr()),
-                &mut len,
-                None,
+    pub(crate) fn counts(&self) -> Result<(u32, u32), DfmError> {
+        let (mut subkeys, mut values) = (0, 0);
+        // SAFETY: live owned key and initialized subkey and value count outputs.
+        win32(unsafe {
+            RegQueryInfoKeyW(
+                self.0,
                 PWSTR::null(),
                 None,
                 None,
+                Some(&mut subkeys),
+                None,
+                None,
+                Some(&mut values),
+                None,
+                None,
+                None,
+                None,
             )
-        };
-        if status == ERROR_NO_MORE_ITEMS {
-            break;
-        }
-        win32(status)?;
-        out.subkeys
-            .push(String::from_utf16_lossy(&name[..len as usize]));
+        })?;
+        Ok((subkeys, values))
     }
-    Ok(Some(out))
 }
-fn delete(root: &ClassesRoot, relative: &str, tree: bool) -> Result<(), DfmError> {
+
+pub(crate) fn empty(root: &ClassesRoot, relative: &str) -> Result<bool, DfmError> {
+    let Some(key) = Key::open(root, relative)? else {
+        return Ok(false);
+    };
+    Ok(key.counts()? == (0, 0))
+}
+
+pub(crate) fn delete_leaf(root: &ClassesRoot, relative: &str) -> Result<(), DfmError> {
     guard_root(root)?;
     let path = HSTRING::from(format!(r"{}\{relative}", root.subkey));
-    // SAFETY: deletes only the caller's specific open/command path beneath the guarded HKCU root.
-    let status = unsafe {
-        if tree {
-            RegDeleteTreeW(HKEY_CURRENT_USER, &path)
-        } else {
-            RegDeleteKeyW(HKEY_CURRENT_USER, &path)
-        }
-    };
+    // SAFETY: guarded HKCU path, NUL-terminated. RegDeleteKeyW never recurses.
+    let status = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &path) };
     if missing(status) {
         Ok(())
     } else {
         win32(status)
     }
 }
+
+fn prune_empty(root: &ClassesRoot, verb: Verb) -> Result<(), DfmError> {
+    let path = verb.path();
+    let mut relative = path.as_str();
+    while empty(root, relative)? {
+        delete_leaf(root, relative)?;
+        if verb.0 != WIN_E_CLASS || relative == WIN_E_CLASS {
+            break;
+        }
+        let Some((parent, _)) = relative.rsplit_once('\\') else {
+            break;
+        };
+        relative = parent;
+    }
+    Ok(())
+}
+
 fn notify(notify_shell: bool) {
     if notify_shell {
         // SAFETY: association-change broadcast carries no pointers and retains no data.
@@ -284,25 +305,45 @@ pub fn command_matches_exe_name(command: &str, expected_exe_name: &str) -> bool 
                 .is_some_and(|name| name.eq_ignore_ascii_case(expected_exe_name))
         })
 }
+fn owned_command(identity: &Identity, root: &ClassesRoot, verb: Verb) -> Result<bool, DfmError> {
+    let Some(key) = Key::open(root, &verb.command_path())? else {
+        return Ok(false);
+    };
+    // Only the default value and DelegateExecute. Preserve any additional metadata.
+    if key.counts()? != (0, 2) {
+        return Ok(false);
+    }
+    let Some(command) = key.string("")? else {
+        return Ok(false);
+    };
+    Ok(verb.matches(
+        identity,
+        &command,
+        key.string("DelegateExecute")?.as_deref(),
+    ))
+}
+
 fn is_default_at(identity: &Identity, root: &ClassesRoot) -> Result<bool, DfmError> {
     enabled(identity)?;
     guard_root(root)?;
-    let command = Key::open(root, &command_path(SHELL_OPEN_CLASSES[0]))?
-        .map(|key| key.string(""))
-        .transpose()?
-        .flatten();
-    Ok(command.is_some_and(|command| command_matches_exe_name(&command, identity.exe_name)))
-}
-fn leftovers_at(identity: &Identity, root: &ClassesRoot) -> Result<Vec<&'static str>, DfmError> {
-    enabled(identity)?;
-    guard_root(root)?;
-    let mut classes = Vec::new();
-    for class in SHELL_OPEN_CLASSES {
-        if shape(root, &open_path(class))?.is_some_and(|s| s.values == 0 && s.subkeys.is_empty()) {
-            classes.push(class);
+    for verb in VERBS {
+        if !owned_command(identity, root, verb)? {
+            return Ok(false);
         }
     }
-    Ok(classes)
+    Ok(true)
+}
+
+fn leftovers_at(identity: &Identity, root: &ClassesRoot) -> Result<Vec<Verb>, DfmError> {
+    enabled(identity)?;
+    guard_root(root)?;
+    let mut leftovers = Vec::new();
+    for verb in VERBS {
+        if empty(root, &verb.path())? {
+            leftovers.push(verb);
+        }
+    }
+    Ok(leftovers)
 }
 fn exe_text(exe: &Path) -> Result<&str, DfmError> {
     exe.to_str()
@@ -312,67 +353,64 @@ fn exe_text(exe: &Path) -> Result<&str, DfmError> {
         .ok_or(DfmError::InvalidExePath)
 }
 fn generate_set_default_reg(root: &ClassesRoot, exe: &Path) -> Result<String, DfmError> {
-    let command = format!("\"{}\" \"%1\"", exe_text(exe)?)
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
+    guard_root(root)?;
+    let exe = exe_text(exe)?;
     let mut out = REG_HEADER.to_owned();
-    for class in SHELL_OPEN_CLASSES {
+    for verb in VERBS {
+        let command = verb.command(exe).replace('\\', "\\\\").replace('"', "\\\"");
         out.push_str(&format!(
             "[HKEY_CURRENT_USER\\{}\\{}]\r\n@=\"{command}\"\r\n\"DelegateExecute\"=\"\"\r\n\r\n",
             root.subkey,
-            command_path(class)
+            verb.command_path()
         ));
     }
     Ok(out)
 }
-fn delete_open(s: Option<&OpenShape>) -> bool {
-    s.is_none_or(|s| {
-        s.values == 0
-            && (s.subkeys.is_empty()
-                || s.subkeys.len() == 1 && s.subkeys[0].eq_ignore_ascii_case("command"))
-    })
+
+fn has_single_child_and_no_values(root: &ClassesRoot, path: &str) -> Result<bool, DfmError> {
+    let Some(key) = Key::open(root, path)? else {
+        return Ok(false);
+    };
+    Ok(key.counts()? == (1, 0))
 }
-fn restore_targets(root: &ClassesRoot) -> Result<Vec<(&'static str, bool)>, DfmError> {
+
+// An empty HKCU verb shadows the system verb. Select the highest safe key at
+// export time, since a .reg import cannot check ownership or prune conditionally.
+fn restore_targets(identity: &Identity, root: &ClassesRoot) -> Result<Vec<String>, DfmError> {
+    enabled(identity)?;
     guard_root(root)?;
-    Ok(SHELL_OPEN_CLASSES
-        .into_iter()
-        .map(|class| {
-            // A failed inspection can only remove command, never someone else's open metadata.
-            let whole = shape(root, &open_path(class))
-                .map(|s| delete_open(s.as_ref()))
-                .unwrap_or(false);
-            (class, whole)
-        })
-        .collect())
-}
-fn generate_restore_reg(root: &ClassesRoot, targets: &[(&str, bool)]) -> String {
-    if targets.iter().all(|(_, whole)| *whole) {
-        return generate_repair_leftover_reg(
-            root,
-            &targets.iter().map(|(class, _)| *class).collect::<Vec<_>>(),
-        );
-    }
-    let mut out = REG_HEADER.to_owned();
-    for &(class, whole) in targets {
-        out.push_str(&format!(
-            "[-HKEY_CURRENT_USER\\{}\\{}]\r\n",
-            root.subkey,
-            if whole {
-                open_path(class)
-            } else {
-                command_path(class)
+    let mut targets = Vec::new();
+    for verb in VERBS {
+        let mut path = verb.path();
+        if owned_command(identity, root, verb)? {
+            if !has_single_child_and_no_values(root, &path)? {
+                targets.push(verb.command_path());
+                continue;
             }
-        ));
+        } else if !empty(root, &path)? {
+            continue;
+        }
+        if verb.0 == WIN_E_CLASS {
+            let shell = format!(r"{WIN_E_CLASS}\shell");
+            if has_single_child_and_no_values(root, &shell)? {
+                path = if has_single_child_and_no_values(root, WIN_E_CLASS)? {
+                    WIN_E_CLASS.to_owned()
+                } else {
+                    shell
+                };
+            }
+        }
+        targets.push(path);
     }
-    out
+    Ok(targets)
 }
-fn generate_repair_leftover_reg(root: &ClassesRoot, classes: &[&str]) -> String {
+
+fn generate_restore_reg(root: &ClassesRoot, targets: &[String]) -> String {
     let mut out = REG_HEADER.to_owned();
-    for class in classes {
+    for path in targets {
         out.push_str(&format!(
-            "[-HKEY_CURRENT_USER\\{}\\{}]\r\n",
-            root.subkey,
-            open_path(class)
+            "[-HKEY_CURRENT_USER\\{}\\{path}]\r\n",
+            root.subkey
         ));
     }
     out
@@ -385,10 +423,10 @@ fn set_at(
 ) -> Result<bool, DfmError> {
     enabled(identity)?;
     guard_root(root)?;
-    let command = format!("\"{}\" \"%1\"", exe_text(exe)?);
-    for class in SHELL_OPEN_CLASSES {
-        let key = Key::create(root, &command_path(class))?;
-        key.set("", &command)?;
+    let exe = exe_text(exe)?;
+    for verb in VERBS {
+        let key = Key::create(root, &verb.command_path())?;
+        key.set("", &verb.command(exe))?;
         key.set("DelegateExecute", "")?;
     }
     notify(notify_shell);
@@ -397,16 +435,11 @@ fn set_at(
 fn unset_at(identity: &Identity, root: &ClassesRoot, notify_shell: bool) -> Result<bool, DfmError> {
     enabled(identity)?;
     guard_root(root)?;
-    for (class, whole) in restore_targets(root)? {
-        delete(
-            root,
-            &if whole {
-                open_path(class)
-            } else {
-                command_path(class)
-            },
-            true,
-        )?;
+    for verb in VERBS {
+        if owned_command(identity, root, verb)? {
+            delete_leaf(root, &verb.command_path())?;
+            prune_empty(root, verb)?;
+        }
     }
     notify(notify_shell);
     Ok(!is_default_at(identity, root)?)
@@ -418,8 +451,8 @@ fn remove_at(
 ) -> Result<bool, DfmError> {
     enabled(identity)?;
     guard_root(root)?;
-    for class in leftovers_at(identity, root)? {
-        delete(root, &open_path(class), false)?;
+    for verb in leftovers_at(identity, root)? {
+        prune_empty(root, verb)?;
     }
     notify(notify_shell);
     Ok(leftovers_at(identity, root)?.is_empty())
@@ -438,7 +471,11 @@ pub fn find_leftover_open_keys() -> Vec<&'static str> {
     if !can_change_default_associations() {
         return vec![];
     }
-    leftovers_at(CURRENT, &ClassesRoot::current_user_classes()).unwrap_or_default()
+    leftovers_at(CURRENT, &ClassesRoot::current_user_classes())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|verb| verb.0)
+        .collect()
 }
 pub fn has_leftover_open_keys() -> bool {
     if !can_change_default_associations() {
@@ -472,7 +509,10 @@ pub fn export_set_default_reg(exe_path: &Path) -> Result<String, DfmError> {
 pub fn export_restore_reg() -> Result<String, DfmError> {
     enabled(CURRENT)?;
     let root = ClassesRoot::current_user_classes();
-    Ok(generate_restore_reg(&root, &restore_targets(&root)?))
+    Ok(generate_restore_reg(
+        &root,
+        &restore_targets(CURRENT, &root)?,
+    ))
 }
 
 /// Settings uses this worker-only action model. Dev returns before opening a root.
@@ -525,7 +565,10 @@ fn settings_action_at(
             None
         }
         SettingsAction::ExportSet => Some(generate_set_default_reg(root, exe)?),
-        SettingsAction::ExportRestore => Some(generate_restore_reg(root, &restore_targets(root)?)),
+        SettingsAction::ExportRestore => Some(generate_restore_reg(
+            root,
+            &restore_targets(identity, root)?,
+        )),
     };
     Ok(SettingsState {
         is_default: is_default_at(identity, root)?,

@@ -253,6 +253,7 @@ const
   SHCNE_ASSOCCHANGED = $08000000;
   SHCNF_IDLIST = 0;
   SHCNF_FLUSH = $1000;
+  WinEClass = 'CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}';
   CLSID_DestinationList = '{77F10CF0-3DB5-4966-B520-B7C54FD35ED6}';
 
 type
@@ -1144,7 +1145,7 @@ begin
     Log('R1: StartupApproved missing or deletion failed.');
 end;
 
-function OwnedCommand(Key: String): Boolean;
+function OwnedCommand(Key: String; IsWinE: Boolean): Boolean;
 var
   Names: TArrayOfString;
   Command, Delegate: String;
@@ -1157,42 +1158,44 @@ begin
   if not RegQueryStringValue(HKCU, Key, '', Command) then Exit;
   if not RegQueryStringValue(HKCU, Key, 'DelegateExecute', Delegate) then Exit;
   if Delegate <> '' then Exit;
-  { default_fm::set_at writes exactly "<absolute exe>" "%1". }
+  { default_fm::Verb.command omits the path argument for Win+E only. }
   if Copy(Command, 1, 1) <> '"' then Exit;
-  if Copy(Command, Length(Command)-5, 6) <> '" "%1"' then Exit;
-  Result := IsInstalledExe(Copy(Command, 2, Length(Command)-7));
+  if IsWinE then begin
+    if Length(Command) < 3 then Exit;
+    if Copy(Command, Length(Command), 1) <> '"' then Exit;
+    Result := IsInstalledExe(Copy(Command, 2, Length(Command)-2));
+  end else begin
+    if Length(Command) < 8 then Exit;
+    if Copy(Command, Length(Command)-5, 6) <> '" "%1"' then Exit;
+    Result := IsInstalledExe(Copy(Command, 2, Length(Command)-7));
+  end;
 end;
 
-procedure RestoreClass(ClassName: String; var Changed: Boolean);
+procedure RestoreClass(Verb: String; var Changed: Boolean);
 var
-  OpenKey, CommandKey: String;
-  Values, Subkeys: TArrayOfString;
-  Whole: Boolean;
+  VerbKey, CommandKey, ClassKey: String;
+  IsWinE: Boolean;
 begin
-  OpenKey := ClassesKey + '\' + ClassName + '\shell\open';
-  CommandKey := OpenKey + '\command';
-  { default_fm::delete_open preserves open if it has other metadata or verbs. }
-  if not RegGetValueNames(HKCU, OpenKey, Values) or
-     not RegGetSubkeyNames(HKCU, OpenKey, Subkeys) then begin
-    Log('R2: missing or unreadable open key for ' + ClassName);
-    Exit;
-  end;
-  Whole := (GetArrayLength(Values) = 0) and (GetArrayLength(Subkeys) = 1);
-  if Whole then Whole := CompareText(Subkeys[0], 'command') = 0;
-  if not OwnedCommand(CommandKey) then begin
-    Log('R2: command missing, unreadable or not owned for ' + ClassName);
+  VerbKey := ClassesKey + '\' + Verb;
+  CommandKey := VerbKey + '\command';
+  IsWinE := Verb = WinEClass + '\shell\opennewwindow';
+  if not OwnedCommand(CommandKey, IsWinE) then begin
+    Log('R2: command missing, unreadable or not owned for ' + Verb);
     Exit;
   end;
   { Never recurse, even if another process added a child after inspection. }
   if DeleteLeafKey(HKCU, CommandKey) <> 0 then begin
-    Log('R2: failed to remove command for ' + ClassName);
+    Log('R2: failed to remove command for ' + Verb);
     Exit;
   end;
   Changed := True;
-  Log('R2: removed command for ' + ClassName);
-  if Whole then
-    if not RegDeleteKeyIfEmpty(HKCU, OpenKey) then
-      Log('R2: open not empty or deletion failed for ' + ClassName);
+  Log('R2: removed command for ' + Verb);
+  if not RegDeleteKeyIfEmpty(HKCU, VerbKey) then Exit;
+  if IsWinE then begin
+    ClassKey := ClassesKey + '\' + WinEClass;
+    if RegDeleteKeyIfEmpty(HKCU, ClassKey + '\shell') then
+      RegDeleteKeyIfEmpty(HKCU, ClassKey);
+  end;
 end;
 
 procedure RestoreClasses;
@@ -1202,7 +1205,8 @@ var
   Changed: Boolean;
 begin
   Changed := False;
-  Classes := ['Folder', 'Directory', 'Drive'];
+  Classes := ['Folder\shell\open', 'Directory\shell\open', 'Drive\shell\open',
+    'Folder\shell\explore', WinEClass + '\shell\opennewwindow'];
   for I := 0 to GetArrayLength(Classes)-1 do begin
     try
       RestoreClass(Classes[I], Changed);

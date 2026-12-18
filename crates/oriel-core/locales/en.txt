@@ -861,7 +861,7 @@ Settings_NextExit	Saves items at the next exit and restores them at the next sta
 Settings_SkipOfficeTemporary	Skip Office temporary files when copying
 Settings_NextCopy	Applies to the next copy operation.
 Settings_Autostart	Launch at startup
-Settings_AutostartDescription	Start OrielFolder Dev when you sign in to Windows.
+Settings_AutostartDescription	Start {0} when you sign in to Windows.
 Settings_AutostartReading	Reading startup status…
 Settings_AutostartWorking	Updating startup registration…
 Settings_AutostartOn	Enabled for Windows sign-in.

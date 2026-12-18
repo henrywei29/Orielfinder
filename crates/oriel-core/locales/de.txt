@@ -977,7 +977,7 @@ Settings_ShelfSave	Ablageelemente speichern
 Settings_NextExit	Speichert Elemente beim nächsten Beenden und stellt sie beim nächsten Start wieder her.
 Settings_SkipOfficeTemporary	Temporäre Office-Dateien beim Kopieren überspringen
 Settings_NextCopy	Gilt für den nächsten Kopiervorgang.
-Settings_AutostartDescription	OrielFolder Dev bei der Windows-Anmeldung starten.
+Settings_AutostartDescription	{0} bei der Windows-Anmeldung starten.
 Settings_AutostartReading	Autostartstatus wird gelesen…
 Settings_AutostartWorking	Autostartregistrierung wird aktualisiert…
 Settings_AutostartOn	Für die Windows-Anmeldung aktiviert.

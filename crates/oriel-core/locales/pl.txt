@@ -969,7 +969,7 @@ Settings_ShelfSave	Zapisuj elementy półki
 Settings_NextExit	Zapisuje elementy przy następnym zamknięciu i przywraca przy następnym uruchomieniu.
 Settings_SkipOfficeTemporary	Pomijaj pliki tymczasowe Office podczas kopiowania
 Settings_NextCopy	Obowiązuje przy następnym kopiowaniu.
-Settings_AutostartDescription	Uruchamiaj OrielFolder Dev przy logowaniu do systemu Windows.
+Settings_AutostartDescription	Uruchamiaj {0} przy logowaniu do systemu Windows.
 Settings_AutostartReading	Odczytywanie stanu autostartu…
 Settings_AutostartWorking	Aktualizowanie rejestracji autostartu…
 Settings_AutostartOn	Włączone przy logowaniu do systemu Windows.

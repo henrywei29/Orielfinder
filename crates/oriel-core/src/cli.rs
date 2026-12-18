@@ -413,19 +413,7 @@ impl Cli {
         let target = if new_window {
             Target::NewWindow
         } else if let Some(select) = select {
-            match select {
-                Some(p) => {
-                    let tokens = [
-                        Token {
-                            text: "--select".into(),
-                            start: 0,
-                        },
-                        Token { text: p, start: 0 },
-                    ];
-                    launch::target(&tokens, None, probe)
-                }
-                None => Target::None,
-            }
+            launch::select_target(select.as_deref())
         } else {
             launch::target(&positional, tail.as_deref(), probe)
         };
@@ -693,6 +681,93 @@ mod location_tests {
             (Some(r"D:\a".into()), Some("x.txt".into()))
         );
         let cli = parse(r#"x.exe --select "D:\a""#).unwrap();
+    #[test]
+    fn explorer_switches_preserve_launch_and_cold_selection() {
+        let parse = |args: &str| {
+            let raw = raw(&format!("x.exe {args}"));
+            let tokens = crate::launch::tokenize(&raw)
+                .into_iter()
+                .skip(1)
+                .map(|t| OsString::from(t.text))
+                .collect();
+            let mut probe = |p: &str| match p {
+                r"D:\" | r"D:\Downloads" | r"D:\Downloads\Subfolder" => Probe::Dir,
+                r"D:\Downloads\a.txt"
+                | r"D:\My Downloads\中文,文件.txt"
+                | r"D:\My Downloads\a,b 中文.txt"
+                | r"D:\ab中文\file.txt"
+                | r"\\srv\share\a b.txt" => Probe::File,
+                r"D:\Downloads\later.txt" => Probe::Missing,
+                _ => panic!("unexpected probe: {p}"),
+            };
+            Cli::parse_tokens(tokens, Some(&raw), &mut probe, &|_| None).unwrap()
+        };
+        for args in [
+            r#"/select,"D:\Downloads\a.txt""#,
+            r"/select,D:\Downloads\a.txt",
+            r#"/select "D:\Downloads\a.txt""#,
+            r#"/e,/select,"D:\Downloads\a.txt""#,
+            r#"/N, /SeLect, "D:\Downloads\a.txt""#,
+            r#"--select "D:\Downloads\a.txt""#,
+        ] {
+            let cli = parse(args);
+            assert_eq!(
+                cli.launch,
+                Launch::Select(r"D:\Downloads\a.txt".into()),
+                "{args}"
+            );
+            assert_eq!(cli.folder, Some(r"D:\Downloads".into()));
+            assert_eq!(cli.select_name.as_deref(), Some("a.txt"));
+        }
+        for (args, path) in [
+            (
+                r#"/select, "D:\My Downloads\中文,文件.txt""#,
+                r"D:\My Downloads\中文,文件.txt",
+            ),
+            (
+                r#"/e,/select,"D:\My Downloads\a,b 中文.txt""#,
+                r"D:\My Downloads\a,b 中文.txt",
+            ),
+            (
+                r#"/n,/select,"D:\Downloads\Subfolder""#,
+                r"D:\Downloads\Subfolder",
+            ),
+            (r"/select,D:\Downloads\later.txt", r"D:\Downloads\later.txt"),
+            (r#"/select,"\\srv\share\a b.txt""#, r"\\srv\share\a b.txt"),
+        ] {
+            let cli = parse(args);
+            assert_eq!(cli.launch, Launch::Select(path.into()));
+            assert_eq!(cli.folder.as_deref(), Path::new(path).parent());
+            assert_eq!(
+                cli.select_name.as_deref(),
+                Path::new(path).file_name().unwrap().to_str()
+            );
+        }
+        for args in [r#"/e,"D:\Downloads""#, r#"/N, "D:\Downloads""#] {
+            assert_eq!(parse(args).launch, Launch::Folder(r"D:\Downloads".into()));
+        }
+        assert_eq!(
+            parse(r#"/select,"D:\""#).launch,
+            Launch::Folder(r"D:\".into())
+        );
+        assert_eq!(
+            parse(r#"/e,"D:\ab中文\file.txt""#).launch,
+            Launch::File(r"D:\ab中文\file.txt".into())
+        );
+        assert_eq!(
+            parse(r#"--new-window /select,D:\Downloads\a.txt"#).launch,
+            Launch::NewWindow
+        );
+        for args in [
+            r#""""#,
+            "/idlist,:123:456",
+            r#"/root, "D:\Downloads""#,
+            "/e,/select,/idlist,:123",
+        ] {
+            assert_eq!(parse(args).launch, Launch::None);
+        }
+    }
+
         assert_eq!(cli.launch, Launch::Select(r"D:\a".into()));
         let cli = parse("x.exe --new-window").unwrap();
         assert_eq!(cli.launch, Launch::NewWindow);

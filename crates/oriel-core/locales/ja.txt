@@ -946,7 +946,7 @@ Settings_ShelfSave	シェルフの項目を保存
 Settings_NextExit	次回の終了時に項目を保存し、次回の起動時に復元します。
 Settings_SkipOfficeTemporary	コピー時に Office 一時ファイルを除外
 Settings_NextCopy	次のコピー操作に適用します。
-Settings_AutostartDescription	Windows へのサインイン時に OrielFolder Dev を起動します。
+Settings_AutostartDescription	Windows へのサインイン時に {0} を起動します。
 Settings_AutostartReading	スタートアップの状態を読み取り中…
 Settings_AutostartWorking	スタートアップの登録を更新中…
 Settings_AutostartOn	Windows サインイン時の起動は有効です。

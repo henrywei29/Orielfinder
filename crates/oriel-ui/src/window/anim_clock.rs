@@ -78,6 +78,15 @@ impl App {
                 {
                     names.push("home");
                 }
+                if s.location == crate::pane::special::Location::Folder
+                    && s.views.mode == crate::views::ViewMode::Details
+                    && s.views.details.shows_size()
+                    && s.model.panel.page(s.model.indices.len()) == crate::pane::state::Page::Rows
+                    && !s.model.folder_sizes_pending.is_empty()
+                    && crate::anim::enabled()
+                {
+                    names.push("folder_size");
+                }
             }
         }
         if self.shelf_animating() {
@@ -122,6 +131,12 @@ impl App {
                 s.views.miller.entrance_tick();
                 if s.home_page.hover.animating() {
                     s.home_page.hover.tick(hover_now);
+                }
+                if s.location == crate::pane::special::Location::Folder
+                    && s.views.mode == crate::views::ViewMode::Details
+                    && !s.model.folder_sizes_pending.is_empty()
+                {
+                    s.model.folder_size_phase = hover_now as f32 * 0.006;
                 }
             }
         }
@@ -185,6 +200,15 @@ impl App {
         let first = !std::mem::replace(&mut self.anim.resolved, true);
         if !on {
             self.anim_finish_all();
+        }
+        if was != on {
+            for id in self.anim_panes().into_iter().flatten() {
+                if let Some(s) = self.win.panes.get_mut(id) {
+                    if !s.model.folder_sizes_pending.is_empty() {
+                        s.model.size_generation += 1;
+                    }
+                }
+            }
         }
         if first || was != on {
             record(

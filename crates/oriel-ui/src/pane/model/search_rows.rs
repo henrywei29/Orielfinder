@@ -222,6 +222,10 @@ impl FolderModel {
             .into_iter()
             .filter_map(|(id, size)| Some((remap.row(id)?, size)))
             .collect();
+        self.folder_sizes_pending = std::mem::take(&mut self.folder_sizes_pending)
+            .into_iter()
+            .filter_map(|id| remap.row(id))
+            .collect();
         self.size_generation += 1;
         self.search_paths = Some(rows.paths.clone());
         self.search_locations = rows.locations.clone();

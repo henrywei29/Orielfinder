@@ -118,6 +118,11 @@ impl Pane<'_> {
                 ctx.changed(true);
                 return Some(false);
             }
+            // CS_DBLCLKS replaces the second down. Let the matching up
+            // commit a normal header click, including the select-all hit test.
+            if self.s.views.details.header_contains(x, y) {
+                return Some(self.press(ctx, point, keys, false));
+            }
         }
         if double
             && (self.s.menu.is_open()
@@ -349,7 +354,7 @@ impl Pane<'_> {
                 self.s.model.search_location_desc =
                     Some(!self.s.model.search_location_desc.unwrap_or(true));
                 self.s.model.search_relevance = false;
-                self.s.model.resort();
+                self.s.model.resort_order();
             }
             if header.handled {
                 self.persist_columns(ctx);
@@ -382,9 +387,11 @@ impl Pane<'_> {
             return;
         }
         self.s.model.panel.pressed = false;
+        let header_pressed = self.s.views.mode == crate::views::ViewMode::Details
+            && self.s.views.details.pressed_column().is_some();
         self.s.views.active_mut().release();
         self.persist_columns(ctx);
-        ctx.changed(dirty || crumb);
+        ctx.changed(dirty || crumb || header_pressed);
     }
     /// Writes the shared Details column preferences into settings when they changed.
     pub(crate) fn persist_columns(&mut self, ctx: &mut PaneContext<'_>) {

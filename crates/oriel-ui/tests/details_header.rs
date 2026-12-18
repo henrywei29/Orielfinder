@@ -191,6 +191,36 @@ fn downloads_header_click_resorts_only_inside_downloads() {
 }
 
 #[test]
+fn grouped_resort_only_shapes_headers_and_keeps_pending_cell_changes() {
+    use oriel_fs::{SortDirection, SortOrder};
+    use oriel_ui::pane::group::GroupBy;
+    let mut d = details();
+    let engine = oriel_render::TextEngine::new().unwrap();
+    let prepare = |d: &mut Harness<Details>| {
+        d.v.prepare(&d.m, &engine, &|_| "date".into(), ",").unwrap();
+        d.v.layouts_created()
+    };
+    assert!(d.m.set_group_by(GroupBy::Type));
+    prepare(&mut d);
+    assert_eq!(d.m.groups.len(), 1);
+    let headers = d.v.columns.visible.len() + 1;
+    d.set_order(SortOrder {
+        column: SortColumn::Name,
+        direction: SortDirection::Descending,
+    });
+    assert_eq!(d.m.indices[0], 9);
+    assert_eq!(prepare(&mut d), headers);
+    assert_eq!(prepare(&mut d), 0);
+    d.m.type_names_changed();
+    d.set_order(SortOrder::default());
+    assert_eq!(prepare(&mut d), headers + d.m.indices.len());
+    assert!(d.m.set_filter("item00"));
+    assert!(prepare(&mut d) > headers);
+    assert!(d.m.set_group_by(GroupBy::None));
+    assert!(prepare(&mut d) > headers);
+}
+
+#[test]
 fn divider_double_click_autofits_to_content_within_bounds() {
     use oriel_render::TextEngine;
     let engine = TextEngine::new().expect("DirectWrite");

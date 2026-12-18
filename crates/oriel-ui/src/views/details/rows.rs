@@ -87,7 +87,17 @@ pub(super) fn cell_text(
             .folder_sizes
             .get(&id)
             .map(|s| s.1.encode_utf16().collect())
-            .unwrap_or_default(),
+            .unwrap_or_else(|| {
+                if !crate::anim::enabled() && model.folder_sizes_pending.contains(&id) {
+                    model
+                        .strings
+                        .preview_hash_calculating()
+                        .encode_utf16()
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            }),
         Column::Size => format::size(entry.size, false, separator)
             .encode_utf16()
             .collect(),
@@ -118,7 +128,8 @@ pub struct Details {
     pub bars: Vec<Bar>,
     pub layouts_created: usize,
     search_results: bool,
-    seen: [u64; 4],
+    seen: [u64; 5],
+    order_changed: bool,
     /// Display rows: items plus one header row per group (03 §8).
     pub(super) count: usize,
     /// Group spans of the model order: first item position and header row.
@@ -149,6 +160,9 @@ impl Details {
     pub fn new() -> Self {
         Self::with_prefs(columns::shared(Default::default()))
     }
+    pub(crate) fn shows_size(&self) -> bool {
+        self.columns.shows(Column::Size)
+    }
     /// A Details view over the process-wide column preferences.
     pub fn with_prefs(prefs: Shared) -> Self {
         Self {
@@ -170,7 +184,8 @@ impl Details {
             bars: Vec::new(),
             layouts_created: 0,
             search_results: false,
-            seen: [0; 4],
+            seen: [0; 5],
+            order_changed: false,
             count: 0,
             group_starts: Vec::new(),
             group_rows: Vec::new(),
@@ -193,7 +208,7 @@ impl Details {
     pub fn take_prefs_dirty(&mut self) -> bool {
         std::mem::take(&mut self.prefs_dirty)
     }
-    /// Drops cached text (DPI, column width, data, sort or format changed).
+    /// Drops cached text (DPI, column width, data or format changed).
     pub fn invalidate_text(&mut self) {
         self.cache.clear();
         self.headers.clear();
@@ -239,6 +254,7 @@ impl Details {
             model.text_generation,
             model.types_generation,
             model.size_generation,
+            model.row_text_generation(),
         ];
         let prefs = self.prefs.borrow().generation;
         let count = model.indices.len() + model.groups.len();
@@ -252,10 +268,16 @@ impl Details {
             self.drag = None;
             self.tree_error = None;
         }
-        if seen[1] != self.seen[1] {
+        if seen[0] != self.seen[0] || seen[4] != self.seen[4] {
             self.invalidate_text();
             self.hover = None;
         } else {
+            if seen[1] != self.seen[1] {
+                self.headers.clear();
+                self.group_layouts.clear();
+                self.hover = None;
+                self.order_changed = true;
+            }
             for (i, column) in [(2, Column::Type), (3, Column::Size)] {
                 if seen[i] != self.seen[i] {
                     for row in self.cache.values_mut() {
@@ -626,6 +648,7 @@ impl View for Details {
                 .collect();
             self.hover = self.hover.and_then(remap);
             self.seen[1] = model.text_generation;
+            self.seen[4] = model.row_text_generation();
             // Sizes were only remapped, not changed.
             if self.seen[3] + 1 == model.size_generation {
                 self.seen[3] = model.size_generation;
@@ -899,7 +922,18 @@ impl View for Details {
         }
         let range = self.visible_range(model);
         let keep = range.start.saturating_sub(200)..range.end.saturating_add(200);
-        self.cache.retain(|_, r| keep.contains(&r.position));
+        if std::mem::take(&mut self.order_changed) && !self.cache.is_empty() {
+            // Focus scrolling has settled. Remap only the retained viewport,
+            // avoiding a full listing scan per cached ID on large folders.
+            for position in keep.start..keep.end.min(model.indices.len()) {
+                if let Some(row) = self.cache.get_mut(&model.indices[position]) {
+                    row.position = position;
+                }
+            }
+        }
+        self.cache.retain(|id, r| {
+            keep.contains(&r.position) && model.indices.get(r.position) == Some(id)
+        });
         if model.listing.is_none() {
             return Ok(());
         }
@@ -1153,6 +1187,35 @@ impl View for Details {
                         );
                     }
                 }
+                if self.columns.shows(Column::Size)
+                    && crate::anim::enabled()
+                    && entry.is_dir()
+                    && !model.folder_sizes.contains_key(&id)
+                    && model.folder_sizes_pending.contains(&id)
+                {
+                    let left = self.column_left(Column::Size) / scale + CELL_PAD;
+                    let right = (self.column_left(Column::Size) + self.columns.width(Column::Size))
+                        / scale
+                        - CELL_PAD;
+                    if right - left >= 12.0 {
+                        let mid_y = (top + self.columns.row_height * 0.5) / scale;
+                        let color = if palette.is_high_contrast {
+                            row_ink
+                        } else {
+                            palette.text_secondary.rgb
+                        };
+                        frame.spinner_sized(
+                            [right - 6.0, mid_y],
+                            4.5,
+                            1.15,
+                            model.folder_size_phase,
+                            oriel_render::Paint {
+                                rgb: color,
+                                opacity: model.opacity_of(id, entry),
+                            },
+                        );
+                    }
+                }
                 if focus && model.selection.focus == Some(id) {
                     crate::pane::selection::draw_focus_with(
                         &palette,
@@ -1179,5 +1242,64 @@ impl View for Details {
             r[3] -= 2.0;
             frame.rounded_outline(r, crate::theme::metrics::ROW_RADIUS, 1., palette.accent.rgb);
         }
+    }
+}
+
+#[cfg(test)]
+mod size_loading_tests {
+    use super::*;
+    use oriel_fs::{Entry, FolderListing};
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    fn folder_model() -> FolderModel {
+        let mut model = FolderModel::new(&crate::strings::EN);
+        let entry = Entry::new("Projects".encode_utf16().collect(), 16, 0, 0).unwrap();
+        model.set_listing(Arc::new(FolderListing {
+            entries: vec![entry],
+            directory_mtime: 0,
+            timings: Default::default(),
+        }));
+        model
+    }
+
+    #[test]
+    fn pending_folder_size_uses_spinner_when_animated_and_text_when_reduced_motion() {
+        let _language =
+            crate::test_language::ProcessLanguage::set(oriel_core::language::Lang::En, false);
+        let prev_anim = crate::anim::enabled();
+        let mut model = folder_model();
+        let date = |_: u64| String::new();
+
+        // Pending + animations enabled -> empty text (spinner is drawn directly).
+        crate::anim::set_enabled(true);
+        assert!(model.set_folder_sizes_pending(HashSet::from([0])));
+        let entry = model.entry(0).unwrap();
+        assert!(cell_text(&model, 0, entry, Column::Size, &date, ".").is_empty());
+
+        // Pending + reduced motion -> localized "Calculating..." text.
+        crate::anim::set_enabled(false);
+        let entry = model.entry(0).unwrap();
+        let text =
+            String::from_utf16(&cell_text(&model, 0, entry, Column::Size, &date, ".")).unwrap();
+        assert_eq!(text, model.strings.preview_hash_calculating());
+
+        // Completed size overrides pending and clears pending state.
+        model.set_folder_size(0, 2048, "2 KB".into());
+        assert!(!model.folder_sizes_pending.contains(&0));
+        let entry = model.entry(0).unwrap();
+        let done =
+            String::from_utf16(&cell_text(&model, 0, entry, Column::Size, &date, ".")).unwrap();
+        assert_eq!(done, "2 KB");
+
+        // Access-denied / failed calculation clears pending and leaves cell blank.
+        model.folder_sizes.clear();
+        assert!(model.set_folder_sizes_pending(HashSet::from([0])));
+        assert!(model.finish_folder_size_pending(0));
+        assert!(!model.folder_sizes_pending.contains(&0));
+        let entry = model.entry(0).unwrap();
+        assert!(cell_text(&model, 0, entry, Column::Size, &date, ".").is_empty());
+
+        crate::anim::set_enabled(prev_anim);
     }
 }

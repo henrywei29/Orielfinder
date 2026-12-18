@@ -975,7 +975,7 @@ Settings_ShelfSave	Enregistrer les éléments de l’étagère
 Settings_NextExit	Enregistre les éléments à la prochaine fermeture et les restaure au prochain démarrage.
 Settings_SkipOfficeTemporary	Ignorer les fichiers temporaires Office lors de la copie
 Settings_NextCopy	S’applique à la prochaine copie.
-Settings_AutostartDescription	Démarrer OrielFolder Dev à l’ouverture de session Windows.
+Settings_AutostartDescription	Démarrer {0} à l’ouverture de session Windows.
 Settings_AutostartReading	Lecture de l’état du démarrage automatique…
 Settings_AutostartWorking	Mise à jour de l’inscription au démarrage…
 Settings_AutostartOn	Activé à l’ouverture de session Windows.

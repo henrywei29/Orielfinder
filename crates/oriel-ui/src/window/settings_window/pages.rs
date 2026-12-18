@@ -272,12 +272,16 @@ fn general() -> Vec<Control> {
             TextKey::Settings_SkipOfficeTemporary,
             TextKey::Settings_NextCopy,
         ),
-        text(
-            "general.autostart",
-            TextKey::Settings_Autostart,
-            TextKey::Settings_AutostartDescription,
-            Kind::Toggle(false),
-        ),
+        {
+            let strings = language::strings();
+            let mut control = Control::new(
+                "general.autostart",
+                strings.t(TextKey::Settings_Autostart),
+                Kind::Toggle(false),
+            );
+            control.description = autostart_base_description(strings);
+            control
+        },
         toggle(
             "general.tray",
             "MinimizeToTray",
@@ -550,11 +554,17 @@ pub(super) fn autostart_presentation(state: autostart::State) -> (bool, bool, Te
         },
     )
 }
+fn autostart_base_description_for(strings: &crate::strings::Strings, display_name: &str) -> String {
+    strings.fmt(TextKey::Settings_AutostartDescription, &[&display_name])
+}
+pub(super) fn autostart_base_description(strings: &crate::strings::Strings) -> String {
+    autostart_base_description_for(strings, oriel_core::identity::CURRENT.display_name)
+}
 pub(super) fn autostart_description(
     strings: &crate::strings::Strings,
     state: autostart::State,
 ) -> String {
-    let mut description = strings.t(TextKey::Settings_AutostartDescription).to_owned();
+    let mut description = autostart_base_description(strings);
     if !state.changeable() {
         description.push('\n');
         description.push_str(strings.t(autostart_presentation(state).2));
@@ -633,9 +643,29 @@ mod tests {
         }
     }
     #[test]
-    fn autostart_description_is_fixed_and_only_nonchangeable_states_have_a_second_line() {
+    fn autostart_uses_the_product_identity_in_every_language() {
+        use oriel_core::identity::{DEV, RELEASE};
+        for lang in oriel_core::language::Lang::ALL {
+            let strings = crate::strings::for_language(lang);
+            let dev = autostart_base_description_for(strings, DEV.display_name);
+            let release = autostart_base_description_for(strings, RELEASE.display_name);
+            assert!(
+                dev.contains("OrielFolder Dev") && !dev.contains("{0}"),
+                "{lang:?}"
+            );
+            assert!(
+                release.contains("OrielFolder")
+                    && !release.contains("Dev")
+                    && !release.contains("{0}"),
+                "{lang:?}"
+            );
+        }
+    }
+    #[test]
+    fn autostart_description_only_nonchangeable_states_have_a_second_line() {
         use autostart::State::*;
-        for strings in [&crate::strings::EN, &crate::strings::ZH] {
+        for lang in oriel_core::language::Lang::ALL {
+            let strings = crate::strings::for_language(lang);
             for state in [
                 Enabled,
                 Disabled,
@@ -646,7 +676,9 @@ mod tests {
             ] {
                 let description = autostart_description(strings, state);
                 let lines: Vec<_> = description.lines().collect();
-                assert_eq!(lines[0], strings.t(TextKey::Settings_AutostartDescription));
+                assert!(lines[0].contains(oriel_core::identity::CURRENT.display_name));
+                assert_eq!(lines[0], autostart_base_description(strings));
+                assert!(!description.contains("{0}"));
                 assert_eq!(lines.len(), if state.changeable() { 1 } else { 2 });
                 if !state.changeable() {
                     assert_eq!(lines[1], strings.t(autostart_presentation(state).2));
