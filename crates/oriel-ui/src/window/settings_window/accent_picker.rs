@@ -80,10 +80,9 @@ impl Picker {
         control: &Control,
         row: [f32; 4],
         p: &Palette,
-        colors: [PaintColor; 2],
+        settings: &Settings,
         focused: bool,
     ) {
-        let [base, custom] = colors;
         match control.kind {
             Kind::ColorBox(hsv) => {
                 let r = box_rect(row);
@@ -148,6 +147,8 @@ impl Picker {
             }
             _ if control.id == "appearance.accent.swatches" => {
                 if let Some(labels) = &self.labels {
+                    let base = appearance::unoverridden_accent();
+                    let custom = PaintColor::opaque(initial_hsv(settings).rgb());
                     let y = (row[1] + row[3]) * 0.5;
                     for (i, color) in [base, custom].into_iter().enumerate() {
                         let x = row[0] + 16. + i as f32 * 280.;

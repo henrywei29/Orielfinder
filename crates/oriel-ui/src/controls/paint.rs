@@ -2,6 +2,16 @@ use super::*;
 use crate::theme::{PaintColor, Palette};
 use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 
+pub(super) fn visible_card(
+    radio: &Radio,
+    i: usize,
+    row: [f32; 4],
+    [clip_top, clip_bottom]: [f32; 2],
+) -> Option<[f32; 4]> {
+    let card = radio.rect(i, row);
+    (card[3] > clip_top && card[1] < clip_bottom).then_some(card)
+}
+
 /// Prepared only on value/layout/font/language changes, never in steady paint.
 pub struct ControlText {
     pub width: f32,
@@ -319,8 +329,17 @@ impl ControlText {
         })
     }
     pub fn draw(&self, f: &Frame<'_>, c: &Control, r: [f32; 4], p: &Palette, v: Visual) {
-        self.draw_row(f, c, r, p, v, RowStyle::default());
+        self.draw_row(
+            f,
+            c,
+            r,
+            p,
+            v,
+            RowStyle::default(),
+            [f32::NEG_INFINITY, f32::INFINITY],
+        );
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_row(
         &self,
         f: &Frame<'_>,
@@ -329,6 +348,7 @@ impl ControlText {
         p: &Palette,
         v: Visual,
         row: RowStyle,
+        clip: [f32; 2],
     ) {
         if matches!(c.kind, Kind::Info { closed: true, .. }) {
             return;
@@ -517,7 +537,9 @@ impl ControlText {
             Kind::Radio(radio) => {
                 let t = p.controls();
                 for (i, text) in self.items.iter().enumerate() {
-                    let card = radio.rect(i, r);
+                    let Some(card) = visible_card(radio, i, r, clip) else {
+                        continue;
+                    };
                     let x = card[0];
                     let selected = i == radio.selected;
                     f.rounded_fill(

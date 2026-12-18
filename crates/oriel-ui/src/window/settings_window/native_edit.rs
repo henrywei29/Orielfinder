@@ -6,7 +6,7 @@ pub(super) struct Editor {
     host: edit::EditHost,
     index: usize,
     native_id: usize,
-    placement: Option<(Rect, u32, f32, String)>,
+    rect: Rect,
     cue: String,
     page: Page,
     text: String,
@@ -24,38 +24,97 @@ pub(super) fn control_id(_page: Page, index: usize, id: &str) -> usize {
     }
 }
 
-// Returning to General can swap the visible licence EDIT for both startup
-// paths. Apply the visibility changes in one native update without changing
-// z-order or focus. The ordinary ShowWindow path handles a failed batch.
-fn apply_visibility(changes: &[(HWND, bool)]) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Position {
+    rect: Option<Rect>,
+    show: Option<bool>,
+}
+
+impl Position {
+    fn args(self) -> (i32, i32, i32, i32, SET_WINDOW_POS_FLAGS) {
+        let mut flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        if let Some(show) = self.show {
+            flags |= if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+        }
+        if let Some(r) = self.rect {
+            (
+                r.left,
+                r.top,
+                (r.right - r.left).max(0),
+                (r.bottom - r.top).max(0),
+                flags,
+            )
+        } else {
+            (0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE)
+        }
+    }
+}
+
+fn hide_if_visible(changes: &mut Vec<(HWND, Position)>, hwnd: HWND) {
+    // SAFETY: check the owned child's own style even if its parent is hidden.
+    if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_VISIBLE.0 != 0 {
+        changes.push((
+            hwnd,
+            Position {
+                rect: None,
+                show: Some(false),
+            },
+        ));
+    }
+}
+
+// Move and show in one operation, including the licence/startup EDIT swap.
+// The cache must describe applied geometry even if a native call fails.
+fn apply_positions(changes: &[(HWND, Position)], editors: &mut [Editor]) {
     if changes.is_empty() {
         return;
     }
-    // SAFETY: these live sibling EDITs belong to the current UI thread. No
-    // settings state borrow spans the synchronous window messages.
+    // SAFETY: live sibling EDITs on this thread, no TLS borrow across native
+    // messages. A failed DeferWindowPos invalidates the batch handle.
     unsafe {
-        let mut batch = BeginDeferWindowPos(changes.len() as i32);
-        for &(hwnd, show) in changes {
-            batch = batch.and_then(|handle| {
-                let visibility = if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
-                DeferWindowPos(
-                    handle,
-                    hwnd,
-                    HWND::default(),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | visibility,
-                )
-            });
-        }
-        if batch.and_then(|handle| EndDeferWindowPos(handle)).is_err() {
-            for &(hwnd, show) in changes {
-                let _ = ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        let batched = changes.len() > 1
+            && (|| -> Result<()> {
+                let mut batch = BeginDeferWindowPos(changes.len() as i32)?;
+                for &(hwnd, pos) in changes {
+                    let (x, y, w, h, flags) = pos.args();
+                    batch = DeferWindowPos(batch, hwnd, HWND::default(), x, y, w, h, flags)?;
+                }
+                EndDeferWindowPos(batch)
+            })()
+            .is_ok();
+        for &(hwnd, pos) in changes {
+            if !batched {
+                let (x, y, w, h, flags) = pos.args();
+                if SetWindowPos(hwnd, HWND::default(), x, y, w, h, flags).is_err() {
+                    continue;
+                }
+            }
+            if let Some(rect) = pos.rect {
+                if let Some(editor) = editors.iter_mut().find(|e| e.host.hwnd == hwnd) {
+                    editor.rect = rect;
+                }
             }
         }
     }
+}
+
+fn edit_position(
+    was_visible: bool,
+    visible: bool,
+    current: Rect,
+    outer: [f32; 4],
+    scale: f32,
+    line_height: i32,
+) -> Option<Position> {
+    let show = (was_visible != visible).then_some(visible);
+    let rect = visible
+        .then(|| {
+            let [l, t, r, b] = controls::edit_content_rect(outer, line_height as f32 / scale)
+                .map(|v| (v * scale).round() as i32);
+            Rect::new(l, t, r, b)
+        })
+        .filter(|r| *r != current);
+    (show.is_some() || rect.is_some()).then_some(Position { rect, show })
 }
 
 fn uncovered(r: [f32; 4], popup: Option<[f32; 4]>) -> bool {
@@ -137,43 +196,23 @@ pub(super) fn sync() {
     } else {
         edit_faces::resolve(parent, &family, lang)
     };
-    let pixels = |r: [f32; 4]| {
-        Rect::new(
-            (r[0] * scale).round() as i32,
-            (r[1] * scale).round() as i32,
-            (r[2] * scale).round() as i32,
-            (r[3] * scale).round() as i32,
-        )
-    };
     let mut changes = Vec::new();
-    let mut visibility = |hwnd: HWND, show: bool| {
-        // SAFETY: check WS_VISIBLE on the owned child itself, even if the
-        // parent is minimized. Never call ShowWindow under a TLS borrow.
-        unsafe {
-            if (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0) == show {
-                return;
-            }
-            if !batch {
-                let _ = ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            } else {
-                changes.push((hwnd, show));
-            }
-        }
-    };
+    let mut focus_hwnd = parent;
     if batch {
         if let Some(hwnd) = licence {
-            visibility(hwnd, false);
+            hide_if_visible(&mut changes, hwnd);
         }
     }
     for (index, outer, text, enabled, visible, native_id, placeholder, name) in &specs {
         if *index >= 50 {
             continue;
         }
-        let initial = pixels(controls::edit_content_rect(*outer, 14. + level));
         if !editors
             .iter()
             .any(|e| e.native_id == *native_id && e.page == page)
         {
+            // Create hidden. Only measured content bounds are ever shown.
+            let initial = Rect::new(0, 0, 0, 0);
             let wide: Vec<_> = text.encode_utf16().chain(Some(0)).collect();
             if let Ok(host) = edit::EditHost::create_borderless(
                 parent,
@@ -194,7 +233,7 @@ pub(super) fn sync() {
                     host,
                     index: *index,
                     native_id: *native_id,
-                    placement: None,
+                    rect: initial,
                     cue: String::new(),
                     page,
                     text: text.clone(),
@@ -220,29 +259,30 @@ pub(super) fn sync() {
             if let Err(e) = editor.host.set_accessible_name(name) {
                 with(|s| error(&s.diag, &format!("settings EDIT annotation: {e}")));
             }
-            // Re-show a cached child in place. A DPI, face, level or geometry
-            // change still remeasures the font and aligns the final content rect.
-            if editor.placement.as_ref().is_none_or(|(rect, d, l, f)| {
-                *rect != initial || *d != dpi || *l != level || f != &family
-            }) {
-                editor.placement = None;
-                if editor
-                    .host
-                    .update_family_sized(initial, dpi, 14. + level, &family)
-                    .is_ok()
-                {
-                    let rect = pixels(controls::edit_content_rect(
-                        *outer,
-                        editor.host.line_height() as f32 / scale,
-                    ));
-                    if editor.host.update(rect, dpi).is_ok() {
-                        editor.placement = Some((initial, dpi, level, family.clone()));
+            // SAFETY: the style is read from our own live child on its UI thread.
+            let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+            let was_visible = style & WS_VISIBLE.0 != 0;
+            let mut changed = false;
+            let line = if *visible {
+                match editor.host.configure_font(dpi, 14. + level, &family) {
+                    Ok(updated) => changed = updated,
+                    Err(e) => {
+                        with(|s| error(&s.diag, &format!("settings EDIT font: {e}")));
                     }
                 }
+                editor.host.line_height()
+            } else {
+                0
+            };
+            if let Some(pos) =
+                edit_position(was_visible, *visible, editor.rect, *outer, scale, line)
+            {
+                changes.push((hwnd, pos));
             }
             // SAFETY: owned child, no settings state borrow across reentrant native calls.
             unsafe {
-                if (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_DISABLED.0 == 0) != *enabled {
+                if (style & WS_DISABLED.0 == 0) != *enabled {
+                    changed = true;
                     let _ = EnableWindow(hwnd, *enabled);
                 }
                 if editor.cue != *placeholder {
@@ -254,15 +294,17 @@ pub(super) fn sync() {
                         LPARAM(cue.as_ptr() as isize),
                     );
                     editor.cue.clone_from(placeholder);
+                    changed = true;
                 }
-                visibility(hwnd, *visible);
                 if editor.text != *text && read_text(hwnd) != *text {
-                    let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
+                    changed |= SetWindowTextW(hwnd, &HSTRING::from(text)).is_ok();
                 }
-                if focus == Focus::Control(*index) && *visible && *enabled && GetFocus() != hwnd {
-                    let _ = SetFocus(hwnd);
+                if focus == Focus::Control(*index) && *visible && *enabled {
+                    focus_hwnd = hwnd;
                 }
-                if *visible && !batch {
+                // Window positioning repaints exposed areas. Palette changes
+                // independently refresh child colors via appearance::refresh_edits.
+                if changed && was_visible && *visible {
                     let _ = InvalidateRect(hwnd, None, true);
                 }
             }
@@ -275,7 +317,7 @@ pub(super) fn sync() {
         // EditHost reuses fonts until the family, size or DPI changes.
         let keep = current || matches!(editor.page, Page::General | Page::Appearance);
         if keep && !current {
-            visibility(editor.host.hwnd, false);
+            hide_if_visible(&mut changes, editor.host.hwnd);
         }
         if !keep {
             // SAFETY: destroy only this tool's obsolete child.
@@ -285,22 +327,12 @@ pub(super) fn sync() {
         }
         keep
     });
-    apply_visibility(&changes);
-    let edit_focused = editors.iter().any(|e| {
-        e.page == page
-            && specs.iter().any(|s| s.0 == e.index && s.4 && s.3)
-            && Some(e.index)
-                == match focus {
-                    Focus::Control(i) => Some(i),
-                    _ => None,
-                }
-    });
-    if !edit_focused {
-        // SAFETY: return focus to our tool, never to another thread's window.
-        unsafe {
-            if GetFocus() != parent {
-                let _ = SetFocus(parent);
-            }
+    apply_positions(&changes, &mut editors);
+    // SAFETY: focus the final, visible child only after the whole sibling batch.
+    // Returning to the parent preserves the native WM_KILLFOCUS commit.
+    unsafe {
+        if GetFocus() != focus_hwnd {
+            let _ = SetFocus(focus_hwnd);
         }
     }
     with(|s| s.editors = editors);
@@ -544,6 +576,40 @@ unsafe extern "system" fn subclass(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_positions_only_visible_edits_at_the_final_line_rect() {
+        let outer = [20., 100., 220., 132.];
+        let old = Rect::new(28, 80, 212, 98);
+        for i in 0..7 {
+            let y = 800. + i as f32 * 48.;
+            let hidden = [20., y, 220., y + 32.];
+            assert_eq!(edit_position(false, false, old, hidden, 1., 18), None);
+        }
+        assert_eq!(
+            edit_position(true, false, old, outer, 1., 18),
+            Some(Position {
+                rect: None,
+                show: Some(false)
+            })
+        );
+        let content = Rect::new(28, 107, 212, 125);
+        assert_eq!(
+            edit_position(true, true, old, outer, 1., 18),
+            Some(Position {
+                rect: Some(content),
+                show: None
+            })
+        );
+        assert_eq!(edit_position(true, true, content, outer, 1., 18), None);
+        assert_eq!(
+            edit_position(false, true, old, outer, 1., 18),
+            Some(Position {
+                rect: Some(content),
+                show: Some(true)
+            })
+        );
+    }
 
     #[test]
     fn combo_covers_only_intersecting_startup_and_tag_editors_until_closed() {

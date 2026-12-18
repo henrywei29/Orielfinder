@@ -659,8 +659,7 @@ impl Combo {
             {
                 self.open = true;
                 self.highlight = self.selected;
-                self.scroll.offset = (self.selected as f32 * self.row_height).min(self.scroll.max);
-                self.scroll.target = self.scroll.offset;
+                self.scroll.jump(self.selected as f32 * self.row_height);
                 self.prefix.clear();
                 self.last_type = None;
             }
@@ -916,29 +915,67 @@ pub struct Scroll {
     pub offset: f32,
     pub target: f32,
     pub max: f32,
-    viewport: f32,
+    pub viewport: f32,
+    pub content: f32,
+    axis: crate::views::scroll::Axis,
+    now_ms: f64,
 }
 impl Scroll {
+    fn sync(&mut self) {
+        self.offset = self.axis.position;
+        self.target = self.axis.target;
+    }
     pub fn layout(&mut self, content: f32, viewport: f32) {
+        self.content = content.max(0.);
         self.viewport = viewport.max(0.);
-        self.max = (content - self.viewport).max(0.);
-        self.offset = self.offset.clamp(0., self.max);
-        self.target = self.target.clamp(0., self.max);
+        self.max = (self.content - self.viewport).max(0.);
+        self.axis.clamp(self.max);
+        self.sync();
     }
     pub fn animating(&self) -> bool {
-        (self.offset - self.target).abs() > 0.01
+        self.offset != self.target
     }
+    pub fn jump(&mut self, value: f32) {
+        self.axis.jump(value, self.max);
+        self.sync();
+    }
+    /// Compatibility input in DIPs, driven by the relative tick clock.
     pub fn wheel(&mut self, delta: f32, animate: bool) {
-        self.target = (self.target - delta).clamp(0., self.max);
-        if !animate {
-            self.offset = self.target;
-        }
+        self.scroll_by(delta, 120, animate, self.now_ms);
     }
-    pub fn tick(&mut self) {
-        self.offset += (self.target - self.offset) * 0.35;
-        if (self.target - self.offset).abs() < 0.25 {
-            self.offset = self.target;
+    /// Raw Win32 input. Returns a target change when animated, otherwise movement.
+    pub fn wheel_at(&mut self, raw_delta: i16, animate: bool, now_ms: f64) -> bool {
+        let step = f32::from(raw_delta) / 120. * 96.;
+        self.scroll_by(step, raw_delta, animate, now_ms)
+    }
+    fn scroll_by(&mut self, step: f32, raw_delta: i16, animate: bool, now_ms: f64) -> bool {
+        let target = (self.target - step).clamp(0., self.max);
+        self.now_ms = now_ms;
+        if !animate {
+            let old = self.offset;
+            self.jump(target);
+            return self.offset != old;
         }
+        if target == self.target {
+            return false;
+        }
+        self.axis.wheel(target, raw_delta, now_ms, self.max);
+        self.sync();
+        true
+    }
+    pub fn tick(&mut self) -> bool {
+        self.tick_dt(16.)
+    }
+    pub fn tick_dt(&mut self, dt_ms: f32) -> bool {
+        self.tick_at(self.now_ms + f64::from(dt_ms.max(0.)))
+    }
+    /// Reports visible movement, including the final frame. Use animating() to rearm.
+    pub fn tick_at(&mut self, now_ms: f64) -> bool {
+        let old = self.offset;
+        self.now_ms = now_ms;
+        self.axis.tick(now_ms);
+        self.sync();
+        old != self.offset
     }
     pub fn key(&mut self, key: Key) -> bool {
         let v = match key {
@@ -948,18 +985,18 @@ impl Scroll {
             Key::End => self.max,
             _ => return false,
         };
-        self.offset = v.clamp(0., self.max);
-        self.target = self.offset;
+        self.jump(v);
         true
     }
     pub fn reveal(&mut self, top: f32, bottom: f32) {
-        if top < self.offset {
-            self.offset = top;
+        let value = if top < self.offset {
+            top
         } else if bottom > self.offset + self.viewport {
-            self.offset = bottom - self.viewport;
-        }
-        self.offset = self.offset.clamp(0., self.max);
-        self.target = self.offset;
+            bottom - self.viewport
+        } else {
+            self.offset
+        };
+        self.jump(value);
     }
 }
 

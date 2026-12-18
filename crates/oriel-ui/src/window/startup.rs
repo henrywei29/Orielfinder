@@ -6,6 +6,35 @@ use std::path::PathBuf;
 
 mod scheduling;
 
+/// Main and Settings windows share the same input and timer turn before Present.
+pub(super) fn finish_turn(
+    hwnd: HWND,
+    frame: bool,
+    timer: bool,
+    dispatch: impl FnMut(&MSG) -> bool,
+    paint: impl FnOnce(),
+) -> bool {
+    scheduling::finish_turn(
+        frame,
+        timer,
+        |queue| {
+            let mut pending = MSG::default();
+            let (window, first, last, flags) = match queue {
+                scheduling::Queue::Input => (HWND::default(), 0, 0, PM_REMOVE | PM_QS_INPUT),
+                scheduling::Queue::Timer => (hwnd, WM_TIMER, WM_TIMER, PM_REMOVE),
+            };
+            // SAFETY: live stack MSG on this UI thread; no App borrow.
+            unsafe {
+                PeekMessageW(&mut pending, window, first, last, flags)
+                    .as_bool()
+                    .then_some(pending)
+            }
+        },
+        dispatch,
+        paint,
+    )
+}
+
 /// Shared by GetMessageW and the messages drained before a frame's paint.
 fn dispatch_message(msg: &MSG) -> ControlFlow<(), bool> {
     if msg.message == WM_QUIT {
@@ -1057,24 +1086,10 @@ fn run_window(
             // Posted frames beat hardware input and WM_TIMER in GetMessageW.
             // Present(1) can leave the next frame queued: drain input, give one
             // due timer a turn, then paint once so animation cannot starve them.
-            if !scheduling::finish_turn(
+            if !finish_turn(
+                hwnd,
                 frame,
                 timer,
-                |queue| {
-                    let mut pending = MSG::default();
-                    let (window, first, last, flags) = match queue {
-                        scheduling::Queue::Input => {
-                            (HWND::default(), 0, 0, PM_REMOVE | PM_QS_INPUT)
-                        }
-                        scheduling::Queue::Timer => (hwnd, WM_TIMER, WM_TIMER, PM_REMOVE),
-                    };
-                    // SAFETY: live stack MSG on this UI thread; no App borrow.
-                    unsafe {
-                        PeekMessageW(&mut pending, window, first, last, flags)
-                            .as_bool()
-                            .then_some(pending)
-                    }
-                },
                 |pending| dispatch_message(pending).is_continue(),
                 || {
                     with_app(|a| {

@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/project/index.md", "reason": "Project rules and Dev-only boundary"}
+{"file": ".trellis/spec/rust/index.md", "reason": "Rust layer coding guidelines"}
+{"file": ".trellis/spec/rust/error-handling.md", "reason": "Error handling and avoiding redraw loops on failed recovery"}

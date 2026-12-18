@@ -28,7 +28,6 @@ pub(super) struct View {
     root: PathBuf,
     rows: Vec<Row>,
     selected: Option<usize>,
-    offset: f32,
     frame: [f32; 4],
     row_height: f32,
     cached: Vec<(usize, TextLayout)>,
@@ -63,8 +62,11 @@ impl View {
         let r = self.list_rect();
         [r[2] + 12., r[1], self.frame[2], r[3]]
     }
-    fn max(&self) -> f32 {
-        (self.rows.len() as f32 * self.row_height - (self.frame[3] - self.frame[1])).max(0.)
+    fn layout_scroll(&self, scroll: &mut Scroll) {
+        scroll.layout(
+            self.rows.len() as f32 * self.row_height,
+            self.frame[3] - self.frame[1],
+        );
     }
     fn rebuild(&mut self) {
         self.rows.clear();
@@ -109,21 +111,27 @@ impl View {
     pub(super) fn relocalize(&mut self) {
         self.rebuild();
     }
-    fn hit(&self, point: [f32; 2]) -> Option<usize> {
+    fn hit(&self, point: [f32; 2], offset: f32) -> Option<usize> {
         let r = self.list_rect();
         if point[0] < r[0] || point[0] >= r[2] || point[1] < r[1] || point[1] >= r[3] {
             return None;
         }
-        let row = ((point[1] - r[1] + self.offset) / self.row_height.max(1.)).floor() as usize;
+        let row = ((point[1] - r[1] + offset) / self.row_height.max(1.)).floor() as usize;
         self.rows.get(row)?.entry
     }
-    pub(super) fn draw(&self, frame: &Frame<'_>, p: crate::theme::Palette, focus: bool) {
+    pub(super) fn draw(
+        &self,
+        frame: &Frame<'_>,
+        p: crate::theme::Palette,
+        focus: bool,
+        scroll: &Scroll,
+    ) {
         let r = self.list_rect();
         frame.rounded_fill(r, 8., p.card);
         frame.rounded_outline(r, 8., 1., p.border_subtle);
         frame.clip(r);
         for (index, text) in &self.cached {
-            let y = r[1] + *index as f32 * self.row_height - self.offset;
+            let y = r[1] + *index as f32 * self.row_height - scroll.offset;
             let row = &self.rows[*index];
             let rect = [r[0] + 4., y + 2., r[2] - 4., y + self.row_height - 2.];
             if row.entry.is_some() && row.entry == self.selected {
@@ -155,10 +163,10 @@ impl View {
             );
         }
         frame.unclip();
-        if self.max() > 0. {
+        if scroll.max > 0. {
             let h = r[3] - r[1];
             let thumb = (h * h / (self.rows.len() as f32 * self.row_height)).max(20.);
-            let y = r[1] + self.offset / self.max() * (h - thumb);
+            let y = r[1] + scroll.offset / scroll.max * (h - thumb);
             frame.rounded_fill([r[2] - 5., y, r[2] - 2., y + thumb], 2., p.scrollbar_thumb);
         }
     }
@@ -168,6 +176,7 @@ impl State {
         use uia::chrome::{ElementInfo, Surface};
         use windows::Win32::UI::Accessibility::*;
         let v = &self.opensource;
+        let offset = self.page().scroll.offset;
         let pane = crate::workspace::PaneId(epoch);
         let mut list = ElementInfo::new(
             Surface::Settings,
@@ -182,14 +191,9 @@ impl State {
         list.selection = true;
         list.selection_required = true;
         let mut out = vec![list];
-        for i in visible_range(
-            v.rows.len(),
-            v.offset,
-            v.frame[3] - v.frame[1],
-            v.row_height,
-        ) {
+        for i in visible_range(v.rows.len(), offset, v.frame[3] - v.frame[1], v.row_height) {
             let row = &v.rows[i];
-            let y = v.frame[1] + i as f32 * v.row_height - v.offset;
+            let y = v.frame[1] + i as f32 * v.row_height - offset;
             let mut e = ElementInfo::new(
                 Surface::Settings,
                 131072,
@@ -384,6 +388,7 @@ impl State {
             .into();
         self.opensource.text_revision += 1;
         self.opensource.native_sync = true;
+        self.opensource_layout();
         if let Some(row) = self
             .opensource
             .rows
@@ -391,11 +396,9 @@ impl State {
             .position(|r| r.entry == Some(index))
         {
             let top = row as f32 * self.opensource.row_height;
-            let height = self.opensource.frame[3] - self.opensource.frame[1];
-            if top < self.opensource.offset {
-                self.opensource.offset = top;
-            } else if top + self.opensource.row_height > self.opensource.offset + height {
-                self.opensource.offset = top + self.opensource.row_height - height;
+            if let Some(page) = &mut self.pages[Page::OpenSource as usize] {
+                page.scroll.reveal(top, top + self.opensource.row_height);
+                self.sync_scroll_timer();
             }
         }
         let no = self.no;
@@ -426,7 +429,6 @@ impl State {
         {
             error(&self.diag, &format!("licence text: {e}"));
         }
-        self.opensource_layout();
         self.dirty = true;
     }
     pub(super) fn opensource_layout(&mut self) {
@@ -437,13 +439,19 @@ impl State {
             self.height - 16.,
         ];
         self.opensource.row_height = 36. + self.level * 2.;
-        self.opensource.offset = self.opensource.offset.clamp(0., self.opensource.max());
+        // Prefetch can finish before the first visit creates the page.
+        if let Some(page) = &mut self.pages[Page::OpenSource as usize] {
+            self.opensource.layout_scroll(&mut page.scroll);
+        }
         self.opensource.native_sync = true;
     }
     pub(super) fn opensource_prepare(&mut self) -> Result<()> {
         let view = &mut self.opensource;
         let r = view.list_rect();
-        let range = visible_range(view.rows.len(), view.offset, r[3] - r[1], view.row_height);
+        let offset = self.pages[Page::OpenSource as usize]
+            .as_ref()
+            .map_or(0., |page| page.scroll.offset);
+        let range = visible_range(view.rows.len(), offset, r[3] - r[1], view.row_height);
         let key = (
             range.start,
             range.end,
@@ -481,12 +489,9 @@ impl State {
         Ok(())
     }
     pub(super) fn opensource_hit(&self, point: [f32; 2]) -> Option<Target> {
-        self.opensource.hit(point).map(Target::License)
-    }
-    pub(super) fn opensource_wheel(&mut self, delta: f32) {
-        self.opensource.offset =
-            (self.opensource.offset - delta / 120. * 96.).clamp(0., self.opensource.max());
-        self.dirty = true;
+        self.opensource
+            .hit(point, self.page().scroll.offset)
+            .map(Target::License)
     }
     pub(super) fn opensource_key(&mut self, key: Key) -> bool {
         if self.navigation.page != Page::OpenSource {
@@ -583,7 +588,7 @@ mod tests {
     use super::*;
     #[test]
     fn synthetic_three_hundred_rows_are_virtualized_at_start_middle_and_end() {
-        let mut v = View {
+        let v = View {
             rows: (0..300)
                 .map(|i| Row {
                     entry: Some(i),
@@ -594,12 +599,24 @@ mod tests {
             frame: [0., 0., 800., 360.],
             ..Default::default()
         };
+        let mut scroll = Scroll::default();
+        v.layout_scroll(&mut scroll);
+        assert!(!scroll.wheel_at(120, true, 0.));
+        assert!(scroll.wheel_at(-120, true, 0.));
+        assert_eq!((scroll.offset, scroll.target), (0., 96.));
+        assert!(scroll.tick_at(90.));
+        assert!(scroll.offset > 0. && scroll.offset < 96.);
+        assert_eq!(v.hit([20., 1.], scroll.offset), Some(2));
+        assert!(scroll.tick_at(180.));
+        assert_eq!(scroll.offset, 96.);
+        scroll.jump(scroll.max);
+        assert!(!scroll.wheel_at(-120, true, 200.));
         for (offset, first, last) in [(0., 0, 11), (3600., 100, 111), (10440., 290, 300)] {
-            v.offset = offset;
-            let visible = visible_range(v.rows.len(), v.offset, 360., v.row_height);
+            scroll.jump(offset);
+            let visible = visible_range(v.rows.len(), scroll.offset, 360., v.row_height);
             assert_eq!(visible, first..last);
             assert!(visible.len() <= 11);
-            assert_eq!(v.hit([20., 1.]), Some(first));
+            assert_eq!(v.hit([20., 1.], scroll.offset), Some(first));
         }
         assert_eq!(visible_range(300, 20000., 360., 36.), 300..300);
     }

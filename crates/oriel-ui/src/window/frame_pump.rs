@@ -1,13 +1,14 @@
 //! M9.13 (user feedback, "两项都改"): display-paced frames. The pane scroll
-//! timer (2) and the animation clock (52) used to tick from `WM_TIMER`, whose
-//! real resolution is about 15.6 ms: content moved ~64 times a second, so on a
+//! timer (2), Settings scroll/slider (46) and animation clock (52) used to
+//! tick from `WM_TIMER` with an effective resolution of about 15.6 ms.
+//! Content moved ~64 times a second, so on a
 //! 240 Hz display every image stayed up for about four refreshes. While one of
 //! them is armed, one process-wide thread waits for the window's monitor's
 //! vertical blank and posts `WM_FRAME_PUMP` (`WM_APP + 96`); the window then
 //! runs the same `WM_TIMER` handlers for the armed ids. At most one post per
-//! window is in flight. Before synchronous paint / Present(1), the main loop
-//! drains queued input through the usual pre-translate / dispatch path, then
-//! dispatches at most one due WM_TIMER, then paints. Posted frame messages beat
+//! window is in flight. Before synchronous paint / Present(1), both UI loops
+//! drain queued input through their usual dispatch paths, then dispatch at
+//! most one due WM_TIMER, then paint. Posted frame messages beat
 //! hardware input and timers in GetMessageW; without that order, a frame queued
 //! during Present's vblank wait can starve both for an entire animation.
 //! Nothing armed: the thread sleeps on a condition variable (idle = no work).
@@ -254,6 +255,33 @@ mod tests {
         r.stop(20, 2);
         assert!(r.idle(), "nothing armed: the thread sleeps");
         assert_eq!(r.due(10).as_slice(), [] as [usize; 0]);
+    }
+
+    #[test]
+    fn settings_scroll_stops_and_forgets_independently_of_main_window() {
+        let scroll = super::super::settings_window::TIMER_SCROLL;
+        let mut r = Registry::new();
+        let mut posts = Vec::new();
+        assert!(r.start(10, crate::pane::browse::TIMER_SCROLL));
+        assert!(r.start(10, super::super::anim_clock::TIMER_FRAME));
+        assert!(r.start(20, scroll));
+        r.take_posts(&mut posts);
+        assert_eq!(posts, [10, 20]);
+        assert_eq!(r.due(20).as_slice(), [46]);
+        r.take_posts(&mut posts);
+        assert_eq!(posts, [20]);
+        r.stop(20, scroll);
+        assert!(r.due(20).as_slice().is_empty());
+        assert_eq!(r.due(10).as_slice(), [2, 52]);
+        r.take_posts(&mut posts);
+        assert_eq!(posts, [10]);
+        r.forget(10);
+        assert!(r.idle());
+        assert!(r.start(20, scroll));
+        r.take_posts(&mut posts);
+        r.forget(20);
+        assert!(r.idle() && r.entries.is_empty());
+        assert!(r.due(20).as_slice().is_empty());
     }
 
     #[test]

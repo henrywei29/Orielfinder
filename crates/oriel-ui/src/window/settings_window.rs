@@ -33,7 +33,7 @@ mod advanced_page;
 #[cfg(not(feature = "release"))]
 mod appearance_hooks;
 pub(super) mod appearance_page;
-mod edit_faces;
+pub(super) mod edit_faces;
 #[cfg(not(feature = "release"))]
 mod gallery;
 mod native_edit;
@@ -44,9 +44,81 @@ mod shortcuts_page;
 mod tag_names;
 
 pub(super) const WM_SETTINGS_WINDOW: u32 = WM_APP + 90;
-const TIMER_SCROLL: usize = 46;
+pub(super) const TIMER_SCROLL: usize = 46;
 const TIMER_TOOLTIP: usize = 35;
 const TOOLTIP_MS: u32 = 600;
+fn clear_tooltip(tooltip: &mut Option<TextLayout>, dirty: &mut bool) {
+    *dirty |= tooltip.take().is_some();
+}
+
+fn apply_wheel(
+    scroll: &mut Scroll,
+    delta: i16,
+    animate: bool,
+    now_ms: f64,
+    dirty: &mut bool,
+    edit_sync: Option<&mut bool>,
+) -> bool {
+    let old_offset = scroll.offset;
+    let was_animating = scroll.animating();
+    if !scroll.wheel_at(delta, animate, now_ms) {
+        // Reduced motion can cancel a curve exactly at its visible position.
+        return was_animating != scroll.animating();
+    }
+    if scroll.offset != old_offset {
+        *dirty = true;
+        if let Some(sync) = edit_sync {
+            *sync = true;
+        }
+    }
+    true
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrollDriver {
+    Idle,
+    Pump,
+    Timer,
+}
+impl ScrollDriver {
+    fn start(paced: bool, fallback: impl FnOnce() -> usize) -> Self {
+        if paced {
+            Self::Pump
+        } else if fallback() != 0 {
+            Self::Timer
+        } else {
+            Self::Idle
+        }
+    }
+}
+
+// No timestamp means settle immediately, including when both wake sources failed.
+fn step_scroll(scroll: &mut Scroll, now_ms: Option<f64>) -> bool {
+    if !scroll.animating() {
+        return false;
+    }
+    if let Some(ms) = now_ms {
+        scroll.tick_at(ms)
+    } else {
+        scroll.jump(scroll.target);
+        true
+    }
+}
+
+fn validate_direct_paint(hwnd: HWND) {
+    // SAFETY: consume only existing damage on the Settings thread's own HWND.
+    unsafe {
+        let _ = ValidateRect(hwnd, None);
+    }
+}
+
+fn finish_recovery(hwnd: HWND, dirty: &mut bool, recovered: bool) {
+    *dirty = recovered;
+    if recovered {
+        invalidate(hwnd);
+    }
+}
+
 fn pointer_takes_tooltip(
     keyboard: bool,
     previous: Option<[f32; 2]>,
@@ -197,7 +269,7 @@ pub(super) struct State {
     dragging: bool,
     scrollbar_drag: Option<(f32, f32)>,
     last_pointer: Option<[f32; 2]>,
-    scroll_timer_running: bool,
+    scroll_driver: ScrollDriver,
     pub(super) hover_caption: Option<Hit>,
     pub(super) pressed_caption: Option<Hit>,
     active: bool,
@@ -264,6 +336,19 @@ pub(super) fn frame_geometry(width: i32, height: i32, dpi: u32) -> CaptionGeomet
     }
     g
 }
+fn dispatch_message(msg: &MSG) -> bool {
+    // WM_QUIT bypasses the input and timer filters in PeekMessageW.
+    if msg.message == WM_QUIT {
+        return false;
+    }
+    // SAFETY: queued message on this UI thread, no Settings borrow across dispatch.
+    unsafe {
+        let _ = TranslateMessage(msg);
+        DispatchMessageW(msg);
+    }
+    true
+}
+
 pub(super) fn run(
     no: registry::WindowNo,
     spec: tool::ToolSpec,
@@ -343,7 +428,7 @@ pub(super) fn run(
             dragging: false,
             scrollbar_drag: None,
             last_pointer: None,
-            scroll_timer_running: false,
+            scroll_driver: ScrollDriver::Idle,
             hover_caption: None,
             pressed_caption: None,
             active: true,
@@ -457,33 +542,35 @@ pub(super) fn run(
             if got < 0 {
                 return Err(Error::from_win32());
             }
-            // SAFETY: message came from this thread's GetMessageW.
-            unsafe {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            if with(|s| s.hidden_for_exit).unwrap_or(false) {
+            if !dispatch_message(&msg) || with(|s| s.hidden_for_exit).unwrap_or(false) {
                 break;
             }
-            #[cfg(not(feature = "release"))]
-            let sync = with(|s| s.pending_page.map(|_| Instant::now())).flatten();
-            native_edit::sync();
-            opensource_page::sync();
-            with(|s| {
-                prefetch &= !s.opensource.requested && !s.closing;
+            let frame = matches!(msg.message, frame_pump::WM_FRAME_PUMP | WM_MOUSEWHEEL);
+            if !startup::finish_turn(hwnd, frame, false, dispatch_message, || {
                 #[cfg(not(feature = "release"))]
-                if let Some(start) = sync {
-                    s.timing.edits += start.elapsed();
-                }
-                if s.dirty {
-                    s.paint();
-                }
-            });
+                let sync = with(|s| s.pending_page.map(|_| Instant::now())).flatten();
+                native_edit::sync();
+                opensource_page::sync();
+                with(|s| {
+                    prefetch &= !s.opensource.requested && !s.closing;
+                    #[cfg(not(feature = "release"))]
+                    if let Some(start) = sync {
+                        s.timing.edits += start.elapsed();
+                    }
+                    if s.dirty {
+                        s.paint();
+                    }
+                });
+            }) {
+                break;
+            }
         }
         Ok(())
     })();
     let skip_destroy = with(|s| s.hidden_for_exit).unwrap_or(false) || hub::process_exiting();
     if skip_destroy {
+        with(State::stop_scroll_timer);
+        frame_pump::forget(hwnd);
         // Whole-process exit: keep the hidden HWND and its child EDITs for OS
         // teardown instead of paying DestroyWindow's user32/IME cost.
         // SAFETY: hide our own tool HWND in case startup exited before WM_CLOSE.
@@ -557,6 +644,8 @@ pub(super) fn run(
 }
 fn closed() {
     with(|s| {
+        s.stop_scroll_timer();
+        frame_pump::forget(s.hwnd);
         if let Some(view) = &mut s.shortcuts {
             view.editor.cancel_recording();
         }
@@ -640,7 +729,7 @@ impl State {
         if !self.shortcuts_visit(page) {
             return;
         }
-        self.flush_slider();
+        self.settle_scroll();
         let first = self.navigation.visit(page);
         if first {
             let strings = language::strings();
@@ -1008,7 +1097,7 @@ impl State {
         if let Some(view) = &mut self.shortcuts {
             view.clear_tip();
         }
-        self.tooltip = None;
+        clear_tooltip(&mut self.tooltip, &mut self.dirty);
         self.tooltip_pending = index.filter(|i| {
             self.page()
                 .controls
@@ -1023,7 +1112,6 @@ impl State {
                 SetTimer(self.hwnd, TIMER_TOOLTIP, TOOLTIP_MS, None);
             }
         }
-        self.dirty = true;
     }
     fn control_tooltip(&self, index: usize) -> Option<&str> {
         let control = self.page().controls.get(index)?;
@@ -1161,6 +1249,13 @@ impl State {
         if self.closing || !self.dirty {
             return;
         }
+        validate_direct_paint(self.hwnd);
+        self.paint_validated();
+    }
+    fn paint_validated(&mut self) {
+        if self.closing {
+            return;
+        }
         #[cfg(not(feature = "release"))]
         let dispatch = self.pending_page.map(|(_, start, _)| {
             let t = &self.timing;
@@ -1201,9 +1296,6 @@ impl State {
         let shortcuts = &self.shortcuts;
         let about = &self.about;
         let opensource = &self.opensource;
-        let base_accent = appearance::unoverridden_accent();
-        let custom_accent =
-            crate::theme::PaintColor::opaque(accent_picker::initial_hsv(&self.settings).rgb());
         let header_text = p.settings_header_text();
         let scrollbar = self.scrollbar();
         let offset = page.scroll.offset;
@@ -1367,7 +1459,12 @@ impl State {
                     }
                 }
                 if selected == Page::OpenSource {
-                    opensource.draw(frame, p, keyboard && matches!(focus, Focus::Control(_)));
+                    opensource.draw(
+                        frame,
+                        p,
+                        keyboard && matches!(focus, Focus::Control(_)),
+                        &page.scroll,
+                    );
                 }
                 for card in page.layout.cards.iter().filter(|c| c.grouped) {
                     let r = translated(card.rect);
@@ -1411,6 +1508,7 @@ impl State {
                                     && (keyboard || matches!(control.kind, Kind::TextBox(_))),
                             },
                             slot.style,
+                            [title_height + 76., height],
                         );
                         if selected == Page::Appearance {
                             accent.draw(
@@ -1418,7 +1516,7 @@ impl State {
                                 control,
                                 r,
                                 &p,
-                                [base_accent, custom_accent],
+                                &self.settings,
                                 focus == Focus::Control(i) && keyboard,
                             );
                             if let Some(color) = tag_names::color(&control.id) {
@@ -1432,7 +1530,7 @@ impl State {
                     }
                 }
                 frame.unclip();
-                if page.scroll.max > 0. {
+                if selected != Page::OpenSource && page.scroll.max > 0. {
                     frame.rounded_fill(scrollbar, 2., p.scrollbar_thumb);
                 }
                 for (i, (control, t)) in page.controls.iter().zip(&page.text).enumerate() {
@@ -1472,10 +1570,11 @@ impl State {
             );
             // SAFETY: recovery stays on the owning UI thread.
             let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
-            if let Err(e) = self.g.recover(monitor) {
+            let recovery = self.g.recover(monitor);
+            finish_recovery(self.hwnd, &mut self.dirty, recovery.is_ok());
+            if let Err(e) = recovery {
                 error(&self.diag, &format!("settings recovery: {e}"));
             }
-            invalidate(self.hwnd);
             return;
         }
         #[cfg(not(feature = "release"))]
@@ -1785,6 +1884,7 @@ impl State {
             return;
         }
         if self.shortcuts_key(key) {
+            self.sync_scroll_timer();
             return;
         }
         if self.accent_key(key, false) {
@@ -1887,25 +1987,40 @@ impl State {
             }
         }
     }
-    fn wheel(&mut self, point: [f32; 2], delta: f32) {
-        if self.navigation.page == Page::OpenSource {
-            self.opensource_wheel(delta);
-            return;
-        }
+    fn wheel(&mut self, point: [f32; 2], delta: i16) {
         self.last_pointer = Some(point);
         self.request_tooltip(None);
-        let delta = delta / 120. * 96.;
-        let animate = self.settings.animations_enabled();
-        if let Some(i) = self.open_combo() {
-            if let Kind::Combo(combo) = &mut self.page_mut().controls[i].kind {
-                combo.scroll.wheel(delta, animate);
-            }
-            self.hover_popup();
+        let animate = appearance::animations_enabled(&self.settings);
+        let popup = self.open_combo();
+        let page = self.pages[self.navigation.page as usize]
+            .as_mut()
+            .expect("visited page");
+        let scroll = if let Some(i) = popup {
+            let Kind::Combo(combo) = &mut page.controls[i].kind else {
+                return;
+            };
+            &mut combo.scroll
         } else {
-            self.page_mut().scroll.wheel(delta, animate);
-            self.edit_sync = true;
+            &mut page.scroll
+        };
+        let old_offset = scroll.offset;
+        if !apply_wheel(
+            scroll,
+            delta,
+            animate,
+            crate::anim::now_ms(),
+            &mut self.dirty,
+            (popup.is_none() && self.navigation.page != Page::OpenSource)
+                .then_some(&mut self.edit_sync),
+        ) {
+            return;
         }
-        self.dirty = true;
+        if scroll.offset != old_offset {
+            uia::auxiliary::invalidate();
+            if popup.is_some() {
+                self.hover_popup();
+            }
+        }
         self.sync_scroll_timer();
     }
     fn mouse_move(&mut self, point: [f32; 2]) {
@@ -1935,10 +2050,9 @@ impl State {
             let view = (self.height - CAPTION_HEIGHT.get() - 80.).max(1.);
             let thumb = self.scrollbar();
             let scroll = &mut self.page_mut().scroll;
-            scroll.offset = (offset
-                + (point[1] - start) * scroll.max / (view - (thumb[3] - thumb[1])).max(1.))
-            .clamp(0., scroll.max);
-            scroll.target = scroll.offset;
+            scroll.jump(
+                offset + (point[1] - start) * scroll.max / (view - (thumb[3] - thumb[1])).max(1.),
+            );
             self.dirty = true;
         }
         let hit = self.hit(point);
@@ -1960,46 +2074,88 @@ impl State {
         }
         self.sync_scroll_timer();
     }
-    fn tick_scroll(&mut self) {
-        uia::auxiliary::invalidate();
-        self.flush_slider();
-        if self.page().scroll.animating() {
-            self.page_mut().scroll.tick();
-            self.edit_sync = true;
-            self.dirty = true;
-        }
+    fn tick_scroll(&mut self, now_ms: f64) {
+        self.advance_scroll(Some(now_ms));
+        self.sync_scroll_timer();
+    }
+
+    fn advance_scroll(&mut self, now_ms: Option<f64>) {
+        let moved = step_scroll(&mut self.page_mut().scroll, now_ms);
         let mut popup_moved = false;
         for control in &mut self.page_mut().controls {
             if let Kind::Combo(combo) = &mut control.kind {
-                if combo.open && combo.scroll.animating() {
-                    combo.scroll.tick();
-                    popup_moved = true;
+                if combo.open {
+                    popup_moved |= step_scroll(&mut combo.scroll, now_ms);
                 }
             }
         }
-        if popup_moved {
-            self.hover_popup();
+        if moved || popup_moved {
+            uia::auxiliary::invalidate();
+            self.edit_sync |= moved && self.navigation.page != Page::OpenSource;
             self.dirty = true;
         }
-        self.sync_scroll_timer();
+        if popup_moved {
+            self.hover_popup();
+        }
+    }
+    fn scrolling(&self) -> bool {
+        self.pages[self.navigation.page as usize]
+            .as_ref()
+            .is_some_and(|page| {
+                page.scroll.animating()
+                    || page.controls.iter().any(|c| {
+                        matches!(&c.kind, Kind::Combo(combo) if combo.open && combo.scroll.animating())
+                    })
+            })
     }
     fn sync_scroll_timer(&mut self) {
-        let moving = self.slider_pending.is_pending() || self.pages[self.navigation.page as usize].as_ref().is_some_and(|page| {
-            page.scroll.animating() || page.controls.iter().any(|c| matches!(&c.kind, Kind::Combo(combo) if combo.open && combo.scroll.animating()))
-        });
-        if moving == self.scroll_timer_running {
+        if self.closing
+            || self.hidden_for_exit
+            || !(self.scrolling() || self.slider_pending.is_pending())
+        {
+            self.stop_scroll_timer();
             return;
         }
-        // SAFETY: one window-owned timer, no callback. Repeated wheel input does
-        // not restart/starve its ticks, and idle/closed popups keep no timer alive.
-        unsafe {
-            if moving {
-                SetTimer(self.hwnd, TIMER_SCROLL, 16, None);
-            } else {
-                let _ = KillTimer(self.hwnd, TIMER_SCROLL);
+        if self.scroll_driver != ScrollDriver::Idle {
+            return;
+        }
+        // SAFETY: read-only queries on our own HWND. Late input must not rearm a hidden tool.
+        if unsafe { IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() } {
+            self.scroll_driver =
+                ScrollDriver::start(frame_pump::start(self.hwnd, TIMER_SCROLL), || {
+                    // SAFETY: window-owned fallback timer, no callback.
+                    unsafe { SetTimer(self.hwnd, TIMER_SCROLL, 16, None) }
+                });
+        }
+        if self.scroll_driver == ScrollDriver::Idle {
+            self.settle_scroll();
+        }
+    }
+    fn stop_scroll_timer(&mut self) {
+        match self.scroll_driver {
+            ScrollDriver::Idle => return,
+            ScrollDriver::Pump => frame_pump::stop(self.hwnd, TIMER_SCROLL),
+            ScrollDriver::Timer => {
+                // SAFETY: stop only the fallback timer we armed on this Settings HWND.
+                unsafe {
+                    let _ = KillTimer(self.hwnd, TIMER_SCROLL);
+                }
             }
         }
-        self.scroll_timer_running = moving;
+        self.scroll_driver = ScrollDriver::Idle;
+    }
+    fn settle_scroll(&mut self) {
+        self.stop_scroll_timer();
+        if !self.closing && self.scrolling() {
+            self.advance_scroll(None);
+        }
+        self.flush_slider();
+    }
+    fn scroll_frame(&mut self, driver: ScrollDriver) {
+        if self.scroll_driver == driver {
+            self.flush_slider();
+            self.tick_scroll(crate::anim::now_ms());
+        }
     }
     fn flush_slider(&mut self) {
         if let Some((page, index)) = self.slider_pending.take() {
@@ -2057,7 +2213,8 @@ impl State {
                 }
             }
         }
-        if self.page().scroll.max > 0.
+        if self.navigation.page != Page::OpenSource
+            && self.page().scroll.max > 0.
             && point[0] >= self.width - 14.
             && point[1] > CAPTION_HEIGHT.get() + 80.
         {
@@ -2193,7 +2350,12 @@ fn drain(hwnd: HWND) {
                 with(|s| s.decorate_pages());
             }
             Message::AnimationsChanged => {
-                with(State::shortcuts_animations_changed);
+                with(|s| {
+                    if !appearance::animations_enabled(&s.settings) {
+                        s.settle_scroll();
+                    }
+                    s.shortcuts_animations_changed();
+                });
             }
             Message::ProductPreviews { no, images } => {
                 with(|s| {
@@ -2416,6 +2578,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                     s.palette = p;
                     if !appearance::animations_enabled(&s.settings) {
+                        s.settle_scroll();
                         if let Some(view) = &mut s.shortcuts {
                             view.settle();
                         }
@@ -2444,8 +2607,13 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         tags::WM_TAGS_CHANGED => {
             with(|s| s.refresh_tag_names(true));
         }
+        frame_pump::WM_FRAME_PUMP => {
+            if frame_pump::due(hwnd).as_slice().contains(&TIMER_SCROLL) {
+                with(|s| s.scroll_frame(ScrollDriver::Pump));
+            }
+        }
         WM_TIMER if wp.0 == TIMER_SCROLL => {
-            with(State::tick_scroll);
+            with(|s| s.scroll_frame(ScrollDriver::Timer));
         }
         WM_TIMER if wp.0 == shortcuts_page::TIMER => {
             with(State::shortcuts_tick);
@@ -2484,10 +2652,13 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             with(|s| {
                 s.dirty = true;
-                s.paint();
+                s.paint_validated();
             });
         }
-        WM_SIZE if wp.0 as u32 != SIZE_MINIMIZED => {
+        WM_SIZE if wp.0 as u32 == SIZE_MINIMIZED => {
+            with(State::settle_scroll);
+        }
+        WM_SIZE => {
             with(|s| {
                 s.resize();
                 let size = client_size(hwnd);
@@ -2577,7 +2748,10 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         WM_SYSCHAR => return LRESULT(0),
         WM_SHOWWINDOW if wp.0 == 0 => {
-            with(State::shortcuts_hidden);
+            with(|s| {
+                s.settle_scroll();
+                s.shortcuts_hidden();
+            });
         }
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL
         | WM_CANCELMODE | WM_CAPTURECHANGED | WM_SETCURSOR => return pointer(hwnd, msg, wp, lp),
@@ -2636,6 +2810,8 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             );
         }
         WM_DESTROY => {
+            with(State::stop_scroll_timer);
+            frame_pump::forget(hwnd);
             uia::destroy(hwnd);
             if let Some(no) = with(|s| s.no) {
                 hub::closed(no);
@@ -2700,7 +2876,7 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let point = [pt.x as f32 * 96. / s.g.dpi(), pt.y as f32 * 96. / s.g.dpi()];
         match msg {
             WM_MOUSEWHEEL => {
-                s.wheel(point, ((wp.0 >> 16) as i16) as f32);
+                s.wheel(point, (wp.0 >> 16) as i16);
             }
             WM_MOUSEMOVE => {
                 s.mouse_move(point);
@@ -2740,7 +2916,10 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     s.focus = Focus::Shortcut(i);
                 }
                 if s.pressed == Some(Target::Scrollbar) {
-                    s.scrollbar_drag = Some((point[1], s.page().scroll.offset));
+                    let offset = s.page().scroll.offset;
+                    s.page_mut().scroll.jump(offset);
+                    s.scrollbar_drag = Some((point[1], offset));
+                    s.sync_scroll_timer();
                 }
                 s.dirty = true;
             }
@@ -3067,9 +3246,7 @@ impl State {
             .filter(|v| v.is_finite())
         {
             // Dev-only page scroll is independent of a native EDIT's focus.
-            let scroll = &mut self.page_mut().scroll;
-            scroll.offset = value.clamp(0., scroll.max);
-            scroll.target = scroll.offset;
+            self.page_mut().scroll.jump(value);
             self.edit_sync = true;
             self.dirty = true;
             self.request_tooltip(None);
@@ -3082,7 +3259,7 @@ impl State {
             {
                 if let [x, y, delta] = values.as_slice() {
                     if x.is_finite() && y.is_finite() && delta.is_finite() {
-                        self.wheel([*x, *y], *delta);
+                        self.wheel([*x, *y], *delta as i16);
                     }
                 }
             }
@@ -3113,6 +3290,157 @@ impl State {
                 self.key(key);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+
+    #[test]
+    fn wheel_only_schedules_changed_targets_and_repaints_moved_offsets() {
+        for popup in [false, true] {
+            let mut scroll = Scroll::default();
+            let (mut dirty, mut edits) = (false, false);
+            let mut wheel = |scroll: &mut Scroll, delta, animate| {
+                let sync_timer = apply_wheel(
+                    scroll,
+                    delta,
+                    animate,
+                    0.,
+                    &mut dirty,
+                    (!popup).then_some(&mut edits),
+                );
+                (
+                    sync_timer,
+                    std::mem::take(&mut dirty),
+                    std::mem::take(&mut edits),
+                )
+            };
+            let idle = (false, false, false);
+            assert_eq!(wheel(&mut scroll, -120, true), idle);
+            scroll.layout(300., 100.);
+            assert_eq!(wheel(&mut scroll, 120, true), idle);
+            assert_eq!(wheel(&mut scroll, -120, true), (true, false, false));
+            assert_eq!((scroll.offset, scroll.target), (0., 96.));
+            assert_eq!(wheel(&mut scroll, -240, false), (true, true, !popup));
+            assert_eq!(scroll.offset, 200.);
+            assert_eq!(wheel(&mut scroll, -120, false), idle);
+            assert_eq!(wheel(&mut scroll, -120, true), idle);
+            assert_eq!(wheel(&mut scroll, 120, false), (true, true, !popup));
+            assert_eq!(scroll.offset, 104.);
+        }
+    }
+
+    #[test]
+    fn clamped_notch_does_not_snap_or_restart_the_pending_frame() {
+        let mut scroll = Scroll::default();
+        scroll.layout(196., 100.);
+        let mut dirty = false;
+        assert!(apply_wheel(&mut scroll, -120, true, 0., &mut dirty, None));
+        assert!(!apply_wheel(&mut scroll, -120, true, 90., &mut dirty, None));
+        assert!(!dirty && scroll.animating());
+        assert_eq!(scroll.offset, 0.);
+        assert!(step_scroll(&mut scroll, Some(180.)));
+        assert_eq!(scroll.offset, 96.);
+        assert!(!scroll.animating());
+    }
+
+    #[test]
+    fn quit_during_frame_drain_skips_dispatch() {
+        assert!(!dispatch_message(&MSG {
+            message: WM_QUIT,
+            ..Default::default()
+        }));
+    }
+
+    #[test]
+    fn precision_wheel_syncs_the_page_on_the_same_turn() {
+        let mut scroll = Scroll::default();
+        scroll.layout(300., 100.);
+        let (mut dirty, mut edits) = (false, false);
+        assert!(apply_wheel(
+            &mut scroll,
+            -12,
+            true,
+            0.,
+            &mut dirty,
+            Some(&mut edits),
+        ));
+        assert!(dirty && edits && !scroll.animating());
+        assert_eq!(scroll.offset, 9.6);
+    }
+
+    #[test]
+    fn scroll_driver_prefers_pump_and_only_arms_timer_as_fallback() {
+        assert_eq!(ScrollDriver::start(true, || panic!()), ScrollDriver::Pump);
+        assert_eq!(ScrollDriver::start(false, || 46), ScrollDriver::Timer);
+        assert_eq!(ScrollDriver::start(false, || 0), ScrollDriver::Idle);
+    }
+
+    #[test]
+    fn failed_timer_settles_the_pending_target_once() {
+        let mut scroll = Scroll::default();
+        scroll.layout(300., 100.);
+        scroll.wheel(-96., true);
+        assert!(step_scroll(&mut scroll, None));
+        assert_eq!(scroll.offset, 96.);
+        assert!(!scroll.animating());
+        assert!(!step_scroll(&mut scroll, None));
+    }
+
+    #[test]
+    fn dismiss_only_repaints_a_visible_tooltip() {
+        let mut dirty = false;
+        let mut tip = None;
+        clear_tooltip(&mut tip, &mut dirty);
+        assert!(!dirty);
+        tip = Some(
+            TextEngine::new()
+                .unwrap()
+                .layout_wrapped(&[65], 80., 30., 12., 1, false)
+                .unwrap(),
+        );
+        clear_tooltip(&mut tip, &mut dirty);
+        assert!(dirty && tip.is_none());
+    }
+
+    #[test]
+    fn direct_paint_preserves_new_damage_and_only_retries_successful_recovery() {
+        // SAFETY: inactive off-screen STATIC owned and destroyed by this test thread.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                -32000,
+                -32000,
+                8,
+                8,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        // SAFETY: read the update region of our live test popup without erasing it.
+        let pending = || unsafe { GetUpdateRect(hwnd, None, false).as_bool() };
+        invalidate(hwnd);
+        assert!(pending());
+        validate_direct_paint(hwnd);
+        assert!(!pending());
+        invalidate(hwnd);
+        assert!(pending());
+        validate_direct_paint(hwnd);
+        let mut dirty = true;
+        finish_recovery(hwnd, &mut dirty, false);
+        assert!(!dirty && !pending());
+        finish_recovery(hwnd, &mut dirty, true);
+        assert!(dirty && pending());
+        // SAFETY: this test owns the popup on the calling thread.
+        unsafe { DestroyWindow(hwnd).unwrap() };
     }
 }
 

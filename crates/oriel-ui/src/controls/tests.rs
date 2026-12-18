@@ -533,6 +533,112 @@ fn loading_bound_values_never_writes_and_user_change_has_one_schema_key() {
 }
 
 #[test]
+fn scroll_tick_dt_catches_up_without_overshoot_or_idle_work() {
+    for dt in [16., 32., 64.] {
+        let mut scroll = Scroll::default();
+        scroll.layout(500., 100.);
+        assert!(!scroll.tick_dt(dt));
+        scroll.wheel(-100., true);
+        assert!(scroll.tick_dt(dt));
+        let mut axis = crate::views::scroll::Axis::default();
+        axis.wheel(100., -120, 0., scroll.max);
+        axis.tick(dt.into());
+        assert!((scroll.offset - axis.position).abs() < 0.001);
+        for _ in 0..32 {
+            let old = scroll.offset;
+            if !scroll.tick_dt(dt) {
+                break;
+            }
+            assert!(scroll.offset > old && scroll.offset <= scroll.target);
+        }
+        assert_eq!(scroll.offset, 100.);
+        assert!(!scroll.tick_dt(dt));
+    }
+}
+
+#[test]
+fn scroll_notches_carry_velocity_and_finish_exactly_like_the_pane() {
+    let mut scroll = Scroll::default();
+    scroll.layout(1200., 200.);
+    let mut pane = crate::views::scroll::Axis::default();
+    for ms in 0..=720 {
+        let now = f64::from(ms);
+        let old = scroll.offset;
+        if ms <= 480 && ms % 120 == 0 {
+            assert!(scroll.wheel_at(-120, true, now));
+            pane.wheel(pane.target + 96., -120, now, scroll.max);
+        }
+        scroll.tick_at(now);
+        pane.tick(now);
+        assert_eq!(scroll.offset, pane.position);
+        assert!((old..=scroll.target).contains(&scroll.offset));
+        if (1..=481).contains(&ms) {
+            assert!(scroll.offset - old > 0.2, "velocity trough at {ms} ms");
+        }
+    }
+    assert_eq!((scroll.offset, scroll.target), (480., 480.));
+    assert!(!scroll.animating() && !scroll.tick_at(721.));
+}
+
+#[test]
+fn scroll_precise_wheel_moves_now_and_shifts_the_running_curve() {
+    let mut scroll = Scroll::default();
+    scroll.layout(600., 100.);
+    assert!(scroll.wheel_at(-12, true, 0.));
+    assert_eq!((scroll.offset, scroll.target), (9.6, 9.6));
+    assert!(!scroll.animating());
+    assert!(scroll.wheel_at(-120, true, 10.));
+    assert!(scroll.tick_at(75.));
+    let old = scroll.offset;
+    assert!(scroll.wheel_at(-12, true, 75.));
+    assert!((scroll.offset - old - 9.6).abs() < 0.001);
+    assert!(scroll.animating());
+    assert!(scroll.tick_at(190.));
+    assert!((scroll.offset - 115.2).abs() < 0.001);
+    assert!(!scroll.animating());
+}
+
+#[test]
+fn scroll_jump_keys_reveal_and_reduced_motion_cancel_a_running_curve() {
+    let mut scroll = Scroll::default();
+    scroll.layout(600., 100.);
+    for action in 0..4 {
+        scroll.jump(0.);
+        scroll.wheel_at(-120, true, 0.);
+        scroll.tick_at(30.);
+        match action {
+            0 => scroll.jump(42.),
+            1 => assert!(scroll.key(Key::End)),
+            2 => scroll.reveal(200., 240.),
+            _ => assert!(scroll.wheel_at(-120, false, 40.)),
+        }
+        assert_eq!(scroll.offset, [42., 500., 140., 192.][action]);
+        assert_eq!(scroll.offset, scroll.target);
+        assert!(!scroll.animating() && !scroll.tick_at(50.));
+    }
+    scroll.wheel_at(-120, true, 80.);
+    scroll.layout(200., 100.);
+    assert_eq!((scroll.offset, scroll.target), (100., 100.));
+    assert!(!scroll.tick_at(120.));
+}
+
+#[test]
+fn theme_gallery_only_draws_intersecting_cards() {
+    let mut gallery = Radio::new(vec![String::new(); 11], 0);
+    let row = [20., -80., 560., 400.];
+    gallery.layout(540.);
+    let visible = |clip| {
+        (0..11)
+            .filter(|&i| paint::visible_card(&gallery, i, row, clip).is_some())
+            .collect::<Vec<_>>()
+    };
+    // Three columns. Row one ends at 76, row three starts at 182.
+    assert_eq!(visible([76., 182.]), [3, 4, 5]);
+    assert_eq!(visible([169., 183.]), [3, 4, 5, 6, 7, 8]);
+    assert_eq!(visible([276., 300.]), [9, 10]);
+}
+
+#[test]
 fn scroll_clamps_pages_animates_and_finishes_without_idle_ticks() {
     let mut s = Scroll::default();
     s.layout(1200., 400.);

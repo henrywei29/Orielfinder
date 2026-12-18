@@ -212,11 +212,21 @@ impl EditHost {
         font_dip: f32,
         family: &str,
     ) -> Result<()> {
+        self.configure_font(dpi, font_dip, family)?;
+        self.update(rect, dpi)
+    }
+    /// Measure the new font before choosing the final child bounds.
+    pub fn configure_font(&mut self, dpi: u32, font_dip: f32, family: &str) -> Result<bool> {
+        if self.dpi == dpi && self.font_dip == font_dip && self.family == family {
+            return Ok(false);
+        }
         if self.family != family {
             self.family = family.into();
-            self.dpi = 0;
         }
-        self.update_sized(rect, dpi, font_dip)
+        self.font_dip = font_dip;
+        self.dpi = 0;
+        self.set_font(dpi)?;
+        Ok(true)
     }
     pub fn line_height(&mut self) -> i32 {
         if self.line_height > 0 {
