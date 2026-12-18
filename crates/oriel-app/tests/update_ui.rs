@@ -190,6 +190,16 @@ fn sha256_hex(bytes: &[u8]) -> String {
     h.iter().map(|v| format!("{v:08x}")).collect()
 }
 
+fn next_version() -> String {
+    let (major_minor, patch) = build_info::VERSION.rsplit_once('.').unwrap();
+    let next_patch = patch.parse::<u16>().unwrap().checked_add(1).unwrap();
+    format!("{major_minor}.{next_patch}")
+}
+
+fn installer_name(version: &str) -> String {
+    format!("OrielFolderDev-{version}-x64-Setup.exe")
+}
+
 fn manifest_bytes(url: &str, version: &str, size: u64, sha: &str) -> Vec<u8> {
     json!({
         "schema": 1,
@@ -251,7 +261,8 @@ fn about_up_to_date_and_available_from_build_has_download_without_install_button
             content_type: "application/octet-stream",
         },
     );
-    // First check returns current version (up-to-date); second check returns 2.0.1.
+    // First check returns the current version, then the next patch.
+    let next = next_version();
     srv.push_once(
         "/update.json",
         Reply::Ok {
@@ -267,7 +278,7 @@ fn about_up_to_date_and_available_from_build_has_download_without_install_button
     srv.set_default(
         "/update.json",
         Reply::Ok {
-            body: manifest_bytes(&srv.url("/setup.exe"), "2.0.1", payload.len() as u64, &sha),
+            body: manifest_bytes(&srv.url("/setup.exe"), &next, payload.len() as u64, &sha),
             content_type: "application/json",
         },
     );
@@ -295,13 +306,13 @@ fn about_up_to_date_and_available_from_build_has_download_without_install_button
     let st = run.state();
     assert_eq!(object(&st, "about")["update"]["state"], "up_to_date");
 
-    // 2. Check again -> 2.0.1 available, NO install button, ONLY Download button
+    // 2. Check again -> update available, NO install button, ONLY Download button
     run.hook("settings:click:about.update.check");
     run.wait(|e| count(e, "update_check_ok") == 2);
     let st = run.state();
     let upd = &object(&st, "about")["update"];
     assert_eq!(upd["state"], "available");
-    assert_eq!(upd["version"], "2.0.1");
+    assert_eq!(upd["version"], next);
     assert_eq!(upd["can_install"], false);
     let ids = control_ids(&st);
     assert!(ids.contains(&"about.update.download".to_owned()), "{ids:?}");
@@ -320,11 +331,7 @@ fn about_up_to_date_and_available_from_build_has_download_without_install_button
         ids.contains(&"about.update.openFolder".to_owned()),
         "{ids:?}"
     );
-    assert!(f
-        .paths
-        .updates()
-        .join("OrielFolderDev-2.0.1-x64-Setup.exe")
-        .is_file());
+    assert!(f.paths.updates().join(installer_name(&next)).is_file());
 
     run.close();
 }
@@ -335,12 +342,14 @@ fn about_check_failure_and_download_interruption_retry_to_installed_stub_launch(
     let payload: Vec<u8> = (0..16384).map(|i| (i % 239) as u8).collect();
     let sha = sha256_hex(&payload);
 
-    // Check 1 -> HTTP 500; Check 2 -> valid 2.0.1 manifest
+    // Check 1 -> HTTP 500; Check 2 -> valid update manifest
+    let next = next_version();
+    let installer = installer_name(&next);
     srv.push_once("/update.json", Reply::Status(500));
     srv.set_default(
         "/update.json",
         Reply::Ok {
-            body: manifest_bytes(&srv.url("/setup.exe"), "2.0.1", payload.len() as u64, &sha),
+            body: manifest_bytes(&srv.url("/setup.exe"), &next, payload.len() as u64, &sha),
             content_type: "application/json",
         },
     );
@@ -402,11 +411,7 @@ fn about_check_failure_and_download_interruption_retry_to_installed_stub_launch(
         state_name == "download_failed" || state_name == "verify_failed",
         "{state_name}"
     );
-    assert!(!f
-        .paths
-        .updates()
-        .join("OrielFolderDev-2.0.1-x64-Setup.exe.part")
-        .exists());
+    assert!(!f.paths.updates().join(format!("{installer}.part")).exists());
 
     // 4. Click Retry -> downloads, verifies, auto-confirms, writes pending.json + launch stub!
     run.hook("settings:click:about.update.retry");
@@ -414,7 +419,7 @@ fn about_check_failure_and_download_interruption_retry_to_installed_stub_launch(
 
     let cmdline = fs::read_to_string(&stub).unwrap();
     for required in [
-        "OrielFolderDev-2.0.1-x64-Setup.exe",
+        installer.as_str(),
         "/VERYSILENT",
         "/SUPPRESSMSGBOXES",
         "/NORESTART",
@@ -422,7 +427,7 @@ fn about_check_failure_and_download_interruption_retry_to_installed_stub_launch(
         "/CLOSEAPP",
         "/UPDATE",
         "/LOG=",
-        "install-2.0.1.log",
+        &format!("install-{next}.log"),
     ] {
         assert!(
             cmdline.contains(required),
@@ -433,8 +438,8 @@ fn about_check_failure_and_download_interruption_retry_to_installed_stub_launch(
     let pending: Value =
         json::from_slice(&fs::read(f.paths.updates().join("pending.json")).unwrap()).unwrap();
     assert_eq!(pending["from"], build_info::VERSION);
-    assert_eq!(pending["to"], "2.0.1");
-    assert_eq!(pending["installer"], "OrielFolderDev-2.0.1-x64-Setup.exe");
+    assert_eq!(pending["to"], next);
+    assert_eq!(pending["installer"], installer);
     assert_eq!(pending["sha256"], sha);
     assert_eq!(pending["size"], payload.len() as u64);
 
@@ -443,20 +448,21 @@ fn about_check_failure_and_download_interruption_retry_to_installed_stub_launch(
 
 #[test]
 fn auto_check_respects_toggle_interval_and_notifies_once_per_version() {
+    let next = next_version();
     let srv = LocalUpdateServer::start();
     let payload = b"auto-check-payload".to_vec();
     let sha = sha256_hex(&payload);
     srv.set_default(
         "/update.json",
         Reply::Ok {
-            body: manifest_bytes(&srv.url("/setup.exe"), "2.0.1", payload.len() as u64, &sha),
+            body: manifest_bytes(&srv.url("/setup.exe"), &next, payload.len() as u64, &sha),
             content_type: "application/json",
         },
     );
     let url = srv.url("/update.json");
 
     // A. Auto-check enabled with short delay + interval:
-    //    checks at least twice across interval, writes UpdateLastCheck, notifies ONLY ONCE for 2.0.1.
+    //    checks at least twice across interval, writes UpdateLastCheck, notifies ONLY ONCE per version.
     {
         let f = UpdateFixture::new(json!({"UpdateAutoCheck": true}));
         let mut run = f.start(
@@ -482,11 +488,11 @@ fn auto_check_respects_toggle_interval_and_notifies_once_per_version() {
             st = run.state();
         }
         assert_eq!(object(&st, "about")["update"]["state"], "available");
-        assert_eq!(object(&st, "about")["update"]["version"], "2.0.1");
+        assert_eq!(object(&st, "about")["update"]["version"], next);
         run.close();
         let saved: Value = json::from_slice(&fs::read(f.paths.settings()).unwrap()).unwrap();
         assert!(saved["UpdateLastCheck"].as_i64().unwrap_or(0) > 0);
-        assert_eq!(saved["UpdateNotifiedVersion"], "2.0.1");
+        assert_eq!(saved["UpdateNotifiedVersion"], next);
     }
 
     // B. Recent UpdateLastCheck within interval -> skips check without hitting network.
@@ -543,7 +549,7 @@ fn pending_marker_cleans_up_on_match_and_shows_incomplete_on_mismatch() {
     {
         let f = UpdateFixture::new(json!({"UpdateAutoCheck": false}));
         fs::create_dir_all(f.paths.updates()).unwrap();
-        let installer_name = format!("OrielFolderDev-{}-x64-Setup.exe", build_info::VERSION);
+        let installer_name = installer_name(build_info::VERSION);
         fs::write(f.paths.updates().join(&installer_name), b"old-setup").unwrap();
         fs::write(
             f.paths.updates().join("pending.json"),
@@ -580,13 +586,14 @@ fn pending_marker_cleans_up_on_match_and_shows_incomplete_on_mismatch() {
     {
         let f = UpdateFixture::new(json!({"UpdateAutoCheck": false}));
         fs::create_dir_all(f.paths.updates()).unwrap();
-        let log_path = f.paths.updates().join("install-2.0.1.log");
+        let next = next_version();
+        let log_path = f.paths.updates().join(format!("install-{next}.log"));
         fs::write(
             f.paths.updates().join("pending.json"),
             json!({
                 "from": build_info::VERSION,
-                "to": "2.0.1",
-                "installer": "OrielFolderDev-2.0.1-x64-Setup.exe",
+                "to": next,
+                "installer": installer_name(&next),
                 "sha256": "0".repeat(64),
                 "size": 100,
                 "started_at": 1700000000,
@@ -609,7 +616,7 @@ fn pending_marker_cleans_up_on_match_and_shows_incomplete_on_mismatch() {
         }
         let upd = &object(&st, "about")["update"];
         assert_eq!(upd["state"], "pending_incomplete");
-        assert_eq!(upd["to"], "2.0.1");
+        assert_eq!(upd["to"], next);
         assert_eq!(Path::new(upd["log"].as_str().unwrap()), log_path.as_path());
         assert!(control_ids(&st).contains(&"about.update.retry".to_owned()));
         run.close();
@@ -618,13 +625,14 @@ fn pending_marker_cleans_up_on_match_and_shows_incomplete_on_mismatch() {
 
 #[test]
 fn launch_process_exit_recovers_from_launching_to_pending_incomplete() {
+    let next = next_version();
     let srv = LocalUpdateServer::start();
     let payload: Vec<u8> = b"launch-exit-recovery-payload-0123456789".to_vec();
     let sha = sha256_hex(&payload);
     srv.set_default(
         "/update.json",
         Reply::Ok {
-            body: manifest_bytes(&srv.url("/setup.exe"), "2.0.1", payload.len() as u64, &sha),
+            body: manifest_bytes(&srv.url("/setup.exe"), &next, payload.len() as u64, &sha),
             content_type: "application/json",
         },
     );
@@ -676,7 +684,7 @@ fn launch_process_exit_recovers_from_launching_to_pending_incomplete() {
         .iter()
         .find(|ev| ev["event"] == "update_launch_exit")
         .unwrap();
-    assert_eq!(exited["version"], "2.0.1");
+    assert_eq!(exited["version"], next);
     let code = exited["code"].as_str().unwrap_or("");
     assert!(
         !code.is_empty() && code != "0" && code != "unknown",
@@ -693,7 +701,7 @@ fn launch_process_exit_recovers_from_launching_to_pending_incomplete() {
     }
     let upd = &object(&st, "about")["update"];
     assert_eq!(upd["state"], "pending_incomplete");
-    assert_eq!(upd["to"], "2.0.1");
+    assert_eq!(upd["to"], next);
     assert!(control_ids(&st).contains(&"about.update.retry".to_owned()));
     assert!(f.paths.updates().join("pending.json").is_file());
 
@@ -730,13 +738,14 @@ fn auto_check_preserves_downloaded_and_skips_during_confirming_install() {
         panic!("{button} was not ready after the manual check");
     }
 
+    let next = next_version();
     let srv = LocalUpdateServer::start();
     let payload: Vec<u8> = b"auto-check-guard-payload-abcdef".to_vec();
     let sha = sha256_hex(&payload);
     srv.set_default(
         "/update.json",
         Reply::Ok {
-            body: manifest_bytes(&srv.url("/setup.exe"), "2.0.1", payload.len() as u64, &sha),
+            body: manifest_bytes(&srv.url("/setup.exe"), &next, payload.len() as u64, &sha),
             content_type: "application/json",
         },
     );
