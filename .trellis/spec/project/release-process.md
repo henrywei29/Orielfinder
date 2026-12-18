@@ -161,6 +161,8 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\m
 
 ## 7. 发布到 GitHub Releases（需要用户批准，属于公开发布）
 
+- **撰写版本介绍**。对照上一正式版到本次发布提交的实际改动和[共享登记表](../../bugs.md#修复记忆)，将本版包含、已验收且尚未在正式版发布的修复逐条写入 GitHub Release 正文的「问题修复」。用草稿说明用户遇到的现象、原因和解决方法，合并重复描述。待验收、已回退或未包含的改动不列为已修复。
+- **发布后回填**。核对线上正文后，在对应 BUG 明细的「已发布」字段记录版本号和 Release 链接，在变更记录中注明本版涉及的编号。
 - 仓库：`henrywei29/Orielfinder`。tag 用 `vX.Y.Z`，打在发布用的那个提交上，不推 `main`。
 - release 要附三个文件，文件名必须与第 6 步 URL 里的完全一致：
   1. `OrielFolder-X.Y.Z-x64-Setup.exe`（签名后的）；
@@ -259,6 +261,7 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\m
 
 - [ ] 用户当前这条消息里有"放进正式版本"或"输出exe"
 - [ ] `Cargo.toml` 版本号已改，`print-version.ps1` 输出一致，更新说明已写
+- [ ] 按第 7 节核对本版修复清单，GitHub Release 正文已写明原因和解决方法，正式发布后回填[共享登记表](../../bugs.md)
 - [ ] `tools/check.ps1` 全部通过；M10.7（或当次）的人工清单没有阻断项
 - [ ] `RELEASE_SIGNER_FINGERPRINTS` 已填写，或者按用户决定保持为空（空指纹模式，见第 8 节）
 - [ ] 正式身份构建通过，VERSIONINFO 检查通过
