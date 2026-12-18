@@ -29,6 +29,24 @@ fn listing(n: usize) -> Arc<FolderListing> {
 }
 
 #[test]
+fn details_visible_range_during_navigation_to_a_shorter_folder() {
+    let mut h = Harness::details(&EN);
+    h.layout([0.0, 0.0, 800.0, 600.0], 96);
+    for (first, count) in [(9, 4), (24, 4), (9, 0), (2, 4)] {
+        h.set_listing(listing(64));
+        h.v.set_scroll(&h.m, first as f32 * h.v.columns.row_height);
+        assert_eq!(h.v.visible_range(&h.m).start, first);
+
+        // UI Automation can query after the model changes but before view refresh.
+        h.m.set_listing(listing(count));
+        assert_eq!(h.v.visible_range(&h.m), first.min(count)..count);
+        h.v.refresh(&h.m);
+        assert_eq!(h.v.scroll(), 0.0);
+        assert_eq!(h.v.visible_range(&h.m), 0..count);
+    }
+}
+
+#[test]
 fn list_geometry_flows_column_major_and_wraps() {
     // 10 items, 3 rows per column (body 90 px / row 28 px), item width 250.
     let g = Geometry::new(10, 90.0, 250.0, 28.0);

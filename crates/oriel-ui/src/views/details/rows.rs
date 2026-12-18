@@ -673,7 +673,9 @@ impl View for Details {
             RowKind::Header(g) => self.group_starts[g],
             RowKind::Item(p) => p + 1,
         };
-        start.min(model.indices.len())..end.clamp(start, model.indices.len())
+        let len = model.indices.len();
+        let start = start.min(len);
+        start..end.clamp(start, len)
     }
     fn wheel(&mut self, model: &FolderModel, delta: i16, horizontal: bool, lines: u32, now: f64) {
         self.sync(model);
