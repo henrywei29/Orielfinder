@@ -38,6 +38,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 
 | 日期 | 谁 | BUG | 变更 |
 |---|---|---|---|
+| 2026-12-18 | Claude（2.0.1 发布会话） | BUG-001、002、044..050 | 已发布 2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)，提交 `c6fc774`，tag `v2.0.1`）。核对 Release 正文后，在各条明细补上「已发布」：001、002、045、047、048 列在「问题修复」，044、046（部分修复）、049、050 列在「改进（待你确认）」，验收状态不变。 |
 | 2026-12-18 | Claude（2.0.1 发布会话） | BUG-044..050 | 用户授权发布 2.0.1，按任务分组提交到 `rewrite/v2`：BUG-048 `181133f`、BUG-047 `5c2647e`、BUG-044/045/046 + 大小列转圈 `18a05ff`、紧凑对话框 + BUG-049/050 `582c344`。状态改填提交号，验收结论不变；修正「字段说明」里误写入的状态示例。 |
 | 2026-12-18 | Codex | BUG-050 | 修复完成，待验收（未提交）。选择器 18/18 通过，含标题栏悬停清除、双色状态及捕获丢失。 |
 | 2026-12-18 | Codex | BUG-050 | 登记并占用，紧凑框「当前文件夹」空闲底色及移出后悬停残留。 |
@@ -155,6 +156,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **影响**：只有 Windows N / KN 版且没装媒体功能包的用户。
 - **位置**：`crates/oriel-ui/src/window/preview/media_engine.rs:761`（MFStartup）；`crates/oriel-app/build.rs`（delay-load 列表）；Thumbs.exe 的导入。
 - **修法提示**：启动时探测 mfplat，缺失就禁用音视频预览和 HEVC 缩略图；Thumbs 改延迟加载。**涉及加载 / 崩溃处理，修前先问用户。** 有 N 版虚拟机后实测。
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
 
 ### BUG-002 保存设置的瞬间启动另一实例，可能读到"无设置"并覆盖
 - **严重**：S1 数据丢失（已复现误读可写默认值）　**来源**：PR-M9-19 ②　**状态**：已修（fa3fd1f）
@@ -170,6 +172,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **影响**：多实例同时运行的用户，概率很低，但后果是设置丢失。
 - **位置**：`crates/oriel-core/src/settings.rs`（`replace_file`、`Settings::load`）。
 - **修法提示**：写临时文件 + `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`，或读取遇 NotFound 时短暂重试。属数据写入路径，修前先确认方案。
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
 
 ### BUG-003 正式版不支持 Listary
 - **最终结论（2026-12-17，用户方案二）**　已关闭（不修）。Listary 7.1+ 已停止加载外部集成插件，后续由 OrielFolder 自研下载/保存对话框替代这项工作流。
@@ -424,6 +427,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **影响**：所有正式版用户、10 种语言都有。
 - **位置**（只读定位）：产品名写死在 10 个语言目录的 `Settings_AutostartDescription` 里——`crates/oriel-core/locales/{zh-Hans,zh-Hant,en,de,es,fr,ja,ko,pl,pt-BR}.txt`（如 `zh-Hans.txt:863`）；使用处 `crates/oriel-ui/src/window/settings_window/pages.rs:278、557`、`actions.rs:19、31`。登记时 locales 里只有这一个键写死了"OrielFolder Dev"。
 - **修法提示**：文案改为带产品名占位符，运行时按身份（`identity.rs`）填入；或文案里去掉产品名。`pages.rs:649` 的测试断言需一起看。
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
 
 ### BUG-045 详细信息视图点列头切换升降序会卡，快速点第二次有时不变
 - **严重**：S2（点击被吞）+ 卡顿　**来源**：用户报告 2026-12-16（原话"更改上下排序顺序会卡顿，有时点第二次会不变。详细信息下出现的"）；2026-12-17 补充："任何目录都这样，不跟手，dev和正式版都这样"　**状态**：已修（18a05ff）
@@ -446,6 +450,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - "第二次不变"：两次点击间隔在系统双击时间内时，第二下是 `WM_LBUTTONDBLCLK`。`crates/oriel-ui/src/pane/client.rs:122-127` 对"双击且不在列表正文"（列头在正文外）直接返回 None → `window/client.rs:216` 交给默认处理，列头按下状态没记录；而详细信息的排序在松开时由 `header_release` 触发（`pane/client.rs:339-347`），所以这次点击被吞掉。`client.rs:111-121` 只对列分隔线双击（自动列宽）做了处理。
   - "卡顿"：`sort_by`（`pane/view_ops.rs:130`）→ `model.set_order` → `arrange` / `permutation`（`pane/model.rs:34-95`）在界面线程上对整个目录重新排序；类型列要解析类型名，Git 列还有二次排序（`model.rs:531、655`）。大目录可能超一帧。可与 BUG-017（5k 暖导航）一起看。
 - **修法提示**：列头区域的 `WM_LBUTTONDBLCLK` 按普通单击处理（分隔线双击仍自动列宽）；排序耗时先在大目录测量，超 16 ms 再考虑缓存排序键或后台排序。
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
 
 ### BUG-046 已设为默认文件管理器，微信「在文件夹中显示」仍无法打开 OrielFolder
 
@@ -462,6 +467,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - 验证：`cargo test -p oriel-core --lib`（82 + 1 沙箱外 autostart Dev/Release 全部通过）、`cargo test -p oriel-shell --lib default_fm`（沙箱外私有测试根 9/9 通过）、`cargo clippy -p oriel-core -p oriel-shell -p oriel-ui --all-targets -- -D warnings`（0 警告）、`cargo check -p oriel-app --features release`、`tools/build-dev.ps1` 全部通过。未验证项：正式版实机重新切换默认文件管理器后的 Win+E 与微信「在文件夹中显示」实测（受 Dev-only 边界限制，须下个正式版或专门授权实测）。
   - 用户复测步骤：Dev 下可用命令行测试 `OrielFolderDev.exe /select,"<含空格或中文的文件路径>"`、`OrielFolderDev.exe /e,/select,"D:\ab中文\file.txt"` 确认可打开父目录并选中目标且不崩溃；下个正式版重新开关“设为默认文件管理器”后复测 Win+E 与微信「在文件夹中显示」——若微信仍直接弹资源管理器，则确认属 Windows 11 `SHOpenFolderAndSelectItems` / 硬编码 `explorer.exe` 系统边界。
 - **GitHub 更新说明（草稿）**：增强了默认文件管理器关联校验与恢复保护，补充支持 `Folder\shell\explore` 与 `Win+E`（`opennewwindow`）用户级关联，并新增兼容 `/select,`、`/e,` 等资源管理器风格命令行参数，修复了特定中文路径启动解析时的崩溃风险。（注：若第三方软件直接调用系统 `explorer.exe` 或绕过文件夹关联的系统选中接口，仍可能打开 Windows 资源管理器。）
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
 
 ### BUG-047 设置界面翻页帧率很低、严重卡顿，「外观」页面卡死
 
@@ -479,6 +485,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - 用户复测步骤：打开最新 Dev 版设置窗口，分别在常规、浏览、外观（建议同时开启文件夹标签与自定义强调色）等页面持续快速上下滚轮滚动，确认帧率顺滑跟手、外观页不再卡死；确认文本框光标/输入/失焦保存与组合框下拉不被遮挡。
   - **第 2 轮升级**（2026-12-17，用户要求直接对齐主界面滚动方式）：`controls/mod.rs` 内嵌复用 `views::scroll::Axis`（速度连续 Hermite 曲线 + 精准触控板即时位移 + 边界不重置运行中曲线）；`window/settings_window.rs`、`window/startup.rs`、`window/frame_pump.rs` 复用主界面显示器 vblank `frame_pump`（失败回退 `SetTimer`、再失败即刻落地；隐藏/退出/销毁时调用 `stop` 与 `frame_pump::forget` 保护 ≤200 ms 退出预算）与 `startup::finish_turn` 帧前输入排空。验证：`cargo fmt --check`、`cargo test -p oriel-ui --lib`（678 passed / 2 ignored，含 32 项 `controls::tests`、57 项 `settings_window`、7 项 `scheduling`）、`cargo clippy -p oriel-ui -p oriel-app --all-targets -- -D warnings`（0 警告）、`cargo check -p oriel-app --features release` 与 `tools/build-dev.ps1`（`OrielFolderDev.exe` 11,170,304 字节）全绿。
 - **GitHub 更新说明（草稿）**：将设置窗口接入与主界面一致的显示器刷新率同步（vblank）帧泵与速度连续平滑滚动曲线，消除滚轮空画与定时器饥饿，并优化「外观」页主题卡片裁剪及文件夹标签文本框的批量按需定位，修复设置页滚动掉帧卡顿及「外观」页卡死问题。
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
 
 ### BUG-048 OrielFolder 运行一段时间后内存占用极高，且频繁写入磁盘
 
@@ -500,6 +507,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
     - 修改 `crates/oriel-fs/src/index/{mod,disk,journal,service,tests}.rs`、`crates/oriel-ui/src/window/index.rs`、`crates/oriel-ui/src/window/search/worker.rs`：① 启动仅 `peek_header` 校验 ORIX 头部（<8 KiB，兼容 v1/v2），已有完好索引且根目录/排除项一致时直接进入休眠就绪态（0 MB 索引内存、不扫全盘、不重写磁盘），并保持目录监听仅收集变更目录路径（退前最佳努力写入轻量 `name-index.dirty`）；② 仅在用户实际搜索命中索引范围时由搜索后台线程按需流式加载（256 KiB `BufReader`，带取消令牌，释放 `SERVICE` 全局锁后再等待）、跑一次可选 USN 增量（无权限不再触发全扫）并只增量刷新变动目录；搜索结束后闲置 120 秒若脏则流式落盘一次并彻底释放内存快照回归休眠；③ 压缩 `IndexSnapshot` 内存布局（连续 `StringPool` 替代百万 `Arc<str>`、移除常驻 `intern` 表仅在建库/压缩/大批量时临时创建、排序 `(parent, hash32, entry)` 替代 `HashMap<PathBuf, u32>`、排序 `Vec<(FileId, u32)>` 替代 `HashMap<FileId, u32>`、按需反推 `path_of`、容器精确预分配 + `shrink_to_fit`），且连续大块 `Vec` 释放时可直接由 Windows `VirtualFree` 归还内存；④ 修复 USN 原始大小写路径与监听小写路径重复导致 `refresh` 提前退出的隐患。
     - 验证：`cargo fmt --check`、`cargo test -p oriel-fs index`（23 passed, 0 failed, 1 ignored，含 v1 兼容、启动免重扫免加载、休眠溢出不触发后台全扫、闲置刷盘并释放内存 4 项新测试）、`cargo test -p oriel-fs folder_size`（1 passed）、`cargo test -p oriel-ui --lib window::search`（10 passed, 1 ignored）、`cargo test -p oriel-ui --lib window::index`（1 passed）、`cargo clippy -p oriel-fs -p oriel-ui -p oriel-app --all-targets -- -D warnings`（0 警告）、`cargo check -p oriel-app --features release`、`tools/build-dev.ps1`（`OrielFolderDev.exe` 11,221,504 字节）全绿。
 - **GitHub 更新说明（草稿）**：重构了后台持久化文件名索引的启动、增量更新与内存驻留策略：启动时优先复用已保存的本地索引而不再因无 USN 权限重复全盘扫描与整库重写；日常不搜索时索引保持磁盘休眠（仅按目录监听记录变更），搜索时再按需流式加载并仅增量刷新改动目录，搜索结束闲置后自动落盘并释放索引内存；同时压缩索引内存结构并改为 60 秒冷却期流式写入，大幅降低启动磁盘读写、持续擦写与常驻内存占用。
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
 
 ### BUG-049 紧凑保存和打开框未实时跟随外观和浏览设置
 
@@ -509,6 +517,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **修复说明** 2026-12-18 Codex 在 oriel-ui 的 file_dialog_picker、hub、settings、appearance 和 appearance_assets 中接入独立的窗口观察者、后台目录变更监视和统一的设置应用流程。更新原生输入框、字体、图标、调色板、布局和两侧滚动范围，名称显示与实际文件名分离。
 - **验证** 选择器 16 项、设置高级页 4 项、词条 13 项、帧泵和调度各 7 项通过。含真实子进程替换测试配置，以及隐藏窗口软件 D2D 绘制。未验证第三方应用接管与实机手感。复测时分别在主窗已启动和未启动时打开下载框，保持窗口打开，再从设置切换主题、图标、字号、隐藏项、扩展名和边栏选项，确认内容立即更新且保存路径正确。
 - **GitHub 更新说明（草稿）** 修复紧凑保存和打开窗口只在启动时读取设置的问题。现在从其他应用独立打开的窗口也能跟随主题、字体、图标和文件显示选项变化，无需关闭重开。
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
 
 ### BUG-050 紧凑框「当前文件夹」空闲底色及悬停残留
 
@@ -518,3 +527,4 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **修复说明** 2026-12-18 Codex 更新 file_dialog_picker 的 paint、mod、native、input、layout 和 tests。底栏跳转按钮与取消使用同一中性底色和描边，分段单独响应悬停和按下。移动时跟踪离开，并在共享框架处理前记录非客户区移动，由消息循环清除悬停并重绘。
 - **验证** 原代码回归测试复现标题栏残留。修复后选择器 18/18、格式、五包 Clippy、release 特性检查与 `tools\build-dev.ps1`（`OrielFolderDev.exe` `11,399,680 bytes`）全部通过。待可见桌面复测：分别保留零个、一个和多个可跳转目录，检查空闲、移入、按下、移出、菜单关闭和空列表重新发现。
 - **GitHub 更新说明（草稿）** 修复紧凑保存和打开框中「当前文件夹」因已有可跳转目录而一直高亮、鼠标移到标题栏后仍保持悬停的问题。现在它与「取消」使用相同的空闲底色，鼠标移出后高亮会消失。
+- **已发布**：2.0.1（[v2.0.1](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.1)），2026-12-18；已核对 Release 正文包含本条。
