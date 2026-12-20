@@ -363,7 +363,8 @@ fn second_main_window_owns_a_distinct_text_child_and_folder() {
     request.finish();
     wait_until(|| created_windows(&base).len() == 2);
     let second = created_windows(&base)[1];
-    let second_child = assert_path(second, &normalized(&base.join("pane0")));
+    // A new window starts on Home, which has no filesystem path.
+    let second_child = assert_path(second, "");
     assert_ne!(first_child, second_child);
     navigate(second, &base.join("pane1"));
     assert_eq!(
