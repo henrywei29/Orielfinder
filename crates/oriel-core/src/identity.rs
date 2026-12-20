@@ -1,5 +1,8 @@
 //! Compile-time application identity; Dev is the default.
 
+pub const DEV_DATA_ROOT: &str = r"D:\project\Orielfolder\dev-data";
+pub const DEV_SCRATCH: &str = r"D:\project\Orielfolder\dev-data\scratch";
+
 #[derive(Debug)]
 pub struct Identity {
     pub allows_default_associations: bool,
@@ -8,6 +11,7 @@ pub struct Identity {
     pub run_value_name: &'static str,
     pub exe_name: &'static str,
     pub filedlg_proxy_dll_name: &'static str,
+    pub filedlg_proxy32_dll_name: &'static str,
     pub filedlg_pipe_name: &'static str,
     pub thumbs_exe_name: &'static str,
     pub pdfhost_exe_name: &'static str,
@@ -41,6 +45,7 @@ pub const DEV: Identity = Identity {
     run_value_name: "OrielFolderDev",
     exe_name: "OrielFolderDev.exe",
     filedlg_proxy_dll_name: "OrielFolderDev.FileDialogProxy.dll",
+    filedlg_proxy32_dll_name: "OrielFolderDev.FileDialogProxy32.dll",
     filedlg_pipe_name: "OrielFolderDev.FileDialog.v1",
     thumbs_exe_name: "OrielFolderDev.Thumbs.exe",
     pdfhost_exe_name: "OrielFolderDev.PdfHost.exe",
@@ -71,6 +76,7 @@ pub const RELEASE: Identity = Identity {
     run_value_name: "OrielFolder",
     exe_name: "OrielFolder.exe",
     filedlg_proxy_dll_name: "OrielFolder.FileDialogProxy.dll",
+    filedlg_proxy32_dll_name: "OrielFolder.FileDialogProxy32.dll",
     filedlg_pipe_name: "OrielFolder.FileDialog.v1",
     thumbs_exe_name: "OrielFolder.Thumbs.exe",
     pdfhost_exe_name: "OrielFolder.PdfHost.exe",
@@ -103,6 +109,7 @@ pub const CURRENT: &Identity = &RELEASE;
 pub const CARGO_THUMBS: &str = "OrielFolderDev-Thumbs.exe";
 pub const CARGO_PDFHOST: &str = "OrielFolderDev-PdfHost.exe";
 pub const CARGO_OFFICEHOST: &str = "OrielFolderDev-OfficeHost.exe";
+
 pub const CARGO_FILEDLG_PROXY_DLL: &str = "oriel_filedlg_proxy.dll";
 
 impl Identity {
@@ -134,8 +141,8 @@ impl Identity {
 }
 
 impl Identity {
-    /// `marked-files` root: release → `Documents\<data dir>`; Dev → `D:\codex\<data dir>`
-    /// when the scratch drive exists and the run is not isolated, the isolated
+    /// `marked-files` root: release → `Documents\<data dir>`; Dev → `<DEV_SCRATCH>\<data dir>`
+    /// when the scratch directory exists and the run is not isolated, the isolated
     /// `LOCALAPPDATA\<data dir>` for isolated runs (smokes stay off the user's
     /// Documents), else `Documents\<data dir>`.
     pub fn marked_files_root(
@@ -231,6 +238,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dev_scratch_is_under_dev_data() {
+        assert_eq!(
+            std::path::Path::new(DEV_DATA_ROOT).join("scratch"),
+            std::path::Path::new(DEV_SCRATCH)
+        );
+    }
+
+    #[test]
     fn cargo_artifacts_map_to_dev_executables() {
         assert_eq!(
             DEV.exe_mapping(),
@@ -306,7 +321,7 @@ mod tests {
         use std::path::Path;
         let docs = Path::new(r"C:\Users\u\Documents");
         let local = Path::new(r"D:\smoke\local");
-        let scratch = Path::new(r"D:\codex");
+        let scratch = Path::new(DEV_SCRATCH);
         assert_eq!(
             DEV.marked_files_root(docs, local, Some(scratch), false),
             scratch.join(r"OrielFolderDev\marked-files")
@@ -328,7 +343,7 @@ mod tests {
     fn cache_root_prefers_isolated_dev_and_release_local_app_data() {
         use std::path::Path;
         let local = Path::new(r"D:\smoke\local");
-        let scratch = Path::new(r"D:\codex");
+        let scratch = Path::new(DEV_SCRATCH);
         assert_eq!(
             DEV.preview_cache_root(local, Some(scratch), false),
             scratch.join(r"OrielFolderDev\preview-cache-v2")

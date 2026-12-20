@@ -47,6 +47,17 @@ pub struct TabRecord {
 }
 
 impl TabRecord {
+    pub fn home() -> Self {
+        Self {
+            id: String::new(),
+            header: String::new(),
+            kind: TabKind::Home,
+            path: None,
+            view: ViewMode::Home,
+            icon_size: ViewMode::Home.icon_pixel_size(),
+        }
+    }
+
     pub fn parse(value: &Value) -> Option<Self> {
         let fields = value.as_object()?;
         let path = fields
@@ -177,6 +188,18 @@ impl Session {
         Value::Array(self.tabs.iter().map(TabRecord::to_json).collect())
     }
 
+    /// Keep ordinary startup separate from named workspace restoration.
+    pub fn open_home(&mut self) {
+        self.active = self
+            .tabs
+            .iter()
+            .position(|tab| tab.kind == TabKind::Home)
+            .unwrap_or_else(|| {
+                self.tabs.insert(0, TabRecord::home());
+                0
+            });
+    }
+
     pub fn write(&self, settings: &mut Settings) {
         settings.set_json(TABS, self.tabs_json());
         settings.set_json(ACTIVE, self.active.into());
@@ -234,7 +257,13 @@ pub fn startup(settings: &Settings, cli: &Cli, dev_split_or_multi: bool) -> Star
         return Startup::Explicit;
     }
     match settings.number_value("Tab1StartupBehavior") {
-        Some(0.0) => Startup::Home { behaviour: 0 },
+        Some(1.0) => match Session::read(settings) {
+            Ok(mut session) => {
+                session.open_home();
+                Startup::Restore(session)
+            }
+            Err(reason) => Startup::Fallback(reason),
+        },
         Some(2.0) => {
             let Some(path) = settings
                 .string_value("Tab1StartupPath")
@@ -261,20 +290,6 @@ pub fn startup(settings: &Settings, cli: &Cli, dev_split_or_multi: bool) -> Star
                 view,
             }
         }
-        _ => match Session::read(settings) {
-            Ok(session) => Startup::Restore(session),
-            Err(reason) => match settings
-                .string_value("lastFolder")
-                .and_then(crate::location::VirtualLocation::parse)
-            {
-                Some(l) => l
-                    .restore_folder()
-                    .map_or(Startup::Home { behaviour: 1 }, |p| Startup::Path {
-                        path: p.to_owned(),
-                        view: ViewPrefs::load(settings).mode,
-                    }),
-                None => Startup::Fallback(reason),
-            },
-        },
+        _ => Startup::Home { behaviour: 0 },
     }
 }

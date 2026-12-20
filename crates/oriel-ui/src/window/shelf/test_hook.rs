@@ -186,6 +186,7 @@ mod tests {
     #[test]
     fn hook_paths_stay_in_fixture_tree() {
         for s in [
+            r"D:\codex\x",
             r"D:\codex-other\file",
             r"D:\codex\..\file",
             "C:/file",
@@ -193,7 +194,7 @@ mod tests {
         ] {
             assert!(injected(s).is_none())
         }
-        assert!(injected("D:/codex/demo/file").is_some());
+        assert!(injected("D:/project/Orielfolder/oriel-tests/demo/file").is_some());
         assert!(injected(r"D:\project\Orielfolder\oriel-tests\runs\file").is_some());
     }
 }

@@ -104,6 +104,10 @@ impl RootSet {
         }
         result
     }
+    pub fn is_root(&self, path: &Path) -> bool {
+        self.prefixes.contains(&normalized(path))
+    }
+
     /// One pure string classification per listing; never call this per row/frame.
     pub fn contains(&self, folder: &Path) -> bool {
         if !local_path(folder) {

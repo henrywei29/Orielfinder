@@ -302,7 +302,7 @@ pub(super) struct State {
     autostart_loaded: bool,
     autostart_failed: bool,
     path_error: Option<String>,
-    picker_error: bool,
+    picker_error: Option<String>,
     appearance_assets: appearance_page::Assets,
     accent: accent_picker::Picker,
     tag_error: Option<TextKey>,
@@ -463,7 +463,7 @@ pub(super) fn run(
             autostart_loaded: false,
             autostart_failed: false,
             path_error: None,
-            picker_error: false,
+            picker_error: None,
             appearance_assets: Default::default(),
             accent: Default::default(),
             tag_error: None,
@@ -825,6 +825,10 @@ impl State {
     }
     #[cfg_attr(not(feature = "release"), track_caller)]
     fn refresh(&mut self) -> Result<()> {
+        // A rebuilt Tools row may have the same ordinal but a different path.
+        if self.navigation.page == Page::Tools {
+            self.pressed = None;
+        }
         self.refresh_pending = false;
         self.palette_pending = false;
         #[cfg(not(feature = "release"))]

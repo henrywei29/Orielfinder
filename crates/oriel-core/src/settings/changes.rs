@@ -144,6 +144,55 @@ impl SettingsStore {
             .unwrap_or_else(|e| e.into_inner())
             .error_listener = Some(Arc::new(listener));
     }
+    /// Resolve the displayed path against the latest list under the same lock as publication.
+    pub fn change_index_path(
+        &self,
+        key: &str,
+        path: &str,
+        add: bool,
+    ) -> io::Result<Option<ChangeRecord>> {
+        if !matches!(key, KEY_INDEX_ROOTS_JSON | KEY_INDEX_EXCLUDED_PATHS_JSON)
+            || path.trim().is_empty()
+            || !schema::valid_startup_path(path)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid index path",
+            ));
+        }
+        if self
+            .changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closed
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "settings store closed",
+            ));
+        }
+        let (result, change) = self.edit_globals(|settings| -> io::Result<()> {
+            let mut paths = settings.index_paths(key).unwrap_or_default();
+            if add {
+                if paths
+                    .iter()
+                    .any(|p| p.as_os_str().eq_ignore_ascii_case(path))
+                {
+                    return Ok(());
+                }
+                paths.push(path.into());
+            } else if let Some(i) = paths.iter().position(|p| p == Path::new(path)) {
+                paths.remove(i);
+            } else {
+                return Ok(());
+            }
+            settings.set_json(key, Value::String(serde_json::to_string(&paths)?));
+            Ok(())
+        });
+        result?;
+        Ok(change)
+    }
+
     /// One preference write path: normalize, publish in memory, notify, enqueue persistence.
     /// Unknown fields remain intact; only registered global keys can be edited here.
     pub fn set(&self, key: &str, value: Value) -> io::Result<Option<ChangeRecord>> {

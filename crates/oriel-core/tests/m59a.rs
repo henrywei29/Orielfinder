@@ -59,9 +59,51 @@ fn records_keep_kind_and_pixel_size_and_reject_tool_views() {
 }
 
 #[test]
+fn reopening_starts_at_home_with_optional_background_tabs() {
+    let mut settings = Settings::default();
+    let cli = Cli::default();
+    let folder = tab(TabKind::Folder, ViewMode::Details, 48);
+    Session {
+        tabs: vec![folder.clone()],
+        active: 0,
+    }
+    .write(&mut settings);
+    assert_eq!(
+        startup(&settings, &cli, false),
+        Startup::Home { behaviour: 0 }
+    );
+    settings.set_number("Tab1StartupBehavior", 0.0);
+    assert_eq!(
+        startup(&settings, &cli, false),
+        Startup::Home { behaviour: 0 }
+    );
+    settings.set_number("Tab1StartupBehavior", 1.0);
+    let Startup::Restore(first) = startup(&settings, &cli, false) else {
+        panic!()
+    };
+    assert_eq!(first.tabs[first.active].kind, TabKind::Home);
+    assert_eq!(first.tabs.len(), 2);
+    assert!(first.tabs.contains(&folder));
+    first.write(&mut settings);
+    assert_eq!(startup(&settings, &cli, false), Startup::Restore(first));
+    assert_eq!(
+        startup(
+            &settings,
+            &Cli {
+                folder: Some(r"D:\other".into()),
+                ..Cli::default()
+            },
+            false
+        ),
+        Startup::Explicit
+    );
+}
+
+#[test]
 fn startup_respects_precedence_and_falls_back_from_unusable_sessions() {
     let mut settings = Settings::default();
     let cli = Cli::default();
+    settings.set_number("Tab1StartupBehavior", 1.0);
     assert_eq!(
         startup(&settings, &cli, false),
         Startup::Fallback(EmptyReason::Missing)
@@ -84,13 +126,12 @@ fn startup_respects_precedence_and_falls_back_from_unusable_sessions() {
     session.write(&mut settings);
     assert!(settings.json("TabsJson").unwrap().is_array());
     settings.set_number("ActiveTabIndex", 99.0);
-    settings.set_number("Tab1StartupBehavior", 1.5);
+    session.active = 0;
     assert_eq!(
         startup(&settings, &cli, false),
         Startup::Restore(session.clone())
     );
     settings.set_number("ActiveTabIndex", -1.0);
-    session.active = 0;
     assert_eq!(startup(&settings, &cli, false), Startup::Restore(session));
     let instrumentation = Cli {
         startup: true,

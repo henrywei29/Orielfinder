@@ -44,7 +44,7 @@ fn parse() -> Result<Options, String> {
     let folder = PathBuf::from(args.next().ok_or("usage: thumb-bench <folder> [options]")?);
     let mut o = Options {
         // Stable (warm runs reuse it) and off drive C; the perf script passes --cache-dir.
-        cache_dir: PathBuf::from(r"D:\codex\oriel-thumb-bench"),
+        cache_dir: PathBuf::from(oriel_core::test_root::ROOT).join(r"runs\thumb-bench-cache"),
         folder,
         count: 48,
         px: 96,

@@ -50,6 +50,7 @@ FileType_Folder	資料夾
 FilterAll	全部
 FilterError	錯誤
 FolderItemCount	{0} 個項目
+FolderItemCount_Few	{0} 個項目
 GitStatus_Untracked	未追蹤
 Git_Deleted	已刪除
 Git_Modified	已修改
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	重新命名工作區
 Ui_workspaces_workspace_name_dialog_2	儲存索引標籤配置
 Text_EnterAWorkspaceName	輸入工作區名稱
 Text_ItemsRestored	已還原 {0} 個項目
+Text_ItemsRestored_Few	已還原 {0} 個項目
 Text_LocalDrives	本機磁碟機
 Text_CloudDrives	雲端磁碟機
 Text_SystemTheme	系統佈景主題
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	一般設定
 Text_AppearanceSettings	外觀設定
 Text_ItemsPermanentlyDeleted	已永久刪除 {0} 個項目
+Text_ItemsPermanentlyDeleted_Few	已永久刪除 {0} 個項目
 Text_BrowsingSettings	瀏覽設定
 Text_SidebarSettings	側邊欄設定
 Text_ToolsSettings	工具設定
@@ -614,6 +617,7 @@ Text_ShortcutSettings	快速鍵設定
 Text_AdvancedSettings	進階設定
 Text_Tab	{0} 個索引標籤
 Text_Tabs	{0} 個索引標籤
+Text_Tabs_Few	{0} 個索引標籤
 Text_AlwaysAvailableOnThisDevice	永遠保留在此裝置上
 Text_Location	位置
 Text_Tags	標籤
@@ -754,6 +758,8 @@ Settings_ThemeLight	淺色
 Settings_ThemeDark	深色
 Settings_KeysShelf	暫存架
 Settings_DefaultFM	預設檔案管理員
+Settings_ExplorerTakeover	增強型檔案總管接管
+Settings_ExplorerTakeoverNote	接管新開的本機資料夾視窗並保留選取項目。關閉主視窗後仍在系統匣執行，結束程式後停止。
 Settings_DefaultFMDevDisabled	Dev 無法變更預設檔案關聯。
 Settings_ShortcutsNone	（未設定）
 Settings_OnboardingTitle	引導介紹
@@ -930,7 +936,9 @@ Settings_LayoutFloating	浮動
 Settings_LiveAllWindows	立即套用至所有主視窗。
 Settings_Live	立即套用。
 Settings_Restart	下次啟動時套用。
-Settings_LeftStartup	分割檢視 · 左側啟動位置
+Settings_LeftStartup	主視窗關閉與啟動
+Settings_ClearTabsHome	清空分頁，開啟首頁
+Settings_KeepTabsHome	保留分頁，開啟首頁
 Settings_RightStartup	分割檢視 · 右側啟動位置
 Settings_StartupPathLabel	路徑
 Settings_StartupPathNote	僅適用於自訂路徑。資料夾無法使用時會改為首頁。

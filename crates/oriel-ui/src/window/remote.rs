@@ -23,13 +23,79 @@ mod hooks;
 mod model;
 use model::*;
 pub(super) const WM_REMOTE: u32 = WM_APP + 80;
+struct Properties {
+    path: PathBuf,
+    dir: bool,
+    size: u64,
+    modified: u64,
+    dirty: bool,
+}
+impl Properties {
+    fn spec(&self, strings: &crate::strings::Strings) -> dialogs::Spec {
+        let Self {
+            path,
+            dir,
+            size,
+            modified,
+            ..
+        } = self;
+        let (dir, size, modified) = (*dir, *size, *modified);
+        let name = oriel_ops::remote::file_name(path);
+        let ext: Vec<u16> = Path::new(&name)
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .encode_utf16()
+            .collect();
+        let mut rows = vec![
+            (strings.t(Key::Name), name),
+            (strings.t(Key::Type), strings.file_type(&ext, dir)),
+        ];
+        if !dir {
+            rows.push((
+                strings.t(Key::Size),
+                format!("{} ({size} B)", oriel_preview::format_size(size)),
+            ));
+        }
+        if modified != 0 {
+            rows.push((
+                strings.t(Key::Ui_strings_archive_properties_4),
+                super::preview::remote_date(modified),
+            ));
+        }
+        rows.push((
+            strings.t(Key::Ui_strings_archive_properties_5),
+            VirtualLocation::from_path(path)
+                .map_or_else(|| path.to_string_lossy().into_owned(), |l| l.display_text()),
+        ));
+        rows.retain(|(_, value)| !value.is_empty());
+        dialogs::Spec {
+            title: strings.t(Key::Properties).into(),
+            primary: strings.t(Key::OK),
+            cancel_default: false,
+            show_cancel: false,
+            fields: rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, value))| dialogs::Field {
+                    id: 202 + i as u16,
+                    label,
+                    kind: dialogs::Kind::ReadOnly(value),
+                    row: i as i32,
+                    visible: true,
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     client: Option<Client>,
     rows: Vec<ConnectionInfo>,
     active: Vec<String>,
     form: Option<Form>,
-    properties: Option<(dialogs::Spec, bool)>,
+    properties: Option<Properties>,
     request: u64,
     pending: Option<u64>,
     credential_request: Option<u64>,
@@ -40,6 +106,9 @@ pub(super) struct State {
 }
 impl State {
     pub(super) fn relocalize(&mut self) {
+        if let Some(properties) = &mut self.properties {
+            properties.dirty = true;
+        }
         if let Some(form) = &mut self.form {
             form.dirty = true;
         }
@@ -115,56 +184,13 @@ impl App {
         if self.remote.form.is_some() || self.remote.properties.is_some() || !self.first_frame {
             return;
         }
-        let strings = crate::window::platform::strings();
-        let name = oriel_ops::remote::file_name(&path);
-        let ext: Vec<u16> = Path::new(&name)
-            .extension()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .encode_utf16()
-            .collect();
-        let mut rows = vec![
-            (strings.t(Key::Name), name),
-            (strings.t(Key::Type), strings.file_type(&ext, dir)),
-        ];
-        if !dir {
-            rows.push((
-                strings.t(Key::Size),
-                format!("{} ({size} B)", oriel_preview::format_size(size)),
-            ));
-        }
-        if modified != 0 {
-            rows.push((
-                strings.t(Key::Ui_strings_archive_properties_4),
-                super::preview::remote_date(modified),
-            ));
-        }
-        rows.push((
-            strings.t(Key::Ui_strings_archive_properties_5),
-            VirtualLocation::from_path(&path)
-                .map_or_else(|| path.to_string_lossy().into_owned(), |l| l.display_text()),
-        ));
-        rows.retain(|(_, value)| !value.is_empty());
-        self.remote.properties = Some((
-            dialogs::Spec {
-                title: strings.t(Key::Properties).into(),
-                primary: strings.t(Key::OK),
-                cancel_default: false,
-                show_cancel: false,
-                fields: rows
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (label, value))| dialogs::Field {
-                        id: 202 + i as u16,
-                        label,
-                        kind: dialogs::Kind::ReadOnly(value),
-                        row: i as i32,
-                        visible: true,
-                    })
-                    .collect(),
-            },
-            true,
-        ));
+        self.remote.properties = Some(Properties {
+            path: path.clone(),
+            dir,
+            size,
+            modified,
+            dirty: true,
+        });
         record(
             &self.diag,
             "remote_properties",
@@ -759,39 +785,16 @@ pub(super) fn sync() {
         return;
     }
     let properties = with_app(|a| {
-        a.remote.properties.as_mut().map(|(spec, dirty)| {
-            if !std::mem::take(dirty) {
-                return None;
-            }
-            Some((
-                a.hwnd,
-                dialogs::Spec {
-                    title: spec.title.clone(),
-                    primary: spec.primary,
-                    cancel_default: spec.cancel_default,
-                    show_cancel: spec.show_cancel,
-                    fields: spec
-                        .fields
-                        .iter()
-                        .map(|f| dialogs::Field {
-                            id: f.id,
-                            label: f.label,
-                            row: f.row,
-                            visible: f.visible,
-                            kind: dialogs::Kind::ReadOnly(match &f.kind {
-                                dialogs::Kind::ReadOnly(v) => v.clone(),
-                                _ => String::new(),
-                            }),
-                        })
-                        .collect(),
-                },
-            ))
+        a.remote.properties.as_mut().map(|properties| {
+            std::mem::take(&mut properties.dirty)
+                .then(|| (a.hwnd, properties.spec(super::platform::strings())))
         })
     });
     if let Some(Some(properties)) = properties {
         if let Some((owner, spec)) = properties {
-            dialogs::close(true);
-            if dialogs::show(owner, spec).is_err() {
+            if dialogs::hwnd().is_some() {
+                dialogs::relocalize(&spec);
+            } else if dialogs::show(owner, spec).is_err() {
                 with_app(|a| a.remote.properties = None);
             }
         }
@@ -905,4 +908,28 @@ fn pick_key(owner: HWND) -> Result<Option<PathBuf>> {
         }
         Ok(Some(path))
     }
+}
+
+#[test]
+fn s2_open_properties_are_rebuilt_on_language_change() {
+    let mut state = State {
+        properties: Some(Properties {
+            path: "sftp://example/test".into(),
+            dir: true,
+            size: 0,
+            modified: 0,
+            dirty: false,
+        }),
+        ..Default::default()
+    };
+    state.relocalize();
+    let p = state.properties.unwrap();
+    assert!(p.dirty);
+    let en = p.spec(&crate::strings::EN);
+    let zh = p.spec(&crate::strings::ZH);
+    assert_ne!(en.title, zh.title);
+    assert_ne!(en.fields[0].label, zh.fields[0].label);
+    assert!(
+        matches!(&zh.fields[1].kind,dialogs::Kind::ReadOnly(s) if s==crate::strings::ZH.folder)
+    );
 }

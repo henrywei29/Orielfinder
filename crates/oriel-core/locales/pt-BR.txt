@@ -50,6 +50,7 @@ FileType_Folder	Pasta
 FilterAll	Todos
 FilterError	Erros
 FolderItemCount	{0} itens
+FolderItemCount_Few	{0} itens
 GitStatus_Untracked	não rastreado
 Git_Deleted	excluído
 Git_Modified	modificado
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	Renomear espaço de trabalho
 Ui_workspaces_workspace_name_dialog_2	Salvar layout de guias
 Text_EnterAWorkspaceName	Insira um nome para o espaço de trabalho
 Text_ItemsRestored	{0} itens restaurados
+Text_ItemsRestored_Few	{0} itens restaurados
 Text_LocalDrives	Unidades locais
 Text_CloudDrives	Unidades de nuvem
 Text_SystemTheme	Tema do sistema
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	Configurações gerais
 Text_AppearanceSettings	Configurações de aparência
 Text_ItemsPermanentlyDeleted	{0} itens excluídos permanentemente
+Text_ItemsPermanentlyDeleted_Few	{0} itens excluídos permanentemente
 Text_BrowsingSettings	Configurações de navegação
 Text_SidebarSettings	Configurações da barra lateral
 Text_ToolsSettings	Configurações de ferramentas
@@ -614,6 +617,7 @@ Text_ShortcutSettings	Configurações de atalhos
 Text_AdvancedSettings	Configurações avançadas
 Text_Tab	{0} guia
 Text_Tabs	{0} guias
+Text_Tabs_Few	{0} guias
 Text_AlwaysAvailableOnThisDevice	Sempre disponível neste dispositivo
 Text_Location	Local
 Text_Tags	Marcas
@@ -754,6 +758,8 @@ Settings_ThemeLight	Claro
 Settings_ThemeDark	Escuro
 Settings_KeysShelf	Prateleira
 Settings_DefaultFM	Gerenciador de arquivos padrão
+Settings_ExplorerTakeover	Assumir novas janelas do Explorador de Arquivos
+Settings_ExplorerTakeoverNote	Mantém a seleção em pastas locais. OrielFolder continua na bandeja do sistema até você sair.
 Settings_DefaultFMDevDisabled	Dev não pode alterar as associações de arquivos padrão.
 Settings_ShortcutsNone	(Não definido)
 Settings_OnboardingTitle	Introdução
@@ -964,7 +970,9 @@ Settings_LayoutFloating	Flutuante
 Settings_LiveAllWindows	Aplica-se imediatamente a todas as janelas principais.
 Settings_Live	Aplica-se imediatamente.
 Settings_Restart	Aplica-se na próxima inicialização.
-Settings_LeftStartup	Exibição dividida · início à esquerda
+Settings_LeftStartup	Fechar e reabrir a janela principal
+Settings_ClearTabsHome	Fechar abas e abrir Início
+Settings_KeepTabsHome	Manter abas e abrir Início
 Settings_RightStartup	Exibição dividida · início à direita
 Settings_StartupHome	Início
 Settings_StartupPathNote	Somente para caminhos personalizados. Se a pasta estiver indisponível, abre Início.

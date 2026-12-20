@@ -911,7 +911,7 @@ impl Pane<'_> {
     }
 
     /// Dev smoke `dnd:<none|shift|ctrl|alt>:<drop|hover|over|leave>:SRC,SRC>NAME|blank`
-    /// (paths under test roots only; NAME = an item of the focused folder / column).
+    /// (paths under oriel-tests only; NAME = an item of the focused folder / column).
     #[cfg(not(feature = "release"))]
     pub(crate) fn test_dnd_step(&mut self, ctx: &mut PaneContext<'_>, rest: &str) {
         let mut parts = rest.splitn(3, ':');

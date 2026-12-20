@@ -24,11 +24,11 @@ function Assert-NoReparsePoint([string]$Path) {
 
 function Resolve-ReleaseDirectory([string]$Path) {
     $path = $Path.Replace('/', '\').TrimEnd('\')
-    if ($path -notmatch '^D:\\codex\\[^:<>"|?*\x00-\x1f]+$' -or $path -match '[. ](\\|$)') {
-        throw 'OutputDir must be an absolute directory under D:\codex\ without dot segments.'
+    if ($path -notmatch '^D:\\project\\Orielfolder\\work\\releases\\[^:<>"|?*\x00-\x1f]+$' -or $path -match '[. ](\\|$)') {
+        throw 'OutputDir must be an absolute directory under D:\project\Orielfolder\work\releases\ without dot segments.'
     }
     $full = [IO.Path]::GetFullPath($path)
-    if (-not $full.StartsWith('D:\codex\', [StringComparison]::OrdinalIgnoreCase)) {
+    if (-not $full.StartsWith('D:\project\Orielfolder\work\releases\', [StringComparison]::OrdinalIgnoreCase)) {
         throw "Unsafe output directory: $full"
     }
     Assert-NoReparsePoint $full
@@ -64,7 +64,7 @@ try {
     if ($version.Split('.') | Where-Object { [int]$_ -gt 65535 }) {
         throw "Version segment exceeds 65535: $version"
     }
-    $work = "D:\codex\release-$version"
+    $work = "D:\project\Orielfolder\work\releases\release-$version"
     if (-not $OutputDir) { $OutputDir = "$work\out" }
     $outDir = Resolve-ReleaseDirectory $OutputDir
     if ([IO.Path]::GetFileName($outDir) -eq 'rehearsal') {
@@ -101,6 +101,8 @@ try {
     # Dedicated Cargo directory: Release and Dev have identical Cargo filenames.
     & cargo build --release --locked --offline -j 6 -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy --features release --target-dir $target
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
+    & cargo build --release --locked --offline -p oriel-filedlg-proxy --features release --target i686-pc-windows-msvc --target-dir $target
+    if ($LASTEXITCODE -ne 0) { throw 'Release x86 file dialog proxy build failed.' }
 
     $payload = [IO.Path]::GetFullPath("$root\build\installer\release\payload")
     if ($payload -ne "$root\build\installer\release\payload") { throw "Unexpected staging path: $payload" }
@@ -130,6 +132,7 @@ try {
         $summary
     }
     Copy-Item -LiteralPath "$target\release\$($identityMap.proxy.Cargo)" -Destination (Join-Path $payload $identityMap.proxy.Release)
+    Copy-Item -LiteralPath "$target\$($identityMap.proxy32.Cargo)" -Destination (Join-Path $payload $identityMap.proxy32.Release)
     $main = Join-Path $payload $identityMap.bins[0].Release
     $short = $head.Substring(0, 9)
     if (-not [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($main)).Contains($short)) {

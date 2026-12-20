@@ -31,7 +31,7 @@ pub struct TestHook {
     /// action (delete shows the confirmation). Dev smoke of the real bin with the
     /// session's own test files; never touches any other item.
     pub bin_act: Option<String>,
-    /// `ops=<step>+<step>…`: M4 file-operation smoke steps (paths under `D:\codex\`
+    /// `ops=<step>+<step>…`: M4 file-operation smoke steps (paths under `oriel-tests\`
     /// only; see `pane::ops::test_ops_tick`), one every 1.5 s after startup.
     pub ops: Vec<String>,
 }

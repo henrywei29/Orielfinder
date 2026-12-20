@@ -15,11 +15,12 @@ use windows::{
         System::{
             Com::{
                 CoTaskMemFree, IDataObject, IStream, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED,
-                TYMED_HGLOBAL, TYMED_ISTREAM,
+                TYMED_HGLOBAL, TYMED_ISTORAGE, TYMED_ISTREAM,
             },
             DataExchange::{
-                CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
-                RegisterClipboardFormatW, SetClipboardData,
+                CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber,
+                IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+                SetClipboardData,
             },
             Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
             Ole::{
@@ -30,7 +31,8 @@ use windows::{
         UI::Shell::{
             BHID_DataObject, Common::ITEMIDLIST, DragQueryFileW, IShellItemArray,
             SHCreateShellItemArrayFromIDLists, SHParseDisplayName, CFSTR_FILECONTENTS,
-            CFSTR_FILEDESCRIPTORW, CFSTR_PREFERREDDROPEFFECT, FILEDESCRIPTORW, HDROP,
+            CFSTR_FILEDESCRIPTORA, CFSTR_FILEDESCRIPTORW, CFSTR_PREFERREDDROPEFFECT,
+            FILEDESCRIPTORA, FILEDESCRIPTORW, HDROP,
         },
     },
 };
@@ -269,9 +271,13 @@ pub fn read() -> windows::core::Result<Contents> {
             let cut = is_cut(dword(&data, CFSTR_PREFERREDDROPEFFECT));
             return Ok(Contents::Files { paths, cut });
         }
-        if data
-            .QueryGetData(&etc(format(CFSTR_FILEDESCRIPTORW), TYMED_HGLOBAL, -1))
-            .is_ok()
+        if [CFSTR_FILEDESCRIPTORW, CFSTR_FILEDESCRIPTORA]
+            .into_iter()
+            .any(|name| {
+                let cf = format(name);
+                data.QueryGetData(&etc(cf, TYMED_HGLOBAL, -1)).is_ok()
+                    || IsClipboardFormatAvailable(u32::from(cf)).is_ok()
+            })
         {
             return Ok(Contents::Virtual);
         }
@@ -299,12 +305,12 @@ pub fn finish_cut_paste(sequence: u32) -> windows::core::Result<()> {
 /// The clipboard holds files (`CF_HDROP` or virtual files): enables 粘贴 in menus.
 /// A cheap format query; no OLE, no data is read.
 pub fn has_files() -> bool {
-    use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
     // SAFETY: plain queries of the clipboard's format list; the name is a static
     // terminated string.
     unsafe {
         IsClipboardFormatAvailable(u32::from(CF_HDROP.0)).is_ok()
             || IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW)).is_ok()
+            || IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORA)).is_ok()
     }
 }
 pub fn sequence() -> u32 {
@@ -321,23 +327,50 @@ pub struct Descriptor {
 }
 /// Parses a `FILEGROUPDESCRIPTORW` HGLOBAL (count + packed descriptors).
 pub fn parse_descriptors(bytes: &[u8]) -> Vec<Descriptor> {
+    descriptor_group(bytes, true)
+}
+fn descriptor_group(bytes: &[u8], wide: bool) -> Vec<Descriptor> {
+    use windows::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS};
     let Some(count) = parse_dword(bytes) else {
         return vec![];
     };
-    let size = std::mem::size_of::<FILEDESCRIPTORW>();
-    (0..count as usize)
-        .map_while(|i| {
-            let start = 4 + i * size;
-            let raw = bytes.get(start..start + size)?;
-            // SAFETY: exact-size byte copy into a plain-old-data struct.
-            let d: FILEDESCRIPTORW = unsafe { std::ptr::read_unaligned(raw.as_ptr().cast()) };
-            // Copy out of the packed struct before borrowing (no unaligned refs).
-            let file_name = d.cFileName;
-            let len = file_name
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(file_name.len());
-            let name = String::from_utf16_lossy(&file_name[..len]);
+    let size = if wide {
+        size_of::<FILEDESCRIPTORW>()
+    } else {
+        size_of::<FILEDESCRIPTORA>()
+    };
+    if count as usize > (bytes.len() - 4) / size {
+        return vec![];
+    }
+    bytes[4..]
+        .chunks_exact(size)
+        .take(count as usize)
+        .map(|raw| {
+            // Both packed descriptors have the same fixed prefix, followed by MAX_PATH characters.
+            // SAFETY: the slice contains at least a full FILEDESCRIPTORA, with no alignment requirement.
+            let d: FILEDESCRIPTORA = unsafe { std::ptr::read_unaligned(raw.as_ptr().cast()) };
+            let tail = &raw[std::mem::offset_of!(FILEDESCRIPTORA, cFileName)..];
+            let name = if wide {
+                let units: Vec<_> = tail
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|u| u16::from_le_bytes([u[0], u[1]]))
+                    .take_while(|&u| u != 0)
+                    .collect();
+                String::from_utf16_lossy(&units)
+            } else {
+                let bytes = tail.split(|&b| b == 0).next()?;
+                let mut units = [0u16; 260];
+                // SAFETY: bounded input and output slices, converted with the system ANSI code page.
+                let n = unsafe {
+                    MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, bytes, Some(&mut units))
+                };
+                if n == 0 && !bytes.is_empty() {
+                    return None;
+                }
+                String::from_utf16_lossy(&units[..n as usize])
+            };
             const FD_FILESIZE: u32 = 0x40;
             Some(Descriptor {
                 name,
@@ -346,7 +379,8 @@ pub fn parse_descriptors(bytes: &[u8]) -> Vec<Descriptor> {
                     .then(|| (u64::from(d.nFileSizeHigh) << 32) | u64::from(d.nFileSizeLow)),
             })
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 /// Safe relative path of a descriptor below `dest` (anti traversal): `/` → `\`,
 /// no drive / root / `..` / `.`; empty names become `unnamed_{i}`.
@@ -360,7 +394,12 @@ pub fn safe_relative(name: &str, index: usize) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for c in Path::new(&name).components() {
         match c {
-            Component::Normal(part) => out.push(part),
+            Component::Normal(part) => {
+                if !oriel_core::location::safe_relative_path(part.to_str()?) {
+                    return None;
+                }
+                out.push(part);
+            }
             Component::CurDir => {}
             _ => return None,
         }
@@ -387,6 +426,71 @@ pub fn unique_file(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_owned())
 }
 
+// Outlook messages may expose only IStorage. Strict sources reject combined masks.
+// -1 is unambiguous only for a single descriptor.
+fn request_contents<T, E>(
+    index: i32,
+    single: bool,
+    mut get: impl FnMut(TYMED, i32) -> Result<T, E>,
+) -> Result<T, E> {
+    let mut request = |i| {
+        get(TYMED_ISTREAM, i)
+            .or_else(|_| get(TYMED_HGLOBAL, i))
+            .or_else(|_| get(TYMED_ISTORAGE, i))
+            .or_else(|_| get(TYMED(TYMED_ISTREAM.0 | TYMED_HGLOBAL.0), i))
+    };
+    request(index).or_else(|e| if single { request(-1) } else { Err(e) })
+}
+
+fn save_message(
+    source: &windows::Win32::System::Com::StructuredStorage::IStorage,
+    target: &Path,
+    created: &mut bool,
+) -> windows::core::Result<()> {
+    use windows::Win32::System::Com::{
+        StructuredStorage::StgCreateDocfile, STATFLAG_NONAME, STATSTG, STGM_FAILIFTHERE,
+        STGM_READWRITE, STGM_SHARE_EXCLUSIVE,
+    };
+    let name = windows::core::HSTRING::from(target.as_os_str());
+    let mut stat = STATSTG::default();
+    // SAFETY: live source and destination on this OLE worker. NONAME allocates no string.
+    // Never replace an existing file even if another writer won the name race.
+    unsafe {
+        source.Stat(&mut stat, STATFLAG_NONAME.0 as u32)?;
+        let out = StgCreateDocfile(
+            &name,
+            STGM_FAILIFTHERE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE,
+            0,
+        )?;
+        *created = true;
+        source.CopyTo(None, None, &out)?;
+        out.SetClass(&stat.clsid)?;
+        out.SetStateBits(stat.grfStateBits, u32::MAX)?;
+        out.Commit(0)
+    }
+}
+
+fn descriptors(data: &IDataObject) -> Result<Vec<Descriptor>, String> {
+    for (name, wide) in [
+        (CFSTR_FILEDESCRIPTORW, true),
+        (CFSTR_FILEDESCRIPTORA, false),
+    ] {
+        // SAFETY: OLE is active and the returned medium is consumed exactly once.
+        if let Ok(mut medium) = unsafe { data.GetData(&etc(format(name), TYMED_HGLOBAL, -1)) } {
+            if medium.tymed != TYMED_HGLOBAL.0 as u32 {
+                // SAFETY: discard a nonconforming medium without reading its union.
+                unsafe { ReleaseStgMedium(&mut medium) };
+                continue;
+            }
+            let items = descriptor_group(&medium_bytes(medium), wide);
+            if !items.is_empty() {
+                return Ok(items);
+            }
+        }
+    }
+    Err("missing or invalid virtual file descriptors".into())
+}
+
 /// Created paths (folders first) and per-file failures of a virtual-file paste.
 pub type VirtualPaste = (Vec<PathBuf>, Vec<(PathBuf, String)>);
 /// Writes the clipboard's virtual files below `dest` (on this worker thread).
@@ -400,10 +504,27 @@ pub fn paste_virtual(
     let _ole = Ole::new().map_err(|e| e.message())?;
     // SAFETY: OLE initialised; every medium is released by its helper / below.
     let data = unsafe { OleGetClipboard() }.map_err(|e| e.message())?;
-    let medium = unsafe { data.GetData(&etc(format(CFSTR_FILEDESCRIPTORW), TYMED_HGLOBAL, -1)) }
-        .map_err(|e| e.message())?;
-    let descriptors = parse_descriptors(&medium_bytes(medium));
+    let descriptors = descriptors(&data)?;
     let contents = format(CFSTR_FILECONTENTS);
+    paste_descriptors(
+        dest,
+        &descriptors,
+        |tymed, index| {
+            // SAFETY: OLE worker owns data, each returned medium is released by paste_descriptors.
+            unsafe { data.GetData(&etc(contents, tymed, index)) }
+        },
+        progress,
+        cancel,
+    )
+}
+
+fn paste_descriptors(
+    dest: &Path,
+    descriptors: &[Descriptor],
+    mut get: impl FnMut(TYMED, i32) -> windows::core::Result<STGMEDIUM>,
+    progress: &mut dyn FnMut(&Path, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<VirtualPaste, String> {
     let mut created = vec![];
     let mut failed = vec![];
     let mut done: u64 = 0;
@@ -416,6 +537,19 @@ pub fn paste_virtual(
             continue;
         };
         let target = dest.join(&rel);
+        // Nested descriptors may point through an existing junction below the paste folder.
+        use std::os::windows::fs::MetadataExt;
+        if rel
+            .ancestors()
+            .take_while(|p| !p.as_os_str().is_empty())
+            .any(|p| {
+                std::fs::symlink_metadata(dest.join(p))
+                    .is_ok_and(|m| m.file_attributes() & 0x400 != 0)
+            })
+        {
+            failed.push((target, "reparse point in virtual file path".into()));
+            continue;
+        }
         if d.directory {
             if !target.exists() {
                 if let Err(e) = std::fs::create_dir_all(&target) {
@@ -437,62 +571,89 @@ pub fn paste_virtual(
         }
         let target = unique_file(&target);
         let limit = d.size.map(|s| s.saturating_mul(3).max(10 << 30));
-        let written = (|| -> Result<u64, String> {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&target)
-                .map_err(|e| e.to_string())?;
-            // SAFETY: GetData for item i; the medium is released after use.
-            let mut medium = unsafe {
-                data.GetData(&etc(
-                    contents,
-                    TYMED(TYMED_ISTREAM.0 | TYMED_HGLOBAL.0),
-                    i as i32,
-                ))
-            }
-            .map_err(|e| e.message())?;
-            let result = if medium.tymed == TYMED_ISTREAM.0 as u32 {
-                // SAFETY: ISTREAM medium; the stream reference lives in the medium.
-                let stream: Option<IStream> = unsafe { (*medium.u.pstm).clone() };
-                copy_stream(
-                    stream.as_ref(),
-                    &mut file,
-                    limit,
-                    &target,
-                    &mut done,
-                    progress,
-                    cancel,
-                )
-            } else {
-                // SAFETY: HGLOBAL medium; bytes copied before release below.
-                let h = unsafe { medium.u.hGlobal };
-                let bytes = unsafe {
-                    let p = GlobalLock(h);
-                    let size = d
-                        .size
-                        .map_or(GlobalSize(h), |s| (s as usize).min(GlobalSize(h)));
-                    let v = if p.is_null() {
-                        vec![]
+        let mut created_here = false;
+        let written = request_contents(i as i32, descriptors.len() == 1, &mut get)
+            .map_err(|e| e.message())
+            .and_then(|mut medium| {
+                let result = (|| -> Result<(), String> {
+                    if cancel() {
+                        return Err("cancelled".into());
+                    }
+                    if medium.tymed == TYMED_ISTORAGE.0 as u32 {
+                        // SAFETY: selected IStorage field, borrowed until ReleaseStgMedium below.
+                        let storage = unsafe { &*medium.u.pstg };
+                        save_message(
+                            storage.as_ref().ok_or("no storage")?,
+                            &target,
+                            &mut created_here,
+                        )
+                        .map_err(|e| e.message())?;
+                        if cancel() {
+                            return Err("cancelled".into());
+                        }
+                        return Ok(());
+                    }
+                    if medium.tymed != TYMED_ISTREAM.0 as u32
+                        && medium.tymed != TYMED_HGLOBAL.0 as u32
+                    {
+                        return Err("unsupported FileContents medium".into());
+                    }
+                    let mut file = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&target)
+                        .map_err(|e| e.to_string())?;
+                    created_here = true;
+                    if medium.tymed == TYMED_ISTREAM.0 as u32 {
+                        // SAFETY: ISTREAM medium; the stream reference lives in the medium.
+                        let stream: Option<IStream> = unsafe { (*medium.u.pstm).clone() };
+                        copy_stream(
+                            stream.as_ref(),
+                            &mut file,
+                            limit,
+                            &target,
+                            &mut done,
+                            progress,
+                            cancel,
+                        )
+                        .map(|_| ())
                     } else {
-                        std::slice::from_raw_parts(p.cast::<u8>(), size).to_vec()
-                    };
-                    let _ = GlobalUnlock(h);
-                    v
-                };
-                use std::io::Write;
-                file.write_all(&bytes)
-                    .map(|()| bytes.len() as u64)
-                    .map_err(|e| e.to_string())
-            };
-            // SAFETY: release exactly once.
-            unsafe { ReleaseStgMedium(&mut medium) };
-            result
-        })();
+                        // SAFETY: HGLOBAL medium; bytes copied before release below.
+                        let h = unsafe { medium.u.hGlobal };
+                        // SAFETY: this HGLOBAL is held by the medium throughout the bounded copy.
+                        let bytes = unsafe {
+                            let p = GlobalLock(h);
+                            let size = d
+                                .size
+                                .map_or(GlobalSize(h), |s| (s as usize).min(GlobalSize(h)));
+                            if p.is_null() {
+                                return if size == 0 && d.size.unwrap_or(0) == 0 {
+                                    Ok(())
+                                } else {
+                                    Err("cannot lock FileContents".into())
+                                };
+                            }
+                            let v = std::slice::from_raw_parts(p.cast::<u8>(), size).to_vec();
+                            let _ = GlobalUnlock(h);
+                            v
+                        };
+                        use std::io::Write;
+                        file.write_all(&bytes).map_err(|e| e.to_string())?;
+                        done += bytes.len() as u64;
+                        progress(&target, done);
+                        Ok(())
+                    }
+                })();
+                // SAFETY: release exactly once.
+                unsafe { ReleaseStgMedium(&mut medium) };
+                result
+            });
         match written {
             Ok(_) => created.push(target),
             Err(e) => {
-                let _ = std::fs::remove_file(&target);
+                if created_here {
+                    let _ = std::fs::remove_file(&target);
+                }
                 if cancel() {
                     break;
                 }
@@ -542,6 +703,119 @@ fn copy_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn s2_outlook_strict_contents_media_and_indices() {
+        use windows::Win32::System::Com::TYMED_ISTORAGE;
+        for medium in [TYMED_ISTREAM, TYMED_HGLOBAL, TYMED_ISTORAGE] {
+            for (index, single, expected) in [(2, false, 2), (0, true, 0), (0, true, -1)] {
+                let result = request_contents(index, single, |tymed, i| {
+                    if tymed == medium && i == expected {
+                        Ok(i)
+                    } else {
+                        Err(())
+                    }
+                });
+                assert_eq!(result, Ok(expected), "{medium:?}");
+            }
+        }
+        assert!(request_contents(1, false, |_, i| if i == -1 { Ok(()) } else { Err(()) }).is_err());
+    }
+
+    #[test]
+    fn s2_virtual_paths_reject_streams_and_devices() {
+        for name in ["a.txt:stream", ".. /outside", "NUL.msg", r"folder\COM1.txt"] {
+            assert!(safe_relative(name, 0).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn s2_virtual_paste_round_trip_stream_global_storage_and_collision() {
+        use std::mem::ManuallyDrop;
+        use windows::Win32::System::Com::{
+            StructuredStorage::*, STGMEDIUM_0, STGM_CREATE, STGM_READWRITE, STGM_SHARE_EXCLUSIVE,
+        };
+        let _ole = Ole::new().unwrap();
+        let root = oriel_core::test_root::create(&oriel_core::test_root::runs("s2"), "virtual");
+        std::fs::write(root.join("sample.msg"), b"existing").unwrap();
+        let descriptors = ["a.txt", "b.txt", "sample.msg"].map(|name| Descriptor {
+            name: name.into(),
+            size: Some(3),
+            directory: false,
+        });
+        let mode = STGM_READWRITE | STGM_SHARE_EXCLUSIVE;
+        let get = |tymed: TYMED, i| {
+            // SAFETY: test-only fresh OLE media, each transferred exactly once to the paste worker.
+            let u = unsafe {
+                match (i, tymed) {
+                    (0, TYMED_ISTREAM) => STGMEDIUM_0 {
+                        pstm: ManuallyDrop::new(Some(CreateStreamOnHGlobal(
+                            hglobal_with(b"abc")?,
+                            true,
+                        )?)),
+                    },
+                    (1, TYMED_HGLOBAL) => STGMEDIUM_0 {
+                        hGlobal: hglobal_with(b"xyz")?,
+                    },
+                    (2, TYMED_ISTORAGE) => {
+                        let bytes = CreateILockBytesOnHGlobal(HGLOBAL::default(), true)?;
+                        let storage = StgCreateDocfileOnILockBytes(&bytes, mode | STGM_CREATE, 0)?;
+                        let stream = storage.CreateStream(windows::core::w!("body"), mode, 0, 0)?;
+                        stream.Write(b"msg".as_ptr().cast(), 3, None).ok()?;
+                        drop(stream);
+                        storage.Commit(0)?;
+                        STGMEDIUM_0 {
+                            pstg: ManuallyDrop::new(Some(storage)),
+                        }
+                    }
+                    _ => return Err(windows::Win32::Foundation::DV_E_TYMED.into()),
+                }
+            };
+            Ok(STGMEDIUM {
+                tymed: tymed.0 as u32,
+                u,
+                pUnkForRelease: ManuallyDrop::new(None),
+            })
+        };
+        let (created, failed) =
+            paste_descriptors(&root, &descriptors, get, &mut |_, _| {}, &|| false).unwrap();
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(created.len(), 3);
+        assert_eq!(&std::fs::read(&created[0]).unwrap()[..3], b"abc");
+        assert_eq!(std::fs::read(&created[1]).unwrap(), b"xyz");
+        assert_eq!(std::fs::read(root.join("sample.msg")).unwrap(), b"existing");
+        assert_eq!(created[2], root.join("sample (1).msg"));
+        // SAFETY: open the new compound file on the same STA, reading three bytes into a live buffer.
+        unsafe {
+            let storage = StgOpenStorage(
+                &windows::core::HSTRING::from(created[2].as_os_str()),
+                None,
+                mode,
+                None,
+                0,
+            )
+            .unwrap();
+            let stream = storage
+                .OpenStream(windows::core::w!("body"), None, mode, 0)
+                .unwrap();
+            let mut bytes = [0u8; 3];
+            stream
+                .Read(bytes.as_mut_ptr().cast(), 3, None)
+                .ok()
+                .unwrap();
+            assert_eq!(&bytes, b"msg");
+        }
+    }
+
+    #[test]
+    fn s2_ansi_descriptor_group() {
+        let mut b = vec![0; 4 + size_of::<FILEDESCRIPTORA>()];
+        b[0] = 1;
+        let start = 4 + std::mem::offset_of!(FILEDESCRIPTORA, cFileName);
+        b[start..start + 5].copy_from_slice(b"a.msg");
+        assert_eq!(descriptor_group(&b, false)[0].name, "a.msg");
+        assert!(parse_descriptors(&b).is_empty());
+    }
+
     #[test]
     fn preferred_effect_parsing() {
         assert_eq!(parse_dword(&[2, 0, 0, 0]), Some(2));

@@ -24,7 +24,7 @@ fn below(path: &Path, root: &Path) -> bool {
 }
 
 pub fn is_test_path(path: &Path) -> bool {
-    below(path, Path::new(ROOT)) || below(path, Path::new(r"D:\codex"))
+    below(path, Path::new(ROOT))
 }
 
 pub fn is_run_path(path: &Path) -> bool {
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn roots_require_a_child_and_reject_escapes() {
         for path in [
-            r"D:\codex\ok",
+            r"D:\project\Orielfolder\oriel-tests\ok",
             r"\\?\d:\PROJECT\Orielfolder\oriel-tests\runs\x",
             "D:/project/Orielfolder/oriel-tests/fixtures/x",
         ] {
@@ -99,6 +99,7 @@ mod tests {
         }
         for path in [
             ROOT,
+            r"D:\codex\x",
             r"D:\codex\",
             r"D:\codex-other\file",
             r"D:\codex\..\file",

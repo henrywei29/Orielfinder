@@ -843,7 +843,7 @@ pub(super) fn relocalize(spec: &Spec) {
                         let _ =
                             SetWindowTextW(child.hwnd, &HSTRING::from(current(Key::SshKeyBrowse)));
                     }
-                    Kind::Label(value) => {
+                    Kind::Label(value) | Kind::ReadOnly(value) => {
                         let _ = SetWindowTextW(child.hwnd, &HSTRING::from(value));
                     }
                     Kind::Choice { items, .. } => {

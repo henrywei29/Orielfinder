@@ -348,12 +348,12 @@ impl StripLayout {
         let tabs: Vec<_> = (0..count)
             .map(|i| {
                 let x = left + i as f32 * width - scroll;
-                [x, 8.0, x + width, 40.0]
+                [x, 4.0, x + width, 36.0]
             })
             .collect();
         let closes = tabs
             .iter()
-            .map(|r| [r[2] - 28.0, 12.0, r[2] - 4.0, 36.0])
+            .map(|r| [r[2] - 28.0, 8.0, r[2] - 4.0, 32.0])
             .collect();
         let x = if max_scroll > 0.0 {
             right - 38.0
@@ -364,7 +364,7 @@ impl StripLayout {
             viewport,
             tabs,
             closes,
-            new: clip([x + 7.0, 12.0, x + 31.0, 36.0], viewport),
+            new: clip([x + 7.0, 8.0, x + 31.0, 32.0], viewport),
             width,
             content_width,
             max_scroll,

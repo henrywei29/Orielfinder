@@ -50,6 +50,7 @@ FileType_Folder	폴더
 FilterAll	전체
 FilterError	오류
 FolderItemCount	{0}개 항목
+FolderItemCount_Few	{0}개 항목
 GitStatus_Untracked	미추적
 Git_Deleted	삭제됨
 Git_Modified	수정됨
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	작업 영역 이름 바꾸기
 Ui_workspaces_workspace_name_dialog_2	탭 구성 저장
 Text_EnterAWorkspaceName	작업 영역 이름 입력
 Text_ItemsRestored	항목 {0}개를 복원했습니다
+Text_ItemsRestored_Few	항목 {0}개를 복원했습니다
 Text_LocalDrives	로컬 드라이브
 Text_CloudDrives	클라우드 드라이브
 Text_SystemTheme	시스템 테마
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	일반 설정
 Text_AppearanceSettings	모양 설정
 Text_ItemsPermanentlyDeleted	항목 {0}개를 영구 삭제했습니다
+Text_ItemsPermanentlyDeleted_Few	항목 {0}개를 영구 삭제했습니다
 Text_BrowsingSettings	탐색 설정
 Text_SidebarSettings	사이드바 설정
 Text_ToolsSettings	도구 설정
@@ -614,6 +617,7 @@ Text_ShortcutSettings	바로 가기 키 설정
 Text_AdvancedSettings	고급 설정
 Text_Tab	탭 {0}개
 Text_Tabs	탭 {0}개
+Text_Tabs_Few	탭 {0}개
 Text_AlwaysAvailableOnThisDevice	이 장치에 항상 유지
 Text_Location	위치
 Text_Tags	태그
@@ -754,6 +758,8 @@ Settings_ThemeLight	라이트
 Settings_ThemeDark	다크
 Settings_KeysShelf	선반
 Settings_DefaultFM	기본 파일 관리자
+Settings_ExplorerTakeover	새 파일 탐색기 창 가져오기
+Settings_ExplorerTakeoverNote	로컬 폴더의 선택 항목을 유지합니다. 종료할 때까지 시스템 트레이에서 실행됩니다.
 Settings_DefaultFMDevDisabled	Dev에서는 기본 파일 연결을 변경할 수 없습니다.
 Settings_ShortcutsNone	(없음)
 Settings_OnboardingTitle	소개
@@ -929,7 +935,9 @@ Settings_LayoutFloating	플로팅
 Settings_LiveAllWindows	모든 기본 창에 즉시 적용됩니다.
 Settings_Live	즉시 적용됩니다.
 Settings_Restart	다음 시작 시 적용됩니다.
-Settings_LeftStartup	분할 보기 · 왼쪽 시작 위치
+Settings_LeftStartup	기본 창 닫기 및 열기
+Settings_ClearTabsHome	탭을 닫고 홈 열기
+Settings_KeepTabsHome	탭을 유지하고 홈 열기
 Settings_RightStartup	분할 보기 · 오른쪽 시작 위치
 Settings_StartupPathLabel	경로
 Settings_StartupPathNote	사용자 지정 경로에만 적용됩니다. 폴더를 사용할 수 없으면 홈을 엽니다.

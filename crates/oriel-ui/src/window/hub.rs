@@ -44,6 +44,8 @@ pub(crate) enum Forward {
     /// `--new-window`: a new window; the receiving window is not activated.
     NewWindow,
     Folder(PathBuf),
+    Explorer(explorer::Request),
+    ExplorerClosed(explorer::AfterQuit),
     /// Parent in a new tab, then select `name` (waits ≤ 2 s for it).
     Select {
         parent: PathBuf,
@@ -60,11 +62,14 @@ pub(crate) enum Forward {
 #[derive(Debug)]
 pub(crate) struct Delivery {
     pub forward: Forward,
+    /// Comparison only. Internal deliveries have no external foreground to preserve.
+    pub foreground: Option<isize>,
     /// When the hub received the request (`forward_tab` = receipt → painted).
     pub received: Instant,
 }
 
 struct Hub {
+    owner: bool,
     shared: Shared,
     reg: Mutex<Registry<Delivery>>,
     empty: Condvar,
@@ -76,7 +81,7 @@ struct Hub {
     bindings: Mutex<Option<Arc<crate::command::Bindings>>>,
     bindings_save: Mutex<()>,
     recording_shortcut: std::sync::atomic::AtomicBool,
-    probe: Mutex<Option<mpsc::Sender<(Instant, Request)>>>,
+    probe: Mutex<Option<mpsc::Sender<(Instant, Request, isize)>>>,
     hwnd: AtomicIsize,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     action_logs: Mutex<Vec<Arc<oriel_ops::action_log::ActionLog>>>,
@@ -137,6 +142,7 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             hwnd: AtomicIsize::new(0),
             thread: Mutex::new(None),
             action_logs: Mutex::new(Vec::new()),
+            owner,
             tray_init: Mutex::new(None),
             updater_init: false.into(),
             #[cfg(not(feature = "release"))]
@@ -376,6 +382,7 @@ fn hub_thread(owner: bool) {
             DispatchMessageW(&msg);
         }
     }
+    explorer::listen(false);
     if let Some(h) = HUB.get() {
         h.hwnd.store(0, Ordering::Release);
     }
@@ -453,6 +460,8 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 /// Hands the request to the resolver worker (created on first use).
 fn enqueue(received: Instant, request: Request) -> bool {
+    explorer::next_open();
+    let foreground = foreground_id();
     let Some(h) = HUB.get() else {
         return false;
     };
@@ -467,13 +476,17 @@ fn enqueue(received: Instant, request: Request) -> bool {
     );
     let mut probe = lock(&h.probe);
     if probe.is_none() {
-        let (tx, rx) = mpsc::channel::<(Instant, Request)>();
+        let (tx, rx) = mpsc::channel::<(Instant, Request, isize)>();
         let spawned = std::thread::Builder::new()
             .name("oriel-forward".into())
             .spawn(move || {
-                for (received, request) in rx {
+                for (received, request, foreground) in rx {
                     if let Some(forward) = resolve(&request, &mut oriel_core::cli::probe_fs) {
-                        submit(Delivery { forward, received });
+                        submit(Delivery {
+                            forward,
+                            foreground: Some(foreground),
+                            received,
+                        });
                     } else {
                         hub_event("forward_dropped", &[("path", &request.path_string())]);
                     }
@@ -486,7 +499,7 @@ fn enqueue(received: Instant, request: Request) -> bool {
     }
     probe
         .as_ref()
-        .is_some_and(|tx| tx.send((received, request)).is_ok())
+        .is_some_and(|tx| tx.send((received, request, foreground)).is_ok())
 }
 
 /// Classify a forwarded request off the UI threads (01 §主实例接收重定向):
@@ -533,7 +546,7 @@ pub(crate) fn resolve(request: &Request, probe: &mut dyn FnMut(&str) -> Probe) -
     })
 }
 
-fn submit(delivery: Delivery) {
+pub(super) fn submit(delivery: Delivery) {
     let Some(h) = HUB.get() else {
         return;
     };
@@ -958,6 +971,7 @@ pub(super) fn tool_entry(kind: ToolKind) -> Option<registry::Entry> {
 pub(crate) fn open_in_main(path: PathBuf) {
     submit(Delivery {
         forward: Forward::Folder(path),
+        foreground: None,
         received: Instant::now(),
     });
 }
@@ -1036,12 +1050,23 @@ fn tray_hub_unavailable() {
     }
 }
 
+fn takeover_enabled(h: &Hub) -> bool {
+    h.owner && h.shared.store.explorer_takeover()
+}
+
+pub(super) fn takeover_live() -> bool {
+    HUB.get()
+        .is_some_and(|h| takeover_enabled(h) && !lock(&h.reg).exiting)
+}
+
 fn initialize_pending_tray() {
     let Some(h) = HUB.get() else { return };
     let Some(startup) = lock(&h.tray_init).take() else {
         return;
     };
-    let setting = h.shared.store.minimize_to_tray();
+    let takeover = takeover_live();
+    explorer::listen(takeover);
+    let setting = takeover || h.shared.store.minimize_to_tray();
     if !setting {
         // Keep the icon until a main thread has made a hidden window visible.
         // Its WM_TRAY_SHOW handler requests another reconciliation afterwards.
@@ -1072,7 +1097,7 @@ pub(super) fn begin_close(no: WindowNo, allow_tray: bool) -> CloseToTray {
         return CloseToTray::Close;
     };
     let available = allow_tray && tray::available();
-    let setting = available && h.shared.store.minimize_to_tray();
+    let setting = available && (takeover_enabled(h) || h.shared.store.minimize_to_tray());
     let mut registry = lock(&h.reg);
     // Recheck under the same lock used to find windows if a re-add fails.
     let answer = registry.begin_close(no, setting, available && tray::available());
@@ -1140,6 +1165,7 @@ pub(super) fn exit_from_tray() {
         reg.exiting = true;
         (reg.targets(), reg.main_count() == 0)
     };
+    explorer::cancel_pending();
     for target in targets {
         post_close(HWND(target.hwnd as *mut _));
     }
@@ -1218,6 +1244,7 @@ pub(crate) fn deliver(no: WindowNo, forward: Forward) -> bool {
     };
     lock(&h.inboxes).entry(no).or_default().push_back(Delivery {
         forward,
+        foreground: None,
         received: Instant::now(),
     });
     // SAFETY: payload-free wake; the owned payload waits in the inbox.
@@ -1347,6 +1374,7 @@ pub fn release() -> io::Result<()> {
     step("watchdog");
     let Some(h) = HUB.get() else { return Ok(()) };
     lock(&h.reg).exiting = true;
+    explorer::cancel_pending();
     lock(&h.probe).take();
     let hwnd = h.hwnd.load(Ordering::Acquire);
     if hwnd > 0 {

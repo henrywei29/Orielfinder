@@ -1342,7 +1342,7 @@ impl Pane<'_> {
     /// With `--scroll-bench` the first step is due at warmup, then the same
     /// 1.5 s cadence applies while the benchmark runs.
     /// `pdf:<step>`, `pdfhost:<step>`, `office:<step>`, `officehost:<step>`,
-    /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under a test root — anything
+    /// `cancel` (the open dialog), `pauseall` / `cancelall` (every running job), `select:NAME,NAME`, `cmd:<delete|delete!|newfolder|duplicate|selectnone|invert|copy|cut|paste|escape>`. Every path must lie under oriel-tests — anything
     /// else is ignored, so a typo can never touch user data.
     pub(crate) fn test_ops_tick(&mut self, ctx: &mut PaneContext<'_>) {
         let step = self.take_test_op();

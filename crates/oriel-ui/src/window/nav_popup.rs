@@ -419,6 +419,9 @@ impl App {
         };
         let n = &state.navigation;
         let indices: Vec<_> = match kind {
+            Kind::HistoryBack if state.location == crate::pane::special::Location::Home => {
+                (0..=n.index()).rev().take(15).collect()
+            }
             Kind::HistoryBack => (0..n.index()).rev().take(15).collect(),
             Kind::HistoryForward => (n.index() + 1..n.entries().len()).take(15).collect(),
             _ => return,

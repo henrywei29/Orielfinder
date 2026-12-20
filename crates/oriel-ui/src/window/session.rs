@@ -101,6 +101,10 @@ fn save_skip(owner: bool, placement: bool) -> &'static [&'static str] {
 }
 
 impl App {
+    pub(super) fn keep_tabs_on_close(&self) -> bool {
+        self.store.snapshot().number_value("Tab1StartupBehavior") == Some(1.0)
+    }
+
     pub(super) fn session_snapshot(&self) -> Session {
         let mut tabs = Vec::with_capacity(self.win.panes.tabs.len());
         let mut active = 0;
@@ -147,7 +151,17 @@ impl App {
         let session = owner.then(|| {
             let started = Instant::now();
             self.capture_shelf();
-            let session = self.session_snapshot();
+            let mut session = if self.keep_tabs_on_close() {
+                self.session_snapshot()
+            } else {
+                self.settings.remove("lastFolder");
+                self.settings.remove("RightPanePath");
+                Session {
+                    tabs: Vec::new(),
+                    active: 0,
+                }
+            };
+            session.open_home();
             session.write(&mut self.settings);
             (
                 session.tabs.len(),

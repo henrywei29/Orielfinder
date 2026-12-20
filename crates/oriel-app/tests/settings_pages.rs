@@ -316,6 +316,45 @@ fn control(state: &Value, id: &str) -> Vec<String> {
 }
 
 #[test]
+fn general_main_window_choice_saves_home_with_optional_folder() {
+    for keep in [true, false] {
+        let mut r = Run::start("settings:open:general");
+        r.ready("general", 1);
+        r.set("general.tab1Behavior", 1.into(), "Tab1StartupBehavior");
+        if !keep {
+            r.set("general.tab1Behavior", 0.into(), "Tab1StartupBehavior");
+        }
+        r.close();
+        let saved = r.saved();
+        let tabs = saved["TabsJson"].as_array().unwrap();
+        assert_eq!(tabs.len(), if keep { 2 } else { 1 });
+        assert_eq!(tabs[0]["kind"], "home");
+        assert_eq!(saved["ActiveTabIndex"], 0);
+        if keep {
+            assert_eq!(tabs[1]["kind"], "folder");
+        }
+    }
+}
+
+#[test]
+fn new_window_starts_on_home_and_leaves_the_source_folder_open() {
+    let mut r = Run::start("settings:open:general");
+    r.ready("general", 1);
+    r.hook("1", "key:Ctrl+N");
+    let events = r.wait(|e| count(e, "window_created") == 2 && count(e, "first_frame") == 2);
+    let new_window = events
+        .iter()
+        .find(|e| e["event"] == "window_created" && window(e) != "1")
+        .expect("secondary main window");
+    assert_eq!(
+        r.event(window(new_window), "tab:state", "tab_state")["headers"],
+        "Home"
+    );
+    assert_eq!(r.event("1", "tab:state", "tab_state")["headers"], "folder");
+    r.close();
+}
+
+#[test]
 fn general_layout_is_live_in_two_main_windows() {
     let mut r = Run::start("tab:window+settings:open:general");
     r.ready("general", 2);

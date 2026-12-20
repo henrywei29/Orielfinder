@@ -172,3 +172,18 @@ fn scale_clears_persisted_sidebar_width_and_broadcasts_removal() {
     store.close().unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn s2_pack_semantics() {
+    assert_eq!(IconPackId::Remix.glyph("ri-table-fill"), 0xF1DD);
+    assert_eq!(IconPackId::Remix.structural().cd_rom, 0xEC35);
+    let phosphor = IconPackId::Phosphor.structural();
+    assert_eq!(phosphor.split_view, 0xE462);
+    assert_eq!(phosphor.cloud, 0xE1AA);
+    assert_eq!(phosphor.cd_rom, IconPackId::Phosphor.glyph("disc"));
+    assert_eq!(phosphor.recycle_bin_full, 0xE4A6);
+    let tabler = IconPackId::Tabler.structural();
+    assert_eq!(tabler.split_view, 0xEAD4);
+    assert_eq!(tabler.chevron_right, 0xEA61);
+    assert_eq!(IconPackId::Tabler.glyph("hash"), 0xEABC);
+}

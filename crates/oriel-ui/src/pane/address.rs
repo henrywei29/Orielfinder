@@ -35,7 +35,7 @@ struct Piece {
 pub struct AddressBar {
     search_title: Option<(String, TextLayout)>,
     location: Location,
-    special_icon: Option<TextLayout>,
+    segment_icons: Vec<Option<TextLayout>>,
     path: Option<PathBuf>,
     dpi: u32,
     rect: [f32; 4],
@@ -211,13 +211,7 @@ impl AddressBar {
                 Some(crate::window::appearance_assets::metrics().address_font()),
             )
         };
-        let icon_extra =
-            if location != Location::Folder || crate::window::appearance_assets::has_icon_pack() {
-                crate::window::appearance_assets::metrics().address_icon_font()
-                    + theme::metrics::ICON_GAP
-            } else {
-                0.
-            };
+        let packed = crate::window::appearance_assets::has_icon_pack();
         if path_changed {
             self.segments = if let Some(mode) = location.mode() {
                 vec![Segment {
@@ -227,43 +221,45 @@ impl AddressBar {
             } else {
                 breadcrumb::segments(path)
             };
-            self.special_icon = if location != Location::Folder {
-                Some(engine.layout_sized(
-                    &[if location == Location::Home {
-                        0xe80f
-                    } else {
-                        0xe74d
-                    }],
-                    28.,
-                    28.,
-                    TextStyle::Icon,
-                    false,
-                    Some(crate::window::appearance_assets::metrics().address_icon_font()),
-                )?)
-            } else {
-                None
-            };
-            self.widths = self
-                .segments
-                .iter()
-                .map(|s| {
-                    layout(&s.label, 1_000_000.0, 28.0)
-                        .map(|l| l.width() + 2. * breadcrumb::PADDING + icon_extra)
-                })
-                .collect::<Result<_, _>>()?;
-            self.compact_names = self
-                .segments
-                .iter()
-                .map(|s| breadcrumb::compact_label(&s.label))
-                .collect();
-            self.compact_widths = self
-                .compact_names
-                .iter()
-                .map(|label| {
-                    layout(label, 1_000_000., 28.)
-                        .map(|l| l.width() + 2. * breadcrumb::PADDING + icon_extra)
-                })
-                .collect::<Result<_, _>>()?;
+            self.segment_icons.clear();
+            self.widths.clear();
+            self.compact_names.clear();
+            self.compact_widths.clear();
+            for segment in &self.segments {
+                let glyph = match location {
+                    Location::Home => Some(0xe80f),
+                    Location::RecycleBin => Some(0xe74d),
+                    Location::Folder if crate::window::cloud::is_root(&segment.path) => {
+                        Some(0xe753)
+                    }
+                    Location::Folder => None,
+                };
+                let icon = if let Some(glyph) = glyph {
+                    let icon = engine.layout_sized(
+                        &[glyph],
+                        28.,
+                        28.,
+                        TextStyle::Icon,
+                        false,
+                        Some(crate::window::appearance_assets::metrics().address_icon_font()),
+                    )?;
+                    icon.center()?;
+                    Some(icon)
+                } else {
+                    None
+                };
+                let width = |label: &str| -> windows::core::Result<f32> {
+                    if icon.is_some() || packed {
+                        return Ok(28.);
+                    }
+                    Ok(layout(label, 1_000_000., 28.)?.width() + 2. * breadcrumb::PADDING)
+                };
+                let compact = breadcrumb::compact_label(&segment.label);
+                self.widths.push(width(&segment.label)?);
+                self.compact_widths.push(width(&compact)?);
+                self.compact_names.push(compact);
+                self.segment_icons.push(icon);
+            }
         }
         if path_changed || self.rect != r {
             self.pieces.clear();
@@ -294,13 +290,21 @@ impl AddressBar {
                 });
                 let tooltip = if let Some(index) = p.index {
                     let segment = &self.segments[index];
-                    (p.ellipsized || label != segment.label).then(|| {
-                        format!(
-                            "{}\n{}",
-                            segment.label,
-                            super::navigation::display(&segment.path)
-                        )
-                    })
+                    if location != Location::Folder {
+                        Some(segment.label.clone())
+                    } else {
+                        (packed
+                            || self.segment_icons[index].is_some()
+                            || p.ellipsized
+                            || label != segment.label)
+                            .then(|| {
+                                format!(
+                                    "{}\n{}",
+                                    segment.label,
+                                    super::navigation::display(&segment.path)
+                                )
+                            })
+                    }
                 } else {
                     Some(
                         self.segments
@@ -318,10 +322,7 @@ impl AddressBar {
                     rect: [x, r[1], x + p.width, r[3]],
                     text: layout(
                         label,
-                        (p.width
-                            - 2. * breadcrumb::PADDING
-                            - if p.index.is_some() { icon_extra } else { 0. })
-                        .max(1.0),
+                        (p.width - 2. * breadcrumb::PADDING).max(1.0),
                         (r[3] - r[1]).max(1.0),
                     )?,
                     tooltip,
@@ -600,15 +601,11 @@ impl AddressBar {
                     },
                 );
             }
-            if let Some(icon) = &self.special_icon {
-                frame.text_layout(
-                    icon,
-                    [p.rect[0] + 4., p.rect[1], p.rect[0] + 32., p.rect[3]],
-                    theme::palette().accent.rgb,
-                    1.,
-                );
+            let icon = p.segment.and_then(|i| self.segment_icons[i].as_ref());
+            if let Some(icon) = icon {
+                frame.text_layout(icon, p.rect, theme::palette().accent.rgb, 1.);
             }
-            let packed_icon = self.location == Location::Folder
+            let packed_icon = icon.is_none()
                 && p.segment.is_some()
                 && crate::window::appearance_assets::structural_icon(
                     frame,
@@ -630,24 +627,19 @@ impl AddressBar {
                     theme::palette().text_secondary.rgb,
                     1.,
                 );
-            frame.text_layout(
-                &p.text,
-                [
-                    p.rect[0]
-                        + breadcrumb::PADDING
-                        + if self.special_icon.is_some() || packed_icon {
-                            crate::window::appearance_assets::metrics().address_icon_font()
-                                + theme::metrics::ICON_GAP
-                        } else {
-                            0.
-                        },
-                    p.rect[1],
-                    p.rect[2],
-                    p.rect[3],
-                ],
-                theme::palette().text_primary.rgb,
-                1.0,
-            );
+            if icon.is_none() && !packed_icon {
+                frame.text_layout(
+                    &p.text,
+                    [
+                        p.rect[0] + breadcrumb::PADDING,
+                        p.rect[1],
+                        p.rect[2],
+                        p.rect[3],
+                    ],
+                    theme::palette().text_primary.rgb,
+                    1.0,
+                );
+            }
             if i + 1 < self.pieces.len() || self.location != Location::Folder {
                 if let Some(separator) = &self.separator {
                     frame.text_layout(
@@ -844,14 +836,19 @@ mod tests {
                 bar.segments[0].label,
                 EN.view_name(location.mode().unwrap())
             );
-            assert!(bar.special_icon.is_some());
+            assert!(bar.segment_icons[0].is_some());
             let r = bar.pieces[0].rect;
+            assert_eq!(r[2] - r[0], 28.);
+            assert_eq!(
+                bar.pieces[0].tooltip.as_deref(),
+                Some(bar.segments[0].label.as_str())
+            );
             assert_eq!(bar.hit(r[0] + 1., r[1] + 1.), Hit::Inert);
             assert_eq!(bar.target(0), None);
         }
         bar.prepare(&engine, path, &ui, true, &EN).unwrap();
         assert_eq!(bar.segments.len(), 3);
-        assert!(bar.special_icon.is_none());
+        assert!(bar.segment_icons.iter().all(Option::is_none));
         assert_eq!(bar.target(0), Some("C:\\".into()));
     }
 }

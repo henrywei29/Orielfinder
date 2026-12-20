@@ -28,7 +28,7 @@ pub(crate) enum TabRequest {
         path: PathBuf,
         view: Option<ViewMode>,
     },
-    /// Ctrl+N (M5.3): a new window from the active tab.
+    /// Ctrl+N: a new window at Home.
     NewWindow,
     /// "Move to new window" (M5.4): the tab (whole workspace) moves to a new window.
     MoveToNewWindow(usize),
@@ -64,6 +64,7 @@ pub(super) struct Controller {
     pub delivering: bool,
     pub focus_after_sync: bool,
     pub paint_events: Vec<(&'static str, Instant)>,
+    pub(super) takeover: Option<super::explorer::Pending>,
     pub text: Vec<super::tab_strip::TabText>,
     pub glyphs: Option<super::tab_strip::Glyphs>,
     pub tooltip: Option<oriel_render::TextLayout>,
@@ -236,6 +237,7 @@ impl App {
         }
     }
     pub(super) fn deactivate_tabs(&mut self) {
+        self.tabs.takeover = None;
         self.divider_end(None);
         for id in self.win.panes.visible() {
             self.on_pane(id, |p, ctx| p.deactivate_tab(ctx));
@@ -717,15 +719,37 @@ impl App {
         }
         self.tabs.paint_events.push(("tab_close", start));
     }
-    pub(super) fn replace_last_tab_with_home(&mut self) -> bool {
-        if self.win.panes.tabs.len() != 1 {
-            return true;
+    pub(super) fn prepare_tray_home(&mut self, keep: bool) -> bool {
+        if keep {
+            let home = self
+                .win
+                .panes
+                .tabs
+                .iter()
+                .position(|tab| match &tab.workspace {
+                    Workspace::Single(id) => self
+                        .win
+                        .panes
+                        .get(*id)
+                        .is_some_and(|p| p.location == Location::Home),
+                    Workspace::Pending(record) => record.kind == TabKind::Home,
+                    _ => false,
+                });
+            if let Some(index) = home {
+                self.switch_tab(index, false);
+                return self.win.panes.active_tab == index;
+            }
         }
-        self.new_tab(Location::Home, None, None, 1);
-        if self.win.panes.tabs.len() != 2 {
+        let count = self.win.panes.tabs.len();
+        self.new_tab(Location::Home, None, None, 0);
+        if self.win.panes.tabs.len() != count + 1 {
             return false;
         }
-        self.close_tab(0);
+        if !keep {
+            for index in (1..=count).rev() {
+                self.close_tab(index);
+            }
+        }
         true
     }
 

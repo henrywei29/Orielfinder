@@ -88,8 +88,23 @@ impl Strings {
     pub(crate) fn fmt(&self, key: Key, values: &[&dyn std::fmt::Display]) -> String {
         catalogue::format_pattern(self.t(key), values)
     }
-    fn count(&self, one: Key, other: Key, singular: bool, value: &dyn std::fmt::Display) -> String {
-        self.fmt(if singular { one } else { other }, &[value])
+    fn count(
+        &self,
+        one: Key,
+        few: Key,
+        other: Key,
+        n: u64,
+        value: &dyn std::fmt::Display,
+    ) -> String {
+        // CLDR integer cardinals. Polish "many" uses the existing plural pattern.
+        let key = if n == 1 {
+            one
+        } else if self.lang == Lang::Pl && matches!(n % 10, 2..=4) && !matches!(n % 100, 12..=14) {
+            few
+        } else {
+            other
+        };
+        self.fmt(key, &[value])
     }
 }
 pub const EN: Strings = Strings::new(Lang::En);
@@ -419,7 +434,13 @@ impl Strings {
     }
     /// `count` is already grouped with the locale separator.
     pub fn items(&self, count: u64, grouped: &str) -> String {
-        self.count(Key::Text_Item, Key::FolderItemCount, count == 1, &grouped)
+        self.count(
+            Key::Text_Item,
+            Key::FolderItemCount_Few,
+            Key::FolderItemCount,
+            count,
+            &grouped,
+        )
     }
     pub fn selected(&self, grouped: &str, size: Option<&str>) -> String {
         let head = self.fmt(Key::Ui_strings_selected_1, &[&(grouped)]);
@@ -593,10 +614,16 @@ impl Strings {
         }
     }
     /// Status count segment; `visible` / `total` grouped, `size` = visible items' size.
-    pub fn bin_items(&self, visible: &str, total: Option<&str>, size: Option<&str>) -> String {
+    pub fn bin_items(
+        &self,
+        count: u64,
+        visible: &str,
+        total: Option<&str>,
+        size: Option<&str>,
+    ) -> String {
         let head = match total {
             Some(total) => self.fmt(Key::Ui_strings_bin_items_1, &[&(visible), &(total)]),
-            None => self.fmt(Key::FolderItemCount, &[&(visible)]),
+            None => self.items(count, visible),
         };
         // Same "(size)" style as the selection segment.
         match size {
@@ -616,8 +643,9 @@ impl Strings {
     pub fn bin_restored(&self, ok: usize, failed: &[String]) -> String {
         let mut text = self.count(
             Key::Text_ItemRestored,
+            Key::Text_ItemsRestored_Few,
             Key::Text_ItemsRestored,
-            ok == 1,
+            ok as u64,
             &ok,
         );
         if !failed.is_empty() {
@@ -632,8 +660,9 @@ impl Strings {
     pub fn bin_deleted(&self, ok: usize, failed: &[String]) -> String {
         let mut text = self.count(
             Key::Text_ItemPermanentlyDeleted,
+            Key::Text_ItemsPermanentlyDeleted_Few,
             Key::Text_ItemsPermanentlyDeleted,
-            ok == 1,
+            ok as u64,
             &ok,
         );
         if !failed.is_empty() {
@@ -696,4 +725,25 @@ impl Strings {
             ]
         }
     }
+}
+
+#[test]
+fn s2_polish_count_forms() {
+    let pl = Strings::new(Lang::Pl);
+    for n in [
+        0, 1, 2, 3, 4, 5, 11, 12, 13, 14, 21, 22, 24, 25, 102, 112, 114,
+    ] {
+        let word = match n {
+            1 => "element",
+            2..=4 | 22 | 24 | 102 => "elementy",
+            _ => "elementów",
+        };
+        assert_eq!(pl.items(n, &n.to_string()), format!("{n} {word}"));
+        assert!(pl.bin_restored(n as usize, &[]).ends_with(word));
+        assert!(pl.bin_deleted(n as usize, &[]).ends_with(word));
+    }
+    assert_eq!(pl.workspace_tab_count(3), "3 karty");
+    assert_eq!(pl.workspace_tab_count(13), "13 kart");
+    assert_eq!(pl.items(1002, "1 002"), "1 002 elementy");
+    assert_eq!(EN.items(2, "2"), "2 items");
 }

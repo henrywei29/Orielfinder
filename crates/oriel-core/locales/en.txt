@@ -50,6 +50,7 @@ FileType_Folder	Folder
 FilterAll	All
 FilterError	Errors
 FolderItemCount	{0} items
+FolderItemCount_Few	{0} items
 GitStatus_Untracked	untracked
 Git_Deleted	deleted
 Git_Modified	modified
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	Rename workspace
 Ui_workspaces_workspace_name_dialog_2	Save tab layout
 Text_EnterAWorkspaceName	Enter a workspace name
 Text_ItemsRestored	{0} items restored
+Text_ItemsRestored_Few	{0} items restored
 Text_LocalDrives	Local drives
 Text_CloudDrives	Cloud drives
 Text_SystemTheme	System theme
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	General settings
 Text_AppearanceSettings	Appearance settings
 Text_ItemsPermanentlyDeleted	{0} items permanently deleted
+Text_ItemsPermanentlyDeleted_Few	{0} items permanently deleted
 Text_BrowsingSettings	Browsing settings
 Text_SidebarSettings	Sidebar settings
 Text_ToolsSettings	Tools settings
@@ -614,6 +617,7 @@ Text_ShortcutSettings	Shortcut settings
 Text_AdvancedSettings	Advanced settings
 Text_Tab	{0} tab
 Text_Tabs	{0} tabs
+Text_Tabs_Few	{0} tabs
 Text_AlwaysAvailableOnThisDevice	Always available on this device
 Text_Location	Location
 Text_Tags	Tags
@@ -841,7 +845,9 @@ Settings_LayoutFloating	Floating
 Settings_LiveAllWindows	Applies immediately to all main windows.
 Settings_Live	Applies immediately.
 Settings_Restart	Applies on the next start.
-Settings_LeftStartup	Split view · left startup
+Settings_LeftStartup	Closing and reopening the main window
+Settings_ClearTabsHome	Clear tabs and open Home
+Settings_KeepTabsHome	Keep tabs and open Home
 Settings_RightStartup	Split view · right startup
 Settings_StartupHome	Home
 Settings_StartupRestore	Restore last session
@@ -1048,6 +1054,8 @@ Settings_OpenLogs	Open logs folder
 Settings_OpenDumps	Open crash dumps folder
 Settings_AdvancedCopyPath	Copy path
 Settings_DefaultFM	Default file manager
+Settings_ExplorerTakeover	Take over new File Explorer windows
+Settings_ExplorerTakeoverNote	Keep selections in new local folders. OrielFolder runs in the system tray until you quit.
 Settings_DefaultFMDevDisabled	Dev cannot change default file associations.
 Settings_DefaultFMChecking	Checking default file manager…
 Settings_DefaultFMOn	OrielFolder is the default file manager.

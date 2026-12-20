@@ -53,6 +53,14 @@ impl Drop for Owner {
     }
 }
 
+pub(crate) fn proxy_name() -> &'static str {
+    if cfg!(target_arch = "x86") {
+        CURRENT.filedlg_proxy32_dll_name
+    } else {
+        CURRENT.filedlg_proxy_dll_name
+    }
+}
+
 fn host() -> Result<PathBuf> {
     let module = HMODULE(MODULE.load(Ordering::Acquire) as *mut c_void);
     if module.is_invalid() {
@@ -162,7 +170,7 @@ pub(crate) fn self_heal_clsid_under(classes_subkey: &str) -> bool {
             && val
                 .file_name()
                 .and_then(|s| s.to_str())
-                .is_some_and(|s| s.eq_ignore_ascii_case(CURRENT.filedlg_proxy_dll_name));
+                .is_some_and(|s| s.eq_ignore_ascii_case(proxy_name()));
         drop(key);
         if !is_ours {
             continue;

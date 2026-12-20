@@ -68,6 +68,27 @@ fn missing(status: WIN32_ERROR) -> bool {
     status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND
 }
 
+#[derive(Clone, Copy)]
+struct View<'a> {
+    root: &'a ClassesRoot,
+    flags: REG_SAM_FLAGS,
+}
+impl View<'_> {
+    fn path(self, relative: &str) -> Result<HSTRING, RegError> {
+        guard(self.root)?;
+        // Private test keys outside Classes are not redirected by WOW64.
+        let branch = if !self.root.is_system_classes() && self.flags == KEY_WOW64_32KEY {
+            r"\x86"
+        } else {
+            ""
+        };
+        Ok(HSTRING::from(format!(
+            r"{}{branch}\{relative}",
+            self.root.subkey()
+        )))
+    }
+}
+
 pub(crate) struct RegKey(HKEY);
 impl Drop for RegKey {
     fn drop(&mut self) {
@@ -76,21 +97,27 @@ impl Drop for RegKey {
     }
 }
 impl RegKey {
-    pub(crate) fn open(root: &ClassesRoot, relative: &str) -> Result<Option<Self>, RegError> {
-        guard(root)?;
-        let path = HSTRING::from(format!(r"{}\{relative}", root.subkey()));
+    fn open(root: View<'_>, relative: &str) -> Result<Option<Self>, RegError> {
+        let path = root.path(relative)?;
         let mut handle = HKEY::default();
         // SAFETY: HKEY_CURRENT_USER is a predefined handle; path and output outlive the call.
-        let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &path, 0, KEY_READ, &mut handle) };
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                &path,
+                0,
+                KEY_READ | root.flags,
+                &mut handle,
+            )
+        };
         if missing(status) {
             return Ok(None);
         }
         win32(status)?;
         Ok(Some(Self(handle)))
     }
-    pub(crate) fn create(root: &ClassesRoot, relative: &str) -> Result<Self, RegError> {
-        guard(root)?;
-        let path = HSTRING::from(format!(r"{}\{relative}", root.subkey()));
+    fn create(root: View<'_>, relative: &str) -> Result<Self, RegError> {
+        let path = root.path(relative)?;
         let mut handle = HKEY::default();
         // SAFETY: writes only under the guarded HKCU subkey; output handle is uniquely owned.
         win32(unsafe {
@@ -100,7 +127,7 @@ impl RegKey {
                 0,
                 PCWSTR::null(),
                 REG_OPTION_NON_VOLATILE,
-                KEY_READ | KEY_WRITE,
+                KEY_READ | KEY_WRITE | root.flags,
                 None,
                 &mut handle,
                 None,
@@ -182,7 +209,7 @@ impl RegKey {
     }
 }
 
-pub(crate) fn delete_leaf(root: &ClassesRoot, relative: &str) -> Result<(), RegError> {
+fn delete_leaf(root: View<'_>, relative: &str) -> Result<(), RegError> {
     let Some(key) = RegKey::open(root, relative)? else {
         return Ok(());
     };
@@ -190,9 +217,9 @@ pub(crate) fn delete_leaf(root: &ClassesRoot, relative: &str) -> Result<(), RegE
         return Err(RegError::Conflict);
     }
     drop(key);
-    let path = HSTRING::from(format!(r"{}\{relative}", root.subkey()));
-    // SAFETY: leaf key verified to have zero subkeys; RegDeleteKeyW never recurses.
-    let status = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &path) };
+    let path = root.path(relative)?;
+    // SAFETY: leaf key verified to have zero subkeys; RegDeleteKeyExW never recurses.
+    let status = unsafe { RegDeleteKeyExW(HKEY_CURRENT_USER, &path, root.flags.0, 0) };
     if missing(status) {
         Ok(())
     } else {
@@ -200,14 +227,14 @@ pub(crate) fn delete_leaf(root: &ClassesRoot, relative: &str) -> Result<(), RegE
     }
 }
 
-fn is_empty_key(root: &ClassesRoot, relative: &str) -> Result<bool, RegError> {
+fn is_empty_key(root: View<'_>, relative: &str) -> Result<bool, RegError> {
     Ok(match RegKey::open(root, relative)? {
         Some(k) => k.counts()? == (0, 0),
         None => false,
     })
 }
 
-fn owned(id: &Identity, path: &Path) -> bool {
+fn owned(name: &str, path: &Path) -> bool {
     path.is_absolute()
         && path
             .to_str()
@@ -215,7 +242,7 @@ fn owned(id: &Identity, path: &Path) -> bool {
         && path
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case(id.filedlg_proxy_dll_name))
+            .is_some_and(|s| s.eq_ignore_ascii_case(name))
 }
 
 pub fn expected_proxy_dll(exe_path: &Path, identity: &Identity) -> Option<PathBuf> {
@@ -224,32 +251,63 @@ pub fn expected_proxy_dll(exe_path: &Path, identity: &Identity) -> Option<PathBu
         .map(|d| d.join(identity.filedlg_proxy_dll_name))
 }
 
+fn proxy_views(id: &Identity, dll: &Path) -> Vec<(REG_SAM_FLAGS, PathBuf)> {
+    vec![
+        (KEY_WOW64_64KEY, dll.to_owned()),
+        (
+            KEY_WOW64_32KEY,
+            dll.with_file_name(id.filedlg_proxy32_dll_name),
+        ),
+    ]
+}
+
+fn proxy_name(id: &Identity, flags: REG_SAM_FLAGS) -> &'static str {
+    if flags == KEY_WOW64_32KEY {
+        id.filedlg_proxy32_dll_name
+    } else {
+        id.filedlg_proxy_dll_name
+    }
+}
+
+// A Dev install built without the optional x86 target must retain its native toggle.
+// Disable and host cleanup always inspect both views, including a stale x86 slot.
+fn installed_views(root: &ClassesRoot, id: &Identity, dll: &Path) -> Vec<(REG_SAM_FLAGS, PathBuf)> {
+    let mut views = proxy_views(id, dll);
+    if root.is_system_classes() {
+        views.retain(|(flags, path)| *flags == KEY_WOW64_64KEY || path.is_file());
+    }
+    views
+}
+
 pub fn query_at(
     root: &ClassesRoot,
     identity: &Identity,
     expected_dll: &Path,
 ) -> Result<RegState, RegError> {
     guard(root)?;
-    if !owned(identity, expected_dll) {
+    if !owned(identity.filedlg_proxy_dll_name, expected_dll) {
         return Err(RegError::InvalidDll);
     }
     let mut state = RegState {
         is_enabled: true,
         has_foreign_conflict: false,
     };
-    for slot in SLOTS {
-        let Some(key) = RegKey::open(root, slot)? else {
-            state.is_enabled = false;
-            continue;
-        };
-        let path = key.string("")?.map(PathBuf::from).unwrap_or_default();
-        let ours = owned(identity, &path);
-        state.has_foreign_conflict |= !ours;
-        state.is_enabled &= ours
-            && path
-                .as_os_str()
-                .eq_ignore_ascii_case(expected_dll.as_os_str())
-            && key.string("ThreadingModel")?.as_deref() == Some("Apartment");
+    for (flags, expected_dll) in installed_views(root, identity, expected_dll) {
+        let root = View { root, flags };
+        for slot in SLOTS {
+            let Some(key) = RegKey::open(root, slot)? else {
+                state.is_enabled = false;
+                continue;
+            };
+            let path = key.string("")?.map(PathBuf::from).unwrap_or_default();
+            let ours = owned(proxy_name(identity, flags), &path);
+            state.has_foreign_conflict |= !ours;
+            state.is_enabled &= ours
+                && path
+                    .as_os_str()
+                    .eq_ignore_ascii_case(expected_dll.as_os_str())
+                && key.string("ThreadingModel")?.as_deref() == Some("Apartment");
+        }
     }
     Ok(state)
 }
@@ -273,47 +331,74 @@ fn enable_with(
     if query_at(root, id, dll)?.has_foreign_conflict {
         return Err(RegError::Conflict);
     }
-    let path = dll.to_str().ok_or(RegError::InvalidDll)?;
+    let views = installed_views(root, id, dll);
     let mut created = Vec::new();
-    for slot in SLOTS {
-        let mut write = || {
-            if let Some(key) = RegKey::open(root, slot)? {
-                if key
-                    .string("")?
-                    .as_ref()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(path))
-                    && key.string("ThreadingModel")?.as_deref() == Some("Apartment")
-                {
-                    return Ok(());
-                }
-                if !key.string("")?.is_some_and(|p| owned(id, Path::new(&p))) {
+    for (flags, dll) in &views {
+        let root = View {
+            root,
+            flags: *flags,
+        };
+        let path = dll.to_str().ok_or(RegError::InvalidDll)?;
+        for slot in SLOTS {
+            let mut write = || {
+                let previous = if let Some(key) = RegKey::open(root, slot)? {
+                    if key
+                        .string("")?
+                        .as_ref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(path))
+                        && key.string("ThreadingModel")?.as_deref() == Some("Apartment")
+                    {
+                        return Ok(());
+                    }
+                    let old = key.string("")?.ok_or(RegError::Conflict)?;
+                    if !owned(proxy_name(id, *flags), Path::new(&old)) {
+                        return Err(RegError::Conflict);
+                    }
+                    Some((old, key.string("ThreadingModel")?))
+                } else {
+                    None
+                };
+                let key = RegKey::create(root, slot)?;
+                if key.counts()?.0 != 0 {
                     return Err(RegError::Conflict);
                 }
-            }
-            let key = RegKey::create(root, slot)?;
-            if key.counts()?.0 != 0 {
-                return Err(RegError::Conflict);
-            }
-            created.push(slot);
-            key.set("", path)?;
-            finish(slot, &key)
-        };
-        if let Err(error) = write() {
-            for slot in created.into_iter().rev() {
-                if is_empty_key(root, slot)?
-                    || RegKey::open(root, slot)?
-                        .is_some_and(|k| k.string("").ok().flatten().as_deref() == Some(path))
-                {
-                    remove(root, slot)?;
+                created.push((root, slot, path, previous));
+                key.set("", path)?;
+                finish(slot, &key)
+            };
+            if let Err(error) = write() {
+                for (root, slot, path, previous) in created.into_iter().rev() {
+                    if is_empty_key(root, slot)?
+                        || RegKey::open(root, slot)?
+                            .is_some_and(|k| k.string("").ok().flatten().as_deref() == Some(path))
+                    {
+                        if let Some((old, threading)) = previous {
+                            let key = RegKey::create(root, slot)?;
+                            key.set("", &old)?;
+                            if let Some(value) = threading {
+                                key.set("ThreadingModel", &value)?;
+                            } else {
+                                // SAFETY: undo only the value written by this attempt in the owned view.
+                                let status = unsafe {
+                                    RegDeleteValueW(key.0, windows::core::w!("ThreadingModel"))
+                                };
+                                if !missing(status) {
+                                    win32(status)?;
+                                }
+                            }
+                        } else {
+                            remove(root, slot)?;
+                        }
+                    }
                 }
+                return Err(error);
             }
-            return Err(error);
         }
     }
     Ok(())
 }
 
-fn remove(root: &ClassesRoot, slot: &str) -> Result<(), RegError> {
+fn remove(root: View<'_>, slot: &str) -> Result<(), RegError> {
     delete_leaf(root, slot)?;
     // `slot` is `CLSID\{GUID}\InProcServer32`; clean up only empty `CLSID\{GUID}`, never `CLSID`.
     if let Some((clsid_key, _)) = slot.rsplit_once('\\') {
@@ -327,16 +412,19 @@ fn remove(root: &ClassesRoot, slot: &str) -> Result<(), RegError> {
 pub fn disable_at(root: &ClassesRoot, identity: &Identity) -> Result<bool, RegError> {
     guard(root)?;
     let mut changed = false;
-    for slot in SLOTS {
-        if let Some(key) = RegKey::open(root, slot)? {
-            if key
-                .string("")?
-                .is_some_and(|p| owned(identity, Path::new(&p)))
-                && key.counts()?.0 == 0
-            {
-                drop(key);
-                remove(root, slot)?;
-                changed = true;
+    for (flags, _) in proxy_views(identity, Path::new(identity.filedlg_proxy_dll_name)) {
+        let root = View { root, flags };
+        for slot in SLOTS {
+            if let Some(key) = RegKey::open(root, slot)? {
+                if key
+                    .string("")?
+                    .is_some_and(|p| owned(proxy_name(identity, flags), Path::new(&p)))
+                    && key.counts()?.0 == 0
+                {
+                    drop(key);
+                    remove(root, slot)?;
+                    changed = true;
+                }
             }
         }
     }

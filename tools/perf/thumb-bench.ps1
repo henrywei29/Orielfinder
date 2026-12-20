@@ -10,7 +10,7 @@
 # another copy of the workspace (e.g. build\m33b-app, a clean mirror); results stay here.
 #
 # Default folder: <worktree>\build\thumb-bench\photos-1080p (synthetic 1920x1080 photos made with
-# D:\codex\fastlist-bench\make-photos.ps1). Pass -Folder for real camera photos. Results (JSON
+# oriel-tests\tools\photos\make-photos.ps1). Pass -Folder for real camera photos. Results (JSON
 # lines) go to <worktree>\build\thumb-bench\results\. Per-run disk caches live in a temp folder
 # under build\ and are deleted; the real ThumbCacheV2 and the legacy ThumbCache are never used.
 param(
@@ -42,7 +42,7 @@ try {
     $exe = Join-Path $targetDir 'release\examples\thumb-bench.exe'
     if (-not $Folder) { $Folder = Join-Path $root 'build\thumb-bench\photos-1080p' }
     if (-not (Test-Path -LiteralPath $Folder -PathType Container)) {
-        throw "Folder not found: $Folder (generate it with D:\codex\fastlist-bench\make-photos.ps1)"
+        throw "Folder not found: $Folder (generate it with oriel-tests\tools\photos\make-photos.ps1)"
     }
     $results = Join-Path $root 'build\thumb-bench\results'
     New-Item -ItemType Directory -Force $results | Out-Null

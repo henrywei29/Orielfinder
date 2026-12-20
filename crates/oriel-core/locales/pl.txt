@@ -50,6 +50,7 @@ FileType_Folder	Folder
 FilterAll	Wszystkie
 FilterError	Błędy
 FolderItemCount	{0} elementów
+FolderItemCount_Few	{0} elementy
 GitStatus_Untracked	nieśledzone
 Git_Deleted	usunięto
 Git_Modified	zmodyfikowano
@@ -134,7 +135,7 @@ Paste	Wklej
 Port	Port
 Preview_Album	Album
 Preview_ArchiveError	Nie można odczytać archiwum
-Preview_ArchiveFiles	{0} plików, {1} folderów
+Preview_ArchiveFiles	Pliki: {0}, foldery: {1}
 Preview_Artist	Wykonawca
 Preview_BytesShowing	Wyświetlanie pierwszych {0} z {1} bajtów
 Preview_CannotReadArchive	Nie można odczytać archiwum
@@ -326,7 +327,7 @@ Ui_menu_sub_1	Sortuj według
 Ui_menu_sub_2	Etykiety kolorów
 Ui_menu_terminal_failed_1	Nie można otworzyć terminalu ({0})
 Ui_mod_flyout_1	Repozytorium
-Ui_mod_flyout_2	Jeszcze {0} plików
+Ui_mod_flyout_2	Pozostałe pliki ({0})
 Ui_mod_flyout_4	\n… +{0} więcej
 Ui_mod_text_1	Bez zmian
 Ui_mod_text_2	{0} zmian
@@ -364,15 +365,15 @@ Ui_ops_batch_hints_3	{name} oryginalna nazwa (bez rozszerzenia)  {n} numer  {ext
 Ui_ops_batch_invalid_pattern_1	Wyrażenie regularne jest nieprawidłowe
 Ui_ops_batch_mixed_parents_1	Można jednocześnie zmieniać nazwy elementów tylko jednego folderu
 Ui_ops_batch_nothing_1	Żadna nazwa się nie zmieni
-Ui_ops_batch_ready_1	Nazwy {0} elementów zostaną zmienione
+Ui_ops_batch_ready_1	Liczba elementów do zmiany nazwy: {0}
 Ui_ops_batch_tabs_1	Znajdź i zamień
 Ui_ops_batch_tabs_2	Prefiks i sufiks
 Ui_ops_cancel_all_1	Anuluj wszystko
 Ui_ops_cancelling_1	Anulowanie…
 Ui_ops_clipboard_done_1	Skopiowano: {0}
-Ui_ops_clipboard_done_2	Skopiowano {0} elementów
+Ui_ops_clipboard_done_2	Skopiowano elementy ({0})
 Ui_ops_clipboard_done_3	Wycięto: {0}
-Ui_ops_clipboard_done_4	Wycięto {0} elementów
+Ui_ops_clipboard_done_4	Wycięto elementy ({0})
 Ui_ops_clipboard_failed_1	Operacja schowka nie powiodła się
 Ui_ops_columns_autofit_1	Automatycznie dopasowano szerokość kolumn
 Ui_ops_columns_equalized_1	Wyrównano szerokość kolumn
@@ -392,7 +393,7 @@ Ui_ops_conflict_source_1	Źródło
 Ui_ops_conflict_title_1	Element o tej nazwie już istnieje
 Ui_ops_delete_confirm_1	Tej operacji nie można cofnąć.
 Ui_ops_delete_confirm_2	„{0}”
-Ui_ops_delete_confirm_3	te {0} elementów
+Ui_ops_delete_confirm_3	zaznaczone elementy ({0})
 Ui_ops_delete_confirm_4	Trwale usunąć {0}?
 Ui_ops_delete_confirm_5	Przenieść {0} do Kosza?
 Ui_ops_describe_1	Kompresuj do
@@ -406,7 +407,7 @@ Ui_ops_op_description_1	Duplikuj
 Ui_ops_op_description_2	Utwórz skrót
 Ui_ops_op_description_3	Zmień nazwy zbiorczo
 Ui_ops_op_description_4	{0} „{1}”
-Ui_ops_op_description_5	{0} {1} elementów
+Ui_ops_op_description_5	{0} elementy ({1})
 Ui_ops_op_texts_1	Nie ukończono niektórych elementów
 Ui_ops_op_texts_2	Nie można skopiować folderu do niego samego
 Ui_ops_op_texts_3	Element został zmieniony; operacja nie została cofnięta
@@ -452,7 +453,7 @@ Ui_search_search_corpus_cap_1	 · Osiągnięto limit zbioru: 1000000 wpisów
 Ui_search_search_limited_1	Wyszukiwanie zakończone: znaleziono {0} (limit wyświetlania: 10000)
 Ui_search_search_placeholder_1	Wyszukiwanie jest niedostępne na tej stronie
 Ui_search_search_placeholder_2	Szukaj (kind: size: ext: date: content:)
-Ui_search_search_status_1	Wyszukiwanie... Znaleziono {0} ({1} folderów)
+Ui_search_search_status_1	Wyszukiwanie... Znaleziono {0} (foldery: {1})
 Ui_search_search_status_2	Wyszukiwanie zakończone: znaleziono {0}
 Ui_search_search_title_1	Wyniki wyszukiwania
 Ui_search_search_tooltip_1	Wpisz tekst, aby przeszukać ten folder i podfoldery\nEnter / Down: przejdź do wyników · Ctrl+Enter: katalog główny pierwszej kolumny\nEsc / pusty Enter: anuluj i przywróć\nPrzykład: kind:doc size:>1mb ext:pdf date:thisyear content:budget
@@ -477,7 +478,7 @@ Ui_strings_bin_empty_dialog_2	Wszystkie elementy w Koszu zostaną trwale usunię
 Ui_strings_bin_failed_1	Nie można uzyskać dostępu do Kosza
 Ui_strings_bin_headers_2	Lokalizacja oryginalna
 Ui_strings_bin_headers_3	Data usunięcia
-Ui_strings_bin_items_1	{0} z {1} elementów
+Ui_strings_bin_items_1	Elementy: {0} z {1}
 Ui_strings_bin_location_missing_1	Nie znaleziono oryginalnej lokalizacji: {0}
 Ui_strings_bin_menu_1	Usuń trwale
 Ui_strings_bin_menu_2	Otwórz lokalizację oryginalną
@@ -546,7 +547,7 @@ Ui_strings_pdf_unavailable_1	Składnik podglądu PDF jest niedostępny.
 Ui_strings_quick_look_csv_footer_1	… {0}+ wierszy (wyświetlono pierwsze {1})
 Ui_strings_quick_look_csv_footer_2	{0}+ wierszy · {1}
 Ui_strings_quick_look_csv_footer_3	{0} wierszy
-Ui_strings_quick_look_more_items_1	… jeszcze {0} elementów
+Ui_strings_quick_look_more_items_1	… pozostałe elementy ({0})
 Ui_strings_quick_look_title_with_name_1	Szybki podgląd — {0}
 Ui_strings_recent_folders_category_1	Ostatnie foldery
 Ui_strings_rename_error_1	Wprowadź nazwę pliku lub folderu
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	Zmień nazwę obszaru roboczego
 Ui_workspaces_workspace_name_dialog_2	Zapisz układ kart
 Text_EnterAWorkspaceName	Wprowadź nazwę obszaru roboczego
 Text_ItemsRestored	Przywrócono {0} elementów
+Text_ItemsRestored_Few	Przywrócono {0} elementy
 Text_LocalDrives	Dyski lokalne
 Text_CloudDrives	Dyski w chmurze
 Text_SystemTheme	Motyw systemowy
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	Ustawienia ogólne
 Text_AppearanceSettings	Ustawienia wyglądu
 Text_ItemsPermanentlyDeleted	Trwale usunięto {0} elementów
+Text_ItemsPermanentlyDeleted_Few	Trwale usunięto {0} elementy
 Text_BrowsingSettings	Ustawienia przeglądania
 Text_SidebarSettings	Ustawienia paska bocznego
 Text_ToolsSettings	Ustawienia narzędzi
@@ -614,6 +617,7 @@ Text_ShortcutSettings	Ustawienia skrótów
 Text_AdvancedSettings	Ustawienia zaawansowane
 Text_Tab	{0} karta
 Text_Tabs	{0} kart
+Text_Tabs_Few	{0} karty
 Text_AlwaysAvailableOnThisDevice	Zawsze dostępne na tym urządzeniu
 Text_Location	Lokalizacja
 Text_Tags	Tagi
@@ -754,6 +758,8 @@ Settings_ThemeLight	Jasny
 Settings_ThemeDark	Ciemny
 Settings_KeysShelf	Półka
 Settings_DefaultFM	Domyślny menedżer plików
+Settings_ExplorerTakeover	Przejmuj nowe okna Eksploratora plików
+Settings_ExplorerTakeoverNote	Zachowaj zaznaczenie w folderach lokalnych. OrielFolder działa w zasobniku do zamknięcia programu.
 Settings_DefaultFMDevDisabled	Wersja Dev nie może zmieniać domyślnych skojarzeń plików.
 Settings_ShortcutsNone	(Nie ustawiono)
 Settings_OnboardingTitle	Wprowadzenie
@@ -958,7 +964,9 @@ Settings_LayoutFloating	Pływający
 Settings_LiveAllWindows	Obowiązuje od razu we wszystkich oknach głównych.
 Settings_Live	Obowiązuje od razu.
 Settings_Restart	Obowiązuje przy następnym uruchomieniu.
-Settings_LeftStartup	Widok podzielony · początek po lewej
+Settings_LeftStartup	Zamykanie i otwieranie głównego okna
+Settings_ClearTabsHome	Zamknij karty i otwórz stronę główną
+Settings_KeepTabsHome	Zachowaj karty i otwórz stronę główną
 Settings_RightStartup	Widok podzielony · początek po prawej
 Settings_StartupPathNote	Tylko dla ścieżek niestandardowych. Gdy folder jest niedostępny, otwierana jest strona główna.
 Settings_PreviewZoom	Modyfikator powiększenia podglądu

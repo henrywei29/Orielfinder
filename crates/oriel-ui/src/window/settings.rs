@@ -66,6 +66,7 @@ impl LiveApply {
             self.register("ZipLegacyCodePage", zip);
             self.register("MultiPaneLayoutMode", layout);
             self.register("MinimizeToTray", tray);
+            self.register("ExplorerTakeover", tray);
             self.register("UndoHistorySize", undo);
             for key in [
                 "millerClickBehavior",
@@ -236,6 +237,9 @@ fn broadcasts() -> &'static Mutex<Broadcasts> {
     STATE.get_or_init(Mutex::default)
 }
 pub(super) fn publish(change: ChangeRecord) {
+    if change.keys.iter().any(|key| key == "ExplorerTakeover") {
+        explorer::cancel_pending();
+    }
     hub::with_settings_targets(|targets| fan_out(change, targets));
     hub::notify_pickers(WM_SETTINGS_CHANGED);
 }

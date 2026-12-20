@@ -262,7 +262,13 @@ impl Strings {
         self.t(Key::Ui_ops_op_description_3)
     }
     pub fn batch_count(&self, count: usize) -> String {
-        self.fmt(Key::FolderItemCount, &[&(count)])
+        self.count(
+            Key::Text_Item,
+            Key::FolderItemCount_Few,
+            Key::FolderItemCount,
+            count as u64,
+            &count,
+        )
     }
     pub fn batch_tabs(&self) -> [&'static str; 3] {
         [

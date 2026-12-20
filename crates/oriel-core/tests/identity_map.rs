@@ -22,6 +22,24 @@ fn build_identity_map_matches_both_identities() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/build-support/identity-map.ps1");
     let script = fs::read_to_string(path).unwrap();
+    let x86 = fields(
+        script
+            .split_once("proxy32 = @{")
+            .unwrap()
+            .1
+            .split_once('}')
+            .unwrap()
+            .0,
+    );
+    assert_eq!(x86["Dev"], DEV.filedlg_proxy32_dll_name);
+    assert_eq!(x86["Release"], RELEASE.filedlg_proxy32_dll_name);
+    assert_eq!(
+        x86["Cargo"],
+        format!(
+            "i686-pc-windows-msvc/release/{}",
+            oriel_core::identity::CARGO_FILEDLG_PROXY_DLL
+        )
+    );
     let bins: Vec<_> = script
         .lines()
         .filter_map(|line| line.trim().strip_prefix("@{")?.strip_suffix('}'))

@@ -50,6 +50,7 @@ FileType_Folder	Carpeta
 FilterAll	Todo
 FilterError	Errores
 FolderItemCount	{0} elementos
+FolderItemCount_Few	{0} elementos
 GitStatus_Untracked	sin seguimiento
 Git_Deleted	eliminado
 Git_Modified	modificado
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	Cambiar nombre del espacio de trabajo
 Ui_workspaces_workspace_name_dialog_2	Guardar disposición de pestañas
 Text_EnterAWorkspaceName	Introduzca un nombre para el espacio de trabajo
 Text_ItemsRestored	{0} elementos restaurados
+Text_ItemsRestored_Few	{0} elementos restaurados
 Text_LocalDrives	Unidades locales
 Text_CloudDrives	Unidades en la nube
 Text_SystemTheme	Tema del sistema
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	Configuración general
 Text_AppearanceSettings	Configuración de apariencia
 Text_ItemsPermanentlyDeleted	{0} elementos eliminados permanentemente
+Text_ItemsPermanentlyDeleted_Few	{0} elementos eliminados permanentemente
 Text_BrowsingSettings	Configuración de navegación
 Text_SidebarSettings	Configuración de la barra lateral
 Text_ToolsSettings	Configuración de herramientas
@@ -614,6 +617,7 @@ Text_ShortcutSettings	Configuración de métodos abreviados
 Text_AdvancedSettings	Configuración avanzada
 Text_Tab	{0} pestaña
 Text_Tabs	{0} pestañas
+Text_Tabs_Few	{0} pestañas
 Text_AlwaysAvailableOnThisDevice	Siempre disponible en este dispositivo
 Text_Location	Ubicación
 Text_Tags	Etiquetas
@@ -754,6 +758,8 @@ Settings_ThemeLight	Claro
 Settings_ThemeDark	Oscuro
 Settings_KeysShelf	Bandeja
 Settings_DefaultFM	Explorador de archivos predeterminado
+Settings_ExplorerTakeover	Gestionar nuevas ventanas del Explorador
+Settings_ExplorerTakeoverNote	Conserva la selección en carpetas locales. OrielFolder sigue en la bandeja del sistema hasta que salgas.
 Settings_DefaultFMDevDisabled	Dev no puede cambiar las asociaciones de archivos predeterminadas.
 Settings_ShortcutsNone	(Sin asignar)
 Settings_OnboardingTitle	Introducción
@@ -965,7 +971,9 @@ Settings_LayoutFloating	Flotante
 Settings_LiveAllWindows	Se aplica inmediatamente a todas las ventanas principales.
 Settings_Live	Se aplica inmediatamente.
 Settings_Restart	Se aplica en el próximo inicio.
-Settings_LeftStartup	Vista dividida · inicio izquierdo
+Settings_LeftStartup	Cerrar y abrir la ventana principal
+Settings_ClearTabsHome	Cerrar pestañas y abrir Inicio
+Settings_KeepTabsHome	Conservar pestañas y abrir Inicio
 Settings_RightStartup	Vista dividida · inicio derecho
 Settings_StartupPathNote	Solo para rutas personalizadas. Si la carpeta no está disponible, se abre Inicio.
 Settings_PreviewZoom	Modificador de zoom de vista previa

@@ -59,6 +59,7 @@ pub fn route_command(location: Location, command: &Command) -> Route {
     match command {
         // The bin's own filter uses the filter bar (04 § 选择、键盘与过滤).
         Command::ToggleFilterBar if location == Location::RecycleBin => Route::Pass,
+        Command::Back if location == Location::Home => Route::Pass,
         Command::Back
         | Command::Forward
         | Command::Up
@@ -151,6 +152,9 @@ pub fn route_key(location: Location, key: KeyChord) -> Route {
             Route::Pass
         };
     }
+    if key.alt && key.vk == 0x25 && location == Location::Home {
+        return Route::Pass;
+    }
     if key.alt && matches!(key.vk, 0x25..=0x27) {
         return Route::Inert;
     }
@@ -231,10 +235,21 @@ mod tests {
     }
     use crate::command::Command;
     #[test]
-    fn navigation_and_folder_operations_are_inert_in_both_locations() {
+    fn home_routes_back_to_the_underlying_location() {
+        assert_eq!(route_command(Location::Home, &Command::Back), Route::Pass);
+        assert_eq!(
+            route_key(Location::Home, chord(false, true, false, 0x25)),
+            Route::Pass
+        );
+        assert_eq!(
+            route_command(Location::RecycleBin, &Command::Back),
+            Route::Inert
+        );
+    }
+    #[test]
+    fn other_navigation_and_folder_operations_are_inert_in_both_locations() {
         for location in [Location::Home, Location::RecycleBin] {
             for command in [
-                Command::Back,
                 Command::Forward,
                 Command::Up,
                 Command::Rename,
@@ -282,16 +297,7 @@ mod tests {
             route_key(Location::Home, key("Ctrl+L")),
             Route::Leave(LeaveTo::FolderView(ViewMode::MillerColumns))
         );
-        for s in [
-            "Alt+D",
-            "F4",
-            "Alt+Left",
-            "Alt+Right",
-            "Alt+Up",
-            "F2",
-            "Ctrl+H",
-            "A",
-        ] {
+        for s in ["Alt+D", "F4", "Alt+Right", "Alt+Up", "F2", "Ctrl+H", "A"] {
             assert_eq!(route_key(Location::Home, key(s)), Route::Inert, "{s}");
         }
         for s in ["Ctrl+L", "Alt+D", "F4"] {

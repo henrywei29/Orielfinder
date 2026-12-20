@@ -673,14 +673,7 @@ impl Picker {
                             .get_name(tag)
                             .unwrap_or_else(|| language::strings().tag_name(tag).into())
                     } else {
-                        oriel_core::catalogue::format_current(
-                            if count == 1 {
-                                Key::Text_Item
-                            } else {
-                                Key::FolderItemCount
-                            },
-                            &[&count],
-                        )
+                        language::strings().preview_item_count(count)
                     };
                     c.text(status, &text, p.text_secondary, Style::Caption);
                 }

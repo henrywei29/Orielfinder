@@ -963,7 +963,7 @@ impl App {
     }
     /// Dev hook `split:<step>`: `toggle`, `pane:left|right` (a press), `f6`,
     /// `ratio:<0..1>`, `drag:<dx px>` (a divider drag through the controller),
-    /// `go:<test path>`, `column:<i>` (Miller), `header:<left|right>:<copy|back|forward|up>`,
+    /// `go:<path under oriel-tests>`, `column:<i>` (Miller), `header:<left|right>:<copy|back|forward|up>`,
     /// `state` (records `split_state`).
     pub(super) fn test_split_step(&mut self, step: &str) {
         let (verb, rest) = step.split_once(':').unwrap_or((step, ""));

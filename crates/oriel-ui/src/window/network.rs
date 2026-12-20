@@ -4,7 +4,7 @@
 use super::dialogs::{self, Action};
 use super::*;
 use crate::pane::{context_menu::Cmd, menus::Origin, toast::ToastKind};
-use oriel_core::catalogue::{current, format_current, Key};
+use oriel_core::catalogue::{current, Key};
 use oriel_core::{connections::ConnectionInfo, location::VirtualLocation};
 use oriel_fs::network::{
     self as fs,
@@ -65,14 +65,45 @@ struct Dialog {
     path: String,
     rows: Vec<Item>,
     selected: Option<usize>,
-    status: String,
+    status: Status,
     busy: bool,
     dirty: bool,
     created: bool,
 }
+enum Status {
+    Message(Key),
+    Count(Key, usize),
+}
+impl Dialog {
+    fn status_text(&self, strings: &crate::strings::Strings) -> String {
+        match self.status {
+            Status::Message(key) => strings.t(key).into(),
+            Status::Count(key, count) => strings.fmt(key, &[&count]),
+        }
+    }
+}
+
+#[test]
+fn s2_network_status_uses_current_dialog_language() {
+    let d = Dialog {
+        request: 0,
+        path: String::new(),
+        rows: vec![],
+        selected: None,
+        status: Status::Count(Key::Text_network_6, 2),
+        busy: false,
+        dirty: false,
+        created: true,
+    };
+    assert_eq!(
+        d.status_text(&crate::strings::ZH),
+        crate::strings::ZH.fmt(Key::Text_network_6, &[&2])
+    );
+}
+
 enum Work {
     Shortcuts(u64, Vec<Shortcut>, bool),
-    Listing(u64, Vec<Item>, String),
+    Listing(u64, Vec<Item>, Status),
     Disconnected(bool),
 }
 #[derive(Default)]
@@ -298,7 +329,7 @@ impl App {
             path: String::new(),
             rows: vec![],
             selected: None,
-            status: current(Key::Text_network_3).into(),
+            status: Status::Message(Key::Text_network_3),
             busy: true,
             dirty: true,
             created: false,
@@ -318,12 +349,11 @@ impl App {
         d.busy = true;
         d.dirty = true;
         d.selected = None;
-        d.status = if server.is_some() {
-            current(Key::Text_network_4)
+        d.status = Status::Message(if server.is_some() {
+            Key::Text_network_4
         } else {
-            current(Key::Text_network_3)
-        }
-        .into();
+            Key::Text_network_3
+        });
         let slot = self.window_slot.clone();
         let _ = std::thread::Builder::new()
             .name("network-dialog".into())
@@ -335,9 +365,9 @@ impl App {
                     match result {
                         Ok(Some(shares)) => {
                             let status = if shares.is_empty() {
-                                current(Key::Text_network_5).into()
+                                Status::Message(Key::Text_network_5)
                             } else {
-                                format_current(Key::Text_network_6, &[&(shares.len())])
+                                Status::Count(Key::Text_network_6, shares.len())
                             };
                             (
                                 shares
@@ -351,14 +381,14 @@ impl App {
                                 status,
                             )
                         }
-                        _ => (vec![], current(Key::Text_network_7).into()),
+                        _ => (vec![], Status::Message(Key::Text_network_7)),
                     }
                 } else {
                     let computers = fs::computers();
                     let status = if computers.is_empty() {
-                        current(Key::Text_network_8).into()
+                        Status::Message(Key::Text_network_8)
                     } else {
-                        format_current(Key::Text_network_9, &[&(computers.len())])
+                        Status::Count(Key::Text_network_9, computers.len())
                     };
                     (
                         computers
@@ -420,7 +450,7 @@ impl App {
                     || path.chars().any(char::is_control)
                 {
                     if let Some(d) = &mut self.network.dialog {
-                        d.status = current(Key::Text_network_10).into();
+                        d.status = Status::Message(Key::Text_network_10);
                         d.dirty = true;
                     }
                     return;
@@ -570,7 +600,7 @@ impl App {
     }
     fn record_network_dialog(&self) {
         use oriel_core::json::json;
-        let state = self.network.dialog.as_ref().map(|d| json!({"path":if fs::unc_server(Path::new(&d.path)).is_some() && !d.path.contains(':') {d.path.as_str()} else {""},"status":d.status,"busy":d.busy,"rows":d.rows.iter().map(|r| json!({"name":r.label,"path":r.path,"server":r.server})).collect::<Vec<_>>() }));
+        let state = self.network.dialog.as_ref().map(|d| json!({"path":if fs::unc_server(Path::new(&d.path)).is_some() && !d.path.contains(':') {d.path.as_str()} else {""},"status":d.status_text(super::platform::strings()),"busy":d.busy,"rows":d.rows.iter().map(|r| json!({"name":r.label,"path":r.path,"server":r.server})).collect::<Vec<_>>() }));
         record(
             &self.diag,
             "network_dialog",
@@ -602,7 +632,7 @@ pub(super) fn sync() {
                 .map(|r| format!("▣  {}", r.label))
                 .collect::<Vec<_>>(),
             d.selected,
-            d.status.clone(),
+            d.status_text(super::platform::strings()),
             d.busy,
         ))
     })

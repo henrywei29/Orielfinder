@@ -1,7 +1,7 @@
 //! Shared special locations. Argument parsing deliberately excludes word aliases.
 
 mod provider;
-pub use oriel_archive::{is_archive_file_name, is_browsable_archive_name};
+pub use oriel_archive::{is_archive_file_name, is_browsable_archive_name, safe_relative_path};
 pub use provider::{try_build_archive, Crumb, LocationKind, VirtualLocation};
 pub fn archive_location(path: &std::path::Path) -> Option<VirtualLocation> {
     VirtualLocation::from_path(path).filter(|l| l.kind() == LocationKind::Archive)

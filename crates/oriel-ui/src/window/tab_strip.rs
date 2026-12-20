@@ -87,10 +87,11 @@ mod alignment_tests {
             )
             .unwrap();
         let bounds = title.bounds();
-        let title_y = 8.0 + (bounds[1] + bounds[3]) * 0.5;
+        let title_y = 4.0 + (bounds[1] + bounds[3]) * 0.5;
         for dpi in [96, 144, 192] {
             let scale = dpi as f32 / 96.0;
             let l = crate::workspace::tabs::StripLayout::compute(8.0, 800.0, 2, 0, 0.0, dpi);
+            assert_eq!(l.tabs[0][1], l.viewport[3] - l.tabs[0][3]);
             for (button, text) in [(l.closes[0], &close), (l.new, &plus)] {
                 let b = text.bounds();
                 let origin = centered_glyph(button, b);
@@ -348,7 +349,7 @@ pub(super) fn draw_tab_strip(
     let ghost = tabs.drag.ghost;
     if let Some(g) = ghost {
         let x = l.viewport[0] - l.scroll + g.index as f32 * l.width;
-        let card = [x + 2.0, 8.0, x + g.width - 2.0, 40.0];
+        let card = [x + 2.0, 4.0, x + g.width - 2.0, 36.0];
         frame.rounded_fill_alpha(card, 8.0, theme::palette().accent, 0.15);
         frame.rounded_outline_alpha(card, 8.0, 1.5, theme::palette().accent, 1.0);
     }
@@ -370,13 +371,10 @@ pub(super) fn draw_tab_strip(
         if active {
             frame.rounded_fill_alpha(card, 8.0, theme::palette().card, alpha);
             frame.rounded_outline_alpha(card, 8.0, 1.0, theme::palette().border_card, alpha);
-            // Square off the active tab at the bottom of the strip.
-            frame.rounded_fill_alpha(
-                [card[0] + 0.5, card[3] - 8.0, card[2] - 0.5, card[3] + 1.0],
-                0.0,
-                theme::palette().card,
-                alpha,
-            );
+        }
+        if hot && !lifted {
+            frame.rounded_fill_alpha(card, 8.0, theme::palette().bg_hover, alpha);
+            frame.rounded_outline_alpha(card, 8.0, 1.0, theme::palette().accent, alpha);
         }
         let kind = tabs
             .text

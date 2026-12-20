@@ -22,7 +22,13 @@ impl Strings {
     }
 
     pub(crate) fn workspace_tab_count(&self, count: usize) -> String {
-        self.count(Key::Text_Tab, Key::Text_Tabs, count == 1, &count)
+        self.count(
+            Key::Text_Tab,
+            Key::Text_Tabs_Few,
+            Key::Text_Tabs,
+            count as u64,
+            &count,
+        )
     }
 
     pub(crate) fn workspace_menu_actions(&self) -> [&'static str; 3] {

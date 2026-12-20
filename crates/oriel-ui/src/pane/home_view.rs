@@ -11,6 +11,7 @@ pub(crate) const WM_HOME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP 
 // Timer 17 was the A11 home hover frame timer; M9.13 moved it onto the window
 // animation clock (timer 52). Id 17 stays reserved.
 pub(crate) struct Home {
+    pub(super) from_bin: bool,
     service: Option<HomeService>,
     poster: Poster,
     navigation: Option<std::sync::mpsc::Receiver<(std::path::PathBuf, bool)>>,
@@ -18,6 +19,7 @@ pub(crate) struct Home {
 impl Home {
     pub(crate) fn new(wake: crate::workspace::Wake) -> Self {
         Self {
+            from_bin: false,
             service: None,
             navigation: None,
             poster: Poster::for_pane(wake, WM_HOME),
@@ -48,6 +50,8 @@ impl Pane<'_> {
         if self.s.location == location {
             return;
         }
+        self.s.home.from_bin =
+            location == Location::Home && self.s.location == Location::RecycleBin;
         self.s.home.navigation = None;
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);

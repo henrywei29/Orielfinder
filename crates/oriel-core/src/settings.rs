@@ -586,6 +586,13 @@ impl SettingsStore {
         }
         Some(count)
     }
+    pub fn explorer_takeover(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .bool_value("ExplorerTakeover")
+            .unwrap_or(false)
+    }
     pub fn minimize_to_tray(&self) -> bool {
         self.inner
             .lock()

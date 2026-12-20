@@ -274,6 +274,13 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         button("advanced.dumps.copy", TextKey::Settings_AdvancedCopyPath),
     ];
     c.append(&mut fm_controls);
+    c.push(Control::toggle(
+        "advanced.explorerTakeover",
+        s.t(TextKey::Settings_ExplorerTakeover),
+        s.t(TextKey::Settings_ExplorerTakeoverNote),
+        "ExplorerTakeover",
+        false,
+    ));
     c.push(control(
         "advanced.data",
         TextKey::Settings_AdvancedData,
@@ -330,6 +337,21 @@ pub(super) fn cards(controls: &[Control]) -> Vec<Card> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bug046_takeover_is_opt_in_and_independent_of_associations() {
+        let model = Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+        let controls = build(&model);
+        let toggle = controls
+            .iter()
+            .find(|c| c.binding == Some("ExplorerTakeover"))
+            .expect("missing background handler for opens that bypass default associations");
+        assert!(toggle.enabled && !toggle.description.is_empty());
+        assert!(matches!(toggle.kind, Kind::Toggle(false)));
+        assert_eq!(
+            oriel_core::settings::Settings::default().get_bool("ExplorerTakeover"),
+            Some(false)
+        );
+    }
     #[test]
     fn git_states_drive_enabled_state_and_localized_text() {
         for (git, enabled) in [

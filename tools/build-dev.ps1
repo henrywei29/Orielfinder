@@ -59,6 +59,18 @@ try {
     $targetDir = ($metadata | ConvertFrom-Json).target_directory
     . (Join-Path $PSScriptRoot 'build-support\identity-map.ps1')
     $bins = $identityMap.bins + @($identityMap.proxy)
+    $target32 = 'i686-pc-windows-msvc'
+    $lib32 = & rustc --print target-libdir --target $target32
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the x86 Rust target.' }
+    # rustc's default target-libdir does not reflect a sysroot supplied to Cargo.
+    $hasSysroot = $env:CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS -match '(?:^|\s)--sysroot(?:=|\s+)\S+'
+    if ($hasSysroot -or (Test-Path -LiteralPath $lib32 -PathType Container)) {
+        & cargo build --release --locked --offline -p oriel-filedlg-proxy --target $target32
+        if ($LASTEXITCODE -ne 0) { throw 'Dev x86 file dialog proxy build failed.' }
+        $bins += $identityMap.proxy32
+    } else {
+        Write-Warning 'Dev x64 only. Missing i686-pc-windows-msvc standard library. The 32-bit file dialog adapter was not built.'
+    }
     $binDir = Join-Path $targetDir 'release'
     $exe = Get-Item -LiteralPath (Join-Path $binDir $bins[0].Dev)
     foreach ($directory in @('fonts', 'iconpacks/remix', 'iconpacks/phosphor', 'iconpacks/tabler', 'product-icons')) {
@@ -77,7 +89,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $otterRoot 'UNRAR-LICENSE.txt') -Destination $licenses.FullName -Force
     foreach ($bin in $bins) {
         if ($bin.Cargo -ne $bin.Dev) {
-            $srcBin = Join-Path $binDir $bin.Cargo
+            # The cross-target mapping already includes its target triple and profile.
+            $srcRoot = if ($bin -eq $identityMap.proxy32) { $targetDir } else { $binDir }
+            $srcBin = Join-Path $srcRoot $bin.Cargo
             $dstBin = Join-Path $binDir $bin.Dev
             Get-Item -Path "$dstBin.old.*" -ErrorAction SilentlyContinue |
                 Remove-Item -Force -ErrorAction SilentlyContinue

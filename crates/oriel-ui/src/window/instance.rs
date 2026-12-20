@@ -229,11 +229,24 @@ pub fn shell_folder(text: &str) -> Option<PathBuf> {
     // SAFETY: the returned buffer is NUL-terminated, copied before it is freed
     // exactly once with the COM allocator that produced it.
     unsafe {
-        let raw = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok()?;
+        let raw = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None).ok()?;
         let path = PathBuf::from(OsString::from_wide(raw.as_wide()));
         CoTaskMemFree(Some(raw.0 as *const _));
-        (!path.as_os_str().is_empty() && path.is_dir()).then_some(path)
+        resolved_folder(path)
     }
+}
+
+fn resolved_folder(path: PathBuf) -> Option<PathBuf> {
+    // Let the loader validate redirected folders without blocking the UI on UNC I/O.
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
+#[test]
+fn s2_redirected_folder_defers_validation_to_loader() {
+    // Missing local fixture stands in for an offline redirected folder without contacting a server.
+    let path = PathBuf::from(r"D:\project\Orielfolder\oriel-tests\s2-absent-redirect");
+    assert_eq!(resolved_folder(path.clone()), Some(path));
+    assert_eq!(resolved_folder(PathBuf::new()), None);
 }
 
 /// Other `::{CLSID}` / unresolvable `shell:` targets go to Explorer; we never

@@ -73,6 +73,7 @@
   #endif
   #define TargetMutex MutexName + ".scope-m10test"
   #define ProxyDll "OrielFolderDev.FileDialogProxy.dll"
+  #define ProxyDll32 "OrielFolderDev.FileDialogProxy32.dll"
   #define TargetHub HubClass + ".scope-m10test"
   #define ProductId "0CB0E605-C65B-4C45-B4CC-30759391575C"
   #define ClassesRoot "Software\OrielFolderDevTest\m10-2\Classes"
@@ -81,6 +82,7 @@
 #elif Identity == "Release"
   #define TargetMutex MutexName
   #define ProxyDll "OrielFolder.FileDialogProxy.dll"
+  #define ProxyDll32 "OrielFolder.FileDialogProxy32.dll"
   #define TargetHub HubClass
   #define ProductId "C0DC1E62-1BE8-43CD-AE5D-4ACAC85F009F"
   #define ClassesRoot "Software\Classes"
@@ -1220,7 +1222,7 @@ begin
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST or SHCNF_FLUSH, 0, 0);
 end;
 
-procedure RestoreFileDialogProxy;
+procedure RestoreDialogView(RootKey: Integer; DllName: String);
 var
   Ids, Children: TArrayOfString;
   Parent, Leaf, Server: String;
@@ -1230,15 +1232,21 @@ begin
   for I := 0 to GetArrayLength(Ids)-1 do begin
     Parent := '{#ClassesRoot}\CLSID\' + Ids[I];
     Leaf := Parent + '\InProcServer32';
-    if RegQueryStringValue(HKCU, Leaf, '', Server) and
-       (CompareText(Server, ExpandConstant('{app}\{#ProxyDll}')) = 0) and
-       RegGetSubkeyNames(HKCU, Leaf, Children) and (GetArrayLength(Children) = 0) then begin
-      RegDeleteValue(HKCU, Leaf, 'ThreadingModel');
-      RegDeleteValue(HKCU, Leaf, '');
-      if RegDeleteKeyIfEmpty(HKCU, Leaf) then
-        RegDeleteKeyIfEmpty(HKCU, Parent);
+    if RegQueryStringValue(RootKey, Leaf, '', Server) and
+       (CompareText(Server, AddBackslash(ExpandConstant('{app}')) + DllName) = 0) and
+       RegGetSubkeyNames(RootKey, Leaf, Children) and (GetArrayLength(Children) = 0) then begin
+      RegDeleteValue(RootKey, Leaf, 'ThreadingModel');
+      RegDeleteValue(RootKey, Leaf, '');
+      if RegDeleteKeyIfEmpty(RootKey, Leaf) then
+        RegDeleteKeyIfEmpty(RootKey, Parent);
     end;
   end;
+end;
+
+procedure RestoreFileDialogProxy;
+begin
+  RestoreDialogView(HKCU64, '{#ProxyDll}');
+  RestoreDialogView(HKCU32, '{#ProxyDll32}');
 end;
 
 procedure RemoveJumpList;

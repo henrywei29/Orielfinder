@@ -70,6 +70,66 @@ fn suggestion(run: &mut Run, text: &str) -> Value {
     state(run)
 }
 #[test]
+fn home_back_returns_to_current_folder_before_older_history() {
+    let f = Fixture::new();
+    let folder = local(&f.folder);
+    let child = folder.join("child");
+    fs::create_dir(&child).unwrap();
+    let mut run = start(&f, &folder);
+    run.hook(&format!("nav:go:{}", child.display()));
+    wait_path(&mut run, &child);
+    run.event("addr:submit:::home::", "special_enter");
+    run.hook("nav:history:back");
+    let s = state(&mut run);
+    assert_eq!(event_path(&s["rows"][2]["path"]), child);
+    assert_eq!(event_path(&s["rows"][3]["path"]), folder);
+    run.hook("nav:popup-close");
+    run.event("key:Alt+Left", "special_leave");
+    let current = run.event("tab:state", "tab_state");
+    assert_eq!(current["headers"], "child");
+    run.hook("key:Alt+Left");
+    wait_path(&mut run, &folder);
+    run.close();
+}
+
+#[test]
+fn main_close_to_tray_reopens_on_home_with_optional_background_tabs() {
+    for keep in [false, true] {
+        let f = Fixture::new();
+        let mut prefs: Value =
+            oriel_core::json::from_slice(&fs::read(f.paths.settings()).unwrap()).unwrap();
+        prefs["MinimizeToTray"] = true.into();
+        prefs["Tab1StartupBehavior"] = i32::from(keep).into();
+        fs::write(f.paths.settings(), prefs.to_string()).unwrap();
+        let mut run = start(&f, &local(&f.folder));
+        run.wait(|e| count(e, "tray_icon") > 0);
+        run.hook("key:Ctrl+T");
+        run.wait(|e| count(e, "tab_new") > 0);
+        run.hook("key:Ctrl+Shift+Tab");
+        run.wait(|e| count(e, "tab_switch") > 0);
+        run.event("tray:close-last", "close_to_tray");
+        run.event("tray:show", "tray_show");
+        let tabs = run.event("tab:state", "tab_state");
+        assert_eq!(tabs["headers"], if keep { "folder|Home" } else { "Home" });
+        assert_eq!(tabs["active"], if keep { "1" } else { "0" });
+        run.close();
+        let saved: Value =
+            oriel_core::json::from_slice(&fs::read(f.paths.settings()).unwrap()).unwrap();
+        let tabs = saved["TabsJson"].as_array().unwrap();
+        assert_eq!(tabs.len(), if keep { 2 } else { 1 });
+        assert_eq!(
+            tabs[saved["ActiveTabIndex"].as_u64().unwrap() as usize]["kind"],
+            "home"
+        );
+        if keep {
+            assert_eq!(event_path(&tabs[0]["path"]), local(&f.folder));
+        } else {
+            assert!(saved.get("lastFolder").is_none());
+        }
+    }
+}
+
+#[test]
 fn history_jump_preserves_forward_copy_folder_and_commands_are_dry_run() {
     let f = Fixture::new();
     let folder = std::path::PathBuf::from(

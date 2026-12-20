@@ -43,7 +43,13 @@ impl Strings {
     }
 
     pub(crate) fn preview_item_count(&self, count: usize) -> String {
-        self.count(Key::Text_Item, Key::FolderItemCount, count == 1, &count)
+        self.count(
+            Key::Text_Item,
+            Key::FolderItemCount_Few,
+            Key::FolderItemCount,
+            count as u64,
+            &count,
+        )
     }
 
     pub(crate) fn preview_rows(&self) -> [&'static str; 10] {

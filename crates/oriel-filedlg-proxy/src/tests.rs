@@ -277,10 +277,7 @@ fn self_heal_removes_only_owned_clsid_keys_in_isolated_root() {
     let open_leaf = HSTRING::from(format!(
         r"{root}\CLSID\{CLSID_FILE_OPEN_DIALOG_STR}\InProcServer32"
     ));
-    let owned_dll = format!(
-        r"D:\apps\{}",
-        oriel_core::identity::CURRENT.filedlg_proxy_dll_name
-    );
+    let owned_dll = format!(r"D:\apps\{}", transport::ipc::proxy_name());
     // SAFETY: isolated HKCU\Software\OrielFolderDevTest subkeys only.
     unsafe {
         let mut hk = HKEY::default();

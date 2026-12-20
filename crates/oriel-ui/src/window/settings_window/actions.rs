@@ -32,6 +32,27 @@ fn decorate_autostart(
     };
 }
 
+fn picker_failure(id: &str, controls: &mut Vec<Control>) {
+    if let Some(i) = controls.iter().position(|c| c.id == id) {
+        controls.insert(
+            i + 1,
+            Control::new(
+                if id.starts_with("tools.") {
+                    "tools.indexPickerError"
+                } else {
+                    "general.pickerError"
+                },
+                language::strings().t(TextKey::Settings_PickerFailed),
+                Kind::Info {
+                    warning: true,
+                    closable: false,
+                    closed: false,
+                },
+            ),
+        );
+    }
+}
+
 impl State {
     pub(in crate::window) fn decorate_pages(&mut self) {
         let strings = language::strings();
@@ -68,21 +89,17 @@ impl State {
                     );
                 }
             }
-            if self.picker_error {
-                page.controls.push(Control::new(
-                    "general.pickerError",
-                    strings.t(TextKey::Settings_PickerFailed),
-                    Kind::Info {
-                        warning: true,
-                        closable: false,
-                        closed: false,
-                    },
-                ));
+            if let Some(id) = &self.picker_error {
+                picker_failure(id, &mut page.controls);
             }
             page.text.clear();
             config_backup::decorate(&mut page.controls);
         }
         if let Some(page) = self.pages[Page::Tools as usize].as_mut() {
+            page.controls.retain(|c| c.id != "tools.indexPickerError");
+            if let Some(id) = &self.picker_error {
+                picker_failure(id, &mut page.controls);
+            }
             let status = index::status_line();
             let mut description = None;
             if let Some(c) = page
@@ -162,6 +179,17 @@ impl State {
         }
         let id = c.id.clone();
         let value = c.value();
+        for (prefix, key) in [
+            ("tools.indexRoots.remove.", "IndexRootsJson"),
+            ("tools.indexExcluded.remove.", "IndexExcludedPathsJson"),
+        ] {
+            if id.starts_with(prefix) {
+                if let Some(shown) = c.row_label.as_deref() {
+                    self.change_index_path(key, shown, false, &id);
+                }
+                return true;
+            }
+        }
         let key = c.binding;
         if let Some(op) = match id.as_str() {
             "general.backupExport" => Some(config_backup::Op::Export),
@@ -215,22 +243,6 @@ impl State {
             index::rebuild();
             return true;
         }
-        for (prefix, key) in [
-            ("tools.indexRoots.remove.", "IndexRootsJson"),
-            ("tools.indexExcluded.remove.", "IndexExcludedPathsJson"),
-        ] {
-            if let Some(i) = id
-                .strip_prefix(prefix)
-                .and_then(|s| s.parse::<usize>().ok())
-            {
-                let mut paths = self.index_paths(key);
-                if i < paths.len() {
-                    paths.remove(i);
-                    self.save_index_paths(key, paths, &id);
-                }
-                return true;
-            }
-        }
         if key.is_some_and(|k| k == "Tab1StartupPath" || k == "Tab2StartupPath") {
             if value
                 .as_str()
@@ -249,26 +261,9 @@ impl State {
         }
         false
     }
-    fn index_paths(&self, key: &str) -> Vec<String> {
-        let value = self.store.snapshot().get(key).unwrap_or_default();
-        let decoded = value
-            .as_str()
-            .and_then(|s| oriel_core::json::from_str::<Value>(s).ok())
-            .unwrap_or(value);
-        decoded
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-    fn save_index_paths(&mut self, key: &'static str, paths: Vec<String>, id: &str) {
+    fn change_index_path(&self, key: &'static str, path: &str, add: bool, id: &str) {
         let started = Instant::now();
-        let value =
-            Value::String(oriel_core::json::to_string(&paths).unwrap_or_else(|_| "[]".into()));
-        if let Err(e) = self.store.set(key, value) {
+        if let Err(e) = self.store.change_index_path(key, path, add) {
             error(&self.diag, &format!("index folders: {e}"));
         } else {
             record(
@@ -314,11 +309,7 @@ impl State {
                 } else {
                     "IndexExcludedPathsJson"
                 };
-                let mut paths = self.index_paths(key);
-                if !paths.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
-                    paths.push(path);
-                    self.save_index_paths(key, paths, id);
-                }
+                self.change_index_path(key, &path, true, id);
             }
             _ => {}
         }
@@ -328,33 +319,92 @@ impl State {
 /// This function is called from the tool's message drain with no TLS borrow.
 /// Show runs a modal loop on the Settings STA; each main HWND has its own thread.
 pub(super) fn pick_folder(hwnd: HWND, no: registry::WindowNo, id: &str) {
-    let allowed = with(|s| s.no == no && s.com_ready).unwrap_or(false);
-    if !allowed {
+    let Some(ready) = with(|s| (s.no == no).then_some(s.com_ready)).flatten() else {
         return;
-    }
-    let result = oriel_shell::fileops::pick_folder_from_desktop(hwnd);
-    match result {
-        Ok(Some(path)) => {
-            with(|s| {
-                if s.no == no {
-                    s.picked(id, path.to_string_lossy().into_owned());
-                }
-            });
+    };
+    let result = ready.then(|| oriel_shell::fileops::pick_folder_from_desktop(hwnd));
+    with(|s| {
+        if s.no != no {
+            return;
         }
-        Ok(None) => {}
-        Err(e) => {
-            with(|s| {
-                s.picker_error = true;
-                s.decorate_pages();
+        let failed = match result {
+            Some(Ok(Some(path))) => {
+                s.picked(id, path.to_string_lossy().into_owned());
+                false
+            }
+            Some(Ok(None)) => false,
+            Some(Err(e)) => {
                 error(&s.diag, &format!("settings folder picker: {e}"));
-            });
+                true
+            }
+            None => true,
+        };
+        if failed || s.picker_error.is_some() {
+            s.picker_error = failed.then(|| id.to_owned());
+            s.decorate_pages();
+            if failed {
+                if let Some(i) = s.page().controls.iter().position(|c| c.id == id) {
+                    s.reveal_control(i + 1);
+                }
+            }
         }
-    }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn s2_index_removal_follows_displayed_path_after_refresh() {
+        for (group, key) in [
+            ("indexRoots", "IndexRootsJson"),
+            ("indexExcluded", "IndexExcludedPathsJson"),
+        ] {
+            let mut settings = Settings::default();
+            settings.set_json(key, oriel_core::json::json!([r"D:\wanted"]));
+            let controls = pages::build(Page::Tools, &settings);
+            let row = controls
+                .iter()
+                .find(|c| c.id == format!("tools.{group}.remove.0"))
+                .unwrap();
+            let path = row.row_label.as_deref().unwrap();
+            settings.set_json(key, oriel_core::json::json!([r"D:\other", r"D:\wanted"]));
+            let root = oriel_core::test_root::create(&oriel_core::test_root::runs("s2"), group);
+            let store =
+                oriel_core::settings::SettingsStore::new(&settings, root.join("settings.json"));
+            assert!(store.change_index_path(key, path, false).unwrap().is_some());
+            assert!(store.change_index_path(key, path, false).unwrap().is_none());
+            let snapshot = store.snapshot();
+            let remaining = if group == "indexRoots" {
+                snapshot.index_roots().unwrap()
+            } else {
+                snapshot.index_excluded_paths()
+            };
+            assert_eq!(remaining, [std::path::PathBuf::from(r"D:\other")]);
+        }
+    }
+
+    #[test]
+    fn s2_tools_picker_failure_is_visible() {
+        let mut controls = pages::build(Page::Tools, &Settings::default());
+        picker_failure("tools.indexRoots.add", &mut controls);
+        let cards = pages::cards(Page::Tools, &controls);
+        let layout = crate::controls::PageLayout::new(&controls, &cards, &[], 700., 3., 2.);
+        assert!(controls
+            .iter()
+            .enumerate()
+            .any(|(i, c)| layout.slots[i].visible
+                && c.id == "tools.indexPickerError"
+                && matches!(
+                    c.kind,
+                    Kind::Info {
+                        warning: true,
+                        closed: false,
+                        ..
+                    }
+                )));
+    }
+
     #[test]
     fn autostart_initial_loading_and_tooltip_text() {
         use autostart::State::{Disabled, Unavailable};

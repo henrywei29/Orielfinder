@@ -210,14 +210,27 @@ fn general() -> Vec<Control> {
             TextKey::Settings_RightStartup,
         ),
     ] {
+        let (description, home, restore) = if keys[0] == "Tab1StartupBehavior" {
+            (
+                TextKey::Settings_NextCloseStart,
+                TextKey::Settings_ClearTabsHome,
+                TextKey::Settings_KeepTabsHome,
+            )
+        } else {
+            (
+                TextKey::Settings_Restart,
+                TextKey::Settings_StartupHome,
+                TextKey::Settings_StartupRestore,
+            )
+        };
         c.push(combo(
             behavior,
             keys[0],
             title,
-            TextKey::Settings_Restart,
+            description,
             &[
-                (TextKey::Settings_StartupHome, 0.into()),
-                (TextKey::Settings_StartupRestore, 1.into()),
+                (home, 0.into()),
+                (restore, 1.into()),
                 (TextKey::Settings_StartupPath, 2.into()),
             ],
         ));

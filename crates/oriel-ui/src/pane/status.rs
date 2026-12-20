@@ -41,6 +41,7 @@ pub fn segments(strings: &Strings, info: &Info, thousands: &str, decimal: &str) 
         let size = (b.visible_bytes > 0).then(|| format::short_size(b.visible_bytes, decimal));
         let total = format::grouped(b.total, thousands);
         left.push(strings.bin_items(
+            b.visible,
             &format::grouped(b.visible, thousands),
             b.filtered.then_some(total.as_str()),
             size.as_deref(),

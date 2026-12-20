@@ -50,6 +50,7 @@ FileType_Folder	フォルダー
 FilterAll	すべて
 FilterError	エラー
 FolderItemCount	{0}個の項目
+FolderItemCount_Few	{0}個の項目
 GitStatus_Untracked	未追跡
 Git_Deleted	削除済み
 Git_Modified	変更済み
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	ワークスペースの名前を変更
 Ui_workspaces_workspace_name_dialog_2	タブ構成を保存
 Text_EnterAWorkspaceName	ワークスペース名を入力
 Text_ItemsRestored	{0} 項目を復元しました
+Text_ItemsRestored_Few	{0} 項目を復元しました
 Text_LocalDrives	ローカル ドライブ
 Text_CloudDrives	クラウド ドライブ
 Text_SystemTheme	システムのテーマ
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	全般設定
 Text_AppearanceSettings	外観設定
 Text_ItemsPermanentlyDeleted	{0} 項目を完全に削除しました
+Text_ItemsPermanentlyDeleted_Few	{0} 項目を完全に削除しました
 Text_BrowsingSettings	閲覧設定
 Text_SidebarSettings	サイドバー設定
 Text_ToolsSettings	ツール設定
@@ -614,6 +617,7 @@ Text_ShortcutSettings	ショートカット設定
 Text_AdvancedSettings	詳細設定
 Text_Tab	{0} タブ
 Text_Tabs	タブ{0}個
+Text_Tabs_Few	タブ{0}個
 Text_AlwaysAvailableOnThisDevice	このデバイス上で常に保持する
 Text_Location	場所
 Text_Tags	タグ
@@ -754,6 +758,8 @@ Settings_ThemeLight	ライト
 Settings_ThemeDark	ダーク
 Settings_KeysShelf	シェルフ
 Settings_DefaultFM	既定のファイルマネージャー
+Settings_ExplorerTakeover	新しいエクスプローラー ウィンドウを引き継ぐ
+Settings_ExplorerTakeoverNote	ローカルフォルダーの選択を保持します。終了するまで通知領域で動作します。
 Settings_DefaultFMDevDisabled	Dev では既定のファイル関連付けを変更できません。
 Settings_ShortcutsNone	（未設定）
 Settings_OnboardingTitle	紹介
@@ -932,7 +938,9 @@ Settings_LayoutFloating	フローティング
 Settings_LiveAllWindows	すべてのメイン ウィンドウにすぐに適用します。
 Settings_Live	すぐに適用します。
 Settings_Restart	次回の起動時に適用します。
-Settings_LeftStartup	分割表示 · 左側の開始場所
+Settings_LeftStartup	メインウィンドウの終了と起動
+Settings_ClearTabsHome	タブを閉じてホームを開く
+Settings_KeepTabsHome	タブを保持してホームを開く
 Settings_RightStartup	分割表示 · 右側の開始場所
 Settings_StartupPathLabel	パス
 Settings_StartupPathNote	カスタム パスの場合のみ使用します。フォルダーを利用できない場合はホームを開きます。

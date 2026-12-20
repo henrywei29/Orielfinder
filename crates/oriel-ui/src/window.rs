@@ -43,6 +43,7 @@ mod client;
 mod command_bar;
 mod diagnostics;
 mod drag;
+pub(crate) mod explorer;
 mod file_dialog_picker;
 pub use file_dialog_picker::run_file_dialog_picker;
 mod filter;
@@ -396,7 +397,8 @@ fn hide_to_tray(hwnd: HWND, replace_last_tab: bool) -> bool {
     }
     with_app(|a| {
         a.stop_preview_media();
-        if replace_last_tab && !a.replace_last_tab_with_home() {
+        let keep = !replace_last_tab && a.keep_tabs_on_close();
+        if !a.prepare_tray_home(keep) {
             return false;
         }
         a.tray_placement = current;

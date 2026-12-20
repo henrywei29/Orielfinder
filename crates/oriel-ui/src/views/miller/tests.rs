@@ -540,3 +540,21 @@ fn m913_entrance_visual_follows_the_spring_and_the_fade_curve() {
     let (_, opacity) = entrance_visual(Duration::from_millis(80));
     assert_eq!(opacity, 1.0, "opaque at 40 % of 200 ms");
 }
+
+#[test]
+fn s2_archive_batch_targets_only_local_parent() {
+    let (mut view, mut model) = two_columns(1, 96, 900.);
+    model.root = r"archive://D:\sample.zip".into();
+    view.columns
+        .last_mut()
+        .unwrap()
+        .path
+        .clone_from(&model.root);
+    let batch = view
+        .plan_icons(&mut model, oriel_shell::IconSize::new(16))
+        .unwrap();
+    assert!(!batch.is_empty());
+    assert!(batch
+        .iter()
+        .all(|r| matches!(r.source, oriel_shell::IconSource::Folder)));
+}

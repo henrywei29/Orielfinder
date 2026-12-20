@@ -12,6 +12,9 @@ pub(super) const WM_CLOUD: u32 = WM_APP + 83;
 thread_local! {
     static ROOTS: RefCell<Option<Arc<RootSet>>> = const { RefCell::new(None) };
 }
+pub(crate) fn is_root(path: &Path) -> bool {
+    ROOTS.with_borrow(|roots| roots.as_ref().is_some_and(|r| r.is_root(path)))
+}
 pub(crate) fn contains(path: &Path) -> bool {
     ROOTS.with_borrow(|roots| roots.as_ref().is_some_and(|r| r.contains(path)))
 }
@@ -166,6 +169,7 @@ impl App {
         ROOTS.with_borrow_mut(|slot| *slot = Some(Arc::new(roots)));
         self.sidebar_cloud_changed(drives());
         for pane in self.win.panes.iter_mut() {
+            pane.address.invalidate_text();
             pane.model.refresh_cloud();
             pane.views.miller.refresh_cloud();
             pane.home_page.set_cloud(drives());
@@ -304,6 +308,43 @@ fn escape_windows_paths(mut json: &str) -> String {
 #[cfg(all(test, not(feature = "release")))]
 mod tests {
     use super::*;
+    #[test]
+    fn cloud_breadcrumbs_keep_full_names_and_targets_only_at_registered_roots() {
+        use crate::pane::address::AddressBar;
+        let engine = oriel_render::TextEngine::new().unwrap();
+        let ui = crate::demo::Demo::new((1200, 600), 96);
+        let mut bar = AddressBar::default();
+        for name in ["OneDrive", "iCloud Drive"] {
+            let root = std::path::PathBuf::from(r"D:\Users\Example").join(name);
+            let path = root.join("Ordinary Folder");
+            let roots = RootSet::new(
+                vec![CloudRoot::new(
+                    root.clone(),
+                    name.into(),
+                    oriel_fs::cloud::Layer::Injected,
+                )],
+                &[],
+                None,
+            );
+            ROOTS.with_borrow_mut(|r| *r = Some(Arc::new(roots)));
+            bar.invalidate_text();
+            bar.prepare(&engine, &path, &ui, true, &crate::strings::EN)
+                .unwrap();
+            ROOTS.with_borrow_mut(|r| *r = None);
+            let pieces = bar.accessibility_pieces();
+            let (index, label, rect, enabled) = &pieces[3];
+            assert_eq!(label, name);
+            assert!(*enabled);
+            assert_eq!(rect[2] - rect[0], 28.);
+            assert_eq!(bar.target(*index), Some(root));
+            assert!(pieces[4].2[2] - pieces[4].2[0] > 28.);
+            bar.invalidate_text();
+            bar.prepare(&engine, &path, &ui, true, &crate::strings::EN)
+                .unwrap();
+            let r = bar.accessibility_pieces()[3].2;
+            assert!(r[2] - r[0] > 28.);
+        }
+    }
     #[test]
     fn injection_is_pure_and_rejects_virtual_locations() {
         let roots = injected_roots(r#"[{"path":"D:\\project\\Orielfolder\\oriel-tests\\runs\\cargo\\m8-cloud\\root","label":"FakeCloud"}]"#)

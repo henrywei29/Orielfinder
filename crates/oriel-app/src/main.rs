@@ -314,24 +314,19 @@ fn run() -> io::Result<ExitCode> {
         }
         Startup::Fallback(reason) => {
             diagnostics.event("session_restore_empty", &[("reason", reason.key())]);
+            cli.start_location = Some(oriel_core::location::SpecialLocation::Home);
+            special_start = true;
             diagnostics.event(
                 "session_restored",
                 &[
                     ("behaviour", "1"),
-                    (
-                        "source",
-                        if last.is_some() {
-                            "lastFolder"
-                        } else {
-                            "profile"
-                        },
-                    ),
+                    ("source", "home"),
                     ("tabs", "1"),
                     ("active", "0"),
                     ("us", &restore_started.elapsed().as_micros().to_string()),
                 ],
             );
-            None
+            Some(Ok(PathBuf::new()))
         }
         Startup::Explicit => None,
     };

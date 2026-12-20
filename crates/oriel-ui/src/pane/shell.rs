@@ -633,7 +633,7 @@ impl Pane<'_> {
             return;
         };
         if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
-            if oriel_ops::remote::is_remote(&self.s.model.root) {
+            if virtual_icon_batch(&self.s.model.root, self.in_miller()) {
                 let batch = if self.in_miller() {
                     self.s.views.miller.plan_icons(&mut self.s.model, size)
                 } else {
@@ -926,4 +926,19 @@ pub fn sort_from_settings(settings: &Settings) -> crate::pane::model::SortState 
 pub fn store_sort(settings: &mut Settings, sort: &crate::pane::model::SortState) {
     write_sort(settings, SORT_KEYS[0], sort.details);
     write_sort(settings, SORT_KEYS[1], sort.miller_list);
+}
+
+fn virtual_icon_batch(root: &std::path::Path, miller: bool) -> bool {
+    // Miller filters virtual columns individually, leaving local ancestors eligible.
+    miller || oriel_ops::remote::is_remote(root)
+}
+
+#[test]
+fn s2_archive_navigation_keeps_miller_icon_batches() {
+    for path in [r"archive://D:\sample.zip", r"archive://D:\sample.zip\inner"] {
+        let root = std::path::Path::new(path);
+        assert!(oriel_core::location::VirtualLocation::from_path(root).is_some());
+        assert!(virtual_icon_batch(root, true));
+        assert!(!virtual_icon_batch(root, false));
+    }
 }

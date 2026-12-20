@@ -137,10 +137,13 @@ pub(crate) fn select_target(path: Option<&str>) -> Target {
 
 /// Consume only leading Explorer switches. Once the path starts, all remaining
 /// commas belong to its name. Never probe opaque /idlist or /root payloads.
-fn explorer_target(tokens: &[Token]) -> Target {
+fn explorer_target(tokens: &[Token], raw_tail: Option<&str>) -> Target {
     let mut select = false;
-    for token in tokens {
+    for (i, token) in tokens.iter().enumerate() {
         let mut part = token.text.as_str();
+        if i > 0 {
+            part = part.strip_prefix(',').unwrap_or(part).trim_start();
+        }
         while part.starts_with('/') && !part.starts_with("//") {
             let (flag, rest) = part.split_once(',').unwrap_or((part, ""));
             if flag.eq_ignore_ascii_case("/select") {
@@ -153,6 +156,25 @@ fn explorer_target(tokens: &[Token]) -> Target {
         if !part.is_empty() {
             let path = part.trim_matches('"');
             return if select {
+                // Explorer accepts an unquoted remainder after /select, including spaces.
+                // Preserve repeated spaces, but never consume a second switch or quoted argument.
+                if i + 1 < tokens.len()
+                    && is_absolute_like(path)
+                    && tokens[i + 1..]
+                        .iter()
+                        .all(|t| !t.text.starts_with('/') && !is_absolute_like(&t.text))
+                {
+                    if let Some(tail) = raw_tail
+                        .and_then(|s| s.split_once(path))
+                        .map(|(_, tail)| tail)
+                        .filter(|s| !s.contains('"'))
+                    {
+                        return select_target(Some(&format!(
+                            "{path}{}",
+                            tail.trim_end_matches('\0').trim_end()
+                        )));
+                    }
+                }
                 select_target(Some(path))
             } else if path.is_empty() || is_package_path(path) {
                 Target::None
@@ -182,7 +204,7 @@ pub fn target(
             return select_target(tokens.get(i + 1).map(|t| t.text.as_str()));
         }
         if t.starts_with('/') && !t.starts_with("//") {
-            return explorer_target(&tokens[i..]);
+            return explorer_target(&tokens[i..], raw_tail);
         }
         i += 1;
     }
@@ -565,5 +587,40 @@ mod tests {
         assert!(is_absolute_like("D:\\x"));
         assert!(is_absolute_like("\\\\srv\\s"));
         assert!(!is_absolute_like("rel"));
+    }
+}
+
+#[test]
+fn s2_explorer_selection_preserves_unquoted_spaces_and_commas() {
+    for args in [
+        r"/select,D:\WeChat Files\收件箱\a,b.txt",
+        r"/e,/select, D:\WeChat Files\收件箱\a,b.txt",
+        r"/select , D:\WeChat Files\收件箱\a,b.txt",
+    ] {
+        let raw = format!("OrielFolderDev.exe {args}")
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        let tokens = tokenize(&raw)
+            .into_iter()
+            .skip(1)
+            .map(|t| t.text.into())
+            .collect();
+        let expected = r"D:\WeChat Files\收件箱\a,b.txt";
+        let cli = crate::cli::Cli::parse_tokens(
+            tokens,
+            Some(&raw),
+            &mut |p| {
+                if p == expected {
+                    Probe::File
+                } else {
+                    Probe::Missing
+                }
+            },
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(cli.launch, Launch::Select(expected.into()));
+        assert_eq!(cli.folder.as_deref(), Path::new(expected).parent());
+        assert_eq!(cli.select_name.as_deref(), Some("a,b.txt"));
     }
 }

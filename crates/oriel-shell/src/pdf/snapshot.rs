@@ -284,7 +284,7 @@ fn data_roots() -> io::Result<(PathBuf, Option<PathBuf>, bool)> {
         .filter(|path| path.is_absolute())
         .ok_or_else(|| refusal("missing or relative LOCALAPPDATA"))?;
     let dev = identity::CURRENT.exe_name == identity::DEV.exe_name;
-    let scratch = Path::new(r"D:\codex");
+    let scratch = Path::new(identity::DEV_SCRATCH);
     let isolated = !dev
         || identity::instance_scope().is_some()
         || std::env::args_os().any(|arg| arg == "--dev-localappdata")

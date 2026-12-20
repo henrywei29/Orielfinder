@@ -50,6 +50,7 @@ FileType_Folder	Dossier
 FilterAll	Tous
 FilterError	Erreurs
 FolderItemCount	{0} éléments
+FolderItemCount_Few	{0} éléments
 GitStatus_Untracked	non suivi
 Git_Deleted	supprimé
 Git_Modified	modifié
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	Renommer l’espace de travail
 Ui_workspaces_workspace_name_dialog_2	Enregistrer la disposition des onglets
 Text_EnterAWorkspaceName	Saisissez un nom d’espace de travail
 Text_ItemsRestored	{0} éléments restaurés
+Text_ItemsRestored_Few	{0} éléments restaurés
 Text_LocalDrives	Lecteurs locaux
 Text_CloudDrives	Lecteurs cloud
 Text_SystemTheme	Thème système
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	Paramètres généraux
 Text_AppearanceSettings	Paramètres d’apparence
 Text_ItemsPermanentlyDeleted	{0} éléments supprimés définitivement
+Text_ItemsPermanentlyDeleted_Few	{0} éléments supprimés définitivement
 Text_BrowsingSettings	Paramètres de navigation
 Text_SidebarSettings	Paramètres de la barre latérale
 Text_ToolsSettings	Paramètres des outils
@@ -614,6 +617,7 @@ Text_ShortcutSettings	Paramètres des raccourcis
 Text_AdvancedSettings	Paramètres avancés
 Text_Tab	{0} onglet
 Text_Tabs	{0} onglets
+Text_Tabs_Few	{0} onglets
 Text_AlwaysAvailableOnThisDevice	Toujours disponible sur cet appareil
 Text_Location	Emplacement
 Text_Tags	Étiquettes
@@ -754,6 +758,8 @@ Settings_ThemeLight	Clair
 Settings_ThemeDark	Sombre
 Settings_KeysShelf	Étagère
 Settings_DefaultFM	Gestionnaire de fichiers par défaut
+Settings_ExplorerTakeover	Reprendre les nouvelles fenêtres de l’Explorateur
+Settings_ExplorerTakeoverNote	Conserve la sélection des dossiers locaux. OrielFolder reste dans la zone de notification jusqu’à ce que vous le quittiez.
 Settings_DefaultFMDevDisabled	Dev ne peut pas modifier les associations de fichiers par défaut.
 Settings_ShortcutsNone	(Non défini)
 Settings_OnboardingTitle	Présentation
@@ -964,7 +970,9 @@ Settings_LayoutFloating	Flottant
 Settings_LiveAllWindows	S’applique immédiatement à toutes les fenêtres principales.
 Settings_Live	S’applique immédiatement.
 Settings_Restart	S’applique au prochain démarrage.
-Settings_LeftStartup	Vue fractionnée · démarrage à gauche
+Settings_LeftStartup	Fermeture et ouverture de la fenêtre principale
+Settings_ClearTabsHome	Fermer les onglets et ouvrir Accueil
+Settings_KeepTabsHome	Garder les onglets et ouvrir Accueil
 Settings_RightStartup	Vue fractionnée · démarrage à droite
 Settings_StartupPathNote	Uniquement pour les chemins personnalisés. L’Accueil s’ouvre si le dossier est indisponible.
 Settings_PreviewZoom	Modificateur de zoom de l’aperçu

@@ -311,6 +311,17 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     pub(crate) fn history_step(&mut self, ctx: &mut PaneContext<'_>, kind: NavigationKind) {
+        if self.s.location == special::Location::Home {
+            if kind == NavigationKind::Back {
+                self.s.home.cancel_navigation();
+                if self.s.home.from_bin {
+                    self.enter_special(ctx, special::Location::RecycleBin);
+                } else if !self.s.navigation.entries().is_empty() {
+                    self.leave_special(ctx);
+                }
+            }
+            return;
+        }
         let target = match kind {
             NavigationKind::Back => self.s.navigation.index().checked_sub(1),
             NavigationKind::Forward => self.s.navigation.index().checked_add(1),
@@ -329,6 +340,10 @@ impl Pane<'_> {
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         self.cancel_miller_open(ctx);
+        if self.s.location == special::Location::Home {
+            self.s.home.cancel_navigation();
+            self.leave_special(ctx);
+        }
         if self.s.navigation.jump(target) {
             self.s.miller.open = None;
             if let Some(path) = self.s.navigation.loading.clone() {
@@ -868,7 +883,9 @@ impl Pane<'_> {
         }
         self.sync_header_buttons(ctx);
         if self.s.location != special::Location::Folder {
-            ctx.ui.set_navigation(false, false, false, true);
+            let back = self.s.location == special::Location::Home
+                && (self.s.home.from_bin || !self.s.navigation.entries().is_empty());
+            ctx.ui.set_navigation(back, false, false, true);
             return;
         }
         ctx.ui.set_navigation(

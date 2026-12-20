@@ -39,7 +39,7 @@ pub(super) fn run(a: &mut App, op: &str) -> bool {
 
 pub(super) fn guard(path: &Path) -> io::Result<PathBuf> {
     let reject = || io::Error::new(io::ErrorKind::PermissionDenied, "backup hook path");
-    if !oriel_core::test_root::is_test_path(path) {
+    if !oriel_core::test_root::is_run_path(path) {
         return Err(reject());
     }
     let canonical = if path.exists() {
@@ -48,7 +48,7 @@ pub(super) fn guard(path: &Path) -> io::Result<PathBuf> {
         let name = path.file_name().ok_or_else(reject)?;
         path.parent().ok_or_else(reject)?.canonicalize()?.join(name)
     };
-    if allowed(&canonical) {
+    if oriel_core::test_root::is_run_path(&canonical) {
         // Same spelling as a file-dialog result: the status row, toast and
         // safety-copy path never show the extended-length prefix.
         Ok(plain(&canonical))
@@ -58,38 +58,13 @@ pub(super) fn guard(path: &Path) -> io::Result<PathBuf> {
 }
 fn plain(path: &Path) -> PathBuf {
     // canonicalize returns extended DOS paths. Strip only that well-defined prefix;
-    // component comparison below still enforces complete directory boundaries.
+    // the canonical path has already passed the run-directory check.
     let raw = path.as_os_str().to_string_lossy();
     if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
         return PathBuf::from(format!(r"\\{unc}"));
     }
     PathBuf::from(raw.strip_prefix(r"\\?\").unwrap_or(&raw))
 }
-fn allowed(path: &Path) -> bool {
-    if !oriel_core::test_root::is_test_path(path) {
-        return false;
-    }
-    // Preserve the narrower m9-* restriction for legacy backup files.
-    let path = plain(path);
-    let mut parents = path.ancestors().skip(1);
-    parents.any(|dir| {
-        if dir
-            .as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(oriel_core::test_root::ROOT)
-        {
-            return true;
-        }
-        dir.parent().is_some_and(|p| {
-            p.as_os_str()
-                .to_string_lossy()
-                .eq_ignore_ascii_case(r"D:\codex")
-        }) && dir
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("m9-"))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,19 +73,25 @@ mod tests {
         for path in [
             r"D:\project\Orielfolder\oriel-tests\runs\a.json",
             r"\\?\D:\project\Orielfolder\oriel-tests\runs\x\a.json",
-            r"d:\CODEX\M9-example\a.json",
+            r"d:\PROJECT\Orielfolder\oriel-tests\RUNS\M9-example\a.json",
         ] {
-            assert!(allowed(Path::new(path)));
+            assert!(oriel_core::test_root::is_run_path(Path::new(path)));
         }
         for path in [
             r"D:\repo\build\a.json",
             r"D:\repo\build-other\a.json",
             r"D:\project\Orielfolder\oriel-tests-other\a.json",
+            r"D:\project\Orielfolder\oriel-tests\fixtures\a.json",
+            r"D:\project\Orielfolder\oriel-tests\runs-other\a.json",
+            r"D:\codex\m9-example\a.json",
             r"D:\codex\other\a.json",
             r"D:\codex\m9-a.json",
             r"D:\codex\m9x\a.json",
         ] {
-            assert!(!allowed(Path::new(path)));
+            assert_eq!(
+                guard(Path::new(path)).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
         }
         let root = oriel_core::test_root::runs("m99-tests");
         let guarded = guard(&root.join("nonexistent-m910-export.json")).unwrap();

@@ -50,6 +50,7 @@ FileType_Folder	Ordner
 FilterAll	Alle
 FilterError	Fehler
 FolderItemCount	{0} Elemente
+FolderItemCount_Few	{0} Elemente
 GitStatus_Untracked	unverfolgt
 Git_Deleted	gelöscht
 Git_Modified	geändert
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	Arbeitsbereich umbenennen
 Ui_workspaces_workspace_name_dialog_2	Registerkartenlayout speichern
 Text_EnterAWorkspaceName	Namen für den Arbeitsbereich eingeben
 Text_ItemsRestored	{0} Elemente wiederhergestellt
+Text_ItemsRestored_Few	{0} Elemente wiederhergestellt
 Text_LocalDrives	Lokale Laufwerke
 Text_CloudDrives	Cloudlaufwerke
 Text_SystemTheme	Systemdesign
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	Allgemeine Einstellungen
 Text_AppearanceSettings	Darstellungseinstellungen
 Text_ItemsPermanentlyDeleted	{0} Elemente endgültig gelöscht
+Text_ItemsPermanentlyDeleted_Few	{0} Elemente endgültig gelöscht
 Text_BrowsingSettings	Navigationseinstellungen
 Text_SidebarSettings	Seitenleisteneinstellungen
 Text_ToolsSettings	Werkzeugeinstellungen
@@ -614,6 +617,7 @@ Text_ShortcutSettings	Tastenkombinationen einstellen
 Text_AdvancedSettings	Erweiterte Einstellungen
 Text_Tab	{0} Registerkarte
 Text_Tabs	{0} Registerkarten
+Text_Tabs_Few	{0} Registerkarten
 Text_AlwaysAvailableOnThisDevice	Immer auf diesem Gerät verfügbar
 Text_Location	Ort
 Text_Tags	Markierungen
@@ -754,6 +758,8 @@ Settings_ThemeLight	Hell
 Settings_ThemeDark	Dunkel
 Settings_KeysShelf	Ablage
 Settings_DefaultFM	Standard-Dateimanager
+Settings_ExplorerTakeover	Neue Explorer-Fenster übernehmen
+Settings_ExplorerTakeoverNote	Die Auswahl in lokalen Ordnern bleibt erhalten. OrielFolder läuft bis zum Beenden im Infobereich weiter.
 Settings_DefaultFMDevDisabled	Dev kann die Standard-Dateizuordnungen nicht ändern.
 Settings_ShortcutsNone	(Nicht festgelegt)
 Settings_OnboardingTitle	Einführung
@@ -965,7 +971,9 @@ Settings_LayoutFloating	Schwebend
 Settings_LiveAllWindows	Gilt sofort für alle Hauptfenster.
 Settings_Live	Gilt sofort.
 Settings_Restart	Gilt beim nächsten Start.
-Settings_LeftStartup	Geteilte Ansicht · Start links
+Settings_LeftStartup	Hauptfenster schließen und öffnen
+Settings_ClearTabsHome	Tabs schließen und Start öffnen
+Settings_KeepTabsHome	Tabs behalten und Start öffnen
 Settings_RightStartup	Geteilte Ansicht · Start rechts
 Settings_StartupHome	Start
 Settings_StartupPathNote	Nur für benutzerdefinierte Pfade. Ist der Ordner nicht verfügbar, wird Start geöffnet.

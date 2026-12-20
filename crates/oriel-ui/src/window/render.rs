@@ -125,6 +125,9 @@ impl App {
                 p.prepare_details(ctx);
             });
         }
+        if self.tabs.takeover.is_some() {
+            self.prepare_takeover();
+        }
         let list_drawable = self.with_pane(|p, ctx| p.prepare_details(ctx));
         self.sync_quick_look();
         // A loader result can deliver a tab request during preparation.
@@ -405,6 +408,9 @@ impl App {
                 #[cfg(not(feature = "release"))]
                 self.hold_frame(list_drawable, sample, frame_started);
                 self.tab_frame_finished();
+                if list_drawable && self.tabs.takeover.is_some() {
+                    self.confirm_takeover(active_id);
+                }
             }
             Err(failure) => {
                 self.anim_sync();

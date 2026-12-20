@@ -444,7 +444,7 @@ impl App {
             record(
                 &self.diag,
                 "sidebar_test",
-                &[("drop", "paths must be under a test root")],
+                &[("drop", "paths must be under oriel-tests")],
             );
             return;
         };

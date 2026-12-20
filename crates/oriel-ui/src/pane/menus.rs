@@ -869,6 +869,11 @@ impl Pane<'_> {
         self.run_shell(Action::Reveal(paths), ActionKind::Other);
     }
     fn run_shell(&mut self, action: Action, kind: ActionKind) {
+        if matches!(&action, Action::Reveal(_))
+            || matches!(&action, Action::Launch { file, .. } if file.eq_ignore_ascii_case("explorer.exe"))
+        {
+            crate::window::explorer::allow_explicit_explorer();
+        }
         let id = self.w.menus.id();
         self.w.menus.actions.insert(id, kind);
         self.w.menus.shell().run(id, action);

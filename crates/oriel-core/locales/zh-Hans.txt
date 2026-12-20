@@ -50,6 +50,7 @@ FileType_Folder	文件夹
 FilterAll	全部
 FilterError	错误
 FolderItemCount	{0} 个项目
+FolderItemCount_Few	{0} 个项目
 GitStatus_Untracked	未跟踪
 Git_Deleted	已删除
 Git_Modified	已修改
@@ -585,6 +586,7 @@ Ui_workspaces_workspace_name_dialog_1	重命名工作区
 Ui_workspaces_workspace_name_dialog_2	保存标签布局
 Text_EnterAWorkspaceName	请输入工作区名称
 Text_ItemsRestored	已还原 {0} 项
+Text_ItemsRestored_Few	已还原 {0} 项
 Text_LocalDrives	本地磁盘
 Text_CloudDrives	云盘
 Text_SystemTheme	跟随系统
@@ -607,6 +609,7 @@ Text_Tabler	Tabler
 Text_GeneralSettings	常规设置
 Text_AppearanceSettings	外观设置
 Text_ItemsPermanentlyDeleted	已永久删除 {0} 项
+Text_ItemsPermanentlyDeleted_Few	已永久删除 {0} 项
 Text_BrowsingSettings	浏览设置
 Text_SidebarSettings	侧边栏设置
 Text_ToolsSettings	工具设置
@@ -614,6 +617,7 @@ Text_ShortcutSettings	快捷键设置
 Text_AdvancedSettings	高级设置
 Text_Tab	{0} 个标签
 Text_Tabs	{0} 个标签
+Text_Tabs_Few	{0} 个标签
 Text_AlwaysAvailableOnThisDevice	始终在此设备上保留
 Text_Location	位置
 Text_Tags	标签
@@ -841,7 +845,9 @@ Settings_LayoutFloating	应用内浮动
 Settings_LiveAllWindows	立即应用于所有主窗口。
 Settings_Live	即时生效。
 Settings_Restart	下次启动时生效。
-Settings_LeftStartup	分割视图 · 左侧启动
+Settings_LeftStartup	主窗口关闭与启动
+Settings_ClearTabsHome	清空标签，打开主页
+Settings_KeepTabsHome	保留标签，打开主页
 Settings_RightStartup	分割视图 · 右侧启动
 Settings_StartupHome	主页
 Settings_StartupRestore	恢复上次会话
@@ -1048,6 +1054,8 @@ Settings_OpenLogs	打开日志文件夹
 Settings_OpenDumps	打开转储文件夹
 Settings_AdvancedCopyPath	复制路径
 Settings_DefaultFM	默认文件管理器
+Settings_ExplorerTakeover	增强型资源管理器接管
+Settings_ExplorerTakeoverNote	接管新开的本地文件夹窗口并保留选中项。关闭主窗口后仍在托盘运行，退出后停止。
 Settings_DefaultFMDevDisabled	Dev 身份不能更改默认文件关联。
 Settings_DefaultFMChecking	正在检查默认文件管理器…
 Settings_DefaultFMOn	OrielFolder 已设为默认文件管理器。

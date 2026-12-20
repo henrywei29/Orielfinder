@@ -393,6 +393,8 @@ pub static SETTINGS: &[SettingSpec] = &[
     b!("ShelfSaveEnabled", true, NextUse, true),
     b!("SkipOfficeTemporaryFilesDuringCopy", true, NextUse, true),
     b!("MinimizeToTray", true, Instant, true),
+    // Closing external windows requires a local opt-in, even after importing preferences.
+    b!("ExplorerTakeover", false, Instant, false),
     b!("RememberWindowPosition", true, NextUse, true),
     s!(
         "ProductIcon",
