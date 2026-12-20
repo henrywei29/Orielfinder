@@ -499,6 +499,7 @@ fn clean_exit_writes_marker_exit_released_settings_and_removes_tray() {
             json!({
                 "version": 1,
                 "MinimizeToTray": true,
+                "lastFolder": base.to_string_lossy(),
                 "PersistentIndexEnabled": false,
                 "ShowGitIntegration": false,
                 "DefaultPreviewEnabled": false
@@ -539,7 +540,8 @@ fn clean_exit_writes_marker_exit_released_settings_and_removes_tray() {
     let (settings, warning) = oriel_core::settings::Settings::load(&data.join("settings.json"))
         .expect("saved settings must load cleanly");
     assert!(warning.is_none(), "{warning:?}");
-    assert!(settings.string_value("lastFolder").is_some());
+    // The default startup mode clears the previous folder on close.
+    assert!(settings.string_value("lastFolder").is_none());
     assert!(!data.join("settings.json.tmp").exists());
     let logs: Vec<_> = fs::read_dir(data.join("logs"))
         .unwrap()
