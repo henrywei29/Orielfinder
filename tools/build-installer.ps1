@@ -80,6 +80,12 @@ if (Test-Path -LiteralPath $payload) {
 foreach ($file in @($identityMap.bins.Dev) + @($identityMap.proxy.Dev, 'pdfium.dll', 'otterzip_ffi.dll')) {
     Copy-Item -LiteralPath (Join-Path $binDir $file) -Destination $payload
 }
+$proxy32 = Join-Path $binDir $identityMap.proxy32.Dev
+if (Test-Path -LiteralPath $proxy32 -PathType Leaf) {
+    Copy-Item -LiteralPath $proxy32 -Destination $payload
+} else {
+    Write-Warning "Skipping missing x86 Dev file dialog proxy: $proxy32"
+}
 # Use the build-dev asset list, so stale files in release subdirectories stay out too.
 foreach ($line in Get-Content -LiteralPath (Join-Path $root 'assets\SHA256SUMS')) {
     if ($line -cnotmatch '^[A-Fa-f0-9]{64} \*((?:fonts|iconpacks|product-icons|licenses)/[^:\\]+)$' -or

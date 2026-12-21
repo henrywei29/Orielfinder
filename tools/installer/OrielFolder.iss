@@ -355,7 +355,13 @@ function Ticks: Int64;
 function LongPath(Path, Buffer: String; Size: Cardinal): Cardinal;
   external 'GetLongPathNameW@kernel32.dll stdcall';
 
+type
+  TRetiredProxy = record
+    Original, Retired: String;
+  end;
+
 var
+  RetiredProxies: array of TRetiredProxy;
   SilentBlocked, KeptData: Boolean;
   UpdateMode, AppWasClosed, UpdateBackupReady, InstallCompleted: Boolean;
   UpdateAppDir, UpdateBackupDir: String;
@@ -708,6 +714,127 @@ begin
   end;
 end;
 
+function IsRetiredProxyName(Name: String): Boolean;
+begin
+  Result := (Pos('\', Name) = 0) and (
+    (Pos(Lowercase('{#ProxyDll}.old-'), Lowercase(Name)) = 1) or
+    (Pos(Lowercase('{#ProxyDll32}.old-'), Lowercase(Name)) = 1));
+end;
+
+procedure RetireProxy(Root, Name: String);
+var
+  Original, Base, Candidate: String;
+  Attr, Err: Cardinal;
+  I, N: Integer;
+begin
+  try
+    Original := AddBackslash(Root) + Name;
+    if not SafeInstallDir(Root) then begin
+      Log('Skipping proxy in unsafe directory: ' + Root);
+      Exit;
+    end;
+    Attr := GetFileAttributes(Original);
+    if Attr = $FFFFFFFF then begin
+      Err := DLLGetLastError;
+      if (Err <> 2) and (Err <> 3) then Log('Cannot inspect proxy: ' + Original);
+      Exit;
+    end;
+    if (Attr and $410) <> 0 then begin
+      Log('Skipping unsafe proxy: ' + Original);
+      Exit;
+    end;
+    Base := Original + '.old-' + GetDateTimeString('yyyymmddhhnnsszzz', '-', ':');
+    Candidate := Base;
+    N := 0;
+    while GetFileAttributes(Candidate) <> $FFFFFFFF do begin
+      N := N + 1;
+      Candidate := Base + '-' + IntToStr(N);
+    end;
+    if not RenameFile(Original, Candidate) then begin
+      Log('Could not retire proxy: ' + Original);
+      Exit;
+    end;
+    I := GetArrayLength(RetiredProxies);
+    SetArrayLength(RetiredProxies, I + 1);
+    RetiredProxies[I].Original := Original;
+    RetiredProxies[I].Retired := Candidate;
+    Log('Retired proxy: ' + Candidate);
+  except
+    Log('Proxy retirement exception: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure FinishRetiredProxies(Success: Boolean);
+var
+  I: Integer;
+  Original, Retired: String;
+  Attr, Err: Cardinal;
+begin
+  for I := 0 to GetArrayLength(RetiredProxies)-1 do begin
+    try
+      Original := RetiredProxies[I].Original;
+      Retired := RetiredProxies[I].Retired;
+      if not SafeInstallDir(ExtractFileDir(Original)) or
+         not RegularPath(ExtractFileDir(Retired), ExtractFileName(Retired)) then begin
+        Log('Skipping unsafe or missing retired proxy: ' + Retired);
+        Continue;
+      end;
+      Attr := GetFileAttributes(Original);
+      if Attr = $FFFFFFFF then begin
+        Err := DLLGetLastError;
+        if (Err <> 2) and (Err <> 3) then Log('Cannot inspect proxy: ' + Original)
+        else if RenameFile(Retired, Original) then Log('Restored proxy: ' + Original)
+        else Log('Could not restore retired proxy: ' + Retired);
+      end else if Success and ((Attr and $410) = 0) then begin
+        if not DeleteFile(Retired) then Log('Keeping retired proxy: ' + Retired);
+      end;
+    except
+      Log('Proxy completion exception: ' + GetExceptionMessage);
+    end;
+  end;
+end;
+
+procedure CleanupRetiredProxies(Root: String; Uninstalling: Boolean);
+var
+  Find: TFindRec;
+  Path, TempDir, Target: String;
+begin
+  try
+    if not SafeInstallDir(Root) then begin
+      Log('Skipping proxy cleanup in unsafe directory: ' + Root);
+      Exit;
+    end;
+    if not FindFirst(AddBackslash(Root) + '*', Find) then Exit;
+    try
+      repeat
+        if not IsRetiredProxyName(Find.Name) or ((Find.Attributes and $410) <> 0) then Continue;
+        Path := AddBackslash(Root) + Find.Name;
+        if DeleteFile(Path) then begin
+          Log('Deleted retired proxy: ' + Path);
+          Continue;
+        end;
+        if Uninstalling then begin
+          TempDir := GetEnv('TEMP');
+          Target := AddBackslash(TempDir) + Find.Name;
+          if (Copy(TempDir, 2, 2) = ':\') and
+             (CompareText(ExtractFileDrive(TempDir), ExtractFileDrive(Root)) = 0) and
+             SafeInstallDir(TempDir) and
+             DirExists(TempDir) and (GetFileAttributes(Target) = $FFFFFFFF) and
+             RenameFile(Path, Target) then begin
+            Log('Moved retired proxy to TEMP: ' + Target);
+            Continue;
+          end;
+        end;
+        Log('Keeping retired proxy: ' + Path);
+      until not FindNext(Find);
+    finally
+      FindClose(Find);
+    end;
+  except
+    Log('Proxy cleanup exception: ' + GetExceptionMessage);
+  end;
+end;
+
 function CopyTreeNoReparse(SrcDir, DstDir: String): Boolean;
 var
   Attr, DstAttr: Cardinal;
@@ -748,6 +875,11 @@ begin
             Break;
           end;
         end else begin
+          if (PathSame(SrcDir, UpdateAppDir) or PathSame(SrcDir, UpdateBackupDir)) and
+             IsRetiredProxyName(Find.Name) then begin
+            Log('Update copy: skipping retired proxy: ' + SrcPath);
+            Continue;
+          end;
           DstAttr := GetFileAttributes(DstPath);
           if (DstAttr <> $FFFFFFFF) and (((DstAttr and $400) <> 0) or ((DstAttr and $10) <> 0)) then begin
             Log('Update copy: refusing to overwrite link or directory: ' + DstPath);
@@ -788,6 +920,11 @@ begin
         BackupPath := AddBackslash(BackupDir) + Find.Name;
         if (Find.Attributes and $400) <> 0 then begin
           Log('Update restore: skipping reparse point: ' + AppPath);
+          Continue;
+        end;
+        if ((Find.Attributes and $10) = 0) and PathSame(AppDir, UpdateAppDir) and
+           IsRetiredProxyName(Find.Name) then begin
+          Log('Update restore: skipping retired proxy: ' + AppPath);
           Continue;
         end;
         BackupAttr := GetFileAttributes(BackupPath);
@@ -916,8 +1053,13 @@ begin
       end;
     end;
     RemoveStale;
+    CleanupRetiredProxies(UpdateAppDir, False);
+    RetireProxy(UpdateAppDir, '{#ProxyDll}');
+    RetireProxy(UpdateAppDir, '{#ProxyDll32}');
   end else if CurStep = ssPostInstall then begin
     InstallCompleted := True;
+    FinishRetiredProxies(True);
+    CleanupRetiredProxies(UpdateAppDir, False);
     if UpdateMode and UpdateBackupReady then begin
       RemoveEntry(UpdateBackupDir, True);
       UpdateBackupReady := False;
@@ -942,14 +1084,15 @@ begin
     Log('M10TESTFAIL: released lock');
   end;
 #endif
-  if not UpdateMode then Exit;
-  if UpdateBackupReady and not InstallCompleted then begin
+  if UpdateMode and UpdateBackupReady and not InstallCompleted then begin
     try
       RestoreUpdateBackup;
     except
       Log('Update restore exception: ' + GetExceptionMessage);
     end;
   end;
+  if not InstallCompleted then FinishRetiredProxies(False);
+  if not UpdateMode then Exit;
   if (AppWasClosed or InstallCompleted) and (UpdateAppDir <> '') then begin
     try
       ExePath := AddBackslash(UpdateAppDir) + '{#MainExe}';
@@ -1278,6 +1421,9 @@ begin
     except
       Log('R2 file dialogs: ' + GetExceptionMessage);
     end;
+    RetireProxy(ExpandConstant('{app}'), '{#ProxyDll}');
+    RetireProxy(ExpandConstant('{app}'), '{#ProxyDll32}');
+    CleanupRetiredProxies(ExpandConstant('{app}'), True);
     try
       RemoveJumpList;
     except

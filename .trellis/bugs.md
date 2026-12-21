@@ -38,6 +38,10 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 
 | 日期 | 谁 | BUG | 变更 |
 |---|---|---|---|
+| 2026-12-21 | Claude（2.0.3 · BUG-056） | BUG-056 | 用户运行修后测试脚本 S0–S4 全部 PASS（x86 present），原话「测试通过了」：改为已修（未提交），等 2.0.3 区按路径提交后补提交号。 |
+| 2026-12-21 | Claude（2.0.3 · BUG-056）/ Codex | BUG-056 | 待验收（未提交）。安装前把旧对话框代理 DLL 改名为 `*.old-<时间>`，新文件写原名；成功后删能删的旧文件，失败时补回原名，卸载时删或移到 TEMP。隔离目录实装：修前包占用中 /UPDATE 退出码 5 且还原失败、备份残留；修后包 S0–S4（x64+x86 占用更新、占用中途失败回滚、释放后清理、占用中卸载）全过。 |
+| 2026-12-21 | Claude（2.0.3 · BUG-056） | BUG-056 | 认领，修复中。代码由 Codex 写。 |
+| 2026-12-21 | Claude（2.0.3 · BUG-055） | BUG-055 | 已提交 `7ed4f1a`（rewrite/v2，未推送），补提交号。 |
 | 2026-12-21 | Claude（2.0.3 · BUG-055） | BUG-055 | 用户实机复测原话「测试通过了」：改为已修（未提交），等 2.0.3 区按路径提交后补提交号。 |
 | 2026-12-21 | Claude（2.0.3 · BUG-055）/ Codex | BUG-055 | 待验收（未提交）。设置页能认出另一 OrielFolder 身份占用并经行内确认切换，第三方仍受保护；注册测试 14/14、设置窗口测试 62/62。等待用户实机复测。 |
 | 2026-12-21 | Claude（2.0.3 · BUG-055） | BUG-055 | 认领，修复中。代码由 Codex 写。 |
@@ -235,8 +239,8 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 | BUG-052 | 详细信息视图向下滚动后打开项目较少的文件夹会闪退 | S1 | 用户报告 2026-12-18 | 已修（c682b94） |
 | BUG-053 | 增强接管定位文件时等待较长 | S3 | 用户报告 2026-12-19 | 已修（c8f5854） |
 | BUG-054 | 外部打开文件夹或定位文件后主窗口仍在后台 | S2 | 用户报告 2026-12-19 | 已修（c8f5854） |
-| BUG-055 | Dev 版接管打开和保存对话框后，正式版只提示“其他应用”且无法切换 | S2 | 用户报告 2026-12-20 | 已修（未提交） |
-| BUG-056 | 一键更新时对话框代理 DLL 正被其他应用加载，覆盖失败导致更新回滚 | S2 | 2.0.1 发布遗留风险（2.0.3 区 2026-12-21 登记） | 待修 |
+| BUG-055 | Dev 版接管打开和保存对话框后，正式版只提示“其他应用”且无法切换 | S2 | 用户报告 2026-12-20 | 已修（`7ed4f1a`） |
+| BUG-056 | 一键更新时对话框代理 DLL 正被其他应用加载，覆盖失败导致更新回滚 | S2 | 2.0.1 发布遗留风险（2.0.3 区 2026-12-21 登记） | 已修（未提交） |
 
 ### 推迟的补测（不是 bug，不编号；测出问题再登记）
 
@@ -886,7 +890,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - 中文：同时装有 OrielFolder 和 OrielFolder Dev 时，若对话框接管被另一个版本占用，设置里只显示「其他应用正在管理」且无法切回。现在会显示具体是哪个版本在管理，并可在确认后一键切换到当前版本；未知的第三方程序仍受保护、不会被覆盖。
   - English: When the Open/Save dialog takeover was held by the other OrielFolder edition, Settings only said “Another application manages these dialogs” and offered no way back. Settings now names the edition in charge and lets you switch to the current one after confirming; registrations from unknown third-party apps are still left untouched.
 - **用户验收** 2026-12-21 用户在 Dev 实机复测，原话「测试通过了」。
-- **严重程度** S2。**状态** 已修（未提交，提交后补提交号）。
+- **严重程度** S2。**状态** 已修（`7ed4f1a`）。
 
 ### BUG-056 一键更新时对话框代理 DLL 正被其他应用加载，覆盖失败导致更新回滚
 
@@ -894,4 +898,21 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **现象与影响** 开启「接管系统保存和打开对话框」后，任何弹过打开 / 保存框的应用都会加载 `OrielFolder.FileDialogProxy.dll`（x64）或 `OrielFolder.FileDialogProxy32.dll`（x86）。一键更新或手动覆盖安装时，Inno 直接覆盖被占用的 DLL 会失败；`/UPDATE` 模式随即从 `{app}.update-backup` 还原，用户看到更新失败。
 - **位置（登记时只读核对，修前再核）** `tools/installer/OrielFolder.iss` 第 140–141 行：`{#ProxyDll}` 单独一行 `ignoreversion`，`{#ProxyDll32}` 随 `{#Payload}\*` 通配复制，都没有先改名旧文件的处理。
 - **期望** 安装前把正在使用的旧代理 DLL 改名（同目录，例如 `*.dll.old-<时间>`），新文件写入原名；已加载的进程继续用改名后的旧文件，新进程加载新文件。改名后的旧文件在下次安装 / 卸载时清理，卸载不留残留。失败时 `/UPDATE` 回滚仍能还原。
-- **严重程度** S2。**状态** 待修。
+- **原因** 安装脚本 `[Files]` 直接覆盖 `{app}` 里的代理 DLL。被其他进程加载（映像映射）的 DLL 不能覆盖，静默安装在该文件处默认 Abort（退出码 5）；`/UPDATE` 的还原又要把备份里的旧代理复制回同一个仍被占用的原名，同样失败，结果是「更新失败 + 还原失败 + `{app}.update-backup` 残留」（2026-12-21 修前包实测，比登记时描述的更糟）。同卷改名已加载的 DLL 则可以成功。
+- **修复说明**
+  - 2026-12-21，Claude（计划 / 审查 / 实测）+ Codex（代码，2 轮）。只改安装脚本，两个身份共用 `[Code]`，未改 `[Files]`、`[Setup]`、Release 专用段、`PrepareToInstall` / `/CLOSEAPP`，不需要管理员权限。
+  - `tools/installer/OrielFolder.iss`：
+    - ssInstall（备份和 `RemoveStale` 之后）：先删以前留下的 `<代理名>.old-*`（删不掉就留着），再把 x64 / x86 两个代理改名为同目录 `<代理名>.old-<yyyymmddhhnnsszzz>`（重名加 `-1`…），记下本次改名。新文件由 `[Files]` 写到原名；已加载旧文件的进程继续用改名后的文件。
+    - ssPostInstall（成功）：本次改名的若原名缺失（载荷没带）就改回去，否则尝试删掉旧文件（仍被加载就留到下次）；再清一遍旧文件。没人占用时一次更新后不留 `.old-*`。
+    - 失败（`DeinitializeSetup`）：先照旧 `/UPDATE` 还原备份，再对本次改名的：原名缺失就改回原名（Inno 自己的回滚会删掉刚写入的新代理，非 `/UPDATE` 失败时靠这一步避免注册指向不存在的 DLL）。
+    - 备份 / 还原：`CopyTreeNoReparse` 和 `PruneExtraFiles` 在 `{app}` 顶层跳过 `.old-*` 代理文件，被占用的旧文件不进备份、不被覆盖或删除，还原不再因它中断；改名在备份之后，所以还原后的原名一定是旧版代理。
+    - 卸载（`usUninstall`，在 `RestoreFileDialogProxy` 之后，顺序不变）：原名的两个代理也改名，然后所有 `.old-*` 能删就删，删不掉就同卷移到 `%TEMP%`（跨卷或失败则留下并记日志），`{app}` 因此能被 `dirifempty` 删掉。未用 `restartreplace` / 重启删除（低权限安装下需要管理员）。
+  - `tools/build-installer.ps1`：Dev 载荷在构建目录里有 `OrielFolderDev.FileDialogProxy32.dll` 时也带上（没有只警告），与正式版载荷一致，Dev 安装包可测 x86。
+  - **验证**：测试脚本 `D:\project\Orielfolder\oriel-tests\tools\bug-056\Test-Bug056.ps1`（隔离：`/DIR` 到 `oriel-tests\runs\bug-056\<run>\app`，子进程 `ORIEL_INSTANCE_SCOPE=m10test`、`LOCALAPPDATA` / `TEMP` 指向 run 目录；用测试 AppId 和测试注册根 `Software\OrielFolderDevTest\m10-2\Classes`；x64 / x86 PowerShell 进程 `LoadLibraryW` 占用代理；按 NTFS 文件 ID 判断哪个是被占用的旧文件）。修前包（HEAD 版脚本）`-Expect Broken`：S1 占用中 `/UPDATE` 退出码 5，`Defaulting to Abort … FileDialogProxy.dll`，还原 `FileCopy failed`、备份残留，PASS（复现成立）。修后包 `-Expect Fixed`：S0 全新安装；S1 x64+x86 占用中 `/UPDATE` 退出码 0、原名换成新文件、各留一个 `.old-*` 且就是被占用的那个、无备份残留；S2 占用中 `/UPDATE /M10TESTFAIL` 中途失败，退出码 5、备份还原并删除、原名在、被占用的旧文件仍在；S3 结束占用后 `/UPDATE` 退出码 0、`{app}` 无 `.old-*`；S4 占用中卸载，`{app}`、卸载项、开始菜单快捷方式都已删除，被占用的旧文件移到 TEMP——全部 PASS。第 1 次修后实跑发现 `GetDateTimeString` 的 Char 参数传了空字符串（运行时 Type Mismatch，改名没发生），第 2 轮已修。ISCC 7.1.1 编 Dev 包通过（只有原有的 `FileCopy` 改名提示）。结果：`D:\project\Orielfolder\work\releases\release-2.0.3\BUG-056\results\`；修后测试包：`D:\project\Orielfolder\oriel-tests\runs\bug-056\post-installer\`。未改 Rust，未跑 cargo。
+  - **未验证**：非 `/UPDATE` 安装中途失败时把原名改回（逻辑已审查，S2 日志证实 Inno 回滚会删掉新代理，但该分支没有实装触发）；改名重名编号；卸载时 TEMP 跨卷 / 不可写；正式身份安装包未编译（只做静态核对，与 Dev 同一段 `[Code]`）；真实用户场景（正式版一键更新时记事本等进程正占用代理）要等 2.0.3 正式包。
+  - **用户复测步骤**（可选，本机不装正式版）：① PowerShell 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-tests\tools\bug-056\Test-Bug056.ps1 -Installer D:\project\Orielfolder\oriel-tests\runs\bug-056\post-installer\OrielFolderDev-2.0.2-x64-Setup.exe -Expect Fixed`，应输出 S0–S4 PASS 和 `PASS Fixed, x86 present`（会短暂出现隔离的 Dev 窗口并被自动关闭；开始菜单会临时出现再删掉「OrielFolder Dev」）。② 正式版发布后：开启对话框接管，开着记事本「另存为」框（或用过另存为的记事本），在关于页一键更新，应更新成功；记事本再次「另存为」正常。
+- **GitHub 更新说明（草稿）**
+  - 中文：开启「接管系统保存和打开对话框」后，如果其他应用正加载着对话框组件，一键更新会失败并可能还原不完整。现在安装程序会先把正在使用的旧组件改名让位、再写入新版本，旧组件在下次安装或卸载时清理，更新无需先关闭其他应用。
+  - English: With the Open/Save dialog takeover enabled, a one-click update could fail, and its rollback could be incomplete, when another app had the dialog component loaded. The installer now moves the in-use component aside before writing the new one and cleans up the old copy on the next install or uninstall, so other apps no longer need to be closed first.
+- **用户验收** 2026-12-21 用户运行 `Test-Bug056.ps1 -Expect Fixed`（run `20261221-131036-004`），S0–S4 全部 PASS、x86 present，原话「测试通过了」。
+- **严重程度** S2。**状态** 已修（未提交）。
