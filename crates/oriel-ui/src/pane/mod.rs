@@ -10,6 +10,8 @@ mod checkbox;
 mod client;
 mod cloud_badge;
 pub mod context_menu;
+#[cfg(test)]
+mod current_folder_tests;
 pub(crate) mod dialog;
 pub mod double_click;
 pub(crate) mod drag;
@@ -23,8 +25,6 @@ pub(crate) mod home_view;
 pub mod icons;
 pub mod known;
 mod list_input;
-#[cfg(test)]
-mod listary_tests;
 pub mod log_page;
 mod log_view;
 pub(crate) mod marquee;
@@ -345,8 +345,9 @@ impl Pane<'_> {
         }
         &self.s.navigation.current
     }
-    /// Listary's new-item target, read entirely from the active pane's state.
-    pub(crate) fn listary_path(&self) -> std::path::PathBuf {
+    /// The current-folder query reports this folder for the compact open/save
+    /// dialog's open folders list, using only the active pane's state.
+    pub(crate) fn reported_folder_path(&self) -> std::path::PathBuf {
         use oriel_core::location::VirtualLocation;
         use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
 

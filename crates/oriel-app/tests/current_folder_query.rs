@@ -1,4 +1,4 @@
-//! Real Dev processes, using the Listary plugin's exact bounded message protocol.
+//! Real Dev processes, using the compact file dialog's bounded current-folder query protocol.
 #[path = "support/instance_scope.rs"]
 mod instance_scope;
 use oriel_core::{identity::CURRENT, ipc};
@@ -21,7 +21,7 @@ fn fixture() -> (PathBuf, String) {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let run = format!("listary-{}-{nanos}-{seq}", std::process::id());
+    let run = format!("current-folder-{}-{nanos}-{seq}", std::process::id());
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(run);
     fs::create_dir(&base).unwrap();
     for name in [
@@ -84,7 +84,7 @@ fn wait_until(mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(
             Instant::now() < until,
-            "Listary fixture condition exceeded 15 s"
+            "Current-folder query fixture condition exceeded 15 s"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -150,7 +150,7 @@ impl Drop for Process {
 }
 
 fn query(hwnd: HWND) -> Option<(HWND, String)> {
-    let name = HSTRING::from(CURRENT.registered_messages[0]);
+    let name = HSTRING::from(CURRENT.current_folder_message);
     // SAFETY: string lives through registration; the OS copies this identity message name.
     let msg = unsafe { RegisterWindowMessageW(&name) };
     assert_ne!(msg, 0);
@@ -252,17 +252,20 @@ fn assert_perf(base: &Path, minimum: usize) {
     let log = log(base);
     let replies: Vec<_> = log
         .lines()
-        .filter(|l| field(l, "event").as_deref() == Some("listary_reply"))
+        .filter(|l| field(l, "event").as_deref() == Some("current_folder_reply"))
         .collect();
-    assert!(replies.len() >= minimum, "missing deferred Listary events");
+    assert!(
+        replies.len() >= minimum,
+        "missing deferred current-folder events"
+    );
     // The strict <= 1000 us (1 ms) UI-thread budget is verified with the optimized
     // Dev build (tools/build-dev.ps1) on the normal desktop. This parallel debug
-    // harness checks Listary's 250 ms timeout ceiling.
+    // harness checks the caller's 250 ms timeout ceiling.
     for line in replies {
         let us: u64 = field(line, "us").unwrap().parse().unwrap();
         assert!(
             us <= 250_000,
-            "Listary synchronous reply exceeded 250 ms: {line}"
+            "Synchronous reply exceeded the caller's 250 ms timeout: {line}"
         );
         assert!(matches!(
             field(line, "empty").as_deref(),

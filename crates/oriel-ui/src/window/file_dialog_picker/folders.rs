@@ -28,12 +28,9 @@ unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
     TRUE
 }
 
-// Query both in-process and peer windows through their existing Listary provider.
+// Use each window's current-folder query for in-process windows and peers of the same identity.
 // Do not send messages inside EnumWindows or on the picker's STA.
 pub(super) fn collect_open_oriel_folders() -> Vec<PathBuf> {
-    let Some(name) = CURRENT.registered_messages.first() else {
-        return vec![];
-    };
     let mut windows = Windows {
         scoped: scoped(CURRENT.window_class, instance_scope().as_deref()),
         handles: vec![],
@@ -45,7 +42,7 @@ pub(super) fn collect_open_oriel_folders() -> Vec<PathBuf> {
             LPARAM((&mut windows as *mut Windows) as isize),
         );
         (
-            RegisterWindowMessageW(&HSTRING::from(*name)),
+            RegisterWindowMessageW(&HSTRING::from(CURRENT.current_folder_message)),
             GetForegroundWindow(),
         )
     };

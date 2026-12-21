@@ -47,7 +47,7 @@ fn forwarding_payload_validates_version_size_and_nuls_preserving_utf16() {
 }
 
 #[test]
-fn listary_normalization_matches_legacy_local_unc_and_rejections() {
+fn current_folder_normalization_accepts_local_unc_and_rejects_virtual() {
     for path in [
         "C:\\",
         "D:/a b",

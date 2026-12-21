@@ -280,7 +280,7 @@ fn network_close_releases_state_and_forwarding_before_process_rundown() {
 }
 
 #[test]
-fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() {
+fn second_instance_forwards_a_new_tab_only_to_primary_and_current_folder_query_reads_child() {
     let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let scope = instance_scope::new();
     let launch = |base: &std::path::Path, extra: &[&str]| launch_in(&scope, base, extra);
@@ -328,7 +328,7 @@ fn second_instance_forwards_a_new_tab_only_to_primary_and_listary_reads_child() 
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    let name = HSTRING::from(CURRENT.registered_messages[0]);
+    let name = HSTRING::from(CURRENT.current_folder_message);
     // SAFETY: bounded queries to this test's own child process; output buffers live
     // through synchronous SendMessageTimeout, and WM_GETTEXT is OS-marshalled.
     unsafe {

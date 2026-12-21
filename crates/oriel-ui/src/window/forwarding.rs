@@ -481,17 +481,16 @@ impl App {
     }
 }
 
-pub(super) fn setup_listary(hwnd: HWND, diag: &SharedDiagnostics) {
-    let mut messages = Vec::new();
-    for name in CURRENT.registered_messages {
-        let name = HSTRING::from(*name);
-        // SAFETY: identity string lives through synchronous registration.
-        let message = unsafe { RegisterWindowMessageW(&name) };
-        if message == 0 {
-            error(diag, &format!("register Listary: {}", Error::from_win32()));
-            return;
-        }
-        messages.push(message);
+pub(super) fn setup_current_folder_query(hwnd: HWND, diag: &SharedDiagnostics) {
+    let name = HSTRING::from(CURRENT.current_folder_message);
+    // SAFETY: identity string lives through synchronous registration.
+    let message = unsafe { RegisterWindowMessageW(&name) };
+    if message == 0 {
+        error(
+            diag,
+            &format!("register current-folder query: {}", Error::from_win32()),
+        );
+        return;
     }
     // SAFETY: hidden zero-size child has no WS_VISIBLE/WS_TABSTOP, ID or focus;
     // parent owns its destruction. Created only after first_frame.
@@ -513,19 +512,19 @@ pub(super) fn setup_listary(hwnd: HWND, diag: &SharedDiagnostics) {
     } {
         Ok(text) => {
             with_app(|a| {
-                a.listary_text = text;
-                a.listary_last = Some(String::new());
-                a.listary_messages = messages;
+                a.folder_text = text;
+                a.folder_text_last = Some(String::new());
+                a.folder_message = message;
                 a.with_pane(|p, ctx| p.post_path_display(ctx));
             });
         }
-        Err(e) => error(diag, &format!("Listary text child: {e}")),
+        Err(e) => error(diag, &format!("current-folder text child: {e}")),
     }
 }
 
-pub(super) fn listary_reply(msg: u32) -> Option<LRESULT> {
+pub(super) fn current_folder_reply(msg: u32) -> Option<LRESULT> {
     let snapshot = with_app(|a| {
-        if !a.listary_messages.contains(&msg) {
+        if a.folder_message == 0 || a.folder_message != msg {
             return None;
         }
         if a.closing || a.tool.is_some() {
@@ -534,9 +533,9 @@ pub(super) fn listary_reply(msg: u32) -> Option<LRESULT> {
         let started = std::time::Instant::now();
         Some(Some((
             a.hwnd,
-            a.listary_text,
-            a.win.active_pane().listary_path(),
-            a.listary_last.clone(),
+            a.folder_text,
+            a.win.active_pane().reported_folder_path(),
+            a.folder_text_last.clone(),
             started,
         )))
     })
@@ -553,7 +552,7 @@ pub(super) fn listary_reply(msg: u32) -> Option<LRESULT> {
         let text: Vec<_> = normalized.encode_utf16().chain(Some(0)).collect();
         // SAFETY: same-thread own hidden child; no OLE/COM, no state borrow, no focus/layout.
         let replied = unsafe { SetWindowTextW(child, PCWSTR(text.as_ptr())) }.is_ok();
-        with_app(|a| a.listary_last = replied.then(|| normalized.to_owned()));
+        with_app(|a| a.folder_text_last = replied.then(|| normalized.to_owned()));
         replied
     };
     let us = started.elapsed().as_micros().min(usize::MAX as u128) as usize;
@@ -561,7 +560,7 @@ pub(super) fn listary_reply(msg: u32) -> Option<LRESULT> {
     let _ = unsafe {
         PostMessageW(
             hwnd,
-            WM_LISTARY_PERF,
+            WM_CURRENT_FOLDER_PERF,
             WPARAM(us),
             LPARAM(isize::from(empty)),
         )
@@ -574,13 +573,13 @@ pub(super) fn listary_reply(msg: u32) -> Option<LRESULT> {
 }
 
 // M8.10: rg -n 'WM_APP\s*\+' crates found the highest allocation at +85; +86 defers perf flushes.
-pub(super) const WM_LISTARY_PERF: u32 = WM_APP + 86;
+pub(super) const WM_CURRENT_FOLDER_PERF: u32 = WM_APP + 86;
 
-pub(super) fn listary_perf(wp: WPARAM, lp: LPARAM) {
+pub(super) fn current_folder_perf(wp: WPARAM, lp: LPARAM) {
     with_app(|a| {
         record(
             &a.diag,
-            "listary_reply",
+            "current_folder_reply",
             &[
                 ("us", &wp.0.to_string()),
                 ("empty", &(lp.0 != 0).to_string()),

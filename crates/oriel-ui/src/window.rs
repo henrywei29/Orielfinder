@@ -223,9 +223,9 @@ struct App {
     initial_path: Vec<u16>,
     pending_path: Option<Vec<u16>>,
     pending_activate: bool,
-    listary_text: HWND,
-    listary_last: Option<String>,
-    listary_messages: Vec<u32>,
+    folder_text: HWND,
+    folder_text_last: Option<String>,
+    folder_message: u32,
     settings: Settings,
     cloud: cloud::State,
     git: git::State,
@@ -791,7 +791,7 @@ unsafe extern "system" fn dispatch_window_message(
             return result;
         }
         if msg >= 0xc000 {
-            if let Some(reply) = listary_reply(msg) {
+            if let Some(reply) = current_folder_reply(msg) {
                 return reply;
             }
         }
@@ -851,8 +851,8 @@ unsafe extern "system" fn dispatch_window_message(
             }
             return LRESULT(0);
         }
-        WM_LISTARY_PERF => {
-            listary_perf(wp, lp);
+        WM_CURRENT_FOLDER_PERF => {
+            current_folder_perf(wp, lp);
             return LRESULT(0);
         }
         // Dev test hook (M2 integration tests): a version-1 path sent straight to

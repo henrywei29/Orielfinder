@@ -29,9 +29,13 @@ fn identities_match_the_decision_table() {
         assert_eq!(id.mutex_name, format!("Local\\{name}.SingleInstance.v1"));
         assert_eq!(id.window_class, format!("{name}.Main"));
         assert_eq!(
-            id.registered_messages,
-            &[format!("{name}.Listary.GetCurrentFolder.v1")]
+            id.current_folder_message,
+            format!("{name}.GetCurrentFolder.v1")
         );
+        assert!(!id
+            .current_folder_message
+            .to_ascii_lowercase()
+            .contains(concat!("list", "ary")));
     }
     assert_eq!(
         identity::CURRENT.data_dir_name,

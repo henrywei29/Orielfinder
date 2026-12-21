@@ -21,7 +21,7 @@ pub(super) fn sync_path_display() {
         a.initial_path = text.clone();
         (
             a.hwnd,
-            a.listary_text,
+            a.folder_text,
             text,
             a.win
                 .active()
@@ -46,21 +46,21 @@ pub(super) fn sync_path_display() {
             a.diag.clone(),
         )
     });
-    if let Some((main, listary, text, title, diag)) = snapshot {
-        for (hwnd, text) in [(main, &title), (listary, &text)] {
+    if let Some((main, folder_text, text, title, diag)) = snapshot {
+        for (hwnd, text) in [(main, &title), (folder_text, &text)] {
             if hwnd.is_invalid() {
                 continue;
             }
             // SAFETY: own live child HWND, NUL-terminated buffer, no APP borrow.
             let result = unsafe { SetWindowTextW(hwnd, PCWSTR(text.as_ptr())) };
-            if hwnd == listary {
+            if hwnd == folder_text {
                 // Cache exactly what the child received. The synchronous query
                 // still rechecks the active pane, including Miller and search.
                 let last = result
                     .as_ref()
                     .ok()
                     .and_then(|_| String::from_utf16(&text[..text.len() - 1]).ok());
-                with_app(|a| a.listary_last = last);
+                with_app(|a| a.folder_text_last = last);
             }
             if let Err(e) = result {
                 error(&diag, &format!("path display: {e}"));

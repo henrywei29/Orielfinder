@@ -462,8 +462,9 @@ impl Drop for State {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn listary_is_empty_while_search_results_are_active() {
-        let mut p = super::super::listary_tests::pane(crate::views::ViewMode::Details, false);
+    fn reported_folder_is_empty_while_search_results_are_active() {
+        let mut p =
+            super::super::current_folder_tests::pane(crate::views::ViewMode::Details, false);
         p.s.search.save_once(
             &mut p.s.model,
             &mut p.s.views,
@@ -472,7 +473,7 @@ mod tests {
             crate::views::Views::new(crate::views::ViewMode::Details, &crate::strings::EN),
         );
         assert!(p.s.search.active());
-        assert!(p.as_pane().listary_path().as_os_str().is_empty());
+        assert!(p.as_pane().reported_folder_path().as_os_str().is_empty());
     }
     use super::*;
     use crate::views::{View, ViewMode};

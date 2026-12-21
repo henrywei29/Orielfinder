@@ -710,7 +710,7 @@ pub(super) fn create_edit() {
                 hub::mark_ready();
             }
             if with_app(|a| a.tool.is_none()).unwrap_or(false) {
-                setup_listary(hwnd, &diag);
+                setup_current_folder_query(hwnd, &diag);
             }
             // Do not activate a background/automated window just because its child is ready.
             // SAFETY: query only, on this window's UI thread.

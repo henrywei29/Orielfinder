@@ -91,7 +91,7 @@ fn folder_views_return_the_current_folder_without_following_selection() {
         p.s.model
             .selection
             .click(&p.s.model.indices, 0, false, false);
-        assert_eq!(p.as_pane().listary_path(), Path::new(r"D:\current"));
+        assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\current"));
     }
 }
 
@@ -99,13 +99,13 @@ fn folder_views_return_the_current_folder_without_following_selection() {
 fn miller_parent_follows_an_open_child_even_in_double_click_mode() {
     let mut p = miller(true, true, &[]);
     assert_eq!(p.s.views.miller.active_index(), 0);
-    assert_eq!(p.as_pane().listary_path(), Path::new(r"D:\folder"));
+    assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\folder"));
 }
 
 #[test]
 fn miller_follows_single_click_selection_but_not_double_click_or_rename() {
     let mut p = miller(false, false, &[]);
-    assert_eq!(p.as_pane().listary_path(), Path::new(r"D:\folder"));
+    assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\folder"));
     let target = rename::capture_target(
         ViewMode::MillerColumns,
         Some((0, &p.s.views.miller.paths())),
@@ -130,9 +130,9 @@ fn miller_follows_single_click_selection_but_not_double_click_or_rename() {
         select: true,
         keyboard_cues: false,
     });
-    assert_eq!(p.as_pane().listary_path(), Path::new(r"D:\"));
+    assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\"));
     let mut double = miller(true, false, &[]);
-    assert_eq!(double.as_pane().listary_path(), Path::new(r"D:\"));
+    assert_eq!(double.as_pane().reported_folder_path(), Path::new(r"D:\"));
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn miller_explicit_empty_or_file_selected_child_uses_that_column() {
                 .selection
                 .click(&p.s.model.indices, 0, false, false);
         }
-        assert_eq!(p.as_pane().listary_path(), Path::new(r"D:\folder"));
+        assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\folder"));
     }
 }
 
@@ -153,31 +153,31 @@ fn miller_explicit_empty_or_file_selected_child_uses_that_column() {
 fn miller_multiple_or_invalid_selections_stay_on_the_active_column() {
     let mut p = miller(false, false, &[]);
     p.s.model.selection.selected.insert(1);
-    assert_eq!(p.as_pane().listary_path(), Path::new(r"D:\"));
+    assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\"));
     p.s.model.selection.selected.clear();
     p.s.model.selection.selected.insert(99);
-    assert_eq!(p.as_pane().listary_path(), Path::new(r"D:\"));
+    assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\"));
     for (name, attrs) in [("file.zip", 0), (".", 16), ("..", 16)] {
         p.s.model.set_listing(listing(&[(name, attrs)]));
         p.s.model
             .selection
             .click(&p.s.model.indices, 0, false, false);
-        assert_eq!(p.as_pane().listary_path(), Path::new(r"D:\"));
+        assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\"));
     }
     p.s.views.miller = Default::default();
-    assert!(p.as_pane().listary_path().as_os_str().is_empty());
+    assert!(p.as_pane().reported_folder_path().as_os_str().is_empty());
 }
 
 #[test]
-fn special_views_logs_and_virtual_locations_offer_no_listary_folder() {
+fn special_views_logs_and_virtual_locations_offer_no_reported_folder() {
     let mut p = pane(ViewMode::Details, false);
     for location in [special::Location::Home, special::Location::RecycleBin] {
         p.s.location = location;
-        assert!(p.as_pane().listary_path().as_os_str().is_empty());
+        assert!(p.as_pane().reported_folder_path().as_os_str().is_empty());
     }
     p.s.location = special::Location::Folder;
     p.s.log_page.open = true;
-    assert!(p.as_pane().listary_path().as_os_str().is_empty());
+    assert!(p.as_pane().reported_folder_path().as_os_str().is_empty());
     p.s.log_page.open = false;
     for mode in [
         ViewMode::Home,
@@ -186,7 +186,7 @@ fn special_views_logs_and_virtual_locations_offer_no_listary_folder() {
         ViewMode::ActionLog,
     ] {
         p.s.views.set_mode(mode);
-        assert!(p.as_pane().listary_path().as_os_str().is_empty());
+        assert!(p.as_pane().reported_folder_path().as_os_str().is_empty());
     }
     p.s.views.set_mode(ViewMode::Details);
     for path in [
@@ -202,14 +202,14 @@ fn special_views_logs_and_virtual_locations_offer_no_listary_folder() {
     ] {
         p.s.navigation.current = path.into();
         assert_eq!(
-            oriel_core::ipc::normalize(&p.as_pane().listary_path().to_string_lossy()),
+            oriel_core::ipc::normalize(&p.as_pane().reported_folder_path().to_string_lossy()),
             "",
             "{path}"
         );
     }
     p.s.navigation.current = r"\\server\share\sub".into();
     assert_eq!(
-        oriel_core::ipc::normalize(&p.as_pane().listary_path().to_string_lossy()),
+        oriel_core::ipc::normalize(&p.as_pane().reported_folder_path().to_string_lossy()),
         r"\\server\share\sub"
     );
 }

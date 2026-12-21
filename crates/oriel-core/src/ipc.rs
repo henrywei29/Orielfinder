@@ -1,4 +1,4 @@
-//! Versioned COPYDATA wire format and the legacy Listary path rules (no filesystem I/O).
+//! Versioned COPYDATA wire format and the current-folder query path rules (no filesystem I/O).
 pub const COPYDATA_MAGIC: usize = 0x4f524c31;
 pub const MAX_PAYLOAD: usize = 65536;
 
@@ -126,7 +126,9 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
     }
 }
 
-/// Return the input unchanged when it satisfies ListaryFolderPath.Normalize.
+/// Return drive-letter paths and UNC paths rooted at `\\server\share` unchanged.
+/// Return an empty string for virtual locations, Shell namespace paths, invalid
+/// characters, or alternate data streams.
 pub fn normalize(path: &str) -> &str {
     if path.is_empty()
         || path.contains(['\0', '\r', '\n', '"', '<', '>', '|'])
