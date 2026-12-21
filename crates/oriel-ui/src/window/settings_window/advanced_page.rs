@@ -2,7 +2,7 @@
 //! No new native control ids or timers: this page uses existing drawn controls.
 use super::*;
 use crate::controls::{ButtonStyle, Card, CardRow, Combo};
-use oriel_core::{identity::Identity, paths::AppPaths};
+use oriel_core::{catalogue::format_pattern, identity::Identity, paths::AppPaths};
 use oriel_shell::{default_fm::SettingsState, file_dialog_reg::RegState as FileDialogRegState};
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
@@ -53,6 +53,7 @@ pub(super) struct Model {
     pub filedlg: Option<FileDialogRegState>,
     pub filedlg_loaded: bool,
     pub filedlg_busy: bool,
+    filedlg_confirming: bool,
     pub message: Option<TextKey>,
 }
 impl Model {
@@ -66,6 +67,7 @@ impl Model {
             filedlg: None,
             filedlg_loaded: false,
             filedlg_busy: false,
+            filedlg_confirming: false,
             message: None,
         }
     }
@@ -74,12 +76,26 @@ impl Model {
             && !self
                 .filedlg
                 .as_ref()
-                .is_some_and(|st| st.has_foreign_conflict)
+                .is_some_and(|st| st.has_foreign_conflict || st.sibling_owner.is_some())
+    }
+    fn filedlg_owner(&self) -> Option<&'static str> {
+        self.filedlg
+            .filter(|st| !st.has_foreign_conflict)?
+            .sibling_owner
+    }
+    /// Only confirmation of a visible, idle switch can dispatch a write.
+    pub fn filedlg_switch(&mut self, id: &str) -> bool {
+        if self.filedlg_busy || self.filedlg_owner().is_none() {
+            return false;
+        }
+        let confirmed = self.filedlg_confirming && id == "advanced.fileDialog.confirm";
+        self.filedlg_confirming = id == "advanced.fileDialog.switch";
+        confirmed
     }
     pub fn filedlg_on(&self) -> bool {
         self.filedlg.as_ref().is_some_and(|st| st.is_enabled)
     }
-    pub fn filedlg_text(&self) -> &'static str {
+    pub fn filedlg_text(&self) -> String {
         let s = language::strings();
         s.t(if self.filedlg_busy || !self.filedlg_loaded {
             TextKey::Settings_FileDialogTakeoverChecking
@@ -89,11 +105,14 @@ impl Model {
             .is_some_and(|st| st.has_foreign_conflict)
         {
             TextKey::Settings_FileDialogTakeoverConflict
+        } else if let Some(owner) = self.filedlg_owner() {
+            return format_pattern(s.t(TextKey::Settings_FileDialogTakeoverOwner), &[&owner]);
         } else if self.filedlg_on() {
             TextKey::Settings_FileDialogTakeoverOn
         } else {
             TextKey::Settings_FileDialogTakeoverOff
         })
+        .into()
     }
     pub fn fm_enabled(&self) -> bool {
         default_fm_enabled(CURRENT, self.fm_busy)
@@ -123,6 +142,16 @@ pub(super) fn prepare_text(
     level: f32,
 ) -> Result<ControlText> {
     let mut text = ControlText::new(engine, c, width, level)?;
+    if c.id == "advanced.fileDialog.confirmPrompt" {
+        text.name = engine.layout_wrapped(
+            &c.name.encode_utf16().collect::<Vec<_>>(),
+            (width - 32.).max(1.),
+            (13. + level) * 1.2 * 3.,
+            13. + level,
+            3,
+            false,
+        )?;
+    }
     if matches!(
         c.id.as_str(),
         "advanced.logs" | "advanced.dumps" | "advanced.data"
@@ -148,6 +177,7 @@ pub(in crate::window) enum Update {
     },
     FileDialog {
         state: std::result::Result<FileDialogRegState, String>,
+        after_failure: Option<FileDialogRegState>,
     },
 }
 fn control(id: &str, title: TextKey, description: &str, kind: Kind) -> Control {
@@ -199,7 +229,7 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
     let mut filedlg = control(
         "advanced.fileDialog",
         TextKey::Settings_FileDialogTakeover,
-        model.filedlg_text(),
+        &model.filedlg_text(),
         Kind::Toggle(model.filedlg_on()),
     );
     filedlg.enabled = model.filedlg_enabled();
@@ -256,6 +286,48 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         ),
         thumbs,
         filedlg,
+    ];
+    if let Some(owner) = model.filedlg_owner() {
+        if model.filedlg_confirming {
+            let prompt = format_pattern(
+                s.t(TextKey::Settings_FileDialogTakeoverConfirmPrompt),
+                &[&CURRENT.display_name, &owner],
+            );
+            let mut info = Control::new(
+                "advanced.fileDialog.confirmPrompt",
+                &prompt,
+                Kind::Info {
+                    warning: true,
+                    closable: false,
+                    closed: false,
+                },
+            );
+            info.tooltip = prompt;
+            c.push(info);
+            let mut confirm = control(
+                "advanced.fileDialog.confirm",
+                TextKey::Settings_FileDialogTakeoverConfirm,
+                "",
+                Kind::Button(ButtonStyle::Accent),
+            );
+            let mut cancel = button("advanced.fileDialog.cancel", TextKey::Cancel);
+            confirm.enabled = !model.filedlg_busy;
+            cancel.enabled = !model.filedlg_busy;
+            c.extend([confirm, cancel]);
+        } else {
+            let mut switch = Control::new(
+                "advanced.fileDialog.switch",
+                &format_pattern(
+                    s.t(TextKey::Settings_FileDialogTakeoverSwitch),
+                    &[&CURRENT.display_name],
+                ),
+                Kind::Button(ButtonStyle::Normal),
+            );
+            switch.enabled = !model.filedlg_busy;
+            c.push(switch);
+        }
+    }
+    c.extend([
         control(
             "advanced.logs",
             TextKey::Settings_AdvancedLogs,
@@ -272,7 +344,7 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         ),
         button("advanced.dumps.open", TextKey::Settings_OpenDumps),
         button("advanced.dumps.copy", TextKey::Settings_AdvancedCopyPath),
-    ];
+    ]);
     c.append(&mut fm_controls);
     c.push(Control::toggle(
         "advanced.explorerTakeover",
@@ -309,7 +381,24 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
 }
 pub(super) fn cards(controls: &[Control]) -> Vec<Card> {
     let index = |id: &str| controls.iter().position(|c| c.id == id).unwrap();
-    let mut cards = Vec::new();
+    let mut filedlg = Card::new(index("advanced.fileDialog"));
+    if let Some(i) = controls
+        .iter()
+        .position(|c| c.id == "advanced.fileDialog.switch")
+    {
+        filedlg = filedlg.row(CardRow::buttons(vec![i]));
+    } else if let Some(i) = controls
+        .iter()
+        .position(|c| c.id == "advanced.fileDialog.confirmPrompt")
+    {
+        filedlg = filedlg
+            .row(CardRow::new(vec![i]))
+            .row(CardRow::buttons(vec![
+                index("advanced.fileDialog.confirm"),
+                index("advanced.fileDialog.cancel"),
+            ]));
+    }
+    let mut cards = vec![filedlg];
     for target in ["logs", "dumps"] {
         cards.push(
             Card::new(index(&format!("advanced.{target}"))).row(CardRow::buttons(vec![
@@ -414,11 +503,89 @@ mod tests {
             }
         }
         let layout = cards(&controls);
-        assert_eq!(layout.len(), 4);
+        assert_eq!(layout.len(), 5);
+        assert!(layout
+            .iter()
+            .any(|card| controls[card.header].id == "advanced.fileDialog"));
         assert!(controls
             .iter()
             .filter(|c| matches!(c.kind, Kind::Button(_)))
             .all(|c| c.id.starts_with("advanced.")));
+    }
+
+    #[test]
+    fn sibling_switch_requires_inline_confirmation_and_respects_busy_and_conflict() {
+        use oriel_core::identity::{DEV, RELEASE};
+        let sibling = if CURRENT.exe_name == DEV.exe_name {
+            RELEASE
+        } else {
+            DEV
+        };
+        let mut model = Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+        model.filedlg_loaded = true;
+        model.filedlg = Some(FileDialogRegState {
+            sibling_owner: Some(sibling.display_name),
+            ..Default::default()
+        });
+        let initial = build(&model);
+        let card = cards(&initial)
+            .into_iter()
+            .find(|c| initial[c.header].id == "advanced.fileDialog")
+            .unwrap();
+        let toggle = &initial[card.header];
+        assert!(!toggle.enabled && toggle.description.contains(sibling.display_name));
+        let switch = &initial[card.rows[0].controls[0]];
+        assert_eq!(switch.id, "advanced.fileDialog.switch");
+        assert!(switch.enabled && switch.name.contains(CURRENT.display_name));
+        assert!(!model.filedlg_switch("advanced.fileDialog.confirm"));
+        assert!(!model.filedlg_switch(&switch.id));
+        let confirming = build(&model);
+        let card = cards(&confirming)
+            .into_iter()
+            .find(|c| confirming[c.header].id == toggle.id)
+            .unwrap();
+        let prompt = &confirming[card.rows[0].controls[0]];
+        assert!(matches!(prompt.kind, Kind::Info { warning: true, .. }));
+        assert!(
+            prompt.name.contains(CURRENT.display_name)
+                && prompt.name.contains(sibling.display_name)
+        );
+        let buttons: Vec<_> = card.rows[1]
+            .controls
+            .iter()
+            .map(|&i| confirming[i].id.as_str())
+            .collect();
+        assert_eq!(
+            buttons,
+            ["advanced.fileDialog.confirm", "advanced.fileDialog.cancel"]
+        );
+        assert!(!model.filedlg_switch(buttons[1]));
+        assert!(build(&model).iter().any(|c| c.id == switch.id));
+        assert!(!model.filedlg_switch(&switch.id));
+        model.filedlg_busy = true;
+        let busy = build(&model);
+        for id in &buttons {
+            assert!(!busy.iter().find(|c| c.id == *id).unwrap().enabled);
+        }
+        assert!(!model.filedlg_switch(buttons[0]));
+        model.filedlg_busy = false;
+        assert!(model.filedlg_switch(buttons[0]));
+        assert!(!model.filedlg_switch(buttons[0]));
+        assert!(!model.filedlg_switch(&switch.id));
+        model.filedlg.as_mut().unwrap().has_foreign_conflict = true;
+        let conflict = build(&model);
+        assert!(!conflict
+            .iter()
+            .any(|c| c.id.starts_with("advanced.fileDialog.")));
+        assert!(!model.filedlg_switch(buttons[0]));
+        assert_eq!(
+            conflict
+                .iter()
+                .find(|c| c.id == toggle.id)
+                .unwrap()
+                .description,
+            language::strings().t(TextKey::Settings_FileDialogTakeoverConflict)
+        );
     }
 
     #[test]
@@ -439,6 +606,7 @@ mod tests {
         model.filedlg = Some(FileDialogRegState {
             is_enabled: true,
             has_foreign_conflict: false,
+            sibling_owner: None,
         });
         let on = build(&model);
         let c1 = on.iter().find(|c| c.id == "advanced.fileDialog").unwrap();
@@ -452,6 +620,7 @@ mod tests {
         model.filedlg = Some(FileDialogRegState {
             is_enabled: false,
             has_foreign_conflict: true,
+            sibling_owner: None,
         });
         let conflict = build(&model);
         let c2 = conflict

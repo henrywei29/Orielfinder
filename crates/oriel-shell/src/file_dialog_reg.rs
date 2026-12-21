@@ -4,7 +4,7 @@
 //! and operate exclusively inside `HKCU\Software\OrielFolderDevTest\`.
 pub use crate::default_fm::ClassesRoot;
 use crate::default_fm::DfmError;
-use oriel_core::identity::{Identity, CURRENT};
+use oriel_core::identity::{Identity, CURRENT, DEV, RELEASE};
 use std::path::{Path, PathBuf};
 use windows::{
     core::{HSTRING, PCWSTR, PWSTR},
@@ -20,6 +20,8 @@ pub const SLOTS: [&str; 2] = [
 pub struct RegState {
     pub is_enabled: bool,
     pub has_foreign_conflict: bool,
+    /// Display name of the other OrielFolder identity, even in a mixed conflict.
+    pub sibling_owner: Option<&'static str>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -269,6 +271,45 @@ fn proxy_name(id: &Identity, flags: REG_SAM_FLAGS) -> &'static str {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Owner {
+    Current,
+    Sibling(&'static str),
+    Foreign,
+}
+
+impl RegState {
+    fn observe(&mut self, owner: Owner, configured: bool) {
+        self.is_enabled &= owner == Owner::Current && configured;
+        match owner {
+            Owner::Current => {}
+            Owner::Sibling(name) => self.sibling_owner = Some(name),
+            Owner::Foreign => self.has_foreign_conflict = true,
+        }
+    }
+
+    fn can_enable(self, allow_sibling: bool) -> bool {
+        !self.has_foreign_conflict && (allow_sibling || self.sibling_owner.is_none())
+    }
+}
+
+// Only existing keys reach this check. An absent or invalid default is protected.
+fn owner(id: &Identity, flags: REG_SAM_FLAGS, path: &Path) -> Owner {
+    if owned(proxy_name(id, flags), path) {
+        return Owner::Current;
+    }
+    let sibling = if id.exe_name == DEV.exe_name {
+        &RELEASE
+    } else {
+        &DEV
+    };
+    if owned(proxy_name(sibling, flags), path) {
+        Owner::Sibling(sibling.display_name)
+    } else {
+        Owner::Foreign
+    }
+}
+
 // A Dev install built without the optional x86 target must retain its native toggle.
 // Disable and host cleanup always inspect both views, including a stale x86 slot.
 fn installed_views(root: &ClassesRoot, id: &Identity, dll: &Path) -> Vec<(REG_SAM_FLAGS, PathBuf)> {
@@ -290,7 +331,7 @@ pub fn query_at(
     }
     let mut state = RegState {
         is_enabled: true,
-        has_foreign_conflict: false,
+        ..Default::default()
     };
     for (flags, expected_dll) in installed_views(root, identity, expected_dll) {
         let root = View { root, flags };
@@ -300,13 +341,11 @@ pub fn query_at(
                 continue;
             };
             let path = key.string("")?.map(PathBuf::from).unwrap_or_default();
-            let ours = owned(proxy_name(identity, flags), &path);
-            state.has_foreign_conflict |= !ours;
-            state.is_enabled &= ours
-                && path
-                    .as_os_str()
-                    .eq_ignore_ascii_case(expected_dll.as_os_str())
+            let configured = path
+                .as_os_str()
+                .eq_ignore_ascii_case(expected_dll.as_os_str())
                 && key.string("ThreadingModel")?.as_deref() == Some("Apartment");
+            state.observe(owner(identity, flags, &path), configured);
         }
     }
     Ok(state)
@@ -317,7 +356,17 @@ pub fn enable_at(
     identity: &Identity,
     proxy_dll: &Path,
 ) -> Result<(), RegError> {
-    enable_with(root, identity, proxy_dll, |_, key| {
+    enable_with(root, identity, proxy_dll, false, |_, key| {
+        key.set("ThreadingModel", "Apartment")
+    })
+}
+
+pub fn switch_at(
+    root: &ClassesRoot,
+    identity: &Identity,
+    proxy_dll: &Path,
+) -> Result<(), RegError> {
+    enable_with(root, identity, proxy_dll, true, |_, key| {
         key.set("ThreadingModel", "Apartment")
     })
 }
@@ -326,9 +375,10 @@ fn enable_with(
     root: &ClassesRoot,
     id: &Identity,
     dll: &Path,
+    allow_sibling: bool,
     finish: impl Fn(&str, &RegKey) -> Result<(), RegError>,
 ) -> Result<(), RegError> {
-    if query_at(root, id, dll)?.has_foreign_conflict {
+    if !query_at(root, id, dll)?.can_enable(allow_sibling) {
         return Err(RegError::Conflict);
     }
     let views = installed_views(root, id, dll);
@@ -342,19 +392,17 @@ fn enable_with(
         for slot in SLOTS {
             let mut write = || {
                 let previous = if let Some(key) = RegKey::open(root, slot)? {
-                    if key
-                        .string("")?
-                        .as_ref()
-                        .is_some_and(|s| s.eq_ignore_ascii_case(path))
-                        && key.string("ThreadingModel")?.as_deref() == Some("Apartment")
-                    {
+                    let old = key.string("")?.ok_or(RegError::Conflict)?;
+                    match owner(id, *flags, Path::new(&old)) {
+                        Owner::Current => {}
+                        Owner::Sibling(_) if allow_sibling => {}
+                        _ => return Err(RegError::Conflict),
+                    }
+                    let threading = key.string("ThreadingModel")?;
+                    if old.eq_ignore_ascii_case(path) && threading.as_deref() == Some("Apartment") {
                         return Ok(());
                     }
-                    let old = key.string("")?.ok_or(RegError::Conflict)?;
-                    if !owned(proxy_name(id, *flags), Path::new(&old)) {
-                        return Err(RegError::Conflict);
-                    }
-                    Some((old, key.string("ThreadingModel")?))
+                    Some((old, threading))
                 } else {
                     None
                 };
@@ -452,19 +500,32 @@ pub fn query_current(exe_path: &Path) -> Result<RegState, RegError> {
 }
 
 pub fn set_current(exe_path: &Path, enable: bool) -> Result<RegState, RegError> {
+    if enable {
+        return enable_current(exe_path, enable_at);
+    }
     let dll = expected_proxy_dll(exe_path, CURRENT).ok_or(RegError::InvalidDll)?;
     let root = ClassesRoot::current_user_classes();
-    if enable {
-        if !exe_path.is_file() {
-            return Err(RegError::MissingHost);
-        }
-        if !dll.is_file() {
-            return Err(RegError::InvalidDll);
-        }
-        enable_at(&root, CURRENT, &dll)?;
-    } else {
-        disable_at(&root, CURRENT)?;
+    disable_at(&root, CURRENT)?;
+    query_at(&root, CURRENT, &dll)
+}
+
+pub fn switch_current(exe_path: &Path) -> Result<RegState, RegError> {
+    enable_current(exe_path, switch_at)
+}
+
+fn enable_current(
+    exe_path: &Path,
+    register: fn(&ClassesRoot, &Identity, &Path) -> Result<(), RegError>,
+) -> Result<RegState, RegError> {
+    let dll = expected_proxy_dll(exe_path, CURRENT).ok_or(RegError::InvalidDll)?;
+    let root = ClassesRoot::current_user_classes();
+    if !exe_path.is_file() {
+        return Err(RegError::MissingHost);
     }
+    if !dll.is_file() {
+        return Err(RegError::InvalidDll);
+    }
+    register(&root, CURRENT, &dll)?;
     query_at(&root, CURRENT, &dll)
 }
 

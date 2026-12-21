@@ -1227,4 +1227,8 @@ Settings_FileDialogTakeoverChecking	正在检查…
 Settings_FileDialogTakeoverOn	已开启
 Settings_FileDialogTakeoverOff	已关闭
 Settings_FileDialogTakeoverConflict	其他应用正在管理这些对话框。
+Settings_FileDialogTakeoverOwner	{0} 正在管理这些对话框。
+Settings_FileDialogTakeoverSwitch	改用 {0}
+Settings_FileDialogTakeoverConfirmPrompt	将由 {0} 接管系统的打开和保存对话框，{1} 不再接管。之后可随时在 {1} 的设置中切换回去。
+Settings_FileDialogTakeoverConfirm	切换
 Settings_FileDialogTakeoverFailed	无法更改文件对话框设置。

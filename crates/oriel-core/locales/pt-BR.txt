@@ -1226,4 +1226,8 @@ Settings_FileDialogTakeoverChecking	Verificando…
 Settings_FileDialogTakeoverOn	Ativado
 Settings_FileDialogTakeoverOff	Desativado
 Settings_FileDialogTakeoverConflict	Outro aplicativo gerencia essas caixas de diálogo.
+Settings_FileDialogTakeoverOwner	{0} gerencia essas caixas de diálogo.
+Settings_FileDialogTakeoverSwitch	Mudar para {0}
+Settings_FileDialogTakeoverConfirmPrompt	{0} passará a gerenciar as caixas de diálogo Abrir e Salvar do sistema no lugar de {1}. Você pode reverter a mudança a qualquer momento nas configurações de {1}.
+Settings_FileDialogTakeoverConfirm	Mudar
 Settings_FileDialogTakeoverFailed	Não foi possível alterar a configuração das caixas de diálogo.

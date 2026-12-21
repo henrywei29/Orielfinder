@@ -1226,4 +1226,8 @@ Settings_FileDialogTakeoverChecking	Vérification…
 Settings_FileDialogTakeoverOn	Activé
 Settings_FileDialogTakeoverOff	Désactivé
 Settings_FileDialogTakeoverConflict	Une autre application gère ces boîtes de dialogue.
+Settings_FileDialogTakeoverOwner	{0} gère ces boîtes de dialogue.
+Settings_FileDialogTakeoverSwitch	Passer à {0}
+Settings_FileDialogTakeoverConfirmPrompt	{0} gérera les boîtes de dialogue système Ouvrir et Enregistrer à la place de {1}. Vous pourrez revenir en arrière à tout moment dans les paramètres de {1}.
+Settings_FileDialogTakeoverConfirm	Changer
 Settings_FileDialogTakeoverFailed	Impossible de modifier le réglage des boîtes de dialogue.

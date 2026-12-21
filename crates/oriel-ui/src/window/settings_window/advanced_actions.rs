@@ -1,7 +1,13 @@
 //! Worker-owned Git/default-FM discovery and actions; owner inbox opens folders.
 use super::*;
 use advanced_page::{Git, Update};
-use oriel_shell::default_fm::SettingsAction;
+use oriel_shell::{default_fm::SettingsAction, file_dialog_reg};
+
+enum FileDialogAction {
+    Query,
+    Set(bool),
+    Switch,
+}
 
 impl State {
     pub(super) fn visit_advanced(&mut self) {
@@ -43,7 +49,7 @@ impl State {
             self.start_default_fm(SettingsAction::Refresh);
         }
         if !self.advanced.filedlg_loaded && !self.advanced.filedlg_busy {
-            self.start_file_dialog_reg(None);
+            self.start_file_dialog_reg(FileDialogAction::Query);
         }
         self.refresh_advanced();
     }
@@ -87,7 +93,10 @@ impl State {
                     }
                 }
             }
-            Update::FileDialog { state } => {
+            Update::FileDialog {
+                state,
+                after_failure,
+            } => {
                 self.advanced.filedlg_busy = false;
                 self.advanced.filedlg_loaded = true;
                 match state {
@@ -95,6 +104,9 @@ impl State {
                         self.advanced.filedlg = Some(state);
                     }
                     Err(e) => {
+                        if let Some(current) = after_failure {
+                            self.advanced.filedlg = Some(current);
+                        }
                         self.advanced.message = Some(TextKey::Settings_FileDialogTakeoverFailed);
                         error(&self.diag, &format!("advanced file dialog takeover: {e}"));
                     }
@@ -136,7 +148,20 @@ impl State {
         }
         if id == "advanced.fileDialog" {
             if self.advanced.filedlg_enabled() {
-                self.start_file_dialog_reg(Some(value.as_bool() == Some(true)));
+                self.start_file_dialog_reg(FileDialogAction::Set(value.as_bool() == Some(true)));
+            }
+            return true;
+        }
+        if matches!(
+            id,
+            "advanced.fileDialog.switch"
+                | "advanced.fileDialog.confirm"
+                | "advanced.fileDialog.cancel"
+        ) {
+            if self.advanced.filedlg_switch(id) {
+                self.start_file_dialog_reg(FileDialogAction::Switch);
+            } else {
+                self.refresh_advanced();
             }
             return true;
         }
@@ -160,30 +185,38 @@ impl State {
     }
     #[cfg(not(feature = "release"))]
     fn start_default_fm(&mut self, _action: SettingsAction) {}
-    fn start_file_dialog_reg(&mut self, toggle: Option<bool>) {
+    fn start_file_dialog_reg(&mut self, action: FileDialogAction) {
         if self.advanced.filedlg_busy {
             return;
         }
         self.advanced.filedlg_busy = true;
-        if toggle.is_some() {
+        if !matches!(action, FileDialogAction::Query) {
             self.advanced.message = None;
         }
         let no = self.no;
         let spawned = std::thread::Builder::new()
             .name("oriel-settings-filedlg".into())
             .spawn(move || {
+                let mut after_failure = None;
                 let state = (|| -> std::result::Result<_, String> {
                     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                    match toggle {
-                        Some(enable) => oriel_shell::file_dialog_reg::set_current(&exe, enable)
-                            .map_err(|e| e.to_string()),
-                        None => oriel_shell::file_dialog_reg::query_current(&exe)
-                            .map_err(|e| e.to_string()),
+                    let result = match action {
+                        FileDialogAction::Query => file_dialog_reg::query_current(&exe),
+                        FileDialogAction::Set(enable) => file_dialog_reg::set_current(&exe, enable),
+                        FileDialogAction::Switch => file_dialog_reg::switch_current(&exe),
+                    };
+                    // Refresh changed ownership without losing the original write error.
+                    if result.is_err() && !matches!(action, FileDialogAction::Query) {
+                        after_failure = file_dialog_reg::query_current(&exe).ok();
                     }
+                    result.map_err(|e| e.to_string())
                 })();
                 hub::settings_message(Message::Advanced {
                     no,
-                    update: Update::FileDialog { state },
+                    update: Update::FileDialog {
+                        state,
+                        after_failure,
+                    },
                 });
             });
         if let Err(e) = spawned {

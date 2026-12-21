@@ -1226,4 +1226,8 @@ Settings_FileDialogTakeoverChecking	Wird geprüft…
 Settings_FileDialogTakeoverOn	Aktiviert
 Settings_FileDialogTakeoverOff	Deaktiviert
 Settings_FileDialogTakeoverConflict	Eine andere Anwendung verwaltet diese Dialoge.
+Settings_FileDialogTakeoverOwner	{0} verwaltet diese Dialoge.
+Settings_FileDialogTakeoverSwitch	Zu {0} wechseln
+Settings_FileDialogTakeoverConfirmPrompt	{0} übernimmt die Systemdialoge zum Öffnen und Speichern von {1}. In den Einstellungen von {1} können Sie jederzeit zurückwechseln.
+Settings_FileDialogTakeoverConfirm	Wechseln
 Settings_FileDialogTakeoverFailed	Die Einstellung für Dateidialoge konnte nicht geändert werden.

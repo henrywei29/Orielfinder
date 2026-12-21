@@ -1226,4 +1226,8 @@ Settings_FileDialogTakeoverChecking	확인 중…
 Settings_FileDialogTakeoverOn	켜짐
 Settings_FileDialogTakeoverOff	꺼짐
 Settings_FileDialogTakeoverConflict	다른 앱이 이 대화 상자를 관리합니다.
+Settings_FileDialogTakeoverOwner	{0}에서 이 대화 상자를 관리합니다.
+Settings_FileDialogTakeoverSwitch	{0}(으)로 전환
+Settings_FileDialogTakeoverConfirmPrompt	이제 {0}에서 {1} 대신 시스템의 열기 및 저장 대화 상자를 관리합니다. 언제든지 {1} 설정에서 다시 전환할 수 있습니다.
+Settings_FileDialogTakeoverConfirm	전환
 Settings_FileDialogTakeoverFailed	파일 대화 상자 설정을 변경하지 못했습니다.

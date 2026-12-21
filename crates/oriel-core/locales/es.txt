@@ -1226,4 +1226,8 @@ Settings_FileDialogTakeoverChecking	Comprobando…
 Settings_FileDialogTakeoverOn	Activado
 Settings_FileDialogTakeoverOff	Desactivado
 Settings_FileDialogTakeoverConflict	Otra aplicación administra estos diálogos.
+Settings_FileDialogTakeoverOwner	{0} administra estos diálogos.
+Settings_FileDialogTakeoverSwitch	Cambiar a {0}
+Settings_FileDialogTakeoverConfirmPrompt	{0} gestionará los diálogos del sistema para abrir y guardar archivos en lugar de {1}. Puedes volver a cambiar en cualquier momento en la configuración de {1}.
+Settings_FileDialogTakeoverConfirm	Cambiar
 Settings_FileDialogTakeoverFailed	No se pudo cambiar la configuración de los diálogos de archivos.

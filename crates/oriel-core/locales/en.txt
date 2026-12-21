@@ -1227,4 +1227,8 @@ Settings_FileDialogTakeoverChecking	Checking…
 Settings_FileDialogTakeoverOn	Enabled
 Settings_FileDialogTakeoverOff	Disabled
 Settings_FileDialogTakeoverConflict	Another application manages these dialogs.
+Settings_FileDialogTakeoverOwner	{0} manages these dialogs.
+Settings_FileDialogTakeoverSwitch	Switch to {0}
+Settings_FileDialogTakeoverConfirmPrompt	{0} will take over the system Open and Save dialogs from {1}. You can switch back anytime in the settings for {1}.
+Settings_FileDialogTakeoverConfirm	Switch
 Settings_FileDialogTakeoverFailed	Couldn’t change the file dialog setting.

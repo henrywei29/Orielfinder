@@ -1226,4 +1226,8 @@ Settings_FileDialogTakeoverChecking	Sprawdzanie…
 Settings_FileDialogTakeoverOn	Włączone
 Settings_FileDialogTakeoverOff	Wyłączone
 Settings_FileDialogTakeoverConflict	Inna aplikacja zarządza tymi oknami.
+Settings_FileDialogTakeoverOwner	Tymi oknami zarządza {0}.
+Settings_FileDialogTakeoverSwitch	Przełącz na {0}
+Settings_FileDialogTakeoverConfirmPrompt	{0} przejmie od {1} obsługę systemowych okien otwierania i zapisywania plików. W każdej chwili możesz cofnąć tę zmianę w ustawieniach {1}.
+Settings_FileDialogTakeoverConfirm	Przełącz
 Settings_FileDialogTakeoverFailed	Nie udało się zmienić ustawień okien wyboru plików.

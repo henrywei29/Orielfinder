@@ -1226,4 +1226,8 @@ Settings_FileDialogTakeoverChecking	確認中…
 Settings_FileDialogTakeoverOn	有効
 Settings_FileDialogTakeoverOff	無効
 Settings_FileDialogTakeoverConflict	別のアプリがこれらのダイアログを管理しています。
+Settings_FileDialogTakeoverOwner	{0} がこれらのダイアログを管理しています。
+Settings_FileDialogTakeoverSwitch	{0} に切り替える
+Settings_FileDialogTakeoverConfirmPrompt	システムの「開く」と「保存」のダイアログは、今後 {0} が {1} に代わって管理します。{1} の設定でいつでも元に戻せます。
+Settings_FileDialogTakeoverConfirm	切り替える
 Settings_FileDialogTakeoverFailed	ファイルダイアログの設定を変更できませんでした。
