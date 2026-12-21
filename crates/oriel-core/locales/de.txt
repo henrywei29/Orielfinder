@@ -396,6 +396,7 @@ Ui_ops_delete_confirm_2	„{0}“
 Ui_ops_delete_confirm_3	diese {0} Elemente
 Ui_ops_delete_confirm_4	{0} endgültig löschen?
 Ui_ops_delete_confirm_5	{0} in den Papierkorb verschieben?
+Ui_ops_delete_confirm_6	{0} lässt sich nicht in den Papierkorb verschieben. Endgültig löschen?
 Ui_ops_describe_1	Komprimieren nach
 Ui_ops_describe_2	Entpacken
 Ui_ops_drop_copy_1	Nach %1 kopieren
@@ -1029,7 +1030,7 @@ Settings_ZipJapanese	Japanisch (CP932)
 Settings_ZipWestern	Westeuropäisch (CP1252)
 Settings_QuickLook	Schnellansicht
 Settings_NextKey	Gilt ab dem nächsten Tastendruck.
-Settings_NextDelete	Gilt für den nächsten Löschvorgang.
+Settings_NextDelete	Wenn deaktiviert, verschiebt Delete Elemente ohne Nachfrage in den Papierkorb. Bei endgültigem Löschen (Shift+Delete) oder wenn der Papierkorb nicht verfügbar ist, ist weiterhin eine Bestätigung erforderlich.
 Settings_UndoHistory	Größe des Rückgängigverlaufs
 Settings_Shelf	Dateiablage
 Settings_NextContextMenu	Gilt beim nächsten Öffnen eines App-Kontextmenüs.

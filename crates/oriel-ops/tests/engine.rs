@@ -38,6 +38,7 @@ struct Fake {
     root: PathBuf,
     stored: Mutex<Vec<(Vec<u8>, PathBuf, PathBuf)>>,
     batches: Mutex<Vec<Vec<PathBuf>>>,
+    guarded: std::sync::atomic::AtomicBool,
     deny: std::sync::atomic::AtomicBool,
 }
 impl Fake {
@@ -48,11 +49,31 @@ impl Fake {
             root,
             stored: Mutex::new(vec![]),
             batches: Mutex::new(vec![]),
+            guarded: Default::default(),
             deny: std::sync::atomic::AtomicBool::new(true),
         }
     }
 }
 impl ShellOps for Fake {
+    fn recycle_only(
+        &self,
+        paths: &[PathBuf],
+        progress: &mut dyn FnMut(oriel_ops::progress::Progress),
+        cancel: &dyn Fn() -> bool,
+    ) -> Vec<DeleteResult> {
+        self.guarded.store(true, Ordering::Relaxed);
+        paths
+            .iter()
+            .map(|p| {
+                if p.ends_with("no-bin") {
+                    DeleteResult::NotRecyclable
+                } else {
+                    self.delete(std::slice::from_ref(p), true, progress, cancel)
+                        .remove(0)
+                }
+            })
+            .collect()
+    }
     fn can_recycle(&self, _: &Path) -> bool {
         true
     }
@@ -440,6 +461,7 @@ fn nested_merge_totals_and_batched_replace_undo() {
     assert_eq!(fs::read(t.0.join("dst/tree/a")).unwrap(), b"new");
     assert_eq!(f.batches.lock().unwrap().len(), 1);
     assert_eq!(f.batches.lock().unwrap()[0].len(), 2);
+    assert!(!f.guarded.load(Ordering::Relaxed));
     let undo = run(JobSpec::Undo(Box::new(out.record.unwrap())), &o, &f, &[]);
     assert!(undo.success, "{:?}", undo.errors);
     assert_eq!(fs::read(t.0.join("dst/tree/a")).unwrap(), b"old");
@@ -563,6 +585,7 @@ fn copy_move_forced_cross_volume_and_undo() {
             );
             assert!(out.success, "{:?}", out.errors);
             assert_eq!(source.exists(), !moving);
+            assert!(!f.guarded.load(Ordering::Relaxed));
             assert_eq!(fs::read(t.0.join("d/tree/a")).unwrap(), b"hello");
             let undo = run(JobSpec::Undo(Box::new(out.record.unwrap())), &o, &f, &[]);
             assert!(undo.success, "{:?}", undo.errors);
@@ -570,6 +593,50 @@ fn copy_move_forced_cross_volume_and_undo() {
             assert!(!t.0.join("d/tree").exists());
         }
     }
+}
+
+#[test]
+fn imp007_rejected_delete_keeps_file_and_only_records_actual_changes() {
+    let t = Temp::new();
+    let keep = t.file("no-bin", b"stay");
+    let fake = Fake::new(&t);
+    let delete = |paths, recycle| {
+        run(
+            JobSpec::Delete { paths, recycle },
+            &Options::default(),
+            &fake,
+            &[],
+        )
+    };
+    let out = delete(vec![keep.clone()], true);
+    assert_eq!(out.errors.len(), 1);
+    assert_eq!(out.errors[0].code, NOT_RECYCLABLE);
+    assert_eq!(out.errors[0].path, keep);
+    assert!(out.error_summary.is_none() && out.record.is_none() && out.affected_paths.is_empty());
+    assert_eq!(fs::read(&keep).unwrap(), b"stay");
+
+    let ok = t.file("ok", b"undo");
+    let fail = t.file("fail", b"fail");
+    let mixed = delete(vec![keep.clone(), ok.clone(), fail], true);
+    assert_eq!(mixed.affected_paths, std::slice::from_ref(&ok));
+    let summary = mixed.error_summary.unwrap();
+    assert!(
+        summary.contains("denied") && !summary.contains("no-bin"),
+        "{summary}"
+    );
+    let record = mixed.record.unwrap();
+    assert_eq!(record.spec.sources(), std::slice::from_ref(&ok));
+    assert!(matches!(record.changes.as_slice(), [Change::Recycled { path, .. }] if path == &ok));
+    let undo = run(
+        JobSpec::Undo(Box::new(record)),
+        &Options::default(),
+        &fake,
+        &[],
+    );
+    assert!(undo.success && ok.exists() && keep.exists());
+    fake.guarded.store(false, Ordering::Relaxed);
+    assert!(delete(vec![keep.clone()], false).success);
+    assert!(!keep.exists() && !fake.guarded.load(Ordering::Relaxed));
 }
 
 #[test]

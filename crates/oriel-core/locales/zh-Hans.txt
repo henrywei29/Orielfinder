@@ -396,6 +396,7 @@ Ui_ops_delete_confirm_2	“{0}”
 Ui_ops_delete_confirm_3	这 {0} 项
 Ui_ops_delete_confirm_4	要永久删除{0}吗？
 Ui_ops_delete_confirm_5	要将{0}移到回收站吗？
+Ui_ops_delete_confirm_6	无法将{0}移到回收站。要永久删除吗？
 Ui_ops_describe_1	压缩为
 Ui_ops_describe_2	解压
 Ui_ops_drop_copy_1	复制到 %1
@@ -921,7 +922,7 @@ Settings_ZipWestern	西欧（CP1252）
 Settings_QuickLook	Quick Look
 Settings_NextKey	下次按键时生效。
 Settings_ConfirmDelete	删除确认
-Settings_NextDelete	下次删除时生效。
+Settings_NextDelete	关闭后，按 Delete 直接移到回收站，不再询问。按 Shift+Delete 永久删除或项目无法移到回收站时，仍会要求确认。
 Settings_UndoHistory	撤销历史数量
 Settings_Undo10	10
 Settings_Undo20	20

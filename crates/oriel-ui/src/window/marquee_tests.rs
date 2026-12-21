@@ -16,7 +16,7 @@ impl Drop for TestWindow {
         }
     }
 }
-fn with_pane(test: fn(&mut OwnedPane, &mut PaneContext<'_>)) {
+pub(crate) fn with_pane(test: fn(&mut OwnedPane, &mut PaneContext<'_>)) {
     // SAFETY: built-in STATIC class; hidden test window, no activation/input.
     let window = TestWindow(unsafe {
         CreateWindowExW(

@@ -396,6 +396,7 @@ Ui_ops_delete_confirm_2	«{0}»
 Ui_ops_delete_confirm_3	estos {0} elementos
 Ui_ops_delete_confirm_4	¿Eliminar permanentemente {0}?
 Ui_ops_delete_confirm_5	¿Mover {0} a la Papelera de reciclaje?
+Ui_ops_delete_confirm_6	No se puede mover {0} a la Papelera de reciclaje. ¿Eliminar permanentemente?
 Ui_ops_describe_1	Comprimir en
 Ui_ops_describe_2	Extraer
 Ui_ops_drop_copy_1	Copiar a %1
@@ -1027,7 +1028,7 @@ Settings_ZipAutomatic	Automática (codificación del sistema)
 Settings_ZipJapanese	Japonés (CP932)
 Settings_ZipWestern	Occidental (CP1252)
 Settings_NextKey	Se aplica en la próxima pulsación de tecla.
-Settings_NextDelete	Se aplica a la próxima eliminación.
+Settings_NextDelete	Si se desactiva, Delete mueve los elementos a la Papelera sin preguntar. Se seguirá pidiendo confirmación al eliminar permanentemente (Shift+Delete) o si un elemento no se puede mover a la Papelera.
 Settings_UndoHistory	Tamaño del historial de deshacer
 Settings_Shelf	Bandeja de archivos
 Settings_NextContextMenu	Se aplica al abrir de nuevo un menú contextual de la aplicación.

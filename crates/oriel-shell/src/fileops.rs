@@ -21,7 +21,7 @@ use std::{
 use windows::{
     core::{implement, Interface, HRESULT, PCWSTR},
     Win32::{
-        Foundation::{E_ABORT, E_FAIL},
+        Foundation::{ERROR_CLOUD_FILE_NOT_SUPPORTED, E_ABORT, E_FAIL},
         System::{
             Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER},
             Threading::GetCurrentThreadId,
@@ -32,6 +32,7 @@ use windows::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeleteResult {
     Deleted { bin_id: Option<Vec<u8>> },
+    NotRecyclable,
     Missing,
     Failed { code: u32, message: String },
 }
@@ -91,9 +92,14 @@ fn code(e: &windows::core::Error) -> u32 {
         code
     }
 }
-fn failed(e: windows::core::Error) -> DeleteResult {
+const CLOUD_NOT_SUPPORTED: HRESULT = HRESULT::from_win32(ERROR_CLOUD_FILE_NOT_SUPPORTED.0);
+
+fn delete_failure(recycle_only: bool, e: &windows::core::Error) -> DeleteResult {
+    if recycle_only && e.code() == CLOUD_NOT_SUPPORTED {
+        return DeleteResult::NotRecyclable;
+    }
     DeleteResult::Failed {
-        code: code(&e),
+        code: code(e),
         message: e.to_string(),
     }
 }
@@ -105,6 +111,7 @@ struct Callbacks<'a> {
     percent: f64,
 }
 struct State {
+    recycle_only: bool,
     context: AtomicUsize,
     thread: u32,
     entered: AtomicBool,
@@ -161,10 +168,13 @@ impl State {
             if let Some(p) = percent {
                 ctx.percent = p;
             }
+            // Shell may report 100% even when a veto left items unprocessed.
+            // Only the forced event after result collection completes a batch.
             if force
-                || ctx
-                    .last
-                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(100))
+                || (ctx.percent < 100.0
+                    && ctx
+                        .last
+                        .is_none_or(|last| last.elapsed() >= Duration::from_millis(100)))
             {
                 ctx.last = Some(Instant::now());
                 (ctx.progress)(Progress {
@@ -185,6 +195,67 @@ pub fn delete(
     progress: &mut dyn FnMut(Progress),
     cancel: &dyn Fn() -> bool,
 ) -> Vec<DeleteResult> {
+    run_delete(paths, recycle, false, progress, cancel)
+}
+
+/// User Delete must never give the Shell permission to fall back to permanent deletion.
+pub fn recycle_only(
+    paths: &[PathBuf],
+    progress: &mut dyn FnMut(Progress),
+    cancel: &dyn Fn() -> bool,
+) -> Vec<DeleteResult> {
+    run_delete(paths, true, true, progress, cancel)
+}
+
+fn reject_delete(recycle_only: bool, flags: u32) -> bool {
+    recycle_only && flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0
+}
+
+fn batch_vetoed(
+    only: bool,
+    results: &HashMap<String, DeleteResult>,
+    batch_error: Option<HRESULT>,
+    queued: usize,
+) -> bool {
+    // A batch error cannot identify which item the provider refused.
+    only && (results.values().any(|r| *r == DeleteResult::NotRecyclable)
+        || (queued > 1 && batch_error == Some(CLOUD_NOT_SUPPORTED)))
+}
+
+fn survivor_failure(
+    only: bool,
+    queued: usize,
+    result: Option<&DeleteResult>,
+    performed: &windows::core::Result<()>,
+) -> DeleteResult {
+    match result {
+        Some(r @ (DeleteResult::NotRecyclable | DeleteResult::Failed { .. })) => r.clone(),
+        // Only a single unreported item can inherit the provider's refusal.
+        _ => match performed {
+            Err(e) => delete_failure(only && queued == 1 && result.is_none(), e),
+            Ok(()) => DeleteResult::Failed {
+                code: E_FAIL.0 as u32,
+                message: String::new(),
+            },
+        },
+    }
+}
+
+fn retry_delete(vetoed: bool, exists: bool, result: Option<&DeleteResult>) -> bool {
+    vetoed && exists && result.is_none()
+}
+
+fn retry_batches(pending: &[usize]) -> impl Iterator<Item = &[usize]> {
+    pending.chunks(1)
+}
+
+fn run_delete(
+    paths: &[PathBuf],
+    recycle: bool,
+    only: bool,
+    progress: &mut dyn FnMut(Progress),
+    cancel: &dyn Fn() -> bool,
+) -> Vec<DeleteResult> {
     let mut out = paths
         .iter()
         .map(|p| {
@@ -198,6 +269,42 @@ pub fn delete(
             }
         })
         .collect::<Vec<_>>();
+    if paths.is_empty() || cancel() {
+        for result in &mut out {
+            if let DeleteResult::Failed { code, .. } = result {
+                *code = E_ABORT.0 as u32;
+            }
+        }
+        return out;
+    }
+    let indices: Vec<_> = (0..paths.len()).collect();
+    let pending = delete_batch(paths, &indices, &mut out, recycle, only, progress, cancel);
+    // Only a veto leaves pending items. Queue each survivor just once more so
+    // another veto cannot force us to parse the rest of a UNC selection again.
+    for (i, batch) in retry_batches(&pending).enumerate() {
+        if cancel() {
+            break;
+        }
+        let completed = paths.len() - pending.len() + i;
+        let mut report = |mut p: Progress| {
+            p.percent = (completed as f64 * 100.0 + p.percent) / paths.len() as f64;
+            progress(p);
+        };
+        delete_batch(paths, batch, &mut out, recycle, only, &mut report, cancel);
+    }
+    out
+}
+
+fn delete_batch(
+    paths: &[PathBuf],
+    indices: &[usize],
+    out: &mut [DeleteResult],
+    recycle: bool,
+    only: bool,
+    progress: &mut dyn FnMut(Progress),
+    cancel: &dyn Fn() -> bool,
+) -> Vec<usize> {
+    let mut pending = Vec::new();
     let run = (|| -> windows::core::Result<()> {
         let _apartment = Apartment::initialize()?;
         // SAFETY: COM apartment is initialized, all interfaces are dropped before it.
@@ -224,6 +331,7 @@ pub fn delete(
         });
         // SAFETY: reads only the current thread's identifier.
         let state = Arc::new(State {
+            recycle_only: only,
             context: AtomicUsize::new((&mut *callbacks as *mut Callbacks<'_>) as usize),
             thread: unsafe { GetCurrentThreadId() },
             entered: AtomicBool::new(false),
@@ -245,8 +353,10 @@ pub fn delete(
         // SAFETY: sink/state/callback storage live through synchronous Perform.
         let cookie = unsafe { op.Advise(&sink) }?;
         let mut queued = vec![];
-        for (index, path) in paths.iter().enumerate() {
+        for &index in indices {
+            let path = &paths[index];
             if !path.exists() {
+                out[index] = DeleteResult::Missing;
                 continue;
             }
             if cancel() {
@@ -263,7 +373,7 @@ pub fn delete(
             });
             match result {
                 Ok(()) => queued.push(index),
-                Err(e) => out[index] = failed(e),
+                Err(e) => out[index] = delete_failure(false, &e),
             }
         }
         // SAFETY: queue and sink belong to this STA. Always unadvise before scope exit.
@@ -274,40 +384,39 @@ pub fn delete(
         };
         let results = lock(&state.results);
         let recycled = lock(&state.recycled);
+        let count = queued.len();
+        let batch_error = performed.as_ref().err().map(|e| e.code());
+        let vetoed = batch_vetoed(only, &results, batch_error, count);
         let bin = recycle_bin_folder().ok();
         for index in queued {
             let path = &paths[index];
             // Existence afterwards is the ground truth (M3.7 rule): a folder's own
             // callback may report a non-success copy-engine code although the whole
             // folder went to the bin, and a "done" callback never hides a survivor.
-            out[index] = match (path.exists(), results.get(&path_key(path))) {
-                (false, _) => DeleteResult::Deleted {
+            let exists = path.exists();
+            let result = results.get(&path_key(path));
+            if retry_delete(vetoed, exists, result) {
+                pending.push(index);
+            }
+            out[index] = if exists {
+                survivor_failure(only, count, result, &performed)
+            } else {
+                DeleteResult::Deleted {
                     bin_id: recycled
                         .get(&path_key(path))
                         .zip(bin.as_ref())
                         .and_then(|(physical, bin)| bin_id(bin, physical)),
-                },
-                (true, Some(DeleteResult::Failed { code, message })) => DeleteResult::Failed {
-                    code: *code,
-                    message: message.clone(),
-                },
-                (true, _) => performed.as_ref().err().map_or(
-                    DeleteResult::Failed {
-                        code: E_FAIL.0 as u32,
-                        message: String::new(),
-                    },
-                    |e| DeleteResult::Failed {
-                        code: code(e),
-                        message: e.to_string(),
-                    },
-                ),
+                }
             };
         }
-        let _ = state.notify(None, Some(100.0), true);
+        if pending.is_empty() {
+            let _ = state.notify(None, Some(100.0), true);
+        }
         Ok(())
     })();
     if let Err(e) = run {
-        for (p, r) in paths.iter().zip(&mut out) {
+        for &index in indices {
+            let (p, r) = (&paths[index], &mut out[index]);
             if p.exists() && !matches!(r, DeleteResult::Missing) {
                 *r = DeleteResult::Failed {
                     code: code(&e),
@@ -316,7 +425,7 @@ pub fn delete(
             }
         }
     }
-    out
+    pending
 }
 /// Absolute path with Windows separators, as Shell parsing expects.
 fn shell_path(path: &Path) -> PathBuf {
@@ -615,13 +724,18 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     ) -> windows::core::Result<()> {
         Ok(())
     }
-    fn PreDeleteItem(&self, _: u32, item: Option<&IShellItem>) -> windows::core::Result<()> {
-        self.state.notify(
-            item.and_then(|i| display(i, SIGDN_FILESYSPATH).ok())
-                .map(PathBuf::from),
-            None,
-            false,
-        )
+    fn PreDeleteItem(&self, flags: u32, item: Option<&IShellItem>) -> windows::core::Result<()> {
+        let path = item
+            .and_then(|i| display(i, SIGDN_FILESYSPATH).ok())
+            .map(PathBuf::from);
+        if reject_delete(self.state.recycle_only, flags) {
+            self.state.notify(None, None, false)?;
+            if let Some(path) = path {
+                lock(&self.state.results).insert(path_key(&path), DeleteResult::NotRecyclable);
+            }
+            return Err(windows::Win32::Foundation::E_ACCESSDENIED.into());
+        }
+        self.state.notify(path, None, false)
     }
     fn PostDeleteItem(
         &self,
@@ -640,12 +754,14 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
                 }
                 DeleteResult::Deleted { bin_id: None }
             } else {
-                DeleteResult::Failed {
-                    code: code(&windows::core::Error::from_hresult(hr)),
-                    message: windows::core::Error::from_hresult(hr).to_string(),
-                }
+                let error = windows::core::Error::from_hresult(hr);
+                delete_failure(self.state.recycle_only, &error)
             };
-            lock(&self.state.results).insert(path_key(&path), result);
+            let mut results = lock(&self.state.results);
+            let key = path_key(&path);
+            if results.get(&key) != Some(&DeleteResult::NotRecyclable) {
+                results.insert(key, result);
+            }
         }
         Ok(())
     }
@@ -683,5 +799,194 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     }
     fn ResumeTimer(&self) -> windows::core::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oriel_core::test_root::TestDir;
+
+    fn fixtures() -> TestDir {
+        TestDir::under(
+            Path::new(r"D:\project\Orielfolder\oriel-tests\runs\imp-007"),
+            "shell",
+        )
+    }
+
+    #[test]
+    #[ignore = "manual: real Shell, disposable files only"]
+    fn imp007_predelete_batch() {
+        let dir = fixtures();
+        let paths = ["first", "second"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::write(path, b"probe").unwrap();
+        }
+        // Force no recycle flag, but keep the veto enabled. Observe just one
+        // PerformOperations call, before the production retry logic.
+        let mut out = vec![DeleteResult::Missing; 2];
+        let pending = delete_batch(&paths, &[0, 1], &mut out, false, true, &mut |_| {}, &|| {
+            false
+        });
+        eprintln!("one batch: {out:?}, pending: {pending:?}");
+        assert!(paths.iter().all(|p| p.exists()));
+        assert!(out.contains(&DeleteResult::NotRecyclable));
+    }
+
+    #[test]
+    fn bug058_cloud_refusal_requires_confirmation_only_for_user_recycle() {
+        let error = windows::core::Error::from_hresult(HRESULT::from_win32(379));
+        // Permanent deletion and replacement recycling both pass only=false to run_delete.
+        assert!(matches!(
+            delete_failure(false, &error),
+            DeleteResult::Failed { code: 379, .. }
+        ));
+        let denied = windows::core::Error::from_hresult(HRESULT::from_win32(395));
+        assert!(matches!(
+            delete_failure(true, &denied),
+            DeleteResult::Failed { code: 395, .. }
+        ));
+        assert_eq!(delete_failure(true, &error), DeleteResult::NotRecyclable);
+    }
+
+    #[test]
+    fn bug058_cloud_refusal_retries_only_unreported_survivors() {
+        let error = windows::core::Error::from_hresult(HRESULT::from_win32(379));
+        let refusal = delete_failure(true, &error);
+        let results = HashMap::from([("cloud".to_owned(), refusal)]);
+        let vetoed = batch_vetoed(true, &results, None, 4);
+        let pending: Vec<_> = ["cloud", "local", "gone", "other"]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &key)| {
+                retry_delete(vetoed, key != "gone", results.get(key)).then_some(i)
+            })
+            .collect();
+        assert_eq!(retry_batches(&pending).collect::<Vec<_>>(), [&[1], &[3]]);
+    }
+
+    #[test]
+    fn bug058_batch_only_379_retries_ambiguous_items_once() {
+        let results = HashMap::new();
+        let hr = Some(HRESULT::from_win32(379));
+        assert!(!batch_vetoed(false, &results, hr, 2));
+        assert!(!batch_vetoed(true, &results, hr, 1));
+        assert!(!batch_vetoed(true, &results, Some(E_ABORT), 2));
+        assert!(batch_vetoed(true, &results, hr, 2));
+    }
+
+    #[test]
+    fn bug058_only_a_single_unreported_survivor_inherits_379() {
+        let performed = Err(windows::core::Error::from_hresult(HRESULT::from_win32(379)));
+        assert_eq!(
+            survivor_failure(true, 1, None, &performed),
+            DeleteResult::NotRecyclable
+        );
+        let done = DeleteResult::Deleted { bin_id: None };
+        for (only, count, result) in [(false, 1, None), (true, 2, None), (true, 1, Some(&done))] {
+            assert!(matches!(
+                survivor_failure(only, count, result, &performed),
+                DeleteResult::Failed { code: 379, .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn imp007_retry_only_unreported_survivors_after_veto() {
+        let veto = DeleteResult::NotRecyclable;
+        let failure = DeleteResult::Failed {
+            code: 5,
+            message: String::new(),
+        };
+        assert!(retry_delete(true, true, None));
+        assert!(!retry_delete(false, true, None));
+        assert!(!retry_delete(true, false, None));
+        assert!(!retry_delete(true, true, Some(&veto)));
+        assert!(!retry_delete(true, true, Some(&failure)));
+        assert!(!retry_delete(
+            true,
+            true,
+            Some(&DeleteResult::Deleted { bin_id: None })
+        ));
+    }
+
+    #[test]
+    fn imp007_no_veto_needs_no_retry_batches() {
+        // Only a veto can populate pending, even if the Shell omitted a result.
+        let pending: Vec<_> = (0..4).filter(|_| retry_delete(false, true, None)).collect();
+        assert_eq!(retry_batches(&pending).count(), 0);
+    }
+
+    #[test]
+    fn imp007_veto_retries_each_remaining_index_once() {
+        let pending: Vec<_> = (1..200).collect();
+        let batches: Vec<_> = retry_batches(&pending).collect();
+        assert_eq!(batches.len(), 199);
+        for (batch, index) in batches.into_iter().zip(&pending) {
+            assert_eq!(batch, std::slice::from_ref(index));
+        }
+    }
+
+    #[test]
+    fn imp007_flags_only_allow_a_recycle_in_guarded_mode() {
+        let recycle = TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32;
+        assert!(reject_delete(true, 0));
+        assert!(reject_delete(true, !recycle));
+        assert!(!reject_delete(true, recycle));
+        assert!(!reject_delete(true, recycle | 1));
+        assert!(!reject_delete(false, 0));
+    }
+
+    #[test]
+    #[ignore = "manual: requires localhost D$ and a working local Recycle Bin"]
+    fn imp007_unc_and_local() {
+        check_unc_and_local(1);
+    }
+
+    #[test]
+    #[ignore = "manual: requires localhost D$ and a working local Recycle Bin"]
+    fn imp007_three_unc_then_local() {
+        check_unc_and_local(3);
+    }
+
+    fn check_unc_and_local(count: usize) {
+        let dir = fixtures();
+        let mut paths = Vec::new();
+        for i in 0..count {
+            let network = dir.path().join(format!("network-{i}.txt"));
+            std::fs::write(&network, b"keep").unwrap();
+            let unc = Path::new(r"\\localhost\D$").join(network.strip_prefix(r"D:\").unwrap());
+            assert_eq!(std::fs::read(&unc).unwrap(), b"keep");
+            paths.push(unc);
+        }
+        let local = dir.path().join("local.txt");
+        std::fs::write(&local, b"undo").unwrap();
+        paths.push(local.clone());
+        let mut events = Vec::new();
+        let out = recycle_only(&paths, &mut |p| events.push(p.percent), &|| false);
+        let ids: Vec<_> = out
+            .iter()
+            .filter_map(|row| match row {
+                DeleteResult::Deleted { bin_id: Some(id) } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let kept = paths[..count]
+            .iter()
+            .all(|p| std::fs::read(p).is_ok_and(|v| v == b"keep"));
+        let removed = !local.exists();
+        let restored = restore(&ids);
+        assert_eq!(restored.len(), ids.len());
+        assert!(restored.iter().all(|r| r.result.is_ok()));
+        assert_eq!(out.len(), paths.len());
+        assert_eq!(out[..count], vec![DeleteResult::NotRecyclable; count]);
+        assert!(
+            matches!(out[count], DeleteResult::Deleted { bin_id: Some(_) }),
+            "{out:?}"
+        );
+        assert!(kept && removed);
+        assert_eq!(std::fs::read(local).unwrap(), b"undo");
+        assert_eq!(events.last(), Some(&100.0));
+        assert_eq!(events.iter().filter(|&&p| p == 100.0).count(), 1);
     }
 }

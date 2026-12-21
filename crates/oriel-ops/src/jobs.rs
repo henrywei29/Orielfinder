@@ -273,9 +273,13 @@ impl From<RenameRecord> for Record {
         }
     }
 }
+/// Private operation code: the item survived and needs a separate user decision.
+pub const NOT_RECYCLABLE: u32 = 0xA007_0001;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeleteResult {
     Deleted { bin_id: Option<Vec<u8>> },
+    NotRecyclable,
     Missing,
     Failed { code: u32, message: String },
 }
@@ -303,6 +307,14 @@ pub trait ShellOps: Send + Sync + 'static {
         progress: &mut dyn FnMut(Progress),
         cancel: &dyn Fn() -> bool,
     ) -> Vec<DeleteResult>;
+    fn recycle_only(
+        &self,
+        paths: &[PathBuf],
+        progress: &mut dyn FnMut(Progress),
+        cancel: &dyn Fn() -> bool,
+    ) -> Vec<DeleteResult> {
+        self.delete(paths, true, progress, cancel)
+    }
     fn restore(&self, ids: &[Vec<u8>]) -> Vec<RestoreResult>;
     fn create_shortcut(&self, target: &Path, lnk: &Path, working_dir: &Path)
         -> Result<(), OpError>;
@@ -401,17 +413,18 @@ pub fn auto_remove_delay(files: usize, percent: f64) -> Duration {
     })
 }
 pub fn summarize(errors: &[OpError], partial: bool, prefix: &str) -> Option<String> {
-    if errors.is_empty() {
+    let failures = errors.iter().filter(|e| e.code != NOT_RECYCLABLE);
+    let count = failures.clone().count();
+    if count == 0 {
         return None;
     }
-    let mut s = errors
-        .iter()
+    let mut s = failures
         .take(3)
         .map(|e| format!("{}: {} ({})", e.path.display(), e.message, e.code))
         .collect::<Vec<_>>()
         .join("\n");
-    if errors.len() > 3 {
-        s.push_str(&format!("\n... (+{})", errors.len() - 3));
+    if count > 3 {
+        s.push_str(&format!("\n... (+{})", count - 3));
     }
     Some(if partial {
         format!("{prefix}:\n{s}")

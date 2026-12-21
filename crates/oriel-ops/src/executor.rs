@@ -98,7 +98,12 @@ pub fn execute(
                 return out;
             }
             JobSpec::Delete { paths, recycle } => {
-                work.delete(paths, *recycle, false);
+                if *recycle {
+                    let results = shell.recycle_only(paths, work.progress, &|| control.cancelled());
+                    work.deleted(paths, results, false);
+                } else {
+                    work.delete(paths, false, false);
+                }
             }
             JobSpec::NewFolder { parent, base_name } => {
                 let r = (|| {
@@ -225,7 +230,19 @@ pub fn execute(
         None
     } else {
         (!work.changes.is_empty()).then(|| Record {
-            spec: Box::new(spec.clone()),
+            // Redo must not re-submit items retained by the user.
+            spec: Box::new(
+                if matches!(spec, JobSpec::Delete { recycle: true, .. })
+                    && work.errors.iter().any(|e| e.code == NOT_RECYCLABLE)
+                {
+                    JobSpec::Delete {
+                        paths: work.affected.clone(),
+                        recycle: true,
+                    }
+                } else {
+                    spec.clone()
+                },
+            ),
             changes: work.changes,
             answers: answers.to_vec(),
         })
@@ -315,6 +332,14 @@ impl Work<'_> {
         let results = self
             .shell
             .delete(paths, recycle, self.progress, &|| self.control.cancelled());
+        self.deleted(paths, results, replaced)
+    }
+    fn deleted(
+        &mut self,
+        paths: &[PathBuf],
+        results: Vec<DeleteResult>,
+        replaced: bool,
+    ) -> Vec<bool> {
         paths
             .iter()
             .enumerate()
@@ -335,6 +360,13 @@ impl Work<'_> {
                         });
                     }
                     true
+                }
+                Some(DeleteResult::NotRecyclable) => {
+                    // Check on the worker, never on the UI thread (may be UNC).
+                    if path.exists() {
+                        self.errors.push(OpError::new(NOT_RECYCLABLE, path, ""));
+                    }
+                    false
                 }
                 Some(DeleteResult::Missing) => {
                     self.errors.push(OpError::new(2, path, "missing"));

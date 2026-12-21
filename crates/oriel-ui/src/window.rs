@@ -63,7 +63,7 @@ mod jump_list;
 mod jump_list_tests;
 mod language;
 #[cfg(test)]
-mod marquee_tests;
+pub(crate) mod marquee_tests;
 mod multi;
 mod palette;
 mod path_display;

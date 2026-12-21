@@ -396,6 +396,7 @@ Ui_ops_delete_confirm_2	'{0}'
 Ui_ops_delete_confirm_3	these {0} items
 Ui_ops_delete_confirm_4	Permanently delete {0}?
 Ui_ops_delete_confirm_5	Move {0} to the Recycle Bin?
+Ui_ops_delete_confirm_6	Can’t move {0} to the Recycle Bin. Delete permanently?
 Ui_ops_describe_1	Compress to
 Ui_ops_describe_2	Extract
 Ui_ops_drop_copy_1	Copy to %1
@@ -921,7 +922,7 @@ Settings_ZipWestern	Western (CP1252)
 Settings_QuickLook	Quick Look
 Settings_NextKey	Applies on the next key press.
 Settings_ConfirmDelete	Confirm deletion
-Settings_NextDelete	Applies to the next delete operation.
+Settings_NextDelete	When off, Delete moves items to the Recycle Bin without asking. You’ll still be asked before permanent deletion (Shift+Delete) or if an item can’t go in the Recycle Bin.
 Settings_UndoHistory	Undo history size
 Settings_Undo10	10
 Settings_Undo20	20

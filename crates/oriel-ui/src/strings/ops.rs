@@ -137,6 +137,15 @@ impl Strings {
     }
     /// Task dialog texts [title, instruction, content, primary, cancel] (06 §删除).
     pub fn delete_confirm(&self, permanent: bool, count: usize, name: &str) -> [String; 5] {
+        self.delete_prompt(permanent, false, count, name)
+    }
+    pub(crate) fn delete_prompt(
+        &self,
+        permanent: bool,
+        refused: bool,
+        count: usize,
+        name: &str,
+    ) -> [String; 5] {
         let what = if count == 1 {
             self.fmt(Key::Ui_ops_delete_confirm_2, &[&(name)])
         } else {
@@ -145,7 +154,14 @@ impl Strings {
         if permanent {
             [
                 self.t(Key::Help_PermanentDelete).into(),
-                self.fmt(Key::Ui_ops_delete_confirm_4, &[&(what)]),
+                self.fmt(
+                    if refused {
+                        Key::Ui_ops_delete_confirm_6
+                    } else {
+                        Key::Ui_ops_delete_confirm_4
+                    },
+                    &[&(what)],
+                ),
                 self.t(Key::Ui_ops_delete_confirm_1).into(),
                 self.t(Key::Ui_strings_bin_menu_1).into(),
                 self.t(Key::Cancel).into(),

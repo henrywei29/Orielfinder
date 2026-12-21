@@ -396,6 +396,7 @@ Ui_ops_delete_confirm_2	« {0} »
 Ui_ops_delete_confirm_3	ces {0} éléments
 Ui_ops_delete_confirm_4	Supprimer définitivement {0} ?
 Ui_ops_delete_confirm_5	Déplacer {0} dans la Corbeille ?
+Ui_ops_delete_confirm_6	Impossible de déplacer {0} dans la Corbeille. Supprimer définitivement ?
 Ui_ops_describe_1	Compresser vers
 Ui_ops_describe_2	Extraire
 Ui_ops_drop_copy_1	Copier vers %1
@@ -1027,7 +1028,7 @@ Settings_ZipJapanese	Japonais (CP932)
 Settings_ZipWestern	Occidental (CP1252)
 Settings_QuickLook	Aperçu rapide
 Settings_NextKey	S’applique à la prochaine pression de touche.
-Settings_NextDelete	S’applique à la prochaine suppression.
+Settings_NextDelete	Si cette option est désactivée, Delete envoie les éléments à la Corbeille sans confirmation. Une confirmation reste nécessaire pour une suppression définitive (Shift+Delete) ou si un élément ne peut pas aller à la Corbeille.
 Settings_UndoHistory	Taille de l’historique d’annulation
 Settings_Shelf	Étagère de fichiers
 Settings_NextContextMenu	S’applique à la prochaine ouverture d’un menu contextuel de l’application.

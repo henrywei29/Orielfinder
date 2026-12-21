@@ -396,6 +396,7 @@ Ui_ops_delete_confirm_2	„{0}”
 Ui_ops_delete_confirm_3	zaznaczone elementy ({0})
 Ui_ops_delete_confirm_4	Trwale usunąć {0}?
 Ui_ops_delete_confirm_5	Przenieść {0} do Kosza?
+Ui_ops_delete_confirm_6	Nie można przenieść {0} do Kosza. Usunąć trwale?
 Ui_ops_describe_1	Kompresuj do
 Ui_ops_describe_2	Wyodrębnij
 Ui_ops_drop_copy_1	Kopiuj do %1
@@ -1028,7 +1029,7 @@ Settings_ZipTraditional	Chiński tradycyjny (Big5)
 Settings_ZipJapanese	Japoński (CP932)
 Settings_ZipWestern	Zachodni (CP1252)
 Settings_NextKey	Obowiązuje od następnego naciśnięcia klawisza.
-Settings_NextDelete	Obowiązuje przy następnym usuwaniu.
+Settings_NextDelete	Po wyłączeniu tej opcji klawisz Delete przenosi elementy do Kosza bez pytania. Trwałe usuwanie (Shift+Delete) i usuwanie elementów, których nie można przenieść do Kosza, nadal wymaga potwierdzenia.
 Settings_UndoHistory	Rozmiar historii cofania
 Settings_NextContextMenu	Obowiązuje przy następnym otwarciu menu kontekstowego aplikacji.
 Settings_AppContextMenus	Pokazuj menu kontekstowe aplikacji

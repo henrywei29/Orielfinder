@@ -396,6 +396,7 @@ Ui_ops_delete_confirm_2	「{0}」
 Ui_ops_delete_confirm_3	これらの {0} 項目
 Ui_ops_delete_confirm_4	{0}を完全に削除しますか？
 Ui_ops_delete_confirm_5	{0}をごみ箱に移動しますか？
+Ui_ops_delete_confirm_6	{0}をごみ箱に移動できません。完全に削除しますか？
 Ui_ops_describe_1	圧縮先
 Ui_ops_describe_2	展開
 Ui_ops_drop_copy_1	%1 にコピー
@@ -998,7 +999,7 @@ Settings_ZipJapanese	日本語（CP932）
 Settings_ZipWestern	西ヨーロッパ言語（CP1252）
 Settings_NextKey	次のキー入力から適用します。
 Settings_ConfirmDelete	削除の確認
-Settings_NextDelete	次の削除操作に適用します。
+Settings_NextDelete	オフにすると、Delete キーで確認せずにごみ箱に移動します。完全に削除する場合（Shift+Delete）や、ごみ箱に移動できない項目は引き続き確認します。
 Settings_UndoHistory	元に戻す履歴の件数
 Settings_Undo10	10
 Settings_Undo20	20

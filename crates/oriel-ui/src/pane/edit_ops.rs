@@ -49,6 +49,32 @@ impl Target {
     pub fn paths(&self) -> Vec<PathBuf> {
         self.items.iter().map(|i| i.path.clone()).collect()
     }
+    /// Only the captured items that the worker verified survived a veto.
+    fn take_refused(&mut self, errors: &[oriel_ops::jobs::OpError]) -> Option<Self> {
+        let refused: HashSet<_> = errors
+            .iter()
+            .filter(|e| e.code == oriel_ops::jobs::NOT_RECYCLABLE)
+            .map(|e| &e.path)
+            .collect();
+        if refused.is_empty() {
+            return None;
+        }
+        let items: Vec<_> = self
+            .items
+            .extract_if(.., |i| refused.contains(&i.path))
+            .collect();
+        if items.is_empty() {
+            return None;
+        }
+        Some(Self {
+            pane: self.pane,
+            mode: self.mode,
+            column: self.column,
+            folder: self.folder.clone(),
+            first_position: self.first_position,
+            items,
+        })
+    }
     /// Paste destination: a single selected folder (Issue #49), else the folder.
     pub fn paste_folder(&self) -> PathBuf {
         match self.items.as_slice() {
@@ -251,7 +277,7 @@ pub(crate) enum Want {
     Path { path: PathBuf, rename: bool },
     /// Select the item at this position (clamped) once every deleted item has
     /// left the listing (an incremental sync keeps the listing generation).
-    Position { position: usize, gone: Vec<PathBuf> },
+    Position { position: usize, target: Target },
     /// Batch rename: select these items (at their final paths) once every
     /// renamed one (`wait`) is listed.
     Paths {
@@ -277,10 +303,24 @@ pub(crate) struct Confirm {
 #[derive(Default)]
 pub(crate) struct EditState {
     pub confirm: Option<Confirm>,
+    waiting: std::collections::VecDeque<Confirm>,
     pub confirm_serial: u64,
     pub dialog_open: bool,
     /// Job → what to select when it finishes (new folder, delete).
     pub after_job: std::collections::HashMap<oriel_ops::manager::JobId, PendingSelect>,
+}
+
+impl EditState {
+    pub(crate) fn take_confirm(&mut self, hwnd: HWND, serial: u64) -> Option<Confirm> {
+        self.confirm.as_ref().filter(|c| c.serial == serial)?;
+        self.dialog_open = false;
+        let current = self.confirm.take();
+        self.confirm = self.waiting.pop_front();
+        if let Some(next) = &self.confirm {
+            let _ = platform::post_with(hwnd, WM_EDIT_CONFIRM, next.serial as usize);
+        }
+        current
+    }
 }
 
 impl Pane<'_> {
@@ -868,6 +908,9 @@ impl Pane<'_> {
             self.start_delete(ctx, t, permanent);
             return;
         }
+        self.ask_delete(ctx, t, permanent, false);
+    }
+    fn ask_delete(&mut self, ctx: &mut PaneContext<'_>, t: Target, permanent: bool, refused: bool) {
         let strings = self.edit_strings();
         let name = t
             .items
@@ -877,23 +920,26 @@ impl Pane<'_> {
             .unwrap_or_default();
         self.w.edit.confirm_serial += 1;
         let serial = self.w.edit.confirm_serial;
-        self.w.edit.confirm = Some(Confirm {
+        let confirm = Confirm {
             serial,
-            texts: strings.delete_confirm(permanent, t.items.len(), &name),
+            texts: strings.delete_prompt(permanent, refused, t.items.len(), &name),
             target: t,
             permanent,
-        });
-        if oriel_ops::remote::is_remote(&self.w.edit.confirm.as_ref().unwrap().target.folder) {
+        };
+        if oriel_ops::remote::is_remote(&confirm.target.folder) {
             record(
                 ctx.diag,
                 "remote_delete_confirmation",
-                &[
-                    ("permanent", "true"),
-                    ("content", &self.w.edit.confirm.as_ref().unwrap().texts[2]),
-                ],
+                &[("permanent", "true"), ("content", &confirm.texts[2])],
             );
         }
-        let _ = platform::post_with(ctx.hwnd, WM_EDIT_CONFIRM, serial as usize);
+        // Several jobs can finish during one event drain or a modal dialog.
+        if self.w.edit.confirm.is_some() {
+            self.w.edit.waiting.push_back(confirm);
+        } else {
+            self.w.edit.confirm = Some(confirm);
+            let _ = platform::post_with(ctx.hwnd, WM_EDIT_CONFIRM, serial as usize);
+        }
     }
     #[cfg(not(feature = "release"))]
     pub(crate) fn test_remote_delete(&mut self, ctx: &mut PaneContext<'_>, paths: &[PathBuf]) {
@@ -928,8 +974,7 @@ impl Pane<'_> {
         self.confirm_delete_target(ctx, t, true);
     }
     pub(crate) fn delete_confirmed(&mut self, ctx: &mut PaneContext<'_>, serial: u64, ok: bool) {
-        self.w.edit.dialog_open = false;
-        let Some(c) = self.w.edit.confirm.take().filter(|c| c.serial == serial) else {
+        let Some(c) = self.w.edit.take_confirm(ctx.hwnd, serial) else {
             return;
         };
         if !ok {
@@ -947,7 +992,6 @@ impl Pane<'_> {
         let generation = self.interaction_model().listing_generation;
         let position = t.first_position;
         let folder = t.folder.clone();
-        let gone = t.paths();
         if let Some(job) = self.start_job(
             ctx,
             JobSpec::Delete {
@@ -961,7 +1005,10 @@ impl Pane<'_> {
                     PendingSelect {
                         pane: self.s.id,
                         folder,
-                        want: Want::Position { position, gone },
+                        want: Want::Position {
+                            position,
+                            target: t,
+                        },
                         generation,
                         deadline: Instant::now() + Duration::from_secs(10),
                     },
@@ -972,14 +1019,22 @@ impl Pane<'_> {
     /// A finished job's follow-up selection (called from the job runner).
     pub(crate) fn job_follow_up(
         &mut self,
-        _ctx: &mut PaneContext<'_>,
+        ctx: &mut PaneContext<'_>,
         job: oriel_ops::manager::JobId,
         outcome: &oriel_ops::jobs::Outcome,
     ) {
         let Some(mut p) = self.w.edit.after_job.remove(&job) else {
             return;
         };
-        if !outcome.success || outcome.cancelled {
+        if outcome.cancelled {
+            return;
+        }
+        if let Want::Position { target, .. } = &mut p.want {
+            if let Some(retry) = target.take_refused(&outcome.errors) {
+                self.ask_delete(ctx, retry, true, true);
+            }
+        }
+        if !outcome.success {
             return;
         }
         if let Want::Path { path, .. } = &mut p.want {
@@ -1057,13 +1112,15 @@ impl Pane<'_> {
                 .iter()
                 .copied()
                 .find(|&id| m.path_of(id).is_some_and(|q| model::same_folder(&q, path))),
-            Want::Position { position, gone } => {
+            Want::Position { position, target } => {
                 let listed = |q: &PathBuf| {
                     m.indices
                         .iter()
                         .any(|&id| m.path_of(id).is_some_and(|x| model::same_folder(&x, q)))
                 };
-                if m.listing_generation == p.generation && gone.iter().any(listed) {
+                if m.listing_generation == p.generation
+                    && target.items.iter().any(|i| listed(&i.path))
+                {
                     return; // the deleted items are still listed: old listing
                 }
                 if m.indices.is_empty() {
@@ -1204,6 +1261,36 @@ mod tests {
             timings: Default::default(),
         }));
         m
+    }
+    #[test]
+    fn imp007_only_refused_captured_items_get_permanent_wording() {
+        use oriel_ops::jobs::{OpError, NOT_RECYCLABLE};
+        let mut m = model(
+            oriel_core::test_root::ROOT,
+            &[("a", false), ("b", false), ("c", false)],
+        );
+        for &id in &m.indices {
+            m.selection.click(&m.indices, id, true, false);
+        }
+        let mut target = capture(crate::workspace::PaneId(7), ViewMode::Details, None, &m).unwrap();
+        let paths = target.paths();
+        let errors = [
+            OpError::new(5, &paths[1], "denied"),
+            OpError::new(NOT_RECYCLABLE, &paths[2], ""),
+            OpError::new(NOT_RECYCLABLE, "outside", ""),
+        ];
+        let retry = target.take_refused(&errors).unwrap();
+        assert_eq!(retry.pane, target.pane);
+        assert_eq!(retry.paths(), paths[2..]);
+        assert_eq!(target.paths(), paths[..2]);
+        assert!(target.take_refused(&errors).is_none());
+        let text = crate::strings::ZH.delete_prompt(true, true, 1, "c");
+        assert_eq!(text[1], "无法将“c”移到回收站。要永久删除吗？");
+        assert_eq!(text[2], "此操作无法撤销。");
+        assert_eq!(
+            crate::strings::ZH.delete_prompt(true, true, 2, "")[1],
+            "无法将这 2 项移到回收站。要永久删除吗？"
+        );
     }
     #[test]
     fn capture_selection_in_view_order_and_paste_folder() {

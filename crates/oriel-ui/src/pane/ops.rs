@@ -12,7 +12,7 @@ use crate::strings::OpKind;
 use oriel_core::catalogue::{current, Key};
 use oriel_ops::{
     history::{History, Op},
-    jobs::{JobSpec, Options, Outcome, RestoreResult, ShellOps},
+    jobs::{DeleteResult, JobSpec, Options, Outcome, RestoreResult, ShellOps, NOT_RECYCLABLE},
     manager::{Event, JobId, JobManager, Status},
     planner::Conflict,
 };
@@ -166,6 +166,31 @@ impl Ops {
 
 /// `ShellOps` on top of `oriel_shell::fileops` (plain data in, plain data out).
 struct ShellBackend;
+fn shell_delete(
+    total: usize,
+    progress: &mut dyn FnMut(oriel_ops::progress::Progress),
+    run: impl FnOnce(
+        &mut dyn FnMut(oriel_shell::fileops::Progress),
+    ) -> Vec<oriel_shell::fileops::DeleteResult>,
+) -> Vec<DeleteResult> {
+    use oriel_shell::fileops::DeleteResult as S;
+    run(&mut |p| {
+        progress(oriel_ops::progress::Progress {
+            current_file: p.current_file,
+            percent: p.percent,
+            total_files: total,
+            ..Default::default()
+        })
+    })
+    .into_iter()
+    .map(|r| match r {
+        S::Deleted { bin_id } => DeleteResult::Deleted { bin_id },
+        S::NotRecyclable => DeleteResult::NotRecyclable,
+        S::Missing => DeleteResult::Missing,
+        S::Failed { code, message } => DeleteResult::Failed { code, message },
+    })
+    .collect()
+}
 impl ShellOps for ShellBackend {
     fn copy_sources(
         &self,
@@ -199,29 +224,20 @@ impl ShellOps for ShellBackend {
         recycle: bool,
         progress: &mut dyn FnMut(oriel_ops::progress::Progress),
         cancel: &dyn Fn() -> bool,
-    ) -> Vec<oriel_ops::jobs::DeleteResult> {
-        use oriel_shell::fileops::DeleteResult as S;
-        let total = paths.len();
-        oriel_shell::fileops::delete(
-            paths,
-            recycle,
-            &mut |p| {
-                progress(oriel_ops::progress::Progress {
-                    current_file: p.current_file,
-                    percent: p.percent,
-                    total_files: total,
-                    ..Default::default()
-                })
-            },
-            cancel,
-        )
-        .into_iter()
-        .map(|r| match r {
-            S::Deleted { bin_id } => oriel_ops::jobs::DeleteResult::Deleted { bin_id },
-            S::Missing => oriel_ops::jobs::DeleteResult::Missing,
-            S::Failed { code, message } => oriel_ops::jobs::DeleteResult::Failed { code, message },
+    ) -> Vec<DeleteResult> {
+        shell_delete(paths.len(), progress, |p| {
+            oriel_shell::fileops::delete(paths, recycle, p, cancel)
         })
-        .collect()
+    }
+    fn recycle_only(
+        &self,
+        paths: &[PathBuf],
+        progress: &mut dyn FnMut(oriel_ops::progress::Progress),
+        cancel: &dyn Fn() -> bool,
+    ) -> Vec<DeleteResult> {
+        shell_delete(paths.len(), progress, |p| {
+            oriel_shell::fileops::recycle_only(paths, p, cancel)
+        })
     }
     fn restore(&self, ids: &[Vec<u8>]) -> Vec<RestoreResult> {
         oriel_shell::fileops::restore(ids)
@@ -339,6 +355,7 @@ pub(crate) fn describe(spec: &JobSpec, strings: &crate::strings::Strings) -> Str
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Finish {
+    AwaitConfirmation,
     /// User cancel: neutral toast, never red (06 §后台操作管理器).
     Cancelled,
     /// Something succeeded, something failed: summary of the failures (fixes 91 §06 #4).
@@ -349,6 +366,13 @@ enum Finish {
 fn classify(outcome: &Outcome) -> Finish {
     if outcome.cancelled {
         Finish::Cancelled
+    } else if !outcome.errors.is_empty() && outcome.errors.iter().all(|e| e.code == NOT_RECYCLABLE)
+    {
+        if outcome.success {
+            Finish::Done
+        } else {
+            Finish::AwaitConfirmation
+        }
     } else if !outcome.success {
         Finish::Failed
     } else if !outcome.errors.is_empty() {
@@ -797,22 +821,33 @@ impl Pane<'_> {
                 if let Some(op) = outcome.record.clone().and_then(Op::from_record) {
                     self.w.ops.history.push(op);
                 }
-                let (text, kind) = match classify(&outcome) {
-                    Finish::Cancelled => (strings.toast_cancelled().to_string(), ToastKind::Info),
-                    Finish::Partial => (
+                match classify(&outcome) {
+                    Finish::AwaitConfirmation => {}
+                    Finish::Cancelled => self.toast(
+                        ctx,
+                        strings.toast_cancelled().to_string(),
+                        ToastKind::Info,
+                        None,
+                    ),
+                    Finish::Partial => self.toast(
+                        ctx,
                         strings.toast_partial(&info.description, &summary),
                         ToastKind::Error,
+                        None,
                     ),
-                    Finish::Failed => (
+                    Finish::Failed => self.toast(
+                        ctx,
                         strings.toast_failed(&info.description, &summary),
                         ToastKind::Error,
+                        None,
                     ),
-                    Finish::Done => (
+                    Finish::Done => self.toast(
+                        ctx,
                         strings.toast_completed(&info.description, undoable),
                         ToastKind::Success,
+                        None,
                     ),
-                };
-                self.toast(ctx, text, kind, None);
+                }
             }
             Purpose::Undo(op) => {
                 let remaining = outcome.undo_remaining.clone().and_then(Op::from_record);
@@ -1720,6 +1755,95 @@ mod tests {
     use crate::strings::ZH;
     use oriel_ops::{action_log::LogEntry, jobs::OpError};
 
+    #[test]
+    fn imp007_delete_confirmation_and_fallback() {
+        #[derive(Default)]
+        struct Fake(std::sync::Mutex<Vec<(Vec<PathBuf>, bool)>>);
+        impl ShellOps for Fake {
+            fn delete(
+                &self,
+                paths: &[PathBuf],
+                recycle: bool,
+                _: &mut dyn FnMut(oriel_ops::progress::Progress),
+                _: &dyn Fn() -> bool,
+            ) -> Vec<DeleteResult> {
+                self.0.lock().unwrap().push((paths.to_vec(), recycle));
+                vec![DeleteResult::NotRecyclable; paths.len()]
+            }
+            fn restore(&self, _: &[Vec<u8>]) -> Vec<RestoreResult> {
+                unreachable!()
+            }
+            fn create_shortcut(&self, _: &Path, _: &Path, _: &Path) -> Result<(), OpError> {
+                unreachable!()
+            }
+            fn can_recycle(&self, _: &Path) -> bool {
+                true
+            }
+        }
+        crate::window::marquee_tests::with_pane(|owned, ctx| {
+            let dir = oriel_core::test_root::TestDir::new("imp-007", "pane");
+            let fake = Arc::new(Fake::default());
+            let mut pane = owned.as_pane();
+            pane.w.ops.manager = Some(JobManager::new(fake.clone(), || {}));
+            pane.s.model.root = dir.path().into();
+            pane.s.navigation.current = dir.path().into();
+            let m = &mut pane.s.model;
+            let id = m.indices[1];
+            m.selection.click(&m.indices, id, false, false);
+            let path = m.path_of(id).unwrap();
+            std::fs::write(&path, b"keep").unwrap();
+            ctx.ui.input.focused = Some(ctx.ui.content);
+            ctx.settings.set_bool("ConfirmDelete", false);
+            pane.delete_selection(ctx, true);
+            let c = pane.w.edit.confirm.as_ref().unwrap();
+            assert!(c.permanent && !c.texts[2].is_empty());
+            pane.delete_confirmed(ctx, c.serial, false);
+            assert!(pane.w.ops.jobs.is_empty());
+
+            for confirm in [false, true] {
+                ctx.settings.set_bool("ConfirmDelete", confirm);
+                pane.delete_selection(ctx, false);
+                if confirm {
+                    let c = pane.w.edit.confirm.as_ref().unwrap();
+                    assert!(!c.permanent);
+                    pane.delete_confirmed(ctx, c.serial, true);
+                }
+                assert!(pane.w.edit.confirm.is_none());
+                assert_eq!(pane.w.ops.jobs.len(), 1);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !pane.w.ops.jobs.is_empty() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(5));
+                    pane.poll_ops(ctx);
+                }
+                let c = pane.w.edit.confirm.as_ref().unwrap();
+                assert!(
+                    c.permanent && c.texts[1].contains("Recycle Bin") && !c.texts[2].is_empty()
+                );
+                assert_eq!(c.target.paths(), std::slice::from_ref(&path));
+                assert!(pane.w.ops.toast.text().is_none());
+                pane.delete_confirmed(ctx, c.serial, confirm);
+                if !confirm {
+                    assert!(pane.w.ops.jobs.is_empty());
+                    assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+                }
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while fake.0.lock().unwrap().len() < 3 {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(
+                *fake.0.lock().unwrap(),
+                [
+                    (vec![path.clone()], true),
+                    (vec![path.clone()], true),
+                    (vec![path], false)
+                ]
+            );
+        });
+    }
+
     #[cfg(not(feature = "release"))]
     #[test]
     fn edit_chords_survive_cli_op_separators() {
@@ -1806,6 +1930,19 @@ mod tests {
                 item_count: 0,
             },
         }
+    }
+    #[test]
+    fn imp007_refusal_does_not_hide_other_failures() {
+        let mut o = outcome(false, false, 0);
+        o.errors
+            .push(OpError::new(oriel_ops::jobs::NOT_RECYCLABLE, "keep", ""));
+        assert_eq!(classify(&o), Finish::AwaitConfirmation);
+        o.success = true;
+        assert_eq!(classify(&o), Finish::Done);
+        o.errors.push(OpError::new(5, "x", "denied"));
+        assert_eq!(classify(&o), Finish::Partial);
+        o.success = false;
+        assert_eq!(classify(&o), Finish::Failed);
     }
     #[test]
     fn finished_jobs_map_to_neutral_partial_failed_and_done() {

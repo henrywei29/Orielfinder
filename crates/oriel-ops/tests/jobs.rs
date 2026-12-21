@@ -2,6 +2,20 @@ use oriel_ops::{jobs::*, naming::*, progress::*};
 use std::time::Duration;
 
 #[test]
+fn imp007_summary_omits_refusals_even_before_the_first_three_errors() {
+    let mut errors = vec![OpError::new(NOT_RECYCLABLE, "keep", "")];
+    assert_eq!(summarize(&errors, false, "partial"), None);
+    for n in 1..=4 {
+        errors.push(OpError::new(5, format!("fail{n}"), "denied"));
+    }
+    let summary = summarize(&errors, true, "partial").unwrap();
+    assert_eq!(
+        summary,
+        "partial:\nfail1: denied (5)\nfail2: denied (5)\nfail3: denied (5)\n... (+1)"
+    );
+}
+
+#[test]
 fn naming_table_checks_files_and_folders() {
     for (style, name, dir, expected) in [
         (NameStyle::KeepBoth, "a.txt", false, "a (1).txt"),

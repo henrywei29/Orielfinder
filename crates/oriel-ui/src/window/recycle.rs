@@ -68,8 +68,7 @@ pub(super) fn confirm_delete(hwnd: HWND, wp: WPARAM) -> LRESULT {
         if a.with_pane_id(pane, |p, ctx| p.delete_confirmed(ctx, serial, ok))
             .is_none()
         {
-            a.win.services.edit.dialog_open = false;
-            a.win.services.edit.confirm = None;
+            a.win.services.edit.take_confirm(hwnd, serial);
         }
     });
     LRESULT(0)

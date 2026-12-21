@@ -396,6 +396,7 @@ Ui_ops_delete_confirm_2	“{0}”
 Ui_ops_delete_confirm_3	estes {0} itens
 Ui_ops_delete_confirm_4	Excluir {0} permanentemente?
 Ui_ops_delete_confirm_5	Mover {0} para a Lixeira?
+Ui_ops_delete_confirm_6	Não é possível mover {0} para a Lixeira. Excluir permanentemente?
 Ui_ops_describe_1	Compactar em
 Ui_ops_describe_2	Extrair
 Ui_ops_drop_copy_1	Copiar para %1
@@ -1027,7 +1028,7 @@ Settings_ZipAutomatic	Automática (codificação do sistema)
 Settings_ZipJapanese	Japonês (CP932)
 Settings_ZipWestern	Ocidental (CP1252)
 Settings_NextKey	Aplica-se na próxima tecla pressionada.
-Settings_NextDelete	Aplica-se à próxima exclusão.
+Settings_NextDelete	Se desativada, a tecla Delete move os itens para a Lixeira sem perguntar. A confirmação continua obrigatória para excluir permanentemente (Shift+Delete) ou se o item não puder ir para a Lixeira.
 Settings_UndoHistory	Tamanho do histórico de desfazer
 Settings_Shelf	Prateleira de arquivos
 Settings_NextContextMenu	Aplica-se na próxima abertura de um menu de contexto do aplicativo.
