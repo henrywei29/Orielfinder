@@ -38,6 +38,14 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 
 | 日期 | 谁 | BUG | 变更 |
 |---|---|---|---|
+| 2026-12-21 | Claude（2.0.3 · BUG-058） | BUG-058 | 用户 Dev 复测原话「通过」：iCloud 测试文件弹出确认后永久删除成功。改为已修（未提交），等 2.0.3 区按路径提交（`fileops.rs` 的 BUG-058 改动块 + 本条记录）。 |
+| 2026-12-21 | Claude（2.0.3 · BUG-058）/ Codex | BUG-058 | 待验收（未提交）：用户回收删除遇 379（iCloud 拒绝移入回收站）改记「无法回收」，走 IMP-007 的确认后永久删除；只改 `fileops.rs`。单元测试先失败后通过，真实 Shell 回归 3 项、fmt、clippy 通过。等用户用丢弃用的 iCloud 测试文件复测。 |
+| 2026-12-21 | Claude（2.0.3 · BUG-058） | BUG-058 | 用户「现在修」，认领，修复中（OneDrive 正常、iCloud 仍失败）。代码由 Codex 写；改动叠在 IMP-007 未提交的 `fileops.rs` 上。 |
+| 2026-12-21 | Claude（2.0.3 · BUG-058） | BUG-058 | 新增，待修（待 2.0.3 区 / 用户决定是否纳入、由谁修）。iCloud 云盘文件夹里删除文件失败，提示 0x8007017B（379，云同步提供程序不支持）。只读排查：移入回收站时 iCloud 提供程序拒绝，`fileops.rs` 把它当普通失败，没走 IMP-007 的「无法移入回收站 → 确认后永久删除」。原因与建议修法已写入明细。 |
+| 2026-12-21 | Claude（2.0.3 · IMP-007） | BUG-057 | 用户 Dev 复测原话「都通过」：预览 MP4 不再闪退。待 2.0.3 区提交（仅 `payload.rs` + 本条记录）。 |
+| 2026-12-21 | Claude（2.0.3 · IMP-007） | BUG-057 | 待验收（未提交）：`payload.rs` 一行修复 + 回归测试（Codex 写，旧代码先失败），Claude 沙箱外补跑预览测试通过，Dev 已构建，等用户复测。与 IMP-007 文件不重叠，可分开提交。 |
+| 2026-12-21 | Claude（2.0.3 · IMP-007） | BUG-057 | 登记并认领，修复中：预览任何音频 / 视频文件都会让程序闪退（`preview/payload.rs:283` 切片长度不一致，自 M8.9 起，v2.0.0–v2.0.2 都有）。用户复测 IMP-007 时选中 MP4 触发。用户「先修闪退再修删除」，代码由 Codex 写。 |
+| 2026-12-21 | Claude（2.0.3 · BUG-056） | BUG-056 | 已提交 `c98e928`（rewrite/v2，未推送），补提交号。 |
 | 2026-12-21 | Claude（2.0.3 · BUG-056） | BUG-056 | 用户运行修后测试脚本 S0–S4 全部 PASS（x86 present），原话「测试通过了」：改为已修（未提交），等 2.0.3 区按路径提交后补提交号。 |
 | 2026-12-21 | Claude（2.0.3 · BUG-056）/ Codex | BUG-056 | 待验收（未提交）。安装前把旧对话框代理 DLL 改名为 `*.old-<时间>`，新文件写原名；成功后删能删的旧文件，失败时补回原名，卸载时删或移到 TEMP。隔离目录实装：修前包占用中 /UPDATE 退出码 5 且还原失败、备份残留；修后包 S0–S4（x64+x86 占用更新、占用中途失败回滚、释放后清理、占用中卸载）全过。 |
 | 2026-12-21 | Claude（2.0.3 · BUG-056） | BUG-056 | 认领，修复中。代码由 Codex 写。 |
@@ -240,7 +248,9 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 | BUG-053 | 增强接管定位文件时等待较长 | S3 | 用户报告 2026-12-19 | 已修（c8f5854） |
 | BUG-054 | 外部打开文件夹或定位文件后主窗口仍在后台 | S2 | 用户报告 2026-12-19 | 已修（c8f5854） |
 | BUG-055 | Dev 版接管打开和保存对话框后，正式版只提示“其他应用”且无法切换 | S2 | 用户报告 2026-12-20 | 已修（`7ed4f1a`） |
-| BUG-056 | 一键更新时对话框代理 DLL 正被其他应用加载，覆盖失败导致更新回滚 | S2 | 2.0.1 发布遗留风险（2.0.3 区 2026-12-21 登记） | 已修（未提交） |
+| BUG-056 | 一键更新时对话框代理 DLL 正被其他应用加载，覆盖失败导致更新回滚 | S2 | 2.0.1 发布遗留风险（2.0.3 区 2026-12-21 登记） | 已修（`c98e928`） |
+| BUG-057 | 预览音频 / 视频文件时程序闪退 | S1 | 用户复测 IMP-007 时发现 2026-12-21 | 用户复测通过，待提交（未提交） |
+| BUG-058 | iCloud 云盘文件夹里删除文件失败（0x8007017B，云同步提供程序不支持） | S2 | 用户报告 2026-12-21（验收 IMP-010 时发现） | 已修（未提交） |
 
 ### 推迟的补测（不是 bug，不编号；测出问题再登记）
 
@@ -915,4 +925,53 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - 中文：开启「接管系统保存和打开对话框」后，如果其他应用正加载着对话框组件，一键更新会失败并可能还原不完整。现在安装程序会先把正在使用的旧组件改名让位、再写入新版本，旧组件在下次安装或卸载时清理，更新无需先关闭其他应用。
   - English: With the Open/Save dialog takeover enabled, a one-click update could fail, and its rollback could be incomplete, when another app had the dialog component loaded. The installer now moves the in-use component aside before writing the new one and cleans up the old copy on the next install or uninstall, so other apps no longer need to be closed first.
 - **用户验收** 2026-12-21 用户运行 `Test-Bug056.ps1 -Expect Fixed`（run `20261221-131036-004`），S0–S4 全部 PASS、x86 present，原话「测试通过了」。
+- **严重程度** S2。**状态** 已修（`c98e928`）。
+
+### BUG-057 预览音频 / 视频文件时程序闪退
+
+- **来源** 2026-12-21 用户复测 IMP-007：在 `Downloads` 选中一个 MP4 准备删除，程序直接闪退（日志 `%LOCALAPPDATA%\OrielFolderDev\Logs\20261221-070158-80904.log`、`20261221-070250-80636.log`，dump `dumps\20261221-070233-80904.dmp`、`20261221-070253-80636.dmp`）。
+- **现象与影响** 只要预览窗格或快速预览加载音频 / 视频文件就闪退，删除等后续操作也来不及执行。Dev 和正式版都有，v2.0.0、v2.0.1、v2.0.2 都受影响。
+- **位置** `crates/oriel-ui/src/window/preview/payload.rs:283`：`values[4..].clone_from_slice(&media_values(kind, &props))`。日志：`panic thread=Some("preview"): ... destination and source slices have different lengths`。
+- **原因** M8.9（`a78c14f`，2026-12-04）为「Git 最后提交」把预览属性数组从 9 项扩成 10 项（`worker.rs`、`payload.rs`），这一行没跟着改：目标切片 `values[4..]` 变成 6 项，`media_values` 只返回 5 项，`clone_from_slice` 必然 panic。
+- **修复说明**
+  - 2026-12-21，Claude（计划 / 审查 / 沙箱外补测）+ Codex（代码）。只改 `crates/oriel-ui/src/window/preview/payload.rs`：`values[4..4 + fields.len()].clone_from_slice(&fields)`，按 `media_values` 实际返回的 5 项写入索引 4–8，保留索引 9 的 Git 最后提交。排查了预览代码里其他按 9 / 10 项的下标与切片（`preview.rs`、`quicklook.rs` 用 `zip` 只迭代 5 项，`panel.rs` 单独更新 Git 字段），没有同类问题。
+  - 回归测试 `media_tests::load_media_preserves_git_last_commit`：`shell = None`（不读文件、不启动 Media Foundation），MP4 / MP3 各一次，断言不 panic、索引 4–8 为媒体字段、索引 9 不被覆盖。
+  - **验证**：旧代码上新测试在原位置 panic（`payload.rs:283:17 ... different lengths`），修后通过；`cargo test -p oriel-ui --lib preview` 沙箱内 31 项通过，另 2 项（`uia_pdf_snapshot_...`、`archive_render_uses_staged_file_in_both_views`）沙箱写不了测试目录，由 Claude 在沙箱外补跑（日志 `D:\project\Orielfolder\work\releases\release-2.0.3\BUG-057\claude-tests.log`）；`cargo fmt --check`、`cargo clippy -p oriel-ui --all-targets -D warnings` 通过。
+  - **未验证**：真实媒体文件的预览窗格 / 快速预览、封面与播放，待用户在 Dev 实机复测。
+  - **用户复测步骤**：运行 `Start-Process 'D:\project\Orielfolder\oriel-v2\build\oriel-target\release\OrielFolderDev.exe'` → 打开含 MP4 / MP3 的文件夹（例如 `Downloads`）→ 打开预览窗格，单击视频和音频文件、按空格快速预览：不闪退，显示分辨率 / 时长 / 比特率等属性。
+- **GitHub 更新说明（草稿）**
+  - 中文：修复预览音频或视频文件时程序闪退的问题。v2.0.0、v2.0.1、v2.0.2 都受影响：在预览窗格或快速预览里选中 MP4、MP3 等文件会让 OrielFolder 直接退出。原因是加入「Git 最后提交」预览项后，音视频属性写入位置没有跟着调整。
+  - English: Fixed a crash when previewing audio or video files. v2.0.0, v2.0.1 and v2.0.2 are affected: selecting an MP4, MP3 or similar file in the preview pane or Quick Look closed OrielFolder. The audio/video details were written to the wrong slots after the "last Git commit" preview field was added.
+- **用户验收** 2026-12-21 用户在 Dev 预览 `Downloads` 里的 MP4 并继续删除测试，原话「都通过」。
+- **严重程度** S1。**状态** 用户复测通过，待提交（未提交）。
+
+### BUG-058 iCloud 云盘文件夹里删除文件失败（0x8007017B，云同步提供程序不支持）
+
+- **来源** 2026-12-21 用户验收 IMP-010 时发现（与 IMP-010 无关）。用户截图：在 `%USERPROFILE%\iCloudDrive\…\` 选中 `report.docx`（0 KB，Word 文档，带云同步绿勾）按删除，底部提示「删除 report.docx 失败 %USERPROFILE%\iCloudDrive\…\report.docx: 操作不受云同步提供程序支持。(0x8007017B) (379)」。用户说正式版（2.0.2）和 Dev 都会出现。
+- **现象与影响** iCloud 云盘（Windows 版 iCloud，Cloud Files 提供程序）同步文件夹里的文件按 Delete 删不掉，只弹失败提示，文件原样留着；用户只能改用资源管理器。其他 Cloud Files 提供程序（例如不支持回收的第三方云盘）可能同样受影响；OneDrive 未见报告。
+- **环境（只读核对）** 同步根 `iCloudDrive!<SID>!Personal`（显示名「iCloud 云盘」）已注册，`iCloudDrive.exe` 在运行；`report.docx` 长度 0、属性 `Archive | ReparsePoint`（0x420，已在本地、未固定），同目录其他文件同样是 0x420 占位文件。日志不记录删除失败的错误码（只有 `command: Delete`），无法从日志进一步确认。
+- **位置（只读，2.0.3 工作区含 IMP-007 未提交改动，修前再核）**
+  - `crates/oriel-shell/src/fileops.rs` `delete_batch`：普通 Delete 用 `IFileOperation`，标志 `FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE`（IMP-007 后走 `recycle_only`）。
+  - 同文件 `Sink::PreDeleteItem`：IMP-007 只在 Shell 预先判定「不能回收」（`flags` 不含 `TSF_DELETE_RECYCLE_IF_POSSIBLE`）时记 `NotRecyclable` 并否决。
+  - 同文件 `Sink::PostDeleteItem`：`hr` 不是成功码时一律记 `DeleteResult::Failed { code, message }`；`code()` 把 `0x8007017B` 折成 `379`，消息即系统文案「操作不受云同步提供程序支持」。
+  - `crates/oriel-ops/src/executor.rs`（约 364 行）：只有 `NotRecyclable` 会变成 `NOT_RECYCLABLE` 错误，触发 IMP-007 的「无法移入回收站，是否永久删除」确认（`crates/oriel-ui/src/pane/edit_ops.rs` `ask_delete(.., refused = true)`）；`Failed` 只显示失败提示。
+- **原因（推断，待真实 iCloud 环境确认）** C 盘有回收站，Shell 在 `PreDeleteItem` 时认为可以回收（带 `TSF_DELETE_RECYCLE_IF_POSSIBLE`），IMP-007 的否决不触发。真正移入回收站时，要把文件改名 / 移出同步根到 `C:\$Recycle.Bin`，iCloud 的 Cloud Files 过滤驱动在这一步拒绝，返回 `ERROR_CLOUD_FILE_NOT_SUPPORTED`（379，`0x8007017B`），于是 `PostDeleteItem` 收到失败 `hr`。OrielFolder 把它当普通失败，既不回收也不提供永久删除。资源管理器在同一情况下通常会弹「无法移入回收站，是否永久删除」（或在提供程序也拒绝删除时报同样的 0x8007017B）；本机没有真实复测资源管理器（不在用户 iCloud 文件上做删除），这点待用户在一个丢弃用的测试文件上对照。2.0.2 正式版代码同样走这条路径（IMP-007 之前只是没有 `PreDeleteItem` 否决），所以正式版和 Dev 都会出现。
+- **复现** 需要真实 iCloud 云盘同步文件夹（本机有，但按要求不删用户文件）；`oriel-tests\` 下没有 Cloud Files 提供程序环境，自动化无法复现。建议用户复现：在 iCloud 云盘里新建一个丢弃用的 `bug058-test.txt`，等出现绿勾后分别用资源管理器和 OrielFolder 按 Delete 对照。
+- **建议修法（未实施）**
+  1. `fileops.rs` 回收模式（`recycle = true`）下，`PostDeleteItem` 的 `hr` 若是云文件错误（至少 `0x8007017B` ERROR_CLOUD_FILE_NOT_SUPPORTED；同族 `ERROR_CLOUD_FILE_*` 其他码（例如 362 提供程序未运行）是否也要这样处理，修时按实测定范围）且文件仍存在，记为 `DeleteResult::NotRecyclable` 而不是 `Failed`。这样直接复用 IMP-007 已有的「无法移入回收站 → 确认后永久删除」流程，不新增界面和文案。
+  2. 用户确认永久删除后走 `recycle = false` 的 `IFileOperation` 删除（在同步根内删除，提供程序会把删除同步到云端，iCloud 网页版「最近删除」通常还能找回）。若提供程序连永久删除也拒绝（同样 379），保持现在的失败提示即可（与资源管理器一致），不要循环再问。
+  3. 测试：单元测试覆盖「回收模式 + `PostDeleteItem` 返回 0x8007017B → `NotRecyclable`」与「永久删除模式下 379 仍是 `Failed`」；无法自动化真实 iCloud，由用户在丢弃用测试文件上实机复测。
+  4. 依赖 IMP-007（`NotRecyclable` → 确认永久删除的流程在 IMP-007 未提交改动里），应在 IMP-007 提交之后修，或同一批提交。
+- **用户补充** 2026-12-21：「现在修，目前OneDrive可以用但icloud还是不行」（用户在含 IMP-007 的 Dev 上对照：OneDrive 文件夹删除正常，iCloud 仍失败）。
+- **修复说明**
+  - 2026-12-21，Claude（计划 / 审查 / 补测）+ Codex（代码，1 轮）。只改 `crates/oriel-shell/src/fileops.rs`，复用 IMP-007 的「无法移入回收站 → 确认后永久删除」流程，不新增界面和文案。
+  - BUG-058 的改动块（叠在 IMP-007 未提交改动上，可按块拆分）：① 新增常量 `CLOUD_NOT_SUPPORTED` 和函数 `delete_failure(recycle_only, e)`：只有用户回收删除（`recycle_only`）遇到 379 时记 `NotRecyclable`，其余照旧 `Failed`；② 新增函数 `batch_vetoed`：除原有「有 `NotRecyclable`」外，整批 `PerformOperations` 返回 379 且排队多于 1 项时也算否决，让没有回调的项目逐个重试；③ `delete_batch` 里三处调用：`DeleteItem` 入队失败改用 `delete_failure(false, ..)`（行为不变）、`vetoed` 改用 `batch_vetoed`、无回调的单项继承整批 379 时归为 `NotRecyclable`；④ `Sink::PostDeleteItem` 失败分支改用 `delete_failure`；⑤ 原 `failed()` 不再使用已删除；⑥ 3 个单元测试 `bug058_*`。③④ 改了 IMP-007 已有的几行（原 `vetoed` 表达式、`failed(e)` 调用），其余为新增。
+  - 永久删除（Shift+Delete、确认后的永久删除）和替换冲突时回收旧文件（`only = false`）遇到 379 仍是失败，不会循环询问。只处理 379；同族其他云文件错误码（例如 362 提供程序未运行）不在本次范围。
+  - **验证**：Codex 先写的 3 个 `bug058_*` 测试在旧逻辑下失败（退出码 101：379 记成 `Failed`、混合批次该重试的项目没入队），修后通过。Claude 沙箱外补跑：`cargo test -p oriel-shell --lib -- bug058 imp007` 7 通过（3 项真实 Shell 用例按标记忽略），再用 `--ignored imp007` 跑 3 项真实 Shell 回归（同批否决、UNC + 本地、3 个 UNC + 本地）全部通过；`cargo fmt --check`、`cargo clippy -p oriel-shell --all-targets -- -D warnings` 通过。日志 `D:\project\Orielfolder\work\releases\release-2.0.3\BUG-058\claude-tests.log`。
+  - **未验证**：真实 iCloud 删除（没有云同步提供程序测试环境，也不碰用户文件），iCloud 是否允许确认后的永久删除。待用户用丢弃用的测试文件复测。
+  - **用户复测步骤**：关掉 Dev → 构建 Dev → 在 iCloud 云盘里新建丢弃用的 `bug058-test.txt`，等出现绿勾 → Dev 里选中按 Delete：应弹「无法移入回收站，是否永久删除」，确认后文件消失；取消则文件保留。另在 OneDrive 或本地删一个测试文件，应照旧进回收站、能撤销。
+- **GitHub 更新说明（草稿）**
+  - 中文：修复在 iCloud 云盘文件夹里删除文件失败、提示「操作不受云同步提供程序支持」的问题。iCloud 不允许把文件移入回收站，OrielFolder 之前直接报错；现在会提示无法移入回收站，确认后永久删除。
+  - English: Fixed deleting files in iCloud Drive folders failing with "The operation is not supported by the cloud sync provider". iCloud does not let files be moved to the Recycle Bin; OrielFolder now says so and permanently deletes them after you confirm.
+- **用户验收** 2026-12-21 用户在新构建的 Dev 上用丢弃用的 iCloud 测试文件复测，原话「通过」（弹出无法移入回收站的确认，确认后删除成功）。用户追问能否改为移入回收站：iCloud 本身拒绝移出同步根，只能「先复制到本地再回收」，用户决定不做（原话「不用，现在这样就行」）。
 - **严重程度** S2。**状态** 已修（未提交）。

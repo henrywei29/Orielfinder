@@ -280,7 +280,8 @@ pub(crate) fn load_media(
     #[cfg(not(feature = "release"))]
     let fast_properties_time = started.elapsed();
     let kind = media::kind(path, &props.content_type);
-    values[4..].clone_from_slice(&media_values(kind, &props));
+    let fields = media_values(kind, &props);
+    values[4..4 + fields.len()].clone_from_slice(&fields);
     #[cfg(not(feature = "release"))]
     let started = std::time::Instant::now();
     let poster = shell.as_mut().filter(|_| !cancelled()).and_then(|shell| {
@@ -772,6 +773,39 @@ fn load_text(
         language: Language::from_extension(ext),
         spans: Vec::new(),
     }))
+}
+
+#[cfg(all(test, not(feature = "release")))]
+mod media_tests {
+    use super::*;
+    use oriel_preview::media::Kind;
+
+    #[test]
+    fn load_media_preserves_git_last_commit() {
+        // Without a shell, load_media only needs the extension and never opens the file.
+        let dir = Path::new(oriel_core::test_root::ROOT).join(r"runs\cargo\m83-preview");
+        for (name, kind) in [("sample.mp4", Kind::Video), ("sample.mp3", Kind::Audio)] {
+            let path = dir.join(name);
+            let mut values = std::array::from_fn(|i| format!("original {i}"));
+            values[9] = "last commit".into();
+
+            let (media, _) = load_media(
+                &path,
+                Facts::default(),
+                None,
+                [128; 2],
+                &|| false,
+                &mut values,
+            );
+
+            assert_eq!(media.kind, kind);
+            assert_eq!(
+                values[4..9],
+                media_values(kind, &MediaProperties::default())
+            );
+            assert_eq!(values[9], "last commit");
+        }
+    }
 }
 
 #[cfg(test)]
