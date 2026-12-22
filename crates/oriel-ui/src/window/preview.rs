@@ -1727,8 +1727,20 @@ mod zip_tests {
     use crate::{pane::model::FolderModel, views::miller::Miller};
     #[test]
     fn selected_zip_remains_preview_source_until_archive_entry_selected() {
+        let names: &[&str] = if cfg!(target_arch = "x86_64") {
+            &["test.zip", "test.7z", "test.rar"]
+        } else {
+            &["test.zip"]
+        };
+        for name in names {
+            remains_preview_source(name);
+        }
+    }
+    fn remains_preview_source(name: &str) {
         let root = std::path::Path::new(r"D:\");
-        let zip = std::path::Path::new(r"archive://D:\test.zip");
+        let zip = root.join(name);
+        let zip = format!("archive://{}", zip.display());
+        let zip = std::path::Path::new(&zip);
         let mut m = FolderModel::new(&crate::strings::EN);
         let listing = |name: &str| {
             std::sync::Arc::new(oriel_fs::FolderListing {
@@ -1739,7 +1751,7 @@ mod zip_tests {
         };
         let mut v = Miller::default();
         m.root = root.into();
-        m.set_listing(listing("test.zip"));
+        m.set_listing(listing(name));
         v.show_path(root, &mut m, None, true, false);
         m.selection.click(&m.indices, 0, false, false);
         v.take_current_model(root, &mut m);

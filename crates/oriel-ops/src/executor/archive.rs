@@ -231,6 +231,9 @@ impl Work<'_> {
             let entries =
                 oriel_fs::archive::extraction_entries(&mut file, page, || !control.checkpoint())
                     .map_err(|e| {
+                        if e == oriel_archive::ArchiveError::MultiDisk {
+                            return io::Error::other(current(Key::Op_ArchiveMissingVolume));
+                        }
                         io::Error::other(format_current(
                             Key::Text_archive_5,
                             &[&(format_args!("{:?}", e))],

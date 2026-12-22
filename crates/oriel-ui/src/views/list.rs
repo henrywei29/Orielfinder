@@ -213,6 +213,19 @@ impl Default for List {
     }
 }
 impl List {
+    pub(super) fn touchpad(&mut self, model: &FolderModel, step: f32) -> bool {
+        self.catch_up(model);
+        let before = self.x.position;
+        self.x.jump(self.x.position - step, self.max_x());
+        if self.x.position == before {
+            return false;
+        }
+        self.hover = None;
+        self.clear_tree_error();
+        self.update_bar();
+        true
+    }
+
     pub fn new() -> Self {
         Self {
             grouped: Default::default(),

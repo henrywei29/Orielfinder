@@ -1,12 +1,15 @@
 //! ZIP directory parsing, virtual folders and archive name policy. No platform I/O.
+//! 7z and RAR directories come from the native engine and share the same tree.
 #![forbid(unsafe_code)]
 pub mod directory;
 mod extract;
 mod index;
+mod native;
 mod write;
 pub use directory::DIRECTORY_LIMIT;
 pub use extract::{extract_buffered, extract_entry, Member};
 pub use index::*;
+pub use native::{rar_is_solid, NativeEntry, NativeIndexBuilder, NativeMember};
 pub use write::ZipWriter;
 #[cfg(test)]
 mod tests;
@@ -22,8 +25,33 @@ fn suffix(name: &str, ext: &str) -> bool {
 pub fn is_archive_file_name(name: &str, is_dir: bool) -> bool {
     !is_dir && ARCHIVE_EXTENSIONS.iter().any(|ext| suffix(name, ext))
 }
+/// Archives that open as folders. The native engine behind 7z and RAR is x64 only.
+const BROWSABLE_EXTENSIONS: &[&str] = if cfg!(target_arch = "x86_64") {
+    &[".zip", ".7z", ".rar"]
+} else {
+    &[".zip"]
+};
 pub fn is_browsable_archive_name(name: &str, is_dir: bool) -> bool {
-    !is_dir && suffix(name, ".zip")
+    !is_dir && BROWSABLE_EXTENSIONS.iter().any(|ext| suffix(name, ext))
+}
+/// Offsets just past every component of `path` that is named like a browsable archive.
+pub fn archive_boundaries(path: &str) -> impl Iterator<Item = usize> + '_ {
+    path.match_indices('.').filter_map(|(dot, _)| {
+        BROWSABLE_EXTENSIONS.iter().find_map(|ext| {
+            let end = dot + ext.len();
+            (path.get(dot..end)?.eq_ignore_ascii_case(ext)
+                && (end == path.len() || path[end..].starts_with(['/', '\\'])))
+            .then_some(end)
+        })
+    })
+}
+/// Cheap pre-check for typed addresses; a hit still needs a worker to probe the file.
+pub fn mentions_browsable_archive(text: &str) -> bool {
+    BROWSABLE_EXTENSIONS.iter().any(|ext| {
+        text.as_bytes()
+            .windows(ext.len())
+            .any(|s| s.eq_ignore_ascii_case(ext.as_bytes()))
+    })
 }
 pub fn normalize_zip_code_page(raw: i64) -> u32 {
     match raw {

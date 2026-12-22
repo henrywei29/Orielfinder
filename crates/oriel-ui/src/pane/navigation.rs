@@ -1,4 +1,5 @@
 //! Lexical navigation state; requests keep the last successful listing current.
+pub(crate) use oriel_core::location::path_label;
 use oriel_fs::FolderListing;
 use std::{
     os::windows::ffi::OsStrExt,
@@ -22,20 +23,6 @@ fn fold(units: &[u16]) -> Vec<u16> {
 pub(crate) fn display(path: &Path) -> String {
     oriel_core::location::VirtualLocation::from_path(path)
         .map_or_else(|| path.to_string_lossy().into_owned(), |l| l.display_text())
-}
-/// UNC share roots keep their separator for navigation, but omit it in labels.
-pub(crate) fn path_label(path: &Path) -> String {
-    use std::path::{Component, Prefix};
-
-    let text = path.to_string_lossy();
-    if matches!(
-        path.components().next(),
-        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
-    ) {
-        text.trim_end_matches(['\\', '/']).to_owned()
-    } else {
-        text.into_owned()
-    }
 }
 pub(crate) fn key(path: &Path) -> Vec<u16> {
     if let Some(l) = oriel_core::location::VirtualLocation::from_path(path) {
@@ -264,6 +251,20 @@ impl Navigation {
             }
             _ => {}
         }
+        let mut child = pending.child;
+        if pending.kind == NavigationKind::Back {
+            if let Some(loc) = oriel_core::location::archive_location(&self.current) {
+                if oriel_core::location::is_browsable_archive_name(loc.inner(), false)
+                    && loc.parent().as_deref().map(Path::new) == Some(path.as_path())
+                {
+                    child = loc
+                        .inner()
+                        .rsplit('/')
+                        .next()
+                        .map(|name| name.encode_utf16().collect());
+                }
+            }
+        }
         self.current = path;
         self.loading = None;
         Some(Commit {
@@ -273,7 +274,7 @@ impl Navigation {
                 .get(self.index)
                 .map(|e| e.view.clone())
                 .unwrap_or_default(),
-            child: pending.child,
+            child,
         })
     }
     pub fn fail(&mut self) {

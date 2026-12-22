@@ -48,19 +48,19 @@ pub fn segments(path: &Path) -> Vec<Segment> {
     } else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    let mut push = |end: usize, label: &[u16]| {
-        out.push(Segment {
-            label: String::from_utf16_lossy(label),
-            path: PathBuf::from(OsString::from_wide(&units[..end])),
-        });
-    };
-    push(root_end, &units[..root_end]);
+    let root = PathBuf::from(OsString::from_wide(&units[..root_end]));
+    let mut out = vec![Segment {
+        label: oriel_core::location::path_label(&root),
+        path: root,
+    }];
     let mut start = root_end;
     for end in root_end..=units.len() {
         if end == units.len() || units.get(end) == Some(&92) {
             if end > start {
-                push(end, &units[start..end]);
+                out.push(Segment {
+                    label: String::from_utf16_lossy(&units[start..end]),
+                    path: PathBuf::from(OsString::from_wide(&units[..end])),
+                });
             }
             start = end + 1;
         }
@@ -184,6 +184,28 @@ pub fn title(path: &Path, identity: &str) -> String {
         .map(|s| s.label.clone())
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
     format!("{name} - {identity}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_and_local_drive_labels_match() {
+        let local = segments(Path::new(r"D:\folder"));
+        let archive = segments(Path::new(r"archive://D:\folder\a.zip/sub"));
+        assert_eq!(local[0].label, r"D:\");
+        assert_eq!(archive[0].label, local[0].label);
+        assert_eq!(archive[0].path, local[0].path);
+    }
+
+    #[test]
+    fn archive_unc_label_matches_local_share_without_trailing_separator() {
+        let local = segments(Path::new(r"\\server\share\folder"));
+        let archive = segments(Path::new(r"archive://\\server\share\folder\a.zip/sub"));
+        assert_eq!(local[0].label, r"\\server\share");
+        assert_eq!(archive[0].label, local[0].label);
+    }
 }
 
 #[cfg(test)]

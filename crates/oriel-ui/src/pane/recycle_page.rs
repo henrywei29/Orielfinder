@@ -467,7 +467,7 @@ impl RecyclePage {
     pub fn row_height(&self) -> f32 {
         self.row_h
     }
-    fn body(&self) -> [f32; 4] {
+    pub(crate) fn body(&self) -> [f32; 4] {
         let r = self.rect;
         [r[0], (r[1] + HEADER_H).min(r[3]), r[2], r[3]]
     }

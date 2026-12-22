@@ -21,6 +21,27 @@ fn fixture(rows: &[(&[u8], u16, u32)]) -> Vec<u8> {
     bytes.extend(end);
     bytes
 }
+struct RestoreCodePage(u32);
+impl Drop for RestoreCodePage {
+    fn drop(&mut self) {
+        set_code_page(self.0);
+        invalidate_cache();
+    }
+}
+
+#[test]
+fn code_page_is_restored_after_panic() {
+    let _write = CODE_PAGE_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    let previous = code_page();
+    let result = std::panic::catch_unwind(|| {
+        let _restore = RestoreCodePage(previous);
+        set_code_page(if previous == 949 { 1252 } else { 949 });
+        panic!("interrupted before cleanup");
+    });
+    assert!(result.is_err());
+    assert_eq!(code_page(), previous);
+}
+
 #[test]
 fn listing_search_typed_errors_and_cache() {
     let root_guard = oriel_core::test_root::TestDir::new("m82-provider", "archive");
@@ -55,6 +76,8 @@ fn listing_search_typed_errors_and_cache() {
         (b"\xc7\xd1", 0, 0),
     ]);
     let p = create("test.zip", &data);
+    let _write = CODE_PAGE_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    let _restore = RestoreCodePage(code_page());
     set_code_page(949);
     invalidate_cache();
     let files = list(&p, "").unwrap();
@@ -106,8 +129,6 @@ fn listing_search_typed_errors_and_cache() {
     let lock = File::options().read(true).share_mode(0).open(&p).unwrap();
     assert_eq!(list(&p, "").unwrap_err().kind, ErrorKind::ArchiveLocked);
     drop(lock);
-    set_code_page(0);
-    invalidate_cache();
     for file in paths.into_iter().chain([p, corrupt, encrypted]) {
         std::fs::remove_file(file).unwrap();
     }

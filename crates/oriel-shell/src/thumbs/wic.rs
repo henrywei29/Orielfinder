@@ -29,6 +29,10 @@ pub(crate) struct Native {
 }
 /// Longest side of a preview-panel decode (the pixel cap bounds the memory).
 pub(crate) const PREVIEW_SIDE: u32 = 16_384;
+/// Largest BGRA buffer a HEIF image is assembled in. For the preview it holds a 24 MP photo at
+/// full size; larger ones are halved while they are assembled.
+const THUMB_CANVAS: u32 = 64 * 1024 * 1024;
+const PREVIEW_CANVAS: u32 = 100 * 1024 * 1024;
 /// Preview-panel decode: premultiplied BGRA plus the oriented original size.
 pub(crate) struct PreviewDecode {
     pub bitmap: ThumbBitmap,
@@ -94,6 +98,21 @@ impl Native {
         bound: [u32; 2],
         max_pixels: u64,
     ) -> Result<PreviewDecode> {
+        let ext = path.extension().and_then(|ext| ext.to_str());
+        if !ext.is_some_and(logic::is_heif) {
+            return self.wic_preview(path, bound, max_pixels);
+        }
+        // Containers and crops the own reader does not support are WIC's; without the system's
+        // HEIF codec the own reader still works.
+        if let Ok(Some(decoded)) = self.heif_preview(path, bound, max_pixels, false) {
+            return Ok(decoded);
+        }
+        self.wic_preview(path, bound, max_pixels).or_else(|error| {
+            let own = self.heif_preview(path, bound, max_pixels, true);
+            own.ok().flatten().ok_or(error)
+        })
+    }
+    fn wic_preview(&self, path: &Path, bound: [u32; 2], max_pixels: u64) -> Result<PreviewDecode> {
         let path = wide(path)?;
         // SAFETY: live nul-terminated path, current STA; decoder owned locally.
         let decoder = unsafe {
@@ -319,6 +338,57 @@ impl Native {
         size: ThumbSize,
         st: &mut Stages,
     ) -> Result<ThumbBitmap> {
+        self.decode_heif_or_defer(path, size, st, || false)?
+            .ok_or_else(|| Error::from_hresult(E_FAIL))
+    }
+    /// `decode_heif`, except that `defer` is asked before a full primary-image decode (no usable
+    /// embedded thumbnail): true returns `Ok(None)` with only the file's structure read.
+    pub fn decode_heif_or_defer(
+        &self,
+        path: &Path,
+        size: ThumbSize,
+        st: &mut Stages,
+        defer: impl FnOnce() -> bool,
+    ) -> Result<Option<ThumbBitmap>> {
+        let fit = |w, h| logic::fit(w, h, size.pixels(), 1).map(|f| (f.0, f.1));
+        Ok(self
+            .heif_image(path, fit, THUMB_CANVAS, st, defer)?
+            .map(|(bitmap, _)| bitmap))
+    }
+    /// `decode_preview` for HEIF through the own reader. `Ok(None)` leaves the photo to WIC: its
+    /// reduced decode is faster for a full image shown at less than half size, but near full
+    /// size its scaler takes about 10 s for a 48 MP photo. `always` never leaves it to WIC.
+    fn heif_preview(
+        &self,
+        path: &Path,
+        bound: [u32; 2],
+        max_pixels: u64,
+        always: bool,
+    ) -> Result<Option<PreviewDecode>> {
+        let near_full = std::cell::Cell::new(always);
+        let fit = |w: u32, h| {
+            let (tw, th, _, _) = logic::preview_fit(w, h, bound, max_pixels, 1)?;
+            near_full.set(always || tw > w / 2);
+            Some((tw, th))
+        };
+        let leave = || !near_full.get();
+        let decoded = self.heif_image(path, fit, PREVIEW_CANVAS, &mut Stages::default(), leave);
+        self.release_decoder(); // Previews are single photos; nothing is kept between them.
+        Ok(decoded?.map(|(bitmap, original)| PreviewDecode {
+            bitmap,
+            original,
+            orientation: 1, // irot / imir are applied; like WIC, EXIF does not count here.
+        }))
+    }
+    /// `fit` maps the displayed size to the target. Returns the displayed size of the original.
+    fn heif_image(
+        &self,
+        path: &Path,
+        fit: impl FnOnce(u32, u32) -> Option<(u32, u32)>,
+        max_canvas: u32,
+        st: &mut Stages,
+        defer: impl FnOnce() -> bool,
+    ) -> Result<Option<(ThumbBitmap, [u32; 2])>> {
         if hevc::no_decoder() {
             return Err(hevc::no_decoder_error());
         }
@@ -326,8 +396,7 @@ impl Native {
         let t = Instant::now();
         let mut file = std::io::BufReader::new(std::fs::File::open(path).map_err(|_| fail())?);
         let info = heif::read_info(&mut file).ok_or_else(fail)?;
-        let (tw, th, _, _) =
-            logic::fit(info.primary.0, info.primary.1, size.pixels(), 1).ok_or_else(fail)?;
+        let (tw, th) = fit(info.primary.0, info.primary.1).ok_or_else(fail)?;
         let thumbs: Vec<_> = info
             .thumbs
             .iter()
@@ -354,6 +423,7 @@ impl Native {
                         "heif-thumb",
                     )
                 }
+                logic::HeifChoice::Primary if defer() => return Ok(None),
                 logic::HeifChoice::Primary => match info.image.as_ref().ok_or_else(fail)? {
                     heif::Image::Coded(t) => (
                         std::slice::from_ref(t),
@@ -383,11 +453,13 @@ impl Native {
             return Err(fail());
         }
         let k = logic::reduce_factor(w, h, tile_w, tile_h, sw, sh);
+        let k = logic::canvas_factor(k, (w, h), (tile_w, tile_h), max_canvas);
         let (cw, ch) = hevc::reduced(w, h, k);
+        let (sw, sh) = (sw.min(cw), sh.min(ch));
         let stride = cw.checked_mul(4).ok_or_else(fail)?;
         let bytes = stride
             .checked_mul(ch)
-            .filter(|&n| n <= 64 * 1024 * 1024 && n > 0)
+            .filter(|&n| n <= max_canvas && n > 0)
             .ok_or_else(fail)?;
         st.open = t.elapsed();
         let t = Instant::now();
@@ -425,7 +497,7 @@ impl Native {
         st.path = kind;
         (st.width, st.height) = info.primary;
         let t = Instant::now();
-        // SAFETY: positive dimensions and exact stride*height allocation bounded to 64 MiB;
+        // SAFETY: positive dimensions and exact stride*height allocation bounded by `max_canvas`;
         // WIC copies the BGRA memory, and the bitmap remains in this STA.
         let source = unsafe {
             self.wic.CreateBitmapFromMemory(
@@ -438,7 +510,8 @@ impl Native {
         };
         let result = self.finish_frame(source.cast()?, sw, sh, bits, st);
         st.pixels = t.elapsed();
-        result
+        let (w, h) = info.primary;
+        result.map(|bitmap| Some((bitmap, [w, h])))
     }
     /// Decodes an in-memory image (embedded `.psd` JPEG preview). EXIF is ignored (spec 13).
     pub fn decode_memory(&self, bytes: &[u8], size: ThumbSize) -> Result<ThumbBitmap> {
@@ -694,7 +767,7 @@ mod tests {
     #[test]
     fn service_heif_route_falls_back_to_wic_when_decoder_is_absent() {
         use super::super::{
-            logic::Job, tests::shared, Stages, ThumbOutcome, ThumbPriority, ThumbRequest,
+            logic::Job, tests::shared, Produced, Stages, ThumbOutcome, ThumbPriority, ThumbRequest,
             ThumbSource,
         };
         let _apartment = Apartment::initialize().unwrap();
@@ -720,10 +793,15 @@ mod tests {
             request,
             cache_key: [0; 20],
             no_worker: false,
+            deferred: false,
             started: std::time::Instant::now(),
         };
         let mut stages = Stages::default();
-        let (_, outcome, source, _) = shared().produce(Some(&native), job, &mut stages).unwrap();
+        let Produced::Done(_, outcome, source, _) =
+            shared().produce(Some(&native), job, &mut stages)
+        else {
+            panic!("not decoded in process");
+        };
         assert_eq!(source, Some(ThumbSource::Wic));
         assert_eq!(outcome, ThumbOutcome::Bitmap(expected));
         assert!(!native.has_decoder());
@@ -817,14 +895,20 @@ mod tests {
         }
     }
 
+    /// `gradient.heic` (no embedded thumbnail) and `embedded.heic` (the same picture with one).
     fn heif_fixture(native: &Native) -> Option<HeifFixtureDir> {
-        use windows::core::Result;
-        use windows::Win32::Graphics::Imaging::*;
         let path = oriel_core::test_root::create(&oriel_core::test_root::runs("heif-test"), "heif")
             .canonicalize()
             .unwrap();
         let dir = HeifFixtureDir(path);
-        let path = dir.0.join("gradient.heic");
+        encode_heif(native, &dir.0.join("gradient.heic"), false)?;
+        encode_heif(native, &dir.0.join("embedded.heic"), true)?;
+        Some(dir)
+    }
+
+    fn encode_heif(native: &Native, path: &Path, embedded: bool) -> Option<()> {
+        use windows::core::Result;
+        use windows::Win32::Graphics::Imaging::*;
         // SAFETY: live factory on this test's STA; encoder is dropped before the apartment.
         let encoder = match unsafe {
             native
@@ -849,7 +933,7 @@ mod tests {
                     pixels.extend(pixel);
                 }
             }
-            let wide = super::wide(&path)?;
+            let wide = super::wide(path)?;
             // SAFETY: this test owns the STA factory, source buffer and writable fixture path;
             // WIC copies the source and all encoder objects drop before returning.
             unsafe {
@@ -872,6 +956,13 @@ mod tests {
                     2100,
                     &pixels,
                 )?;
+                if embedded {
+                    let small = native.wic.CreateBitmapScaler()?;
+                    small.Initialize(&bitmap, 280, 200, WICBitmapInterpolationModeFant)?;
+                    // The HEIF encoder reads the thumbnail as 32 bits per pixel, whatever it is.
+                    let small = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, &small)?;
+                    frame.SetThumbnail(&small)?;
+                }
                 frame.WriteSource(&bitmap, std::ptr::null())?;
                 frame.Commit()?;
                 encoder.Commit()?;
@@ -879,7 +970,142 @@ mod tests {
             Ok(())
         };
         encode().expect("available WIC HEIF encoder must encode the fixture");
-        Some(dir)
+        Some(())
+    }
+
+    /// Preview of a HEIF photo at every size class: own reader and WIC agree on size and pixels.
+    #[test]
+    fn heif_preview_matches_wic_when_reduced_near_full_and_from_the_thumbnail() {
+        let _apartment = Apartment::initialize().unwrap();
+        if let Err(e) = super::hevc::Decoder::new() {
+            eprintln!("SKIP HEIF preview: HEVC decoder MFT unavailable: {e}");
+            return;
+        }
+        let native = Native::preview().unwrap();
+        let Some(dir) = heif_fixture(&native) else {
+            return;
+        };
+        for (name, bound, size, own) in [
+            ("gradient.heic", [4000, 4000], [700, 500], true),
+            ("gradient.heic", [560, 4000], [560, 400], true),
+            ("gradient.heic", [210, 4000], [210, 150], false),
+            ("embedded.heic", [210, 4000], [210, 150], true),
+            ("embedded.heic", [350, 4000], [350, 250], false),
+        ] {
+            let path = dir.0.join(name);
+            let first = native
+                .heif_preview(&path, bound, 16_000_000, false)
+                .unwrap();
+            assert_eq!(first.is_some(), own, "{name} {bound:?}");
+            let wic = native.wic_preview(&path, bound, 16_000_000).unwrap();
+            let always = native.heif_preview(&path, bound, 16_000_000, true).unwrap();
+            let shown = native.decode_preview(&path, bound, 16_000_000).unwrap();
+            for got in [always.unwrap(), shown] {
+                assert_eq!([got.bitmap.width, got.bitmap.height], size);
+                assert_eq!((got.original, got.orientation), ([700, 500], 1));
+                assert_eq!([wic.bitmap.width, wic.bitmap.height], size);
+                let sum: u64 = got
+                    .bitmap
+                    .pixels
+                    .iter()
+                    .zip(wic.bitmap.pixels.iter())
+                    .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                    .sum();
+                let mad = sum as f64 / got.bitmap.pixels.len() as f64;
+                assert!(mad <= 6.0, "{name} {bound:?}: {mad}");
+            }
+        }
+        assert!(!native.has_decoder(), "nothing is kept between previews");
+        // Pixel budget, and a file that is not HEIF at all.
+        let small = native
+            .decode_preview(&dir.0.join("gradient.heic"), [4000, 4000], 100_000)
+            .unwrap();
+        assert!(small.bitmap.width * small.bitmap.height <= 100_000);
+        let broken = dir.0.join("broken.heic");
+        std::fs::write(&broken, b"not a photo").unwrap();
+        assert!(native
+            .decode_preview(&broken, [400, 400], 16_000_000)
+            .is_err());
+    }
+
+    /// One STA, one batch: pictures with an embedded thumbnail are delivered before the ones
+    /// that need their full image, each exactly once and with the pixels of a direct decode.
+    #[test]
+    fn service_delivers_embedded_heif_thumbnails_before_full_decodes() {
+        use super::super::{
+            hevc, ThumbConfig, ThumbOutcome, ThumbPriority, ThumbRequest, ThumbResult, ThumbSource,
+            ThumbnailService,
+        };
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+        let _apartment = Apartment::initialize().unwrap();
+        if let Err(e) = hevc::Decoder::new() {
+            eprintln!("SKIP HEIF order: HEVC decoder MFT unavailable: {e}");
+            return;
+        }
+        let native = Native::new().unwrap();
+        let Some(dir) = heif_fixture(&native) else {
+            return;
+        };
+        let size = ThumbSize::for_pixels(48);
+        let names = [
+            "gradient.heic",
+            "gradient.heic",
+            "embedded.heic",
+            "embedded.heic",
+        ];
+        let direct = ["gradient.heic", "embedded.heic"].map(|name| {
+            let mut stages = super::Stages::default();
+            let bitmap = native
+                .decode_heif(&dir.0.join(name), size, &mut stages)
+                .unwrap();
+            (bitmap, stages.path)
+        });
+        assert_ne!(direct[0].1, "heif-thumb");
+        assert_eq!(direct[1].1, "heif-thumb");
+        let items = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                // Distinct files: identical cache keys would be answered from memory.
+                let path = dir.0.join(format!("{i}.heic"));
+                std::fs::copy(dir.0.join(name), &path).unwrap();
+                ThumbRequest {
+                    key: i as u64,
+                    file_size: std::fs::metadata(&path).unwrap().len(),
+                    path,
+                    modified: 0,
+                    attributes: 0,
+                    priority: ThumbPriority::Visible,
+                }
+            })
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        let mut config = ThumbConfig::new(None);
+        config.threads = 1;
+        let service = ThumbnailService::start(config, tx, Arc::new(|| {})).unwrap();
+        service.request_batch(1, size, items);
+        let mut order = Vec::new();
+        for _ in 0..names.len() {
+            let ThumbResult::Thumb {
+                key,
+                outcome,
+                source,
+                ..
+            } = rx.recv_timeout(Duration::from_secs(30)).unwrap()
+            else {
+                panic!("worker error");
+            };
+            assert_eq!(source, Some(ThumbSource::Wic));
+            assert_eq!(
+                outcome,
+                ThumbOutcome::Bitmap(direct[usize::from(key > 1)].0.clone())
+            );
+            order.push(key);
+        }
+        assert_eq!(order, [2, 3, 0, 1]);
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        assert!(service.shutdown(Duration::from_secs(5)));
     }
 
     #[test]

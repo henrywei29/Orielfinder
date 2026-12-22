@@ -128,6 +128,7 @@ pub struct Details {
     pub bars: Vec<Bar>,
     pub layouts_created: usize,
     search_results: bool,
+    cloud_folder: bool,
     seen: [u64; 5],
     order_changed: bool,
     /// Display rows: items plus one header row per group (03 §8).
@@ -157,6 +158,32 @@ impl Default for Details {
     }
 }
 impl Details {
+    pub(in crate::views) fn touchpad(
+        &mut self,
+        model: &FolderModel,
+        horizontal: bool,
+        step: f32,
+    ) -> bool {
+        self.sync(model);
+        let before = self.scroll_offset();
+        self.x.jump(
+            self.x.position - if horizontal { step } else { 0. },
+            self.max_x(),
+        );
+        self.y.jump(
+            self.y.position - if horizontal { 0. } else { step },
+            self.max_y(),
+        );
+        if self.scroll_offset() == before {
+            return false;
+        }
+        self.hover = None;
+        self.divider_hover = None;
+        self.checkbox_header_hover = false;
+        self.update_bars(self.count);
+        true
+    }
+
     pub fn new() -> Self {
         Self::with_prefs(columns::shared(Default::default()))
     }
@@ -184,6 +211,7 @@ impl Details {
             bars: Vec::new(),
             layouts_created: 0,
             search_results: false,
+            cloud_folder: false,
             seen: [0; 5],
             order_changed: false,
             count: 0,
@@ -245,10 +273,7 @@ impl Details {
     /// Applies model changes: new folder → reset scroll / hover; text → drop cache.
     /// Returns true when layout must be recomputed.
     fn catch_up(&mut self, model: &FolderModel) -> bool {
-        if self.search_results != model.search_paths.is_some() {
-            self.search_results = model.search_paths.is_some();
-            self.prefs_seen = 0;
-        }
+        let search_results = model.search_paths.is_some();
         let seen = [
             model.listing_generation,
             model.text_generation,
@@ -258,9 +283,16 @@ impl Details {
         ];
         let prefs = self.prefs.borrow().generation;
         let count = model.indices.len() + model.groups.len();
-        if seen == self.seen && self.count == count && prefs == self.prefs_seen {
+        if seen == self.seen
+            && self.count == count
+            && prefs == self.prefs_seen
+            && self.search_results == search_results
+            && self.cloud_folder == model.cloud_folder
+        {
             return false;
         }
+        self.search_results = search_results;
+        self.cloud_folder = model.cloud_folder;
         if seen[0] != self.seen[0] {
             self.x.jump(0.0, 0.0);
             self.y.jump(0.0, 0.0);
@@ -343,6 +375,7 @@ impl Details {
             let shared = self.prefs.borrow();
             let mut prefs = shared.prefs.clone();
             prefs.search_results = self.search_results;
+            prefs.cloud_folder = self.cloud_folder;
             // Monotone fixed point: one scrollbar may require the other.
             for _ in 0..3 {
                 let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
@@ -354,6 +387,14 @@ impl Details {
             prefs.layout(width, dpi, self.metrics.row)
         };
         let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
+        if self.columns.shows(Column::CloudStatus) != columns.shows(Column::CloudStatus) {
+            // Detection can arrive after the first layout, even mid-interaction.
+            self.x.jump(0.0, 0.0);
+            self.drag = None;
+            self.header_drag = None;
+            self.divider_hover = None;
+            self.autofit = None;
+        }
         if self.columns.row_height != columns.row_height || self.columns.visible != columns.visible
         {
             self.invalidate_text();
@@ -1245,6 +1286,34 @@ impl View for Details {
             frame.rounded_outline(r, crate::theme::metrics::ROW_RADIUS, 1., palette.accent.rgb);
         }
     }
+}
+
+#[test]
+fn cloud_status_change_clears_cached_cells_and_pending_header_work() {
+    let mut pane = crate::views::testing::Harness::details(&crate::strings::EN);
+    pane.layout([0., 0., 600., 400.], 96);
+    pane.set_listing(std::sync::Arc::new(oriel_fs::FolderListing {
+        entries: vec![Entry::new("item".encode_utf16().collect(), 0, 0, 0).unwrap()],
+        directory_mtime: 0,
+        timings: Default::default(),
+    }));
+    let d = &mut pane.v;
+    pane.m.cloud_folder = true;
+    let engine = TextEngine::new().unwrap();
+    d.prepare(&pane.m, &engine, &|_| "date".into(), ",")
+        .unwrap();
+    assert!(d.headers.iter().any(|(c, _)| *c == Column::CloudStatus));
+    assert!(!d.cache.is_empty());
+    d.horizontal_key(true);
+    assert!(d.x.position > 0.);
+    d.request_autofit(Column::CloudStatus);
+    pane.m.cloud_folder = false;
+    d.sync(&pane.m);
+    assert!(d.headers.is_empty() && d.cache.is_empty());
+    assert!(d.autofit.is_none());
+    assert!(d.max_x() > 0.);
+    assert_eq!((d.x.position, d.x.target), (0., 0.));
+    assert!(!d.take_prefs_dirty());
 }
 
 #[cfg(test)]

@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	O tempo de conexão esgotou. Verifique o servidor.
 Ui_strings_folder_error_11	Falha na conexão TLS.
 Ui_strings_folder_error_12	A impressão digital do servidor foi alterada.
 Ui_strings_folder_error_13	Falha na conexão. Verifique o servidor.
-Ui_strings_folder_error_14	O ZIP está danificado ou usa um formato de vários volumes não compatível.
-Ui_strings_folder_error_15	Este ZIP está criptografado.
-Ui_strings_folder_error_16	O diretório ZIP excede o limite de navegação.
-Ui_strings_folder_error_17	O arquivo ZIP está em uso.
+Ui_strings_folder_error_14	O arquivo compactado está danificado ou usa um formato não compatível.
+Ui_strings_folder_error_15	Este arquivo compactado está criptografado.
+Ui_strings_folder_error_16	O arquivo compactado excede o limite de navegação.
+Ui_strings_folder_error_17	O arquivo compactado está em uso.
 Ui_strings_folder_error_18	Este local ainda não está disponível.
 Ui_strings_folder_error_19	Você não tem permissão para acessar esta pasta.
 Ui_strings_folder_error_2	O transporte SFTP ainda não foi implementado.

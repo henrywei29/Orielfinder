@@ -212,7 +212,7 @@ impl FolderLoader {
             immediate,
         })
     }
-    /// Address submission alone may need to probe an ambiguous ZIP boundary.
+    /// Address submission alone may need to probe an ambiguous archive boundary.
     /// A plain directory named e.g. photos.zip remains a filesystem directory.
     pub fn request_address(
         &mut self,
@@ -221,12 +221,7 @@ impl FolderLoader {
     ) -> io::Result<LoadTicket> {
         let text = path.to_string_lossy();
         let unc_file = text.starts_with(r"\\") && VirtualLocation::from_path(&path).is_none();
-        if !unc_file
-            && !text
-                .as_bytes()
-                .windows(4)
-                .any(|s| s.eq_ignore_ascii_case(b".zip"))
-        {
+        if !unc_file && !oriel_core::location::mentions_browsable_archive(&text) {
             return self.request(path, options, false);
         }
         let local = self.tx.clone();

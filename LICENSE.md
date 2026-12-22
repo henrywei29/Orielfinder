@@ -99,3 +99,4 @@ native archive engine (`otterzip_ffi.dll`) and the components bundled inside it.
 OtterZip repository at <https://github.com/LumiBearStudio/OtterZip>, at the commit
 recorded in [`third_party/otterzip/VERSION.txt`](third_party/otterzip/VERSION.txt) and
 restated in the release notes of each Orielfolder release that bundles it.
+Our changes to it are the patches in [`vendor/otterzip/patches`](vendor/otterzip/patches).

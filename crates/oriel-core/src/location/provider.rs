@@ -1,4 +1,5 @@
 //! Provider identities and their lexical navigation rules.
+use oriel_archive::{archive_boundaries, is_browsable_archive_name};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -15,7 +16,7 @@ pub enum LocationKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VirtualLocation {
     kind: LocationKind,
-    /// URI prefix, ZIP filename or UNC server root.
+    /// URI prefix, archive filename or UNC server root.
     root: String,
     /// Decoded, slash-separated path below the root.
     inner: String,
@@ -26,15 +27,7 @@ pub struct Crumb {
     pub target: String,
 }
 
-fn boundaries(s: &str) -> impl Iterator<Item = usize> + '_ {
-    s.match_indices('.').map(|(i, _)| i + 4).filter(|&end| {
-        s.get(end - 4..end)
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(".zip"))
-            && s.get(end..)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
-    })
-}
-fn zip(s: &str, end: usize) -> Option<VirtualLocation> {
+fn archive(s: &str, end: usize) -> Option<VirtualLocation> {
     let root = s[..end].replace('/', "\\");
     Path::new(&root).is_absolute().then(|| VirtualLocation {
         kind: LocationKind::Archive,
@@ -49,8 +42,8 @@ pub fn try_build_archive(
     if input.contains("://") {
         return None;
     }
-    let end = boundaries(input).find(|&end| is_file(Path::new(&input[..end])))?;
-    zip(input, end)
+    let end = archive_boundaries(input).find(|&end| is_file(Path::new(&input[..end])))?;
+    archive(input, end)
 }
 fn decode(s: &str) -> Option<String> {
     let mut bytes = s.bytes();
@@ -114,10 +107,10 @@ impl VirtualLocation {
         let scheme = scheme.to_ascii_lowercase();
         let (kind, port) = match scheme.as_str() {
             "archive" => {
-                let first = boundaries(rest).next()?;
-                return zip(
+                let first = archive_boundaries(rest).next()?;
+                return archive(
                     rest,
-                    boundaries(rest)
+                    archive_boundaries(rest)
                         .find(|&end| !is_dir(Path::new(&rest[..end])))
                         .unwrap_or(first),
                 );
@@ -176,8 +169,8 @@ impl VirtualLocation {
         if let Some((scheme, rest)) = input.split_once("://") {
             if scheme.eq_ignore_ascii_case("archive") {
                 let file = rest.split('/').next()?;
-                if file.to_ascii_lowercase().ends_with(".zip") {
-                    return zip(rest, file.len());
+                if is_browsable_archive_name(file, false) {
+                    return archive(rest, file.len());
                 }
             }
         }
@@ -241,7 +234,7 @@ impl VirtualLocation {
                 let label = path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string().trim_end_matches('\\').into());
+                    .unwrap_or_else(|| super::path_label(path));
                 let target = if path == Path::new(&self.root) {
                     self.target("")
                 } else {
@@ -325,7 +318,7 @@ mod tests {
                 .iter()
                 .map(|c| c.label.as_str())
                 .collect::<Vec<_>>(),
-            ["D:", "folder.ZIP", "a.zip", "sub", "x"]
+            [r"D:\", "folder.ZIP", "a.zip", "sub", "x"]
         );
         let mut cur = z.identity();
         for expected in [
@@ -354,15 +347,22 @@ mod tests {
         for (input, expected) in [
             (r"D:\a.zip\sub\x", Some(r"archive://D:\a.zip/sub/x")),
             (r"D:\a.zip", Some(r"archive://D:\a.zip")),
-            (r"D:\a.7z\x", None),
+            (r"D:\b.7z\x", Some(r"archive://D:\b.7z/x")),
+            (
+                r"D:\folder.rar\a.zip\x",
+                Some(r"archive://D:\folder.rar\a.zip/x"),
+            ),
+            (r"D:\a.tar\x", None),
             (r"D:\missing.zip\x", None),
             (r"archive://D:\a.zip", None),
             ("", None),
         ] {
             assert_eq!(
-                try_build_archive(input, |p| p == Path::new(r"D:\a.zip"))
-                    .map(|v| v.identity())
-                    .as_deref(),
+                try_build_archive(input, |p| {
+                    [r"D:\a.zip", r"D:\b.7z", r"D:\folder.rar\a.zip"].contains(&p.to_str().unwrap())
+                })
+                .map(|v| v.identity())
+                .as_deref(),
                 expected
             );
         }

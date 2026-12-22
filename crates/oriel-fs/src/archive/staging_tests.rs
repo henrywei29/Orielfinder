@@ -1,13 +1,13 @@
 use super::*;
 
-struct Fixture(PathBuf);
+struct Fixture(PathBuf, std::sync::RwLockReadGuard<'static, ()>);
 impl Fixture {
     fn new() -> Self {
         let dir =
             oriel_core::test_root::create(&oriel_core::test_root::runs("m83-staging"), "archive")
                 .canonicalize()
                 .unwrap();
-        Self(dir)
+        Self(dir, crate::archive::stable_code_page())
     }
     fn archive(&self, name: &str, entries: &[(&str, &[u8], u16)]) -> PathBuf {
         let dir = self.0.join("input");
@@ -50,7 +50,8 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        let Self(dir, _page) = self;
+        fs::remove_dir_all(dir).unwrap();
     }
 }
 fn entry(p: &Path, inner: &str) -> PathBuf {
@@ -59,6 +60,212 @@ fn entry(p: &Path, inner: &str) -> PathBuf {
         p.display().to_string().trim_start_matches(r"\\?\")
     )
     .into()
+}
+
+fn list_nested(path: &Path, inner: &str) -> Result<Vec<String>, crate::ErrorKind> {
+    use crate::{archive::ArchiveProvider, route::Provider};
+    let loc = archive_location(&entry(path, inner)).unwrap();
+    ArchiveProvider
+        .list(&loc, Default::default(), &Default::default(), 1)
+        .map(|listing| {
+            listing
+                .unwrap()
+                .entries
+                .iter()
+                .map(crate::Entry::name_string)
+                .collect()
+        })
+        .map_err(|e| e.kind)
+}
+
+#[test]
+fn nested_archive_lists_searches_and_stages_the_requested_level() {
+    let f = Fixture::new();
+    let deep = f.archive(
+        "deep.zip",
+        &[("资料.zip/中文.txt", b"deep", 0), ("other", b"x", 0)],
+    );
+    let bytes = fs::read(deep).unwrap();
+    let middle = f.archive("mid.zip", &[("深.zip", &bytes, 0), ("mid.txt", b"mid", 0)]);
+    let outer = f.archive(
+        "outer.zip",
+        &[("目录.zip/内.zip", &fs::read(middle).unwrap(), 0)],
+    );
+    assert_eq!(list_nested(&outer, "目录.zip").unwrap(), ["内.zip"]);
+    let root = "目录.zip/内.zip/深.zip";
+    assert_eq!(list_nested(&outer, root).unwrap(), ["资料.zip", "other"]);
+    let folder = format!("{root}/资料.zip");
+    let rows = crate::archive::list_subtree_for_search(&outer, &folder, true, &Default::default())
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].size, 4);
+    let (prefix, rows) =
+        crate::archive::search_scope(&outer, &folder, true, true, &Default::default()).unwrap();
+    assert_eq!(prefix, root);
+    assert_eq!(rows.len(), 3);
+    let archive = entry(&outer, root);
+    let file = entry(&outer, &format!("{folder}/中文.txt"));
+    let loc = archive_location(&file).unwrap();
+    let props = entry_properties(&loc, || false).unwrap();
+    assert_eq!(props.display_path, loc.display_text());
+    assert_eq!(props.size, 4);
+    assert_eq!(
+        fs::read(open_in(&f.0, &archive, &|| false).unwrap()).unwrap(),
+        bytes
+    );
+    assert_eq!(
+        fs::read(open_in(&f.0, &file, &|| false).unwrap()).unwrap(),
+        b"deep"
+    );
+    let preview = preview_in(&f.0, &file, PreviewType::Text, 4, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(preview).unwrap(), b"deep");
+    let paths = [archive, file, entry(&outer, "目录.zip/内.zip/mid.txt")];
+    let staged = materialize_in(&f.0, &paths, &|| false).unwrap();
+    assert_eq!(staged.len(), 3);
+    assert_eq!(fs::read(&staged[0]).unwrap(), bytes);
+    assert_eq!(fs::read(&staged[1]).unwrap(), b"mid");
+    assert_eq!(fs::read(&staged[2]).unwrap(), b"deep");
+}
+
+#[test]
+fn nested_archive_depth_is_limited_to_eight_transitions() {
+    let f = Fixture::new();
+    let mut path = f.archive("base.zip", &[("x", b"data", 0)]);
+    for i in 1..=9 {
+        path = f.archive(
+            &format!("{i}.zip"),
+            &[("a.zip", &fs::read(path).unwrap(), 0)],
+        );
+    }
+    let eight = ["a.zip"; 8].join("/");
+    assert_eq!(list_nested(&path, &eight).unwrap(), ["a.zip"]);
+    assert_eq!(
+        list_nested(&path, &format!("{eight}/a.zip")),
+        Err(crate::ErrorKind::ArchiveUnsupported)
+    );
+}
+
+#[test]
+fn nested_archive_boundaries_follow_index_and_operation() {
+    let mut zip = oriel_archive::ZipWriter::new(io::Cursor::new(Vec::new()));
+    for name in [
+        "dir.zip/nested.7z",
+        "inner.rar",
+        "vol.part2.rar",
+        "vol.r00",
+        "note.txt",
+    ] {
+        zip.file(name, (33, 0), &mut &b"data"[..], |_| Ok(()))
+            .unwrap();
+    }
+    let index = oriel_archive::read_index(
+        &mut zip.finish().unwrap(),
+        0,
+        50,
+        &crate::archive::WindowsDecoder,
+        || false,
+        crate::archive::filetime,
+    )
+    .unwrap();
+    let boundary = |target: Target, path: &str| {
+        target.nested_member(&index, path).map(|(end, id)| {
+            assert_eq!(index.inner_path(id), &path[..end]);
+            end
+        })
+    };
+    for name in [
+        "dir.zip",
+        "dir.zip/missing",
+        "vol.r00",
+        "note.txt",
+        "no.zip",
+    ] {
+        assert_eq!(boundary(Target::Folder, name), None);
+    }
+    for name in ["dir.zip/nested.7z", "inner.rar", "vol.part2.rar"] {
+        assert_eq!(boundary(Target::Folder, name), Some(name.len()));
+        for target in [Target::Entry, Target::Preview] {
+            assert_eq!(boundary(target, name), None);
+            assert_eq!(
+                boundary(target, &format!("{name}/a.zip/x")),
+                Some(name.len())
+            );
+        }
+    }
+}
+
+#[test]
+fn nested_archive_native_and_io_errors_keep_their_cause() {
+    use crate::ErrorKind::*;
+    for (error, expected) in [
+        (Error::from(-42), ArchiveDiskFull),
+        (io::Error::from_raw_os_error(112).into(), ArchiveDiskFull),
+        (Error::from(-23), ArchiveMissingVolume),
+        (Error::from(-22), ArchiveEncrypted),
+        (io::Error::from_raw_os_error(32).into(), ArchiveLocked),
+    ] {
+        assert_eq!(crate::archive::folder_error(error).kind, expected);
+    }
+}
+
+#[test]
+fn nested_archive_errors_are_not_empty_listings() {
+    use crate::ErrorKind::*;
+    let f = Fixture::new();
+    let locked = f.archive("encrypted.zip", &[("secret", b"x", 1)]);
+    let outer = f.archive(
+        "outer.zip",
+        &[
+            ("bad.zip", b"not a zip", 0),
+            ("locked.zip", &fs::read(locked).unwrap(), 0),
+        ],
+    );
+    assert_eq!(list_nested(&outer, "bad.zip"), Err(ArchiveCorrupt));
+    assert_eq!(list_nested(&outer, "locked.zip"), Err(ArchiveEncrypted));
+    assert_eq!(list_nested(&outer, "missing.zip"), Err(FolderNotFound));
+    assert_eq!(
+        open_in(&f.0, &entry(&outer, "bad.zip/file"), &|| true),
+        Err(Error::Cancelled)
+    );
+}
+
+#[test]
+fn nested_archive_reuses_complete_files_and_reextracts_after_change() {
+    let f = Fixture::new();
+    let write = |text: &[u8]| {
+        let inner = f.archive("inner.zip", &[("x", text, 0)]);
+        f.archive("outer.zip", &[("inner.zip", &fs::read(inner).unwrap(), 0)])
+    };
+    let outer = write(b"old");
+    let file = entry(&outer, "inner.zip/x");
+    let read = || fs::read(open_in(&f.0, &file, &|| false).unwrap()).unwrap();
+    assert_eq!(read(), b"old");
+    let inner = fs::read_dir(f.0.join(CURRENT.archive_open_dir))
+        .unwrap()
+        .flatten()
+        .map(|d| d.path().join("inner.zip"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let stamp = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    File::options()
+        .write(true)
+        .open(&inner)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert_eq!(read(), b"old");
+    assert_eq!(inner.metadata().unwrap().modified().unwrap(), stamp);
+    fs::remove_file(&inner).unwrap();
+    std::thread::scope(|s| {
+        let other = s.spawn(read);
+        assert_eq!(read(), b"old");
+        assert_eq!(other.join().unwrap(), b"old");
+    });
+    assert!(inner.is_file());
+    write(b"updated");
+    assert_eq!(read(), b"updated");
 }
 
 #[test]
@@ -130,11 +337,11 @@ fn open_isolation_properties_and_partial_cleanup() {
     let src = entry(&zip, "docs/entry.txt");
     let loc = archive_location(&src).unwrap();
     let props = entry_properties(&loc, || false).unwrap();
-    assert_eq!((props.size, props.compressed), (300_000, 300_000));
+    assert_eq!((props.size, props.compressed), (300_000, Some(300_000)));
     assert_eq!(props.name, "entry.txt");
     assert!(!props.is_dir);
     assert!(props.modified > 0);
-    assert_eq!(props.crc, oriel_archive::crc32(&data));
+    assert_eq!(props.crc, Some(oriel_archive::crc32(&data)));
     assert_eq!(props.display_path, loc.copy_text());
     let first = open_in(&f.0, &src, &|| false).unwrap();
     let other = open_in(&f.0, &entry(&second, "docs/entry.txt"), &|| false).unwrap();
@@ -277,4 +484,29 @@ fn cleanup_is_scoped_to_identity_and_age() {
     assert!(!f.0.join(ours).exists());
     assert!(recent.is_dir());
     assert!(protected.iter().all(|s| f.0.join(s).is_dir()));
+}
+
+#[test]
+fn split_rar_companions_match_only_the_selected_group() {
+    for sibling in ["x.part1.rar", "X.PART10.RAR"] {
+        assert!(rar_companion("x.part2.rar", sibling));
+    }
+    for other in [
+        "x.rar",
+        "x.r00",
+        "xy.part1.rar",
+        "x.part.rar",
+        "x.part1.zip",
+        "x.part1a.rar",
+        "x.part01.rar",
+    ] {
+        assert!(!rar_companion("x.part2.rar", other), "{other}");
+    }
+    assert!(rar_companion("中.PART002.RAR", "中.part001.rar"));
+    for sibling in ["x.r00", "X.R99", "x.s00", "x.z99"] {
+        assert!(rar_companion("x.rar", sibling));
+    }
+    for other in ["x.r0", "x.q99", "x.r000", "y.r01", "x.part1.rar", "x.rar"] {
+        assert!(!rar_companion("x.rar", other));
+    }
 }

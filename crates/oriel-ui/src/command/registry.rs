@@ -422,7 +422,10 @@ pub static REGISTRY: &[CommandEntry] = &[
     entry!(
         "span.settings.toggle.tray",
         Settings,
-        Command::Setting(SettingAction::Toggle("MinimizeToTray", true)),
+        Command::Setting(SettingAction::Toggle(
+            "MinimizeToTray",
+            oriel_core::identity::CURRENT.closes_to_tray
+        )),
         &[]
     ),
     entry!(

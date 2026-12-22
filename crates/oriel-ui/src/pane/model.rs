@@ -159,7 +159,7 @@ pub enum CharResult {
 }
 
 pub struct FolderModel {
-    cloud_folder: bool,
+    pub(crate) cloud_folder: bool,
     #[cfg(test)]
     pub(crate) git_lookups: std::cell::Cell<usize>,
     git_states: RefCell<HashMap<u32, oriel_fs::git::State>>,
@@ -1064,6 +1064,7 @@ impl FolderModel {
         }
     }
     pub fn set_error(&mut self, message: String) {
+        self.refresh_cloud();
         self.git_states.get_mut().clear();
         self.git_has_changes = false;
         self.git_snapshot = None;

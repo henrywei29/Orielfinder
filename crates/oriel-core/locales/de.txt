@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	Zeitüberschreitung der Verbindung. Prüfen Sie den S
 Ui_strings_folder_error_11	TLS-Verbindung fehlgeschlagen.
 Ui_strings_folder_error_12	Der Fingerabdruck des Servers hat sich geändert.
 Ui_strings_folder_error_13	Verbindung fehlgeschlagen. Prüfen Sie den Server.
-Ui_strings_folder_error_14	Die ZIP-Datei ist beschädigt oder verwendet ein nicht unterstütztes mehrteiliges Format.
-Ui_strings_folder_error_15	Diese ZIP-Datei ist verschlüsselt.
-Ui_strings_folder_error_16	Das ZIP-Verzeichnis überschreitet das Limit zum Durchsuchen.
-Ui_strings_folder_error_17	Die ZIP-Datei wird verwendet.
+Ui_strings_folder_error_14	Das Archiv ist beschädigt oder verwendet ein nicht unterstütztes Format.
+Ui_strings_folder_error_15	Dieses Archiv ist verschlüsselt.
+Ui_strings_folder_error_16	Das Archiv enthält mehr Elemente, als durchsucht werden können.
+Ui_strings_folder_error_17	Das Archiv wird verwendet.
 Ui_strings_folder_error_18	Dieser Ort ist noch nicht verfügbar.
 Ui_strings_folder_error_19	Sie haben keine Berechtigung, auf diesen Ordner zuzugreifen.
 Ui_strings_folder_error_2	SFTP-Übertragung ist noch nicht implementiert.

@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	Se agotó el tiempo de conexión. Compruebe el servid
 Ui_strings_folder_error_11	Error de conexión TLS.
 Ui_strings_folder_error_12	La huella del servidor ha cambiado.
 Ui_strings_folder_error_13	Error de conexión. Compruebe el servidor.
-Ui_strings_folder_error_14	El ZIP está dañado o usa un formato de varios discos no compatible.
-Ui_strings_folder_error_15	Este ZIP está cifrado.
-Ui_strings_folder_error_16	El directorio ZIP supera el límite de exploración.
-Ui_strings_folder_error_17	El archivo ZIP está en uso.
+Ui_strings_folder_error_14	El archivo comprimido está dañado o usa un formato no compatible.
+Ui_strings_folder_error_15	Este archivo comprimido está cifrado.
+Ui_strings_folder_error_16	El archivo comprimido supera el límite de exploración.
+Ui_strings_folder_error_17	El archivo comprimido está en uso.
 Ui_strings_folder_error_18	Esta ubicación aún no está disponible.
 Ui_strings_folder_error_19	No tiene permiso para acceder a esta carpeta.
 Ui_strings_folder_error_2	El transporte SFTP aún no está implementado.

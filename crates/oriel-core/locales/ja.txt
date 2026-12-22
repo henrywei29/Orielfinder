@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	接続がタイムアウトしました。サーバ�
 Ui_strings_folder_error_11	TLS 接続に失敗しました。
 Ui_strings_folder_error_12	サーバーのフィンガープリントが変更されました。
 Ui_strings_folder_error_13	接続に失敗しました。サーバーを確認してください。
-Ui_strings_folder_error_14	ZIP が破損しているか、サポートされていない分割形式です。
-Ui_strings_folder_error_15	この ZIP は暗号化されています。
-Ui_strings_folder_error_16	ZIP のディレクトリが閲覧上限を超えています。
-Ui_strings_folder_error_17	この ZIP ファイルは使用中です。
+Ui_strings_folder_error_14	アーカイブが破損しているか、サポートされていない形式です。
+Ui_strings_folder_error_15	このアーカイブは暗号化されています。
+Ui_strings_folder_error_16	アーカイブ内の項目数が閲覧上限を超えています。
+Ui_strings_folder_error_17	このアーカイブは使用中です。
 Ui_strings_folder_error_18	この場所はまだ利用できません。
 Ui_strings_folder_error_19	このフォルダーにアクセスする権限がありません。
 Ui_strings_folder_error_2	SFTP 転送はまだ実装されていません。

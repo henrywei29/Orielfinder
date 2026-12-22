@@ -223,7 +223,7 @@ pub(crate) struct ArchivePayload {
     pub document: Document,
     pub listing: Option<Archive>,
     pub file_size: u64,
-    error: Option<TextKey>,
+    pub(super) error: Option<TextKey>,
 }
 
 /// Owned premultiplied BGRA pixels; the UI thread only creates the D2D bitmap.
@@ -539,7 +539,12 @@ pub(super) fn load(
     ) {
         return Payload::Neutral;
     }
-    if kind == PreviewType::Archive && !ext.eq_ignore_ascii_case("zip") {
+    if kind == PreviewType::Archive
+        && !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| oriel_core::location::is_browsable_archive_name(name, false))
+    {
         return archive_error(
             strings,
             stat_size.unwrap_or(0),
@@ -586,13 +591,7 @@ pub(super) fn load(
                 file_size: size,
             })
         }
-        PreviewType::Archive => match read_zip(
-            &mut reader,
-            oriel_fs::archive::code_page(),
-            ENTRY_LIMIT,
-            |cp, bytes, _| oriel_fs::archive::decode_zip_code_page(cp, bytes),
-            cancelled,
-        ) {
+        PreviewType::Archive => match read_archive(path, ext, &mut reader, cancelled) {
             Ok(listing) => {
                 let mut text = strings.preview_archive(&listing, size);
                 let remaining =
@@ -612,6 +611,9 @@ pub(super) fn load(
                 })
             }
             Err(ZipError::Io) => archive_error(strings, size, TextKey::Preview_ErrorReadingArchive),
+            Err(ZipError::MissingVolume) => {
+                archive_error(strings, size, TextKey::Op_ArchiveMissingVolume)
+            }
             Err(ZipError::Encrypted) => archive_error(
                 strings,
                 size,
@@ -694,6 +696,23 @@ pub(super) fn load_hires(shell: Option<&mut PreviewShell>, path: &Path) -> Optio
         .map(|image| ImageBitmap::from_preview(&image))
 }
 
+fn read_archive(
+    path: &Path,
+    ext: &str,
+    reader: &mut (impl Read + std::io::Seek),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Archive, ZipError> {
+    if ext.eq_ignore_ascii_case("zip") {
+        return read_zip(
+            reader,
+            oriel_fs::archive::code_page(),
+            ENTRY_LIMIT,
+            |cp, bytes, _| oriel_fs::archive::decode_zip_code_page(cp, bytes),
+            cancelled,
+        );
+    }
+    oriel_fs::archive::native_summary(path, cancelled).map_err(ZipError::from)
+}
 pub(super) fn archive_error(strings: &Strings, file_size: u64, message: TextKey) -> Payload {
     let text = format!(
         "{}\n{}",
@@ -815,6 +834,21 @@ mod localisation_tests {
     fn text(payload: &Payload) -> String {
         String::from_utf16_lossy(&payload.document().unwrap().units)
     }
+    #[test]
+    fn multi_disk_zip_preview_reports_missing_volume() {
+        let mut end = [0u8; 22];
+        end[..5].copy_from_slice(b"PK\x05\x06\x01");
+        assert_eq!(
+            read_archive(
+                Path::new("split.zip"),
+                "zip",
+                &mut std::io::Cursor::new(end),
+                &|| false
+            ),
+            Err(ZipError::MissingVolume)
+        );
+    }
+
     #[test]
     fn archive_summary_and_hex_notices_retext_from_retained_facts() {
         let listing = Archive {

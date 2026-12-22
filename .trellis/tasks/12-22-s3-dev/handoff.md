@@ -1,10 +1,10 @@
 # Handoff — 12-22-s3-dev
 
 ## Current State
-- **TASK_ID:** `12-22-s3-dev`            - **Updated:** 2026-12-22 11:40 (local)
+- **TASK_ID:** `12-22-s3-dev`            - **Updated:** 2026-12-22 15:50 (local)
 - **Agent:** Claude「2.0.3 · S3 批修区」（规划 / 审查 / 登记，用户 2026-12-22 指示开新分区）+ Codex（`workspace-write` 写代码）；此前为 Antigravity
-- **Task & phase:** 按 `.trellis/bugs.md` 逐条修复开放 S3（`BUG-012`–`BUG-035`）；Trellis phase 2 implement；status `in progress`（代码全部写完，等用户复测、决策和提交许可）
-- **Git at handoff:** branch `rewrite/v2`, HEAD `d4b7186`; staged `0`（本任务代码文件清单见下方两节，其余为既有 `.trellis/` 未提交修改）/ untracked `16`（含本任务 `.trellis/tasks/12-22-s3-dev/` 5 个文件）
+- **Task & phase:** 按 `.trellis/bugs.md` 逐条修复开放 S3（`BUG-012`–`BUG-035`）；Trellis phase 2 implement；status `in progress`（前 15 条已提交 `e1d04fd`；059 用户已验收、未提交；032 / 034 / 018 / 013 / 060 / 062 / 063 已修待验收、未提交）
+- **Git at handoff:** branch `rewrite/v2`, HEAD `e1d04fd`（本地，未推送）; staged `0`/ untracked `16`（含本任务 `.trellis/tasks/12-22-s3-dev/` 5 个文件）
 
 ### Completed work（9 条已修 `待验收（未提交）` + 1 条只读核清待最后汇总请示）
 1. **BUG-035**（远程错误状态图标码点与规格不符）：远程 / 网络错误统一映射 `0xE871`，`Panel` 增加 `remote_error` 区分 FTP/SFTP 共用的 `AccessDenied` / `FolderNotFound`，分栏同步，本地不变。
@@ -24,7 +24,22 @@
 - **BUG-026** 待验收：设置窗口文本框改用与界面一致的内置字体（后台按需私有注册）；截图、首开配对通过。改 `oriel-core/src/fonts.rs`、`window/{appearance_assets,edit,host,settings_window}.rs`、`settings_window/{edit_faces,native_edit}.rs`、`opensource_page/text_view.rs`（只改测试）、`oriel-app/tests/settings_appearance.rs`。
 - **BUG-016** 待验收：首次进入先画页面、再显示正文文本框，去掉重复摆放；桌面配对首次进入中位 8.9 → 2.4 ms。改 `opensource_page/text_view.rs`、`settings_window.rs`、`edit.rs`、`oriel-app/tests/settings_window.rs`。
 - **BUG-020** 复测 12 轮 p99 全部低于 4 ms，建议关闭。**BUG-015** 复测仍超（键盘就绪约 311 ms、文件 Shell 菜单约 403 ms），但与 12-19 / 12-21 旧版配对没有变慢；后台约 20% 负载，要在安静桌面再测。**BUG-014** 需真实低配机。三条都没改代码。
-- **BUG-019** 已分析、未改代码，建议关闭，待用户决定。**BUG-013** 已剖析、未改代码，需改缩略图调度，待用户决定。
+- **BUG-019** 已分析、未改代码，建议关闭，待用户决定。**BUG-013** 见下。
+- **提交（用户 2026-12-22 同意）**：`e1d04fd` 含 016、017、021–031、033、035 共 15 条。之后的改动提交前要再问。
+- **用户决定（2026-12-22）**：012 单独立项；019、020 关闭；021 不再改；032 统一成 `D:\`；034 非云盘文件夹隐藏「状态」列；013 按「先显示有内嵌图的」调整缩略图顺序。
+- **BUG-032** 待验收（未提交）：标签函数 `path_label` 移到 `oriel-core/src/location.rs`，两处面包屑共用。改 `location.rs`、`location/provider.rs`、`pane/breadcrumb.rs`、`pane/navigation.rs`。
+- **BUG-018** 待验收（未提交）：鼠标滚轮不动，触控板改用 Windows Direct Manipulation（和 RustyFiles 一样，像素 1:1 + 系统惯性，无倍率）。新文件 `window/touchpad.rs`，接口在窗口出现 1 秒后才创建；改 `oriel-ui/Cargo.toml`、`window.rs`、`window/{startup,frame_pump}.rs`、`views/{mod,list}.rs`、`views/details/rows.rs`、`views/icon/mod.rs`、`views/miller/{input,tests}.rs`、`pane/recycle_page.rs`。参考源码 `work\s3-fixes\ref\` 只读、不复制代码。计时器编号 58 / 59 还没写进 `.trellis/spec/rust/windows-and-workspaces.md`（别人正在改的文件）。
+- **BUG-034** 待验收（未提交）：不在云盘文件夹时不排「状态」列。改 `views/details/{columns,rows}.rs`、`pane/model.rs`、`window/uia/{model,monitor}.rs`，测试在 `window/cloud.rs`、`window/marquee_tests.rs`、`tests/details_header.rs`。
+- **BUG-013** 待验收（未提交）：可见的 HEIC 没有可用内嵌图时让其他可见项先做一次（`Queue::defer`）。改 `oriel-shell/src/thumbs/{logic,mod,wic,host}.rs`；改前 exe `build\s3\base-exe\dev-e1d04fd.exe`，脚本 `tools\thumb013.py`。
+- **第二批检查（12-22 下午）**：oriel-core / oriel-shell / oriel-ui 的 clippy `-D warnings`、fmt、`cargo check -p oriel-app`（含 `--features release`，剩 5 条警告都在未改动的 `window/updater.rs`）通过；启动 30 轮配对无变化；013 照片配对见 `bugs.md`。Dev 重建日志 `work\s3-fixes\build-dev.log`。提交说明草稿 `work\s3-fixes\commit-msg.txt`（只含 032 / 034 / 018 / 013）。
+- **BUG-060** 待验收（未提交）：HEIC / HEIF 加入可预览名单，优先用自带读取器。改 `oriel-preview/src/lib.rs`、`oriel-shell/src/thumbs/{wic,logic}.rs`。用 PrintWindow 截图时画面里的小白点是截图函数造成的（它固定把颜色 13/11/12 变成透明，任何窗口都一样，脚本 `tools\printkey.ps1`），不是解码错。
+- **BUG-059** 用户 2026-12-22 已验收（未提交）：7z / 单文件 RAR 可浏览。改 `oriel-archive/src/{lib,index,native}.rs`、`oriel-fs/src/archive.rs`、`oriel-fs/src/archive/{native,staging,unpacked}.rs`（`unpacked.rs`、`native_tests.rs`、`oriel-archive/src/native.rs` 是新文件，还有 `oriel-fs/tests/fixtures/7z/`）、`oriel-core/src/location/provider.rs`、10 种语言文件、`oriel-ui/src/window/preview/payload.rs`、`window/startup.rs`。解压库只加载一次、不卸载；分卷 RAR 见 BUG-062。
+- **BUG-062** 待验收（未提交）：用户选「下载并重新编译」。`vendor/otterzip/x64/otterzip_ffi.dll` 换成 v1.2.3.0 源码 + `vendor/otterzip/patches/unrar-0.5.8-next-volume-name.patch` 的自编译版，`VERSION.txt`、`README.md`、`SHA256SUMS`、`assets/SHA256SUMS`、`assets/licenses/third-party.json` 和两份 texts、`LICENSE.md` 同步。编译目录 `work\otterzip-build\`（`build.sh`，旧 DLL 备份 `otterzip_ffi.original-1b13da90.dll`），压测 `work\s3-fixes\tools\rarstress\volrun.py`。代码放开分卷浏览、缺卷提示（Codex 写）。
+- **BUG-063** 待验收（未提交）：嵌套压缩包可浏览，解析函数 `staging::Sources::resolve`（Codex 写，任务说明和报告 `work\s3-fixes\{bug-062,bug-062b,bug-063}.md`、`reports\`）。改动文件见 `bugs.md`。
+- **第四批检查（12-22 16:35）**：fmt、8 个 crate 的 clippy `-D warnings`、`cargo check -p oriel-app`（含 `--features release`）通过；oriel-archive 13、oriel-fs 压缩包 34（连跑 4 轮）、oriel-preview 91、oriel-ops 全部、oriel-ui 相关 138 项通过。压缩包测试加了读写锁 `CODE_PAGE_LOCK`，避免改全局编码的测试干扰别的测试。Dev 16:31 已重建并在真实程序里确认。规格 07 / 90 已更新（本地，不进 Git）。样本 `oriel-tests\runs\20261222-bug063\`。
+- **Dev 不留后台**（用户 2026-12-22 要求，未提交）：`identity.closes_to_tray`（Dev false / 正式版 true）作为 `MinimizeToTray` 的默认值。改 `oriel-core/src/{identity,settings}.rs`、`settings/schema.rs`、`oriel-ui/src/command/{registry,tests}.rs`、`oriel-app/tests/startup.rs`。
+- **第三批检查（12-22 15:34）**：8 个 crate 的 clippy `-D warnings`、fmt、`cargo check -p oriel-app`（含 `--features release`，警告都在未改动的 `window/updater.rs`）通过；oriel-archive 13、oriel-fs 120、oriel-preview 91、oriel-ops 39、`command::` 23 项通过；oriel-ui 全量是在改 `command/registry.rs` 之前跑的。Dev 15:34 已重建并在真实程序里看过 HEIC 和 7z。没有普通 RAR 样本，RAR 界面要用户用自己的文件确认。
+- **Codex 额度**：12-22 中午 Work 和 personal 都用完（personal 16:43 恢复），018 的延后启动和 013 由 Claude 自己写。
 - **未做**：用户复测（步骤在 `work\s3-fixes\复测步骤.md`）、决策项、提交（说明草稿 `work\s3-fixes\commit-msg.txt`）。Dev 用 `tools\build-dev.ps1` 构建，日志 `work\s3-fixes\build-dev.log`。
 - 测量脚本在 `work\s3-fixes\tools\`，隔离副本 `build\s3\bug022\`（用前先镜像 `crates`），基线 exe 在 `build\s3\base-exe\`。
 

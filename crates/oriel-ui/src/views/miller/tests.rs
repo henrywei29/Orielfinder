@@ -288,6 +288,72 @@ fn visible_parent_column_follows_the_current_tag_preference() {
 }
 
 #[test]
+fn touchpad_preserves_pressed_and_only_clears_hover_on_movement() {
+    use crate::views::{ViewMode, Views};
+    let (miller, model) = two_columns(200, 96, 300.);
+    let mut views = Views::new(ViewMode::MillerColumns, &crate::strings::EN);
+    views.miller = miller;
+    views.miller.columns[1].pressed = Some(1);
+    views.miller.columns[1].hover = Some(2);
+    assert!(!views.touchpad(&model, Some(1), [0., 10.]));
+    assert_eq!(views.miller.columns[1].hover, Some(2));
+    assert!(views.touchpad(&model, Some(1), [0., -10.]));
+    assert_eq!(views.miller.columns[1].hover, None);
+    assert_eq!(views.miller.columns[1].pressed, Some(1));
+}
+
+#[test]
+fn touchpad_pixels_are_independent_of_view_dpi_and_wheel_target() {
+    use crate::views::{ViewMode, Views};
+    for dpi in [96, 144] {
+        let (mut miller, model) = two_columns(200, dpi, 300.);
+        miller.x.jump(0., miller.max_x());
+        miller.relayout(&model);
+        let left = miller.columns[1].bounds[0];
+        let column = miller.touchpad_column(&model, [left + 1., 80.]);
+        assert_eq!(column, Some(1));
+        let short = miller.touchpad_column(&model, [5., 80.]);
+        assert_eq!(short, None);
+        let mut views = Views::new(ViewMode::MillerColumns, &crate::strings::EN);
+        views.miller = miller;
+        assert!(!views.touchpad(&model, short, [0., 10.]));
+        assert!(views.touchpad(&model, short, [0., -17.25]));
+        assert_eq!(views.miller.x.position, 17.25);
+        views.touchpad(&model, column, [-30., -1.]);
+        assert_eq!(views.miller.x.position, 47.25);
+        views.touchpad(&model, column, [1., -17.25]);
+        assert_eq!(views.miller.columns[1].y.position, 17.25);
+        assert_eq!(views.miller.columns[0].y.position, 0.);
+        for mode in [ViewMode::Details, ViewMode::List, ViewMode::IconLarge] {
+            views.set_mode(mode);
+            views
+                .active_mut()
+                .layout(&model, [0., 0., 280., 240.], dpi, Metrics::default());
+            let axis = usize::from(mode != ViewMode::List);
+            views.touchpad(&model, None, [1., -17.25]);
+            assert_eq!(views.active().scroll_offset()[axis], 17.25, "{mode:?}");
+            views.active_mut().wheel(&model, -120, false, 3, 0.);
+            assert!(views.active_mut().tick(40.));
+            let at = views.active().scroll_offset()[axis];
+            views.touchpad(&model, None, [0., 3.5]);
+            assert!(!views.active_mut().tick(300.));
+            assert_eq!(views.active().scroll_offset()[axis], at - 3.5);
+            views.touchpad(&model, None, [0., 10000.]);
+            assert!(!views.touchpad(&model, None, [0., 5.]));
+            assert!(views.touchpad(&model, None, [0., -0.25]));
+            assert_eq!(views.active().scroll_offset()[axis], 0.25);
+            if mode != ViewMode::IconLarge {
+                views.touchpad(&model, None, [-9.5, 1.]);
+                assert_eq!(
+                    views.active().scroll_offset()[0],
+                    if axis == 0 { 9.75 } else { 9.5 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn vertical_wheel_scrolls_the_strip_sideways_unless_the_column_can_scroll() {
     for dpi in [96, 144] {
         let s = dpi as f32 / 96.0;

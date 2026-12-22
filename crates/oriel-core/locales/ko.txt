@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	연결 시간이 초과되었습니다. 서버를 확
 Ui_strings_folder_error_11	TLS 연결에 실패했습니다.
 Ui_strings_folder_error_12	서버 지문이 변경되었습니다.
 Ui_strings_folder_error_13	연결에 실패했습니다. 서버를 확인하세요.
-Ui_strings_folder_error_14	ZIP이 손상되었거나 지원되지 않는 분할 형식입니다.
-Ui_strings_folder_error_15	이 ZIP은 암호화되어 있습니다.
-Ui_strings_folder_error_16	ZIP 디렉터리가 탐색 한도를 초과합니다.
-Ui_strings_folder_error_17	이 ZIP 파일은 사용 중입니다.
+Ui_strings_folder_error_14	압축 파일이 손상되었거나 지원되지 않는 형식입니다.
+Ui_strings_folder_error_15	이 압축 파일은 암호화되어 있습니다.
+Ui_strings_folder_error_16	압축 파일의 항목 수가 탐색 한도를 초과합니다.
+Ui_strings_folder_error_17	이 압축 파일은 사용 중입니다.
 Ui_strings_folder_error_18	이 위치는 아직 사용할 수 없습니다.
 Ui_strings_folder_error_19	이 폴더에 접근할 권한이 없습니다.
 Ui_strings_folder_error_2	SFTP 전송은 아직 구현되지 않았습니다.

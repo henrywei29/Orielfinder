@@ -6,6 +6,7 @@ pub const ENTRY_LIMIT: usize = 10_000;
 #[derive(Debug, PartialEq, Eq)]
 pub enum ZipError {
     Corrupt,
+    MissingVolume,
     Encrypted,
     EntryLimit,
     Io,
@@ -46,10 +47,16 @@ pub fn read_zip(
         |_, _| 0,
     )
     .map(summarize)
-    .map_err(|e| match e {
-        ArchiveError::MultiDisk | ArchiveError::Corrupt => ZipError::Corrupt,
-        ArchiveError::Encrypted => ZipError::Encrypted,
-        ArchiveError::EntryLimit | ArchiveError::DirectoryTooLarge => ZipError::EntryLimit,
-        ArchiveError::Io(..) | ArchiveError::Cancelled => ZipError::Io,
-    })
+    .map_err(ZipError::from)
+}
+impl From<ArchiveError> for ZipError {
+    fn from(e: ArchiveError) -> Self {
+        match e {
+            ArchiveError::MultiDisk => Self::MissingVolume,
+            ArchiveError::Corrupt => Self::Corrupt,
+            ArchiveError::Encrypted => Self::Encrypted,
+            ArchiveError::EntryLimit | ArchiveError::DirectoryTooLarge => Self::EntryLimit,
+            ArchiveError::Io(..) | ArchiveError::Cancelled => Self::Io,
+        }
+    }
 }

@@ -641,18 +641,20 @@ fn exit_d3d_release_switch_drops_device_and_emits_timing_step() {
 }
 
 #[test]
-fn minimize_to_tray_defaults_to_true_and_hides_last_window_on_close() {
+fn closing_the_last_window_exits_dev_by_default() {
     use oriel_core::{
-        identity::CURRENT,
+        identity::{CURRENT, DEV, RELEASE},
         settings::{Settings, SettingsStore},
     };
     use windows::Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
-        UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW, WM_CLOSE},
+        UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
     };
 
+    const { assert!(!DEV.closes_to_tray && RELEASE.closes_to_tray) };
+
     let defaults = Settings::default();
-    assert_eq!(defaults.get_bool("MinimizeToTray"), Some(true));
+    assert_eq!(defaults.get_bool("MinimizeToTray"), Some(false));
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "app-default-tray-{}-{}",
         std::process::id(),
@@ -663,7 +665,7 @@ fn minimize_to_tray_defaults_to_true_and_hides_last_window_on_close() {
     ));
     fs::create_dir(&base).unwrap();
     let store = SettingsStore::new(&defaults, base.join("unused-settings.json"));
-    assert!(store.minimize_to_tray());
+    assert!(!store.minimize_to_tray());
 
     let folder = base.join("folder");
     fs::create_dir(&folder).unwrap();
@@ -685,13 +687,11 @@ fn minimize_to_tray_defaults_to_true_and_hides_last_window_on_close() {
         .unwrap();
     let read_perf = || fs::read_to_string(&perf_path).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(12);
-    while !read_perf().contains(r#""event":"tray_icon""#)
-        && !read_perf().contains(r#""event":"tray_add_failed""#)
-    {
+    while !read_perf().contains(r#""event":"first_frame""#) {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("tray init timed out: {}", read_perf());
+            panic!("startup timed out: {}", read_perf());
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -704,40 +704,9 @@ fn minimize_to_tray_defaults_to_true_and_hides_last_window_on_close() {
         .and_then(|raw| raw.parse::<isize>().ok())
         .map(|raw| HWND(raw as *mut _))
         .unwrap_or_else(|| panic!("missing window_created: {perf}"));
-    if perf.contains(r#""on":"true""#) {
-        // SAFETY: send ordinary WM_CLOSE (not CLOSE_FORCED) to our isolated child HWND.
-        unsafe {
-            PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
-        }
-        let hide_deadline = Instant::now() + Duration::from_secs(8);
-        while !read_perf().contains(r#""event":"close_to_tray""#) {
-            if Instant::now() >= hide_deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!(
-                    "default MinimizeToTray did not hide on close: {}",
-                    read_perf()
-                );
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        std::thread::sleep(Duration::from_millis(150));
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "process exited instead of minimizing to tray"
-        );
-        // SAFETY: read-only visibility query on our isolated child HWND.
-        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
-        // Now force real exit so the test cleans up cleanly.
-        // SAFETY: CLOSE_FORCED (2) exits our isolated child cleanly.
-        unsafe {
-            PostMessageW(hwnd, WM_CLOSE, WPARAM(2), LPARAM(0)).unwrap();
-        }
-    } else {
-        // SAFETY: headless environment where Shell_NotifyIcon failed; close cleanly.
-        unsafe {
-            PostMessageW(hwnd, WM_CLOSE, WPARAM(2), LPARAM(0)).unwrap();
-        }
+    // SAFETY: send ordinary WM_CLOSE (not CLOSE_FORCED) to our isolated child HWND.
+    unsafe {
+        PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
     }
     let exit_deadline = Instant::now() + Duration::from_secs(12);
     let status = loop {
@@ -752,6 +721,7 @@ fn minimize_to_tray_defaults_to_true_and_hides_last_window_on_close() {
         std::thread::sleep(Duration::from_millis(10));
     };
     assert_eq!(status.code(), Some(0));
+    assert!(!read_perf().contains(r#""event":"close_to_tray""#));
     let data = base.join(CURRENT.data_dir_name);
     let log = fs::read_dir(data.join("logs"))
         .unwrap()

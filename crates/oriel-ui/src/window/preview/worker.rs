@@ -387,10 +387,18 @@ fn load(
             Err(Error::Cancelled) => return None,
             fallback => {
                 let (detected, payload) = if let Err(e) = fallback {
-                    let msg = if e == Error::ArchiveEncrypted {
-                        TextKey::Ui_preview_preview_archive_encrypted_1
-                    } else {
-                        TextKey::Preview_ArchiveError
+                    let msg = match e {
+                        Error::ArchiveEncrypted => TextKey::Ui_preview_preview_archive_encrypted_1,
+                        Error::Folder(oriel_fs::ErrorKind::ArchiveDiskFull) => {
+                            TextKey::Op_ArchiveDiskFull
+                        }
+                        Error::Folder(oriel_fs::ErrorKind::ArchiveMissingVolume) => {
+                            TextKey::Op_ArchiveMissingVolume
+                        }
+                        Error::Folder(oriel_fs::ErrorKind::ArchiveUnsupported) => {
+                            TextKey::Op_ArchiveUnsupported
+                        }
+                        _ => TextKey::Preview_ArchiveError,
                     };
                     (
                         PreviewType::Archive,
@@ -936,6 +944,57 @@ mod archive_tests {
             "{}",
             String::from_utf8_lossy(&result.stdout)
         );
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn seven_zip_shows_its_contents_like_a_zip() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        if !repo.join("vendor/otterzip/x64/otterzip_ffi.dll").is_file() {
+            return;
+        }
+        let fixtures = repo.join("crates/oriel-fs/tests/fixtures/7z");
+        for (name, quick_look) in [
+            ("solid.7z", false),
+            ("solid.7z", true),
+            ("encrypted.7z", false),
+        ] {
+            let started = Instant::now();
+            let request = Request {
+                pane: PaneId(1),
+                generation: 1,
+                target: Target {
+                    path: fixtures.join(name),
+                    folder: false,
+                    entry_meta: None,
+                    show_hidden: false,
+                },
+                quick_look,
+                show_hex: true,
+                show_hash: false,
+                icon_size: IconSize::new(16),
+                image_box: [100, 100],
+                pdf_dpi: 96.,
+                strings: &crate::strings::EN,
+                cancel: Default::default(),
+                started,
+                #[cfg(not(feature = "release"))]
+                selected_at: started,
+            };
+            let (r, _) = load(&request, &|| false, None, &Default::default(), &|_| true).unwrap();
+            let Payload::Archive(archive) = r.payload else {
+                panic!("{name}")
+            };
+            if name == "encrypted.7z" {
+                assert_eq!(
+                    archive.error,
+                    Some(TextKey::Ui_preview_preview_archive_encrypted_1)
+                );
+                continue;
+            }
+            let listing = archive.listing.unwrap();
+            assert_eq!((listing.files, listing.folders), (5, 3));
+            assert!(listing.rows.iter().any(|row| row.name == "中文.txt"));
+        }
     }
     #[test]
     fn archive_panel_and_quick_look_share_size_type_and_error_cards() {

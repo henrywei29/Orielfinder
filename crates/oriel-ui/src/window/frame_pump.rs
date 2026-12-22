@@ -20,14 +20,16 @@ use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST}
 use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_APP};
 
 pub(crate) const WM_FRAME_PUMP: u32 = WM_APP + 96;
-/// Armed ids per window: one scroll timer per visible pane + the clock.
+/// Four visible pane scrolls, the animation clock and one touchpad viewport.
 const MAX_IDS: usize = 8;
 /// Fallback cadence when the output cannot report vertical blanks.
 const FALLBACK: Duration = Duration::from_millis(16);
 
 /// Timers whose ticks come from the pump instead of `WM_TIMER` (base ids).
 pub(crate) fn paced(base: usize) -> bool {
-    base == crate::pane::browse::TIMER_SCROLL || base == super::anim_clock::TIMER_FRAME
+    base == crate::pane::browse::TIMER_SCROLL
+        || base == super::anim_clock::TIMER_FRAME
+        || base == super::touchpad::TIMER
 }
 
 /// The ids due on one `WM_FRAME_PUMP`, without a per-frame allocation.
@@ -226,6 +228,26 @@ impl Pacer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touchpad_is_paced_alongside_all_visible_scrolls_and_clock() {
+        let touchpad = super::super::touchpad::TIMER;
+        assert!(paced(touchpad));
+        let mut registry = Registry::new();
+        for pane in 1..=crate::workspace::multi::LIMIT {
+            let id = super::super::platform::encode_timer(
+                crate::pane::browse::TIMER_SCROLL,
+                crate::workspace::PaneId(pane as u32),
+            );
+            assert!(registry.start(10, id));
+        }
+        assert!(registry.start(10, super::super::anim_clock::TIMER_FRAME));
+        assert!(registry.start(10, touchpad));
+        assert_eq!(
+            registry.due(10).as_slice().len(),
+            crate::workspace::multi::LIMIT + 2
+        );
+    }
 
     #[test]
     fn paced_ids_and_one_post_in_flight_per_window() {

@@ -42,6 +42,18 @@ pub struct Icon {
     layouts_created: usize,
 }
 impl Icon {
+    pub(super) fn touchpad(&mut self, model: &FolderModel, step: f32) -> bool {
+        self.catch_up(model);
+        let before = self.y.position;
+        self.y.jump(self.y.position - step, self.max_y());
+        if self.y.position == before {
+            return false;
+        }
+        self.hover = None;
+        self.update_bar();
+        true
+    }
+
     pub(crate) fn invalidate_text(&mut self) {
         self.headers.clear();
         self.cache.clear();

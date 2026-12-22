@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	Délai de connexion dépassé. Vérifiez le serveur.
 Ui_strings_folder_error_11	Échec de la connexion TLS.
 Ui_strings_folder_error_12	L’empreinte du serveur a changé.
 Ui_strings_folder_error_13	Échec de la connexion. Vérifiez le serveur.
-Ui_strings_folder_error_14	Le ZIP est endommagé ou utilise un format multivolume non pris en charge.
-Ui_strings_folder_error_15	Ce ZIP est chiffré.
-Ui_strings_folder_error_16	Le répertoire ZIP dépasse la limite de navigation.
-Ui_strings_folder_error_17	Le fichier ZIP est en cours d’utilisation.
+Ui_strings_folder_error_14	L’archive est endommagée ou utilise un format non pris en charge.
+Ui_strings_folder_error_15	Cette archive est chiffrée.
+Ui_strings_folder_error_16	L’archive dépasse la limite de navigation.
+Ui_strings_folder_error_17	L’archive est en cours d’utilisation.
 Ui_strings_folder_error_18	Cet emplacement n’est pas encore disponible.
 Ui_strings_folder_error_19	Vous n’avez pas l’autorisation d’accéder à ce dossier.
 Ui_strings_folder_error_2	Le transport SFTP n’est pas encore implémenté.

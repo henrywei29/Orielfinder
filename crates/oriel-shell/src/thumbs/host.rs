@@ -1160,6 +1160,7 @@ mod tests {
             },
             cache_key: [0; 20],
             no_worker: false,
+            deferred: false,
             started: Instant::now(),
         }
     }

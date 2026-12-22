@@ -6,6 +6,8 @@ pub const DEV_SCRATCH: &str = r"D:\project\Orielfolder\dev-data\scratch";
 #[derive(Debug)]
 pub struct Identity {
     pub allows_default_associations: bool,
+    /// Default of `MinimizeToTray`. Dev exits with its last window, so it can be rebuilt.
+    pub closes_to_tray: bool,
     pub display_name: &'static str,
     pub app_user_model_id: &'static str,
     pub run_value_name: &'static str,
@@ -40,6 +42,7 @@ pub struct Identity {
 
 pub const DEV: Identity = Identity {
     allows_default_associations: false,
+    closes_to_tray: false,
     display_name: "OrielFolder Dev",
     app_user_model_id: "OrielFolder.Dev",
     run_value_name: "OrielFolderDev",
@@ -71,6 +74,7 @@ pub const DEV: Identity = Identity {
 
 pub const RELEASE: Identity = Identity {
     allows_default_associations: true,
+    closes_to_tray: true,
     display_name: "OrielFolder",
     app_user_model_id: "OrielFolder",
     run_value_name: "OrielFolder",

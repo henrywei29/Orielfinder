@@ -248,10 +248,7 @@ impl Pane<'_> {
     /// Shared typed-address handling, including worker-resolved command candidates.
     pub(crate) fn navigate_address_folder(&mut self, ctx: &mut PaneContext<'_>, path: PathBuf) {
         if path.to_str().is_some_and(|p| {
-            p.starts_with(r"\\")
-                || p.as_bytes()
-                    .windows(4)
-                    .any(|s| s.eq_ignore_ascii_case(b".zip"))
+            p.starts_with(r"\\") || oriel_core::location::mentions_browsable_archive(p)
         }) {
             self.s.address.pending_path = Some(path.clone());
         }
@@ -906,6 +903,33 @@ impl Pane<'_> {
 #[cfg(test)]
 mod entry_tests {
     use super::*;
+    #[test]
+    fn nested_archive_back_to_parent_restores_child_even_without_saved_focus() {
+        let parent = PathBuf::from(r"archive://D:\outer.zip/sub");
+        let mut nav = crate::pane::navigation::Navigation::new(parent.clone());
+        nav.finish(parent.clone());
+        let child = PathBuf::from(r"archive://D:\outer.zip/sub/内.7z");
+        assert!(nav.begin(child.clone(), None));
+        nav.finish(child);
+        assert!(nav.step(NavigationKind::Back));
+        assert_eq!(nav.finish(parent), Some("内.7z".encode_utf16().collect()));
+    }
+    #[test]
+    fn nested_archive_up_focuses_the_file_in_its_parent() {
+        let path = r"archive://D:\outer.zip/sub/内.7z";
+        let nav = crate::pane::navigation::Navigation::new(path.into());
+        let (parent, child) = nav.parent_target().unwrap();
+        assert_eq!(parent, PathBuf::from(r"archive://D:\outer.zip/sub"));
+        let listing = oriel_fs::FolderListing {
+            entries: vec![oriel_fs::Entry::new("内.7z".encode_utf16().collect(), 0, 1, 0).unwrap()],
+            directory_mtime: 0,
+            timings: Default::default(),
+        };
+        assert_eq!(
+            crate::pane::navigation::parent_focus_child(&listing, &[0], &child),
+            Some(0)
+        );
+    }
     #[test]
     fn address_dispatch_keeps_schemes_and_drive_letters_distinct() {
         let root = std::path::Path::new(r"D:\here");

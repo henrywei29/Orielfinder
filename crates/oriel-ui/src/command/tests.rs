@@ -392,6 +392,17 @@ fn available_toggles_flip_the_settings_the_app_reads() {
         Some("compact")
     );
 }
+/// With the setting unset, the first use of a toggle must change what the user sees.
+#[test]
+fn toggle_commands_start_from_the_default_of_the_setting() {
+    for entry in REGISTRY {
+        if let Command::Setting(SettingAction::Toggle(key, default)) = entry.command {
+            if let Some(spec) = oriel_core::settings::schema::find(key) {
+                assert_eq!(spec.default_value().as_bool(), Some(default), "{key}");
+            }
+        }
+    }
+}
 #[test]
 fn m97_page_toggle_commands_are_bound_settings_actions() {
     for (id, key, default) in [

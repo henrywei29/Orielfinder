@@ -93,6 +93,7 @@ pub mod tags;
 mod tear;
 pub(crate) mod tool;
 pub(crate) mod tooltip;
+mod touchpad;
 mod tray;
 #[cfg(test)]
 mod tray_tests;
@@ -680,6 +681,27 @@ unsafe extern "system" fn dispatch_window_message(
     if settings_window::THREAD.get() {
         return settings_window::message(hwnd, msg, wp, lp);
     }
+    if host::mouse_down(msg)
+        || matches!(
+            msg,
+            WM_MOUSEWHEEL
+                | WM_MOUSEHWHEEL
+                | WM_KEYDOWN
+                | WM_SYSKEYDOWN
+                | WM_CHAR
+                | WM_ENTERMENULOOP
+        )
+        || (msg == WM_ACTIVATE && wp.0 & 0xffff == WA_INACTIVE as usize)
+    {
+        touchpad::discard();
+    }
+    if msg == DM_POINTERHITTEST {
+        touchpad::hit_test(hwnd, wp);
+        return default_proc(hwnd, msg, wp, lp);
+    }
+    if msg == WM_TIMER && touchpad::timer(hwnd, wp.0) {
+        return LRESULT(0);
+    }
     if let Some(result) = uia::message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -923,6 +945,7 @@ unsafe extern "system" fn dispatch_window_message(
             }
             // After the first frame too: the OLE drop target (M4.6).
             drag::register(hwnd);
+            touchpad::schedule(hwnd);
             with_app(|a| {
                 a.start_shelf();
                 a.start_sidebar_services();
@@ -1590,6 +1613,7 @@ unsafe extern "system" fn dispatch_window_message(
             uia::destroy(hwnd);
             #[cfg(not(feature = "release"))]
             step("uia_disconnect");
+            touchpad::destroy(hwnd);
             frame_pump::forget(hwnd);
             dialogs::close(false);
             with_app(App::suspend_shelf);

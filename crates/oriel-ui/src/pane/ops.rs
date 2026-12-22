@@ -206,7 +206,12 @@ impl ShellOps for ShellBackend {
                 oriel_ops::jobs::OpError::new(
                     if control.cancelled() { 1235 } else { 1 },
                     "",
-                    format!("{e:?}"),
+                    match e {
+                        staging::Error::Folder(oriel_fs::ErrorKind::ArchiveMissingVolume) => {
+                            current(Key::Op_ArchiveMissingVolume).to_owned()
+                        }
+                        _ => format!("{e:?}"),
+                    },
                 )
             })?;
         if staged.is_empty() {

@@ -230,6 +230,8 @@ fn details_header_rapid_clicks_sort_on_both_releases() {
 #[test]
 fn details_header_double_click_respects_checkbox_menu_and_non_sortable_columns() {
     with_pane(|pane, ctx| {
+        pane.s.model.cloud_folder = true;
+        pane.as_pane().layout(ctx);
         let order = pane.s.model.effective_order();
         for column in [Column::CloudStatus, Column::ColorTag] {
             let point = header(pane, column);

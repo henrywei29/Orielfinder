@@ -1,28 +1,32 @@
-//! Blocking ZIP reads run on provider/search workers. Navigation shares immutable indexes.
+//! Blocking archive reads run on provider/search workers. Navigation shares immutable indexes.
 pub mod native;
 pub mod staging;
+mod unpacked;
 use crate::{
     route::{Provider, Registry},
     search::{WalkEntry, CORPUS_CAP},
     CancellationToken, Entry, ErrorKind, FolderListing, FsError, LoadOptions,
 };
-use oriel_archive::{ArchiveError, ArchiveIndex, CodePageDecoder};
+use oriel_archive::{
+    Archive, ArchiveError, ArchiveIndex, CodePageDecoder, NativeEntry, NativeIndexBuilder,
+};
 use oriel_core::location::{LocationKind, VirtualLocation};
 use std::{
     collections::{HashMap, VecDeque},
     fs::File,
-    io,
+    io::{self, Read, Seek},
     os::windows::fs::MetadataExt,
     path::Path,
     sync::{Arc, Mutex, Once, OnceLock, Weak},
     time::{Duration, Instant},
 };
+pub use unpacked::release as release_unpacked;
 use windows::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
     Globalization::{GetACP, MultiByteToWideChar, MB_ERR_INVALID_CHARS},
     System::{
         LibraryLoader::{GetModuleHandleW, GetProcAddress},
-        Time::TIME_ZONE_INFORMATION,
+        Time::{FileTimeToSystemTime, TIME_ZONE_INFORMATION},
     },
 };
 /// Reject virtual paths, UNC and mapped network drives without probing a selected file.
@@ -164,6 +168,9 @@ fn filetime(date: u16, time: u16) -> u64 {
         wSecond: (time & 31) * 2,
         ..Default::default()
     };
+    local_filetime(&local)
+}
+fn local_filetime(local: &SYSTEMTIME) -> u64 {
     let mut utc = SYSTEMTIME::default();
     let mut ft = FILETIME::default();
     let Some((to_utc, to_filetime)) = time_functions() else {
@@ -171,13 +178,158 @@ fn filetime(date: u16, time: u16) -> u64 {
     };
     // SAFETY: all inputs/outputs live on the stack; null selects the system timezone.
     unsafe {
-        if !to_utc(std::ptr::null(), &local, &mut utc).as_bool()
+        if !to_utc(std::ptr::null(), local, &mut utc).as_bool()
             || !to_filetime(&utc, &mut ft).as_bool()
         {
             return 0;
         }
     }
     u64::from(ft.dwHighDateTime) << 32 | u64::from(ft.dwLowDateTime)
+}
+/// The engine's milliseconds since 1970. RAR's are local civil time, like ZIP's.
+fn native_filetime(ms: i64, local: bool) -> u64 {
+    let Some(ticks) = u64::try_from(ms)
+        .ok()
+        .and_then(|ms| (ms + 11_644_473_600_000).checked_mul(10_000))
+    else {
+        return 0;
+    };
+    if !local {
+        return ticks;
+    }
+    let ft = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut civil = SYSTEMTIME::default();
+    // SAFETY: both values live on this stack frame.
+    match unsafe { FileTimeToSystemTime(&ft, &mut civil) } {
+        Ok(()) => local_filetime(&civil),
+        Err(_) => 0,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Zip,
+    SevenZ,
+    Rar { solid: bool },
+}
+/// A `.zip` is always read as ZIP. The others go by content, as their own tools do.
+fn format(path: &Path, file: &mut File) -> Result<Format, ArchiveError> {
+    if path
+        .extension()
+        .is_none_or(|e| e.eq_ignore_ascii_case("zip"))
+    {
+        return Ok(Format::Zip);
+    }
+    let mut head = Vec::with_capacity(64);
+    file.rewind()?;
+    file.by_ref().take(64).read_to_end(&mut head)?;
+    if head.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        Ok(Format::SevenZ)
+    } else if head.starts_with(b"Rar!\x1a\x07") {
+        Ok(Format::Rar {
+            solid: oriel_archive::rar_is_solid(&head),
+        })
+    } else if head.starts_with(b"PK") {
+        Ok(Format::Zip)
+    } else {
+        Err(ArchiveError::Corrupt)
+    }
+}
+/// Engine codes, with the message already in the log.
+struct NativeError(ArchiveError);
+impl From<i32> for NativeError {
+    fn from(code: i32) -> Self {
+        Self(match code {
+            -22 => ArchiveError::Encrypted,
+            -23 => ArchiveError::MultiDisk,
+            -30 => ArchiveError::Cancelled,
+            -11 => ArchiveError::Io(io::ErrorKind::NotFound, Some(2)),
+            -12 => ArchiveError::Io(io::ErrorKind::PermissionDenied, Some(5)),
+            -13 | -42 => ArchiveError::Io(io::ErrorKind::StorageFull, Some(112)),
+            // -10 is also how the engine reports a truncated file.
+            _ => ArchiveError::Corrupt,
+        })
+    }
+}
+fn native_index(
+    path: &Path,
+    format: Format,
+    cancel: &impl Fn() -> bool,
+) -> Result<ArchiveIndex, ArchiveError> {
+    let mut builder = NativeIndexBuilder::new(ENTRY_LIMIT);
+    let rar = matches!(format, Format::Rar { .. });
+    let mut first_file = true;
+    native::list(path, |e| {
+        if cancel() {
+            return Err(NativeError(ArchiveError::Cancelled));
+        }
+        // Even a solid RAR needs no earlier data to decode its first file.
+        let first = first_file;
+        first_file &= e.directory;
+        builder
+            .add(NativeEntry {
+                name: e.name,
+                directory: e.directory,
+                encrypted: e.encrypted,
+                // A RAR made on Unix carries a file mode in this field instead.
+                attributes: if matches!(e.attributes & 0xf000, 0x4000 | 0x8000 | 0xa000) {
+                    0
+                } else {
+                    e.attributes
+                },
+                modified: native_filetime(e.modified, rar),
+                size: e.size,
+                compressed: (!rar && e.compressed != 0).then_some(e.compressed),
+                // RAR 5 may keep a BLAKE2 digest in the same field.
+                crc: (!rar && e.crc != 0).then_some(e.crc),
+                direct: match format {
+                    Format::Rar { solid } => !solid || first,
+                    // Only a block's first entry has a packed size, and only that one can be
+                    // decoded alone. Its CRC is what proves the engine read the right bytes.
+                    _ => e.compressed != 0 && e.crc != 0,
+                },
+            })
+            .map_err(NativeError)
+    })
+    .map_err(|e: NativeError| e.0)?;
+    Ok(builder.finish())
+}
+/// Read a whole directory, including encrypted entries.
+fn build_index(
+    path: &Path,
+    file: &mut File,
+    page: u32,
+    cancel: impl Fn() -> bool,
+) -> Result<ArchiveIndex, ArchiveError> {
+    match format(path, file)? {
+        Format::Zip => oriel_archive::read_staging_index(
+            file,
+            page,
+            ENTRY_LIMIT,
+            &WindowsDecoder,
+            cancel,
+            filetime,
+        ),
+        format => native_index(path, format, &cancel),
+    }
+}
+/// The preview summary of a 7z or RAR, from the same cached index that browsing uses.
+pub fn native_summary(path: &Path, cancel: impl Fn() -> bool) -> Result<Archive, ArchiveError> {
+    let mut file = File::open(path)?;
+    if let Some(index) = cached_index(path, &file.metadata()?, code_page()) {
+        return Ok(index.summary().clone());
+    }
+    let index = build_index(path, &mut file, code_page(), cancel)?;
+    if index.encrypted {
+        return Err(ArchiveError::Encrypted);
+    }
+    Ok(index.summary().clone())
+}
+fn cached_index(path: &Path, meta: &std::fs::Metadata, page: u32) -> Option<Arc<ArchiveIndex>> {
+    cache().get(&Key::new(path, meta, page))
 }
 pub fn extraction_entries(
     reader: &mut (impl io::Read + io::Seek),
@@ -193,6 +345,16 @@ struct Key {
     size: u64,
     modified: u64,
     page: u32,
+}
+impl Key {
+    fn new(path: &Path, meta: &std::fs::Metadata, page: u32) -> Self {
+        Self {
+            path: path.to_string_lossy().to_lowercase(),
+            size: meta.file_size(),
+            modified: meta.last_write_time(),
+            page,
+        }
+    }
 }
 #[derive(Default)]
 struct ArchiveCache {
@@ -299,32 +461,26 @@ fn from_io(e: io::Error) -> FsError {
 }
 fn load(
     path: &Path,
-    cancel: &CancellationToken,
-) -> Result<Option<(Arc<ArchiveIndex>, ListMetrics)>, FsError> {
-    let mut file = File::open(path).map_err(from_io)?;
-    let meta = file.metadata().map_err(from_io)?;
+    file: &mut File,
+    key: &Key,
+    cancel: &impl Fn() -> bool,
+) -> Result<(Arc<ArchiveIndex>, ListMetrics), ArchiveError> {
     let mut c = cache();
-    let key = Key {
-        path: path.to_string_lossy().to_lowercase(),
-        size: meta.file_size(),
-        modified: meta.last_write_time(),
-        page: c.page,
-    };
     let mut metrics = ListMetrics {
-        codepage: c.page,
+        codepage: key.page,
         ..Default::default()
     };
     let epoch = c.epoch;
-    if let Some(index) = c.get(&key) {
+    if let Some(index) = c.get(key) {
         metrics.from_cache = true;
-        return Ok(Some((index, metrics)));
+        return Ok((index, metrics));
     }
     // Serialize only readers of this exact version. A slow ZIP on a share cannot stall
     // a different archive, a hot cache hit, or a settings change.
     c.builds.retain(|_, slot| slot.strong_count() != 0);
     let build = c
         .builds
-        .get(&key)
+        .get(key)
         .and_then(Weak::upgrade)
         .unwrap_or_else(|| {
             let guard = Arc::new(Mutex::new(()));
@@ -332,45 +488,47 @@ fn load(
             guard
         });
     drop(c);
-    let _build = build.lock().unwrap_or_else(|e| e.into_inner());
-    if cancel.is_cancelled() {
-        return Ok(None);
-    }
-    if let Some(index) = cache().get(&key) {
-        metrics.from_cache = true;
-        return Ok(Some((index, metrics)));
-    }
-    let started = Instant::now();
-    let index = match oriel_archive::read_index(
-        &mut file,
-        key.page,
-        ENTRY_LIMIT,
-        &WindowsDecoder,
-        || cancel.is_cancelled(),
-        filetime,
-    ) {
-        Ok(v) => Arc::new(v),
-        Err(ArchiveError::Cancelled) => return Ok(None),
-        Err(e) => {
-            return Err(match e {
-                ArchiveError::Io(_, Some(code)) => from_io(io::Error::from_raw_os_error(code)),
-                ArchiveError::Io(..) => fs_error(ErrorKind::LoadFailed),
-                ArchiveError::Encrypted => fs_error(ErrorKind::ArchiveEncrypted),
-                ArchiveError::EntryLimit | ArchiveError::DirectoryTooLarge => {
-                    fs_error(ErrorKind::ArchiveTooLarge)
-                }
-                _ => fs_error(ErrorKind::ArchiveCorrupt),
-            })
+    let _build = loop {
+        match build.try_lock() {
+            Ok(guard) => break guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) if cancel() => {
+                return Err(ArchiveError::Cancelled)
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
         }
     };
+    if cancel() {
+        return Err(ArchiveError::Cancelled);
+    }
+    if let Some(index) = cache().get(key) {
+        metrics.from_cache = true;
+        return Ok((index, metrics));
+    }
+    let started = Instant::now();
+    let index = Arc::new(build_index(path, file, key.page, cancel)?);
     metrics.index_time = Some(started.elapsed());
     metrics.indexed = index.entry_count;
     metrics.bytes = index.directory_bytes;
     let mut c = cache();
-    if c.epoch == epoch {
-        c.insert(key, index.clone());
+    if !index.encrypted && c.epoch == epoch && c.page == key.page {
+        c.insert(key.clone(), index.clone());
     }
-    Ok(Some((index, metrics)))
+    Ok((index, metrics))
+}
+
+fn folder_error(error: staging::Error) -> FsError {
+    use staging::Error::*;
+    match error {
+        ArchiveEncrypted => fs_error(ErrorKind::ArchiveEncrypted),
+        ArchiveCorrupt => fs_error(ErrorKind::ArchiveCorrupt),
+        NotFound => fs_error(ErrorKind::FolderNotFound),
+        System(code) => from_io(io::Error::from_raw_os_error(code)),
+        Folder(kind) => fs_error(kind),
+        Io | Cancelled => fs_error(ErrorKind::LoadFailed),
+    }
 }
 pub struct ArchiveProvider;
 impl Provider for ArchiveProvider {
@@ -382,11 +540,21 @@ impl Provider for ArchiveProvider {
         _generation: u64,
     ) -> Result<Option<FolderListing>, FsError> {
         let started = Instant::now();
-        let Some((index, mut m)) = load(Path::new(l.uri_prefix()), cancel)? else {
-            return Ok(None);
+        let mut sources = staging::Sources::new(None);
+        let (source, inner) = match sources.resolve(
+            Path::new(l.uri_prefix()),
+            l.inner(),
+            staging::Target::Folder,
+            &|| cancel.is_cancelled(),
+        ) {
+            Ok(result) => result,
+            Err(staging::Error::Cancelled) => return Ok(None),
+            Err(e) => return Err(folder_error(e)),
         };
+        let index = &source.index;
+        let mut m = source.metrics;
         let id = index
-            .folder(l.inner())
+            .folder(inner)
             .ok_or_else(|| fs_error(ErrorKind::FolderNotFound))?;
         let mut entries = Vec::new();
         for &i in index.children(id) {
@@ -433,18 +601,44 @@ pub fn list_subtree_for_search(
     show_hidden: bool,
     cancel: &CancellationToken,
 ) -> Result<Vec<WalkEntry>, FsError> {
-    let Some((index, _)) = load(archive_file, cancel)? else {
-        return Ok(vec![]);
+    search_scope(archive_file, inner_prefix, false, show_hidden, cancel).map(|(_, rows)| rows)
+}
+
+/// Return the virtual prefix used to construct result paths, even for an archive-root search.
+pub fn search_scope<'a>(
+    archive_file: &Path,
+    inner_prefix: &'a str,
+    from_root: bool,
+    show_hidden: bool,
+    cancel: &CancellationToken,
+) -> Result<(&'a str, Vec<WalkEntry>), FsError> {
+    let mut sources = staging::Sources::new(None);
+    let (source, inner) =
+        match sources.resolve(archive_file, inner_prefix, staging::Target::Folder, &|| {
+            cancel.is_cancelled()
+        }) {
+            Ok(result) => result,
+            Err(staging::Error::Cancelled) => return Ok((inner_prefix, vec![])),
+            Err(e) => return Err(folder_error(e)),
+        };
+    let index = &source.index;
+    let prefix = if from_root {
+        inner_prefix
+            .strip_suffix(inner)
+            .unwrap_or(inner_prefix)
+            .trim_end_matches('/')
+    } else {
+        inner_prefix
     };
     let root = index
-        .folder(inner_prefix)
+        .folder(if from_root { "" } else { inner })
         .ok_or_else(|| fs_error(ErrorKind::FolderNotFound))?;
     let mut todo = vec![(root, None)];
     let mut result = vec![];
     while let Some((dir, parent)) = todo.pop() {
         for &child in index.children(dir) {
             if cancel.is_cancelled() {
-                return Ok(vec![]);
+                return Ok((prefix, vec![]));
             }
             let n = index.node(child);
             if crate::should_hide(n.attributes, show_hidden) {
@@ -464,14 +658,24 @@ pub fn list_subtree_for_search(
                 }),
             });
             if result.len() > CORPUS_CAP {
-                return Ok(result);
+                return Ok((prefix, result));
             }
             if n.is_dir() {
                 todo.push((child, Some(id)));
             }
         }
     }
-    Ok(result)
+    Ok((prefix, result))
+}
+
+// Key includes the process-wide ZIP code page. Hold one guard per test, never
+// reacquire it in helpers while a writer may be waiting.
+#[cfg(test)]
+static CODE_PAGE_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+#[cfg(test)]
+fn stable_code_page() -> std::sync::RwLockReadGuard<'static, ()> {
+    CODE_PAGE_LOCK.read().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(test)]

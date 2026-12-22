@@ -259,6 +259,30 @@ pub struct Views {
     pub placeholder: placeholder::Placeholder,
 }
 impl Views {
+    /// Direct Manipulation translations are physical pixels, like the axes.
+    /// Report actual movement. Each view clears hover without releasing a press.
+    pub(crate) fn touchpad(
+        &mut self,
+        model: &FolderModel,
+        column: Option<usize>,
+        [dx, dy]: [f32; 2],
+    ) -> bool {
+        let horizontal = dx.abs() > dy.abs();
+        let step = if horizontal { dx } else { dy };
+        match self.mode {
+            ViewMode::Details => self.details.touchpad(model, horizontal, step),
+            ViewMode::List => self.list.touchpad(model, step),
+            ViewMode::MillerColumns => {
+                self.miller
+                    .touchpad(model, if horizontal { None } else { column }, step)
+            }
+            mode if mode.is_icon() => self
+                .icon
+                .touchpad(model, if horizontal { 0. } else { step }),
+            _ => false,
+        }
+    }
+
     pub(crate) fn set_checkboxes(&mut self, enabled: bool) {
         self.details.set_checkboxes(enabled);
         self.list.set_checkboxes(enabled);

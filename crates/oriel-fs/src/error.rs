@@ -28,6 +28,9 @@ pub enum ErrorKind {
     ArchiveEncrypted,
     ArchiveTooLarge,
     ArchiveLocked,
+    ArchiveUnsupported,
+    ArchiveMissingVolume,
+    ArchiveDiskFull,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

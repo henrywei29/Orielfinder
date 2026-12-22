@@ -516,7 +516,7 @@ impl Pane<'_> {
                         };
                         let result =
                             oriel_fs::archive::staging::materialize_entries(&paths, || !current())
-                                .map_err(|e| format!("{e:?}"))
+                                .map_err(|e| strings.archive_entry_error(e).to_owned())
                                 .and_then(|staged| {
                                     if staged.is_empty() {
                                         return Err(String::from(current_text(

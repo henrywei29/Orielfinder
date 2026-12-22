@@ -155,6 +155,8 @@ pub struct Preferences {
     pub git_wanted: bool,
     /// Hook for recursive search results: shows the Location column.
     pub search_results: bool,
+    /// Set only on the pane's layout copy, never on the shared preferences.
+    pub(super) cloud_folder: bool,
     /// Details grouping (03 §8), global like the columns.
     pub group_by: GroupBy,
 }
@@ -178,6 +180,7 @@ impl Default for Preferences {
             name_width: None,
             git_wanted: true,
             search_results: false,
+            cloud_folder: false,
             group_by: GroupBy::None,
         }
     }
@@ -201,7 +204,7 @@ impl Preferences {
     pub fn order(&self) -> &[Column; COUNT] {
         &self.order
     }
-    /// Shown now (available and switched on).
+    /// Available and switched on, before the pane's display-only filter.
     pub fn is_visible(&self, column: Column) -> bool {
         self.available(column) && (column == Column::Location || self.visible[column.index()])
     }
@@ -219,12 +222,16 @@ impl Preferences {
     pub fn layout(&self, viewport: f32, dpi: u32, row_dip: f32) -> Layout {
         let scale = dpi.max(96) as f32 / 96.0;
         let gap = (2.0 * scale).round();
-        let visible: Vec<Column> = self
+        let mut visible: Vec<Column> = self
             .order
             .iter()
             .copied()
             .filter(|&c| self.is_visible(c))
+            .filter(|&c| c != Column::CloudStatus || (self.cloud_folder && !self.search_results))
             .collect();
+        if visible.is_empty() {
+            visible.push(Column::Name);
+        }
         let mut widths = [0.0; COUNT];
         let mut fixed = 0.0;
         for &c in &visible {
@@ -292,14 +299,19 @@ impl Preferences {
         self.order.copy_from_slice(&order);
         self.order != before
     }
-    /// Header menu check (03 §5.5): never hides the last visible column; Location
-    /// and unavailable columns are not switchable.
+    fn checked_count(&self) -> usize {
+        self.order
+            .iter()
+            .filter(|&&c| c.toggleable() && self.is_visible(c))
+            .count()
+    }
+    /// Keep at least one user switch on, independent of the current folder.
     pub fn toggle(&mut self, column: Column) -> bool {
         if !column.toggleable() || !self.available(column) {
             return false;
         }
         let shown = self.is_visible(column);
-        if shown && self.order.iter().filter(|&&c| self.is_visible(c)).count() <= 1 {
+        if shown && self.checked_count() <= 1 {
             return false;
         }
         self.visible[column.index()] = !shown;
@@ -307,7 +319,7 @@ impl Preferences {
     }
     /// Menu rows: (column, checked, enabled) for every switchable available column.
     pub fn menu_columns(&self) -> Vec<(Column, bool, bool)> {
-        let visible = self.order.iter().filter(|&&c| self.is_visible(c)).count();
+        let visible = self.checked_count();
         self.order
             .iter()
             .copied()
@@ -493,6 +505,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cloud_status_layout_preserves_menu_and_saved_preferences() {
+        let mut p = Preferences::default();
+        assert!(p.set_width(Column::CloudStatus, 93.0));
+        assert!(p.move_column(Column::CloudStatus, Column::Size, true));
+        let mut before = Settings::default();
+        p.save(&mut before);
+        let local = p.layout(760.0, 96, 28.0);
+        assert!(!local.shows(Column::CloudStatus));
+        assert_eq!(local.width(Column::CloudStatus), 0.0);
+        assert!(p
+            .menu_columns()
+            .contains(&(Column::CloudStatus, true, true)));
+        p.cloud_folder = true;
+        let cloud = p.layout(760.0, 96, 28.0);
+        assert_eq!(cloud.visible.last(), Some(&Column::CloudStatus));
+        assert_eq!(cloud.width(Column::CloudStatus), 93.0);
+        assert_eq!(cloud.hit(cloud.total - 10.0), Some(Column::CloudStatus));
+        p.cloud_folder = false;
+        let mut after = Settings::default();
+        p.save(&mut after);
+        for key in [KEY_ORDER, KEY_WIDTHS] {
+            assert_eq!(
+                before.object_string(SETTINGS_OBJECT, key),
+                after.object_string(SETTINGS_OBJECT, key)
+            );
+        }
+        assert_eq!(
+            after.object_bool(SETTINGS_OBJECT, "CloudStatusColumnVisible"),
+            Some(true)
+        );
+        assert!(p.toggle(Column::CloudStatus));
+        assert!(p
+            .menu_columns()
+            .contains(&(Column::CloudStatus, false, true)));
+        p.cloud_folder = true;
+        assert!(!p.layout(760.0, 96, 28.0).shows(Column::CloudStatus));
+        assert!(p.toggle(Column::CloudStatus));
+        assert!(p.layout(760.0, 96, 28.0).shows(Column::CloudStatus));
+    }
+
+    #[test]
+    fn cloud_status_only_falls_back_to_name_without_checking_it() {
+        let mut p = Preferences::default();
+        for c in [
+            Column::Name,
+            Column::ColorTag,
+            Column::Modified,
+            Column::Type,
+            Column::Size,
+        ] {
+            assert!(p.toggle(c));
+        }
+        assert_eq!(p.layout(760.0, 96, 28.0).visible, [Column::Name]);
+        assert!(p.menu_columns().contains(&(Column::Name, false, true)));
+        assert!(p
+            .menu_columns()
+            .contains(&(Column::CloudStatus, true, false)));
+        p.cloud_folder = true;
+        assert_eq!(p.layout(760.0, 96, 28.0).visible, [Column::CloudStatus]);
+        p.search_results = true;
+        assert_eq!(p.layout(760.0, 96, 28.0).visible, [Column::Location]);
+        assert!(!p.toggle(Column::CloudStatus));
+    }
+
+    #[test]
     fn default_layout_stretches_name_at_every_dpi() {
         for dpi in [96, 144, 192] {
             let s = dpi as f32 / 96.0;
@@ -501,7 +578,6 @@ mod tests {
                 l.visible,
                 [
                     Column::Name,
-                    Column::CloudStatus,
                     Column::ColorTag,
                     Column::Modified,
                     Column::Type,
@@ -562,7 +638,6 @@ mod tests {
             l.visible,
             [
                 Column::Size,
-                Column::CloudStatus,
                 Column::ColorTag,
                 Column::Modified,
                 Column::Type,

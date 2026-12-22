@@ -195,3 +195,61 @@ fn localized_errors() {
         assert_eq!(native::message(code), msg);
     }
 }
+
+#[test]
+fn split_rar_extracts_or_leaves_no_output() {
+    let root = Path::new(oriel_core::test_root::ROOT).join("fixtures/m8-rar");
+    let parts = ["vol.part1.rar", "vol.part2.rar", "vol.part3.rar"];
+    if !Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../vendor/otterzip/x64/otterzip_ffi.dll")
+        .is_file()
+        || parts.iter().any(|p| !root.join(p).is_file())
+    {
+        return;
+    }
+    let temp = super::archive_temp();
+    let shell = super::Fake::new(&temp);
+    for missing in [Some(parts[0]), Some(parts[1]), Some(parts[2]), None] {
+        let dir = temp.0.join(missing.unwrap_or("complete"));
+        let parent = dir.join("out");
+        fs::create_dir_all(&parent).unwrap();
+        for part in parts.into_iter().filter(|&name| Some(name) != missing) {
+            fs::copy(root.join(part), dir.join(part)).unwrap();
+        }
+        let part = if missing == Some(parts[1]) {
+            parts[0]
+        } else {
+            parts[1]
+        };
+        let result = super::run(
+            super::JobSpec::Extract {
+                source: dir.join(part),
+                parent: Some(parent.clone()),
+                code_page: 0,
+            },
+            &Default::default(),
+            &shell,
+            &[],
+        );
+        if missing.is_some() {
+            assert!(!result.success);
+            assert!(
+                result
+                    .errors
+                    .iter()
+                    .any(|e| e.message.contains(native::message(-23))),
+                "{:?}",
+                result.errors
+            );
+            assert_eq!(fs::read_dir(parent).unwrap().count(), 0);
+        } else {
+            assert!(result.success, "{:?}", result.errors);
+            let output = parent.join("vol.part2");
+            assert_eq!(fs::read_dir(&output).unwrap().count(), 3);
+            assert_eq!(
+                fs::metadata(output.join("gürültü.bin")).unwrap().len(),
+                150000
+            );
+        }
+    }
+}

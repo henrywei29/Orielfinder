@@ -18,6 +18,7 @@ pub(crate) struct State {
     saved_dirty: bool,
     pub text: String,
     pub root: PathBuf,
+    archive_from_root: bool,
     pub generation: u64,
     pub run: u64,
     pub token: oriel_fs::CancellationToken,
@@ -90,12 +91,9 @@ pub(crate) fn root_for(
     if !allowed {
         return None;
     }
-    if let Some(l) = oriel_core::location::archive_location(current) {
-        return Some(if from_root {
-            format!("archive://{}", l.uri_prefix()).into()
-        } else {
-            current.to_owned()
-        });
+    if oriel_core::location::archive_location(current).is_some() {
+        // Only the worker's index distinguishes a nested archive from a folder named x.zip.
+        return Some(current.to_owned());
     }
     let root = if from_root {
         first.unwrap_or(current)
@@ -237,7 +235,10 @@ impl Pane<'_> {
         let Some(root) = root_for(current, first, from_root, true) else {
             return;
         };
+        let archive_from_root = (from_root || self.s.search.archive_from_root)
+            && oriel_core::location::archive_location(&root).is_some();
         let restart = content_changed
+            || archive_from_root != self.s.search.archive_from_root
             || !self.s.search.active()
             || self.s.search.token.is_cancelled()
             || root != self.s.search.root
@@ -256,6 +257,7 @@ impl Pane<'_> {
             self.s.search.token = Default::default();
             self.s.search.run = self.w.search.next_generation();
             self.s.search.root = root.clone();
+            self.s.search.archive_from_root = archive_from_root;
             self.s.search.source = "";
             self.s.search.first_painted = false;
             self.s.search.walk_reported = false;
@@ -307,6 +309,7 @@ impl Pane<'_> {
             run: self.s.search.run,
             generation: self.s.search.generation,
             root,
+            archive_from_root,
             text: text.to_owned(),
             hidden: self.s.model.show_hidden,
             started,
@@ -329,6 +332,7 @@ impl Pane<'_> {
         self.w.search.cancel(self.s.id);
         self.s.search.generation = self.w.search.next_generation();
         self.s.search.text.clear();
+        self.s.search.archive_from_root = false;
         self.s.search.status.clear();
         self.s.search.source = "";
         self.s.search.focus_first = false;
@@ -355,6 +359,14 @@ impl Pane<'_> {
     pub(crate) fn accept_search(&mut self, ctx: &mut PaneContext<'_>, snapshot: Snapshot) -> bool {
         if snapshot.pane != self.s.id || !self.s.search.accepts(snapshot.generation) {
             return false;
+        }
+        if let Some(root) = snapshot.archive_root {
+            if root != self.s.search.root {
+                self.s.navigation.current = root.clone();
+                self.s.model.root = root.clone();
+                self.s.views.miller.show_search(&root);
+                self.s.search.root = root;
+            }
         }
         let new_query = snapshot.text != self.s.search.text
             || self.s.search.painted_generation != snapshot.generation;
@@ -400,6 +412,9 @@ impl Pane<'_> {
         }
         if let Some(message) = &snapshot.error {
             error(ctx.diag, message);
+            let message = snapshot.archive_error.map_or(message.as_str(), |kind| {
+                self.s.model.strings.folder_error(kind)
+            });
             self.s.search.status.push_str(&format!(" ({message})"));
         }
         if self.s.search.focus_first {
@@ -761,6 +776,16 @@ mod tests {
         );
         assert_eq!(model.selection.focus, Some(1));
         assert!(model.selection.selected.contains(&1));
+    }
+    #[test]
+    fn nested_archive_root_search_keeps_the_path_for_the_worker() {
+        let current = Path::new(r"archive://D:\outer.zip/sub/inner.7z/dir.zip/x");
+        for from_root in [false, true] {
+            assert_eq!(
+                root_for(current, None, from_root, true).as_deref(),
+                Some(current)
+            );
+        }
     }
     #[test]
     fn roots_are_current_or_first_local_column_only() {

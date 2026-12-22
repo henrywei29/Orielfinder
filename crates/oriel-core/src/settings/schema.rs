@@ -1,4 +1,5 @@
 //! Global preferences. Session, placement, pane/view snapshots and caches stay outside this table.
+use crate::identity::CURRENT;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,7 +280,7 @@ macro_rules! s {
     };
 }
 macro_rules! b {
-    ($key:literal, $default:literal, $effect:ident, $backup:literal) => {
+    ($key:literal, $default:expr, $effect:ident, $backup:literal) => {
         s!(
             $key,
             [],
@@ -392,7 +393,7 @@ pub static SETTINGS: &[SettingSpec] = &[
     i!("PreviewZoomModifier", 0, 0, 2, [], Instant, true),
     b!("ShelfSaveEnabled", true, NextUse, true),
     b!("SkipOfficeTemporaryFilesDuringCopy", true, NextUse, true),
-    b!("MinimizeToTray", true, Instant, true),
+    b!("MinimizeToTray", CURRENT.closes_to_tray, Instant, true),
     // Closing external windows requires a local opt-in, even after importing preferences.
     b!("ExplorerTakeover", false, Instant, false),
     b!("RememberWindowPosition", true, NextUse, true),

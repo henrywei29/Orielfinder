@@ -34,12 +34,15 @@ pub(crate) struct Request {
     pub run: u64,
     pub generation: u64,
     pub root: PathBuf,
+    pub archive_from_root: bool,
     pub text: String,
     pub hidden: bool,
     pub started: Instant,
     pub cancel: CancellationToken,
 }
 pub(crate) struct Snapshot {
+    pub archive_root: Option<PathBuf>,
+    pub archive_error: Option<oriel_fs::ErrorKind>,
     pub source: &'static str,
     pub pane: PaneId,
     pub generation: u64,
@@ -289,19 +292,33 @@ impl Input {
             Self::Ready { events, .. } => events.pop_front().ok_or(mpsc::TryRecvError::Empty),
         }
     }
-    fn start(r: &Request, term: Option<&str>, wake: mpsc::SyncSender<()>) -> std::io::Result<Self> {
+    fn start(
+        r: &mut Request,
+        term: Option<&str>,
+        wake: mpsc::SyncSender<()>,
+    ) -> std::io::Result<Self> {
         let (source, mut rows) = if let Some(l) = oriel_core::location::archive_location(&r.root) {
             // Member contents are not materialized. A content query cannot match a cached name.
             let rows = if term.is_some() {
                 Vec::new()
             } else {
-                oriel_fs::archive::list_subtree_for_search(
+                let (prefix, rows) = oriel_fs::archive::search_scope(
                     Path::new(l.uri_prefix()),
                     l.inner(),
+                    r.archive_from_root,
                     r.hidden,
                     &r.cancel,
                 )
-                .map_err(std::io::Error::other)?
+                .map_err(std::io::Error::other)?;
+                if r.archive_from_root {
+                    let mut root = format!("archive://{}", l.uri_prefix());
+                    if !prefix.is_empty() {
+                        root.push('/');
+                        root.push_str(prefix);
+                    }
+                    r.root = root.into();
+                }
+                rows
             };
             ("archive", rows)
         } else if let Some(term) = term {
@@ -589,7 +606,7 @@ fn run(
             }
         }
         let keystroke = request.is_some();
-        if let Some(request) = request {
+        if let Some(mut request) = request {
             if request.cancel.is_cancelled() {
                 if let Some(search) = current.take() {
                     let cancelled =
@@ -636,11 +653,11 @@ fn run(
                         )
                     })
                     .collect();
-                let root_boost = boost_for(&request.root, &recent);
                 idle_trim = None;
                 let initial_ws = working_set();
-                match Input::start(&request, content.as_deref(), wake.clone()) {
+                match Input::start(&mut request, content.as_deref(), wake.clone()) {
                     Ok(input) => {
+                        let root_boost = boost_for(&request.root, &recent);
                         current = Some(Search {
                             initial_ws,
                             root_path: Arc::new(DirectoryPath {
@@ -675,6 +692,11 @@ fn run(
                             &posted,
                             &window,
                             Snapshot {
+                                archive_root: None,
+                                archive_error: error
+                                    .get_ref()
+                                    .and_then(|e| e.downcast_ref::<oriel_fs::FsError>())
+                                    .map(|e| e.kind),
                                 source: "walk",
                                 pane: request.pane,
                                 generation: request.generation,
@@ -1092,6 +1114,11 @@ fn snapshot(search: &mut Search) -> Snapshot {
     let rows = search.rows.as_ref().expect("prepared search rows").clone();
     let stats = search.session.stats();
     Snapshot {
+        archive_error: None,
+        archive_root: search
+            .request
+            .archive_from_root
+            .then(|| search.root_path.absolute.clone()),
         source: search.input.source(),
         pane: search.request.pane,
         generation: search.request.generation,
@@ -1224,6 +1251,7 @@ mod tests {
             run: 1,
             generation: 2,
             root: PathBuf::new(),
+            archive_from_root: false,
             text: "report".into(),
             hidden: false,
             started: Instant::now(),
@@ -1260,6 +1288,7 @@ mod tests {
             run: 1,
             generation: 1,
             root: root.clone(),
+            archive_from_root: false,
             text: "txt".into(),
             hidden: false,
             started: Instant::now(),
@@ -1312,6 +1341,7 @@ mod tests {
             run: 1,
             generation: 1,
             root: root.clone(),
+            archive_from_root: false,
             text: "baogao".into(),
             hidden: false,
             started: Instant::now(),
@@ -1468,6 +1498,7 @@ mod tests {
                 run: 1,
                 generation: 1,
                 root: root.clone(),
+                archive_from_root: false,
                 text: "report".into(),
                 hidden: false,
                 started: Instant::now(),

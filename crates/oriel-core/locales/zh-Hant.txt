@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	連線逾時。請檢查伺服器。
 Ui_strings_folder_error_11	TLS 連線失敗。
 Ui_strings_folder_error_12	伺服器指紋已變更。
 Ui_strings_folder_error_13	連線失敗。請檢查伺服器。
-Ui_strings_folder_error_14	ZIP 已損毀，或使用不支援的分割壓縮格式。
-Ui_strings_folder_error_15	此 ZIP 已加密。
-Ui_strings_folder_error_16	ZIP 目錄超過瀏覽上限。
-Ui_strings_folder_error_17	此 ZIP 檔案正在使用中。
+Ui_strings_folder_error_14	壓縮檔已損毀，或使用不支援的格式。
+Ui_strings_folder_error_15	此壓縮檔已加密。
+Ui_strings_folder_error_16	壓縮檔中的項目超過瀏覽上限。
+Ui_strings_folder_error_17	此壓縮檔正在使用中。
 Ui_strings_folder_error_18	此位置尚無法使用。
 Ui_strings_folder_error_19	您沒有存取此資料夾的權限。
 Ui_strings_folder_error_2	尚未實作 SFTP 傳輸。

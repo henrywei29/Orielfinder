@@ -1,8 +1,26 @@
 //! Shared special locations. Argument parsing deliberately excludes word aliases.
 
 mod provider;
-pub use oriel_archive::{is_archive_file_name, is_browsable_archive_name, safe_relative_path};
+pub use oriel_archive::{
+    is_archive_file_name, is_browsable_archive_name, mentions_browsable_archive, safe_relative_path,
+};
 pub use provider::{try_build_archive, Crumb, LocationKind, VirtualLocation};
+
+/// UNC share roots keep their separator for navigation, but omit it in labels.
+pub fn path_label(path: &std::path::Path) -> String {
+    use std::path::{Component, Prefix};
+
+    let text = path.to_string_lossy();
+    if matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+    ) {
+        text.trim_end_matches(['\\', '/']).to_owned()
+    } else {
+        text.into_owned()
+    }
+}
+
 pub fn archive_location(path: &std::path::Path) -> Option<VirtualLocation> {
     VirtualLocation::from_path(path).filter(|l| l.kind() == LocationKind::Archive)
 }

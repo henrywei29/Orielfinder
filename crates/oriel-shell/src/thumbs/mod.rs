@@ -10,6 +10,9 @@
 //! everything else: isolated worker only (third-party handlers never load in-process);
 //! cloud-only files: Windows cache only (never triggers a download).
 //!
+//! A visible HEIF photo without a usable embedded thumbnail needs its full image (~10x slower):
+//! it lets the visible items that have not been tried yet go first, once (`Queue::defer`).
+//!
 //! Disk-cache writes never run on the decode threads: they go to a bounded background writer
 //! (`writer.rs`); an entry still waiting there is served to a disk lookup from memory.
 pub mod disk;
@@ -259,8 +262,13 @@ enum Keep {
     Nothing,
 }
 
-/// `None` = handed to the isolated worker; the result arrives through `Shared::worker_done`.
-type Produced = Option<(Job, ThumbOutcome, Option<ThumbSource>, Keep)>;
+enum Produced {
+    Done(Job, ThumbOutcome, Option<ThumbSource>, Keep),
+    /// Handed to the isolated worker; the result arrives through `Shared::worker_done`.
+    Worker,
+    /// Only a slow full decode is left and other visible items wait: goes to `Queue::defer`.
+    Deferred(Job),
+}
 
 enum Next {
     Job(Job),
@@ -413,43 +421,50 @@ impl Shared {
     }
     fn produce(&self, native: Option<&wic::Native>, job: Job, st: &mut Stages) -> Produced {
         let Some(native) = native else {
-            return Some((job, ThumbOutcome::None, None, Keep::Nothing));
+            return Produced::Done(job, ThumbOutcome::None, None, Keep::Nothing);
         };
         let route = logic::route(&job.request);
-        if route != Route::Worker {
+        if route != Route::Worker && !job.deferred {
             let t = Instant::now();
             let cached = native.shell_timed(&job.request.path, job.size, true, &mut st.win_parse);
             st.win_cache = t.elapsed();
             if let Ok(bitmap) = cached {
                 let source = Some(ThumbSource::WindowsCache);
-                return Some((job, ThumbOutcome::Bitmap(bitmap), source, Keep::Memory));
+                return Produced::Done(job, ThumbOutcome::Bitmap(bitmap), source, Keep::Memory);
             }
         }
         match route {
-            Route::Cloud => Some((job, ThumbOutcome::None, None, Keep::Memory)),
-            Route::Image => match if logic::is_heif(&extension_of(&job.request)) {
-                native
-                    .decode_heif(&job.request.path, job.size, st)
-                    .or_else(|_| native.decode(&job.request.path, job.size, st))
-            } else {
-                native.decode(&job.request.path, job.size, st)
-            } {
-                Ok(bitmap) => Some((
-                    job,
-                    ThumbOutcome::Bitmap(bitmap),
-                    Some(ThumbSource::Wic),
-                    Keep::Persist,
-                )),
-                Err(_) => in_process_shell(native, job, st),
-            },
+            Route::Cloud => Produced::Done(job, ThumbOutcome::None, None, Keep::Memory),
+            Route::Image => {
+                let (path, size) = (&job.request.path, job.size);
+                let decoded = if logic::is_heif(&extension_of(&job.request)) {
+                    let defer = || lock(&self.queue).should_defer(&job);
+                    match native.decode_heif_or_defer(path, size, st, defer) {
+                        Ok(None) => return Produced::Deferred(job),
+                        Ok(Some(bitmap)) => Ok(bitmap),
+                        Err(_) => native.decode(path, size, st),
+                    }
+                } else {
+                    native.decode(path, size, st)
+                };
+                match decoded {
+                    Ok(bitmap) => Produced::Done(
+                        job,
+                        ThumbOutcome::Bitmap(bitmap),
+                        Some(ThumbSource::Wic),
+                        Keep::Persist,
+                    ),
+                    Err(_) => in_process_shell(native, job, st),
+                }
+            }
             Route::LargeImage if job.no_worker => in_process_shell(native, job, st),
             Route::LargeImage => match self.host().submit(job) {
-                Ok(()) => None,
+                Ok(()) => Produced::Worker,
                 Err(job) => in_process_shell(native, job, st),
             },
             Route::Worker => match self.host().submit(job) {
-                Ok(()) => None,
-                Err(job) => Some((job, ThumbOutcome::None, None, Keep::Memory)),
+                Ok(()) => Produced::Worker,
+                Err(job) => Produced::Done(job, ThumbOutcome::None, None, Keep::Memory),
             },
         }
     }
@@ -459,15 +474,15 @@ fn in_process_shell(native: &wic::Native, job: Job, st: &mut Stages) -> Produced
     let t = Instant::now();
     let shell = native.shell(&job.request.path, job.size, false);
     st.shell = t.elapsed();
-    Some(match shell {
-        Ok(bitmap) => (
+    match shell {
+        Ok(bitmap) => Produced::Done(
             job,
             ThumbOutcome::Bitmap(bitmap),
             Some(ThumbSource::Shell),
             Keep::Persist,
         ),
-        Err(_) => (job, ThumbOutcome::None, None, Keep::Persist),
-    })
+        Err(_) => Produced::Done(job, ThumbOutcome::None, None, Keep::Persist),
+    }
 }
 
 fn route_name(request: &ThumbRequest) -> &'static str {
@@ -590,6 +605,7 @@ impl ThumbnailService {
                         request,
                         cache_key,
                         no_worker: false,
+                        deferred: false,
                         started: start,
                     }),
                 }
@@ -793,7 +809,7 @@ fn worker_loop(worker: usize, shared: &Shared) {
         let memory = lock(&shared.memory).get(&job.cache_key);
         st.memory = t.elapsed();
         let mut disk = None;
-        if memory.is_none() {
+        if memory.is_none() && !job.deferred {
             let t = Instant::now();
             disk = shared.disk_read(&job);
             st.disk_read = t.elapsed();
@@ -808,12 +824,18 @@ fn worker_loop(worker: usize, shared: &Shared) {
             (Some(ThumbSource::Disk), kind)
         } else {
             match shared.produce(native.as_ref(), job, &mut st) {
-                Some((job, outcome, source, keep)) => {
+                Produced::Done(job, outcome, source, keep) => {
                     let kind = outcome_name(&outcome);
                     st.send = shared.finish(&job, outcome, source, keep);
                     (source, kind)
                 }
-                None => (None, "worker"),
+                Produced::Worker => (None, "worker"),
+                Produced::Deferred(mut job) => {
+                    // Not finished and not recorded: its second turn is, with the original wait.
+                    job.started = queued;
+                    lock(&shared.queue).defer(job);
+                    continue;
+                }
             }
         };
         lock(&shared.queue).finish_id(id);
@@ -871,6 +893,7 @@ mod tests {
             cache_key: [0; 20],
             request,
             no_worker: false,
+            deferred: false,
             started: Instant::now(),
         };
         lock(&state.queue).accept(1);

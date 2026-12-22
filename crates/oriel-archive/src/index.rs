@@ -1,6 +1,7 @@
 use super::{
     decode_name,
     directory::{valid_trailer, Directory, Record},
+    native::NativeMember,
     ArchiveError, CodePageDecoder,
 };
 use std::{
@@ -8,7 +9,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
 };
 use unicode_normalization::UnicodeNormalization;
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveRow {
     pub name: String,
     pub depth: usize,
@@ -16,7 +17,7 @@ pub struct ArchiveRow {
     pub size: u64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Archive {
     pub files: usize,
     pub folders: usize,
@@ -32,6 +33,8 @@ pub struct Node {
     pub modified: u64,
     pub size: u64,
     pub member: Option<super::Member>,
+    /// Set instead of `member` when the native engine listed this entry.
+    pub native: Option<Box<NativeMember>>,
     parent: usize,
 }
 impl Node {
@@ -41,7 +44,9 @@ impl Node {
 }
 pub struct ArchiveIndex {
     pub encrypted: bool,
-    nodes: Vec<Node>,
+    /// Listed by the native engine rather than from a ZIP directory.
+    pub native: bool,
+    pub(crate) nodes: Vec<Node>,
     children: HashMap<usize, Vec<usize>>,
     folders: HashMap<usize, BTreeMap<String, usize>>,
     pub entry_count: usize,
@@ -87,6 +92,112 @@ impl ArchiveIndex {
     pub fn node_count(&self) -> usize {
         self.nodes.len() - 1
     }
+    pub fn summary(&self) -> &Archive {
+        &self.summary
+    }
+
+    pub(crate) fn empty(entry_count: usize, directory_bytes: u64) -> Self {
+        Self {
+            encrypted: false,
+            native: false,
+            nodes: vec![Node::default()],
+            children: HashMap::new(),
+            folders: HashMap::new(),
+            entry_count,
+            directory_bytes,
+            summary: Archive::default(),
+        }
+    }
+    /// Add one directory record below its (possibly implied) parent folders.
+    pub(crate) fn insert<'a>(
+        &mut self,
+        parts: impl Iterator<Item = &'a str>,
+        limit: usize,
+        leaf: Leaf,
+    ) -> Result<(), ArchiveError> {
+        let mut parts = parts.peekable();
+        let mut leaf = Some(leaf);
+        let mut parent = 0;
+        while let Some(part) = parts.next() {
+            let last = parts.peek().is_none();
+            let folder = !last || leaf.as_ref().is_some_and(|l| l.directory);
+            let part = if part.is_ascii() {
+                part.into()
+            } else {
+                part.nfc().collect::<String>()
+            };
+            let existing = folder
+                .then(|| self.folders.get(&parent)?.get(&part).copied())
+                .flatten();
+            let id = if let Some(id) = existing {
+                id
+            } else {
+                if self.nodes.len() > limit.saturating_mul(4).clamp(4096, 1_000_000) {
+                    return Err(ArchiveError::EntryLimit);
+                }
+                let id = self.nodes.len();
+                if folder {
+                    self.folders
+                        .entry(parent)
+                        .or_default()
+                        .insert(part.clone(), id);
+                    self.summary.folders += 1;
+                }
+                self.nodes.push(Node {
+                    name: part,
+                    parent,
+                    attributes: if folder { 0x10 } else { 0 },
+                    ..Default::default()
+                });
+                self.children.entry(parent).or_default().push(id);
+                id
+            };
+            if let Some(leaf) = last.then(|| leaf.take()).flatten() {
+                let node = &mut self.nodes[id];
+                node.attributes |= leaf.attributes & 0xff;
+                node.modified = node.modified.max(leaf.modified);
+                node.member = leaf.member;
+                node.native = leaf.native;
+                node.size = leaf.size;
+                if !folder {
+                    let sum = &mut self.summary;
+                    sum.files += 1;
+                    let add = |total: u64, n| total.checked_add(n).ok_or(ArchiveError::Corrupt);
+                    sum.original = add(sum.original, leaf.size)?;
+                    sum.compressed = add(sum.compressed, leaf.compressed)?;
+                }
+            }
+            parent = id;
+        }
+        Ok(())
+    }
+    /// Newest-descendant folder times, the panel summary and the display order.
+    pub(crate) fn finish(&mut self) {
+        for i in (1..self.nodes.len()).rev() {
+            let (parent, m) = (self.nodes[i].parent, self.nodes[i].modified);
+            self.nodes[parent].modified = self.nodes[parent].modified.max(m);
+        }
+        // Panel order is the original M6 order: folders by name, files in directory order.
+        let mut rows = Vec::new();
+        summary_rows(self, 0, 0, &mut rows);
+        self.summary.rows = rows;
+        for ids in self.children.values_mut() {
+            ids.sort_by_cached_key(|&i| {
+                (!self.nodes[i].is_dir(), self.nodes[i].name.to_lowercase())
+            });
+        }
+    }
+}
+/// The last component of a directory record.
+#[derive(Default)]
+pub(crate) struct Leaf {
+    pub directory: bool,
+    pub attributes: u32,
+    pub modified: u64,
+    pub size: u64,
+    pub compressed: u64,
+    pub member: Option<super::Member>,
+    pub native: Option<Box<NativeMember>>,
 }
 pub fn summarize(index: ArchiveIndex) -> Archive {
     index.summary
@@ -191,25 +302,10 @@ pub fn read_staging_index(
 ) -> Result<ArchiveIndex, ArchiveError> {
     let dir = Directory::locate(reader, limit)?;
 
-    let mut tree = ArchiveIndex {
-        encrypted: false,
-        nodes: vec![Node::default()],
-        children: HashMap::new(),
-        folders: HashMap::new(),
-        entry_count: dir.count,
-        directory_bytes: dir.size,
-        summary: Archive {
-            files: 0,
-            folders: 0,
-            compressed: 0,
-            original: 0,
-            rows: vec![],
-        },
-    };
+    let mut tree = ArchiveIndex::empty(dir.count, dir.size);
     let mut last_time = None;
     visit_records(reader, &dir, &cancelled, |r| {
         tree.encrypted |= r.flags & 0x41 != 0;
-        let directory = r.is_directory();
         let name = decode_name(r.name, r.flags, page, decoder);
         let mut parts = name.split(['/', '\\']).filter(|p| !p.is_empty()).peekable();
         if parts.peek().is_none() {
@@ -223,76 +319,21 @@ pub fn read_staging_index(
                 m
             }
         };
-        let mut parent = 0;
-        while let Some(part) = parts.next() {
-            let last = parts.peek().is_none();
-            let folder = !last || directory;
-            let part = if part.is_ascii() {
-                part.into()
-            } else {
-                part.nfc().collect::<String>()
-            };
-            let existing = folder
-                .then(|| tree.folders.get(&parent)?.get(&part).copied())
-                .flatten();
-            let id = if let Some(id) = existing {
-                id
-            } else {
-                if tree.nodes.len() > limit.saturating_mul(4).clamp(4096, 1_000_000) {
-                    return Err(ArchiveError::EntryLimit);
-                }
-                let id = tree.nodes.len();
-                if folder {
-                    tree.folders
-                        .entry(parent)
-                        .or_default()
-                        .insert(part.clone(), id);
-                    tree.summary.folders += 1;
-                }
-                tree.nodes.push(Node {
-                    name: part,
-                    parent,
-                    attributes: if folder { 0x10 } else { 0 },
-                    ..Default::default()
-                });
-                tree.children.entry(parent).or_default().push(id);
-                id
-            };
-            if last {
-                let node = &mut tree.nodes[id];
-                node.attributes |= r.attributes & 0xff;
-                node.modified = node.modified.max(modified);
-                node.member = Some(r.member(dir.start, &name));
-                node.size = r.original;
-                if !folder {
-                    tree.summary.files += 1;
-                    tree.summary.original = tree
-                        .summary
-                        .original
-                        .checked_add(r.original)
-                        .ok_or(ArchiveError::Corrupt)?;
-                    tree.summary.compressed = tree
-                        .summary
-                        .compressed
-                        .checked_add(r.compressed)
-                        .ok_or(ArchiveError::Corrupt)?;
-                }
-            }
-            parent = id;
-        }
-        Ok(())
+        tree.insert(
+            parts,
+            limit,
+            Leaf {
+                directory: r.is_directory(),
+                attributes: r.attributes,
+                modified,
+                size: r.original,
+                compressed: r.compressed,
+                member: Some(r.member(dir.start, &name)),
+                native: None,
+            },
+        )
     })?;
-    for i in (1..tree.nodes.len()).rev() {
-        let (parent, m) = (tree.nodes[i].parent, tree.nodes[i].modified);
-        tree.nodes[parent].modified = tree.nodes[parent].modified.max(m);
-    }
-    // Panel order is the original M6 order: folders by name, files in directory order.
-    let mut rows = Vec::new();
-    summary_rows(&tree, 0, 0, &mut rows);
-    tree.summary.rows = rows;
-    for ids in tree.children.values_mut() {
-        ids.sort_by_cached_key(|&i| (!tree.nodes[i].is_dir(), tree.nodes[i].name.to_lowercase()));
-    }
+    tree.finish();
     Ok(tree)
 }
 fn summary_rows(index: &ArchiveIndex, parent: usize, depth: usize, rows: &mut Vec<ArchiveRow>) {

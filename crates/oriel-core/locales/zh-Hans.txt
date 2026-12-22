@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	连接超时，请检查服务器
 Ui_strings_folder_error_11	TLS 连接失败
 Ui_strings_folder_error_12	服务器指纹已改变
 Ui_strings_folder_error_13	连接失败，请检查服务器
-Ui_strings_folder_error_14	ZIP 文件已损坏或使用了不支持的分卷格式。
-Ui_strings_folder_error_15	ZIP 文件已加密。
-Ui_strings_folder_error_16	ZIP 目录超过浏览上限。
-Ui_strings_folder_error_17	ZIP 文件正被占用。
+Ui_strings_folder_error_14	压缩包已损坏，或使用了不支持的格式。
+Ui_strings_folder_error_15	压缩包已加密。
+Ui_strings_folder_error_16	压缩包里的项目超过浏览上限。
+Ui_strings_folder_error_17	压缩包正被占用。
 Ui_strings_folder_error_18	暂不支持此位置。
 Ui_strings_folder_error_19	你没有访问此文件夹的权限。
 Ui_strings_folder_error_2	SFTP 传输尚未构建

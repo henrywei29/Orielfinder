@@ -40,6 +40,15 @@ fn dispatch_message(msg: &MSG) -> ControlFlow<(), bool> {
     if msg.message == WM_QUIT {
         return ControlFlow::Break(());
     }
+    // Native child edits and dialog shortcuts may consume input before it
+    // reaches the main window procedure.
+    if matches!(
+        msg.message,
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+    ) || host::mouse_down(msg.message)
+    {
+        touchpad::discard();
+    }
     if help::dismiss_message(msg) || dialogs::pre_translate(msg) {
         return ControlFlow::Continue(false);
     }
@@ -230,6 +239,7 @@ pub fn set_app_user_model_id(diag: &mut Diagnostics) {
 /// log, tray icon, and single-instance handle has been flushed and closed.
 pub fn terminate_current_process() -> ! {
     use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    oriel_fs::archive::release_unpacked();
     // SAFETY: GetCurrentProcess returns the current process pseudo-handle.
     // The caller has already flushed and closed all persistent state and IPC handles.
     unsafe {

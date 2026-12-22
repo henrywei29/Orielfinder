@@ -1,6 +1,48 @@
 use super::*;
 
 impl Miller {
+    /// Freeze wheel_point's vertical target on contact. None means the strip.
+    pub(crate) fn touchpad_column(&self, model: &FolderModel, point: [f32; 2]) -> Option<usize> {
+        if self.max_x() > 0. && self.in_wheel_zone(point) {
+            return None;
+        }
+        self.column_at(point)
+            .filter(|&i| self.column_scrolls_vertically(model, i))
+    }
+
+    pub(in crate::views) fn touchpad(
+        &mut self,
+        model: &FolderModel,
+        column: Option<usize>,
+        step: f32,
+    ) -> bool {
+        let x = self.x.position;
+        if column.is_none() {
+            self.spacer_end = self.x.position;
+        }
+        self.x.jump(
+            self.x.position - if column.is_none() { step } else { 0. },
+            self.max_x(),
+        );
+        let mut moved = self.x.position != x;
+        let row = self.row();
+        for (i, c) in self.columns.iter_mut().enumerate() {
+            let count = c.model.as_ref().unwrap_or(model).indices.len();
+            let delta = if column == Some(i) { step } else { 0. };
+            let y = c.y.position;
+            c.y.jump(y - delta, c.max_y(count, row));
+            moved |= c.y.position != y;
+        }
+        if moved {
+            self.grip = None;
+            for c in &mut self.columns {
+                c.hover = None;
+            }
+            self.relayout(model);
+        }
+        moved
+    }
+
     /// Mouse wheel at client point `p` (physical px). The column strip is a
     /// horizontal scroller (03 §4, legacy horizontal-only ScrollViewer): tilt /
     /// Shift+wheel, or any notch inside the bottom band (`in_wheel_zone`) while the

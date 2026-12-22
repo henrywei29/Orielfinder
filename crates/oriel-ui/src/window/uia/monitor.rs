@@ -205,12 +205,7 @@ fn cheap_key(p: &PaneState, column: u32) -> (Key, &Path) {
     };
     let layout = match view {
         ViewKind::Miller => p.views.miller.uia_generation(column as usize),
-        ViewKind::Details => p
-            .views
-            .details
-            .prefs()
-            .try_borrow()
-            .map_or(0, |p| p.generation),
+        ViewKind::Details => model::details_layout(p),
         _ => 0,
     };
     let realized = match view {
@@ -921,6 +916,34 @@ mod tests {
         state.gate.listening = false;
         update_chrome(&mut state, &link, old, None);
         assert!(state.events.is_empty());
+    }
+
+    #[test]
+    fn uia_cloud_status_change_retires_old_column_ordinals() {
+        use crate::{pane::browse, views::View};
+        let load = browse::StartupLoad {
+            loader: oriel_fs::FolderLoader::new(|_| {}).unwrap(),
+            results: std::sync::mpsc::channel().1,
+            wake: browse::Wake::default(),
+            generation: 0,
+            path: "D:/test".into(),
+            initial_error: None,
+            fallback: None,
+        };
+        let mut pane = PaneState::new(
+            PaneId(1),
+            Some(crate::views::ViewMode::Details),
+            &Default::default(),
+            load,
+            Arc::default(),
+        );
+        pane.views.details.refresh(&pane.model);
+        let before = cheap_key(&pane, 0).0;
+        let grid = model::container(&pane, 0);
+        pane.model.cloud_folder = true;
+        pane.views.details.refresh(&pane.model);
+        assert!(!before.same_identity(cheap_key(&pane, 0).0));
+        assert_ne!(grid.generation, model::container(&pane, 0).generation);
     }
 
     #[test]

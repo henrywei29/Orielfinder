@@ -78,7 +78,7 @@ fn recall_files_skip_content_preview_and_sniffing_but_unpinned_local_files_do_no
 pub fn detect(path: &Path, folder: bool, sniff: impl FnOnce() -> bool) -> PreviewType {
     use PreviewType::*;
     const KNOWN: &[(PreviewType, &str)] = &[
-        (Image, ".jpg .jpeg .png .bmp .gif .tiff .tif .webp .ico .jfif .clip"),
+        (Image, ".jpg .jpeg .png .bmp .gif .tiff .tif .webp .ico .jfif .heic .heif .clip"),
         (Markdown, ".md .markdown"),
         (Csv, ".csv .tsv"),
         (Text, ".txt .cs .json .xml .log .ini .cfg .yaml .yml .toml .html .htm .css .js .ts .py .java .cpp .c .h .go .rs .sh .bat .ps1 .sql .gitignore .editorconfig .env .dockerfile .xaml .csproj .sln .php .jsx .tsx .hpp .psm1 .vb .fs .fsx .svg .cc .cxx .hh .hxx .m .mm .ino .asm .pas .d .rb .lua .pl .pm .r .kt .kts .swift .dart .scala .groovy .ex .exs .erl .clj .hs .ml .nim .zig .jl .vbs .zsh .bash .fish .cmd .vue .svelte .scss .sass .less .styl .astro .mjs .cjs .cts .conf .properties .gradle .tf .tfvars .hcl .proto .graphql .gql .prisma .cmake .mk .nix .bzl .rc .sum .npmrc .nvmrc .prettierrc .eslintrc .babelrc .gitattributes .gitmodules .rst .adoc .tex .bib .srt .vtt .po .diff .patch .reg .inf"),

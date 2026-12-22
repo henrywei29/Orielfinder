@@ -147,6 +147,38 @@ mod round4_tests {
 }
 
 use oriel_fs::archive::staging;
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ArchiveOpen {
+    Folder,
+    Stage,
+}
+
+pub(super) fn archive_open(path: &std::path::Path, explicit: bool) -> Option<ArchiveOpen> {
+    use oriel_core::location::{archive_location, is_browsable_archive_name};
+    if !explicit {
+        return None;
+    }
+    let loc = archive_location(path)?;
+    Some(if is_browsable_archive_name(loc.inner(), false) {
+        ArchiveOpen::Folder
+    } else {
+        ArchiveOpen::Stage
+    })
+}
+
+#[test]
+fn nested_archive_open_requests_a_folder_only_for_browsable_files() {
+    use std::path::Path;
+    for name in ["内.zip", "inner.7Z", "inner.rar", "x.part2.rar", "note.txt"] {
+        let path = Path::new(r"archive://D:\outer.zip/sub").join(name);
+        let expected = match name {
+            "note.txt" => ArchiveOpen::Stage,
+            _ => ArchiveOpen::Folder,
+        };
+        assert_eq!(archive_open(&path, true), Some(expected));
+    }
+}
+
 enum ArchiveResult {
     Open(String, PathBuf),
     Properties(staging::EntryProperties, bool),
@@ -446,9 +478,9 @@ impl Pane<'_> {
                     &[
                         ("name", &props.name),
                         ("size", &props.size.to_string()),
-                        ("compressed", &props.compressed.to_string()),
+                        ("compressed", &props.compressed.unwrap_or(0).to_string()),
                         ("modified", &props.modified.to_string()),
-                        ("crc", &format!("{:08X}", props.crc)),
+                        ("crc", &format!("{:08X}", props.crc.unwrap_or(0))),
                         ("path", &props.display_path),
                     ],
                 );
@@ -466,10 +498,14 @@ impl Pane<'_> {
     }
     pub(crate) fn open_file(&mut self, ctx: &mut PaneContext<'_>, name: String, path: PathBuf) {
         self.record_search_pick(&path);
-        if oriel_core::location::archive_location(&path).is_some() {
-            self.archive_work(ctx, move |cancel| {
-                staging::stage_open_entry(&path, cancel).map(|file| ArchiveResult::Open(name, file))
-            });
+        if let Some(action) = archive_open(&path, true) {
+            match action {
+                ArchiveOpen::Folder => self.request_folder(ctx, path, None),
+                ArchiveOpen::Stage => self.archive_work(ctx, move |cancel| {
+                    staging::stage_open_entry(&path, cancel)
+                        .map(|file| ArchiveResult::Open(name, file))
+                }),
+            }
             return;
         }
         if oriel_core::location::VirtualLocation::from_path(&path).is_some() {

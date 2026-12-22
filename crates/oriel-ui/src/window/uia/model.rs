@@ -60,6 +60,14 @@ pub(super) fn kind(pane: &PaneState) -> ViewKind {
         },
     }
 }
+/// Header and cell ordinals depend on both the shared preferences and
+/// pane-local cloud detection, which can finish after the first layout.
+pub(super) fn details_layout(pane: &PaneState) -> u64 {
+    use crate::views::details::columns::Column;
+    let details = &pane.views.details;
+    let generation = details.prefs().try_borrow().map_or(0, |p| p.generation);
+    (generation << 1) | u64::from(details.columns.shows(Column::CloudStatus))
+}
 pub(super) fn container(pane: &PaneState, column: u32) -> Node {
     let view = kind(pane);
     let revision = match view {
@@ -71,13 +79,7 @@ pub(super) fn container(pane: &PaneState, column: u32) -> Node {
     let column_generation = if view == ViewKind::Miller {
         pane.views.miller.uia_generation(column as usize)
     } else if view == ViewKind::Details {
-        // Header/cell ordinals must not alias a different visible column after
-        // reorder or hide/show. Geometry changes retire their cached generation.
-        pane.views
-            .details
-            .prefs()
-            .try_borrow()
-            .map_or(0, |prefs| prefs.generation)
+        details_layout(pane)
     } else {
         0
     };

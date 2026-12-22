@@ -406,3 +406,124 @@ fn directory_bounds_and_cancellation() {
         Some(ArchiveError::DirectoryTooLarge)
     );
 }
+
+#[test]
+fn native_entries_share_the_zip_tree() {
+    let mut b = NativeIndexBuilder::new(100);
+    let file = |name, size, direct| NativeEntry {
+        name,
+        size,
+        direct,
+        modified: size,
+        compressed: Some(9),
+        crc: Some(1),
+        ..Default::default()
+    };
+    for e in [
+        NativeEntry {
+            name: ".",
+            directory: true,
+            ..Default::default()
+        },
+        NativeEntry {
+            name: "空",
+            directory: true,
+            ..Default::default()
+        },
+        file("./b.txt", 7, true),
+        file("sub\\深/x.md", 5, true),
+        file("../up.txt", 1, true),
+        file("/abs.txt", 1, true),
+    ] {
+        b.add(e).unwrap();
+    }
+    let a = b.finish();
+    assert_eq!(a.entry_count, 6);
+    assert_eq!((a.summary().files, a.summary().folders), (4, 4));
+    assert_eq!(a.summary().original, 14);
+    let names: Vec<_> = a.children(0).iter().map(|&i| &*a.node(i).name).collect();
+    assert_eq!(names, ["..", "sub", "空", "abs.txt", "b.txt"]);
+    assert_eq!(a.node(a.folder("sub").unwrap()).modified, 5);
+    let native = |p: &str| a.node(a.entry(p).unwrap()).native.as_ref().unwrap();
+    assert_eq!(native("b.txt").name, "./b.txt");
+    assert_eq!(native("b.txt").compressed, Some(9));
+    assert!(native("b.txt").has_safe_path() && native("sub/深/x.md").has_safe_path());
+    assert!(!native("../up.txt").has_safe_path() && !native("abs.txt").has_safe_path());
+
+    // A block's packed size sits on its first entry, so it describes none of them.
+    let mut b = NativeIndexBuilder::new(2);
+    b.add(file("a", 1, true)).unwrap();
+    b.add(file("b", 1, false)).unwrap();
+    assert_eq!(b.add(file("c", 1, true)), Err(ArchiveError::EntryLimit));
+    let a = b.finish();
+    let first = a.node(a.entry("a").unwrap()).native.as_ref().unwrap();
+    assert!(first.compressed.is_none() && first.direct);
+}
+#[test]
+fn browsable_names_and_boundaries() {
+    for (name, yes) in [
+        ("a.zip", true),
+        ("a.7Z", true),
+        ("a.RAR", true),
+        ("a.tar", false),
+        ("a.tar.gz", false),
+        ("7z", false),
+    ] {
+        assert_eq!(is_browsable_archive_name(name, false), yes, "{name}");
+        assert!(!is_browsable_archive_name(name, true));
+    }
+    let ends = |s: &'static str| archive_boundaries(s).map(|i| &s[..i]).collect::<Vec<_>>();
+    assert_eq!(
+        ends(r"D:\x.7z.old\a.rar\b.ZIP/c.7z"),
+        [
+            r"D:\x.7z.old\a.rar",
+            r"D:\x.7z.old\a.rar\b.ZIP",
+            r"D:\x.7z.old\a.rar\b.ZIP/c.7z"
+        ]
+    );
+    assert!(ends("D:\\中.7").is_empty());
+    assert!(mentions_browsable_archive(r"D:\A.7z\x"));
+    assert!(!mentions_browsable_archive(r"D:\a7z\x"));
+}
+#[test]
+fn rar_is_solid_reads_both_generations() {
+    // Check the solid flag in RAR 5 and RAR 4 main headers.
+    let five = b"Rar!\x1a\x07\x01\x00";
+    for (main, expected) in [
+        (&b"\x7f\xa0\x5f\xc4\x04\x01\x00\x07\x00"[..], true),
+        (b"\x7b\x65\x33\xa0\x04\x01\x00\x03\x00", false),
+        (b"\xc5\x1a\x33\x32\x03\x01\x00\x00\x9b", false),
+        (b"\x00\x00\x00\x00\x05\x01\x01\x02\x04\x00", true),
+        (b"\x7f\xa0", true),
+    ] {
+        assert_eq!(
+            rar_is_solid(&[&five[..], main].concat()),
+            expected,
+            "{main:x?}"
+        );
+    }
+    let four = |flags: u8| [b"Rar!\x1a\x07\x00\xcf\x90\x73", &[flags, 0, 13, 0][..]].concat();
+    assert!(!rar_is_solid(&four(0)));
+    assert!(rar_is_solid(&four(8)));
+    assert!(!rar_is_solid(&four(0x11)));
+    assert!(rar_is_solid(b"PK\x03\x04"));
+}
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn split_rar_parts_are_browsable_through_any_rar_extension() {
+    for (name, expected) in [
+        ("a.rar", true),
+        ("a.part1.rar", true),
+        ("A.PART002.RAR", true),
+        ("a.part.rar", true),
+        ("part1.rar", true),
+        ("a.part1.zip", true),
+        ("a.r00", false),
+    ] {
+        assert_eq!(is_browsable_archive_name(name, false), expected, "{name}");
+        let path = format!(r"D:\中\{name}");
+        let inside = format!(r"{path}\x");
+        assert_eq!(archive_boundaries(&path).count(), usize::from(expected));
+        assert_eq!(archive_boundaries(&inside).count(), usize::from(expected));
+    }
+}

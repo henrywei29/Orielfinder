@@ -16,6 +16,19 @@ Rust + CMake toolchain would put an avoidable failure mode in the release path.
 A pinned binary with a recorded commit SHA is reproducible enough and keeps the
 release simple.
 
+## Local patch
+
+[`patches/`](patches) holds our changes to the crates the DLL links. Apply them
+again whenever the DLL is rebuilt, until upstream has the fix:
+
+- `unrar-0.5.8-next-volume-name.patch`: when UnRAR moves to the next part of a
+  split RAR, the `unrar` crate copied a fixed 2048 characters from a string that
+  is only as long as the path. The read ran past the allocation and crashed the
+  whole process. The patch stops at the terminating nul.
+
+Copy the crate from the Cargo registry, apply the patch, and pass it to the build
+with `--config "patch.crates-io.unrar.path='<folder>'"`.
+
 ## Scope: x64 only
 
 The Rust core does not support Windows ARM64 or 32-bit targets

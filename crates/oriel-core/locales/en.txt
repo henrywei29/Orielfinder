@@ -498,10 +498,10 @@ Ui_strings_folder_error_10	Connection timed out. Check the server.
 Ui_strings_folder_error_11	TLS connection failed.
 Ui_strings_folder_error_12	The server fingerprint has changed.
 Ui_strings_folder_error_13	Connection failed. Check the server.
-Ui_strings_folder_error_14	The ZIP is damaged or uses an unsupported multi-disk format.
-Ui_strings_folder_error_15	This ZIP is encrypted.
-Ui_strings_folder_error_16	The ZIP directory exceeds the browsing limit.
-Ui_strings_folder_error_17	The ZIP file is in use.
+Ui_strings_folder_error_14	The archive is damaged or uses an unsupported format.
+Ui_strings_folder_error_15	This archive is encrypted.
+Ui_strings_folder_error_16	The archive has more items than can be browsed.
+Ui_strings_folder_error_17	The archive is in use.
 Ui_strings_folder_error_18	This location is not available yet.
 Ui_strings_folder_error_19	You don't have permission to access this folder.
 Ui_strings_folder_error_2	SFTP transport is not built yet.

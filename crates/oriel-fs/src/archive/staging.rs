@@ -1,6 +1,7 @@
 //! Blocking worker entry points. Publish verified files by rename so readers never see a partial member.
-use super::{code_page, filetime, WindowsDecoder, ENTRY_LIMIT};
-use oriel_archive::{extract_entry, safe_relative_path, ArchiveError, ArchiveIndex};
+use super::{code_page, native, unpacked, Key, NativeError};
+use crate::ErrorKind;
+use oriel_archive::{extract_entry, safe_relative_path, ArchiveError, ArchiveIndex, Node};
 use oriel_core::{
     identity::CURRENT,
     location::{archive_location, VirtualLocation},
@@ -9,7 +10,7 @@ use oriel_preview::PreviewType;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io,
+    io::{self, Read, Write},
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
@@ -23,13 +24,15 @@ pub enum Error {
     NotFound,
     Cancelled,
     Io,
+    System(i32),
+    Folder(ErrorKind),
 }
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
-        if e.kind() == io::ErrorKind::NotFound {
-            Self::NotFound
-        } else {
-            Self::Io
+        match e.kind() {
+            io::ErrorKind::NotFound => Self::NotFound,
+            io::ErrorKind::StorageFull => Self::Folder(ErrorKind::ArchiveDiskFull),
+            _ => e.raw_os_error().map_or(Self::Io, Self::System),
         }
     }
 }
@@ -38,6 +41,14 @@ impl From<ArchiveError> for Error {
         match e {
             ArchiveError::Encrypted => Self::ArchiveEncrypted,
             ArchiveError::Cancelled => Self::Cancelled,
+            ArchiveError::MultiDisk => Self::Folder(ErrorKind::ArchiveMissingVolume),
+            ArchiveError::EntryLimit | ArchiveError::DirectoryTooLarge => {
+                Self::Folder(ErrorKind::ArchiveTooLarge)
+            }
+            ArchiveError::Io(io::ErrorKind::StorageFull, _) => {
+                Self::Folder(ErrorKind::ArchiveDiskFull)
+            }
+            ArchiveError::Io(_, Some(code)) => io::Error::from_raw_os_error(code).into(),
             ArchiveError::Io(..) => Self::Io,
             _ => Self::ArchiveCorrupt,
         }
@@ -55,13 +66,6 @@ fn hash(s: &str) -> u64 {
         (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
     })
 }
-fn stamp(meta: &fs::Metadata) -> Result<u128, Error> {
-    Ok(meta
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Io)?
-        .as_nanos())
-}
 fn unique() -> u32 {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     (SystemTime::now()
@@ -71,7 +75,7 @@ fn unique() -> u32 {
         .wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed))
         .wrapping_add(std::process::id())
 }
-fn ordinary(meta: &fs::Metadata) -> bool {
+pub(super) fn ordinary(meta: &fs::Metadata) -> bool {
     meta.file_attributes() & 0x400 == 0
 }
 fn directory(path: &Path) -> Result<PathBuf, Error> {
@@ -85,7 +89,7 @@ fn directory(path: &Path) -> Result<PathBuf, Error> {
     }
     Ok(path.to_owned())
 }
-fn expired_dirs(base: &Path, prefix: &str, digits: usize) {
+pub(super) fn expired_dirs(base: &Path, prefix: &str, digits: usize) {
     if let Ok(items) = fs::read_dir(base) {
         for item in items.flatten() {
             let name = item.file_name();
@@ -109,11 +113,38 @@ fn expired_dirs(base: &Path, prefix: &str, digits: usize) {
         }
     }
 }
-struct Zip {
-    file: File,
-    index: std::sync::Arc<ArchiveIndex>,
+impl From<NativeError> for Error {
+    fn from(e: NativeError) -> Self {
+        e.0.into()
+    }
 }
-impl Zip {
+impl From<i32> for Error {
+    fn from(code: i32) -> Self {
+        if code == -24 {
+            Self::NotFound
+        } else {
+            NativeError::from(code).into()
+        }
+    }
+}
+/// The engine decodes a directly readable entry in memory, so larger ones go through a file.
+const DIRECT_LIMIT: u64 = 64 << 20;
+/// Each direct read opens the archive again. Beyond this many, one ordered pass is cheaper.
+const DIRECT_COUNT: usize = 16;
+fn direct(node: &Node) -> bool {
+    node.size <= DIRECT_LIMIT && node.native.as_ref().is_some_and(|n| n.direct)
+}
+/// An opened archive of any browsable format.
+pub(super) struct Source {
+    path: PathBuf,
+    key: Key,
+    file: File,
+    pub(super) index: std::sync::Arc<ArchiveIndex>,
+    pub(super) metrics: super::ListMetrics,
+    /// Files of this batch that an ordered pass has already written.
+    batch: Option<unpacked::Unpacked>,
+}
+impl Source {
     fn read(
         mut file: File,
         path: &Path,
@@ -121,45 +152,115 @@ impl Zip {
         cancel: &impl Fn() -> bool,
     ) -> Result<Self, Error> {
         check(cancel)?;
-        let meta = file.metadata()?;
-        let key = super::Key {
-            path: path.to_string_lossy().to_lowercase(),
-            size: meta.file_size(),
-            modified: meta.last_write_time(),
-            page,
-        };
-        if let Some(index) = super::cache().get(&key) {
-            return Ok(Self { file, index });
-        }
-        let index = oriel_archive::read_staging_index(
-            &mut file,
-            page,
-            ENTRY_LIMIT,
-            &WindowsDecoder,
-            cancel,
-            filetime,
-        )?;
+        let key = Key::new(path, &file.metadata()?, page);
+        let (index, metrics) = super::load(path, &mut file, &key, cancel)?;
         Ok(Self {
+            path: path.to_owned(),
+            key,
             file,
-            index: std::sync::Arc::new(index),
+            index,
+            metrics,
+            batch: None,
         })
+    }
+    /// Decode everything a batch needs in one ordered pass, unless single reads are cheaper.
+    /// A failure is left for the entries themselves to report.
+    fn prepare(
+        &mut self,
+        ids: &[usize],
+        temp: &Path,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<(), Error> {
+        let nodes: Vec<_> = ids
+            .iter()
+            .map(|&id| self.index.node(id))
+            .filter(|n| n.size != 0 && n.native.as_ref().is_some_and(|n| n.has_safe_path()))
+            .collect();
+        if nodes.is_empty()
+            || nodes.len() <= DIRECT_COUNT && nodes.iter().all(|n| direct(n))
+            || nodes.len() == 1 && self.index.summary().original <= unpacked::WHOLE_LIMIT
+            || unpacked::covers(&self.key, &nodes, cancel)
+        {
+            return check(cancel);
+        }
+        let wanted = nodes
+            .iter()
+            .filter_map(|n| Some(&*n.native.as_ref()?.name))
+            .collect();
+        let (batch, result) = unpacked::unpack(&self.path, temp, Some(&wanted), cancel)?;
+        self.batch = Some(batch);
+        match result {
+            Err(Error::Cancelled | Error::Folder(ErrorKind::ArchiveMissingVolume)) => result,
+            _ => Ok(()),
+        }
+    }
+    fn write_native(
+        &self,
+        node: &Node,
+        file: &mut File,
+        temp: &Path,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<(), Error> {
+        let native = node.native.as_deref().ok_or(Error::NotFound)?;
+        if native.encrypted {
+            return Err(Error::ArchiveEncrypted);
+        }
+        if !native.has_safe_path() {
+            return Err(Error::ArchiveCorrupt);
+        }
+        if node.size == 0 {
+            return Ok(());
+        }
+        if !direct(node) {
+            return unpacked::with_file(
+                &self.path,
+                &self.key,
+                &self.index,
+                node,
+                temp,
+                cancel,
+                |source| copy(&mut File::open(source)?, file, cancel),
+            );
+        }
+        let mut size = 0;
+        let mut crc = oriel_archive::Crc32::default();
+        native::read(&self.path, &native.name, |bytes| {
+            check(cancel)?;
+            size += bytes.len() as u64;
+            crc.update(bytes);
+            file.write_all(bytes).map_err(Error::from)
+        })?;
+        if size != node.size || native.crc.is_some_and(|expected| expected != crc.finish()) {
+            return Err(Error::ArchiveCorrupt);
+        }
+        Ok(())
     }
     fn write(
         &mut self,
         id: usize,
         dest: &Path,
         root: &Path,
+        temp: &Path,
         cancel: &impl Fn() -> bool,
     ) -> Result<(), Error> {
         let parent = dest.parent().ok_or(Error::Io)?;
         if !parent.canonicalize()?.starts_with(root.canonicalize()?) {
             return Err(Error::Io);
         }
-        let node = self.index.node(id);
+        let index = self.index.clone();
+        let node = index.node(id);
         if node.is_dir() {
             return Err(Error::NotFound);
         }
-        let member = node.member.as_ref().ok_or(Error::NotFound)?;
+        if let Some(batch) = &self.batch {
+            if let Some(ready) = batch.file(node) {
+                return Ok(fs::rename(ready, dest)?);
+            }
+            if node.size != 0 && !direct(node) {
+                // The ordered pass already failed to reach it. Do not decode it all again.
+                return Err(Error::ArchiveCorrupt);
+            }
+        }
         let (part, mut file) = loop {
             let path = parent.join(format!(".oriel-{:08x}.part", unique()));
             match File::create_new(&path) {
@@ -168,8 +269,11 @@ impl Zip {
                 Err(e) => return Err(e.into()),
             }
         };
-        let result = extract_entry(&mut self.file, &mut file, member, node.size, cancel)
-            .map_err(Error::from);
+        let result = match &node.member {
+            Some(member) => extract_entry(&mut self.file, &mut file, member, node.size, cancel)
+                .map_err(Error::from),
+            None => self.write_native(node, &mut file, temp, cancel),
+        };
         drop(file);
         let result = result.and_then(|()| {
             check(cancel)?;
@@ -179,6 +283,190 @@ impl Zip {
             let _ = fs::remove_file(part);
         }
         result
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Target {
+    Folder,
+    Entry,
+    Preview,
+}
+
+impl Target {
+    /// The index takes precedence over a suffix, including a real folder called x.zip.
+    fn nested_member(self, index: &ArchiveIndex, inner: &str) -> Option<(usize, usize)> {
+        let mut boundaries = oriel_archive::archive_boundaries(inner).peekable();
+        boundaries.peek()?;
+        let direct = match self {
+            Self::Folder => index.folder(inner),
+            Self::Entry | Self::Preview => index.entry(inner),
+        };
+        if direct.is_some() {
+            return None;
+        }
+        boundaries.find_map(|end| {
+            let prefix = &inner[..end];
+            let id = index.entry(prefix)?;
+            (!index.node(id).is_dir() && index.folder(prefix).is_none()).then_some((end, id))
+        })
+    }
+}
+
+/// Compare leaf names from one directory. New-style sets count part1, part2, ...;
+/// old-style sets continue after .rar with .r00 through .r99, .s00, and so on.
+fn rar_companion(selected: &str, sibling: &str) -> bool {
+    fn part(stem: &str) -> Option<(&str, &str)> {
+        let (base, tail) = stem.rsplit_once('.')?;
+        let digits = tail.get(4..)?;
+        (tail[..4].eq_ignore_ascii_case("part")
+            && !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some((base, digits))
+    }
+    let (Some((stem, ext)), Some((other, suffix))) =
+        (selected.rsplit_once('.'), sibling.rsplit_once('.'))
+    else {
+        return false;
+    };
+    if !ext.eq_ignore_ascii_case("rar") {
+        return false;
+    }
+    if let Some((base, digits)) = part(stem) {
+        return suffix.eq_ignore_ascii_case("rar")
+            && part(other).is_some_and(|(name, n)| {
+                base.eq_ignore_ascii_case(name)
+                    && (digits.len() == n.len()
+                        || (!digits.starts_with('0') && !n.starts_with('0')))
+            });
+    }
+    stem.eq_ignore_ascii_case(other)
+        && matches!(
+            suffix.as_bytes(),
+            [b'r'..=b'z' | b'R'..=b'Z', b'0'..=b'9', b'0'..=b'9']
+        )
+}
+
+/// Keep a single open file and index per physical archive for the whole selection.
+pub(super) struct Sources {
+    opened: HashMap<String, Source>,
+    temp: Option<PathBuf>,
+    open_root: Option<PathBuf>,
+    page: u32,
+}
+
+fn complete(path: &Path, size: u64) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| ordinary(&m) && m.is_file() && m.len() == size)
+}
+
+impl Sources {
+    pub(super) fn new(temp: Option<&Path>) -> Self {
+        Self {
+            opened: HashMap::new(),
+            temp: temp.map(Path::to_owned),
+            open_root: None,
+            page: code_page(),
+        }
+    }
+
+    fn open_member(
+        &mut self,
+        key: &str,
+        inner: &str,
+        id: usize,
+        reuse: bool,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<PathBuf, Error> {
+        let zip = self.opened.get_mut(key).ok_or(Error::NotFound)?;
+        if self.temp.is_none() {
+            self.temp = Some(temp_root()?);
+        }
+        let temp = self.temp.as_deref().ok_or(Error::Io)?;
+        // Sweep once, before opening any intermediate files. Later levels still need them.
+        if self.open_root.is_none() {
+            let root = directory(&temp.join(CURRENT.archive_open_dir))?;
+            expired_dirs(&root, "", 16);
+            self.open_root = Some(root);
+        }
+        let root = self.open_root.as_deref().ok_or(Error::Io)?;
+        let version = hash(&format!(
+            "{}|{}|{}",
+            zip.key.path, zip.key.size, zip.key.modified
+        ));
+        let base = directory(&root.join(format!("{version:016x}")))?;
+        let dest = destination(&base, inner, false)?;
+        let size = zip.index.node(id).size;
+        if !reuse || !complete(&dest, size) {
+            match zip.write(id, &dest, &base, temp, cancel) {
+                Ok(()) => {}
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                // Another reader may have published the same complete file first.
+                Err(Error::System(_)) if reuse && complete(&dest, size) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(dest)
+    }
+
+    pub(super) fn resolve<'a>(
+        &mut self,
+        archive: &Path,
+        mut inner: &'a str,
+        target: Target,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<(&mut Source, &'a str), Error> {
+        let mut path = archive.to_owned();
+        for depth in 0..=8 {
+            check(cancel)?;
+            let key = path.to_string_lossy().to_lowercase();
+            let zip = match self.opened.entry(key.clone()) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(Source::read(File::open(&path)?, &path, self.page, cancel)?)
+                }
+            };
+            let index = &zip.index;
+            if index.encrypted && (target != Target::Entry || depth != 0) {
+                return Err(Error::ArchiveEncrypted);
+            }
+            let Some((end, id)) = target.nested_member(index, inner) else {
+                break;
+            };
+            if depth == 8 {
+                return Err(Error::Folder(ErrorKind::ArchiveUnsupported));
+            }
+            let index = index.clone();
+            let member = &inner[..end];
+            path = self.open_member(&key, member, id, true, cancel)?;
+            let (parent, name) = member.rsplit_once('/').unwrap_or(("", member));
+            if name
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("rar"))
+            {
+                let folder = index.folder(parent).ok_or(Error::NotFound)?;
+                for &other in index.children(folder) {
+                    check(cancel)?;
+                    let node = index.node(other);
+                    if other != id && !node.is_dir() && rar_companion(name, &node.name) {
+                        self.open_member(&key, &index.inner_path(other), other, true, cancel)?;
+                    }
+                }
+            }
+            inner = inner[end..].trim_start_matches('/');
+        }
+        let key = path.to_string_lossy().to_lowercase();
+        Ok((self.opened.get_mut(&key).ok_or(Error::NotFound)?, inner))
+    }
+}
+
+fn copy(from: &mut File, to: &mut File, cancel: &impl Fn() -> bool) -> Result<(), Error> {
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        check(cancel)?;
+        let count = from.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(());
+        }
+        to.write_all(&buffer[..count])?;
     }
 }
 fn destination(root: &Path, inner: &str, folder: bool) -> Result<PathBuf, Error> {
@@ -263,7 +551,7 @@ fn available_name(
     }
     Err(Error::Io)
 }
-fn staging_dir(temp: &Path) -> Result<PathBuf, Error> {
+pub(super) fn staging_dir(temp: &Path) -> Result<PathBuf, Error> {
     loop {
         let p = temp.join(format!(
             "{}{:08x}",
@@ -277,6 +565,15 @@ fn staging_dir(temp: &Path) -> Result<PathBuf, Error> {
         }
     }
 }
+#[cfg(test)]
+fn temp_root() -> Result<PathBuf, Error> {
+    use oriel_core::test_root::TestDir;
+    thread_local! {
+        static TEMP: TestDir = TestDir::new("m83-staging", "nested");
+    }
+    Ok(TEMP.with(|dir| dir.path().to_owned()))
+}
+#[cfg(not(test))]
 fn temp_root() -> Result<PathBuf, Error> {
     ["TEMP", "TMP"]
         .into_iter()
@@ -304,7 +601,9 @@ fn materialize_in(
     cancel: &impl Fn() -> bool,
 ) -> Result<Vec<PathBuf>, Error> {
     let mut ready = Vec::new();
-    let mut groups: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    let mut missing_volume = false;
+    let mut sources = Sources::new(Some(temp));
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     let mut by_path = HashMap::new();
     let mut by_leaf = HashMap::new();
     for p in paths {
@@ -315,41 +614,60 @@ fn materialize_in(
         if !safe_relative_path(loc.inner()) {
             continue;
         }
-        let group = *by_path
-            .entry(loc.uri_prefix().to_lowercase())
-            .or_insert_with(|| {
-                groups.push((loc.uri_prefix().into(), vec![]));
-                groups.len() - 1
-            });
-        let leaf = loc.inner().rsplit('/').next().unwrap_or("").to_lowercase();
+        let (zip, inner) = match sources.resolve(
+            Path::new(loc.uri_prefix()),
+            loc.inner(),
+            Target::Entry,
+            cancel,
+        ) {
+            Ok(result) => result,
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(e) => {
+                missing_volume |= e == Error::Folder(ErrorKind::ArchiveMissingVolume);
+                continue;
+            }
+        };
+        let group = *by_path.entry(zip.key.path.clone()).or_insert_with(|| {
+            groups.push((zip.key.path.clone(), vec![]));
+            groups.len() - 1
+        });
+        let leaf = inner.rsplit('/').next().unwrap_or("").to_lowercase();
         *by_leaf.entry(leaf).or_insert(0usize) += 1;
-        groups[group].1.push(loc.inner().into());
+        groups[group].1.push(inner.into());
     }
-    if groups.is_empty() {
-        return Ok(ready);
+    if !groups.is_empty() {
+        expired_dirs(temp, CURRENT.archive_staging_prefix, 8);
     }
-    expired_dirs(temp, CURRENT.archive_staging_prefix, 8);
     let mut exported: HashSet<String> = ready
         .iter()
         .filter_map(|p| p.file_name())
         .map(|s| s.to_string_lossy().to_lowercase())
         .collect();
-    let page = code_page();
     for (archive, selection) in groups {
         check(cancel)?;
-        let Ok(file) = File::open(&archive) else {
-            continue;
-        };
-        let mut zip = match Zip::read(file, &archive, page, cancel) {
-            Ok(z) => z,
-            Err(Error::Cancelled) => return Err(Error::Cancelled),
-            Err(_) => continue,
-        };
+        let mut zip = sources.opened.remove(&archive).ok_or(Error::NotFound)?;
         let mut root = None;
         let selected: HashSet<_> = selection.iter().cloned().collect();
         let mut visited = HashSet::new();
         let mut names = HashMap::new();
         let mut exports = Vec::new();
+        if zip.index.native {
+            let index = &zip.index;
+            let mut files: Vec<_> = selection.iter().filter_map(|s| index.entry(s)).collect();
+            let mut next = 0;
+            while let Some(&id) = files.get(next) {
+                files.extend(index.children(id));
+                next += 1;
+            }
+            files.retain(|&id| !index.node(id).is_dir());
+            match zip.prepare(&files, temp, cancel) {
+                Err(Error::Folder(ErrorKind::ArchiveMissingVolume)) => {
+                    missing_volume = true;
+                    continue;
+                }
+                result => result?,
+            }
+        }
         for inner in selection {
             check(cancel)?;
             if inner.match_indices('/').any(|(i, _)| {
@@ -386,10 +704,13 @@ fn materialize_in(
                     if dest.exists() {
                         continue;
                     }
-                    match zip.write(child, &dest, base, cancel) {
+                    match zip.write(child, &dest, base, temp, cancel) {
                         Ok(()) => {}
                         Err(Error::Cancelled) => return Err(Error::Cancelled),
-                        Err(_) => continue,
+                        Err(e) => {
+                            missing_volume |= e == Error::Folder(ErrorKind::ArchiveMissingVolume);
+                            continue;
+                        }
                     }
                 }
                 if child == id {
@@ -449,6 +770,10 @@ fn materialize_in(
         }
     }
     check(cancel)?;
+    // Preserve partial successes in mixed selections.
+    if ready.is_empty() && missing_volume {
+        return Err(Error::Folder(ErrorKind::ArchiveMissingVolume));
+    }
     Ok(ready)
 }
 pub fn stage_open_entry(path: &Path, cancel: impl Fn() -> bool) -> Result<PathBuf, Error> {
@@ -457,19 +782,16 @@ pub fn stage_open_entry(path: &Path, cancel: impl Fn() -> bool) -> Result<PathBu
 fn open_in(temp: &Path, path: &Path, cancel: &impl Fn() -> bool) -> Result<PathBuf, Error> {
     check(cancel)?;
     let loc = archive_location(path).ok_or(Error::NotFound)?;
-    let file = File::open(loc.uri_prefix())?;
-    let version = stamp(&file.metadata()?)?;
-    let mut zip = Zip::read(file, Path::new(loc.uri_prefix()), code_page(), cancel)?;
-    let id = zip.index.entry(loc.inner()).ok_or(Error::NotFound)?;
-    let root = directory(&temp.join(CURRENT.archive_open_dir))?;
-    expired_dirs(&root, "", 16);
-    let base = directory(&root.join(format!(
-        "{:016x}",
-        hash(&format!("{}|{version}", loc.uri_prefix().to_lowercase()))
-    )))?;
-    let dest = destination(&base, loc.inner(), false)?;
-    zip.write(id, &dest, &base, cancel)?;
-    Ok(dest)
+    let mut sources = Sources::new(Some(temp));
+    let (zip, inner) = sources.resolve(
+        Path::new(loc.uri_prefix()),
+        loc.inner(),
+        Target::Entry,
+        cancel,
+    )?;
+    let id = zip.index.entry(inner).ok_or(Error::NotFound)?;
+    let key = zip.key.path.clone();
+    sources.open_member(&key, inner, id, false, cancel)
 }
 pub const PREVIEW_LIMIT: u64 = 16 * 1024 * 1024;
 pub fn preview_allowed(kind: PreviewType, size: u64) -> bool {
@@ -513,37 +835,42 @@ fn preview_in(
         return Ok(None);
     }
     check(cancel)?;
-    let version = stamp(&fs::metadata(loc.uri_prefix())?)?;
-    let page = code_page();
+    let outer = Path::new(loc.uri_prefix());
+    let mut sources = Sources::new(Some(temp));
+    let version = Key::new(outer, &fs::metadata(outer)?, sources.page);
     let root = directory(&temp.join(CURRENT.archive_preview_dir))?;
     let name = loc.inner().rsplit('/').next().ok_or(Error::NotFound)?;
     let key = hash(
         &format!(
-            "{}|{}|{size}|{version}|{page}",
-            loc.uri_prefix(),
-            loc.inner()
+            "{}|{}|{size}|{}|{}|{}",
+            version.path,
+            loc.inner(),
+            version.size,
+            version.modified,
+            version.page
         )
         .to_lowercase(),
     );
     let dest = root.join(format!("{key:016x}_{name}"));
-    if fs::symlink_metadata(&dest).is_ok_and(|m| ordinary(&m) && m.is_file() && m.len() == size) {
+    if complete(&dest, size) {
         return Ok(Some(dest));
     }
-    let file = File::open(loc.uri_prefix())?;
-    if stamp(&file.metadata()?)? != version {
+    let file = File::open(outer)?;
+    if Key::new(outer, &file.metadata()?, sources.page) != version {
         return Ok(None);
     }
-    let mut zip = Zip::read(file, Path::new(loc.uri_prefix()), page, cancel)?;
-    if zip.index.encrypted {
-        return Err(Error::ArchiveEncrypted);
-    }
-    let Some(id) = zip.index.entry(loc.inner()) else {
+    sources.opened.insert(
+        version.path,
+        Source::read(file, outer, sources.page, cancel)?,
+    );
+    let (zip, inner) = sources.resolve(outer, loc.inner(), Target::Preview, cancel)?;
+    let Some(id) = zip.index.entry(inner) else {
         return Ok(None);
     };
     if zip.index.node(id).size != size {
         return Ok(None);
     }
-    zip.write(id, &dest, &root, cancel)?;
+    zip.write(id, &dest, &root, temp, cancel)?;
     prune(&root, &dest);
     Ok(Some(dest))
 }
@@ -573,6 +900,9 @@ fn prune(root: &Path, keep: &Path) {
         let _ = fs::remove_file(p);
     }
 }
+#[cfg(all(test, target_arch = "x86_64"))]
+#[path = "native_tests.rs"]
+mod native_tests;
 #[cfg(test)]
 #[path = "staging_tests.rs"]
 mod tests;
@@ -580,9 +910,10 @@ mod tests;
 pub struct EntryProperties {
     pub name: String,
     pub size: u64,
-    pub compressed: u64,
+    /// Unknown when the entry shares a compressed block, and for RAR.
+    pub compressed: Option<u64>,
     pub modified: u64,
-    pub crc: u32,
+    pub crc: Option<u32>,
     pub is_dir: bool,
     pub display_path: String,
 }
@@ -590,20 +921,27 @@ pub fn entry_properties(
     loc: &VirtualLocation,
     cancel: impl Fn() -> bool,
 ) -> Result<EntryProperties, Error> {
-    let zip = Zip::read(
-        File::open(loc.uri_prefix())?,
+    let mut sources = Sources::new(None);
+    let (zip, inner) = sources.resolve(
         Path::new(loc.uri_prefix()),
-        code_page(),
+        loc.inner(),
+        Target::Entry,
         &cancel,
     )?;
-    let id = zip.index.entry(loc.inner()).ok_or(Error::NotFound)?;
+    let id = zip.index.entry(inner).ok_or(Error::NotFound)?;
     let n = zip.index.node(id);
     Ok(EntryProperties {
         name: n.name.clone(),
         size: n.size,
-        compressed: n.member.as_ref().map_or(0, |m| m.compressed),
+        compressed: match &n.native {
+            Some(native) => native.compressed,
+            None => Some(n.member.as_ref().map_or(0, |m| m.compressed)),
+        },
         modified: n.modified,
-        crc: n.member.as_ref().map_or(0, |m| m.crc),
+        crc: match &n.native {
+            Some(native) => native.crc,
+            None => Some(n.member.as_ref().map_or(0, |m| m.crc)),
+        },
         is_dir: n.is_dir(),
         display_path: loc.display_text(),
     })

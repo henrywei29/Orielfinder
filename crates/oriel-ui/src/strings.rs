@@ -366,6 +366,7 @@ impl Strings {
         match e {
             ArchiveCorrupt => self.preview_archive_error(),
             ArchiveEncrypted => self.preview_archive_encrypted(),
+            Folder(kind) => self.folder_error(kind),
             NotFound => self.t(Key::Ui_strings_archive_entry_error_1),
             _ => self.preview_archive_io_error(),
         }
@@ -384,7 +385,16 @@ impl Strings {
                 self.t(Key::Ui_strings_archive_properties_5),
             ]
         };
-        (title.into(),format!("{name}: {}\n{size}: {}\n{compressed}: {}\n{modified}: {}\nCRC32: {:08X}\n{path}: {}",p.name,p.size,p.compressed,crate::window::preview::date(p.modified),p.crc,p.display_path))
+        let mut lines = vec![format!("{name}: {}", p.name), format!("{size}: {}", p.size)];
+        // Some formats do not record these per entry.
+        lines.extend(p.compressed.map(|n| format!("{compressed}: {n}")));
+        lines.push(format!(
+            "{modified}: {}",
+            crate::window::preview::date(p.modified)
+        ));
+        lines.extend(p.crc.map(|crc| format!("CRC32: {crc:08X}")));
+        lines.push(format!("{path}: {}", p.display_path));
+        (title.into(), lines.join("\n"))
     }
     pub fn network_path(&self, path: &std::path::Path) -> String {
         let label = crate::pane::navigation::path_label(path);
@@ -410,6 +420,9 @@ impl Strings {
             ArchiveEncrypted => self.t(Key::Ui_strings_folder_error_15),
             ArchiveTooLarge => self.t(Key::Ui_strings_folder_error_16),
             ArchiveLocked => self.t(Key::Ui_strings_folder_error_17),
+            ArchiveMissingVolume => self.t(Key::Op_ArchiveMissingVolume),
+            ArchiveUnsupported => self.t(Key::Op_ArchiveUnsupported),
+            ArchiveDiskFull => self.t(Key::Op_ArchiveDiskFull),
             ProviderUnavailable => self.t(Key::Ui_strings_folder_error_18),
             AccessDenied => self.t(Key::Ui_strings_folder_error_19),
             PathTooLong => self.t(Key::Ui_strings_folder_error_20),
@@ -766,4 +779,17 @@ fn s2_polish_count_forms() {
     assert_eq!(pl.workspace_tab_count(13), "13 kart");
     assert_eq!(pl.items(1002, "1 002"), "1 002 elementy");
     assert_eq!(EN.items(2, "2"), "2 items");
+}
+
+#[test]
+fn missing_volume_uses_the_same_message_for_folders_and_entries() {
+    use oriel_fs::{archive::staging::Error, ErrorKind::ArchiveMissingVolume};
+    for strings in [ZH, EN] {
+        let expected = strings.t(Key::Op_ArchiveMissingVolume);
+        assert_eq!(strings.folder_error(ArchiveMissingVolume), expected);
+        assert_eq!(
+            strings.archive_entry_error(Error::Folder(ArchiveMissingVolume)),
+            expected
+        );
+    }
 }

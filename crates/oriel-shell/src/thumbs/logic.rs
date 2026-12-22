@@ -202,6 +202,22 @@ pub(super) fn reduce_factor(w: u32, h: u32, tile_w: u32, tile_h: u32, sw: u32, s
         .unwrap_or(1)
 }
 
+/// Raises `k` until the assembled image fits `max_bytes`, giving up resolution above the
+/// target instead of the whole image. Unchanged when tiles cannot be divided further.
+pub(super) fn canvas_factor(k: u32, image: (u32, u32), tile: (u32, u32), max_bytes: u32) -> u32 {
+    let mut factor = k.max(1);
+    loop {
+        let (w, h) = super::hevc::reduced(image.0, image.1, factor);
+        if u64::from(w) * u64::from(h) * 4 <= u64::from(max_bytes) {
+            return factor;
+        }
+        factor *= 2;
+        if factor > 64 || !tile.0.is_multiple_of(factor) || !tile.1.is_multiple_of(factor) {
+            return k;
+        }
+    }
+}
+
 pub(super) struct Job {
     pub generation: u64,
     pub size: ThumbSize,
@@ -209,6 +225,9 @@ pub(super) struct Job {
     pub cache_key: CacheKey,
     /// Set when the worker route failed for this job: use the in-process fallback.
     pub no_worker: bool,
+    /// Its full HEIF decode was put behind the other visible items once (see `Queue::defer`);
+    /// the cache lookups are done, so the next pop decodes at once.
+    pub deferred: bool,
     /// When `request_batch` accepted the item until a thread pops it, then when processing
     /// started (queue wait excluded from reported `elapsed`).
     pub started: std::time::Instant,
@@ -244,17 +263,31 @@ impl Queue {
         true
     }
     pub fn replace(&mut self, owner: u64, jobs: Vec<Job>) {
+        // A deferred job that is still wanted keeps its place behind the owner's other
+        // visible items, instead of being looked up and deferred again on every scroll.
+        let deferred: HashSet<JobId> = self
+            .visible
+            .iter()
+            .filter(|job| job.deferred && owner_of(job.generation) == owner)
+            .map(Job::id)
+            .collect();
         self.retain_jobs(|queued| queued != owner);
         let mut seen = HashSet::new();
-        for job in jobs {
+        let mut last = Vec::new();
+        for mut job in jobs {
             if self.busy.contains(&job.id()) || !seen.insert(job.id()) {
                 continue;
             }
             match job.request.priority {
+                ThumbPriority::Visible if deferred.contains(&job.id()) => {
+                    job.deferred = true;
+                    last.push(job);
+                }
                 ThumbPriority::Visible => self.visible.push_back(job),
                 ThumbPriority::Prefetch => self.prefetch.push_back(job),
             }
         }
+        self.visible.extend(last);
     }
     pub fn retain_owners(&mut self, owners: &[u64]) {
         self.retain_jobs(|owner| owners.contains(&owner));
@@ -282,9 +315,27 @@ impl Queue {
     /// Re-queues a job whose worker route failed, ahead of other visible work, if its
     /// generation is still current.
     pub fn retry(&mut self, job: Job) {
-        if !self.stopped && self.generations.get(&owner_of(job.generation)) == Some(&job.generation)
-        {
+        if self.is_current(&job) {
             self.visible.push_front(job);
+        }
+    }
+    fn is_current(&self, job: &Job) -> bool {
+        !self.stopped && self.generations.get(&owner_of(job.generation)) == Some(&job.generation)
+    }
+    /// Whether a popped job that turned out to be slow should wait: at most once, only visible
+    /// work, and only while another visible item has not had its first turn.
+    pub fn should_defer(&self, job: &Job) -> bool {
+        !job.deferred
+            && job.request.priority == ThumbPriority::Visible
+            && self.visible.iter().any(|queued| !queued.deferred)
+    }
+    /// Takes a popped job back behind all queued visible work (still ahead of prefetch). It is
+    /// no longer busy, so the caller must not `finish_id` it. Like `retry`, drops stale work.
+    pub fn defer(&mut self, mut job: Job) {
+        self.busy.remove(&job.id());
+        if self.is_current(&job) {
+            job.deferred = true;
+            self.visible.push_back(job);
         }
     }
     pub fn stop(&mut self) {
@@ -447,6 +498,15 @@ mod tests {
         assert_eq!(reduce_factor(4096, 4096, 512, 512, 1, 1), 64);
     }
     #[test]
+    fn oversized_heif_canvas_halves_instead_of_failing() {
+        const MAX: u32 = 100 * 1024 * 1024;
+        assert_eq!(canvas_factor(1, (5712, 4284), (512, 512), MAX), 1);
+        assert_eq!(canvas_factor(1, (8064, 6048), (512, 512), MAX), 2);
+        assert_eq!(canvas_factor(4, (8064, 6048), (512, 512), MAX), 4);
+        // An odd single item cannot be reduced: the caller's size check rejects it.
+        assert_eq!(canvas_factor(1, (8065, 6049), (8065, 6049), MAX), 1);
+    }
+    #[test]
     fn heif_extensions_and_dng_keep_existing_route_limits() {
         for ext in ["heic", "HEIF", ".HeIc"] {
             assert!(is_heif(ext));
@@ -553,6 +613,7 @@ mod tests {
             request: r,
             cache_key: [key as u8; 20],
             no_worker: false,
+            deferred: false,
             started: std::time::Instant::now(),
         }
     }
@@ -583,6 +644,101 @@ mod tests {
         assert!(q.can_accept(1) && q.can_accept(2));
         q.stop();
         assert!(!q.can_accept(3));
+    }
+    fn keys(q: &mut Queue) -> Vec<u64> {
+        std::iter::from_fn(|| q.pop().map(|job| job.request.key)).collect()
+    }
+    #[test]
+    fn deferred_jobs_wait_for_other_visible_work_once_and_precede_prefetch() {
+        use ThumbPriority::{Prefetch, Visible};
+        let mut q = Queue::default();
+        assert!(q.accept(1));
+        q.replace(
+            0,
+            vec![
+                job(1, 1, Visible),
+                job(1, 2, Visible),
+                job(1, 3, Visible),
+                job(1, 9, Prefetch),
+            ],
+        );
+        let slow = q.pop().unwrap();
+        assert!(q.should_defer(&slow));
+        q.defer(slow);
+        let slow = q.pop().unwrap();
+        assert_eq!((slow.request.key, slow.deferred), (2, false));
+        assert!(q.should_defer(&slow));
+        q.defer(slow);
+        // Only deferred visible work is left behind this one: decode it now.
+        let last = q.pop().unwrap();
+        assert_eq!(last.request.key, 3);
+        assert!(!q.should_defer(&last));
+        let again = q.pop().unwrap();
+        assert_eq!((again.request.key, again.deferred), (1, true));
+        // A second round never defers, even when new visible work arrived.
+        q.replace(0, vec![job(1, 1, Visible), job(1, 4, Visible)]);
+        assert!(!q.should_defer(&again));
+        assert_eq!(keys(&mut q), [4]);
+        // Prefetch work is not moved into the visible queue.
+        q.replace(0, vec![job(1, 5, Visible)]);
+        assert!(!q.should_defer(&job(1, 6, Prefetch)));
+    }
+    #[test]
+    fn deferred_jobs_survive_a_new_range_and_drop_with_their_generation() {
+        use ThumbPriority::{Prefetch, Visible};
+        let other = 1 << crate::OWNER_SHIFT;
+        let mut q = Queue::default();
+        let start = |q: &mut Queue| {
+            q.replace(0, vec![job(1, 1, Visible), job(1, 2, Visible)]);
+            q.pop().unwrap()
+        };
+        assert!(q.accept(1) && q.accept(other));
+        // Scrolling re-sends the range: one entry, still behind the not yet tried items.
+        let slow = start(&mut q);
+        q.defer(slow);
+        q.replace(
+            0,
+            vec![job(1, 1, Visible), job(1, 2, Visible), job(1, 3, Visible)],
+        );
+        q.replace(1, vec![job(other, 7, Visible)]);
+        let order: Vec<_> =
+            std::iter::from_fn(|| q.pop().map(|job| (job.request.key, job.deferred))).collect();
+        assert_eq!(order, [(2, false), (3, false), (1, true), (7, false)]);
+        for (generation, key) in [(1, 1), (1, 2), (1, 3), (other, 7)] {
+            q.finish(&job(generation, key, Visible));
+        }
+        // Re-sent while its first turn still runs: skipped there, queued once by `defer`.
+        let slow = start(&mut q);
+        q.replace(0, vec![job(1, 1, Visible), job(1, 2, Visible)]);
+        q.defer(slow);
+        assert_eq!(keys(&mut q), [2, 1]);
+        q.finish(&job(1, 1, Visible));
+        q.finish(&job(1, 2, Visible));
+        // Scrolled to prefetch distance: an ordinary prefetch item again.
+        let slow = start(&mut q);
+        q.defer(slow);
+        q.replace(0, vec![job(1, 1, Prefetch), job(1, 3, Visible)]);
+        assert_eq!(keys(&mut q), [3, 1]);
+        q.finish(&job(1, 1, Visible));
+        q.finish(&job(1, 3, Visible));
+        // Folder change, closed pane and stop drop it and leave nothing busy.
+        let slow = start(&mut q);
+        assert!(q.accept(2));
+        q.replace(0, vec![job(2, 5, Visible)]);
+        q.defer(slow);
+        assert_eq!(keys(&mut q), [5]);
+        q.finish(&job(2, 5, Visible));
+        assert!(q.busy.is_empty());
+        q.replace(1, vec![job(other, 7, Visible), job(other, 8, Visible)]);
+        let slow = q.pop().unwrap();
+        q.retain_owners(&[0]);
+        q.defer(slow);
+        assert!(q.pop().is_none() && q.busy.is_empty());
+        q.replace(0, vec![job(2, 5, Visible), job(2, 6, Visible)]);
+        let slow = q.pop().unwrap();
+        q.stop();
+        q.defer(slow);
+        assert!(q.pop().is_none() && q.busy.is_empty());
     }
     #[test]
     fn queue_replaces_both_priorities_preserves_busy_drops_old_generations() {

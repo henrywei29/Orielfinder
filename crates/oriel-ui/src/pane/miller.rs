@@ -13,6 +13,19 @@ use std::{
 pub(crate) const WM_MILLER: u32 = WM_APP + 17;
 pub(crate) const TIMER_MILLER_OPEN: usize = 11;
 
+#[test]
+fn nested_archive_only_expands_on_explicit_open() {
+    let parent = Path::new(r"archive://D:\outer.zip/sub");
+    let path = Path::new(r"archive://D:\outer.zip/sub/inner.7z");
+    assert!(super::shell::archive_open(path, false).is_none());
+    assert_eq!(
+        super::shell::archive_open(path, true),
+        Some(super::shell::ArchiveOpen::Folder)
+    );
+    let columns = crate::views::miller::column_paths(path);
+    assert!(columns.ends_with(&[parent.to_owned(), path.to_owned()]));
+}
+
 pub(crate) struct State {
     pub(super) work: work::Work,
     pending: Option<(PathBuf, PathBuf, u64)>,
@@ -355,7 +368,10 @@ impl Pane<'_> {
         } else {
             parent.join(OsString::from_wide(entry.name()))
         };
-        if entry.is_dir() {
+        if entry.is_dir()
+            || super::shell::archive_open(&path, explicit)
+                == Some(super::shell::ArchiveOpen::Folder)
+        {
             if let Some(index) = view.adjacent_child(&path) {
                 self.cancel_miller_open(ctx);
                 if explicit {

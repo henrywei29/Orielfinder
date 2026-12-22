@@ -60,7 +60,7 @@ fn source(parent: &Path) -> &'static str {
         "unc"
     } else if offline(parent) {
         "remote"
-    } else if text.to_ascii_lowercase().contains(".zip") {
+    } else if oriel_core::location::mentions_browsable_archive(&text) {
         "archive"
     } else {
         "local"

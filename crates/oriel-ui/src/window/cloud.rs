@@ -534,6 +534,54 @@ mod tests {
     }
 
     #[test]
+    fn cloud_status_layout_follows_late_detection_and_navigation_per_pane() {
+        use crate::views::{details::columns::Column, testing::Harness, View};
+        use oriel_fs::{cloud::CloudState, Entry, FolderListing};
+        let listing = Arc::new(FolderListing {
+            entries: vec![Entry::new("item".encode_utf16().collect(), 0x100000, 0, 0).unwrap()],
+            directory_mtime: 0,
+            timings: Default::default(),
+        });
+        let mut pane = Harness::details(&crate::strings::EN);
+        let mut other = Harness::details(&crate::strings::EN);
+        other.v = crate::views::details::Details::with_prefs(pane.v.prefs().clone());
+        pane.m.root = r"D:\cloud".into();
+        other.m.root = r"D:\local".into();
+        for d in [&mut pane, &mut other] {
+            d.layout([0., 0., 760., 400.], 96);
+            d.set_listing(listing.clone());
+            assert!(!d.v.columns.shows(Column::CloudStatus));
+            assert!(!d.v.bars.iter().any(|b| b.horizontal));
+        }
+
+        let roots = injected_roots(r#"[{"path":"D:\\cloud"}]"#).unwrap();
+        ROOTS.with_borrow_mut(|r| *r = Some(Arc::new(roots)));
+        for d in [&mut pane, &mut other] {
+            d.m.refresh_cloud();
+            d.v.refresh(&d.m);
+        }
+        assert!(pane.v.columns.shows(Column::CloudStatus));
+        assert_eq!(pane.v.columns.width(Column::CloudStatus), 72.);
+        assert_eq!(pane.m.cloud_state(0), Some(CloudState::Synced));
+        assert!(pane.v.bars.iter().any(|b| b.horizontal));
+        assert!(!other.v.columns.shows(Column::CloudStatus));
+        assert!(!other.v.bars.iter().any(|b| b.horizontal));
+
+        pane.v.horizontal_key(true);
+        assert!(pane.v.x.position > 0.);
+        pane.m.root = other.m.root.clone();
+        pane.set_listing(listing.clone());
+        assert!(!pane.v.columns.shows(Column::CloudStatus));
+        assert_eq!(pane.v.x.position, 0.);
+        pane.m.root = r"D:\cloud".into();
+        pane.set_listing(listing);
+        assert!(pane.v.columns.shows(Column::CloudStatus));
+        assert!(!pane.v.take_prefs_dirty());
+        assert_eq!(pane.v.prefs().borrow().generation, 1);
+        ROOTS.with_borrow_mut(|r| *r = None);
+    }
+
+    #[test]
     fn inline_tree_classifies_each_child_listing_at_the_cloud_root_boundary() {
         use crate::pane::{model::FolderModel, tree::BASE};
         use oriel_fs::{cloud::CloudState, Entry, FolderListing};
@@ -557,6 +605,11 @@ mod tests {
         assert!(model.tree_loaded(&path, Ok(listing("local.txt", 0x100000))));
         assert_eq!(model.cloud_state(0), None);
         assert_eq!(model.cloud_state(BASE), Some(CloudState::Synced));
+        use crate::views::{details::columns::Column, View};
+        let mut details = crate::views::details::Details::new();
+        details.layout(&model, [0., 0., 760., 400.], 96, Default::default());
+        assert!(!details.columns.shows(Column::CloudStatus));
+        assert!(details.columns.shows(Column::Name), "child badge on icon");
         ROOTS.with_borrow_mut(|r| *r = None);
     }
 }
