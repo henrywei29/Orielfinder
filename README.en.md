@@ -84,8 +84,8 @@ Free and open source · 23 MB installer · No administrator rights needed · [Ho
     </td>
     <td valign="top">
       <img src=".github/readme/en/archive.webp" alt="Browsing a ZIP file and previewing an image inside it"><br>
-      <b>Open ZIP files like folders</b><br>
-      Browse and preview what's inside without extracting, or copy out only the files you need.
+      <b>Open archives like folders</b><br>
+      Browse and preview ZIP, 7z and RAR files without extracting them, or copy out only the files you need. Encrypted archives ask for the password in place.
     </td>
   </tr>
   <tr>
@@ -129,18 +129,19 @@ Free and open source · 23 MB installer · No administrator rights needed · [Ho
 |---|---|
 | **Views** | Miller columns, details, list, and icons in four sizes; sorting, grouping, folder sizes, and a filter for the current folder |
 | **Tabs and windows** | Tabs, multiple windows, dual pane, tiled and floating panes, named workspaces; can keep your tabs after you close the main window |
-| **Preview** | Images, PDF, Office, Markdown, CSV, code, fonts, audio and video ¹; zoom, rotate, annotate, and text recognition |
+| **Preview** | Images, HEIC photos ¹, PDF, Office, Markdown, CSV, code, fonts, audio and video ²; zoom, rotate, annotate, and text recognition |
 | **File operations** | Copy, move, Recycle Bin, undo and redo, name conflict handling, batch rename, duplicate, paste as shortcut, and an operation log |
-| **Archives** | Browse ZIP; extract ZIP, 7z, RAR, TAR, GZ, BZ2, XZ and CAB; compress to ZIP; choose the encoding when an old ZIP has garbled file names |
+| **Archives** | Browse ZIP, 7z and RAR in place, including encrypted archives and archives inside archives; extract ZIP, 7z, RAR, TAR, GZ, BZ2, XZ and CAB; compress to ZIP; choose the encoding when an old ZIP has garbled file names |
 | **Search** | Searches subfolders, with `kind:` `size:` `ext:` `date:` `content:` filters, `*` and `?` wildcards, and a background index you can turn off |
 | **Organize** | 7 colour labels you can rename (the files themselves aren't changed), favorites, and the Shelf |
-| **Connections** | FTP, FTPS, SFTP, network shares, WSL ²; detects cloud drives such as OneDrive, iCloud and Dropbox and shows their sync status |
+| **Connections** | FTP, FTPS, SFTP, network shares, WSL ³; detects cloud drives such as OneDrive, iCloud and Dropbox and shows their sync status |
 | **System integration** | Become the default file manager, take over newly opened File Explorer windows, or replace the Open and Save dialogs of other apps. All three are off by default and can be turned off again at any time |
 | **Personalization** | Theme, accent colour, font, icon pack, app icon and row spacing; custom keyboard shortcuts; settings export and import |
 | **Languages** | English, 简体中文, 繁體中文, 日本語, 한국어, Deutsch, Español, Français, Polski, Português (Brasil) |
 
-<sub>¹ In 2.x versions up to and including 2.0.2, previewing audio or video crashes the app. This is fixed in 2.0.3, which is in development. Windows N editions also need the Media Feature Pack. Office preview needs the matching Microsoft Office app installed.<br>
-² WSL has not been tested on a computer with a Linux distribution installed. Please report any problems.</sub>
+<sub>¹ Previewing HEIC photos needs an HEVC decoder on your computer.<br>
+² Previewing audio or video can crash versions 2.0.0 to 2.0.2, so please update to the latest version. Windows N editions also need the Media Feature Pack. Office preview needs the matching Microsoft Office app installed.<br>
+³ WSL has not been tested on a computer with a Linux distribution installed. Please report any problems.</sub>
 
 <details>
 <summary><b>Common keyboard shortcuts</b></summary>
@@ -213,7 +214,7 @@ Version 2.x is a rewrite in Rust that draws its interface directly with Win32, D
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-dark.svg">
-  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-light.svg" alt="OrielFolder roadmap. Released in 2.0.2: take over File Explorer windows, Open and Save dialogs in 32-bit apps, keep your tabs. Next version, 2.0.3: audio and video previews fixed, safer deletion, more reliable updates. Planned: recommended settings, sort downloads automatically, recent items on Home, drag to reorder the sidebar, toolbar for narrow windows">
+  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-light.svg" alt="OrielFolder roadmap. Released in 2.0.3: open 7z and RAR in place, HEIC photo preview, audio and video previews fixed, safer deletion, more reliable updates. Planned: recommended settings, sort downloads automatically, recent items on Home, drag to reorder the sidebar, toolbar for narrow windows">
 </picture>
 </p>
 

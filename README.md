@@ -84,8 +84,8 @@
     </td>
     <td valign="top">
       <img src=".github/readme/zh/archive.webp" alt="直接浏览 ZIP 里的文件并预览图片"><br>
-      <b>像文件夹一样打开 ZIP</b><br>
-      不解压就能浏览和预览里面的文件，也能只复制需要的那几个。
+      <b>像文件夹一样打开压缩包</b><br>
+      ZIP、7z 和 RAR 不解压就能浏览和预览，也能只复制需要的那几个文件。加密的压缩包可以直接输入密码。
     </td>
   </tr>
   <tr>
@@ -129,18 +129,19 @@
 |---|---|
 | **视图** | 分栏（Miller 列）、详细信息、列表、四种大小的图标；排序、分组、文件夹大小、当前文件夹筛选 |
 | **标签页和窗口** | 多标签、多窗口、双窗格、平铺和浮动窗格、命名工作区；关闭主窗口后可以保留标签 |
-| **预览** | 图片、PDF、Office、Markdown、CSV、代码、字体、音频和视频 ¹；缩放、旋转、批注、文字识别 |
+| **预览** | 图片、HEIC 照片 ¹、PDF、Office、Markdown、CSV、代码、字体、音频和视频 ²；缩放、旋转、批注、文字识别 |
 | **文件操作** | 复制、移动、回收站、撤销和重做、同名文件处理、批量重命名、创建副本、粘贴为快捷方式、操作日志 |
-| **压缩包** | 浏览 ZIP；解压 ZIP、7z、RAR、TAR、GZ、BZ2、XZ、CAB；压缩为 ZIP；旧 ZIP 中文文件名乱码可以手动选编码 |
+| **压缩包** | 直接浏览 ZIP、7z、RAR，包括加密的和压缩包里的压缩包；解压 ZIP、7z、RAR、TAR、GZ、BZ2、XZ、CAB；压缩为 ZIP；旧 ZIP 中文文件名乱码可以手动选编码 |
 | **搜索** | 包含子文件夹的搜索，条件 `kind:` `size:` `ext:` `date:` `content:`，通配符 `*` 和 `?`，后台索引（可关闭） |
 | **整理** | 7 种颜色标签（可改名，不修改文件本身）、收藏夹、暂存架 |
-| **连接** | FTP、FTPS、SFTP、网络共享、WSL ²；识别 OneDrive、iCloud、Dropbox 等云盘并显示同步状态 |
+| **连接** | FTP、FTPS、SFTP、网络共享、WSL ³；识别 OneDrive、iCloud、Dropbox 等云盘并显示同步状态 |
 | **接管系统** | 设为默认文件管理器、接管资源管理器新开的窗口、把其他软件的打开和保存对话框换成 OrielFolder 的。三项都默认关闭，随时可以关掉还原 |
 | **个性化** | 主题、强调色、字体、图标包、应用图标、行间距；快捷键可以自定义；设置可以导出和导入 |
 | **语言** | 简体中文、繁體中文、English、日本語、한국어、Deutsch、Español、Français、Polski、Português (Brasil) |
 
-<sub>¹ 2.0.2 及更早的 2.x 版本预览音频或视频会闪退，开发中的 2.0.3 已修复。Windows N 版还需要先装「媒体功能包」。Office 预览需要本机装有对应的 Microsoft Office 应用。<br>
-² WSL 还没有在装有 Linux 发行版的电脑上测试过，遇到问题请反馈。</sub>
+<sub>¹ 预览 HEIC 照片需要电脑上装有 HEVC 解码组件。<br>
+² 2.0.0 到 2.0.2 预览音频或视频时可能闪退，请更新到最新版。Windows N 版还需要先装「媒体功能包」。Office 预览需要本机装有对应的 Microsoft Office 应用。<br>
+³ WSL 还没有在装有 Linux 发行版的电脑上测试过，遇到问题请反馈。</sub>
 
 <details>
 <summary><b>常用快捷键</b></summary>
@@ -213,7 +214,7 @@ Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-zh-dark.svg">
-  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-zh-light.svg" alt="OrielFolder 路线图。已发布 2.0.2：接管资源管理器窗口、支持 32 位软件的打开和保存框、保留标签页。下个版本 2.0.3：预览音频和视频不再闪退、删除更稳妥、更新更可靠。计划中：推荐设置、下载文件自动归类、主页显示近期访问、侧边栏拖动排序、窄窗口的工具栏">
+  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-zh-light.svg" alt="OrielFolder 路线图。已发布 2.0.3：直接打开 7z 和 RAR、预览 HEIC 照片、预览音频和视频不再闪退、删除更稳妥、更新更可靠。计划中：推荐设置、下载文件自动归类、主页显示近期访问、侧边栏拖动排序、窄窗口的工具栏">
 </picture>
 </p>
 
