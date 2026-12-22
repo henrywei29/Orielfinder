@@ -108,7 +108,7 @@ pub struct Miller {
     layouts: usize,
     watch_paths: Vec<PathBuf>,
     thumb_plan: Option<assets::AssetPlan>,
-    icon_plan: Option<assets::AssetPlan>,
+    icon_plan: Option<assets::IconPlan>,
     retired_thumbnails: Vec<std::sync::Arc<[u8]>>,
     outer_resize: Option<i32>,
     icon_columns: Vec<(u64, u64)>,

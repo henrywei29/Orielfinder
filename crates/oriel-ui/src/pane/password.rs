@@ -556,6 +556,104 @@ mod tests {
     }
 
     #[test]
+    fn archive_password_disk_miller_keyboard_enters_once_and_returns() {
+        crate::window::marquee_tests::with_pane(|_, ctx| {
+            let press = |p: &mut Pane<'_>, ctx: &mut PaneContext<'_>, vk| {
+                assert!(p.miller_key(
+                    ctx,
+                    crate::command::KeyChord {
+                        vk,
+                        ctrl: false,
+                        alt: false,
+                        shift: false,
+                    }
+                ));
+            };
+            let loaded = |p: &mut Pane<'_>, c: &mut PaneContext<'_>| {
+                p.poll_folder(c);
+                p.s.navigation.loading.is_none()
+            };
+            for (stage, vk) in [("pending", 13), ("loading", 0x27), ("open", 13)] {
+                for kind in ["plain", "locked", "unlocked", "broken"] {
+                    let dir = oriel_core::test_root::TestDir::new("tmp", "miller-key");
+                    let src = dir.path().join("selected.zip");
+                    let path = oriel_core::location::local_zip_root(&src, false).unwrap();
+                    if kind == "broken" {
+                        std::fs::write(&src, b"broken").unwrap();
+                    } else {
+                        let name = if kind == "plain" {
+                            "nested.zip"
+                        } else {
+                            "aes256.zip"
+                        };
+                        std::fs::copy(fixture(name), &src).unwrap();
+                        if kind == "unlocked" {
+                            assert_eq!(
+                                check(&path, vec![sample()], false, || false).result,
+                                Ok(None)
+                            );
+                        }
+                    }
+                    let mut owned = crate::pane::current_folder_tests::pane(
+                        crate::views::ViewMode::MillerColumns,
+                        false,
+                    );
+                    let mut p = owned.as_pane();
+                    p.layout(ctx);
+                    p.request_folder(ctx, dir.path().into(), None);
+                    wait_for(&mut p, ctx, loaded);
+                    let parent = p.s.views.miller.active_index();
+                    let before = p.s.navigation.entries().len();
+                    press(&mut p, ctx, 0x24); // Home selects the ZIP and arms the delay.
+                    let selected = p.s.model.selection.selected.clone();
+                    assert_eq!(selected.len(), 1);
+                    if stage != "pending" {
+                        p.open_miller_column(ctx, dir.path().into(), path.clone(), false, false);
+                        if stage == "open" {
+                            wait_for(&mut p, ctx, loaded);
+                        } else {
+                            assert_eq!(p.s.navigation.loading.as_ref(), Some(&path));
+                        }
+                    }
+                    assert_eq!(p.s.views.miller.active_index(), parent);
+                    assert!(!p.s.model.panel.password.request_focus);
+                    let generation = p.s.load.generation;
+                    press(&mut p, ctx, vk);
+                    if stage != "pending" {
+                        assert_eq!(p.s.load.generation, generation);
+                    }
+                    wait_for(&mut p, ctx, loaded);
+                    assert_eq!(p.s.navigation.current, path);
+                    assert_eq!(p.s.navigation.entries().len(), before + 1);
+                    assert_eq!(
+                        p.s.views.miller.active_index(),
+                        parent + 1,
+                        "{stage} {kind}"
+                    );
+                    assert_eq!(p.s.model.panel.password.request_focus, kind == "locked");
+                    if kind == "broken" {
+                        assert!(p.s.model.load_error);
+                    } else if kind != "locked" {
+                        let first = p.s.model.indices[0];
+                        assert_eq!(p.s.model.selection.selected, [first].into());
+                        if kind == "unlocked" {
+                            press(&mut p, ctx, 0x28);
+                            assert_eq!(p.s.model.selection.focus, Some(p.s.model.indices[1]));
+                            press(&mut p, ctx, 0x26);
+                            assert_eq!(p.s.model.selection.focus, Some(first));
+                        }
+                    }
+                    press(&mut p, ctx, 0x25);
+                    assert_eq!(p.s.views.miller.active_index(), parent);
+                    assert_eq!(p.interaction_model().selection.selected, selected);
+                    assert_eq!(p.s.navigation.entries().len(), before + 1);
+                    p.shutdown(ctx);
+                }
+            }
+        });
+    }
+
+    #[test]
     fn archive_password_disk_miller_column_unlocks_in_place() {
         crate::window::marquee_tests::with_pane(|_, ctx| {
             let dir = oriel_core::test_root::TestDir::new("tmp", "password-miller");

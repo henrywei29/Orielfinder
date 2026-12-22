@@ -608,19 +608,74 @@ fn m913_entrance_visual_follows_the_spring_and_the_fade_curve() {
 }
 
 #[test]
-fn s2_archive_batch_targets_only_local_parent() {
-    let (mut view, mut model) = two_columns(1, 96, 900.);
-    model.root = r"archive://D:\sample.zip".into();
-    view.columns
-        .last_mut()
-        .unwrap()
-        .path
-        .clone_from(&model.root);
-    let batch = view
-        .plan_icons(&mut model, oriel_shell::IconSize::new(16))
-        .unwrap();
-    assert!(!batch.is_empty());
-    assert!(batch
-        .iter()
-        .all(|r| matches!(r.source, oriel_shell::IconSource::Folder)));
+fn s2_archive_batch_keeps_local_parent_and_virtual_type_icons() {
+    use oriel_shell::{IconBitmap, IconSize, IconSource};
+
+    for target in [
+        r"archive://D:\sample.zip/inner.7z/sub",
+        "sftp://host/sub",
+        "ftp://host/sub",
+    ] {
+        let mut view = Miller::default();
+        let mut model = FolderModel::new(&crate::strings::EN);
+        let paths = column_paths(Path::new(target));
+        for (i, path) in paths.iter().enumerate() {
+            let parent = i.checked_sub(1).map(|j| paths[j].as_path());
+            if let Some(parent) = parent {
+                view.take_current_model(parent, &mut model);
+            }
+            model.root.clone_from(path);
+            model.set_listing(if path.is_absolute() {
+                listing(&[("local.txt", 0)])
+            } else {
+                listing(&[("sub", 16), ("program.exe", 0)])
+            });
+            view.show_path(path, &mut model, parent, true, false);
+        }
+        // A resolved search result must not override its column's virtual root.
+        model.search_paths = Some(Arc::new(vec![r"D:\sub".into(), r"D:\program.exe".into()]));
+        view.layout(&model, [0., 0., 2000., 400.], 96, Metrics::default());
+        let size = IconSize::new(16);
+        let batch = view.plan_icons(&mut model, size).unwrap();
+        let generation = model.icons.generation;
+        assert!(batch
+            .iter()
+            .any(|r| matches!(&r.source, IconSource::Extension(ext) if ext == "exe")));
+        assert!(batch.iter().any(|r| matches!(r.source, IconSource::Folder)));
+        assert!(view.plan_icons(&mut model, size).is_none());
+        for request in batch {
+            assert!(matches!(
+                request.source,
+                IconSource::Extension(_) | IconSource::Folder
+            ));
+            let bitmap = IconBitmap {
+                width: 1,
+                height: 1,
+                stride: 4,
+                pixels: Arc::from([0; 4]),
+            };
+            assert!(view.accept_icon(&mut model, generation, request.key, Ok(bitmap)));
+        }
+        for (i, path) in paths.iter().enumerate() {
+            let column = view.model_at(&model, i).unwrap();
+            for &id in &column.indices {
+                let entry = column.entry(id).unwrap();
+                assert!(column.icons.icon(id, entry).is_some(), "{path:?} row {id}");
+            }
+        }
+        assert!(view.plan_icons(&mut model, size).is_none());
+    }
+}
+
+#[test]
+fn miller_scrolling_same_types_keeps_pending_icon_batch() {
+    let (mut view, mut model) = two_columns(100, 96, 900.);
+    let size = oriel_shell::IconSize::new(16);
+    let batch = view.plan_icons(&mut model, size).unwrap();
+    assert_eq!(batch.len(), 2);
+    view.scroll_column_by(&model, 1, 100.);
+    assert!(view.columns[1].y.position > 0.);
+    assert!(view.plan_icons(&mut model, size).is_none());
+    model.icons.new_listing();
+    assert_eq!(view.plan_icons(&mut model, size).unwrap().len(), 2);
 }

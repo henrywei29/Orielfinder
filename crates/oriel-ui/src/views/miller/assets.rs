@@ -8,6 +8,11 @@ use std::{os::windows::ffi::OsStringExt, sync::Arc};
 
 pub(super) type AssetPlan = (u64, Vec<(u64, u64, Range<usize>)>);
 
+pub(super) struct IconPlan {
+    visible: AssetPlan,
+    requests: Vec<(u64, oriel_shell::IconPriority)>,
+}
+
 // Use the otherwise unused high bits below the icon kind flags for the
 // column lifetime. The existing services continue to receive one batch.
 const LOCAL_MASK: u64 = (1 << 32) - 1;
@@ -53,13 +58,14 @@ impl Miller {
                     let model = c.model.as_ref().unwrap_or(current);
                     (
                         c.generation,
-                        model.icons.generation,
+                        // The current generation is already tracked at batch level.
+                        c.model.as_ref().map_or(0, |m| m.icons.generation),
                         c.visible(model.indices.len(), row),
                     )
                 })
                 .collect::<Vec<_>>(),
         );
-        if self.icon_plan.as_ref() == Some(&plan) {
+        if self.icon_plan.as_ref().is_some_and(|p| p.visible == plan) {
             return None;
         }
         let columns = self
@@ -71,7 +77,6 @@ impl Miller {
             current.icons.generation += 1;
             self.icon_columns = columns;
         }
-        self.icon_plan = Some((current.icons.generation, plan.1));
         let [left, _, right, _] = self.rect;
         let mut batch = Vec::new();
         for c in &mut self.columns {
@@ -80,12 +85,13 @@ impl Miller {
             }
             let id = if c.model.is_some() { c.generation } else { 0 };
             let model = c.model.as_mut().unwrap_or(current);
-            if oriel_core::location::VirtualLocation::from_path(&c.path).is_some() {
-                continue;
-            }
             let Some(listing) = &model.listing else {
                 continue;
             };
+            // Even a search row with a local-looking parent must use type
+            // icons only when its column is virtual.
+            let virtual_column =
+                oriel_core::location::VirtualLocation::from_path(&c.path).is_some();
             let visible = c.y.position;
             let height = (c.bounds[3] - c.bounds[1]).max(0.0);
             let range = scroll::visible_range(visible, height, row, model.indices.len());
@@ -104,6 +110,7 @@ impl Miller {
                             .and_then(|p| p.get(id as usize))
                             .or_else(|| pages.as_ref()?.path(id as usize))
                             .and_then(|p| p.parent())
+                            .filter(|_| !virtual_column)
                             .unwrap_or(&c.path),
                     ))
                 },
@@ -116,7 +123,18 @@ impl Miller {
                 }));
             }
         }
-        Some(batch)
+        // Scrolling can change the visible rows without changing any requests.
+        // A replacement batch must still include every pending column.
+        let requests = batch.iter().map(|r| (r.key, r.priority)).collect();
+        let unchanged = self
+            .icon_plan
+            .as_ref()
+            .is_some_and(|p| p.visible.0 == current.icons.generation && p.requests == requests);
+        self.icon_plan = Some(IconPlan {
+            visible: (current.icons.generation, plan.1),
+            requests,
+        });
+        (!unchanged).then_some(batch)
     }
 
     pub(crate) fn accept_icon(

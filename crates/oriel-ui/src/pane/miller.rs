@@ -13,6 +13,12 @@ use std::{
 pub(crate) const WM_MILLER: u32 = WM_APP + 17;
 pub(crate) const TIMER_MILLER_OPEN: usize = 11;
 
+pub(super) enum Activation {
+    Spring,
+    Open,
+    Keyboard,
+}
+
 #[test]
 fn nested_archive_only_expands_on_explicit_open() {
     let parent = Path::new(r"archive://D:\outer.zip/sub");
@@ -344,9 +350,7 @@ impl Pane<'_> {
         self.load_requested(ctx, path, false);
     }
 
-    /// A selected local archive can already have an open column or an
-    /// in-flight request. Explicit activation upgrades either without moving
-    /// focus for an ordinary, unencrypted archive.
+    /// Double-click and menu Open only move focus for a password prompt.
     pub(super) fn miller_open_archive(
         &mut self,
         ctx: &mut PaneContext<'_>,
@@ -371,8 +375,9 @@ impl Pane<'_> {
         &mut self,
         ctx: &mut PaneContext<'_>,
         id: u32,
-        explicit: bool,
+        activation: Activation,
     ) {
+        let explicit = !matches!(activation, Activation::Spring);
         if self.s.search.active() {
             if explicit {
                 self.open_search_result(ctx, id);
@@ -393,16 +398,23 @@ impl Pane<'_> {
         } else {
             parent.join(OsString::from_wide(entry.name()))
         };
-        if let Some(zip) = oriel_core::location::local_zip_root(&path, entry.is_dir()) {
-            if explicit {
-                self.miller_open_archive(ctx, parent.to_owned(), zip);
+        let zip = oriel_core::location::local_zip_root(&path, entry.is_dir());
+        if !matches!(activation, Activation::Keyboard) || model.selection.selected.len() > 1 {
+            if let Some(zip) = zip {
+                if explicit {
+                    self.miller_open_archive(ctx, parent.to_owned(), zip);
+                }
+                return;
             }
-            return;
         }
-        if entry.is_dir()
+        // Enter and Right use the folder path for both an existing column
+        // and a pending open, including a password or load-error page.
+        if zip.is_some()
+            || entry.is_dir()
             || super::shell::archive_open(&path, explicit)
                 == Some(super::shell::ArchiveOpen::Folder)
         {
+            let path = zip.unwrap_or(path);
             if let Some(index) = view.adjacent_child(&path) {
                 self.cancel_miller_open(ctx);
                 if explicit {
@@ -480,7 +492,7 @@ impl Pane<'_> {
                                 )
                         })
                     {
-                        self.miller_activate_row(ctx, id, true);
+                        self.miller_activate_row(ctx, id, Activation::Keyboard);
                     }
                 }
             }
@@ -623,7 +635,7 @@ impl Pane<'_> {
                     .is_some_and(|entry| entry.is_dir());
                 if !directory || !self.s.miller.single_click {
                     self.finish_marquee(ctx);
-                    self.miller_activate_row(ctx, id, true);
+                    self.miller_activate_row(ctx, id, Activation::Open);
                     return false;
                 }
             }

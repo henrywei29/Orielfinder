@@ -1172,7 +1172,7 @@ impl Pane<'_> {
                             self.miller_open_archive(ctx, parent.to_owned(), zip);
                         }
                     } else {
-                        self.miller_activate_row(ctx, id, true);
+                        self.miller_activate_row(ctx, id, miller::Activation::Open);
                     }
                 } else {
                     self.open_row(ctx, id);

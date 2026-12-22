@@ -759,7 +759,7 @@ impl Pane<'_> {
             "drop_spring_open",
             &[("column", &k.column.to_string())],
         );
-        self.miller_activate_row(ctx, id, false);
+        self.miller_activate_row(ctx, id, miller::Activation::Spring);
         ctx.changed(true);
     }
     fn scroll_zone(&self, p: [f32; 2]) -> Option<(Option<usize>, [f32; 4], usize)> {
