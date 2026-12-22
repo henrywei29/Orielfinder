@@ -213,7 +213,7 @@ Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-zh-dark.svg">
-  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-zh-light.svg" alt="OrielFolder 路线图。2.0.3 已做完、等待发布：音频和视频预览不再闪退、删除更稳妥、更新更可靠。接下来：推荐设置、下载文件自动归类、主页显示近期访问、侧边栏拖动排序、窄窗口的工具栏">
+  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-zh-light.svg" alt="OrielFolder 路线图。已发布 2.0.2：接管资源管理器窗口、支持 32 位软件的打开和保存框、保留标签页。下个版本 2.0.3：预览音频和视频不再闪退、删除更稳妥、更新更可靠。计划中：推荐设置、下载文件自动归类、主页显示近期访问、侧边栏拖动排序、窄窗口的工具栏">
 </picture>
 </p>
 

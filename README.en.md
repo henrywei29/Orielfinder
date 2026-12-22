@@ -213,7 +213,7 @@ Version 2.x is a rewrite in Rust that draws its interface directly with Win32, D
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-dark.svg">
-  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-light.svg" alt="OrielFolder roadmap. Finished and waiting for release in 2.0.3: audio and video previews no longer crash, safer deletion, more reliable updates. Up next: recommended settings, sorting downloads automatically, recent items on Home, dragging to reorder the sidebar, a toolbar for narrow windows">
+  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-light.svg" alt="OrielFolder roadmap. Released in 2.0.2: take over File Explorer windows, Open and Save dialogs in 32-bit apps, keep your tabs. Next version, 2.0.3: audio and video previews fixed, safer deletion, more reliable updates. Planned: recommended settings, sort downloads automatically, recent items on Home, drag to reorder the sidebar, toolbar for narrow windows">
 </picture>
 </p>
 
