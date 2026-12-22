@@ -326,6 +326,7 @@ fn zip_lists_stored_deflated_folders_zip64_and_names() {
                 }
             },
             || false,
+            || panic!("plain ZIP"),
         )
         .unwrap();
         assert_eq!(
@@ -342,11 +343,58 @@ fn zip_lists_stored_deflated_folders_zip64_and_names() {
 }
 
 #[test]
-fn zip_rejects_corrupt_truncated_encrypted_and_over_cap() {
+fn archive_zip_checks_unlock_only_for_encryption_anywhere_in_directory() {
+    for flags in [[0, 0], [1, 0], [0, 1]] {
+        let bytes = zip(
+            &[(b"a", flags[0], 0, 5, 5), (b"b", flags[1], 0, 5, 5)],
+            false,
+        );
+        let result = read_zip(
+            &mut Cursor::new(bytes),
+            65001,
+            10,
+            no_ansi,
+            || false,
+            || {
+                assert_ne!(flags, [0, 0]);
+                false
+            },
+        );
+        if flags == [0, 0] {
+            assert_eq!(result.unwrap().files, 2);
+        } else {
+            assert_eq!(result, Err(ZipError::Encrypted));
+        }
+    }
+}
+#[test]
+fn archive_zip_rejects_corrupt_truncated_encrypted_and_over_cap() {
+    let bytes = zip(&[(&b"a"[..], 1, 0, 5, 5)], false);
+    assert_eq!(
+        read_zip(
+            &mut Cursor::new(bytes),
+            65001,
+            10,
+            no_ansi,
+            || false,
+            || true
+        )
+        .unwrap()
+        .files,
+        1
+    );
     let entry = (&b"a"[..], 0, 0, 5, 5);
     let data = zip(&[entry], false);
-    let parse =
-        |bytes: &[u8], cap| read_zip(&mut Cursor::new(bytes), 65001, cap, no_ansi, || false);
+    let parse = |bytes: &[u8], cap| {
+        read_zip(
+            &mut Cursor::new(bytes),
+            65001,
+            cap,
+            no_ansi,
+            || false,
+            || false,
+        )
+    };
     assert_eq!(parse(&data, 0), Err(ZipError::EntryLimit));
     assert_eq!(parse(&data[..data.len() - 1], 10), Err(ZipError::Corrupt));
     assert_eq!(parse(b"not zip", 10), Err(ZipError::Corrupt));

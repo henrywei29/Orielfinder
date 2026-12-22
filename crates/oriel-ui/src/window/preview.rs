@@ -262,6 +262,15 @@ impl State {
         }
     }
 
+    pub(super) fn archive_unlocked(&mut self, path: &std::path::Path) {
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|t| crate::pane::password::same_archive(&t.path, path))
+        {
+            self.clear();
+        }
+    }
     pub fn clear(&mut self) {
         self.input_frame = None;
         self.clear_content();
@@ -1228,6 +1237,15 @@ impl App {
             }
             match message.update {
                 Update::Loaded(mut result) => {
+                    if result.locked_entry()
+                        && crate::pane::password::same_archive(
+                            &pane.navigation.current,
+                            &result.request.target.path,
+                        )
+                    {
+                        self.on_pane(id, |p, ctx| p.password_evicted(ctx));
+                        continue;
+                    }
                     result.relocalize(pane.model.strings);
                     replaced_edited_pdf |= self
                         .win

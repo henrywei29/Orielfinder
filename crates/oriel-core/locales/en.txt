@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	Split view
 Ui_palette_palette_category_1	View
 Ui_palette_palette_category_2	Shelf
 Ui_palette_palette_not_available_1	Not available in this context
-Ui_preview_preview_archive_encrypted_1	Archive is encrypted; contents cannot be listed
+Ui_preview_preview_archive_encrypted_1	This archive is encrypted. Open it and enter the password first.
 Ui_preview_preview_empty_1	Select a file to preview
 Ui_preview_preview_font_fallback_1	This font file could not be loaded; samples use the system font.
 Ui_preview_preview_media_loading_1	Opening media…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	TLS connection failed.
 Ui_strings_folder_error_12	The server fingerprint has changed.
 Ui_strings_folder_error_13	Connection failed. Check the server.
 Ui_strings_folder_error_14	The archive is damaged or uses an unsupported format.
-Ui_strings_folder_error_15	This archive is encrypted.
+Ui_strings_folder_error_15	This archive is encrypted. Enter the password.
 Ui_strings_folder_error_16	The archive has more items than can be browsed.
 Ui_strings_folder_error_17	The archive is in use.
 Ui_strings_folder_error_18	This location is not available yet.
@@ -1233,3 +1233,8 @@ Settings_FileDialogTakeoverSwitch	Switch to {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} will take over the system Open and Save dialogs from {1}. You can switch back anytime in the settings for {1}.
 Settings_FileDialogTakeoverConfirm	Switch
 Settings_FileDialogTakeoverFailed	Couldn’t change the file dialog setting.
+ArchivePasswordExtract	This archive is encrypted. Enter the password to extract it.
+ArchivePasswordName	Archive password
+ArchivePasswordAction	Extract
+ArchivePasswordChecking	Verifying…
+ArchivePasswordWrong	Incorrect password. Try again.

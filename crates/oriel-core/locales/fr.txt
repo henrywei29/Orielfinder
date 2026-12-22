@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	Vue fractionnée
 Ui_palette_palette_category_1	Affichage
 Ui_palette_palette_category_2	Étagère
 Ui_palette_palette_not_available_1	Indisponible dans ce contexte
-Ui_preview_preview_archive_encrypted_1	L’archive est chiffrée ; son contenu ne peut pas être affiché
+Ui_preview_preview_archive_encrypted_1	Archive chiffrée. Ouvrez-la et saisissez d’abord le mot de passe.
 Ui_preview_preview_empty_1	Sélectionnez un fichier pour l'aperçu
 Ui_preview_preview_font_fallback_1	Ce fichier de police n’a pas pu être chargé ; les exemples utilisent la police système.
 Ui_preview_preview_media_loading_1	Ouverture du média…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	Échec de la connexion TLS.
 Ui_strings_folder_error_12	L’empreinte du serveur a changé.
 Ui_strings_folder_error_13	Échec de la connexion. Vérifiez le serveur.
 Ui_strings_folder_error_14	L’archive est endommagée ou utilise un format non pris en charge.
-Ui_strings_folder_error_15	Cette archive est chiffrée.
+Ui_strings_folder_error_15	Archive chiffrée. Saisissez le mot de passe.
 Ui_strings_folder_error_16	L’archive dépasse la limite de navigation.
 Ui_strings_folder_error_17	L’archive est en cours d’utilisation.
 Ui_strings_folder_error_18	Cet emplacement n’est pas encore disponible.
@@ -1232,3 +1232,8 @@ Settings_FileDialogTakeoverSwitch	Passer à {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} gérera les boîtes de dialogue système Ouvrir et Enregistrer à la place de {1}. Vous pourrez revenir en arrière à tout moment dans les paramètres de {1}.
 Settings_FileDialogTakeoverConfirm	Changer
 Settings_FileDialogTakeoverFailed	Impossible de modifier le réglage des boîtes de dialogue.
+ArchivePasswordExtract	Archive chiffrée. Saisissez le mot de passe pour lancer l’extraction.
+ArchivePasswordName	Mot de passe de l’archive
+ArchivePasswordAction	Extraire
+ArchivePasswordChecking	Vérification…
+ArchivePasswordWrong	Mot de passe incorrect. Réessayez.

@@ -76,6 +76,10 @@ impl Payload {
                         text.push_str(&strings.quick_look_more_items(remaining));
                     }
                     text
+                } else if archive.error == Some(TextKey::Ui_preview_preview_archive_encrypted_1) {
+                    strings
+                        .t(TextKey::Ui_preview_preview_archive_encrypted_1)
+                        .to_owned()
                 } else {
                     format!(
                         "{}\n{}",
@@ -611,6 +615,9 @@ pub(super) fn load(
                 })
             }
             Err(ZipError::Io) => archive_error(strings, size, TextKey::Preview_ErrorReadingArchive),
+            Err(ZipError::Unsupported) => {
+                archive_error(strings, size, TextKey::Op_ArchiveUnsupported)
+            }
             Err(ZipError::MissingVolume) => {
                 archive_error(strings, size, TextKey::Op_ArchiveMissingVolume)
             }
@@ -709,16 +716,21 @@ fn read_archive(
             ENTRY_LIMIT,
             |cp, bytes, _| oriel_fs::archive::decode_zip_code_page(cp, bytes),
             cancelled,
+            || oriel_fs::archive::is_unlocked(path),
         );
     }
     oriel_fs::archive::native_summary(path, cancelled).map_err(ZipError::from)
 }
 pub(super) fn archive_error(strings: &Strings, file_size: u64, message: TextKey) -> Payload {
-    let text = format!(
-        "{}\n{}",
-        strings.t(message),
-        strings.preview_archive_sizes(file_size, None)
-    );
+    let text = if message == TextKey::Ui_preview_preview_archive_encrypted_1 {
+        strings.t(message).to_owned()
+    } else {
+        format!(
+            "{}\n{}",
+            strings.t(message),
+            strings.preview_archive_sizes(file_size, None)
+        )
+    };
     Payload::Archive(ArchivePayload {
         document: Document::from_text(&text, false),
         listing: None,

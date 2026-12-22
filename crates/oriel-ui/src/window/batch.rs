@@ -51,6 +51,7 @@ pub(super) fn sync() -> LRESULT {
             [
                 a.edit.as_ref().map(|e| e.hwnd),
                 a.filter_edit.as_ref().map(|e| e.hwnd),
+                a.password.hwnd(),
             ],
         )
     });

@@ -36,6 +36,7 @@ pub(crate) struct State {
 pub(super) struct Open {
     pub(super) parent: PathBuf,
     pub(super) focus_child: bool,
+    pub(super) focus_password: bool,
     pub(super) keep_suffix: bool,
 }
 
@@ -327,6 +328,7 @@ impl Pane<'_> {
         self.s.miller.open = Some(Open {
             parent,
             focus_child,
+            focus_password: false,
             keep_suffix,
         });
         if keep_suffix {
@@ -342,6 +344,29 @@ impl Pane<'_> {
         self.load_requested(ctx, path, false);
     }
 
+    /// A selected local archive can already have an open column or an
+    /// in-flight request. Explicit activation upgrades either without moving
+    /// focus for an ordinary, unencrypted archive.
+    pub(super) fn miller_open_archive(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        parent: PathBuf,
+        path: PathBuf,
+    ) {
+        self.open_miller_column(ctx, parent, path.clone(), false, false);
+        if let Some(open) = self.s.miller.open.as_mut() {
+            open.focus_password = true;
+        } else if self.s.model.panel.encrypted() && key(&path) == key(&self.s.navigation.current) {
+            self.s.model.panel.password.request_focus = true;
+            let index = self.s.views.miller.current_index();
+            self.s
+                .views
+                .miller
+                .focus_column_animated(index, &mut self.s.model, true);
+            self.arm_miller_scroll(ctx);
+            ctx.changed(true);
+        }
+    }
     pub(super) fn miller_activate_row(
         &mut self,
         ctx: &mut PaneContext<'_>,
@@ -368,6 +393,12 @@ impl Pane<'_> {
         } else {
             parent.join(OsString::from_wide(entry.name()))
         };
+        if let Some(zip) = oriel_core::location::local_zip_root(&path, entry.is_dir()) {
+            if explicit {
+                self.miller_open_archive(ctx, parent.to_owned(), zip);
+            }
+            return;
+        }
         if entry.is_dir()
             || super::shell::archive_open(&path, explicit)
                 == Some(super::shell::ArchiveOpen::Folder)
@@ -375,6 +406,12 @@ impl Pane<'_> {
             if let Some(index) = view.adjacent_child(&path) {
                 self.cancel_miller_open(ctx);
                 if explicit {
+                    if self.s.model.panel.encrypted()
+                        && index == self.s.views.miller.current_index()
+                    {
+                        self.s.model.panel.password.request_focus = true;
+                        ctx.changed(true);
+                    }
                     self.s
                         .views
                         .miller
@@ -385,7 +422,7 @@ impl Pane<'_> {
             } else {
                 self.open_miller_column(ctx, parent.to_path_buf(), path, explicit, false);
             }
-        } else if explicit && oriel_core::location::local_zip_root(&path, false).is_none() {
+        } else if explicit {
             self.open_file(ctx, entry.name_string(), path);
         }
     }
@@ -434,7 +471,15 @@ impl Pane<'_> {
             0x27 | 0x0d if !chord.ctrl && !chord.shift => {
                 let model = view.active_model(&self.s.model);
                 if let Some(id) = model.selection.focus {
-                    if chord.vk == 0x0d || model.entry(id).is_some_and(|entry| entry.is_dir()) {
+                    if chord.vk == 0x0d
+                        || model.entry(id).is_some_and(|entry| {
+                            entry.is_dir()
+                                || oriel_core::location::is_browsable_archive_name(
+                                    &entry.name_string(),
+                                    false,
+                                )
+                        })
+                    {
                         self.miller_activate_row(ctx, id, true);
                     }
                 }
@@ -578,18 +623,7 @@ impl Pane<'_> {
                     .is_some_and(|entry| entry.is_dir());
                 if !directory || !self.s.miller.single_click {
                     self.finish_marquee(ctx);
-                    if oriel_core::location::local_zip_root(
-                        &self.interaction_model().path_of(id).unwrap_or_default(),
-                        directory,
-                    )
-                    .is_some()
-                        && !self.s.search.active()
-                    {
-                        // The second press cancelled the first press's selection timer.
-                        self.miller_selection_changed(ctx);
-                    } else {
-                        self.miller_activate_row(ctx, id, true);
-                    }
+                    self.miller_activate_row(ctx, id, true);
                     return false;
                 }
             }

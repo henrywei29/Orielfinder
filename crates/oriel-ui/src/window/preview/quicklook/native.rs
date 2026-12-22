@@ -728,7 +728,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
         }
         WM_PREVIEW_READY => {
-            window(hwnd, Window::receive);
+            with_open_app(hwnd, |app| {
+                let Some(w) = app.win.quick_look.as_mut() else {
+                    return;
+                };
+                w.receive();
+                if let Some(r) = w.state.result.as_ref().filter(|r| r.locked_entry()) {
+                    let id = r.request.pane;
+                    let path = r.request.target.path.clone();
+                    app.with_pane_id(id, |p, ctx| {
+                        if crate::pane::password::same_archive(&p.s.navigation.current, &path) {
+                            p.password_evicted(ctx);
+                        }
+                    });
+                }
+            });
         }
         pdf::WM_PDF_READY => {
             window(hwnd, Window::receive_pdf);
@@ -862,7 +876,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     with_open_app(hwnd, |app| app.quick_look_act(act));
                 }
                 Some(paint::Button::RetryOffice) => {
-                    with_open_app(hwnd, App::retry_quick_look_office);
+                    with_open_app(hwnd, App::reload_quick_look);
                 }
                 Some(paint::Button::Reveal) => {
                     with_open_app(hwnd, App::quick_look_reveal_export);

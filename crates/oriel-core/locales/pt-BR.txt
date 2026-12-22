@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	Visualização dividida
 Ui_palette_palette_category_1	Exibição
 Ui_palette_palette_category_2	Prateleira
 Ui_palette_palette_not_available_1	Indisponível neste contexto
-Ui_preview_preview_archive_encrypted_1	O arquivo está criptografado; não é possível listar o conteúdo
+Ui_preview_preview_archive_encrypted_1	Arquivo compactado criptografado. Abra o arquivo e digite a senha primeiro.
 Ui_preview_preview_empty_1	Selecione um arquivo para visualizar
 Ui_preview_preview_font_fallback_1	Não foi possível carregar este arquivo de fonte; as amostras usam a fonte do sistema.
 Ui_preview_preview_media_loading_1	Abrindo mídia…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	Falha na conexão TLS.
 Ui_strings_folder_error_12	A impressão digital do servidor foi alterada.
 Ui_strings_folder_error_13	Falha na conexão. Verifique o servidor.
 Ui_strings_folder_error_14	O arquivo compactado está danificado ou usa um formato não compatível.
-Ui_strings_folder_error_15	Este arquivo compactado está criptografado.
+Ui_strings_folder_error_15	Arquivo compactado criptografado. Digite a senha.
 Ui_strings_folder_error_16	O arquivo compactado excede o limite de navegação.
 Ui_strings_folder_error_17	O arquivo compactado está em uso.
 Ui_strings_folder_error_18	Este local ainda não está disponível.
@@ -1232,3 +1232,8 @@ Settings_FileDialogTakeoverSwitch	Mudar para {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} passará a gerenciar as caixas de diálogo Abrir e Salvar do sistema no lugar de {1}. Você pode reverter a mudança a qualquer momento nas configurações de {1}.
 Settings_FileDialogTakeoverConfirm	Mudar
 Settings_FileDialogTakeoverFailed	Não foi possível alterar a configuração das caixas de diálogo.
+ArchivePasswordExtract	Arquivo compactado criptografado. Digite a senha para iniciar a extração.
+ArchivePasswordName	Senha do arquivo compactado
+ArchivePasswordAction	Extrair
+ArchivePasswordChecking	Verificando…
+ArchivePasswordWrong	Senha incorreta. Tente novamente.

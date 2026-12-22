@@ -1,5 +1,9 @@
 //! Blocking archive reads run on provider/search workers. Navigation shares immutable indexes.
+mod cng;
 pub mod native;
+mod passwords;
+use crate::remote::Secret;
+pub use passwords::{is_unlocked, needs_password, unlock, zip_password, ZipKey};
 pub mod staging;
 mod unpacked;
 use crate::{
@@ -82,14 +86,14 @@ pub fn local_archive(path: &Path, dir: bool) -> bool {
 pub fn system_ansi_code_page() -> u32 {
     static PAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *PAGE.get_or_init(|| {
-        system_page().unwrap_or_else(|| {
+        system_page(windows::core::w!("ACP")).unwrap_or_else(|| {
             // SAFETY: reads the process ANSI code page without caller-owned buffers.
             unsafe { GetACP() }
         })
     })
 }
 
-fn system_page() -> Option<u32> {
+fn system_page(name: windows::core::PCWSTR) -> Option<u32> {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
     let mut buffer = [0u16; 16];
     let mut size = std::mem::size_of_val(&buffer) as u32;
@@ -98,7 +102,7 @@ fn system_page() -> Option<u32> {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
             windows::core::w!("SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage"),
-            windows::core::w!("ACP"),
+            name,
             RRF_RT_REG_SZ,
             None,
             Some(buffer.as_mut_ptr().cast()),
@@ -219,7 +223,7 @@ enum Format {
 fn format(path: &Path, file: &mut File) -> Result<Format, ArchiveError> {
     if path
         .extension()
-        .is_none_or(|e| e.eq_ignore_ascii_case("zip"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
     {
         return Ok(Format::Zip);
     }
@@ -228,7 +232,12 @@ fn format(path: &Path, file: &mut File) -> Result<Format, ArchiveError> {
     file.by_ref().take(64).read_to_end(&mut head)?;
     if head.starts_with(b"7z\xbc\xaf\x27\x1c") {
         Ok(Format::SevenZ)
-    } else if head.starts_with(b"Rar!\x1a\x07") {
+    } else if head.starts_with(b"Rar!\x1a\x07")
+        || head.starts_with(b"MZ")
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("rar"))
+    {
         Ok(Format::Rar {
             solid: oriel_archive::rar_is_solid(&head),
         })
@@ -243,6 +252,7 @@ struct NativeError(ArchiveError);
 impl From<i32> for NativeError {
     fn from(code: i32) -> Self {
         Self(match code {
+            -20 => ArchiveError::Unsupported,
             -22 => ArchiveError::Encrypted,
             -23 => ArchiveError::MultiDisk,
             -30 => ArchiveError::Cancelled,
@@ -257,12 +267,13 @@ impl From<i32> for NativeError {
 fn native_index(
     path: &Path,
     format: Format,
+    password: Option<&Secret>,
     cancel: &impl Fn() -> bool,
 ) -> Result<ArchiveIndex, ArchiveError> {
     let mut builder = NativeIndexBuilder::new(ENTRY_LIMIT);
     let rar = matches!(format, Format::Rar { .. });
     let mut first_file = true;
-    native::list(path, |e| {
+    native::list(path, password, |e| {
         if cancel() {
             return Err(NativeError(ArchiveError::Cancelled));
         }
@@ -295,13 +306,17 @@ fn native_index(
             .map_err(NativeError)
     })
     .map_err(|e: NativeError| e.0)?;
-    Ok(builder.finish())
+    let mut index = builder.finish();
+    // With encrypted headers, no entry need advertise encryption.
+    index.encrypted |= password.is_some();
+    Ok(index)
 }
 /// Read a whole directory, including encrypted entries.
 fn build_index(
     path: &Path,
     file: &mut File,
     page: u32,
+    password: Option<&Secret>,
     cancel: impl Fn() -> bool,
 ) -> Result<ArchiveIndex, ArchiveError> {
     match format(path, file)? {
@@ -313,23 +328,19 @@ fn build_index(
             cancel,
             filetime,
         ),
-        format => native_index(path, format, &cancel),
+        format => native_index(path, format, password, &cancel),
     }
 }
 /// The preview summary of a 7z or RAR, from the same cached index that browsing uses.
 pub fn native_summary(path: &Path, cancel: impl Fn() -> bool) -> Result<Archive, ArchiveError> {
     let mut file = File::open(path)?;
-    if let Some(index) = cached_index(path, &file.metadata()?, code_page()) {
-        return Ok(index.summary().clone());
-    }
-    let index = build_index(path, &mut file, code_page(), cancel)?;
-    if index.encrypted {
+    let key = Key::new(path, &file.metadata()?, code_page());
+    let password = passwords::get(&key);
+    let (index, _) = load(path, &mut file, &key, password.as_deref(), &cancel)?;
+    if index.encrypted && password.is_none() {
         return Err(ArchiveError::Encrypted);
     }
     Ok(index.summary().clone())
-}
-fn cached_index(path: &Path, meta: &std::fs::Metadata, page: u32) -> Option<Arc<ArchiveIndex>> {
-    cache().get(&Key::new(path, meta, page))
 }
 pub fn extraction_entries(
     reader: &mut (impl io::Read + io::Seek),
@@ -463,6 +474,7 @@ fn load(
     path: &Path,
     file: &mut File,
     key: &Key,
+    password: Option<&passwords::Cached>,
     cancel: &impl Fn() -> bool,
 ) -> Result<(Arc<ArchiveIndex>, ListMetrics), ArchiveError> {
     let mut c = cache();
@@ -471,7 +483,7 @@ fn load(
         ..Default::default()
     };
     let epoch = c.epoch;
-    if let Some(index) = c.get(key) {
+    if let Some(index) = c.get(key).filter(|i| !i.encrypted || password.is_some()) {
         metrics.from_cache = true;
         return Ok((index, metrics));
     }
@@ -503,17 +515,23 @@ fn load(
     if cancel() {
         return Err(ArchiveError::Cancelled);
     }
-    if let Some(index) = cache().get(key) {
+    if let Some(index) = cache()
+        .get(key)
+        .filter(|i| !i.encrypted || password.is_some())
+    {
         metrics.from_cache = true;
         return Ok((index, metrics));
     }
     let started = Instant::now();
-    let index = Arc::new(build_index(path, file, key.page, cancel)?);
+    let index = Arc::new(
+        build_index(path, file, key.page, password.map(|p| &p.secret), cancel)
+            .map_err(|e| password.map_or(e, |p| p.read_error(e)))?,
+    );
     metrics.index_time = Some(started.elapsed());
     metrics.indexed = index.entry_count;
     metrics.bytes = index.directory_bytes;
     let mut c = cache();
-    if !index.encrypted && c.epoch == epoch && c.page == key.page {
+    if (!index.encrypted || password.is_some()) && c.epoch == epoch && c.page == key.page {
         c.insert(key.clone(), index.clone());
     }
     Ok((index, metrics))
@@ -522,7 +540,7 @@ fn load(
 fn folder_error(error: staging::Error) -> FsError {
     use staging::Error::*;
     match error {
-        ArchiveEncrypted => fs_error(ErrorKind::ArchiveEncrypted),
+        ArchiveEncrypted | WrongPassword => fs_error(ErrorKind::ArchiveEncrypted),
         ArchiveCorrupt => fs_error(ErrorKind::ArchiveCorrupt),
         NotFound => fs_error(ErrorKind::FolderNotFound),
         System(code) => from_io(io::Error::from_raw_os_error(code)),

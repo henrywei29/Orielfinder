@@ -1,7 +1,7 @@
 //! Blocking worker entry points. Publish verified files by rename so readers never see a partial member.
-use super::{code_page, native, unpacked, Key, NativeError};
+use super::{code_page, native, passwords, unpacked, Key, NativeError};
 use crate::ErrorKind;
-use oriel_archive::{extract_entry, safe_relative_path, ArchiveError, ArchiveIndex, Node};
+use oriel_archive::{extract_with_password, safe_relative_path, ArchiveError, ArchiveIndex, Node};
 use oriel_core::{
     identity::CURRENT,
     location::{archive_location, VirtualLocation},
@@ -21,6 +21,7 @@ use std::{
 pub enum Error {
     ArchiveCorrupt,
     ArchiveEncrypted,
+    WrongPassword,
     NotFound,
     Cancelled,
     Io,
@@ -39,6 +40,7 @@ impl From<io::Error> for Error {
 impl From<ArchiveError> for Error {
     fn from(e: ArchiveError) -> Self {
         match e {
+            ArchiveError::Unsupported => Self::Folder(ErrorKind::ArchiveUnsupported),
             ArchiveError::Encrypted => Self::ArchiveEncrypted,
             ArchiveError::Cancelled => Self::Cancelled,
             ArchiveError::MultiDisk => Self::Folder(ErrorKind::ArchiveMissingVolume),
@@ -128,7 +130,7 @@ impl From<i32> for Error {
     }
 }
 /// The engine decodes a directly readable entry in memory, so larger ones go through a file.
-const DIRECT_LIMIT: u64 = 64 << 20;
+pub(super) const DIRECT_LIMIT: u64 = 64 << 20;
 /// Each direct read opens the archive again. Beyond this many, one ordered pass is cheaper.
 const DIRECT_COUNT: usize = 16;
 fn direct(node: &Node) -> bool {
@@ -139,32 +141,50 @@ pub(super) struct Source {
     path: PathBuf,
     key: Key,
     file: File,
+    password: Option<std::sync::Arc<passwords::Cached>>,
+    protected: bool,
     pub(super) index: std::sync::Arc<ArchiveIndex>,
     pub(super) metrics: super::ListMetrics,
     /// Files of this batch that an ordered pass has already written.
     batch: Option<unpacked::Unpacked>,
 }
 impl Source {
-    fn read(
+    fn read(file: File, path: &Path, page: u32, cancel: &impl Fn() -> bool) -> Result<Self, Error> {
+        let key = Key::new(path, &file.metadata()?, page);
+        Self::read_layer(file, path, key, None, cancel)
+    }
+    fn read_layer(
         mut file: File,
         path: &Path,
-        page: u32,
+        key: Key,
+        identity: Option<&Key>,
         cancel: &impl Fn() -> bool,
     ) -> Result<Self, Error> {
         check(cancel)?;
-        let key = Key::new(path, &file.metadata()?, page);
-        let (index, metrics) = super::load(path, &mut file, &key, cancel)?;
+        let password = passwords::get(identity.unwrap_or(&key));
+        let (index, metrics) = super::load(path, &mut file, &key, password.as_deref(), cancel)?;
         Ok(Self {
             path: path.to_owned(),
             key,
             file,
+            password,
+            protected: index.encrypted,
             index,
             metrics,
             batch: None,
         })
     }
+    fn read_error(&self, error: Error) -> Error {
+        if matches!(error, Error::ArchiveCorrupt | Error::ArchiveEncrypted)
+            && self.password.as_ref().is_some_and(|p| p.retry())
+        {
+            Error::ArchiveEncrypted
+        } else {
+            error
+        }
+    }
     /// Decode everything a batch needs in one ordered pass, unless single reads are cheaper.
-    /// A failure is left for the entries themselves to report.
+    /// Individual failures are left for the entries themselves to report.
     fn prepare(
         &mut self,
         ids: &[usize],
@@ -187,10 +207,22 @@ impl Source {
             .iter()
             .filter_map(|n| Some(&*n.native.as_ref()?.name))
             .collect();
-        let (batch, result) = unpacked::unpack(&self.path, temp, Some(&wanted), cancel)?;
+        let (batch, result) = unpacked::unpack(
+            &self.path,
+            self.password.as_ref().map(|p| &p.secret),
+            temp,
+            Some(&wanted),
+            cancel,
+        )?;
         self.batch = Some(batch);
+        let result = result.map_err(|e| self.read_error(e));
         match result {
-            Err(Error::Cancelled | Error::Folder(ErrorKind::ArchiveMissingVolume)) => result,
+            Err(Error::ArchiveCorrupt) if self.password.is_some() => result,
+            Err(
+                Error::ArchiveEncrypted
+                | Error::Cancelled
+                | Error::Folder(ErrorKind::ArchiveMissingVolume),
+            ) => result,
             _ => Ok(()),
         }
     }
@@ -202,9 +234,6 @@ impl Source {
         cancel: &impl Fn() -> bool,
     ) -> Result<(), Error> {
         let native = node.native.as_deref().ok_or(Error::NotFound)?;
-        if native.encrypted {
-            return Err(Error::ArchiveEncrypted);
-        }
         if !native.has_safe_path() {
             return Err(Error::ArchiveCorrupt);
         }
@@ -213,7 +242,7 @@ impl Source {
         }
         if !direct(node) {
             return unpacked::with_file(
-                &self.path,
+                (&self.path, self.password.as_ref().map(|p| &p.secret)),
                 &self.key,
                 &self.index,
                 node,
@@ -224,12 +253,17 @@ impl Source {
         }
         let mut size = 0;
         let mut crc = oriel_archive::Crc32::default();
-        native::read(&self.path, &native.name, |bytes| {
-            check(cancel)?;
-            size += bytes.len() as u64;
-            crc.update(bytes);
-            file.write_all(bytes).map_err(Error::from)
-        })?;
+        native::read(
+            &self.path,
+            &native.name,
+            self.password.as_ref().map(|p| &p.secret),
+            |bytes| {
+                check(cancel)?;
+                size += bytes.len() as u64;
+                crc.update(bytes);
+                file.write_all(bytes).map_err(Error::from)
+            },
+        )?;
         if size != node.size || native.crc.is_some_and(|expected| expected != crc.finish()) {
             return Err(Error::ArchiveCorrupt);
         }
@@ -252,6 +286,9 @@ impl Source {
         if node.is_dir() {
             return Err(Error::NotFound);
         }
+        if self.password.is_none() && node.native.as_ref().is_some_and(|m| m.encrypted) {
+            return Err(Error::ArchiveEncrypted);
+        }
         if let Some(batch) = &self.batch {
             if let Some(ready) = batch.file(node) {
                 return Ok(fs::rename(ready, dest)?);
@@ -270,12 +307,20 @@ impl Source {
             }
         };
         let result = match &node.member {
-            Some(member) => extract_entry(&mut self.file, &mut file, member, node.size, cancel)
-                .map_err(Error::from),
+            Some(member) => extract_with_password(
+                &mut self.file,
+                &mut file,
+                member,
+                node.size,
+                cancel,
+                (&mut vec![0; 65536], &mut vec![0; 65536]),
+                self.password.as_ref().map(|p| passwords::borrow(&p.secret)),
+            )
+            .map_err(Error::from),
             None => self.write_native(node, &mut file, temp, cancel),
         };
         drop(file);
-        let result = result.and_then(|()| {
+        let result = result.map_err(|e| self.read_error(e)).and_then(|()| {
             check(cancel)?;
             Ok(fs::rename(&part, dest)?)
         });
@@ -351,6 +396,8 @@ pub(super) struct Sources {
     opened: HashMap<String, Source>,
     temp: Option<PathBuf>,
     open_root: Option<PathBuf>,
+    // A failed listing (-22) means the directory itself was encrypted.
+    locked: Option<(PathBuf, Key, bool)>,
     page: u32,
 }
 
@@ -364,6 +411,7 @@ impl Sources {
             opened: HashMap::new(),
             temp: temp.map(Path::to_owned),
             open_root: None,
+            locked: None,
             page: code_page(),
         }
     }
@@ -415,20 +463,43 @@ impl Sources {
         cancel: &impl Fn() -> bool,
     ) -> Result<(&mut Source, &'a str), Error> {
         let mut path = archive.to_owned();
+        let mut identity: Option<Key> = None;
+        let mut protected = false;
         for depth in 0..=8 {
             check(cancel)?;
             let key = path.to_string_lossy().to_lowercase();
             let zip = match self.opened.entry(key.clone()) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(Source::read(File::open(&path)?, &path, self.page, cancel)?)
+                    let file = File::open(&path)?;
+                    let physical = Key::new(&path, &file.metadata()?, self.page);
+                    match Source::read_layer(file, &path, physical, identity.as_ref(), cancel) {
+                        Ok(src) => e.insert(src),
+                        Err(Error::ArchiveEncrypted) => {
+                            // An encrypted native directory has no index to inspect.
+                            let id = match identity {
+                                Some(id) => id,
+                                None => Key::new(&path, &fs::metadata(&path)?, 0),
+                            };
+                            self.locked = Some((path, id, true));
+                            return Err(Error::ArchiveEncrypted);
+                        }
+                        Err(e) => return Err(e),
+                    }
                 }
             };
             let index = &zip.index;
-            if index.encrypted && (target != Target::Entry || depth != 0) {
+            let nested = target.nested_member(index, inner);
+            protected |= index.encrypted;
+            zip.protected = protected;
+            if index.encrypted
+                && zip.password.is_none()
+                && (target != Target::Entry || depth != 0 || nested.is_some())
+            {
+                self.locked = Some((path, identity.unwrap_or_else(|| zip.key.clone()), false));
                 return Err(Error::ArchiveEncrypted);
             }
-            let Some((end, id)) = target.nested_member(index, inner) else {
+            let Some((end, id)) = nested else {
                 break;
             };
             if depth == 8 {
@@ -436,6 +507,10 @@ impl Sources {
             }
             let index = index.clone();
             let member = &inner[..end];
+            // Keep the outer version across every re-materialization of a nested file.
+            let logical = identity.get_or_insert_with(|| zip.key.clone());
+            logical.path.push('|');
+            logical.path.push_str(member);
             path = self.open_member(&key, member, id, true, cancel)?;
             let (parent, name) = member.rsplit_once('/').unwrap_or(("", member));
             if name
@@ -455,6 +530,23 @@ impl Sources {
         }
         let key = path.to_string_lossy().to_lowercase();
         Ok((self.opened.get_mut(&key).ok_or(Error::NotFound)?, inner))
+    }
+}
+
+pub(super) fn locked_layer(
+    path: &Path,
+    cancel: &impl Fn() -> bool,
+) -> Result<Option<(PathBuf, Key, bool)>, Error> {
+    check(cancel)?;
+    let loc = archive_location(path);
+    let (outer, inner) = loc
+        .as_ref()
+        .map_or((path, ""), |l| (Path::new(l.uri_prefix()), l.inner()));
+    let mut sources = Sources::new(None);
+    match sources.resolve(outer, inner, Target::Folder, cancel) {
+        Err(Error::ArchiveEncrypted) => sources.locked.ok_or(Error::ArchiveEncrypted).map(Some),
+        Err(e) => Err(e),
+        Ok(_) => Ok(None),
     }
 }
 
@@ -602,6 +694,7 @@ fn materialize_in(
 ) -> Result<Vec<PathBuf>, Error> {
     let mut ready = Vec::new();
     let mut missing_volume = false;
+    let mut encrypted = false;
     let mut sources = Sources::new(Some(temp));
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     let mut by_path = HashMap::new();
@@ -622,6 +715,7 @@ fn materialize_in(
         ) {
             Ok(result) => result,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(Error::ArchiveEncrypted) => return Err(Error::ArchiveEncrypted),
             Err(e) => {
                 missing_volume |= e == Error::Folder(ErrorKind::ArchiveMissingVolume);
                 continue;
@@ -707,7 +801,13 @@ fn materialize_in(
                     match zip.write(child, &dest, base, temp, cancel) {
                         Ok(()) => {}
                         Err(Error::Cancelled) => return Err(Error::Cancelled),
+                        Err(e @ (Error::ArchiveEncrypted | Error::ArchiveCorrupt))
+                            if zip.password.is_some() =>
+                        {
+                            return Err(e)
+                        }
                         Err(e) => {
+                            encrypted |= e == Error::ArchiveEncrypted;
                             missing_volume |= e == Error::Folder(ErrorKind::ArchiveMissingVolume);
                             continue;
                         }
@@ -773,6 +873,9 @@ fn materialize_in(
     // Preserve partial successes in mixed selections.
     if ready.is_empty() && missing_volume {
         return Err(Error::Folder(ErrorKind::ArchiveMissingVolume));
+    }
+    if ready.is_empty() && encrypted {
+        return Err(Error::ArchiveEncrypted);
     }
     Ok(ready)
 }
@@ -864,6 +967,17 @@ fn preview_in(
         Source::read(file, outer, sources.page, cancel)?,
     );
     let (zip, inner) = sources.resolve(outer, loc.inner(), Target::Preview, cancel)?;
+    // Never take the pre-resolution cache shortcut for decrypted previews, even
+    // when a previous process left the complete file behind.
+    let dest = if zip.protected {
+        let verified = root.join(format!("{key:016x}_unlocked_{name}"));
+        if complete(&verified, size) {
+            return Ok(Some(verified));
+        }
+        verified
+    } else {
+        dest
+    };
     let Some(id) = zip.index.entry(inner) else {
         return Ok(None);
     };
@@ -925,7 +1039,7 @@ pub fn entry_properties(
     let (zip, inner) = sources.resolve(
         Path::new(loc.uri_prefix()),
         loc.inner(),
-        Target::Entry,
+        Target::Preview,
         &cancel,
     )?;
     let id = zip.index.entry(inner).ok_or(Error::NotFound)?;
@@ -940,7 +1054,7 @@ pub fn entry_properties(
         modified: n.modified,
         crc: match &n.native {
             Some(native) => native.crc,
-            None => Some(n.member.as_ref().map_or(0, |m| m.crc)),
+            None => n.member.as_ref().filter(|m| m.has_crc()).map(|m| m.crc),
         },
         is_dir: n.is_dir(),
         display_path: loc.display_text(),

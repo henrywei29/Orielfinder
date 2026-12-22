@@ -510,3 +510,298 @@ fn split_rar_companions_match_only_the_selected_group() {
         assert!(!rar_companion("x.rar", other));
     }
 }
+
+fn encrypted_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(r"tests\fixtures\encrypted")
+        .join(name)
+}
+
+#[test]
+fn password_mixed_properties_require_unlock() {
+    let _guard = crate::archive::stable_code_page();
+    let path = encrypted_fixture("mixed.zip");
+    let loc = archive_location(&entry(&path, "a.txt")).unwrap();
+    assert!(matches!(
+        entry_properties(&loc, || false),
+        Err(Error::ArchiveEncrypted)
+    ));
+    assert_eq!(
+        needs_password(&path, || false).unwrap().as_deref(),
+        Some("mixed.zip")
+    );
+    assert_eq!(
+        unlock(&path, &Secret::new("incorrect".into()), || false),
+        Err(Error::WrongPassword)
+    );
+    unlock(&path, &Secret::new("oriel-123".into()), || false).unwrap();
+    assert_eq!(entry_properties(&loc, || false).unwrap().size, 5);
+    let mut changed = Key::new(&path, &path.metadata().unwrap(), 0);
+    changed.size += 1;
+    assert!(passwords::get(&changed).is_none());
+    assert_eq!(list_nested(&path, ""), Err(ErrorKind::ArchiveEncrypted));
+    assert_eq!(
+        crate::archive::native_summary(&path, || false),
+        Err(ArchiveError::Encrypted)
+    );
+}
+
+use crate::{
+    archive::{needs_password, unlock},
+    remote::Secret,
+};
+
+#[test]
+fn password_read_only_fixtures() {
+    use crate::archive::{list_subtree_for_search, native_summary};
+    let _guard = crate::archive::stable_code_page();
+    for name in [
+        "zipcrypto.zip",
+        "zipcrypto-check.zip",
+        "zipcrypto-cn-utf8.zip",
+        "zipcrypto-cn-gbk.zip",
+        "aes128.zip",
+        "aes192.zip",
+        "aes256.zip",
+        "stored.zip",
+        "data.7z",
+        "names.7z",
+    ] {
+        if name.contains("gbk") && crate::archive::system_ansi_code_page() != 936 {
+            continue;
+        }
+        let p = encrypted_fixture(name);
+        let uri = entry(&p, "a.txt");
+        assert_eq!(needs_password(&p, || true), Err(Error::Cancelled));
+        assert_eq!(
+            needs_password(&uri, || false).unwrap().as_deref(),
+            Some(name)
+        );
+        assert_eq!(list_nested(&p, ""), Err(ErrorKind::ArchiveEncrypted));
+        assert_eq!(native_summary(&p, || false), Err(ArchiveError::Encrypted));
+        let password = Secret::new(
+            if name.starts_with("names") || name.contains("-cn-") {
+                "密码123"
+            } else {
+                "oriel-123"
+            }
+            .into(),
+        );
+        assert_eq!(unlock(&p, &password, || true), Err(Error::Cancelled));
+        assert_eq!(
+            unlock(&p, &Secret::new("incorrect".into()), || false),
+            Err(Error::WrongPassword),
+            "{name}"
+        );
+        assert_eq!(needs_password(&p, || false).unwrap().as_deref(), Some(name));
+        assert_eq!(unlock(&uri, &password, || false), Ok(()), "{name}");
+        assert_eq!(needs_password(&p, || false), Ok(None));
+        assert!(list_nested(&p, "").unwrap().contains(&"a.txt".to_owned()));
+        assert!(native_summary(&p, || false).unwrap().files >= 2);
+        assert!(list_subtree_for_search(&p, "", true, &Default::default())
+            .unwrap()
+            .iter()
+            .any(|e| e.size == 1200));
+        assert_eq!(
+            entry_properties(&archive_location(&uri).unwrap(), || false)
+                .unwrap()
+                .size,
+            5
+        );
+        let mut sources = Sources::new(None);
+        let (source, _) = sources.resolve(&p, "", Target::Folder, &|| false).unwrap();
+        let src = &source.index;
+        if src.native {
+            let mut content = Vec::new();
+            native::read(
+                &p,
+                "a.txt",
+                source.password.as_ref().map(|p| &p.secret),
+                |piece| {
+                    content.extend_from_slice(piece);
+                    Ok::<_, Error>(())
+                },
+            )
+            .unwrap();
+            assert_eq!(content, b"alpha");
+        } else {
+            let mut f = File::open(&p).unwrap();
+            let access = crate::archive::zip_password(&p, &f).unwrap().unwrap();
+            for id in 1..=src.node_count() {
+                let n = src.node(id);
+                if n.is_dir() {
+                    continue;
+                }
+                let mut out = Vec::new();
+                let member = n.member.as_ref().unwrap();
+                oriel_archive::extract_with_password(
+                    &mut f,
+                    &mut out,
+                    member,
+                    n.size,
+                    || false,
+                    (&mut [0; 7], &mut [0; 11]),
+                    Some(access.as_password()),
+                )
+                .unwrap();
+                let expected = match n.size {
+                    5 => b"alpha".to_vec(),
+                    1200 => b"bravo ".repeat(200),
+                    7 => b"charlie".to_vec(),
+                    0 => vec![],
+                    _ => panic!(),
+                };
+                assert_eq!(out, expected);
+                if name == "aes256.zip" && n.size == 5 {
+                    let mut data = fs::read(&p).unwrap();
+                    let local = member.local as usize;
+                    let word =
+                        |i| u16::from_le_bytes([data[local + i], data[local + i + 1]]) as usize;
+                    let pos = local + 30 + word(26) + word(28) + 18;
+                    data[pos] ^= 1;
+                    assert_eq!(
+                        oriel_archive::extract_with_password(
+                            &mut io::Cursor::new(data),
+                            &mut io::sink(),
+                            member,
+                            n.size,
+                            || false,
+                            (&mut [0; 32], &mut [0; 32]),
+                            Some(access.as_password())
+                        ),
+                        Err(ArchiveError::Corrupt)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn password_batch_reports_damage_after_verified_unlock() {
+    let f = Fixture::new();
+    let path = f.0.join("damaged.zip");
+    let mut data = fs::read(encrypted_fixture("aes256.zip")).unwrap();
+    let entries =
+        crate::archive::extraction_entries(&mut io::Cursor::new(&data), 65001, || false).unwrap();
+    let member = &entries.iter().find(|e| e.name == "b.txt").unwrap().member;
+    let at = member.local as usize;
+    let word = |i| u16::from_le_bytes([data[at + i], data[at + i + 1]]) as usize;
+    let payload = at + 30 + word(26) + word(28) + 18;
+    data[payload] ^= 1;
+    fs::write(&path, data).unwrap();
+    unlock(&path, &Secret::new("oriel-123".into()), || false).unwrap();
+    assert_eq!(
+        materialize_in(
+            &f.0,
+            &[entry(&path, "a.txt"), entry(&path, "b.txt")],
+            &|| false
+        ),
+        Err(Error::ArchiveCorrupt)
+    );
+    assert_eq!(needs_password(&path, || false), Ok(None));
+}
+
+#[test]
+fn password_staging_and_invalidation() {
+    let f = Fixture::new();
+    for name in [
+        "aes256.zip",
+        "zipcrypto.zip",
+        "mixed.zip",
+        "data.7z",
+        "names.7z",
+    ] {
+        let p = f.0.join(name);
+        fs::copy(encrypted_fixture(name), &p).unwrap();
+        let a = entry(&p, "a.txt");
+        if name == "mixed.zip" {
+            let plain = entry(&p, "b.txt");
+            assert_eq!(
+                preview_in(&f.0, &plain, PreviewType::Text, 1200, &|| false),
+                Err(Error::ArchiveEncrypted)
+            );
+            let exported = materialize_in(&f.0, &[plain], &|| false).unwrap();
+            assert_eq!(fs::read(&exported[0]).unwrap(), b"bravo ".repeat(200));
+            assert_eq!(
+                materialize_in(&f.0, std::slice::from_ref(&a), &|| false),
+                Err(Error::ArchiveEncrypted)
+            );
+            assert_eq!(
+                fs::read(open_in(&f.0, &entry(&p, "b.txt"), &|| false).unwrap()).unwrap(),
+                b"bravo ".repeat(200)
+            );
+            assert_eq!(open_in(&f.0, &a, &|| false), Err(Error::ArchiveEncrypted));
+        }
+        unlock(
+            &p,
+            &Secret::new(
+                if name == "names.7z" {
+                    "密码123"
+                } else {
+                    "oriel-123"
+                }
+                .into(),
+            ),
+            || false,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(open_in(&f.0, &a, &|| false).unwrap()).unwrap(),
+            b"alpha"
+        );
+        let preview = preview_in(&f.0, &a, PreviewType::Text, 5, &|| false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(preview).unwrap(), b"alpha");
+        let paths = materialize_in(&f.0, &[a, entry(&p, "b.txt")], &|| false).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(fs::read(&paths[0]).unwrap(), b"alpha");
+        assert_eq!(fs::read(&paths[1]).unwrap(), b"bravo ".repeat(200));
+        if name == "aes256.zip" {
+            // A complete preview and a cached directory must not bypass relocking.
+            let mut changed = Key::new(&p, &p.metadata().unwrap(), 0);
+            changed.modified += 1;
+            assert!(passwords::get(&changed).is_none());
+            assert_eq!(list_nested(&p, ""), Err(ErrorKind::ArchiveEncrypted));
+            assert_eq!(
+                preview_in(&f.0, &entry(&p, "a.txt"), PreviewType::Text, 5, &|| false),
+                Err(Error::ArchiveEncrypted)
+            );
+            unlock(&p, &Secret::new("oriel-123".into()), || false).unwrap();
+            fs::copy(encrypted_fixture("aes128.zip"), &p).unwrap();
+            assert_eq!(needs_password(&p, || false).unwrap().as_deref(), Some(name));
+        }
+    }
+}
+
+#[test]
+fn password_nested_layers() {
+    let _guard = crate::archive::stable_code_page();
+    for name in ["nested.zip", "nested-locked.zip"] {
+        let p = encrypted_fixture(name);
+        let uri = entry(&p, "aes256.zip/a.txt");
+        if name == "nested-locked.zip" {
+            assert_eq!(
+                needs_password(&uri, || false).unwrap().as_deref(),
+                Some(name)
+            );
+            unlock(&uri, &Secret::new("outer-456".into()), || false).unwrap();
+        }
+        assert_eq!(
+            needs_password(&uri, || false).unwrap().as_deref(),
+            Some("aes256.zip")
+        );
+        unlock(
+            &entry(&p, "aes256.zip"),
+            &Secret::new("oriel-123".into()),
+            || false,
+        )
+        .unwrap();
+        assert_eq!(needs_password(&uri, || false), Ok(None));
+        assert_eq!(
+            fs::read(stage_open_entry(&uri, || false).unwrap()).unwrap(),
+            b"alpha"
+        );
+    }
+}

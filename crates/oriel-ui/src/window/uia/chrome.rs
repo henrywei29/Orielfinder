@@ -191,7 +191,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
     if app.tool.is_some() {
         return Vec::new();
     }
-    debug_assert_eq!(Surface::ALL.len(), 18);
+    debug_assert_eq!(Surface::ALL.len(), 19);
     let surfaces = [
         Surface::Tabs,
         Surface::AddressBar,
@@ -208,6 +208,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
         Surface::Palette,
         Surface::Help,
         Surface::Dialog,
+        Surface::ArchivePassword,
     ];
     let dirty = if active() {
         CACHE.with(|s| s.borrow().dirty)
@@ -230,6 +231,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
             Surface::Help => app.help_elements(),
             Surface::NavPopup => app.nav_popup_elements(),
             Surface::Shelf => app.shelf_elements(),
+            Surface::ArchivePassword => password_elements(app),
             Surface::Toast => toast_elements(app),
             Surface::Progress => progress_elements(app),
             Surface::Dialog => super::dialogs::elements(app),
@@ -435,6 +437,45 @@ fn status_elements(app: &App) -> Vec<ElementInfo> {
             )
             .parent(Surface::StatusBar, 0, 0),
         );
+    }
+    out
+}
+fn password_elements(app: &App) -> Vec<ElementInfo> {
+    let p = app.win.active();
+    let scale = app.g.dpi().max(96.) / 96.;
+    let Some(boxes) = p.password_boxes(scale) else {
+        return vec![];
+    };
+    let Some(field) = boxes.visible() else {
+        return vec![];
+    };
+    let state = &p.model.panel.password;
+    let strings = p.model.strings;
+    let mut prompt = ElementInfo::new(
+        Surface::ArchivePassword,
+        p.id.0,
+        0,
+        UIA_TextControlTypeId,
+        strings.t(state.hint()),
+        field.map(|v| v / scale),
+    );
+    prompt.node.pane = p.id;
+    let mut out = vec![prompt];
+    if let Some(r) = crate::pane::password::intersection(boxes.button, boxes.clip) {
+        let mut button = ElementInfo::new(
+            Surface::ArchivePassword,
+            p.id.0,
+            1,
+            UIA_ButtonControlTypeId,
+            strings.t(state.action()),
+            r.map(|v| v / scale),
+        );
+        button.node.pane = p.id;
+        button.enabled = !state.busy;
+        button.focusable = true;
+        button.focused = state.button;
+        button.invoke = true;
+        out.push(button);
     }
     out
 }
@@ -1061,6 +1102,11 @@ pub(super) fn run_deferred(node: Node, action: Deferred) -> bool {
                 };
                 a.with_pane(|p, ctx| p.progress_action(ctx, hit));
             });
+        }
+        Surface::ArchivePassword => {
+            if sub == 1 {
+                super::super::password::submit();
+            }
         }
         Surface::Toast => {
             super::super::crash_notice::activate_toast();

@@ -361,7 +361,7 @@ pub(in crate::window) fn accessibility_action(
                 with_app(|a| a.quick_look_act(act));
             }
             paint::Button::RetryOffice => {
-                with_app(App::retry_quick_look_office);
+                with_app(App::reload_quick_look);
             }
             paint::Button::Reveal => {
                 with_app(App::quick_look_reveal_export);

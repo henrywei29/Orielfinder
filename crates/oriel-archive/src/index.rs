@@ -258,7 +258,13 @@ impl Record<'_> {
             method: self.method,
             compressed: self.compressed,
             crc: self.crc,
-            encrypted: self.flags & 0x41 != 0,
+            encrypted: self.flags & 1 != 0,
+            check_byte: if self.flags & 8 != 0 {
+                (self.time >> 8) as u8
+            } else {
+                (self.crc >> 24) as u8
+            },
+            aes: self.aes,
             safe_path: super::safe_relative_path(name),
         }
     }
@@ -305,7 +311,7 @@ pub fn read_staging_index(
     let mut tree = ArchiveIndex::empty(dir.count, dir.size);
     let mut last_time = None;
     visit_records(reader, &dir, &cancelled, |r| {
-        tree.encrypted |= r.flags & 0x41 != 0;
+        tree.encrypted |= r.flags & 1 != 0;
         let name = decode_name(r.name, r.flags, page, decoder);
         let mut parts = name.split(['/', '\\']).filter(|p| !p.is_empty()).peekable();
         if parts.peek().is_none() {

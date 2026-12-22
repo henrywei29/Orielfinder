@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	分割表示
 Ui_palette_palette_category_1	表示
 Ui_palette_palette_category_2	シェルフ
 Ui_palette_palette_not_available_1	現在の状況では利用できません
-Ui_preview_preview_archive_encrypted_1	アーカイブが暗号化されているため、内容を表示できません
+Ui_preview_preview_archive_encrypted_1	暗号化されたアーカイブです。先に開いてパスワードを入力してください。
 Ui_preview_preview_empty_1	ファイルを選択するとプレビューが表示されます
 Ui_preview_preview_font_fallback_1	このフォント ファイルを読み込めなかったため、サンプルにはシステム フォントを使用します。
 Ui_preview_preview_media_loading_1	メディアを開いています…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	TLS 接続に失敗しました。
 Ui_strings_folder_error_12	サーバーのフィンガープリントが変更されました。
 Ui_strings_folder_error_13	接続に失敗しました。サーバーを確認してください。
 Ui_strings_folder_error_14	アーカイブが破損しているか、サポートされていない形式です。
-Ui_strings_folder_error_15	このアーカイブは暗号化されています。
+Ui_strings_folder_error_15	暗号化されたアーカイブです。パスワードを入力してください。
 Ui_strings_folder_error_16	アーカイブ内の項目数が閲覧上限を超えています。
 Ui_strings_folder_error_17	このアーカイブは使用中です。
 Ui_strings_folder_error_18	この場所はまだ利用できません。
@@ -1232,3 +1232,8 @@ Settings_FileDialogTakeoverSwitch	{0} に切り替える
 Settings_FileDialogTakeoverConfirmPrompt	システムの「開く」と「保存」のダイアログは、今後 {0} が {1} に代わって管理します。{1} の設定でいつでも元に戻せます。
 Settings_FileDialogTakeoverConfirm	切り替える
 Settings_FileDialogTakeoverFailed	ファイルダイアログの設定を変更できませんでした。
+ArchivePasswordExtract	暗号化されたアーカイブです。パスワードを入力すると展開を開始します。
+ArchivePasswordName	アーカイブのパスワード
+ArchivePasswordAction	展開
+ArchivePasswordChecking	確認中…
+ArchivePasswordWrong	パスワードが違います。もう一度お試しください。

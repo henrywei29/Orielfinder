@@ -487,6 +487,9 @@ impl Pane<'_> {
                 return show.then_some((title, text));
             }
             Err(staging::Error::Cancelled) => {}
+            Err(staging::Error::ArchiveEncrypted | staging::Error::WrongPassword) => {
+                self.password_evicted(ctx)
+            }
             Err(e) => self.toast(
                 ctx,
                 self.s.model.strings.archive_entry_error(e),
@@ -666,6 +669,17 @@ impl Pane<'_> {
             }
         }
         let Some(listing) = self.s.model.listing.clone() else {
+            // An error or password page has no rows of its own, but the parent
+            // columns stay on screen and gave their icons to the new column.
+            if self.s.model.load_error && self.in_miller() {
+                if let Some(batch) = self.s.views.miller.plan_icons(&mut self.s.model, size) {
+                    service.request_batch(
+                        crate::workspace::route::tag(self.s.id, self.s.model.icons.generation),
+                        size,
+                        batch,
+                    );
+                }
+            }
             return;
         };
         if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {

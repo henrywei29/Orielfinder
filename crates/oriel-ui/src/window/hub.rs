@@ -74,6 +74,7 @@ struct Hub {
     reg: Mutex<Registry<Delivery>>,
     empty: Condvar,
     inboxes: Mutex<HashMap<WindowNo, VecDeque<Delivery>>>,
+    archives: Mutex<HashMap<WindowNo, VecDeque<super::password::Message>>>,
     settings_window: Mutex<super::settings_window::Inbox>,
     onboarding_inboxes: Mutex<HashMap<WindowNo, VecDeque<super::onboarding::Message>>>,
     crash_inboxes: Mutex<HashMap<WindowNo, VecDeque<super::crash_notice::Message>>>,
@@ -131,6 +132,7 @@ pub fn start(shared: Shared, owner: bool) -> io::Result<()> {
             reg: Mutex::new(Registry::default()),
             empty: Condvar::new(),
             inboxes: Mutex::new(HashMap::new()),
+            archives: Default::default(),
             settings_window: Mutex::new(super::settings_window::Inbox::default()),
             onboarding_inboxes: Mutex::new(HashMap::new()),
             crash_inboxes: Mutex::new(HashMap::new()),
@@ -713,6 +715,24 @@ fn report_session_owner_transfer(from: WindowNo, successor: Option<WindowNo>) {
             &[("window", &window.to_string()), ("from", &from.to_string())],
         );
     }
+}
+
+pub(super) fn archive_message(no: WindowNo, message: super::password::Message) {
+    let Some(h) = HUB.get() else { return };
+    let reg = lock(&h.reg);
+    let Some(hwnd) = reg.hwnd_of(no) else { return };
+    lock(&h.archives).entry(no).or_default().push_back(message);
+    let _ = platform::post(HWND(hwnd as _), super::password::WM_INBOX);
+}
+pub(super) fn take_archives(no: WindowNo) -> VecDeque<super::password::Message> {
+    HUB.get()
+        .and_then(|h| lock(&h.archives).remove(&no))
+        .unwrap_or_default()
+}
+pub(super) fn archive_windows() -> Vec<registry::Entry> {
+    HUB.get()
+        .map(|h| lock(&h.reg).targets())
+        .unwrap_or_default()
 }
 
 pub(super) fn tags_changed() {
@@ -1331,6 +1351,7 @@ pub(crate) fn unregister(no: WindowNo) {
         refresh_settings_owner();
         close_tools(close);
         lock(&h.inboxes).remove(&no);
+        lock(&h.archives).remove(&no);
         lock(&h.settings_window).messages.remove(&no);
         lock(&h.onboarding_inboxes).remove(&no);
         lock(&h.crash_inboxes).remove(&no);

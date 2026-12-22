@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	Geteilte Ansicht
 Ui_palette_palette_category_1	Ansicht
 Ui_palette_palette_category_2	Ablage
 Ui_palette_palette_not_available_1	In diesem Kontext nicht verfügbar
-Ui_preview_preview_archive_encrypted_1	Archiv ist verschlüsselt; Inhalt kann nicht aufgelistet werden
+Ui_preview_preview_archive_encrypted_1	Dieses Archiv ist verschlüsselt. Zuerst öffnen und Kennwort eingeben.
 Ui_preview_preview_empty_1	Datei zum Anzeigen auswählen
 Ui_preview_preview_font_fallback_1	Diese Schriftdatei konnte nicht geladen werden; Beispiele verwenden die Systemschrift.
 Ui_preview_preview_media_loading_1	Medien werden geöffnet…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	TLS-Verbindung fehlgeschlagen.
 Ui_strings_folder_error_12	Der Fingerabdruck des Servers hat sich geändert.
 Ui_strings_folder_error_13	Verbindung fehlgeschlagen. Prüfen Sie den Server.
 Ui_strings_folder_error_14	Das Archiv ist beschädigt oder verwendet ein nicht unterstütztes Format.
-Ui_strings_folder_error_15	Dieses Archiv ist verschlüsselt.
+Ui_strings_folder_error_15	Dieses Archiv ist verschlüsselt. Kennwort eingeben.
 Ui_strings_folder_error_16	Das Archiv enthält mehr Elemente, als durchsucht werden können.
 Ui_strings_folder_error_17	Das Archiv wird verwendet.
 Ui_strings_folder_error_18	Dieser Ort ist noch nicht verfügbar.
@@ -1232,3 +1232,8 @@ Settings_FileDialogTakeoverSwitch	Zu {0} wechseln
 Settings_FileDialogTakeoverConfirmPrompt	{0} übernimmt die Systemdialoge zum Öffnen und Speichern von {1}. In den Einstellungen von {1} können Sie jederzeit zurückwechseln.
 Settings_FileDialogTakeoverConfirm	Wechseln
 Settings_FileDialogTakeoverFailed	Die Einstellung für Dateidialoge konnte nicht geändert werden.
+ArchivePasswordExtract	Dieses Archiv ist verschlüsselt. Zum Entpacken Kennwort eingeben.
+ArchivePasswordName	Archivkennwort
+ArchivePasswordAction	Entpacken
+ArchivePasswordChecking	Überprüfung…
+ArchivePasswordWrong	Falsches Kennwort. Erneut versuchen.

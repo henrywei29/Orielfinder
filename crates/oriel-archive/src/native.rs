@@ -106,22 +106,130 @@ impl NativeIndexBuilder {
     }
 }
 
+fn vint(bytes: &mut &[u8]) -> Option<u64> {
+    let mut value = 0u64;
+    for shift in (0..64).step_by(7) {
+        let (&b, rest) = bytes.split_first()?;
+        *bytes = rest;
+        if shift == 63 && b > 1 {
+            return None;
+        }
+        value |= u64::from(b & 0x7f) << shift;
+        if b & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+pub struct Rar5Check {
+    pub iterations: u64,
+    pub salt: [u8; 16],
+    pub check: [u8; 12],
+}
+
+fn encryption_record(mut data: &[u8], file: bool) -> Result<Option<Rar5Check>, ArchiveError> {
+    use ArchiveError::{Corrupt, Unsupported};
+    if vint(&mut data) != Some(0) {
+        return Ok(None);
+    }
+    let flags = vint(&mut data).ok_or(Corrupt)?;
+    let (&log, rest) = data.split_first().ok_or(Corrupt)?;
+    if log > 24 {
+        return Err(Unsupported);
+    }
+    if flags & 1 == 0 {
+        return Ok(None);
+    }
+    let (salt, rest) = rest.split_first_chunk::<16>().ok_or(Corrupt)?;
+    let offset = if file { 16 } else { 0 }; // Only file/service records have an IV.
+    let check = rest
+        .get(offset..)
+        .and_then(|r| r.first_chunk::<12>())
+        .ok_or(Corrupt)?;
+    Ok(Some(Rar5Check {
+        iterations: (1u64 << log) + 32,
+        salt: *salt,
+        check: *check,
+    }))
+}
+
+/// Stop at the first encryption record. Never read ahead into a data area.
+pub fn rar5_password_check(
+    reader: &mut (impl std::io::Read + std::io::Seek),
+    cancel: impl Fn() -> bool,
+) -> Result<Option<Rar5Check>, ArchiveError> {
+    use ArchiveError::Corrupt;
+    reader.rewind()?;
+    let mut signature = [0; 8];
+    reader.read_exact(&mut signature)?;
+    if &signature != b"Rar!\x1a\x07\x01\x00" {
+        return Ok(None);
+    }
+    let mut header = Vec::new();
+    loop {
+        if cancel() {
+            return Err(ArchiveError::Cancelled);
+        }
+        let mut crc_and_size = [0; 7];
+        reader.read_exact(&mut crc_and_size[..5])?;
+        // RAR5 header length is a vint of at most three bytes (under 2 MiB).
+        for i in 5..7 {
+            if crc_and_size[i - 1] & 128 == 0 {
+                break;
+            }
+            reader.read_exact(&mut crc_and_size[i..=i])?;
+        }
+        let size = vint(&mut &crc_and_size[4..]).ok_or(Corrupt)?;
+        header.resize(size as usize, 0);
+        reader.read_exact(&mut header)?;
+        let mut body = header.as_slice();
+        let kind = vint(&mut body).ok_or(Corrupt)?;
+        let flags = vint(&mut body).ok_or(Corrupt)?;
+        let extra = if flags & 1 != 0 {
+            vint(&mut body).ok_or(Corrupt)?
+        } else {
+            0
+        };
+        let data = if flags & 2 != 0 {
+            vint(&mut body).ok_or(Corrupt)?
+        } else {
+            0
+        };
+        let start = body
+            .len()
+            .checked_sub(usize::try_from(extra).map_err(|_| Corrupt)?)
+            .ok_or(Corrupt)?;
+        let (fields, mut records) = body.split_at(start);
+        match kind {
+            4 => return encryption_record(fields, false),
+            5 => return Ok(None),
+            2 | 3 => {
+                while !records.is_empty() {
+                    let n = vint(&mut records).ok_or(Corrupt)?;
+                    let (mut record, rest) = records
+                        .split_at_checked(usize::try_from(n).map_err(|_| Corrupt)?)
+                        .ok_or(Corrupt)?;
+                    if vint(&mut record).ok_or(Corrupt)? == 1 {
+                        return encryption_record(record, true);
+                    }
+                    records = rest;
+                }
+            }
+            _ => {}
+        }
+        if data != 0 {
+            reader.seek(std::io::SeekFrom::Current(
+                i64::try_from(data).map_err(|_| Corrupt)?,
+            ))?;
+        }
+    }
+}
+
 /// Returns true for solid RARs, where later entries need the earlier ones decoded first.
 /// `head` is the start of the file. An unrecognised header, such as an encrypted one, counts
 /// as solid, which only costs time.
 pub fn rar_is_solid(head: &[u8]) -> bool {
-    fn vint(bytes: &mut &[u8]) -> Option<u64> {
-        let mut value = 0u64;
-        for shift in (0..64).step_by(7) {
-            let (&b, rest) = bytes.split_first()?;
-            *bytes = rest;
-            value |= u64::from(b & 0x7f) << shift;
-            if b & 0x80 == 0 {
-                return Some(value);
-            }
-        }
-        None
-    }
     let rar5 = |mut rest: &[u8]| {
         rest = rest.get(4..)?; // header CRC
         let _size = vint(&mut rest)?;

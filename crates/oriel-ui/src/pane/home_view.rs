@@ -42,6 +42,7 @@ impl Home {
 }
 impl Pane<'_> {
     pub(crate) fn enter_special(&mut self, ctx: &mut PaneContext<'_>, location: Location) {
+        self.leave_password(ctx);
         let closed = ctx.nav_popup.close();
         ctx.changed(closed);
         if self.s.search.active() {

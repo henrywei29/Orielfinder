@@ -215,6 +215,37 @@ impl Pane<'_> {
             ctx.changed(dirty);
             return ctx.ui.input.pressed.is_some();
         }
+        if hit == Some(ctx.ui.content) {
+            let scale = ctx.g.dpi().max(96.) / 96.;
+            if let Some(b) = self.s.password_boxes(scale) {
+                let (x, y) = (point.x as f32, point.y as f32);
+                if crate::views::scroll::contains(b.clip, x, y) {
+                    let field = crate::views::scroll::contains(b.field, x, y);
+                    let button = crate::views::scroll::contains(b.button, x, y);
+                    if field || button {
+                        ctx.ui
+                            .input
+                            .focus(&ctx.ui.tree, Some(ctx.ui.content), false);
+                        if self.in_miller() {
+                            self.miller_press_column(ctx, [x, y]);
+                        }
+                        if !self.s.model.panel.password.busy {
+                            self.s.model.panel.password.request_focus = field;
+                            let _ = platform::post(
+                                ctx.hwnd,
+                                if field {
+                                    crate::window::password::WM_SYNC
+                                } else {
+                                    crate::window::password::WM_SUBMIT
+                                },
+                            );
+                        }
+                        ctx.changed(true);
+                        return false;
+                    }
+                }
+            }
+        }
         if self.in_miller() && hit == Some(ctx.ui.content) {
             let p = [point.x as f32, point.y as f32];
             if self.miller_grip_press(ctx, p, keys & 8 != 0, double) {
@@ -222,6 +253,19 @@ impl Pane<'_> {
                 return true;
             }
             self.miller_press_column(ctx, p);
+            let view = &self.s.views.miller;
+            if let Some(i) = view.column_at(p).filter(|i| *i != view.current_index()) {
+                if view.password_boxes(i).is_some_and(|boxes| {
+                    boxes
+                        .into_iter()
+                        .any(|r| crate::views::scroll::contains(r, p[0], p[1]))
+                }) {
+                    if let Some(path) = view.path(i).map(std::path::Path::to_owned) {
+                        self.request_folder(ctx, path, None);
+                    }
+                    return true;
+                }
+            }
             if let Some(index) = self.s.views.miller.retry_at(p) {
                 if index == self.s.views.miller.current_index() {
                     self.refresh(ctx);

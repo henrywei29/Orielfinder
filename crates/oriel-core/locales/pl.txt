@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	Widok podzielony
 Ui_palette_palette_category_1	Widok
 Ui_palette_palette_category_2	Półka
 Ui_palette_palette_not_available_1	Niedostępne w tym kontekście
-Ui_preview_preview_archive_encrypted_1	Archiwum jest zaszyfrowane; nie można wyświetlić zawartości
+Ui_preview_preview_archive_encrypted_1	Archiwum jest zaszyfrowane. Najpierw je otwórz i wpisz hasło.
 Ui_preview_preview_empty_1	Wybierz plik do podglądu
 Ui_preview_preview_font_fallback_1	Nie można załadować pliku czcionki; przykłady używają czcionki systemowej.
 Ui_preview_preview_media_loading_1	Otwieranie multimediów…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	Połączenie TLS nie powiodło się.
 Ui_strings_folder_error_12	Odcisk serwera został zmieniony.
 Ui_strings_folder_error_13	Połączenie nie powiodło się. Należy sprawdzić serwer.
 Ui_strings_folder_error_14	Archiwum jest uszkodzone lub używa nieobsługiwanego formatu.
-Ui_strings_folder_error_15	To archiwum jest zaszyfrowane.
+Ui_strings_folder_error_15	Archiwum jest zaszyfrowane. Wpisz hasło.
 Ui_strings_folder_error_16	Archiwum przekracza limit przeglądania.
 Ui_strings_folder_error_17	Archiwum jest używane.
 Ui_strings_folder_error_18	Ta lokalizacja nie jest jeszcze dostępna.
@@ -1232,3 +1232,8 @@ Settings_FileDialogTakeoverSwitch	Przełącz na {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} przejmie od {1} obsługę systemowych okien otwierania i zapisywania plików. W każdej chwili możesz cofnąć tę zmianę w ustawieniach {1}.
 Settings_FileDialogTakeoverConfirm	Przełącz
 Settings_FileDialogTakeoverFailed	Nie udało się zmienić ustawień okien wyboru plików.
+ArchivePasswordExtract	Archiwum jest zaszyfrowane. Wpisz hasło, aby je rozpakować.
+ArchivePasswordName	Hasło do archiwum
+ArchivePasswordAction	Rozpakuj
+ArchivePasswordChecking	Weryfikowanie…
+ArchivePasswordWrong	Nieprawidłowe hasło. Spróbuj ponownie.

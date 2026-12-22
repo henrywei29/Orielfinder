@@ -1,11 +1,12 @@
 //! M6 preview facade over the shared ZIP directory reader.
-use oriel_archive::{read_index, summarize, ArchiveError, CodePageDecoder};
+use oriel_archive::{read_staging_index, summarize, ArchiveError, CodePageDecoder};
 pub use oriel_archive::{Archive, ArchiveRow};
 use std::io::{self, Read, Seek};
 pub const ENTRY_LIMIT: usize = 10_000;
 #[derive(Debug, PartialEq, Eq)]
 pub enum ZipError {
     Corrupt,
+    Unsupported,
     MissingVolume,
     Encrypted,
     EntryLimit,
@@ -28,6 +29,7 @@ pub fn read_zip(
     entry_limit: usize,
     ansi: impl Fn(u32, &[u8], bool) -> Option<String>,
     cancelled: impl Fn() -> bool,
+    unlocked: impl FnOnce() -> bool,
 ) -> Result<Archive, ZipError> {
     struct Decoder<F>(F);
     impl<F: Fn(u32, &[u8], bool) -> Option<String>> CodePageDecoder for Decoder<F> {
@@ -38,7 +40,7 @@ pub fn read_zip(
             0
         }
     }
-    read_index(
+    let index = read_staging_index(
         reader,
         page,
         entry_limit,
@@ -46,13 +48,17 @@ pub fn read_zip(
         cancelled,
         |_, _| 0,
     )
-    .map(summarize)
-    .map_err(ZipError::from)
+    .map_err(ZipError::from)?;
+    if index.encrypted && !unlocked() {
+        return Err(ZipError::Encrypted);
+    }
+    Ok(summarize(index))
 }
 impl From<ArchiveError> for ZipError {
     fn from(e: ArchiveError) -> Self {
         match e {
             ArchiveError::MultiDisk => Self::MissingVolume,
+            ArchiveError::Unsupported => Self::Unsupported,
             ArchiveError::Corrupt => Self::Corrupt,
             ArchiveError::Encrypted => Self::Encrypted,
             ArchiveError::EntryLimit | ArchiveError::DirectoryTooLarge => Self::EntryLimit,

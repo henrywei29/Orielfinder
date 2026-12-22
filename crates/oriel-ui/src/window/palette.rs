@@ -988,6 +988,7 @@ pub(super) fn sync() -> LRESULT {
         let hide_others: Vec<HWND> = [
             a.edit.as_ref().map(|e| e.hwnd),
             a.filter_edit.as_ref().map(|e| e.hwnd),
+            a.password.hwnd(),
             a.rename_edit.as_ref().map(|e| e.hwnd),
             a.search.edit_hwnd(),
         ]

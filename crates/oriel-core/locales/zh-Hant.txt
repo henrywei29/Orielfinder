@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	分割檢視
 Ui_palette_palette_category_1	檢視
 Ui_palette_palette_category_2	暫存架
 Ui_palette_palette_not_available_1	目前無法使用
-Ui_preview_preview_archive_encrypted_1	壓縮檔已加密，無法列出內容
+Ui_preview_preview_archive_encrypted_1	壓縮檔已加密，請先開啟並輸入密碼
 Ui_preview_preview_empty_1	選取檔案以預覽
 Ui_preview_preview_font_fallback_1	無法載入此字型檔案，範例將使用系統字型。
 Ui_preview_preview_media_loading_1	正在開啟媒體…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	TLS 連線失敗。
 Ui_strings_folder_error_12	伺服器指紋已變更。
 Ui_strings_folder_error_13	連線失敗。請檢查伺服器。
 Ui_strings_folder_error_14	壓縮檔已損毀，或使用不支援的格式。
-Ui_strings_folder_error_15	此壓縮檔已加密。
+Ui_strings_folder_error_15	壓縮檔已加密，請輸入密碼
 Ui_strings_folder_error_16	壓縮檔中的項目超過瀏覽上限。
 Ui_strings_folder_error_17	此壓縮檔正在使用中。
 Ui_strings_folder_error_18	此位置尚無法使用。
@@ -1232,3 +1232,8 @@ Settings_FileDialogTakeoverSwitch	改用 {0}
 Settings_FileDialogTakeoverConfirmPrompt	系統的開啟和儲存對話方塊將改由 {0} 接管，{1} 不再接管。之後可隨時在 {1} 的設定中切換回去。
 Settings_FileDialogTakeoverConfirm	切換
 Settings_FileDialogTakeoverFailed	無法變更檔案對話方塊設定。
+ArchivePasswordExtract	壓縮檔已加密，輸入密碼後開始解壓縮
+ArchivePasswordName	壓縮檔密碼
+ArchivePasswordAction	解壓縮
+ArchivePasswordChecking	正在驗證…
+ArchivePasswordWrong	密碼不正確，請重試

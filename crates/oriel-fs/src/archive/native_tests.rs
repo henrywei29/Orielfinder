@@ -438,7 +438,7 @@ const CONTENT: [(&str, usize); 3] = [
 
 fn read_rar(path: &Path, name: &str) -> Vec<u8> {
     let mut data = vec![];
-    native::read(path, name, |bytes| {
+    native::read(path, name, None, |bytes| {
         data.extend_from_slice(bytes);
         Ok::<_, Error>(())
     })

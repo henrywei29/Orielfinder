@@ -1,6 +1,8 @@
 //! Worker-only OtterZip ABI 9 binding. RAR decompression contains UnRAR source code.
 //! The UnRAR sources may not be used to recreate the RAR compression algorithm.
 //! The complete license ships in Licenses/UNRAR-LICENSE.txt.
+use super::Format;
+use crate::remote::Secret;
 use oriel_core::catalogue::{current, Key};
 use std::{
     ffi::{c_char, c_void, OsStr},
@@ -236,12 +238,17 @@ impl Engine {
             reader_close: export!("otterzip_reader_close", Close),
         })
     }
-    fn check(&self, path: &Path, code: i32) -> Result<(), i32> {
+    fn check(&self, path: &Path, password: Option<&Secret>, code: i32) -> Result<(), i32> {
         if code == 0 {
             return Ok(());
         }
         // SAFETY: read the thread-local message immediately on the failing thread, before closing the handle.
-        let msg = unsafe { (self.error)() };
+        let msg = if password.is_some() {
+            oriel_core::log::warn(&format!("OtterZip ({code})"));
+            ptr::null()
+        } else {
+            unsafe { (self.error)() }
+        };
         if !msg.is_null() {
             // Bound diagnostic length. Read only through the first NUL in the ABI's thread-local string.
             let mut bytes = Vec::new();
@@ -270,17 +277,17 @@ impl Engine {
         }
         Err(code)
     }
-    fn open(&self, path: &Path) -> Result<Handle, i32> {
+    fn open(&self, path: &Path, password: Option<&Secret>) -> Result<Handle, i32> {
         let source = path.to_str().ok_or(-11)?;
         let mut handle = ptr::null_mut();
         // SAFETY: all slices and out parameters remain live across these synchronous calls.
-        self.check(path, unsafe {
+        self.check(path, password, unsafe {
             (self.open)(
                 source.as_ptr(),
                 source.len(),
                 0,
-                ptr::null(),
-                0,
+                password.map_or(ptr::null(), |p| p.expose().as_ptr()),
+                password.map_or(0, |p| p.expose().len()),
                 &mut handle,
             )
         })?;
@@ -293,6 +300,7 @@ impl Engine {
         &self,
         path: &Path,
         dest: &Path,
+        password: Option<&Secret>,
         overwrite: u32,
         output_limit: u64,
         hook: &Hook<'_>,
@@ -302,16 +310,18 @@ impl Engine {
             dest: folder.as_ptr(),
             len: folder.len(),
             overwrite,
+            password: password.map_or(ptr::null(), |p| p.expose().as_ptr()),
+            password_len: password.map_or(0, |p| p.expose().len()),
             timestamps: 1,
             traversal: 1,
             output_limit,
             ..Default::default()
         };
-        let archive = self.open(path)?;
+        let archive = self.open(path, password)?;
         let mut report = ExtractReport::default();
         // SAFETY: the archive is open, the hook outlives this call and is only shared with
         // other threads in its Sync form, and native callbacks finish before return.
-        self.check(path, unsafe {
+        self.check(path, password, unsafe {
             (self.extract)(
                 archive.0,
                 &options,
@@ -326,7 +336,23 @@ impl Engine {
         if watch(0, 0) {
             return Err(-30);
         }
-        let report = self.extract_all(path, dest, 0, room(dest), &Hook::Shared(watch))?;
+        let password = super::passwords::for_path(path);
+        let report = self
+            .extract_all(
+                path,
+                dest,
+                password.as_ref().map(|p| &p.secret),
+                0,
+                room(dest),
+                &Hook::Shared(watch),
+            )
+            .map_err(|code| {
+                if matches!(code, -21 | -22) && password.is_some_and(|p| p.retry()) {
+                    -22
+                } else {
+                    code
+                }
+            })?;
         if report.skipped != 0 || report.warnings != 0 {
             oriel_core::log::warn(&format!(
                 "OtterZip skipped {} entries, {} warnings",
@@ -381,13 +407,14 @@ pub(super) struct Listed<'a> {
 /// Visit every directory record without decoding file data.
 pub(super) fn list<E: From<i32>>(
     path: &Path,
+    password: Option<&Secret>,
     mut each: impl FnMut(Listed<'_>) -> Result<(), E>,
 ) -> Result<(), E> {
     let engine = Engine::get()?;
-    let archive = engine.open(path)?;
+    let archive = engine.open(path, password)?;
     let mut iterator = ptr::null_mut();
     // SAFETY: the archive outlives the iterator, which is declared after it.
-    engine.check(path, unsafe {
+    engine.check(path, password, unsafe {
         (engine.iterator_new)(archive.0, &mut iterator)
     })?;
     let iterator = Handle(iterator, engine.iterator_free);
@@ -397,7 +424,7 @@ pub(super) fn list<E: From<i32>>(
         // SAFETY: live iterator, and the view is exclusively borrowed for this call.
         match unsafe { (engine.iterator_next)(iterator.0, &mut view) } {
             -25 => return Ok(()),
-            code => engine.check(path, code)?,
+            code => engine.check(path, password, code)?,
         }
         // SAFETY: the engine keeps the name alive until the next iterator call.
         let name = unsafe { text(view.path, view.path_len) };
@@ -418,13 +445,14 @@ pub(super) fn list<E: From<i32>>(
 pub(super) fn read<E: From<i32>>(
     path: &Path,
     name: &str,
+    password: Option<&Secret>,
     mut each: impl FnMut(&[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
     let engine = Engine::get()?;
-    let archive = engine.open(path)?;
+    let archive = engine.open(path, password)?;
     let mut reader = ptr::null_mut();
     // SAFETY: the archive outlives the reader, which is declared after it.
-    engine.check(path, unsafe {
+    engine.check(path, password, unsafe {
         (engine.reader_open)(archive.0, name.as_ptr(), name.len(), &mut reader)
     })?;
     let reader = Handle(reader, engine.reader_close);
@@ -433,7 +461,7 @@ pub(super) fn read<E: From<i32>>(
         // SAFETY: live reader and an exclusively borrowed buffer of the given length.
         let count = unsafe { (engine.reader_read)(reader.0, buffer.as_mut_ptr(), buffer.len()) };
         if count < 0 {
-            engine.check(path, count as i32)?;
+            engine.check(path, password, count as i32)?;
         }
         let Some(piece) = buffer.get(..count as usize).filter(|p| !p.is_empty()) else {
             return Ok(());
@@ -447,12 +475,97 @@ pub(super) fn read<E: From<i32>>(
 pub(super) fn extract_in_order(
     path: &Path,
     dest: &Path,
+    password: Option<&Secret>,
     next: &dyn Fn(&str, u64) -> bool,
 ) -> Result<(), i32> {
     let engine = Engine::get()?;
     let hook = Hook::Entries(thread::current().id(), next);
-    engine.extract_all(path, dest, 4, room(dest), &hook)?;
+    engine.extract_all(path, dest, password, 4, room(dest), &hook)?;
     Ok(())
+}
+
+/// During password verification older engines also report a failed checksum.
+fn verification_error(code: i32) -> super::staging::Error {
+    match code {
+        -21 | -22 => super::staging::Error::WrongPassword,
+        _ => code.into(),
+    }
+}
+struct Sample {
+    size: u64,
+    name: String,
+    crc: u32,
+    prefer_first: bool,
+}
+fn consider(sample: &mut Option<Sample>, entry: Listed<'_>) {
+    if entry.directory
+        || !entry.encrypted
+        || !(1..=super::staging::DIRECT_LIMIT).contains(&entry.size)
+    {
+        return;
+    }
+    if sample
+        .as_ref()
+        .is_none_or(|s| !s.prefer_first && entry.size < s.size)
+    {
+        *sample = Some(Sample {
+            size: entry.size,
+            name: entry.name.to_owned(),
+            crc: entry.crc,
+            prefer_first: sample.is_none() && entry.size <= 4 << 20,
+        });
+    }
+}
+pub(super) fn verify(
+    path: &Path,
+    format: Format,
+    headers: bool,
+    password: &Secret,
+    cancel: &impl Fn() -> bool,
+) -> Result<bool, super::staging::Error> {
+    let mut smallest = None;
+    list(path, Some(password), |entry| {
+        if cancel() {
+            return Err(-30);
+        }
+        if !headers {
+            consider(&mut smallest, entry);
+        }
+        Ok(())
+    })
+    .map_err(verification_error)?;
+    // If listing itself required the password, it already proved the password.
+    if let Some(Sample {
+        size: expected,
+        name,
+        crc,
+        ..
+    }) = smallest
+    {
+        let mut len = 0;
+        let mut actual = oriel_archive::Crc32::default();
+        read(path, &name, Some(password), |piece| {
+            if cancel() {
+                return Err(-30);
+            }
+            len += piece.len() as u64;
+            actual.update(piece);
+            Ok(())
+        })
+        .map_err(|code| {
+            // ABI 9 also reports -50 on a failed 7z data decode with a wrong password.
+            if code == -50 && format == Format::SevenZ {
+                super::staging::Error::WrongPassword
+            } else {
+                verification_error(code)
+            }
+        })?;
+        if len != expected || (crc != 0 && format == Format::SevenZ && actual.finish() != crc) {
+            return Err(super::staging::Error::WrongPassword);
+        }
+        return Ok(true);
+    }
+    Ok(headers)
 }
 
 #[cfg(all(test, target_arch = "x86_64"))]
@@ -468,6 +581,43 @@ mod tests {
         // SAFETY: only looks up a module by name.
         assert!(unsafe { GetModuleHandleW(windows::core::w!("otterzip_ffi.dll")) }.is_ok());
         assert!(ptr::eq(first, Engine::get().ok().unwrap()));
+    }
+    #[test]
+    fn verification_sample_prefers_small_first_and_skips_unbounded_reads() {
+        let select = |sizes: &[(bool, u64)]| {
+            let mut sample = None;
+            for &(encrypted, size) in sizes {
+                consider(
+                    &mut sample,
+                    Listed {
+                        name: "x",
+                        directory: false,
+                        encrypted,
+                        size,
+                        compressed: 0,
+                        crc: 0,
+                        modified: 0,
+                        attributes: 0,
+                    },
+                );
+            }
+            sample.map(|s| s.size)
+        };
+        let limit = crate::archive::staging::DIRECT_LIMIT;
+        assert_eq!(select(&[(false, 1), (true, 0), (true, limit + 1)]), None);
+        assert_eq!(select(&[(true, limit)]), Some(limit));
+        assert_eq!(select(&[(true, 4 << 20), (true, 1)]), Some(4 << 20));
+        assert_eq!(select(&[(true, 5 << 20), (true, 100), (true, 1)]), Some(1));
+    }
+    #[test]
+    fn rar_password_errors_only_during_verification() {
+        use crate::archive::staging::Error;
+        for code in [-21, -22] {
+            assert_eq!(verification_error(code), Error::WrongPassword);
+        }
+        assert_eq!(Error::from(-21), Error::ArchiveCorrupt);
+        assert_eq!(Error::from(-22), Error::ArchiveEncrypted);
+        assert_eq!(verification_error(-30), Error::Cancelled);
     }
     #[test]
     fn abi_9_layout() {

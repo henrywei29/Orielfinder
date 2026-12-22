@@ -365,7 +365,7 @@ impl Strings {
         use oriel_fs::archive::staging::Error::*;
         match e {
             ArchiveCorrupt => self.preview_archive_error(),
-            ArchiveEncrypted => self.preview_archive_encrypted(),
+            ArchiveEncrypted | WrongPassword => self.preview_archive_encrypted(),
             Folder(kind) => self.folder_error(kind),
             NotFound => self.t(Key::Ui_strings_archive_entry_error_1),
             _ => self.preview_archive_io_error(),

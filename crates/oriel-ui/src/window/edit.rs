@@ -20,7 +20,7 @@ use windows::{
     },
 };
 
-fn line_rect(outer: Rect, dpi: u32, height: i32, left_dip: f32) -> Rect {
+pub(super) fn line_rect(outer: Rect, dpi: u32, height: i32, left_dip: f32) -> Rect {
     let scale = dpi as f32 / 96.;
     let height = height.min((outer.bottom - outer.top - 2).max(0));
     let top = outer.top + (outer.bottom - outer.top - height) / 2;

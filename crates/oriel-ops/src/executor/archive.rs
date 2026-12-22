@@ -1,6 +1,6 @@
 //! All archive filesystem and codec work runs inside an M4 worker.
 use super::*;
-use oriel_archive::{extract_buffered, ZipWriter};
+use oriel_archive::{extract_with_password, ArchiveError, ZipWriter};
 use oriel_core::catalogue::{current, format_current, Key};
 use std::{
     io::{self, Write},
@@ -231,6 +231,9 @@ impl Work<'_> {
             let entries =
                 oriel_fs::archive::extraction_entries(&mut file, page, || !control.checkpoint())
                     .map_err(|e| {
+                        if e == oriel_archive::ArchiveError::Unsupported {
+                            return io::Error::other(current(Key::Op_ArchiveUnsupported));
+                        }
                         if e == oriel_archive::ArchiveError::MultiDisk {
                             return io::Error::other(current(Key::Op_ArchiveMissingVolume));
                         }
@@ -239,6 +242,14 @@ impl Work<'_> {
                             &[&(format_args!("{:?}", e))],
                         ))
                     })?;
+            let password = if entries.iter().any(|e| e.member.encrypted) {
+                Some(
+                    oriel_fs::archive::zip_password(source, &file)?
+                        .ok_or_else(|| io::Error::other(crate::jobs::ArchivePasswordRequired))?,
+                )
+            } else {
+                None
+            };
             let (dest, ()) = reserve(|| extract_target(source, parent), |p| fs::create_dir(p))?;
             let mut created = vec![(PathBuf::new(), None)];
             let mut successes = 0;
@@ -251,6 +262,7 @@ impl Work<'_> {
             );
             let mut input = vec![0; 1 << 20];
             let mut output = vec![0; 1 << 20];
+            let mut password_required = false;
             for entry in entries {
                 if !control.checkpoint() {
                     break;
@@ -260,6 +272,20 @@ impl Work<'_> {
                 let path = dest.join(&name);
                 self.index += 1;
                 self.current = path.clone();
+                let mut extraction_error = |error: ArchiveError| {
+                    let error = password.as_ref().map_or(error, |p| p.read_error(error));
+                    if error == ArchiveError::Encrypted {
+                        password_required = true;
+                        io::Error::other(crate::jobs::ArchivePasswordRequired)
+                    } else if password.is_some() && error == ArchiveError::Corrupt {
+                        io::Error::other(current(Key::Op_ArchiveCorrupted))
+                    } else {
+                        io::Error::other(format_current(
+                            Key::Text_archive_7,
+                            &[&format_args!("{error:?}")],
+                        ))
+                    }
+                };
                 let result = (|| {
                     if !member.has_safe_path() || !path.starts_with(&dest) {
                         return Err(io::Error::other(current(Key::Op_ArchiveUnsafePath)));
@@ -268,21 +294,16 @@ impl Work<'_> {
                         if entry.size != 0 {
                             return Err(io::Error::other(current(Key::Text_archive_6)));
                         }
-                        extract_buffered(
+                        extract_with_password(
                             &mut file,
                             &mut io::sink(),
                             member,
                             0,
                             || !control.checkpoint(),
-                            &mut input,
-                            &mut output,
+                            (&mut input, &mut output),
+                            password.as_ref().map(|p| p.as_password()),
                         )
-                        .map_err(|e| {
-                            io::Error::other(format_current(
-                                Key::Text_archive_7,
-                                &[&(format_args!("{:?}", e))],
-                            ))
-                        })?;
+                        .map_err(&mut extraction_error)?;
                     }
                     let parent = if entry.directory {
                         path.as_path()
@@ -293,7 +314,7 @@ impl Work<'_> {
                     ensure_dirs(&dest, parent, &mut created)?;
                     if !entry.directory {
                         let mut out = fs::File::create_new(&path)?;
-                        let result = extract_buffered(
+                        let result = extract_with_password(
                             &mut file,
                             &mut CountWrite {
                                 out: &mut out,
@@ -302,15 +323,10 @@ impl Work<'_> {
                             member,
                             entry.size,
                             || !control.checkpoint(),
-                            &mut input,
-                            &mut output,
+                            (&mut input, &mut output),
+                            password.as_ref().map(|p| p.as_password()),
                         )
-                        .map_err(|e| {
-                            io::Error::other(format_current(
-                                Key::Text_archive_7,
-                                &[&(format_args!("{:?}", e))],
-                            ))
-                        })
+                        .map_err(extraction_error)
                         .and_then(|()| out.flush());
                         drop(out);
                         if let Err(e) = result {
@@ -331,8 +347,11 @@ impl Work<'_> {
                     Ok(()) => successes += 1,
                     Err(e) => self.errors.push(OpError::io(e, &path)),
                 }
+                if password_required {
+                    break;
+                }
             }
-            if successes == 0 || control.cancelled() {
+            if password_required || successes == 0 || control.cancelled() {
                 self.cleanup(&dest, &created);
                 if successes == 0 && self.errors.is_empty() {
                     return Err(io::Error::other(current(Key::Text_archive_8)));
@@ -431,7 +450,7 @@ impl Work<'_> {
         };
         let mut entries = vec![(PathBuf::new(), None::<Stamp>)];
         let result = result
-            .map_err(|code| io::Error::other(native::message(code)))
+            .map_err(native_extraction_error)
             .and_then(|_| check(control))
             .and_then(|()| {
                 let mut next = 0;
@@ -513,4 +532,30 @@ fn ensure_dirs(
         }
     }
     Ok(())
+}
+
+fn native_extraction_error(code: i32) -> io::Error {
+    if code == -22 {
+        io::Error::other(crate::jobs::ArchivePasswordRequired)
+    } else {
+        io::Error::other(oriel_fs::archive::native::message(code))
+    }
+}
+
+#[test]
+fn archive_native_password_marker_is_independent_of_localized_text() {
+    use crate::jobs::ErrorKind;
+    let kind = |e| OpError::io(e, Path::new("item.7z")).kind;
+    assert_eq!(
+        kind(native_extraction_error(-22)),
+        ErrorKind::ArchivePasswordRequired
+    );
+    assert_ne!(
+        kind(native_extraction_error(-21)),
+        ErrorKind::ArchivePasswordRequired
+    );
+    assert_ne!(
+        kind(io::Error::other(current(Key::Op_ArchivePasswordRequired))),
+        ErrorKind::ArchivePasswordRequired
+    );
 }

@@ -151,6 +151,9 @@ impl Column {
         self.panel.loading = (!self.loaded && model.listing.is_none()) || model.panel.loading;
         self.panel.phase = model.panel.phase;
         self.panel.error = model.panel.error;
+        if model.panel.encrypted() {
+            self.panel.password.clone_from(&model.panel.password);
+        }
         self.panel.set_detail(
             model.load_error.then_some(model.message.as_str()),
             model.panel.remote_error,

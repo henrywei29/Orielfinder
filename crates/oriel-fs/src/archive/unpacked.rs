@@ -83,6 +83,7 @@ pub fn release() {
 /// completed before a failure stays usable.
 pub(super) fn unpack(
     path: &Path,
+    password: Option<&crate::remote::Secret>,
     temp: &Path,
     wanted: Option<&HashSet<&str>>,
     cancel: &impl Fn() -> bool,
@@ -113,7 +114,7 @@ pub(super) fn unpack(
         bytes: 0,
     };
     let pass = RefCell::new(Pass::default());
-    let result = native::extract_in_order(path, &unpacked.dir, &|name, bytes| {
+    let result = native::extract_in_order(path, &unpacked.dir, password, &|name, bytes| {
         let mut pass = pass.borrow_mut();
         pass.bytes = bytes;
         if pass.complete(wanted) {
@@ -133,6 +134,7 @@ pub(super) fn unpack(
     let found = wanted.is_some_and(|w| pass.found >= w.len());
     let result = match result {
         _ if pass.cancelled => Err(Error::Cancelled),
+        Err(code @ (-21 | -22)) if password.is_some() => Err(code.into()),
         Err(code) if !found => Err(super::NativeError::from(code).0.into()),
         _ => Ok(()),
     };
@@ -143,7 +145,7 @@ pub(super) fn unpack(
 
 /// Run `copy` on the decoded file of one entry.
 pub(super) fn with_file(
-    path: &Path,
+    (path, password): (&Path, Option<&crate::remote::Secret>),
     key: &Key,
     index: &ArchiveIndex,
     node: &Node,
@@ -161,7 +163,11 @@ pub(super) fn with_file(
     // Delete the old files first: they may be what fills the drive.
     *last = None;
     let wanted = HashSet::from([&*native.name]);
-    let (unpacked, result) = unpack(path, temp, (!whole).then_some(&wanted), cancel)?;
+    let (unpacked, result) = unpack(path, password, temp, (!whole).then_some(&wanted), cancel)?;
+    if password.is_some() && matches!(result, Err(Error::ArchiveCorrupt | Error::ArchiveEncrypted))
+    {
+        return result;
+    }
     let result = match (result, unpacked.file(node)) {
         (Err(Error::Cancelled), _) => Err(Error::Cancelled),
         (_, Some(file)) => copy(&file),

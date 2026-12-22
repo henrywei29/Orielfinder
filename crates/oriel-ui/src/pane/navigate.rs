@@ -396,6 +396,12 @@ impl Pane<'_> {
         path: PathBuf,
         force_refresh: bool,
     ) {
+        if self.s.navigation.pending_kind() != Some(NavigationKind::Refresh) {
+            self.leave_password(ctx);
+            self.s.archive_out = None;
+        } else if self.s.model.panel.encrypted() {
+            self.blur_password(ctx);
+        }
         let closed = ctx.nav_popup.close();
         ctx.changed(closed);
         if let Some(color) = path.to_str().and_then(oriel_core::tags::parse_label_uri) {
@@ -506,6 +512,11 @@ impl Pane<'_> {
         let Some(commit) = self.s.navigation.commit(path.clone()) else {
             return;
         };
+        let unlocking = self.s.password.history.is_some();
+        // Unlocked from another pane or window: this one keeps its active column.
+        let typed_here = self.s.password.attempted;
+        let commit = self.s.password.history.take().unwrap_or(commit);
+        self.leave_password(ctx);
         #[cfg(not(feature = "release"))]
         record(
             ctx.diag,
@@ -539,7 +550,7 @@ impl Pane<'_> {
             self.finish_marquee(ctx);
         }
         let opening = self.s.miller.open.take();
-        if miller && commit.kind != NavigationKind::Refresh {
+        if miller && !unlocking && commit.kind != NavigationKind::Refresh {
             self.s
                 .views
                 .miller
@@ -574,7 +585,14 @@ impl Pane<'_> {
             self.reset_tree(ctx);
             let up = self.s.navigation.can_up();
             self.s.views.list.set_up(&self.s.model, up);
-            if miller {
+            if miller && unlocking {
+                // The password page becomes the list in place, without realigning.
+                let view = &self.s.views.miller;
+                let active = view
+                    .path(view.active_index())
+                    .map(std::path::Path::to_owned);
+                self.show_miller_path(active.as_deref(), typed_here, true);
+            } else if miller {
                 self.show_miller_path(
                     opening.as_ref().map(|o| o.parent.as_path()),
                     opening.as_ref().is_none_or(|o| o.focus_child),
@@ -656,10 +674,29 @@ impl Pane<'_> {
         path: PathBuf,
         e: oriel_fs::FsError,
     ) {
-        if matches!(
-            self.s.navigation.pending_kind(),
-            Some(NavigationKind::Back | NavigationKind::Forward)
-        ) {
+        let encrypted = e.kind == oriel_fs::ErrorKind::ArchiveEncrypted;
+        let focus = super::password::auto_focus(
+            ctx.active,
+            self.s.session_load.is_some(),
+            self.s.navigation.pending_kind() == Some(NavigationKind::Refresh)
+                && self.s.address.pending_path.is_none(),
+            self.s
+                .miller
+                .open
+                .as_ref()
+                .map(|o| o.focus_child || o.focus_password),
+        );
+        if encrypted {
+            self.s.session_load = None;
+        } else {
+            self.leave_password(ctx);
+        }
+        if !encrypted
+            && matches!(
+                self.s.navigation.pending_kind(),
+                Some(NavigationKind::Back | NavigationKind::Forward)
+            )
+        {
             self.s.navigation.fail();
             self.s.address.pending_path = None;
             self.finish_loading(ctx);
@@ -687,11 +724,12 @@ impl Pane<'_> {
             }
             _ => "load_failed",
         };
-        if self.restore_home_if_needed(ctx, reason) {
+        if !encrypted && self.restore_home_if_needed(ctx, reason) {
             return;
         }
         let network = path.to_str().is_some_and(|s| s.starts_with(r"\\"));
-        if self.s.address.pending_path.as_ref() == Some(&path)
+        if !encrypted
+            && self.s.address.pending_path.as_ref() == Some(&path)
             && !network
             && oriel_core::location::VirtualLocation::from_path(&path).is_none()
         {
@@ -717,8 +755,11 @@ impl Pane<'_> {
             && matches!(reason, "unreachable" | "missing"))
         .then(|| self.s.model.strings.network_path(&path));
         self.s.address.pending_path = None;
-        if self.s.navigation.commit(path.clone()).is_none() {
+        let Some(commit) = self.s.navigation.commit(path.clone()) else {
             return;
+        };
+        if encrypted && commit.kind != NavigationKind::Refresh {
+            self.s.password.history = Some(commit);
         }
         self.finish_loading(ctx);
         self.stop_watch(ctx, false);
@@ -746,10 +787,19 @@ impl Pane<'_> {
         } else {
             self.s.model.set_folder_error(e.kind);
         }
+        if encrypted {
+            if let Some(batch) = self.s.password.pending.as_ref() {
+                self.s.model.panel.password.extract = true;
+                self.s.password.attempted |= batch.retry;
+            }
+            self.encrypted_page(ctx, focus);
+        }
         if self.in_miller() {
             self.show_miller_path(
                 opening.as_ref().map(|o| o.parent.as_path()),
-                opening.as_ref().is_none_or(|o| o.focus_child),
+                opening
+                    .as_ref()
+                    .is_none_or(|o| o.focus_child || (encrypted && o.focus_password)),
                 false,
             );
             if self.s.views.miller.animating() {

@@ -431,6 +431,7 @@ impl App {
                 [
                     self.edit.as_ref(),
                     self.filter_edit.as_ref(),
+                    self.password.edit.as_ref(),
                     self.rename_edit.as_ref(),
                 ]
                 .into_iter()

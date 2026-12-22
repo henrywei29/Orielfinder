@@ -436,6 +436,13 @@ impl App {
     }
     /// Ctrl+N and --new-window open Home. Tear-offs keep their own transfer path.
     pub(super) fn new_window(&mut self, started: std::time::Instant) {
+        self.new_window_with_extract(started, None);
+    }
+    pub(super) fn new_window_with_extract(
+        &mut self,
+        started: std::time::Instant,
+        extract: Option<password::Handoff>,
+    ) {
         let tab = crate::workspace::tabs::TabSnapshot::from_record(
             &oriel_core::session::TabRecord::home(),
         );
@@ -446,6 +453,7 @@ impl App {
             started,
             follow: None,
             transfer: false,
+            extract,
         }) {
             Ok(no) => record(
                 &self.diag,

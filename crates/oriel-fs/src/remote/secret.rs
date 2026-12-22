@@ -29,6 +29,9 @@ impl Secret {
     pub fn expose(&self) -> &[u8] {
         &self.0
     }
+    pub(crate) fn expose_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
     pub fn text(&self) -> Result<&str, RemoteError> {
         std::str::from_utf8(&self.0).map_err(|_| RemoteError::InvalidInput)
     }

@@ -66,6 +66,7 @@ mod language;
 pub(crate) mod marquee_tests;
 mod multi;
 mod palette;
+pub(crate) mod password;
 mod path_display;
 pub(crate) mod platform;
 mod popup;
@@ -170,6 +171,7 @@ const WM_EDIT_BLUR: u32 = WM_APP + 12;
 const WM_FORWARD: u32 = WM_APP + 6;
 const CLOSE_LAST_TAB: usize = 1;
 const CLOSE_FORCED: usize = 2;
+pub(crate) const WM_ARCHIVE_BATCH: u32 = WM_APP + 98;
 pub(crate) const WM_ARCHIVE_OUT: u32 = WM_APP + 78;
 #[cfg(not(feature = "release"))]
 const WM_CRASH: u32 = WM_APP + 7;
@@ -217,6 +219,7 @@ struct App {
     edit_owner: Option<crate::workspace::PaneId>,
     /// Filter bar EDIT (03 §3.4), created on first use.
     filter_edit: Option<edit::EditHost>,
+    password: password::Host,
     search: search::State,
     rename_edit: Option<edit::EditHost>,
     /// The batch-rename dialog's EDITs (one per field) while it is open.
@@ -1001,6 +1004,12 @@ unsafe extern "system" fn dispatch_window_message(
             network::dispatch();
             return LRESULT(0);
         }
+        WM_ARCHIVE_BATCH => return password::batch(),
+        password::WM_READY => return password::ready(wp),
+        password::WM_SYNC => return password::sync(),
+        password::WM_SUBMIT => return password::submit(),
+        password::WM_INBOX => return password::inbox(),
+        WM_COMMAND if password::is_change(wp) => return password::changed_text(),
         WM_ARCHIVE_OUT => {
             let dialog = with_app(|a| a.with_wake(wp, |p, ctx| p.archive_ready(ctx)))
                 .flatten()
@@ -1090,6 +1099,7 @@ unsafe extern "system" fn dispatch_window_message(
         filter::WM_FILTER_SYNC => return filter::sync(),
         search::WM_SEARCH => return search::message(wp),
         palette::WM_PALETTE => return palette::message(wp),
+        WM_CTLCOLORSTATIC if password::disabled_edit(lp) => return appearance::edit_brush(wp),
         WM_CTLCOLOREDIT => return appearance::edit_brush(wp),
         WM_COMMAND if search::is_change(wp) => return search::changed_text(),
         WM_COMMAND if palette::is_change(wp) => return palette::changed_text(),
@@ -1531,6 +1541,7 @@ unsafe extern "system" fn dispatch_window_message(
             #[cfg(not(feature = "release"))]
             step("shelf");
             preview::pdf_edit::cancel(hwnd);
+            password::close();
             rename::cancel();
             #[cfg(not(feature = "release"))]
             step("cancel_edits");

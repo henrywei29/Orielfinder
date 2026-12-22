@@ -27,6 +27,7 @@ fn repeated_grid_pane_activation_skips_watch_and_toolbar_updates() {
         perf: None,
     };
     let spec = Spec {
+        extract: None,
         no: 1,
         primary: true,
         rect: None,

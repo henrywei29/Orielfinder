@@ -75,6 +75,10 @@ impl Directory {
                 {
                     return Err(ArchiveError::MultiDisk);
                 }
+                // ZIP64 EOCD v2 carries the central directory encryption parameters.
+                if u16le(&record, 14) >= 62 && locator - boundary >= 78 {
+                    return Err(ArchiveError::Unsupported);
+                }
                 count = u64le(&record, 32);
                 size = u64le(&record, 40);
                 start = u64le(&record, 48);
@@ -110,6 +114,7 @@ pub struct Record<'a> {
     pub name: &'a [u8],
     pub extra: &'a [u8],
     pub flags: u16,
+    pub(crate) aes: Option<super::encryption::AesField>,
     pub method: u16,
     pub crc: u32,
     pub date: u16,
@@ -135,6 +140,11 @@ impl<'a> Record<'a> {
             return Err(ArchiveError::Corrupt);
         }
         let flags = u16le(h, 8);
+        if flags & 0x2040 != 0 {
+            return Err(ArchiveError::Unsupported);
+        }
+        let method = u16le(h, 10);
+        let mut aes = None;
         let name_end = 46 + usize::from(u16le(h, 28));
         let extra_end = name_end + usize::from(u16le(h, 30));
         let name = bytes.get(46..name_end).ok_or(ArchiveError::Corrupt)?;
@@ -153,7 +163,16 @@ impl<'a> Record<'a> {
             if u16le(header, 0) == 1 && extended.replace(data).is_some() {
                 return Err(ArchiveError::Corrupt);
             }
+            if u16le(header, 0) == 0x9901 && method == 99 {
+                if aes.is_some() || flags & 1 == 0 {
+                    return Err(ArchiveError::Corrupt);
+                }
+                aes = Some(super::encryption::AesField::parse(data)?);
+            }
             fields = &fields[end..];
+        }
+        if method == 99 && aes.is_none() {
+            return Err(ArchiveError::Corrupt);
         }
         let mut values = extended.unwrap_or_default();
         let mut wide = |v| -> Result<u64, ArchiveError> {
@@ -183,7 +202,8 @@ impl<'a> Record<'a> {
             name,
             extra,
             flags,
-            method: u16le(h, 10),
+            method,
+            aes,
             crc: u32le(h, 16),
             date: u16le(h, 14),
             time: u16le(h, 12),

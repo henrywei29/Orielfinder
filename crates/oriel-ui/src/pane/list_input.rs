@@ -67,7 +67,14 @@ impl Pane<'_> {
             && !chord.alt
             && matches!(chord.vk, 13 | 32)
         {
-            self.refresh(ctx);
+            // "Retry" is the password field on an encrypted archive. Reloading
+            // would cancel a running check and drop what was typed.
+            if self.s.model.panel.encrypted() {
+                self.s.model.panel.password.request_focus = true;
+                ctx.changed(true);
+            } else {
+                self.refresh(ctx);
+            }
             return true;
         }
         if chord.vk == 0x5d || (chord.vk == 0x79 && chord.shift) {

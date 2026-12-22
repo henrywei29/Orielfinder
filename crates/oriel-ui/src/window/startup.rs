@@ -80,9 +80,11 @@ pub(crate) struct WindowSpec {
     /// M5.4 tab transfer (tear-off / "move to new window"): the whole snapshot
     /// (every pane of the workspace) instead of the Ctrl+N DTO.
     pub transfer: bool,
+    pub extract: Option<password::Handoff>,
 }
 
 struct Spec {
+    extract: Option<password::Handoff>,
     no: registry::WindowNo,
     primary: bool,
     rect: Option<(RECT, bool)>,
@@ -142,6 +144,7 @@ pub fn run(
         placement::restore(settings.placement())
     };
     let spec = Spec {
+        extract: None,
         no,
         primary: true,
         rect: restored,
@@ -356,6 +359,7 @@ pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hu
             let spec = Spec {
                 no,
                 primary: false,
+                extract: spec.extract,
                 rect: spec.rect.map(|r| (r, false)),
                 icon_size,
                 started: Some(spec.started),
@@ -408,6 +412,7 @@ pub(super) fn run_tool(no: registry::WindowNo, spec: tool::ToolSpec, shared: hub
             let spec = Spec {
                 no,
                 primary: false,
+                extract: None,
                 rect: spec.placement(&settings),
                 icon_size: None,
                 started: Some(spec.started),
@@ -764,6 +769,7 @@ fn run_window(
             edit: None,
             edit_owner: None,
             filter_edit: None,
+            password: Default::default(),
             search: Default::default(),
             rename_edit: None,
             batch_edits: Vec::new(),
@@ -847,6 +853,14 @@ fn run_window(
             } else if let Some(side) = std::env::var_os("ORIEL_DEV_SPLIT") {
                 app.dev_split_start(side.to_string_lossy().eq_ignore_ascii_case("right"));
             }
+        }
+        if let Some(handoff) = &spec.extract {
+            app.with_pane(|p, ctx| {
+                p.show_extract(ctx, handoff.batch());
+                p.s.views.set_mode(oriel_core::view_mode::ViewMode::Details);
+                p.s.persist_view = false;
+                p.layout(ctx);
+            });
         }
         if let Some(tab) = &spec.transfer {
             // The first pane is the snapshot's active pane; the others join
@@ -940,6 +954,10 @@ fn run_window(
             }
             return Err(Error::new(E_FAIL, "software first frame failed"));
         };
+        // Only release the originating window's fallback after a successful first frame.
+        if let Some(handoff) = spec.extract.take() {
+            handoff.accept();
+        }
         if let (Some(kind), Some(started)) = (spec.tool, spec.started) {
             let ms = first_frame_at.duration_since(started).as_secs_f64() * 1000.0;
             record(

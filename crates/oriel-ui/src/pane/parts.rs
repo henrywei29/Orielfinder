@@ -58,6 +58,7 @@ pub(crate) struct Services {
 pub(crate) struct PaneState {
     pub(crate) group_present: Option<std::time::Instant>,
     pub(super) cloud_tip: Option<super::cloud_badge::Tooltip>,
+    pub(crate) password: super::password::State,
     pub(crate) archive_out: Option<Box<super::shell::ArchiveOut>>,
     pub(crate) shortcut: std::cell::LazyCell<super::shell::ShortcutInbox>,
     pub(crate) category_seq: u64,
@@ -246,6 +247,7 @@ impl PaneState {
         model.set_show_file_extensions(settings.bool_value("showFileExtensions").unwrap_or(true));
         Self {
             archive_out: None,
+            password: Default::default(),
             group_present: None,
             shortcut: std::cell::LazyCell::new(Default::default),
             category_seq: 0,

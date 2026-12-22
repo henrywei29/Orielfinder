@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 #[cfg(not(feature = "release"))]
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct TestHook {
     pub select: Option<String>,
     pub refresh_after_ms: Option<u64>,
@@ -34,6 +34,15 @@ pub struct TestHook {
     /// `ops=<step>+<step>…`: M4 file-operation smoke steps (paths under `oriel-tests\`
     /// only; see `pane::ops::test_ops_tick`), one every 1.5 s after startup.
     pub ops: Vec<String>,
+}
+
+// A Dev command may carry an archive password. Debugging the enclosing
+// Cli must never stringify the raw command or its arguments.
+#[cfg(not(feature = "release"))]
+impl std::fmt::Debug for TestHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestHook").finish_non_exhaustive()
+    }
 }
 
 #[cfg(not(feature = "release"))]

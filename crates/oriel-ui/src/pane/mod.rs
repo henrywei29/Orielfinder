@@ -38,6 +38,7 @@ pub(crate) mod navigate;
 pub mod navigation;
 pub(crate) mod ops;
 pub(crate) mod parts;
+pub(crate) mod password;
 pub(crate) mod progress;
 pub mod recycle_page;
 pub(crate) mod recycle_view;
@@ -456,6 +457,7 @@ impl Pane<'_> {
     }
     /// This pane's own workers (home, bin, rename, Miller, loader, watchers, sizes).
     pub(crate) fn shutdown_pane(&mut self, ctx: &mut PaneContext<'_>) {
+        self.leave_password(ctx);
         #[cfg(not(feature = "release"))]
         let mut step = crate::window::shutdown_trace(Some(ctx.diag.clone()));
         self.s.search.token.cancel();

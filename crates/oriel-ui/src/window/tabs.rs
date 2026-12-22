@@ -131,6 +131,7 @@ impl Pane<'_> {
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         self.close_filter_bar(ctx);
+        self.blur_password(ctx);
         self.finish_marquee(ctx);
         self.cancel_miller_open(ctx);
         self.pause_drag_target(ctx);
@@ -664,6 +665,7 @@ impl App {
             started: Instant::now(),
             follow: None,
             transfer: true,
+            extract: None,
         }) {
             Ok(no) => {
                 record(

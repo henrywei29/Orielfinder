@@ -163,6 +163,7 @@ impl Default for Options {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
+    ArchivePasswordRequired,
     NotFound,
     AccessDenied,
     SharingViolation,
@@ -180,6 +181,17 @@ pub struct OpError {
     pub path: PathBuf,
     pub message: String,
 }
+#[derive(Debug)]
+pub(crate) struct ArchivePasswordRequired;
+impl std::fmt::Display for ArchivePasswordRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(oriel_core::catalogue::current(
+            oriel_core::catalogue::Key::Op_ArchivePasswordRequired,
+        ))
+    }
+}
+impl std::error::Error for ArchivePasswordRequired {}
+
 impl OpError {
     pub fn new(code: u32, path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
         Self {
@@ -199,7 +211,13 @@ impl OpError {
         }
     }
     pub(crate) fn io(e: std::io::Error, p: &Path) -> Self {
-        Self::new(e.raw_os_error().unwrap_or(1) as u32, p, e.to_string())
+        let mut error = Self::new(e.raw_os_error().unwrap_or(1) as u32, p, e.to_string());
+        if e.get_ref()
+            .is_some_and(|cause| cause.is::<ArchivePasswordRequired>())
+        {
+            error.kind = ErrorKind::ArchivePasswordRequired;
+        }
+        error
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

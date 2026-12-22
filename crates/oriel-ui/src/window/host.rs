@@ -35,6 +35,7 @@ pub(super) fn release_native_edit_focus(hwnd: HWND) {
         let release = [
             a.edit.as_ref().map(|e| e.hwnd),
             a.filter_edit.as_ref().map(|e| e.hwnd),
+            a.password.hwnd(),
             a.search.edit_hwnd(),
         ]
         .into_iter()
@@ -506,6 +507,10 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
         if !chord.ctrl && !chord.alt && matches!(chord.vk, 13 | 27 | 38 | 40) {
             palette::handle_key_code(usize::from(chord.vk));
         }
+        with_app(|a| queue_char(a, true));
+        return true;
+    }
+    if password::key(hwnd, chord) {
         with_app(|a| queue_char(a, true));
         return true;
     }

@@ -2,14 +2,20 @@
 //! 7z and RAR directories come from the native engine and share the same tree.
 #![forbid(unsafe_code)]
 pub mod directory;
+mod encryption;
 mod extract;
+pub use encryption::{Aes, Crypto, ZipPassword};
 mod index;
 mod native;
 mod write;
 pub use directory::DIRECTORY_LIMIT;
-pub use extract::{extract_buffered, extract_entry, Member};
+pub use extract::{
+    extract_buffered, extract_entry, extract_with_password, verify_password, Member,
+};
 pub use index::*;
-pub use native::{rar_is_solid, NativeEntry, NativeIndexBuilder, NativeMember};
+pub use native::{
+    rar5_password_check, rar_is_solid, NativeEntry, NativeIndexBuilder, NativeMember, Rar5Check,
+};
 pub use write::ZipWriter;
 #[cfg(test)]
 mod tests;
@@ -65,6 +71,7 @@ pub enum ArchiveError {
     Corrupt,
     MultiDisk,
     Encrypted,
+    Unsupported,
     EntryLimit,
     DirectoryTooLarge,
     Cancelled,

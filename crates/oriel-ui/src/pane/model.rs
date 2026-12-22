@@ -915,6 +915,7 @@ impl FolderModel {
         self.refresh_cloud();
         self.search_locations = Arc::new(Vec::new());
         self.panel.error = None;
+        self.panel.password = Default::default();
         // A new root (navigation): the inline tree is cleared (03 §9 SetRoot).
         self.tree.clear();
         self.folder_sizes.clear();
@@ -1052,6 +1053,7 @@ impl FolderModel {
         self.double_click = DoubleClick::default();
         self.load_error = false;
         self.panel.error = None;
+        self.panel.password = Default::default();
         self.text_generation += 1;
         if crate::window::uia::active() {
             self.uia_generation += 1;
@@ -1070,6 +1072,7 @@ impl FolderModel {
         self.git_snapshot = None;
         self.thumbs.reset();
         self.panel.error = Some(oriel_fs::ErrorKind::LoadFailed);
+        self.panel.password = Default::default();
         self.listing = None;
         self.indices.clear();
         self.selection = Selection::default();

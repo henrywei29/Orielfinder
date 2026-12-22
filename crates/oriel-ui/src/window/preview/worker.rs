@@ -71,6 +71,11 @@ pub(crate) struct PreviewResult {
 }
 
 impl PreviewResult {
+    pub(super) fn locked_entry(&self) -> bool {
+        self.path == self.request.target.path
+            && oriel_core::location::archive_location(&self.path).is_some()
+            && matches!(&self.payload, Payload::Archive(v) if v.error==Some(oriel_core::catalogue::Key::Ui_preview_preview_archive_encrypted_1))
+    }
     pub(super) fn relocalize(&mut self, strings: &'static crate::strings::Strings) {
         if std::ptr::eq(self.request.strings, strings) {
             return;
@@ -388,7 +393,9 @@ fn load(
             fallback => {
                 let (detected, payload) = if let Err(e) = fallback {
                     let msg = match e {
-                        Error::ArchiveEncrypted => TextKey::Ui_preview_preview_archive_encrypted_1,
+                        Error::ArchiveEncrypted | Error::WrongPassword => {
+                            TextKey::Ui_preview_preview_archive_encrypted_1
+                        }
                         Error::Folder(oriel_fs::ErrorKind::ArchiveDiskFull) => {
                             TextKey::Op_ArchiveDiskFull
                         }

@@ -8,7 +8,40 @@ pub struct SyncReport {
     pub renamed: usize,
 }
 use crate::{strings::Strings, theme};
+use oriel_core::catalogue::Key;
 use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
+
+#[derive(Default, Clone, PartialEq, Eq)]
+pub(crate) struct Password {
+    pub layer: Option<String>,
+    pub wrong: bool,
+    pub busy: bool,
+    pub extract: bool,
+    pub focus: bool,
+    pub button: bool,
+    pub request_focus: bool,
+}
+impl Password {
+    pub fn hint(&self) -> Key {
+        if self.wrong {
+            Key::ArchivePasswordWrong
+        } else if self.extract {
+            Key::ArchivePasswordExtract
+        } else {
+            Key::Ui_strings_folder_error_15
+        }
+    }
+    pub fn action(&self) -> Key {
+        if self.busy {
+            Key::ArchivePasswordChecking
+        } else if self.extract {
+            Key::ArchivePasswordAction
+        } else {
+            Key::Open
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub error: Option<ErrorKind>,
@@ -24,6 +57,11 @@ pub struct Panel {
     retry: Option<TextLayout>,
     pub hovered: bool,
     pub pressed: bool,
+    pub(crate) password: Password,
+    password_layout: Option<Password>,
+    placeholder: Option<TextLayout>,
+    field_top: f32,
+    action_width: f32,
 }
 impl Panel {
     pub(crate) fn relocalize(&mut self, old: &Strings, strings: &Strings) {
@@ -59,6 +97,17 @@ impl Panel {
     pub fn page(&self, count: usize) -> Page {
         page(self.loading, self.error, count)
     }
+    pub(crate) fn encrypted(&self) -> bool {
+        self.error == Some(ErrorKind::ArchiveEncrypted) && !self.loading
+    }
+    pub(crate) fn field(&self) -> Option<[f32; 4]> {
+        if !self.encrypted() || self.password_layout.is_none() {
+            return None;
+        }
+        let x = (self.rect[0] + self.rect[2]) * 0.5;
+        let half = ((self.rect[2] - self.rect[0]) * 0.5 - 8.).clamp(0., 120.);
+        Some([x - half, self.field_top, x + half, self.field_top + 30.])
+    }
     pub fn prepare(
         &mut self,
         engine: &TextEngine,
@@ -75,7 +124,10 @@ impl Panel {
             self.filter_empty,
             engine.font_generation,
         );
-        if self.shown == Some(key) {
+        let encrypted = self.encrypted();
+        if self.shown == Some(key)
+            && (!encrypted || self.password_layout.as_ref() == Some(&self.password))
+        {
             return Ok(());
         }
         self.rect = rect;
@@ -90,7 +142,19 @@ impl Panel {
                 360.0
             },
         );
+        self.password_layout = encrypted.then(|| self.password.clone());
+        self.placeholder = None;
+        let message;
         let text = match page {
+            Page::Error(ErrorKind::ArchiveEncrypted) => {
+                let prompt = strings.t(self.password.hint());
+                message = self
+                    .password
+                    .layer
+                    .as_ref()
+                    .map_or_else(|| prompt.to_owned(), |name| format!("{name}\n{prompt}"));
+                Some(message.as_str())
+            }
             Page::Rows => None,
             Page::Empty => Some(self.empty_message(strings)),
             Page::Loading => Some(strings.loading),
@@ -109,6 +173,46 @@ impl Panel {
                 false,
             )?);
         }
+        if encrypted {
+            let mut height = 60.;
+            if let Some(layout) = self.text.as_mut() {
+                layout.set_box(width, 2048.)?;
+                layout.reflow(width, 60.)?;
+                layout.set_box(width, layout.height())?;
+                height = layout.height().max(60.);
+            }
+            self.field_top = rect[1] + 56. + height;
+            self.placeholder = Some(
+                engine.layout(
+                    &strings
+                        .t(Key::AuthPassword)
+                        .encode_utf16()
+                        .collect::<Vec<_>>(),
+                    width,
+                    30.,
+                    TextStyle::Message,
+                    false,
+                )?,
+            );
+            let mut action = engine.layout_sized(
+                &strings
+                    .t(self.password.action())
+                    .encode_utf16()
+                    .collect::<Vec<_>>(),
+                1024.,
+                28.,
+                TextStyle::Message,
+                false,
+                Some(11.),
+            )?;
+            self.action_width = (action.width().ceil() + 20.)
+                .max(56.)
+                .min((rect[2] - rect[0] - 4.).max(1.));
+            action.set_box(self.action_width, 256.)?;
+            action.reflow(self.action_width, 28.)?;
+            action.set_box(self.action_width, action.height())?;
+            self.retry = Some(action);
+        }
         if icons_ready {
             let icon = match page {
                 Page::Empty => Some((0xE8B7, TextStyle::EmptyIcon)),
@@ -119,7 +223,7 @@ impl Panel {
                 self.icon = Some(engine.layout(&[glyph], 32.0, 32.0, style, false)?);
             }
         }
-        if matches!(page, Page::Error(_)) {
+        if !encrypted && matches!(page, Page::Error(_)) {
             self.retry = Some(engine.layout_sized(
                 &strings.retry.encode_utf16().collect::<Vec<_>>(),
                 80.0,
@@ -134,6 +238,16 @@ impl Panel {
     }
     pub fn retry_rect(&self) -> [f32; 4] {
         let x = (self.rect[0] + self.rect[2]) * 0.5;
+        if self.encrypted() {
+            let top = self.field_top + 36.;
+            let half = self.action_width * 0.5;
+            return [
+                x - half,
+                top,
+                x + half,
+                top + self.retry.as_ref().map_or(28., |r| r.height().max(28.)),
+            ];
+        }
         [
             x - 40.0,
             self.rect[1] + 110.0,
@@ -144,6 +258,7 @@ impl Panel {
     pub fn hit_retry(&self, x: f32, y: f32) -> bool {
         self.error.is_some()
             && !self.loading
+            && !(self.encrypted() && self.password.busy)
             && crate::views::scroll::contains(self.rect, x, y)
             && crate::views::scroll::contains(self.retry_rect(), x, y)
     }
@@ -198,10 +313,40 @@ impl Panel {
             );
             frame.text_layout(
                 text,
-                [x - w * 0.5, top + 34.0, x + w * 0.5, top + 94.0],
+                [
+                    x - w * 0.5,
+                    top + 34.0,
+                    x + w * 0.5,
+                    if self.encrypted() {
+                        self.field_top + offset[1] - 2.
+                    } else {
+                        top + 94.0
+                    },
+                ],
                 crate::theme::palette().text_secondary.rgb,
                 opacity,
             );
+        }
+        if let Some(mut field) = self.field() {
+            for (i, v) in field.iter_mut().enumerate() {
+                *v += offset[i % 2];
+            }
+            let p = theme::palette();
+            let radius = theme::metrics::CONTROL_RADIUS;
+            frame.rounded_fill(field, radius, p.content);
+            frame.rounded_outline(
+                field,
+                radius,
+                1.,
+                if self.password.focus {
+                    p.focus_visual
+                } else {
+                    p.border_control
+                },
+            );
+            if let Some(layout) = &self.placeholder {
+                frame.text_layout(layout, field, p.text_secondary.rgb, 1.);
+            }
         }
         if let Some(retry) = &self.retry {
             let mut r = self.retry_rect();
@@ -221,7 +366,11 @@ impl Panel {
                 },
                 opacity,
             );
-            if focus {
+            if if self.encrypted() {
+                self.password.button
+            } else {
+                focus
+            } {
                 frame.rounded_outline(
                     [r[0] + 2.0, r[1] + 2.0, r[2] - 2.0, r[3] - 2.0],
                     crate::theme::metrics::ROW_RADIUS,
@@ -326,6 +475,54 @@ pub fn error_icon(kind: ErrorKind) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_password_replaces_retry_only_for_encrypted_page() {
+        let engine = TextEngine::new().unwrap();
+        let mut panel = Panel::default();
+        for kind in [ErrorKind::AccessDenied, ErrorKind::ArchiveEncrypted] {
+            panel.error = Some(kind);
+            panel
+                .prepare(&engine, [0., 0., 160., 280.], 0, &crate::strings::EN, true)
+                .unwrap();
+            if kind == ErrorKind::ArchiveEncrypted {
+                assert!(
+                    panel.retry_rect()[1] >= 144.,
+                    "no space for inline password field"
+                );
+            } else {
+                assert_eq!(panel.retry_rect(), [40., 110., 120., 138.]);
+            }
+        }
+    }
+
+    #[test]
+    fn archive_password_layout_in_all_languages() {
+        let engine = TextEngine::new().unwrap();
+        for lang in oriel_core::language::Lang::ALL {
+            let strings = crate::strings::for_language(lang);
+            let mut panel = Panel {
+                error: Some(ErrorKind::ArchiveEncrypted),
+                ..Default::default()
+            };
+            for (extract, busy) in [(false, false), (true, false), (true, true)] {
+                panel.password.extract = extract;
+                panel.password.busy = busy;
+                for width in [104., 600.] {
+                    panel
+                        .prepare(&engine, [0., 0., width, 400.], 0, strings, true)
+                        .unwrap();
+                    let field = panel.field().unwrap();
+                    assert!(field[0] >= 0. && field[2] <= width && field[2] - field[0] <= 240.);
+                    let r = panel.retry_rect();
+                    assert!(r[1] > field[3] && r[0] >= 0. && r[2] <= width);
+                    let label = panel.retry.as_ref().unwrap();
+                    assert!(label.width() <= r[2] - r[0] + 1.);
+                    assert!(!strings.t(panel.password.action()).is_empty());
+                }
+            }
+        }
+    }
 
     #[test]
     fn software_loading_ticks_cover_a_dot_and_limit_redraws() {

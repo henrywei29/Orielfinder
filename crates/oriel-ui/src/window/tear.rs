@@ -497,6 +497,7 @@ impl App {
             started,
             follow: Some(follow.clone()),
             transfer: true,
+            extract: None,
         };
         let no = match hub::spawn_window(spec) {
             Ok(no) => no,

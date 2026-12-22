@@ -87,6 +87,8 @@ fn streamed_member_checks_size_crc_cancel_and_central_descriptor_values() {
             let mut entry = Member {
                 method,
                 encrypted: false,
+                aes: None,
+                check_byte: 0,
                 safe_path: true,
                 directory_start: local.len() as u64,
                 local: 0,
@@ -327,7 +329,7 @@ fn classic_max_count_and_bad_records() {
     assert_eq!(read(b, 1).err(), Some(ArchiveError::Corrupt));
     assert_eq!(
         read(zip(&[(b"x", 0x40, 0, 0, 0)], false), 1).err(),
-        Some(ArchiveError::Encrypted)
+        Some(ArchiveError::Unsupported)
     );
 }
 #[test]
@@ -484,6 +486,48 @@ fn browsable_names_and_boundaries() {
     assert!(ends("D:\\中.7").is_empty());
     assert!(mentions_browsable_archive(r"D:\A.7z\x"));
     assert!(!mentions_browsable_archive(r"D:\a7z\x"));
+}
+#[test]
+fn rar5_seeks_across_four_gib_without_reading_payload() {
+    use std::io::{self, Read, Seek, SeekFrom};
+    struct Sparse {
+        data: Cursor<Vec<u8>>,
+        read: usize,
+        skipped: bool,
+    }
+    impl Read for Sparse {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            assert!(
+                self.skipped || self.data.position() + b.len() as u64 <= 20,
+                "read into payload"
+            );
+            let n = self.data.read(b)?;
+            self.read += n;
+            Ok(n)
+        }
+    }
+    impl Seek for Sparse {
+        fn seek(&mut self, p: SeekFrom) -> io::Result<u64> {
+            if p == SeekFrom::Current(1 << 32) {
+                assert_eq!(self.data.position(), 20);
+                self.skipped = true;
+                return Ok(self.data.position() + (1 << 32));
+            }
+            self.data.seek(p)
+        }
+    }
+    let mut data = b"Rar!\x1a\x07\x01\x00\0\0\0\0\x07\x02\x02\x80\x80\x80\x80\x10".to_vec();
+    data.extend(b"\0\0\0\0\x21\x04\0\0\x01\x0f");
+    data.extend([0; 28]);
+    let mut reader = Sparse {
+        data: Cursor::new(data),
+        read: 0,
+        skipped: false,
+    };
+    assert!(rar5_password_check(&mut reader, || false)
+        .unwrap()
+        .is_some());
+    assert!(reader.skipped && reader.read < 65536);
 }
 #[test]
 fn rar_is_solid_reads_both_generations() {

@@ -181,7 +181,10 @@ impl Pane<'_> {
                         crate::window::error(ctx.diag, &format!("folder load: {error}"));
                     }
                     record(ctx.diag, "folder_load_failed", &[]);
-                    if let Some(fallback) = self.s.load.fallback.take() {
+                    if error.kind == oriel_fs::ErrorKind::ArchiveEncrypted {
+                        self.s.load.fallback = None;
+                        self.accept_error(ctx, result.path, error);
+                    } else if let Some(fallback) = self.s.load.fallback.take() {
                         // The remembered last folder is gone: open the profile instead.
                         if fallback == result.path {
                             self.accept_error(ctx, result.path, error);
@@ -320,6 +323,9 @@ impl Pane<'_> {
                 error(ctx.diag, &format!("view menu: {e}"));
             }
             self.prepare_filter_bar(text);
+            if ctx.active && self.s.model.panel.encrypted() {
+                let _ = platform::post(ctx.hwnd, crate::window::password::WM_SYNC);
+            }
         }
         self.prepare_status(ctx);
         if !self.w.first_list_frame {

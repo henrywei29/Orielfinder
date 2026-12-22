@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	Vista dividida
 Ui_palette_palette_category_1	Vista
 Ui_palette_palette_category_2	Bandeja
 Ui_palette_palette_not_available_1	No disponible en este contexto
-Ui_preview_preview_archive_encrypted_1	El archivo está cifrado; no se puede mostrar su contenido
+Ui_preview_preview_archive_encrypted_1	Archivo comprimido cifrado. Ábrelo e introduce la contraseña primero.
 Ui_preview_preview_empty_1	Seleccione un archivo para vista previa
 Ui_preview_preview_font_fallback_1	No se pudo cargar este archivo de fuente; las muestras usan la fuente del sistema.
 Ui_preview_preview_media_loading_1	Abriendo contenido multimedia…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	Error de conexión TLS.
 Ui_strings_folder_error_12	La huella del servidor ha cambiado.
 Ui_strings_folder_error_13	Error de conexión. Compruebe el servidor.
 Ui_strings_folder_error_14	El archivo comprimido está dañado o usa un formato no compatible.
-Ui_strings_folder_error_15	Este archivo comprimido está cifrado.
+Ui_strings_folder_error_15	Archivo comprimido cifrado. Introduce la contraseña.
 Ui_strings_folder_error_16	El archivo comprimido supera el límite de exploración.
 Ui_strings_folder_error_17	El archivo comprimido está en uso.
 Ui_strings_folder_error_18	Esta ubicación aún no está disponible.
@@ -1232,3 +1232,8 @@ Settings_FileDialogTakeoverSwitch	Cambiar a {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} gestionará los diálogos del sistema para abrir y guardar archivos en lugar de {1}. Puedes volver a cambiar en cualquier momento en la configuración de {1}.
 Settings_FileDialogTakeoverConfirm	Cambiar
 Settings_FileDialogTakeoverFailed	No se pudo cambiar la configuración de los diálogos de archivos.
+ArchivePasswordExtract	Archivo comprimido cifrado. Introduce la contraseña para extraerlo.
+ArchivePasswordName	Contraseña del archivo comprimido
+ArchivePasswordAction	Extraer
+ArchivePasswordChecking	Verificando…
+ArchivePasswordWrong	Contraseña incorrecta. Vuelve a intentarlo.

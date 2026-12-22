@@ -325,7 +325,14 @@ impl App {
         }
     }
 
-    fn retry_quick_look_office(&mut self) {
+    pub(in crate::window) fn refresh_unlocked_quick_look(&mut self, path: &std::path::Path) {
+        if self.win.quick_look.as_ref().is_some_and(|w| {
+            !w.closing && crate::pane::password::same_archive(&w.selection.target.path, path)
+        }) {
+            self.reload_quick_look();
+        }
+    }
+    pub(in crate::window) fn reload_quick_look(&mut self) {
         if let Some(window) = &mut self.win.quick_look {
             window.load(
                 self.win.services.shell.preview_assets(),

@@ -34,6 +34,7 @@ impl Drop for Temp {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+#[derive(Default)]
 struct Fake {
     root: PathBuf,
     stored: Mutex<Vec<(Vec<u8>, PathBuf, PathBuf)>>,
@@ -1701,4 +1702,149 @@ fn walk_uses_listing_stamps_and_checks_targets_only_under_existing_folders() {
         (q.total_files, q.total_bytes),
         (p.total_files, p.total_bytes)
     );
+}
+
+#[test]
+fn archive_password_required_before_destination_access() {
+    use oriel_core::catalogue::{current, Key};
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../oriel-fs/tests/fixtures/encrypted/mixed.zip");
+    let result = run(
+        JobSpec::Extract {
+            parent: Some(source.clone()),
+            source,
+            code_page: 0,
+        },
+        &Options::default(),
+        &Fake::default(),
+        &[],
+    );
+    assert!(!result.success);
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(
+        result.errors[0].kind,
+        oriel_ops::jobs::ErrorKind::ArchivePasswordRequired
+    );
+    assert_eq!(
+        result.errors[0].message,
+        current(Key::Op_ArchivePasswordRequired)
+    );
+    assert!(result.affected_paths.is_empty());
+}
+
+#[test]
+fn archive_provisional_password_failure_discards_partial_output() {
+    use oriel_core::catalogue::{current, Key};
+    let t = archive_temp();
+    let path = t.0.join("large.zip");
+    let mut bytes = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../oriel-fs/tests/fixtures/encrypted/mixed.zip"),
+    )
+    .unwrap();
+    // Leave the AES verifier intact but make the declared length fail at extraction.
+    let header = bytes
+        .windows(4)
+        .enumerate()
+        .find(|(i, s)| *s == b"PK\x01\x02" && bytes[i + 8] & 1 != 0)
+        .unwrap()
+        .0;
+    bytes[header + 24..header + 28].copy_from_slice(&(65u32 << 20).to_le_bytes());
+    fs::write(&path, bytes).unwrap();
+    oriel_fs::archive::unlock(
+        &path,
+        &oriel_fs::remote::Secret::new("oriel-123".into()),
+        || false,
+    )
+    .unwrap();
+    let result = run(
+        JobSpec::Extract {
+            source: path.clone(),
+            parent: None,
+            code_page: 0,
+        },
+        &Options::default(),
+        &Fake::new(&t),
+        &[],
+    );
+    assert!(!result.success);
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(
+        result.errors[0].message,
+        current(Key::Op_ArchivePasswordRequired)
+    );
+    assert!(!path.with_extension("").exists());
+    assert!(!oriel_fs::archive::is_unlocked(&path));
+}
+
+#[test]
+fn archive_password_before_publish() {
+    use oriel_core::catalogue::{current, Key};
+    for name in [
+        "mixed.zip",
+        "aes256.zip",
+        "zipcrypto.zip",
+        "data.7z",
+        "names.7z",
+    ] {
+        let t = archive_temp();
+        let fake = Fake::new(&t);
+        let path = t.0.join(name);
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../oriel-fs/tests/fixtures/encrypted")
+                .join(name),
+            &path,
+        )
+        .unwrap();
+        let extract = || {
+            run(
+                JobSpec::Extract {
+                    source: path.clone(),
+                    parent: None,
+                    code_page: 0,
+                },
+                &Options::default(),
+                &fake,
+                &[],
+            )
+        };
+        let locked = extract();
+        assert!(!locked.success);
+        assert_eq!(locked.errors.len(), 1);
+        assert_eq!(
+            locked.errors[0].message,
+            current(Key::Op_ArchivePasswordRequired)
+        );
+        let dest = path.with_extension("");
+        assert!(!dest.exists());
+        oriel_fs::archive::unlock(
+            &path,
+            &oriel_fs::remote::Secret::new(
+                if name == "names.7z" {
+                    "密码123"
+                } else {
+                    "oriel-123"
+                }
+                .into(),
+            ),
+            || false,
+        )
+        .unwrap();
+        let result = extract();
+        assert!(
+            result.success && result.errors.is_empty(),
+            "{name} {:?}",
+            result.errors
+        );
+        assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"alpha");
+        assert_eq!(fs::read(dest.join("b.txt")).unwrap(), b"bravo ".repeat(200));
+        if name != "mixed.zip" {
+            assert_eq!(fs::read(dest.join("empty.txt")).unwrap(), b"");
+            assert_eq!(
+                fs::read(dest.join("子文件夹/中文.txt")).unwrap(),
+                b"charlie"
+            );
+        }
+    }
 }

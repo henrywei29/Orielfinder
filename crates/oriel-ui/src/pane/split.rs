@@ -28,6 +28,7 @@ impl Pane<'_> {
     pub(crate) fn pane_deactivated(&mut self, ctx: &mut PaneContext<'_>) {
         let closed = ctx.nav_popup.close();
         ctx.changed(closed);
+        self.blur_password(ctx);
         self.s.preview.stop_media(ctx.g);
         self.s.preview.blur();
         self.hide_tooltip(ctx);

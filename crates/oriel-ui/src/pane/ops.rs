@@ -64,6 +64,37 @@ enum Purpose {
     Undo(Op),
     Redo(Op),
 }
+/// The head stays in the batch until it finishes. Never part of a JobSpec,
+/// operation log or session snapshot.
+#[derive(Default)]
+pub(crate) struct ExtractBatch {
+    pub jobs: VecDeque<JobSpec>,
+    pub passwords: Vec<oriel_fs::remote::Secret>,
+    pub owner: Option<crate::workspace::PaneId>,
+    pub retry: bool,
+    pub(crate) abandoned: bool,
+}
+impl ExtractBatch {
+    pub fn source(&self) -> Option<&Path> {
+        match self.jobs.front()? {
+            JobSpec::Extract { source, .. } => Some(source),
+            JobSpec::Copy { sources, .. } => sources
+                .iter()
+                .find(|p| oriel_core::location::archive_location(p).is_some())
+                .map(PathBuf::as_path),
+            _ => None,
+        }
+    }
+    fn needs_page(&self, outcome: &Outcome) -> bool {
+        !outcome.cancelled
+            && self.source().is_some()
+            && outcome
+                .errors
+                .iter()
+                .any(|e| e.kind == oriel_ops::jobs::ErrorKind::ArchivePasswordRequired)
+    }
+}
+
 pub(crate) struct Info {
     purpose: Purpose,
     description: String,
@@ -72,7 +103,7 @@ pub(crate) struct Info {
     folders: Vec<PathBuf>,
     native_extract: bool,
     remote: bool,
-    next_extracts: VecDeque<JobSpec>,
+    extract: Option<ExtractBatch>,
 }
 
 /// `(dialog serial, fold_key of every name in the folder)` from the name reader.
@@ -82,6 +113,7 @@ pub(crate) struct Ops {
     pub(crate) window: Arc<AtomicIsize>,
     posted: Arc<AtomicBool>,
     pub history: History,
+    pub(crate) locked: VecDeque<ExtractBatch>,
     jobs: HashMap<JobId, Info>,
     pub(crate) shelf_jobs: std::collections::HashSet<JobId>,
     pub(crate) shelf_done: Vec<(JobId, Vec<(PathBuf, PathBuf)>)>,
@@ -122,6 +154,7 @@ impl Ops {
             posted: Arc::default(),
             history: History::with_depth(settings.undo_history_size()),
             jobs: HashMap::new(),
+            locked: Default::default(),
             shelf_jobs: Default::default(),
             shelf_done: vec![],
             toast: Toast::default(),
@@ -150,6 +183,18 @@ impl Ops {
                 }
             })
         })
+    }
+    /// Closing the window drops what was started from its password page. An
+    /// ordinary queue goes on when the window only hides in the tray.
+    pub(crate) fn cancel_extract_queue(&mut self) {
+        self.locked.retain(|batch| batch.owner.is_none());
+        for job in self.jobs.values_mut() {
+            if let Some(batch) = job.extract.as_mut().filter(|b| b.owner.is_some()) {
+                batch.jobs.truncate(1);
+                batch.passwords.clear();
+                batch.abandoned = true;
+            }
+        }
     }
     pub fn busy_undo(&self) -> bool {
         self.jobs
@@ -203,6 +248,18 @@ impl ShellOps for ShellBackend {
         }
         let staged =
             staging::materialize_entries(&paths, || !control.checkpoint()).map_err(|e| {
+                if matches!(
+                    e,
+                    staging::Error::ArchiveEncrypted | staging::Error::WrongPassword
+                ) {
+                    let mut error = oriel_ops::jobs::OpError::new(
+                        1,
+                        "",
+                        current(Key::Op_ArchivePasswordRequired),
+                    );
+                    error.kind = oriel_ops::jobs::ErrorKind::ArchivePasswordRequired;
+                    return error;
+                }
                 oriel_ops::jobs::OpError::new(
                     if control.cancelled() { 1235 } else { 1 },
                     "",
@@ -484,23 +541,26 @@ impl Pane<'_> {
         let code_page = oriel_fs::archive::code_page();
         self.next_extract(
             ctx,
-            paths
-                .into_iter()
-                .map(|source| JobSpec::Extract {
-                    source,
-                    parent: parent.clone(),
-                    code_page,
-                })
-                .collect(),
+            ExtractBatch {
+                jobs: paths
+                    .into_iter()
+                    .map(|source| JobSpec::Extract {
+                        source,
+                        parent: parent.clone(),
+                        code_page,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
         );
     }
-    fn next_extract(&mut self, ctx: &mut PaneContext<'_>, mut queue: VecDeque<JobSpec>) {
-        if let Some(spec) = queue.pop_front() {
+    pub(crate) fn next_extract(&mut self, ctx: &mut PaneContext<'_>, batch: ExtractBatch) {
+        if let Some(spec) = batch.jobs.front().cloned() {
             if let Some(info) = self
                 .start_job(ctx, spec)
                 .and_then(|id| self.w.ops.jobs.get_mut(&id))
             {
-                info.next_extracts = queue;
+                info.extract = Some(batch);
             }
         }
     }
@@ -549,6 +609,17 @@ impl Pane<'_> {
         let texts = strings.op_texts(description.clone());
         let native_extract = matches!(&spec, JobSpec::Extract { .. }) && !spec.pausable();
         let remote = oriel_ops::remote::applies(&spec);
+        let extract = match &spec {
+            JobSpec::Copy { sources, .. }
+                if oriel_fs::archive::staging::contains_archive(sources) =>
+            {
+                Some(ExtractBatch {
+                    jobs: VecDeque::from([spec.clone()]),
+                    ..Default::default()
+                })
+            }
+            _ => None,
+        };
         match self.w.ops.manager().start(spec, options, texts) {
             Ok(id) => {
                 record(ctx.diag, "op_started", &[("job", &id.to_string())]);
@@ -560,7 +631,7 @@ impl Pane<'_> {
                         folders,
                         native_extract,
                         remote,
-                        next_extracts: VecDeque::new(),
+                        extract,
                     },
                 );
                 if remote {
@@ -665,7 +736,13 @@ impl Pane<'_> {
                 Event::Failed { job, error } => {
                     self.w.bin_changed = true;
                     let strings = self.ops_strings();
-                    let info = self.w.ops.jobs.remove(&job);
+                    let mut info = self.w.ops.jobs.remove(&job);
+                    if error.kind == oriel_ops::jobs::ErrorKind::ArchivePasswordRequired {
+                        if let Some(batch) = info.as_mut().and_then(|i| i.extract.take()) {
+                            self.queue_password(ctx, job, batch);
+                            continue;
+                        }
+                    }
                     if info.as_ref().is_some_and(|i| i.remote) {
                         record(
                             ctx.diag,
@@ -737,11 +814,50 @@ impl Pane<'_> {
             self.open_conflict(ctx, job, conflict, number, total);
         }
     }
+    fn queue_password(&mut self, ctx: &PaneContext<'_>, job: JobId, batch: ExtractBatch) {
+        self.w.ops.manager().remove(job);
+        if !batch.abandoned {
+            self.w.ops.locked.push_back(batch);
+            let _ = platform::post(ctx.hwnd, crate::window::WM_ARCHIVE_BATCH);
+        }
+    }
     fn job_finished(&mut self, ctx: &mut PaneContext<'_>, job: JobId, outcome: Outcome) {
         let strings = self.ops_strings();
-        let Some(info) = self.w.ops.jobs.remove(&job) else {
+        let Some(mut info) = self.w.ops.jobs.remove(&job) else {
             return;
         };
+        if let Some(mut batch) = info.extract.take() {
+            if batch.needs_page(&outcome) {
+                self.queue_password(ctx, job, batch);
+                return;
+            }
+            if !outcome.cancelled {
+                if let (Some(pane), Some(path)) = (
+                    batch.owner,
+                    outcome.affected_paths.first().filter(|_| outcome.success),
+                ) {
+                    if let Some(folder) = path.parent() {
+                        self.w
+                            .outbox
+                            .push(crate::workspace::route::PaneTask::Select(
+                                super::edit_ops::PendingSelect {
+                                    pane,
+                                    folder: folder.to_owned(),
+                                    want: super::edit_ops::Want::Path {
+                                        path: path.clone(),
+                                        rename: false,
+                                    },
+                                    generation: 0,
+                                    deadline: Instant::now() + Duration::from_secs(2),
+                                },
+                            ));
+                    }
+                }
+                batch.jobs.pop_front();
+                batch.retry = false;
+                self.next_extract(ctx, batch);
+            }
+        }
         if info.remote {
             record(
                 ctx.diag,
@@ -767,9 +883,6 @@ impl Pane<'_> {
                 ("errors", &outcome.errors.len().to_string()),
             ],
         );
-        if !outcome.cancelled {
-            self.next_extract(ctx, info.next_extracts);
-        }
         #[cfg(not(feature = "release"))]
         if self.w.test_hook.is_some() {
             record(
@@ -1393,6 +1506,10 @@ impl Pane<'_> {
         if self.w.bench.is_some() {
             platform::set_timer(ctx.hwnd, TIMER_TEST_OPS, 1500);
         }
+        if step.starts_with("archive:") {
+            crate::window::password::test_step(step);
+            return;
+        }
         if step == "zip:props" {
             if let Some(loc) = self.toolbar_target().and_then(|t| {
                 t.items
@@ -1935,6 +2052,73 @@ mod tests {
                 item_count: 0,
             },
         }
+    }
+    #[test]
+    fn archive_password_close_abandons_remaining_jobs() {
+        let mut ops = Ops::new(Arc::default(), &oriel_core::settings::Settings::default());
+        let batch = |owner: Option<u32>| {
+            let mut batch = ExtractBatch {
+                owner: owner.map(crate::workspace::PaneId),
+                ..Default::default()
+            };
+            for name in ["a.zip", "b.zip"] {
+                batch.jobs.push_back(JobSpec::Extract {
+                    source: name.into(),
+                    parent: None,
+                    code_page: 0,
+                });
+            }
+            batch.passwords.push(Default::default());
+            batch
+        };
+        for (job, owner) in [(1, Some(7)), (2, None)] {
+            ops.jobs.insert(
+                job,
+                Info {
+                    purpose: Purpose::Run,
+                    description: String::new(),
+                    folders: vec![],
+                    native_extract: false,
+                    remote: false,
+                    extract: Some(batch(owner)),
+                },
+            );
+            ops.locked.push_back(batch(owner));
+        }
+        ops.cancel_extract_queue();
+        let stopped = ops.jobs[&1].extract.as_ref().unwrap();
+        assert!(stopped.abandoned);
+        assert_eq!(stopped.jobs.len(), 1);
+        assert!(stopped.passwords.is_empty());
+        let plain = ops.jobs[&2].extract.as_ref().unwrap();
+        assert!(!plain.abandoned);
+        assert_eq!(plain.jobs.len(), 2);
+        assert_eq!(ops.locked.len(), 1);
+        assert!(ops.locked[0].owner.is_none());
+    }
+    #[test]
+    fn archive_password_routing_preserves_destination_and_queue() {
+        let mut batch = ExtractBatch::default();
+        for name in ["first.zip", "second.rar"] {
+            batch.jobs.push_back(JobSpec::Extract {
+                source: name.into(),
+                parent: Some("output".into()),
+                code_page: 936,
+            });
+        }
+        let mut o = outcome(false, false, 1);
+        assert!(!batch.needs_page(&o));
+        o.errors[0].kind = oriel_ops::jobs::ErrorKind::ArchivePasswordRequired;
+        assert!(batch.needs_page(&o));
+        assert_eq!(batch.jobs.len(), 2);
+        assert_eq!(
+            batch.jobs[0].destination().as_deref(),
+            Some(Path::new("output"))
+        );
+        assert!(batch.owner.is_none());
+        o.cancelled = true;
+        assert!(!batch.needs_page(&o));
+        assert!(!batch.needs_page(&outcome(true, false, 0)));
     }
     #[test]
     fn imp007_refusal_does_not_hide_other_failures() {

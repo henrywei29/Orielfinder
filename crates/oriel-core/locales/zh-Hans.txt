@@ -434,7 +434,7 @@ Ui_paint_tooltip_label_1	拆分视图
 Ui_palette_palette_category_1	视图
 Ui_palette_palette_category_2	暂存架
 Ui_palette_palette_not_available_1	当前命令在当前上下文不可用
-Ui_preview_preview_archive_encrypted_1	压缩文件已加密，无法列出内容
+Ui_preview_preview_archive_encrypted_1	压缩包已加密，请先打开并输入密码
 Ui_preview_preview_empty_1	选择文件后显示预览
 Ui_preview_preview_font_fallback_1	无法加载此字体文件，以下用系统字体显示。
 Ui_preview_preview_media_loading_1	正在打开媒体…
@@ -499,7 +499,7 @@ Ui_strings_folder_error_11	TLS 连接失败
 Ui_strings_folder_error_12	服务器指纹已改变
 Ui_strings_folder_error_13	连接失败，请检查服务器
 Ui_strings_folder_error_14	压缩包已损坏，或使用了不支持的格式。
-Ui_strings_folder_error_15	压缩包已加密。
+Ui_strings_folder_error_15	压缩包已加密，请输入密码
 Ui_strings_folder_error_16	压缩包里的项目超过浏览上限。
 Ui_strings_folder_error_17	压缩包正被占用。
 Ui_strings_folder_error_18	暂不支持此位置。
@@ -1233,3 +1233,8 @@ Settings_FileDialogTakeoverSwitch	改用 {0}
 Settings_FileDialogTakeoverConfirmPrompt	将由 {0} 接管系统的打开和保存对话框，{1} 不再接管。之后可随时在 {1} 的设置中切换回去。
 Settings_FileDialogTakeoverConfirm	切换
 Settings_FileDialogTakeoverFailed	无法更改文件对话框设置。
+ArchivePasswordExtract	压缩包已加密，输入密码后开始解压
+ArchivePasswordName	压缩包密码
+ArchivePasswordAction	解压
+ArchivePasswordChecking	正在验证…
+ArchivePasswordWrong	密码不正确，请重试

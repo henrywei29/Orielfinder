@@ -666,6 +666,27 @@ impl Miller {
         Some([body[0], y, body[2], y + row])
     }
     /// A column's item area clipped to the view (physical px).
+    pub(crate) fn password_boxes(&self, index: usize) -> Option<[[f32; 4]; 2]> {
+        let c = self.columns.get(index)?;
+        let scale = self.scale();
+        let body = c.body(scale);
+        Some([c.panel.field()?, c.panel.retry_rect()].map(|mut r| {
+            for (i, v) in r.iter_mut().enumerate() {
+                *v = *v * scale + body[i % 2];
+            }
+            r
+        }))
+    }
+    pub(crate) fn refresh_encrypted(&mut self, path: &Path) {
+        for i in 0..self.columns.len() {
+            let c = &self.columns[i];
+            if c.model.as_ref().is_some_and(|m| m.panel.encrypted())
+                && crate::pane::password::same_archive(&c.path, path)
+            {
+                self.retry(i);
+            }
+        }
+    }
     pub(crate) fn column_body(&self, index: usize) -> Option<[f32; 4]> {
         let c = self.columns.get(index)?;
         let mut body = c.body(self.scale());
