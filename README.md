@@ -10,7 +10,7 @@
 
 ## 更新方法
 
-1. 改 `roadmap.json`：`updated` 写当天日期；`columns` 是三列，依次为已发布（`shipped`）、下个版本（`next`）、计划中（`planned`），`tag` 写版本号，每个文字都按中文、英文的顺序写。
+1. 改 `roadmap.json`：`updated` 写当天日期；`columns` 依次为已发布（`shipped`）、下个版本（`next`）、计划中（`planned`），下个版本的范围还没定时可以先不写这一列，`tag` 写版本号，每个文字都按中文、英文的顺序写。
 2. 运行 `python render_roadmap.py`，在浏览器里打开四张 SVG，确认文字没有重叠或超出。
 3. JSON 和四张 SVG 一起提交并推送。首页几分钟后显示新图。项目有增减时，`main` 里两份 README 的图片说明（alt）也要跟着改。
 

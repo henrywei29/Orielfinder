@@ -11,67 +11,52 @@
 <path d="M146 92l3.6 3.8-3.6 3.8" fill="none" stroke="#a2a9b3" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="160.0" y="100.5" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="start">Roadmap</text>
 <path d="M30 122h900" stroke="#3a3c42"/>
-<rect x="38.0" y="130" width="284.0" height="34" rx="6" fill="#26282c"/><rect x="38.0" y="136" width="4" height="22" rx="2" fill="#4cc27c"/><g transform="translate(51.0 139) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
+<rect x="38.0" y="130" width="434.0" height="34" rx="6" fill="#26282c"/><rect x="38.0" y="136" width="4" height="22" rx="2" fill="#4cc27c"/><g transform="translate(51.0 139) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
 <text x="78.0" y="152.0" font-size="14.5" font-weight="700" fill="#eceef1" text-anchor="start">Released</text>
-<text x="149.2" y="152.0" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="start">2.0.2</text>
-<text x="296.0" y="152.0" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="end">3</text>
-<path d="M305.0 143l4 4.2-4 4.2" fill="none" stroke="#eceef1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="149.2" y="152.0" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="start">2.0.3</text>
+<text x="446.0" y="152.0" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="end">5</text>
+<path d="M455.0 143l4 4.2-4 4.2" fill="none" stroke="#eceef1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="55.0" cy="191" r="8" fill="#4cc27c"/><path d="M51.4 191.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="72.0" y="196.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Take over File Explorer windows</text>
-<text x="72.0" y="215.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Folders opened by other apps show in</text>
-<text x="72.0" y="232.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">OrielFolder. Off by default</text>
-<rect x="38.0" y="243" width="284.0" height="73" rx="6" fill="#26282c"/>
-<circle cx="55.0" cy="262" r="8" fill="#4cc27c"/><path d="M51.4 262.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="72.0" y="267.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Open and Save dialogs in 32-bit</text>
-<text x="72.0" y="286.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">apps</text>
-<text x="72.0" y="305.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">The compact dialogs work in more apps</text>
-<circle cx="55.0" cy="335" r="8" fill="#4cc27c"/><path d="M51.4 335.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="72.0" y="340.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Keep your tabs</text>
-<text x="72.0" y="359.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Optional when you reopen the main</text>
-<text x="72.0" y="376.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">window</text>
-<path d="M330.0 122v334" stroke="#3a3c42"/>
-<rect x="338.0" y="130" width="284.0" height="34" rx="6" fill="#1d4f7c"/><rect x="338.0" y="136" width="4" height="22" rx="2" fill="#5cb0f5"/><g transform="translate(351.0 139) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
-<text x="378.0" y="152.0" font-size="14.5" font-weight="700" fill="#eaf4ff" text-anchor="start">Next version</text>
-<text x="477.9" y="152.0" font-size="13.5" font-weight="400" fill="#eaf4ff" text-anchor="start">2.0.3</text>
-<text x="596.0" y="152.0" font-size="13.5" font-weight="400" fill="#eaf4ff" text-anchor="end">3</text>
-<path d="M605.0 143l4 4.2-4 4.2" fill="none" stroke="#eaf4ff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="355.0" cy="191" r="8" fill="#5cb0f5"/><path d="M355.0 195v-7.6M351.8 190.4l3.2-3.2 3.2 3.2" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="372.0" y="196.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Audio and video previews fixed</text>
-<text x="372.0" y="215.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">They no longer crash the app, as in</text>
-<text x="372.0" y="232.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">2.0.0 to 2.0.2</text>
-<rect x="338.0" y="243" width="284.0" height="71" rx="6" fill="#26282c"/>
-<circle cx="355.0" cy="262" r="8" fill="#5cb0f5"/><path d="M355.0 266v-7.6M351.8 261.4l3.2-3.2 3.2 3.2" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="372.0" y="267.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Safer deletion</text>
-<text x="372.0" y="286.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Asks first when a file can&#x27;t go to the</text>
-<text x="372.0" y="303.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Recycle Bin</text>
-<circle cx="355.0" cy="333" r="8" fill="#5cb0f5"/><path d="M355.0 337v-7.6M351.8 332.4l3.2-3.2 3.2 3.2" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="372.0" y="338.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">More reliable updates</text>
-<text x="372.0" y="357.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Updates finish even while other apps</text>
-<text x="372.0" y="374.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">use the file dialogs</text>
-<path d="M630.0 122v334" stroke="#3a3c42"/>
-<rect x="638.0" y="130" width="284.0" height="34" rx="6" fill="#26282c"/><rect x="638.0" y="136" width="4" height="22" rx="2" fill="#ae97f0"/><g transform="translate(651.0 139) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
-<text x="678.0" y="152.0" font-size="14.5" font-weight="700" fill="#eceef1" text-anchor="start">Planned</text>
+<text x="72.0" y="196.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Open 7z and RAR in place</text>
+<text x="72.0" y="215.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Browse them like ZIP, with passwords for encrypted ones</text>
+<rect x="38.0" y="226" width="434.0" height="54" rx="6" fill="#26282c"/>
+<circle cx="55.0" cy="245" r="8" fill="#4cc27c"/><path d="M51.4 245.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="72.0" y="250.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">HEIC photo preview</text>
+<text x="72.0" y="269.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">See photos from your phone at full size</text>
+<circle cx="55.0" cy="299" r="8" fill="#4cc27c"/><path d="M51.4 299.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="72.0" y="304.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Audio and video previews fixed</text>
+<text x="72.0" y="323.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">They no longer crash the app, as in 2.0.0 to 2.0.2</text>
+<rect x="38.0" y="334" width="434.0" height="54" rx="6" fill="#26282c"/>
+<circle cx="55.0" cy="353" r="8" fill="#4cc27c"/><path d="M51.4 353.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="72.0" y="358.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Safer deletion</text>
+<text x="72.0" y="377.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Asks first when a file can&#x27;t go to the Recycle Bin</text>
+<circle cx="55.0" cy="407" r="8" fill="#4cc27c"/><path d="M51.4 407.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="72.0" y="412.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">More reliable updates</text>
+<text x="72.0" y="431.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Updates finish even while other apps use the file dialogs</text>
+<path d="M480.0 122v334" stroke="#3a3c42"/>
+<rect x="488.0" y="130" width="434.0" height="34" rx="6" fill="#26282c"/><rect x="488.0" y="136" width="4" height="22" rx="2" fill="#ae97f0"/><g transform="translate(501.0 139) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
+<text x="528.0" y="152.0" font-size="14.5" font-weight="700" fill="#eceef1" text-anchor="start">Planned</text>
 <text x="896.0" y="152.0" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="end">5</text>
 <path d="M905.0 143l4 4.2-4 4.2" fill="none" stroke="#eceef1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="655.0" cy="191" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
-<text x="672.0" y="196.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Recommended settings</text>
-<text x="672.0" y="215.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">The main feature switches on one page</text>
-<rect x="638.0" y="226" width="284.0" height="54" rx="6" fill="#26282c"/>
-<circle cx="655.0" cy="245" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
-<text x="672.0" y="250.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Sort downloads automatically</text>
-<text x="672.0" y="269.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Into a folder you pick for each site</text>
-<circle cx="655.0" cy="299" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
-<text x="672.0" y="304.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Recent items on Home</text>
-<text x="672.0" y="323.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Get back to where you were</text>
-<rect x="638.0" y="334" width="284.0" height="54" rx="6" fill="#26282c"/>
-<circle cx="655.0" cy="353" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
-<text x="672.0" y="358.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Drag to reorder the sidebar</text>
-<text x="672.0" y="377.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Move single items or whole sections</text>
-<circle cx="655.0" cy="407" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
-<text x="672.0" y="412.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Toolbar for narrow windows</text>
-<text x="672.0" y="431.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Extra buttons go into a small panel</text>
+<circle cx="505.0" cy="191" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="522.0" y="196.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Recommended settings</text>
+<text x="522.0" y="215.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">The main feature switches on one page</text>
+<rect x="488.0" y="226" width="434.0" height="54" rx="6" fill="#26282c"/>
+<circle cx="505.0" cy="245" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="522.0" y="250.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Sort downloads automatically</text>
+<text x="522.0" y="269.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Into a folder you pick for each site</text>
+<circle cx="505.0" cy="299" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="522.0" y="304.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Recent items on Home</text>
+<text x="522.0" y="323.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Get back to where you were</text>
+<rect x="488.0" y="334" width="434.0" height="54" rx="6" fill="#26282c"/>
+<circle cx="505.0" cy="353" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="522.0" y="358.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Drag to reorder the sidebar</text>
+<text x="522.0" y="377.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Move single items or whole sections</text>
+<circle cx="505.0" cy="407" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="522.0" y="412.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">Toolbar for narrow windows</text>
+<text x="522.0" y="431.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">Extra buttons go into a small panel</text>
 <path d="M30 456h900" stroke="#3a3c42"/>
-<text x="48.0" y="480.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">11 items  |  Updated 2026-12-22</text>
+<text x="48.0" y="480.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">10 items  |  Updated 2026-12-22</text>
 <text x="912.0" y="480.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="end">Want something sooner? Open an issue</text>
 <rect x="30" y="30" width="900" height="464" rx="12" fill="none" stroke="#3a3c42"/>
 </svg>

@@ -4,18 +4,10 @@
     {
       "status": "shipped",
       "title": ["已发布", "Released"],
-      "tag": "2.0.2",
-      "items": [
-        {"title": ["接管资源管理器窗口", "Take over File Explorer windows"], "text": ["其他软件打开的文件夹改在 OrielFolder 里显示，默认关闭", "Folders opened by other apps show in OrielFolder. Off by default"]},
-        {"title": ["支持 32 位软件的打开和保存框", "Open and Save dialogs in 32-bit apps"], "text": ["更多软件可以用上紧凑的对话框", "The compact dialogs work in more apps"]},
-        {"title": ["保留标签页", "Keep your tabs"], "text": ["可以设成重开主窗口时保留", "Optional when you reopen the main window"]}
-      ]
-    },
-    {
-      "status": "next",
-      "title": ["下个版本", "Next version"],
       "tag": "2.0.3",
       "items": [
+        {"title": ["直接打开 7z 和 RAR", "Open 7z and RAR in place"], "text": ["和 ZIP 一样浏览，加密的可以输入密码", "Browse them like ZIP, with passwords for encrypted ones"]},
+        {"title": ["预览 HEIC 照片", "HEIC photo preview"], "text": ["手机拍的照片可以直接看大图", "See photos from your phone at full size"]},
         {"title": ["预览音频和视频不再闪退", "Audio and video previews fixed"], "text": ["修复 2.0.0 到 2.0.2 都有的问题", "They no longer crash the app, as in 2.0.0 to 2.0.2"]},
         {"title": ["删除更稳妥", "Safer deletion"], "text": ["文件进不了回收站时，先问你再永久删除", "Asks first when a file can't go to the Recycle Bin"]},
         {"title": ["更新更可靠", "More reliable updates"], "text": ["对话框组件被占用时也能完成更新", "Updates finish even while other apps use the file dialogs"]}
