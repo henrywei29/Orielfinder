@@ -1,71 +1,117 @@
-# Orielfolder
+# OrielFolder
 
-Orielfolder is the public Windows desktop distribution and source repository for the **Orielfolder** file manager. It contains the WinUI 3 desktop application, background thumbnail and document preview workers, Listary 6 integration adapter, automated verification suite, packaging scripts, and prebuilt Windows x64 setup installer.
+[中文](#中文) · [English](#english) · [下载最新版 / Download](https://github.com/henrywei29/Orielfinder/releases/latest)
 
-End users do not need the build toolchain to install Orielfolder. Use the prebuilt setup executable under [`dist/`](dist/) to install the self-contained Windows x64 application directly.
+## 中文
+
+OrielFolder 是 Windows 10 / 11 上的文件管理器，支持 Miller 列、标签页、多窗格和空格键快速查看。2.x 用 Rust 重新编写，界面直接由 Win32、Direct2D 和 DirectWrite 绘制。
+
+### 下载和安装
+
+1. 打开[最新版 Release](https://github.com/henrywei29/Orielfinder/releases/latest)，下载 `OrielFolder-<版本>-x64-Setup.exe`。
+2. 双击运行。程序只为当前用户安装，不需要管理员权限。
+
+系统要求：64 位（x64）Windows 10 2004（内部版本 19041）或更新版本，或 Windows 11。
+
+**提示「Windows 已保护你的电脑」？** 安装包没有代码签名，所以 Windows 会显示未知发布者。请只从本仓库的 Releases 下载，点「更多信息 → 仍要运行」继续。想先核对文件，可以把下面命令的结果和 Release 附带的 `.sha256` 文件对比，不一致就不要运行：
+
+```powershell
+Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
+```
+
+**已经装了 2.x？** 在「设置 → 关于 → 检查更新」里更新，或者直接运行新安装包覆盖。不要先卸载，卸载默认会删除设置和数据。
+
+**还在用 1.x？** 1.x 不会自动升级到 2.x，两者可以同时安装。先在 1.x 里导出配置，再到 2.x 的「设置 → 常规 → 配置备份」导入。
+
+### 主要功能
+
+- **视图**：Miller 列、详细信息、列表、图标，用 `Ctrl+1` 到 `Ctrl+4` 切换；支持排序、分组和批量重命名。
+- **标签页和多窗格**：双窗格，或最多 2×2 的平铺、浮动窗格；布局可以存成命名工作区。
+- **预览**：按空格键快速查看图片、PDF、Office 文档、代码和音视频；扫描件可以识别文字并复制。
+- **文件操作**：本地文件的复制、移动和移到回收站可以撤销，进度可以暂停或取消；暂存架用来临时收集不同文件夹里的文件。
+- **压缩包**：直接浏览 ZIP；可以解压 ZIP、7z、RAR、TAR、CAB 等格式，也可以压缩为 ZIP。
+- **搜索和整理**：递归搜索、搜索语法、收藏夹、颜色标签和文件夹标签。
+- **连接**：FTP、FTPS、SFTP、网络共享、WSL、云盘和 Git 状态。
+- **系统集成**（默认关闭）：设为默认文件管理器，或接管其他程序的打开和保存对话框。
+- **外观**：浅色、深色和多套配色主题，可以换强调色、字体和图标包；界面有 10 种语言。
+
+Office 版式预览需要本机装有对应的 Microsoft Office 应用。Windows N 版需要先装「媒体功能包」才能预览音视频。每个版本的改动和已知问题见 [Releases](https://github.com/henrywei29/Orielfinder/releases)。
+
+### 隐私
+
+2.x 不收集使用数据，崩溃信息只保存在本机。程序每小时读取一次 GitHub 上的更新清单，不发送设备或用户标识，可以在「设置 → 关于」里关闭。
+
+### 反馈
+
+遇到问题或有建议，请[提交 Issue](https://github.com/henrywei29/Orielfinder/issues)，并写上「设置 → 关于」里显示的版本号和你的 Windows 版本。
+
+### 源代码
+
+| 分支 | 内容 |
+|---|---|
+| [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | 2.x 的 Rust 源码，目前在这里开发 |
+| `main`（当前页面） | 1.x 的 WinUI 3 / .NET 8 源码，已停止开发 |
+
+### 许可证和来源
+
+OrielFolder 以 [GPL-3.0](LICENSE) 发布，UnRAR 例外条款见 [LICENSE.md](LICENSE.md)。第三方组件的许可证，1.x 见 [OpenSourceLicenses.md](OpenSourceLicenses.md)，2.x 见 [`assets/licenses`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2/assets/licenses)。
+
+1.x 修改自 LumiBear Studio 的 GPL-3.0 项目 [SPAN Finder](https://github.com/LumiBearStudio/SpanFinder)，压缩功能使用同一作者的 [OtterZip](https://github.com/LumiBearStudio/OtterZip)。OrielFolder 是独立维护的项目，与 LumiBear Studio 没有隶属关系。
 
 ---
 
-Orielfolder 是面向 Windows 10/11 的现代桌面文件管理器开源仓库与发行包。仓库包含完整的 WinUI 3 桌面主程序、缩略图与 Office/PDF 文档预览工作进程、Listary 6 集成插件、自动化测试脚本以及预构建的 Windows x64 安装程序。
+## English
 
-普通用户无需配置开发环境或从源码编译，可直接使用 [`dist/`](dist/) 目录下的预构建安装包 [`OrielFolder-1.0.3-x64-Setup.exe`](dist/OrielFolder-1.0.3-x64-Setup.exe) 完成安装。
+OrielFolder is a file manager for Windows 10 and 11 with Miller columns, tabs, multiple panes and Quick Look on the Space key. Version 2.x is a rewrite in Rust that draws its interface directly with Win32, Direct2D and DirectWrite.
 
-## Repository contents
+### Download and install
 
-| Path | Description |
-| :--- | :--- |
-| [`dist/`](dist/) | Prebuilt Windows x64 setup installer (`OrielFolder-1.0.3-x64-Setup.exe`) and installation notes (`install-notice.txt`) / 预构建 Windows x64 安装程序与安装说明 |
-| [`src/`](src/) | Solution source code (`OrielFolder` main app, `OrielFolder.Thumbs` worker, `OrielFolder.DocumentPreview.Worker`, `Listary.FileAppPlugin.OrielFolder`, `OrielFolder.Tests`, `OrielFolder.UITests`) / 核心源码与测试工程 |
-| [`installer/`](installer/) | Inno Setup script (`OrielFolder.iss`) and PowerShell setup helpers (`Install-OrielFolder.ps1`, `Install-OrielFolder-Machine.ps1`) / 安装向导配置与脚本 |
-| [`tests/`](tests/) | Integration, UI layout, preview, and regression verification scripts / 集成测试与回归验证脚本 |
-| [`third_party/`](third_party/) | Vendored native archive engine (`otterzip_ffi.dll`) and integrity checks / 原生压缩包引擎组件 |
-| [`package-oriel.ps1`](package-oriel.ps1) | End-to-end distribution builder (MSIX packaging, signing, and `.exe` setup compilation) / 一键打包与签名脚本 |
-| [`build-dev.ps1`](build-dev.ps1) | Local development build entry script / 本地开发构建脚本 |
-| [`start-dev.ps1`](start-dev.ps1) | Local development package registration and launch script / 本地开发启动脚本 |
-| [`LICENSE`](LICENSE) / [`LICENSE.md`](LICENSE.md) | GPL-3.0 license and fork notice / 开源许可证与分支声明 |
+1. Open the [latest release](https://github.com/henrywei29/Orielfinder/releases/latest) and download `OrielFolder-<version>-x64-Setup.exe`.
+2. Run it. It installs for the current user only and does not need administrator rights.
 
-## Quick installation (Prebuilt `.exe`)
+Requires 64-bit (x64) Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
-1. Download the `dist/` folder (`OrielFolder-1.0.3-x64-Setup.exe` together with `OrielFolder-1.0.3-x64-Setup-1.bin` ~ `-3.bin` in the same directory) or the single-file installer from [GitHub Releases](https://github.com/henrywei29/Orielfinder/releases).
-2. Double-click `OrielFolder-1.0.3-x64-Setup.exe` on Windows 10 (version 2004 / build 19041) or Windows 11 (x64).
-3. Review the installation notice, check **I agree to trust this app certificate / 我同意安装此应用的签名证书** (adds the self-signed public certificate to Windows `Trusted People` for MSIX package verification), and optionally enable the desktop shortcut or **Listary 6 integration**.
-4. Launch **Orielfolder** from the Start Menu or desktop shortcut.
-
-> **Note**: The main application bundles self-contained .NET 8 and Windows App SDK runtimes. Office document preview requires a local Microsoft Office installation; PDF/Web preview requires Microsoft Edge WebView2 Runtime.
-
-## Key capabilities
-
-- **Miller Columns & Inline Tree View**: Fast hierarchical column navigation (`Ctrl+1`) alongside Details (`Ctrl+2`), List (`Ctrl+3`), and Icon (`Ctrl+4`) views with inline folder tree expansion.
-- **Multi-Pane Split Workspace**: Dual-pane and quad-pane workspace layouts with independent tabs, drag-and-drop file operations, and a floating **Shelf** for staging files across directories.
-- **Document Preview, Quick Look & OCR**: Built-in preview panel and `Space` Quick Look window supporting images, PDFs (with annotations & export), Office documents (Word/Excel/PowerPoint), syntax-highlighted source code, archives, and offline image OCR.
-- **Folder Tags & Color Labels**: Persistent color tags and custom label categories without polluting user folders with `desktop.ini` files.
-- **Listary 6 Integration**: Dedicated `Listary.FileAppPlugin.OrielFolder` bridge for instant folder switching and file dialog integration.
-- **Configuration Backup & Product Icons**: Export/import full user settings and switch between **Blue** and **Classic** application icon themes.
-
-## Build from source
-
-### Prerequisites
-
-- Windows 10 SDK (10.0.19041.0 or later)
-- .NET 8 SDK (`8.0.406` or compatible, configured via [`global.json`](global.json))
-- Inno Setup 6/7 (for compiling the `.exe` installer via `package-oriel.ps1`)
-
-### Commands
+**Seeing "Windows protected your PC"?** The installer is not code-signed, so Windows reports an unknown publisher. Download it only from this repository's Releases, then choose **More info → Run anyway**. To check the file first, compare the output of this command with the `.sha256` file attached to the release, and do not run the installer if they differ:
 
 ```powershell
-# Build the development application (x64)
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-dev.ps1
-
-# Build the Listary 6 plugin
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-listary-plugin.ps1
-
-# Verify OrielFolder identity isolation
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\test-oriel-profile.ps1
-
-# Build full MSIX + signed Setup.exe installer
-powershell -NoProfile -ExecutionPolicy Bypass -File .\package-oriel.ps1
+Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
 ```
 
-## License
+**Already on 2.x?** Update from **Settings → About → Check for updates**, or run the new installer over the existing version. Do not uninstall first: uninstalling deletes your settings and data by default.
 
-Orielfolder is distributed under the [GNU General Public License v3.0](LICENSE). See [LICENSE.md](LICENSE.md) and [OpenSourceLicenses.md](OpenSourceLicenses.md) for third-party notices and the UnRAR exception.
+**Still on 1.x?** 1.x does not upgrade itself to 2.x, and the two can be installed side by side. Export your configuration in 1.x, then import it in 2.x under **Settings → General → Configuration backup**.
+
+### Features
+
+- **Views**: Miller columns, details, list and icons, switched with `Ctrl+1` to `Ctrl+4`; sorting, grouping and batch rename.
+- **Tabs and panes**: dual pane, or up to 2×2 tiled or floating panes; save a layout as a named workspace.
+- **Preview**: press Space for a quick look at images, PDFs, Office documents, code, audio and video; text in scanned pages can be recognized and copied.
+- **File operations**: undo for local copies, moves and deletions to the Recycle Bin; pause or cancel long operations; the Shelf collects files from different folders.
+- **Archives**: browse ZIP files in place; extract ZIP, 7z, RAR, TAR, CAB and more; compress to ZIP.
+- **Search and organize**: recursive search with query syntax, favorites, color tags and folder tags.
+- **Connections**: FTP, FTPS, SFTP, network shares, WSL, cloud drives and Git status.
+- **System integration** (off by default): set OrielFolder as the default file manager, or use it for other apps' Open and Save dialogs.
+- **Appearance**: light, dark and several color themes, with a choice of accent color, fonts and icon packs; 10 interface languages.
+
+Office layout preview needs the matching Microsoft Office app installed. Windows N editions need the Media Feature Pack to preview audio and video. See [Releases](https://github.com/henrywei29/Orielfinder/releases) for what changed in each version and its known issues.
+
+### Privacy
+
+2.x collects no usage data, and crash information stays on your computer. The app reads an update manifest from GitHub once an hour without sending any device or user identifier. You can turn this off in **Settings → About**.
+
+### Feedback
+
+To report a problem or suggest something, [open an issue](https://github.com/henrywei29/Orielfinder/issues). Include the version shown in **Settings → About** and your Windows version.
+
+### Source code
+
+| Branch | Contents |
+|---|---|
+| [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | Rust source for 2.x, where development happens |
+| `main` (this page) | WinUI 3 / .NET 8 source for 1.x, no longer developed |
+
+### License and origin
+
+OrielFolder is released under [GPL-3.0](LICENSE); see [LICENSE.md](LICENSE.md) for the UnRAR exception. Third-party licenses are listed in [OpenSourceLicenses.md](OpenSourceLicenses.md) for 1.x and in [`assets/licenses`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2/assets/licenses) for 2.x.
+
+1.x is a modified version of [SPAN Finder](https://github.com/LumiBearStudio/SpanFinder), a GPL-3.0 project by LumiBear Studio, and archive support uses [OtterZip](https://github.com/LumiBearStudio/OtterZip) by the same author. OrielFolder is maintained independently and is not affiliated with LumiBear Studio.
