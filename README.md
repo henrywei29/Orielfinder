@@ -1,117 +1,228 @@
+<div align="center">
+
+<img src=".github/readme/icon.png" width="112" alt="OrielFolder 图标">
+
 # OrielFolder
 
-[中文](#中文) · [English](#english) · [下载最新版 / Download](https://github.com/henrywei29/Orielfinder/releases/latest)
+**Windows 上的分栏文件管理器：每一层文件夹都看得见，按空格键就能预览。**
 
-## 中文
+[![最新版本](https://img.shields.io/github/v/release/henrywei29/Orielfinder?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=2f7de1)](https://github.com/henrywei29/Orielfinder/releases/latest)
+[![Stars](https://img.shields.io/github/stars/henrywei29/Orielfinder?color=f0a92e)](https://github.com/henrywei29/Orielfinder/stargazers)
+![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-2f7de1)
+[![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-4c9a6a)](LICENSE)
 
-OrielFolder 是 Windows 10 / 11 上的文件管理器，支持 Miller 列、标签页、多窗格和空格键快速查看。2.x 用 Rust 重新编写，界面直接由 Win32、Direct2D 和 DirectWrite 绘制。
+**中文** · [English](README.en.md)
 
-### 下载和安装
+</div>
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/zh/hero-dark.webp">
+  <img src=".github/readme/zh/hero-light.webp" alt="OrielFolder 主窗口：左边是侧边栏，中间三列依次是文件夹、子文件夹和照片，右边是照片预览">
+</picture>
+</p>
+
+<div align="center">
+
+[![下载 OrielFolder](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20OrielFolder-Windows%20x64-2f7de1?style=for-the-badge)](https://github.com/henrywei29/Orielfinder/releases/latest)
+
+免费开源 · 安装包约 23 MB · 不需要管理员权限 · [安装说明](#安装)
+
+<table>
+  <tr>
+    <td align="center" width="25%"><b>约 0.13 秒</b><br>从启动到看到文件</td>
+    <td align="center" width="25%"><b>约 30 MB</b><br>刚打开时的内存</td>
+    <td align="center" width="25%"><b>约 8 倍</b><br>复制 1 万个小文件的速度，对比 Windows 系统复制</td>
+    <td align="center" width="25%"><b>0</b><br>使用数据收集</td>
+  </tr>
+</table>
+
+<sub>前三项是在开发者的一台笔记本上实测的，<a href="#性能数据">测试条件见下方</a>。</sub>
+
+</div>
+
+## 为什么用它
+
+- **不会在文件夹里迷路。** 点开一个文件夹，内容出现在右边的新一列，上一层还留在原处。
+- **不用打开软件就能看。** 图片、PDF、Office 文档、代码、压缩包，选中后按空格键就能预览。
+- **大量小文件复制得快。** 可以暂停、继续、取消，复制错了按 `Ctrl+Z` 撤销。
+- **一个窗口做完整理。** 多窗格、标签页、暂存架、批量重命名和颜色标签都在里面。
+- **不打扰你。** 没有广告，不用注册账号，不收集使用数据。
+
+## 功能一览
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src=".github/readme/zh/quick-look.webp" alt="快速查看窗口里的一张极光照片"><br>
+      <b>空格键快速查看</b><br>
+      不离开当前文件夹就能看大图，左右方向键切换上一个和下一个。
+    </td>
+    <td width="50%" valign="top">
+      <img src=".github/readme/zh/panes.webp" alt="2×2 四个窗格，分别用不同视图显示四个文件夹"><br>
+      <b>多窗格</b><br>
+      双窗格、2×2 平铺或浮动窗格。每格有自己的路径和视图，常用布局可以存成工作区。
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src=".github/readme/zh/documents.webp" alt="右侧预览面板显示一份 PDF"><br>
+      <b>文档预览和批注</b><br>
+      翻看 PDF 和 Office 文档，用画笔、荧光笔、文字和马赛克做标记，另存为新的 PDF，不改原文件。
+    </td>
+    <td valign="top">
+      <img src=".github/readme/zh/ocr.webp" alt="扫描收据上的文字被选中"><br>
+      <b>复制扫描件里的文字</b><br>
+      图片和扫描版 PDF 会自动识别文字，像普通文本一样选中、复制。
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src=".github/readme/zh/search.webp" alt="搜索 kind:image 列出所有子文件夹里的图片"><br>
+      <b>按条件搜索</b><br>
+      <code>kind:image size:&gt;5MB date:thisweek</code> 这样写，就能按类型、大小、日期、扩展名和内容查找。
+    </td>
+    <td valign="top">
+      <img src=".github/readme/zh/archive.webp" alt="直接浏览 ZIP 里的文件并预览图片"><br>
+      <b>像文件夹一样打开 ZIP</b><br>
+      不解压就能浏览和预览里面的文件，也能只复制需要的那几个。
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src=".github/readme/zh/operations.webp" alt="右下角的进度卡片，两个复制任务，其中一个已暂停"><br>
+      <b>看得清的复制进度</b><br>
+      显示速度和剩余时间，每个任务可以单独暂停或取消。
+    </td>
+    <td valign="top">
+      <img src=".github/readme/zh/batch-rename.webp" alt="批量重命名窗口，下方列出改名前后的对照"><br>
+      <b>批量重命名</b><br>
+      查找替换、加前后缀、编号，支持正则表达式。改之前先看到结果，改完也能撤销。
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src=".github/readme/zh/shelf.webp" alt="右侧暂存架里放着四张海报"><br>
+      <b>暂存架</b><br>
+      先把不同文件夹里的文件放在一起，再到目标位置一次移动或复制过去。
+    </td>
+    <td valign="top">
+      <img src=".github/readme/zh/git.webp" alt="代码文件夹显示 Git 状态徽标、分支和代码预览"><br>
+      <b>Git 状态</b><br>
+      直接看到哪些文件改过、当前分支和文件的最后一次提交，代码预览带语法高亮。需要本机装有 Git。
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <img src=".github/readme/zh/themes.webp" alt="同一个窗口拼接展示五种主题"><br>
+      <b>11 种主题选择</b><br>
+      跟随系统、浅色、深色，以及 Solarized Light、Nord、One Dark、Dracula、Tokyo Night、Catppuccin、Gruvbox、Monokai。强调色、字体、图标包和行间距也能换。
+    </td>
+  </tr>
+</table>
+
+<sub>截图来自开发版，里面的文件都是演示用的。主题图由五张截图拼成。</sub>
+
+### 全部功能
+
+| 类别 | 内容 |
+|---|---|
+| **视图** | 分栏（Miller 列）、详细信息、列表、四种大小的图标；排序、分组、文件夹大小、当前文件夹筛选 |
+| **标签页和窗口** | 多标签、多窗口、双窗格、平铺和浮动窗格、命名工作区；关闭主窗口后可以保留标签 |
+| **预览** | 图片、PDF、Office、Markdown、CSV、代码、字体、音频和视频 ¹；缩放、旋转、批注、文字识别 |
+| **文件操作** | 复制、移动、回收站、撤销和重做、同名文件处理、批量重命名、创建副本、粘贴为快捷方式、操作日志 |
+| **压缩包** | 浏览 ZIP；解压 ZIP、7z、RAR、TAR、GZ、BZ2、XZ、CAB；压缩为 ZIP；旧 ZIP 中文文件名乱码可以手动选编码 |
+| **搜索** | 包含子文件夹的搜索，条件 `kind:` `size:` `ext:` `date:` `content:`，通配符 `*` 和 `?`，后台索引（可关闭） |
+| **整理** | 7 种颜色标签（可改名，不修改文件本身）、收藏夹、暂存架 |
+| **连接** | FTP、FTPS、SFTP、网络共享、WSL ²；识别 OneDrive、iCloud、Dropbox 等云盘并显示同步状态 |
+| **接管系统** | 设为默认文件管理器、接管资源管理器新开的窗口、把其他软件的打开和保存对话框换成 OrielFolder 的。三项都默认关闭，随时可以关掉还原 |
+| **个性化** | 主题、强调色、字体、图标包、应用图标、行间距；快捷键可以自定义；设置可以导出和导入 |
+| **语言** | 简体中文、繁體中文、English、日本語、한국어、Deutsch、Español、Français、Polski、Português (Brasil) |
+
+<sub>¹ 2.0.2 及更早的 2.x 版本预览音频或视频会闪退，开发中的 2.0.3 已修复。Windows N 版还需要先装「媒体功能包」。Office 预览需要本机装有对应的 Microsoft Office 应用。<br>
+² WSL 还没有在装有 Linux 发行版的电脑上测试过，遇到问题请反馈。</sub>
+
+<details>
+<summary><b>常用快捷键</b></summary>
+
+| 按键 | 作用 |
+|---|---|
+| `空格` | 快速查看 |
+| `←` `→` | 在分栏之间移动 |
+| `Ctrl+1` … `Ctrl+4` | 分栏、详细信息、列表、图标 |
+| `Ctrl+T` / `Ctrl+W` | 新建 / 关闭标签页 |
+| `Ctrl+Shift+E` | 打开或关闭多窗格 |
+| `F6` | 切换窗格 |
+| `Ctrl+Shift+P` | 打开或关闭预览面板 |
+| `Ctrl+F` | 搜索 |
+| `Ctrl+Shift+F` | 筛选当前文件夹 |
+| `Ctrl+B` / `Ctrl+Shift+B` | 打开暂存架 / 把选中的文件放进去 |
+| `F2` | 重命名；选中多个文件时批量重命名 |
+| `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做 |
+| `Ctrl+Shift+S` / `Ctrl+Shift+W` | 保存 / 打开工作区 |
+| `F1` | 查看全部快捷键 |
+
+平铺和浮动窗格在「设置 → 常规 → 窗格布局」里切换。
+
+</details>
+
+## 安装
 
 1. 打开[最新版 Release](https://github.com/henrywei29/Orielfinder/releases/latest)，下载 `OrielFolder-<版本>-x64-Setup.exe`。
 2. 双击运行。程序只为当前用户安装，不需要管理员权限。
 
 系统要求：64 位（x64）Windows 10 2004（内部版本 19041）或更新版本，或 Windows 11。
 
-**提示「Windows 已保护你的电脑」？** 安装包没有代码签名，所以 Windows 会显示未知发布者。请只从本仓库的 Releases 下载，点「更多信息 → 仍要运行」继续。想先核对文件，可以把下面命令的结果和 Release 附带的 `.sha256` 文件对比，不一致就不要运行：
+**提示「Windows 已保护你的电脑」？** 安装包没有代码签名，所以 Windows 会显示未知发布者。请只从本仓库的 Releases 下载，点「更多信息 → 仍要运行」继续。
+
+<details>
+<summary>安装前核对文件</summary>
+
+把下面命令的结果和 Release 附带的 `.sha256` 文件对比，不一致就不要运行：
 
 ```powershell
 Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
 ```
 
+</details>
+
 **已经装了 2.x？** 在「设置 → 关于 → 检查更新」里更新，或者直接运行新安装包覆盖。不要先卸载，卸载默认会删除设置和数据。
 
 **还在用 1.x？** 1.x 不会自动升级到 2.x，两者可以同时安装。先在 1.x 里导出配置，再到 2.x 的「设置 → 常规 → 配置备份」导入。
 
-### 主要功能
+## 性能数据
 
-- **视图**：Miller 列、详细信息、列表、图标，用 `Ctrl+1` 到 `Ctrl+4` 切换；支持排序、分组和批量重命名。
-- **标签页和多窗格**：双窗格，或最多 2×2 的平铺、浮动窗格；布局可以存成命名工作区。
-- **预览**：按空格键快速查看图片、PDF、Office 文档、代码和音视频；扫描件可以识别文字并复制。
-- **文件操作**：本地文件的复制、移动和移到回收站可以撤销，进度可以暂停或取消；暂存架用来临时收集不同文件夹里的文件。
-- **压缩包**：直接浏览 ZIP；可以解压 ZIP、7z、RAR、TAR、CAB 等格式，也可以压缩为 ZIP。
-- **搜索和整理**：递归搜索、搜索语法、收藏夹、颜色标签和文件夹标签。
-- **连接**：FTP、FTPS、SFTP、网络共享、WSL、云盘和 Git 状态。
-- **系统集成**（默认关闭）：设为默认文件管理器，或接管其他程序的打开和保存对话框。
-- **外观**：浅色、深色和多套配色主题，可以换强调色、字体和图标包；界面有 10 种语言。
+2.x 用 Rust 重新编写，界面直接由 Win32、Direct2D 和 DirectWrite 绘制。
 
-Office 版式预览需要本机装有对应的 Microsoft Office 应用。Windows N 版需要先装「媒体功能包」才能预览音视频。每个版本的改动和已知问题见 [Releases](https://github.com/henrywei29/Orielfinder/releases)。
+| 项目 | OrielFolder | Windows 系统复制 |
+|---|---|---|
+| 启动到显示第一个文件列表 | 127 毫秒 | |
+| 首屏内存（主进程工作集） | 29.9 MiB | |
+| 复制 1 万个小文件（共 169 MB） | 4.0 秒 | 33.1 秒 |
+| 在同一磁盘移动含 1 万个文件的文件夹 | 0.04 秒 | 0.17 秒 |
+| 复制一个 2 GiB 的文件 | 0.59 秒 | 0.57 秒 |
 
-### 隐私
+<sub>开发过程中的内部测试，不是第三方评测：i7-13650HX、32 GB 内存、NVMe 固态硬盘、Windows 11。启动和内存测于 2026 年 12 月（2.0.0 发布前），内存是还没加载缩略图时的数值；复制和移动测于 2026 年 11 月，取 3 次的中位数，安全软件保持开启。「Windows 系统复制」指系统的 IFileOperation 接口。你的电脑上结果会不同。</sub>
+
+## 隐私
 
 2.x 不收集使用数据，崩溃信息只保存在本机。程序每小时读取一次 GitHub 上的更新清单，不发送设备或用户标识，可以在「设置 → 关于」里关闭。
 
-### 反馈
+## 反馈
 
-遇到问题或有建议，请[提交 Issue](https://github.com/henrywei29/Orielfinder/issues)，并写上「设置 → 关于」里显示的版本号和你的 Windows 版本。
+遇到问题或有建议，请[提交 Issue](https://github.com/henrywei29/Orielfinder/issues)，并写上「设置 → 关于」里显示的版本号和你的 Windows 版本。每个版本的改动和已知问题见 [Releases](https://github.com/henrywei29/Orielfinder/releases)。
 
-### 源代码
+觉得好用的话，欢迎点一个 Star，让更多人看到它。
+
+## 源代码
 
 | 分支 | 内容 |
 |---|---|
 | [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | 2.x 的 Rust 源码，目前在这里开发 |
 | `main`（当前页面） | 1.x 的 WinUI 3 / .NET 8 源码，已停止开发 |
 
-### 许可证和来源
+## 许可证和来源
 
 OrielFolder 以 [GPL-3.0](LICENSE) 发布，UnRAR 例外条款见 [LICENSE.md](LICENSE.md)。第三方组件的许可证，1.x 见 [OpenSourceLicenses.md](OpenSourceLicenses.md)，2.x 见 [`assets/licenses`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2/assets/licenses)。
 
 1.x 修改自 LumiBear Studio 的 GPL-3.0 项目 [SPAN Finder](https://github.com/LumiBearStudio/SpanFinder)，压缩功能使用同一作者的 [OtterZip](https://github.com/LumiBearStudio/OtterZip)。OrielFolder 是独立维护的项目，与 LumiBear Studio 没有隶属关系。
-
----
-
-## English
-
-OrielFolder is a file manager for Windows 10 and 11 with Miller columns, tabs, multiple panes and Quick Look on the Space key. Version 2.x is a rewrite in Rust that draws its interface directly with Win32, Direct2D and DirectWrite.
-
-### Download and install
-
-1. Open the [latest release](https://github.com/henrywei29/Orielfinder/releases/latest) and download `OrielFolder-<version>-x64-Setup.exe`.
-2. Run it. It installs for the current user only and does not need administrator rights.
-
-Requires 64-bit (x64) Windows 10 version 2004 (build 19041) or later, or Windows 11.
-
-**Seeing "Windows protected your PC"?** The installer is not code-signed, so Windows reports an unknown publisher. Download it only from this repository's Releases, then choose **More info → Run anyway**. To check the file first, compare the output of this command with the `.sha256` file attached to the release, and do not run the installer if they differ:
-
-```powershell
-Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
-```
-
-**Already on 2.x?** Update from **Settings → About → Check for updates**, or run the new installer over the existing version. Do not uninstall first: uninstalling deletes your settings and data by default.
-
-**Still on 1.x?** 1.x does not upgrade itself to 2.x, and the two can be installed side by side. Export your configuration in 1.x, then import it in 2.x under **Settings → General → Configuration backup**.
-
-### Features
-
-- **Views**: Miller columns, details, list and icons, switched with `Ctrl+1` to `Ctrl+4`; sorting, grouping and batch rename.
-- **Tabs and panes**: dual pane, or up to 2×2 tiled or floating panes; save a layout as a named workspace.
-- **Preview**: press Space for a quick look at images, PDFs, Office documents, code, audio and video; text in scanned pages can be recognized and copied.
-- **File operations**: undo for local copies, moves and deletions to the Recycle Bin; pause or cancel long operations; the Shelf collects files from different folders.
-- **Archives**: browse ZIP files in place; extract ZIP, 7z, RAR, TAR, CAB and more; compress to ZIP.
-- **Search and organize**: recursive search with query syntax, favorites, color tags and folder tags.
-- **Connections**: FTP, FTPS, SFTP, network shares, WSL, cloud drives and Git status.
-- **System integration** (off by default): set OrielFolder as the default file manager, or use it for other apps' Open and Save dialogs.
-- **Appearance**: light, dark and several color themes, with a choice of accent color, fonts and icon packs; 10 interface languages.
-
-Office layout preview needs the matching Microsoft Office app installed. Windows N editions need the Media Feature Pack to preview audio and video. See [Releases](https://github.com/henrywei29/Orielfinder/releases) for what changed in each version and its known issues.
-
-### Privacy
-
-2.x collects no usage data, and crash information stays on your computer. The app reads an update manifest from GitHub once an hour without sending any device or user identifier. You can turn this off in **Settings → About**.
-
-### Feedback
-
-To report a problem or suggest something, [open an issue](https://github.com/henrywei29/Orielfinder/issues). Include the version shown in **Settings → About** and your Windows version.
-
-### Source code
-
-| Branch | Contents |
-|---|---|
-| [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | Rust source for 2.x, where development happens |
-| `main` (this page) | WinUI 3 / .NET 8 source for 1.x, no longer developed |
-
-### License and origin
-
-OrielFolder is released under [GPL-3.0](LICENSE); see [LICENSE.md](LICENSE.md) for the UnRAR exception. Third-party licenses are listed in [OpenSourceLicenses.md](OpenSourceLicenses.md) for 1.x and in [`assets/licenses`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2/assets/licenses) for 2.x.
-
-1.x is a modified version of [SPAN Finder](https://github.com/LumiBearStudio/SpanFinder), a GPL-3.0 project by LumiBear Studio, and archive support uses [OtterZip](https://github.com/LumiBearStudio/OtterZip) by the same author. OrielFolder is maintained independently and is not affiliated with LumiBear Studio.
