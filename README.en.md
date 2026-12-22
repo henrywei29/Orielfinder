@@ -208,6 +208,17 @@ Version 2.x is a rewrite in Rust that draws its interface directly with Win32, D
 
 2.x collects no usage data, and crash information stays on your computer. The app reads an update manifest from GitHub once an hour without sending any device or user identifier. You can turn this off in **Settings → About**.
 
+## Roadmap
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-dark.svg">
+  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-light.svg" alt="OrielFolder roadmap. Finished and waiting for release in 2.0.3: audio and video previews no longer crash, safer deletion, more reliable updates. Up next: recommended settings, sorting downloads automatically, recent items on Home, dragging to reorder the sidebar, a toolbar for narrow windows">
+</picture>
+</p>
+
+Want something sooner, or have a new idea? [Open an issue](https://github.com/henrywei29/Orielfinder/issues/new/choose) and let us know.
+
 ## Feedback
 
 To report a problem or suggest something, [open an issue](https://github.com/henrywei29/Orielfinder/issues). Include the version shown in **Settings → About** and your Windows version. See [Releases](https://github.com/henrywei29/Orielfinder/releases) for what changed in each version and its known issues.

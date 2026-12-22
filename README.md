@@ -208,6 +208,17 @@ Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
 
 2.x 不收集使用数据，崩溃信息只保存在本机。程序每小时读取一次 GitHub 上的更新清单，不发送设备或用户标识，可以在「设置 → 关于」里关闭。
 
+## 路线图
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-zh-dark.svg">
+  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-zh-light.svg" alt="OrielFolder 路线图。2.0.3 已做完、等待发布：音频和视频预览不再闪退、删除更稳妥、更新更可靠。接下来：推荐设置、下载文件自动归类、主页显示近期访问、侧边栏拖动排序、窄窗口的工具栏">
+</picture>
+</p>
+
+想先要哪一项，或者有新的想法，欢迎[提 Issue](https://github.com/henrywei29/Orielfinder/issues/new/choose) 告诉我们。
+
 ## 反馈
 
 遇到问题或有建议，请[提交 Issue](https://github.com/henrywei29/Orielfinder/issues)，并写上「设置 → 关于」里显示的版本号和你的 Windows 版本。每个版本的改动和已知问题见 [Releases](https://github.com/henrywei29/Orielfinder/releases)。
