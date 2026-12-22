@@ -22,9 +22,9 @@
       "note": ["顺序可能调整", "Order may change"],
       "items": [
         {"title": ["推荐设置", "Recommended settings"],
-         "text": ["主要功能的开关集中在一页，方便快速打开", "Turn the main features on from a single page"], "stage": 2},
+         "text": ["主要功能的开关集中在一页，方便快速打开", "Turn the main features on from a single page"], "stage": 1},
         {"title": ["下载文件自动归类", "Sort downloads automatically"],
-         "text": ["按网站把浏览器下载的文件放进指定文件夹", "Send browser downloads to a folder you pick for each site"], "stage": 2},
+         "text": ["按网站把浏览器下载的文件放进指定文件夹", "Send browser downloads to a folder you pick for each site"], "stage": 1},
         {"title": ["主页显示近期访问", "Recent items on Home"],
          "text": ["打开主页就能回到最近用过的位置", "Get back to where you were, right from Home"], "stage": 1},
         {"title": ["侧边栏拖动排序", "Drag to reorder the sidebar"],
