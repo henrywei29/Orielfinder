@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="774" viewBox="0 0 960 774" role="img" aria-label="OrielFolder Roadmap" font-family="-apple-system, 'Segoe UI', 'Noto Sans', 'PingFang SC', 'Microsoft YaHei', Helvetica, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="959" height="773" rx="14" fill="#ffffff" stroke="#d8dee6"/>
+<text x="36" y="58" font-size="28" font-weight="700" fill="#1f2328" text-anchor="start">OrielFolder</text>
+<text x="208" y="58" font-size="28" font-weight="400" fill="#59636e" text-anchor="start">Roadmap</text>
+<path d="M0.5 84H959.5" stroke="#d8dee6"/>
+<text x="520.0" y="113" font-size="14" font-weight="600" fill="#59636e" text-anchor="middle">Planned</text>
+<text x="612.5" y="113" font-size="14" font-weight="600" fill="#59636e" text-anchor="middle">Design</text>
+<text x="705.0" y="113" font-size="14" font-weight="600" fill="#59636e" text-anchor="middle">Build</text>
+<text x="797.5" y="113" font-size="14" font-weight="600" fill="#59636e" text-anchor="middle">Test</text>
+<text x="890.0" y="113" font-size="14" font-weight="600" fill="#59636e" text-anchor="middle">Release</text>
+<rect x="20" y="130" width="920" height="36" rx="8" fill="#eaf3ff"/><circle cx="41" cy="148" r="5" fill="#2f7de1"/>
+<text x="56" y="153" font-size="15" font-weight="700" fill="#2f7de1">Next version: 2.0.3<tspan dx="12" font-size="13" font-weight="400" fill="#59636e">Finished, waiting for release</tspan></text>
+<text x="36" y="193" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">Audio and video previews no longer crash</text>
+<text x="36" y="214" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Fixes a problem in 2.0.0 through 2.0.2</text>
+<path d="M520.0 197.0H890.0" stroke="#d5dbe3" stroke-width="4" stroke-linecap="round"/>
+<path d="M520.0 197.0H890.0" stroke="#2f7de1" stroke-width="4" stroke-linecap="round"/>
+<circle cx="520.0" cy="197.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="612.5" cy="197.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="705.0" cy="197.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="797.5" cy="197.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="890.0" cy="197.0" r="8" fill="#ffffff" stroke="#2f7de1" stroke-width="5"/>
+<path d="M36 228H924" stroke="#eef1f5"/>
+<text x="36" y="255" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">Safer deletion</text>
+<text x="36" y="276" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Asks first when a file can&#x27;t go to the Recycle Bin</text>
+<path d="M520.0 259.0H890.0" stroke="#d5dbe3" stroke-width="4" stroke-linecap="round"/>
+<path d="M520.0 259.0H890.0" stroke="#2f7de1" stroke-width="4" stroke-linecap="round"/>
+<circle cx="520.0" cy="259.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="612.5" cy="259.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="705.0" cy="259.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="797.5" cy="259.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="890.0" cy="259.0" r="8" fill="#ffffff" stroke="#2f7de1" stroke-width="5"/>
+<path d="M36 290H924" stroke="#eef1f5"/>
+<text x="36" y="317" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">More reliable updates</text>
+<text x="36" y="338" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Updates finish even while other apps use the file dialogs</text>
+<path d="M520.0 321.0H890.0" stroke="#d5dbe3" stroke-width="4" stroke-linecap="round"/>
+<path d="M520.0 321.0H890.0" stroke="#2f7de1" stroke-width="4" stroke-linecap="round"/>
+<circle cx="520.0" cy="321.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="612.5" cy="321.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="705.0" cy="321.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="797.5" cy="321.0" r="5" fill="#2f7de1" stroke="#2f7de1" stroke-width="2"/>
+<circle cx="890.0" cy="321.0" r="8" fill="#ffffff" stroke="#2f7de1" stroke-width="5"/>
+<rect x="20" y="366" width="920" height="36" rx="8" fill="#f5efff"/><circle cx="41" cy="384" r="5" fill="#8250df"/>
+<text x="56" y="389" font-size="15" font-weight="700" fill="#8250df">Up next<tspan dx="12" font-size="13" font-weight="400" fill="#59636e">Order may change</tspan></text>
+<text x="36" y="429" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">Recommended settings</text>
+<text x="36" y="450" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Turn the main features on from a single page</text>
+<path d="M520.0 433.0H890.0" stroke="#d5dbe3" stroke-width="4" stroke-linecap="round"/>
+<path d="M520.0 433.0H612.5" stroke="#8250df" stroke-width="4" stroke-linecap="round"/>
+<circle cx="520.0" cy="433.0" r="5" fill="#8250df" stroke="#8250df" stroke-width="2"/>
+<circle cx="612.5" cy="433.0" r="8" fill="#ffffff" stroke="#8250df" stroke-width="5"/>
+<circle cx="705.0" cy="433.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="797.5" cy="433.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="890.0" cy="433.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<path d="M36 464H924" stroke="#eef1f5"/>
+<text x="36" y="491" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">Sort downloads automatically</text>
+<text x="36" y="512" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Send browser downloads to a folder you pick for each site</text>
+<path d="M520.0 495.0H890.0" stroke="#d5dbe3" stroke-width="4" stroke-linecap="round"/>
+<path d="M520.0 495.0H612.5" stroke="#8250df" stroke-width="4" stroke-linecap="round"/>
+<circle cx="520.0" cy="495.0" r="5" fill="#8250df" stroke="#8250df" stroke-width="2"/>
+<circle cx="612.5" cy="495.0" r="8" fill="#ffffff" stroke="#8250df" stroke-width="5"/>
+<circle cx="705.0" cy="495.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="797.5" cy="495.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="890.0" cy="495.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<path d="M36 526H924" stroke="#eef1f5"/>
+<text x="36" y="553" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">Recent items on Home</text>
+<text x="36" y="574" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Get back to where you were, right from Home</text>
+<path d="M520.0 557.0H890.0" stroke="#d5dbe3" stroke-width="4" stroke-linecap="round"/>
+<circle cx="520.0" cy="557.0" r="8" fill="#ffffff" stroke="#8250df" stroke-width="5"/>
+<circle cx="612.5" cy="557.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="705.0" cy="557.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="797.5" cy="557.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="890.0" cy="557.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<path d="M36 588H924" stroke="#eef1f5"/>
+<text x="36" y="615" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">Drag to reorder the sidebar</text>
+<text x="36" y="636" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Move single items or whole sections</text>
+<path d="M520.0 619.0H890.0" stroke="#d5dbe3" stroke-width="4" stroke-linecap="round"/>
+<circle cx="520.0" cy="619.0" r="8" fill="#ffffff" stroke="#8250df" stroke-width="5"/>
+<circle cx="612.5" cy="619.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="705.0" cy="619.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="797.5" cy="619.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="890.0" cy="619.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<path d="M36 650H924" stroke="#eef1f5"/>
+<text x="36" y="677" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">Toolbar for narrow windows</text>
+<text x="36" y="698" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Buttons that don&#x27;t fit move into a small panel</text>
+<path d="M520.0 681.0H890.0" stroke="#d5dbe3" stroke-width="4" stroke-linecap="round"/>
+<circle cx="520.0" cy="681.0" r="8" fill="#ffffff" stroke="#8250df" stroke-width="5"/>
+<circle cx="612.5" cy="681.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="705.0" cy="681.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="797.5" cy="681.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<circle cx="890.0" cy="681.0" r="5" fill="#ffffff" stroke="#d5dbe3" stroke-width="2"/>
+<path d="M0.5 726H959.5" stroke="#d8dee6"/>
+<text x="36" y="755" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Latest version 2.0.2 · Updated 2026-12-22</text>
+<text x="924" y="755" font-size="13" font-weight="400" fill="#59636e" text-anchor="end">Want something sooner? Open an issue</text>
+</svg>
