@@ -28,7 +28,7 @@
 
 ## 3. 卸载：关闭提醒 + 删除数据的询问
 1. 再运行一次启动脚本（第 1 步第 2 条命令）。
-2. 打开 设置 → 应用 → "OrielFolder Dev" → 卸载，或者直接运行安装目录里的 `unins000.exe`（默认是 `C:\Users\whq\AppData\Local\Programs\OrielFolder Dev\unins000.exe`）。
+2. 打开 设置 → 应用 → "OrielFolder Dev" → 卸载，或者直接运行安装目录里的 `unins000.exe`（默认是 `%USERPROFILE%\AppData\Local\Programs\OrielFolder Dev\unins000.exe`）。
    - **预期**：先弹关闭提醒（卸载用的文案），点"是"后程序退出。
    - 接着是 Inno 自带的"确定要卸载吗"，点"是"。
    - **预期**：弹出"是否同时删除 OrielFolder 的所有数据……"，**默认按钮是"是"**。点"是"后，`D:\codex\m10-3\lad\OrielFolderDev` 整个被删掉。

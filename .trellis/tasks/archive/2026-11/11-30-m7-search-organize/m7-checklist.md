@@ -191,7 +191,7 @@ legacy mechanism with no equivalent. "Deviation" = done differently on purpose, 
   `System.ItemUrl`, fallback logs `reason=`; indexed folder 3 / 3 runs `backend=wsearch`, 2 hits in 35–100 ms; non-indexed
   folder `reason=not_in_scope`
 - ✅ Signal-and-abandon on exit (scan / watcher / wsearch never joined) — M7.9 (exit while scanning 144 ms); M7.10: 135 ms
-  median (max 149) while scanning `C:\Users\whq`
+  median (max 149) while scanning `%USERPROFILE%`
 - ⏭ Settings UI for `PersistentIndexEnabled` / `IndexRootsJson` / `IndexExcludedPathsJson` (+ hot restart of the service on
   change) → **M9**; `ORIEL_INDEX_ROOTS` is Dev-only (rejected in release)
 

@@ -30,7 +30,7 @@ Codex 里，或 Claude 子会话）。简报和本文件冲突时以本文件为
   性能项）；所有复测放在最后的总验收 M9.17。例外：加了依赖或大模块的那一步重测冷启动（启动规则）。
 - **Trellis**：每一步做完都更新 `task.json`（status / notes / 提交后 commit）、`handoff.md`（Current State + 追加一行
   Checkpoint Log）、`python ./.trellis/scripts/add_session.py … --no-commit` 记录。
-- **Codex 规则（只在 Claude 会话派单给 Codex 时适用）**：`CODEX_HOME=C:\Users\whq\.codex-agents`，派单前
+- **Codex 规则（只在 Claude 会话派单给 Codex 时适用）**：`CODEX_HOME=%USERPROFILE%\.codex-agents`，派单前
   `Switch-CodexAccount.ps1 use work`，遇到 usage limit 换 personal（只在没有其他 Codex 任务时加 `-RestartBrokers`），
   两个都用完由 Claude 自己写；模型 `gpt-6.1-sol`，推理强度用配置里的 max（codex-companion 不接受 `--effort max`，
   所以不传 `--effort`），不用 fast；永远不碰用户自己的 `~/.codex`；命令行用 `codex.cmd`。

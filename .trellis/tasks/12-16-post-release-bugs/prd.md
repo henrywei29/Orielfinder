@@ -19,7 +19,7 @@
 ## 将来修复会话的硬规则（供参考；本区不执行修复）
 
 - 单一写入者：同一时间只能有一个子会话写 `oriel-v2`；开工前 `git status`，有别的会话未提交的改动先问用户。
-- 代码由 Codex 写：`CODEX_HOME=C:\Users\whq\.codex-agents`，`--model gpt-6.3-astra`，不传 `--effort`；用户点名才用 agy；
+- 代码由 Codex 写：`CODEX_HOME=%USERPROFILE%\.codex-agents`，`--model gpt-6.3-astra`，不传 `--effort`；用户点名才用 agy；
   Claude 只规划和审查；绝不碰用户自己的 `~/.codex`。
 - 只做 Dev：用户没说"放进正式版本"或"输出exe"不产出正式版；不碰 main、不 push、不碰 `legacy/`、不跑
   `legacy/v1/start-dev.ps1`。

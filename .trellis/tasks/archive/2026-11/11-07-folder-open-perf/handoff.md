@@ -90,7 +90,7 @@
 ### Incident
 - On 2026-11-07, re-registering Dev from the Release layout ran `Remove-AppxPackage`. This wiped the Dev settings and LocalState.
 - Debug was re-registered afterwards.
-- Backup to import from Settings: `C:\Users\whq\Downloads\SPAN Dev-config-20261104-214805.json`.
+- Backup to import from Settings: `%USERPROFILE%\Downloads\SPAN Dev-config-20261104-214805.json`.
 
 ### Next step
 None. Task completed and archived.

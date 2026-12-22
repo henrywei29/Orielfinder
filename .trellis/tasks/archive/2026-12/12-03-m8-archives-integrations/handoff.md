@@ -87,7 +87,7 @@
   `is_dir()` on possible UNC paths, trailing separator in network titles, `D:` crumb in archives), 2 after-main
   candidates, M8.11 to-dos (M8.4 deferred comparisons, idle 35–93 ms UI replies). Next by the agreed order: M8.8
   (track C) — waiting for the user to say who runs it, so two writers never share the worktree.
-- 2026-12-03 M8 主区 (Claude): user "以后的codex都用sol6.1 max fast" → `C:\Users\whq\.codex-agents\config.toml` set to
+- 2026-12-03 M8 主区 (Claude): user "以后的codex都用sol6.1 max fast" → `%USERPROFILE%\.codex-agents\config.toml` set to
   `model = "gpt-6.1-sol"`, `model_reasoning_effort = "max"`, `service_tier = "fast"` (backup
   `config.toml.backup-20261203-m8sol`; brokers not restarted — two `codex.exe` were resident, the next step restarts them
   only when no Codex task runs); `m8-rules.md`, prd Safety and `antigravity-handoff.md` now say `--model gpt-6.1-sol

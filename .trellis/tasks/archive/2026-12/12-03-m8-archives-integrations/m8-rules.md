@@ -10,12 +10,12 @@ message disagrees with both, the user wins — say so in the notes.
   Codex CLI with the same account / model rules below. The step session only plans the round, briefs Codex, accepts on
   Codex's report, runs the checks, smoke and perf, and writes the notes. Only when **both** Codex accounts are out of
   quota may the session write code itself — and it says so in the notes and the report.
-- **Codex account and model**: `CODEX_HOME=C:\Users\whq\.codex-agents`. Work account first — before dispatching run
-  `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\whq\.codex-agents\Switch-CodexAccount.ps1 use work`.
+- **Codex account and model**: `CODEX_HOME=%USERPROFILE%\.codex-agents`. Work account first — before dispatching run
+  `powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\.codex-agents\Switch-CodexAccount.ps1 use work`.
   On "usage limit" / "out of credits": `... Switch-CodexAccount.ps1 use personal -RestartBrokers` (only when no other
   Codex task is running anywhere), then dispatch again. **Model (user, 2026-12-03, latest: "接下来的codex不要用fast，6.1sol
   max就好")**: dispatch with `--model gpt-6.1-sol --effort max`, **no fast / priority tier**
-  (`C:\Users\whq\.codex-agents\config.toml` now has `model = "gpt-6.1-sol"`, `model_reasoning_effort = "max"`,
+  (`%USERPROFILE%\.codex-agents\config.toml` now has `model = "gpt-6.1-sol"`, `model_reasoning_effort = "max"`,
   `service_tier = "default"`; backup `config.toml.backup-20261203-nofast`). **Effort flag (found in M8.8):** the
   codex-companion accepts only `--effort none…xhigh` and rejects `max` → dispatch **without `--effort`**; the config's
   `model_reasoning_effort = "max"` then applies. If a resident Codex broker still runs the old settings, restart it with

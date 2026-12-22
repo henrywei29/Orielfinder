@@ -21,7 +21,7 @@ M8.8 child is running (see `handoff.md` → Agent line).
 
 ## Per step
 
-1. Read **`m8-rules.md`** (binding: Codex writes all code — `CODEX_HOME=C:\Users\whq\.codex-agents`, Work account first,
+1. Read **`m8-rules.md`** (binding: Codex writes all code — `CODEX_HOME=%USERPROFILE%\.codex-agents`, Work account first,
    `gpt-6.1-sol` effort max, no fast tier (user 2026-12-03) —, write probe first —, test isolation incl. `ORIEL_INDEX_ROOTS`, no system
    integration side effects, no commit without approval, short Chinese reports) and **`m8.N-brief.md`**, then `prd.md`
    (budgets, decisions with the user's answers, pre-allocated ids for your step) and the notes of earlier M8 steps the

@@ -285,7 +285,7 @@ glyph `0xE753`).
 
 ## Safety
 
-See `m8-rules.md` (binding for every step). In short: Codex writes all code (`CODEX_HOME=C:\Users\whq\.codex-agents`,
+See `m8-rules.md` (binding for every step). In short: Codex writes all code (`CODEX_HOME=%USERPROFILE%\.codex-agents`,
 Work → personal, `gpt-6.1-sol` effort max, no fast tier (user 2026-12-03), write probe first, never `~/.codex`); one writer per worktree;
 isolated `LOCALAPPDATA` + `ORIEL_INSTANCE_SCOPE` + `ORIEL_INDEX_ROOTS` for every automated run; test data only under
 `D:\codex\m8-*` / `build\`, cleaned at step end; Dev never takes over associations / never writes the real

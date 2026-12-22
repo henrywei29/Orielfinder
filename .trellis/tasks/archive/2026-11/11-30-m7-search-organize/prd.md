@@ -168,12 +168,12 @@ Optimisations of finished features → `docs/after-main-checklist.md` (via stagi
 ## Safety
 
 - Codex writes all code; Claude plans / briefs / accepts; Claude writes only when both Codex accounts are out of
-  quota (say so). Codex via `CODEX_HOME=C:\Users\whq\.codex-agents`, Work account first
+  quota (say so). Codex via `CODEX_HOME=%USERPROFILE%\.codex-agents`, Work account first
   (`Switch-CodexAccount.ps1 use work`; on usage limit `use personal -RestartBrokers` only when no other Codex task
   runs); never the user's own `~/.codex`.
 - **Codex model (user, 2026-11-30, in the M7.1 child)**: "codex接下来的任务用sol6.1 high fast 模式" — dispatch with
   `--model gpt-6.1-sol --effort high` (the agents config default model is still gpt-6.2-sol); `service_tier = "fast"`
-  is set in `C:\Users\whq\.codex-agents\config.toml` (backup `config.toml.backup-20261130-m71`). Every step brief
+  is set in `%USERPROFILE%\.codex-agents\config.toml` (backup `config.toml.backup-20261130-m71`). Every step brief
   from M7.2 on repeats this.
 - **Codex model changed (user, 2026-12-01, in the rewrite hub)**: "接下来codex用astra6.1 high" → the user picked
   **GPT-6.2-Astra**: dispatch with `--model gpt-6.2-astra --effort high`, **no fast tier** (agents `config.toml` now
