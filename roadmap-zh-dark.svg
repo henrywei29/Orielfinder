@@ -1,91 +1,72 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="774" viewBox="0 0 960 774" role="img" aria-label="OrielFolder 路线图" font-family="-apple-system, 'Segoe UI', 'Noto Sans', 'PingFang SC', 'Microsoft YaHei', Helvetica, Arial, sans-serif">
-<rect x="0.5" y="0.5" width="959" height="773" rx="14" fill="#0d1117" stroke="#3d444d"/>
-<text x="36" y="58" font-size="28" font-weight="700" fill="#f0f6fc" text-anchor="start">OrielFolder</text>
-<text x="208" y="58" font-size="28" font-weight="400" fill="#9198a1" text-anchor="start">路线图</text>
-<path d="M0.5 84H959.5" stroke="#3d444d"/>
-<text x="520.0" y="113" font-size="14" font-weight="600" fill="#9198a1" text-anchor="middle">计划</text>
-<text x="612.5" y="113" font-size="14" font-weight="600" fill="#9198a1" text-anchor="middle">设计</text>
-<text x="705.0" y="113" font-size="14" font-weight="600" fill="#9198a1" text-anchor="middle">开发</text>
-<text x="797.5" y="113" font-size="14" font-weight="600" fill="#9198a1" text-anchor="middle">测试</text>
-<text x="890.0" y="113" font-size="14" font-weight="600" fill="#9198a1" text-anchor="middle">发布</text>
-<rect x="20" y="130" width="920" height="36" rx="8" fill="#12233b"/><circle cx="41" cy="148" r="5" fill="#58a6ff"/>
-<text x="56" y="153" font-size="15" font-weight="700" fill="#58a6ff">下个版本 2.0.3<tspan dx="12" font-size="13" font-weight="400" fill="#9198a1">已经做完，等待发布</tspan></text>
-<text x="36" y="193" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">预览音频和视频不再闪退</text>
-<text x="36" y="214" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">修复 2.0.0 到 2.0.2 都有的问题</text>
-<path d="M520.0 197.0H890.0" stroke="#3d444d" stroke-width="4" stroke-linecap="round"/>
-<path d="M520.0 197.0H890.0" stroke="#58a6ff" stroke-width="4" stroke-linecap="round"/>
-<circle cx="520.0" cy="197.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="612.5" cy="197.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="705.0" cy="197.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="797.5" cy="197.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="890.0" cy="197.0" r="8" fill="#0d1117" stroke="#58a6ff" stroke-width="5"/>
-<path d="M36 228H924" stroke="#21262d"/>
-<text x="36" y="255" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">删除更稳妥</text>
-<text x="36" y="276" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">文件进不了回收站时，先问你再永久删除</text>
-<path d="M520.0 259.0H890.0" stroke="#3d444d" stroke-width="4" stroke-linecap="round"/>
-<path d="M520.0 259.0H890.0" stroke="#58a6ff" stroke-width="4" stroke-linecap="round"/>
-<circle cx="520.0" cy="259.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="612.5" cy="259.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="705.0" cy="259.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="797.5" cy="259.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="890.0" cy="259.0" r="8" fill="#0d1117" stroke="#58a6ff" stroke-width="5"/>
-<path d="M36 290H924" stroke="#21262d"/>
-<text x="36" y="317" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">更新更可靠</text>
-<text x="36" y="338" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">其他软件正在使用对话框组件时也能完成更新</text>
-<path d="M520.0 321.0H890.0" stroke="#3d444d" stroke-width="4" stroke-linecap="round"/>
-<path d="M520.0 321.0H890.0" stroke="#58a6ff" stroke-width="4" stroke-linecap="round"/>
-<circle cx="520.0" cy="321.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="612.5" cy="321.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="705.0" cy="321.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="797.5" cy="321.0" r="5" fill="#58a6ff" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="890.0" cy="321.0" r="8" fill="#0d1117" stroke="#58a6ff" stroke-width="5"/>
-<rect x="20" y="366" width="920" height="36" rx="8" fill="#241a3d"/><circle cx="41" cy="384" r="5" fill="#ab7df8"/>
-<text x="56" y="389" font-size="15" font-weight="700" fill="#ab7df8">接下来<tspan dx="12" font-size="13" font-weight="400" fill="#9198a1">顺序可能调整</tspan></text>
-<text x="36" y="429" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">推荐设置</text>
-<text x="36" y="450" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">主要功能的开关集中在一页，方便快速打开</text>
-<path d="M520.0 433.0H890.0" stroke="#3d444d" stroke-width="4" stroke-linecap="round"/>
-<circle cx="520.0" cy="433.0" r="8" fill="#0d1117" stroke="#ab7df8" stroke-width="5"/>
-<circle cx="612.5" cy="433.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="705.0" cy="433.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="797.5" cy="433.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="890.0" cy="433.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<path d="M36 464H924" stroke="#21262d"/>
-<text x="36" y="491" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">下载文件自动归类</text>
-<text x="36" y="512" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">按网站把浏览器下载的文件放进指定文件夹</text>
-<path d="M520.0 495.0H890.0" stroke="#3d444d" stroke-width="4" stroke-linecap="round"/>
-<circle cx="520.0" cy="495.0" r="8" fill="#0d1117" stroke="#ab7df8" stroke-width="5"/>
-<circle cx="612.5" cy="495.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="705.0" cy="495.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="797.5" cy="495.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="890.0" cy="495.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<path d="M36 526H924" stroke="#21262d"/>
-<text x="36" y="553" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">主页显示近期访问</text>
-<text x="36" y="574" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">打开主页就能回到最近用过的位置</text>
-<path d="M520.0 557.0H890.0" stroke="#3d444d" stroke-width="4" stroke-linecap="round"/>
-<circle cx="520.0" cy="557.0" r="8" fill="#0d1117" stroke="#ab7df8" stroke-width="5"/>
-<circle cx="612.5" cy="557.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="705.0" cy="557.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="797.5" cy="557.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="890.0" cy="557.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<path d="M36 588H924" stroke="#21262d"/>
-<text x="36" y="615" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">侧边栏拖动排序</text>
-<text x="36" y="636" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">单个条目和整个分类都能拖动</text>
-<path d="M520.0 619.0H890.0" stroke="#3d444d" stroke-width="4" stroke-linecap="round"/>
-<circle cx="520.0" cy="619.0" r="8" fill="#0d1117" stroke="#ab7df8" stroke-width="5"/>
-<circle cx="612.5" cy="619.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="705.0" cy="619.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="797.5" cy="619.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="890.0" cy="619.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<path d="M36 650H924" stroke="#21262d"/>
-<text x="36" y="677" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">窄窗口的工具栏</text>
-<text x="36" y="698" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">放不下的按钮收进一个小面板</text>
-<path d="M520.0 681.0H890.0" stroke="#3d444d" stroke-width="4" stroke-linecap="round"/>
-<circle cx="520.0" cy="681.0" r="8" fill="#0d1117" stroke="#ab7df8" stroke-width="5"/>
-<circle cx="612.5" cy="681.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="705.0" cy="681.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="797.5" cy="681.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<circle cx="890.0" cy="681.0" r="5" fill="#0d1117" stroke="#3d444d" stroke-width="2"/>
-<path d="M0.5 726H959.5" stroke="#3d444d"/>
-<text x="36" y="755" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">最新版本 2.0.2 · 更新于 2026-12-22</text>
-<text x="924" y="755" font-size="13" font-weight="400" fill="#9198a1" text-anchor="end">想先要哪一项？欢迎提 Issue 告诉我们</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="524" viewBox="0 0 960 524" role="img" aria-label="OrielFolder 路线图" font-family="-apple-system, 'Segoe UI', 'Noto Sans', 'PingFang SC', 'Microsoft YaHei', Helvetica, Arial, sans-serif">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1a2a4a"/><stop offset=".55" stop-color="#2b2150"/><stop offset="1" stop-color="#3b2440"/></linearGradient><filter id="s" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="11" flood-color="#000000" flood-opacity=".5"/></filter></defs>
+<rect width="960" height="524" rx="14" fill="url(#g)"/>
+<rect x="30" y="30" width="900" height="464" rx="12" fill="#202124" filter="url(#s)"/>
+<path d="M30 122V42a12 12 0 0 1 12-12h876a12 12 0 0 1 12 12v80z" fill="#2a2b2f"/>
+<rect x="44" y="39" width="116" height="31" rx="8" fill="#202124" stroke="#3a3c42"/><g transform="translate(56 47) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
+<text x="82.0" y="59.5" font-size="14" font-weight="600" fill="#eceef1" text-anchor="start">路线图</text>
+<g fill="none" stroke="#a2a9b3" stroke-width="1.3"><path d="M816 54h11"/><rect x="858" y="49" width="10" height="10" rx="1.5"/><path d="M900 49l10 10m0-10l-10 10"/></g>
+<rect x="44" y="80" width="872" height="31" rx="8" fill="#202124" stroke="#3a3c42"/>
+<text x="58.0" y="100.5" font-size="13.5" font-weight="600" fill="#eceef1" text-anchor="start">OrielFolder</text>
+<path d="M146 92l3.6 3.8-3.6 3.8" fill="none" stroke="#a2a9b3" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="160.0" y="100.5" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="start">路线图</text>
+<path d="M30 122h900" stroke="#3a3c42"/>
+<rect x="38.0" y="130" width="284.0" height="34" rx="6" fill="#26282c"/><rect x="38.0" y="136" width="4" height="22" rx="2" fill="#4cc27c"/><g transform="translate(51.0 139) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
+<text x="78.0" y="152.0" font-size="14.5" font-weight="700" fill="#eceef1" text-anchor="start">已发布</text>
+<text x="131.5" y="152.0" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="start">2.0.2</text>
+<text x="296.0" y="152.0" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="end">3</text>
+<path d="M305.0 143l4 4.2-4 4.2" fill="none" stroke="#eceef1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="55.0" cy="191" r="8" fill="#4cc27c"/><path d="M51.4 191.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="72.0" y="196.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">接管资源管理器窗口</text>
+<text x="72.0" y="215.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">其他软件打开的文件夹改在 OrielFolder 里</text>
+<text x="72.0" y="232.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">显示，默认关闭</text>
+<rect x="38.0" y="243" width="284.0" height="54" rx="6" fill="#26282c"/>
+<circle cx="55.0" cy="262" r="8" fill="#4cc27c"/><path d="M51.4 262.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="72.0" y="267.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">支持 32 位软件的打开和保存框</text>
+<text x="72.0" y="286.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">更多软件可以用上紧凑的对话框</text>
+<circle cx="55.0" cy="316" r="8" fill="#4cc27c"/><path d="M51.4 316.2l2.6 2.7 4.8-5.4" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="72.0" y="321.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">保留标签页</text>
+<text x="72.0" y="340.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">可以设成重开主窗口时保留</text>
+<path d="M330.0 122v334" stroke="#3a3c42"/>
+<rect x="338.0" y="130" width="284.0" height="34" rx="6" fill="#1d4f7c"/><rect x="338.0" y="136" width="4" height="22" rx="2" fill="#5cb0f5"/><g transform="translate(351.0 139) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
+<text x="378.0" y="152.0" font-size="14.5" font-weight="700" fill="#eaf4ff" text-anchor="start">下个版本</text>
+<text x="446.0" y="152.0" font-size="13.5" font-weight="400" fill="#eaf4ff" text-anchor="start">2.0.3</text>
+<text x="596.0" y="152.0" font-size="13.5" font-weight="400" fill="#eaf4ff" text-anchor="end">3</text>
+<path d="M605.0 143l4 4.2-4 4.2" fill="none" stroke="#eaf4ff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="355.0" cy="191" r="8" fill="#5cb0f5"/><path d="M355.0 195v-7.6M351.8 190.4l3.2-3.2 3.2 3.2" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="372.0" y="196.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">预览音频和视频不再闪退</text>
+<text x="372.0" y="215.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">修复 2.0.0 到 2.0.2 都有的问题</text>
+<rect x="338.0" y="226" width="284.0" height="54" rx="6" fill="#26282c"/>
+<circle cx="355.0" cy="245" r="8" fill="#5cb0f5"/><path d="M355.0 249v-7.6M351.8 244.4l3.2-3.2 3.2 3.2" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="372.0" y="250.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">删除更稳妥</text>
+<text x="372.0" y="269.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">文件进不了回收站时，先问你再永久删除</text>
+<circle cx="355.0" cy="299" r="8" fill="#5cb0f5"/><path d="M355.0 303v-7.6M351.8 298.4l3.2-3.2 3.2 3.2" fill="none" stroke="#202124" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="372.0" y="304.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">更新更可靠</text>
+<text x="372.0" y="323.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">对话框组件被占用时也能完成更新</text>
+<path d="M630.0 122v334" stroke="#3a3c42"/>
+<rect x="638.0" y="130" width="284.0" height="34" rx="6" fill="#26282c"/><rect x="638.0" y="136" width="4" height="22" rx="2" fill="#ae97f0"/><g transform="translate(651.0 139) scale(1.0)"><path d="M0 3a2 2 0 0 1 2-2h5l2 2.4h7a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#f2b632"/><path d="M0 6.2h18V13a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#ffd566"/></g>
+<text x="678.0" y="152.0" font-size="14.5" font-weight="700" fill="#eceef1" text-anchor="start">计划中</text>
+<text x="896.0" y="152.0" font-size="13.5" font-weight="400" fill="#eceef1" text-anchor="end">5</text>
+<path d="M905.0 143l4 4.2-4 4.2" fill="none" stroke="#eceef1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="655.0" cy="191" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="672.0" y="196.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">推荐设置</text>
+<text x="672.0" y="215.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">主要功能的开关集中在一页</text>
+<rect x="638.0" y="226" width="284.0" height="54" rx="6" fill="#26282c"/>
+<circle cx="655.0" cy="245" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="672.0" y="250.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">下载文件自动归类</text>
+<text x="672.0" y="269.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">按网站放进指定文件夹</text>
+<circle cx="655.0" cy="299" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="672.0" y="304.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">主页显示近期访问</text>
+<text x="672.0" y="323.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">快速回到最近用过的位置</text>
+<rect x="638.0" y="334" width="284.0" height="54" rx="6" fill="#26282c"/>
+<circle cx="655.0" cy="353" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="672.0" y="358.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">侧边栏拖动排序</text>
+<text x="672.0" y="377.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">单个条目和整个分类都能拖动</text>
+<circle cx="655.0" cy="407" r="7.2" fill="none" stroke="#ae97f0" stroke-width="1.7" stroke-dasharray="3.1 2.55"/>
+<text x="672.0" y="412.0" font-size="14.5" font-weight="600" fill="#eceef1" text-anchor="start">窄窗口的工具栏</text>
+<text x="672.0" y="431.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">放不下的按钮收进小面板</text>
+<path d="M30 456h900" stroke="#3a3c42"/>
+<text x="48.0" y="480.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="start">11 个项目  |  更新于 2026-12-22</text>
+<text x="912.0" y="480.0" font-size="12.5" font-weight="400" fill="#a2a9b3" text-anchor="end">想先要哪一项？提 Issue 告诉我们</text>
+<rect x="30" y="30" width="900" height="464" rx="12" fill="none" stroke="#3a3c42"/>
 </svg>

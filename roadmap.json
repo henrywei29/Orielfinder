@@ -1,36 +1,36 @@
 {
   "updated": "2026-12-22",
-  "release": "2.0.2",
-  "stages": [["计划", "Planned"], ["设计", "Design"], ["开发", "Build"], ["测试", "Test"], ["发布", "Release"]],
-  "groups": [
+  "columns": [
     {
-      "color": "blue",
-      "title": ["下个版本 2.0.3", "Next version: 2.0.3"],
-      "note": ["已经做完，等待发布", "Finished, waiting for release"],
+      "status": "shipped",
+      "title": ["已发布", "Released"],
+      "tag": "2.0.2",
       "items": [
-        {"title": ["预览音频和视频不再闪退", "Audio and video previews no longer crash"],
-         "text": ["修复 2.0.0 到 2.0.2 都有的问题", "Fixes a problem in 2.0.0 through 2.0.2"], "stage": 5},
-        {"title": ["删除更稳妥", "Safer deletion"],
-         "text": ["文件进不了回收站时，先问你再永久删除", "Asks first when a file can't go to the Recycle Bin"], "stage": 5},
-        {"title": ["更新更可靠", "More reliable updates"],
-         "text": ["其他软件正在使用对话框组件时也能完成更新", "Updates finish even while other apps use the file dialogs"], "stage": 5}
+        {"title": ["接管资源管理器窗口", "Take over File Explorer windows"], "text": ["其他软件打开的文件夹改在 OrielFolder 里显示，默认关闭", "Folders opened by other apps show in OrielFolder. Off by default"]},
+        {"title": ["支持 32 位软件的打开和保存框", "Open and Save dialogs in 32-bit apps"], "text": ["更多软件可以用上紧凑的对话框", "The compact dialogs work in more apps"]},
+        {"title": ["保留标签页", "Keep your tabs"], "text": ["可以设成重开主窗口时保留", "Optional when you reopen the main window"]}
       ]
     },
     {
-      "color": "purple",
-      "title": ["接下来", "Up next"],
-      "note": ["顺序可能调整", "Order may change"],
+      "status": "next",
+      "title": ["下个版本", "Next version"],
+      "tag": "2.0.3",
       "items": [
-        {"title": ["推荐设置", "Recommended settings"],
-         "text": ["主要功能的开关集中在一页，方便快速打开", "Turn the main features on from a single page"], "stage": 1},
-        {"title": ["下载文件自动归类", "Sort downloads automatically"],
-         "text": ["按网站把浏览器下载的文件放进指定文件夹", "Send browser downloads to a folder you pick for each site"], "stage": 1},
-        {"title": ["主页显示近期访问", "Recent items on Home"],
-         "text": ["打开主页就能回到最近用过的位置", "Get back to where you were, right from Home"], "stage": 1},
-        {"title": ["侧边栏拖动排序", "Drag to reorder the sidebar"],
-         "text": ["单个条目和整个分类都能拖动", "Move single items or whole sections"], "stage": 1},
-        {"title": ["窄窗口的工具栏", "Toolbar for narrow windows"],
-         "text": ["放不下的按钮收进一个小面板", "Buttons that don't fit move into a small panel"], "stage": 1}
+        {"title": ["预览音频和视频不再闪退", "Audio and video previews fixed"], "text": ["修复 2.0.0 到 2.0.2 都有的问题", "They no longer crash the app, as in 2.0.0 to 2.0.2"]},
+        {"title": ["删除更稳妥", "Safer deletion"], "text": ["文件进不了回收站时，先问你再永久删除", "Asks first when a file can't go to the Recycle Bin"]},
+        {"title": ["更新更可靠", "More reliable updates"], "text": ["对话框组件被占用时也能完成更新", "Updates finish even while other apps use the file dialogs"]}
+      ]
+    },
+    {
+      "status": "planned",
+      "title": ["计划中", "Planned"],
+      "tag": "",
+      "items": [
+        {"title": ["推荐设置", "Recommended settings"], "text": ["主要功能的开关集中在一页", "The main feature switches on one page"]},
+        {"title": ["下载文件自动归类", "Sort downloads automatically"], "text": ["按网站放进指定文件夹", "Into a folder you pick for each site"]},
+        {"title": ["主页显示近期访问", "Recent items on Home"], "text": ["快速回到最近用过的位置", "Get back to where you were"]},
+        {"title": ["侧边栏拖动排序", "Drag to reorder the sidebar"], "text": ["单个条目和整个分类都能拖动", "Move single items or whole sections"]},
+        {"title": ["窄窗口的工具栏", "Toolbar for narrow windows"], "text": ["放不下的按钮收进小面板", "Extra buttons go into a small panel"]}
       ]
     }
   ]
