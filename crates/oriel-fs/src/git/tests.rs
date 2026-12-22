@@ -269,6 +269,45 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn first_status_precedes_the_optional_version_probe() {
+    static CACHE: LazyLock<Discovery> = LazyLock::new(Discovery::default);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut service = Service::new(Control::new(), |_| {});
+    service.discovery = &CACHE;
+    service.repos.put(
+        key(root),
+        Some(Repo {
+            root: root.into(),
+            git_dir: root.join(".git"),
+            common_dir: root.join(".git"),
+        }),
+    );
+    service.fake_git = Some(|args| {
+        assert!(
+            args.iter().any(|arg| arg == "status"),
+            "unexpected {args:?}"
+        );
+        "?? new.txt\0"
+    });
+    let status = service.status(root).unwrap().expect("fixture repo");
+    assert_eq!(status.state("new.txt", false), State::Untracked);
+    assert!(service.version.is_none());
+
+    // Advanced settings still requests the version, cached across workers.
+    service.fake_git = Some(|args| {
+        assert_eq!(args, ["--version"]);
+        "git version 2.40.0\n"
+    });
+    assert!(service.discover().unwrap());
+    assert_eq!(service.version.as_deref(), Some("git version 2.40.0"));
+    let mut settings = Service::new(Control::new(), |_| {});
+    settings.discovery = &CACHE;
+    settings.fake_git = Some(|_| panic!("version should be cached"));
+    assert!(settings.discover().unwrap());
+    assert_eq!(settings.version, service.version);
+}
+
+#[test]
 fn real_repo_service_status_cache_invalidation_worktree_detection_and_large_index_guard() {
     let Some(f) = Fixture::new() else {
         return;

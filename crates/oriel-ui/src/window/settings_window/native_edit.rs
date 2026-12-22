@@ -191,7 +191,7 @@ pub(super) fn sync() {
         return;
     };
     let scale = dpi as f32 / 96.;
-    let family = if specs.is_empty() {
+    let family = if !specs.iter().any(|spec| spec.4) {
         family
     } else {
         edit_faces::resolve(parent, &family, lang)
@@ -478,11 +478,11 @@ pub(super) fn editor_hosted(editors: &[Editor], page: Page, index: usize) -> boo
     editors.iter().any(|e| e.page == page && e.index == index)
 }
 #[cfg(not(feature = "release"))]
-pub(super) fn editor_face(editors: &[Editor], page: Page, index: usize) -> &str {
+pub(super) fn editor_face(editors: &[Editor], page: Page, index: usize) -> String {
     editors
         .iter()
         .find(|e| e.page == page && e.index == index)
-        .map_or("", |e| e.host.font_family())
+        .map_or_else(String::new, |e| e.host.font_family())
 }
 pub(super) fn focused(editors: &[Editor], page: Page, index: usize) -> bool {
     // SAFETY: query-only focus on this tool's UI thread.

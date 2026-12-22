@@ -15,6 +15,8 @@ use oriel_shell::IconBitmap;
 use std::{collections::HashMap, time::Instant};
 
 const MSGF_MENU: usize = 2;
+#[cfg(not(feature = "release"))]
+pub(super) const TIMER_TEST_PICK: usize = 57;
 
 struct Active {
     commands: Vec<Cmd>,
@@ -25,8 +27,11 @@ struct Active {
     lang: oriel_core::language::Lang,
     started: Instant,
     shown: Option<Duration>,
+    connect: bool,
     #[cfg(not(feature = "release"))]
     pick: Option<String>,
+    #[cfg(not(feature = "release"))]
+    test_connect: Option<(bool, u32)>,
     picked: Option<Cmd>,
 }
 thread_local! {
@@ -360,12 +365,50 @@ fn menu_px(hwnd: HWND) -> i32 {
     (16 * dpi as i32 + 48) / 96
 }
 
+fn has_connect(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Item { cmd, .. } => *cmd == Cmd::ConnectServer,
+        Node::Sub { children, .. } => has_connect(children),
+        _ => false,
+    })
+}
+
+pub(super) fn preparing_connect() -> bool {
+    ACTIVE.with(|a| {
+        a.borrow()
+            .as_ref()
+            .is_some_and(|a| a.connect && a.shown.is_some())
+    })
+}
+
 /// Shows the app menu and returns the chosen command (None = closed) and when it
 /// became visible (since the trigger). Must run outside the App borrow.
 pub(super) fn track(
     hwnd: HWND,
     popup: &Popup,
     started: Instant,
+) -> (Option<Cmd>, Option<Duration>) {
+    track_with(hwnd, popup, started, |root, point| {
+        // SAFETY: our window owns the menu loop; no App borrow is held while it pumps.
+        unsafe {
+            TrackPopupMenuEx(
+                root,
+                (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN).0,
+                point[0],
+                point[1],
+                hwnd,
+                None,
+            )
+        }
+        .0 as usize
+    })
+}
+
+pub(super) fn track_with(
+    hwnd: HWND,
+    popup: &Popup,
+    started: Instant,
+    run: impl FnOnce(HMENU, [i32; 2]) -> usize,
 ) -> (Option<Cmd>, Option<Duration>) {
     let p = crate::theme::palette();
     oriel_shell::dark_mode::apply_window(hwnd, p.is_dark && !p.is_high_contrast);
@@ -378,8 +421,14 @@ pub(super) fn track(
         px: menu_px(hwnd),
         icons: &popup.icons,
     };
+    let connect = has_connect(&popup.nodes);
+    #[cfg(not(feature = "release"))]
+    let test_connect = connect.then(|| remote::TEST_MENU.take()).flatten();
     let root = builder.build(&popup.nodes);
     if root.is_invalid() {
+        if connect {
+            stop_connect(hwnd, None);
+        }
         return (None, None);
     }
     if builder.new_menu.is_none() && popup.nodes.iter().any(|n| matches!(n, Node::Loading(_))) {
@@ -397,42 +446,44 @@ pub(super) fn track(
             lang: popup.lang,
             started,
             shown: None,
+            connect,
             #[cfg(not(feature = "release"))]
             pick,
+            #[cfg(not(feature = "release"))]
+            test_connect,
             picked: None,
         })
     });
-    let point = platform::client_to_screen(hwnd, popup.point);
-    // SAFETY: our window owns the menu loop; no App borrow is held while it pumps.
-    let id = unsafe {
-        TrackPopupMenuEx(
-            root,
-            (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN).0,
-            point[0],
-            point[1],
-            hwnd,
-            None,
-        )
-    }
-    .0 as usize;
+    let id = run(root, platform::client_to_screen(hwnd, popup.point));
     let active = ACTIVE.with(|a| a.borrow_mut().take());
     // SAFETY: destroys the root and every submenu it holds; bitmaps stay cached.
     unsafe {
         let _ = DestroyMenu(root);
     }
-    let Some(active) = active else {
-        return (None, None);
-    };
-    let cmd = if id > 0 {
-        active.commands.get(id - 1).cloned()
-    } else {
-        active.picked.clone()
-    };
-    (cmd, active.shown)
+    let cmd = active.as_ref().and_then(|a| {
+        if id > 0 {
+            a.commands.get(id - 1).cloned()
+        } else {
+            a.picked.clone()
+        }
+    });
+    if connect {
+        stop_connect(hwnd, cmd.as_ref());
+    }
+    (cmd, active.and_then(|a| a.shown))
 }
 
-/// `WM_ENTERIDLE`: the first one marks the menu visible; a Dev pick is chosen then.
-pub(super) fn idle(wp: WPARAM) {
+fn stop_connect(hwnd: HWND, cmd: Option<&Cmd>) {
+    platform::kill_timer(hwnd, remote::TIMER_CONNECT);
+    #[cfg(not(feature = "release"))]
+    platform::kill_timer(hwnd, TIMER_TEST_PICK);
+    if cmd != Some(&Cmd::ConnectServer) {
+        dialogs::discard_connect();
+    }
+}
+
+/// Only the first `WM_ENTERIDLE` marks the menu visible and starts timers.
+pub(super) fn idle(hwnd: HWND, wp: WPARAM) {
     if wp.0 != MSGF_MENU {
         return;
     }
@@ -441,8 +492,16 @@ pub(super) fn idle(wp: WPARAM) {
         let Some(active) = a.as_mut() else {
             return false;
         };
-        if active.shown.is_none() {
-            active.shown = Some(active.started.elapsed());
+        if active.shown.is_some() {
+            return false;
+        }
+        active.shown = Some(active.started.elapsed());
+        if active.connect {
+            platform::set_timer(hwnd, remote::TIMER_CONNECT, 25);
+        }
+        #[cfg(not(feature = "release"))]
+        if let Some((_, ms)) = active.test_connect {
+            return platform::set_timer(hwnd, TIMER_TEST_PICK, ms) == 0;
         }
         #[cfg(not(feature = "release"))]
         if let Some(pick) = active.pick.take() {
@@ -460,6 +519,34 @@ pub(super) fn idle(wp: WPARAM) {
             return true;
         }
         false
+    });
+    if end {
+        close();
+    }
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn test_pick_pending() -> bool {
+    ACTIVE.with(|a| {
+        a.borrow()
+            .as_ref()
+            .is_some_and(|a| a.test_connect.is_some())
+    })
+}
+
+#[cfg(not(feature = "release"))]
+pub(super) fn test_pick(hwnd: HWND) {
+    platform::kill_timer(hwnd, TIMER_TEST_PICK);
+    let end = ACTIVE.with(|a| {
+        let mut a = a.borrow_mut();
+        let Some(active) = a.as_mut() else {
+            return false;
+        };
+        let Some((connect, _)) = active.test_connect.take() else {
+            return false;
+        };
+        active.picked = connect.then_some(Cmd::ConnectServer);
+        true
     });
     if end {
         close();

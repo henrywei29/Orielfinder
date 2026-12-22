@@ -23,6 +23,20 @@ pub(crate) fn display(path: &Path) -> String {
     oriel_core::location::VirtualLocation::from_path(path)
         .map_or_else(|| path.to_string_lossy().into_owned(), |l| l.display_text())
 }
+/// UNC share roots keep their separator for navigation, but omit it in labels.
+pub(crate) fn path_label(path: &Path) -> String {
+    use std::path::{Component, Prefix};
+
+    let text = path.to_string_lossy();
+    if matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+    ) {
+        text.trim_end_matches(['\\', '/']).to_owned()
+    } else {
+        text.into_owned()
+    }
+}
 pub(crate) fn key(path: &Path) -> Vec<u16> {
     if let Some(l) = oriel_core::location::VirtualLocation::from_path(path) {
         return l.identity().encode_utf16().collect();

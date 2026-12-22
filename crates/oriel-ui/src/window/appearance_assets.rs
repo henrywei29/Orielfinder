@@ -145,13 +145,25 @@ pub(crate) fn folder_icon(
     })
 }
 fn notify() {
+    notify_windows(0);
+    tray::appearance_changed();
+}
+pub(super) const EDIT_FONT_READY: usize = 1;
+pub(super) fn notify_windows(reason: usize) {
     hub::notify_pickers(WM_APPEARANCE_ASSET_READY);
     hub::with_settings_targets(|targets| {
         for (_, hwnd) in targets {
-            let _ = platform::post(HWND(hwnd as _), WM_APPEARANCE_ASSET_READY);
+            let _ = platform::post_with(HWND(hwnd as _), WM_APPEARANCE_ASSET_READY, reason);
         }
     });
-    tray::appearance_changed();
+}
+// Both private font APIs use the same on-demand worker. An EDIT may first
+// appear long after the DirectWrite job has finished and its result is cached.
+pub(super) fn font_worker(job: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("appearance-font".into())
+        .spawn(job)
+        .map(drop)
 }
 fn load_font(spec: BundledFontSpec) -> Result<Arc<LoadedFontSet>> {
     if let Some(font) = state()
@@ -209,39 +221,37 @@ fn request(settings: &Settings, lang: &str, startup: bool) {
             notify();
         } else {
             let lang = lang.to_owned();
-            let result = std::thread::Builder::new()
-                .name("appearance-font".into())
-                .spawn(move || {
-                    let loaded = (|| -> Result<FontRuntimeConfig> {
-                        let primary = plan.bundled.map(load_font).transpose()?;
-                        let extra = plan.extra_cjk.map(load_font).transpose()?;
-                        Ok(FontRuntimeConfig::new(plan, &lang, primary, extra))
-                    })();
-                    match loaded {
-                        Ok(config) => {
-                            let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
-                            if s.font_serial != font_serial {
-                                return;
-                            }
-                            s.snapshot.font = Some(Arc::new(config));
-                            s.snapshot.font_generation += 1;
-                            s.snapshot.font_event = event;
-                            s.snapshot.font_started = Some(started);
-                            drop(s);
-                            notify();
+            let result = font_worker(move || {
+                let loaded = (|| -> Result<FontRuntimeConfig> {
+                    let primary = plan.bundled.map(load_font).transpose()?;
+                    let extra = plan.extra_cjk.map(load_font).transpose()?;
+                    Ok(FontRuntimeConfig::new(plan, &lang, primary, extra))
+                })();
+                match loaded {
+                    Ok(config) => {
+                        let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+                        if s.font_serial != font_serial {
+                            return;
                         }
-                        Err(e) => {
-                            state()
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .font_request = None;
-                            hub::hub_event(
-                                "appearance_asset_error",
-                                &[("asset", "font"), ("error", &e.to_string())],
-                            );
-                        }
+                        s.snapshot.font = Some(Arc::new(config));
+                        s.snapshot.font_generation += 1;
+                        s.snapshot.font_event = event;
+                        s.snapshot.font_started = Some(started);
+                        drop(s);
+                        notify();
                     }
-                });
+                    Err(e) => {
+                        state()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .font_request = None;
+                        hub::hub_event(
+                            "appearance_asset_error",
+                            &[("asset", "font"), ("error", &e.to_string())],
+                        );
+                    }
+                }
+            });
             if let Err(e) = result {
                 state()
                     .lock()
@@ -433,22 +443,25 @@ pub(super) struct WindowAssets {
     pub icons: ProductIcons,
 }
 pub(super) fn receive(hwnd: HWND) {
-    if with_app(|a| {
+    match with_app(|a| {
         if !a.first_frame
             || a.closing
             || (a.tool.is_none() && a.edit.is_none() && !a.assets.started)
         {
-            return;
+            return false;
         }
         if a.assets.started {
             a.apply_appearance_assets();
         } else {
             a.post_edit_startup();
         }
-    })
-    .is_none()
-    {
-        let _ = platform::post(hwnd, WM_APPEARANCE_ASSET_READY);
+        true
+    }) {
+        Some(true) => edit::refresh_fonts(),
+        Some(false) => {}
+        None => {
+            let _ = platform::post(hwnd, WM_APPEARANCE_ASSET_READY);
+        }
     }
 }
 pub(super) fn prepare_tool(

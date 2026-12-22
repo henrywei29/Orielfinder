@@ -1,6 +1,94 @@
 use super::*;
 
 #[test]
+fn settings_wrap_zip_description_grows_card_and_moves_next_hit() {
+    let engine = oriel_render::TextEngine::new().unwrap();
+    let mut zip = Control::new(
+        "browsing.zipEncoding",
+        "ZIP encoding",
+        Kind::Combo(Combo::new(vec!["Auto".into()], 0)),
+    );
+    zip.description = crate::strings::EN
+        .t(TextKey::Settings_ZipEncodingNote)
+        .into();
+    let controls = [zip, Control::new("next", "Next", Kind::Toggle(false))];
+    let measure = |width| {
+        let texts = controls
+            .each_ref()
+            .map(|c| ControlText::new(&engine, c, width, 5.).unwrap());
+        let layout = PageLayout::with_text(&controls, &[], &[], &texts, width, 5., 0.);
+        (texts, layout)
+    };
+    let ([wide, _], before) = measure(1200.);
+    let ([narrow, _], after) = measure(450.);
+    let lines = narrow
+        .description
+        .selection_rects(0, controls[0].description.encode_utf16().count());
+    assert!(lines.last().unwrap()[1] > lines[0][1]);
+    assert!(narrow.description.height() > wide.description.height());
+    let growth = after.cards[0].rect[3] - before.cards[0].rect[3];
+    assert!(growth > 0.);
+    assert_eq!(after.height, before.height + growth);
+    assert_eq!(after.slots[1].rect[1], before.slots[1].rect[1] + growth);
+    assert_eq!(
+        after.hit(&controls, [20., after.cards[0].rect[3] - 1.]),
+        Some(0)
+    );
+    assert_eq!(
+        after.hit(&controls, [20., after.slots[1].rect[1] + 1.]),
+        Some(1)
+    );
+    let mut scroll = Scroll::default();
+    scroll.layout(after.height, before.height);
+    assert_eq!(scroll.max, growth);
+    let next = after.slots[1].rect;
+    scroll.reveal(next[1], next[3]);
+    assert!(next[3] <= scroll.offset + scroll.viewport);
+}
+
+#[test]
+fn settings_wrap_backup_status_keeps_filename_inside_grouped_row() {
+    let engine = oriel_render::TextEngine::new().unwrap();
+    let filename = "OrielFolder-safety-20261221-161500.json";
+    let status = format!(
+        r"Safety copy saved to D:\{}\{filename}",
+        "LongDirectory".repeat(8)
+    );
+    let controls = [
+        Control::new("general.backup", "Backup", Kind::Group),
+        Control::new(
+            "general.backupStatus",
+            &status,
+            Kind::Info {
+                warning: false,
+                closable: false,
+                closed: false,
+            },
+        ),
+    ];
+    let groups = [Card::new(0).row(CardRow::new(vec![1]))];
+    let texts = controls
+        .each_ref()
+        .map(|c| ControlText::new(&engine, c, 400., 5.).unwrap());
+    let layout = PageLayout::with_text(&controls, &groups, &[], &texts, 400., 5., 0.);
+    let text = &texts[1];
+    let end = status.encode_utf16().count();
+    let tail = text
+        .name
+        .selection_rects(end - filename.len(), filename.len());
+    assert!(!tail.is_empty() && tail[0][1] > text.name.bounds()[1]);
+    assert!(tail.iter().all(|r| r[2] <= text.name.max_width() + 0.5));
+    assert_eq!(
+        text.name
+            .hit_position([text.name.max_width(), text.name.bounds()[3] - 1.]),
+        Some(end)
+    );
+    let r = layout.slots[1].rect;
+    assert!(r[3] - r[1] >= text.name.height());
+    assert_eq!(layout.cards[0].rect[3], r[3]);
+}
+
+#[test]
 fn round3_combo_text_stops_before_chevron_and_popup_scrollbar() {
     let engine = oriel_render::TextEngine::new().unwrap();
     for image in [false, true] {

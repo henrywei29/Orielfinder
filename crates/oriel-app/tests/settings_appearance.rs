@@ -524,10 +524,31 @@ fn screenshot_tag_edits_use_validated_gdi_ui_faces_and_page_scroll_ignores_edit_
     }
     r.set("appearance.font", "Inter".into(), "FontFamily");
     r.tag_saved("Red", "Urgent work");
-    assert!(detail(&r.state(), "appearance.tags.name.Red")["font_face"]
-        .as_str()
+    let cjk = matches!(
+        oriel_fs::archive::system_ansi_code_page(),
+        932 | 936 | 949 | 950
+    );
+    let inter = oriel_core::fonts::FONT_CATALOG
+        .iter()
+        .find(|f| f.key == "Inter")
         .unwrap()
-        .starts_with("Segoe UI"));
+        .bundled
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let red = detail(&r.state(), "appearance.tags.name.Red");
+        let face = red["font_face"].as_str().unwrap();
+        let ready = if cjk {
+            face.starts_with("Segoe UI")
+        } else {
+            face == inter.gdi_face
+        };
+        if ready {
+            break;
+        }
+        assert!(Instant::now() < until, "unexpected Inter EDIT face: {face}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     r.hook("1", "settings:scroll:0");
     assert_eq!(r.state()["scroll"], "0");
     r.tag_saved("Red", "Urgent work again");

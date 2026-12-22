@@ -1013,6 +1013,110 @@ mod tests {
         });
     }
     #[test]
+    fn warm_git_navigation_resolves_only_requested_rows_including_clean_hits() {
+        let _reset = Reset;
+        let root = Path::new(r"D:\fixture");
+        cache(root, vec![Change::new("24999.txt", FileState::Modified)]);
+        let mut model = FolderModel::new(&crate::strings::EN);
+        model.root = root.into();
+        let names: Vec<_> = (0..25_000).map(|i| format!("{i}.txt")).collect();
+        let rows: Vec<_> = names.iter().map(|name| (name.as_str(), 0)).collect();
+        model.set_listing(listing(&rows));
+        assert_eq!(model.git_lookups.get(), 0);
+        for _ in 0..3 {
+            assert_eq!(model.git_state(0), None);
+            assert_eq!(model.git_state(24_999), Some(FileState::Modified));
+        }
+        assert_eq!(model.git_lookups.get(), 2);
+        cache(root, vec![Change::new("0.txt", FileState::Added)]);
+        model.refresh_git();
+        assert_eq!(model.git_state(0), Some(FileState::Added));
+        assert_eq!(model.git_state(24_999), None);
+        assert_eq!(model.git_lookups.get(), 4);
+    }
+    #[test]
+    fn git_sort_reads_incoming_listing_once_and_skips_equivalent_refresh() {
+        let _reset = Reset;
+        let root = Path::new(r"D:\fixture");
+        let changes = vec![Change::new("a", FileState::Modified)];
+        cache(root, changes.clone());
+        let mut model = FolderModel::new(&crate::strings::EN);
+        model.root = root.into();
+        model.set_listing(listing(&[("x", 0)]));
+        model.set_order(SortOrder {
+            column: SortColumn::Git,
+            direction: SortDirection::Ascending,
+        });
+        let before = model.git_lookups.get();
+        model.set_listing(listing(&[("a", 0), ("c", 0), ("b", 0)]));
+        assert_eq!(model.indices, [2, 1, 0]);
+        assert_eq!(model.git_state(0), Some(FileState::Modified));
+        assert_eq!(model.git_lookups.get() - before, 3);
+        let generation = model.text_generation;
+        cache(root, changes);
+        model.refresh_git();
+        assert_eq!(model.text_generation, generation);
+        assert_eq!(model.git_lookups.get() - before, 3);
+        cache(root, vec![Change::new("b", FileState::Added)]);
+        model.refresh_git();
+        assert_eq!(model.indices, [0, 1, 2]);
+        assert_eq!(model.git_lookups.get() - before, 6);
+    }
+    #[test]
+    fn git_badges_follow_renames_and_skip_search_and_clean_folders() {
+        let _reset = Reset;
+        let root = Path::new(r"D:\fixture");
+        cache(root, vec![Change::new("a", FileState::Modified)]);
+        let mut model = FolderModel::new(&crate::strings::EN);
+        model.root = root.into();
+        model.set_listing(listing(&[("a", 0)]));
+        assert_eq!(model.git_state(0), Some(FileState::Modified));
+        model.rename_item(0, "b", None).unwrap();
+        assert_eq!(model.git_state(0), None);
+        model.rename_item(0, "a", None).unwrap();
+        assert_eq!(model.git_state(0), Some(FileState::Modified));
+        let before = model.git_lookups.get();
+        model.set_search_snapshot(
+            listing(&[("a", 0)]),
+            vec![root.join("a")],
+            vec![String::new()],
+            true,
+            None,
+        );
+        assert_eq!(model.git_state(0), None);
+        cache(root, vec![]);
+        model.set_listing(listing(&[("a", 0)]));
+        assert_eq!(model.git_state(0), None);
+        assert_eq!(model.git_lookups.get(), before);
+    }
+    #[test]
+    fn miller_relocation_drops_cached_badges_in_parent_and_current_models() {
+        let _reset = Reset;
+        let root = Path::new(r"D:\fixture");
+        let child = root.join("child");
+        let mut model = FolderModel::new(&crate::strings::EN);
+        let mut miller = crate::views::miller::Miller::default();
+        cache(root, vec![Change::new("child/a", FileState::Modified)]);
+        model.root = root.into();
+        model.set_listing(listing(&[("child", 16)]));
+        assert_eq!(model.git_state(0), Some(FileState::Modified));
+        miller.show_path(root, &mut model, None, true, false);
+        miller.take_current_model(root, &mut model);
+        cache(&child, vec![Change::new("a", FileState::Modified)]);
+        model.root = child.clone();
+        model.set_listing(listing(&[("a", 0)]));
+        miller.show_path(&child, &mut model, Some(root), false, false);
+        assert_eq!(model.git_state(0), Some(FileState::Modified));
+        miller.relocate(&mut model, root, Path::new(r"D:\renamed"));
+        assert_eq!(model.git_state(0), None);
+        let parent = miller
+            .paths()
+            .iter()
+            .position(|p| p.ends_with("renamed"))
+            .unwrap();
+        assert_eq!(miller.model_at(&model, parent).unwrap().git_state(0), None);
+    }
+    #[test]
     fn snapshot_injection_sorts_git_and_clears_all_loaded_miller_models_without_losing_selection() {
         let _reset = Reset;
         let root = Path::new(r"D:\fixture");
@@ -1090,6 +1194,9 @@ mod tests {
         model.set_listing(listing(&[("child", 16)]));
         assert_eq!(model.toggle_expanded(0), Some(child.clone()));
         assert!(model.tree_loaded(&child, Ok(listing(&[("z.txt", 0), ("a.txt", 0)]))));
+        assert_eq!(model.git_lookups.get(), 0);
+        assert_eq!(model.git_state(model.indices[1]), Some(FileState::Added));
+        assert_eq!(model.git_lookups.get(), 1);
         model.set_order(SortOrder {
             column: SortColumn::Git,
             direction: SortDirection::Ascending,

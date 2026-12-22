@@ -32,6 +32,13 @@ static DEV_RUNS: RwLock<()> = RwLock::new(());
 
 #[test]
 fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
+    use windows::Win32::{
+        Foundation::RECT,
+        UI::{
+            Controls::{EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_SETSEL},
+            WindowsAndMessaging::{GetGUIThreadInfo, GetWindowRect, GUITHREADINFO, WM_GETTEXT},
+        },
+    };
     let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:open:general");
     let events = run.wait(|e| count(e, "opensource_text") > 0);
@@ -44,20 +51,73 @@ fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
     assert_eq!(run.state("1")["page"], "general");
     // SAFETY: query this private settings window and its own read-only EDIT.
     let edit = unsafe { GetDlgItem(tool, 319) }.expect("licence EDIT not prepared");
+    let bounds = || {
+        let mut rect = RECT::default();
+        // SAFETY: the isolated Dev child owns this live EDIT.
+        unsafe { GetWindowRect(edit, &mut rect) }.unwrap();
+        rect
+    };
+    let hidden = bounds();
+    assert!(hidden.right > hidden.left && hidden.bottom > hidden.top);
     // SAFETY: this test owns the isolated process and keeps its window alive.
     assert!(!unsafe { IsWindowVisible(edit) }.as_bool());
-    run.hook("1", "open:opensource");
+    run.hook("1", "click:nav.opensource");
     let events = run.wait(|e| {
         e.iter().any(|v| {
             v["event"] == "settings_page" && v["page"] == "opensource" && v["first"] == "1"
         })
     });
     assert_eq!(count(&events, "opensource_loaded"), 1);
-    // SAFETY: read-only inspection of the live child after the page paint.
+    let first = events
+        .iter()
+        .find(|e| e["event"] == "settings_page" && e["page"] == "opensource")
+        .unwrap();
+    assert_eq!(first["license_moves"], "0");
+    assert_eq!(first["license_text_ms"], "0.000");
+    assert_eq!(first["license_show_ms"], "0.000");
+    let events = run.wait(|e| count(e, "opensource_shown") == 1);
+    let shown = events
+        .iter()
+        .find(|e| e["event"] == "opensource_shown")
+        .unwrap();
+    assert_eq!(shown["license_moves"], "0");
+    assert_eq!(bounds(), hidden);
+    run.hook("1", "key:Tab");
+    assert_eq!(run.state("1")["focused"], "opensource.entry:0");
+    run.hook("1", "key:Tab");
+    let state = run.state("1");
+    let source: Value = json::from_str(state["opensource"].as_str().unwrap()).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/licenses");
+    let manifest = oriel_core::third_party::Manifest::load(&root).unwrap();
+    assert_eq!(source["selected"], manifest.entries[0].component);
+    let expected = manifest.text(&root, 0).unwrap();
+    let mut text = vec![0u16; expected.encode_utf16().count() + 1];
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: scalar EDIT messages on the isolated process's child.
+    let line = || unsafe { SendMessageW(edit, EM_GETFIRSTVISIBLELINE, WPARAM(0), LPARAM(0)).0 };
+    // SAFETY: inspect and scroll the isolated EDIT via system messages.
     unsafe {
         assert_eq!(GetDlgItem(tool, 319).unwrap(), edit);
         assert!(IsWindowVisible(edit).as_bool());
+        GetGUIThreadInfo(GetWindowThreadProcessId(tool, None), &mut info).unwrap();
+        assert_eq!(info.hwndFocus, edit);
+        // WM_GETTEXT is marshalled by User32 and the buffer outlives the call.
+        let n = SendMessageW(
+            edit,
+            WM_GETTEXT,
+            WPARAM(text.len()),
+            LPARAM(text.as_mut_ptr() as _),
+        );
+        assert_eq!(String::from_utf16(&text[..n.0 as usize]).unwrap(), expected);
+        assert_eq!(line(), 0);
+        SendMessageW(edit, EM_SETSEL, WPARAM(1), LPARAM(4));
+        SendMessageW(edit, EM_LINESCROLL, WPARAM(0), LPARAM(3));
     }
+    let scrolled = line();
+    assert!(scrolled > 0);
     run.hook("1", "click:nav.general");
     let events = run.wait(|events| {
         events
@@ -75,6 +135,17 @@ fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
         assert!(!IsWindowVisible(edit).as_bool());
         assert!(IsWindowVisible(GetDlgItem(tool, 310).unwrap()).as_bool());
     }
+    run.hook("1", "click:nav.opensource");
+    assert_eq!(run.state("1")["page"], "opensource");
+    // SAFETY: same isolated EDIT, EM_GETSEL packs the small range into LRESULT.
+    unsafe {
+        assert!(IsWindowVisible(edit).as_bool());
+        assert_eq!(
+            SendMessageW(edit, EM_GETSEL, WPARAM(0), LPARAM(0)).0,
+            1 | (4 << 16)
+        );
+    }
+    assert_eq!(line(), scrolled);
     run.hook("1", "close");
     let events = run.wait(|e| count(e, "settings_window_closed") == 1);
     run.close_main("1");

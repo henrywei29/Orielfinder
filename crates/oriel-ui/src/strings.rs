@@ -387,7 +387,8 @@ impl Strings {
         (title.into(),format!("{name}: {}\n{size}: {}\n{compressed}: {}\n{modified}: {}\nCRC32: {:08X}\n{path}: {}",p.name,p.size,p.compressed,crate::window::preview::date(p.modified),p.crc,p.display_path))
     }
     pub fn network_path(&self, path: &std::path::Path) -> String {
-        self.fmt(Key::Error_NetworkPath, &[&(path.display())])
+        let label = crate::pane::navigation::path_label(path);
+        self.fmt(Key::Error_NetworkPath, &[&label])
     }
     pub fn folder_error(&self, kind: oriel_fs::ErrorKind) -> &'static str {
         use oriel_fs::ErrorKind::*;
@@ -724,6 +725,25 @@ impl Strings {
                 self.t(Key::Cancel).into(),
             ]
         }
+    }
+}
+
+#[test]
+fn unc_display_in_network_errors_keeps_the_full_folder_path() {
+    use std::path::Path;
+
+    for (path, expected) in [
+        (r"\\192.0.2.1\x\", r"\\192.0.2.1\x"),
+        (r"\\server\share", r"\\server\share"),
+        (r"\\server\share\目录\", r"\\server\share\目录"),
+        (r"\\?\UNC\server\share\", r"\\?\UNC\server\share"),
+        (r"C:\", r"C:\"),
+        (r"\\?\C:\", r"\\?\C:\"),
+    ] {
+        assert_eq!(
+            ZH.network_path(Path::new(path)),
+            ZH.fmt(Key::Error_NetworkPath, &[&expected])
+        );
     }
 }
 

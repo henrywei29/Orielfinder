@@ -8,6 +8,8 @@ use std::{
 pub struct BundledFontSpec {
     pub rel_path: &'static str,
     pub family_name: &'static str,
+    /// Regular face as resolved by GDI, which may differ from DirectWrite.
+    pub gdi_face: &'static str,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct FontEntry {
@@ -27,6 +29,7 @@ const fn bundled(
     display_name: &'static str,
     rel_path: &'static str,
     family_name: &'static str,
+    gdi_face: &'static str,
 ) -> FontEntry {
     FontEntry {
         key,
@@ -34,6 +37,7 @@ const fn bundled(
         bundled: Some(BundledFontSpec {
             rel_path,
             family_name,
+            gdi_face,
         }),
     }
 }
@@ -44,18 +48,27 @@ pub const FONT_CATALOG: [FontEntry; 14] = [
         "Inter",
         "fonts/InterVariable.ttf",
         "Inter Variable",
+        "Inter Variable Text",
     ),
-    bundled("Geist", "Geist", "fonts/Geist-Variable.ttf", "Geist"),
+    bundled(
+        "Geist",
+        "Geist",
+        "fonts/Geist-Variable.ttf",
+        "Geist",
+        "Geist",
+    ),
     bundled(
         "Noto Sans SC",
         "Noto Sans SC (思源黑体)",
         "fonts/NotoSansSC-VF.ttf",
+        "Noto Sans SC",
         "Noto Sans SC",
     ),
     bundled(
         "Pretendard",
         "Pretendard",
         "fonts/PretendardVariable.ttf",
+        "Pretendard Variable",
         "Pretendard Variable",
     ),
     system("Arial"),

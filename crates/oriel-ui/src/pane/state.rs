@@ -13,10 +13,11 @@ use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 pub struct Panel {
     pub error: Option<ErrorKind>,
     detail: Option<String>,
+    pub(crate) remote_error: bool,
     pub loading: bool,
     pub phase: f32,
     pub filter_empty: bool,
-    shown: Option<(Page, [u32; 4], bool, bool)>,
+    shown: Option<(Page, [u32; 4], bool, bool, u64)>,
     rect: [f32; 4],
     text: Option<TextLayout>,
     icon: Option<TextLayout>,
@@ -33,10 +34,19 @@ impl Panel {
         }
         self.shown = None;
     }
-    pub(crate) fn set_detail(&mut self, detail: Option<&str>) {
-        if self.detail.as_deref() != detail {
+    pub(crate) fn set_detail(&mut self, detail: Option<&str>, remote: bool) {
+        if self.detail.as_deref() != detail || self.remote_error != remote {
             self.detail = detail.map(str::to_owned);
+            self.remote_error = remote;
             self.shown = None;
+        }
+    }
+    fn error_glyph(&self, kind: ErrorKind) -> u16 {
+        // FTP/SFTP can report the same AccessDenied and FolderNotFound as local paths.
+        if self.remote_error {
+            NETWORK_ERROR_ICON
+        } else {
+            error_icon(kind)
         }
     }
     pub fn empty_message(&self, strings: &Strings) -> &'static str {
@@ -58,7 +68,13 @@ impl Panel {
         icons_ready: bool,
     ) -> windows::core::Result<()> {
         let page = self.page(count);
-        let key = (page, rect.map(f32::to_bits), icons_ready, self.filter_empty);
+        let key = (
+            page,
+            rect.map(f32::to_bits),
+            icons_ready,
+            self.filter_empty,
+            engine.font_generation,
+        );
         if self.shown == Some(key) {
             return Ok(());
         }
@@ -96,7 +112,7 @@ impl Panel {
         if icons_ready {
             let icon = match page {
                 Page::Empty => Some((0xE8B7, TextStyle::EmptyIcon)),
-                Page::Error(kind) => Some((error_icon(kind), TextStyle::ErrorIcon)),
+                Page::Error(kind) => Some((self.error_glyph(kind), TextStyle::ErrorIcon)),
                 _ => None,
             };
             if let Some((glyph, style)) = icon {
@@ -135,7 +151,7 @@ impl Panel {
         self.draw_at(frame, focus, [0.0, 0.0]);
     }
     pub(crate) fn draw_at(&self, frame: &Frame<'_>, focus: bool, offset: [f32; 2]) {
-        let Some((page, _, _, _)) = self.shown else {
+        let Some((page, ..)) = self.shown else {
             return;
         };
         if page == Page::Rows {
@@ -216,6 +232,21 @@ impl Panel {
         }
     }
 }
+
+pub(super) const LOADING_RADIANS_PER_MS: f32 = 0.006;
+const GPU_LOADING_INTERVAL_MS: u32 = 20;
+// At 0.006 rad/ms the 12-dot spinner moves one dot in ~87 ms. Avoid extra
+// BindDC/EndDraw work on the UI thread while using the software target.
+const SOFTWARE_LOADING_INTERVAL_MS: u32 = 90;
+
+pub(super) fn loading_interval_ms(is_gpu: bool) -> u32 {
+    if is_gpu {
+        GPU_LOADING_INTERVAL_MS
+    } else {
+        SOFTWARE_LOADING_INTERVAL_MS
+    }
+}
+
 #[derive(Default)]
 pub struct Delay {
     since: Option<u64>,
@@ -266,11 +297,138 @@ pub fn page(loading: bool, error: Option<ErrorKind>, count: usize) -> Page {
         Page::Rows
     }
 }
+const NETWORK_ERROR_ICON: u16 = 0xE871;
+
 pub fn error_icon(kind: ErrorKind) -> u16 {
+    use ErrorKind::*;
     match kind {
-        ErrorKind::AccessDenied => 0xE72E,
-        ErrorKind::NetworkPathNotFound => 0xE701,
-        ErrorKind::NetworkDisconnected => 0xE871,
+        AccessDenied => 0xE72E,
+        NetworkPathNotFound
+        | NetworkDisconnected
+        | ServerNoAnswer
+        | ConnectionNotFound
+        | RemoteNotBuiltYet
+        | RemoteAuthentication
+        | RemoteKeyNotFound
+        | RemoteKeyPassphrase
+        | RemoteKeyUnsupported
+        | RemoteKeyInvalid
+        | RemoteKeyAuthentication
+        | RemoteCannotConnect
+        | RemoteTimeout
+        | RemoteTls
+        | RemoteFingerprintChanged
+        | RemoteFailed => NETWORK_ERROR_ICON,
         _ => 0xE783,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn software_loading_ticks_cover_a_dot_and_limit_redraws() {
+        let interval_ms = loading_interval_ms(false);
+        let ms_per_dot = std::f32::consts::TAU / 12.0 / LOADING_RADIANS_PER_MS;
+        assert!(
+            interval_ms as f32 >= ms_per_dot,
+            "{interval_ms} < {ms_per_dot}"
+        );
+        assert!(1000_u32.div_ceil(interval_ms) <= 12);
+    }
+
+    #[test]
+    fn gpu_loading_interval_stays_at_20_ms() {
+        assert_eq!(loading_interval_ms(true), 20);
+    }
+
+    #[test]
+    fn stable_panel_rebuilds_message_and_retry_on_font_change() {
+        let mut engine = TextEngine::new().unwrap();
+        let mut panels = [
+            Panel::default(),
+            Panel {
+                filter_empty: true,
+                ..Default::default()
+            },
+            Panel {
+                error: Some(ErrorKind::AccessDenied),
+                ..Default::default()
+            },
+        ];
+        let rect = [0., 0., 480., 320.];
+        let strings = &crate::strings::EN;
+        for panel in &mut panels {
+            panel.prepare(&engine, rect, 0, strings, true).unwrap();
+            // Mark the cached layouts without relying on font-specific glyph widths.
+            panel.text.as_ref().unwrap().set_width(1.).unwrap();
+            if panel.error.is_some() {
+                panel.retry.as_ref().unwrap().set_width(1.).unwrap();
+            }
+            panel.prepare(&engine, rect, 0, strings, true).unwrap();
+            assert_eq!(panel.text.as_ref().unwrap().max_width(), 1.);
+        }
+
+        let plan = oriel_core::fonts::resolve_font_spec(Some("Consolas"), "en-US");
+        let config = oriel_render::FontRuntimeConfig::new(plan, "en-US", None, None);
+        engine.apply_font_config(&config).unwrap();
+        for panel in &mut panels {
+            panel.prepare(&engine, rect, 0, strings, true).unwrap();
+            assert!(panel.text.as_ref().unwrap().max_width() > 1.);
+            if panel.error.is_some() {
+                assert!(panel.retry.as_ref().unwrap().max_width() > 1.);
+            }
+        }
+    }
+
+    #[test]
+    fn remote_and_network_errors_use_the_network_glyph() {
+        use ErrorKind::*;
+        for kind in [
+            ConnectionNotFound,
+            RemoteNotBuiltYet,
+            RemoteAuthentication,
+            RemoteKeyNotFound,
+            RemoteKeyPassphrase,
+            RemoteKeyUnsupported,
+            RemoteKeyInvalid,
+            RemoteKeyAuthentication,
+            RemoteCannotConnect,
+            RemoteTimeout,
+            RemoteTls,
+            RemoteFingerprintChanged,
+            RemoteFailed,
+            NetworkPathNotFound,
+            NetworkDisconnected,
+            ServerNoAnswer,
+        ] {
+            assert_eq!(error_icon(kind), 0xE871, "{kind:?}");
+        }
+        assert_eq!(error_icon(AccessDenied), 0xE72E);
+        assert_eq!(error_icon(FolderNotFound), 0xE783);
+        assert_eq!(error_icon(LoadFailed), 0xE783);
+    }
+
+    #[test]
+    fn shared_folder_errors_keep_their_local_glyph_after_remote_navigation() {
+        let mut model = crate::pane::model::FolderModel::new(&crate::strings::EN);
+        for (kind, local) in [
+            (ErrorKind::AccessDenied, 0xE72E),
+            (ErrorKind::FolderNotFound, 0xE783),
+        ] {
+            for root in [
+                "ftp://example.test/",
+                "ftps://example.test/",
+                "sftp://example.test/",
+            ] {
+                model.root = root.into();
+                model.set_folder_error(kind);
+                assert_eq!(model.panel.error_glyph(kind), 0xE871, "{root} {kind:?}");
+            }
+            model.root = r"D:\local".into();
+            model.set_folder_error(kind);
+            assert_eq!(model.panel.error_glyph(kind), local);
+        }
     }
 }

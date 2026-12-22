@@ -55,31 +55,40 @@ pub fn draw_thumb_or_icon(
     generic: Option<&IconBitmap>,
     opacity: f32,
 ) -> bool {
+    draw_bitmap(frame, r, fit, thumb, icon, generic, opacity).is_some()
+}
+
+/// Return only the destination actually drawn, including upload fallback.
+fn draw_bitmap(
+    frame: &Frame<'_>,
+    r: [f32; 4],
+    fit: Fit,
+    thumb: Option<&ThumbBitmap>,
+    icon: Option<&IconBitmap>,
+    generic: Option<&IconBitmap>,
+    opacity: f32,
+) -> Option<[f32; 4]> {
     if let Some(t) = thumb {
         let (dest, src) = placement(r, [t.width, t.height], fit);
         if frame.bitmap_region(dest, [t.width, t.height, t.stride], &t.pixels, opacity, src) {
-            return true;
+            return Some(dest);
         }
     }
-    if let Some(i) = icon {
+    for i in icon.into_iter().chain(generic) {
         let dest = icon_placement(r, [i.width, i.height], frame.dpi_scale());
         if frame.bitmap(dest, i.width, i.height, i.stride, &i.pixels, opacity) {
-            return true;
+            return Some(dest);
         }
     }
-    if let Some(i) = generic {
-        let dest = icon_placement(r, [i.width, i.height], frame.dpi_scale());
-        return frame.bitmap(dest, i.width, i.height, i.stride, &i.pixels, opacity);
-    }
-    false
+    None
 }
 
 fn draw_in_order(
-    preferred: impl FnOnce() -> bool,
+    preferred: impl FnOnce() -> Option<[f32; 4]>,
     pack: impl FnOnce() -> bool,
-    shell: impl FnOnce() -> bool,
-) -> bool {
-    preferred() || pack() || shell()
+    shell: impl FnOnce() -> Option<[f32; 4]>,
+) -> Option<[f32; 4]> {
+    preferred().or_else(|| if pack() { None } else { shell() })
 }
 /// A thumbnail or per-file/custom folder bitmap always wins over a pack glyph.
 pub(crate) fn draw_entry_icon(
@@ -89,15 +98,13 @@ pub(crate) fn draw_entry_icon(
     model: &crate::pane::model::FolderModel,
     id: u32,
     style: (bool, u32, f32),
-) {
-    let Some(entry) = model.entry(id) else {
-        return;
-    };
+) -> Option<[f32; 4]> {
+    let entry = model.entry(id)?;
     let (open, ink, opacity) = style;
     let thumb = model.thumbs.bitmap(id);
     let custom = model.icons.per_file_icon(id);
     draw_in_order(
-        || draw_thumb_or_icon(frame, rect, fit, thumb, custom, None, opacity),
+        || draw_bitmap(frame, rect, fit, thumb, custom, None, opacity),
         || {
             crate::window::appearance_assets::file_icon(
                 frame,
@@ -110,7 +117,7 @@ pub(crate) fn draw_entry_icon(
             )
         },
         || {
-            draw_thumb_or_icon(
+            draw_bitmap(
                 frame,
                 rect,
                 fit,
@@ -120,17 +127,18 @@ pub(crate) fn draw_entry_icon(
                 opacity,
             )
         },
-    );
+    )
 }
 /// 9 DIP at small sizes; up to 18 DIP for large icon cells. The +2 DIP
 /// overhang is Miller's (0,0,-2,-2) margin from spec 10 §5.3.
-pub(crate) fn badge_rect(icon: [f32; 4]) -> [f32; 4] {
+fn badge_rect(icon: [f32; 4], bitmap: Option<[f32; 4]>) -> [f32; 4] {
     let size = 9. * ((icon[2] - icon[0]) / 32.).sqrt().clamp(1., 2.);
+    let [_, _, right, bottom] = bitmap.unwrap_or(icon);
     [
-        icon[2] + 2. - size,
-        icon[3] + 2. - size,
-        icon[2] + 2.,
-        icon[3] + 2.,
+        right + 2. - size,
+        bottom + 2. - size,
+        right + 2.,
+        bottom + 2.,
     ]
 }
 pub fn draw_badges(
@@ -141,8 +149,19 @@ pub fn draw_badges(
     git: Option<oriel_fs::git::State>,
     opacity: f32,
 ) {
+    draw_icon_badges(frame, icon, None, state, git, opacity);
+}
+
+pub(crate) fn draw_icon_badges(
+    frame: &Frame<'_>,
+    icon: [f32; 4],
+    bitmap: Option<[f32; 4]>,
+    state: Option<oriel_fs::cloud::CloudState>,
+    git: Option<oriel_fs::git::State>,
+    opacity: f32,
+) {
     if let Some(state) = state {
-        draw_cloud(frame, badge_rect(icon), state, true, opacity);
+        draw_cloud(frame, badge_rect(icon, bitmap), state, true, opacity);
     }
     crate::window::git::draw_badge(frame, icon, git, opacity);
 }
@@ -210,6 +229,32 @@ pub(crate) fn draw_cloud(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CELL: [f32; 4] = [10., 20., 210., 220.];
+
+    #[test]
+    fn cloud_badge_follows_landscape_thumbnail() {
+        let (dest, _) = placement(CELL, [400, 100], Fit::Fit);
+        assert_eq!(badge_rect(CELL, Some(dest)), [194., 129., 212., 147.]);
+    }
+
+    #[test]
+    fn cloud_badge_follows_portrait_thumbnail() {
+        let (dest, _) = placement(CELL, [100, 400], Fit::Fit);
+        assert_eq!(badge_rect(CELL, Some(dest)), [119., 204., 137., 222.]);
+    }
+
+    #[test]
+    fn cloud_badge_follows_small_native_icon_at_high_dpi() {
+        let dest = icon_placement(CELL, [48, 48], 1.5);
+        assert_eq!(badge_rect(CELL, Some(dest)), [110., 120., 128., 138.]);
+    }
+
+    #[test]
+    fn cloud_badge_keeps_cell_corner_without_bitmap() {
+        assert_eq!(badge_rect(CELL, None), [194., 204., 212., 222.]);
+    }
+
     #[test]
     fn exhausted_upload_budget_falls_through_to_a_resident_icon() {
         use windows::{
@@ -266,9 +311,9 @@ mod tests {
                     stride: 4,
                     pixels: vec![255; 4].into(),
                 };
-                let shell =
-                    || draw_thumb_or_icon(frame, r, Fit::Fit, None, None, Some(&cached), 1.);
-                assert!(shell());
+                let shell = || draw_bitmap(frame, r, Fit::Fit, None, None, Some(&cached), 1.);
+                let cached_dest = Some([7.5, 7.5, 8.5, 8.5]);
+                assert_eq!(shell(), cached_dest);
                 for _ in 1..oriel_render::UPLOADS_PER_FRAME_MAX {
                     assert!(draw_thumb_or_icon(
                         frame,
@@ -280,16 +325,14 @@ mod tests {
                         1.
                     ));
                 }
-                let upload = || {
-                    draw_thumb_or_icon(frame, r, Fit::Fit, Some(&thumb), Some(&custom), None, 1.)
-                };
-                assert!(!upload());
-                assert!(draw_in_order(upload, || false, shell));
-                assert!(draw_in_order(
-                    upload,
-                    || true,
-                    || panic!("pack already drawn")
-                ));
+                let upload =
+                    || draw_bitmap(frame, r, Fit::Fit, Some(&thumb), Some(&custom), None, 1.);
+                assert_eq!(upload(), None);
+                assert_eq!(draw_in_order(upload, || false, shell), cached_dest);
+                assert_eq!(
+                    draw_in_order(upload, || true, || panic!("pack already drawn")),
+                    None
+                );
             },
             false,
         )

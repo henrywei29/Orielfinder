@@ -239,6 +239,7 @@ struct Modal {
     status_text: String,
     restore_focus: bool,
     network: bool,
+    connect: bool,
 }
 impl Drop for Modal {
     fn drop(&mut self) {
@@ -265,6 +266,8 @@ impl Drop for Modal {
     }
 }
 thread_local! {
+    // Never published as a modal, never reused after the user has entered data.
+    static CONNECT: std::cell::Cell<Option<Prepared>> = const { std::cell::Cell::new(None) };
     static MODAL: RefCell<Option<Modal>> = const { RefCell::new(None) };
     static ACTIONS: RefCell<VecDeque<Action>> = const { RefCell::new(VecDeque::new()) };
 }
@@ -367,10 +370,10 @@ fn action(action: Action) {
     };
 }
 pub(super) fn show(owner: HWND, spec: Spec) -> Result<()> {
-    show_inner(owner, spec, false)
+    show_inner(owner, spec, false, None)
 }
 pub(super) fn show_network(owner: HWND, spec: Spec) -> Result<()> {
-    show_inner(owner, spec, true)
+    show_inner(owner, spec, true, None)
 }
 pub(super) fn is_network() -> bool {
     MODAL.with(|s| {
@@ -379,10 +382,17 @@ pub(super) fn is_network() -> bool {
             .is_some_and(|s| s.as_ref().is_some_and(|m| m.network))
     })
 }
-fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
-    if handles().is_some() {
-        return Ok(());
-    }
+struct Prepared {
+    modal: Modal,
+    layout: Option<DialogLayout>,
+    scale: f32,
+    owner: HWND,
+    rect: RECT,
+    theme: u64,
+    language: &'static crate::strings::Strings,
+}
+
+fn create(owner: HWND, spec: &Spec, network: bool, connect: bool) -> Result<Prepared> {
     // DWORD-aligned empty DLGTEMPLATE, followed by empty menu/class/title words.
     let mut template = [0u32; 6];
     let header = DLGTEMPLATE {
@@ -413,7 +423,9 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
     }
     let mut modal = Modal {
         hwnd,
-        owner,
+        // A discarded preparation must never enable or focus the owner.
+        owner: HWND::default(),
+        connect,
         children: vec![],
         font: HFONT::default(),
         busy: false,
@@ -449,22 +461,75 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
         return Err(Error::from_win32());
     }
     modal.font = font;
-    let layout = measured_layout(hwnd, font, &spec, scale)?;
-    // SAFETY: own newly created dialog; geometry is measured with its actual DPI/font.
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            HWND::default(),
-            rect.left + ((rect.right - rect.left - px(layout.width)) / 2).max(0),
-            rect.top + ((rect.bottom - rect.top - px(layout.height)) / 2).max(0),
-            px(layout.width),
-            px(layout.height),
-            SWP_NOZORDER,
-        )?;
+    Ok(Prepared {
+        modal,
+        layout: None,
+        scale,
+        owner,
+        rect,
+        language: super::language::strings(),
+        theme: crate::theme::generation(),
+    })
+}
+
+impl Prepared {
+    fn position(&self, layout: &DialogLayout) -> Result<()> {
+        let hwnd = self.modal.hwnd;
+        let rect = self.rect;
+        let px = |n: i32| (n as f32 * self.scale).round() as i32;
+        // SAFETY: own newly created dialog; geometry is measured with its actual DPI/font.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND::default(),
+                rect.left + ((rect.right - rect.left - px(layout.width)) / 2).max(0),
+                rect.top + ((rect.bottom - rect.top - px(layout.height)) / 2).max(0),
+                px(layout.width),
+                px(layout.height),
+                if self.modal.connect {
+                    SWP_NOZORDER | SWP_NOACTIVATE
+                } else {
+                    SWP_NOZORDER
+                },
+            )?;
+        }
+        Ok(())
     }
-    super::appearance::apply_window_dwm(hwnd, &crate::theme::palette());
-    let result: Result<()> = (|| {
-        for (index, f) in spec.fields.into_iter().enumerate() {
+
+    fn matches(&self, owner: HWND) -> bool {
+        // SAFETY: both windows belong to this thread. A DPI change requires a new font.
+        self.owner == owner
+            && self.theme == crate::theme::generation()
+            && std::ptr::eq(self.language, super::language::strings())
+            && unsafe {
+                IsWindow(self.modal.hwnd).as_bool()
+                    && GetDpiForWindow(owner).max(96) as f32 / 96. == self.scale
+            }
+    }
+
+    fn controls(&mut self, spec: &Spec, idle: bool) -> Result<bool> {
+        let layout = match &self.layout {
+            Some(layout) => layout,
+            None => {
+                let layout = measured_layout(self.modal.hwnd, self.modal.font, spec, self.scale)?;
+                self.position(&layout)?;
+                super::appearance::apply_window_dwm(self.modal.hwnd, &crate::theme::palette());
+                let layout = self.layout.insert(layout);
+                if idle {
+                    return Ok(false);
+                }
+                layout
+            }
+        };
+        let modal = &mut self.modal;
+        let (hwnd, network, font) = (modal.hwnd, modal.network, modal.font);
+        let scale = self.scale;
+        let start = modal.children.len();
+        if start > spec.fields.len() {
+            return Ok(true);
+        }
+        let limit = if idle { 1 } else { spec.fields.len() };
+        for (index, f) in spec.fields.iter().enumerate().skip(start).take(limit) {
             let label = if !f.label.is_empty() && !matches!(f.kind, Kind::Check(_)) {
                 child(
                     hwnd,
@@ -603,6 +668,9 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
                 }
             }
         }
+        if idle && start < spec.fields.len() {
+            return Ok(false);
+        }
         for (id, label, bounds, default) in [
             (
                 if network { 240 } else { OK },
@@ -658,9 +726,61 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
             label: HWND::default(),
             kind: InputKind::Other,
         });
-        Ok(())
-    })();
-    result?;
+        Ok(true)
+    }
+}
+
+// One turn each for host/font, layout, then each field. Take the draft out of TLS before any
+// potentially reentrant native call. A click can finish a partial draft.
+pub(super) fn prepare_connect(owner: HWND, spec: &Spec) -> Result<bool> {
+    let (draft, done) = if let Some(mut draft) = CONNECT.take().filter(|d| d.matches(owner)) {
+        let done = draft.controls(spec, true)?;
+        (draft, done)
+    } else {
+        (create(owner, spec, false, true)?, false)
+    };
+    CONNECT.set(Some(draft));
+    Ok(done)
+}
+
+pub(super) fn discard_connect() {
+    CONNECT.take();
+}
+
+pub(super) fn show_connect(owner: HWND, spec: Spec, populate: &dyn Fn()) -> Result<()> {
+    show_inner(owner, spec, false, Some(populate))
+}
+
+fn finish(owner: HWND, spec: &Spec, network: bool, connect: bool) -> Result<Modal> {
+    let mut prepared = if let Some(mut draft) = (connect && !super::popup::preparing_connect())
+        .then(|| CONNECT.take())
+        .flatten()
+        .filter(|d| d.matches(owner))
+    {
+        let mut rect = RECT::default();
+        // SAFETY: the main window may have moved since the idle timer ran.
+        unsafe { GetWindowRect(owner, &mut rect)? };
+        if rect != draft.rect {
+            draft.rect = rect;
+            if let Some(layout) = &draft.layout {
+                draft.position(layout)?;
+            }
+        }
+        draft
+    } else {
+        create(owner, spec, network, connect)?
+    };
+    prepared.controls(spec, false)?;
+    Ok(prepared.modal)
+}
+
+fn show_inner(owner: HWND, spec: Spec, network: bool, populate: Option<&dyn Fn()>) -> Result<()> {
+    if handles().is_some() {
+        return Ok(());
+    }
+    let mut modal = finish(owner, &spec, network, populate.is_some())?;
+    modal.owner = owner;
+    let hwnd = modal.hwnd;
     let focus = if spec.cancel_default {
         modal
             .children
@@ -680,6 +800,11 @@ fn show_inner(owner: HWND, spec: Spec, network: bool) -> Result<()> {
             *s = Some(modal);
         }
     });
+    // Warm fields contain only defaults. Apply the real values and visibility
+    // before the first accessibility/focus notification or visible paint.
+    if let Some(populate) = populate {
+        populate();
+    }
     // SAFETY: owner and modal are on this STA. They are published before re-entrant visibility/focus calls.
     unsafe {
         let _ = EnableWindow(owner, false);
@@ -740,6 +865,9 @@ fn child(
     }
 }
 pub(super) fn close(restore_focus: bool) {
+    if !restore_focus {
+        CONNECT.take();
+    }
     let mut modal = MODAL.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.take()));
     if let Some(modal) = &mut modal {
         modal.restore_focus = restore_focus;
@@ -1024,7 +1152,221 @@ pub(super) fn retheme() {
         super::invalidate(hwnd);
     }
 }
-unsafe extern "system" fn proc(_: HWND, message: u32, wp: WPARAM, _: LPARAM) -> isize {
+#[cfg(test)]
+fn with_owner(test: impl FnOnce(HWND)) {
+    // SAFETY: the hidden owner and all dialogs belong to this test thread.
+    unsafe {
+        let owner = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!(""),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            1200,
+            900,
+            HWND::default(),
+            HMENU::default(),
+            HINSTANCE::default(),
+            None,
+        )
+        .unwrap();
+        test(owner);
+        DestroyWindow(owner).unwrap();
+    }
+}
+
+#[test]
+fn first_frame_does_not_schedule_connect() {
+    // SAFETY: dispatch to a hidden test window on this thread.
+    with_owner(|owner| unsafe {
+        super::dispatch_window_message(owner, super::WM_CREATE_EDIT, WPARAM(0), LPARAM(0));
+        super::drag::revoke();
+        let scheduled = KillTimer(owner, super::remote::TIMER_CONNECT).is_ok();
+        assert!(!scheduled, "first frame scheduled a connect draft");
+    });
+}
+
+#[cfg(test)]
+fn menu(
+    owner: HWND,
+    command: crate::pane::context_menu::Cmd,
+    run: impl FnOnce() -> usize,
+) -> Option<crate::pane::context_menu::Cmd> {
+    use crate::pane::{
+        context_menu::{Check, Node},
+        menus::{Origin, Popup},
+    };
+    let popup = Popup {
+        nodes: vec![Node::Item {
+            cmd: command,
+            label: "Test".into(),
+            key: None,
+            shortcut: None,
+            glyph: None,
+            icon: None,
+            enabled: true,
+            check: Check::None,
+        }],
+        origin: Origin::Drive {
+            path: Default::default(),
+            letter: '\0',
+        },
+        point: [0, 0],
+        kind: "remote",
+        keyboard: false,
+        lang: super::language::strings().lang(),
+        icons: vec![],
+    };
+    super::popup::track_with(owner, &popup, std::time::Instant::now(), |_, _| {
+        // SAFETY: emulate the native loop's first idle notification on our hidden owner.
+        unsafe {
+            assert!(KillTimer(owner, super::remote::TIMER_CONNECT).is_err());
+            super::dispatch_window_message(owner, WM_ENTERIDLE, WPARAM(2), LPARAM(0));
+        }
+        run()
+    })
+    .0
+}
+
+#[cfg(all(test, not(feature = "release")))]
+#[test]
+fn delayed_menu_hook_selects_or_dismisses() {
+    use crate::pane::context_menu::Cmd;
+    // SAFETY: emulate only the test timer on the hidden owner.
+    with_owner(|owner| unsafe {
+        for connect in [true, false] {
+            super::remote::TEST_MENU.set(Some((connect, 800)));
+            let picked = menu(owner, Cmd::ConnectServer, || {
+                assert!(super::popup::test_pick_pending());
+                let timer = super::popup::TIMER_TEST_PICK;
+                assert!(KillTimer(owner, timer).is_ok());
+                super::dispatch_window_message(owner, WM_TIMER, WPARAM(timer), LPARAM(0));
+                0
+            });
+            assert_eq!(picked, connect.then_some(Cmd::ConnectServer));
+            assert!(!super::popup::test_pick_pending());
+        }
+    });
+}
+
+#[test]
+fn only_connect_menu_arms_prepare() {
+    use crate::pane::context_menu::Cmd;
+    // SAFETY: query only our hidden owner's timer.
+    with_owner(|owner| unsafe {
+        for cmd in [Cmd::BrowseNetwork, Cmd::ConnectServer] {
+            let connect = cmd == Cmd::ConnectServer;
+            menu(owner, cmd, || {
+                assert_eq!(
+                    KillTimer(owner, super::remote::TIMER_CONNECT).is_ok(),
+                    connect
+                );
+                0
+            });
+        }
+    });
+}
+
+#[test]
+fn cancelled_menu_destroys_connect_and_stops_timer() {
+    // SAFETY: all handles belong to this test thread.
+    with_owner(|owner| unsafe {
+        let mut dialog = HWND::default();
+        menu(owner, crate::pane::context_menu::Cmd::ConnectServer, || {
+            super::remote::prepare_connect(owner);
+            let draft = CONNECT.take().unwrap();
+            dialog = draft.modal.hwnd;
+            CONNECT.set(Some(draft));
+            0
+        });
+        assert!(!IsWindow(dialog).as_bool(), "cancel left the draft alive");
+        assert!(KillTimer(owner, super::remote::TIMER_CONNECT).is_err());
+        super::remote::prepare_connect(owner);
+        assert!(CONNECT.take().is_none(), "late timer recreated the draft");
+    });
+}
+
+#[test]
+fn connect_controls_are_ready_before_open_without_activating_the_owner() {
+    // SAFETY: the hidden owner and all dialogs belong to this test thread.
+    with_owner(|owner| unsafe {
+        let focus = GetFocus();
+        let tick = || {
+            super::dispatch_window_message(
+                owner,
+                WM_TIMER,
+                WPARAM(super::remote::TIMER_CONNECT),
+                LPARAM(0),
+            );
+        };
+        let prepare = |steps| {
+            menu(owner, crate::pane::context_menu::Cmd::ConnectServer, || {
+                for _ in 0..steps {
+                    tick();
+                }
+                1
+            })
+        };
+        let spec = super::remote::connect_spec();
+        prepare(spec.fields.len() + 3);
+        let draft = CONNECT.take().unwrap();
+        let dialog = draft.modal.hwnd;
+        let protocol = GetDlgItem(dialog, 202).unwrap();
+        CONNECT.set(Some(draft));
+        assert!(!IsWindowVisible(dialog).as_bool());
+        assert!(IsWindowEnabled(owner).as_bool());
+        assert_eq!(GetFocus(), focus);
+        assert!(hwnd().is_none());
+        for id in [202, 203, 206, 207, 209, OK, CANCEL, STATUS] {
+            assert!(GetDlgItem(dialog, id as i32).is_ok());
+        }
+        let modal = finish(owner, &spec, false, true).unwrap();
+        assert_eq!(modal.hwnd, dialog);
+        assert_eq!(GetDlgItem(modal.hwnd, 202).unwrap(), protocol);
+        assert_eq!(modal.children.len(), spec.fields.len() + 3);
+        drop(modal);
+        assert!(!IsWindow(dialog).as_bool());
+
+        prepare(3);
+        let mut draft = CONNECT.take().unwrap();
+        assert_eq!(draft.modal.children.len(), 1);
+        assert!(!draft.matches(HWND::default()));
+        let protocol = GetDlgItem(draft.modal.hwnd, 202).unwrap();
+        // Simulate an obsolete layout without changing the desktop settings.
+        assert!(draft.matches(owner));
+        draft.theme = draft.theme.wrapping_add(1);
+        assert!(!draft.matches(owner));
+        draft.theme = crate::theme::generation();
+        draft.language = &crate::strings::ZH;
+        assert!(!draft.matches(owner));
+        draft.language = super::language::strings();
+        let scale = draft.scale;
+        draft.scale += 0.5;
+        assert!(!draft.matches(owner));
+        draft.scale = scale;
+        CONNECT.set(Some(draft));
+        let modal = finish(owner, &spec, false, true).unwrap();
+        assert_eq!(GetDlgItem(modal.hwnd, 202).unwrap(), protocol);
+        assert_eq!(modal.children.len(), spec.fields.len() + 3);
+        drop(modal);
+        prepare(1);
+        close(false);
+        assert!(CONNECT.take().is_none());
+    });
+}
+
+unsafe extern "system" fn proc(dialog: HWND, message: u32, wp: WPARAM, _: LPARAM) -> isize {
+    // A hidden draft can coexist with a network or properties dialog. It must
+    // never route its commands to the active modal.
+    if matches!(message, WM_COMMAND | WM_CLOSE | WM_TIMER)
+        && !MODAL.with(|m| {
+            m.try_borrow()
+                .is_ok_and(|m| m.as_ref().is_some_and(|m| m.hwnd == dialog))
+        })
+    {
+        return 1;
+    }
     match message {
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORDLG | WM_CTLCOLORLISTBOX => {
             super::appearance::edit_brush(wp).0

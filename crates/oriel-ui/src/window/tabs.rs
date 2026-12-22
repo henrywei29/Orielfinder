@@ -100,7 +100,7 @@ impl PaneState {
                 .file_name()
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| self.navigation.current.to_string_lossy().into_owned()),
+                .unwrap_or_else(|| crate::pane::navigation::path_label(&self.navigation.current)),
             TabKind::Home => self.model.strings.view_name(ViewMode::Home).into(),
             TabKind::Bin => self.model.strings.view_name(ViewMode::RecycleBin).into(),
         };
@@ -1330,6 +1330,22 @@ mod tests {
         );
         p.location = Location::RecycleBin;
         assert_eq!(p.tab_snapshot().kind, TabKind::Bin);
+    }
+    #[test]
+    fn unc_display_in_tab_headers_preserves_navigation_paths() {
+        let mut p = pane(r"C:\");
+        for (path, header) in [
+            (r"\\192.0.2.1\x\", r"\\192.0.2.1\x"),
+            (r"\\server\share", r"\\server\share"),
+            (r"\\server\share\目录\", "目录"),
+            (r"C:\", r"C:\"),
+        ] {
+            p.navigation.current = path.into();
+            let snapshot = p.tab_snapshot();
+            assert_eq!(snapshot.header, header);
+            assert_eq!(snapshot.path.as_deref(), Some(path));
+            assert_eq!(snapshot.panes[0].path.as_deref(), Some(path));
+        }
     }
     #[test]
     fn tab_pane_constructor_names_wake_and_keeps_fresh_live_state() {

@@ -1,8 +1,31 @@
 use super::*;
 use oriel_core::json::{self, json};
 use oriel_fs::remote::Secret;
+
+thread_local! {
+    // (choose ConnectServer, delay from the first visible menu notification)
+    pub(in crate::window) static TEST_MENU: std::cell::Cell<Option<(bool, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+// The native menu pumps messages, so release the App borrow before tracking.
+pub(in crate::window) fn run_pending_test(hwnd: HWND) {
+    if TEST_MENU.get().is_none() {
+        return;
+    }
+    if let Some(menu) = with_app(|a| a.remote_popup(None, [40, 120])).flatten() {
+        client::show_menu(hwnd, menu, std::time::Instant::now());
+    }
+    TEST_MENU.set(None);
+}
+
 impl App {
     pub(in crate::window) fn test_remote_step(&mut self, step: &str) {
+        if let Some((action, delay)) = step.strip_prefix("menu:").and_then(|s| s.split_once('=')) {
+            if let ("connect" | "dismiss", Ok(ms)) = (action, delay.parse()) {
+                TEST_MENU.set(Some((action == "connect", ms)));
+            }
+            return;
+        }
         self.start_remote();
         if self.test_remote_operation(step) {
             return;

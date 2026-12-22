@@ -51,6 +51,29 @@ fn clear_tooltip(tooltip: &mut Option<TextLayout>, dirty: &mut bool) {
     *dirty |= tooltip.take().is_some();
 }
 
+fn control_tooltip<'a>(
+    control: &'a Control,
+    layout: Option<&ControlText>,
+    keyboard: bool,
+) -> Option<&'a str> {
+    if let Some(full) = layout.and_then(|text| text.overflow_tooltip(control)) {
+        return Some(full);
+    }
+    if matches!(&control.kind, Kind::Combo(combo) if combo.open) {
+        return None;
+    }
+    let text = control.tooltip_text();
+    if keyboard
+        && matches!(control.kind, Kind::Info { .. })
+        && text == control.description
+        // A space at a wrap boundary can extend past the visible text.
+        && layout.is_some_and(|t| t.description.bounds()[2] <= t.description.max_width())
+    {
+        return None;
+    }
+    (!text.is_empty()).then_some(text)
+}
+
 fn apply_wheel(
     scroll: &mut Scroll,
     delta: i16,
@@ -244,6 +267,14 @@ struct PageTiming {
     edits: Duration,
     hook_edit: Duration,
     hook_license: Duration,
+    license_name: Duration,
+    license_resolve: Duration,
+    license_font: Duration,
+    license_move: Duration,
+    license_text: Duration,
+    license_show: Duration,
+    license_focus: Duration,
+    license_moves: u32,
     title: Duration,
     queue: Duration,
 }
@@ -1014,14 +1045,22 @@ impl State {
             .iter()
             .map(|t| controls::button_width(t.value.width(), f32::MAX))
             .collect();
-        let layout = controls::PageLayout::new(
-            &self.page().controls,
-            &groups,
-            &widths,
-            (self.width - self.nav_width() - 44.).max(1.),
-            self.level,
-            oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing,
-        );
+        let width = (self.width - self.nav_width() - 44.).max(1.);
+        let level = self.level;
+        let density = oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing;
+        let arrange = |page: &PageState| {
+            controls::PageLayout::with_text(
+                &page.controls,
+                &groups,
+                &widths,
+                &page.text,
+                width,
+                level,
+                density,
+            )
+        };
+        let mut layout = arrange(self.page());
+        let mut reflow = false;
         // Shape every control for its allocated slot, including paired buttons
         // and path pickers, so captions and secondary text respect that width.
         for (i, slot) in layout
@@ -1038,10 +1077,18 @@ impl State {
                     width,
                     self.level,
                 ) {
-                    Ok(text) => self.page_mut().text[i] = text,
+                    Ok(text) => {
+                        reflow |= slot.style.description
+                            && !self.page().controls[i].description.is_empty();
+                        self.page_mut().text[i] = text;
+                    }
                     Err(e) => error(&self.diag, &format!("settings text: {e}")),
                 }
             }
+        }
+        // Slot widths depend on button captions, never on the resulting row heights.
+        if reflow {
+            layout = arrange(self.page());
         }
         self.page_mut().scroll.layout(layout.height, view);
         self.page_mut().layout = layout;
@@ -1118,18 +1165,12 @@ impl State {
         }
     }
     fn control_tooltip(&self, index: usize) -> Option<&str> {
-        let control = self.page().controls.get(index)?;
-        self.page()
-            .text
-            .get(index)
-            .and_then(|text| text.overflow_tooltip(control))
-            .or_else(|| {
-                if matches!(&control.kind, Kind::Combo(combo) if combo.open) {
-                    return None;
-                }
-                let text = control.tooltip_text();
-                (!text.is_empty()).then_some(text)
-            })
+        let page = self.page();
+        control_tooltip(
+            page.controls.get(index)?,
+            page.text.get(index),
+            self.keyboard,
+        )
     }
     fn page_title(&self) -> Result<TextLayout> {
         let title = language::strings().t(self.navigation.page.title());
@@ -1605,8 +1646,15 @@ impl State {
             );
         }
         if let Some((page, start, first)) = self.pending_page.take() {
+            if page == Page::OpenSource && first && self.opensource.native_sync {
+                // Wake the normal EDIT pass after paint. No child handle or
+                // show command is queued: navigation and close still win.
+                let _ = platform::post(self.hwnd, WM_NULL);
+            }
             #[cfg(feature = "release")]
-            let _ = (page, start, first);
+            let _ = start;
+            #[cfg(not(feature = "release"))]
+            let ms = |d: Duration| format!("{:.3}", d.as_secs_f64() * 1000.);
             #[cfg(not(feature = "release"))]
             record(
                 &self.diag,
@@ -1638,6 +1686,14 @@ impl State {
                         "hook_license_ms",
                         &format!("{:.3}", self.timing.hook_license.as_secs_f64() * 1000.),
                     ),
+                    ("license_name_ms", &ms(self.timing.license_name)),
+                    ("license_resolve_ms", &ms(self.timing.license_resolve)),
+                    ("license_font_ms", &ms(self.timing.license_font)),
+                    ("license_move_ms", &ms(self.timing.license_move)),
+                    ("license_text_ms", &ms(self.timing.license_text)),
+                    ("license_show_ms", &ms(self.timing.license_show)),
+                    ("license_focus_ms", &ms(self.timing.license_focus)),
+                    ("license_moves", &self.timing.license_moves.to_string()),
                     (
                         "title_ms",
                         &format!("{:.3}", self.timing.title.as_secs_f64() * 1000.),
@@ -2597,6 +2653,12 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 appearance::refresh_edits(hwnd);
             }
         }
+        appearance_assets::WM_APPEARANCE_ASSET_READY
+            if wp.0 == appearance_assets::EDIT_FONT_READY =>
+        {
+            // Reposition the live EDITs without rebuilding pages or replacing drafts.
+            with(|s| s.edit_sync = true);
+        }
         appearance_assets::WM_APPEARANCE_ASSET_READY => {
             with(|s| {
                 s.refresh_pending = true;
@@ -3451,6 +3513,33 @@ mod scroll_tests {
 #[cfg(test)]
 mod tooltip_tests {
     use super::pointer_takes_tooltip;
+
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn info_focus_skips_only_visible_duplicate_descriptions() {
+        use super::{control_tooltip, gallery, ControlText};
+        let engine = oriel_render::TextEngine::new().unwrap();
+        let mut controls = gallery::build();
+        for id in ["gallery.info", "gallery.warning"] {
+            let c = controls.iter_mut().find(|c| c.id == id).unwrap();
+            assert!(c.focusable());
+            let wide = ControlText::new(&engine, c, 1200., 0.).unwrap();
+            let narrow = ControlText::new(&engine, c, 160., 4.).unwrap();
+            let description = Some(c.description.as_str());
+            assert_eq!(control_tooltip(c, Some(&narrow), true), None);
+            // A box narrowed after shaping still needs the fallback tooltip.
+            narrow.description.set_width(1.).unwrap();
+            assert_eq!(control_tooltip(c, Some(&narrow), true), description);
+            assert_eq!(control_tooltip(c, Some(&wide), false), description);
+            assert_eq!(control_tooltip(c, Some(&wide), true), None);
+            assert_eq!(c.data().name, c.name);
+            assert_eq!(c.tooltip_text(), c.description);
+            c.tooltip = c.description.clone();
+            assert_eq!(control_tooltip(c, Some(&wide), true), None);
+            c.tooltip = "More details".into();
+            assert_eq!(control_tooltip(c, Some(&wide), true), Some("More details"));
+        }
+    }
 
     #[test]
     fn keyboard_tooltip_survives_stationary_pointer_messages_and_mouse_leave() {

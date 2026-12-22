@@ -20,9 +20,44 @@ use std::{
 };
 #[cfg(not(feature = "release"))]
 mod hooks;
+#[cfg(not(feature = "release"))]
+pub(super) use hooks::{run_pending_test, TEST_MENU};
 mod model;
 use model::*;
 pub(super) const WM_REMOTE: u32 = WM_APP + 80;
+pub(super) const TIMER_CONNECT: usize = 56;
+
+pub(super) fn connect_spec() -> dialogs::Spec {
+    Form::new(ConnectionInfo::default(), Mode::Connect).spec()
+}
+
+pub(super) fn prepare_connect(owner: HWND) {
+    platform::kill_timer(owner, TIMER_CONNECT);
+    // KillTimer does not remove already queued WM_TIMER messages.
+    if !popup::preparing_connect()
+        || dialogs::hwnd().is_some()
+        || with_app(|a| a.closing) == Some(true)
+    {
+        return;
+    }
+    #[cfg(not(feature = "release"))]
+    let start = std::time::Instant::now();
+    if matches!(dialogs::prepare_connect(owner, &connect_spec()), Ok(false)) {
+        platform::set_timer(owner, TIMER_CONNECT, 25);
+    }
+    #[cfg(not(feature = "release"))]
+    with_app(|a| {
+        super::diagnostics::record_buffered(
+            &a.diag,
+            "remote_dialog_prepare",
+            &[(
+                "ms",
+                &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+            )],
+        );
+    });
+}
+
 struct Properties {
     path: PathBuf,
     dir: bool,
@@ -753,6 +788,8 @@ fn info_from_path(path: &Path) -> Option<ConnectionInfo> {
     })
 }
 pub(super) fn dispatch() {
+    #[cfg(not(feature = "release"))]
+    let start = std::time::Instant::now();
     for action in dialogs::take_actions() {
         if matches!(action, Action::Browse) {
             if let Some(hwnd) = dialogs::hwnd() {
@@ -777,8 +814,36 @@ pub(super) fn dispatch() {
         }
     }
     // Apply user cancellation before accepting any ready worker completion.
+    #[cfg(feature = "release")]
     with_app(App::poll_remote);
+    #[cfg(not(feature = "release"))]
+    let opening = with_app(|a| {
+        a.poll_remote();
+        a.remote
+            .form
+            .as_ref()
+            .is_some_and(|f| f.mode == Mode::Connect && f.trust.is_none() && f.dirty && f.rebuild)
+    }) == Some(true);
+    #[cfg(not(feature = "release"))]
+    let before_sync = start.elapsed();
     sync();
+    #[cfg(not(feature = "release"))]
+    if opening && dialogs::hwnd().is_some() && !dialogs::is_network() {
+        let elapsed = start.elapsed();
+        with_app(|a| {
+            super::diagnostics::record_buffered(
+                &a.diag,
+                "remote_dialog_open",
+                &[
+                    ("ms", &format!("{:.3}", elapsed.as_secs_f64() * 1000.)),
+                    (
+                        "sync_ms",
+                        &format!("{:.3}", (elapsed - before_sync).as_secs_f64() * 1000.),
+                    ),
+                ],
+            );
+        });
+    }
 }
 pub(super) fn sync() {
     if dialogs::is_network() {
@@ -813,6 +878,7 @@ pub(super) fn sync() {
             rebuild,
             Some((
                 form.spec(),
+                form.mode == Mode::Connect && form.trust.is_none(),
                 form.info.clone(),
                 form.protocol_index(),
                 form.password.duplicate(),
@@ -832,18 +898,59 @@ pub(super) fn sync() {
     let Some((rebuild, form)) = snapshot else {
         return;
     };
-    let Some((spec, info, protocol, password, passphrase, error, busy, save, remember, busy_text)) =
-        form
+    let Some((
+        spec,
+        connect,
+        info,
+        protocol,
+        password,
+        passphrase,
+        error,
+        busy,
+        save,
+        remember,
+        busy_text,
+    )) = form
     else {
         if rebuild {
             dialogs::close(true);
         }
         return;
     };
+    let populate = || {
+        for (id, text) in [
+            (HOST, info.host.as_str()),
+            (PORT, &info.port.to_string()),
+            (USER, &info.username),
+            (KEY, info.ssh_key_path.as_deref().unwrap_or_default()),
+            (PATH, &info.remote_path),
+            (NAME, &info.display_name),
+        ] {
+            dialogs::set_value(id, text);
+        }
+        dialogs::set_choice(PROTOCOL, protocol);
+        dialogs::set_choice(AUTH, usize::from(info.auth_method == AuthMethod::SshKey));
+        dialogs::set_secret(PASSWORD, &password);
+        dialogs::set_secret(PASSPHRASE, &passphrase);
+        dialogs::set_check(SAVE, save);
+        dialogs::set_check(REMEMBER, remember);
+        let sftp = info.protocol == Protocol::Sftp;
+        let key = sftp && info.auth_method == AuthMethod::SshKey;
+        dialogs::visible(AUTH, sftp);
+        for id in [KEY, BROWSE, PASSPHRASE] {
+            dialogs::visible(id, key);
+        }
+        dialogs::visible(PASSWORD, !key);
+    };
     if rebuild {
         dialogs::close(true);
         if let Some(owner) = with_app(|a| a.hwnd) {
-            if dialogs::show(owner, spec).is_err() {
+            let result = if connect {
+                dialogs::show_connect(owner, spec, &populate)
+            } else {
+                dialogs::show(owner, spec)
+            };
+            if result.is_err() {
                 with_app(|a| {
                     a.remote.form = None;
                     a.remote_error(RemoteError::ConnectionFailed);
@@ -854,29 +961,9 @@ pub(super) fn sync() {
     } else {
         dialogs::relocalize(&spec);
     }
-    for (id, text) in [
-        (HOST, info.host),
-        (PORT, info.port.to_string()),
-        (USER, info.username),
-        (KEY, info.ssh_key_path.unwrap_or_default()),
-        (PATH, info.remote_path),
-        (NAME, info.display_name),
-    ] {
-        dialogs::set_value(id, &text);
+    if !rebuild || !connect {
+        populate();
     }
-    dialogs::set_choice(PROTOCOL, protocol);
-    dialogs::set_choice(AUTH, usize::from(info.auth_method == AuthMethod::SshKey));
-    dialogs::set_secret(PASSWORD, &password);
-    dialogs::set_secret(PASSPHRASE, &passphrase);
-    dialogs::set_check(SAVE, save);
-    dialogs::set_check(REMEMBER, remember);
-    let sftp = info.protocol == Protocol::Sftp;
-    let key = sftp && info.auth_method == AuthMethod::SshKey;
-    dialogs::visible(AUTH, sftp);
-    for id in [KEY, BROWSE, PASSPHRASE] {
-        dialogs::visible(id, key);
-    }
-    dialogs::visible(PASSWORD, !key);
     dialogs::status(if busy { busy_text } else { &error }, busy);
 }
 fn pick_key(owner: HWND) -> Result<Option<PathBuf>> {

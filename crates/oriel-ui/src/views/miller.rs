@@ -232,6 +232,7 @@ impl Miller {
                 if let Some(m) = &mut c.model {
                     m.root = p;
                     m.tree.relocate(old, new);
+                    m.refresh_git();
                 }
                 c.rows.clear();
                 c.counts.clear();
@@ -240,6 +241,7 @@ impl Miller {
         if let Some(p) = crate::pane::rename::relocate(&current.root, old, new) {
             current.root = p;
             current.tree.relocate(old, new);
+            current.refresh_git();
         }
         self.watch_paths.clear();
         self.invalidate_asset_plans();

@@ -958,6 +958,15 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.git_timer(wp.0 == git::TIMER_COMMIT));
             return LRESULT(0);
         }
+        WM_TIMER if wp.0 == remote::TIMER_CONNECT => {
+            remote::prepare_connect(hwnd);
+            return LRESULT(0);
+        }
+        #[cfg(not(feature = "release"))]
+        WM_TIMER if wp.0 == popup::TIMER_TEST_PICK => {
+            popup::test_pick(hwnd);
+            return LRESULT(0);
+        }
         remote::WM_REMOTE => {
             remote::dispatch();
             return LRESULT(0);
@@ -1093,7 +1102,7 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.with_pane(|p, ctx| p.prewarm_tick(ctx)));
             return LRESULT(0);
         }
-        WM_ENTERIDLE => popup::idle(wp),
+        WM_ENTERIDLE => popup::idle(hwnd, wp),
         WM_INITMENUPOPUP if popup::is_new_menu(wp) => {
             with_app(|a| a.with_pane(|p, ctx| p.shellnew_opened(ctx)));
         }
@@ -1120,6 +1129,7 @@ unsafe extern "system" fn dispatch_window_message(
         #[cfg(not(feature = "release"))]
         WM_TIMER if wp.0 == crate::pane::ops::TIMER_TEST_OPS => {
             if workspaces::modal_open()
+                || popup::test_pick_pending()
                 || with_app(|a| a.preview_waiting() || a.quick_look_waiting()).unwrap_or(true)
             {
                 return LRESULT(0);
@@ -1129,6 +1139,7 @@ unsafe extern "system" fn dispatch_window_message(
             help::hide_pending_editors();
             workspaces::run_pending_test(hwnd);
             command_bar::run_pending_test(hwnd);
+            remote::run_pending_test(hwnd);
             search::run_pending_test();
             multi::run_pending_test(hwnd);
             palette::run_pending_test(hwnd);
@@ -1487,6 +1498,9 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_CLOSE => {
+            if popup::preparing_connect() {
+                popup::close();
+            }
             #[cfg(not(feature = "release"))]
             let mut step = shutdown_trace(with_app(|a| a.diag.clone()));
             appearance::flush_accent(hwnd);

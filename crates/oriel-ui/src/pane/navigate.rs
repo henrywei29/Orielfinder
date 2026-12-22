@@ -807,10 +807,11 @@ impl Pane<'_> {
             return;
         }
         self.s.model.panel.loading = self.s.loading.visible(self.now_ms(ctx));
-        self.s.model.panel.phase = self.now_ms(ctx) as f32 * 0.006;
+        self.s.model.panel.phase = self.now_ms(ctx) as f32 * state::LOADING_RADIANS_PER_MS;
         if self.s.model.panel.loading {
+            let interval_ms = state::loading_interval_ms(ctx.g.is_gpu());
             // SAFETY: animation runs only while loading is actually displayed.
-            platform::set_timer(ctx.hwnd, TIMER_LOADING, 20);
+            platform::set_timer(ctx.hwnd, TIMER_LOADING, interval_ms);
             ctx.changed(true);
         }
     }

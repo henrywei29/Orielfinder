@@ -1,5 +1,5 @@
 //! Settings cards group existing flat controls without changing bindings or Tab order.
-use super::{Control, Kind, RowStyle};
+use super::{Control, ControlText, Kind, RowStyle};
 
 pub struct CardRow {
     pub controls: Vec<usize>,
@@ -79,6 +79,21 @@ impl PageLayout {
         level: f32,
         density: f32,
     ) -> Self {
+        Self::with_text(controls, groups, button_widths, &[], width, level, density)
+    }
+    pub fn with_text(
+        controls: &[Control],
+        groups: &[Card],
+        button_widths: &[f32],
+        text: &[ControlText],
+        width: f32,
+        level: f32,
+        density: f32,
+    ) -> Self {
+        let content_height = |i: usize, label, description| {
+            text.get(i)
+                .map_or(0., |t| t.content_height(&controls[i], label, description))
+        };
         let mut layout = Self {
             slots: vec![
                 ControlSlot {
@@ -112,7 +127,10 @@ impl PageLayout {
                 continue;
             }
             let start = top;
-            let header = [0., top, width, top + control.height(width, level, density)];
+            let height = control
+                .height(width, level, density)
+                .max(content_height(i, true, true));
+            let header = [0., top, width, top + height];
             let group = groups.iter().find(|g| g.header == i);
             layout.slots[i] = ControlSlot {
                 rect: header,
@@ -154,6 +172,9 @@ impl PageLayout {
                         .filter(|c| matches!(c.kind, Kind::ColorBox(_)))
                         .map(|c| c.height(width, level, density))
                         .fold(64. + level * 3. + density, f32::max);
+                    // Only the first slot of a shared row draws its label and description.
+                    let height =
+                        height.max(content_height(row.controls[0], row.label, row.description));
                     let bottom = top + height;
                     let mut right = width;
                     let all_buttons = row.controls.iter().all(|&i| {

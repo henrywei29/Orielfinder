@@ -11,7 +11,7 @@ use std::{
     collections::{HashMap, VecDeque},
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -20,12 +20,13 @@ const INDEX_LIMIT: u64 = 5 * 1024 * 1024;
 /// Exceeding a limit fails the entire request; never publish truncated states.
 pub const OUTPUT_LIMIT: usize = 64 * 1024 * 1024;
 const RECORD_LIMIT: usize = 1024 * 1024;
-#[derive(Clone)]
+#[derive(Default)]
 struct Discovery {
-    executable: Option<PathBuf>,
-    version: Option<String>,
+    executable: OnceLock<Option<PathBuf>>,
+    // None until probed, then cache both success and failure across settings workers.
+    version: Mutex<Option<Option<String>>>,
 }
-static DISCOVERY: std::sync::Mutex<Option<Discovery>> = std::sync::Mutex::new(None);
+static DISCOVERY: LazyLock<Discovery> = LazyLock::new(Discovery::default);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
@@ -452,6 +453,9 @@ impl Failure {
 }
 pub struct Service {
     control: Arc<Control>,
+    discovery: &'static Discovery,
+    #[cfg(test)]
+    fake_git: Option<fn(&[std::ffi::OsString]) -> &'static str>,
     observer: Arc<dyn Fn(Event) + Send + Sync>,
     discovered: bool,
     pub executable: Option<PathBuf>,
@@ -464,13 +468,33 @@ pub struct Service {
     watchers: HashMap<String, crate::Watcher>,
 }
 impl Service {
-    /// Worker-only lazy discovery, sharing the M8.9 process cache/search list.
+    /// Advanced settings needs a verified version. Repository commands only need the path.
     pub fn discover(&mut self) -> io::Result<bool> {
-        self.detect()
+        self.detect();
+        let Some(path) = &self.executable else {
+            return Ok(false);
+        };
+        let mut version = self
+            .discovery
+            .version
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if version.is_none() {
+            *version = Some(match self.run(path, &["--version".into()], |_| Ok(())) {
+                Ok(text) => Some(text.trim().into()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+                Err(_) => None,
+            });
+        }
+        self.version = version.clone().flatten();
+        Ok(self.version.is_some())
     }
     pub fn new(control: Arc<Control>, observer: impl Fn(Event) + Send + Sync + 'static) -> Self {
         Self {
             control,
+            discovery: &DISCOVERY,
+            #[cfg(test)]
+            fake_git: None,
             observer: Arc::new(observer),
             discovered: false,
             executable: None,
@@ -502,16 +526,17 @@ impl Service {
             }
         })
     }
-    fn detect(&mut self) -> io::Result<bool> {
+    fn detect(&mut self) -> bool {
         if self.discovered {
-            return Ok(self.executable.is_some());
+            return self.executable.is_some();
         }
         let started = Instant::now();
-        let mut discovery = DISCOVERY.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(found) = &*discovery {
-            self.executable = found.executable.clone();
-            self.version = found.version.clone();
-        } else {
+        let discovery = self.discovery;
+        let find_executable = || {
+            #[cfg(test)]
+            if self.fake_git.is_some() {
+                return Some("git.exe".into());
+            }
             let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
                 .map(|p| {
                     std::env::split_paths(&p)
@@ -528,42 +553,25 @@ impl Service {
                     candidates.push(PathBuf::from(root).join(suffix));
                 }
             }
-            for path in candidates {
-                if self.local(&path) && path.is_file() {
-                    self.executable = Some(path);
-                    break;
-                }
-            }
-            if let Some(path) = &self.executable {
-                match process::run(
-                    path,
-                    &["--version".into()],
-                    &self.control,
-                    Duration::from_secs(8),
-                    &*self.observer,
-                    |_| Ok(()),
-                ) {
-                    Ok(text) => self.version = Some(text.trim().into()),
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
-                    Err(_) => self.executable = None,
-                }
-            }
-            *discovery = Some(Discovery {
-                executable: self.executable.clone(),
-                version: self.version.clone(),
-            });
+            candidates
+                .into_iter()
+                .find(|path| self.local(path) && path.is_file())
+        };
+        self.executable = discovery.executable.get_or_init(find_executable).clone();
+        // Diagnostics can use a cached version, but must never wait for a probe.
+        if let Ok(version) = discovery.version.try_lock() {
+            self.version = version.clone().flatten();
         }
-        drop(discovery);
         self.discovered = true;
         (self.observer)(Event::Discovery {
             path: self.executable.clone(),
             version: self.version.clone(),
             ms: started.elapsed().as_secs_f64() * 1000.,
         });
-        Ok(self.executable.is_some())
+        self.executable.is_some()
     }
     fn repo(&mut self, folder: &Path) -> io::Result<Option<Repo>> {
-        if !self.local(folder) || !self.detect()? {
+        if !self.local(folder) || !self.detect() {
             return Ok(None);
         }
         // The public service also accepts a selected file. Classification above
@@ -703,9 +711,24 @@ impl Service {
         .to_vec();
         command.push(repo.as_os_str().into());
         command.extend(args.iter().map(Into::into));
+        self.run(exe, &command, sink)
+    }
+    fn run(
+        &self,
+        exe: &Path,
+        args: &[std::ffi::OsString],
+        sink: impl FnMut(&[u8]) -> io::Result<()>,
+    ) -> io::Result<String> {
+        #[cfg(test)]
+        if let Some(fake) = self.fake_git {
+            let output = fake(args);
+            let mut sink = sink;
+            sink(output.as_bytes())?;
+            return Ok(output.into());
+        }
         process::run(
             exe,
-            &command,
+            args,
             &self.control,
             Duration::from_secs(8),
             &*self.observer,

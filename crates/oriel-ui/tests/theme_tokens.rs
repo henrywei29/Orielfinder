@@ -66,6 +66,16 @@ fn hc_button_states_use_system_ink_without_disabled_alpha() {
         assert_eq!(button.foreground, C::opaque(sys.button_text));
         assert_eq!(button.border, C::opaque(sys.button_text));
         assert_eq!(button.fill, C::opaque(sys.button_face));
+        for (hover, pressed) in [(false, false), (true, false), (true, true)] {
+            let v = Visual {
+                hover,
+                pressed,
+                focused: false,
+            };
+            let danger = button_paint(p, ButtonStyle::Danger, true, v);
+            assert_eq!(danger.foreground, C::opaque(sys.button_text));
+            assert_eq!(danger.fill, C::opaque(sys.button_face));
+        }
         let accent = button_paint(p, ButtonStyle::Accent, true, Visual::default());
         assert_eq!(accent.foreground, C::opaque(sys.highlight_text));
         assert_eq!(accent.fill, C::opaque(sys.highlight));
@@ -114,6 +124,34 @@ fn non_hc_button_and_disabled_tokens_keep_their_previous_values() {
             assert_eq!(primary.opacity, normal.opacity);
             assert_eq!(p.disabled_ink(text, enabled), text);
             assert_eq!(p.disabled_opacity(enabled, 0.3), normal.opacity);
+        }
+    }
+}
+
+#[test]
+fn danger_button_text_meets_aa_in_all_themes_and_states() {
+    use oriel_ui::controls::{button_paint, ButtonStyle, Visual};
+    for name in ["system", "light", "dark"]
+        .into_iter()
+        .chain(CUSTOM.iter().map(|spec| spec.0))
+    {
+        for dark in [false, true] {
+            let p = theme::resolve(name, dark, None, None);
+            for (hover, pressed) in [(false, false), (true, false), (true, true)] {
+                let v = Visual {
+                    hover,
+                    pressed,
+                    focused: false,
+                };
+                let button = button_paint(p, ButtonStyle::Danger, true, v);
+                assert_eq!(button.fill.alpha, 255);
+                assert_eq!(button.opacity, 1.);
+                let ratio = contrast(button.foreground, button.fill);
+                assert!(
+                    ratio >= 4.5,
+                    "{name} dark={dark} hover={hover} pressed={pressed}: {ratio}"
+                );
+            }
         }
     }
 }

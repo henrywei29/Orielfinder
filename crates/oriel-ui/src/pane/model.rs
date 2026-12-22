@@ -19,7 +19,7 @@ use oriel_fs::{
     SortColumn, SortDirection, SortOrder,
 };
 pub(crate) use search_rows::SearchRows;
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 pub fn toggle_sort(order: &mut SortOrder, column: SortColumn) {
     order.direction = if order.column == column && order.direction == SortDirection::Ascending {
@@ -160,9 +160,11 @@ pub enum CharResult {
 
 pub struct FolderModel {
     cloud_folder: bool,
-    git_states: HashMap<u32, oriel_fs::git::State>,
+    #[cfg(test)]
+    pub(crate) git_lookups: std::cell::Cell<usize>,
+    git_states: RefCell<HashMap<u32, oriel_fs::git::State>>,
     git_snapshot: Option<Arc<oriel_fs::git::Status>>,
-    git_listing: usize,
+    git_has_changes: bool,
     git_root: std::path::PathBuf,
     #[cfg(not(feature = "release"))]
     git_list_ready: Option<std::time::Instant>,
@@ -234,32 +236,8 @@ pub struct FolderModel {
     pub(crate) uia_name_generation: u64,
 }
 impl FolderModel {
-    /// Immutable worker cache only. Paths are resolved once when data changes.
     pub(crate) fn refresh_git(&mut self) {
-        let next = crate::window::git::snapshot(&self.root).filter(|s| s.badges);
-        let same = match (&next, &self.git_snapshot) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        let listing = self.listing.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize);
-        if same && listing == self.git_listing && self.root == self.git_root {
-            return;
-        }
-        let before = self.git_states.clone();
-        if let Some(listing) = self.listing.clone() {
-            self.fill_git_states(&listing);
-        } else {
-            self.git_states.clear();
-            self.git_snapshot = None;
-            self.git_listing = 0;
-            self.git_root = self.root.clone();
-            #[cfg(not(feature = "release"))]
-            {
-                self.git_applied = None;
-            }
-        }
-        if self.git_states != before {
+        if self.update_git_snapshot() {
             if self.effective_order().column == SortColumn::Git {
                 self.resort();
             } else {
@@ -267,65 +245,53 @@ impl FolderModel {
             }
         }
     }
-    fn fill_git_states(&mut self, listing: &FolderListing) {
-        self.git_states.clear();
-        if !crate::window::git::ready() {
-            self.git_snapshot = None;
-            self.git_listing = 0;
-            #[cfg(not(feature = "release"))]
-            {
-                self.git_applied = None;
-            }
-            return;
-        }
-        let next = crate::window::git::snapshot(&self.root).filter(|s| s.badges);
-        #[cfg(not(feature = "release"))]
-        let same = next
+    /// Bind the worker snapshot without visiting any rows. A periodic refresh
+    /// can replace the Arc and timestamp without changing any badge or sort key.
+    fn update_git_snapshot(&mut self) -> bool {
+        let next = self
+            .listing
             .as_ref()
-            .zip(self.git_snapshot.as_ref())
-            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
-            && self.git_listing == listing as *const FolderListing as usize
-            && self.git_root == self.root;
-        self.git_snapshot = next;
-        self.git_listing = listing as *const FolderListing as usize;
-        self.git_root = self.root.clone();
-        if self.search_paths.is_some() {
-            #[cfg(not(feature = "release"))]
-            {
-                self.git_applied = None;
+            .filter(|_| self.search_paths.is_none())
+            .and_then(|_| crate::window::git::snapshot(&self.root))
+            .filter(|s| s.badges);
+        let same_root = self.git_root == self.root;
+        if same_root
+            && match (&self.git_snapshot, &next) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
             }
-            return;
+        {
+            return false;
         }
-        let Some(status) = &self.git_snapshot else {
-            #[cfg(not(feature = "release"))]
-            {
-                self.git_applied = None;
+        let has_changes = next
+            .as_ref()
+            .is_some_and(|s| s.has_changes_under(&self.root));
+        let changed = match (&self.git_snapshot, &next) {
+            (Some(a), Some(b)) if same_root && self.git_has_changes && has_changes => {
+                a.repo != b.repo
+                    || a.changes.len() != b.changes.len()
+                    || a.changes
+                        .iter()
+                        .zip(&b.changes)
+                        .any(|(x, y)| x.state != y.state || x.path != y.path)
             }
-            return;
+            _ => self.git_has_changes || has_changes,
         };
-        if status.has_changes_under(&self.root) {
-            for (id, entry) in listing.entries.iter().enumerate() {
-                let state = status.state_at(&self.root.join(os_name(entry.name())), entry.is_dir());
-                if state != oriel_fs::git::State::Clean {
-                    self.git_states.insert(id as u32, state);
-                }
-            }
-            for path in self.tree.loaded_paths() {
-                if let Some((listing, base)) = self.tree.children(&path) {
-                    for (id, entry) in listing.entries.iter().enumerate() {
-                        let state =
-                            status.state_at(&path.join(os_name(entry.name())), entry.is_dir());
-                        if state != oriel_fs::git::State::Clean {
-                            self.git_states.insert(base + id as u32, state);
-                        }
-                    }
-                }
-            }
+        self.git_snapshot = next;
+        self.git_root.clone_from(&self.root);
+        self.git_has_changes = has_changes;
+        if changed {
+            self.git_states.get_mut().clear();
         }
         #[cfg(not(feature = "release"))]
-        if !same {
-            self.git_applied = Some(std::time::Instant::now());
+        {
+            self.git_applied = self
+                .git_snapshot
+                .as_ref()
+                .map(|_| std::time::Instant::now());
         }
+        changed
     }
     #[cfg(not(feature = "release"))]
     fn git_list_ready(&mut self) {
@@ -349,7 +315,27 @@ impl FolderModel {
         ))
     }
     pub(crate) fn git_state(&self, id: u32) -> Option<oriel_fs::git::State> {
-        self.git_states.get(&id).copied()
+        if !self.git_has_changes || self.search_paths.is_some() {
+            return None;
+        }
+        // Cache clean rows too: the same cell can be read for text, color and
+        // accessibility, and Git sorting compares each row multiple times.
+        let mut states = self.git_states.borrow_mut();
+        let state = match states.entry(id) {
+            std::collections::hash_map::Entry::Occupied(hit) => *hit.get(),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let (entry, parent) = if id >= super::tree::BASE {
+                    self.tree.entry(id)?
+                } else {
+                    (self.entry(id)?, self.root.as_path())
+                };
+                let status = self.git_snapshot.as_ref()?;
+                #[cfg(test)]
+                self.git_lookups.set(self.git_lookups.get() + 1);
+                *slot.insert(status.state_at(&parent.join(os_name(entry.name())), entry.is_dir()))
+            }
+        };
+        (state != oriel_fs::git::State::Clean).then_some(state)
     }
     pub(crate) fn refresh_cloud(&mut self) {
         self.cloud_folder =
@@ -416,9 +402,11 @@ impl FolderModel {
     pub fn new(strings: &'static Strings) -> Self {
         Self {
             cloud_folder: false,
-            git_states: HashMap::new(),
+            #[cfg(test)]
+            git_lookups: Default::default(),
+            git_states: RefCell::default(),
             git_snapshot: None,
-            git_listing: 0,
+            git_has_changes: false,
             git_root: Default::default(),
             #[cfg(not(feature = "release"))]
             git_list_ready: None,
@@ -470,7 +458,9 @@ impl FolderModel {
         }
     }
     fn rebuild(&mut self, listing: &FolderListing) {
-        self.fill_git_states(listing);
+        // Rebuild also covers renames and inline tree changes under a stable snapshot.
+        self.git_states.get_mut().clear();
+        self.update_git_snapshot();
         let (types, strings) = (&self.types, self.strings);
         let order = self.effective_order();
         // The Git comparator below already includes folders and the full name
@@ -930,8 +920,9 @@ impl FolderModel {
         self.folder_sizes.clear();
         self.folder_sizes_pending.clear();
         self.size_generation += 1;
+        // Git sorting resolves row IDs against the incoming listing.
+        self.listing = Some(listing.clone());
         self.rebuild(&listing);
-        self.listing = Some(listing);
         self.icons.new_listing();
         self.thumbs.reset();
         self.selection = Selection::default();
@@ -1052,8 +1043,8 @@ impl FolderModel {
             removed: map.iter().filter(|id| id.is_none()).count(),
             renamed: usize::from(plan.rename.is_some()),
         };
+        self.listing = Some(listing.clone());
         self.rebuild(&listing);
-        self.listing = Some(listing);
         self.selection.retain(&self.indices);
         if self.selection.focus.is_none() {
             self.selection.focus = self.indices.first().copied();
@@ -1073,7 +1064,9 @@ impl FolderModel {
         }
     }
     pub fn set_error(&mut self, message: String) {
-        self.git_states.clear();
+        self.git_states.get_mut().clear();
+        self.git_has_changes = false;
+        self.git_snapshot = None;
         self.thumbs.reset();
         self.panel.error = Some(oriel_fs::ErrorKind::LoadFailed);
         self.listing = None;
@@ -1081,7 +1074,8 @@ impl FolderModel {
         self.selection = Selection::default();
         self.double_click = DoubleClick::default();
         self.typeahead.clear();
-        self.panel.set_detail(Some(&message));
+        self.panel
+            .set_detail(Some(&message), oriel_ops::remote::is_remote(&self.root));
         self.message = message;
         self.load_error = true;
         self.listing_generation += 1;

@@ -83,10 +83,14 @@ pub(super) fn update_edit_layout() {
             a.g.dpi() as u32,
             a.diag.clone(),
             appearance_assets::metrics().address_font(),
+            a.edit_owner.is_some(),
         )
     });
-    if let Some((Some(mut edit), rect, dpi, diag, font)) = snapshot {
+    if let Some((Some(mut edit), rect, dpi, diag, font, active)) = snapshot {
         if let Some(rect) = rect {
+            if active {
+                edit.follow_ui_font();
+            }
             if let Err(e) = edit.update_line(rect, dpi, font, crate::pane::address::text_inset()) {
                 error(&diag, &format!("EDIT layout/font: {e}"));
             }

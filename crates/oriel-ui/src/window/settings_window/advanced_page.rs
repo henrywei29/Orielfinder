@@ -152,13 +152,6 @@ pub(super) fn prepare_text(
             false,
         )?;
     }
-    if matches!(
-        c.id.as_str(),
-        "advanced.logs" | "advanced.dumps" | "advanced.data"
-    ) {
-        text.description =
-            engine.settings_path_layout(&c.description, (width - 110.).max(1.), 12. + level)?;
-    }
     Ok(text)
 }
 pub(super) fn isolated_thumbs_enabled() -> bool {

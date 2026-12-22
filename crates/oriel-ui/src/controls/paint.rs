@@ -118,7 +118,15 @@ pub fn button_paint(p: Palette, style: ButtonStyle, enabled: bool, v: Visual) ->
                 t.accent_button
             }
         }
-        ButtonStyle::Danger => p.danger_toast,
+        ButtonStyle::Danger => {
+            if pressed {
+                t.danger_button_pressed
+            } else if hover {
+                t.danger_button_hover
+            } else {
+                t.danger_button
+            }
+        }
     };
     ButtonPaint {
         fill,
@@ -127,10 +135,10 @@ pub fn button_paint(p: Palette, style: ButtonStyle, enabled: bool, v: Visual) ->
         } else {
             PaintColor::TRANSPARENT
         },
-        foreground: if matches!(style, ButtonStyle::Accent) {
-            t.accent_button_text
-        } else {
-            p.text_primary
+        foreground: match style {
+            ButtonStyle::Normal => p.text_primary,
+            ButtonStyle::Accent => t.accent_button_text,
+            ButtonStyle::Danger => t.danger_button_text,
         },
         opacity: if enabled { 1. } else { 0.3 },
     }
@@ -178,6 +186,27 @@ fn combo_text_rect(combo: &Combo, bounds: [f32; 4], selected: bool) -> [f32; 4] 
     [left, bounds[1], right.max(left + 1.), bounds[3]]
 }
 impl ControlText {
+    pub(super) fn content_height(&self, control: &Control, label: bool, description: bool) -> f32 {
+        let bounds = self.name.bounds();
+        let name_height = bounds[3] - bounds[1];
+        if !description || control.description.is_empty() {
+            return if label {
+                (name_height + 24.).ceil()
+            } else {
+                0.
+            };
+        }
+        let padding = if matches!(&control.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT)
+        {
+            82. + 8.
+        } else if !label {
+            24.
+        } else {
+            16. + name_height + 4. + 12.
+        };
+        (padding + self.description.height()).ceil()
+    }
+
     pub fn overflow_tooltip<'a>(&self, control: &'a Control) -> Option<&'a str> {
         let truncated = |text: &TextLayout| text.width() > text.max_width() + 0.5;
         match &control.kind {
@@ -207,6 +236,19 @@ impl ControlText {
                 style,
                 false,
                 Some(size),
+            )
+        };
+        let wrapped = |text: &str, size: f32, width: f32| {
+            let units: Vec<_> = text.encode_utf16().collect();
+            // Even one UTF-16 unit per line plus a trailing newline must fit.
+            let lines = units.len() + 1;
+            engine.layout_wrapped(
+                &units,
+                width.max(1.),
+                size * 1.2 * lines as f32,
+                size,
+                lines,
+                false,
             )
         };
         let items = match &control.kind {
@@ -285,29 +327,21 @@ impl ControlText {
                 )?)
             },
             width,
-            name: layout(
-                control.row_label.as_deref().unwrap_or(&control.name),
-                14. + level,
-                (width - reserved).max(1.),
-                TextStyle::Strong,
-            )?,
-            description: if image_combo {
-                engine.layout_wrapped(
-                    &control.description.encode_utf16().collect::<Vec<_>>(),
-                    (width - 32.).max(1.),
-                    (12. + level) * 1.2 * 3.,
-                    12. + level,
-                    3,
-                    false,
-                )?
+            name: if control.id == "general.backupStatus" {
+                wrapped(&control.name, 14. + level, width - 32.)?
             } else {
                 layout(
-                    &control.description,
-                    12. + level,
+                    control.row_label.as_deref().unwrap_or(&control.name),
+                    14. + level,
                     (width - reserved).max(1.),
-                    TextStyle::Secondary,
+                    TextStyle::Strong,
                 )?
             },
+            description: wrapped(
+                &control.description,
+                12. + level,
+                width - if image_combo { 32. } else { reserved },
+            )?,
             value,
             items: items
                 .iter()

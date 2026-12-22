@@ -623,7 +623,7 @@ impl View for Icon {
                 }
                 let translate = |a: [f32; 4]| [r[0] + a[0], r[1] + a[1], r[0] + a[2], r[1] + a[3]];
                 let image = translate(icon);
-                crate::views::image::draw_entry_icon(
+                let bitmap = crate::views::image::draw_entry_icon(
                     frame,
                     image,
                     fit,
@@ -635,10 +635,10 @@ impl View for Icon {
                         m.opacity_of(id, e),
                     ),
                 );
-                crate::views::image::draw_badges(
+                crate::views::image::draw_icon_badges(
                     frame,
-                    r,
                     image,
+                    if horizontal { None } else { bitmap },
                     m.cloud_state(id),
                     m.git_state(id),
                     m.opacity_of(id, e),
