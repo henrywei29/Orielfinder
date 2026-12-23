@@ -273,6 +273,8 @@ impl Clip {
 /// Smart selection / rename after a job, applied when the new listing arrives.
 #[derive(Clone)]
 pub(crate) enum Want {
+    /// Start the Shell selection deadline only after this navigation commits.
+    Reveal(Vec<String>),
     /// Select (and optionally rename) this item once it is listed.
     Path { path: PathBuf, rename: bool },
     /// Select the item at this position (clamped) once every deleted item has
@@ -294,6 +296,56 @@ pub(crate) struct PendingSelect {
     pub generation: u64,
     pub deadline: Instant,
 }
+impl PendingSelect {
+    pub(crate) fn reveal(
+        pane: crate::workspace::PaneId,
+        folder: PathBuf,
+        names: Vec<String>,
+    ) -> Self {
+        Self {
+            pane,
+            folder,
+            want: Want::Reveal(names),
+            generation: 0,
+            deadline: Instant::now(),
+        }
+    }
+
+    fn ready(&mut self, listed: bool, now: Instant) -> bool {
+        if let Want::Reveal(names) = &self.want {
+            if !listed {
+                return false;
+            }
+            self.want = if let [name] = names.as_slice() {
+                Want::Path {
+                    path: self.folder.join(name),
+                    rename: false,
+                }
+            } else {
+                let select: Vec<_> = names.iter().map(|name| self.folder.join(name)).collect();
+                Want::Paths {
+                    wait: select.clone(),
+                    select,
+                }
+            };
+            self.deadline = now + Duration::from_secs(2);
+        }
+        now <= self.deadline
+    }
+}
+
+fn listed_ids(m: &model::FolderModel, select: &[PathBuf], wait: &[PathBuf]) -> Option<Vec<u32>> {
+    let find = |q: &PathBuf| {
+        m.indices
+            .iter()
+            .copied()
+            .find(|&id| m.path_of(id).is_some_and(|x| model::same_folder(&x, q)))
+    };
+    wait.iter()
+        .all(|q| find(q).is_some())
+        .then(|| select.iter().filter_map(find).collect())
+}
+
 pub(crate) struct Confirm {
     pub serial: u64,
     pub texts: [String; 5],
@@ -1074,28 +1126,40 @@ impl Pane<'_> {
     }
     /// Applies the pending selection once the target folder's listing changed.
     pub(crate) fn apply_pending_select(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(p) = &self.s.pending_select else {
+        let Some(p) = &mut self.s.pending_select else {
             return;
         };
-        if Instant::now() > p.deadline || self.s.location != special::Location::Folder {
+        let nav = &self.s.navigation;
+        if self.s.location != special::Location::Folder
+            || (matches!(p.want, Want::Reveal(_))
+                && ((nav.loading.is_none() && self.s.model.load_error)
+                    || !model::same_folder(
+                        nav.loading.as_ref().unwrap_or(&nav.current),
+                        &p.folder,
+                    )))
+        {
             self.s.pending_select = None;
             return;
         }
+        // The initial local load has no navigation ticket.
+        let listed = nav.loading.is_none() && self.s.model.listing.is_some();
+        if !p.ready(listed, Instant::now()) {
+            if !matches!(p.want, Want::Reveal(_)) {
+                self.s.pending_select = None;
+            }
+            return;
+        }
+        let Some(p) = &self.s.pending_select else {
+            return;
+        };
         let m = self.interaction_model();
         if !model::same_folder(&m.root, &p.folder) {
             return;
         }
         if let Want::Paths { select, wait } = &p.want {
-            let find = |q: &PathBuf| {
-                m.indices
-                    .iter()
-                    .copied()
-                    .find(|&id| m.path_of(id).is_some_and(|x| model::same_folder(&x, q)))
+            let Some(ids) = listed_ids(m, select, wait) else {
+                return;
             };
-            if !wait.iter().all(|q| find(q).is_some()) {
-                return; // the renamed items are not listed yet
-            }
-            let ids: Vec<u32> = select.iter().filter_map(find).collect();
             self.s.pending_select = None;
             let m = self.interaction_model_mut();
             let indices = m.indices.clone();
@@ -1129,7 +1193,7 @@ impl Pane<'_> {
                 }
                 m.indices.get((*position).min(m.indices.len() - 1)).copied()
             }
-            Want::Paths { .. } => None,
+            Want::Reveal(_) | Want::Paths { .. } => None,
         };
         let Some(id) = id else {
             return;
@@ -1241,6 +1305,30 @@ mod tests {
     use super::*;
     use crate::pane::model::FolderModel;
     use std::sync::Arc;
+    #[test]
+    fn bug069_reveal_waits_for_listing_then_two_seconds_and_selects_in_order() {
+        let folder = PathBuf::from(r"D:\files");
+        let pane = crate::workspace::PaneId(1);
+        let mut pending = PendingSelect::reveal(pane, folder.clone(), vec!["b".into(), "a".into()]);
+        let now = Instant::now();
+        assert!(!pending.ready(false, now));
+        let loaded = now + Duration::from_secs(7);
+        assert!(pending.ready(true, loaded));
+        let Want::Paths { select, wait } = &pending.want else {
+            panic!("expected multiple paths")
+        };
+        let missing = model(r"D:\files", &[("a", false)]);
+        assert!(listed_ids(&missing, select, wait).is_none());
+        let listed = model(r"D:\files", &[("a", false), ("b", false)]);
+        assert_eq!(listed_ids(&listed, select, wait), Some(vec![1, 0]));
+        assert!(!pending.ready(true, loaded + Duration::from_millis(2001)));
+        let mut single = PendingSelect::reveal(pane, folder.clone(), vec!["gone".into()]);
+        assert!(single.ready(true, loaded));
+        assert!(
+            matches!(single.want, Want::Path {path, rename: false} if path == folder.join("gone"))
+        );
+    }
+
     fn model(root: &str, names: &[(&str, bool)]) -> FolderModel {
         let mut m = FolderModel::new(&crate::strings::EN);
         m.root = root.into();

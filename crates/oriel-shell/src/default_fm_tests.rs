@@ -227,6 +227,18 @@ fn assert_restore_export(root: &ClassesRoot, paths: &[&str]) {
 }
 
 #[test]
+fn bug069_only_owned_folder_open_is_needed() {
+    let fixture = Fixture::new();
+    let key = Key::create(&fixture.0, r"Folder\shell\open\command").unwrap();
+    key.set("", r#""D:\OrielFolder.exe" "%1""#).unwrap();
+    key.set("DelegateExecute", "").unwrap();
+    assert!(owns_folder_open_at(&RELEASE, &fixture.0));
+    assert!(!owns_folder_open_at(&DEV, &fixture.0));
+    key.set("", r#""D:\other.exe" "%1""#).unwrap();
+    assert!(!owns_folder_open_at(&RELEASE, &fixture.0));
+}
+
+#[test]
 fn partial_or_foreign_handlers_are_not_default_and_survive_restore() {
     let fixture = Fixture::new();
     let root = &fixture.0;

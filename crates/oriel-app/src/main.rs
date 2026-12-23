@@ -218,6 +218,8 @@ fn run() -> io::Result<ExitCode> {
         diagnostics
             .log
             .warn(&format!("process hub unavailable: {e}"))?;
+    } else if matches!(cli.launch, Launch::Folder(_)) {
+        window::hub::listen_for_selection(&request);
     }
     let hub_us = hub_started.elapsed().as_micros().to_string();
     diagnostics.event("hub_started", &[("us", &hub_us)]);

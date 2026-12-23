@@ -510,6 +510,17 @@ fn remove_at(
 pub fn can_change_default_associations() -> bool {
     CURRENT.allows_default_associations
 }
+fn owns_folder_open_at(identity: &Identity, root: &ClassesRoot) -> bool {
+    enabled(identity)
+        .and_then(|_| guard_root(root))
+        .and_then(|_| owned_command(identity, root, Verb("Folder", "open")))
+        .unwrap_or(false)
+}
+
+pub fn owns_folder_open() -> bool {
+    owns_folder_open_at(CURRENT, &ClassesRoot::current_user_classes())
+}
+
 pub fn is_default() -> bool {
     if !can_change_default_associations() {
         return false;

@@ -44,6 +44,10 @@ pub(crate) enum Forward {
     /// `--new-window`: a new window; the receiving window is not activated.
     NewWindow,
     Folder(PathBuf),
+    Reveal {
+        folder: PathBuf,
+        names: Vec<String>,
+    },
     Explorer(explorer::Request),
     ExplorerClosed(explorer::AfterQuit),
     /// Parent in a new tab, then select `name` (waits ≤ 2 s for it).
@@ -460,6 +464,151 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     }
 }
 
+const SELECT_LIMIT: Duration = Duration::from_secs(5);
+const SELECT_WAIT: Duration = Duration::from_millis(100);
+const CONTACT_WAIT: Duration = Duration::from_millis(400);
+
+enum Selection {
+    Contacted,
+    Selected(Vec<PathBuf>),
+}
+
+#[cfg(not(feature = "release"))]
+fn dev_select(scoped: bool, flag: Option<&str>) -> bool {
+    scoped && flag == Some("1")
+}
+
+fn select_enabled() -> bool {
+    #[cfg(feature = "release")]
+    return oriel_shell::default_fm::owns_folder_open();
+    #[cfg(not(feature = "release"))]
+    dev_select(
+        instance_scope().is_some(),
+        std::env::var("ORIEL_SHELL_SELECT").ok().as_deref(),
+    )
+}
+
+fn shell_folder(kind: RequestKind, folder: &std::path::Path) -> bool {
+    kind == RequestKind::Open && folder.is_absolute()
+}
+
+fn selection_event(event: oriel_shell::folder_window::Event) {
+    use oriel_shell::folder_window::Event;
+    if !HUB.get().is_some_and(|h| h.shared.perf.is_some()) {
+        return;
+    }
+    match event {
+        Event::Registered => hub_event("shell_select", &[("step", "registered")]),
+        Event::Contacted(elapsed) => hub_event(
+            "shell_select",
+            &[
+                ("step", "contacted"),
+                ("ms", &elapsed.as_millis().to_string()),
+            ],
+        ),
+        Event::Selected { count, elapsed } => hub_event(
+            "shell_select",
+            &[
+                ("step", "selected"),
+                ("count", &count.to_string()),
+                ("ms", &elapsed.as_millis().to_string()),
+            ],
+        ),
+        Event::Timeout => hub_event("shell_select", &[("step", "timeout")]),
+        Event::Failed(stage, code) => hub_event(
+            "shell_select",
+            &[
+                ("step", "failed"),
+                ("stage", stage),
+                ("code", &format!("{code:#010x}")),
+            ],
+        ),
+    }
+}
+
+fn reveal(folder: PathBuf, paths: Vec<PathBuf>) -> Forward {
+    let names = paths
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    Forward::Reveal { folder, names }
+}
+
+/// The primary may not have an HWND yet. submit queues until mark_ready.
+pub fn listen_for_selection(request: &Request) {
+    if !select_enabled() {
+        return;
+    }
+    let folder = PathBuf::from(request.path_string());
+    if !shell_folder(request.kind.clone(), &folder) {
+        return;
+    }
+    let received = Instant::now();
+    let foreground = Some(foreground_id());
+    oriel_shell::folder_window::listen(
+        folder.clone(),
+        SELECT_LIMIT,
+        selection_event,
+        || {},
+        move |paths| {
+            submit(Delivery {
+                forward: reveal(folder, paths),
+                received,
+                foreground,
+            });
+        },
+    );
+}
+
+fn forward_folder(
+    folder: PathBuf,
+    received: Instant,
+    foreground: isize,
+    mut receive: impl FnMut(Duration) -> std::result::Result<Selection, mpsc::RecvTimeoutError>
+        + Send
+        + 'static,
+    send: impl Fn(Delivery) + Send + 'static,
+) {
+    let deliver = move |forward| {
+        send(Delivery {
+            forward,
+            received,
+            foreground: Some(foreground),
+        })
+    };
+    let first = match receive(SELECT_WAIT) {
+        Ok(Selection::Contacted) => receive(CONTACT_WAIT),
+        other => other,
+    };
+    match first {
+        Ok(Selection::Selected(paths)) => deliver(reveal(folder, paths)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => deliver(Forward::Folder(folder)),
+        Err(mpsc::RecvTimeoutError::Timeout) | Ok(Selection::Contacted) => {
+            deliver(Forward::Folder(folder.clone()));
+            // Never hold up the next request on oriel-forward.
+            let result = std::thread::Builder::new()
+                .name("oriel-late-select".into())
+                .spawn(move || {
+                    // Contact can itself arrive late. Only the selection opens a view.
+                    while let Ok(signal) = receive(SELECT_LIMIT) {
+                        if let Selection::Selected(paths) = signal {
+                            hub_event("shell_select", &[("step", "late")]);
+                            deliver(reveal(folder, paths));
+                            break;
+                        }
+                    }
+                });
+            if let Err(e) = result {
+                selection_event(oriel_shell::folder_window::Event::Failed(
+                    "late_worker",
+                    e.raw_os_error().unwrap_or_default(),
+                ));
+            }
+        }
+    }
+}
+
 /// Hands the request to the resolver worker (created on first use).
 fn enqueue(received: Instant, request: Request) -> bool {
     explorer::next_open();
@@ -484,6 +633,36 @@ fn enqueue(received: Instant, request: Request) -> bool {
             .spawn(move || {
                 for (received, request, foreground) in rx {
                     if let Some(forward) = resolve(&request, &mut oriel_core::cli::probe_fs) {
+                        if let Forward::Folder(folder) = &forward {
+                            if shell_folder(request.kind, folder) && select_enabled() {
+                                let (tx, rx) = mpsc::channel();
+                                let contact = tx.clone();
+                                let deadline = Instant::now() + SELECT_LIMIT;
+                                oriel_shell::folder_window::listen(
+                                    folder.clone(),
+                                    SELECT_LIMIT,
+                                    selection_event,
+                                    move || {
+                                        let _ = contact.send(Selection::Contacted);
+                                    },
+                                    move |paths| {
+                                        let _ = tx.send(Selection::Selected(paths));
+                                    },
+                                );
+                                forward_folder(
+                                    folder.clone(),
+                                    received,
+                                    foreground,
+                                    move |timeout| {
+                                        let left =
+                                            deadline.saturating_duration_since(Instant::now());
+                                        rx.recv_timeout(timeout.min(left))
+                                    },
+                                    submit,
+                                );
+                                continue;
+                            }
+                        }
                         submit(Delivery {
                             forward,
                             foreground: Some(foreground),
@@ -1470,6 +1649,94 @@ pub(crate) fn spawn_window(spec: startup::WindowSpec) -> io::Result<WindowNo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bug069_only_real_open_and_scoped_dev_opt_in() {
+        assert!(shell_folder(RequestKind::Open, r"D:\files".as_ref()));
+        assert!(shell_folder(
+            RequestKind::Open,
+            r"\\server\share\files".as_ref()
+        ));
+        assert!(!shell_folder(RequestKind::Select, r"D:\files".as_ref()));
+        for path in [
+            "archive://D:/a.zip",
+            "labels://",
+            "::home::",
+            "ftp://server",
+        ] {
+            assert!(!shell_folder(RequestKind::Open, path.as_ref()));
+        }
+        #[cfg(not(feature = "release"))]
+        {
+            assert!(dev_select(true, Some("1")));
+            assert!(!dev_select(false, Some("1")));
+            assert!(!dev_select(true, None));
+            assert!(!dev_select(true, Some("true")));
+        }
+    }
+
+    #[test]
+    fn bug069_forward_early_late_and_absent_keep_original_foreground() {
+        use mpsc::RecvTimeoutError::{Disconnected, Timeout};
+        // Simulated arrival times in ms from listen, with no real sleeps.
+        for (contact, selected, opens) in [
+            (None, Some(80), false),
+            (Some(70), Some(140), false),
+            (Some(70), Some(470), false),
+            (Some(70), Some(480), true),
+            (Some(70), None, true),
+            (Some(120), Some(170), true),
+            (None, Some(150), true),
+            (None, None, true),
+        ] {
+            let folder = PathBuf::from(r"D:\files");
+            let file = folder.join("x.txt");
+            let (tx, rx) = mpsc::channel();
+            let mut elapsed = 0;
+            let mut pending = contact;
+            forward_folder(
+                folder.clone(),
+                Instant::now(),
+                42,
+                move |limit| {
+                    let until = (elapsed + limit.as_millis()).min(5000);
+                    if let Some(at) = pending.filter(|&at| at <= until) {
+                        elapsed = at;
+                        pending = None;
+                        return Ok(Selection::Contacted);
+                    }
+                    elapsed = until;
+                    if selected.is_some_and(|at| at <= elapsed) {
+                        return Ok(Selection::Selected(vec![file.clone()]));
+                    }
+                    if elapsed >= 5000 {
+                        Err(Disconnected)
+                    } else {
+                        Err(Timeout)
+                    }
+                },
+                move |d| tx.send(d).unwrap(),
+            );
+            let mut deliveries = Vec::new();
+            while let Ok(d) = rx.recv_timeout(Duration::from_secs(1)) {
+                assert_eq!(d.foreground, Some(42));
+                deliveries.push(d.forward);
+            }
+            assert_eq!(
+                deliveries.len(),
+                usize::from(opens) + usize::from(selected.is_some()),
+                "contact={contact:?} selected={selected:?}"
+            );
+            if opens {
+                assert!(matches!(&deliveries[0], Forward::Folder(p) if p == &folder));
+            }
+            if selected.is_some() {
+                assert!(
+                    matches!(deliveries.last(), Some(Forward::Reveal {folder: p, names}) if p == &folder && names == &["x.txt"])
+                );
+            }
+        }
+    }
+
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
     }

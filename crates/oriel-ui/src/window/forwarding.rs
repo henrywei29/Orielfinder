@@ -80,6 +80,10 @@ pub(super) fn drain_forwarded(hwnd: HWND) {
                 present_open(hwnd, foreground);
                 with_app(|a| a.forward_tab(Some(path), None, None, received));
             }
+            hub::Forward::Reveal { folder, names } => {
+                present_open(hwnd, foreground);
+                with_app(|a| a.reveal(folder, names, received));
+            }
             hub::Forward::Select { parent, name } => {
                 present_open(hwnd, foreground);
                 with_app(|a| a.forward_tab(Some(parent), Some(name), None, received));
@@ -375,7 +379,75 @@ pub(super) fn show_window(hwnd: HWND, foreground: bool) {
     }
 }
 
+pub(super) fn reveal_tab(
+    panes: &crate::workspace::Workspaces<crate::pane::PaneState>,
+    folder: &std::path::Path,
+) -> Option<usize> {
+    std::iter::once(panes.active_tab)
+        .chain(0..panes.tabs.len())
+        .find(|&i| {
+            panes
+                .get(panes.tabs[i].workspace.active())
+                .is_some_and(|s| {
+                    s.location == crate::pane::special::Location::Folder
+                        && !s.log_page.open
+                        && !s.search.active()
+                        && crate::pane::model::same_folder(
+                            s.navigation
+                                .loading
+                                .as_ref()
+                                .unwrap_or(&s.navigation.current),
+                            folder,
+                        )
+                })
+        })
+}
+
 impl App {
+    fn reveal(
+        &mut self,
+        folder: std::path::PathBuf,
+        names: Vec<String>,
+        received: std::time::Instant,
+    ) {
+        if self.closing || names.is_empty() {
+            return;
+        }
+        if let Some(index) = reveal_tab(&self.win.panes, &folder) {
+            self.switch_tab(index, true);
+            if self.win.panes.active_tab != index {
+                return;
+            }
+            self.with_pane(|p, ctx| {
+                // A pending navigation is already fetching this folder. Refreshing
+                // navigation.current here would navigate back to the previous one.
+                if p.s.navigation.loading.is_none() {
+                    if p.in_miller() {
+                        let s = &mut *p.s;
+                        let current = s.views.miller.current_index();
+                        s.views.miller.focus_column(current, &mut s.model, false);
+                    }
+                    p.request_refresh(ctx, true);
+                }
+            });
+        } else {
+            let old = self.win.panes.active_id();
+            let view = Some(self.win.active().views.mode).filter(|v| v.is_folder_view());
+            self.tab_request(tabs::TabRequest::OpenForwarded {
+                path: folder.clone(),
+                view,
+            });
+            if self.win.panes.active_id() == old {
+                return;
+            }
+        }
+        self.with_pane(|p, ctx| {
+            let pending = crate::pane::edit_ops::PendingSelect::reveal(p.s.id, folder, names);
+            p.accept_select(ctx, pending);
+        });
+        self.tabs.paint_events.push(("forward_tab", received));
+    }
+
     /// Folder / file / `--select` / bin from a second process: a new tab in
     /// this window (M5.2 tab requests); `forward_tab` = receipt → tab painted.
     fn forward_tab(

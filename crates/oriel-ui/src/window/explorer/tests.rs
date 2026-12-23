@@ -855,6 +855,33 @@ fn bug054_receipt_survives_only_same_folder_refresh_with_same_selection() {
 }
 
 #[test]
+fn bug069_reveal_prefers_current_then_loading_then_new_tab() {
+    use super::super::forwarding::reveal_tab;
+    use crate::workspace::{Workspace, Workspaces};
+    let folder = target().folder;
+    let mut panes = Workspaces::single(make_pane(1, r"D:\other".into()));
+    let second = panes.insert(make_pane(2, folder.clone()));
+    panes.push_tab(Workspace::Single(second));
+    assert_eq!(reveal_tab(&panes, &folder), Some(1));
+    let first = panes.active_id();
+    panes.get_mut(first).unwrap().navigation.loading = Some(folder.clone());
+    assert_eq!(
+        reveal_tab(&panes, &folder),
+        Some(0),
+        "prefer loading current tab"
+    );
+    panes.get_mut(first).unwrap().navigation.loading = None;
+    panes.get_mut(second).unwrap().navigation.loading = Some(folder.clone());
+    assert_eq!(
+        reveal_tab(&panes, &folder),
+        Some(1),
+        "switch to loading tab"
+    );
+    panes.get_mut(second).unwrap().navigation.loading = Some(r"D:\away".into());
+    assert_eq!(reveal_tab(&panes, &folder), None, "open a new tab");
+}
+
+#[test]
 fn bug046_reuse_exact_folder_but_not_pending_navigation_or_special_pages() {
     use crate::workspace::{Workspace, Workspaces};
     let folder = target().folder;
