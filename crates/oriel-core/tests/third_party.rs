@@ -14,6 +14,101 @@ fn root() -> PathBuf {
 }
 
 #[test]
+fn checked_in_assets_and_vendor_files_keep_their_original_bytes() {
+    let mut paths = Vec::new();
+    let mut expected = Vec::new();
+    for dir in ["assets", "vendor/pdfium-8138", "vendor/otterzip"] {
+        let sums = fs::read_to_string(root().join(dir).join("SHA256SUMS")).unwrap();
+        assert!(!sums.is_empty(), "{dir}/SHA256SUMS is empty");
+        for line in sums.lines() {
+            let (hash, file) = line.split_once(" *").expect("SHA256SUMS entry");
+            paths.push(format!("{dir}/{file}"));
+            expected.push(hash.to_owned());
+        }
+    }
+
+    // Use the same Get-FileHash as tools/gen-third-party.ps1, in one process.
+    // Pass filenames as data, never PowerShell source. Keep one result per file.
+    let output = Command::new("powershell.exe")
+        .current_dir(root())
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r#"
+            foreach ($path in (ConvertFrom-Json $env:ORIEL_SUM_PATHS)) {
+                try { (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash }
+                catch { 'unreadable' }
+            }
+        "#,
+        ])
+        .env("ORIEL_SUM_PATHS", json::to_string(&paths).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let hashes = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(hashes.lines().count(), paths.len());
+    let mismatches: Vec<_> = paths
+        .iter()
+        .zip(expected)
+        .zip(hashes.lines())
+        .filter_map(|((path, hash), actual)| (!hash.eq_ignore_ascii_case(actual)).then_some(path))
+        .collect();
+    assert!(mismatches.is_empty(), "SHA256SUMS mismatch: {mismatches:?}");
+
+    let repo = match Command::new("git")
+        .current_dir(root())
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        result => result.unwrap(),
+    };
+    if !repo.status.success() && !root().join(".git").exists()
+        || repo.stdout.trim_ascii() == b"false"
+    {
+        return;
+    }
+    assert!(
+        repo.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repo.stderr)
+    );
+    paths.extend(
+        [
+            "assets/SHA256SUMS",
+            "vendor/pdfium-8138/SHA256SUMS",
+            "vendor/otterzip/SHA256SUMS",
+        ]
+        .map(String::from),
+    );
+    let attrs = Command::new("git")
+        .current_dir(root())
+        .args(["check-attr", "text", "--"])
+        .args(&paths)
+        .output()
+        .unwrap();
+    assert!(
+        attrs.status.success(),
+        "{}",
+        String::from_utf8_lossy(&attrs.stderr)
+    );
+    let attrs = String::from_utf8(attrs.stdout).unwrap();
+    let wrong: Vec<_> = attrs
+        .lines()
+        .filter(|line| !line.ends_with(": text: unset"))
+        .collect();
+    assert!(
+        wrong.is_empty() && attrs.lines().count() == paths.len(),
+        "assets/** and vendor/** require -text: 这些文件按字节校验，不能转换换行。{wrong:?}"
+    );
+}
+
+#[test]
 fn parser_rejects_empty_duplicate_and_escaping_entries() {
     let valid = r#"{"format":1,"entries":[{"component":"a","version":"1","license":"MIT","category":"crate","texts":["texts/MIT.txt"],"homepage":"","repository":""}]}"#;
     let parsed = Manifest::parse(valid).unwrap();
