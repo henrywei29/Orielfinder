@@ -4,6 +4,12 @@ use crate::window::tabs::TabRequest;
 use crate::workspace::tabs::new_tab_targets;
 use std::path::PathBuf;
 
+#[derive(PartialEq)]
+pub(crate) enum MiddleTarget {
+    Path(PathBuf),
+    Recent(PathBuf, u64),
+}
+
 impl Pane<'_> {
     pub(crate) fn open_path_tab(&mut self, path: PathBuf) {
         if self.s.model.contains_search_path(&path) {
@@ -27,23 +33,31 @@ impl Pane<'_> {
             }
         }
     }
-    pub(crate) fn middle_target(&self, ctx: &PaneContext<'_>, point: [f32; 2]) -> Option<PathBuf> {
+    pub(crate) fn middle_target(
+        &self,
+        ctx: &PaneContext<'_>,
+        point: [f32; 2],
+    ) -> Option<MiddleTarget> {
         if self.overlay_modal() || self.w.edit.dialog_open {
             return None;
         }
         if self.s.location == special::Location::Home {
             let scale = ctx.g.dpi().max(96.0) / 96.0;
-            return self
-                .s
-                .home_page
-                .hit(point[0] / scale, point[1] / scale)
-                .and_then(|i| self.s.home_page.cards.get(i))
-                .map(|c| c.path.clone());
+            let page = &self.s.home_page;
+            let card = page
+                .cards
+                .get(page.hit(point[0] / scale, point[1] / scale)?)?;
+            if card.section() == home_page::SectionKind::Recent {
+                let generation = ctx.store?.recent_folders_generation();
+                return (page.recent_generation == Some(generation))
+                    .then(|| MiddleTarget::Recent(card.path.clone(), generation));
+            }
+            return Some(MiddleTarget::Path(card.path.clone()));
         }
         match self.browse_spot(ctx, point) {
             drag::Spot::Item {
                 path, is_dir: true, ..
-            } => Some(path),
+            } => Some(MiddleTarget::Path(path)),
             _ => None,
         }
     }

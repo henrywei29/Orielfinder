@@ -215,7 +215,10 @@ impl App {
                 let cards: Vec<_> = page
                     .cards
                     .iter()
-                    .filter(|c| pane.location == Location::Home && c.drive().is_none())
+                    .filter(|c| {
+                        pane.location == Location::Home
+                            && c.section() == crate::pane::home_page::SectionKind::Favorites
+                    })
                     .collect();
                 let paths = cards
                     .iter()
@@ -249,7 +252,9 @@ impl App {
                                 .cards
                                 .iter()
                                 .enumerate()
-                                .filter(|(_, c)| c.drive().is_none())
+                                .filter(|(_, c)| {
+                                    c.section() == crate::pane::home_page::SectionKind::Favorites
+                                })
                                 .nth(index)?;
                         p.home_card_popup(i, [0, 0], false)
                     });

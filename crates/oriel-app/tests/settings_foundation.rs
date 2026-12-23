@@ -67,6 +67,88 @@ fn fixture() -> PathBuf {
     root
 }
 #[test]
+fn recent_home_two_windows_remove_clear_and_restart() {
+    let root = fixture();
+    let data = root.join("OrielFolderDev");
+    let first = root.join("first");
+    let second = root.join("second");
+    for dir in [&data, &first, &second] {
+        fs::create_dir(dir).unwrap();
+    }
+    let settings = data.join("settings.json");
+    fs::write(
+        &settings,
+        json::to_vec(&json::json!({
+            "RecentFoldersJson": [root.join("missing"), first, second]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let scope = format!("imp008-{}", std::process::id());
+    assert!(oriel_core::identity::valid_scope(&scope));
+    for (name, ops, windows, counts) in [
+        (
+            "edit.jsonl",
+            "ops=tab:window+recent:open-first+recent:remove-first+recent:clear",
+            2,
+            &[3, 2, 1, 0][..],
+        ),
+        ("restart.jsonl", "ops=recent:state", 1, &[0][..]),
+    ] {
+        let output = root.join(name);
+        let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+            .env("ORIEL_NO_ONBOARDING", "1")
+            .env("LOCALAPPDATA", &root)
+            .env("ORIEL_INSTANCE_SCOPE", &scope)
+            .env("ORIEL_INDEX_ROOTS", &first)
+            .arg("::home::")
+            .arg("--out")
+            .arg(&output)
+            .args(["--test-hook", ops, "--exit-after-ms", "20000"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut run = Run { child, output };
+        let until = Instant::now() + Duration::from_secs(16);
+        loop {
+            let events = run.events();
+            let observed = (1..=windows)
+                .map(|window| {
+                    events
+                        .iter()
+                        .filter(|e| {
+                            e["event"] == "recent_home_cards"
+                                && e["window"].as_str().unwrap_or("1") == window.to_string()
+                        })
+                        .map(|e| e["count"].as_str().unwrap().parse::<usize>().unwrap())
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            if observed.iter().all(|v| v == counts) {
+                break;
+            }
+            assert!(Instant::now() < until, "{name} home counts {observed:?}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        run.close();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = run.child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            assert!(Instant::now() < until, "isolated child did not close");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let saved: Value = json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(saved["RecentFoldersJson"], json::json!([]));
+        assert!(first.is_dir() && second.is_dir());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn two_windows_receive_one_change_and_secondary_sidebar_hides() {
     let root = fixture();
     let folder = root.join("folder");

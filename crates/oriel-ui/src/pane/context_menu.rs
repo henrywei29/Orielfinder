@@ -10,6 +10,8 @@ use oriel_shell::home::DriveKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
+    RemoveRecent,
+    ClearRecent,
     Favorite(bool),
     ColorTag(oriel_core::tags::FolderTagColor),
     OpenContainingFolder,
@@ -636,6 +638,20 @@ fn favorite_action(labels: &dyn Labels, pinned: bool) -> Node {
         Some(if pinned { 0xE735 } else { 0xE734 }),
     )
 }
+pub fn recent_heading_menu(labels: &dyn Labels) -> Vec<Node> {
+    vec![item(labels, Cmd::ClearRecent, None, None)]
+}
+
+pub fn recent_menu(labels: &dyn Labels, pinned: bool, keyboard: bool) -> Vec<Node> {
+    let mut rows = favorite_menu(labels, pinned, false);
+    rows.push(Node::Separator);
+    rows.push(item(labels, Cmd::RemoveRecent, None, None));
+    if keyboard {
+        rows.extend(recent_heading_menu(labels));
+    }
+    rows
+}
+
 pub fn favorite_menu(labels: &dyn Labels, pinned: bool, child: bool) -> Vec<Node> {
     use glyph::*;
     let mut rows = vec![

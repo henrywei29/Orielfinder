@@ -52,7 +52,7 @@ pub(crate) mod split;
 pub mod state;
 pub mod status;
 pub(crate) mod subfolders;
-mod tabs;
+pub(crate) mod tabs;
 pub(crate) mod thumb_bench;
 pub mod thumbs;
 pub(crate) mod thumbs_service;
@@ -228,6 +228,7 @@ impl Pane<'_> {
             }
             if bank.multi.is_none() {
                 self.s.menu.draw(frame);
+                self.s.home_page.draw_recent_tip(frame, client);
                 self.s.address.draw_tooltip(frame, ui, client);
             }
             return;
@@ -279,6 +280,7 @@ impl Pane<'_> {
             self.s.menu.draw(frame);
         }
         if hovered {
+            self.s.home_page.draw_recent_tip(frame, client);
             if let Some(tip) = &self.s.cloud_tip {
                 tip.draw(frame, client);
             }

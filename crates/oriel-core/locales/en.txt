@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	SSH key authentication failed. Check the user and key.
 Ui_strings_folder_error_9	Cannot connect. Check the network, host and port.
 Ui_strings_folder_failed_1	Couldn't open folder "{0}": {1}
 Ui_strings_home_sections_1	Favorites
+Home_Recent	Recent
+Home_RemoveRecent	Remove from Recent
+Home_ClearRecent	Clear Recent
 Ui_strings_home_size_1	{0} free of {1}
 Ui_strings_log_failed_1	Could not read the action log
 Ui_strings_menu_1	Density

@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	SSH 키 인증에 실패했습니다. 사용자와 키
 Ui_strings_folder_error_9	연결할 수 없습니다. 네트워크, 호스트 및 포트를 확인하세요.
 Ui_strings_folder_failed_1	"{0}" 폴더를 열지 못했습니다: {1}
 Ui_strings_home_sections_1	즐겨찾기
+Home_Recent	최근 방문
+Home_RemoveRecent	최근 방문에서 제거
+Home_ClearRecent	최근 방문 기록 지우기
 Ui_strings_home_size_1	{1} 중 {0} 사용 가능
 Ui_strings_log_failed_1	작업 기록을 읽지 못했습니다
 Ui_strings_menu_1	밀도

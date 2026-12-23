@@ -299,13 +299,14 @@ impl Strings {
             None => fallback,
         }
     }
-    pub fn home_sections(&self) -> [&'static str; 4] {
+    pub fn home_sections(&self) -> [&'static str; 5] {
         {
             [
                 self.t(Key::DevicesAndDrives),
                 self.t(Key::CloudStorage),
                 self.t(Key::NetworkLocations),
                 self.t(Key::Ui_strings_home_sections_1),
+                self.t(Key::Home_Recent),
             ]
         }
     }

@@ -45,6 +45,7 @@ pub(crate) enum Origin {
     Favorite {
         path: PathBuf,
     },
+    Recent(Option<PathBuf>),
     Toolbar {
         pane: crate::workspace::PaneId,
         folder: Option<PathBuf>,
@@ -470,10 +471,11 @@ impl Pane<'_> {
             special::Location::Home => {
                 let scale = Self::scale(ctx);
                 let card = self.s.home_page.focus?;
+                self.s.home_page.ensure_focus();
                 let r = self.s.home_page.screen_rect(card);
                 let at = [(r[0] * scale) as i32, (r[3] * scale) as i32];
-                let (x, y) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
-                self.home_menu(ctx, x, y, at, true)
+                ctx.changed(true);
+                self.home_card_popup(card, at, true)
             }
             special::Location::RecycleBin => self.bin_menu_at(ctx, None, centre, true),
             special::Location::Folder => {
@@ -700,7 +702,7 @@ impl Pane<'_> {
             Some(popup)
         }
     }
-    /// Home drive / favorite card menu (10 §8.4 / §8.5); DIP point inside the card.
+    /// Home card or Recent heading, in DIP.
     fn home_menu(
         &mut self,
         ctx: &mut PaneContext<'_>,
@@ -709,7 +711,17 @@ impl Pane<'_> {
         at: [i32; 2],
         keyboard: bool,
     ) -> Option<Popup> {
+        if self.s.home_page.hit_recent_heading(x, y) {
+            return Some(self.popup(
+                cm::recent_heading_menu(self.s.model.strings),
+                at,
+                Origin::Recent(None),
+                "recent_heading",
+                keyboard,
+            ));
+        }
         let index = self.s.home_page.hit(x, y)?;
+        self.s.home.cancel_recent();
         self.s.home_page.focus = Some(index);
         ctx.ui.input.focus(
             &ctx.ui.tree,
@@ -734,6 +746,17 @@ impl Pane<'_> {
                 path,
                 at,
                 card.section() == home_page::SectionKind::Cloud,
+                keyboard,
+            ),
+            None if card.section() == home_page::SectionKind::Recent => self.popup(
+                cm::recent_menu(
+                    self.s.model.strings,
+                    crate::window::favorites::contains(&path),
+                    keyboard,
+                ),
+                at,
+                Origin::Recent(Some(path)),
+                "recent",
                 keyboard,
             ),
             None => self.favorite_popup(path, at, keyboard, false),
@@ -845,6 +868,13 @@ impl Pane<'_> {
             Origin::Drive { path, letter } => self.drive_command(ctx, &path, letter, cmd),
             Origin::Favorite { path } if cmd == Cmd::Open => self.open_favorite(path, false),
             Origin::Favorite { path } => self.place_command(ctx, &path, cmd),
+            Origin::Recent(path) => match (cmd, path) {
+                (Cmd::ClearRecent, _) => self.forget_recent(ctx, None),
+                (Cmd::RemoveRecent, Some(path)) => self.forget_recent(ctx, Some(&path)),
+                (Cmd::Open, Some(path)) => self.check_home_folder(path, false, true),
+                (cmd, Some(path)) => self.place_command(ctx, &path, cmd),
+                (_, None) => {}
+            },
             origin @ Origin::Folder { .. } => self.folder_command(ctx, origin, point, cmd),
             Origin::Toolbar { pane, folder } if pane == self.s.id => match cmd {
                 Cmd::View(mode) => self.switch_view(ctx, mode, "toolbar"),

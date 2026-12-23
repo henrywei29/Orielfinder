@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	SSH 金鑰驗證失敗。請檢查使用者與金鑰�
 Ui_strings_folder_error_9	無法連線。請檢查網路、主機與連接埠。
 Ui_strings_folder_failed_1	無法開啟資料夾「{0}」：{1}
 Ui_strings_home_sections_1	我的最愛
+Home_Recent	最近存取
+Home_RemoveRecent	從最近存取中移除
+Home_ClearRecent	清除最近存取
 Ui_strings_home_size_1	{1} 中 {0} 可用
 Ui_strings_log_failed_1	無法讀取作業記錄
 Ui_strings_menu_1	密度

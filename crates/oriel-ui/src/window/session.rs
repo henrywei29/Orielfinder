@@ -262,6 +262,37 @@ impl App {
                 fields.push(("reason".into(), "secondary".into()));
                 "session_save_refused"
             }
+            "recent:open-first" | "recent:remove-first" | "recent:clear"
+                if oriel_core::identity::instance_scope()
+                    .is_some_and(|scope| scope.starts_with("imp008-")) =>
+            {
+                use crate::pane::{context_menu::Cmd, home_page::SectionKind, menus::Origin};
+                self.with_pane(|p, ctx| {
+                    if p.s.location != crate::pane::special::Location::Home {
+                        return;
+                    }
+                    let (path, cmd) = if step == "recent:clear" {
+                        (None, Cmd::ClearRecent)
+                    } else {
+                        let Some(card) =
+                            p.s.home_page
+                                .cards
+                                .iter()
+                                .find(|c| c.section() == SectionKind::Recent)
+                        else {
+                            return;
+                        };
+                        let cmd = if step == "recent:open-first" {
+                            Cmd::Open
+                        } else {
+                            Cmd::RemoveRecent
+                        };
+                        (Some(card.path.clone()), cmd)
+                    };
+                    p.menu_command(ctx, Origin::Recent(path), [0, 0], Some(cmd));
+                });
+                return true;
+            }
             "recent:state" => {
                 let recent = self.store.recent_folders();
                 fields.push(("count".into(), recent.len().to_string()));

@@ -57,7 +57,7 @@ pub(super) struct Controller {
     pub press_at: [f32; 2],
     pub dragging: bool,
     pub middle: Option<StripHit>,
-    pub item_middle: Option<PathBuf>,
+    pub item_middle: Option<crate::pane::tabs::MiddleTarget>,
     pub hover_switch: HoverSwitch,
     pub hover_clock: Option<Instant>,
     pub ole_strip: bool,
@@ -127,6 +127,7 @@ impl PaneState {
 
 impl Pane<'_> {
     pub(crate) fn deactivate_tab(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.home.cancel_recent();
         // Blur semantics: commit changed rename text using the existing worker.
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);

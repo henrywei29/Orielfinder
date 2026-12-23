@@ -600,6 +600,7 @@ impl Pane<'_> {
         }
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::Home && !horizontal {
+                self.hide_tooltip(ctx);
                 let dirty = self.s.home_page.wheel(delta, platform::wheel_lines());
                 self.sync_home_timer(ctx);
                 ctx.changed(dirty);

@@ -236,6 +236,44 @@ fn recent_folders_reject_all_virtual_location_kinds_on_load_and_visit() {
 }
 
 #[test]
+fn recent_folders_remove_clear_notify_and_survive_stale_saves() {
+    let mut settings = Settings::default();
+    settings.set_json("RecentFoldersJson", json!([r"D:\One", r"D:\Two"]));
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("imp008-{}.json", std::process::id()));
+    let store = SettingsStore::new(&settings, path.clone());
+    let mut first = store.snapshot();
+    let mut second = store.snapshot();
+    let a = store.subscribe_recent_folders();
+    let b = store.subscribe_recent_folders();
+    assert!(!store.remove_recent_folder(Path::new(r"D:\absent")));
+    assert_eq!(store.recent_folders_generation(), 0);
+    assert!(a.try_recv().is_err() && b.try_recv().is_err());
+    assert!(store.remove_recent_folder(Path::new(r"d:\ONE\")));
+    assert_eq!(store.recent_folders_generation(), 1);
+    assert!(a.try_recv().is_ok() && b.try_recv().is_ok());
+    assert!(!store.remove_recent_folder(Path::new(r"D:\One")));
+    store.save_merged(&mut first, &[]).unwrap();
+    store.save_merged(&mut second, &[]).unwrap();
+    let load = || Settings::load(&path).unwrap().0;
+    assert_eq!(load().json("RecentFoldersJson"), Some(&json!([r"D:\Two"])));
+    assert!(a.try_recv().is_err() && b.try_recv().is_err());
+    assert!(store.clear_recent_folders());
+    assert!(a.try_recv().is_ok() && b.try_recv().is_ok());
+    assert!(!store.clear_recent_folders());
+    assert_eq!(store.recent_folders_generation(), 2);
+    assert!(a.try_recv().is_err() && b.try_recv().is_err());
+    second.set_json("RecentFoldersJson", json!([r"D:\stale"]));
+    store.save_merged(&mut first, &[]).unwrap();
+    store.save_merged(&mut second, &[]).unwrap();
+    assert_eq!(load().json("RecentFoldersJson"), Some(&json!([])));
+    assert!(SettingsStore::new(&load(), path.clone())
+        .recent_folders()
+        .is_empty());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn recent_folders_merge_across_windows_and_notify_only_on_change() {
     let dir = oriel_core::test_root::TestDir::new("m59a/tests", "recent");
     let store = SettingsStore::new(&Settings::default(), dir.path().join("settings.json"));

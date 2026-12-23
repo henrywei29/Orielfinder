@@ -12,6 +12,8 @@ impl Labels for Strings {
         let text = match cmd {
             Cmd::ColorTag(c) => return crate::window::tags::display_name(self, *c),
             Cmd::Favorite(true) => self.t(Key::DragAddToFavorites),
+            Cmd::RemoveRecent => self.t(Key::Home_RemoveRecent),
+            Cmd::ClearRecent => self.t(Key::Home_ClearRecent),
             Cmd::Favorite(false) => self.t(Key::Ui_menu_cmd_1),
             Cmd::OpenContainingFolder => return self.open_containing_folder().into(),
             Cmd::OpenInNewTab => self.t(Key::Ui_menu_cmd_2),

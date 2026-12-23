@@ -422,6 +422,18 @@ fn drive_menus_by_kind_capacity_and_cloud() {
 }
 
 #[test]
+fn recent_card_and_heading_commands() {
+    assert_eq!(rows(&recent_heading_menu(&ZH)), ["ClearRecent"]);
+    for pinned in [true, false] {
+        let mut expected = rows(&favorite_menu(&ZH, pinned, false));
+        expected.extend(["|".into(), "RemoveRecent".into()]);
+        assert_eq!(rows(&recent_menu(&ZH, pinned, false)), expected);
+        expected.push("ClearRecent".into());
+        assert_eq!(rows(&recent_menu(&ZH, pinned, true)), expected);
+    }
+}
+
+#[test]
 fn favorite_and_bin_menus() {
     assert_eq!(
         rows(&favorite_menu(&ZH, true, false)),

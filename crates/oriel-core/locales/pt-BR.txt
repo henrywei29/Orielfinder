@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	Falha na autenticação por chave SSH. Verifique o usu
 Ui_strings_folder_error_9	Não é possível conectar. Verifique a rede, o host e a porta.
 Ui_strings_folder_failed_1	Não foi possível abrir a pasta “{0}”: {1}
 Ui_strings_home_sections_1	Favoritos
+Home_Recent	Recentes
+Home_RemoveRecent	Remover dos Recentes
+Home_ClearRecent	Limpar recentes
 Ui_strings_home_size_1	{0} livres de {1}
 Ui_strings_log_failed_1	Não foi possível ler o registro de ações
 Ui_strings_menu_1	Densidade

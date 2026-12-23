@@ -1186,6 +1186,27 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.log_multi_state());
             return LRESULT(0);
         }
+        hub::WM_RECENT => {
+            with_app(|a| {
+                #[cfg(not(feature = "release"))]
+                if let Some(count) = wp.0.checked_sub(1) {
+                    record(
+                        &a.diag,
+                        "recent_home_cards",
+                        &[("count", &count.to_string())],
+                    );
+                    return;
+                }
+                if a.win.panes.visible().into_iter().any(|id| {
+                    a.win.panes.get(id).is_some_and(|p| {
+                        p.location == crate::pane::special::Location::Home && !p.log_page.open
+                    })
+                }) {
+                    changed(a, true);
+                }
+            });
+            return LRESULT(0);
+        }
         crate::pane::home_view::WM_HOME => {
             with_app(|a| a.with_wake(wp, |p, ctx| p.poll_home(ctx)));
             return LRESULT(0);

@@ -476,7 +476,18 @@ impl Pane<'_> {
     pub(crate) fn tooltip_tick(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);
         platform::kill_timer(ctx.hwnd, crate::window::nav_popup::TIMER_TOOLTIP);
-        if let Some(tip) = self.s.cloud_tip.as_mut() {
+        if std::mem::take(&mut self.s.home_page.hover.tip_pending) {
+            let page = &mut self.s.home_page;
+            if let (Some(card), Some(engine)) = (page.recent_hover(), ctx.text.as_ref()) {
+                let path = card
+                    .path
+                    .to_string_lossy()
+                    .encode_utf16()
+                    .collect::<Vec<_>>();
+                let width = (page.rect[2] - page.rect[0] - 16.).clamp(1., 520.);
+                page.hover.path_tip = engine.preview_layout(&path, width, false, true).ok();
+            }
+        } else if let Some(tip) = self.s.cloud_tip.as_mut() {
             tip.show();
         } else {
             self.s.address.tooltip_visible = true;

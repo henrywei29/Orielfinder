@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	SSH キー認証に失敗しました。ユーザー�
 Ui_strings_folder_error_9	接続できません。ネットワーク、ホスト、ポートを確認してください。
 Ui_strings_folder_failed_1	フォルダー「{0}」を開けませんでした：{1}
 Ui_strings_home_sections_1	お気に入り
+Home_Recent	最近アクセスした場所
+Home_RemoveRecent	最近アクセスした場所から削除
+Home_ClearRecent	最近アクセスした場所をクリア
 Ui_strings_home_size_1	{1}のうち{0}空き
 Ui_strings_log_failed_1	操作ログを読み取れませんでした
 Ui_strings_menu_1	密度

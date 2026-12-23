@@ -11,6 +11,17 @@ pub enum SectionKind {
     Cloud,
     Network,
     Favorites,
+    Recent,
+}
+
+fn recent_name(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    text.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&text)
+        .to_owned()
 }
 pub struct Section {
     pub kind: SectionKind,
@@ -30,7 +41,7 @@ impl Card {
     pub fn section(&self) -> SectionKind {
         self.section
     }
-    /// The drive of a device / cloud / network card (None for favorites).
+    /// Folder cards (favorites and recent) have no drive.
     pub fn drive(&self) -> Option<&DriveInfo> {
         self.drive.as_ref()
     }
@@ -57,6 +68,8 @@ pub struct HomePage {
     pub focus: Option<usize>,
     pub hover: Hover,
     favorites: crate::window::favorites::View,
+    recent: Vec<PathBuf>,
+    pub(crate) recent_generation: Option<u64>,
     content_bottom: f32,
     dpi: u32,
     metrics: Metrics,
@@ -82,6 +95,8 @@ impl Default for HomePage {
             focus: None,
             hover: Hover::default(),
             favorites: Default::default(),
+            recent: Vec::new(),
+            recent_generation: None,
             content_bottom: 0.,
             dpi: 0,
             metrics: Metrics::new(0., 0.),
@@ -189,6 +204,28 @@ impl HomePage {
             self.texts = None;
         }
     }
+    pub(crate) fn sync_recent(&mut self, store: &oriel_core::settings::SettingsStore) -> bool {
+        let generation = store.recent_folders_generation();
+        if self.recent_generation == Some(generation) {
+            return false;
+        }
+        self.recent_generation = Some(generation);
+        self.recent = store.recent_folders();
+        self.recent.truncate(10);
+        self.geometry_dirty = true;
+        self.hover.clear();
+        self.texts = None;
+        true
+    }
+    pub(crate) fn recent_heading(&self) -> Option<[f32; 4]> {
+        self.sections
+            .last()
+            .filter(|s| s.kind == SectionKind::Recent)
+            .map(|s| scrolled(s.rect, self.scroll))
+    }
+    pub(crate) fn hit_recent_heading(&self, x: f32, y: f32) -> bool {
+        contains(self.rect, x, y) && self.recent_heading().is_some_and(|r| contains(r, x, y))
+    }
     pub(crate) fn sync_favorites(&mut self, next: crate::window::favorites::View) -> bool {
         let layout_changed = !std::sync::Arc::ptr_eq(&next.items, &self.favorites.items)
             || !std::sync::Arc::ptr_eq(&next.known, &self.favorites.known);
@@ -259,10 +296,15 @@ impl HomePage {
             || self.dpi != dpi
             || self.metrics.zoom != metrics.zoom
             || (self.rect[2] - self.rect[0]) != (rect[2] - rect[0]);
-        let focus_path = self
-            .focus
-            .and_then(|i| self.cards.get(i))
-            .map(|c| c.path.clone());
+        let focus = self.focus.and_then(|i| {
+            let card = self.cards.get(i)?;
+            let ordinal = self.cards[..i]
+                .iter()
+                .rev()
+                .take_while(|c| c.section == card.section)
+                .count();
+            Some((card.section, card.path.clone(), ordinal))
+        });
         self.rect = rect;
         self.dpi = dpi;
         self.metrics = metrics;
@@ -280,8 +322,14 @@ impl HomePage {
             SectionKind::Cloud,
             SectionKind::Network,
             SectionKind::Favorites,
+            SectionKind::Recent,
         ] {
             let entries: Vec<(PathBuf, String, Option<DriveInfo>)> = match kind {
+                SectionKind::Recent => self
+                    .recent
+                    .iter()
+                    .map(|path| (path.clone(), recent_name(path), None))
+                    .collect(),
                 SectionKind::Favorites => self
                     .data
                     .favorites
@@ -304,7 +352,12 @@ impl HomePage {
                         .collect()
                 }
             };
-            if entries.is_empty() && matches!(kind, SectionKind::Cloud | SectionKind::Network) {
+            if entries.is_empty()
+                && matches!(
+                    kind,
+                    SectionKind::Cloud | SectionKind::Network | SectionKind::Recent
+                )
+            {
                 continue;
             }
             self.sections.push(Section {
@@ -320,7 +373,7 @@ impl HomePage {
             let left = rect[0] + 32.;
             let right = rect[2] - 32.;
             let mut x = left;
-            let width = if kind == SectionKind::Favorites {
+            let width = if matches!(kind, SectionKind::Favorites | SectionKind::Recent) {
                 120.
             } else {
                 220.
@@ -350,7 +403,21 @@ impl HomePage {
         if text_changed {
             self.texts = None;
         }
-        self.focus = focus_path.and_then(|p| self.cards.iter().position(|c| c.path == p));
+        self.focus = focus.and_then(|(kind, path, ordinal)| {
+            let key = oriel_core::favorites::path_key(&path);
+            self.cards
+                .iter()
+                .position(|c| {
+                    c.section == kind
+                        && (c.path == path || oriel_core::favorites::path_key(&c.path) == key)
+                })
+                .or_else(|| {
+                    if kind != SectionKind::Recent || self.recent.is_empty() {
+                        return None;
+                    }
+                    Some(self.cards.len() - self.recent.len() + ordinal.min(self.recent.len() - 1))
+                })
+        });
         self.clamp_scroll();
     }
     pub fn max_scroll(&self) -> f32 {
@@ -388,6 +455,7 @@ impl HomePage {
         let Some(c) = self.focus.and_then(|i| self.cards.get(i)) else {
             return;
         };
+        let before = self.scroll;
         if c.rect[1] - self.scroll < self.rect[1] {
             self.scroll = c.rect[1] - self.rect[1];
         }
@@ -395,6 +463,9 @@ impl HomePage {
             self.scroll = c.rect[3] - self.rect[3];
         }
         self.clamp_scroll();
+        if self.scroll != before {
+            self.hover.clear();
+        }
     }
     pub fn key(&mut self, vk: u16) -> Option<PathBuf> {
         if self.cards.is_empty() {
@@ -522,7 +593,11 @@ impl HomePage {
                     color,
                 )
             } else {
-                let (name, color) = self.favorite_style(c, strings);
+                let (name, color) = if c.section == SectionKind::Recent {
+                    (c.name(), crate::theme::badges::favorite(None))
+                } else {
+                    self.favorite_style(c, strings)
+                };
                 (name.into(), 0xe8b7, 96., 24., color)
             };
             let name = if c.drive.is_some() {
@@ -570,6 +645,22 @@ impl HomePage {
         }
         self.texts = Some(Texts { sections, cards });
         Ok(())
+    }
+    pub(super) fn recent_hover(&self) -> Option<&Card> {
+        self.cards
+            .get(self.hover.hovered?)
+            .filter(|c| c.section == SectionKind::Recent && self.hover.pressed.is_none())
+    }
+    pub(super) fn draw_recent_tip(&self, frame: &Frame<'_>, client: [f32; 2]) {
+        if let (Some(card), Some(text)) = (self.recent_hover(), &self.hover.path_tip) {
+            crate::window::tooltip::draw(
+                frame,
+                text,
+                scrolled(card.rect, self.scroll),
+                client,
+                false,
+            );
+        }
     }
     pub fn draw(&self, frame: &Frame<'_>, cues: bool) {
         let Some(texts) = &self.texts else {
@@ -732,6 +823,8 @@ impl HomePage {
 pub struct Hover {
     pub hovered: Option<usize>,
     pub pressed: Option<usize>,
+    pub(super) path_tip: Option<TextLayout>,
+    pub(super) tip_pending: bool,
     /// Cards with a visible or fading shadow, opacity 0..=1 (pressed 0.55).
     shadows: Vec<(usize, crate::anim::Scalar)>,
     /// Time of the last `tick`: what `draw` shows.
@@ -808,6 +901,8 @@ impl Hover {
         if self.hovered == card {
             return false;
         }
+        self.path_tip = None;
+        self.tip_pending = false;
         self.tick(now);
         if let Some(old) = self.hovered {
             self.toward(old, 0., now);

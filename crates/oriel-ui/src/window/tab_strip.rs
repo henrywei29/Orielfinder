@@ -800,6 +800,8 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                         a.press_activates(point);
                     }
                     a.with_pane(|pane, ctx| {
+                        pane.hide_tooltip(ctx);
+                        pane.s.home.cancel_recent();
                         pane.middle_target(ctx, [point.x as f32, point.y as f32])
                     })
                 } else {
@@ -820,11 +822,15 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                     }
                     return true;
                 }
-                if let Some(path) = a.tabs.item_middle.take() {
+                if let Some(pressed) = a.tabs.item_middle.take() {
+                    use crate::pane::tabs::MiddleTarget;
                     let target = a
                         .with_pane(|p, ctx| p.middle_target(ctx, [point.x as f32, point.y as f32]));
-                    if target.as_ref() == Some(&path) {
-                        a.with_pane(|p, _| p.open_path_tab(path));
+                    if target.as_ref() == Some(&pressed) {
+                        a.with_pane(|p, _| match pressed {
+                            MiddleTarget::Recent(path, _) => p.check_home_folder(path, true, true),
+                            MiddleTarget::Path(path) => p.open_path_tab(path),
+                        });
                     }
                     return true;
                 }

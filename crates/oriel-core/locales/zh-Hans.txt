@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	SSH 密钥认证失败，请检查用户名和密钥
 Ui_strings_folder_error_9	无法连接到服务器，请检查网络、主机和端口
 Ui_strings_folder_failed_1	无法打开文件夹“{0}”：{1}
 Ui_strings_home_sections_1	收藏
+Home_Recent	近期访问
+Home_RemoveRecent	从近期访问中移除
+Home_ClearRecent	清除近期访问
 Ui_strings_home_size_1	可用 {0}，共 {1}
 Ui_strings_log_failed_1	无法读取操作日志
 Ui_strings_menu_1	布局密度

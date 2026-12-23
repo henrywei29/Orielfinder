@@ -753,6 +753,14 @@ fn git_broadcast(reason: usize) {
         }
     }
 }
+pub(crate) const WM_RECENT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 103;
+pub(crate) fn recent_changed() {
+    if let Some(h) = HUB.get() {
+        for entry in lock(&h.reg).targets().into_iter().filter(|e| !e.hidden) {
+            let _ = platform::post(HWND(entry.hwnd as _), WM_RECENT);
+        }
+    }
+}
 pub(super) fn favorites_changed() {
     notify_pickers(super::favorites::WM_FAVORITES);
     if let Some(h) = HUB.get() {

@@ -30,6 +30,118 @@ fn page() -> HomePage {
 }
 
 #[test]
+fn recent_layout_counts_hits_names_and_empty_geometry() {
+    use oriel_core::settings::{Settings, SettingsStore};
+    assert_eq!(
+        recent_name(std::path::Path::new(r"\\server\share\")),
+        "share"
+    );
+    assert_eq!(recent_name(std::path::Path::new(r"D:\")), "D:");
+    for dpi in [96, 144, 192] {
+        for width in [230., 600.] {
+            for zoom in [0., 6.] {
+                let scale = dpi as f32 / 96.;
+                let rect = [0., 0., width * scale, 300. * scale];
+                let metrics = Metrics::new(zoom, 2.);
+                let mut p = page();
+                p.layout(rect, dpi, metrics);
+                let geometry = |p: &HomePage| {
+                    (
+                        p.sections
+                            .iter()
+                            .map(|s| (s.kind, s.rect))
+                            .collect::<Vec<_>>(),
+                        p.cards
+                            .iter()
+                            .map(|c| (c.section, c.rect, c.path.clone()))
+                            .collect::<Vec<_>>(),
+                        p.content_bottom,
+                        p.max_scroll(),
+                    )
+                };
+                let original = geometry(&p);
+                let store = SettingsStore::new(&Settings::default(), PathBuf::new());
+                for n in [0, 1, 10, 20] {
+                    for i in store.recent_folders().len()..n {
+                        store.note_recent_folder(&PathBuf::from(format!(r"D:\{i}\Same")));
+                    }
+                    p.sync_recent(&store);
+                    assert!(!p.sync_recent(&store));
+                    p.layout(rect, dpi, metrics);
+                    assert_eq!(p.cards.len(), 8 + n.min(10));
+                    if n == 0 {
+                        assert_eq!(geometry(&p), original);
+                        continue;
+                    }
+                    assert_eq!(p.sections.last().unwrap().kind, SectionKind::Recent);
+                    for (i, c) in p.cards[8..].iter().enumerate() {
+                        assert_eq!(c.name(), "Same");
+                        assert_eq!(c.path, PathBuf::from(format!(r"D:\{}\Same", n - 1 - i)));
+                        assert_eq!(c.rect[2] - c.rect[0], 120.);
+                    }
+                    for i in 0..p.cards.len() {
+                        p.focus = Some(i);
+                        p.ensure_focus();
+                        let [x, y, r, b] = p.screen_rect(i);
+                        assert_eq!(p.hit((x + r) / 2., (y + b) / 2.), Some(i));
+                    }
+                    let [x, y, _, _] = p.recent_heading().unwrap();
+                    assert!(p.hit_recent_heading(x + 1., y + 1.) || y < p.rect[1]);
+                }
+                store.clear_recent_folders();
+                p.sync_recent(&store);
+                p.layout(rect, dpi, metrics);
+                assert_eq!(geometry(&p), original);
+            }
+        }
+    }
+}
+
+#[test]
+fn recent_focus_keys_scroll_and_stale_press() {
+    use oriel_core::settings::{Settings, SettingsStore};
+    let store = SettingsStore::new(&Settings::default(), PathBuf::new());
+    let mut p = page();
+    let refresh = |p: &mut HomePage| {
+        assert!(p.sync_recent(&store));
+        p.layout([0., 0., 600., 300.], 96, Metrics::new(0., 0.));
+    };
+    for i in [2, 1, 0] {
+        store.note_recent_folder(&PathBuf::from(format!(r"D:\F{i}")));
+    }
+    refresh(&mut p);
+    assert_eq!(p.cards[3].path, p.cards[8].path);
+    p.hover.point(Some(3), 0.);
+    assert!(p.recent_hover().is_none());
+    p.hover.point(Some(8), 1.);
+    assert_eq!(p.recent_hover().unwrap().path, p.cards[8].path);
+    p.hover.tip_pending = true;
+    p.hover.point(Some(9), 2.);
+    assert!(!p.hover.tip_pending);
+    p.focus = Some(7);
+    for (key, expected) in [(39, 8), (37, 7), (40, 8), (38, 7), (40, 8)] {
+        p.key(key);
+        assert_eq!(p.focus, Some(expected));
+    }
+    for key in [13, 32] {
+        assert_eq!(p.key(key), Some(p.cards[8].path.clone()));
+    }
+    p.hover.press(Some(8), 3.);
+    assert!(p.recent_hover().is_none());
+    let scroll = p.scroll;
+    store.note_recent_folder(&PathBuf::from(r"D:\F2"));
+    refresh(&mut p);
+    assert_eq!(p.scroll, scroll);
+    assert_eq!(p.focus, Some(9));
+    assert_eq!(p.hover.release(Some(8), 4.), None);
+    for (i, focus) in [(0, Some(9)), (1, Some(8)), (2, None)] {
+        store.remove_recent_folder(&PathBuf::from(format!(r"D:\F{i}")));
+        refresh(&mut p);
+        assert_eq!(p.focus, focus);
+    }
+}
+
+#[test]
 fn shared_favorites_drive_card_order_names_colors_and_icon_repaint() {
     use oriel_shell::quick_access::KnownFolder;
     use std::sync::Arc;

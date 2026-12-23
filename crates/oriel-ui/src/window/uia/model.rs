@@ -309,6 +309,17 @@ pub(super) fn data(app: &mut App, id: Node) -> Result<Data> {
             screen(bounds, origin, scale),
         ));
     }
+    if id.kind == Kind::Header && id.view == ViewKind::Home {
+        let rect = p
+            .home_page
+            .recent_heading()
+            .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
+        return Ok(Data::new(
+            Some(container),
+            p.model.strings.t(Key::Home_Recent).into(),
+            screen(clipped(rect, bounds), origin, scale),
+        ));
+    }
     if matches!(id.kind, Kind::Header | Kind::HeaderItem(_)) {
         let details = &p.views.details;
         let rect = [details.rect[0], details.rect[1], details.rect[2], bounds[1]];
@@ -595,6 +606,16 @@ fn special_data(
         screen(clipped(rect, bounds), origin, scale),
     );
     d.selected = selected;
+    if id.view == ViewKind::Home {
+        if let Some(card) = p
+            .home_page
+            .cards
+            .get(key as usize)
+            .filter(|c| c.section() == crate::pane::home_page::SectionKind::Recent)
+        {
+            d.help = card.path.to_string_lossy().into_owned();
+        }
+    }
     d.focus = focused
         && p.id == app.win.panes.active_id()
         && app.ui.input.focused == Some(app.ui.content);
@@ -665,6 +686,25 @@ pub(super) fn realized(p: &PaneState, column: u32) -> Vec<u32> {
             .to_vec(),
     }
 }
+fn home_children(page: &crate::pane::home_page::HomePage, id: Node, keys: &[u32]) -> Vec<Node> {
+    let mut rows: Vec<_> = keys.iter().map(|&key| id.row(key, false)).collect();
+    if let Some(heading) = page
+        .recent_heading()
+        .filter(|r| r[3] >= page.rect[1] && r[1] <= page.rect[3])
+    {
+        // Preserve row keys for focus, selection and Invoke.
+        let at = keys.partition_point(|&key| page.screen_rect(key as usize)[1] < heading[1]);
+        rows.insert(
+            at,
+            Node {
+                kind: Kind::Header,
+                ..id
+            },
+        );
+    }
+    rows
+}
+
 pub(super) fn children(app: &mut App, id: Node) -> Result<Vec<Node>> {
     if id == Node::ROOT {
         let mut positions = chrome::roots(app);
@@ -686,6 +726,7 @@ pub(super) fn children(app: &mut App, id: Node) -> Result<Vec<Node>> {
         })
             .map(|c| container(p, c as u32))
             .collect(),
+        Kind::View(ViewKind::Home) => home_children(&p.home_page, id, &realized(p, id.column)),
         Kind::View(view) => {
             let mut out = Vec::new();
             if view == ViewKind::Details {
@@ -701,6 +742,7 @@ pub(super) fn children(app: &mut App, id: Node) -> Result<Vec<Node>> {
             );
             out
         }
+        Kind::Header if id.view == ViewKind::Home => Vec::new(),
         Kind::Header => (0..p.views.details.columns.visible.len())
             .map(|c| Node {
                 kind: Kind::HeaderItem(c as u32),
@@ -1114,6 +1156,46 @@ pub(super) fn grid_item(app: &mut App, id: Node, row: i32, column: i32) -> Resul
 mod tests {
     use super::*;
     use oriel_fs::{Entry, FolderListing, Timings};
+    #[test]
+    fn uia_recent_heading_precedes_cards_without_reusing_favorite_id() {
+        use oriel_core::{settings::SettingsStore, view_mode::Metrics};
+        let store = SettingsStore::new(&Default::default(), Default::default());
+        let path = std::path::Path::new(r"D:\Folder");
+        let mut page = crate::pane::home_page::HomePage::default();
+        page.data.drives.clear();
+        page.data.favorites.push(oriel_shell::home::QuickFolder {
+            name: "Pinned".into(),
+            path: path.into(),
+        });
+        let view = Node {
+            view: ViewKind::Home,
+            kind: Kind::View(ViewKind::Home),
+            ..Node::ROOT
+        };
+        let layout = |page: &mut crate::pane::home_page::HomePage| {
+            page.sync_recent(&store);
+            page.layout([0., 0., 500., 700.], 96, Metrics::new(0., 0.));
+        };
+        store.note_recent_folder(path);
+        layout(&mut page);
+        let rows = home_children(&page, view, &[0, 1]);
+        assert_eq!(
+            rows,
+            [
+                view.row(0, false),
+                Node {
+                    kind: Kind::Header,
+                    ..view
+                },
+                view.row(1, false)
+            ]
+        );
+        assert_ne!(rows[0].runtime_id(1), rows[2].runtime_id(1));
+        assert_eq!(page.cards[1].name(), "Folder");
+        store.clear_recent_folders();
+        layout(&mut page);
+        assert_eq!(home_children(&page, view, &[0]), [view.row(0, false)]);
+    }
     #[test]
     fn uia_details_inline_expansion_is_only_for_folder_rows() {
         let mut model = FolderModel::new(&crate::strings::EN);

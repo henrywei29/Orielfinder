@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	Échec de l’authentification par clé SSH. Vérifiez
 Ui_strings_folder_error_9	Connexion impossible. Vérifiez le réseau, l’hôte et le port.
 Ui_strings_folder_failed_1	Impossible d’ouvrir le dossier « {0} » : {1}
 Ui_strings_home_sections_1	Favoris
+Home_Recent	Récents
+Home_RemoveRecent	Retirer des éléments récents
+Home_ClearRecent	Effacer les éléments récents
 Ui_strings_home_size_1	{0} libres sur {1}
 Ui_strings_log_failed_1	Impossible de lire le journal des opérations
 Ui_strings_menu_1	Densité

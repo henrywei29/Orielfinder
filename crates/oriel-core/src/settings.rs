@@ -562,16 +562,45 @@ impl SettingsStore {
     pub fn note_recent_folder(&self, path: &Path) -> Option<usize> {
         let path = path.to_str().filter(|p| RecentFolders::valid(p))?;
         let key = RecentFolders::key(path);
+        self.update_recent(|entries| {
+            if entries.first().is_some_and(|entry| entry == path) {
+                return false;
+            }
+            entries.retain(|entry| RecentFolders::key(entry) != key);
+            entries.insert(0, path.into());
+            entries.truncate(20);
+            true
+        })
+    }
+
+    pub fn remove_recent_folder(&self, path: &Path) -> bool {
+        let Some(path) = path.to_str() else {
+            return false;
+        };
+        let key = RecentFolders::key(path);
+        self.update_recent(|entries| {
+            let before = entries.len();
+            entries.retain(|entry| RecentFolders::key(entry) != key);
+            before != entries.len()
+        })
+        .is_some()
+    }
+
+    pub fn clear_recent_folders(&self) -> bool {
+        self.update_recent(|entries| {
+            let changed = !entries.is_empty();
+            entries.clear();
+            changed
+        })
+        .is_some()
+    }
+
+    fn update_recent(&self, change: impl FnOnce(&mut Vec<String>) -> bool) -> Option<usize> {
         let (count, listeners) = {
             let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
-            if recent.entries.first().is_some_and(|entry| entry == path) {
+            if !change(&mut recent.entries) {
                 return None;
             }
-            recent
-                .entries
-                .retain(|entry| RecentFolders::key(entry) != key);
-            recent.entries.insert(0, path.into());
-            recent.entries.truncate(20);
             recent.generation += 1;
             (recent.entries.len(), recent.listeners.clone())
         };

@@ -130,6 +130,8 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn hide_tooltip(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.home_page.hover.tip_pending = false;
+        ctx.changed(self.s.home_page.hover.path_tip.take().is_some());
         self.s.cloud_tip = None;
         self.s.address.tooltip_visible = false;
         // SAFETY: own one-shot timer, no retained callback or synchronous dispatch.
@@ -532,6 +534,7 @@ impl Pane<'_> {
             && oriel_core::location::VirtualLocation::from_path(&path).is_none()
         {
             if let Some(count) = ctx.store.and_then(|store| store.note_recent_folder(&path)) {
+                crate::window::hub::recent_changed();
                 #[cfg(not(feature = "release"))]
                 record(ctx.diag, "recent_changed", &[("count", &count.to_string())]);
                 #[cfg(feature = "release")]

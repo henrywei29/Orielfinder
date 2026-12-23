@@ -1,27 +1,105 @@
 //! Pane routing for special locations; Home's worker starts only on first use.
-use super::{shell::Poster, special::*, Pane, PaneContext};
+use super::{home_page::SectionKind, shell::Poster, special::*, Pane, PaneContext};
 use crate::{
     command::{Command, KeyChord},
     window::{error, platform, record},
 };
 use oriel_core::view_mode::ViewMode;
 use oriel_shell::home::HomeService;
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Visit {
+    Open,
+    Missing,
+    Unavailable,
+}
+
+fn check_recent(path: &Path, is_dir: impl Fn(&Path) -> std::io::Result<bool>) -> Visit {
+    match is_dir(path) {
+        Ok(true) => return Visit::Open,
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Visit::Unavailable,
+        _ => {}
+    }
+    // The last ancestor includes the entire UNC share, not just the server.
+    if path
+        .ancestors()
+        .last()
+        .is_some_and(|root| root != path && is_dir(root).unwrap_or(false))
+    {
+        Visit::Missing
+    } else {
+        Visit::Unavailable
+    }
+}
+
+#[test]
+fn recent_missing_only_removed_when_root_is_reachable() {
+    for (path, root) in [
+        (r"D:\gone", r"D:\"),
+        (r"\\server\share\gone", r"\\server\share\"),
+    ] {
+        let path = Path::new(path);
+        assert_eq!(check_recent(path, |_| Ok(true)), Visit::Open);
+        assert_eq!(check_recent(path, |_| Ok(false)), Visit::Unavailable);
+        assert_eq!(
+            check_recent(path, |p| {
+                if p == path {
+                    Err(std::io::ErrorKind::NotFound.into())
+                } else {
+                    Ok(false)
+                }
+            }),
+            Visit::Unavailable
+        );
+        assert_eq!(
+            check_recent(path, |p| Ok(p == Path::new(root))),
+            Visit::Missing
+        );
+        assert_eq!(
+            check_recent(path, |_| Err(std::io::ErrorKind::PermissionDenied.into())),
+            Visit::Unavailable
+        );
+    }
+}
+
+#[test]
+fn recent_cancel_drops_a_queued_navigation_without_changing_favorites() {
+    let mut home = Home::new(crate::workspace::test_wake());
+    let (tx, rx) = std::sync::mpsc::channel();
+    home.navigation = Some(rx);
+    tx.send((PathBuf::from(r"D:\gone"), false, Visit::Missing))
+        .unwrap();
+    home.cancel_recent();
+    assert!(home.navigation.is_some());
+    home.checking_recent = true;
+    home.cancel_recent();
+    assert!(home.navigation.is_none());
+}
+
 pub(crate) const WM_HOME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 27;
 // Timer 17 was the A11 home hover frame timer; M9.13 moved it onto the window
 // animation clock (timer 52). Id 17 stays reserved.
 pub(crate) struct Home {
     pub(super) from_bin: bool,
+    // Share the shell.message status segment, keeping the error local to this pane.
+    pub(super) message: Option<String>,
     service: Option<HomeService>,
     poster: Poster,
-    navigation: Option<std::sync::mpsc::Receiver<(std::path::PathBuf, bool)>>,
+    navigation: Option<std::sync::mpsc::Receiver<(PathBuf, bool, Visit)>>,
+    checking_recent: bool,
 }
 impl Home {
     pub(crate) fn new(wake: crate::workspace::Wake) -> Self {
         Self {
             from_bin: false,
+            message: None,
             service: None,
             navigation: None,
+            checking_recent: false,
             poster: Poster::for_pane(wake, WM_HOME),
         }
     }
@@ -33,6 +111,12 @@ impl Home {
     }
     pub(super) fn cancel_navigation(&mut self) {
         self.navigation = None;
+        self.checking_recent = false;
+    }
+    pub(crate) fn cancel_recent(&mut self) {
+        if self.checking_recent {
+            self.cancel_navigation();
+        }
     }
     pub(crate) fn shutdown(&mut self) {
         if let Some(service) = self.service.take() {
@@ -53,7 +137,8 @@ impl Pane<'_> {
         }
         self.s.home.from_bin =
             location == Location::Home && self.s.location == Location::RecycleBin;
-        self.s.home.navigation = None;
+        self.s.home.message = None;
+        self.s.home.cancel_navigation();
         self.finish_rename(ctx, false, false);
         self.clear_rename_error(ctx);
         self.finish_marquee(ctx);
@@ -107,6 +192,7 @@ impl Pane<'_> {
         let fallback = (self.s.location == Location::Home && self.s.model.listing.is_none())
             .then(|| oriel_core::view_mode::ViewPrefs::home_fallback(ctx.settings));
         self.record_special_leave(ctx);
+        self.s.home.cancel_recent();
         self.clear_home_hover(ctx);
         if self.s.location == Location::RecycleBin {
             self.leave_bin(ctx);
@@ -138,32 +224,76 @@ impl Pane<'_> {
     fn reload_home(&mut self) {
         self.s.home_page.generation = self.s.home.request();
     }
-    pub(crate) fn open_favorite(&mut self, path: std::path::PathBuf, middle: bool) {
+    pub(crate) fn open_favorite(&mut self, path: PathBuf, middle: bool) {
+        self.check_home_folder(path, middle, false);
+    }
+    pub(crate) fn check_home_folder(&mut self, path: PathBuf, middle: bool, recent: bool) {
+        self.s.home.message = None;
         let (tx, rx) = std::sync::mpsc::channel();
         let poster = self.s.home.poster.clone();
         self.s.home.navigation = Some(rx);
+        self.s.home.checking_recent = recent;
         let _ = std::thread::Builder::new()
             .name("oriel-favorite-navigation".into())
             .spawn(move || {
-                if path.is_dir() && tx.send((path, middle)).is_ok() {
+                let result = if recent {
+                    check_recent(&path, |p| p.metadata().map(|m| m.is_dir()))
+                } else if path.is_dir() {
+                    Visit::Open
+                } else {
+                    return;
+                };
+                if tx.send((path, middle, result)).is_ok() {
                     poster.post();
                 }
             });
     }
+    fn open_home_card(&mut self, ctx: &mut PaneContext<'_>, index: usize) {
+        let Some(card) = self.s.home_page.cards.get(index) else {
+            return;
+        };
+        let path = card.path.clone();
+        match card.section() {
+            SectionKind::Recent => self.check_home_folder(path, false, true),
+            SectionKind::Favorites => self.open_favorite(path, false),
+            _ => self.open_sidebar_drive(ctx, path),
+        }
+    }
+    pub(super) fn forget_recent(&mut self, ctx: &PaneContext<'_>, path: Option<&Path>) {
+        let Some(store) = ctx.store else { return };
+        self.s.home.cancel_recent();
+        let changed = match path {
+            Some(p) => store.remove_recent_folder(p),
+            None => store.clear_recent_folders(),
+        };
+        if changed {
+            crate::window::hub::recent_changed();
+        }
+    }
     pub(crate) fn poll_home(&mut self, ctx: &mut PaneContext<'_>) {
         self.s.home.poster.clear();
-        if let Some((path, middle)) = self
+        if let Some((path, middle, result)) = self
             .s
             .home
             .navigation
             .as_ref()
             .and_then(|r| r.try_recv().ok())
         {
-            self.s.home.navigation = None;
-            if middle {
-                self.open_path_tab(path);
-            } else {
-                self.open_sidebar_drive(ctx, path);
+            self.s.home.cancel_navigation();
+            match result {
+                Visit::Open if middle => self.open_path_tab(path),
+                Visit::Open => self.open_sidebar_drive(ctx, path),
+                Visit::Missing | Visit::Unavailable => {
+                    let strings = self.s.model.strings;
+                    self.s.home.message = Some(strings.folder_failed(
+                        &path.to_string_lossy(),
+                        strings.t(oriel_core::catalogue::Key::Op_PathNotFoundShort),
+                    ));
+                    if result == Visit::Missing {
+                        self.forget_recent(ctx, Some(&path));
+                    }
+                    ctx.changed(true);
+                }
             }
         }
         let mut changed = false;
@@ -191,8 +321,25 @@ impl Pane<'_> {
             {
                 crate::window::favorites::icons(true, view.items.iter().map(|f| f.path.clone()));
             }
-            if self.s.home_page.sync_favorites(view) {
+            let recent = ctx
+                .store
+                .is_some_and(|store| self.s.home_page.sync_recent(store));
+            if self.s.home_page.sync_favorites(view) || recent {
                 self.layout(ctx);
+            }
+            #[cfg(not(feature = "release"))]
+            if recent
+                && oriel_core::identity::instance_scope().is_some_and(|s| s.starts_with("imp008-"))
+            {
+                let count = self
+                    .s
+                    .home_page
+                    .cards
+                    .iter()
+                    .filter(|c| c.section() == SectionKind::Recent)
+                    .count();
+                // Keep even the isolated test's diagnostic write out of layout/paint.
+                let _ = platform::post_with(ctx.hwnd, crate::window::hub::WM_RECENT, count + 1);
             }
             if self.s.home_page.generation == 0 {
                 self.reload_home();
@@ -267,17 +414,10 @@ impl Pane<'_> {
             }
             Action::CardKey(vk) => {
                 if self.s.location == Location::Home {
-                    if let Some(path) = self.s.home_page.key(vk) {
-                        if self
-                            .s
-                            .home_page
-                            .focus
-                            .and_then(|i| self.s.home_page.cards.get(i))
-                            .is_some_and(|c| c.drive().is_none())
-                        {
-                            self.open_favorite(path, false);
-                        } else {
-                            self.open_sidebar_drive(ctx, path);
+                    self.hide_tooltip(ctx);
+                    if self.s.home_page.key(vk).is_some() {
+                        if let Some(i) = self.s.home_page.focus {
+                            self.open_home_card(ctx, i);
                         }
                     }
                     ctx.ui.input.keyboard_cues = true;
@@ -321,11 +461,18 @@ impl Pane<'_> {
         let card = self.s.home_page.hit(x, y);
         let now = crate::anim::now_ms();
         let dirty = self.s.home_page.hover.point(card, now);
+        if dirty && self.s.home_page.recent_hover().is_some() {
+            self.s.home_page.hover.tip_pending = true;
+            platform::set_timer(ctx.hwnd, super::TIMER_TOOLTIP, 500);
+        }
         self.sync_home_timer(ctx);
         ctx.changed(dirty);
     }
     pub(crate) fn home_press(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) -> bool {
         let card = self.s.home_page.hit(x, y);
+        if card.is_some() {
+            self.s.home.cancel_recent();
+        }
         let now = crate::anim::now_ms();
         self.s.home_page.hover.press(card, now);
         self.s.home_page.focus = card;
@@ -334,16 +481,17 @@ impl Pane<'_> {
         card.is_some()
     }
     pub(crate) fn home_release(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
+        // The hub wake can still be queued behind this button-up.
+        if ctx.store.is_some_and(|s| {
+            self.s.home_page.recent_generation != Some(s.recent_folders_generation())
+        }) {
+            self.clear_home_hover(ctx);
+            return;
+        }
         let card = self.s.home_page.hit(x, y);
         let now = crate::anim::now_ms();
         if let Some(i) = self.s.home_page.hover.release(card, now) {
-            if let Some(c) = self.s.home_page.cards.get(i) {
-                if c.drive().is_none() {
-                    self.open_favorite(c.path.clone(), false);
-                } else {
-                    self.open_sidebar_drive(ctx, c.path.clone());
-                }
-            }
+            self.open_home_card(ctx, i);
         }
         self.sync_home_timer(ctx);
         ctx.changed(true);

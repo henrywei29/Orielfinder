@@ -26,6 +26,7 @@ impl Pane<'_> {
     /// (view menu, tooltip, hover). The window's one filter EDIT follows the
     /// active pane, so this pane's filter bar closes like on a tab switch.
     pub(crate) fn pane_deactivated(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.home.cancel_recent();
         let closed = ctx.nav_popup.close();
         ctx.changed(closed);
         self.blur_password(ctx);

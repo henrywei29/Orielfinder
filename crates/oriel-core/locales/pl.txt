@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	Uwierzytelnianie kluczem SSH nie powiodło się. Nale�
 Ui_strings_folder_error_9	Nie można się połączyć. Należy sprawdzić sieć, host i port.
 Ui_strings_folder_failed_1	Nie można otworzyć folderu „{0}”: {1}
 Ui_strings_home_sections_1	Ulubione
+Home_Recent	Ostatnio odwiedzane
+Home_RemoveRecent	Usuń z ostatnio odwiedzanych
+Home_ClearRecent	Wyczyść ostatnio odwiedzane
 Ui_strings_home_size_1	{0} wolne z {1}
 Ui_strings_log_failed_1	Nie można odczytać dziennika operacji
 Ui_strings_menu_1	Gęstość

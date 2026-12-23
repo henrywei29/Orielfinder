@@ -520,6 +520,9 @@ Ui_strings_folder_error_8	SSH-Schlüsselauthentifizierung fehlgeschlagen. Prüfe
 Ui_strings_folder_error_9	Keine Verbindung möglich. Prüfen Sie Netzwerk, Host und Port.
 Ui_strings_folder_failed_1	Ordner „{0}“ konnte nicht geöffnet werden: {1}
 Ui_strings_home_sections_1	Favoriten
+Home_Recent	Zuletzt besucht
+Home_RemoveRecent	Aus „Zuletzt besucht“ entfernen
+Home_ClearRecent	„Zuletzt besucht“ leeren
 Ui_strings_home_size_1	{0} frei von {1}
 Ui_strings_log_failed_1	Das Aktionsprotokoll konnte nicht gelesen werden
 Ui_strings_menu_1	Dichte

@@ -105,6 +105,7 @@ mod round4_tests {
     #[test]
     fn special_locations_store_the_folder_state_and_status_never_leaks_folder_data() {
         let mut p = pane(ViewMode::Details);
+        p.w.shell.message = Some("unrelated folder error".into());
         p.s.model.set_listing(listing());
         p.s.model.selection.selected.insert(1);
         p.w.shell.disk = Some(Disk {
@@ -134,6 +135,13 @@ mod round4_tests {
             assert_eq!(info.selected, 0);
             assert_eq!(info.disk, None);
             assert!(info.message.is_none());
+            if location == special::Location::Home {
+                p.s.home.message = Some("recent folder unavailable".into());
+                assert_eq!(
+                    p.as_pane().status_info().message.as_deref(),
+                    Some("recent folder unavailable")
+                );
+            }
             assert_eq!(
                 info.view,
                 Some(browse::strings().view_name(location.mode().unwrap()))
@@ -817,6 +825,7 @@ impl Pane<'_> {
         }
         if let Some(mode) = self.s.location.mode() {
             return Info {
+                message: self.s.home.message.clone(),
                 view: Some(browse::strings().view_name(mode)),
                 ..Default::default()
             };
