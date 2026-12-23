@@ -173,15 +173,9 @@ impl App {
                     .cloned()
                     .collect();
                 drives.retain(|d| d.kind != oriel_shell::home::DriveKind::Network);
+                reorder::order_drives(&self.settings, Section::Drives, &mut drives);
                 if self.sidebar.drives != drives || self.sidebar.network_roots != network {
-                    if let Some(press) = &mut self.sidebar.press {
-                        if let Some(SideHit::Drive(i)) = press.hit {
-                            let letter = |list: &[DriveInfo]| list.get(i).map(|d| d.letter);
-                            if letter(&self.sidebar.drives) != letter(&drives) {
-                                press.hit = None;
-                            }
-                        }
-                    }
+                    let before = self.sidebar.source_snapshot();
                     self.sidebar.drives = drives;
                     self.sidebar.network_roots = network;
                     self.refresh_remote_sidebar();
@@ -191,6 +185,7 @@ impl App {
                         .unwrap_or(true)
                         && !self.sidebar.network_drives.is_empty())
                     .then_some(self.sidebar.network_drives.len());
+                    self.check_sidebar_source(before);
                     self.sidebar.text = None;
                     self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
                     self.clear_sidebar_hover();

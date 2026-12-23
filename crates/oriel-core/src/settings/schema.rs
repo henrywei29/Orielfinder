@@ -623,6 +623,11 @@ pub static SETTINGS: &[SettingSpec] = &[
     b!("SidebarCloudExpanded", true, Instant, false),
     b!("SidebarNetworkExpanded", true, Instant, false),
     j!("FavoritesOrderJson", "[]", paths, Instant, true),
+    j!("SidebarSectionOrderJson", "[]", paths, Instant, true),
+    j!("SidebarLabelOrderJson", "[]", paths, Instant, true),
+    j!("SidebarDriveOrderJson", "[]", paths, Instant, true),
+    j!("SidebarCloudOrderJson", "[]", paths, Instant, true),
+    j!("SidebarNetworkOrderJson", "[]", paths, Instant, true),
     j!("PreviewLabelPresetsJson", "[]", labels, NextUse, true),
     j!("PreviewToolbarOrderJson", "[]", toolbar, NextUse, true),
     s!(

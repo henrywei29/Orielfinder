@@ -328,28 +328,174 @@ impl App {
             _ => {}
         }
     }
+    // Natural indices expose order without logging paths or connection details.
+    fn record_sidebar_order(&self, event: &str) {
+        if !self.diag.try_borrow().is_ok_and(|d| d.perf.is_some()) {
+            return;
+        }
+        let ranks = |rows: &[DriveInfo], natural: Vec<DriveInfo>| {
+            rows.iter()
+                .filter_map(|d| natural.iter().position(|r| r.root == d.root))
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let side = &self.sidebar;
+        let drives: String = side.drives.iter().map(|d| d.letter).collect();
+        let items = side
+            .items()
+            .map_or_else(|| "unknown".into(), |n| n.to_string());
+        record(
+            &self.diag,
+            event,
+            &[
+                ("visible", &side.visible.to_string()),
+                ("width", &side.width.to_string()),
+                ("expanded", &side.expanded.to_string()),
+                ("scroll", &side.scroll.to_string()),
+                ("drives", &drives),
+                ("bin_items", &items),
+                ("left_px", &SHELL_LEFT.get().to_string()),
+                ("sections", &side.show.sections.map(Section::name).join(",")),
+                (
+                    "visible_sections",
+                    &self
+                        .sidebar_layout()
+                        .visible_sections()
+                        .map(Section::name)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                (
+                    "labels",
+                    &side
+                        .show
+                        .labels
+                        .map(|i| COLORS[i as usize].as_str())
+                        .join(","),
+                ),
+                ("cloud", &ranks(&side.cloud_drives, cloud::drives())),
+                ("network", &ranks(&side.network_drives, network::drives())),
+            ],
+        );
+    }
+
+    pub(super) fn record_sidebar_change(&self) {
+        self.record_sidebar_order("sidebar_order");
+    }
+
+    fn drag_point(&mut self, h: SideHit, fraction: f32) -> Option<POINT> {
+        let l = self.sidebar_layout();
+        let [_, top, _, bottom] = l.rect(h)?;
+        self.scroll_sidebar((bottom - l.viewport[3]).max(0.) + (top - l.viewport[1]).min(0.));
+        let [left, t, right, b] = self.sidebar_layout().visible_rect(h)?;
+        let scale = self.sidebar_scale();
+        Some(POINT {
+            x: ((left + right) * 0.5 * scale).round() as i32,
+            y: ((t + (b - t) * fraction) * scale).round() as i32,
+        })
+    }
+
+    fn test_sidebar_drag(&mut self, arg: &str, verb: &str) -> Option<()> {
+        let parse = |name: &str| {
+            if let Some(s) = Section::ALL.into_iter().find(|s| s.name() == name) {
+                return Some(s.header());
+            }
+            if let Some(i) = COLORS.iter().position(|c| c.as_str() == name) {
+                return Some(SideHit::ColorLabel(i));
+            }
+            if name == "bin" {
+                return Some(SideHit::Bin);
+            }
+            let (group, index) = name.split_once('.')?;
+            Some(
+                Section::ALL
+                    .into_iter()
+                    .find(|s| s.name() == group)?
+                    .item(index.parse().ok()?),
+            )
+        };
+        let (start, end) = arg.split_once(':')?;
+        let (source, destination) = (parse(start)?, parse(end)?);
+        if self.sidebar.owns_pointer() {
+            return None;
+        }
+        let l = self.sidebar_layout();
+        let down = l.rect(source)?[1] < l.rect(destination)?[1];
+        let from = self.drag_point(source, 0.5)?;
+        self.sidebar_pointer(WM_LBUTTONDOWN, WPARAM(1), from, false)?;
+        let to = self
+            .drag_point(destination, if down { 0.85 } else { 0.15 })
+            .unwrap_or(from);
+        self.sidebar_pointer(WM_MOUSEMOVE, WPARAM(1), to, true);
+        let valid = self
+            .sidebar
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.target.is_some());
+        if verb == "drag_esc" {
+            if valid
+                && self.sidebar.drag.as_ref().is_some_and(|d| d.timer_armed)
+                && platform::post_with(self.hwnd, WM_KEYDOWN, VK_ESCAPE.0 as usize).is_ok()
+            {
+                // The queued key is dispatched only after this APP borrow ends.
+                self.sidebar.test_esc_up = Some(to);
+            } else {
+                self.sidebar_pointer(WM_CAPTURECHANGED, WPARAM(0), to, false);
+                record(&self.diag, "sidebar_drag", &[("result", "invalid")]);
+            }
+            return Some(());
+        }
+        let cancelled = verb == "drag_cancel"
+            && self
+                .sidebar_pointer(WM_CAPTURECHANGED, WPARAM(0), to, false)
+                .is_some()
+            && !self.sidebar.owns_pointer();
+        let up = self.sidebar_pointer(WM_LBUTTONUP, WPARAM(0), to, true);
+        let result = if !valid || up.is_some_and(|e| e.click.is_some()) {
+            "invalid"
+        } else if cancelled {
+            "cancelled"
+        } else {
+            "dropped"
+        };
+        record(&self.diag, "sidebar_drag", &[("result", result)]);
+        Some(())
+    }
+
+    // Only the message pump's successful Escape branch calls this hook.
+    pub(in crate::window) fn finish_test_sidebar_esc(&mut self, hwnd: HWND) {
+        if self.hwnd != hwnd {
+            return;
+        }
+        let Some(point) = self.sidebar.test_esc_up.take() else {
+            return;
+        };
+        let owns = self.sidebar.owns_pointer();
+        // SAFETY: timer 60 is a window-local SetTimer, armed before posting Esc.
+        // A successful second kill would reveal a timer leaked by cancellation.
+        let stopped = unsafe { KillTimer(self.hwnd, reorder::TIMER) }.is_err();
+        let up = self.sidebar_pointer(WM_LBUTTONUP, WPARAM(0), point, false);
+        let clicked = up.as_ref().is_some_and(|effects| effects.click.is_some());
+        let ok = !owns && stopped && !clicked && up.is_some() && !self.sidebar.owns_pointer();
+        record(
+            &self.diag,
+            "sidebar_drag",
+            &[
+                ("result", if ok { "esc_cancelled" } else { "invalid" }),
+                ("owns_pointer", &owns.to_string()),
+                ("timer_stopped", &stopped.to_string()),
+                ("clicked", &clicked.to_string()),
+            ],
+        );
+    }
+
     pub(in crate::window) fn test_sidebar_step(&mut self, step: &str) {
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
         match verb {
-            "state" => {
-                let drives: String = self.sidebar.drives.iter().map(|d| d.letter).collect();
-                let items = self
-                    .sidebar
-                    .items()
-                    .map_or_else(|| "unknown".into(), |n| n.to_string());
-                record(
-                    &self.diag,
-                    "sidebar_state",
-                    &[
-                        ("visible", &self.sidebar.visible.to_string()),
-                        ("width", &self.sidebar.width.to_string()),
-                        ("expanded", &self.sidebar.expanded.to_string()),
-                        ("scroll", &self.sidebar.scroll.to_string()),
-                        ("drives", &drives),
-                        ("bin_items", &items),
-                        ("left_px", &SHELL_LEFT.get().to_string()),
-                    ],
-                );
+            "state" => self.record_sidebar_order("sidebar_state"),
+            "drag" | "drag_cancel" | "drag_esc" => {
+                self.test_sidebar_drag(arg, verb);
             }
             "refresh" => self.signal_sidebar_device(),
             "width" => {

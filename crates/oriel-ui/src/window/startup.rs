@@ -49,6 +49,15 @@ fn dispatch_message(msg: &MSG) -> ControlFlow<(), bool> {
     {
         touchpad::discard();
     }
+    // Before native child controls, shortcuts and TranslateMessage (no stray ESC char).
+    if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
+        && msg.wParam.0 == 27
+        && sidebar::cancel_reorder()
+    {
+        #[cfg(not(feature = "release"))]
+        with_app(|app| app.finish_test_sidebar_esc(msg.hwnd));
+        return ControlFlow::Continue(false);
+    }
     if help::dismiss_message(msg) || dialogs::pre_translate(msg) {
         return ControlFlow::Continue(false);
     }

@@ -32,7 +32,7 @@ struct PanelKey {
     pressed: Option<SideHit>,
     drop_hot: bool,
     favorite_focus: Option<usize>,
-    insertion: Option<usize>,
+    reorder: Option<(SideHit, Option<f32>)>,
     label_focus: Option<usize>,
     /// A15 hover fade of the bottom buttons (M9.13): the cached panel is
     /// redrawn on every fade step, not only when the hovered item changes.
@@ -340,20 +340,25 @@ impl App {
             return;
         }
         self.sidebar.dots_enabled = self.tag_dots_enabled();
-        self.sidebar.show.dots = self.tool.is_none() && !self.win.active().log_page.open;
-        self.sidebar.show.color_labels = self.tool.is_none() && !self.win.active().log_page.open;
+        let labels = self.tool.is_none() && !self.win.active().log_page.open;
+        if self.sidebar.show.color_labels != labels {
+            let before = self.sidebar.source_snapshot();
+            self.sidebar.show.dots = labels;
+            self.sidebar.show.color_labels = labels;
+            self.check_sidebar_source(before);
+            self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+        }
         if self.ui.input.focused == Some(self.ui.sidebar) && self.ui.input.keyboard_cues {
-            if self.sidebar.label_focus.is_none() && !self.sidebar.favorites.rows.is_empty() {
-                self.sidebar.favorites.focus.get_or_insert(0);
-            } else if self.sidebar.favorites.rows.is_empty()
-                && self.sidebar.show.labels_expanded
-                && self.sidebar.show.color_labels
+            if self
+                .sidebar
+                .focused_row()
+                .is_none_or(|hit| self.sidebar_layout().rect(hit).is_none())
             {
-                self.sidebar.label_focus.get_or_insert(0);
+                let first = self.sidebar.keyboard_rows().next();
+                self.sidebar.focus_row(first);
             }
         } else {
-            self.sidebar.favorites.focus = None;
-            self.sidebar.label_focus = None;
+            self.sidebar.focus_row(None);
         }
         let strings = self.win.active().model.strings;
         if uia::active() {
@@ -524,7 +529,10 @@ impl SidebarState {
             pressed: self.press.as_ref().and_then(|p| p.hit),
             drop_hot: self.drop_hot,
             favorite_focus: self.favorites.focus,
-            insertion: self.favorites.insertion,
+            reorder: self
+                .drag
+                .as_ref()
+                .map(|d| (d.source, d.target.map(|t| t.line))),
             label_focus: self.label_focus,
             fade: self.fade.fingerprint(crate::anim::now_ms()),
         };
@@ -572,7 +580,9 @@ impl SidebarState {
             }
             if let Some(text) = &self.text {
                 if let Some(r) = layout.rect(SideHit::ColorLabelsToggle) {
-                    line(r[1] - 1.);
+                    if layout.visible_sections().next() != Some(Section::Labels) {
+                        line(r[1] - 1.);
+                    }
                     self.draw_sidebar_row(
                         frame,
                         &layout,
@@ -619,13 +629,6 @@ impl SidebarState {
                     for (i, row) in text.favorites.iter().enumerate() {
                         self.draw_sidebar_row(frame, &layout, SideHit::Favorite(i), Some(row));
                     }
-                    if let Some(at) = self.favorites.insertion {
-                        let y = r[3] + at as f32 * 26.;
-                        frame.fill(
-                            [8., y - 1., self.width - 8., y + 1.],
-                            theme::palette().accent,
-                        );
-                    }
                 }
                 self.draw_sidebar_row(
                     frame,
@@ -657,6 +660,33 @@ impl SidebarState {
                     self.draw_sidebar_row(frame, &layout, SideHit::Network(i), Some(row));
                 }
                 self.draw_sidebar_row(frame, &layout, SideHit::Bin, text.bin.as_ref());
+                if let Some(drag) = &self.drag {
+                    let rect = if drag.source.index().is_some() {
+                        layout.rect(drag.source)
+                    } else {
+                        drag.source.section().and_then(|s| layout.block(s))
+                    };
+                    if let Some(rect) = rect {
+                        let palette = theme::palette();
+                        frame.rounded_outline(
+                            rect,
+                            theme::metrics::ROW_RADIUS,
+                            2.,
+                            if palette.is_high_contrast {
+                                palette.focus_visual
+                            } else {
+                                palette.accent
+                            },
+                        );
+                    }
+                    if let Some(target) = drag.target {
+                        let y = layout.insertion_line_y(target.line);
+                        frame.fill(
+                            [8., y - 1., self.width - 8., y + 1.],
+                            theme::palette().accent,
+                        );
+                    }
+                }
             }
             frame.unclip();
         }

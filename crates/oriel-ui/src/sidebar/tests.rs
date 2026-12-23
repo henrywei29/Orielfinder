@@ -2,6 +2,8 @@ use super::*;
 use crate::{demo::Demo, layout};
 
 const ALL: Show = Show {
+    sections: Section::ALL,
+    labels: [0, 1, 2, 3, 4, 5, 6],
     dots: false,
     color_labels: false,
     labels_expanded: true,
@@ -301,4 +303,179 @@ fn colour_dots_are_fixed_and_categories_scroll_between_favorites_and_drives() {
     );
     assert!(collapsed.rect(SideHit::TagDot(0)).is_none());
     assert!(collapsed.rect(SideHit::ColorLabel(0)).is_none());
+}
+
+const FULL: Show = Show {
+    dots: true,
+    favorites: Some(2),
+    color_labels: true,
+    cloud: Some(1),
+    network: Some(1),
+    ..ALL
+};
+
+#[test]
+fn sidebar_order_original_rectangles() {
+    use SideHit::*;
+    let l = SidebarLayout::compute(200., 800., 0., true, FULL, 2);
+    for (hit, y, b) in [
+        (Home, 12., 40.),
+        (FavoritesCaption, 73., 97.),
+        (Favorite(0), 97., 123.),
+        (Favorite(1), 123., 149.),
+        (ColorLabelsToggle, 150., 174.),
+        (ColorLabel(0), 174., 200.),
+        (ColorLabel(6), 330., 356.),
+        (GroupToggle, 356., 380.),
+        (Drive(0), 380., 406.),
+        (Drive(1), 406., 432.),
+        (CloudToggle, 432., 456.),
+        (Cloud(0), 456., 482.),
+        (NetworkCaption, 482., 506.),
+        (Network(0), 506., 532.),
+        (Bin, 557., 593.),
+    ] {
+        assert_eq!(l.rect(hit), Some([4., y, 196., b]), "{hit:?}");
+    }
+    assert_eq!(l.rect(TagDot(3)), Some([75., 42., 100., 68.]));
+    assert_eq!(l.rect(Settings), Some([164., 772., 192., 796.]));
+}
+
+#[test]
+fn sidebar_order_all_permutations_hit_and_extent() {
+    use Section::*;
+    fn check(mut order: [Section; 5], start: usize) -> usize {
+        if start < 5 {
+            let mut n = 0;
+            for i in start..5 {
+                order.swap(i, start);
+                n += check(order, start + 1);
+                order.swap(i, start);
+            }
+            return n;
+        }
+        for mask in [31, 0, 1, 2, 4, 8, 16, 21, 10, 23, 27, 29, 30] {
+            for open in [true, false] {
+                let show = Show {
+                    sections: order,
+                    labels: [5, 3, 1, 4, 2, 6, 0],
+                    favorites: (mask & 1 != 0).then_some(2),
+                    color_labels: mask & 2 != 0,
+                    drives: mask & 4 != 0,
+                    cloud: (mask & 8 != 0).then_some(1),
+                    network: (mask & 16 != 0).then_some(1),
+                    labels_expanded: open,
+                    cloud_expanded: open,
+                    network_expanded: open,
+                    ..FULL
+                };
+                for scale in [1., 1.25, 29. / 26.] {
+                    for scroll in [0., 57., 1000.] {
+                        let layout = |sections| {
+                            SidebarLayout::compute_scaled(
+                                200.,
+                                325.,
+                                scroll,
+                                open,
+                                Show { sections, ..show },
+                                2,
+                                scale,
+                            )
+                        };
+                        let l = layout(order);
+                        let default = layout(Section::ALL);
+                        assert_eq!(l.max_scroll, default.max_scroll);
+                        assert_eq!(l.rect(SideHit::Bin), default.rect(SideHit::Bin));
+                        let mut bottom = l.viewport[1] - l.scroll;
+                        let mut verify = |h| {
+                            let r = l.rect(h).unwrap();
+                            assert!(
+                                r[1] >= bottom,
+                                "{h:?} {r:?} after {bottom} at {scale}x scroll {scroll}"
+                            );
+                            bottom = r[3];
+                            if let Some([_, t, _, b]) = l.visible_rect(h) {
+                                assert_eq!(l.hit(20., (t + b) * 0.5), Some(h));
+                            }
+                        };
+                        for s in order {
+                            let (bit, count) = match s {
+                                Favorites => (1, 2),
+                                Labels => (2, 7),
+                                Drives => (4, 2),
+                                Cloud => (8, 1),
+                                Network => (16, 1),
+                            };
+                            if mask & bit == 0 {
+                                assert!(l.rect(s.header()).is_none());
+                                continue;
+                            }
+                            verify(s.header());
+                            for i in 0..count {
+                                let h = s.item(if s == Labels {
+                                    show.labels[i] as usize
+                                } else {
+                                    i
+                                });
+                                if open || s == Favorites {
+                                    verify(h);
+                                } else {
+                                    assert!(l.rect(h).is_none());
+                                }
+                            }
+                        }
+                        verify(SideHit::Bin);
+                    }
+                }
+            }
+        }
+        1
+    }
+    assert_eq!(check(Section::ALL, 0), 120);
+}
+
+#[test]
+fn sidebar_insertion_line_stays_visible_at_viewport_edges() {
+    let layout = SidebarLayout::compute(200., 220., 0., true, FULL, 2);
+    let [_, top, _, bottom] = layout.viewport;
+    let y = |line| layout.insertion_line_y(line);
+    for offset in [-0.5, 0., 0.5] {
+        assert_eq!(y(top + offset), top + 1.);
+        assert_eq!(y(bottom - offset), bottom - 1.);
+    }
+    let middle = (top + bottom) * 0.5;
+    assert_eq!(y(middle), middle);
+    for line in [top - 1., bottom + 1., top - 20., bottom + 20.] {
+        assert_eq!(y(line), line);
+    }
+}
+
+#[test]
+fn sidebar_order_drop_slots_and_dead_zones() {
+    use Section::*;
+    let l = SidebarLayout::compute(200., 800., 0., true, FULL, 2);
+    assert_eq!(l.block(Labels), Some([4., 149., 196., 356.]));
+    assert_eq!(l.section_slot(Cloud, 90.), Some((0, 73.)));
+    assert_eq!(l.section_slot(Cloud, 130.), Some((1, 149.)));
+    assert_eq!(l.section_slot(Cloud, 580.), Some((5, 532.)));
+    assert_eq!(l.section_slot(Cloud, 445.), None);
+    assert_eq!(l.section_slot(Cloud, 46.), None);
+    assert_eq!(l.section_slot(Cloud, 780.), None);
+    let clipped = SidebarLayout::compute(200., 220., 0., true, FULL, 2);
+    assert_eq!(clipped.item_slot(Labels, 7, 0, 300.), None);
+    assert_eq!(l.section_slot(Cloud, 475.), None);
+    assert_eq!(l.item_slot(Drives, 2, 1, 360.), Some((0, 380.)));
+    assert_eq!(l.item_slot(Drives, 2, 0, 444.), Some((2, 432.)));
+    for y in [350., 390., 404., 446., 560.] {
+        assert_eq!(l.item_slot(Drives, 2, 0, y), None);
+    }
+    for p in [
+        [-1., 150.],
+        [200., 150.],
+        [50., 30.],
+        [50., 60.],
+        [50., 780.],
+    ] {
+        assert!(!l.in_viewport(p));
+    }
 }

@@ -684,6 +684,9 @@ unsafe extern "system" fn dispatch_window_message(
     if settings_window::THREAD.get() {
         return settings_window::message(hwnd, msg, wp, lp);
     }
+    if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && wp.0 == 27 && sidebar::cancel_reorder() {
+        return LRESULT(0);
+    }
     if host::mouse_down(msg)
         || matches!(
             msg,

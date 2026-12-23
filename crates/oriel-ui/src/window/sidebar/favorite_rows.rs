@@ -27,7 +27,6 @@ pub(super) struct Favorites {
     pending: HashSet<PathBuf>,
     generation: u64,
     pub focus: Option<usize>,
-    pub insertion: Option<usize>,
 }
 impl Favorites {
     pub fn rebuild(&mut self) {
@@ -83,11 +82,18 @@ fn subfolders(root: &Path, hidden: bool) -> Vec<QuickFolder> {
 }
 pub(super) type Children = (u64, PathBuf, Vec<QuickFolder>);
 
+impl SidebarState {
+    pub(super) fn tab_focusable(&self) -> bool {
+        self.show.favorites.is_some_and(|n| n > 0)
+    }
+}
+
 impl App {
     pub(in crate::window) fn poll_favorites(&mut self) {
         if !self.first_frame || self.closing || self.sidebar.wake.is_none() {
             return;
         }
+        let before = self.sidebar.source_snapshot();
         let s = self.store.snapshot();
         let view = favorites::view();
         let f = &mut self.sidebar.favorites;
@@ -115,18 +121,10 @@ impl App {
         f.view = view;
         if changed_rows {
             f.focus = None;
-            f.insertion = None;
-            if self
-                .sidebar
-                .press
-                .as_ref()
-                .is_some_and(|p| matches!(p.hit, Some(SideHit::Favorite(_))))
-            {
-                self.sidebar.press = None;
-            }
             f.rebuild();
         }
         self.sidebar.show.favorites = s.sidebar_show_favorites().then_some(f.rows.len());
+        self.check_sidebar_source(before);
         if changed_rows {
             self.clear_sidebar_hover();
         }
@@ -144,7 +142,7 @@ impl App {
             favorites::icons(f.custom, f.rows.iter().map(|r| r.folder.path.clone()));
         }
         if let Some(side) = self.ui.tree.get_mut(self.ui.sidebar) {
-            side.focusable = self.sidebar.show.favorites.is_some_and(|n| n > 0);
+            side.focusable = self.sidebar.tab_focusable();
         }
         self.sidebar.text = None;
         self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
@@ -155,6 +153,7 @@ impl App {
             return;
         };
         let slot = self.window_slot.clone();
+        let before = self.sidebar.source_snapshot();
         let f = &mut self.sidebar.favorites;
         let Some(path) = f.rows.get(index).map(|r| r.folder.path.clone()) else {
             return;
@@ -185,6 +184,7 @@ impl App {
         }
         f.rebuild();
         self.refresh_favorite_rows();
+        self.check_sidebar_source(before);
     }
     pub(super) fn poll_children(&mut self) {
         let Some(wake) = &self.sidebar.wake else {
@@ -198,6 +198,7 @@ impl App {
         if results.is_empty() {
             return;
         }
+        let before = self.sidebar.source_snapshot();
         let f = &mut self.sidebar.favorites;
         for (gen_id, path, children) in results {
             if f.generation == gen_id {
@@ -207,6 +208,7 @@ impl App {
         }
         f.rebuild();
         self.refresh_favorite_rows();
+        self.check_sidebar_source(before);
     }
 }
 

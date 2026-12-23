@@ -47,8 +47,56 @@ impl ShellColumns {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Favorites,
+    Labels,
+    Drives,
+    Cloud,
+    Network,
+}
+
+impl Section {
+    pub const ALL: [Self; 5] = [
+        Self::Favorites,
+        Self::Labels,
+        Self::Drives,
+        Self::Cloud,
+        Self::Network,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Favorites => "favorites",
+            Self::Labels => "labels",
+            Self::Drives => "drives",
+            Self::Cloud => "cloud",
+            Self::Network => "network",
+        }
+    }
+    pub fn header(self) -> SideHit {
+        match self {
+            Self::Favorites => SideHit::FavoritesCaption,
+            Self::Labels => SideHit::ColorLabelsToggle,
+            Self::Drives => SideHit::GroupToggle,
+            Self::Cloud => SideHit::CloudToggle,
+            Self::Network => SideHit::NetworkCaption,
+        }
+    }
+    pub fn item(self, i: usize) -> SideHit {
+        match self {
+            Self::Favorites => SideHit::Favorite(i),
+            Self::Labels => SideHit::ColorLabel(i),
+            Self::Drives => SideHit::Drive(i),
+            Self::Cloud => SideHit::Cloud(i),
+            Self::Network => SideHit::Network(i),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Show {
+    pub sections: [Section; 5],
+    pub labels: [u8; 7],
     pub dots: bool,
     pub color_labels: bool,
     pub labels_expanded: bool,
@@ -83,6 +131,27 @@ pub enum SideHit {
     Settings,
 }
 
+impl SideHit {
+    pub fn section(self) -> Option<Section> {
+        use SideHit::*;
+        Some(match self {
+            Favorite(_) | FavoritesCaption => Section::Favorites,
+            ColorLabel(_) | ColorLabelsToggle => Section::Labels,
+            Drive(_) | GroupToggle => Section::Drives,
+            Cloud(_) | CloudToggle => Section::Cloud,
+            Network(_) | NetworkCaption => Section::Network,
+            _ => return None,
+        })
+    }
+    pub fn index(self) -> Option<usize> {
+        use SideHit::*;
+        match self {
+            Favorite(i) | ColorLabel(i) | Drive(i) | Cloud(i) | Network(i) => Some(i),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SidebarLayout {
     row_scale: f32,
@@ -92,11 +161,8 @@ pub struct SidebarLayout {
     pub bottom_line: f32,
     pub scroll: f32,
     pub max_scroll: f32,
-    favorites_height: f32,
-    labels_height: f32,
-    drive_rows: usize,
-    drives_height: f32,
-    cloud_height: f32,
+    // Unscaled offsets relative to the start of the scrollable content.
+    blocks: [Option<(f32, usize)>; 5],
     show: Show,
 }
 
@@ -131,10 +197,6 @@ impl SidebarLayout {
         self.bottom_line *= factor;
         self.scroll *= factor;
         self.max_scroll *= factor;
-        self.favorites_height *= factor;
-        self.labels_height *= factor;
-        self.drives_height *= factor;
-        self.cloud_height *= factor;
     }
     pub fn compute(
         width: f32,
@@ -146,48 +208,30 @@ impl SidebarLayout {
     ) -> Self {
         show.cloud = show.cloud.filter(|&n| n > 0);
         show.network = show.network.filter(|&n| n > 0);
-        let cloud_height = show.cloud.map_or(0., |n| {
-            24. + if show.cloud_expanded {
-                n as f32 * 26.
-            } else {
-                0.
+        let mut blocks = [None; 5];
+        let mut content = 0.;
+        for section in show.sections {
+            let rows = match section {
+                Section::Favorites => show.favorites,
+                Section::Labels => {
+                    show.color_labels
+                        .then_some(if show.labels_expanded { 7 } else { 0 })
+                }
+                Section::Drives => show
+                    .drives
+                    .then_some(if expanded { drive_count } else { 0 }),
+                Section::Cloud => show.cloud.map(|n| if show.cloud_expanded { n } else { 0 }),
+                Section::Network => show
+                    .network
+                    .map(|n| if show.network_expanded { n } else { 0 }),
+            };
+            if let Some(count) = rows {
+                blocks[section as usize] = Some((content, count));
+                content += Self::header_height(section) + 26. * count as f32;
             }
-        });
-        let network_height = show.network.map_or(0., |n| {
-            24. + if show.network_expanded {
-                n as f32 * 26.
-            } else {
-                0.
-            }
-        });
-        let drive_rows = if expanded && show.drives {
-            drive_count
-        } else {
-            0
-        };
-        let drives_height = if show.drives {
-            24.0 + drive_rows as f32 * 26.0
-        } else {
-            0.0
-        };
-        let favorites_height = show.favorites.map_or(0.0, |n| 24.0 + n as f32 * 26.0);
-        let labels_height = if show.color_labels {
-            25. + if show.labels_expanded { 7. * 26. } else { 0. }
-        } else {
-            0.
-        };
-        let bin_height = if show.bin { 36.0 } else { 0.0 };
-        let separator = if show.bin
-            && (show.drives
-                || show.cloud.is_some()
-                || show.network.is_some()
-                || show.favorites.is_some()
-                || show.color_labels)
-        {
-            25.0
-        } else {
-            0.0
-        };
+        }
+        let bin_height = if show.bin { 36. } else { 0. };
+        let separator = if show.bin && content > 0. { 25. } else { 0. };
         let top: f32 = if show.home && show.dots {
             73.
         } else if show.home {
@@ -197,111 +241,61 @@ impl SidebarLayout {
         };
         let bottom_line = (height - 33.0).max(0.0);
         let bottom = bottom_line.max(top);
-        let max_scroll = (favorites_height
-            + labels_height
-            + drives_height
-            + cloud_height
-            + network_height
-            + separator
-            + bin_height
-            - (bottom - top))
-            .max(0.0);
+        let max_scroll = (content + separator + bin_height - (bottom - top)).max(0.);
         let scroll = scroll.clamp(0.0, max_scroll);
         Self {
             row_scale: 1.,
             viewport: [0.0, top, width, bottom],
             header_line: show.home.then_some(top - 1.),
-            group_line: (separator > 0.0).then_some(
-                top - scroll
-                    + favorites_height
-                    + labels_height
-                    + drives_height
-                    + cloud_height
-                    + network_height
-                    + 12.0,
-            ),
+            group_line: (separator > 0.).then_some(top - scroll + content + 12.),
             bottom_line,
             scroll,
             max_scroll,
-            favorites_height,
-            labels_height,
-            drive_rows,
-            drives_height,
-            cloud_height,
+            blocks,
             show,
         }
     }
 
     pub fn rect(&self, item: SideHit) -> Option<[f32; 4]> {
-        if self.row_scale != 1. {
-            let mut base = self.clone();
-            base.scale_y(1. / self.row_scale);
-            base.row_scale = 1.;
-            let [l, t, r, b] = base.rect(item)?;
-            return Some([l, t * self.row_scale, r, b * self.row_scale]);
-        }
         use SideHit::*;
+        let scale = self.row_scale;
         let top = self.viewport[1] - self.scroll;
-        let row = |y, h| [4.0, y, self.viewport[2] - 4.0, y + h];
-        let button = |x| [x, self.bottom_line + 5.0, x + 28.0, self.bottom_line + 29.0];
+        let row = |y, h| [4., y, self.viewport[2] - 4., y + h * scale];
+        let button = |x| {
+            [
+                x,
+                self.bottom_line + 5. * scale,
+                x + 28.,
+                self.bottom_line + 29. * scale,
+            ]
+        };
         match item {
-            Home if self.show.home => Some(row(12.0, 28.0)),
+            Home if self.show.home => Some(row(12.0 * scale, 28.0)),
             TagDot(i) if self.show.home && self.show.dots && i < 8 => {
                 let w = self.viewport[2] / 8.;
-                Some([w * i as f32, 42., w * (i + 1) as f32, 68.])
+                Some([w * i as f32, 42. * scale, w * (i + 1) as f32, 68. * scale])
             }
-            ColorLabelsToggle if self.show.color_labels => {
-                Some(row(top + self.favorites_height + 1., 24.))
+            h if h.section().is_some() => {
+                let section = h.section()?;
+                let (offset, count) = self.blocks[section as usize]?;
+                let first = offset + Self::header_height(section);
+                if let Some(i) = h.index() {
+                    let pos = if section == Section::Labels {
+                        self.show
+                            .labels
+                            .iter()
+                            .position(|&label| label as usize == i)?
+                    } else {
+                        i
+                    };
+                    (pos < count).then(|| self.content_row(first + 26. * pos as f32, 26.))
+                } else {
+                    Some(self.content_row(first - 24., 24.))
+                }
             }
-            ColorLabel(i) if self.show.color_labels && self.show.labels_expanded && i < 7 => {
-                Some(row(top + self.favorites_height + 25. + i as f32 * 26., 26.))
+            Bin if self.show.bin => {
+                Some(row(self.group_line.map_or(top, |y| y + 13.0 * scale), 36.0))
             }
-            FavoritesCaption if self.show.favorites.is_some() => Some(row(top, 24.0)),
-            Favorite(i) if self.show.favorites.is_some_and(|n| i < n) => {
-                Some(row(top + 24.0 + i as f32 * 26.0, 26.0))
-            }
-            GroupToggle if self.show.drives => {
-                Some(row(top + self.favorites_height + self.labels_height, 24.0))
-            }
-            Drive(i) if i < self.drive_rows => Some(row(
-                top + self.favorites_height + self.labels_height + 24.0 + i as f32 * 26.0,
-                26.0,
-            )),
-            CloudToggle if self.show.cloud.is_some() => Some(row(
-                top + self.favorites_height + self.labels_height + self.drives_height,
-                24.,
-            )),
-            Cloud(i) if self.show.cloud_expanded && self.show.cloud.is_some_and(|n| i < n) => {
-                Some(row(
-                    top + self.favorites_height
-                        + self.labels_height
-                        + self.drives_height
-                        + 24.
-                        + i as f32 * 26.,
-                    26.,
-                ))
-            }
-            NetworkCaption if self.show.network.is_some() => Some(row(
-                top + self.favorites_height
-                    + self.labels_height
-                    + self.drives_height
-                    + self.cloud_height,
-                24.,
-            )),
-            Network(i)
-                if self.show.network_expanded && self.show.network.is_some_and(|n| i < n) =>
-            {
-                Some(row(
-                    top + self.favorites_height
-                        + self.labels_height
-                        + self.drives_height
-                        + self.cloud_height
-                        + 24.
-                        + i as f32 * 26.,
-                    26.,
-                ))
-            }
-            Bin if self.show.bin => Some(row(self.group_line.map_or(top, |y| y + 13.0), 36.0)),
             Help => Some(button(8.0)),
             Log => Some(button(40.0)),
             Workspace => Some(button(72.0)),
@@ -335,61 +329,115 @@ impl SidebarLayout {
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<SideHit> {
-        if self.row_scale != 1. {
-            let mut base = self.clone();
-            base.scale_y(1. / self.row_scale);
-            base.row_scale = 1.;
-            return base.hit(x, y / self.row_scale);
-        }
         use SideHit::*;
-        let fav = ((y - (self.viewport[1] - self.scroll + 24.0)) / 26.0).floor() as usize;
-        let label = ((y - (self.viewport[1] - self.scroll + self.favorites_height + 25.)) / 26.)
-            .floor() as usize;
-        let drive = ((y
-            - (self.viewport[1] - self.scroll + self.favorites_height + self.labels_height + 24.0))
-            / 26.0)
-            .floor() as usize;
-        let cloud = ((y
-            - (self.viewport[1] - self.scroll
-                + self.favorites_height
-                + self.labels_height
-                + self.drives_height
-                + 24.))
-            / 26.)
-            .floor() as usize;
-        let network = ((y
-            - (self.viewport[1] - self.scroll
-                + self.favorites_height
-                + self.labels_height
-                + self.drives_height
-                + self.cloud_height
-                + 24.))
-            / 26.)
-            .floor() as usize;
+        let contains = |&h: &SideHit| {
+            self.visible_rect(h)
+                .is_some_and(|[l, t, r, b]| x >= l && x < r && y >= t && y < b)
+        };
+        if self.in_viewport([x, y]) {
+            for s in self.visible_sections() {
+                let (offset, count) = self.blocks[s as usize]?;
+                let first = self.content_y(offset + Self::header_height(s));
+                if y < first {
+                    return Some(s.header()).filter(contains);
+                }
+                let i = ((y - first) / (26. * self.row_scale)).floor() as usize;
+                if i < count {
+                    let index = if s == Section::Labels {
+                        self.show.labels[i] as usize
+                    } else {
+                        i
+                    };
+                    return Some(s.item(index)).filter(contains);
+                }
+            }
+            return Some(Bin).filter(contains);
+        }
         [
             Home,
             TagDot((x / (self.viewport[2] / 8.)).floor() as usize),
-            ColorLabelsToggle,
-            ColorLabel(label),
-            FavoritesCaption,
-            Favorite(fav),
-            GroupToggle,
-            Drive(drive),
-            CloudToggle,
-            Cloud(cloud),
-            NetworkCaption,
-            Network(network),
-            Bin,
             Help,
             Log,
             Workspace,
             Settings,
         ]
         .into_iter()
-        .find(|&item| {
-            self.visible_rect(item)
-                .is_some_and(|[l, t, r, b]| x >= l && x < r && y >= t && y < b)
-        })
+        .find(contains)
+    }
+
+    // Project shared edges once, so fractional scroll and font scaling never
+    // make adjacent rows overlap through independent rounding.
+    fn content_y(&self, offset: f32) -> f32 {
+        self.viewport[1] - self.scroll + offset * self.row_scale
+    }
+    fn content_row(&self, offset: f32, height: f32) -> [f32; 4] {
+        [
+            4.,
+            self.content_y(offset),
+            self.viewport[2] - 4.,
+            self.content_y(offset + height),
+        ]
+    }
+    fn header_height(s: Section) -> f32 {
+        if s == Section::Labels {
+            25.
+        } else {
+            24.
+        }
+    }
+
+    pub fn visible_sections(&self) -> impl Iterator<Item = Section> + '_ {
+        self.show
+            .sections
+            .into_iter()
+            .filter(|s| self.blocks[*s as usize].is_some())
+    }
+    pub fn block(&self, s: Section) -> Option<[f32; 4]> {
+        let (offset, count) = self.blocks[s as usize]?;
+        Some(self.content_row(offset, Self::header_height(s) + 26. * count as f32))
+    }
+    pub fn in_viewport(&self, [x, y]: [f32; 2]) -> bool {
+        let [l, t, r, b] = self.viewport;
+        x >= l && x < r && y >= t && y < b
+    }
+    pub fn insertion_line_y(&self, line: f32) -> f32 {
+        let [_, top, _, bottom] = self.viewport;
+        if bottom - top < 2. || line <= top - 1. || line >= bottom + 1. {
+            return line;
+        }
+        line.clamp(top + 1., bottom - 1.)
+    }
+    pub fn section_slot(&self, source: Section, y: f32) -> Option<(usize, f32)> {
+        if !(self.viewport[1]..self.viewport[3]).contains(&y) {
+            return None;
+        }
+        let from = self.visible_sections().position(|s| s == source)?;
+        let mut slot = 0;
+        let mut line = self.viewport[1] - self.scroll;
+        for s in self.visible_sections() {
+            let [_, top, _, bottom] = self.block(s)?;
+            if y < (top + bottom) * 0.5 {
+                break;
+            }
+            slot += 1;
+            line = bottom;
+        }
+        (slot != from && slot != from + 1).then_some((slot, line))
+    }
+    pub fn item_slot(&self, s: Section, count: usize, from: usize, y: f32) -> Option<(usize, f32)> {
+        let [_, top, _, bottom] = self.block(s)?;
+        let pitch = 26. * self.row_scale;
+        if !(self.viewport[1]..self.viewport[3]).contains(&y)
+            || from >= count
+            || self.blocks[s as usize]?.1 != count
+            || y < top
+            || y > bottom + pitch * 0.5
+        {
+            return None;
+        }
+        let first = self.rect(s.header())?[3];
+        let slot = (((y - first) / pitch).round() as usize).min(count);
+        (slot != from && slot != from + 1).then_some((slot, first + slot as f32 * pitch))
     }
 }
 

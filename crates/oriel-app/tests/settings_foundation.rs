@@ -138,3 +138,125 @@ fn two_windows_receive_one_change_and_secondary_sidebar_hides() {
     drop(run);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn sidebar_order_drag_sync_cancel_and_restart() {
+    let root = fixture();
+    let folder = root.join("folder");
+    fs::create_dir(&folder).unwrap();
+    let scope = format!("imp005-{:x}", std::process::id());
+    assert!(oriel_core::identity::valid_scope(&scope));
+    let launch = |name: &str, ops: &str| {
+        let output = root.join(name);
+        let child = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+            .env("ORIEL_NO_ONBOARDING", "1")
+            .env("LOCALAPPDATA", &root)
+            .env("ORIEL_INSTANCE_SCOPE", &scope)
+            .env("ORIEL_INDEX_ROOTS", &folder)
+            .arg(&folder)
+            .arg("--out")
+            .arg(&output)
+            .args(["--test-hook", ops, "--exit-after-ms", "20000"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        Run { child, output }
+    };
+    let finish = |mut run: Run, ready: fn(&[Value]) -> bool| {
+        let until = Instant::now() + Duration::from_secs(16);
+        loop {
+            if ready(&run.events()) {
+                break;
+            }
+            assert!(Instant::now() < until, "sidebar event timeout");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        run.close();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = run.child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            assert!(Instant::now() < until, "child did not close");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        run.events()
+    };
+    let events = finish(
+        launch(
+            "drag.jsonl",
+            "ops=tab:window+side:drag_cancel:Red:Orange+side:drag_esc:Red:Orange+side:drag:labels:favorites+side:state",
+        ),
+        |events| {
+            events.iter().any(|e| {
+                e["event"] == "sidebar_order"
+                    && e["window"] == "2"
+                    && e["sections"]
+                        .as_str()
+                        .is_some_and(|v| v.starts_with("labels,favorites"))
+            }) && events.iter().any(|e| e["event"] == "sidebar_state")
+        },
+    );
+    assert!(events
+        .iter()
+        .any(|e| e["event"] == "sidebar_drag" && e["result"] == "cancelled"));
+    assert!(events.iter().any(|e| e["event"] == "sidebar_drag"
+        && e["result"] == "esc_cancelled"
+        && e["owns_pointer"] == "false"
+        && e["timer_stopped"] == "true"
+        && e["clicked"] == "false"));
+    assert!(!events.iter().any(|e| e["event"] == "settings_changed"
+        && e["keys"]
+            .as_str()
+            .is_some_and(|s| s.contains("SidebarLabelOrderJson"))));
+    let settings: Value =
+        json::from_slice(&fs::read(root.join("OrielFolderDev/settings.json")).unwrap()).unwrap();
+    assert_eq!(
+        settings["SidebarLabelOrderJson"].as_str().unwrap_or("[]"),
+        "[]"
+    );
+    assert!(settings["SidebarSectionOrderJson"]
+        .as_str()
+        .unwrap()
+        .starts_with(r#"["labels","favorites""#));
+    let restarted = finish(
+        launch(
+            "restart.jsonl",
+            "ops=side:state+side:drag:Red:Orange+side:state",
+        ),
+        |events| {
+            events
+                .iter()
+                .filter(|e| e["event"] == "sidebar_state")
+                .count()
+                >= 2
+        },
+    );
+    let states: Vec<_> = restarted
+        .iter()
+        .filter(|e| e["event"] == "sidebar_state")
+        .collect();
+    let primary = events
+        .iter()
+        .find(|e| e["event"] == "sidebar_state")
+        .unwrap();
+    let secondary = events
+        .iter()
+        .rev()
+        .find(|e| e["event"] == "sidebar_order" && e["window"] == "2")
+        .unwrap();
+    assert_eq!(primary["sections"], secondary["sections"]);
+    assert_eq!(primary["sections"], states[0]["sections"]);
+    assert_eq!(
+        states[0]["labels"],
+        "Red,Orange,Yellow,Green,Blue,Purple,Gray"
+    );
+    assert_eq!(
+        states[1]["labels"],
+        "Orange,Red,Yellow,Green,Blue,Purple,Gray"
+    );
+    fs::remove_dir_all(&root).unwrap();
+    assert!(!root.exists());
+}

@@ -25,6 +25,7 @@ pub mod product_icon;
 pub mod session;
 pub mod settings;
 pub mod shelf;
+pub mod sidebar_order;
 pub mod stall_watch;
 pub mod tags;
 #[cfg(any(test, not(feature = "release")))]

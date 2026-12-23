@@ -3,8 +3,8 @@ use super::*;
 use crate::{
     pane::{menus::Popup, special::Location},
     sidebar::{
-        clamp_width, keep_scroll, Debounce, DriveMask, ShellColumns, Show, SideHit, SidebarLayout,
-        DEBOUNCE_MS,
+        clamp_width, keep_scroll, Debounce, DriveMask, Section, ShellColumns, Show, SideHit,
+        SidebarLayout, DEBOUNCE_MS,
     },
 };
 use oriel_shell::{
@@ -16,6 +16,7 @@ use std::time::Instant;
 use oriel_core::tags::{label_uri, COLORS, DOT_COLORS};
 mod favorite_rows;
 mod paint;
+mod reorder;
 mod services;
 #[cfg(not(feature = "release"))]
 mod test_hook;
@@ -30,7 +31,7 @@ struct Press {
     hit: Option<SideHit>,
     middle: bool,
     chevron: bool,
-    start_y: f32,
+    start: [i32; 2],
 }
 
 struct SplitterDrag {
@@ -78,6 +79,10 @@ pub(super) struct SidebarState {
     /// A15: hover fade of the bottom `UnifiedButton`s (help / log / workspaces / settings).
     pub(super) fade: crate::anim::HoverFade<SideHit>,
     press: Option<Press>,
+    drag: Option<reorder::Drag>,
+    #[cfg(not(feature = "release"))]
+    test_esc_up: Option<POINT>,
+    release_pending: bool,
     splitter: Option<SplitterDrag>,
     drop_hot: bool,
     tooltip: Option<paint::Tooltip>,
@@ -131,6 +136,8 @@ impl SidebarState {
             label_focus: None,
             dots_enabled: false,
             show: Show {
+                sections: reorder::sections(settings),
+                labels: reorder::labels(settings),
                 dots: true,
                 color_labels: true,
                 labels_expanded: settings.color_labels_expanded(),
@@ -161,6 +168,10 @@ impl SidebarState {
             hover: None,
             fade: Default::default(),
             press: None,
+            drag: None,
+            #[cfg(not(feature = "release"))]
+            test_esc_up: None,
+            release_pending: false,
             splitter: None,
             drop_hot: false,
             tooltip: None,
@@ -173,6 +184,9 @@ impl SidebarState {
     }
 
     pub(super) fn close(&mut self, slot: &AtomicIsize) {
+        if self.drag.take().is_some() {
+            platform::kill_timer(HWND(slot.load(Ordering::Acquire) as _), reorder::TIMER);
+        }
         tags::forget(slot.load(Ordering::Acquire));
         if let Some(wake) = &self.wake {
             wake.close(slot);
@@ -201,7 +215,10 @@ impl SidebarState {
     }
 
     fn owns_pointer(&self) -> bool {
-        self.press.is_some() || self.splitter.is_some()
+        self.press.is_some()
+            || self.splitter.is_some()
+            || self.drag.is_some()
+            || self.release_pending
     }
 }
 
@@ -522,6 +539,8 @@ impl App {
     }
 
     pub(super) fn apply_sidebar_preferences(&mut self) {
+        let before = self.sidebar.source_snapshot();
+        self.apply_sidebar_order();
         self.sidebar.expanded = self
             .settings
             .get_bool("SidebarLocalExpanded")
@@ -531,6 +550,9 @@ impl App {
         }
         self.poll_favorites();
         self.refresh_sidebar_shortcut();
+        self.check_sidebar_source(before);
+        #[cfg(not(feature = "release"))]
+        self.record_sidebar_change();
         self.each_pane(|p, ctx| {
             p.s.model.tags_enabled = ctx.settings.folder_tags_enabled();
             p.s.model.invalidate_text();
@@ -704,9 +726,13 @@ impl App {
 
     pub(super) fn refresh_sidebar_shortcut(&mut self) {
         let flag = |key| self.settings.bool_value(key).unwrap_or(true);
+        let before = self.sidebar.source_snapshot();
+        let old = self.sidebar.show;
         self.sidebar.show = Show {
+            sections: old.sections,
+            labels: old.labels,
             dots: self.tool.is_none() && !self.win.active().log_page.open,
-            color_labels: self.tool.is_none(),
+            color_labels: self.tool.is_none() && !self.win.active().log_page.open,
             labels_expanded: self.settings.color_labels_expanded(),
             favorites: self.sidebar.show.favorites,
             home: flag("SidebarShowHome"),
@@ -719,6 +745,7 @@ impl App {
             network_expanded: flag("SidebarNetworkExpanded"),
             bin: flag("SidebarShowRecycleBin"),
         };
+        self.check_sidebar_source(before);
         self.sidebar.text = None;
         self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
         changed(self, true);
@@ -750,7 +777,9 @@ impl App {
     fn tag_preference(&mut self, key: &'static str, value: bool) {
         self.settings.set_bool(key, value);
         if key == "ColorLabelsExpanded" {
+            let before = self.sidebar.source_snapshot();
             self.sidebar.show.labels_expanded = value;
+            self.check_sidebar_source(before);
             self.sidebar.text = None;
         }
         tags::preference(self.hwnd, self.store.clone(), key, value);
@@ -844,7 +873,9 @@ impl App {
                 }
             }
             SideHit::GroupToggle => {
+                let before = self.sidebar.source_snapshot();
                 self.sidebar.expanded = !self.sidebar.expanded;
+                self.check_sidebar_source(before);
                 self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
                 self.settings
                     .set_bool("SidebarLocalExpanded", self.sidebar.expanded);
@@ -854,7 +885,9 @@ impl App {
                 "toggle".into()
             }
             SideHit::CloudToggle => {
+                let before = self.sidebar.source_snapshot();
                 self.sidebar.show.cloud_expanded = !self.sidebar.show.cloud_expanded;
+                self.check_sidebar_source(before);
                 self.settings
                     .set_bool("SidebarCloudExpanded", self.sidebar.show.cloud_expanded);
                 self.save_sidebar_settings();
@@ -936,11 +969,13 @@ impl App {
             })
             .collect();
         let rows = self.merged_network_rows(mapped, &rows);
-        let (drives, changed_network) =
+        let (mut drives, changed_network) =
             self.set_network_rows(rows, self.sidebar.network_roots.clone());
+        reorder::order_drives(&self.settings, Section::Network, &mut drives);
         if changed_network || drives != self.sidebar.network_drives {
+            let before = self.sidebar.source_snapshot();
             self.sidebar.network_drives = drives;
-            self.sidebar.press = None;
+            self.check_sidebar_source(before);
             self.clear_sidebar_hover();
             self.refresh_sidebar_shortcut();
             self.sidebar.text = None;
@@ -949,7 +984,9 @@ impl App {
         }
     }
     pub(super) fn toggle_network_group(&mut self) {
+        let before = self.sidebar.source_snapshot();
         self.sidebar.show.network_expanded = !self.sidebar.show.network_expanded;
+        self.check_sidebar_source(before);
         self.settings
             .set_bool("SidebarNetworkExpanded", self.sidebar.show.network_expanded);
         self.save_sidebar_settings();
@@ -958,10 +995,12 @@ impl App {
         self.clear_sidebar_hover();
         changed(self, true);
     }
-    pub(in crate::window) fn sidebar_cloud_changed(&mut self, drives: Vec<DriveInfo>) {
+    pub(in crate::window) fn sidebar_cloud_changed(&mut self, mut drives: Vec<DriveInfo>) {
+        reorder::order_drives(&self.settings, Section::Cloud, &mut drives);
         if self.sidebar.cloud_drives != drives {
+            let before = self.sidebar.source_snapshot();
             self.sidebar.cloud_drives = drives;
-            self.sidebar.press = None;
+            self.check_sidebar_source(before);
             self.clear_sidebar_hover();
             self.refresh_sidebar_shortcut();
         }
@@ -1000,10 +1039,18 @@ impl App {
                 return None;
             }
             self.finish_sidebar_resize();
-            self.sidebar.favorites.insertion = None;
+            self.end_reorder(false);
+            self.sidebar.release_pending = false;
             self.sidebar.press = None;
             self.sidebar.tracking = false;
             self.clear_sidebar_hover();
+            return Some(effects);
+        }
+        if self.sidebar.release_pending {
+            if matches!(msg, WM_LBUTTONUP | WM_MBUTTONUP) {
+                self.sidebar.release_pending = false;
+                effects.release = true;
+            }
             return Some(effects);
         }
         if msg == WM_MOUSELEAVE {
@@ -1013,6 +1060,12 @@ impl App {
         }
         // Other pointer controllers must receive their own capture traffic.
         let blocked = self.strip_blocked();
+        if (blocked || !self.sidebar.visible)
+            && (self.sidebar.drag.is_some() || self.sidebar.press.is_some())
+        {
+            self.invalidate_sidebar_press();
+            return Some(effects);
+        }
         if !owns && (captured || blocked || self.over_progress(point)) {
             self.clear_sidebar_hover();
             return None;
@@ -1039,31 +1092,8 @@ impl App {
             WM_MOUSEMOVE => {
                 if self.sidebar.splitter.is_some() && !blocked && self.sidebar.visible {
                     effects.resize = self.move_sidebar_resize(x);
-                } else {
+                } else if !self.move_reorder(point, hit) {
                     self.set_sidebar_hover(hit);
-                    if !self.sidebar.favorites.tree
-                        && self.sidebar.press.as_ref().is_some_and(|p| {
-                            !p.middle
-                                && matches!(p.hit, Some(SideHit::Favorite(_)))
-                                && (p.start_y - y).abs() > 3.
-                        })
-                    {
-                        self.sidebar.favorites.insertion = hit.and_then(|h| match h {
-                            SideHit::FavoritesCaption => Some(0),
-                            SideHit::Favorite(i) => {
-                                let r = layout.rect(h)?;
-                                Some(i + usize::from(y > (r[1] + r[3]) * 0.5))
-                            }
-                            SideHit::GroupToggle
-                            | SideHit::Drive(_)
-                            | SideHit::CloudToggle
-                            | SideHit::Cloud(_)
-                            | SideHit::NetworkCaption
-                            | SideHit::Network(_) => Some(self.sidebar.favorites.rows.len()),
-                            _ => None,
-                        });
-                        changed(self, true);
-                    }
                 }
                 if (inside || splitter) && !self.sidebar.tracking {
                     self.sidebar.tracking = true;
@@ -1079,6 +1109,7 @@ impl App {
                     let delta = ((wp.0 >> 16) as u16 as i16) as f32 / 120.0 * 60.0;
                     self.scroll_sidebar(if msg == WM_MOUSEHWHEEL { delta } else { -delta });
                 }
+                self.update_reorder([x, y]);
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN if !owns && !blocked => {
                 let middle = msg == WM_MBUTTONDOWN;
@@ -1105,7 +1136,7 @@ impl App {
                         false
                     };
                     self.sidebar.press = Some(Press {
-                        start_y: y,
+                        start: [point.x, point.y],
                         chevron,
                         hit: Some(hit),
                         middle,
@@ -1113,6 +1144,11 @@ impl App {
                     self.set_sidebar_hover(Some(hit));
                     effects.capture = true;
                 }
+            }
+            WM_LBUTTONUP if self.sidebar.drag.is_some() => {
+                self.update_reorder([x, y]);
+                self.end_reorder(true);
+                effects.release = true;
             }
             WM_LBUTTONUP if self.sidebar.splitter.is_some() => {
                 self.finish_sidebar_resize();
@@ -1130,10 +1166,7 @@ impl App {
                     let chevron = press.as_ref().is_some_and(|p| p.chevron);
                     let mut press = press.and_then(|p| p.hit);
                     if let Some(SideHit::Favorite(i)) = press {
-                        if let Some(at) = self.sidebar.favorites.insertion.take() {
-                            favorites::reorder(i, at.saturating_sub(usize::from(at > i)));
-                            press = None;
-                        } else if chevron && !middle && press == hit {
+                        if chevron && !middle && press == hit {
                             self.ui
                                 .input
                                 .focus(&self.ui.tree, Some(self.ui.sidebar), false);
@@ -1278,6 +1311,14 @@ pub(super) fn tags_changed(hwnd: HWND, wp: WPARAM) {
     }
 }
 
+pub(super) fn cancel_reorder() -> bool {
+    if let Some(hwnd) = with_app(|a| a.end_reorder(false).then_some(a.hwnd)).flatten() {
+        reorder::release(hwnd);
+        return true;
+    }
+    false
+}
+
 pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     match msg {
         favorites::WM_FAVORITES => {
@@ -1288,45 +1329,32 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 if a.ui.input.focused != Some(a.ui.sidebar) {
                     return false;
                 }
-                let favorites = if a.sidebar.show.favorites.is_some() {
-                    a.sidebar.favorites.rows.len()
-                } else {
-                    0
-                };
-                let labels = if a.sidebar.show.color_labels && a.sidebar.show.labels_expanded {
-                    COLORS.len()
-                } else {
-                    0
-                };
-                let total = favorites + labels;
+                let total = a.sidebar.keyboard_rows().count();
                 if !a.sidebar.visible || a.strip_blocked() || total == 0 {
                     return false;
                 }
                 let index = a
                     .sidebar
-                    .label_focus
-                    .map(|i| favorites + i)
-                    .or(a.sidebar.favorites.focus)
-                    .unwrap_or(0)
-                    .min(total - 1);
-                let hit = |i| {
-                    if i < favorites {
-                        SideHit::Favorite(i)
-                    } else {
-                        SideHit::ColorLabel(i - favorites)
-                    }
+                    .keyboard_rows()
+                    .position(|h| Some(h) == a.sidebar.focused_row())
+                    .unwrap_or(0);
+                let Some(current) = a.sidebar.keyboard_rows().nth(index) else {
+                    return false;
                 };
                 a.ui.input.keyboard_cues = true;
                 match wp.0 {
                     13 => {
-                        a.sidebar_click(hit(index), false);
+                        a.sidebar_click(current, false);
                     }
                     27 => {
                         a.sidebar.label_focus = None;
                         a.sidebar.favorites.focus = None;
                         a.ui.input.focus(&a.ui.tree, Some(a.ui.content), true);
                     }
-                    37 | 39 if index < favorites => {
+                    37 | 39 => {
+                        let SideHit::Favorite(index) = current else {
+                            return true;
+                        };
                         let folder = &a.sidebar.favorites.rows[index].folder;
                         if a.sidebar.favorites.expanded.contains(&folder.path) == (wp.0 == 37) {
                             a.expand_favorite(index);
@@ -1338,10 +1366,10 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                         } else {
                             (index + 1).min(total - 1)
                         };
-                        a.sidebar.favorites.focus = (next < favorites).then_some(next);
-                        a.sidebar.label_focus = next.checked_sub(favorites);
+                        let next = a.sidebar.keyboard_rows().nth(next);
+                        a.sidebar.focus_row(next);
                         let layout = a.sidebar_layout();
-                        if let Some(r) = layout.rect(hit(next)) {
+                        if let Some(r) = next.and_then(|h| layout.rect(h)) {
                             a.scroll_sidebar(
                                 (r[3] - layout.viewport[3]).max(0.)
                                     + (r[1] - layout.viewport[1]).min(0.),
@@ -1356,6 +1384,14 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             .unwrap_or(false);
             if !handled {
                 return None;
+            }
+        }
+        WM_TIMER if wp.0 == reorder::TIMER => {
+            with_app(App::reorder_tick);
+        }
+        WM_SIDEBAR if wp.0 == reorder::RELEASE => {
+            if with_app(|a| std::mem::take(&mut a.sidebar.release_pending)) == Some(true) {
+                reorder::release(hwnd);
             }
         }
         WM_SIDEBAR if wp.0 == SYNC_HOSTS => sync_shell_hosts(),

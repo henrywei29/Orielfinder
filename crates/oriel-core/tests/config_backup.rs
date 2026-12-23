@@ -896,3 +896,77 @@ fn release_import_ignores_dev_failure_environment() {
             .success());
     }
 }
+
+#[test]
+fn sidebar_order_settings_file_and_backup_round_trip() {
+    let keys = [
+        ("SidebarSectionOrderJson", "network"),
+        ("SidebarLabelOrderJson", "Green"),
+        ("SidebarDriveOrderJson", r"D:\"),
+        ("SidebarCloudOrderJson", r"D:\Example"),
+        ("SidebarNetworkOrderJson", "connection:123"),
+    ];
+    let mut settings = Settings::default();
+    let defaults = backup::export_document(&settings, &[]);
+    for (key, item) in keys {
+        assert_eq!(defaults["preferences"][key], "[]", "{key}");
+        settings.set_string(key, &json!([item]).to_string());
+    }
+    let doc = backup::export_document(&settings, &[]);
+    let import = plan(&doc).unwrap();
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "sidebar-order-{}-{:?}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let path = root.join("settings.json");
+    let store = SettingsStore::new(&Settings::default(), path.clone());
+    store
+        .import_batch(&import.prefs, &import.workspaces)
+        .unwrap();
+    store.close().unwrap();
+    let (mut restored, _) = Settings::load(&path).unwrap();
+    for (key, item) in keys {
+        let expected = json!([item]).to_string();
+        assert_eq!(doc["preferences"][key], expected);
+        assert_eq!(restored.string_value(key), Some(expected.as_str()));
+        restored.set_string(key, "[3]");
+    }
+    restored.set_string(
+        "SidebarNetworkOrderJson",
+        r#"["sftp://example@host:22/path"]"#,
+    );
+    let normalized = backup::export_document(&restored, &[]);
+    for (key, _) in keys {
+        assert_eq!(normalized["preferences"][key], "[]");
+    }
+
+    // The same publication path as a sidebar drop, followed by a backup restore.
+    let store = SettingsStore::new(&Settings::default(), root.join("windows.json"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    store.on_change(move |change| tx.send(change).unwrap());
+    let mut first = store.snapshot();
+    let mut second = store.snapshot();
+    for (key, _) in keys {
+        first.set_string(key, doc["preferences"][key].as_str().unwrap());
+    }
+    store.publish_merged(&mut first, &[]).unwrap();
+    store.apply_change(&mut second, &rx.try_recv().unwrap());
+    for (key, _) in keys {
+        assert_eq!(second.get(key).unwrap(), doc["preferences"][key]);
+    }
+    let reset = plan(&defaults).unwrap();
+    store.import_batch(&reset.prefs, &reset.workspaces).unwrap();
+    let change = rx.try_recv().unwrap();
+    for window in [&mut first, &mut second] {
+        store.apply_change(window, &change);
+        for (key, _) in keys {
+            assert_eq!(window.get(key).unwrap(), "[]");
+        }
+    }
+    store.close().unwrap();
+}
