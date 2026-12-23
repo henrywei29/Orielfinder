@@ -47,22 +47,28 @@ impl State {
             }
         }
         self.query_associations();
-        #[cfg(feature = "release")]
-        self.start_archive_assoc(ArchiveAction::Query);
-        self.refresh_advanced();
     }
     pub(super) fn query_associations(&mut self) {
-        if CURRENT.allows_default_associations && !self.advanced.fm_loaded && !self.advanced.fm_busy
-        {
+        let (fm, archive, dialog) = self.advanced.association_queries(CURRENT);
+        if fm {
             self.start_default_fm(SettingsAction::Refresh);
         }
-        if !self.advanced.filedlg_loaded && !self.advanced.filedlg_busy {
+        #[cfg(feature = "release")]
+        if archive {
+            self.start_archive_assoc(ArchiveAction::Query);
+        }
+        if dialog {
             self.start_file_dialog_reg(FileDialogAction::Query);
+        }
+        if fm || archive || dialog {
+            self.refresh_advanced();
         }
     }
     pub(super) fn refresh_advanced(&mut self) {
+        let setting = self.store.explorer_takeover();
         if let Some(page) = self.pages[Page::Recommended as usize].as_mut() {
-            recommended::decorate(&mut page.controls, &self.advanced, CURRENT);
+            self.advanced
+                .decorate_takeover(&mut page.controls, CURRENT, setting);
             page.text.clear();
             if self.navigation.page == Page::Recommended {
                 self.layout_scroll();
@@ -72,6 +78,8 @@ impl State {
         if let Some(page) = self.pages[Page::Advanced as usize].as_mut() {
             page.controls = advanced_page::build(&self.advanced);
             self.binding.load(&mut page.controls, &self.settings);
+            self.advanced
+                .decorate_takeover(&mut page.controls, CURRENT, setting);
             page.text.clear();
             if self.navigation.page == Page::Advanced {
                 self.layout_scroll();
@@ -92,7 +100,11 @@ impl State {
                 self.advanced.git = state;
             }
             #[cfg(feature = "release")]
-            Update::DefaultFM { state, exported } => {
+            Update::DefaultFM {
+                state,
+                exported,
+                after_failure,
+            } => {
                 self.advanced.fm_busy = false;
                 self.advanced.fm_loaded = true;
                 match state {
@@ -103,8 +115,11 @@ impl State {
                         }
                     }
                     Err(e) => {
-                        self.advanced.message = Some(TextKey::Settings_AdvancedActionFailed);
+                        if let Some(current) = after_failure {
+                            self.advanced.fm = Some(current);
+                        }
                         error(&self.diag, &format!("advanced default file manager: {e}"));
+                        self.advanced.fm_error = true;
                     }
                 }
             }
@@ -112,11 +127,15 @@ impl State {
             Update::Archive {
                 state,
                 launch_error,
+                after_failure,
             } => {
                 self.advanced.archive_busy = false;
                 match state {
                     Ok(registered) => {
                         self.advanced.archive_registered = Some(registered);
+                        if !registered {
+                            self.advanced.archive_error = None;
+                        }
                         if let Some(e) = launch_error {
                             self.advanced.archive_error =
                                 Some(TextKey::Settings_ArchiveAssocOpenFailed);
@@ -125,6 +144,9 @@ impl State {
                     }
                     Err(e) => {
                         self.advanced.archive_error = Some(TextKey::Settings_AdvancedActionFailed);
+                        if let Some(current) = after_failure {
+                            self.advanced.archive_registered = Some(current);
+                        }
                         error(&self.diag, &format!("archive associations: {e}"));
                     }
                 }
@@ -143,15 +165,15 @@ impl State {
                         if let Some(current) = after_failure {
                             self.advanced.filedlg = Some(current);
                         }
-                        self.advanced.message = Some(TextKey::Settings_FileDialogTakeoverFailed);
                         error(&self.diag, &format!("advanced file dialog takeover: {e}"));
+                        self.advanced.filedlg_error = true;
                     }
                 }
             }
         }
         self.refresh_advanced();
     }
-    pub(super) fn advanced_action(&mut self, id: &str, value: Value) -> bool {
+    pub(super) fn advanced_action(&mut self, id: &str) -> bool {
         let target = match id {
             "advanced.logs.open" | "advanced.logs.copy" => {
                 Some(("logs", self.advanced.paths.logs()))
@@ -182,12 +204,6 @@ impl State {
             }
             return true;
         }
-        if matches!(id, "advanced.fileDialog" | "recommended.fileDialog") {
-            if self.advanced.filedlg_enabled() {
-                self.start_file_dialog_reg(FileDialogAction::Set(value.as_bool() == Some(true)));
-            }
-            return true;
-        }
         if matches!(
             id,
             "advanced.fileDialog.switch"
@@ -196,54 +212,70 @@ impl State {
         ) {
             if self.advanced.filedlg_switch(id) {
                 self.start_file_dialog_reg(FileDialogAction::Switch);
-            } else {
-                self.refresh_advanced();
             }
+            self.refresh_advanced();
             return true;
         }
-        if matches!(id, "advanced.archiveAssoc" | "advanced.archiveAssoc.open") {
-            #[cfg(feature = "release")]
-            if id == "advanced.archiveAssoc.open" {
+        if id == "advanced.explorerTakeover.repair" {
+            self.apply_takeover(None);
+            return true;
+        }
+        if !self.advanced.fm_enabled() {
+            return false;
+        }
+        match id {
+            "advanced.explorerTakeover.openDefaults" => {
+                #[cfg(feature = "release")]
                 if self.advanced.archive_registered == Some(true) {
                     self.start_archive_assoc(ArchiveAction::Open);
                 }
-            } else if let Some(on) = value.as_bool() {
-                self.start_archive_assoc(if on {
-                    ArchiveAction::Register
-                } else {
-                    ArchiveAction::Unregister
-                });
             }
-            return true;
+            "advanced.explorerTakeover.exportSet" => {
+                self.start_default_fm(SettingsAction::ExportSet)
+            }
+            "advanced.explorerTakeover.exportRestore" => {
+                self.start_default_fm(SettingsAction::ExportRestore)
+            }
+            _ => return false,
         }
-        let action = match id {
-            "advanced.defaultFM" | "recommended.defaultFM" => {
-                if value.as_bool() == Some(true) {
-                    SettingsAction::Enable
-                } else {
-                    SettingsAction::Disable
+        self.refresh_advanced();
+        true
+    }
+    pub(super) fn apply_takeover(&mut self, request: Option<bool>) {
+        use advanced_page::TakeoverAction::*;
+        let setting = self.store.explorer_takeover();
+        for action in self.advanced.actions(CURRENT, setting, request) {
+            match action {
+                Setting(on) => {
+                    if let Err(e) = self.store.set("ExplorerTakeover", on.into()) {
+                        error(&self.diag, &format!("settings control: {e}"));
+                    }
+                }
+                Dialog(on) => self.start_file_dialog_reg(FileDialogAction::Set(on)),
+                Folder(action) => self.start_default_fm(action),
+                Register | Unregister => {
+                    #[cfg(feature = "release")]
+                    self.start_archive_assoc(if action == Register {
+                        ArchiveAction::Register
+                    } else {
+                        ArchiveAction::Unregister
+                    });
                 }
             }
-            "advanced.defaultFM.repair" => SettingsAction::Repair,
-            "advanced.defaultFM.exportSet" => SettingsAction::ExportSet,
-            "advanced.defaultFM.exportRestore" => SettingsAction::ExportRestore,
-            _ => return false,
-        };
-        if self.advanced.fm_enabled() {
-            self.start_default_fm(action);
         }
-        true
+        self.refresh_advanced();
     }
     #[cfg(not(feature = "release"))]
     fn start_default_fm(&mut self, _action: SettingsAction) {}
     fn start_file_dialog_reg(&mut self, action: FileDialogAction) {
-        if self.advanced.filedlg_busy {
+        if advanced_page::dialog_isolated()
+            || self.advanced.filedlg_isolated
+            || self.advanced.filedlg_busy
+        {
             return;
         }
         self.advanced.filedlg_busy = true;
-        if !matches!(action, FileDialogAction::Query) {
-            self.advanced.message = None;
-        }
+        self.advanced.filedlg_error = false;
         let no = self.no;
         let spawned = std::thread::Builder::new()
             .name("oriel-settings-filedlg".into())
@@ -272,10 +304,10 @@ impl State {
             });
         if let Err(e) = spawned {
             self.advanced.filedlg_busy = false;
-            self.advanced.message = Some(TextKey::Settings_FileDialogTakeoverFailed);
+            self.advanced.filedlg_loaded = true;
+            self.advanced.filedlg_error = true;
             error(&self.diag, &format!("advanced file dialog worker: {e}"));
         }
-        self.refresh_advanced();
     }
     #[cfg(feature = "release")]
     fn start_archive_assoc(&mut self, action: ArchiveAction) {
@@ -283,7 +315,11 @@ impl State {
             return;
         }
         self.advanced.archive_busy = true;
-        self.advanced.archive_error = None;
+        if !matches!(action, ArchiveAction::Query)
+            || self.advanced.archive_error != Some(TextKey::Settings_ArchiveAssocOpenFailed)
+        {
+            self.advanced.archive_error = None;
+        }
         let no = self.no;
         let s = language::strings();
         let label = s.t(TextKey::Text_Archive);
@@ -292,11 +328,22 @@ impl State {
             .name("oriel-settings-archive-assoc".into())
             .spawn(move || {
                 let mut launch_error = None;
+                let mut after_failure = None;
                 let state = (|| -> std::result::Result<_, String> {
                     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                    let (registered, launch) =
-                        archive_assoc::settings_action(action, &exe, label, description)
-                            .map_err(|e| e.to_string())?;
+                    let query = matches!(action, ArchiveAction::Query);
+                    let result = archive_assoc::settings_action(action, &exe, label, description);
+                    if result.is_err() && !query {
+                        after_failure = archive_assoc::settings_action(
+                            ArchiveAction::Query,
+                            &exe,
+                            label,
+                            description,
+                        )
+                        .ok()
+                        .map(|(registered, _)| registered);
+                    }
+                    let (registered, launch) = result.map_err(|e| e.to_string())?;
                     launch_error = launch.err().map(|e| e.to_string());
                     Ok(registered)
                 })();
@@ -305,6 +352,7 @@ impl State {
                     update: Update::Archive {
                         state,
                         launch_error,
+                        after_failure,
                     },
                 });
             });
@@ -313,7 +361,6 @@ impl State {
             self.advanced.archive_error = Some(TextKey::Settings_AdvancedActionFailed);
             error(&self.diag, &e.to_string());
         }
-        self.refresh_advanced();
     }
     #[cfg(feature = "release")]
     fn start_default_fm(&mut self, action: SettingsAction) {
@@ -321,6 +368,7 @@ impl State {
             return;
         }
         self.advanced.fm_busy = true;
+        self.advanced.fm_error = false;
         self.advanced.message = None;
         let no = self.no;
         let owner = self.hwnd.0 as isize;
@@ -330,10 +378,16 @@ impl State {
             .name("oriel-settings-default-fm".into())
             .spawn(move || {
                 let mut exported = false;
+                let mut after_failure = None;
                 let state = (|| -> std::result::Result<_, String> {
                     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                    let mut state = oriel_shell::default_fm::settings_action(action, &exe)
-                        .map_err(|e| e.to_string())?;
+                    let result = oriel_shell::default_fm::settings_action(action, &exe);
+                    if result.is_err() && action != SettingsAction::Refresh {
+                        after_failure =
+                            oriel_shell::default_fm::settings_action(SettingsAction::Refresh, &exe)
+                                .ok();
+                    }
+                    let mut state = result.map_err(|e| e.to_string())?;
                     if let Some(reg) = state.reg.take() {
                         exported = save_reg(owner, action, &reg).map_err(|e| e.to_string())?;
                     }
@@ -341,15 +395,19 @@ impl State {
                 })();
                 hub::settings_message(Message::Advanced {
                     no,
-                    update: Update::DefaultFM { state, exported },
+                    update: Update::DefaultFM {
+                        state,
+                        exported,
+                        after_failure,
+                    },
                 });
             });
         if let Err(e) = spawned {
             self.advanced.fm_busy = false;
-            self.advanced.message = Some(TextKey::Settings_AdvancedActionFailed);
+            self.advanced.fm_loaded = true;
+            self.advanced.fm_error = true;
             error(&self.diag, &e.to_string());
         }
-        self.refresh_advanced();
     }
 }
 

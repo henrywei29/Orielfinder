@@ -588,6 +588,7 @@ pub enum SettingsAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsState {
     pub is_default: bool,
+    pub any_owned: bool,
     pub leftovers: bool,
     pub reg: Option<String>,
 }
@@ -630,8 +631,13 @@ fn settings_action_at(
             &restore_targets(identity, root)?,
         )),
     };
+    let mut owned = 0;
+    for verb in VERBS {
+        owned += usize::from(owned_command(identity, root, verb)?);
+    }
     Ok(SettingsState {
-        is_default: is_default_at(identity, root)?,
+        is_default: owned == VERBS.len(),
+        any_owned: owned != 0,
         leftovers: !leftovers_at(identity, root)?.is_empty(),
         reg,
     })

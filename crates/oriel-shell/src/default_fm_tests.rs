@@ -543,3 +543,25 @@ fn hkcu_test_root_full_lifecycle() {
         "Drop must remove the unique run subtree"
     );
 }
+
+#[test]
+fn imp014_any_owned_includes_partial_but_excludes_foreign_handlers() {
+    let fixture = Fixture::new();
+    let root = &fixture.0;
+    let exe = Path::new(r"D:\OrielFolder.exe");
+    let check = |any, all| {
+        let state =
+            settings_action_at(&RELEASE, root, exe, SettingsAction::Refresh, false).unwrap();
+        assert_eq!((state.any_owned, state.is_default), (any, all));
+    };
+    check(false, false);
+    let key = Key::create(root, r"Folder\shell\open\command").unwrap();
+    key.set("DelegateExecute", "").unwrap();
+    key.set("", r#""D:\other.exe" "%1""#).unwrap();
+    check(false, false);
+    key.set("", r#""D:\OrielFolder.exe" "%1""#).unwrap();
+    check(true, false);
+    drop(key);
+    assert!(set_at(&RELEASE, root, exe, false).unwrap());
+    check(true, true);
+}

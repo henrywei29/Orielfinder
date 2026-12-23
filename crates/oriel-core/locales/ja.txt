@@ -762,16 +762,15 @@ Settings_ThemeSystem	システム
 Settings_ThemeLight	ライト
 Settings_ThemeDark	ダーク
 Settings_KeysShelf	シェルフ
-Settings_DefaultFM	既定のファイルマネージャー
 Settings_ExplorerTakeover	新しいエクスプローラー ウィンドウを引き継ぐ
-Settings_ExplorerTakeoverNote	新しく開くローカルフォルダーと圧縮ファイルを選択状態のままここで開きます。終了するまで通知領域で動作します。
+Settings_ExplorerTakeoverNote	OrielFolder を既定のファイル マネージャーに設定し、圧縮ファイルを開くアプリとして登録します。システムの「開く」と「保存」のダイアログと、他のアプリが開くエクスプローラー ウィンドウを引き継ぎ、選択状態を保ちます。有効にすると Windows の「既定のアプリ」が開きます。.zip、.rar、.7z に OrielFolder を選んでください。メイン ウィンドウを閉じても通知領域で動作し、アプリを終了すると引き継ぎを停止します。
+Settings_ExplorerTakeoverPartial	一部のみ有効です。詳細設定の「修復」で残りを有効にできます。
 Settings_DefaultFMDevDisabled	Dev では既定のファイル関連付けを変更できません。
 Settings_ArchiveAssoc	OrielFolder で圧縮ファイルを開く
-Settings_ArchiveAssocNote	登録後、Windows の「既定のアプリ」で .zip、.rar、.7z に OrielFolder を選択してください。登録だけでは現在の既定のアプリは変更されません。
 Settings_ArchiveAssocOpen	Windows の既定のアプリを開く…
 Settings_ArchiveAssocChecking	圧縮ファイルの登録状態を確認中…
-Settings_ArchiveAssocOn	登録済みです。
-Settings_ArchiveAssocOff	未登録です。
+Settings_ArchiveAssocOn	圧縮ファイルを開くアプリとして登録済みです。
+Settings_ArchiveAssocOff	圧縮ファイルを開くアプリとして未登録です。
 Settings_ArchiveAssocOpenFailed	登録は完了しましたが、既定のアプリを開けませんでした。Windows の設定から手動で開いてください。
 Settings_ShortcutsNone	（未設定）
 Settings_OnboardingTitle	紹介
@@ -802,7 +801,7 @@ Onboarding_Done	使い始める
 Onboarding_Next	次へ
 Onboarding_ThemeHint	システムは Windows の設定に従います。
 Onboarding_PageDot	ページ {0}: {1}
-Onboarding_DefaultFMNote	紹介を完了すると適用されます。
+Onboarding_DefaultFMNote	フォルダー、圧縮ファイル、「開く」と「保存」のダイアログに OrielFolder を使います。初期設定の完了時に適用され、Windows の「既定のアプリ」が開きます。圧縮ファイルに OrielFolder を選んでください。
 Onboarding_BackForward	戻る / 進む
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -820,15 +819,12 @@ Settings_RecommendedTrayName	バックグラウンドで実行
 Settings_RecommendedPreview	次回の起動時から、選んだファイルを横にプレビューします。
 Settings_RecommendedLayout	ウィンドウ内のペインの並べ方を選びます。
 Settings_RecommendedShelf	別々のフォルダーにあるファイルを集めて、まとめてコピーや移動ができます。
-Settings_RecommendedDefaultFM	フォルダーをダブルクリックすると OrielFolder で開きます。
-Settings_RecommendedTakeover	新しく開くローカルフォルダーと圧縮ファイルを選択状態のままここで開きます。
+Settings_RecommendedTakeover	フォルダー、圧縮ファイル、「開く」と「保存」のダイアログに OrielFolder を使います。有効にすると Windows の「既定のアプリ」が開くので、圧縮ファイルに OrielFolder を選んでください。
 Settings_RecommendedTray	ウィンドウを閉じても通知領域からアプリを開けます。
 Settings_RecommendedAutostart	Windows にサインインするとアプリが起動します。
-Settings_RecommendedDialog	対応アプリでファイルを開くときや保存するときに OrielFolder を使います。
 Settings_RecommendedQuickLook	ファイルを選んでスペースキーを押すとプレビューできます。
 Settings_RecommendedIndex	ファイル名を記憶して次回の検索を速くします。
 Settings_RecommendedTags	フォルダーを色分けして見つけやすくします。
-Settings_RecommendedAdvanced	詳細設定へ
 Settings_NavAppearance	外観
 Settings_NavBrowsing	ブラウズ
 Settings_NavTools	ツール
@@ -1130,7 +1126,7 @@ Settings_OpenDumps	クラッシュ ダンプ フォルダーを開く
 Settings_DefaultFMChecking	既定のファイル マネージャーを確認中…
 Settings_DefaultFMOn	OrielFolder は既定のファイル マネージャーです。
 Settings_DefaultFMOff	OrielFolder は既定のファイル マネージャーではありません。
-Settings_DefaultFMRepairNote	残存する空のフォルダー関連付けを修復します。
+Settings_DefaultFMRepairNote	不足している登録を追加するか、残っている空の登録を削除します。
 Settings_DefaultFMRegPanel	レジストリ ファイルのエクスポート
 Settings_DefaultFMRegNote	.reg ファイルをエクスポートし、フォルダーの関連付けを手動で設定または復元します。
 Settings_DefaultFMExportSet	既定に設定する .reg をエクスポート…
@@ -1249,12 +1245,11 @@ FileDialog_OverwriteBody	「{0}」は既に存在します。上書きします�
 FileDialog_FileNotFound	ファイル「{0}」が見つかりません。
 FileDialog_PathNotFound	パス「{0}」が見つかりません。
 FileDialog_InvalidFileName	有効なファイル名を入力してください。
-Settings_FileDialogTakeover	保存と開くダイアログに OrielFolder を使用する
-Settings_FileDialogTakeoverChecking	確認中…
-Settings_FileDialogTakeoverOn	有効
-Settings_FileDialogTakeoverOff	無効
-Settings_FileDialogTakeoverConflict	別のアプリがこれらのダイアログを管理しています。
-Settings_FileDialogTakeoverOwner	{0} がこれらのダイアログを管理しています。
+Settings_FileDialogTakeoverChecking	「開く」と「保存」のダイアログを確認中…
+Settings_FileDialogTakeoverOn	「開く」と「保存」のダイアログを引き継いでいます。
+Settings_FileDialogTakeoverOff	「開く」と「保存」のダイアログを引き継いでいません。
+Settings_FileDialogTakeoverConflict	別のアプリが「開く」と「保存」のダイアログを管理しています。
+Settings_FileDialogTakeoverOwner	{0} が「開く」と「保存」のダイアログを管理しています。
 Settings_FileDialogTakeoverSwitch	{0} に切り替える
 Settings_FileDialogTakeoverConfirmPrompt	システムの「開く」と「保存」のダイアログは、今後 {0} が {1} に代わって管理します。{1} の設定でいつでも元に戻せます。
 Settings_FileDialogTakeoverConfirm	切り替える

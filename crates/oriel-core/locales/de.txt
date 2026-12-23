@@ -762,16 +762,15 @@ Settings_ThemeSystem	System
 Settings_ThemeLight	Hell
 Settings_ThemeDark	Dunkel
 Settings_KeysShelf	Ablage
-Settings_DefaultFM	Standard-Dateimanager
 Settings_ExplorerTakeover	Neue Explorer-Fenster übernehmen
-Settings_ExplorerTakeoverNote	Lokale Ordner und Archive hier öffnen und die Auswahl beibehalten. OrielFolder läuft bis zum Beenden im Infobereich weiter.
+Settings_ExplorerTakeoverNote	OrielFolder wird als Standarddateimanager eingerichtet und für Archive registriert. Es übernimmt die Systemdialoge zum Öffnen und Speichern sowie neue Explorer-Fenster anderer Apps und behält die Auswahl bei. Wählen Sie in den Windows-Standard-Apps, die sich beim Aktivieren öffnen, OrielFolder für .zip, .rar und .7z aus. Nach dem Schließen des Hauptfensters läuft OrielFolder im Infobereich weiter. Die Fensterübernahme endet beim Beenden.
+Settings_ExplorerTakeoverPartial	Nur ein Teil ist aktiviert. Wählen Sie unter „Erweitert“ die Option „Reparieren“, um den Rest zu aktivieren.
 Settings_DefaultFMDevDisabled	Dev kann die Standard-Dateizuordnungen nicht ändern.
 Settings_ArchiveAssoc	Archive mit OrielFolder öffnen
-Settings_ArchiveAssocNote	Wählen Sie nach der Registrierung in den Windows-Standard-Apps OrielFolder für .zip, .rar und .7z aus. Die Registrierung ändert Ihre Standard-Apps nicht.
 Settings_ArchiveAssocOpen	Windows-Standard-Apps öffnen…
 Settings_ArchiveAssocChecking	Registrierung für Archive wird geprüft…
-Settings_ArchiveAssocOn	Registriert.
-Settings_ArchiveAssocOff	Nicht registriert.
+Settings_ArchiveAssocOn	OrielFolder ist zum Öffnen von Archiven registriert.
+Settings_ArchiveAssocOff	OrielFolder ist nicht zum Öffnen von Archiven registriert.
 Settings_ArchiveAssocOpenFailed	Registriert. Die Windows-Standard-Apps konnten nicht geöffnet werden. Öffnen Sie sie manuell in den Einstellungen.
 Settings_ShortcutsNone	(Nicht festgelegt)
 Settings_OnboardingTitle	Einführung
@@ -802,7 +801,7 @@ Onboarding_Done	Loslegen
 Onboarding_Next	Weiter
 Onboarding_ThemeHint	Das Systemdesign folgt Ihrer Windows-Einstellung.
 Onboarding_PageDot	Seite {0}: {1}
-Onboarding_DefaultFMNote	Wird beim Abschließen der Einführung angewendet.
+Onboarding_DefaultFMNote	OrielFolder für Ordner, Archive und die Dialoge zum Öffnen und Speichern verwenden. Nach der Einrichtung wird die Einstellung übernommen und die Windows-Standard-Apps öffnen sich. Wählen Sie dort OrielFolder für Archive aus.
 Onboarding_BackForward	Zurück / Vorwärts
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -821,15 +820,12 @@ Settings_RecommendedTrayName	Im Hintergrund ausführen
 Settings_RecommendedPreview	Beim nächsten Start erscheint die Vorschau der ausgewählten Datei an der Seite.
 Settings_RecommendedLayout	Wählen Sie, wie die Bereiche im Fenster angeordnet werden.
 Settings_RecommendedShelf	Sammeln Sie Dateien aus mehreren Ordnern, um sie zusammen zu kopieren oder zu verschieben.
-Settings_RecommendedDefaultFM	Öffnen Sie Ordner per Doppelklick in OrielFolder.
-Settings_RecommendedTakeover	Neue lokale Ordner und Archive hier öffnen und die Auswahl beibehalten.
+Settings_RecommendedTakeover	OrielFolder für Ordner, Archive und die Dialoge zum Öffnen und Speichern verwenden. Beim Aktivieren öffnen sich die Windows-Standard-Apps. Wählen Sie dort OrielFolder für Archive aus.
 Settings_RecommendedTray	Öffnen Sie die App nach dem Schließen über den Infobereich erneut.
 Settings_RecommendedAutostart	Die App startet bei der Anmeldung an Windows.
-Settings_RecommendedDialog	Öffnen oder speichern Sie Dateien in unterstützten Apps mit OrielFolder.
 Settings_RecommendedQuickLook	Wählen Sie eine Datei aus und drücken Sie die Leertaste für eine Vorschau.
 Settings_RecommendedIndex	Dateinamen werden für die nächste Suche gespeichert.
 Settings_RecommendedTags	Erkennen Sie Ordner schneller an ihren Farben.
-Settings_RecommendedAdvanced	Zu „Erweitert“
 Settings_NavAppearance	Darstellung
 Settings_NavBrowsing	Durchsuchen
 Settings_NavTools	Werkzeuge
@@ -1132,7 +1128,7 @@ Settings_OpenDumps	Absturzabbildordner öffnen
 Settings_DefaultFMChecking	Standarddateimanager wird geprüft…
 Settings_DefaultFMOn	OrielFolder ist der Standarddateimanager.
 Settings_DefaultFMOff	OrielFolder ist nicht der Standarddateimanager.
-Settings_DefaultFMRepairNote	Verbliebene leere Zuordnungen zum Öffnen von Ordnern reparieren.
+Settings_DefaultFMRepairNote	Fehlende Einträge ergänzen oder leere Einträge entfernen.
 Settings_DefaultFMRegPanel	Registrierungsdatei exportieren
 Settings_DefaultFMRegNote	Eine .reg-Datei exportieren, um Ordnerzuordnungen manuell festzulegen oder wiederherzustellen.
 Settings_DefaultFMExportSet	.reg zum Festlegen als Standard exportieren…
@@ -1249,12 +1245,11 @@ FileDialog_OverwriteBody	„{0}“ ist bereits vorhanden. Ersetzen?
 FileDialog_FileNotFound	Datei „{0}“ wurde nicht gefunden.
 FileDialog_PathNotFound	Pfad „{0}“ wurde nicht gefunden.
 FileDialog_InvalidFileName	Geben Sie einen gültigen Dateinamen ein.
-Settings_FileDialogTakeover	OrielFolder für Speicher- und Öffnen-Dialoge verwenden
-Settings_FileDialogTakeoverChecking	Wird geprüft…
-Settings_FileDialogTakeoverOn	Aktiviert
-Settings_FileDialogTakeoverOff	Deaktiviert
-Settings_FileDialogTakeoverConflict	Eine andere Anwendung verwaltet diese Dialoge.
-Settings_FileDialogTakeoverOwner	{0} verwaltet diese Dialoge.
+Settings_FileDialogTakeoverChecking	Dialoge zum Öffnen und Speichern werden geprüft…
+Settings_FileDialogTakeoverOn	OrielFolder übernimmt die Dialoge zum Öffnen und Speichern.
+Settings_FileDialogTakeoverOff	OrielFolder übernimmt die Dialoge zum Öffnen und Speichern nicht.
+Settings_FileDialogTakeoverConflict	Eine andere App verwaltet die Dialoge zum Öffnen und Speichern.
+Settings_FileDialogTakeoverOwner	{0} verwaltet die Dialoge zum Öffnen und Speichern.
 Settings_FileDialogTakeoverSwitch	Zu {0} wechseln
 Settings_FileDialogTakeoverConfirmPrompt	{0} übernimmt die Systemdialoge zum Öffnen und Speichern von {1}. In den Einstellungen von {1} können Sie jederzeit zurückwechseln.
 Settings_FileDialogTakeoverConfirm	Wechseln

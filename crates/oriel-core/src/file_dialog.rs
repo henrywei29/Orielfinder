@@ -353,12 +353,6 @@ pub struct PickerText {
     pub file_not_found: &'static str,
     pub path_not_found: &'static str,
     pub invalid_file_name: &'static str,
-    pub file_dialog_takeover: &'static str,
-    pub file_dialog_takeover_checking: &'static str,
-    pub file_dialog_takeover_on: &'static str,
-    pub file_dialog_takeover_off: &'static str,
-    pub file_dialog_takeover_conflict: &'static str,
-    pub file_dialog_takeover_failed: &'static str,
 }
 impl PickerText {
     pub fn current() -> Self {
@@ -386,12 +380,6 @@ impl PickerText {
             file_not_found: current(Key::FileDialog_FileNotFound),
             path_not_found: current(Key::FileDialog_PathNotFound),
             invalid_file_name: current(Key::FileDialog_InvalidFileName),
-            file_dialog_takeover: current(Key::Settings_FileDialogTakeover),
-            file_dialog_takeover_checking: current(Key::Settings_FileDialogTakeoverChecking),
-            file_dialog_takeover_on: current(Key::Settings_FileDialogTakeoverOn),
-            file_dialog_takeover_off: current(Key::Settings_FileDialogTakeoverOff),
-            file_dialog_takeover_conflict: current(Key::Settings_FileDialogTakeoverConflict),
-            file_dialog_takeover_failed: current(Key::Settings_FileDialogTakeoverFailed),
         }
     }
 }

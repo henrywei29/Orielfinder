@@ -762,16 +762,15 @@ Settings_ThemeSystem	系統
 Settings_ThemeLight	淺色
 Settings_ThemeDark	深色
 Settings_KeysShelf	暫存架
-Settings_DefaultFM	預設檔案管理員
 Settings_ExplorerTakeover	增強型檔案總管接管
-Settings_ExplorerTakeoverNote	接管新開的本機資料夾和壓縮檔視窗，並保留選取項目。關閉主視窗後仍在系統匣執行，結束程式後停止。
+Settings_ExplorerTakeoverNote	資料夾、壓縮檔和開啟 / 儲存對話方塊都使用 OrielFolder。將它設為預設檔案管理員，登錄為開啟壓縮檔的程式，接管系統的開啟和儲存對話方塊，以及其他程式新開的檔案總管視窗，並保留選取項目。啟用後，請在開啟的 Windows「預設應用程式」中為 .zip、.rar 和 .7z 選擇 OrielFolder。關閉主視窗後仍在系統匣執行，結束程式後停止接管視窗。
+Settings_ExplorerTakeoverPartial	目前只啟用了部分功能，請在進階設定中按「修復」以補齊。
 Settings_DefaultFMDevDisabled	Dev 無法變更預設檔案關聯。
 Settings_ArchiveAssoc	用 OrielFolder 開啟壓縮檔
-Settings_ArchiveAssocNote	登錄後，請在 Windows「預設應用程式」中為 .zip、.rar 和 .7z 選擇 OrielFolder。登錄本身不會變更目前的預設程式。
 Settings_ArchiveAssocOpen	開啟 Windows 預設應用程式…
 Settings_ArchiveAssocChecking	正在檢查壓縮檔登錄狀態…
-Settings_ArchiveAssocOn	已登錄。
-Settings_ArchiveAssocOff	尚未登錄。
+Settings_ArchiveAssocOn	已登錄為開啟壓縮檔的程式。
+Settings_ArchiveAssocOff	未登錄為開啟壓縮檔的程式。
 Settings_ArchiveAssocOpenFailed	已登錄，但無法開啟 Windows 預設應用程式。請從系統設定手動開啟。
 Settings_ShortcutsNone	（未設定）
 Settings_OnboardingTitle	引導介紹
@@ -802,7 +801,7 @@ Onboarding_Done	開始使用
 Onboarding_Next	下一步
 Onboarding_ThemeHint	系統主題跟隨 Windows 設定。
 Onboarding_PageDot	第 {0} 頁：{1}
-Onboarding_DefaultFMNote	完成引導時套用。
+Onboarding_DefaultFMNote	資料夾、壓縮檔和開啟 / 儲存對話方塊都使用 OrielFolder。完成引導時套用，並開啟 Windows「預設應用程式」，請在那裡為壓縮檔選擇 OrielFolder。
 Onboarding_BackForward	上一頁 / 下一頁
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -821,15 +820,12 @@ Settings_RecommendedTrayName	背景執行
 Settings_RecommendedPreview	下次啟動時，在側邊預覽選取的檔案。
 Settings_RecommendedLayout	選擇多個窗格在視窗中的排列方式。
 Settings_RecommendedShelf	先收集不同位置的檔案，再一起複製或移動。
-Settings_RecommendedDefaultFM	按兩下資料夾時用 OrielFolder 開啟。
-Settings_RecommendedTakeover	將新開的本機資料夾和壓縮檔轉到這裡，並保留選取項目。
+Settings_RecommendedTakeover	資料夾、壓縮檔和開啟 / 儲存對話方塊都使用 OrielFolder。啟用後，請在開啟的 Windows「預設應用程式」中為壓縮檔選擇 OrielFolder。
 Settings_RecommendedTray	關閉主視窗後，仍可從系統匣開啟。
 Settings_RecommendedAutostart	登入 Windows 時自動啟動應用程式。
-Settings_RecommendedDialog	在支援的應用程式中用 OrielFolder 選取或儲存檔案。
 Settings_RecommendedQuickLook	選取檔案後按空白鍵快速預覽。
 Settings_RecommendedIndex	記住檔名，讓下次搜尋更快。
 Settings_RecommendedTags	為資料夾加上顏色，方便快速辨識。
-Settings_RecommendedAdvanced	前往進階設定
 Settings_NavAppearance	外觀
 Settings_NavBrowsing	瀏覽
 Settings_NavTools	工具
@@ -1130,7 +1126,7 @@ Settings_OpenDumps	開啟損毀傾印資料夾
 Settings_DefaultFMChecking	正在檢查預設檔案管理員…
 Settings_DefaultFMOn	OrielFolder 是預設檔案管理員。
 Settings_DefaultFMOff	OrielFolder 不是預設檔案管理員。
-Settings_DefaultFMRepairNote	修復殘留的空白資料夾開啟關聯。
+Settings_DefaultFMRepairNote	補齊缺少的登錄，或清理殘留的空白登錄。
 Settings_DefaultFMRegPanel	登錄檔匯出
 Settings_DefaultFMRegNote	匯出 .reg 檔案，以手動設定或還原資料夾關聯。
 Settings_DefaultFMExportSet	匯出設為預設的 .reg…
@@ -1249,12 +1245,11 @@ FileDialog_OverwriteBody	「{0}」已存在。要取代它嗎？
 FileDialog_FileNotFound	找不到檔案「{0}」。
 FileDialog_PathNotFound	找不到路徑「{0}」。
 FileDialog_InvalidFileName	請輸入有效的檔案名稱。
-Settings_FileDialogTakeover	接管系統儲存和開啟對話方塊
-Settings_FileDialogTakeoverChecking	正在檢查…
-Settings_FileDialogTakeoverOn	已開啟
-Settings_FileDialogTakeoverOff	已關閉
-Settings_FileDialogTakeoverConflict	其他應用程式正在管理這些對話方塊。
-Settings_FileDialogTakeoverOwner	{0} 正在管理這些對話方塊。
+Settings_FileDialogTakeoverChecking	正在檢查開啟和儲存對話方塊…
+Settings_FileDialogTakeoverOn	已接管開啟和儲存對話方塊。
+Settings_FileDialogTakeoverOff	未接管開啟和儲存對話方塊。
+Settings_FileDialogTakeoverConflict	其他應用程式正在管理開啟和儲存對話方塊。
+Settings_FileDialogTakeoverOwner	{0} 正在管理開啟和儲存對話方塊。
 Settings_FileDialogTakeoverSwitch	改用 {0}
 Settings_FileDialogTakeoverConfirmPrompt	系統的開啟和儲存對話方塊將改由 {0} 接管，{1} 不再接管。之後可隨時在 {1} 的設定中切換回去。
 Settings_FileDialogTakeoverConfirm	切換

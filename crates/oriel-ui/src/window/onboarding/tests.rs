@@ -203,7 +203,7 @@ fn static_pages_measure_without_clipping_at_both_dpis_and_max_font_scale() {
 }
 
 #[test]
-fn theme_cards_preserve_custom_none_selected_and_dev_toggle_cannot_receive_focus() {
+fn imp014_theme_cards_preserve_custom_none_selected_and_dev_toggle_cannot_receive_focus() {
     let engine = TextEngine::new().unwrap();
     let bindings = crate::command::Bindings::default();
     let mut settings = Settings::default();
@@ -240,6 +240,17 @@ fn theme_cards_preserve_custom_none_selected_and_dev_toggle_cannot_receive_focus
             .iter()
             .find(|w| w.target == Target::DefaultFM)
             .unwrap();
+        use oriel_core::catalogue::Key;
+        let s = language::strings();
+        assert_eq!(fm.control.name, s.t(Key::Settings_ExplorerTakeover));
+        assert_eq!(
+            fm.control.description,
+            s.t(if model::default_fm_enabled() {
+                Key::Onboarding_DefaultFMNote
+            } else {
+                Key::Settings_DefaultFMDevDisabled
+            })
+        );
         #[cfg(not(feature = "release"))]
         {
             assert!(!fm.control.enabled);

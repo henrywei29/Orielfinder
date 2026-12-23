@@ -217,25 +217,10 @@ impl State {
             self.decorate_pages();
             return true;
         }
-        if id == "recommended.fileDialog" && matches!(c.kind, Kind::Button(_)) {
-            self.visit(Page::Advanced);
-            if let Some(index) = self.page().controls.iter().position(|c| {
-                matches!(
-                    c.id.as_str(),
-                    "advanced.fileDialog.switch" | "advanced.fileDialog.confirm"
-                )
-            }) {
-                self.focus = Focus::Control(index);
-                self.reveal_control(index);
-            }
-            return true;
-        }
         if page == Page::About && self.about_action(&id, value.clone()) {
             return true;
         }
-        if matches!(page, Page::Advanced | Page::Recommended)
-            && self.advanced_action(&id, value.clone())
-        {
+        if matches!(page, Page::Advanced | Page::Recommended) && self.advanced_action(&id) {
             return true;
         }
         if page == Page::Appearance {

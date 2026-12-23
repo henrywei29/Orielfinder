@@ -777,7 +777,7 @@ impl State {
                         .cache_previews(self.palette.generation);
                     appearance_page::build(&self.settings, self.appearance_assets.previews.clone())
                 }
-                Page::Recommended => recommended::build(&self.advanced, CURRENT),
+                Page::Recommended => recommended::build(),
                 Page::Advanced => advanced_page::build(&self.advanced),
                 Page::About => about_page::build(&self.about),
                 Page::Shortcuts => {
@@ -789,6 +789,13 @@ impl State {
                 _ => pages::build(page, &self.settings),
             };
             self.binding.load(&mut controls, &self.settings);
+            if matches!(page, Page::Advanced | Page::Recommended) {
+                self.advanced.decorate_takeover(
+                    &mut controls,
+                    CURRENT,
+                    self.settings.get_bool("ExplorerTakeover") == Some(true),
+                );
+            }
             pages::dependencies(&mut controls, &self.settings);
             self.pages[page as usize] = Some(PageState {
                 controls,
@@ -948,7 +955,7 @@ impl State {
                     page.controls = pages::build(p, &self.settings);
                 }
                 if i == Page::Recommended as usize {
-                    page.controls = recommended::build(&self.advanced, CURRENT);
+                    page.controls = recommended::build();
                 }
                 if i == Page::Advanced as usize {
                     page.controls = advanced_page::build(&self.advanced);
@@ -958,6 +965,16 @@ impl State {
                     page.controls = about_page::build(&self.about);
                 }
                 self.binding.load(&mut page.controls, &self.settings);
+                if matches!(
+                    Page::from_index(i),
+                    Some(Page::Advanced | Page::Recommended)
+                ) {
+                    self.advanced.decorate_takeover(
+                        &mut page.controls,
+                        CURRENT,
+                        self.settings.get_bool("ExplorerTakeover") == Some(true),
+                    );
+                }
                 pages::dependencies(&mut page.controls, &self.settings);
                 page.text.clear();
             }
@@ -1845,6 +1862,26 @@ impl State {
             .expect("built page")
             .controls[i];
         if let Some((key, value)) = self.binding.change(c) {
+            if key == "ExplorerTakeover" {
+                #[cfg(not(feature = "release"))]
+                let id = c.id.clone();
+                self.apply_takeover(value.as_bool());
+                #[cfg(not(feature = "release"))]
+                record(
+                    &self.diag,
+                    "settings_control_changed",
+                    &[
+                        ("id", &id),
+                        ("key", key),
+                        (
+                            "ms",
+                            &format!("{:.3}", start.elapsed().as_secs_f64() * 1000.),
+                        ),
+                    ],
+                );
+                self.dirty = true;
+                return;
+            }
             if let Err(e) = self.store.set(key, value) {
                 error(&self.diag, &format!("settings control: {e}"));
             }

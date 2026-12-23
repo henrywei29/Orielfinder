@@ -762,16 +762,15 @@ Settings_ThemeSystem	Zgodny z systemem
 Settings_ThemeLight	Jasny
 Settings_ThemeDark	Ciemny
 Settings_KeysShelf	Półka
-Settings_DefaultFM	Domyślny menedżer plików
 Settings_ExplorerTakeover	Przejmuj nowe okna Eksploratora plików
-Settings_ExplorerTakeoverNote	Otwieraj tu lokalne foldery i archiwa z zachowaniem zaznaczenia. OrielFolder działa w zasobniku do zamknięcia programu.
+Settings_ExplorerTakeoverNote	Ustaw OrielFolder jako domyślny menedżer plików i zarejestruj go do otwierania archiwów. Przejmie systemowe okna otwierania i zapisywania plików oraz okna Eksploratora otwierane przez inne aplikacje, zachowując zaznaczenie. Po włączeniu w otwartych ustawieniach aplikacji domyślnych systemu Windows wybierz OrielFolder dla .zip, .rar i .7z. Po zamknięciu głównego okna program działa w obszarze powiadomień. Zakończenie programu zatrzymuje przejmowanie okien.
+Settings_ExplorerTakeoverPartial	Włączono tylko część funkcji. Wybierz „Napraw” w ustawieniach zaawansowanych, aby włączyć pozostałe.
 Settings_DefaultFMDevDisabled	Wersja Dev nie może zmieniać domyślnych skojarzeń plików.
 Settings_ArchiveAssoc	Otwieraj archiwa w OrielFolder
-Settings_ArchiveAssocNote	Po rejestracji wybierz OrielFolder dla .zip, .rar i .7z w domyślnych aplikacjach systemu Windows. Rejestracja nie zmienia obecnych ustawień domyślnych.
 Settings_ArchiveAssocOpen	Otwórz domyślne aplikacje systemu Windows…
 Settings_ArchiveAssocChecking	Sprawdzanie rejestracji dla archiwów…
-Settings_ArchiveAssocOn	Zarejestrowano.
-Settings_ArchiveAssocOff	Nie zarejestrowano.
+Settings_ArchiveAssocOn	Zarejestrowano OrielFolder do otwierania archiwów.
+Settings_ArchiveAssocOff	Nie zarejestrowano OrielFolder do otwierania archiwów.
 Settings_ArchiveAssocOpenFailed	Rejestracja się powiodła, ale nie udało się otworzyć domyślnych aplikacji. Otwórz tę stronę w ustawieniach systemu Windows.
 Settings_ShortcutsNone	(Nie ustawiono)
 Settings_OnboardingTitle	Wprowadzenie
@@ -802,7 +801,7 @@ Onboarding_Done	Zacznij korzystać
 Onboarding_Next	Dalej
 Onboarding_ThemeHint	Motyw systemowy jest zgodny z ustawieniami Windows.
 Onboarding_PageDot	Strona {0}: {1}
-Onboarding_DefaultFMNote	Zostanie zastosowane po zakończeniu wprowadzenia.
+Onboarding_DefaultFMNote	Używaj OrielFolder do folderów, archiwów oraz okien otwierania i zapisywania plików. Po zakończeniu konfiguracji zmiana zostanie zastosowana i otworzą się ustawienia aplikacji domyślnych systemu Windows. Wybierz tam OrielFolder dla archiwów.
 Onboarding_BackForward	Wstecz / Dalej
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -821,15 +820,12 @@ Settings_RecommendedTrayName	Działaj w tle
 Settings_RecommendedPreview	Po ponownym uruchomieniu z boku pojawi się podgląd wybranego pliku.
 Settings_RecommendedLayout	Wybierz sposób rozmieszczenia paneli w oknie.
 Settings_RecommendedShelf	Zbierz pliki z kilku folderów, aby razem je skopiować lub przenieść.
-Settings_RecommendedDefaultFM	Dwukrotne kliknięcie otworzy folder w OrielFolder.
-Settings_RecommendedTakeover	Otwieraj tu nowe okna lokalnych folderów i archiwów z zachowaniem zaznaczenia.
+Settings_RecommendedTakeover	Używaj OrielFolder do folderów, archiwów oraz okien otwierania i zapisywania plików. Po włączeniu otworzą się ustawienia aplikacji domyślnych systemu Windows. Wybierz tam OrielFolder dla archiwów.
 Settings_RecommendedTray	Po zamknięciu okna otwórz aplikację z obszaru powiadomień.
 Settings_RecommendedAutostart	Uruchamiaj aplikację po zalogowaniu do systemu Windows.
-Settings_RecommendedDialog	Otwieraj i zapisuj pliki za pomocą OrielFolder w obsługiwanych aplikacjach.
 Settings_RecommendedQuickLook	Wybierz plik i naciśnij spację, aby zobaczyć podgląd.
 Settings_RecommendedIndex	Zapamiętaj nazwy plików, aby przyspieszyć kolejne wyszukiwania.
 Settings_RecommendedTags	Oznacz foldery kolorami, aby łatwiej je rozpoznać.
-Settings_RecommendedAdvanced	Zaawansowane
 Settings_NavAppearance	Wygląd
 Settings_NavBrowsing	Przeglądanie
 Settings_NavTools	Narzędzia
@@ -1132,7 +1128,7 @@ Settings_OpenDumps	Otwórz folder zrzutów awarii
 Settings_DefaultFMChecking	Sprawdzanie domyślnego menedżera plików…
 Settings_DefaultFMOn	OrielFolder jest domyślnym menedżerem plików.
 Settings_DefaultFMOff	OrielFolder nie jest domyślnym menedżerem plików.
-Settings_DefaultFMRepairNote	Napraw pozostałe puste skojarzenia otwierania folderów.
+Settings_DefaultFMRepairNote	Dodaj brakujące wpisy lub usuń pozostałe puste wpisy.
 Settings_DefaultFMRegPanel	Eksport pliku rejestru
 Settings_DefaultFMRegNote	Wyeksportuj plik .reg, aby ręcznie ustawić lub przywrócić skojarzenia folderów.
 Settings_DefaultFMExportSet	Eksportuj .reg ustawiający jako domyślny…
@@ -1249,12 +1245,11 @@ FileDialog_OverwriteBody	„{0}” już istnieje. Zastąpić plik?
 FileDialog_FileNotFound	Nie znaleziono pliku „{0}”.
 FileDialog_PathNotFound	Nie znaleziono ścieżki „{0}”.
 FileDialog_InvalidFileName	Wprowadź prawidłową nazwę pliku.
-Settings_FileDialogTakeover	Używaj OrielFolder w oknach zapisywania i otwierania plików
-Settings_FileDialogTakeoverChecking	Sprawdzanie…
-Settings_FileDialogTakeoverOn	Włączone
-Settings_FileDialogTakeoverOff	Wyłączone
-Settings_FileDialogTakeoverConflict	Inna aplikacja zarządza tymi oknami.
-Settings_FileDialogTakeoverOwner	Tymi oknami zarządza {0}.
+Settings_FileDialogTakeoverChecking	Sprawdzanie okien otwierania i zapisywania plików…
+Settings_FileDialogTakeoverOn	OrielFolder obsługuje okna otwierania i zapisywania plików.
+Settings_FileDialogTakeoverOff	OrielFolder nie obsługuje okien otwierania i zapisywania plików.
+Settings_FileDialogTakeoverConflict	Inna aplikacja zarządza oknami otwierania i zapisywania plików.
+Settings_FileDialogTakeoverOwner	{0} zarządza oknami otwierania i zapisywania plików.
 Settings_FileDialogTakeoverSwitch	Przełącz na {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} przejmie od {1} obsługę systemowych okien otwierania i zapisywania plików. W każdej chwili możesz cofnąć tę zmianę w ustawieniach {1}.
 Settings_FileDialogTakeoverConfirm	Przełącz

@@ -268,7 +268,7 @@ fn suppression_is_explicit_and_only_primary_main_can_auto_open() {
 }
 
 #[test]
-fn reduced_motion_is_instant_and_dev_default_fm_is_disabled() {
+fn imp014_reduced_motion_is_instant_and_dev_takeover_is_disabled() {
     let f = Fixture::new();
     let mut run = f.start_onboarding("sys:anim:0");
     opened(&mut run);
@@ -290,6 +290,7 @@ fn reduced_motion_is_instant_and_dev_default_fm_is_disabled() {
     run.event("onboarding:click:defaultFM", "onboarding_hook_rejected");
     assert_eq!(state(&mut run)["dfm_checked"], false);
     run.close();
+    assert_ne!(disk(&f)["ExplorerTakeover"], true);
 }
 
 #[test]

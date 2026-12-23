@@ -770,15 +770,12 @@ Settings_RecommendedTrayName	Run in background
 Settings_RecommendedPreview	Show a preview of the selected file at the side the next time you start the app.
 Settings_RecommendedLayout	Choose how panes fit together in a window.
 Settings_RecommendedShelf	Collect files from different folders to copy or move together.
-Settings_RecommendedDefaultFM	Open folders in OrielFolder when you double-click them.
-Settings_RecommendedTakeover	Open new local folders and archives here and keep your selection.
+Settings_RecommendedTakeover	Use OrielFolder for folders, archives and Open and Save dialogs. When Windows Default apps opens, choose OrielFolder for archives.
 Settings_RecommendedTray	Reopen the app from the system tray after closing the main window.
 Settings_RecommendedAutostart	Start the app when you sign in to Windows.
-Settings_RecommendedDialog	Use OrielFolder to open or save files in supported apps.
 Settings_RecommendedQuickLook	Select a file and press Space to preview it.
 Settings_RecommendedIndex	Remember file names for faster searches next time.
 Settings_RecommendedTags	Mark folders with colors to spot them quickly.
-Settings_RecommendedAdvanced	Go to Advanced
 Settings_NavAppearance	Appearance
 Settings_NavBrowsing	Browsing
 Settings_NavTools	Tools
@@ -1074,22 +1071,21 @@ Settings_AdvancedDumps	Crash dumps
 Settings_OpenLogs	Open logs folder
 Settings_OpenDumps	Open crash dumps folder
 Settings_AdvancedCopyPath	Copy path
-Settings_DefaultFM	Default file manager
 Settings_ExplorerTakeover	Take over new File Explorer windows
-Settings_ExplorerTakeoverNote	Open new local folders and archives here and keep your selection. OrielFolder runs in the system tray until you quit.
+Settings_ExplorerTakeoverNote	Make OrielFolder the default file manager, register it for archives and use it for system Open and Save dialogs. It takes over new File Explorer windows opened by other apps and keeps your selection. When Windows Default apps opens, choose OrielFolder for .zip, .rar and .7z. OrielFolder stays in the system tray when you close the main window and stops taking over windows when you quit.
+Settings_ExplorerTakeoverPartial	Only some features are on. Select Repair in Advanced settings to enable the rest.
 Settings_DefaultFMDevDisabled	Dev cannot change default file associations.
 Settings_ArchiveAssoc	Open archives with OrielFolder
-Settings_ArchiveAssocNote	After registration, choose OrielFolder for .zip, .rar and .7z in Windows Default apps. Registration leaves your current defaults unchanged.
 Settings_ArchiveAssocOpen	Open Windows Default apps…
 Settings_ArchiveAssocChecking	Checking archive registration…
-Settings_ArchiveAssocOn	Registered.
-Settings_ArchiveAssocOff	Not registered.
+Settings_ArchiveAssocOn	OrielFolder is registered to open archives.
+Settings_ArchiveAssocOff	OrielFolder isn’t registered to open archives.
 Settings_ArchiveAssocOpenFailed	Registered, but Windows Default apps could not be opened. Open it manually in Settings.
 Settings_DefaultFMChecking	Checking default file manager…
 Settings_DefaultFMOn	OrielFolder is the default file manager.
 Settings_DefaultFMOff	OrielFolder is not the default file manager.
 Settings_DefaultFMRepair	Repair
-Settings_DefaultFMRepairNote	Repair leftover empty folder-open associations.
+Settings_DefaultFMRepairNote	Add missing registrations or remove empty ones left behind.
 Settings_DefaultFMRegPanel	Registry file export
 Settings_DefaultFMRegNote	Export a .reg file to set or restore folder associations manually.
 Settings_DefaultFMExportSet	Export set-default .reg…
@@ -1151,7 +1147,7 @@ Onboarding_Done	Get Started
 Onboarding_Next	Next
 Onboarding_ThemeHint	System follows your Windows preference.
 Onboarding_PageDot	Page {0}: {1}
-Onboarding_DefaultFMNote	Applied when you finish the introduction.
+Onboarding_DefaultFMNote	Use OrielFolder for folders, archives and Open and Save dialogs. When you finish setup, this takes effect and Windows Default apps opens. Choose OrielFolder there for archives.
 Onboarding_BackForward	Back / Forward
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -1250,12 +1246,11 @@ FileDialog_OverwriteBody	“{0}” already exists. Replace it?
 FileDialog_FileNotFound	File “{0}” was not found.
 FileDialog_PathNotFound	Path “{0}” was not found.
 FileDialog_InvalidFileName	Enter a valid file name.
-Settings_FileDialogTakeover	Use OrielFolder for Save and Open dialogs
-Settings_FileDialogTakeoverChecking	Checking…
-Settings_FileDialogTakeoverOn	Enabled
-Settings_FileDialogTakeoverOff	Disabled
-Settings_FileDialogTakeoverConflict	Another application manages these dialogs.
-Settings_FileDialogTakeoverOwner	{0} manages these dialogs.
+Settings_FileDialogTakeoverChecking	Checking Open and Save dialogs…
+Settings_FileDialogTakeoverOn	OrielFolder handles Open and Save dialogs.
+Settings_FileDialogTakeoverOff	OrielFolder doesn’t handle Open and Save dialogs.
+Settings_FileDialogTakeoverConflict	Another app manages Open and Save dialogs.
+Settings_FileDialogTakeoverOwner	{0} manages Open and Save dialogs.
 Settings_FileDialogTakeoverSwitch	Switch to {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} will take over the system Open and Save dialogs from {1}. You can switch back anytime in the settings for {1}.
 Settings_FileDialogTakeoverConfirm	Switch

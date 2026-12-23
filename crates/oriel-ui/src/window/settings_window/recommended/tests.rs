@@ -3,38 +3,50 @@ use oriel_core::{
     identity::{DEV, RELEASE},
     paths::AppPaths,
 };
-use oriel_shell::{default_fm::SettingsState, file_dialog_reg::RegState};
+use oriel_shell::file_dialog_reg::RegState;
 
 fn model() -> advanced_page::Model {
-    advanced_page::Model::new(AppPaths::from_local_app_data(r"D:\fixture"))
+    let mut m = advanced_page::Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+    m.filedlg_loaded = true;
+    m.filedlg_isolated = false;
+    m
+}
+
+fn decorated(m: &advanced_page::Model, identity: &oriel_core::identity::Identity) -> Vec<Control> {
+    let mut rows = build();
+    m.decorate_takeover(&mut rows, identity, false);
+    rows
 }
 
 #[test]
-fn recommended_rows_bind_in_both_directions_in_list_order() {
+fn imp014_recommended_rows_bind_in_both_directions_in_list_order() {
     let model = model();
     let mut settings = Settings::default();
-    let mut rows = build(&model, &DEV);
+    let mut rows = decorated(&model, &DEV);
     let mut original = [Page::General, Page::Browsing, Page::Tools]
         .into_iter()
         .flat_map(|p| pages::build(p, &settings))
         .collect::<Vec<_>>();
     original.extend(advanced_page::build(&model));
+    model.decorate_takeover(&mut original, &DEV, false);
     original.extend(appearance_page::build(&settings, Default::default()));
     let ids = [
         "preview",
         "layout",
         "shelf",
-        "defaultFM",
         "explorerTakeover",
         "tray",
         "autostart",
-        "fileDialog",
         "quickLook",
         "indexEnabled",
         "tags",
     ];
     assert_eq!(rows.len(), ids.len() + 1);
     assert!(!rows[0].focusable());
+    assert!(rows[1..]
+        .iter()
+        .map(|c| c.glyph.unwrap())
+        .eq([0xe8a1, 0xe8a9, 0xe8b7, 0xe8ab, 0xe7f4, 0xe768, 0xe890, 0xe721, 0xe8ec,]));
     let mut binding = Binding::default();
     binding.load(&mut rows, &settings);
     binding.load(&mut original, &settings);
@@ -42,7 +54,7 @@ fn recommended_rows_bind_in_both_directions_in_list_order() {
         let i = i + 1;
         assert_eq!(rows[i].id, format!("recommended.{id}"));
         assert!(rows[i].glyph.is_some() && !rows[i].description.is_empty());
-        if matches!(id, "defaultFM" | "fileDialog" | "autostart") {
+        if id == "autostart" {
             assert!(rows[i].binding.is_none());
             continue;
         }
@@ -76,65 +88,22 @@ fn recommended_rows_bind_in_both_directions_in_list_order() {
 }
 
 #[test]
-fn recommended_system_states_use_shared_reasons_without_writes() {
+fn imp014_recommended_system_states_use_shared_reasons_without_writes() {
     let s = language::strings();
     let mut m = model();
-    let rows = build(&m, &DEV);
-    assert!(!rows[4].enabled);
-    assert!(rows[4]
+    assert!(decorated(&m, &DEV)[4]
         .description
         .contains(s.t(TextKey::Settings_DefaultFMDevDisabled)));
-    let rows = build(&m, &RELEASE);
-    assert!(rows[4]
+    assert!(decorated(&m, &RELEASE)[4]
         .description
         .contains(s.t(TextKey::Settings_DefaultFMChecking)));
-    assert!(rows[8]
-        .description
-        .contains(s.t(TextKey::Settings_FileDialogTakeoverChecking)));
-    m.fm_loaded = true;
-    m.filedlg_loaded = true;
-    for on in [true, false] {
-        m.fm = Some(SettingsState {
-            is_default: on,
-            leftovers: false,
-            reg: None,
-        });
-        m.filedlg = Some(RegState {
-            is_enabled: on,
-            ..Default::default()
-        });
-        for busy in [true, false] {
-            m.fm_busy = busy;
-            m.filedlg_busy = busy;
-            let rows = build(&m, &RELEASE);
-            for i in [4, 8] {
-                assert_eq!(rows[i].enabled, !busy);
-                assert_eq!(rows[i].value(), Value::Bool(on));
-            }
-        }
-    }
-    for (i, reason) in [
-        (4, TextKey::Settings_AdvancedActionFailed),
-        (8, TextKey::Settings_FileDialogTakeoverFailed),
-    ] {
-        m.message = Some(reason);
-        assert!(build(&m, &RELEASE)[i].description.contains(s.t(reason)));
-    }
-    m.message = None;
     m.filedlg = Some(RegState {
         sibling_owner: Some(RELEASE.display_name),
         ..Default::default()
     });
-    let rows = build(&m, &DEV);
-    assert!(matches!(rows[8].kind, Kind::Button(_)));
-    assert!(rows[8].description.contains(RELEASE.display_name));
-    assert_eq!(rows[8].name, s.t(TextKey::Settings_RecommendedAdvanced));
-    m.filedlg.as_mut().unwrap().has_foreign_conflict = true;
-    let rows = build(&m, &DEV);
-    assert!(matches!(rows[8].kind, Kind::Toggle(_)) && !rows[8].enabled);
-    assert!(rows[8]
-        .description
-        .contains(s.t(TextKey::Settings_FileDialogTakeoverConflict)));
+    let rows = decorated(&m, &DEV);
+    assert!(matches!(rows[4].kind, Kind::Toggle(false)) && rows[4].enabled);
+    assert!(rows[4].description.contains(RELEASE.display_name));
 }
 
 #[test]
@@ -156,7 +125,7 @@ fn recommended_text_placement_preserves_plain_cards() {
 }
 
 #[test]
-fn recommended_layout_wraps_and_hits_the_painted_cards_in_every_language() {
+fn imp014_recommended_layout_wraps_and_hits_the_painted_cards_in_every_language() {
     let _guard = crate::test_language::ProcessLanguage::capture();
     let engine = TextEngine::new().unwrap();
     let mut m = model();
@@ -169,7 +138,7 @@ fn recommended_layout_wraps_and_hits_the_painted_cards_in_every_language() {
         let mut settings = Settings::default();
         settings.set_string("Language", lang.code());
         assert_eq!(language::initialize(&settings), lang);
-        let rows = build(&m, &DEV);
+        let rows = decorated(&m, &DEV);
         for level in [0., 3., 5.] {
             let threshold = 732. + level * 40.;
             for width in [240., 400., threshold - 1., threshold, 741., 1100.] {
@@ -183,8 +152,8 @@ fn recommended_layout_wraps_and_hits_the_painted_cards_in_every_language() {
                     .collect();
                 let arranged = layout(&rows, &text, width, level, 0.);
                 let slots = &arranged.slots;
-                assert_eq!(slots[7].rect[0] > 0., width >= threshold);
-                assert_eq!(slots[6].rect[0], 0.);
+                assert_eq!(slots[6].rect[0] > 0., width >= threshold);
+                assert_eq!(slots[5].rect[0], 0.);
                 if width == threshold {
                     let combo = slots[2].rect;
                     assert_eq!(combo[2] - combo[0], 360. + level * 20.);

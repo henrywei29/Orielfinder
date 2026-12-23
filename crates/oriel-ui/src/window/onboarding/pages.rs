@@ -755,7 +755,7 @@ pub(super) fn build(
             let label_width = content - 112.;
             let title = wrapped(
                 engine,
-                s.t(TextKey::Settings_DefaultFM),
+                s.t(TextKey::Settings_ExplorerTakeover),
                 label_width,
                 14. + level,
                 false,
@@ -770,7 +770,7 @@ pub(super) fn build(
             scene.widget(
                 engine,
                 Target::DefaultFM,
-                s.t(TextKey::Settings_DefaultFM),
+                s.t(TextKey::Settings_ExplorerTakeover),
                 [left, y, left + content, y + h],
                 Kind::Toggle(false),
                 14. + level,
@@ -781,7 +781,7 @@ pub(super) fn build(
             }
             scene.label(
                 engine,
-                TextKey::Settings_DefaultFM,
+                TextKey::Settings_ExplorerTakeover,
                 [left + 16., y + 16., left + 16. + label_width, 0.],
                 14. + level,
                 p.text_primary,

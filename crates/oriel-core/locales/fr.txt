@@ -762,16 +762,15 @@ Settings_ThemeSystem	Système
 Settings_ThemeLight	Clair
 Settings_ThemeDark	Sombre
 Settings_KeysShelf	Étagère
-Settings_DefaultFM	Gestionnaire de fichiers par défaut
 Settings_ExplorerTakeover	Reprendre les nouvelles fenêtres de l’Explorateur
-Settings_ExplorerTakeoverNote	Ouvrez ici les dossiers et archives locaux en conservant la sélection. OrielFolder reste dans la zone de notification jusqu’à ce que vous le quittiez.
+Settings_ExplorerTakeoverNote	Définissez OrielFolder comme gestionnaire de fichiers par défaut et inscrivez-le pour ouvrir les archives. Il gère les boîtes de dialogue Ouvrir et Enregistrer et reprend les fenêtres de l’Explorateur ouvertes par d’autres applications en conservant la sélection. À l’activation, choisissez OrielFolder pour .zip, .rar et .7z dans les applications par défaut de Windows. Après fermeture de la fenêtre principale, il reste dans la zone de notification. La reprise des fenêtres cesse quand vous quittez l’application.
+Settings_ExplorerTakeoverPartial	Seules certaines fonctions sont activées. Cliquez sur « Réparer » dans « Avancé » pour activer les autres.
 Settings_DefaultFMDevDisabled	Dev ne peut pas modifier les associations de fichiers par défaut.
 Settings_ArchiveAssoc	Ouvrir les archives avec OrielFolder
-Settings_ArchiveAssocNote	Après l’inscription, choisissez OrielFolder pour .zip, .rar et .7z dans les applications par défaut de Windows. L’inscription ne modifie pas vos choix actuels.
 Settings_ArchiveAssocOpen	Ouvrir les applications par défaut de Windows…
 Settings_ArchiveAssocChecking	Vérification de l’inscription pour les archives…
-Settings_ArchiveAssocOn	Inscription effectuée.
-Settings_ArchiveAssocOff	Aucune inscription.
+Settings_ArchiveAssocOn	OrielFolder est inscrit pour ouvrir les archives.
+Settings_ArchiveAssocOff	OrielFolder n’est pas inscrit pour ouvrir les archives.
 Settings_ArchiveAssocOpenFailed	Inscription effectuée. Impossible d’ouvrir les applications par défaut de Windows. Ouvrez cette page dans les paramètres.
 Settings_ShortcutsNone	(Non défini)
 Settings_OnboardingTitle	Présentation
@@ -802,7 +801,7 @@ Onboarding_Done	Commencer
 Onboarding_Next	Suivant
 Onboarding_ThemeHint	Système suit votre préférence Windows.
 Onboarding_PageDot	Page {0} : {1}
-Onboarding_DefaultFMNote	Appliqué à la fin de la présentation.
+Onboarding_DefaultFMNote	Utilisez OrielFolder pour les dossiers, les archives et les boîtes de dialogue Ouvrir et Enregistrer. À la fin de la présentation, ce réglage s’applique et les applications par défaut de Windows s’ouvrent. Choisissez-y OrielFolder pour les archives.
 Onboarding_BackForward	Précédent / Suivant
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -818,15 +817,12 @@ Settings_RecommendedTrayName	En arrière-plan
 Settings_RecommendedPreview	Au prochain démarrage, un aperçu du fichier sélectionné apparaît sur le côté.
 Settings_RecommendedLayout	Choisissez la disposition des volets dans la fenêtre.
 Settings_RecommendedShelf	Regroupez des fichiers de plusieurs dossiers pour les copier ou les déplacer ensemble.
-Settings_RecommendedDefaultFM	Un double-clic ouvre les dossiers dans OrielFolder.
-Settings_RecommendedTakeover	Ouvrez ici les nouveaux dossiers et archives locaux en conservant la sélection.
+Settings_RecommendedTakeover	Utilisez OrielFolder pour les dossiers, les archives et les boîtes de dialogue Ouvrir et Enregistrer. À l’activation, les applications par défaut de Windows s’ouvrent. Choisissez-y OrielFolder pour les archives.
 Settings_RecommendedTray	Après avoir fermé la fenêtre, rouvrez l’application depuis la zone de notification.
 Settings_RecommendedAutostart	L’application démarre à la connexion à Windows.
-Settings_RecommendedDialog	Utilisez OrielFolder pour ouvrir ou enregistrer des fichiers dans les applications compatibles.
 Settings_RecommendedQuickLook	Sélectionnez un fichier et appuyez sur Espace pour le prévisualiser.
 Settings_RecommendedIndex	Mémorisez les noms de fichiers pour accélérer les prochaines recherches.
 Settings_RecommendedTags	Repérez vos dossiers grâce à des couleurs.
-Settings_RecommendedAdvanced	Options avancées
 Settings_NavAppearance	Apparence
 Settings_NavBrowsing	Navigation
 Settings_NavTools	Outils
@@ -1132,7 +1128,7 @@ Settings_OpenDumps	Ouvrir le dossier des vidages sur incident
 Settings_DefaultFMChecking	Vérification du gestionnaire de fichiers par défaut…
 Settings_DefaultFMOn	OrielFolder est le gestionnaire de fichiers par défaut.
 Settings_DefaultFMOff	OrielFolder n’est pas le gestionnaire de fichiers par défaut.
-Settings_DefaultFMRepairNote	Réparer les associations vides d’ouverture de dossiers restantes.
+Settings_DefaultFMRepairNote	Ajouter les entrées manquantes ou supprimer les entrées vides restantes.
 Settings_DefaultFMRegPanel	Exportation de fichier de Registre
 Settings_DefaultFMRegNote	Exporter un fichier .reg pour définir ou restaurer manuellement les associations de dossiers.
 Settings_DefaultFMExportSet	Exporter le .reg de définition par défaut…
@@ -1249,12 +1245,11 @@ FileDialog_OverwriteBody	« {0} » existe déjà. Le remplacer ?
 FileDialog_FileNotFound	Fichier « {0} » introuvable.
 FileDialog_PathNotFound	Chemin « {0} » introuvable.
 FileDialog_InvalidFileName	Saisissez un nom de fichier valide.
-Settings_FileDialogTakeover	Utiliser OrielFolder pour les boîtes de dialogue Enregistrer et Ouvrir
-Settings_FileDialogTakeoverChecking	Vérification…
-Settings_FileDialogTakeoverOn	Activé
-Settings_FileDialogTakeoverOff	Désactivé
-Settings_FileDialogTakeoverConflict	Une autre application gère ces boîtes de dialogue.
-Settings_FileDialogTakeoverOwner	{0} gère ces boîtes de dialogue.
+Settings_FileDialogTakeoverChecking	Vérification des boîtes de dialogue Ouvrir et Enregistrer…
+Settings_FileDialogTakeoverOn	OrielFolder gère les boîtes de dialogue Ouvrir et Enregistrer.
+Settings_FileDialogTakeoverOff	OrielFolder ne gère pas les boîtes de dialogue Ouvrir et Enregistrer.
+Settings_FileDialogTakeoverConflict	Une autre application gère les boîtes de dialogue Ouvrir et Enregistrer.
+Settings_FileDialogTakeoverOwner	{0} gère les boîtes de dialogue Ouvrir et Enregistrer.
 Settings_FileDialogTakeoverSwitch	Passer à {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} gérera les boîtes de dialogue système Ouvrir et Enregistrer à la place de {1}. Vous pourrez revenir en arrière à tout moment dans les paramètres de {1}.
 Settings_FileDialogTakeoverConfirm	Changer

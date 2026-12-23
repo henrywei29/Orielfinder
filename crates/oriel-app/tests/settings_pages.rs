@@ -420,7 +420,10 @@ fn recommended_and_original_pages_share_live_values_in_two_windows() {
     r.open("recommended");
     let state = r.state();
     assert_eq!(state["page"], "recommended");
-    assert_eq!(control(&state, "recommended.defaultFM")[4], "false");
+    for old in ["recommended.defaultFM", "recommended.fileDialog"] {
+        assert!(!state["controls"].as_str().unwrap().contains(old));
+    }
+    assert_eq!(control(&state, "recommended.explorerTakeover")[4], "true");
     r.set("recommended.layout", 1.into(), "MultiPaneLayoutMode");
     for no in ["1", "2"] {
         assert_eq!(r.event(no, "multi:state", "multi_state")["shape"], "tiled");
@@ -1051,4 +1054,35 @@ fn page_commands_flip_the_key_and_refresh_the_settings_window() {
     assert_eq!(r.saved()["ShowCheckboxes"], true);
     assert_eq!(r.saved()["RememberWindowPosition"], false);
     assert_eq!(r.saved()["ShowCopilotMenu"], true);
+}
+
+#[test]
+fn imp014_dev_takeover_syncs_both_pages_and_disk() {
+    let mut r = Run::start("settings:open:recommended");
+    r.ready("recommended", 1);
+    let path = r.root.join(CURRENT.data_dir_name).join("settings.json");
+    for (from, to, on) in [
+        ("recommended", "advanced", true),
+        ("advanced", "recommended", false),
+    ] {
+        let id = format!("{from}.explorerTakeover");
+        let before = count(&r.events(), "settings_control_changed");
+        r.set(&id, on.into(), "ExplorerTakeover");
+        r.wait(|events| {
+            events
+                .iter()
+                .filter(|e| e["event"] == "settings_control_changed")
+                .skip(before)
+                .any(|e| e["id"] == id && e["key"] == "ExplorerTakeover")
+                && json::from_slice::<Value>(&fs::read(&path).unwrap_or_default())
+                    .is_ok_and(|v| v["ExplorerTakeover"] == on)
+        });
+        r.open(to);
+        assert_eq!(
+            control(&r.state(), &format!("{to}.explorerTakeover"))[3],
+            on.to_string()
+        );
+    }
+    r.close();
+    assert_eq!(r.saved()["ExplorerTakeover"], false);
 }

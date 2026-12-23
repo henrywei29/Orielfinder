@@ -19,6 +19,7 @@ pub const SLOTS: [&str; 2] = [
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegState {
     pub is_enabled: bool,
+    pub any_owned: bool,
     pub has_foreign_conflict: bool,
     /// Display name of the other OrielFolder identity, even in a mixed conflict.
     pub sibling_owner: Option<&'static str>,
@@ -282,7 +283,7 @@ impl RegState {
     fn observe(&mut self, owner: Owner, configured: bool) {
         self.is_enabled &= owner == Owner::Current && configured;
         match owner {
-            Owner::Current => {}
+            Owner::Current => self.any_owned = true,
             Owner::Sibling(name) => self.sibling_owner = Some(name),
             Owner::Foreign => self.has_foreign_conflict = true,
         }
@@ -333,11 +334,14 @@ pub fn query_at(
         is_enabled: true,
         ..Default::default()
     };
-    for (flags, expected_dll) in installed_views(root, identity, expected_dll) {
+    for (flags, expected_dll) in proxy_views(identity, expected_dll) {
+        // An optional x86 proxy can leave owned slots after its DLL is gone.
+        let installed =
+            !root.is_system_classes() || flags == KEY_WOW64_64KEY || expected_dll.is_file();
         let root = View { root, flags };
         for slot in SLOTS {
             let Some(key) = RegKey::open(root, slot)? else {
-                state.is_enabled = false;
+                state.is_enabled &= !installed;
                 continue;
             };
             let path = key.string("")?.map(PathBuf::from).unwrap_or_default();
@@ -345,7 +349,12 @@ pub fn query_at(
                 .as_os_str()
                 .eq_ignore_ascii_case(expected_dll.as_os_str())
                 && key.string("ThreadingModel")?.as_deref() == Some("Apartment");
-            state.observe(owner(identity, flags, &path), configured);
+            let owner = owner(identity, flags, &path);
+            if installed {
+                state.observe(owner, configured);
+            } else {
+                state.any_owned |= owner == Owner::Current;
+            }
         }
     }
     Ok(state)
@@ -494,9 +503,7 @@ pub fn self_heal_if_host_missing_at(
 
 pub fn query_current(exe_path: &Path) -> Result<RegState, RegError> {
     let dll = expected_proxy_dll(exe_path, CURRENT).ok_or(RegError::InvalidDll)?;
-    let root = ClassesRoot::current_user_classes();
-    let _ = self_heal_if_host_missing_at(&root, CURRENT, exe_path)?;
-    query_at(&root, CURRENT, &dll)
+    query_at(&ClassesRoot::current_user_classes(), CURRENT, &dll)
 }
 
 pub fn set_current(exe_path: &Path, enable: bool) -> Result<RegState, RegError> {

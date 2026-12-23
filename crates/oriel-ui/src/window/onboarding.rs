@@ -479,18 +479,62 @@ impl State {
         );
         #[cfg(feature = "release")]
         if model::default_fm_enabled() && self.default_fm {
+            use oriel_core::catalogue::Key as TextKey;
+            use oriel_shell::{
+                archive_assoc::{self, Action},
+                default_fm::{self, SettingsAction},
+                file_dialog_reg,
+            };
+            if let Err(e) = self.store.set("ExplorerTakeover", true.into()) {
+                error(&self.diag, &format!("onboarding takeover: {e}"));
+            }
+            let s = language::strings();
+            let label = s.t(TextKey::Text_Archive);
+            let description = s.t(TextKey::Settings_ArchiveAssoc);
             if let Err(e) = std::thread::Builder::new()
                 .name("oriel-onboarding-dfm".into())
-                .spawn(|| {
-                    let result =
-                        std::env::current_exe()
-                            .map_err(|e| e.to_string())
-                            .and_then(|exe| {
-                                oriel_shell::default_fm::set_as_default(&exe)
-                                    .map_err(|e| e.to_string())
-                            });
-                    if let Err(e) = result {
-                        hub::hub_event("onboarding_dfm_error", &[("error", &e)]);
+                .spawn(move || {
+                    let exe = match std::env::current_exe() {
+                        Ok(exe) => exe,
+                        Err(e) => {
+                            hub::hub_event("onboarding_dfm_error", &[("error", &e.to_string())]);
+                            return;
+                        }
+                    };
+                    if let Err(e) = default_fm::settings_action(SettingsAction::Enable, &exe) {
+                        hub::hub_event("onboarding_dfm_error", &[("error", &e.to_string())]);
+                    }
+                    let dialog = file_dialog_reg::query_current(&exe).and_then(|state| {
+                        if state.is_enabled
+                            || state.has_foreign_conflict
+                            || state.sibling_owner.is_some()
+                        {
+                            Ok(state)
+                        } else {
+                            file_dialog_reg::set_current(&exe, true)
+                        }
+                    });
+                    if let Err(e) = dialog {
+                        hub::hub_event("onboarding_dialog_error", &[("error", &e.to_string())]);
+                    }
+                    let archive =
+                        |action| archive_assoc::settings_action(action, &exe, label, description);
+                    let result = archive(Action::Query).and_then(|(registered, launch)| {
+                        if registered {
+                            Ok((registered, launch))
+                        } else {
+                            archive(Action::Register)
+                        }
+                    });
+                    match result {
+                        Ok((_, Ok(()))) => {}
+                        Ok((_, Err(e))) => hub::hub_event(
+                            "onboarding_defaults_error",
+                            &[("error", &e.to_string())],
+                        ),
+                        Err(e) => {
+                            hub::hub_event("onboarding_archive_error", &[("error", &e.to_string())])
+                        }
                     }
                 })
             {

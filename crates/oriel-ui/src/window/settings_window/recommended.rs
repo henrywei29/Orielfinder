@@ -1,9 +1,8 @@
 //! Alternate bindings for the same settings and system actions. No I/O here.
 use super::*;
-use crate::controls::{ButtonStyle, PageLayout};
-use oriel_core::identity::Identity;
+use crate::controls::PageLayout;
 
-pub(super) fn build(model: &advanced_page::Model, identity: &Identity) -> Vec<Control> {
+pub(super) fn build() -> Vec<Control> {
     let s = language::strings();
     let toggle = |id: &str, name, note, key| {
         let mut c = Control::new(id, s.t(name), Kind::Toggle(false));
@@ -31,12 +30,6 @@ pub(super) fn build(model: &advanced_page::Model, identity: &Identity) -> Vec<Co
             Some("ShelfEnabled"),
         ),
         toggle(
-            "recommended.defaultFM",
-            TextKey::Settings_DefaultFM,
-            TextKey::Settings_RecommendedDefaultFM,
-            None,
-        ),
-        toggle(
             "recommended.explorerTakeover",
             TextKey::Settings_ExplorerTakeover,
             TextKey::Settings_RecommendedTakeover,
@@ -52,12 +45,6 @@ pub(super) fn build(model: &advanced_page::Model, identity: &Identity) -> Vec<Co
             "recommended.autostart",
             TextKey::Settings_Autostart,
             TextKey::Settings_RecommendedAutostart,
-            None,
-        ),
-        toggle(
-            "recommended.fileDialog",
-            TextKey::Settings_FileDialogTakeover,
-            TextKey::Settings_RecommendedDialog,
             None,
         ),
         toggle(
@@ -80,61 +67,11 @@ pub(super) fn build(model: &advanced_page::Model, identity: &Identity) -> Vec<Co
         ),
     ];
     for (row, glyph) in rows.iter_mut().skip(1).zip([
-        0xe8a1, 0xe8a9, 0xe8b7, 0xe8da, 0xe8ab, 0xe7f4, 0xe768, 0xe8e5, 0xe890, 0xe721, 0xe8ec,
+        0xe8a1, 0xe8a9, 0xe8b7, 0xe8ab, 0xe7f4, 0xe768, 0xe890, 0xe721, 0xe8ec,
     ]) {
         row.glyph = Some(glyph);
     }
-    decorate(&mut rows, model, identity);
     rows
-}
-
-pub(super) fn decorate(rows: &mut [Control], model: &advanced_page::Model, identity: &Identity) {
-    let s = language::strings();
-    for c in rows {
-        match c.id.as_str() {
-            "recommended.defaultFM" => {
-                c.kind = Kind::Toggle(model.fm.as_ref().is_some_and(|fm| fm.is_default));
-                c.enabled = advanced_page::default_fm_enabled(identity, model.fm_busy);
-                c.description = s.t(TextKey::Settings_RecommendedDefaultFM).into();
-                if !c.enabled || !model.fm_loaded {
-                    c.description.push('\n');
-                    c.description.push_str(model.fm_text_for(identity));
-                }
-                if identity.allows_default_associations
-                    && model.message == Some(TextKey::Settings_AdvancedActionFailed)
-                {
-                    c.description.push('\n');
-                    c.description
-                        .push_str(s.t(TextKey::Settings_AdvancedActionFailed));
-                }
-            }
-            "recommended.fileDialog" => {
-                c.name = s.t(TextKey::Settings_FileDialogTakeover).into();
-                c.row_label = None;
-                c.kind = Kind::Toggle(model.filedlg_on());
-                c.enabled = model.filedlg_enabled();
-                c.description = s.t(TextKey::Settings_RecommendedDialog).into();
-                if !c.enabled || !model.filedlg_loaded {
-                    c.description.push('\n');
-                    c.description.push_str(&model.filedlg_text());
-                }
-                if model.message == Some(TextKey::Settings_FileDialogTakeoverFailed) {
-                    c.description.push('\n');
-                    c.description
-                        .push_str(s.t(TextKey::Settings_FileDialogTakeoverFailed));
-                }
-                if model.filedlg_owner().is_some() && !model.filedlg_busy {
-                    c.row_label = Some(std::mem::replace(
-                        &mut c.name,
-                        s.t(TextKey::Settings_RecommendedAdvanced).into(),
-                    ));
-                    c.kind = Kind::Button(ButtonStyle::Normal);
-                    c.enabled = true;
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 pub(super) fn layout(

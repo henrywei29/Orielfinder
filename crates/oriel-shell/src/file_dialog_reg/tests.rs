@@ -258,7 +258,13 @@ fn lifecycle_partial_and_missing_host() -> Result<(), RegError> {
         },
         SLOTS[1],
     )?;
-    assert_eq!(state()?, RegState::default());
+    assert_eq!(
+        state()?,
+        RegState {
+            any_owned: true,
+            ..RegState::default()
+        }
+    );
     enable_at(&root, &DEV, &dll())?;
     assert!(state()?.is_enabled);
     assert!(self_heal_if_host_missing_at(
@@ -416,5 +422,34 @@ fn release_dialog_views_register_and_remove_both_architectures() -> Result<(), R
     assert!(query_at(&root, &RELEASE, &native)?.is_enabled);
     assert!(disable_at(&root, &RELEASE)?);
     assert!(!query_at(&root, &RELEASE, &native)?.is_enabled);
+    Ok(())
+}
+
+#[test]
+fn imp014_dialog_any_owned_includes_incomplete_views() {
+    for (flags, path) in proxy_views(&DEV, &dll()) {
+        let mut state = RegState {
+            is_enabled: true,
+            ..Default::default()
+        };
+        state.observe(Owner::Sibling(RELEASE.display_name), false);
+        state.observe(Owner::Foreign, false);
+        assert!(!state.any_owned);
+        state.observe(owner(&DEV, flags, &path), false);
+        assert!(state.any_owned && !state.is_enabled);
+    }
+}
+
+#[test]
+fn imp014_dialog_single_slot_in_either_view() -> Result<(), RegError> {
+    let root = fixture("imp014");
+    for (flags, path) in proxy_views(&DEV, &dll()) {
+        let view = View { root: &root, flags };
+        RegKey::create(view, SLOTS[1])?.set("", path.to_str().unwrap())?;
+        let state = query_at(&root, &DEV, &dll())?;
+        assert!(state.any_owned && !state.is_enabled);
+        assert!(disable_at(&root, &DEV)?);
+        assert!(!query_at(&root, &DEV, &dll())?.any_owned);
+    }
     Ok(())
 }

@@ -13,7 +13,7 @@ fn onboarding_catalogue_is_complete_in_all_ten_languages() {
         "Settings_ThemeLight",
         "Settings_ThemeDark",
         "Settings_KeysShelf",
-        "Settings_DefaultFM",
+        "Settings_ExplorerTakeover",
         "Settings_DefaultFMDevDisabled",
         "Settings_ShortcutsNone",
         "Settings_OnboardingTitle",

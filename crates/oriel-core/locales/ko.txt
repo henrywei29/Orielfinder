@@ -762,16 +762,15 @@ Settings_ThemeSystem	시스템
 Settings_ThemeLight	라이트
 Settings_ThemeDark	다크
 Settings_KeysShelf	선반
-Settings_DefaultFM	기본 파일 관리자
 Settings_ExplorerTakeover	새 파일 탐색기 창 가져오기
-Settings_ExplorerTakeoverNote	새로 여는 로컬 폴더와 압축 파일을 선택 항목과 함께 여기에서 엽니다. 종료할 때까지 시스템 트레이에서 실행됩니다.
+Settings_ExplorerTakeoverNote	OrielFolder를 기본 파일 관리자로 설정하고 압축 파일을 여는 앱으로 등록합니다. 시스템 열기 및 저장 대화 상자와 다른 앱에서 여는 새 파일 탐색기 창을 가져오고 선택 항목을 유지합니다. 켜면 Windows 기본 앱이 열립니다. .zip, .rar, .7z에 OrielFolder를 선택하세요. 기본 창을 닫아도 시스템 트레이에서 실행되며 앱을 종료하면 창을 가져오지 않습니다.
+Settings_ExplorerTakeoverPartial	일부만 켜져 있습니다. 고급 설정에서 ‘복구’를 눌러 나머지도 켜세요.
 Settings_DefaultFMDevDisabled	Dev에서는 기본 파일 연결을 변경할 수 없습니다.
 Settings_ArchiveAssoc	OrielFolder로 압축 파일 열기
-Settings_ArchiveAssocNote	등록 후 Windows 기본 앱에서 .zip, .rar, .7z에 대해 OrielFolder를 선택하세요. 등록만으로는 현재 기본 앱이 변경되지 않습니다.
 Settings_ArchiveAssocOpen	Windows 기본 앱 열기…
 Settings_ArchiveAssocChecking	압축 파일 등록 상태 확인 중…
-Settings_ArchiveAssocOn	등록됨.
-Settings_ArchiveAssocOff	등록되지 않음.
+Settings_ArchiveAssocOn	압축 파일을 여는 앱으로 등록되어 있습니다.
+Settings_ArchiveAssocOff	압축 파일을 여는 앱으로 등록되어 있지 않습니다.
 Settings_ArchiveAssocOpenFailed	등록했지만 Windows 기본 앱을 열 수 없습니다. 설정에서 직접 열어 주세요.
 Settings_ShortcutsNone	(없음)
 Settings_OnboardingTitle	소개
@@ -802,7 +801,7 @@ Onboarding_Done	시작하기
 Onboarding_Next	다음
 Onboarding_ThemeHint	시스템은 Windows 설정을 따릅니다.
 Onboarding_PageDot	{0}페이지: {1}
-Onboarding_DefaultFMNote	소개를 마치면 적용됩니다.
+Onboarding_DefaultFMNote	폴더, 압축 파일, 열기 및 저장 대화 상자에 OrielFolder를 사용합니다. 초기 설정을 마치면 적용되고 Windows 기본 앱이 열립니다. 압축 파일에 OrielFolder를 선택하세요.
 Onboarding_BackForward	뒤로 / 앞으로
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -821,15 +820,12 @@ Settings_RecommendedTrayName	백그라운드에서 실행
 Settings_RecommendedPreview	다음 실행부터 선택한 파일의 미리 보기를 옆에 표시합니다.
 Settings_RecommendedLayout	창 안에 여러 창을 배치하는 방식을 선택합니다.
 Settings_RecommendedShelf	여러 폴더의 파일을 모아 한 번에 복사하거나 이동합니다.
-Settings_RecommendedDefaultFM	폴더를 두 번 클릭하면 OrielFolder에서 엽니다.
-Settings_RecommendedTakeover	새로 여는 로컬 폴더와 압축 파일을 선택 항목과 함께 여기에서 엽니다.
+Settings_RecommendedTakeover	폴더, 압축 파일, 열기 및 저장 대화 상자에 OrielFolder를 사용합니다. 켜면 Windows 기본 앱이 열립니다. 압축 파일에 OrielFolder를 선택하세요.
 Settings_RecommendedTray	창을 닫은 후에도 알림 영역에서 앱을 다시 열 수 있습니다.
 Settings_RecommendedAutostart	Windows에 로그인할 때 앱을 시작합니다.
-Settings_RecommendedDialog	지원되는 앱에서 파일을 열거나 저장할 때 OrielFolder를 사용합니다.
 Settings_RecommendedQuickLook	파일을 선택하고 스페이스바를 누르면 미리 볼 수 있습니다.
 Settings_RecommendedIndex	파일 이름을 기억해 다음 검색이 빨라집니다.
 Settings_RecommendedTags	폴더를 색으로 구분해 쉽게 찾을 수 있습니다.
-Settings_RecommendedAdvanced	고급 설정으로
 Settings_NavAppearance	모양
 Settings_NavBrowsing	탐색
 Settings_NavTools	도구
@@ -1130,7 +1126,7 @@ Settings_OpenDumps	크래시 덤프 폴더 열기
 Settings_DefaultFMChecking	기본 파일 관리자 확인 중…
 Settings_DefaultFMOn	OrielFolder가 기본 파일 관리자입니다.
 Settings_DefaultFMOff	OrielFolder는 기본 파일 관리자가 아닙니다.
-Settings_DefaultFMRepairNote	남아 있는 빈 폴더 열기 연결을 복구합니다.
+Settings_DefaultFMRepairNote	누락된 등록 항목을 추가하거나 남아 있는 빈 항목을 삭제합니다.
 Settings_DefaultFMRegPanel	레지스트리 파일 내보내기
 Settings_DefaultFMRegNote	.reg 파일을 내보내 폴더 연결을 수동으로 설정하거나 복원합니다.
 Settings_DefaultFMExportSet	기본값 설정 .reg 내보내기…
@@ -1249,12 +1245,11 @@ FileDialog_OverwriteBody	‘{0}’이(가) 이미 있습니다. 바꾸시겠습�
 FileDialog_FileNotFound	‘{0}’ 파일을 찾을 수 없습니다.
 FileDialog_PathNotFound	‘{0}’ 경로를 찾을 수 없습니다.
 FileDialog_InvalidFileName	올바른 파일 이름을 입력하세요.
-Settings_FileDialogTakeover	저장 및 열기 대화 상자에 OrielFolder 사용
-Settings_FileDialogTakeoverChecking	확인 중…
-Settings_FileDialogTakeoverOn	켜짐
-Settings_FileDialogTakeoverOff	꺼짐
-Settings_FileDialogTakeoverConflict	다른 앱이 이 대화 상자를 관리합니다.
-Settings_FileDialogTakeoverOwner	{0}에서 이 대화 상자를 관리합니다.
+Settings_FileDialogTakeoverChecking	열기 및 저장 대화 상자 확인 중…
+Settings_FileDialogTakeoverOn	OrielFolder에서 열기 및 저장 대화 상자를 관리합니다.
+Settings_FileDialogTakeoverOff	OrielFolder에서 열기 및 저장 대화 상자를 관리하지 않습니다.
+Settings_FileDialogTakeoverConflict	다른 앱에서 열기 및 저장 대화 상자를 관리합니다.
+Settings_FileDialogTakeoverOwner	{0}에서 열기 및 저장 대화 상자를 관리합니다.
 Settings_FileDialogTakeoverSwitch	{0}(으)로 전환
 Settings_FileDialogTakeoverConfirmPrompt	이제 {0}에서 {1} 대신 시스템의 열기 및 저장 대화 상자를 관리합니다. 언제든지 {1} 설정에서 다시 전환할 수 있습니다.
 Settings_FileDialogTakeoverConfirm	전환

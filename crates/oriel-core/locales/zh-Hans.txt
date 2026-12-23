@@ -770,15 +770,12 @@ Settings_RecommendedTrayName	后台运行
 Settings_RecommendedPreview	下次启动时，在旁边预览选中的文件。
 Settings_RecommendedLayout	选择多个窗格在窗口里的排列方式。
 Settings_RecommendedShelf	先收集不同位置的文件，再一起复制或移动。
-Settings_RecommendedDefaultFM	双击文件夹时用 OrielFolder 打开。
-Settings_RecommendedTakeover	把新开的本地文件夹和压缩包转到这里，并保留选中项。
+Settings_RecommendedTakeover	文件夹、压缩包和打开 / 保存对话框都用 OrielFolder。打开后会弹出 Windows「默认应用」，请在那里为压缩包选择 OrielFolder。
 Settings_RecommendedTray	关闭主窗口后，仍可从系统托盘打开。
 Settings_RecommendedAutostart	登录 Windows 时自动启动应用。
-Settings_RecommendedDialog	在支持的应用中用 OrielFolder 选择或保存文件。
 Settings_RecommendedQuickLook	选中文件后按空格键快速预览。
 Settings_RecommendedIndex	记住文件名，下次搜索更快。
 Settings_RecommendedTags	给文件夹标上颜色，方便一眼认出。
-Settings_RecommendedAdvanced	去高级页处理
 Settings_NavAppearance	外观
 Settings_NavBrowsing	浏览
 Settings_NavTools	工具
@@ -1074,22 +1071,21 @@ Settings_AdvancedDumps	崩溃转储
 Settings_OpenLogs	打开日志文件夹
 Settings_OpenDumps	打开转储文件夹
 Settings_AdvancedCopyPath	复制路径
-Settings_DefaultFM	默认文件管理器
 Settings_ExplorerTakeover	增强型资源管理器接管
-Settings_ExplorerTakeoverNote	接管新开的本地文件夹和压缩包窗口，并保留选中项。关闭主窗口后仍在托盘运行，退出后停止。
+Settings_ExplorerTakeoverNote	文件夹、压缩包和打开 / 保存对话框都用 OrielFolder：设为默认文件管理器，登记为压缩包的打开程序，接管系统的打开和保存对话框，并接管其他程序新开的资源管理器窗口，保留选中项。打开后会弹出 Windows「默认应用」，请在那里为 .zip、.rar 和 .7z 选择 OrielFolder。关闭主窗口后仍在托盘运行，退出后停止接管窗口。
+Settings_ExplorerTakeoverPartial	现在只开了一部分，点高级设置里的「修复」可以补全。
 Settings_DefaultFMDevDisabled	Dev 身份不能更改默认文件关联。
 Settings_ArchiveAssoc	用 OrielFolder 打开压缩包
-Settings_ArchiveAssocNote	登记后，在 Windows「默认应用」里为 .zip、.rar 和 .7z 选择 OrielFolder。登记本身不会改变现在的默认程序。
 Settings_ArchiveAssocOpen	打开 Windows 默认应用…
 Settings_ArchiveAssocChecking	正在检查压缩包登记状态…
-Settings_ArchiveAssocOn	已登记。
-Settings_ArchiveAssocOff	未登记。
+Settings_ArchiveAssocOn	已登记为压缩包的打开程序。
+Settings_ArchiveAssocOff	未登记为压缩包的打开程序。
 Settings_ArchiveAssocOpenFailed	已登记，但无法打开 Windows 默认应用。请在系统设置中手动打开。
 Settings_DefaultFMChecking	正在检查默认文件管理器…
 Settings_DefaultFMOn	OrielFolder 已设为默认文件管理器。
 Settings_DefaultFMOff	OrielFolder 未设为默认文件管理器。
 Settings_DefaultFMRepair	修复
-Settings_DefaultFMRepairNote	修复残留的空文件夹打开关联。
+Settings_DefaultFMRepairNote	补全缺少的登记，或清理残留的空登记。
 Settings_DefaultFMRegPanel	注册表文件导出
 Settings_DefaultFMRegNote	导出 .reg 文件，手动设置或恢复文件夹关联。
 Settings_DefaultFMExportSet	导出设为默认 .reg…
@@ -1151,7 +1147,7 @@ Onboarding_Done	开始使用
 Onboarding_Next	下一步
 Onboarding_ThemeHint	系统主题跟随 Windows 设置。
 Onboarding_PageDot	第 {0} 页：{1}
-Onboarding_DefaultFMNote	完成引导时应用。
+Onboarding_DefaultFMNote	文件夹、压缩包和打开 / 保存对话框都用 OrielFolder。完成引导时应用，并打开 Windows「默认应用」，请在那里为压缩包选择 OrielFolder。
 Onboarding_BackForward	后退 / 前进
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -1250,12 +1246,11 @@ FileDialog_OverwriteBody	“{0}”已存在。要替换它吗？
 FileDialog_FileNotFound	找不到文件“{0}”。
 FileDialog_PathNotFound	找不到路径“{0}”。
 FileDialog_InvalidFileName	请输入有效的文件名。
-Settings_FileDialogTakeover	接管系统保存和打开对话框
-Settings_FileDialogTakeoverChecking	正在检查…
-Settings_FileDialogTakeoverOn	已开启
-Settings_FileDialogTakeoverOff	已关闭
-Settings_FileDialogTakeoverConflict	其他应用正在管理这些对话框。
-Settings_FileDialogTakeoverOwner	{0} 正在管理这些对话框。
+Settings_FileDialogTakeoverChecking	正在检查打开和保存对话框…
+Settings_FileDialogTakeoverOn	已接管打开和保存对话框。
+Settings_FileDialogTakeoverOff	未接管打开和保存对话框。
+Settings_FileDialogTakeoverConflict	其他应用正在管理打开和保存对话框。
+Settings_FileDialogTakeoverOwner	{0} 正在管理打开和保存对话框。
 Settings_FileDialogTakeoverSwitch	改用 {0}
 Settings_FileDialogTakeoverConfirmPrompt	将由 {0} 接管系统的打开和保存对话框，{1} 不再接管。之后可随时在 {1} 的设置中切换回去。
 Settings_FileDialogTakeoverConfirm	切换

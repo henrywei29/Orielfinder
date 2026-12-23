@@ -762,16 +762,15 @@ Settings_ThemeSystem	Sistema
 Settings_ThemeLight	Claro
 Settings_ThemeDark	Escuro
 Settings_KeysShelf	Prateleira
-Settings_DefaultFM	Gerenciador de arquivos padrão
 Settings_ExplorerTakeover	Assumir novas janelas do Explorador de Arquivos
-Settings_ExplorerTakeoverNote	Abre aqui pastas locais e arquivos compactados e mantém a seleção. OrielFolder continua na bandeja do sistema até você sair.
+Settings_ExplorerTakeoverNote	Defina o OrielFolder como gerenciador de arquivos padrão e registre-o para abrir arquivos compactados. Ele assume as caixas de diálogo Abrir e Salvar e as janelas do Explorador abertas por outros aplicativos, mantendo a seleção. Ao ativar, escolha o OrielFolder para .zip, .rar e .7z nos aplicativos padrão do Windows. Ao fechar a janela principal, ele continua na bandeja do sistema. Ao sair, ele para de assumir janelas.
+Settings_ExplorerTakeoverPartial	Apenas parte dos recursos está ativa. Clique em “Reparar” em “Avançado” para ativar os demais.
 Settings_DefaultFMDevDisabled	Dev não pode alterar as associações de arquivos padrão.
 Settings_ArchiveAssoc	Abrir arquivos compactados com o OrielFolder
-Settings_ArchiveAssocNote	Após o registro, escolha o OrielFolder para .zip, .rar e .7z nos aplicativos padrão do Windows. O registro não altera os padrões atuais.
 Settings_ArchiveAssocOpen	Abrir aplicativos padrão do Windows…
 Settings_ArchiveAssocChecking	Verificando o registro para arquivos compactados…
-Settings_ArchiveAssocOn	Registrado.
-Settings_ArchiveAssocOff	Não registrado.
+Settings_ArchiveAssocOn	O OrielFolder está registrado para abrir arquivos compactados.
+Settings_ArchiveAssocOff	O OrielFolder não está registrado para abrir arquivos compactados.
 Settings_ArchiveAssocOpenFailed	Registro concluído, mas não foi possível abrir os aplicativos padrão. Abra essa página nas configurações do Windows.
 Settings_ShortcutsNone	(Não definido)
 Settings_OnboardingTitle	Introdução
@@ -802,7 +801,7 @@ Onboarding_Done	Começar
 Onboarding_Next	Próximo
 Onboarding_ThemeHint	Sistema segue sua preferência do Windows.
 Onboarding_PageDot	Página {0}: {1}
-Onboarding_DefaultFMNote	Aplicado ao concluir a introdução.
+Onboarding_DefaultFMNote	Use o OrielFolder para pastas, arquivos compactados e caixas de diálogo Abrir e Salvar. Ao concluir a configuração, a alteração é aplicada e a tela de aplicativos padrão do Windows é aberta. Escolha o OrielFolder para arquivos compactados.
 Onboarding_BackForward	Voltar / Avançar
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -818,15 +817,12 @@ Settings_RecommendedTrayName	Executar em segundo plano
 Settings_RecommendedPreview	Na próxima inicialização, veja uma prévia do arquivo selecionado ao lado.
 Settings_RecommendedLayout	Escolha como organizar os painéis na janela.
 Settings_RecommendedShelf	Reúna arquivos de várias pastas para copiá-los ou movê-los juntos.
-Settings_RecommendedDefaultFM	Abra pastas no OrielFolder com um clique duplo.
-Settings_RecommendedTakeover	Abra aqui as novas janelas de pastas locais e arquivos compactados e mantenha a seleção.
+Settings_RecommendedTakeover	Use o OrielFolder para pastas, arquivos compactados e caixas de diálogo Abrir e Salvar. Ao ativar, a tela de aplicativos padrão do Windows é aberta. Escolha o OrielFolder para arquivos compactados.
 Settings_RecommendedTray	Depois de fechar a janela, reabra o aplicativo pela bandeja do sistema.
 Settings_RecommendedAutostart	Inicie o aplicativo ao entrar no Windows.
-Settings_RecommendedDialog	Use o OrielFolder para abrir ou salvar arquivos em aplicativos compatíveis.
 Settings_RecommendedQuickLook	Selecione um arquivo e pressione Espaço para ver uma prévia.
 Settings_RecommendedIndex	Guarde os nomes dos arquivos para acelerar as próximas pesquisas.
 Settings_RecommendedTags	Identifique as pastas pelas cores.
-Settings_RecommendedAdvanced	Ir para Avançado
 Settings_NavAppearance	Aparência
 Settings_NavBrowsing	Navegação
 Settings_NavTools	Ferramentas
@@ -1132,7 +1128,7 @@ Settings_OpenDumps	Abrir pasta de despejos de falha
 Settings_DefaultFMChecking	Verificando gerenciador de arquivos padrão…
 Settings_DefaultFMOn	OrielFolder é o gerenciador de arquivos padrão.
 Settings_DefaultFMOff	OrielFolder não é o gerenciador de arquivos padrão.
-Settings_DefaultFMRepairNote	Reparar associações vazias restantes de abertura de pastas.
+Settings_DefaultFMRepairNote	Adicionar os registros ausentes ou remover os registros vazios restantes.
 Settings_DefaultFMRegPanel	Exportação de arquivo de Registro
 Settings_DefaultFMRegNote	Exportar um arquivo .reg para definir ou restaurar associações de pastas manualmente.
 Settings_DefaultFMExportSet	Exportar .reg para definir como padrão…
@@ -1249,12 +1245,11 @@ FileDialog_OverwriteBody	“{0}” já existe. Deseja substituí-lo?
 FileDialog_FileNotFound	Arquivo “{0}” não encontrado.
 FileDialog_PathNotFound	Caminho “{0}” não encontrado.
 FileDialog_InvalidFileName	Digite um nome de arquivo válido.
-Settings_FileDialogTakeover	Usar o OrielFolder nas caixas de diálogo Salvar e Abrir
-Settings_FileDialogTakeoverChecking	Verificando…
-Settings_FileDialogTakeoverOn	Ativado
-Settings_FileDialogTakeoverOff	Desativado
-Settings_FileDialogTakeoverConflict	Outro aplicativo gerencia essas caixas de diálogo.
-Settings_FileDialogTakeoverOwner	{0} gerencia essas caixas de diálogo.
+Settings_FileDialogTakeoverChecking	Verificando as caixas de diálogo Abrir e Salvar…
+Settings_FileDialogTakeoverOn	O OrielFolder gerencia as caixas de diálogo Abrir e Salvar.
+Settings_FileDialogTakeoverOff	O OrielFolder não gerencia as caixas de diálogo Abrir e Salvar.
+Settings_FileDialogTakeoverConflict	Outro aplicativo gerencia as caixas de diálogo Abrir e Salvar.
+Settings_FileDialogTakeoverOwner	{0} gerencia as caixas de diálogo Abrir e Salvar.
 Settings_FileDialogTakeoverSwitch	Mudar para {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} passará a gerenciar as caixas de diálogo Abrir e Salvar do sistema no lugar de {1}. Você pode reverter a mudança a qualquer momento nas configurações de {1}.
 Settings_FileDialogTakeoverConfirm	Mudar

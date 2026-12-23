@@ -762,16 +762,15 @@ Settings_ThemeSystem	Sistema
 Settings_ThemeLight	Claro
 Settings_ThemeDark	Oscuro
 Settings_KeysShelf	Bandeja
-Settings_DefaultFM	Explorador de archivos predeterminado
 Settings_ExplorerTakeover	Gestionar nuevas ventanas del Explorador
-Settings_ExplorerTakeoverNote	Abre aquí las carpetas y los archivos comprimidos locales y conserva la selección. OrielFolder sigue en la bandeja del sistema hasta que salgas.
+Settings_ExplorerTakeoverNote	Establece OrielFolder como administrador de archivos predeterminado y regístralo para abrir archivos comprimidos. Gestiona los diálogos de abrir y guardar y las ventanas del Explorador que abren otras aplicaciones, conservando la selección. Al activarlo, elige OrielFolder para .zip, .rar y .7z en Aplicaciones predeterminadas de Windows. Al cerrar la ventana principal sigue en la bandeja del sistema. Al salir deja de gestionar ventanas.
+Settings_ExplorerTakeoverPartial	Solo se ha activado una parte. Pulsa «Reparar» en «Avanzado» para activar el resto.
 Settings_DefaultFMDevDisabled	Dev no puede cambiar las asociaciones de archivos predeterminadas.
 Settings_ArchiveAssoc	Abrir archivos comprimidos con OrielFolder
-Settings_ArchiveAssocNote	Tras el registro, elige OrielFolder para .zip, .rar y .7z en Aplicaciones predeterminadas de Windows. El registro no cambia las aplicaciones predeterminadas actuales.
 Settings_ArchiveAssocOpen	Abrir Aplicaciones predeterminadas de Windows…
 Settings_ArchiveAssocChecking	Comprobando el registro de archivos comprimidos…
-Settings_ArchiveAssocOn	Registrado.
-Settings_ArchiveAssocOff	Sin registrar.
+Settings_ArchiveAssocOn	OrielFolder está registrado para abrir archivos comprimidos.
+Settings_ArchiveAssocOff	OrielFolder no está registrado para abrir archivos comprimidos.
 Settings_ArchiveAssocOpenFailed	Se completó el registro, pero no se pudo abrir Aplicaciones predeterminadas. Abre esa página en Configuración de Windows.
 Settings_ShortcutsNone	(Sin asignar)
 Settings_OnboardingTitle	Introducción
@@ -802,7 +801,7 @@ Onboarding_Done	Empezar
 Onboarding_Next	Siguiente
 Onboarding_ThemeHint	Sistema sigue tu preferencia de Windows.
 Onboarding_PageDot	Página {0}: {1}
-Onboarding_DefaultFMNote	Se aplica al terminar la introducción.
+Onboarding_DefaultFMNote	Usa OrielFolder para carpetas, archivos comprimidos y diálogos de abrir y guardar. Al terminar la configuración se aplica el cambio y se abre Aplicaciones predeterminadas de Windows. Elige allí OrielFolder para los archivos comprimidos.
 Onboarding_BackForward	Atrás / Adelante
 
 # M9.12 navigation; non-en/zh-Hans temporarily use English.
@@ -819,15 +818,12 @@ Settings_RecommendedTrayName	Ejecutar en segundo plano
 Settings_RecommendedPreview	Al volver a iniciar la aplicación, verás una vista previa del archivo seleccionado a un lado.
 Settings_RecommendedLayout	Elige cómo organizar los paneles en la ventana.
 Settings_RecommendedShelf	Reúne archivos de varias carpetas para copiarlos o moverlos juntos.
-Settings_RecommendedDefaultFM	Abre las carpetas en OrielFolder al hacer doble clic.
-Settings_RecommendedTakeover	Abre aquí las nuevas ventanas de carpetas y archivos comprimidos locales y conserva la selección.
+Settings_RecommendedTakeover	Usa OrielFolder para carpetas, archivos comprimidos y diálogos de abrir y guardar. Al activarlo se abre Aplicaciones predeterminadas de Windows. Elige allí OrielFolder para los archivos comprimidos.
 Settings_RecommendedTray	Tras cerrar la ventana, vuelve a abrir la aplicación desde la bandeja del sistema.
 Settings_RecommendedAutostart	Inicia la aplicación al entrar en Windows.
-Settings_RecommendedDialog	Usa OrielFolder para abrir o guardar archivos en aplicaciones compatibles.
 Settings_RecommendedQuickLook	Selecciona un archivo y pulsa Espacio para ver su contenido.
 Settings_RecommendedIndex	Recuerda los nombres de archivo para agilizar las próximas búsquedas.
 Settings_RecommendedTags	Distingue las carpetas por colores.
-Settings_RecommendedAdvanced	Ir a Avanzado
 Settings_NavAppearance	Apariencia
 Settings_NavBrowsing	Exploración
 Settings_NavTools	Herramientas
@@ -1132,7 +1128,7 @@ Settings_OpenDumps	Abrir carpeta de volcados de error
 Settings_DefaultFMChecking	Comprobando administrador de archivos predeterminado…
 Settings_DefaultFMOn	OrielFolder es el administrador de archivos predeterminado.
 Settings_DefaultFMOff	OrielFolder no es el administrador de archivos predeterminado.
-Settings_DefaultFMRepairNote	Reparar asociaciones vacías de apertura de carpetas que hayan quedado.
+Settings_DefaultFMRepairNote	Añade los registros que faltan o elimina los que quedaron vacíos.
 Settings_DefaultFMRegPanel	Exportación de archivo del Registro
 Settings_DefaultFMRegNote	Exportar un archivo .reg para establecer o restaurar asociaciones de carpetas manualmente.
 Settings_DefaultFMExportSet	Exportar .reg para establecer como predeterminado…
@@ -1249,12 +1245,11 @@ FileDialog_OverwriteBody	«{0}» ya existe. ¿Quieres reemplazarlo?
 FileDialog_FileNotFound	No se encontró el archivo «{0}».
 FileDialog_PathNotFound	No se encontró la ruta «{0}».
 FileDialog_InvalidFileName	Introduce un nombre de archivo válido.
-Settings_FileDialogTakeover	Usar OrielFolder para los diálogos Guardar y Abrir
-Settings_FileDialogTakeoverChecking	Comprobando…
-Settings_FileDialogTakeoverOn	Activado
-Settings_FileDialogTakeoverOff	Desactivado
-Settings_FileDialogTakeoverConflict	Otra aplicación administra estos diálogos.
-Settings_FileDialogTakeoverOwner	{0} administra estos diálogos.
+Settings_FileDialogTakeoverChecking	Comprobando los diálogos de abrir y guardar…
+Settings_FileDialogTakeoverOn	OrielFolder gestiona los diálogos de abrir y guardar.
+Settings_FileDialogTakeoverOff	OrielFolder no gestiona los diálogos de abrir y guardar.
+Settings_FileDialogTakeoverConflict	Otra aplicación gestiona los diálogos de abrir y guardar.
+Settings_FileDialogTakeoverOwner	{0} gestiona los diálogos de abrir y guardar.
 Settings_FileDialogTakeoverSwitch	Cambiar a {0}
 Settings_FileDialogTakeoverConfirmPrompt	{0} gestionará los diálogos del sistema para abrir y guardar archivos en lugar de {1}. Puedes volver a cambiar en cualquier momento en la configuración de {1}.
 Settings_FileDialogTakeoverConfirm	Cambiar

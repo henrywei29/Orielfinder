@@ -31,20 +31,23 @@ fn advanced_dev_controls_discovery_and_owner_folder_tabs() {
         .unwrap()
         .is_empty());
     let details = object(&state, "control_details");
-    assert!(details
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|c| c["id"].as_str().unwrap().starts_with("advanced.defaultFM"))
-        .all(|c| c["enabled"] == false));
-    for id in ["advanced.archiveAssoc", "advanced.archiveAssoc.open"] {
-        let control = details
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["id"] == id)
-            .unwrap();
-        assert_eq!(control["enabled"], false);
+    let details = details.as_array().unwrap();
+    assert!(details.iter().all(|c| !matches!(
+        c["id"].as_str(),
+        Some("advanced.defaultFM" | "advanced.archiveAssoc" | "advanced.fileDialog")
+    )));
+    for (id, enabled) in [
+        ("advanced.explorerTakeover", true),
+        ("advanced.explorerTakeover.openDefaults", false),
+        ("advanced.explorerTakeover.repair", false),
+        ("advanced.explorerTakeover.exportSet", false),
+        ("advanced.explorerTakeover.exportRestore", false),
+    ] {
+        assert_eq!(
+            details.iter().find(|c| c["id"] == id).unwrap()["enabled"],
+            enabled,
+            "{id}"
+        );
     }
     let before = run.event("tab:state", "tab_state");
     let initial = number(&before, "count");
@@ -118,12 +121,10 @@ fn advanced_existing_keys_persist_and_disabled_actions_do_nothing() {
     }
     let before = count(&run.events(), "settings_control_changed");
     for id in [
-        "defaultFM",
-        "defaultFM.repair",
-        "defaultFM.exportSet",
-        "defaultFM.exportRestore",
-        "archiveAssoc",
-        "archiveAssoc.open",
+        "explorerTakeover.openDefaults",
+        "explorerTakeover.repair",
+        "explorerTakeover.exportSet",
+        "explorerTakeover.exportRestore",
         "thumbsIsolated",
     ] {
         run.hook(&format!("settings:click:advanced.{id}"));
