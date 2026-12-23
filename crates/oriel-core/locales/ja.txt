@@ -715,6 +715,7 @@ Text_	{0}「{1}」
 Text_CopyShelfItemsHere	シェルフ項目をここにコピー
 Text_ClearShelf	シェルフをクリア
 Text_OpenCommandPalette	コマンド パレットを開く
+Text_MoreTools	その他のツール
 Text_OpenViewMenu	表示メニューを開く
 Text_OpenSortMenu	並べ替えメニューを開く
 Text_OpenNewMenu	新規作成メニューを開く

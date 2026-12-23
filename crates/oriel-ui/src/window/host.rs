@@ -423,7 +423,7 @@ pub(super) fn handle_key(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
 
 pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, LPARAM)>) -> bool {
     let region_trapped = with_app(|a| {
-        (a.help.is_some() || a.nav_popup.popup.is_open())
+        (a.help.is_some() || a.nav_popup.popup.is_open() || a.overflow_panel().is_some())
             && a.resolve_shortcut(
                 chord,
                 native.map_or(0, |(_, lp)| ((lp.0 as u32 >> 16) & 255) as u8),
@@ -434,7 +434,7 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
     if region_trapped {
         return true;
     }
-    if nav_completion::key(hwnd, chord) {
+    if nav_completion::key(hwnd, chord) || command_bar::overflow_key(hwnd, chord) {
         with_app(|a| {
             if let Some((msg, lp)) = native {
                 a.suppressed_char.key_down(

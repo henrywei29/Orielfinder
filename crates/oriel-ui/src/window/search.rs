@@ -993,7 +993,6 @@ mod tests {
             let bar = crate::command_bar::BarLayout::compute(
                 row,
                 crate::command_bar::BarMode::FolderOrHome,
-                0.,
                 split,
             );
             let button = bar.rect(crate::command_bar::BarHit::DirectMiller).unwrap();

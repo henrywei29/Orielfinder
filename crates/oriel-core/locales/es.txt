@@ -715,6 +715,7 @@ Text_	{0} «{1}»
 Text_CopyShelfItemsHere	Copiar elementos de la bandeja aquí
 Text_ClearShelf	Vaciar bandeja
 Text_OpenCommandPalette	Abrir paleta de comandos
+Text_MoreTools	Más herramientas
 Text_OpenViewMenu	Abrir menú de vista
 Text_OpenSortMenu	Abrir menú de ordenación
 Text_OpenNewMenu	Abrir menú Nuevo

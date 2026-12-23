@@ -715,6 +715,7 @@ Text_	{0}“{1}”
 Text_CopyShelfItemsHere	从暂存架复制到此处
 Text_ClearShelf	清除暂存架
 Text_OpenCommandPalette	打开命令面板
+Text_MoreTools	更多工具
 Text_OpenViewMenu	打开视图菜单
 Text_OpenSortMenu	打开排序菜单
 Text_OpenNewMenu	打开新建菜单

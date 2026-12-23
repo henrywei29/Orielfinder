@@ -73,12 +73,30 @@ fn glyph(hit: BarHit) -> (u16, f32, f32) {
         BarHit::BinEmpty => (0xE894, 28.0, 16.0),
         BarHit::BinRefresh => (0xE72C, 28.0, 16.0),
         BarHit::SortDropdown | BarHit::AddPane | BarHit::Arrangement => (0, 0.0, 0.0),
+        BarHit::Overflow => (0xE70D, 28.0, 12.0),
         // Segoe "TwoPage" (two columns) for RemixIcon ri-layout-column-fill.
         BarHit::Split => (SPLIT_GLYPH, 28.0, 16.0),
         BarHit::Preview => (preview::PREVIEW_GLYPH, 28.0, 16.0),
     };
     (code, width, size)
 }
+
+/// The three chevrons share a code but not their size and width.
+fn glyph_key(code: u16, width: f32) -> u16 {
+    match (code, width as u16) {
+        (0xE70D, 20) => 0,
+        (0xE70D, 28) => 1,
+        _ => code,
+    }
+}
+
+/// Buttons whose toolbar form is text or a bare chevron need their own icon in the panel.
+const PANEL_GLYPHS: [(BarHit, u16); 4] = [
+    (BarHit::ViewDropdown, 0xE890),
+    (BarHit::NewDropdown, 0xE710),
+    (BarHit::AddPane, 0xE78B),
+    (BarHit::Arrangement, 0xE8A9),
+];
 
 impl Glyphs {
     fn new(engine: &TextEngine, dpi: u32) -> Result<Self> {
@@ -103,13 +121,9 @@ impl Glyphs {
             .map(glyph)
             .chain(sort_fields)
             .chain(sort_directions)
+            .chain(PANEL_GLYPHS.map(|(_, code)| (code, 28.0, 16.0)))
         {
-            // The two chevrons have different sizes and widths.
-            let key = if code == 0xE70D && width == 20.0 {
-                0
-            } else {
-                code
-            };
+            let key = glyph_key(code, width);
             if layouts.iter().any(|(k, _)| *k == key) {
                 continue;
             }
@@ -184,6 +198,7 @@ pub(super) fn accessibility_label(strings: &Strings, hit: BarHit) -> (String, &'
             strings.t(Key::Ui_paint_tooltip_label_1).into(),
             "span.view.splitView",
         ),
+        BarHit::Overflow => (strings.t(Key::Text_MoreTools).into(), ""),
     }
 }
 
@@ -262,10 +277,8 @@ impl CommandBarState {
         if first_frame {
             if let Some(glyphs) = &self.glyphs {
                 for hit in BarHit::ALL {
-                    if bar.visible_rect(hit).is_some() {
-                        if let Some(rect) = bar.rect(hit) {
-                            self.draw_button(frame, glyphs, hit, rect);
-                        }
+                    if let Some(rect) = bar.rect(hit) {
+                        self.draw_button(frame, glyphs, hit, rect, false);
                     }
                 }
             }
@@ -273,7 +286,26 @@ impl CommandBarState {
         frame.unclip();
     }
 
-    fn draw_button(&self, frame: &Frame<'_>, glyphs: &Glyphs, hit: BarHit, rect: [f32; 4]) {
+    pub(in crate::window) fn draw_overflow(&self, frame: &Frame<'_>, panel: &OverflowPanel) {
+        let palette = theme::palette();
+        let radius = theme::metrics::POPUP_RADIUS;
+        frame.rounded_fill(panel.rect, radius, palette.content.rgb);
+        frame.rounded_outline(panel.rect, radius, 1.0, palette.border_subtle);
+        if let Some(glyphs) = &self.glyphs {
+            for &(hit, rect) in &panel.cells {
+                self.draw_button(frame, glyphs, hit, rect, true);
+            }
+        }
+    }
+
+    fn draw_button(
+        &self,
+        frame: &Frame<'_>,
+        glyphs: &Glyphs,
+        hit: BarHit,
+        rect: [f32; 4],
+        in_panel: bool,
+    ) {
         let highlight = match hit {
             BarHit::DirectMiller => Some(ViewHighlight::Miller),
             BarHit::DirectDetails => Some(ViewHighlight::Details),
@@ -287,7 +319,9 @@ impl CommandBarState {
         let enabled = self.state.enabled(hit);
         let bg = if active && hit != BarHit::Split {
             Some(theme::palette().bg_selected)
-        } else if enabled && self.press == Some(hit) && self.hover == Some(hit) {
+        } else if (enabled && self.press == Some(hit) && self.hover == Some(hit))
+            || (hit == BarHit::Overflow && self.overflow)
+        {
             Some(theme::palette().toolbar_pressed)
         } else {
             None
@@ -332,7 +366,37 @@ impl CommandBarState {
         {
             return;
         }
-        if matches!(hit, BarHit::AddPane | BarHit::Arrangement) {
+        if in_panel && (is_dropdown(hit) || hit == BarHit::AddPane) {
+            let [l, t, r, b] = rect;
+            let code = PANEL_GLYPHS
+                .iter()
+                .find(|(h, _)| *h == hit)
+                .map(|(_, code)| *code);
+            // A small chevron in the corner marks the buttons that open a menu.
+            let shift = if is_dropdown(hit) { 3.0 } else { 0.0 };
+            match code {
+                Some(code) => {
+                    glyphs.draw(frame, code, [l - shift, t, r - shift, b], color, opacity)
+                }
+                // The sort field icon is laid out 20 wide.
+                None => glyphs.draw(
+                    frame,
+                    sort_field_glyph(self.state.sort.column),
+                    [l + 4.0 - shift, t, r - 4.0 - shift, b],
+                    color,
+                    opacity,
+                ),
+            }
+            if is_dropdown(hit) {
+                glyphs.draw(
+                    frame,
+                    glyph_key(0xE70D, 20.0),
+                    [r - 16.0, t + 7.0, r + 4.0, b + 7.0],
+                    color,
+                    opacity,
+                );
+            }
+        } else if matches!(hit, BarHit::AddPane | BarHit::Arrangement) {
             let Some(labels) = &self.workspace_labels else {
                 return;
             };
@@ -365,12 +429,8 @@ impl CommandBarState {
                 opacity,
             );
         } else {
-            let key = if hit == BarHit::NewDropdown {
-                0
-            } else {
-                glyph(hit).0
-            };
-            glyphs.draw(frame, key, rect, color, opacity);
+            let (code, width, _) = glyph(hit);
+            glyphs.draw(frame, glyph_key(code, width), rect, color, opacity);
         }
     }
 
@@ -378,10 +438,11 @@ impl CommandBarState {
         &self,
         frame: &Frame<'_>,
         bar: &BarLayout,
+        panel: Option<&OverflowPanel>,
         [w, h]: [f32; 2],
     ) {
         let Some(tooltip) = &self.tooltip else { return };
-        let Some(anchor) = bar.visible_rect(tooltip.hit) else {
+        let Some(anchor) = bar.rect(tooltip.hit).or_else(|| panel?.cell(tooltip.hit)) else {
             return;
         };
         super::super::tooltip::draw(frame, &tooltip.text, anchor, [w, h], false);

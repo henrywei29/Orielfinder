@@ -651,6 +651,10 @@ pub(super) mod test_navigate {
             .unwrap_or_default();
         for path in paths {
             if !path.is_empty() {
+                if let Some(step) = String::from_utf16_lossy(&path).strip_prefix("bar:") {
+                    command_bar::test_bar_step(hwnd, step);
+                    continue;
+                }
                 // Dev-only targeted settings hooks use the same deferred main-thread
                 // path as --test-hook ops. The settings tool still receives +90/inbox.
                 if let Some(op) = String::from_utf16_lossy(&path).strip_prefix("settings:") {

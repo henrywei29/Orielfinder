@@ -715,6 +715,7 @@ Text_	{0} « {1} »
 Text_CopyShelfItemsHere	Copier les éléments de l’étagère ici
 Text_ClearShelf	Vider l'étagère
 Text_OpenCommandPalette	Ouvrir la palette de commandes
+Text_MoreTools	Plus d’outils
 Text_OpenViewMenu	Ouvrir le menu Affichage
 Text_OpenSortMenu	Ouvrir le menu de tri
 Text_OpenNewMenu	Ouvrir le menu Nouveau

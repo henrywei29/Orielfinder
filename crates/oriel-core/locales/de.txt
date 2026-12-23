@@ -715,6 +715,7 @@ Text_	{0} „{1}“
 Text_CopyShelfItemsHere	Ablageelemente hierher kopieren
 Text_ClearShelf	Ablage leeren
 Text_OpenCommandPalette	Befehlspalette öffnen
+Text_MoreTools	Weitere Werkzeuge
 Text_OpenViewMenu	Ansichtsmenü öffnen
 Text_OpenSortMenu	Sortiermenü öffnen
 Text_OpenNewMenu	Menü Neu öffnen

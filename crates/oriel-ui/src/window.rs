@@ -780,6 +780,9 @@ unsafe extern "system" fn dispatch_window_message(
         if let Some(result) = nav_popup::message(hwnd, msg, wp, lp) {
             return result;
         }
+        if let Some(result) = command_bar::overflow_message(hwnd, msg, wp, lp) {
+            return result;
+        }
     }
     if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) {
         search::pointer(msg, lp);

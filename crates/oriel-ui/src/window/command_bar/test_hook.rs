@@ -28,15 +28,32 @@ fn log_items(nodes: &[Node]) -> String {
 
 fn test_button(name: &str) -> Option<BarHit> {
     // Empty is never available through the Dev hook.
-    BarHit::ALL
-        .into_iter()
-        .find(|&hit| !is_dropdown(hit) && hit != BarHit::BinEmpty && super::name(hit) == name)
+    BarHit::ALL.into_iter().find(|&hit| {
+        !is_dropdown(hit)
+            && !matches!(hit, BarHit::BinEmpty | BarHit::Overflow)
+            && super::name(hit) == name
+    })
 }
 
 impl App {
     fn log_bar_state(&self) {
         let s = self.command_bar.state;
         let bar = self.bar_layout();
+        // Client pixels, so a test can post real mouse messages.
+        let scale = self.bar_scale();
+        let px = |r: Option<[f32; 4]>| {
+            r.map_or_else(String::new, |r| {
+                r.map(|v| (v * scale).round().to_string()).join(",")
+            })
+        };
+        let panel = self.overflow_panel();
+        let cells = panel.as_ref().map_or_else(String::new, |p| {
+            p.cells
+                .iter()
+                .map(|&(h, r)| format!("{}={}", super::name(h), px(Some(r))))
+                .collect::<Vec<_>>()
+                .join(";")
+        });
         let mode = match s.mode {
             BarMode::FolderOrHome => "folder",
             BarMode::RecycleBin => "bin",
@@ -77,8 +94,18 @@ impl App {
                 ("bin_delete", &s.bin_delete.to_string()),
                 ("bin_empty", &s.bin_empty.to_string()),
                 ("bin_refresh", &s.bin_refresh.to_string()),
-                ("scroll", &bar.scroll.to_string()),
-                ("max_scroll", &bar.max_scroll.to_string()),
+                (
+                    "folded",
+                    &bar.overflow
+                        .iter()
+                        .map(|&h| super::name(h))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                ("arrow", &px(bar.rect(BarHit::Overflow))),
+                ("panel", &px(panel.as_ref().map(|p| p.rect))),
+                ("cells", &cells),
+                ("panel_focus", self.overflow_focus().map_or("", super::name)),
                 ("fullscreen", &self.fullscreen.is_active().to_string()),
             ],
         );
@@ -92,7 +119,7 @@ pub(in crate::window) fn run_pending_test(hwnd: HWND) {
     test_bar_step(hwnd, &step);
 }
 
-fn test_bar_step(hwnd: HWND, step: &str) {
+pub(in crate::window) fn test_bar_step(hwnd: HWND, step: &str) {
     let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
     match verb {
         "state" => {
@@ -128,9 +155,19 @@ fn test_bar_step(hwnd: HWND, step: &str) {
                 client::show_menu(hwnd, popup, started);
             }
         }
-        "scroll" => {
-            if let Ok(scroll) = arg.parse::<f32>() {
-                with_app(|a| a.scroll_bar(scroll));
+        // The arrow from the keyboard, then keys by virtual-key code.
+        "overflow" => activate(hwnd, BarHit::Overflow, true),
+        "key" => {
+            if let Ok(vk) = arg.parse() {
+                overflow_key(
+                    hwnd,
+                    crate::command::KeyChord {
+                        vk,
+                        ctrl: false,
+                        alt: false,
+                        shift: false,
+                    },
+                );
             }
         }
         "f11" => {

@@ -783,6 +783,13 @@ pub(super) fn selection_container(app: &App, node: Node) -> Result<Node> {
     }
     Err(windows::Win32::Foundation::E_INVALIDARG.into())
 }
+/// Focuses the element with this index, if it exists and can take focus.
+pub(in crate::window) fn focus_index(app: &mut App, surface: Surface, index: u32) -> bool {
+    let node = snapshot(app).iter().map(|e| e.node).find(|n| {
+        matches!(n.kind, Kind::Chrome { surface: s, index: i, sub: 0 } if s == surface && i == index)
+    });
+    node.is_some_and(|node| focus(app, node).is_ok())
+}
 pub(in crate::window) fn focus_first(app: &mut App, surface: Surface) -> bool {
     let elements = snapshot(app);
     let eligible = |e: &Arc<ElementInfo>| {
@@ -993,6 +1000,14 @@ pub(super) fn run_deferred(node: Node, action: Deferred) -> bool {
                 .and_then(|i| crate::command_bar::BarHit::ALL.get(i as usize))
                 .copied()
             {
+                if let (crate::command_bar::BarHit::Overflow, Deferred::Expand(_, open)) =
+                    (hit, &action)
+                {
+                    if let Some(hwnd) = super::super::with_app(|a| a.hwnd) {
+                        super::super::command_bar::expand_overflow(hwnd, *open);
+                    }
+                    return true;
+                }
                 // Native popup tracking must happen after the provider returned.
                 if matches!(action, Deferred::Expand(_, false)) {
                     if super::super::popup::is_open() {

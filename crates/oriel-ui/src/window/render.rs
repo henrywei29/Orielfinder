@@ -188,6 +188,7 @@ impl App {
         let command_bar = &self.command_bar;
         let search = &self.search;
         let bar = self.bar_layout();
+        let overflow = self.overflow_panel();
         let first_frame = self.first_frame;
         let chrome = self.split_chrome();
         let banks = self.pane_paint_order();
@@ -261,8 +262,11 @@ impl App {
                     }
                     pane.draw_overlays(frame);
                 }
+                if let Some(panel) = &overflow {
+                    command_bar.draw_overflow(frame, panel);
+                }
                 if sidebar_tooltip {
-                    command_bar.draw_tooltip(frame, &bar, client);
+                    command_bar.draw_tooltip(frame, &bar, overflow.as_ref(), client);
                     search.draw_tooltip(frame, client);
                 }
                 if self.tool.is_none() {

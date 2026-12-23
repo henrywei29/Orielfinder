@@ -715,6 +715,7 @@ Text_	{0} „{1}”
 Text_CopyShelfItemsHere	Skopiuj tutaj elementy z półki
 Text_ClearShelf	Wyczyść półkę
 Text_OpenCommandPalette	Otwórz paletę poleceń
+Text_MoreTools	Więcej narzędzi
 Text_OpenViewMenu	Otwórz menu Widok
 Text_OpenSortMenu	Otwórz menu sortowania
 Text_OpenNewMenu	Otwórz menu Nowy

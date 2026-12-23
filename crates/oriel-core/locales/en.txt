@@ -715,6 +715,7 @@ Text_	{0} "{1}"
 Text_CopyShelfItemsHere	Copy Shelf items here
 Text_ClearShelf	Clear Shelf
 Text_OpenCommandPalette	Open command palette
+Text_MoreTools	More tools
 Text_OpenViewMenu	Open View menu
 Text_OpenSortMenu	Open Sort menu
 Text_OpenNewMenu	Open New menu

@@ -715,6 +715,7 @@ Text_	{0} “{1}”
 Text_CopyShelfItemsHere	Copiar itens da prateleira para cá
 Text_ClearShelf	Limpar prateleira
 Text_OpenCommandPalette	Abrir paleta de comandos
+Text_MoreTools	Mais ferramentas
 Text_OpenViewMenu	Abrir menu Exibir
 Text_OpenSortMenu	Abrir menu de classificação
 Text_OpenNewMenu	Abrir menu Novo

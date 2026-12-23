@@ -715,6 +715,7 @@ Text_	{0} "{1}"
 Text_CopyShelfItemsHere	선반 항목을 여기에 복사
 Text_ClearShelf	선반 비우기
 Text_OpenCommandPalette	명령 팔레트 열기
+Text_MoreTools	도구 더 보기
 Text_OpenViewMenu	보기 메뉴 열기
 Text_OpenSortMenu	정렬 메뉴 열기
 Text_OpenNewMenu	새로 만들기 메뉴 열기
