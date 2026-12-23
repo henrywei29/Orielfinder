@@ -14,7 +14,8 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
    并在「变更记录」加一行。用户确认后改为 `已修`，有提交号时补上。放弃或修不了就改回 `待修`，写明原因。
 5. **只改自己负责的那几行**：不删别人的记录，不重新编号。「变更记录」只往最上面加，旧的不改。
 6. 修复照 `AGENTS.md` 的规则来：同一时间只能有一个写入者；只做 Dev 版；没有用户明确批准不提交、不 push；每次只测本次改动相关的内容；
-   测试文件可按用途放在 OrielFolder 创建的各项目目录或 `D:\codex\bug-xxx\`。本机绝不触发显卡重置（TDR）。
+   测试文件只放 `D:\project\Orielfolder\oriel-tests\`（输出放 `runs\<日期>-bug-xxx\`，工具放 `tools\`，共用样本放 `fixtures\`），
+   计划和报告放 `D:\project\Orielfolder\work\`，不再用 `D:\codex`。本机绝不触发显卡重置（TDR）。
 
 ## 修复记忆
 
@@ -38,6 +39,33 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 
 | 日期 | 谁 | BUG | 变更 |
 |---|---|---|---|
+| 2026-12-23 | Claude（2.0.4 区） | BUG-015、037–041、061、066–069 | 已分条提交到 `rewrite/v2`，各条补上提交号。BUG-061、068 用户已验收，改为已修。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068、BUG-069 | 用户用 19:35 的 Dev 复测后回复「验收通过」，BUG-068 记为已验收；其中压缩包登记只在正式版生效，装上 2.0.4 后再确认。BUG-069 的复测都要在正式版里做，用户还没试过，保持待验收。未提交。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068 | 用户用 19:35 的 Dev 复测，问压缩包打开时资源管理器还会闪一下是否正常。属于已知限制，没有改代码，仍待验收。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-069 | 已构建新的 Dev（树 `bed07520`），含 BUG-069 的代码，待用户验收。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068、BUG-069 | 「用 OrielFolder 打开压缩包」「默认文件管理器」和对话框接管并入「增强型资源管理器接管」一个开关（IMP-014，待验收）。两条的复测步骤和更新说明草稿按新开关改写，代码修复不变。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-069 | 修好，待验收（未提交）。「在文件夹中显示」直接打开并选中文件，发起的程序约 0.45 秒返回，原来约 20 秒。只在正式版生效，要等 2.0.4 装好后在 Chrome 里复测。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-069 | 新增并认领，修复中。设为默认文件管理器后，「在文件夹中显示」不选中文件，发起的程序要等约 20 秒。用户已同意做。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068 | 用户关掉正式版的接管后复测，确认变快，原因是正式版和 Dev 抢同一个窗口。按用户要求比较了别的办法，结论写在明细里，等用户决定要不要做。没有改代码，仍是待验收（未提交）。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068 | 第二轮修好，待验收（未提交）。压缩包不再等资源管理器读完，等待时再点或滚动也不会取消，偶发弹回资源管理器的问题已修。请用户在 Chrome 里复测。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068 | 改回修复中。用户在 Chrome 里复测：能打开了，但有时打开的是下载文件夹，有时卡很久，有时没反应。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-068 | 审查通过，已加进分条提交清单，等用户在 Chrome 里复测。未提交。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068 | 修好，待验收（未提交）。打开压缩包直接进到里面，接管也认压缩包窗口，并可登记成 zip / rar / 7z 的可选默认程序。登记部分要等正式版实测。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068 | 原因查清，等用户选方案。没有改代码。 |
+| 2026-12-23 | Claude（2.0.4 · BUG-068） | BUG-068 | 认领。先查原因、给用户方案，选定后再改。 |
+| 2026-12-23 | Claude（Bug 区） | BUG-068 | 新增，待修。从 Chrome 下载记录里打开压缩包，弹出的还是资源管理器。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-061 | 用户复测通过（「都通过」），等同意后提交。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-015 | 调整启动后的先后顺序，输入框不再等首帧之后的重画。键盘就绪约快 36 ms。待验收，未提交。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-043 | 用户同意下载后搭了本机 FTP / FTPS / SFTP 服务器，原来跳过的测试全部通过，传输中关窗也通过。没有改代码，待用户确认关闭。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-015 | 再测：2.0.4 没有变慢；右键菜单达标，键盘就绪仍超约 10 ms，待安静桌面复测。没有改代码。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-061 | 认领、查清并修好，待用户复测（未提交）。新页面还在加载时，返回按旧的历史位置计算。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-037–041、066、067 | 做完，待验收（未提交）。除 066 外只改测试。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-042 | 没有再出现，没有改动，建议关闭。 |
+| 2026-12-22 | Claude（2.0.4 区） | BUG-067 | 新增，待修。双窗格时界面结构测试 `uia_tree` 稳定失败；做 IMP-005 时发现，2.0.3 的程序也有。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-037–042、067 | 认领，代码由 Codex 写，只改测试。 |
+| 2026-12-23 | Claude（2.0.4 区） | BUG-066 | 原因查清：git 转换了按字节校验的文件。固定不转换后，新克隆校验全部通过，可以完整构建。 |
+| 2026-12-22 | Claude（2.0.4 区） | BUG-066 | 新增，待修。全新克隆的仓库无法完整构建，GitHub 区起草首页时发现。 |
+| 2026-12-22 | Claude（2.0.3 区） | 2.0.3 全部 29 条 | 已随 [v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3) 发布，各条明细已补「已发布」。推送前改写了未推送的提交以去掉个人路径，提交号已同步更新。 |
 | 2026-12-22 | Claude（2.0.3 · S3 批修区） | BUG-064、065 | 用户 2026-12-22 说「提交」，记为已验收。 |
 | 2026-12-22 | Claude（2.0.3 · S3 批修区） | BUG-065 | 已修，待用户复测：分栏里按 Enter 或右方向键能进入压缩包那一列。代码由 Codex 写。 |
 | 2026-12-22 | Claude（2.0.3 · S3 批修区） | BUG-064 | 已修，待用户复测：分栏里压缩包内的上级列有图标了，远程文件夹同理。代码由 Codex 写。 |
@@ -279,7 +307,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 | BUG-012 | 窗口移到另一块显卡的屏幕时界面卡 0.1–0.9 s | S3 | PR-M10-1 | 待修（单独立项，不在这批） |
 | BUG-013 | 手机 HEIC 照片冷缓存时首屏缩略图很慢 | S3 | PR-M10-2 | 已修（79bd0e5；用户 2026-12-22 验收） |
 | BUG-014 | 低配（4 小核近似）多项性能超预算 | S3 | PR-M10-3 | 待修（需真实低配机复测） |
-| BUG-015 | 键盘就绪与 Shell 右键菜单热启动略超预算 | S3 | PR-M10-4 | 待修（仍需安静桌面复测） |
+| BUG-015 | 键盘就绪与 Shell 右键菜单热启动略超预算 | S3 | PR-M10-4 | 待验收（762ead6） |
 | BUG-016 | 设置 → 开源许可页首次进入变慢 | S3 | PR-M10-7 | 已修（e1d04fd；用户 2026-12-22 验收） |
 | BUG-017 | 5000 项文件夹暖导航 p95 超 16 ms | S3 | PR-M8-14 | 已修（随 BUG-024，e1d04fd；用户 2026-12-22 验收） |
 | BUG-018 | 滚轮 / 触控板滚动顺滑度仍不如 RustyFiles | S3 | PR-M9-22 | 已修（79bd0e5；用户 2026-12-22 验收） |
@@ -301,13 +329,13 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 | BUG-034 | 详细信息默认带"状态"列，开预览窗格时出现水平滚动条 | S3 | PR-M8-5 | 已修（79bd0e5；用户 2026-12-22 验收） |
 | BUG-035 | 远程错误状态图标码点与规格不符 | S3 | PR-M8-7 | 已修（e1d04fd；用户 2026-12-22 验收） |
 | BUG-036 | 测试偶发：压缩包预览缓存测试受全局 ZIP 代码页影响 | S4 | PR-M9-1 | 已修（79bd0e5；只涉及测试） |
-| BUG-037 | 测试偶发：FTP 丢弃会话测试握手超时 | S4 | PR-M9-2 | 待修 |
-| BUG-038 | 测试偶发：appearance 测试读 settings.json 得到 NotFound | S4 | PR-M9-19 ①、PR-M9-26 | 待修（与 BUG-002 同源） |
-| BUG-039 | 测试偶发：nav_completion 启动时序（钩子早于状态就绪） | S4 | PR-M9-20、PR-M9-24 | 待修（M10.0 修过同文件的并行竞态，先核） |
-| BUG-040 | 测试偶发：设置窗口控件库键盘测试 | S4 | PR-M9-21 | 待修 |
-| BUG-041 | 测试偶发：自定义强调色测试等主题事件超时 | S4 | PR-M9-23 | 待修 |
-| BUG-042 | 测试偶发：引导页 reduced_motion 测试读不到过渡事件 | S4 | PR-M9-25 | 待修 |
-| BUG-043 | 真实 FTP / FTPS / SFTP 服务器集成测试没跑 | S4 | PR-M8-16 | 待修（需下载测试服务器，先问用户） |
+| BUG-037 | 测试偶发：FTP 丢弃会话测试握手超时 | S4 | PR-M9-2 | 待验收（f31469b） |
+| BUG-038 | 测试偶发：appearance 测试读 settings.json 得到 NotFound | S4 | PR-M9-19 ①、PR-M9-26 | 待验收（f31469b） |
+| BUG-039 | 测试偶发：nav_completion 启动时序（钩子早于状态就绪） | S4 | PR-M9-20、PR-M9-24 | 待验收（f31469b） |
+| BUG-040 | 测试偶发：设置窗口控件库键盘测试 | S4 | PR-M9-21 | 待验收（f31469b） |
+| BUG-041 | 测试偶发：自定义强调色测试等主题事件超时 | S4 | PR-M9-23 | 待验收（f31469b） |
+| BUG-042 | 测试偶发：引导页 reduced_motion 测试读不到过渡事件 | S4 | PR-M9-25 | 待验收（没有改动，已不再出现） |
+| BUG-043 | 真实 FTP / FTPS / SFTP 服务器集成测试没跑 | S4 | PR-M8-16 | 待验收（已跑完，没有改代码） |
 | BUG-044 | 正式版设置"开机启动"说明写着"OrielFolder Dev" | S3 | 用户报告 2026-12-16（截图） | 已修（18a05ff） |
 | BUG-045 | 详细信息视图点列头切换升降序会卡，快速点第二次有时不变 | S2 | 用户报告 2026-12-16 | 已修（18a05ff） |
 | BUG-046 | 已设为默认文件管理器，微信「在文件夹中显示」仍无法打开 OrielFolder | S2 | 用户报告（2026-12-17） | 已修（c8f5854，加速版复测通过） |
@@ -325,11 +353,15 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 | BUG-058 | iCloud 云盘文件夹里删除文件失败（0x8007017B，云同步提供程序不支持） | S2 | 用户报告 2026-12-21（验收 IMP-010 时发现） | 已修（d4b7186） |
 | BUG-059 | 7z 压缩包不能像 ZIP 一样在 OrielFolder 里直接打开，双击会跳到资源管理器（RAR 一起支持） | S2 | 用户报告 2026-12-22 | 已修（79bd0e5；用户 2026-12-22 验收） |
 | BUG-060 | HEIC / HEIF 照片不能预览，快速查看只显示信息卡片 | S3 | 用户报告 2026-12-22 | 已修（79bd0e5；用户 2026-12-22 验收） |
-| BUG-061 | 打开文件后 1 秒内按鼠标侧键返回没反应 | S2 | 用户报告 2026-12-22 | 待修 |
+| BUG-061 | 打开文件后 1 秒内按鼠标侧键返回没反应 | S2 | 用户报告 2026-12-22 | 已修（c2836ce） |
 | BUG-062 | 右键解压分卷 RAR 时程序可能闪退 | S2 | 修 BUG-059 时发现 2026-12-22 | 已修（79bd0e5；用户 2026-12-22 验收） |
 | BUG-063 | 压缩包里的压缩包双击后没反应 | S2 | 用户报告 2026-12-22 | 已修（79bd0e5；用户 2026-12-22 验收） |
 | BUG-064 | 分栏视图里，压缩包内部的上级列不显示文件图标 | S3 | 做 IMP-012 时发现 2026-12-22 | 已修（3b1c307；用户 2026-12-22 验收） |
 | BUG-065 | 分栏视图里用键盘进不了压缩包那一列 | S3 | 做 IMP-012 时发现 2026-12-22 | 已修（3b1c307；用户 2026-12-22 验收） |
+| BUG-066 | 全新克隆的仓库无法完整构建（资源校验值和换行对不上） | S3 | GitHub 区起草首页时发现 2026-12-22 | 待验收（8fed713） |
+| BUG-067 | 双窗格地址栏缺少展开按钮，界面结构测试 `uia_tree` 稳定失败 | S4 | 做 IMP-005 时发现 2026-12-22 | 待验收（f31469b） |
+| BUG-068 | 从 Chrome 下载记录里打开压缩包，弹出的还是资源管理器 | S2 | 用户报告 2026-12-23（截图） | 已修（fa007fc） |
+| BUG-069 | 设为默认文件管理器后，「在文件夹中显示」不选中文件，浏览器等约 20 秒 | S2 | BUG-068 复测时查出（2026-12-23） | 待验收（265c86a） |
 
 ### 推迟的补测（不是 bug，不编号；测出问题再登记）
 
@@ -558,6 +590,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **未验证**：低配机；多窗格同时加载照片文件夹。
 - **用户复测**：Dev 版第一次打开一个有很多手机照片（HEIC）的文件夹：大部分照片应很快一起出现，少数截图类的稍后补上；边滚动边看，没有一直空着的格子。
 - **GitHub 更新说明（草稿）**：打开手机照片（HEIC）文件夹时，自带缩略图的照片现在先显示，不再被少数需要完整解码的照片挡住。 / In folders of HEIC phone photos, pictures with a built-in thumbnail now appear first instead of waiting behind the few that need a full decode.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-014 低配（4 小核近似）多项性能超预算
 - **严重**：S3　**来源**：PR-M10-3　**状态**：待修（需真实低配机复测）
@@ -568,7 +601,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **需要什么**：一台真实的 4 核低压或更低的机器，接电、关掉后台下载，用 Dev 版跑 `tools/perf` 的冷启动、5k 暖导航、滚动、缩略图和右键菜单五项，再逐项判断。涉及渲染或线程的改法先问用户。
 
 ### BUG-015 键盘就绪与 Shell 右键菜单热启动略超预算
-- **严重**：S3　**来源**：PR-M10-4　**状态**：待修（仍需安静桌面复测）
+- **严重**：S3　**来源**：PR-M10-4　**状态**：待验收（762ead6）
 - **现象**：键盘就绪 261.5 ms（250）；Shell 右键菜单热启动 326.5–359.3 ms（300）；当时后台忙、充电器功率不足。M10.7 配对未复现。
 - **修法提示**：安静、充电正常时复测，仍超再查。
 - **复测（2026-12-22，Claude，普通桌面，接电、电量 100%，没有编译在跑；但后台 CPU 仍约 17–25%，电源计划为「平衡」，达不到「安静」，所以下面的数字只供参考，不作最终结论）**：
@@ -578,6 +611,19 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - **应用菜单**：中位 40.9 ms，达标（预算 50），最大 120.7 ms。
 - **看到的线索（没有改）**：首帧到键盘就绪约 90 ms；其中启动收尾结束到开始建地址栏之间约有 36 ms 空档，建地址栏约 15 ms。安静条件下仍超时，可以先从这段的先后顺序查起。
 - **结论**：没有变慢；是否真的超预算，要在安静的桌面上再测一次才能定。没有改代码。
+- **再测（2026-12-23 凌晨，Claude，2.0.4 的 Dev，接电，没有编译在跑；后台 CPU 仍约 16–28%，电源计划「平衡」）**：
+  - **键盘就绪**：和 2.0.3 交替各 15 次，中位 259.6 ms（2.0.3 是 257.3），p95 268.1（预算 250）。2.0.4 没有变慢，比上次测的 310 ms 好，仍超约 10 ms。
+  - **Shell 右键菜单（热启动 14 次）**：中位 274.1 ms，达标（预算 300）；文件上 304.6、空白处 82.4，最大 1185 ms。
+  - **应用菜单**：中位 21.9 ms，达标。
+  - **判断**：同一台机器前后差约 50 ms，主要受后台程序影响。右键菜单中位已达标；键盘就绪要在安静的桌面上再测。没有改代码；调整启动先后顺序属于底层改动，要先问用户。
+- **修复**（2026-12-23，Claude；用户说「15和43可以试试」）：
+  - **原因**：首帧画完后，「建地址栏输入框」已经排进消息队列，但主循环先把首帧之后的那次重画做完才轮到它，白等约 30 ms。
+  - **改法**（Codex 写，Claude 审查）：`crates/oriel-ui/src/window/startup.rs`，启动收尾后立即处理已排队的「更新窗口标题」和「建输入框」，再进主循环。只改先后顺序，没有新增或去掉工作。正在关闭、正在退出、拖出来的窗口和工具窗口仍按原来的顺序。
+  - **试验**：用 2.0.3 的同一份源码做有、无这处改动的两个 Dev，交替各 15 次，打开 5000 项文件夹。键盘就绪中位 280.1 → 243.6 ms（预算 250），p95 305.9 → 261.9；首帧 205.3 → 199.2 ms，图形启动 798.7 → 802.9 ms，都在波动范围内。后台 CPU 约 24–29%，不是安静环境，所以只看前后对比。
+  - **主工作区实测**（2.0.3 和这次的 2.0.4 Dev 交替，两轮各 15 次）：键盘就绪中位 321.7 → 294.8 ms、331.9 → 303.5 ms，快 27–28 ms；首列表到键盘就绪 79.5 → 52.2、93.9 → 60.5 ms。当时后台 CPU 约 35%，连进入程序都慢了约 17 ms，所以绝对值偏高，**这两轮没有低于 250 ms**；安静时能不能稳定低于 250 ms 还没有确认。
+  - **测试**：`startup` 16 项、`single_instance` 7 项、`live_refresh` 6 项、`nav_completion` 9 项、`onboarding` 13 项、`settings_window` 11 项、oriel-ui 921 项通过，格式检查和 clippy 通过。第一版越过了标题更新，`live_refresh` 查出来后已改。
+  - **右键菜单**：没有改。上次测的中位 274.1 ms 已达标。
+- **GitHub 更新说明草稿**：打开窗口后，键盘可以更早使用。
 - **复测方法**：关掉同步盘、浏览器等后台程序，接电，电源计划选「最佳性能」，然后：
   `python -X utf8 D:\project\Orielfolder\work\s3-fixes\tools\startpair.py <输出目录> 15 <5000 项文件夹> 当前=<exe>`；`tools\perf\context-menu.ps1 -Rounds 6 -Exe <exe>`。
 
@@ -595,6 +641,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **GitHub 更新说明（草稿）**：
   - 中文：设置里的「开源许可」页首次打开更快。
   - English: The Open source licenses page in Settings opens faster the first time.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-017 5000 项文件夹暖导航 p95 超 16 ms
 - **严重**：S3　**来源**：PR-M8-14　**状态**：已修（随 BUG-024，e1d04fd；用户 2026-12-22 验收）
@@ -604,6 +651,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   都低于 16 ms 预算，两者差别在波动范围内。在有改动的 Git 仓库里打开 5,000 项文件夹，p95 由 27.1 ms 降到 15.6 ms，这部分超预算来自 BUG-024 的原因，已随它修好。
 - **结论**：标准条件下已达标；之前 17–21.7 ms 的记录有负载波动，仓库内的部分由 BUG-024 解决。低配机的情况归 BUG-014。
 - **GitHub 更新说明（草稿）**：与 BUG-024 合并成一条，不单独写。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-018 滚轮 / 触控板滚动顺滑度仍不如 RustyFiles
 - **严重**：S3　**来源**：PR-M9-22（用户"好一些先这样吧，暂时定位稳定版后修改"）　**状态**：已修（79bd0e5；用户 2026-12-22 验收）
@@ -623,6 +671,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **用户复测**：Dev 版打开一个文件多的文件夹，在详细、大图标、分栏视图里：慢慢滑应慢慢动、手停就停；快速滑一下松手会继续滑一段再停；和 RustyFiles 并排比同样的手势。再用鼠标滚轮滚几下，应和之前一样。
 - **已知**：新用到的窗口计时器编号 58、59 还没写进 `.trellis/spec/rust/windows-and-workspaces.md` 的编号表（那个文件有别人未提交的改动，没有碰）。
 - **GitHub 更新说明（草稿）**：文件列表现在按触控板手指的实际距离滚动，慢滑更精细，快滑松手后按 Windows 自带的惯性继续滑动；鼠标滚轮不变。 / File lists now follow your fingers on a precision touchpad pixel for pixel, with Windows' own inertia after a flick. Mouse wheel scrolling is unchanged.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-019 冷启动比 M8 慢约 15 ms
 - **严重**：S3　**来源**：PR-M9-33（M9.18 部分修复）　**状态**：已关闭（不修，已知代价）
@@ -673,6 +722,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **GitHub 更新说明（草稿）**：
   - 中文：加快了从侧边栏菜单打开「连接服务器」的速度。对话框会在菜单打开时提前准备，不影响启动。
   - English: Opening "Connect to server" from the sidebar menu is faster. The dialog is now prepared while the menu is open, with no cost at startup.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-022 文件夹加载中遮罩每次重绘 8–19 ms
 - **严重**：S3　**来源**：PR-M8-10（M8.7 既有）　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -690,6 +740,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **GitHub 更新说明（草稿）**：
   - 中文：程序刚启动、显卡尚未就绪时打开很慢的文件夹或网络路径，加载动画会频繁重画整个窗口，占用界面。现在这段时间减少重画次数，显卡就绪后恢复原来的流畅度。
   - English: Right after launch, before the GPU is ready, the loading animation for slow folders and network paths repainted the whole window too often. It now repaints less during that time and returns to full smoothness once the GPU is ready.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-023 冷启动直接进 Git 仓库时 Git 徽标出现慢
 - **严重**：S3　**来源**：PR-M8-12　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -700,6 +751,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：`git/tests.rs` 新增假 Git 运行器测试 `first_status_precedes_the_optional_version_probe`，旧逻辑先失败（先收到 `["--version"]`）、修后通过；Antigravity 补跑真实 Git 仓库 `cargo test --offline -p oriel-fs --lib git:: -- --test-threads=1` 19/19 全部通过（无跳过）；fmt、clippy（`-p oriel-fs --all-targets -D warnings`）通过。未实测冷启动后徽标出现的桌面耗时。
 - **用户复测**：完全退出 Dev → 冷启动直接打开有未提交改动的 Git 仓库，观察状态徽标在列表出现后快速显示（目标 ≤ 300 ms）；再打开「设置 → 高级」确认 Git 版本号正常显示。
 - **GitHub 更新说明（草稿）**：冷启动直接打开 Git 仓库时，状态徽标原本要等 Git 版本检测完成才开始查询；现在找到 Git 程序后立即查询状态，徽标出现更快，设置页的版本信息仍正常显示。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-024 Git 仓库内 25k 项文件夹暖导航比关 Git 慢
 - **严重**：S3　**来源**：PR-M8-13　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -722,6 +774,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **GitHub 更新说明（草稿）**：
   - 中文：在 Git 仓库里打开文件很多的文件夹时会变慢，因为程序一次给所有文件计算 Git 状态。现在只计算看得见的文件，打开速度接近关闭 Git 功能时的水平。
   - English: Opening large folders inside a Git repository was slow because the status of every file was resolved at once. Only visible files are resolved now, so these folders open almost as fast as with Git integration turned off.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-025 空目录 / 错误页停留时切换字体，提示文字不更新
 - **严重**：S3　**来源**：PR-M9-5（静态审查）　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -733,6 +786,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：`stable_panel_rebuilds_message_and_retry_on_font_change`（空目录、过滤为空、错误页）旧代码先失败；修后 `pane::state::` + `views::miller::` 21 项通过；fmt、clippy（-D warnings）通过。未做桌面视觉复测。
 - **用户复测**：Dev 版分别停在空目录、过滤无结果、错误页 → 窗口不动，在设置里切换两种差别明显的字体 → 提示文字与「重试」立即更新；Miller 分栏重复。
 - **GitHub 更新说明（草稿）**：停在空文件夹、过滤无结果或错误页时切换界面字体，提示文字会一直用旧字体；现在普通视图和分栏视图都会立即更新。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-026 设置窗口文本框字体回退、中文字距偏宽
 - **严重**：S3　**来源**：PR-M9-7　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -754,6 +808,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **GitHub 更新说明（草稿）**：
   - 中文：选择内置字体（Inter、Geist、思源黑体、Pretendard）后，设置窗口里的文本框现在会使用一致的字体，中文不再显得偏宽。
   - English: With a built-in font selected (Inter, Geist, Noto Sans SC or Pretendard), text boxes in Settings now use a matching font instead of a system fallback.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-027 危险按钮对比度低于 4.5:1
 - **严重**：S3（可访问性）　**来源**：PR-M9-8　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -764,6 +819,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：`tests/theme_tokens.rs` 新增全主题三态对比度测试，旧代码先失败（4.44:1）；修后 11 个内置主题正常 5.66 / 悬停 4.96 / 按下 7.31；`theme_tokens` 16/16、`controls::` 40/40、fmt、clippy 通过。未做桌面视觉验收。
 - **用户复测**：Dev 版用 `settings:open:gallery` 打开控件页，切浅色 / 深色 / Solarized Light，看危险按钮正常、悬停、按下是否清晰；Windows 高对比度下仍用系统色。
 - **GitHub 更新说明（草稿）**：删除等危险操作按钮在部分主题下文字不够清晰；现在调整了红色底色及悬停、按下配色，所有内置主题都达到 WCAG AA 对比度。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-028 信息条获得焦点时 tooltip 重复显示说明
 - **严重**：S3　**来源**：PR-M9-9（只在 Dev 控件页可见）　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -773,6 +829,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：`info_focus_skips_only_visible_duplicate_descriptions` 旧逻辑先失败；修后 `controls::` + 设置窗口 tooltip / gallery / accessibility 47/47、fmt、clippy 通过。未做桌面与屏幕阅读器实测。
 - **用户复测**：Dev 版 `settings:open:gallery` → Tab 聚焦普通信息条和警告条，等 600 ms 以上不再弹重复说明；缩窄窗口或加大字号使说明截断时仍能看到全文提示。
 - **GitHub 更新说明（草稿）**：设置窗口里的信息条获得键盘焦点时会重复弹出已经显示的说明；现在只在说明被截断时才提示全文。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-029 设置项说明文字不换行，被省略号截断
 - **严重**：S3　**来源**：PR-M9-13　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -783,6 +840,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：`settings_wrap_zip_description_grows_card_and_moves_next_hit` 旧代码先失败、修后通过；`oriel-ui` 定向 83 项、`oriel-render` 2 项、fmt、clippy（-D warnings）通过。未做桌面视觉与滚动帧率实测。
 - **用户复测**：Dev 版切英文、字号调最大并缩窄设置窗口，看「浏览」页 ZIP 编码说明是否完整换行；滚动并用 Tab 切焦点确认无重叠或错位。
 - **GitHub 更新说明（草稿）**：英文或较大字号下，设置窗口中较长的说明文字会被省略号截断；现在说明会自动换行，设置卡片高度也随内容自适应。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-030 配置备份状态行末尾省略，长路径的文件名被截掉
 - **严重**：S3　**来源**：PR-M9-16　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -793,6 +851,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：`settings_wrap_backup_status_keeps_filename_inside_grouped_row` 旧代码先失败、修后通过；其余同 BUG-029。未做桌面视觉实测。
 - **用户复测**：Dev 版「常规 → 配置备份」导出到较深目录，确认长路径与导出文件名完整换行显示；导入测试配置后检查安全副本路径及英文下 `\` 显示正常。
 - **GitHub 更新说明（草稿）**：导出或导入配置备份到较深路径时，状态提示末尾的文件名会被截断；现在长路径会自动换行完整显示导出文件名和安全副本位置。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-031 网络路径错误文字与标签标题末尾多一个分隔符
 - **严重**：S3　**来源**：PR-M8-2　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -802,6 +861,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：`unc_display` 2 项旧代码先失败、修后通过；标签模块、导航历史、`--test navigation` 共 30 项通过；fmt、clippy（-D warnings）通过。未做真实网络与桌面视觉复测。
 - **用户复测**：Dev 地址栏输入 `\\192.0.2.1\x` → 等失败，错误文字和标签标题末尾无 `\`；再打开 `C:\` 确认盘符根正常。
 - **GitHub 更新说明（草稿）**：访问不可用的网络共享时，错误提示和标签页标题末尾会多一个反斜杠；现在网络路径按规范显示，不影响导航。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-032 压缩包面包屑盘符显示 `D:`，本地显示 `D:\`
 - **严重**：S3　**来源**：PR-M8-3　**状态**：已修（79bd0e5；用户 2026-12-22 验收）
@@ -815,6 +875,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **未验证**：真实桌面、读屏。
 - **用户复测**：Dev 版打开 D 盘里任意 ZIP，再进它的子文件夹：地址栏第一段一直是 `D:\`，点它能回到 D 盘根目录。
 - **GitHub 更新说明（草稿）**：浏览压缩包时，地址栏的盘符现在和普通文件夹一样显示为 `D:\`。 / When browsing an archive, the drive in the breadcrumb now reads `D:\`, the same as in regular folders.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-033 超大 / 大图标视图的云徽标偏离图片
 - **严重**：S3　**来源**：PR-M8-4　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -824,6 +885,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：`views::image::tests::cloud_badge` 旧算法横图 / 竖图 / 小图标 3 项先失败；修后 `views::image::` + `pane::cloud_badge::` 10/10、`--test icon` 8/8、fmt、clippy 通过。未做桌面视觉验证。
 - **用户复测**：Dev 版打开 OneDrive 同步目录，大图标 / 超大图标下看横向长图、竖向长图、小图标，云徽标贴着图片右下角；列表、详细信息视图位置不变。
 - **GitHub 更新说明（草稿）**：大图标和超大图标视图里，图片比图标格小时云同步状态徽标会离开图片；现在徽标跟随实际图片或图标的右下角显示。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-034 详细信息默认带"状态"列，开预览窗格时出现水平滚动条
 - **严重**：S3　**来源**：PR-M8-5　**状态**：已修（79bd0e5；用户 2026-12-22 验收）
@@ -837,6 +899,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **未验证**：没有在真实 OneDrive 文件夹里看过，也没有用真实读屏软件听过。
 - **用户复测**：Dev 版详细信息视图打开普通文件夹（如 `D:\project`）：没有「状态」列，打开预览窗格后不出现水平滚动条；进入 OneDrive 文件夹：「状态」列出现；来回切换时表头和内容对齐。右键表头，菜单里仍有「状态」。
 - **GitHub 更新说明（草稿）**：详细信息视图的「状态」列现在只在云盘文件夹里显示，普通文件夹打开预览窗格时不再多出水平滚动条。 / The Status column in Details view now appears only inside cloud folders, so regular folders no longer get a horizontal scroll bar when the preview pane is open.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-035 远程错误状态图标码点与规格不符
 - **严重**：S3　**来源**：PR-M8-7　**状态**：已修（e1d04fd；用户 2026-12-22 验收）
@@ -846,6 +909,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：新测试 `remote_and_network_errors_use_the_network_glyph` 旧代码先失败（ConnectionNotFound 得 0xE783），修后连同共用错误测试 2/2、Miller 18/18、加载 / 重试 / 历史 3/3 通过；`cargo fmt --check`、`clippy -p oriel-ui --all-targets -D warnings` 通过。未实机看图标，未连真实 FTP/SFTP / UNC。
 - **用户复测**：Dev 版地址栏输入未连接的 `sftp://example.test:22/` → 错误页为网络图标；分栏视图重复；回本地打开无权限文件夹仍是锁形图标。
 - **GitHub 更新说明（草稿）**：FTP / SFTP 和网络共享加载失败时，部分错误页显示的是普通文件夹错误图标；现在远程连接失败、认证失败、超时、网络路径不存在等都显示统一的网络错误图标，本地文件夹不变。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-036 测试偶发：压缩包预览缓存测试受全局 ZIP 代码页影响
 - **严重**：S4　**来源**：PR-M9-1　**状态**：已修（79bd0e5；只涉及测试）
@@ -855,38 +919,61 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证**：修 BUG-062 时又遇到一次（同一轮里固实 7z 的测试也因此失败）；修后默认并行连跑 24 轮，34/34 全过。
 
 ### BUG-037 测试偶发：FTP 丢弃会话测试握手超时
-- **严重**：S4　**来源**：PR-M9-2　**状态**：待修
+- **严重**：S4　**来源**：PR-M9-2　**状态**：待验收（f31469b）
 - **现象**：`dropping_an_active_session_never_waits_for_a_completion_reply` 在 open_write 握手的 80 ms 夹具读取超时。
 - **修法提示**：把握手超时与 drop < 200 ms 断言分开。
+- **原因**：控制连接的 80 ms 读取超时本来只用来测「数据读取超时」，却连打招呼和握手也一起限制，电脑忙时握手就超时。
+- **修复说明**（2026-12-23，Codex 写，Claude 审查）：`oriel-fs/src/remote/ftp.rs` 的测试夹具里，准备阶段放宽到 2 秒，只有测数据读取超时的地方仍用短超时；「丢弃会话不到 200 ms」的要求不变。只改测试。
+- **验证**：连跑 20 次通过；主工作区 FTP 相关 11 项通过。
 
 ### BUG-038 测试偶发：appearance 测试读 settings.json 得到 NotFound
-- **严重**：S4　**来源**：PR-M9-19 ①、PR-M9-26　**状态**：待修（产品侧风险见 BUG-002，可一起修）
+- **严重**：S4　**来源**：PR-M9-19 ①、PR-M9-26　**状态**：待验收（f31469b）（产品侧风险见 BUG-002，可一起修）
 - **现象**：`appearance::fonts_scale_density_width_icons_and_product_switch_live_in_two_windows` 在 `appearance.rs:221` 读 `settings.json` 报 NotFound（保存还在进行 / 关窗后立即读）。
 - **修法提示**：等进程退出或保存事件后再读。
+- **原因**：外观设置的通知先发出，写盘在后台进行，测试马上读文件就可能读不到或读到旧内容。
+- **修复说明**（2026-12-23，Codex 写，Claude 审查）：`appearance.rs` 等到文件里出现这一步的最终值再检查。只改测试。
+- **验证**：连跑 20 次通过（6 次有别的测试同时在跑或占用一个核心）；整份文件通过。
 
 ### BUG-039 测试偶发：nav_completion 启动时序
-- **严重**：S4　**来源**：PR-M9-20、PR-M9-24　**状态**：待修（M10.0 第 2 轮修过同文件"UNC 补全并行时焦点竞争 + 启动期计时"，修前先核是否已解决）
+- **严重**：S4　**来源**：PR-M9-20、PR-M9-24　**状态**：待验收（f31469b）（M10.0 第 2 轮修过同文件"UNC 补全并行时焦点竞争 + 启动期计时"，修前先核是否已解决）
 - **现象**：`dead_unc_queries_are_cache_only…` 钩子在面包屑排版前发出，`segment_menu` 返回 None 静默跳过，25 s 等不到 `nav_popup`；`archive_index_supplies_crumbs_and_suggestions…` 建议返回 0 行。
 - **修法提示**：等 `first_gpu_frame` 或面包屑就绪事件再发钩子；`segment_menu` 为 None 时记事件。
+- **原因**：两处时序问题。页面切换的通知早于地址栏排版，这时打开分段菜单会没有内容；两个测试窗口同时开着时互相抢焦点，会关掉对方的建议列表。
+- **修复说明**（2026-12-23，Codex 写，Claude 审查）：`nav_completion.rs` 先等地址栏排好再打开菜单；要用地址栏焦点的测试从建窗口起就独占。只改测试。
+- **验证**：单独运行连续 20 次通过，后 10 次占用一个核心；整份文件通过。注意：几个测试程序同时跑时仍会互相抢焦点（20 次里失败 3 次），窗口类测试要一个一个跑。
 
 ### BUG-040 测试偶发：设置窗口控件库键盘测试
-- **严重**：S4　**来源**：PR-M9-21　**状态**：待修
+- **严重**：S4　**来源**：PR-M9-21　**状态**：待验收（f31469b）
 - **现象**：`settings_window::gallery_controls_are_keyboard_driven_and_never_write_settings` 两次失败（600 ms tooltip 计时器 5 s 内没触发；combo Enter 后取值不对）。
 - **修法提示**：改为等事件 / 状态，不按时间断言。
+- **原因**：真实鼠标停在设置窗口上时，会改掉键盘选中的项和提示；另外按回车后没等控件提交就检查。
+- **修复说明**（2026-12-23，Codex 写，Claude 审查并补改）：`settings_window.rs` 先把测试自己的窗口从鼠标下移开，不动鼠标；按回车后等到提交事件再检查；这一项独占运行。Claude 补了一处：锁屏时读不到鼠标位置，不再算失败。只改测试。
+- **验证**：独立克隆连续 20 次、主工作区补改后连续 20 次都通过，整份文件通过。
 
 ### BUG-041 测试偶发：自定义强调色测试等主题事件超时
-- **严重**：S4　**来源**：PR-M9-23　**状态**：待修
+- **严重**：S4　**来源**：PR-M9-23　**状态**：待验收（f31469b）
 - **现象**：`settings_appearance::custom_accent_drags_save_apply_everywhere_and_reset_keeps_the_last_colour` 35 s 超时。
+- **原因**：测试假设事件按固定顺序到达，并等一次可能不会发生的颜色变化（系统强调色和目标颜色相同时）。
+- **修复说明**（2026-12-23，Codex 写，Claude 审查）：`settings_appearance.rs` 先给测试进程设一个不同的起始颜色，等取色面板真正可用，再按新出现的事件判断。只改测试。
+- **验证**：连跑 20 次通过（有别的测试同时在跑）；整份文件通过。
 
 ### BUG-042 测试偶发：引导页 reduced_motion 测试读不到过渡事件
-- **严重**：S4　**来源**：PR-M9-25　**状态**：待修
+- **严重**：S4　**来源**：PR-M9-25　**状态**：待验收（没有改动，已不再出现）
 - **现象**：`onboarding::reduced_motion_is_instant_and_dev_default_fm_is_disabled` 在 `onboarding.rs:250` unwrap None。
 - **修法提示**：等 `onboarding_transition` 事件出现再断言。
+- **结论**（2026-12-23）：没有再出现，也没有改代码。M10.7（`b1da230`）已把测试改为等过渡事件，应该是那时修好的，登记时没有更新。
+- **验证**：连跑 20 次通过（有别的测试同时在跑），`onboarding` 整份文件通过。
 
 ### BUG-043 真实 FTP / FTPS / SFTP 服务器集成测试没跑
-- **严重**：S4　**来源**：PR-M8-16（用户 2026-12-15"目前用不到，正式版后再做"）　**状态**：待修
+- **严重**：S4　**来源**：PR-M8-16（用户 2026-12-15"目前用不到，正式版后再做"）　**状态**：待验收（已跑完，没有改代码）
 - **现象**：M8 测试服务器脚本已清理，`ORIEL_M85_SERVERS` 未设，`remote_servers` / `remote_operations` 依赖外部服务的用例全部 SKIP；PR-M8-8 / 9 的修复只在进程内回环验证过。
 - **修法提示**：重建 pyftpdlib + asyncssh 测试服务器（**需下载，先问用户**），跑 FTPS 取消清理与传输中关窗用例。
+- **测试**（2026-12-23，Claude，用户同意下载）：在 `D:\project\Orielfolder\oriel-tests\tools\remote-servers\` 搭了本机测试服务器（pyftpdlib 2.2.0、asyncssh 2.25.0，只监听 127.0.0.1，用法见那里的 `README.md`）。
+  - `remote_servers` 12 项通过：FTP、FTPS（显式、隐式）、SFTP 的列表、读写、改名、删除；证书和主机密钥更换；5 种密钥；错误密码、拒绝连接、超时。1000 个文件列表 54–170 ms（预算 300）。
+  - `remote_operations` 13 项通过：各方向复制和移动、冲突、中途取消后清理、取消时仍能浏览。另跑 1 GB 上传和下载，通过，内存峰值约 23 MB。
+  - 传输到一半关窗：FTP、FTPS（两种）、SFTP 各测上传和下载，共 8 次，用隔离的 Dev 实例。关窗 113–190 ms；正式文件名下没有半个文件。下载的残留当场清掉；上传的残留在重启并重新连接后约 1.7 秒内清掉。
+- **看到的情况**：pyftpdlib 在 Windows 上遇到 FTPS 突然断开时一直占着文件，残留删不掉。这是测试服务器的问题，已在测试服务器里补上；本程序会保留记录，每次连接都再试。
+- **结论**：没有发现本程序的问题，没有改代码。没测外网服务器和其他服务器软件。
 
 ### BUG-044 正式版设置"开机启动"说明写着"OrielFolder Dev"
 - **严重**：S3（文字错误）　**来源**：用户报告 2026-12-16，截图（原话"开机启动的正式版里还显示着dev"）　**状态**：已修（18a05ff；用户 2026-12-21 验收通过）
@@ -1196,6 +1283,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - English: When the Open/Save dialog takeover was held by the other OrielFolder edition, Settings only said “Another application manages these dialogs” and offered no way back. Settings now names the edition in charge and lets you switch to the current one after confirming; registrations from unknown third-party apps are still left untouched.
 - **用户验收** 2026-12-21 用户在 Dev 实机复测，原话「测试通过了」。
 - **严重程度** S2。**状态** 已修（`7ed4f1a`）。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-056 一键更新时对话框代理 DLL 正被其他应用加载，覆盖失败导致更新回滚
 
@@ -1221,6 +1309,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - English: With the Open/Save dialog takeover enabled, a one-click update could fail, and its rollback could be incomplete, when another app had the dialog component loaded. The installer now moves the in-use component aside before writing the new one and cleans up the old copy on the next install or uninstall, so other apps no longer need to be closed first.
 - **用户验收** 2026-12-21 用户运行 `Test-Bug056.ps1 -Expect Fixed`（run `20261221-131036-004`），S0–S4 全部 PASS、x86 present，原话「测试通过了」。
 - **严重程度** S2。**状态** 已修（`c98e928`）。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-057 预览音频 / 视频文件时程序闪退
 
@@ -1239,6 +1328,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - English: Fixed a crash when previewing audio or video files. v2.0.0, v2.0.1 and v2.0.2 are affected: selecting an MP4, MP3 or similar file in the preview pane or Quick Look closed OrielFolder. The audio/video details were written to the wrong slots after the "last Git commit" preview field was added.
 - **用户验收** 2026-12-21 用户在 Dev 预览 `Downloads` 里的 MP4 并继续删除测试，原话「都通过」。
 - **严重程度** S1。**状态** 已修（`eaa0bbc`，用户 2026-12-21 复测通过）。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-058 iCloud 云盘文件夹里删除文件失败（0x8007017B，云同步提供程序不支持）
 
@@ -1270,6 +1360,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
   - English: Fixed deleting files in iCloud Drive folders failing with "The operation is not supported by the cloud sync provider". iCloud does not let files be moved to the Recycle Bin; OrielFolder now says so and permanently deletes them after you confirm.
 - **用户验收** 2026-12-21 用户在新构建的 Dev 上用丢弃用的 iCloud 测试文件复测，原话「通过」（弹出无法移入回收站的确认，确认后删除成功）。用户追问能否改为移入回收站：iCloud 本身拒绝移出同步根，只能「先复制到本地再回收」，用户决定不做（原话「不用，现在这样就行」）。
 - **严重程度** S2。**状态** 已修（`d4b7186`，与 IMP-007 同批提交；用户 2026-12-21 复测通过）。
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-059 7z 压缩包不能像 ZIP 一样在 OrielFolder 里直接打开，双击会跳到资源管理器
 
@@ -1295,6 +1386,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **未验证**：本机没有普通的（不加密、不分卷）RAR 样本，RAR 的界面效果要靠用户的文件确认；几个 GB 的大压缩包；低配机。
 - **用户复测**：Dev 版双击一个 7z 和一个 RAR，应直接进入；进子文件夹、返回、打开里面的文件、把文件复制到别的文件夹都正常。大的压缩包第一次打开靠后的文件会慢一点，之后就快。
 - **GitHub 更新说明（草稿）**：7z 和 RAR 压缩包现在可以像 ZIP 一样双击直接浏览、预览和取出文件，并修复了解压 7z / RAR 后偶尔闪退的问题。 / 7z and RAR archives now open in place like ZIP: browse, preview and copy files out. Also fixes an occasional crash after extracting 7z or RAR files.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-060 HEIC / HEIF 照片不能预览，快速查看只显示信息卡片
 
@@ -1312,6 +1404,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **未验证**：低配机；没有 HEVC 解码组件的电脑（会退回信息卡片）。
 - **用户复测**：Dev 版打开有 iPhone 照片的文件夹，选中一张 HEIC 按空格，应显示照片，方向正确；左右键切换、滚轮放大都正常；预览窗格同样能看到。
 - **GitHub 更新说明（草稿）**：HEIC / HEIF 照片现在可以在快速查看和预览窗格里直接显示和放大。 / HEIC / HEIF photos now show in Quick Look and the preview pane, with zoom.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-061 打开文件后 1 秒内按鼠标侧键返回没反应
 
@@ -1319,8 +1412,14 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **现象** 打开文件后 1 秒内按鼠标侧键返回，没有反应。页面上的返回按钮正常。快捷键返回没有测试。
 - **复现** 打开文件 → 1 秒内按鼠标侧键返回。
 - **期望** 鼠标侧键返回立即生效，和页面上的返回按钮一样。
-- **原因** 待确认。
-- **严重程度** S2。**状态** 待修。
+- **原因**（2026-12-23，Claude）新打开的文件夹或压缩包还在加载时，历史记录的位置没有前移，返回却按旧位置计算：当前页是第一页时，按键被忽略，随后新页面照样打开；前面还有历史时，会多退一级。正在返回时再按一次返回，第二次也会被丢掉。Alt+← 走同一段代码，同样有问题。页面上的返回按钮也是同一段代码，只是移动鼠标去点它要更久，通常已经加载完，所以看起来正常。
+- **修复说明**（2026-12-23，Claude，未提交）：`pane/navigation.rs` 改为按「正在前往的位置」计算；加载中按返回会取消加载、留在当前页（`pane/navigate.rs`）；连按两次退两级，返回和前进可以互相抵消。第一次启动的加载、错误页和密码页保持原来的行为。
+- **验证** 新测试给真实窗口发侧键消息：旧代码失败（按键被忽略，照样打开新页面），新代码通过；导航单元测试 28 项、`nav_completion` 9 项通过。
+- **没能确认** 用户当时打开的是文件夹、压缩包还是普通文件。如果是交给别的程序打开的普通文件，那个程序的窗口出现后挡住了鼠标或抢走了前台，侧键会发给它，本程序收不到，这种情况没有改。
+- **请这样复测** 双击一个较大的压缩包或文件夹，立刻按侧键返回；再打开几层文件夹后快速连按两次侧键。
+- **GitHub 更新说明（草稿）** 修复打开文件夹或压缩包后立即按鼠标侧键（或 Alt+←）返回没有反应的问题。原因是新页面还在加载时，返回按旧的历史位置计算。现在会取消加载并留在当前页面，连续按返回也不会丢失。
+- **严重程度** S2。**状态** 已修（c2836ce）。
+- **用户复测**：2026-12-23「都通过」（Dev）。
 
 ### BUG-062 右键解压分卷 RAR 时程序可能闪退
 
@@ -1345,6 +1444,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **未验证**：几个 GB 的大分卷包；低配机。`x.r00` 这类后续卷不能直接双击，要双击 `x.rar`。已发布的正式版要等下次发布才有这个修复。
 - **用户复测**：Dev 版双击 `x.part1.rar`，应直接看到内容；打开里面的文件、右键解压几次都成功、不闪退；把其中一卷改名后再试，应提示缺少部分文件。
 - **GitHub 更新说明（草稿）**：修复了解压分卷 RAR 时程序可能闪退的问题（自带解压库在切换分卷时读取越界，已修补并重新编译）。现在分卷 RAR 也能双击直接浏览，缺少分卷时会明确提示。 / Fixed a possible crash when extracting split RAR archives: the bundled extraction library read past a buffer when moving to the next volume, and now ships with a patch. Split RAR archives also open in place, with a clear message when a volume is missing.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-063 压缩包里的压缩包双击后没反应
 
@@ -1364,6 +1464,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **未验证**：几个 GB 的内层压缩包（第一次进入要先取出来，会慢，可以返回取消）；低配机。
 - **用户复测**：进入一个压缩包，双击里面的另一个 ZIP / 7z / RAR，应直接进去；返回后选中刚才那个包；打开文件、预览、搜索、复制到别的文件夹都正常。
 - **GitHub 更新说明（草稿）**：压缩包里的 ZIP、7z、RAR 现在双击就能直接进入，可以逐层浏览、搜索、预览和取出文件；以前双击没有反应。 / Archives inside archives (ZIP, 7z, RAR) now open in place, so you can browse, search, preview and copy files at every level. Double-clicking them used to do nothing.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-064 分栏视图里，压缩包内部的上级列不显示文件图标
 
@@ -1380,6 +1481,7 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **未验证**：真实 SFTP / FTP 服务器（由程序内测试覆盖）。
 - **用户复测**：分栏视图进入一个带子文件夹的压缩包，再进子文件夹，每一列都应有图标；来回切换、滚动后也正常。
 - **GitHub 更新说明（草稿）**：修复了分栏视图浏览压缩包和远程文件夹时，左边上级列的图标消失的问题。 / Fixed missing icons in the parent columns when browsing archives and remote folders in column view.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
 
 ### BUG-065 分栏视图里用键盘进不了压缩包那一列
 
@@ -1395,3 +1497,128 @@ bug 登记表**，`AGENTS.md` 里有指向。用户在「Bug 区」会话里报 
 - **验证（2026-12-22）**：新测试覆盖延迟未触发 / 加载中 / 已打开三种时机和普通 / 加密 / 已解锁 / 损坏四种包，旧行为下失败，修后通过；确认不重复加载、不多写后退历史。`oriel-ui` 881 项通过，fmt、clippy `-D warnings` 通过。真实程序：同一版 Dev 里用 Enter 逐层进入 ZIP 和子文件夹，右方向键进入、左方向键返回后继续上下移动；损坏的包进错误页后能用左方向键回来；加密包按右方向键进密码框，输对后继续用键盘走。旧版同样的按键会跑到别的文件夹。
 - **用户复测**：分栏视图选中一个压缩包，按 Enter 或右方向键应进入右边那一列并选中第一项，上下键移动，左方向键回来；加密包应进密码框。
 - **GitHub 更新说明（草稿）**：分栏视图里可以用 Enter 或右方向键进入压缩包，再用左方向键返回，和普通文件夹一样。 / In column view, Enter and the Right arrow now move into an archive, and the Left arrow goes back, just like regular folders.
+- **已发布**　[v2.0.3](https://github.com/henrywei29/Orielfinder/releases/tag/v2.0.3)（2026-12-22，发布提交 b1e25d3），已核对中英文正文。
+
+### BUG-066 全新克隆的仓库无法完整构建（资源校验值和换行对不上）
+
+- **来源** GitHub 区 2026-12-22 起草首页的构建步骤时，从全新克隆实测发现；2.0.4 区登记。
+- **现象** 全新克隆 `rewrite/v2`（当时是 `f4a5a97`）后运行 `tools/build-dev.ps1`，停在 `Asset SHA256 mismatch: licenses/third-party.json`，还没开始编译。
+- **复现** 全新克隆 `rewrite/v2` → 运行 `tools/build-dev.ps1`。
+- **期望** 全新克隆能直接构建，`core.autocrlf` 开或关都一样。
+- **影响** 只影响从公开源码构建的人，不影响已发布的安装包。首页的构建步骤和贡献指南都在等这条。
+- **原因** `assets/` 和 `vendor/` 的文件按字节校验，git 却会在提交和取出时转换换行：仓库里存的是 LF，有些校验值按 CRLF 算。2026-12-22 在 `b1e25d3` 上只读核对 176 项：按仓库里存的内容有 33 项不符，按 `core.autocrlf=true` 克隆后的内容有 134 项不符，本机工作区 0 项不符，所以一直没发现。`licenses/texts/8854f438….txt` 原文里 LF 和 CRLF 混用，转换后哪种都对不上。
+- **修法**（2026-12-23，Claude 查原因并验证）：`.gitattributes` 末尾加 `assets/** -text` 和 `vendor/** -text`，不再转换换行；提交时按本机工作区的原字节重新加入这两个目录（约 49 个文件只有换行变化）。资源内容和校验值都不改。另加一项测试，校验值或换行规则不对时直接列出文件名（Codex 写，已完成）。
+- **验证** 从本地仓库新建两个克隆，`core.autocrlf` 分别为 `true` 和 `false`，202 项校验（含 `vendor/`）全部相符。两个克隆完整运行 `tools/build-dev.ps1` 都成功（退出码 0，各约 1.7 GB）。
+- **给 GitHub 区的构建步骤** ①克隆到短路径（例如 `C:\src\oriel`），仓库内最长路径约 200 个字符，路径太深会取出失败；不想换位置就先设 `core.longpaths=true`。②新电脑先运行一次 `cargo fetch --locked`，因为构建脚本用 `--offline`。③运行 `tools/build-dev.ps1`，构建结果约 1.7 GB。
+- **GitHub 更新说明（草稿）** 修复从公开源码全新克隆后无法构建的问题（资源文件换行被转换，校验不通过）。
+- **严重程度** S3。**状态** 待验收（8fed713）。`.gitattributes` 和测试已写入工作区；提交时还要用 `git add --renormalize` 重新加入 `assets` 和 `vendor`。
+
+### BUG-067 双窗格地址栏缺少展开按钮，界面结构测试 `uia_tree` 稳定失败
+
+- **来源** 2.0.4 · IMP-005 补测桌面 UIA 时发现，2026-12-22。
+- **现象** `uia_tree_all_top_level_windows_match_required_skeletons_and_have_names` 每次都失败：`main-split: skeleton line 7 missing: SplitButton "*" {ExpandCollapse}`。IMP-005 改动前的程序同样失败，与它无关。
+- **复现** 在普通桌面运行 `cargo test -p oriel-app --test uia_tree -- --ignored`。
+- **期望** 双窗格时，讲述人能读到地址栏每一级的展开按钮，测试通过。
+- **影响** 只影响测试，不影响使用。
+- **原因** 双窗格时地址栏变窄，测试用的上级文件夹名字特别长，占满了位置，被收进「…」，所以找不到它的展开按钮。放得下时按钮一直都在。
+- **修复说明**（2026-12-23，Codex 写，Claude 审查）：`uia_tree.rs` 改用名字很短的上级文件夹，并等它的展开按钮出现再检查；要求本身没有放宽。只改测试。
+- **验证** 独立克隆连续 3 次、主工作区 1 次通过（主工作区已包含 IMP-011 的工具栏改动）。
+- **严重程度** 暂定 S4，确认影响讲述人后改为 S3。**状态** 待验收（f31469b）。
+
+### BUG-068 从 Chrome 下载记录里打开压缩包，弹出的还是资源管理器
+
+- **来源** 用户报告 2026-12-23，原话「从chorme中打开压缩包弹的还是explorer」，附 Chrome「近期的下载记录」截图（`D:\project\Orielfolder\work\bug-shots\BUG-068-chrome-downloads.png`，含个人下载记录，不要放进仓库）。
+- **现象** 在 Chrome 的下载记录里打开压缩包（截图里是 ZIP），弹出的是 Windows 资源管理器，不是 OrielFolder。
+- **复现** Chrome 下载一个 ZIP → 打开「近期的下载记录」→ 点开这个压缩包。
+- **期望** 用 OrielFolder 打开压缩包。
+- **原因**（2026-12-23 查清，只读查询加隔离的 Dev 实测）：
+  1. Chrome 打开下载的文件时，用的是系统默认程序（`ShellExecuteEx`，不指定程序）。本机 zip、rar、7z 的默认程序都是 Windows 自带的 `Explorer.exe /idlist,%I,%L`，所以出来的是资源管理器。
+  2. OrielFolder 没有登记成压缩包的可选程序，在「打开方式」和「默认应用」里选不到它。
+  3. 「增强型资源管理器接管」读到的位置是压缩包文件，不是真实文件夹，在 `explorer/native.rs` 的 `drive_or_directory` 检查处放弃，窗口留给资源管理器。
+  4. 就算把压缩包路径直接交给 OrielFolder，现在也只会打开所在文件夹并选中它，不会进到压缩包里。冷启动和已有窗口都一样（路径含中文、空格、逗号）。
+  - Chrome 的「在文件夹中显示」走另一条路（`SHOpenFolderAndSelectItems`），打开的是真实文件夹，不受本条影响。
+- **严重程度** S2。**状态** 已修（fa007fc）。
+- **方案**：用户 2026-12-23 选「两种都做」：接管显示压缩包的资源管理器窗口，并把 OrielFolder 登记成可选的默认程序。
+- **修复**（2026-12-23，Codex 写，Claude 审查。第二轮收尾时 Codex Work 额度已用完，由 Claude 接管）：
+  1. **压缩包路径直接进入压缩包**：`oriel-core/src/launch.rs` 新增共用规则 `open_path`，冷启动（`cli.rs`、`main.rs`）和转发给已有窗口（`window/hub.rs`）都用它。只对「打开」生效，「在文件夹中显示」仍打开所在文件夹并选中。需要密码的包显示密码页。
+  2. **接管显示压缩包的窗口**：`window/explorer.rs`、`explorer/native.rs` 接受压缩包文件这种位置，已经打开同一个压缩包时复用原来的标签页。用户在 OrielFolder 里主动选「用系统程序打开」或「打开方式」时，不会被接管拉回来。
+  3. **登记成可选默认程序**：新增 `oriel-shell/src/archive_assoc.rs`，设置 → 高级增加「用 OrielFolder 打开压缩包」开关和「打开 Windows 默认应用…」按钮。登记只让 OrielFolder 出现在可选列表里，不改现在的默认程序，也不读写 `UserChoice`；默认程序由用户在 Windows 设置里选。中途写入失败会还原。Dev 里这两项是灰的，并说明原因。
+  4. **卸载清理**：`tools/installer/OrielFolder.iss` 卸载时逐项删掉自己的登记，保留别的程序的值。登记属于另一份 OrielFolder 时整组保留。
+  - 10 种语言的说明同步更新。
+- **用户复测反馈**（2026-12-23，Dev 12:27）：「是可以打开了，但他有时候会开下载的文件夹给我，有时候会卡很久。有时候直接没反应」。
+- **反馈的原因**：
+  1. **卡很久、没反应**：接管先把资源管理器窗口藏起来，再等它报出路径，最多等 4 秒。资源管理器读大压缩包时要很久才报得出来（2 万个文件的 ZIP 实测 5.3 到 6.8 秒），这几秒屏幕上什么都没有，最后又弹出资源管理器。小压缩包也要白等 1 秒以上，因为一直在等「选中的文件」，而压缩包里不会有选中项。
+  2. **没反应**：等待期间再点一下、滚动或按键，接管就取消。
+  3. **资源管理器又出来**（压缩包和「在文件夹中显示」都会偶发）：资源管理器忙的时候，它拆掉旧视图的时间会超过代码允许的 80 毫秒，被误判成「窗口变了」。实测抓到过现场。「在文件夹中显示」遇到这种情况，看到的就是资源管理器打开下载文件夹。
+  4. **开了下载文件夹**：另有一条记录，12:34:58 Chrome 用「打开文件夹」命令启动了正式版，参数是下载文件夹。之后正式版和 Dev 同时接管，会互相抢窗口。用户说当时点的是压缩包本身，和这条记录对不上，没有查实是哪一步触发的。
+- **第二轮修复**（2026-12-23，Codex Work 额度已用完，由 Claude 接管）：
+  1. **先打开，再收尾**：打开文件时，Windows 会马上在「最近使用」里记下完整路径。OrielFolder 用它直接打开压缩包，不再等资源管理器；等资源管理器报出路径、核对是同一个文件后，再关掉隐藏的窗口（最多等 1 分钟，对不上就还给用户）。查记录放在单独的线程，新增 `oriel-shell/src/recent_opens.rs` 和 `explorer/native/recorded.rs`。只读，不改「最近使用」，日志不写路径。
+  2. **压缩包不再等选中项**（`explorer/native.rs`）。
+  3. **窗口藏起来以后**，再点、滚动或按键不会取消接管，切到别的程序才取消（新增 `explorer/native/front.rs`）。
+  4. **等旧视图拆掉的时间**从 80 毫秒放宽到 2 秒，其他核对不变（`explorer/native/cover.rs`）。
+  5. **再点同一个压缩包**，资源管理器把隐藏的窗口重新显示出来时，马上收回，并把 OrielFolder 带到前面。
+- **第二轮验证**：
+  - **先失败的测试**：压缩包要等满 1 秒、旧视图 200 毫秒没拆完就放弃，这两条在旧代码上失败，改后通过。
+  - **自动测试**：接管、转发和「最近使用」相关 126 项（4 项桌面测试忽略）、真实进程打开压缩包 5 项通过。格式检查、clippy、正式版特性的编译检查通过。
+  - **真实资源管理器接管**（调试版，隔离数据，用系统默认方式打开）：修好后两组 17 次全部成功，包括没读过的 2 万项 ZIP、大 ZIP 没读完就再点一次、重复打开、7z、加密 ZIP、「在文件夹中显示」。修好前同样的组合 23 次里有 4 次弹回资源管理器。
+  - **速度**（从资源管理器窗口出现算起）：小 ZIP 约 0.1 到 0.4 秒显示，第一版是 1.3 到 1.9 秒；2 万项 ZIP 约 0.7 秒显示，第一版等满 4 秒后弹回资源管理器。隐藏的窗口在资源管理器读完后自动关掉。
+  - **实测的限制**：当时电脑在跑屏幕保护程序，读不到鼠标位置，接管会直接跳过。所以实测用的程序临时加了一行「读不到就当没有输入」，测完已撤掉，正式代码里没有。也因此没有测到前台切换和真实点击。
+  - **新构建的 Dev**（2026-12-23 13:38，结果树 `e29bee23`，隔离实例）：按路径打开 ZIP、7z、加密 ZIP、损坏的 7z 和定位文件，7 种结果都对。
+- **第一轮验证**：
+  - **改前失败**：从启动参数和已有窗口打开压缩包，都停在所在文件夹；高级页没有登记入口。
+  - **自动测试**：真实进程打开压缩包 5 项、设置高级页 3 项、注册表登记和默认文件管理器 15 项、`oriel-ui` 相关 155 项、`oriel-core` 库 96 项、语言文件 13 项，全部通过。格式检查、clippy、正式版特性的编译检查通过。注册表测试只写隔离的测试根。
+  - **真实桌面接管**（正式版已退出，用系统默认方式打开，和 Chrome 点开下载文件的方式相同）：文件夹、ZIP、7z、加密 ZIP 都能接管。第一组 5 次里 2 次没接管成功：一次 7z 进了页面后资源管理器又出现，一次重复打开同一个 ZIP 时留在资源管理器。当时有鼠标移动，原因没有证实。第二组 7 次全部成功，那两次没有再出现。
+  - **新构建的 Dev**（2026-12-23 12:27，隔离实例）：ZIP 和 7z 直接进到里面，加密 ZIP 显示密码页，损坏的 7z 显示损坏提示，`--select` 仍打开所在文件夹。设置高级页的排版看过截图，正常。
+  - **安装脚本**：只编译检查，没有生成或运行安装包。卸载清理的几个函数单独抽出来，在隔离的测试根下跑了 5 种情况（自己的登记、混有别的程序的值、属于另一份 OrielFolder、命令缺失、没有登记），结果都对。
+- **2.0.4 区复查**（2026-12-23）：看过全部改动。`oriel-ui` 库全套 931 项、`oriel-core` 库 96 项、登记和默认文件管理器 15 项、`open_archive` 5 项、`settings_advanced` 3 项、语言文件 13 项通过。全套里文件对话框图标测试（`standalone_sta_receives_asset_wakes_and_draws_all_icon_packs`）先连续失败（绘制返回「句柄无效」），几分钟后同一个程序又全部通过。当时外接显示器刚断开，可能与此有关，没有证实。这次没有改文件对话框的代码。
+- **第二次复测反馈**（2026-12-23，Dev 13:38）：先是「现在还是卡很久，点右边的文件夹图标进入下载界面也会卡，都是5秒起步的，还经常打开explorer界面」；用户关掉正式版的接管和默认文件管理器后：「它变得蛮快的了，确实是好了」。
+- **第二次反馈的原因**：正式版 2.0.3 和 Dev 在抢同一个窗口。用户 13:57:01 启动 Dev，13:57:25 Chrome 又把正式版启动了（正式版登记了「打开文件夹」命令）。两个程序共用一个窗口标记，谁先标记归谁；2.0.3 不认压缩包，抢到后把窗口藏最多 4 秒再还给资源管理器，正好是「5 秒」加「弹出资源管理器」。先后关系来自日志，用户关掉正式版后变快证实了冲突；每次具体是谁抢到没有日志可查。
+- **别的办法对比**（2026-12-23，只比较，没有改代码）：
+  - **RustyFiles 1.3.2**：有这个功能。从程序里的文字看，它登记成文件夹和压缩包的打开程序，由 Windows 直接启动，不等资源管理器窗口；程序里没有资源管理器窗口的类名，所以应该没有做接管。没有源码，它怎么选中文件没查到。
+  - **登记后直接打开的速度**：Windows 约 0.22 到 0.25 秒启动登记的程序（6 次）；正式版日志里，转交给已打开的窗口约 0.09 秒（30 次的中位数），冷启动到开始打开约 0.44 到 0.50 秒（2 次）。
+  - **只登记的缺点**：「在文件夹中显示」（`SHOpenFolderAndSelectItems`）也会走 `Folder\shell\open` 登记，但只传文件夹，不传要选中的文件；发起的程序还要等约 20 秒才返回失败（0x80004004，2 次）。Chrome 159 源码里，打开文件、打开文件夹、在文件夹中显示共用一个线程，所以这 20 秒里再点别的下载也会卡住。测试用本进程内的临时登记，没有写真实登记；没有在 Chrome 里实测。
+  - **影响现有功能**：正式版「设为默认文件管理器」登记的就是这个命令，登记完整时会遇到上面的问题。本机当时缺 `Folder\shell\open`，所以没有遇到。
+  - **补法**：开源的 Files 在收到文件夹后，临时登记成一个文件夹窗口，接住要选中的文件，发起的程序马上返回。OrielFolder 可以照这个思路自己写，还没有做，也没有测。要不要做，等用户决定。
+- **第三次复测反馈**（2026-12-23，Dev 19:35）：「现在压缩包直接打开还是会闪一下explorer，是正常的吗」。查过本机：.zip、.rar、.7z 的默认程序仍是 Windows 资源管理器，正式版的接管已关、没有登记打开文件夹。所以是资源管理器先开窗口、Dev 再藏起来，属于下面写的已知限制。正式版里把默认程序选成 OrielFolder 后，Windows 直接启动 OrielFolder，按设计不会再有资源管理器窗口，这一点还没有实测。
+- **没有验证**：有人动鼠标、点击时的真实接管（只有单元测试）；正式版的登记、在 Windows「默认应用」里选择、安装和卸载；网络共享上的压缩包；RAR 的真实接管；旧版 Windows 能否直接跳到 OrielFolder 的默认应用页。
+- **已知限制**：Windows 关掉「显示最近使用的文件」时没有路径记录可用，只能等资源管理器，超过 4 秒会还给它；7z 和 RAR 不写这条记录，但它们的窗口一出现就能读到路径。正式版和 Dev 同时开着接管时，会抢同一个窗口。只开着接管、没有设成默认程序时，资源管理器窗口可能先闪一下。
+- **复测**：
+  1. 关掉正式版的「增强型资源管理器接管」和「设为默认文件管理器」，再退出正式版（托盘图标右键 → 退出）。只退出不够，Chrome 会把它重新启动，两个程序又会抢同一个窗口。
+  2. 启动 Dev：`Start-Process 'D:\project\Orielfolder\oriel-v2\build\oriel-target\release\OrielFolderDev.exe'`
+  3. 设置 → 高级，打开「增强型资源管理器接管」。
+  4. 在 Chrome 的下载记录里点开一个压缩包，应该约 1 秒内进到压缩包里面，不留下资源管理器窗口。多试几个，最好有一个文件很多的大压缩包。
+  5. 点开后马上再点一次同一个压缩包，或者动一下鼠标、滚一下，应该仍然进到 OrielFolder，回到同一个标签页。
+  6. 在 Chrome 里点「在文件夹中显示」，应该打开所在文件夹并选中这个文件。
+  7. 登记成压缩包的打开程序现在并进了「增强型资源管理器接管」（IMP-014），只在正式版生效，要等 2.0.4 正式版再试。
+- **GitHub 更新说明草稿**：
+  - 中文：从浏览器等程序打开压缩包时，可以直接用 OrielFolder 浏览。开启「增强型资源管理器接管」后，新开的压缩包窗口也会转到 OrielFolder；同一个开关还会把 OrielFolder 登记成压缩包的打开程序，在弹出的 Windows「默认应用」里为 .zip、.rar、.7z 选它就行。很大的压缩包也不用等资源管理器读完。原因是以前没有登记成可选程序，接管也不识别压缩包窗口。同时修复资源管理器较忙时，接管偶尔失败、又弹出原来窗口的问题。
+  - English: Archives opened from a browser or another app can now open directly in OrielFolder. Explorer takeover also covers archive windows. The same switch registers OrielFolder for archives, so you can choose it for .zip, .rar and .7z when Windows Default apps opens. Previously OrielFolder was not registered as a choice for archives, and takeover ignored archive windows. Large archives no longer wait for Explorer to finish reading them. This also fixes takeover occasionally giving the window back while Explorer was busy.
+
+### BUG-069 设为默认文件管理器后，「在文件夹中显示」不选中文件，浏览器等约 20 秒
+
+**状态** 待验收（265c86a；要装上 2.0.4 正式版才能复测）。关联 BUG-046、BUG-068。
+
+- **来源**：处理 BUG-068 时，用户问有没有别的办法不卡。比较登记方式时实测发现，用户 2026-12-23 决定「要做」。
+- **现象**：正式版登记完整的「设为默认文件管理器」后，在浏览器里点「在文件夹中显示」，会打开文件夹，但不选中文件；发起的程序约 20 秒后才返回失败（0x80004004，实测 2 次），这期间再点别的下载也可能卡住（看 Chrome 159 源码推断，没有在 Chrome 里实测）。
+- **原因**：`SHOpenFolderAndSelectItems` 按 `Folder\shell\open` 启动 OrielFolder，只传文件夹；然后在系统的文件夹窗口清单（ShellWindows）里等这个文件夹的窗口出现，再把要选中的文件交给它。OrielFolder 没有登记成文件夹窗口，所以等到超时。
+- **试验结果**（2026-12-23，一次性探测程序，登记只在测试进程里生效）：收到文件夹后马上登记窗口，约 0.04 秒收到要选中的文件，发起的程序约 0.5 秒返回成功。交出窗口句柄时，系统会显示并激活那个窗口，抢走前台；返回空句柄就不会。
+- **修复**（2026-12-23，Codex Work 写，Claude 审查和实测）：
+  1. **接住选中的文件**：新增 `oriel-shell/src/folder_window.rs`。收到文件夹后，在后台线程里临时登记成一个文件夹窗口，接住 Windows 交来的一个或多个文件，然后马上撤销登记，最长 5 秒。登记的窗口从不显示，也不把句柄交给系统，所以不抢前台。
+  2. **一步打开**（`window/hub.rs`）：先等最多 0.1 秒。有程序来要窗口时再等最多 0.4 秒，收到文件就直接打开并选中；没有就照常打开文件夹，迟到的文件再补选。
+  3. **复用标签页**（`window/forwarding.rs`、`pane/edit_ops.rs`）：已经有标签页显示或正在加载这个文件夹时，切过去选中，不多开。大文件夹列完后才开始计时，不会因为加载慢而漏选。
+  4. **启用条件**（`default_fm.rs`）：只有正式版，而且 `Folder\shell\open` 登记的是自己时才启用。Dev 不登记，所以平时不启用；隔离测试实例用 `ORIEL_SHELL_SELECT=1` 打开。
+- **验证**：
+  - **先失败的测试**：标签页正在加载时会多开一个；「有程序来要、稍后才交文件」会先开文件夹再选中。两条在旧逻辑上失败，改后通过。
+  - **自动测试**（普通桌面）：`oriel-shell` 13 项，其中一项用真实的系统窗口清单走完整过程；`oriel-ui` 相关 131 项（4 项桌面测试忽略）；真实进程 4 项（冷启动、已有窗口、复用标签页、不启用时的对照）；压缩包回归 5 项。格式检查、clippy、正式版特性的编译检查通过。
+  - **真实接口实测**（调试版，隔离数据，登记只在测试进程里生效，调用真正的 `SHOpenFolderAndSelectItems`）：已有窗口 4 次，发起的程序 0.43 到 0.47 秒返回成功，都是一步打开并选中；冷启动 2 次，0.6 秒返回，窗口约 0.8 到 0.9 秒显示并选中。关掉新功能的对照等了 26 秒并失败。
+- **没有验证**：在 Chrome、微信里实际点；正式版登记后的整体效果；从别的程序打开时能不能到最前面（沿用原来打开文件夹的做法，没有改）；网络共享上的文件夹。没有重新构建 Dev，因为这项在 Dev 里不启用。
+- **已知限制**：设为默认文件管理器后，从外部普通打开文件夹会多等约 0.1 秒。在「此电脑」里定位磁盘这类不是真实文件夹的位置不支持。程序直接运行 `explorer.exe` 时不走这条路，要靠「增强型资源管理器接管」。
+- **复测**（装上 2.0.4 正式版后）：
+  1. 设置 → 高级，打开「增强型资源管理器接管」（默认文件管理器已并进这个开关，见 IMP-014）。如果已经是开的，并写着「只开了一部分」，点「修复」补全登记。
+  2. 在 Chrome 下载页点一条记录右边的文件夹图标，应该约 0.5 秒打开所在文件夹并选中这个文件，不出现资源管理器。
+  3. 马上再点另一条记录的文件夹图标，应该在同一个标签页里换成选中另一个文件，不多开标签页，也不卡。
+  4. 退出 OrielFolder 后再点一次，应该约 1 秒打开并选中。
+- **提交顺序**：在 BUG-068 之后，两条都改了 `window/hub.rs` 和 `window/explorer/tests.rs`。
+- **GitHub 更新说明草稿**：
+  - 中文：设为默认文件管理器后，在浏览器等程序里点「在文件夹中显示」，现在会直接打开所在文件夹并选中文件。以前只打开文件夹、不选中文件，发起的程序还要等约 20 秒。原因是 OrielFolder 没有告诉 Windows 自己已经打开了这个文件夹。
+  - English: With OrielFolder set as the default file manager, "Show in folder" in browsers and other apps now opens the folder and selects the file. Previously the file was not selected and the calling app waited about 20 seconds, because OrielFolder did not tell Windows that it had opened the folder.
