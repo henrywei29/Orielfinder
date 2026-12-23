@@ -613,7 +613,7 @@ fn special_data(
             .get(key as usize)
             .filter(|c| c.section() == crate::pane::home_page::SectionKind::Recent)
         {
-            d.help = card.path.to_string_lossy().into_owned();
+            d.help = card.help();
         }
     }
     d.focus = focused

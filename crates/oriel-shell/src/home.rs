@@ -1,6 +1,9 @@
 //! Home data is progressive: drive roots first, bounded details, then favorites.
 mod native;
+mod recent;
 use crate::background::{LazyWorker, Mailbox};
+use oriel_core::settings::{RecentItem, RecentItems};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     path::PathBuf,
     sync::{mpsc, Arc},
@@ -117,8 +120,13 @@ pub trait HomeBackend {
     fn known_folders(&mut self) -> Vec<QuickFolder>;
 }
 pub type HomeFactory = Box<dyn FnOnce() -> Box<dyn HomeBackend> + Send>;
+enum Request {
+    Drives(u64),
+    Recent(u64, RecentItems, Box<dyn FnOnce(Vec<RecentItem>) + Send>),
+}
 pub struct HomeService {
-    worker: LazyWorker<u64, HomeEvent>,
+    worker: LazyWorker<Request, HomeEvent>,
+    recent_generation: Arc<AtomicU64>,
     favorites: bool,
 }
 impl HomeService {
@@ -138,20 +146,40 @@ impl HomeService {
         wake: impl Fn() + Send + Sync + 'static,
         favorites: bool,
     ) -> Self {
+        let latest = Arc::new(AtomicU64::new(0));
         Self {
+            recent_generation: latest.clone(),
             favorites,
             worker: LazyWorker::new(
                 "oriel-home",
                 wake,
                 Box::new(move |rx, shared| {
-                    let apartment = favorites.then(crate::native::Apartment::initialize);
+                    let mut apartment = favorites.then(crate::native::Apartment::initialize);
                     let mut backend = factory();
-                    while let Some(generation) = shared.next(&rx) {
+                    while let Some(request) = shared.next(&rx) {
+                        let generation = match request {
+                            Request::Drives(g) => g,
+                            Request::Recent(g, history, done) => {
+                                let current = || {
+                                    latest.load(Ordering::Acquire) == g
+                                        && !shared.stopped.load(Ordering::Acquire)
+                                };
+                                if current() {
+                                    let sta = apartment
+                                        .get_or_insert_with(crate::native::Apartment::initialize);
+                                    let items = recent::read(history, sta.is_ok(), &current);
+                                    if current() {
+                                        done(items);
+                                    }
+                                }
+                                continue;
+                            }
+                        };
                         load(
                             generation,
                             &mut *backend,
                             &shared,
-                            apartment.as_ref().map(Result::is_ok),
+                            apartment.as_ref().filter(|_| favorites).map(Result::is_ok),
                         );
                     }
                     drop(backend);
@@ -162,7 +190,7 @@ impl HomeService {
     }
     pub fn request(&self) -> u64 {
         self.worker
-            .submit(true, |generation| generation)
+            .submit(true, Request::Drives)
             .unwrap_or_else(|_| {
                 let generation = self
                     .worker
@@ -194,6 +222,20 @@ impl HomeService {
                 self.worker.shared.push(events);
                 generation
             })
+    }
+    /// Independent of drive generation so activation cannot cancel in-flight drive details.
+    pub fn request_recent(
+        &self,
+        history: RecentItems,
+        done: impl FnOnce(Vec<RecentItem>) + Send + 'static,
+    ) {
+        let g = self
+            .recent_generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+        let _ = self
+            .worker
+            .submit(false, |_| Request::Recent(g, history, Box::new(done)));
     }
     pub fn take_results(&self) -> Vec<HomeEvent> {
         self.worker.take(|event, g| event.generation() == g)

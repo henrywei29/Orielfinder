@@ -218,7 +218,9 @@ impl Pane<'_> {
         self.s.address.draw(frame, ui, bank, editing);
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::Home {
-                self.s.home_page.draw(frame, list_focus);
+                self.s
+                    .home_page
+                    .draw(frame, list_focus, &self.s.model.icons);
             } else {
                 self.s.recycle.draw(frame, list_focus, ui.input.active);
                 self.draw_filter_bar(frame);
@@ -294,7 +296,7 @@ impl Pane<'_> {
         }
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::Home {
-                self.s.home_page.draw(frame, false);
+                self.s.home_page.draw(frame, false, &self.s.model.icons);
             } else {
                 self.s.recycle.draw(frame, false, active);
             }

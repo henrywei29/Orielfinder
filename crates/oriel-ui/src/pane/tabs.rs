@@ -48,9 +48,12 @@ impl Pane<'_> {
                 .cards
                 .get(page.hit(point[0] / scale, point[1] / scale)?)?;
             if card.section() == home_page::SectionKind::Recent {
-                let generation = ctx.store?.recent_folders_generation();
+                if !card.is_dir() {
+                    return None;
+                }
+                let generation = ctx.store?.recent_items_generation();
                 return (page.recent_generation == Some(generation))
-                    .then(|| MiddleTarget::Recent(card.path.clone(), generation));
+                    .then(|| MiddleTarget::Recent(card.path.clone(), page.revision));
             }
             return Some(MiddleTarget::Path(card.path.clone()));
         }

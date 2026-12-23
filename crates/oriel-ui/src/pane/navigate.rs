@@ -5,6 +5,24 @@ use oriel_fs::{FolderListing, LoadOptions};
 use std::path::PathBuf;
 pub(crate) const WM_PATH_DISPLAY: u32 = WM_APP + 10;
 
+fn note_recent_visit(
+    store: &oriel_core::settings::SettingsStore,
+    path: &std::path::Path,
+    kind: NavigationKind,
+    has_listing: bool,
+) -> Option<usize> {
+    // A new or restored tab also starts with Refresh, before it has a listing.
+    if kind == NavigationKind::Refresh && has_listing {
+        return None;
+    }
+    let before = store.recent_items_generation();
+    let count = store.note_recent_folder(path);
+    if store.recent_items_generation() != before {
+        crate::window::hub::recent_changed();
+    }
+    count
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum InputTarget {
     Special(special::Location),
@@ -528,6 +546,20 @@ impl Pane<'_> {
         let scroll = self.s.views.active().scroll();
         self.s.navigation.save_view(self.s.model.view_state(scroll));
     }
+    pub(super) fn focus_child(&mut self, child: &[u16]) {
+        if let Some(listing) = &self.s.model.listing {
+            if let Some(id) =
+                crate::pane::navigation::parent_focus_child(listing, &self.s.model.indices, child)
+            {
+                self.s
+                    .model
+                    .selection
+                    .click(&self.s.model.indices, id, false, false);
+                self.s.views.active_mut().selection_changed();
+                self.ensure_focus_visible();
+            }
+        }
+    }
     pub(crate) fn accept_listing(
         &mut self,
         ctx: &mut PaneContext<'_>,
@@ -561,8 +593,9 @@ impl Pane<'_> {
         if self.s.location == special::Location::Folder
             && oriel_core::location::VirtualLocation::from_path(&path).is_none()
         {
-            if let Some(count) = ctx.store.and_then(|store| store.note_recent_folder(&path)) {
-                crate::window::hub::recent_changed();
+            if let Some(count) = ctx.store.and_then(|store| {
+                note_recent_visit(store, &path, commit.kind, self.s.model.listing.is_some())
+            }) {
                 #[cfg(not(feature = "release"))]
                 record(ctx.diag, "recent_changed", &[("count", &count.to_string())]);
                 #[cfg(feature = "release")]
@@ -666,20 +699,7 @@ impl Pane<'_> {
         #[cfg(not(feature = "release"))]
         self.apply_test_hook(ctx);
         if let Some(child) = commit.child {
-            if let Some(listing) = &self.s.model.listing {
-                if let Some(id) = crate::pane::navigation::parent_focus_child(
-                    listing,
-                    &self.s.model.indices,
-                    &child,
-                ) {
-                    self.s
-                        .model
-                        .selection
-                        .click(&self.s.model.indices, id, false, false);
-                    self.s.views.active_mut().selection_changed();
-                    self.ensure_focus_visible();
-                }
-            }
+            self.focus_child(&child);
         }
         record(
             ctx.diag,
@@ -984,6 +1004,29 @@ impl Pane<'_> {
 #[cfg(test)]
 mod entry_tests {
     use super::*;
+    #[test]
+    fn recent_folder_first_load_records_but_refresh_preserves_time_and_generation() {
+        let store = oriel_core::settings::SettingsStore::new(&Settings::default(), PathBuf::new());
+        let path = PathBuf::from(r"D:\recent-test\folder");
+        let mut nav = crate::pane::navigation::Navigation::new(path.clone());
+        let first = nav.commit(path.clone()).unwrap();
+        assert_eq!(first.kind, NavigationKind::Refresh);
+        assert_eq!(note_recent_visit(&store, &path, first.kind, false), Some(1));
+        let time = store.recent_items().local()[0].time;
+        assert!(time > 0);
+
+        // A later file open makes an unwanted promotion observable even in the same millisecond.
+        assert!(store.note_recent_file(std::path::Path::new(r"D:\recent-test\newer.txt")));
+        let generation = store.recent_items_generation();
+        assert!(nav.request(path.clone(), NavigationKind::Refresh, None));
+        let refresh = nav.commit(path.clone()).unwrap();
+        note_recent_visit(&store, &path, refresh.kind, true);
+        assert_eq!(store.recent_items_generation(), generation);
+        let history = store.recent_items();
+        assert_eq!(history.local()[1].path, path);
+        assert_eq!(history.local()[1].time, time);
+    }
+
     #[test]
     fn nested_archive_back_to_parent_restores_child_even_without_saved_focus() {
         let parent = PathBuf::from(r"archive://D:\outer.zip/sub");

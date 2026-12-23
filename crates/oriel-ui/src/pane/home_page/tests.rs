@@ -38,7 +38,7 @@ fn recent_layout_counts_hits_names_and_empty_geometry() {
     );
     assert_eq!(recent_name(std::path::Path::new(r"D:\")), "D:");
     for dpi in [96, 144, 192] {
-        for width in [230., 600.] {
+        for width in [230., 450., 1000.] {
             for zoom in [0., 6.] {
                 let scale = dpi as f32 / 96.;
                 let rect = [0., 0., width * scale, 300. * scale];
@@ -61,23 +61,27 @@ fn recent_layout_counts_hits_names_and_empty_geometry() {
                 };
                 let original = geometry(&p);
                 let store = SettingsStore::new(&Settings::default(), PathBuf::new());
-                for n in [0, 1, 10, 20] {
+                for n in [0, 1, 20, 40] {
                     for i in store.recent_folders().len()..n {
                         store.note_recent_folder(&PathBuf::from(format!(r"D:\{i}\Same")));
                     }
                     p.sync_recent(&store);
                     assert!(!p.sync_recent(&store));
                     p.layout(rect, dpi, metrics);
-                    assert_eq!(p.cards.len(), 8 + n.min(10));
+                    assert_eq!(p.cards.len(), 8 + n.min(20));
                     if n == 0 {
                         assert_eq!(geometry(&p), original);
                         continue;
                     }
                     assert_eq!(p.sections.last().unwrap().kind, SectionKind::Recent);
+                    assert_eq!(geometry(&p).0[..original.0.len()], original.0);
+                    assert_eq!(geometry(&p).1[..8], original.1);
                     for (i, c) in p.cards[8..].iter().enumerate() {
                         assert_eq!(c.name(), "Same");
                         assert_eq!(c.path, PathBuf::from(format!(r"D:\{}\Same", n - 1 - i)));
-                        assert_eq!(c.rect[2] - c.rect[0], 120.);
+                        assert_eq!(c.rect[2] - c.rect[0], width - 64.);
+                        assert_eq!(c.rect[3] - c.rect[1], metrics.row);
+                        assert_eq!(c.rect[1], p.cards[8].rect[1] + metrics.row * i as f32);
                     }
                     for i in 0..p.cards.len() {
                         p.focus = Some(i);
@@ -119,7 +123,15 @@ fn recent_focus_keys_scroll_and_stale_press() {
     p.hover.point(Some(9), 2.);
     assert!(!p.hover.tip_pending);
     p.focus = Some(7);
-    for (key, expected) in [(39, 8), (37, 7), (40, 8), (38, 7), (40, 8)] {
+    for (key, expected) in [
+        (39, 8),
+        (37, 7),
+        (40, 8),
+        (38, 7),
+        (40, 8),
+        (40, 9),
+        (38, 8),
+    ] {
         p.key(key);
         assert_eq!(p.focus, Some(expected));
     }
@@ -453,4 +465,54 @@ fn prepared_texts_are_reused_during_hover_and_scroll_and_sections_include_cloud(
         theme::palette().text_primary.rgb
     );
     assert_eq!(card_colors(None, true).focus, theme::palette().accent.rgb);
+}
+
+#[test]
+fn recent_late_files_keep_scroll_and_cancel_pressed_rows() {
+    use oriel_core::settings::RecentItem;
+    let mut p = page();
+    let rect = [0., 0., 600., 240.];
+    let metrics = Metrics::new(0., 2.);
+    let file = RecentItem {
+        path: r"D:\parent\sample.zip".into(),
+        time: 1700000000000,
+        is_dir: false,
+    };
+    p.layout(rect, 96, metrics);
+    p.scroll = p.max_scroll();
+    let before = p.scroll;
+    p.set_recent(vec![file.clone()]);
+    p.layout(rect, 96, metrics);
+    assert_eq!(before, p.scroll);
+    assert!(!p.cards[8].is_dir());
+    assert_eq!(p.cards[8].name(), "sample.zip");
+    assert!(p.cards[8].help().contains(r"D:\parent"));
+    assert!(!p.cards[8].date.is_empty());
+    p.hover.press(Some(8), 1.);
+    assert!(!p.set_recent(vec![file.clone()]));
+    assert_eq!(p.hover.pressed, Some(8));
+    assert!(p.set_recent(vec![
+        RecentItem {
+            path: r"D:\two.txt".into(),
+            time: 0,
+            is_dir: false
+        },
+        file
+    ]));
+    p.show_extensions(false);
+    p.layout(rect, 96, metrics);
+    assert_eq!(p.cards[9].name(), "sample");
+    assert!(p.cards[8].date.is_empty());
+    assert_eq!(p.hover.release(Some(8), 2.), None);
+    for (width, time, parent) in [
+        (160., false, false),
+        (420., true, false),
+        (900., true, true),
+    ] {
+        let columns = recent_columns(width, metrics);
+        assert_eq!(columns[1] > 0., time);
+        assert_eq!(columns[2] > 0., parent);
+        assert!(columns[0] > 0.);
+    }
+    p.prepare(&TextEngine::new().unwrap(), &EN).unwrap();
 }

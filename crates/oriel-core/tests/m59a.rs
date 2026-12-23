@@ -631,3 +631,224 @@ fn import_as_first_write_preserves_newer_settings_and_workspace_extensions() {
     assert_eq!(saved[0]["extra"], 42);
     assert_eq!(saved[0]["tabs"][0]["futureTab"], true);
 }
+
+#[test]
+fn recent_items_save_only_notifies_for_changed_preferences() {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("recent-changes-{}.json", std::process::id()));
+    let store = SettingsStore::new(&Settings::default(), path.clone());
+    let mut window = store.snapshot();
+    let (tx, rx) = std::sync::mpsc::channel();
+    store.on_change(move |change| tx.send(change.keys).unwrap());
+
+    assert!(store.note_recent_file(Path::new(r"D:\First.txt")));
+    store.save_merged(&mut window, &[]).unwrap();
+    let visits_only = rx.try_iter().collect::<Vec<_>>();
+
+    assert!(store.note_recent_file(Path::new(r"D:\Second.txt")));
+    window.set_string("Theme", "dark");
+    store.save_merged(&mut window, &[]).unwrap();
+    store.close().unwrap();
+    fs::remove_file(path).unwrap();
+
+    assert!(visits_only.is_empty(), "{visits_only:?}");
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [["Theme"]]);
+}
+
+#[test]
+fn recent_items_merge_hide_clear_migrate_and_save_across_windows() {
+    use oriel_core::settings::{RecentItem, RECENT_ITEMS};
+    let mut settings = Settings::default();
+    settings.set_json("RecentFoldersJson", json!([r"D:\One", r"D:\Two"]));
+    let file = Path::new(r"D:\Example.zip");
+    let external = |time| RecentItem {
+        path: file.to_owned(),
+        time,
+        is_dir: false,
+    };
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("recent-items-{}.json", std::process::id()));
+    let store = SettingsStore::new(&settings, path.clone());
+    let mut first = store.snapshot();
+    let mut second = store.snapshot();
+    let merged = |items| store.recent_items().merged(items);
+    let old = merged(vec![]);
+    assert_eq!(
+        old.iter().map(|i| i.path.clone()).collect::<Vec<_>>(),
+        store.recent_folders()
+    );
+    assert!(old.iter().all(|i| i.time == 0 && i.is_dir));
+    assert!(store.note_recent_file(file));
+    assert_eq!(store.recent_folders_generation(), 0);
+    assert_eq!(store.recent_folders().len(), 2);
+    let time = merged(vec![])[0].time;
+    assert!(time > 0);
+    let mut same = external(time + 1);
+    same.path = r"d:/EXAMPLE.zip".into();
+    assert_eq!(
+        merged(vec![same.clone(), external(1)]),
+        [same, old[0].clone(), old[1].clone()]
+    );
+    store.save_merged(&mut first, &[]).unwrap();
+    second.set_json(RECENT_ITEMS, first.json(RECENT_ITEMS).unwrap().clone());
+    store.remove_recent_item(Path::new(r"d:\EXAMPLE.zip"));
+    assert_eq!(merged(vec![external(time)]), old);
+    store.save_merged(&mut first, &[]).unwrap();
+    store.save_merged(&mut second, &[]).unwrap();
+    let reload = || SettingsStore::new(&Settings::load(&path).unwrap().0, path.clone());
+    let saved = reload().recent_items();
+    assert_eq!(saved.merged(vec![external(time)]), old);
+    assert_eq!(saved.merged(vec![external(time + 10000)]).len(), 3);
+    store.note_recent_file(file);
+    assert_eq!(merged(vec![])[0].path, file);
+    store.clear_recent_items();
+    store.save_merged(&mut first, &[]).unwrap();
+    store.save_merged(&mut second, &[]).unwrap();
+    let after = reload();
+    assert!(after.recent_folders().is_empty());
+    let cleared = after.snapshot().json(RECENT_ITEMS).unwrap()["cleared"]
+        .as_u64()
+        .unwrap();
+    assert!(cleared >= time);
+    assert!(after
+        .recent_items()
+        .merged(vec![external(cleared)])
+        .is_empty());
+    assert_eq!(
+        after
+            .recent_items()
+            .merged(vec![external(cleared + 1)])
+            .len(),
+        1
+    );
+    let many = (1..=40)
+        .map(|n| RecentItem {
+            path: format!(r"D:\{n}").into(),
+            time: cleared + n,
+            is_dir: n % 2 == 0,
+        })
+        .collect();
+    let top = after.recent_items().merged(many);
+    assert_eq!(top.len(), 20);
+    assert_eq!(top[0].time, cleared + 40);
+    assert_eq!(top[19].time, cleared + 21);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn recent_items_invalid_data_is_local_and_history_is_bounded() {
+    use oriel_core::settings::RECENT_ITEMS;
+    let mut settings = Settings::default();
+    settings.set_json("RecentFoldersJson", json!([r"D:\Legacy"]));
+    for value in [
+        json!("bad"),
+        json!({"items":[{}],"hidden":[],"cleared":0}),
+        json!(null),
+    ] {
+        settings.set_json(RECENT_ITEMS, value);
+        let store = SettingsStore::new(&settings, PathBuf::new());
+        assert!(store.recent_items().merged(vec![]).is_empty());
+        assert_eq!(store.recent_folders().len(), 1);
+    }
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("recent-limit-{}.json", std::process::id()));
+    let store = SettingsStore::new(&settings, path.clone());
+    for n in 0..205 {
+        store.remove_recent_item(Path::new(&format!(r"D:\{n}.txt")));
+        store.note_recent_file(Path::new(&format!(r"D:\other{n}.txt")));
+    }
+    store.save_merged(&mut settings, &[]).unwrap();
+    let data = settings.json(RECENT_ITEMS).unwrap();
+    assert_eq!(data["items"].as_array().unwrap().len(), 20);
+    assert_eq!(data["hidden"].as_array().unwrap().len(), 200);
+    assert_eq!(data["hidden"][199]["path"], r"D:\5.txt");
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn recent_items_filter_staged_files_and_ignore_virtual_locations() {
+    use oriel_core::{
+        identity::{DEV, DEV_SCRATCH, RELEASE},
+        paths::AppPaths,
+    };
+    let store = SettingsStore::new(&Settings::default(), PathBuf::new());
+    let local = AppPaths::new().unwrap();
+    for id in [DEV, RELEASE] {
+        for root in [
+            local.data.parent().unwrap().join(id.data_dir_name),
+            Path::new(DEV_SCRATCH).join(id.data_dir_name),
+            Path::new(r"D:\temp").join(id.archive_open_dir),
+            Path::new(r"D:\temp").join(id.archive_preview_dir),
+            Path::new(r"D:\temp").join(format!("{}deadbeef", id.archive_staging_prefix)),
+        ] {
+            let path = root.join("item.zip");
+            assert!(!store.note_recent_file(&path));
+            assert!(!store.recent_items().accepts_link(&path, 1));
+        }
+    }
+    for path in [
+        r"archive://D:\outer.zip/sample.txt",
+        "ftp://host/path",
+        "sftp://host/path",
+        "::home::",
+    ] {
+        assert!(!store.note_recent_file(Path::new(path)));
+    }
+    assert!(store.note_recent_file(Path::new(r"D:\sample.zip")));
+    assert!(store.recent_folders().is_empty());
+}
+
+#[test]
+fn recent_items_keep_folder_order_notifications_and_limit_independent() {
+    let mut settings = Settings::default();
+    settings.set_json(
+        "RecentFoldersJson",
+        json!([
+            "::home::",
+            "ftp://host/",
+            "sftp://host/",
+            r"archive://D:\a.zip/sub",
+            r"\\server",
+            r"\\wsl$",
+            "labels://Red",
+            "devfake://one",
+            r"D:\folder",
+            r"\\server\share\folder"
+        ]),
+    );
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("recent-compat-{}.json", std::process::id()));
+    let store = SettingsStore::new(&settings, path.clone());
+    assert_eq!(
+        store.recent_folders(),
+        [
+            PathBuf::from(r"D:\folder"),
+            PathBuf::from(r"\\server\share\folder")
+        ]
+    );
+    let changes = store.subscribe_recent_folders();
+    store.note_recent_file(Path::new(r"D:\example.txt"));
+    assert!(store.note_recent_folder(Path::new(r"D:\folder")).is_none());
+    assert!(changes.try_recv().is_err());
+    assert!(store.recent_items().local()[0].is_dir);
+    std::thread::scope(|scope| {
+        for window in 0..2 {
+            let store = store.clone();
+            scope.spawn(move || {
+                for n in 0..12 {
+                    store.note_recent_folder(Path::new(&format!(r"D:\{window}\{n}")));
+                    store.note_recent_file(Path::new(&format!(r"D:\{window}\{n}.txt")));
+                }
+            });
+        }
+    });
+    assert!(changes.try_recv().is_ok());
+    assert_eq!(store.recent_folders_generation(), 24);
+    assert_eq!(store.recent_items().local().len(), 20);
+    let folders = store.recent_folders();
+    assert_eq!(folders.len(), 20);
+    assert!(folders.iter().all(|p| p.extension().is_none()));
+    store.save_merged(&mut settings, &[]).unwrap();
+    assert_eq!(settings.json("RecentFoldersJson"), Some(&json!(folders)));
+    fs::remove_file(path).unwrap();
+}

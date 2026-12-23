@@ -221,6 +221,35 @@ impl IconStore {
         self.last = keys;
         Some(batch)
     }
+    pub(super) fn plan_recent(
+        &mut self,
+        items: &[oriel_core::settings::RecentItem],
+    ) -> Option<Vec<IconRequest>> {
+        let mut keys = Vec::new();
+        let mut batch = Vec::new();
+        for item in items.iter().filter(|i| !i.is_dir) {
+            let ext = item
+                .path
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            let key = self.ext_key(&ext);
+            if !self.ext.contains_key(&key) && !keys.contains(&key) {
+                keys.push(key);
+                batch.push(IconRequest {
+                    key,
+                    source: IconSource::Extension(ext),
+                    priority: IconPriority::Visible,
+                });
+            }
+        }
+        if self.last == keys {
+            return None;
+        }
+        self.last = keys;
+        Some(batch)
+    }
     pub(crate) fn replan(&mut self) {
         self.last.clear();
     }
@@ -296,6 +325,22 @@ impl IconStore {
 #[cfg(test)]
 mod remote_tests {
     use super::*;
+    #[test]
+    fn recent_icons_never_submit_real_paths() {
+        let mut icons = IconStore::default();
+        let items =
+            ["lnk", "ico", "exe", "txt", "TXT"].map(|ext| oriel_core::settings::RecentItem {
+                path: format!(r"\\server\share\item.{ext}").into(),
+                time: 1,
+                is_dir: false,
+            });
+        let batch = icons.plan_recent(&items).unwrap();
+        assert_eq!(batch.len(), 4);
+        assert!(batch
+            .iter()
+            .all(|r| matches!(&r.source,IconSource::Extension(ext) if !ext.contains(['\\','/']))));
+        assert!(icons.plan_recent(&items).is_none());
+    }
     #[test]
     fn remote_executables_request_extension_icons_without_shell_paths() {
         let entries =

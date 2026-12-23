@@ -379,6 +379,8 @@ impl SettingsStore {
 pub(super) fn changed_keys(before: &Settings, after: &Settings) -> Vec<String> {
     schema::SETTINGS
         .iter()
+        // Home receives recent history updates through its own notification.
+        .filter(|s| s.key != RECENT_ITEMS)
         .filter(|s| before.values.get(s.key) != after.values.get(s.key))
         .map(|s| s.key.to_owned())
         .collect()

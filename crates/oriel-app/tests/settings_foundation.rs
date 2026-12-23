@@ -79,19 +79,24 @@ fn recent_home_two_windows_remove_clear_and_restart() {
     fs::write(
         &settings,
         json::to_vec(&json::json!({
-            "RecentFoldersJson": [root.join("missing"), first, second]
+            "RecentFoldersJson": [first, second]
         }))
         .unwrap(),
     )
     .unwrap();
+    let zip = root.join("sample.zip");
+    let mut empty_zip = [0u8; 22];
+    empty_zip[..4].copy_from_slice(b"PK\x05\x06");
+    fs::write(&zip, empty_zip).unwrap();
     let scope = format!("imp008-{}", std::process::id());
     assert!(oriel_core::identity::valid_scope(&scope));
     for (name, ops, windows, counts) in [
         (
             "edit.jsonl",
-            "ops=tab:window+recent:open-first+recent:remove-first+recent:clear",
+            "ops=tab:window+recent:add-zip+recent:open-first+recent:return+recent:remove-first+recent:clear",
             2,
-            &[3, 2, 1, 0][..],
+            // Adding and then opening the ZIP refreshes its timestamp in both windows.
+            &[2, 3, 3, 2, 0][..],
         ),
         ("restart.jsonl", "ops=recent:state", 1, &[0][..]),
     ] {
@@ -100,6 +105,7 @@ fn recent_home_two_windows_remove_clear_and_restart() {
             .env("ORIEL_NO_ONBOARDING", "1")
             .env("LOCALAPPDATA", &root)
             .env("ORIEL_INSTANCE_SCOPE", &scope)
+            .env_remove("ORIEL_RECENT_DIR")
             .env("ORIEL_INDEX_ROOTS", &first)
             .arg("::home::")
             .arg("--out")
@@ -125,10 +131,11 @@ fn recent_home_two_windows_remove_clear_and_restart() {
                         .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>();
-            if observed.iter().all(|v| v == counts) {
+            let opened=events.iter().any(|e|e["event"]=="recent_archive_opened");
+            if observed.iter().all(|v| v == counts) && (windows==1 || opened) {
                 break;
             }
-            assert!(Instant::now() < until, "{name} home counts {observed:?}");
+            assert!(Instant::now()<until,"{name} home counts {observed:?}, archive opened: {opened}");
             std::thread::sleep(Duration::from_millis(30));
         }
         run.close();
@@ -143,7 +150,9 @@ fn recent_home_two_windows_remove_clear_and_restart() {
         }
         let saved: Value = json::from_slice(&fs::read(&settings).unwrap()).unwrap();
         assert_eq!(saved["RecentFoldersJson"], json::json!([]));
-        assert!(first.is_dir() && second.is_dir());
+        assert_eq!(saved["RecentItemsJson"]["items"], json::json!([]));
+        assert!(saved["RecentItemsJson"]["cleared"].as_u64().unwrap() > 0);
+        assert!(first.is_dir() && second.is_dir() && zip.is_file());
     }
     fs::remove_dir_all(root).unwrap();
 }

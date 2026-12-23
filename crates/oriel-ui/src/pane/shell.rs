@@ -161,6 +161,15 @@ pub(super) enum ArchiveOpen {
     Stage,
 }
 
+pub(super) fn note_recent_file(
+    store: Option<&oriel_core::settings::SettingsStore>,
+    path: &std::path::Path,
+) {
+    if store.is_some_and(|s| s.note_recent_file(path)) {
+        crate::window::hub::recent_changed();
+    }
+}
+
 pub(super) fn archive_open(path: &std::path::Path, explicit: bool) -> Option<ArchiveOpen> {
     use oriel_core::location::{archive_location, is_browsable_archive_name};
     if !explicit {
@@ -531,6 +540,7 @@ impl Pane<'_> {
             );
             return;
         }
+        note_recent_file(ctx.store, &path);
         if let Some(zip) = oriel_core::location::local_zip_root(&path, false) {
             self.request_folder(ctx, zip, None);
             return;
@@ -666,7 +676,13 @@ impl Pane<'_> {
         let Some(service) = &self.w.shell.service else {
             return;
         };
-        let size = IconSize::new((self.icon_area_dip() * ctx.g.dpi() / 96.0).round() as u32);
+        let home = self.s.location == special::Location::Home;
+        let dip = if home {
+            self.s.home_page.icon_dip()
+        } else {
+            self.icon_area_dip()
+        };
+        let size = IconSize::new((dip * ctx.g.dpi() / 96.0).round() as u32);
         self.s.model.icons.set_size(size);
         let missing = self.s.model.icons.generic_missing();
         for (folder, kind) in [(false, GenericKind::File), (true, GenericKind::Folder)] {
@@ -675,6 +691,16 @@ impl Pane<'_> {
                     self.s.model.icons.set_generic(folder, bitmap);
                 }
             }
+        }
+        if home {
+            if let Some(batch) = self.s.model.icons.plan_recent(&self.s.home_page.recent) {
+                service.request_batch(
+                    crate::workspace::route::tag(self.s.id, self.s.model.icons.generation),
+                    size,
+                    batch,
+                );
+            }
+            return;
         }
         let Some(listing) = self.s.model.listing.clone() else {
             // An error or password page has no rows of its own, but the parent

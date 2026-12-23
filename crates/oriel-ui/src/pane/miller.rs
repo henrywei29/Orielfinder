@@ -19,6 +19,33 @@ pub(super) enum Activation {
     Keyboard,
 }
 
+// Archives open as columns without passing through Pane::open_file.
+fn note_archive(
+    store: Option<&oriel_core::settings::SettingsStore>,
+    activation: &Activation,
+    path: &Path,
+) {
+    if !matches!(activation, Activation::Spring) {
+        super::shell::note_recent_file(store, path);
+    }
+}
+
+#[test]
+fn recent_archive_only_records_explicit_local_open() {
+    use oriel_core::settings::{Settings, SettingsStore};
+    let store = SettingsStore::new(&Settings::default(), PathBuf::new());
+    let path = Path::new(r"D:\outer.zip");
+    note_archive(Some(&store), &Activation::Spring, path);
+    note_archive(
+        Some(&store),
+        &Activation::Open,
+        Path::new(r"archive://D:\outer.zip/nested.zip"),
+    );
+    assert!(store.recent_items().local().is_empty());
+    note_archive(Some(&store), &Activation::Keyboard, path);
+    assert_eq!(store.recent_items().local()[0].path, path);
+}
+
 #[test]
 fn nested_archive_only_expands_on_explicit_open() {
     let parent = Path::new(r"archive://D:\outer.zip/sub");
@@ -399,6 +426,9 @@ impl Pane<'_> {
             parent.join(OsString::from_wide(entry.name()))
         };
         let zip = oriel_core::location::local_zip_root(&path, entry.is_dir());
+        if zip.is_some() {
+            note_archive(ctx.store, &activation, &path);
+        }
         if !matches!(activation, Activation::Keyboard) || model.selection.selected.len() > 1 {
             if let Some(zip) = zip {
                 if explicit {

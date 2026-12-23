@@ -749,11 +749,15 @@ impl Pane<'_> {
                 keyboard,
             ),
             None if card.section() == home_page::SectionKind::Recent => self.popup(
-                cm::recent_menu(
-                    self.s.model.strings,
-                    crate::window::favorites::contains(&path),
-                    keyboard,
-                ),
+                if card.is_dir() {
+                    cm::recent_menu(
+                        self.s.model.strings,
+                        crate::window::favorites::contains(&path),
+                        keyboard,
+                    )
+                } else {
+                    cm::recent_file_menu(self.s.model.strings, keyboard)
+                },
                 at,
                 Origin::Recent(Some(path)),
                 "recent",
@@ -872,6 +876,17 @@ impl Pane<'_> {
                 (Cmd::ClearRecent, _) => self.forget_recent(ctx, None),
                 (Cmd::RemoveRecent, Some(path)) => self.forget_recent(ctx, Some(&path)),
                 (Cmd::Open, Some(path)) => self.check_home_folder(path, false, true),
+                (Cmd::OpenContainingFolder, Some(path)) => {
+                    use std::os::windows::ffi::OsStrExt;
+                    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                        let child = name.encode_wide().collect::<Vec<_>>();
+                        self.request_folder(ctx, parent.to_owned(), Some(child.clone()));
+                        // Returning to the folder underneath Home needs no new listing.
+                        if self.s.navigation.loading.is_none() && self.s.model.root == parent {
+                            self.focus_child(&child);
+                        }
+                    }
+                }
                 (cmd, Some(path)) => self.place_command(ctx, &path, cmd),
                 (_, None) => {}
             },
@@ -1199,6 +1214,7 @@ impl Pane<'_> {
                 } else if self.in_miller() && !self.s.search.active() {
                     if let Some(zip) = oriel_core::location::local_zip_root(path, *dir) {
                         if let Some(parent) = path.parent() {
+                            super::shell::note_recent_file(ctx.store, path);
                             self.miller_open_archive(ctx, parent.to_owned(), zip);
                         }
                     } else {

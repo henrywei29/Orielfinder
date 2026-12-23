@@ -440,10 +440,13 @@ pub mod key_bindings_json {
     }
 }
 
+mod recent;
+pub use recent::{RecentItem, RecentItems, RECENT_ITEMS};
 pub const RECENT_FOLDERS: &str = "RecentFoldersJson";
 
 #[derive(Default)]
 struct RecentFolders {
+    history: RecentItems,
     entries: Vec<String>,
     generation: u64,
     listeners: Vec<Arc<mpsc::SyncSender<()>>>,
@@ -470,7 +473,7 @@ impl RecentFolders {
             .to_lowercase()
     }
 
-    fn load(value: Option<&Value>) -> Self {
+    fn load(value: Option<&Value>, items: Option<&Value>) -> Self {
         let mut recent = Self::default();
         let legacy = value
             .and_then(Value::as_str)
@@ -490,6 +493,7 @@ impl RecentFolders {
                 }
             }
         }
+        recent.history = RecentItems::load(items, &recent.entries);
         recent
     }
 }
@@ -516,6 +520,7 @@ impl SettingsStore {
             changes: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFolders::load(
                 settings.json(RECENT_FOLDERS),
+                settings.json(RECENT_ITEMS),
             ))),
             named_workspaces: Arc::new(crate::named_workspaces::NamedWorkspaceStore::new(
                 path.parent().unwrap_or_else(|| Path::new("")),
@@ -562,7 +567,9 @@ impl SettingsStore {
     pub fn note_recent_folder(&self, path: &Path) -> Option<usize> {
         let path = path.to_str().filter(|p| RecentFolders::valid(p))?;
         let key = RecentFolders::key(path);
-        self.update_recent(|entries| {
+        self.update_recent(|recent| {
+            recent.history.note(path, true);
+            let entries = &mut recent.entries;
             if entries.first().is_some_and(|entry| entry == path) {
                 return false;
             }
@@ -578,27 +585,35 @@ impl SettingsStore {
             return false;
         };
         let key = RecentFolders::key(path);
-        self.update_recent(|entries| {
+        self.update_recent(|recent| {
+            let entries = &mut recent.entries;
             let before = entries.len();
             entries.retain(|entry| RecentFolders::key(entry) != key);
-            before != entries.len()
+            if before == entries.len() {
+                return false;
+            }
+            recent.history.hide(path);
+            true
         })
         .is_some()
     }
 
     pub fn clear_recent_folders(&self) -> bool {
-        self.update_recent(|entries| {
-            let changed = !entries.is_empty();
-            entries.clear();
-            changed
+        self.update_recent(|recent| {
+            if recent.entries.is_empty() {
+                return false;
+            }
+            recent.entries.clear();
+            recent.history.clear();
+            true
         })
         .is_some()
     }
 
-    fn update_recent(&self, change: impl FnOnce(&mut Vec<String>) -> bool) -> Option<usize> {
+    fn update_recent(&self, change: impl FnOnce(&mut RecentFolders) -> bool) -> Option<usize> {
         let (count, listeners) = {
             let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
-            if !change(&mut recent.entries) {
+            if !change(&mut recent) {
                 return None;
             }
             recent.generation += 1;
@@ -799,6 +814,12 @@ impl SettingsStore {
         }
         {
             let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+            if recent.history.generation != 0
+                || shared.json(RECENT_ITEMS).is_some()
+                || !recent.entries.is_empty()
+            {
+                shared.set_json(RECENT_ITEMS, recent.history.json());
+            }
             if recent.generation != 0 || shared.json(RECENT_FOLDERS).is_some() {
                 shared.set_json(RECENT_FOLDERS, serde_json::json!(recent.entries));
             }

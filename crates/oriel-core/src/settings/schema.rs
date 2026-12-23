@@ -653,6 +653,17 @@ pub static SETTINGS: &[SettingSpec] = &[
         false
     ),
     j!("IndexExcludedPathsJson", "[]", paths, Instant, false),
+    s!(
+        "RecentItemsJson",
+        [],
+        Kind::Json {
+            validate: super::RecentItems::valid
+        },
+        DefaultValue::Null,
+        Typed,
+        NextUse,
+        false
+    ),
     t!("RecentCommandIds", "", [], NextUse, false),
     j!("SearchPicksJson", "[]", array, NextUse, false),
     s!(

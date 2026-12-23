@@ -1,6 +1,6 @@
 //! Home data, geometry, keyboard navigation and cached drawing; no Win32.
 use crate::{strings::Strings, theme, views::scroll::contains};
-use oriel_core::view_mode::Metrics;
+use oriel_core::{settings::RecentItem, view_mode::Metrics};
 use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 use oriel_shell::home::{DriveInfo, DriveKind, FavoritesSource, HomeData, HomeEvent};
 use std::path::PathBuf;
@@ -33,6 +33,8 @@ pub struct Card {
     section: SectionKind,
     drive: Option<DriveInfo>,
     name: String,
+    file: bool,
+    date: String,
 }
 impl Card {
     pub(crate) fn name(&self) -> &str {
@@ -41,7 +43,15 @@ impl Card {
     pub fn section(&self) -> SectionKind {
         self.section
     }
-    /// Folder cards (favorites and recent) have no drive.
+    pub(crate) fn is_dir(&self) -> bool {
+        !self.file
+    }
+    pub(crate) fn help(&self) -> String {
+        if self.date.is_empty() {
+            return self.path.to_string_lossy().into_owned();
+        }
+        format!("{}  {}", self.date, self.path.display())
+    }
     pub fn drive(&self) -> Option<&DriveInfo> {
         self.drive.as_ref()
     }
@@ -51,6 +61,20 @@ struct CardText {
     size: Option<TextLayout>,
     icon: TextLayout,
     icon_color: u32,
+    parent: Option<TextLayout>,
+}
+fn recent_columns(width: f32, m: Metrics) -> [f32; 3] {
+    let available = (width - m.icon_font - 24.).max(1.);
+    let date = 13. * m.secondary_font;
+    let name_min = 12. * m.item_font;
+    if available < name_min + date {
+        return [available, 0., 0.];
+    }
+    let rest = available - date;
+    if rest < 2. * name_min {
+        return [rest, date, 0.];
+    }
+    [rest * 0.5, date, rest * 0.5]
 }
 struct Texts {
     sections: Vec<TextLayout>,
@@ -68,7 +92,9 @@ pub struct HomePage {
     pub focus: Option<usize>,
     pub hover: Hover,
     favorites: crate::window::favorites::View,
-    recent: Vec<PathBuf>,
+    pub(super) recent: Vec<RecentItem>,
+    show_extensions: bool,
+    pub(super) revision: u64,
     pub(crate) recent_generation: Option<u64>,
     content_bottom: f32,
     dpi: u32,
@@ -96,6 +122,8 @@ impl Default for HomePage {
             hover: Hover::default(),
             favorites: Default::default(),
             recent: Vec::new(),
+            show_extensions: true,
+            revision: 0,
             recent_generation: None,
             content_bottom: 0.,
             dpi: 0,
@@ -179,6 +207,9 @@ fn scrolled(r: [f32; 4], scroll: f32) -> [f32; 4] {
     [r[0], r[1] - scroll, r[2], r[3] - scroll]
 }
 impl HomePage {
+    pub(super) fn icon_dip(&self) -> f32 {
+        self.metrics.icon_font
+    }
     pub(crate) fn relocalize(&mut self) {
         self.texts = None;
     }
@@ -205,13 +236,30 @@ impl HomePage {
         }
     }
     pub(crate) fn sync_recent(&mut self, store: &oriel_core::settings::SettingsStore) -> bool {
-        let generation = store.recent_folders_generation();
+        let generation = store.recent_items_generation();
         if self.recent_generation == Some(generation) {
             return false;
         }
         self.recent_generation = Some(generation);
-        self.recent = store.recent_folders();
-        self.recent.truncate(10);
+        self.set_recent(store.recent_items().local().to_vec())
+    }
+    pub(super) fn show_extensions(&mut self, show: bool) -> bool {
+        if self.show_extensions == show {
+            return false;
+        }
+        self.show_extensions = show;
+        if !self.recent.iter().any(|i| !i.is_dir) {
+            return false;
+        }
+        self.geometry_dirty = true;
+        true
+    }
+    pub(super) fn set_recent(&mut self, items: Vec<RecentItem>) -> bool {
+        if self.recent == items {
+            return false;
+        }
+        self.recent = items;
+        self.revision = self.revision.wrapping_add(1);
         self.geometry_dirty = true;
         self.hover.clear();
         self.texts = None;
@@ -271,6 +319,9 @@ impl HomePage {
         }
         match event {
             HomeEvent::Drives { drives, cloud, .. } => {
+                if self.data.drives == drives && self.data.cloud == cloud {
+                    return false;
+                }
                 self.data.drives = drives;
                 self.data.cloud = cloud;
             }
@@ -328,7 +379,7 @@ impl HomePage {
                 SectionKind::Recent => self
                     .recent
                     .iter()
-                    .map(|path| (path.clone(), recent_name(path), None))
+                    .map(|item| (item.path.clone(), recent_name(&item.path), None))
                     .collect(),
                 SectionKind::Favorites => self
                     .data
@@ -372,8 +423,38 @@ impl HomePage {
             y += 32. + metrics.zoom;
             let left = rect[0] + 32.;
             let right = rect[2] - 32.;
+            if kind == SectionKind::Recent {
+                for ((path, mut name, _), item) in entries.into_iter().zip(&self.recent) {
+                    if !item.is_dir && !self.show_extensions {
+                        if let Some(dot) = name.rfind('.').filter(|&d| d > 0) {
+                            name.truncate(dot);
+                        }
+                    }
+                    let date = if item.time == 0 {
+                        String::new()
+                    } else {
+                        crate::window::platform::date(
+                            item.time
+                                .saturating_add(11_644_473_600_000)
+                                .saturating_mul(10_000),
+                        )
+                    };
+                    self.cards.push(Card {
+                        rect: [left, y, right.max(left + 1.), y + metrics.row],
+                        path,
+                        section: kind,
+                        drive: None,
+                        name,
+                        file: !item.is_dir,
+                        date,
+                    });
+                    y += metrics.row;
+                }
+                y += 24.;
+                continue;
+            }
             let mut x = left;
-            let width = if matches!(kind, SectionKind::Favorites | SectionKind::Recent) {
+            let width = if kind == SectionKind::Favorites {
                 120.
             } else {
                 220.
@@ -390,6 +471,8 @@ impl HomePage {
                     section: kind,
                     drive,
                     name,
+                    file: false,
+                    date: String::new(),
                 });
                 x += width + gap;
             }
@@ -574,6 +657,44 @@ impl HomePage {
         }
         let mut cards = Vec::new();
         for c in &self.cards {
+            if c.section == SectionKind::Recent {
+                let m = self.metrics;
+                let [name, date, parent] = recent_columns(c.rect[2] - c.rect[0], m);
+                let secondary = |s: &str, width: f32| {
+                    (width > 0. && !s.is_empty())
+                        .then(|| {
+                            make(
+                                s,
+                                (width - 12.).max(1.),
+                                m.row,
+                                TextStyle::Secondary,
+                                m.secondary_font,
+                            )
+                        })
+                        .transpose()
+                };
+                cards.push(CardText {
+                    name: make(&c.name, name, m.row, TextStyle::Name, m.item_font)?,
+                    icon: make(
+                        if c.file { "\u{e8a5}" } else { "\u{e8b7}" },
+                        m.icon_font,
+                        m.row,
+                        TextStyle::Icon,
+                        m.icon_font,
+                    )?,
+                    icon_color: if c.file {
+                        theme::palette().text_secondary.rgb
+                    } else {
+                        theme::badges::favorite(None)
+                    },
+                    size: secondary(&c.date, date)?,
+                    parent: secondary(
+                        &c.path.parent().unwrap_or(&c.path).to_string_lossy(),
+                        parent,
+                    )?,
+                });
+                continue;
+            }
             let (label, glyph, width, size, icon_color) = if let Some(d) = &c.drive {
                 let color = if c.section == SectionKind::Network {
                     crate::theme::palette().text_secondary.rgb
@@ -593,11 +714,7 @@ impl HomePage {
                     color,
                 )
             } else {
-                let (name, color) = if c.section == SectionKind::Recent {
-                    (c.name(), crate::theme::badges::favorite(None))
-                } else {
-                    self.favorite_style(c, strings)
-                };
+                let (name, color) = self.favorite_style(c, strings);
                 (name.into(), 0xe8b7, 96., 24., color)
             };
             let name = if c.drive.is_some() {
@@ -622,6 +739,7 @@ impl HomePage {
             cards.push(CardText {
                 name,
                 icon_color,
+                parent: None,
                 size: size_text
                     .map(|s| {
                         make(
@@ -662,7 +780,7 @@ impl HomePage {
             );
         }
     }
-    pub fn draw(&self, frame: &Frame<'_>, cues: bool) {
+    pub fn draw(&self, frame: &Frame<'_>, cues: bool, icons: &super::icons::IconStore) {
         let Some(texts) = &self.texts else {
             return;
         };
@@ -678,13 +796,13 @@ impl HomePage {
         let shadows = self.hover.shadow_order();
         for i in 0..self.cards.len() {
             if !shadows.iter().any(|(c, _)| *c == i) {
-                self.draw_card(frame, texts, i, cues);
+                self.draw_card(frame, texts, i, cues, icons);
             }
         }
         // Shadowed cards on top: fading-out ones first, the hovered card last.
         let shadow_on = card_colors(theme::marquee_highlight(), true).shadow;
         for &(i, value) in shadows.iter().filter(|(i, _)| *i < self.cards.len()) {
-            if shadow_on {
+            if shadow_on && self.cards[i].section != SectionKind::Recent {
                 frame.rounded_shadow(
                     self.screen_rect(i),
                     10.,
@@ -692,7 +810,7 @@ impl HomePage {
                     value * theme::palette().home_card_shadow_opacity,
                 );
             }
-            self.draw_card(frame, texts, i, cues);
+            self.draw_card(frame, texts, i, cues, icons);
         }
         if self.max_scroll() > 0. {
             let r = self.rect;
@@ -709,11 +827,85 @@ impl HomePage {
         }
         frame.unclip();
     }
-    fn draw_card(&self, frame: &Frame<'_>, texts: &Texts, i: usize, cues: bool) {
+    fn draw_card(
+        &self,
+        frame: &Frame<'_>,
+        texts: &Texts,
+        i: usize,
+        cues: bool,
+        icons: &super::icons::IconStore,
+    ) {
         let c = &self.cards[i];
         let t = &texts.cards[i];
         let r = self.screen_rect(i);
         if r[3] < self.rect[1] - 18. || r[1] > self.rect[3] + 18. {
+            return;
+        }
+        if c.section == SectionKind::Recent {
+            use super::selection;
+            let palette = theme::palette();
+            let hover = self.hover.hovered == Some(i);
+            let base = palette.content.rgb;
+            let bg = selection::row_background_pressed_with(
+                &palette,
+                base,
+                hover,
+                false,
+                self.hover.pressed == Some(i),
+            );
+            selection::draw_row(frame, r, base, bg, base);
+            let m = self.metrics;
+            let [name, date, _] = recent_columns(r[2] - r[0], m);
+            let x = r[0] + 8.;
+            let y = r[1] + (m.row - m.icon_font) * 0.5;
+            let icon = [x, y, x + m.icon_font, y + m.icon_font];
+            let bitmap = if c.file {
+                icons.shelf_icon(&c.path, false)
+            } else {
+                self.favorites.icons.get(&c.path).and_then(Option::as_ref)
+            };
+            if !bitmap
+                .is_some_and(|b| frame.bitmap(icon, b.width, b.height, b.stride, &b.pixels, 1.))
+                && (c.file
+                    || !crate::window::appearance_assets::file_icon(
+                        frame,
+                        &[],
+                        true,
+                        false,
+                        icon,
+                        t.icon_color,
+                        1.,
+                    ))
+            {
+                frame.text_layout(&t.icon, [x, r[1], x + m.icon_font, r[3]], t.icon_color, 1.);
+            }
+            let start = x + m.icon_font + 8.;
+            let ink = selection::row_text_with(&palette, false, hover);
+            frame.text_layout(&t.name, [start, r[1], start + name, r[3]], ink, 1.);
+            let muted = if palette.is_high_contrast {
+                ink
+            } else {
+                palette.text_secondary.rgb
+            };
+            if let Some(time) = &t.size {
+                frame.text_layout(
+                    time,
+                    [start + name + 6., r[1], start + name + date - 6., r[3]],
+                    muted,
+                    1.,
+                );
+            }
+            if let Some(parent) = &t.parent {
+                frame.text_layout(
+                    parent,
+                    [start + name + date + 6., r[1], r[2] - 8., r[3]],
+                    muted,
+                    1.,
+                );
+            }
+            if cues && self.focus == Some(i) {
+                selection::draw_focus_with(&palette, frame, selection::row_rect(r));
+            }
             return;
         }
         let colors = card_colors(theme::marquee_highlight(), self.hover.hovered == Some(i));

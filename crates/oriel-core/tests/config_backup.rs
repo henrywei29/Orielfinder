@@ -44,6 +44,7 @@ fn export_includes_normalized_defaults_legacy_names_and_no_runtime_data() {
         "TabsJson",
         "placement",
         "ShelfItemsJson",
+        "RecentItemsJson",
         "IndexRootsJson",
         "connections",
         "action_log",
@@ -55,6 +56,8 @@ fn export_includes_normalized_defaults_legacy_names_and_no_runtime_data() {
     settings.set_number("iconFontScale", 2.5);
     settings.set_string("millerSortColumn", "Modified");
     let doc = backup::export_document(&settings, &[workspace("_autosave", "autosave")]);
+    assert!(!schema::find("RecentItemsJson").unwrap().backup);
+    assert!(doc["preferences"].get("RecentItemsJson").is_none());
     assert_eq!(doc["preferences"]["IconFontScale"], "2.5");
     assert_eq!(doc["preferences"]["Density"], "0");
     assert_eq!(doc["preferences"]["MillerSortBy"], "Modified");
@@ -108,6 +111,7 @@ fn preferences_enforce_whitelist_types_and_nested_string_validation() {
         ("Unknown", json!(false)),
         ("OnboardingCompleted", json!(false)),
         ("IndexRootsJson", json!("[]")),
+        ("RecentItemsJson", json!({})),
         ("Theme", Value::Null),
         ("ShowHiddenFiles", json!("yes")),
         ("showHiddenFiles", json!(1)),

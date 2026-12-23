@@ -546,11 +546,19 @@ pub fn create_shortcut(target: &Path, lnk: &Path, working_dir: &Path) -> windows
 /// Reads the stored filesystem target without Resolve (no UI, search, or link repair).
 /// Call on a background thread and check the shortcut's attributes before loading it.
 pub fn shortcut_target(path: &Path) -> windows::core::Result<PathBuf> {
+    let _apartment = Apartment::initialize()?;
+    stored_link(path).map(|(path, _)| path)
+}
+
+/// Called in the worker's STA. Never resolve or repair a link.
+pub(crate) fn stored_link(path: &Path) -> windows::core::Result<(PathBuf, Option<bool>)> {
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::{
-        Storage::FileSystem::WIN32_FIND_DATAW, System::Com::STGM_READ, UI::Shell::SLGP_RAWPATH,
+        Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW},
+        System::Com::STGM_READ,
+        UI::Shell::SLGP_RAWPATH,
     };
-    let _apartment = Apartment::initialize()?;
+    let mut data = WIN32_FIND_DATAW::default();
     let path = wide_path(path)?;
     let mut target = vec![0u16; 32_768];
     // SAFETY: the STA only uses local interfaces and live UTF-16 buffers.
@@ -558,17 +566,17 @@ pub fn shortcut_target(path: &Path) -> windows::core::Result<PathBuf> {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         let persist: IPersistFile = link.cast()?;
         persist.Load(PCWSTR(path.as_ptr()), STGM_READ)?;
-        link.GetPath(
-            &mut target,
-            std::ptr::null_mut::<WIN32_FIND_DATAW>(),
-            SLGP_RAWPATH.0 as u32,
-        )?;
+        link.GetPath(&mut target, &mut data, SLGP_RAWPATH.0 as u32)?;
     }
     let end = target
         .iter()
         .position(|&unit| unit == 0)
         .unwrap_or(target.len());
-    Ok(PathBuf::from(std::ffi::OsString::from_wide(&target[..end])))
+    Ok((
+        PathBuf::from(std::ffi::OsString::from_wide(&target[..end])),
+        (data.dwFileAttributes != 0)
+            .then_some(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0),
+    ))
 }
 pub(crate) fn wide_path(path: &Path) -> windows::core::Result<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;

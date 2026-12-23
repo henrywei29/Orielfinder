@@ -642,6 +642,20 @@ pub fn recent_heading_menu(labels: &dyn Labels) -> Vec<Node> {
     vec![item(labels, Cmd::ClearRecent, None, None)]
 }
 
+pub fn recent_file_menu(labels: &dyn Labels, keyboard: bool) -> Vec<Node> {
+    let mut rows = vec![
+        item(labels, Cmd::Open, Some('O'), Some(glyph::OPEN)),
+        item(labels, Cmd::OpenContainingFolder, None, Some(0xED53)),
+        item(labels, Cmd::CopyPath, Some('H'), Some(glyph::LINK)),
+        Node::Separator,
+        item(labels, Cmd::RemoveRecent, None, None),
+    ];
+    if keyboard {
+        rows.extend(recent_heading_menu(labels));
+    }
+    rows
+}
+
 pub fn recent_menu(labels: &dyn Labels, pinned: bool, keyboard: bool) -> Vec<Node> {
     let mut rows = favorite_menu(labels, pinned, false);
     rows.push(Node::Separator);

@@ -14,6 +14,7 @@ use std::{
 #[derive(Debug, PartialEq, Eq)]
 enum Visit {
     Open,
+    File,
     Missing,
     Unavailable,
 }
@@ -21,6 +22,7 @@ enum Visit {
 fn check_recent(path: &Path, is_dir: impl Fn(&Path) -> std::io::Result<bool>) -> Visit {
     match is_dir(path) {
         Ok(true) => return Visit::Open,
+        Ok(false) => return Visit::File,
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Visit::Unavailable,
         _ => {}
     }
@@ -44,7 +46,7 @@ fn recent_missing_only_removed_when_root_is_reachable() {
     ] {
         let path = Path::new(path);
         assert_eq!(check_recent(path, |_| Ok(true)), Visit::Open);
-        assert_eq!(check_recent(path, |_| Ok(false)), Visit::Unavailable);
+        assert_eq!(check_recent(path, |_| Ok(false)), Visit::File);
         assert_eq!(
             check_recent(path, |p| {
                 if p == path {
@@ -56,7 +58,11 @@ fn recent_missing_only_removed_when_root_is_reachable() {
             Visit::Unavailable
         );
         assert_eq!(
-            check_recent(path, |p| Ok(p == Path::new(root))),
+            check_recent(path, |p| if p == Path::new(root) {
+                Ok(true)
+            } else {
+                Err(std::io::ErrorKind::NotFound.into())
+            }),
             Visit::Missing
         );
         assert_eq!(
@@ -91,6 +97,11 @@ pub(crate) struct Home {
     poster: Poster,
     navigation: Option<std::sync::mpsc::Receiver<(PathBuf, bool, Visit)>>,
     checking_recent: bool,
+    recent_result: Option<(
+        u64,
+        std::sync::mpsc::Receiver<Vec<oriel_core::settings::RecentItem>>,
+    )>,
+    pub(crate) refresh_recent: bool,
 }
 impl Home {
     pub(crate) fn new(wake: crate::workspace::Wake) -> Self {
@@ -100,6 +111,8 @@ impl Home {
             service: None,
             navigation: None,
             checking_recent: false,
+            recent_result: None,
+            refresh_recent: true,
             poster: Poster::for_pane(wake, WM_HOME),
         }
     }
@@ -223,6 +236,7 @@ impl Pane<'_> {
     }
     fn reload_home(&mut self) {
         self.s.home_page.generation = self.s.home.request();
+        self.s.home.refresh_recent = true;
     }
     pub(crate) fn open_favorite(&mut self, path: PathBuf, middle: bool) {
         self.check_home_folder(path, middle, false);
@@ -262,12 +276,42 @@ impl Pane<'_> {
     pub(super) fn forget_recent(&mut self, ctx: &PaneContext<'_>, path: Option<&Path>) {
         let Some(store) = ctx.store else { return };
         self.s.home.cancel_recent();
-        let changed = match path {
-            Some(p) => store.remove_recent_folder(p),
-            None => store.clear_recent_folders(),
+        match path {
+            Some(p) => store.remove_recent_item(p),
+            None => store.clear_recent_items(),
+        }
+        crate::window::hub::recent_changed();
+    }
+    pub(crate) fn refresh_recent(&mut self, ctx: &PaneContext<'_>) {
+        if self.s.location != Location::Home || self.s.log_page.open {
+            return;
+        }
+        self.s.home.refresh_recent = true;
+        let (Some(service), Some(store)) = (&self.s.home.service, ctx.store) else {
+            return;
         };
-        if changed {
-            crate::window::hub::recent_changed();
+        let generation = store.recent_items_generation();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.s.home.recent_result = Some((generation, rx));
+        self.s.home.refresh_recent = false;
+        let poster = self.s.home.poster.clone();
+        service.request_recent(store.recent_items(), move |items| {
+            if tx.send(items).is_ok() {
+                poster.post();
+            }
+        });
+    }
+    #[cfg(not(feature = "release"))]
+    fn log_recent_count(&self, ctx: &PaneContext<'_>) {
+        if oriel_core::identity::instance_scope().is_some_and(|s| s.starts_with("imp008-")) {
+            let count = self
+                .s
+                .home_page
+                .cards
+                .iter()
+                .filter(|c| c.section() == SectionKind::Recent)
+                .count();
+            let _ = platform::post_with(ctx.hwnd, crate::window::hub::WM_RECENT, count + 1);
         }
     }
     pub(crate) fn poll_home(&mut self, ctx: &mut PaneContext<'_>) {
@@ -281,11 +325,20 @@ impl Pane<'_> {
         {
             self.s.home.cancel_navigation();
             match result {
+                Visit::File if !middle => {
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    self.open_file(ctx, name, path);
+                }
+                Visit::File => {}
                 Visit::Open if middle => self.open_path_tab(path),
                 Visit::Open => self.open_sidebar_drive(ctx, path),
                 Visit::Missing | Visit::Unavailable => {
                     let strings = self.s.model.strings;
-                    self.s.home.message = Some(strings.folder_failed(
+                    self.s.home.message = Some(strings.open_failed(
                         &path.to_string_lossy(),
                         strings.t(oriel_core::catalogue::Key::Op_PathNotFoundShort),
                     ));
@@ -296,7 +349,25 @@ impl Pane<'_> {
                 }
             }
         }
-        let mut changed = false;
+        let mut recent_changed = false;
+        if let Some((generation, items)) = self
+            .s
+            .home
+            .recent_result
+            .as_ref()
+            .and_then(|(g, rx)| rx.try_recv().ok().map(|items| (*g, items)))
+        {
+            self.s.home.recent_result = None;
+            if self.s.location == Location::Home
+                && ctx
+                    .store
+                    .is_some_and(|store| store.recent_items_generation() == generation)
+            {
+                self.s.home_page.recent_generation = Some(generation);
+                recent_changed = self.s.home_page.set_recent(items);
+            }
+        }
+        let mut changed = recent_changed;
         if let Some(service) = &self.s.home.service {
             for mut event in service.take_results() {
                 if let oriel_shell::home::HomeEvent::Drives { cloud, drives, .. } = &mut event {
@@ -307,13 +378,33 @@ impl Pane<'_> {
                 changed |= self.s.home_page.apply(event);
             }
         }
-        if changed && self.s.location != Location::Folder {
+        if changed && self.s.location == Location::Home && self.s.visible && !self.s.log_page.open {
             self.layout(ctx);
+            #[cfg(not(feature = "release"))]
+            if recent_changed {
+                self.log_recent_count(ctx);
+            }
             self.sync_home_timer(ctx);
             ctx.changed(true);
         }
     }
     pub(crate) fn prepare_special(&mut self, ctx: &mut PaneContext<'_>) -> bool {
+        if self.s.location == Location::Home {
+            let initial = self.s.home_page.recent_generation.is_none() && ctx.store.is_some();
+            let local = initial && ctx.store.is_some_and(|s| self.s.home_page.sync_recent(s));
+            if self
+                .s
+                .home_page
+                .show_extensions(self.s.model.show_file_extensions())
+                || local
+            {
+                self.layout(ctx);
+            }
+            #[cfg(not(feature = "release"))]
+            if initial {
+                self.log_recent_count(ctx);
+            }
+        }
         if self.s.location == Location::Home && ctx.first_frame {
             let view = crate::window::favorites::view();
             if ctx.settings.folder_custom_icons_enabled()
@@ -321,31 +412,30 @@ impl Pane<'_> {
             {
                 crate::window::favorites::icons(true, view.items.iter().map(|f| f.path.clone()));
             }
-            let recent = ctx
-                .store
-                .is_some_and(|store| self.s.home_page.sync_recent(store));
-            if self.s.home_page.sync_favorites(view) || recent {
+            if self.s.home_page.sync_favorites(view) {
                 self.layout(ctx);
-            }
-            #[cfg(not(feature = "release"))]
-            if recent
-                && oriel_core::identity::instance_scope().is_some_and(|s| s.starts_with("imp008-"))
-            {
-                let count = self
-                    .s
-                    .home_page
-                    .cards
-                    .iter()
-                    .filter(|c| c.section() == SectionKind::Recent)
-                    .count();
-                // Keep even the isolated test's diagnostic write out of layout/paint.
-                let _ = platform::post_with(ctx.hwnd, crate::window::hub::WM_RECENT, count + 1);
             }
             if self.s.home_page.generation == 0 {
                 self.reload_home();
             }
+            let stale = ctx.store.is_some_and(|s| {
+                let generation = s.recent_items_generation();
+                self.s.home_page.recent_generation != Some(generation)
+                    && !self
+                        .s
+                        .home
+                        .recent_result
+                        .as_ref()
+                        .is_some_and(|(g, _)| *g == generation)
+            });
+            if self.s.home.refresh_recent || stale {
+                self.refresh_recent(ctx);
+            }
         }
         self.poll_home(ctx);
+        if self.s.location == Location::Home && ctx.first_frame {
+            self.prepare_shell(ctx);
+        }
         if ctx.text.is_none() {
             match oriel_render::TextEngine::new() {
                 Ok(text) => *ctx.text = Some(text),
@@ -483,7 +573,7 @@ impl Pane<'_> {
     pub(crate) fn home_release(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
         // The hub wake can still be queued behind this button-up.
         if ctx.store.is_some_and(|s| {
-            self.s.home_page.recent_generation != Some(s.recent_folders_generation())
+            self.s.home_page.recent_generation != Some(s.recent_items_generation())
         }) {
             self.clear_home_hover(ctx);
             return;

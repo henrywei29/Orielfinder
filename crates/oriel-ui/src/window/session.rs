@@ -3,7 +3,7 @@ use super::*;
 use oriel_core::settings::{SettingsStore, KEY_RECENT_COMMAND_IDS, KEY_SHELF_ITEMS_JSON};
 use oriel_core::{
     session::{Session, ACTIVE, TABS},
-    settings::{Placement, RECENT_FOLDERS},
+    settings::{Placement, RECENT_FOLDERS, RECENT_ITEMS},
 };
 use std::{sync::Mutex, thread::JoinHandle, time::Instant};
 
@@ -86,6 +86,7 @@ pub(super) const WINDOW_PREFS_SKIP: &[&str] = &[
     TABS,
     ACTIVE,
     RECENT_FOLDERS,
+    RECENT_ITEMS,
     KEY_SHELF_ITEMS_JSON,
     KEY_RECENT_COMMAND_IDS,
 ];
@@ -94,9 +95,14 @@ fn save_skip(owner: bool, placement: bool) -> &'static [&'static str] {
     if !owner {
         WINDOW_PREFS_SKIP
     } else if !placement {
-        &["placement", RECENT_FOLDERS, KEY_RECENT_COMMAND_IDS]
+        &[
+            "placement",
+            RECENT_FOLDERS,
+            RECENT_ITEMS,
+            KEY_RECENT_COMMAND_IDS,
+        ]
     } else {
-        &[RECENT_FOLDERS, KEY_RECENT_COMMAND_IDS]
+        &[RECENT_FOLDERS, RECENT_ITEMS, KEY_RECENT_COMMAND_IDS]
     }
 }
 
@@ -262,6 +268,25 @@ impl App {
                 fields.push(("reason".into(), "secondary".into()));
                 "session_save_refused"
             }
+            "recent:add-zip" | "recent:return"
+                if oriel_core::identity::instance_scope()
+                    .is_some_and(|s| s.starts_with("imp008-")) =>
+            {
+                if step == "recent:add-zip" {
+                    if let Some(root) = self.store.path().parent().and_then(|p| p.parent()) {
+                        self.store.note_recent_file(&root.join("sample.zip"));
+                        hub::recent_changed();
+                    }
+                } else {
+                    self.with_pane(|p, ctx| {
+                        if oriel_core::location::archive_location(&p.s.model.root).is_some() {
+                            record(ctx.diag, "recent_archive_opened", &[]);
+                        }
+                        p.enter_special(ctx, crate::pane::special::Location::Home);
+                    });
+                }
+                return true;
+            }
             "recent:open-first" | "recent:remove-first" | "recent:clear"
                 if oriel_core::identity::instance_scope()
                     .is_some_and(|scope| scope.starts_with("imp008-")) =>
@@ -294,14 +319,10 @@ impl App {
                 return true;
             }
             "recent:state" => {
-                let recent = self.store.recent_folders();
-                fields.push(("count".into(), recent.len().to_string()));
-                for (index, path) in recent.iter().enumerate() {
-                    fields.push((
-                        format!("recent_{index}"),
-                        path.to_string_lossy().into_owned(),
-                    ));
-                }
+                fields.push((
+                    "count".into(),
+                    self.store.recent_items().local().len().to_string(),
+                ));
                 "recent_state"
             }
             _ => return false,

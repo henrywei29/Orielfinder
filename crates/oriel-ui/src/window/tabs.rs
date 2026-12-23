@@ -148,6 +148,7 @@ impl Pane<'_> {
     }
     pub(crate) fn activate_tab_pane(&mut self, ctx: &mut PaneContext<'_>) {
         self.s.visible = true;
+        self.s.home.refresh_recent = true;
         self.s.filter_bar.focus = None;
         self.s.rename.restore_focus = None;
         self.w.shell.activate_pane();

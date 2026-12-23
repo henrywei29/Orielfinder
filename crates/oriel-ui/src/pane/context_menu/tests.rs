@@ -424,6 +424,20 @@ fn drive_menus_by_kind_capacity_and_cloud() {
 #[test]
 fn recent_card_and_heading_commands() {
     assert_eq!(rows(&recent_heading_menu(&ZH)), ["ClearRecent"]);
+    assert_eq!(
+        rows(&recent_file_menu(&ZH, false)),
+        [
+            "Open(O)",
+            "OpenContainingFolder",
+            "CopyPath(H)",
+            "|",
+            "RemoveRecent"
+        ]
+    );
+    assert_eq!(
+        rows(&recent_file_menu(&ZH, true)).last().unwrap(),
+        "ClearRecent"
+    );
     for pinned in [true, false] {
         let mut expected = rows(&favorite_menu(&ZH, pinned, false));
         expected.extend(["|".into(), "RemoveRecent".into()]);

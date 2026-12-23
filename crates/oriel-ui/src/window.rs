@@ -1206,12 +1206,8 @@ unsafe extern "system" fn dispatch_window_message(
                     );
                     return;
                 }
-                if a.win.panes.visible().into_iter().any(|id| {
-                    a.win.panes.get(id).is_some_and(|p| {
-                        p.location == crate::pane::special::Location::Home && !p.log_page.open
-                    })
-                }) {
-                    changed(a, true);
+                for id in a.win.panes.visible() {
+                    a.on_pane(id, |p, ctx| p.refresh_recent(ctx));
                 }
             });
             return LRESULT(0);
@@ -1461,6 +1457,9 @@ unsafe extern "system" fn dispatch_window_message(
                 a.window_active = active;
                 if active {
                     hub::activated(a.no);
+                    for id in a.win.panes.visible() {
+                        a.on_pane(id, |p, ctx| p.refresh_recent(ctx));
+                    }
                     a.request_sidebar_totals();
                 }
                 changed(a, true);
