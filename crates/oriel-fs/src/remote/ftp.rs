@@ -938,8 +938,10 @@ mod tests {
             assert_closed(reader.read(&mut byte));
         });
         let socket = TcpStream::connect(address).unwrap();
+        // The greeting and PASV/STOR/RETR are setup. Only the data read in
+        // read_timeout_aborts_data_and_control_connections needs a short timeout.
         socket
-            .set_read_timeout(Some(Duration::from_millis(80)))
+            .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         let raw = socket.try_clone().unwrap();
         let stream = ImplFtpStream::connect_with_stream(socket).unwrap();
@@ -1007,12 +1009,6 @@ mod tests {
         let (mut session, server) = transfer_fixture(false);
         let cancel = CancellationToken::default();
         session.open_write("/test", &cancel).unwrap();
-        session
-            .socket
-            .as_ref()
-            .unwrap()
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
         let started = Instant::now();
         drop(session);
         assert!(started.elapsed() < Duration::from_millis(200));

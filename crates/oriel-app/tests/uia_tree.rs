@@ -196,7 +196,11 @@ fn prepare_pdf_runtime(profile: &Path, vendor_dll: &Path) -> Result<(), String> 
 #[test]
 #[ignore = "requires real interactive Windows desktop, UIA and the Dev PDF host; coordinator acceptance"]
 fn uia_tree_all_top_level_windows_match_required_skeletons_and_have_names() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
+    // In split view the unique profile name can consume the entire parent
+    // breadcrumb budget. Keep the required leaf name and a short real parent.
+    fixture.folder = fixture.root.join("p").join("folder");
+    fs::create_dir_all(&fixture.folder).unwrap();
     fs::write(fixture.folder.join("tree-item"), b"tree fixture").unwrap();
     fs::write(fixture.folder.join("tree-image.bmp"), image()).unwrap();
     fs::write(fixture.folder.join("tree-document.pdf"), pdf()).unwrap();
@@ -228,6 +232,7 @@ fn uia_tree_all_top_level_windows_match_required_skeletons_and_have_names() {
     });
     record(&mut smoke, "main-split", &mut failures, |s| {
         set_split(s, true);
+        s.wait_element(&s.client.root(), UIA_SplitButtonControlTypeId, Some("p"));
         s.client.root()
     });
     attempt("split cleanup", &mut failures, || set_split(&smoke, false));

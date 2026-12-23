@@ -26,8 +26,8 @@ use windows::Win32::{
     },
 };
 
-// Only the exit budget needs a Dev process to itself. Take the guard before
-// creating Run so its child is reaped before the guard is dropped.
+// The exit budget and keyboard-only gallery need a Dev process to themselves.
+// Take the guard before creating Run so its child is reaped before the guard is dropped.
 static DEV_RUNS: RwLock<()> = RwLock::new(());
 
 #[test]
@@ -635,12 +635,53 @@ fn default_startup_never_creates_a_settings_window_or_thread() {
 
 #[test]
 fn gallery_controls_are_keyboard_driven_and_never_write_settings() {
-    let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
+    use windows::Win32::{
+        Foundation::{POINT, RECT},
+        UI::WindowsAndMessaging::{
+            GetCursorPos, GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        },
+    };
+    let _guard = DEV_RUNS.write().unwrap_or_else(|e| e.into_inner());
     let mut run = Run::start("settings:open:gallery+settings:ui-state");
-    run.wait(|e| {
+    let events = run.wait(|e| {
         e.iter()
             .any(|e| e["event"] == "settings_ui_state" && e["page"] == "gallery")
     });
+    // Real pointer motion can replace a keyboard highlight or tooltip. Move
+    // only our tool window, by the shorter horizontal distance out of hover.
+    let tool = events
+        .iter()
+        .find(|e| e["event"] == "settings_window_created")
+        .unwrap();
+    let hwnd = HWND(tool["hwnd"].as_str().unwrap().parse::<isize>().unwrap() as _);
+    let (mut rect, mut cursor, mut pid) = (RECT::default(), POINT::default(), 0);
+    // SAFETY: stack outputs and a verified test child HWND. No input injection.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        assert_eq!(pid, run.child.id());
+        GetWindowRect(hwnd, &mut rect).unwrap();
+        // Fails while Windows is locked: then no pointer can reach the window.
+        if GetCursorPos(&mut cursor).is_ok()
+            && (rect.left..rect.right).contains(&cursor.x)
+            && (rect.top..rect.bottom).contains(&cursor.y)
+        {
+            let x = if cursor.x - rect.left < rect.right - cursor.x {
+                cursor.x + 1
+            } else {
+                cursor.x - (rect.right - rect.left)
+            };
+            SetWindowPos(
+                hwnd,
+                HWND::default(),
+                x,
+                rect.top,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .unwrap();
+        }
+    }
     let state = run.state("1");
     assert_eq!(state["pages_built"], "gallery");
     assert!(!state["controls"].as_str().unwrap().contains("nav.gallery|"));
@@ -666,7 +707,11 @@ fn gallery_controls_are_keyboard_driven_and_never_write_settings() {
         .unwrap();
     assert_eq!(combo["open"], true);
     assert_eq!(combo["highlighted"], 1);
+    let committed =
+        |e: &&Value| e["event"] == "settings_control_changed" && e["id"] == "gallery.combo";
+    let before_enter = run.events().iter().filter(committed).count();
     run.hook("1", "key:Enter");
+    run.wait(|e| e.iter().filter(committed).count() > before_enter);
     assert!(has_value(&run.state("1"), "gallery.combo", "Apricot"));
     run.hook("1", "click:gallery.combo");
     run.hook("1", "key:End");

@@ -217,8 +217,17 @@ fn fonts_scale_density_width_icons_and_product_switch_live_in_two_windows() {
     assert!(!events
         .iter()
         .any(|e| e["event"] == "appearance_asset_error"));
-    let persisted: Value =
-        json::from_slice(&fs::read(run.root.join("OrielFolderDev/settings.json")).unwrap())
-            .unwrap();
-    assert!(persisted.get("CustomSidebarWidth").is_none());
+    // Appearance notifications precede the asynchronous save. Check the same
+    // snapshot that contains the later width change and final icon selection.
+    let path = run.root.join("OrielFolderDev/settings.json");
+    run.wait(|_| {
+        let Ok(persisted) = json::from_slice::<Value>(&fs::read(&path).unwrap_or_default()) else {
+            return false;
+        };
+        if persisted["listColumnWidth"] != 480 || persisted["ProductIcon"] != "blue" {
+            return false;
+        }
+        assert!(persisted.get("CustomSidebarWidth").is_none());
+        true
+    });
 }

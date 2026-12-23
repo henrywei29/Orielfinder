@@ -12,7 +12,8 @@ use support::*;
 
 // addr:suggest focuses the native EDIT. Another test taking focus posts
 // WM_EDIT_BLUR and closes the popup before its owner can inspect or pick a row.
-static ADDRESS_FOCUS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+// Include window creation. Tests without an address EDIT can still run together.
+static ADDRESS_FOCUS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn state(run: &mut Run) -> Value {
     object(&run.event("nav:popup-state", "nav_popup_state"), "data")
@@ -65,12 +66,31 @@ fn wait_path(run: &mut Run, path: &std::path::Path) {
             .is_some_and(|e| e["path"].as_str().map(Path::new) == Some(path))
     });
 }
+fn open_crumb(run: &mut Run, path: &Path, parent: &Path) {
+    let segments = oriel_ui::pane::breadcrumb::segments(path);
+    let index = segments.iter().position(|s| s.path == parent).unwrap();
+    // nav_location announces navigation before paint updates AddressBar.
+    // A compact layout may hide the parent but still supports its segment index.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    loop {
+        let layout = run.event("nav:address-state", "nav_address_state");
+        if number(&layout, "segments") == segments.len() as f64 && number(&layout, "pieces") > 0. {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "address layout for {path:?}: {layout}"
+        );
+    }
+    run.event(&format!("crumb:menu:{index}"), "nav_popup");
+}
 fn suggestion(run: &mut Run, text: &str) -> Value {
     run.event(&format!("addr:suggest:{text}"), "nav_suggest");
     state(run)
 }
 #[test]
 fn home_back_returns_to_current_folder_before_older_history() {
+    let _focus = ADDRESS_FOCUS.read().unwrap_or_else(|e| e.into_inner());
     let f = Fixture::new();
     let folder = local(&f.folder);
     let child = folder.join("child");
@@ -94,6 +114,7 @@ fn home_back_returns_to_current_folder_before_older_history() {
 
 #[test]
 fn main_close_to_tray_reopens_on_home_with_optional_background_tabs() {
+    let _focus = ADDRESS_FOCUS.read().unwrap_or_else(|e| e.into_inner());
     for keep in [false, true] {
         let f = Fixture::new();
         let mut prefs: Value =
@@ -131,6 +152,7 @@ fn main_close_to_tray_reopens_on_home_with_optional_background_tabs() {
 
 #[test]
 fn history_jump_preserves_forward_copy_folder_and_commands_are_dry_run() {
+    let _focus = ADDRESS_FOCUS.read().unwrap_or_else(|e| e.into_inner());
     let f = Fixture::new();
     let folder = std::path::PathBuf::from(
         fs::canonicalize(&f.folder)
@@ -204,13 +226,10 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
         )
         .unwrap();
     }
+    let _focus = ADDRESS_FOCUS.write().unwrap_or_else(|e| e.into_inner());
     let mut run = start(&f, &a.join("b"));
     wait_path(&mut run, &a.join("b"));
-    let index = oriel_ui::pane::breadcrumb::segments(&a.join("b"))
-        .iter()
-        .position(|s| s.path == a)
-        .unwrap();
-    run.event(&format!("crumb:menu:{index}"), "nav_popup");
+    open_crumb(&mut run, &a.join("b"), &a);
     let s = state(&mut run);
     assert_eq!(s["kind"], "Crumb");
     let rows = s["rows"].as_array().unwrap();
@@ -224,7 +243,6 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
     run.hook("nav:popup-pick:2");
     wait_path(&mut run, &a.join("c"));
     let input = format!("{}\\", a.display());
-    let _focus = ADDRESS_FOCUS.lock().unwrap_or_else(|e| e.into_inner());
     let s = suggestion(&mut run, &input);
     assert_eq!(s["rows"].as_array().unwrap().len(), 3);
     assert_eq!(event_path(&s["rows"][0]["path"]), a.join("b"));
@@ -249,7 +267,7 @@ fn crumb_order_includes_hidden_marks_child_and_suggestions_follow_edit_keys() {
         assert_eq!(event_path(&panes["pane_0_path"]), a.join("b"));
         assert_eq!(event_path(&panes["pane_1_path"]), a.join("d"));
         run.event("multi:pane:0", "multi_state");
-        run.event(&format!("crumb:menu:{index}"), "nav_popup");
+        open_crumb(&mut run, &a.join("b"), &a);
         let s = state(&mut run);
         assert_eq!(s["rows"][1]["checked"], true);
         run.hook("nav:popup-pick:2");
@@ -306,6 +324,7 @@ fn archive_index_supplies_crumbs_and_suggestions_without_local_directory_probes(
     }
     zip.finish().unwrap();
     let target = format!("archive://{}/parent/alpha", file.display());
+    let _focus = ADDRESS_FOCUS.write().unwrap_or_else(|e| e.into_inner());
     let mut run = start(&f, &root);
     // Review regression: a command candidate that resolves to an existing ZIP
     // must retain navigate_input's pending/address resolution path.
@@ -317,11 +336,7 @@ fn archive_index_supplies_crumbs_and_suggestions_without_local_directory_probes(
     run.hook(&format!("addr:submit:{target}"));
     wait_path(&mut run, std::path::Path::new(&target));
     let parent = format!("archive://{}/parent", file.display());
-    let index = oriel_ui::pane::breadcrumb::segments(std::path::Path::new(&target))
-        .iter()
-        .position(|s| s.path == std::path::Path::new(&parent))
-        .unwrap();
-    run.event(&format!("crumb:menu:{index}"), "nav_popup");
+    open_crumb(&mut run, Path::new(&target), Path::new(&parent));
     let s = state(&mut run);
     assert_eq!(s["rows"].as_array().unwrap().len(), 2);
     assert_eq!(s["rows"][0]["checked"], true);
@@ -335,7 +350,6 @@ fn archive_index_supplies_crumbs_and_suggestions_without_local_directory_probes(
     assert_eq!(history["rows"][2]["label"], "alpha");
     assert_eq!(history["rows"][3]["label"], "nav.zip");
     run.hook("nav:popup-close");
-    let _focus = ADDRESS_FOCUS.lock().unwrap_or_else(|e| e.into_inner());
     let s = suggestion(&mut run, &format!("{parent}/"));
     assert_eq!(s["rows"].as_array().unwrap().len(), 2);
     assert!(run
@@ -367,6 +381,7 @@ fn expected_type_groups(s: &Value) {
 }
 #[test]
 fn grouped_list_icons_broadcast_collapse_and_restart_persist_the_shared_preference() {
+    let _focus = ADDRESS_FOCUS.read().unwrap_or_else(|e| e.into_inner());
     let f = Fixture::new();
     let root = local(&f.folder);
     fs::write(root.join("other.txt"), b"text").unwrap();
@@ -437,6 +452,7 @@ fn grouped_list_icons_broadcast_collapse_and_restart_persist_the_shared_preferen
 
 #[test]
 fn split_histories_are_owned_and_long_breadcrumbs_compact_without_changing_paths() {
+    let _focus = ADDRESS_FOCUS.read().unwrap_or_else(|e| e.into_inner());
     let f = Fixture::new();
     let root = local(&f.folder);
     let mut path = root.clone();
@@ -512,11 +528,11 @@ fn dead_unc_queries_are_cache_only_and_state_keeps_answering_without_toast_storm
     use std::time::{Duration, Instant};
     let f = Fixture::new();
     let dead = std::path::Path::new(r"\\oriel-nonexistent-912.invalid\share\x");
+    let _focus = ADDRESS_FOCUS.write().unwrap_or_else(|e| e.into_inner());
     let mut run = start(&f, dead);
     // edit_ready precedes deferred startup work. Wait for the first GPU frame
     // or software fallback before timing the complete request and state read.
     run.wait(|e| count(e, "first_gpu_frame") > 0 || count(e, "gpu_unavailable") > 0);
-    let _focus = ADDRESS_FOCUS.lock().unwrap_or_else(|e| e.into_inner());
     let begin = Instant::now();
     let s = suggestion(&mut run, r"\\oriel-nonexistent-912.invalid\share\x\");
     assert!(begin.elapsed() < Duration::from_secs(1));

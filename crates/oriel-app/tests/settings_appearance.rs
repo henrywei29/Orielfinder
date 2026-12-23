@@ -152,26 +152,22 @@ impl Run {
         self.event("1", "settings:ui-state", "settings_ui_state")
     }
     fn set(&mut self, id: &str, value: Value, key: &str) {
-        let before = count(&self.events(), "settings_control_changed");
+        let before = self.events().len();
         self.hook("1", &format!("settings:set-control:{id}={value}"));
+        // Enabling the picker also seeds CustomAccentColor. Its broadcast
+        // can already follow UseCustomAccent in the same read of the log.
         self.wait(|e| {
-            count(e, "settings_control_changed") > before
-                && e.iter()
-                    .rev()
-                    .find(|e| e["event"] == "settings_control_changed")
-                    .is_some_and(|e| e["id"] == id && e["key"] == key)
-        });
-        self.wait(|e| {
-            e.iter()
-                .rev()
-                .find(|e| e["event"] == "settings_changed")
-                .is_some_and(|e| {
-                    e["keys"]
+            let mut new = e.iter().skip(before);
+            new.clone().any(|e| {
+                e["event"] == "settings_control_changed" && e["id"] == id && e["key"] == key
+            }) && new.any(|e| {
+                e["event"] == "settings_changed"
+                    && e["keys"]
                         .as_str()
                         .unwrap_or("")
                         .split(',')
                         .any(|k| k == key)
-                })
+            })
         });
     }
     fn saved(&self) -> Value {
@@ -314,11 +310,30 @@ fn theme_cards_apply_in_two_main_windows_and_external_changes_refresh_the_select
 #[test]
 fn custom_accent_drags_save_apply_everywhere_and_reset_keeps_the_last_colour() {
     let mut r = Run::start(false);
+    // If the system accent equals the final drag colour, a coalesced drag
+    // need not change the palette at all. Give this Dev process a distinct seed.
+    r.hook("1", "sys:accent:#123456");
     r.set("appearance.customAccent", true.into(), "UseCustomAccent");
-    let state = r.state();
-    assert_eq!(panel(&state)["open"], true);
-    let initial = panel(&state)["hex"].clone();
-    r.wait_saved("CustomAccentColor", initial);
+    // settings_changed can precede the deferred page refresh. accent_step
+    // ignores a hook while its control is hidden or disabled.
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = r.state();
+        if panel(&state)["open"] == true
+            && panel(&state)["hex"] == "#123456"
+            && ["appearance.accent.hue", "appearance.accent.box"]
+                .iter()
+                .all(|id| {
+                    let c = detail(&state, id);
+                    c["visible"] == true && c["enabled"] == true
+                })
+        {
+            break;
+        }
+        assert!(Instant::now() < until, "accent picker did not open");
+    }
+    r.wait_saved("CustomAccentColor", "#123456".into());
+    let previews = count(&r.events(), "accent_preview");
     r.hook("1", "settings:accent-drag:hue:0.5,0");
     for i in 0..12 {
         r.hook(
@@ -332,7 +347,12 @@ fn custom_accent_drags_save_apply_everywhere_and_reset_keeps_the_last_colour() {
         oriel_ui::controls::color::Hsv::new(180., 0.8, 0.8).rgb(),
     );
     r.wait_saved("CustomAccentColor", expected.clone().into());
-    r.wait(|e| count(e, "accent_preview") >= 14);
+    r.wait(|e| {
+        count(e, "accent_preview") >= previews + 14
+            && e.iter()
+                .rfind(|v| v["event"] == "accent_preview")
+                .is_some_and(|v| v["hex"] == expected)
+    });
     for no in ["1", "2"] {
         let until = Instant::now() + Duration::from_secs(5);
         loop {
@@ -369,10 +389,17 @@ fn custom_accent_drags_save_apply_everywhere_and_reset_keeps_the_last_colour() {
         assert!(Instant::now() < until);
     }
     for no in ["1", "2"] {
-        assert_eq!(
-            r.event(no, "theme:state", "theme_state")["accent_override"],
-            "false"
-        );
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let state = r.event(no, "theme:state", "theme_state");
+            if state["accent_override"] == "false" && state["accent"] == "#123456" {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "window {no} did not reset its accent"
+            );
+        }
     }
     r.close();
 }
