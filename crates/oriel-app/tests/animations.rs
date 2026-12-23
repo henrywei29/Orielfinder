@@ -75,7 +75,10 @@ fn exercise(run: &mut Run, folder: &Path, depth: &mut usize) {
     run.hook("anim:demo:toast");
     std::thread::sleep(Duration::from_millis(1300));
     settle(run);
-    run.hook("anim:demo:button:3");
+    run.hook(&format!(
+        "anim:demo:button:{}",
+        oriel_ui::command_bar::BarHit::DirectIcons as usize
+    ));
     std::thread::sleep(Duration::from_millis(250));
     run.hook("anim:demo:button:none");
     run.hook("anim:demo:tab:new");

@@ -1013,19 +1013,26 @@ mod tests {
             let font = Metrics::new(0., zoom).chrome_font(FONT_DIP);
             for dpi in [96, 120, 144, 192] {
                 let scale = dpi as f32 / 96.;
-                for expanded in [false, true] {
+                for (row_width, expanded, expected) in
+                    [(500., false, 60.), (700., false, 110.), (500., true, 220.)]
+                {
                     let bar = BarLayout::for_row(
-                        [206., 76., 706., 110.],
+                        [206., 76., 206. + row_width, 110.],
                         BarMode::FolderOrHome,
                         false,
                         None,
                         expanded,
                     );
                     let [l, t, r, b] = bar.search;
+                    assert_eq!(r - l, expected);
+                    let lens_end =
+                        l + theme::metrics::FIELD_PADDING + theme::metrics::SEARCH_ICON_SIZE;
+                    assert!(lens_end < l + TEXT_LEFT);
                     let width = r - l - TEXT_LEFT - theme::metrics::FIELD_PADDING;
                     let layout = engine
                         .layout_sized(&label, width, b - t, TextStyle::Name, false, Some(font))
                         .unwrap();
+                    assert!(layout.width() > 0. && layout.width() <= width);
                     let [_, top, _, bottom] = layout.bounds();
                     assert!(top >= 0. && bottom <= b - t);
                     let [left, top, right, bottom] = bar.search.map(|v| (v * scale).round() as i32);
@@ -1037,7 +1044,7 @@ mod tests {
                     };
                     let line = edit::line_rect(outer, dpi, (font * scale).ceil() as i32, TEXT_LEFT);
                     assert!(
-                        line.left > left
+                        line.left > (lens_end * scale).round() as i32
                             && line.right < right
                             && line.top > top
                             && line.bottom < bottom
@@ -1060,7 +1067,7 @@ mod tests {
                 false,
             );
             let [left, y, right, end] = bar.search;
-            assert_eq!((left, right), (772., 992.));
+            assert_eq!((left, right), (882., 992.));
             let button = bar.rect(crate::command_bar::BarHit::DirectMiller).unwrap();
             assert_eq!((y, end), (button[1], button[3]));
         }
@@ -1081,8 +1088,8 @@ mod tests {
             };
             let mut state = State::default();
             let idle = layout(&state, "");
-            let last = if width >= 666. {
-                BarHit::Split
+            let last = if width >= 585. {
+                BarHit::Preview
             } else {
                 BarHit::Overflow
             };

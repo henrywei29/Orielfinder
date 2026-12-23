@@ -11,14 +11,13 @@ use oriel_fs::{SortColumn, SortDirection, SortOrder};
 
 pub const ROW_HEIGHT: f32 = 34.0;
 pub const PADDING_X: f32 = 8.0;
-const SEARCH_MAX: f32 = 220.0;
-const SEARCH_MIN: f32 = 120.0;
+const SEARCH_MAX: f32 = 110.0;
+const SEARCH_MIN: f32 = 60.0;
+const SEARCH_EXPANDED: f32 = 220.0;
 pub const BTN_SIZE: f32 = 28.0;
 pub const BTN_RADIUS: f32 = crate::theme::metrics::CONTROL_RADIUS;
-pub const GROUP_RADIUS: f32 = 7.0;
 pub const SORT_BTN_WIDTH: f32 = 38.0;
 pub const DROP_BTN_WIDTH: f32 = 24.0;
-pub const MIN_GAP: f32 = 12.0;
 /// Gap between buttons of one group, and between groups.
 const GAP: f32 = 2.0;
 const GROUP_GAP: f32 = 9.0;
@@ -59,19 +58,19 @@ pub fn view_highlight(location: Location, mode: ViewMode) -> Option<ViewHighligh
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarHit {
-    DirectMiller,
-    DirectDetails,
-    DirectList,
-    DirectIcons,
-    ViewDropdown,
-    NewFolder,
-    NewDropdown,
     Cut,
     Copy,
     Paste,
     Rename,
     Delete,
     Extract,
+    NewFolder,
+    NewDropdown,
+    DirectMiller,
+    DirectDetails,
+    DirectList,
+    DirectIcons,
+    ViewDropdown,
     SortDropdown,
     /// 05 §ToggleSplitView: classic split on / off (M5.7).
     Split,
@@ -88,19 +87,19 @@ pub enum BarHit {
 
 impl BarHit {
     pub(crate) const ALL: [Self; 23] = [
-        Self::DirectMiller,
-        Self::DirectDetails,
-        Self::DirectList,
-        Self::DirectIcons,
-        Self::ViewDropdown,
-        Self::NewFolder,
-        Self::NewDropdown,
         Self::Cut,
         Self::Copy,
         Self::Paste,
         Self::Rename,
         Self::Delete,
         Self::Extract,
+        Self::NewFolder,
+        Self::NewDropdown,
+        Self::DirectMiller,
+        Self::DirectDetails,
+        Self::DirectList,
+        Self::DirectIcons,
+        Self::ViewDropdown,
         Self::SortDropdown,
         Self::Split,
         Self::Preview,
@@ -235,40 +234,8 @@ pub fn toolbar_state(input: ToolbarInput) -> ToolbarState {
     }
 }
 
-/// Buttons that fold and move together. Offsets start at the group's left edge.
-struct Group {
-    /// Space before the group when it follows another one on its side.
-    gap: f32,
-    width: f32,
-    hits: &'static [(BarHit, f32, f32)],
-}
-
-impl Group {
-    const fn new(gap: f32, width: f32, hits: &'static [(BarHit, f32, f32)]) -> Option<Self> {
-        Some(Self { gap, width, hits })
-    }
-}
-
 const STEP: f32 = BTN_SIZE + GAP;
-const VIEWS: &[(BarHit, f32, f32)] = &[
-    (BarHit::DirectMiller, 2.0, BTN_SIZE),
-    (BarHit::DirectDetails, 2.0 + BTN_SIZE, BTN_SIZE),
-    (BarHit::DirectList, 2.0 + 2.0 * BTN_SIZE, BTN_SIZE),
-    (BarHit::DirectIcons, 2.0 + 3.0 * BTN_SIZE, BTN_SIZE),
-    (BarHit::ViewDropdown, 2.0 + 4.0 * BTN_SIZE, DROP_BTN_WIDTH),
-];
-const NEW: &[(BarHit, f32, f32)] = &[
-    (BarHit::NewFolder, 0.0, BTN_SIZE),
-    (BarHit::NewDropdown, BTN_SIZE, 20.0),
-];
-const ADD: &[(BarHit, f32, f32)] = &[(BarHit::AddPane, 0.0, 86.0)];
-const ARRANGE: &[(BarHit, f32, f32)] = &[(BarHit::Arrangement, 0.0, 100.0)];
-
-fn side_width(side: &[Option<Group>]) -> f32 {
-    side.iter()
-        .flatten()
-        .fold(0.0, |w, g| w + g.width + if w > 0.0 { g.gap } else { 0.0 })
-}
+const NEW_DROP_WIDTH: f32 = 20.;
 
 /// Keep the search field at its minimum throughout folding. Only the arrow can
 /// claim space from it below that threshold. Expansion never changes the bar.
@@ -286,7 +253,7 @@ fn split_row([l, t, r, b]: [f32; 4], full: f32, expanded: bool) -> ([f32; 4], [f
     let end = r - PADDING_X;
     let viewport = [l, t, (r - (width + 2. * PADDING_X)).max(l), b];
     let width = if expanded {
-        available.min(SEARCH_MAX)
+        available.min(SEARCH_EXPANDED)
     } else {
         width
     };
@@ -297,7 +264,6 @@ fn split_row([l, t, r, b]: [f32; 4], full: f32, expanded: bool) -> ([f32; 4], [f
 pub struct BarLayout {
     pub(crate) search: [f32; 4],
     pub viewport: [f32; 4],
-    pub(crate) pill: Option<[f32; 4]>,
     /// Folded buttons, in toolbar order. Every button of the mode is either here or drawn.
     pub overflow: Vec<BarHit>,
     buttons: [Option<[f32; 4]>; BarHit::ALL.len()],
@@ -309,7 +275,7 @@ pub(crate) fn contains([l, t, r, b]: [f32; 4], x: f32, y: f32) -> bool {
 
 impl BarLayout {
     /// `split`: the classic split is shown — no view ▼ / sort ▼ (each pane header
-    /// has them, 02 §7.2); the split button sits at the right end (folder mode).
+    /// has them, 02 §7.2).
     pub fn compute(rect: [f32; 4], mode: BarMode, split: bool) -> Self {
         Self::with_workspace(rect, mode, split, None)
     }
@@ -342,54 +308,34 @@ impl BarLayout {
     ) -> Self {
         use BarHit::*;
         let dropdowns = !split || multi.is_some();
-        let views = if dropdowns { VIEWS } else { &VIEWS[..4] };
-        let pill = 4.0 + BTN_SIZE * 4.0 + if dropdowns { DROP_BTN_WIDTH } else { 0.0 };
-        let arrange = multi.is_some_and(|m| m.arrangement.is_some());
-        let button = |gap, hits| Group::new(gap, BTN_SIZE, hits);
-        let (left_side, right_side): (&[_], &[_]) = match mode {
-            BarMode::FolderOrHome => (
-                &[
-                    Group::new(0.0, pill, views),
-                    Group::new(13.0, BTN_SIZE + 20.0, NEW),
-                    multi.and(Group::new(6.0, 86.0, ADD)),
-                    Group::new(6.0, 100.0, ARRANGE).filter(|_| arrange),
-                ],
-                &[
-                    button(0., &[(Preview, 0., BTN_SIZE)]).filter(|_| multi.is_none()),
-                    button(GAP, &[(Cut, 0., BTN_SIZE)]),
-                    button(GAP, &[(Copy, 0., BTN_SIZE)]),
-                    button(GAP, &[(Paste, 0., BTN_SIZE)]),
-                    button(GAP, &[(Rename, 0., BTN_SIZE)]),
-                    button(GAP, &[(Delete, 0., BTN_SIZE)]),
-                    button(GAP, &[(Extract, 0., BTN_SIZE)]),
-                    Group::new(
-                        GROUP_GAP,
-                        SORT_BTN_WIDTH,
-                        &[(SortDropdown, 0., SORT_BTN_WIDTH)],
-                    )
-                    .filter(|_| dropdowns),
-                    button(GROUP_GAP, &[(Split, 0., BTN_SIZE)]),
-                ],
-            ),
-            BarMode::RecycleBin => (
-                &[],
-                &[
-                    button(0., &[(BinRestore, 0., BTN_SIZE)]),
-                    button(GAP, &[(BinDeletePermanent, 0., BTN_SIZE)]),
-                    button(GROUP_GAP, &[(BinEmpty, 0., BTN_SIZE)]),
-                    button(GROUP_GAP, &[(BinRefresh, 0., BTN_SIZE)]),
-                ],
-            ),
-        };
-        let required = |left: f32, right: f32| {
-            let between = if left > 0.0 { GROUP_GAP + MIN_GAP } else { 0.0 };
-            2.0 * PADDING_X + left + between + right
-        };
-        let mut lhs = left_side;
-        let mut rhs = right_side;
-        let mut lw = side_width(lhs);
-        let mut rw = side_width(rhs);
-        let full = required(lw, rw);
+        // Each entry gives the leading gap and width, in keyboard and UIA order.
+        let buttons = BarHit::ALL.into_iter().filter_map(|hit| {
+            let (gap, width) = match (mode, hit) {
+                (BarMode::RecycleBin, BinRestore) | (BarMode::FolderOrHome, Cut) => (0., BTN_SIZE),
+                (BarMode::RecycleBin, BinDeletePermanent) => (GAP, BTN_SIZE),
+                (BarMode::RecycleBin, BinEmpty | BinRefresh) => (GROUP_GAP, BTN_SIZE),
+                (BarMode::RecycleBin, _) => return None,
+                (
+                    _,
+                    Copy | Paste | Rename | Delete | Extract | NewFolder | DirectDetails
+                    | DirectList | DirectIcons,
+                ) => (GAP, BTN_SIZE),
+                (_, NewDropdown) => (0., NEW_DROP_WIDTH),
+                (_, DirectMiller | Split) => (GROUP_GAP, BTN_SIZE),
+                (_, ViewDropdown) if dropdowns => (0., DROP_BTN_WIDTH),
+                (_, SortDropdown) if dropdowns => (GROUP_GAP, SORT_BTN_WIDTH),
+                (_, Preview) if multi.is_none() => (GAP, BTN_SIZE),
+                (_, AddPane) if multi.is_some() => (GAP, 86.),
+                (_, Arrangement) if multi.is_some_and(|m| m.arrangement.is_some()) => (GAP, 100.),
+                _ => return None,
+            };
+            Some((hit, gap, width))
+        });
+        let full = 2. * PADDING_X
+            + buttons
+                .clone()
+                .map(|(_, gap, width)| gap + width)
+                .sum::<f32>();
         let (viewport, search, space) = search_expanded
             .map_or((rect, [0.; 4], rect[2] - rect[0]), |expanded| {
                 split_row(rect, full, expanded)
@@ -397,67 +343,42 @@ impl BarLayout {
         let mut layout = Self {
             viewport,
             search,
-            pill: None,
             overflow: Vec::new(),
             buttons: [None; BarHit::ALL.len()],
         };
-        let [left, top, right, bottom] = viewport;
+        let [left, top, _, bottom] = viewport;
         if bottom <= top {
             return layout;
         }
+        let top = (top + bottom - BTN_SIZE) * 0.5;
+        // Add the fractional row origin last, so touching edges round identically.
+        let button = |x, w| [left + x, top, left + (x + w), top + BTN_SIZE];
+        let mut limit = space - 2. * PADDING_X;
         if space < full {
-            // Keep a prefix on each side. The remaining suffix is already in panel order.
-            while !rhs.is_empty() || !lhs.is_empty() {
-                if !rhs.is_empty() {
-                    rhs = &rhs[..rhs.len() - 1];
-                    rw = side_width(rhs);
-                } else {
-                    lhs = &lhs[..lhs.len() - 1];
-                    lw = side_width(lhs);
-                }
-                let arrow = BTN_SIZE + if rw > 0. { GAP } else { 0. };
-                if required(lw, rw + arrow) <= space {
-                    break;
-                }
+            // The arrow can abut the last button: reserving another GAP would
+            // fold Split and Preview together because Preview is also 28 DIP.
+            limit -= BTN_SIZE;
+            if space >= BTN_SIZE {
+                let end = space - PADDING_X.min((space - BTN_SIZE) * 0.5);
+                layout.buttons[Overflow as usize] = Some(button(end - BTN_SIZE, BTN_SIZE));
             }
-            layout.overflow.extend(
-                left_side[lhs.len()..]
-                    .iter()
-                    .chain(&right_side[rhs.len()..])
-                    .flatten()
-                    .flat_map(|g| g.hits)
-                    .map(|(hit, ..)| *hit),
-            );
         }
-        let top = (top + bottom) * 0.5 - BTN_SIZE * 0.5;
-        let button = |x, w| [x, top, x + w, top + BTN_SIZE];
-        let mut end = right - PADDING_X;
-        if !layout.overflow.is_empty() {
-            if space < BTN_SIZE {
-                return layout;
+        let mut x = 0.;
+        for (hit, gap, width) in buttons {
+            x += gap;
+            let end = x + width;
+            let pair_end = if hit == NewFolder {
+                end + NEW_DROP_WIDTH
+            } else {
+                end
+            };
+            if pair_end <= limit {
+                layout.buttons[hit as usize] = Some(button(PADDING_X + x, width));
+            } else {
+                layout.overflow.push(hit);
             }
-            // The last thing left: keep the arrow inside a bar without room for padding.
-            end = right - PADDING_X.min((space - BTN_SIZE) * 0.5);
-            layout.buttons[BarHit::Overflow as usize] = Some(button(end - BTN_SIZE, BTN_SIZE));
-            end -= BTN_SIZE + GAP;
+            x = end;
         }
-        let mut place = |side: &[Option<Group>], start: f32| {
-            let mut x = start;
-            for g in side.iter().flatten() {
-                if x > start {
-                    x += g.gap;
-                }
-                if g.hits[0].0 == BarHit::DirectMiller {
-                    layout.pill = Some(button(x, g.width));
-                }
-                for &(hit, dx, w) in g.hits {
-                    layout.buttons[hit as usize] = Some(button(x + dx, w));
-                }
-                x += g.width;
-            }
-        };
-        place(lhs, left + PADDING_X);
-        place(rhs, end - rw);
         layout
     }
 

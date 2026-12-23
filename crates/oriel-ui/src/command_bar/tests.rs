@@ -208,14 +208,20 @@ fn extract_requires_a_nonempty_archive_selection() {
     assert!(!toolbar_state(selection).enabled(BarHit::Extract));
 }
 #[test]
-fn wide_bar_right_aligns_both_action_groups() {
-    for (mode, last, width) in [
-        (BarMode::FolderOrHome, BarHit::Split, 28.0),
-        (BarMode::RecycleBin, BarHit::BinRefresh, 28.0),
+fn wide_bars_leave_the_extra_space_after_the_last_button() {
+    for (mode, first, last, end) in [
+        (BarMode::FolderOrHome, BarHit::Cut, BarHit::Preview, 707.),
+        (
+            BarMode::RecycleBin,
+            BarHit::BinRestore,
+            BarHit::BinRefresh,
+            346.,
+        ),
     ] {
         let bar = BarLayout::compute([206.0, 76.0, 900.0, 110.0], mode, false);
         assert!(bar.overflow.is_empty() && bar.rect(BarHit::Overflow).is_none());
-        assert_eq!(bar.rect(last), Some([892.0 - width, 79.0, 892.0, 107.0]));
+        assert_eq!(bar.rect(first), Some([214., 79., 242., 107.]));
+        assert_eq!(bar.rect(last), Some([end - 28., 79., end, 107.]));
     }
 }
 
@@ -241,84 +247,98 @@ const WORKSPACES: [(BarMode, bool, Option<MultiToolbar>); 6] = {
 };
 
 #[test]
-fn a_bar_with_room_keeps_every_button_where_it_was() {
-    // Left edge and width of each button before folding existed, for a bar at x 100..1100.
-    let expected: [&[(BarHit, f32, f32)]; 3] = [
-        &[
-            (BarHit::DirectMiller, 110.0, 28.0),
-            (BarHit::DirectDetails, 138.0, 28.0),
-            (BarHit::DirectList, 166.0, 28.0),
-            (BarHit::DirectIcons, 194.0, 28.0),
-            (BarHit::ViewDropdown, 222.0, 24.0),
-            (BarHit::NewFolder, 261.0, 28.0),
-            (BarHit::NewDropdown, 289.0, 20.0),
-            (BarHit::Preview, 800.0, 28.0),
-            (BarHit::Cut, 830.0, 28.0),
-            (BarHit::Copy, 860.0, 28.0),
-            (BarHit::Paste, 890.0, 28.0),
-            (BarHit::Rename, 920.0, 28.0),
-            (BarHit::Delete, 950.0, 28.0),
-            (BarHit::Extract, 980.0, 28.0),
-            (BarHit::SortDropdown, 1017.0, 38.0),
-            (BarHit::Split, 1064.0, 28.0),
-        ],
-        &[
-            (BarHit::DirectMiller, 110.0, 28.0),
-            (BarHit::DirectDetails, 138.0, 28.0),
-            (BarHit::DirectList, 166.0, 28.0),
-            (BarHit::DirectIcons, 194.0, 28.0),
-            (BarHit::ViewDropdown, 222.0, 24.0),
-            (BarHit::NewFolder, 261.0, 28.0),
-            (BarHit::NewDropdown, 289.0, 20.0),
-            (BarHit::AddPane, 315.0, 86.0),
-            (BarHit::Arrangement, 407.0, 100.0),
-            (BarHit::Cut, 830.0, 28.0),
-            (BarHit::Copy, 860.0, 28.0),
-            (BarHit::Paste, 890.0, 28.0),
-            (BarHit::Rename, 920.0, 28.0),
-            (BarHit::Delete, 950.0, 28.0),
-            (BarHit::Extract, 980.0, 28.0),
-            (BarHit::SortDropdown, 1017.0, 38.0),
-            (BarHit::Split, 1064.0, 28.0),
-        ],
-        &[
-            (BarHit::BinRestore, 960.0, 28.0),
-            (BarHit::BinDeletePermanent, 990.0, 28.0),
-            (BarHit::BinEmpty, 1027.0, 28.0),
-            (BarHit::BinRefresh, 1064.0, 28.0),
-        ],
-    ];
+fn wide_rows_place_every_button_from_the_left_padding() {
+    use BarHit::*;
     for (mode, split, multi) in WORKSPACES {
-        let buttons = match (mode, multi) {
-            (BarMode::RecycleBin, _) => expected[2],
-            (_, Some(_)) => expected[1],
-            _ => expected[0],
-        };
+        let mut expected = vec![
+            (Cut, 108., 136.),
+            (Copy, 138., 166.),
+            (Paste, 168., 196.),
+            (Rename, 198., 226.),
+            (Delete, 228., 256.),
+            (Extract, 258., 286.),
+            (NewFolder, 288., 316.),
+            (NewDropdown, 316., 336.),
+            (DirectMiller, 345., 373.),
+            (DirectDetails, 375., 403.),
+            (DirectList, 405., 433.),
+            (DirectIcons, 435., 463.),
+        ];
+        if mode == BarMode::RecycleBin {
+            expected = vec![
+                (BinRestore, 108., 136.),
+                (BinDeletePermanent, 138., 166.),
+                (BinEmpty, 175., 203.),
+                (BinRefresh, 212., 240.),
+            ];
+        } else if split && multi.is_none() {
+            expected.extend([(Split, 472., 500.), (Preview, 502., 530.)]);
+        } else {
+            expected.extend([
+                (ViewDropdown, 463., 487.),
+                (SortDropdown, 496., 534.),
+                (Split, 543., 571.),
+            ]);
+            if let Some(m) = multi {
+                expected.push((AddPane, 573., 659.));
+                if m.arrangement.is_some() {
+                    expected.push((Arrangement, 661., 761.));
+                }
+            } else {
+                expected.push((Preview, 573., 601.));
+            }
+        }
         let bar = BarLayout::for_row([100., 76., 1336., 110.], mode, split, multi, false);
-        assert_eq!(bar.viewport, [100., 76., 1100., 110.]);
-        assert_eq!(bar.search, [1108., 79., 1328., 107.]);
+        assert_eq!(bar.viewport, [100., 76., 1210., 110.]);
+        assert_eq!(bar.search, [1218., 79., 1328., 107.]);
         assert!(bar.overflow.is_empty());
         for hit in BarHit::ALL {
-            let want = buttons
+            let want = expected
                 .iter()
                 .find(|(h, ..)| *h == hit)
-                .and_then(|&(_, x, w)| {
-                    use BarHit::*;
-                    let x = match hit {
-                        Arrangement if multi?.arrangement.is_none() => return None,
-                        _ if !split || multi.is_some() => x,
-                        ViewDropdown | SortDropdown => return None,
-                        NewFolder | NewDropdown => x - 24.,
-                        Preview | Cut | Copy | Paste | Rename | Delete | Extract => x + 47.,
-                        _ => x,
-                    };
-                    Some([x, 79.0, x + w, 107.0])
-                });
+                .map(|&(_, l, r)| [l, 79., r, 107.]);
             assert_eq!(bar.rect(hit), want, "{mode:?} {hit:?}");
         }
-        if mode == BarMode::FolderOrHome {
-            let end = if split && multi.is_none() { 224. } else { 248. };
-            assert_eq!(bar.pill, Some([108.0, 79.0, end, 107.0]));
+    }
+}
+
+#[test]
+fn button_indices_follow_visual_order_in_every_workspace() {
+    use BarHit::*;
+    for (index, hit) in BarHit::ALL.into_iter().enumerate() {
+        assert_eq!(hit as usize, index);
+    }
+    for (mode, split, multi) in WORKSPACES {
+        let bar = BarLayout::with_workspace([0., 0., 1200., 34.], mode, split, multi);
+        let all: Vec<_> = BarHit::ALL
+            .into_iter()
+            .filter(|&h| bar.rect(h).is_some())
+            .collect();
+        let mut visual = all.clone();
+        visual.sort_by_key(|&h| bar.rect(h).unwrap()[0] as i32);
+        assert_eq!(visual, all);
+        if mode == BarMode::FolderOrHome && !split {
+            assert_eq!(
+                visual,
+                [
+                    Cut,
+                    Copy,
+                    Paste,
+                    Rename,
+                    Delete,
+                    Extract,
+                    NewFolder,
+                    NewDropdown,
+                    DirectMiller,
+                    DirectDetails,
+                    DirectList,
+                    DirectIcons,
+                    ViewDropdown,
+                    SortDropdown,
+                    Split,
+                    Preview,
+                ]
+            );
         }
     }
 }
@@ -350,6 +370,10 @@ fn folding_loses_nothing_at_any_width() {
                 "{what}: refolds while growing"
             );
             previous = bar.overflow.len();
+            assert_eq!(bar.overflow, all[all.len() - previous..], "{what}");
+            for &hit in &all[..all.len() - previous] {
+                assert_eq!(bar.rect(hit), wide.rect(hit), "{what} {hit:?}");
+            }
             let mut shown: Vec<_> = BarHit::ALL
                 .into_iter()
                 .filter_map(|h| Some((h, bar.rect(h)?)))
@@ -388,11 +412,6 @@ fn buttons_fold_from_the_right_one_at_a_time() {
         if mode == BarMode::RecycleBin {
             order.extend([BinRefresh, BinEmpty, BinDeletePermanent, BinRestore]);
         } else {
-            order.push(Split);
-            if !split || multi.is_some() {
-                order.push(SortDropdown);
-            }
-            order.extend([Extract, Delete, Rename, Paste, Copy, Cut]);
             if let Some(m) = multi {
                 if m.arrangement.is_some() {
                     order.push(Arrangement);
@@ -401,22 +420,27 @@ fn buttons_fold_from_the_right_one_at_a_time() {
             } else {
                 order.push(Preview);
             }
-            order.extend([NewDropdown, NewFolder]);
+            order.push(Split);
             if !split || multi.is_some() {
-                order.push(ViewDropdown);
+                order.extend([SortDropdown, ViewDropdown]);
             }
             order.extend([DirectIcons, DirectList, DirectDetails, DirectMiller]);
+            order.extend([
+                NewDropdown,
+                NewFolder,
+                Extract,
+                Delete,
+                Rename,
+                Paste,
+                Copy,
+                Cut,
+            ]);
         }
         let mut count = 0;
         for w in (0..=2000).rev() {
             let bar = BarLayout::for_row([0., 0., w as f32, ROW_HEIGHT], mode, split, multi, false);
             if bar.overflow.len() != count {
-                count += match order[count] {
-                    NewDropdown => 2,
-                    ViewDropdown => 5,
-                    DirectIcons => 4,
-                    _ => 1,
-                };
+                count += if order[count] == NewDropdown { 2 } else { 1 };
             }
             assert_eq!(
                 bar.overflow,
@@ -432,7 +456,7 @@ fn buttons_fold_from_the_right_one_at_a_time() {
 fn search_shrinks_before_folding_and_never_takes_space_back() {
     for ((mode, split, multi), full) in WORKSPACES
         .into_iter()
-        .zip([530., 459., 592., 698., 148., 148.])
+        .zip([509., 438., 567., 669., 148., 148.])
     {
         for dpi in [96, 120, 144, 192] {
             let scale = dpi as f32 / 96.;
@@ -444,13 +468,18 @@ fn search_shrinks_before_folding_and_never_takes_space_back() {
                 let row = [dip(206.), 76., right, 110.];
                 let width = right - row[0];
                 let bar = BarLayout::for_row(row, mode, split, multi, false);
+                let expanded = BarLayout::for_row(row, mode, split, multi, true);
+                assert_eq!(expanded.viewport, bar.viewport);
+                assert_eq!(expanded.buttons, bar.buttons);
+                assert_eq!(expanded.overflow, bar.overflow);
+                assert_eq!(expanded.search[2], bar.search[2]);
                 let [l, t, r, b] = bar.search;
                 let field = r - l;
                 let available = width - 16.;
-                let expected = if available >= full + 120. {
-                    (available - full).min(220.)
+                let expected = if available >= full + 60. {
+                    (available - full).min(110.)
                 } else if available >= 56. {
-                    (available - 28.).min(120.)
+                    (available - 28.).min(60.)
                 } else if available >= 28. {
                     28.
                 } else {
@@ -464,13 +493,17 @@ fn search_shrinks_before_folding_and_never_takes_space_back() {
                 previous = field;
                 assert_eq!(
                     bar.overflow.is_empty(),
-                    available >= full + 120.,
+                    available >= full + 60.,
                     "{dpi} {mode:?} {row:?} {field}"
                 );
                 assert_eq!(
                     bar.rect(BarHit::Overflow).is_some(),
-                    (56.0..full + 120.).contains(&available)
+                    (56.0..full + 60.).contains(&available)
                 );
+                if let Some(arrow) = bar.rect(BarHit::Overflow) {
+                    let padding = ((available - field - 28.) * 0.5).min(8.);
+                    assert!((bar.viewport[2] - arrow[2] - padding).abs() < 0.001);
+                }
                 if field > 0. {
                     assert_eq!((t, b), (79., 107.));
                 }
@@ -492,6 +525,41 @@ fn search_shrinks_before_folding_and_never_takes_space_back() {
                     end = z;
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn expanded_search_only_blocks_hits_where_it_covers_buttons() {
+    for width in [585., 900.] {
+        let row = [0., 0., width, 34.];
+        let idle = BarLayout::for_row(row, BarMode::FolderOrHome, false, None, false);
+        let active = BarLayout::for_row(row, BarMode::FolderOrHome, false, None, true);
+        assert!(idle.overflow.is_empty());
+        assert_eq!(active.search, [width - 228., 3., width - 8., 31.]);
+        let mut covered = Vec::new();
+        for hit in BarHit::ALL {
+            let Some([l, _, r, _]) = idle.rect(hit) else {
+                continue;
+            };
+            if r > active.search[0] {
+                covered.push(hit);
+                let x = l.max(active.search[0]);
+                assert_eq!(idle.hit(x, 17.), Some(hit));
+                assert_eq!(active.hit(x, 17.), None);
+            }
+            if l < active.search[0] {
+                assert_eq!(active.hit(l, 17.), Some(hit));
+            }
+        }
+        if width == 900. {
+            assert!(covered.is_empty());
+        } else {
+            use BarHit::*;
+            assert_eq!(
+                covered,
+                [DirectIcons, ViewDropdown, SortDropdown, Split, Preview]
+            );
         }
     }
 }
@@ -556,17 +624,17 @@ fn panel_keys_move_by_cell_and_skip_disabled_buttons() {
     let panel = OverflowPanel::new(&bar, [900.0, 600.0]).unwrap();
     assert_eq!(panel.cells.len(), 16);
     let all = |from, key| panel.step(from, key, |_| true).unwrap();
-    assert_eq!(all(None, PanelKey::Next), DirectMiller);
-    assert_eq!(all(None, PanelKey::Previous), Split);
-    assert_eq!(all(None, PanelKey::Down), DirectMiller);
-    assert_eq!(all(Some(DirectMiller), PanelKey::Left), DirectMiller);
-    assert_eq!(all(Some(DirectMiller), PanelKey::Previous), Split);
-    assert_eq!(all(Some(Split), PanelKey::Next), DirectMiller);
-    assert_eq!(all(Some(Split), PanelKey::Right), Split);
-    assert_eq!(all(Some(DirectMiller), PanelKey::Down), NewDropdown);
-    assert_eq!(all(Some(NewDropdown), PanelKey::Up), DirectMiller);
-    assert_eq!(all(Some(Copy), PanelKey::Home), DirectMiller);
-    assert_eq!(all(Some(Copy), PanelKey::End), Split);
+    assert_eq!(all(None, PanelKey::Next), Cut);
+    assert_eq!(all(None, PanelKey::Previous), Preview);
+    assert_eq!(all(None, PanelKey::Down), Cut);
+    assert_eq!(all(Some(Cut), PanelKey::Left), Cut);
+    assert_eq!(all(Some(Cut), PanelKey::Previous), Preview);
+    assert_eq!(all(Some(Preview), PanelKey::Next), Cut);
+    assert_eq!(all(Some(Preview), PanelKey::Right), Preview);
+    assert_eq!(all(Some(Cut), PanelKey::Down), NewFolder);
+    assert_eq!(all(Some(NewFolder), PanelKey::Up), Cut);
+    assert_eq!(all(Some(Copy), PanelKey::Home), Cut);
+    assert_eq!(all(Some(Copy), PanelKey::End), Preview);
     let state = toolbar_state(input(TabKind::Home));
     let on = |h| state.enabled(h);
     assert_eq!(
@@ -610,7 +678,7 @@ fn demo_address_and_command_rows_are_compact_and_aligned() {
         let bar = BarLayout::compute([206.0, 76.0, 900.0, 110.0], BarMode::FolderOrHome, false);
         assert_eq!(
             bar.rect(BarHit::DirectMiller),
-            Some([216.0, 79.0, 244.0, 107.0])
+            Some([451.0, 79.0, 479.0, 107.0])
         );
         assert_eq!(demo.rects.get(demo.content).unwrap().top, px(110));
         demo.set_command_bar(false);
@@ -745,24 +813,17 @@ fn view_dropdown_opens_the_log_as_an_unchecked_command() {
 }
 
 #[test]
-fn split_bar_drops_view_and_sort_dropdowns_keeps_the_split_button() {
+fn classic_split_places_split_and_preview_after_the_four_views() {
     let split = BarLayout::compute([206.0, 40.0, 900.0, 74.0], BarMode::FolderOrHome, true);
     assert_eq!(split.rect(BarHit::ViewDropdown), None);
     assert_eq!(split.rect(BarHit::SortDropdown), None);
-    assert_eq!(split.rect(BarHit::Split), Some([864.0, 43.0, 892.0, 71.0]));
+    assert_eq!(split.rect(BarHit::NewFolder), Some([394., 43., 422., 71.]));
     assert_eq!(
-        split.rect(BarHit::Preview),
-        Some([647.0, 43.0, 675.0, 71.0])
+        split.rect(BarHit::DirectIcons),
+        Some([541., 43., 569., 71.])
     );
-    // Pill: four direct view buttons only; new folder follows it.
-    assert_eq!(
-        split.pill,
-        Some([214.0, 43.0, 214.0 + 4.0 + 4.0 * 28.0, 71.0])
-    );
-    assert_eq!(
-        split.rect(BarHit::NewFolder).map(|r| r[0]),
-        Some(214.0 + 116.0 + 13.0)
-    );
+    assert_eq!(split.rect(BarHit::Split), Some([578., 43., 606., 71.]));
+    assert_eq!(split.rect(BarHit::Preview), Some([608., 43., 636., 71.]));
     // The bin has no split button.
     let bin = BarLayout::compute([0.0, 0.0, 900.0, ROW_HEIGHT], BarMode::RecycleBin, true);
     assert_eq!(bin.rect(BarHit::Split), None);

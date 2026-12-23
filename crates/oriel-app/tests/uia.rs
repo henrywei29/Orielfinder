@@ -86,7 +86,9 @@ fn uia_content_selection_all_views_and_exit_with_live_client() {
     assert!(!tab.name().unwrap().is_empty());
     assert!(tab.selected().unwrap());
     let toolbar = client.control(UIA_ToolBarControlTypeId).unwrap();
-    let button = toolbar.control(&client, UIA_ButtonControlTypeId).unwrap();
+    let first = toolbar.control(&client, UIA_ButtonControlTypeId).unwrap();
+    assert_eq!(first.name().unwrap(), "Cut");
+    let button = client.item("Miller columns").unwrap();
     assert!(!button.accelerator().unwrap().is_empty());
     let tree = client.control(UIA_TreeControlTypeId).unwrap();
     client.control(UIA_StatusBarControlTypeId).unwrap();

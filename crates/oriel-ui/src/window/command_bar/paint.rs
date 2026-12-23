@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    command_bar::{sort_dir_glyph, sort_field_glyph, ViewHighlight, BTN_RADIUS, GROUP_RADIUS},
+    command_bar::{sort_dir_glyph, sort_field_glyph, ViewHighlight, BTN_RADIUS},
     pane::context_menu::{Cmd, Labels, SubKind},
     strings::Strings,
     theme,
@@ -56,10 +56,10 @@ impl WorkspaceLabels {
 
 fn glyph(hit: BarHit) -> (u16, f32, f32) {
     let (code, width, size) = match hit {
-        BarHit::DirectMiller => (0xF0E2, 28.0, 14.0),
-        BarHit::DirectDetails => (0xE8EF, 28.0, 14.0),
-        BarHit::DirectList => (0xE80A, 28.0, 14.0),
-        BarHit::DirectIcons => (0xE91B, 28.0, 14.0),
+        BarHit::DirectMiller => (0xF0E2, 28.0, 16.0),
+        BarHit::DirectDetails => (0xE8EF, 28.0, 16.0),
+        BarHit::DirectList => (0xE80A, 28.0, 16.0),
+        BarHit::DirectIcons => (0xE91B, 28.0, 16.0),
         BarHit::ViewDropdown => (0xE70D, 24.0, 10.0),
         BarHit::NewDropdown => (0xE70D, 20.0, 8.0),
         BarHit::Extract => (0xE8B7, 28.0, 16.0),
@@ -271,9 +271,6 @@ impl CommandBarState {
             return;
         }
         frame.clip(bar.viewport);
-        if let Some(pill) = bar.pill {
-            frame.rounded_fill(pill, GROUP_RADIUS, theme::palette().bg_layer2);
-        }
         if first_frame {
             if let Some(glyphs) = &self.glyphs {
                 for hit in BarHit::ALL {
@@ -446,5 +443,29 @@ impl CommandBarState {
             return;
         };
         super::super::tooltip::draw(frame, &tooltip.text, anchor, [w, h], false);
+    }
+}
+
+#[test]
+fn direct_view_glyphs_fit_the_bar_and_overflow_cells() {
+    use oriel_core::view_mode::{Metrics, MAX_ZOOM};
+    use BarHit::*;
+    let engine = TextEngine::new().unwrap();
+    for hit in [DirectMiller, DirectDetails, DirectList, DirectIcons] {
+        let (code, width, size) = glyph(hit);
+        assert_eq!((width, size), (28., 16.));
+        assert!(!PANEL_GLYPHS.iter().any(|&(h, _)| h == hit));
+        for zoom in [0., MAX_ZOOM] {
+            let font = Metrics::new(0., zoom).chrome_font(size);
+            let layout = engine
+                .layout_sized(&[code], width, 28., TextStyle::Icon, false, Some(font))
+                .unwrap();
+            let [l, t, r, b] = layout.bounds();
+            assert!(
+                l >= 0. && t >= 0. && r <= 28. && b <= 28. && r > l && b > t,
+                "{hit:?} {font}: {:?}",
+                layout.bounds()
+            );
+        }
     }
 }

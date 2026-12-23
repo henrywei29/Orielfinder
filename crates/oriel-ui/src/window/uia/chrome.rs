@@ -1182,7 +1182,7 @@ mod tests {
     fn uia_toolbar_shortcut_does_not_precede_the_visible_toggle() {
         let toggle = ElementInfo::new(
             Surface::CommandBar,
-            1,
+            crate::command_bar::BarHit::DirectDetails as u32 + 1,
             0,
             UIA_ButtonControlTypeId,
             "Details",

@@ -171,7 +171,9 @@ impl Run {
     }
     /// Shrink until the requested button moves into the panel.
     fn fold(&mut self, button: &str) -> Value {
-        for width in (460..=1000).rev().step_by(12) {
+        // At 460 DIP the leading file actions still fit. Keep shrinking until
+        // even Cut folds, while leaving room for the arrow and search field.
+        for width in (352..=1000).rev().step_by(12) {
             self.width(width);
             let state = self.state();
             if text(&state, "folded").split(',').any(|n| n == button) {
@@ -210,7 +212,7 @@ impl Run {
 }
 
 #[test]
-fn search_shrinks_before_split_folds_and_keeps_native_input_on_resize() {
+fn search_shrinks_before_preview_folds_and_keeps_native_input_on_resize() {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: only this test thread and its own child window.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -225,27 +227,28 @@ fn search_shrinks_before_split_folds_and_keeps_native_input_on_resize() {
         (rect[2] - rect[0]) / scale
     };
     run.width(1300);
-    run.until("full search", |s| (width(s) - 220.).abs() < 1.);
+    run.until("full search", |s| (width(s) - 110.).abs() < 1.);
     let mut shrunk = false;
     let mut window = 1050;
     let narrow = loop {
-        assert!(window > 460, "split never folded");
+        assert!(window > 460, "preview never folded");
         run.width(window);
         let s = run.state();
         let field = width(&s);
         if !text(&s, "folded").is_empty() {
             assert!(shrunk);
-            assert_eq!(text(&s, "folded"), "split");
-            assert!((field - 120.).abs() < 1.);
+            assert_eq!(text(&s, "folded"), "preview");
+            assert!((field - 60.).abs() < 1.);
             break s;
         }
-        shrunk |= (121.0..219.0).contains(&field);
-        window -= if field > 136. { 12 } else { 1 };
+        shrunk |= (61.0..109.0).contains(&field);
+        window -= if field > 76. { 12 } else { 1 };
     };
     run.click(text(&narrow, "search"));
     let active = run.until("expanded", |s| {
         !text(s, "focused_search").is_empty() && (width(s) - 220.).abs() < 1.
     });
+    assert_eq!(text(&active, "folded"), "preview");
     assert_eq!(text(&active, "arrow"), text(&narrow, "arrow"));
     run.click(text(&active, "arrow"));
     let covered = run.state();
@@ -286,12 +289,9 @@ fn narrow_window_folds_buttons_and_the_panel_runs_them() {
     let wide = run.until("wide", |s| text(s, "folded").is_empty());
     assert_eq!(text(&wide, "arrow"), "");
 
-    let narrow = run.fold("cut");
+    let narrow = run.fold("icons");
     let folded: Vec<_> = text(&narrow, "folded").split(',').collect();
-    assert!(
-        ["cut", "copy", "paste"].iter().all(|n| folded.contains(n)),
-        "{folded:?}"
-    );
+    assert_eq!(folded, ["icons", "view", "sort", "split", "preview"]);
     assert_eq!(text(&narrow, "panel"), "");
 
     let open = run.open();
@@ -306,7 +306,11 @@ fn narrow_window_folds_buttons_and_the_panel_runs_them() {
     run.until("closed by the arrow", |s| text(s, "panel").is_empty());
 
     // Narrower still: the view buttons are in the panel and work from there.
-    run.fold("list");
+    let narrow = run.fold("cut");
+    assert_eq!(
+        text(&narrow, "folded"),
+        "cut,copy,paste,rename,delete,extract,newfolder,new,miller,details,list,icons,view,sort,split,preview"
+    );
     for (cell, view) in [("list", "list"), ("details", "details")] {
         let mut done = false;
         for _ in 0..5 {
@@ -355,7 +359,7 @@ fn keyboard_opens_the_panel_moves_in_it_and_escape_returns_to_the_arrow() {
         }
     }
     let (first, next) = moved.expect("keyboard focus in the panel");
-    assert_ne!(first, next);
+    assert_eq!((first.as_str(), next.as_str()), ("list", "icons"));
     run.bar("key:27");
     run.until("escape", |s| {
         text(s, "panel").is_empty() && text(s, "panel_focus").is_empty()
