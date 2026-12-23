@@ -1051,6 +1051,24 @@ fn run_window(
                 start_retention(a, shared);
             }
         });
+        // Apply the queued title and path before edit_ready, without waiting
+        // for the redraw requested by the first frame.
+        for message in [navigate::WM_PATH_DISPLAY, WM_CREATE_EDIT] {
+            if closing || spec.tool.is_some() || spec.follow.is_some() || hub::process_exiting() {
+                break;
+            }
+            let mut queued = MSG::default();
+            // SAFETY: own HWND and stack MSG; no App borrow spans either reentrant call.
+            unsafe {
+                if PeekMessageW(&mut queued, hwnd, message, message, PM_REMOVE).as_bool() {
+                    // WM_QUIT bypasses the filter. PeekMessageW can also deliver a sent close.
+                    if queued.message == WM_QUIT || with_app(|a| a.closing).unwrap_or(true) {
+                        return Ok(());
+                    }
+                    DispatchMessageW(&queued);
+                }
+            }
+        }
         #[cfg(not(feature = "release"))]
         let holding_bench = cli.hold_bench.is_some();
         #[cfg(feature = "release")]
