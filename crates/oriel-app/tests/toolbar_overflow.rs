@@ -24,7 +24,7 @@ use windows::Win32::{
         },
         WindowsAndMessaging::{
             PostMessageW, SendMessageW, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-            WM_COPYDATA, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            WM_CHAR, WM_COPYDATA, WM_GETTEXT, WM_LBUTTONDOWN, WM_LBUTTONUP,
         },
     },
 };
@@ -169,8 +169,7 @@ impl Run {
         }
         .unwrap();
     }
-    /// Shrinks the window until this button is in the panel. The search box and the
-    /// sidebar keep their width, so the window width itself says little about the bar.
+    /// Shrink until the requested button moves into the panel.
     fn fold(&mut self, button: &str) -> Value {
         for width in (460..=1000).rev().step_by(12) {
             self.width(width);
@@ -207,6 +206,73 @@ impl Run {
             }
         }
         panic!("the panel did not open");
+    }
+}
+
+#[test]
+fn search_shrinks_before_split_folds_and_keeps_native_input_on_resize() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: only this test thread and its own child window.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let mut run = Run::start();
+    // SAFETY: read the DPI of the test's own window.
+    let scale = unsafe { GetDpiForWindow(run.hwnd) } as f32 / 96.;
+    let width = |s: &Value| {
+        let rect: Vec<f32> = text(s, "search")
+            .split(',')
+            .map(|n| n.parse().unwrap())
+            .collect();
+        (rect[2] - rect[0]) / scale
+    };
+    run.width(1300);
+    run.until("full search", |s| (width(s) - 220.).abs() < 1.);
+    let mut shrunk = false;
+    let mut window = 1050;
+    let narrow = loop {
+        assert!(window > 460, "split never folded");
+        run.width(window);
+        let s = run.state();
+        let field = width(&s);
+        if !text(&s, "folded").is_empty() {
+            assert!(shrunk);
+            assert_eq!(text(&s, "folded"), "split");
+            assert!((field - 120.).abs() < 1.);
+            break s;
+        }
+        shrunk |= (121.0..219.0).contains(&field);
+        window -= if field > 136. { 12 } else { 1 };
+    };
+    run.click(text(&narrow, "search"));
+    let active = run.until("expanded", |s| {
+        !text(s, "focused_search").is_empty() && (width(s) - 220.).abs() < 1.
+    });
+    assert_eq!(text(&active, "arrow"), text(&narrow, "arrow"));
+    run.click(text(&active, "arrow"));
+    let covered = run.state();
+    assert_eq!(text(&covered, "panel"), "");
+    assert_eq!(
+        text(&covered, "focused_search"),
+        text(&active, "focused_search")
+    );
+    let edit = HWND(text(&active, "focused_search").parse::<isize>().unwrap() as _);
+    let mut expected = String::new();
+    for (dip, ch) in [(window, '样'), (1300, '本'), (650, 'a')] {
+        run.width(dip);
+        let s = run.state();
+        assert_eq!(text(&s, "focused_search"), text(&active, "focused_search"));
+        let mut buf = [0u16; 16];
+        // SAFETY: only the test's own focused EDIT. WM_GETTEXT marshals the bounded buffer synchronously.
+        let len = unsafe {
+            SendMessageW(edit, WM_CHAR, WPARAM(ch as usize), LPARAM(1));
+            SendMessageW(
+                edit,
+                WM_GETTEXT,
+                WPARAM(buf.len()),
+                LPARAM(buf.as_mut_ptr() as isize),
+            )
+        };
+        expected.push(ch);
+        assert_eq!(String::from_utf16_lossy(&buf[..len.0 as usize]), expected);
     }
 }
 

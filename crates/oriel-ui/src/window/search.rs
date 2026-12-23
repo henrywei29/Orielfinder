@@ -18,15 +18,6 @@ pub(super) const TIMER_TOOLTIP: usize = 35;
 const SYNC: usize = 1;
 const CHANGE: usize = 2;
 const BLUR: usize = 3;
-fn search_rect([_, top, right, bottom]: [f32; 4]) -> [f32; 4] {
-    let y = (top + bottom - crate::command_bar::BTN_SIZE) * 0.5;
-    [
-        right - 228.0,
-        y,
-        right - 8.0,
-        y + crate::command_bar::BTN_SIZE,
-    ]
-}
 fn label_color(enabled: bool, query: &str) -> u32 {
     if !enabled {
         crate::theme::palette().text_disabled.rgb
@@ -51,7 +42,7 @@ pub(super) struct State {
     synced_dpi: u32,
     synced_enabled: bool,
     synced_focused: bool,
-    rect: [f32; 4],
+    pub(super) rect: [f32; 4],
     enabled: bool,
     label: Option<TextLayout>,
     label_color: u32,
@@ -86,6 +77,9 @@ struct Paint {
     applied: Instant,
 }
 impl State {
+    pub(super) fn expanded(&self, query: &str) -> bool {
+        self.focus || self.focused || !query.is_empty()
+    }
     pub(super) fn invalidate_appearance(&mut self) {
         self.label = None;
         self.label_key.clear();
@@ -119,7 +113,10 @@ impl App {
         search.invoke = true;
         search.focusable = true;
         search.accel = uia::chrome::accelerator(&hub::bindings(), "span.navigate.search");
-        let mut out = vec![search];
+        let mut out = Vec::new();
+        if self.search.rect[2] > self.search.rect[0] {
+            out.push(search);
+        }
         let scale = self.ui.dpi().max(96) as f32 / 96.;
         for id in self.win.panes.visible() {
             let Some(p) = self.win.panes.get(id) else {
@@ -195,11 +192,19 @@ impl App {
         self.search.sync_posted = true;
         post_sync(self.hwnd);
     }
-    pub(super) fn prepare_search(&mut self) {
-        let Some(rect) = self.ui.rects.get(self.ui.command_bar) else {
-            return;
-        };
-        self.search.rect = search_rect(self.ui.dip_rect(rect));
+    pub(super) fn prepare_search(&mut self, rect: [f32; 4]) {
+        if self.search.rect != rect {
+            if self.search.rect[2] - self.search.rect[0] != rect[2] - rect[0] {
+                self.search.label = None;
+            }
+            self.search.rect = rect;
+            if self.search.hover {
+                self.search.hover = false;
+                self.hide_search_tooltip();
+            }
+            self.clear_bar_hover();
+            uia::search_changed();
+        }
         self.search.enabled = self.search_enabled();
         let pane = self.win.active();
         let strings = pane.model.strings;
@@ -212,16 +217,14 @@ impl App {
         } else {
             &pane.search.text
         };
-        if text != self.search.label_key || self.search.label.is_none() {
+        let width = rect[2] - rect[0] - TEXT_LEFT - theme::metrics::FIELD_PADDING;
+        if width > 0. && (text != self.search.label_key || self.search.label.is_none()) {
             uia::search_changed();
             if let Some(engine) = &self.text {
                 self.search.label = engine
                     .layout_sized(
                         &text.encode_utf16().collect::<Vec<_>>(),
-                        self.search.rect[2]
-                            - self.search.rect[0]
-                            - TEXT_LEFT
-                            - theme::metrics::FIELD_PADDING,
+                        width,
                         self.search.rect[3] - self.search.rect[1],
                         TextStyle::Name,
                         false,
@@ -400,6 +403,9 @@ impl State {
         self.show_tooltip = std::mem::take(&mut self.tooltip_pending) && self.hover;
     }
     pub fn draw(&self, frame: &Frame<'_>) {
+        if self.rect[2] <= self.rect[0] {
+            return;
+        }
         let p = theme::palette();
         let radius = theme::metrics::CONTROL_RADIUS;
         frame.rounded_fill(
@@ -642,7 +648,14 @@ fn sync() -> LRESULT {
         a.search.synced_text = text.clone();
         let dpi = a.g.dpi() as u32;
         a.search.synced_dpi = dpi;
-        a.search.synced_rect = a.search.rect;
+        // Ctrl+F and clicks can request focus before the next paint. Position
+        // the native child in the expanded field from its very first frame.
+        let outer = if a.search.focus {
+            a.bar_layout().search
+        } else {
+            a.search.rect
+        };
+        a.search.synced_rect = outer;
         a.search.synced_enabled = enabled;
         let focus = std::mem::take(&mut a.search.focus) && enabled;
         a.search.synced_focused = enabled && (focus || a.search.focused);
@@ -655,7 +668,7 @@ fn sync() -> LRESULT {
             focus,
             changed_owner,
             a.search.focused,
-            a.search.rect,
+            outer,
             dpi,
             a.diag.clone(),
         ))
@@ -691,7 +704,8 @@ fn sync() -> LRESULT {
         ) {
             error(&diag, &format!("search EDIT layout: {err}"));
         }
-        if changed_owner || edit::text(host.hwnd) != text {
+        // A resize can arrive mid-composition, before EN_CHANGE commits the text.
+        if changed_owner || (edit::text(host.hwnd) != text && !edit::composing(host.hwnd)) {
             edit::cancel_composition(host.hwnd);
             let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
             // SAFETY: live child and terminated string; APP borrow is released.
@@ -724,17 +738,22 @@ fn sync() -> LRESULT {
     });
     LRESULT(0)
 }
+fn hit_search(a: &App, point: POINT) -> bool {
+    let scale = a.g.dpi().max(96.0) / 96.0;
+    crate::command_bar::contains(
+        a.search.rect,
+        point.x as f32 / scale,
+        point.y as f32 / scale,
+    )
+}
+pub(super) fn keep_edit_focus(point: POINT) -> bool {
+    with_app(|a| a.search.focused && hit_search(a, point)).unwrap_or(false)
+}
 pub(super) fn pointer(msg: u32, lp: LPARAM) -> bool {
     let point = screen_point(lp);
     let mut clicked = false;
     with_app(|a| {
-        let scale = a.g.dpi().max(96.0) / 96.0;
-        let hit = msg != WM_MOUSELEAVE
-            && crate::command_bar::contains(
-                a.search.rect,
-                point.x as f32 / scale,
-                point.y as f32 / scale,
-            );
+        let hit = msg != WM_MOUSELEAVE && hit_search(a, point);
         if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) && a.search.hover != hit {
             a.search.hover = hit;
             a.hide_search_tooltip();
@@ -985,20 +1004,106 @@ mod tests {
         }
     }
     #[test]
+    fn narrow_search_label_and_edit_fit_at_three_font_sizes() {
+        use crate::command_bar::{BarLayout, BarMode};
+        use oriel_core::view_mode::{Metrics, MAX_ZOOM};
+        let engine = oriel_render::TextEngine::new().unwrap();
+        let label = "搜索 Search".encode_utf16().collect::<Vec<_>>();
+        for zoom in [0., 2., MAX_ZOOM] {
+            let font = Metrics::new(0., zoom).chrome_font(FONT_DIP);
+            for dpi in [96, 120, 144, 192] {
+                let scale = dpi as f32 / 96.;
+                for expanded in [false, true] {
+                    let bar = BarLayout::for_row(
+                        [206., 76., 706., 110.],
+                        BarMode::FolderOrHome,
+                        false,
+                        None,
+                        expanded,
+                    );
+                    let [l, t, r, b] = bar.search;
+                    let width = r - l - TEXT_LEFT - theme::metrics::FIELD_PADDING;
+                    let layout = engine
+                        .layout_sized(&label, width, b - t, TextStyle::Name, false, Some(font))
+                        .unwrap();
+                    let [_, top, _, bottom] = layout.bounds();
+                    assert!(top >= 0. && bottom <= b - t);
+                    let [left, top, right, bottom] = bar.search.map(|v| (v * scale).round() as i32);
+                    let outer = Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    };
+                    let line = edit::line_rect(outer, dpi, (font * scale).ceil() as i32, TEXT_LEFT);
+                    assert!(
+                        line.left > left
+                            && line.right < right
+                            && line.top > top
+                            && line.bottom < bottom
+                    );
+                    assert!(((line.right - line.left) as f32 - width * scale).abs() <= 1.);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn search_aligns_with_command_buttons_in_both_layouts() {
         for (top, bottom, split) in [(76., 110., false), (40., 74., true)] {
             let row = [206., top, 1000., bottom];
-            let [left, y, right, end] = search_rect(row);
-            assert_eq!((left, right), (772., 992.));
-            let bar = crate::command_bar::BarLayout::compute(
+            let bar = crate::command_bar::BarLayout::for_row(
                 row,
                 crate::command_bar::BarMode::FolderOrHome,
                 split,
+                None,
+                false,
             );
+            let [left, y, right, end] = bar.search;
+            assert_eq!((left, right), (772., 992.));
             let button = bar.rect(crate::command_bar::BarHit::DirectMiller).unwrap();
             assert_eq!((y, end), (button[1], button[3]));
         }
     }
+    #[test]
+    fn search_expands_over_buttons_for_focus_or_text_only() {
+        use crate::command_bar::{BarHit, BarLayout, BarMode};
+        for width in [72., 164., 500., 700.] {
+            let row = [100., 0., 100. + width, 34.];
+            let layout = |state: &State, query: &str| {
+                BarLayout::for_row(
+                    row,
+                    BarMode::FolderOrHome,
+                    false,
+                    None,
+                    state.expanded(query),
+                )
+            };
+            let mut state = State::default();
+            let idle = layout(&state, "");
+            let last = if width >= 666. {
+                BarHit::Split
+            } else {
+                BarHit::Overflow
+            };
+            let [x, y, ..] = idle.rect(last).unwrap();
+            assert_eq!(idle.hit(x + 15., y + 12.), Some(last));
+            state.focus = true;
+            let active = layout(&state, "");
+            assert_eq!(active.search[2] - active.search[0], (width - 16.).min(220.));
+            assert_eq!(active.viewport, idle.viewport);
+            assert_eq!(active.overflow, idle.overflow);
+            assert_eq!(active.rect(last), idle.rect(last));
+            assert_eq!(active.hit(x + 15., y + 12.), None);
+            state.focus = false;
+            state.focused = true;
+            assert_eq!(layout(&state, "").search, active.search);
+            state.release_focus();
+            assert_eq!(layout(&state, "中文").search, active.search);
+            assert_eq!(layout(&state, "").search, idle.search);
+        }
+    }
+
     #[test]
     fn unfocused_label_color_distinguishes_query_placeholder_and_disabled() {
         assert_eq!(

@@ -149,7 +149,6 @@ impl App {
             self.prepare_tab_strip();
             self.prepare_sidebar();
             self.prepare_command_bar();
-            self.prepare_search();
             self.prepare_split();
             self.prepare_preview();
             self.prepare_shelf();
@@ -167,6 +166,10 @@ impl App {
                     error(&self.diag, &format!("navigation popup text: {e}"));
                 }
             }
+        }
+        let bar = self.bar_layout();
+        if self.tool.is_none() {
+            self.prepare_search(bar.search);
         }
         let prepare_cpu = frame_started.elapsed();
         let geometry = &self.geometry;
@@ -187,7 +190,6 @@ impl App {
         let sidebar = &self.sidebar;
         let command_bar = &self.command_bar;
         let search = &self.search;
-        let bar = self.bar_layout();
         let overflow = self.overflow_panel();
         let first_frame = self.first_frame;
         let chrome = self.split_chrome();

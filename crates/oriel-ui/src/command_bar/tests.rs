@@ -288,21 +288,37 @@ fn a_bar_with_room_keeps_every_button_where_it_was() {
             (BarHit::BinRefresh, 1064.0, 28.0),
         ],
     ];
-    for ((mode, split, multi), buttons) in [WORKSPACES[0], WORKSPACES[3], WORKSPACES[4]]
-        .into_iter()
-        .zip(expected)
-    {
-        let bar = BarLayout::with_workspace([100.0, 76.0, 1100.0, 110.0], mode, split, multi);
+    for (mode, split, multi) in WORKSPACES {
+        let buttons = match (mode, multi) {
+            (BarMode::RecycleBin, _) => expected[2],
+            (_, Some(_)) => expected[1],
+            _ => expected[0],
+        };
+        let bar = BarLayout::for_row([100., 76., 1336., 110.], mode, split, multi, false);
+        assert_eq!(bar.viewport, [100., 76., 1100., 110.]);
+        assert_eq!(bar.search, [1108., 79., 1328., 107.]);
         assert!(bar.overflow.is_empty());
         for hit in BarHit::ALL {
             let want = buttons
                 .iter()
                 .find(|(h, ..)| *h == hit)
-                .map(|&(_, x, w)| [x, 79.0, x + w, 107.0]);
+                .and_then(|&(_, x, w)| {
+                    use BarHit::*;
+                    let x = match hit {
+                        Arrangement if multi?.arrangement.is_none() => return None,
+                        _ if !split || multi.is_some() => x,
+                        ViewDropdown | SortDropdown => return None,
+                        NewFolder | NewDropdown => x - 24.,
+                        Preview | Cut | Copy | Paste | Rename | Delete | Extract => x + 47.,
+                        _ => x,
+                    };
+                    Some([x, 79.0, x + w, 107.0])
+                });
             assert_eq!(bar.rect(hit), want, "{mode:?} {hit:?}");
         }
         if mode == BarMode::FolderOrHome {
-            assert_eq!(bar.pill, Some([108.0, 79.0, 248.0, 107.0]));
+            let end = if split && multi.is_none() { 224. } else { 248. };
+            assert_eq!(bar.pill, Some([108.0, 79.0, end, 107.0]));
         }
     }
 }
@@ -319,7 +335,7 @@ fn folding_loses_nothing_at_any_width() {
             .filter(|&h| wide.rect(h).is_some())
             .collect();
         let mut previous = usize::MAX;
-        for w in 1..=2000 {
+        for w in 0..=2000 {
             let w = w as f32;
             let bar = make(w);
             let what = format!("{mode:?} split={split} {multi:?} w={w}");
@@ -365,62 +381,118 @@ fn folding_loses_nothing_at_any_width() {
 }
 
 #[test]
-fn groups_fold_whole_and_in_the_agreed_order() {
+fn buttons_fold_from_the_right_one_at_a_time() {
     use BarHit::*;
-    let orders: [&[&[BarHit]]; 2] = [
-        &[
-            &[Cut, Copy, Paste],
-            &[Rename, Delete, Extract],
-            &[Preview],
-            &[Split],
-            &[NewFolder, NewDropdown],
-            &[SortDropdown],
-            &[
-                DirectMiller,
-                DirectDetails,
-                DirectList,
-                DirectIcons,
-                ViewDropdown,
-            ],
-        ],
-        &[
-            &[Cut, Copy, Paste],
-            &[Rename, Delete, Extract],
-            &[AddPane, Arrangement],
-            &[Split],
-            &[NewFolder, NewDropdown],
-            &[SortDropdown],
-            &[
-                DirectMiller,
-                DirectDetails,
-                DirectList,
-                DirectIcons,
-                ViewDropdown,
-            ],
-        ],
-    ];
-    for ((mode, split, multi), order) in [WORKSPACES[0], WORKSPACES[3]].into_iter().zip(orders) {
-        let mut stages: Vec<Vec<BarHit>> = Vec::new();
-        for w in (1..=1000).rev() {
-            let bar =
-                BarLayout::with_workspace([0.0, 0.0, w as f32, ROW_HEIGHT], mode, split, multi);
-            if stages.last() != Some(&bar.overflow) {
-                stages.push(bar.overflow);
+    for (mode, split, multi) in WORKSPACES {
+        let mut order = Vec::new();
+        if mode == BarMode::RecycleBin {
+            order.extend([BinRefresh, BinEmpty, BinDeletePermanent, BinRestore]);
+        } else {
+            order.push(Split);
+            if !split || multi.is_some() {
+                order.push(SortDropdown);
+            }
+            order.extend([Extract, Delete, Rename, Paste, Copy, Cut]);
+            if let Some(m) = multi {
+                if m.arrangement.is_some() {
+                    order.push(Arrangement);
+                }
+                order.push(AddPane);
+            } else {
+                order.push(Preview);
+            }
+            order.extend([NewDropdown, NewFolder]);
+            if !split || multi.is_some() {
+                order.push(ViewDropdown);
+            }
+            order.extend([DirectIcons, DirectList, DirectDetails, DirectMiller]);
+        }
+        let mut count = 0;
+        for w in (0..=2000).rev() {
+            let bar = BarLayout::for_row([0., 0., w as f32, ROW_HEIGHT], mode, split, multi, false);
+            if bar.overflow.len() != count {
+                count += match order[count] {
+                    NewDropdown => 2,
+                    ViewDropdown => 5,
+                    DirectIcons => 4,
+                    _ => 1,
+                };
+            }
+            assert_eq!(
+                bar.overflow,
+                order[..count].iter().rev().copied().collect::<Vec<_>>(),
+                "{mode:?} {split} {multi:?} {w}"
+            );
+        }
+        assert_eq!(count, order.len());
+    }
+}
+
+#[test]
+fn search_shrinks_before_folding_and_never_takes_space_back() {
+    for ((mode, split, multi), full) in WORKSPACES
+        .into_iter()
+        .zip([530., 459., 592., 698., 148., 148.])
+    {
+        for dpi in [96, 120, 144, 192] {
+            let scale = dpi as f32 / 96.;
+            let mut previous = 0.;
+            for w in 0..=2000 {
+                // Like the window, convert both pixel edges back to DIPs.
+                let dip = |x: f32| (x * scale).round() * (96. / dpi as f32);
+                let right = dip(206. + w as f32);
+                let row = [dip(206.), 76., right, 110.];
+                let width = right - row[0];
+                let bar = BarLayout::for_row(row, mode, split, multi, false);
+                let [l, t, r, b] = bar.search;
+                let field = r - l;
+                let available = width - 16.;
+                let expected = if available >= full + 120. {
+                    (available - full).min(220.)
+                } else if available >= 56. {
+                    (available - 28.).min(120.)
+                } else if available >= 28. {
+                    28.
+                } else {
+                    0.
+                };
+                assert!(
+                    (field - expected).abs() < 0.001,
+                    "{mode:?} {split} {multi:?} {width}: {field} vs {expected}"
+                );
+                assert!(field >= previous && l >= bar.viewport[2] && r <= right);
+                previous = field;
+                assert_eq!(
+                    bar.overflow.is_empty(),
+                    available >= full + 120.,
+                    "{dpi} {mode:?} {row:?} {field}"
+                );
+                assert_eq!(
+                    bar.rect(BarHit::Overflow).is_some(),
+                    (56.0..full + 120.).contains(&available)
+                );
+                if field > 0. {
+                    assert_eq!((t, b), (79., 107.));
+                }
+                let mut end = row[0];
+                let mut visible: Vec<_> = BarHit::ALL
+                    .into_iter()
+                    .filter_map(|h| Some((h, bar.rect(h)?)))
+                    .collect();
+                visible.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+                for (hit, [x, y, z, bottom]) in visible {
+                    assert!(
+                        x >= end
+                            && x < z
+                            && z <= bar.viewport[2]
+                            && y >= row[1]
+                            && bottom <= row[3]
+                    );
+                    assert_eq!(bar.hit((x + z) * 0.5, (y + bottom) * 0.5), Some(hit));
+                    end = z;
+                }
             }
         }
-        // Some steps may be skipped when one group frees too little room.
-        let mut done = 0;
-        for stage in &stages {
-            while order[..done].iter().map(|g| g.len()).sum::<usize>() < stage.len() {
-                done += 1;
-            }
-            let mut want: Vec<_> = order[..done].concat();
-            let mut got = stage.clone();
-            want.sort_by_key(|h| *h as usize);
-            got.sort_by_key(|h| *h as usize);
-            assert_eq!(got, want);
-        }
-        assert_eq!(done, order.len());
     }
 }
 
@@ -453,7 +525,7 @@ fn the_panel_shows_only_folded_buttons_in_a_grid_inside_the_window() {
                 split,
                 multi,
             );
-            let client = [200.0 + w as f32 + 236.0, 500.0];
+            let client = [200.0 + w as f32 + SEARCH_MAX + 2. * PADDING_X, 500.0];
             let Some(panel) = OverflowPanel::new(&bar, client) else {
                 assert!(bar.overflow.is_empty());
                 continue;

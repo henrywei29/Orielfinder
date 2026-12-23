@@ -46,6 +46,13 @@ impl App {
                 r.map(|v| (v * scale).round().to_string()).join(",")
             })
         };
+        // SAFETY: read-only focus query on this test window's UI thread.
+        let focused = unsafe { GetFocus() };
+        let focused_search = self
+            .search
+            .edit_hwnd()
+            .filter(|&h| h == focused)
+            .map_or_else(String::new, |h| (h.0 as isize).to_string());
         let panel = self.overflow_panel();
         let cells = panel.as_ref().map_or_else(String::new, |p| {
             p.cells
@@ -102,6 +109,8 @@ impl App {
                         .collect::<Vec<_>>()
                         .join(","),
                 ),
+                ("search", &px(Some(self.search.rect))),
+                ("focused_search", &focused_search),
                 ("arrow", &px(bar.rect(BarHit::Overflow))),
                 ("panel", &px(panel.as_ref().map(|p| p.rect))),
                 ("cells", &cells),

@@ -767,6 +767,12 @@ unsafe extern "system" fn dispatch_window_message(
             return result;
         }
     }
+    // The search icon and padding belong to the focused EDIT too. Releasing
+    // focus here would interrupt composition and uncover buttons mid-click.
+    if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) && search::keep_edit_focus(screen_point(lp))
+    {
+        return LRESULT(0);
+    }
     // A native EDIT does not lose focus when a painted control is clicked.
     // Run before sidebar/tab/preview interceptors, outside any APP borrow.
     if host::mouse_down(msg)

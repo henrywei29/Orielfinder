@@ -193,23 +193,20 @@ impl App {
     fn bar_scale(&self) -> f32 {
         self.ui.dpi().max(96) as f32 / 96.0
     }
-    fn bar_viewport(&self) -> [f32; 4] {
+    fn bar_row(&self) -> [f32; 4] {
         self.ui
             .rects
             .get(self.ui.command_bar)
-            .map_or([0.0; 4], |r| {
-                let mut rect =
-                    [r.left, r.top, r.right, r.bottom].map(|v| v as f32 / self.bar_scale());
-                rect[2] = (rect[2] - 236.0).max(rect[0]);
-                rect
-            })
+            .map_or([0.; 4], |r| self.ui.dip_rect(r))
     }
     pub(super) fn bar_layout(&self) -> BarLayout {
-        BarLayout::with_workspace(
-            self.bar_viewport(),
-            self.command_bar.state.mode,
-            self.command_bar.state.split,
-            self.command_bar.state.multi,
+        let state = &self.command_bar.state;
+        BarLayout::for_row(
+            self.bar_row(),
+            state.mode,
+            state.split,
+            state.multi,
+            self.search.expanded(&self.win.active().search.text),
         )
     }
     pub(super) fn relayout_command_bar(&mut self) {
@@ -604,14 +601,17 @@ impl App {
         }
         let blocked = self.strip_blocked() || popup::is_open();
         let [x, y] = [point.x, point.y].map(|v| v as f32 / self.bar_scale());
-        let inside = contains(self.bar_viewport(), x, y);
+        // Parent mouse-down releases native focus before dispatch. The search
+        // field still covers its last painted area until the next frame.
+        let in_row = contains(self.bar_row(), x, y) && !contains(self.search.rect, x, y);
+        let bar = in_row.then(|| self.bar_layout());
+        let inside = bar.as_ref().is_some_and(|b| contains(b.viewport, x, y));
         if !owns && (captured || !inside || blocked) {
             self.clear_bar_hover();
             return None;
         }
         let hit = if !blocked {
-            self.bar_layout()
-                .hit(x, y)
+            bar.and_then(|b| b.hit(x, y))
                 .filter(|&h| self.command_bar.state.enabled(h))
         } else {
             None
@@ -814,7 +814,8 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                     return false;
                 }
                 let [x, y] = [point.x, point.y].map(|v| v as f32 / a.bar_scale());
-                contains(a.bar_viewport(), x, y)
+                contains(a.bar_row(), x, y)
+                    && !contains(a.search.rect, x, y)
                     && a.bar_layout()
                         .hit(x, y)
                         .is_some_and(|h| a.command_bar.state.enabled(h))

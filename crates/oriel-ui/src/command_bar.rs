@@ -11,6 +11,8 @@ use oriel_fs::{SortColumn, SortDirection, SortOrder};
 
 pub const ROW_HEIGHT: f32 = 34.0;
 pub const PADDING_X: f32 = 8.0;
+const SEARCH_MAX: f32 = 220.0;
+const SEARCH_MIN: f32 = 120.0;
 pub const BTN_SIZE: f32 = 28.0;
 pub const BTN_RADIUS: f32 = crate::theme::metrics::CONTROL_RADIUS;
 pub const GROUP_RADIUS: f32 = 7.0;
@@ -235,8 +237,6 @@ pub fn toolbar_state(input: ToolbarInput) -> ToolbarState {
 
 /// Buttons that fold and move together. Offsets start at the group's left edge.
 struct Group {
-    /// 1 folds first.
-    fold: u8,
     /// Space before the group when it follows another one on its side.
     gap: f32,
     width: f32,
@@ -244,18 +244,8 @@ struct Group {
 }
 
 impl Group {
-    const fn new(
-        fold: u8,
-        gap: f32,
-        width: f32,
-        hits: &'static [(BarHit, f32, f32)],
-    ) -> Option<Self> {
-        Some(Self {
-            fold,
-            gap,
-            width,
-            hits,
-        })
+    const fn new(gap: f32, width: f32, hits: &'static [(BarHit, f32, f32)]) -> Option<Self> {
+        Some(Self { gap, width, hits })
     }
 }
 
@@ -271,37 +261,41 @@ const NEW: &[(BarHit, f32, f32)] = &[
     (BarHit::NewFolder, 0.0, BTN_SIZE),
     (BarHit::NewDropdown, BTN_SIZE, 20.0),
 ];
-const PANES: &[(BarHit, f32, f32)] = &[
-    (BarHit::AddPane, 0.0, 86.0),
-    (BarHit::Arrangement, 92.0, 100.0),
-];
-const CLIPBOARD: &[(BarHit, f32, f32)] = &[
-    (BarHit::Cut, 0.0, BTN_SIZE),
-    (BarHit::Copy, STEP, BTN_SIZE),
-    (BarHit::Paste, 2.0 * STEP, BTN_SIZE),
-];
-const EDIT: &[(BarHit, f32, f32)] = &[
-    (BarHit::Rename, 0.0, BTN_SIZE),
-    (BarHit::Delete, STEP, BTN_SIZE),
-    (BarHit::Extract, 2.0 * STEP, BTN_SIZE),
-];
-const PREVIEW: &[(BarHit, f32, f32)] = &[(BarHit::Preview, 0.0, BTN_SIZE)];
-const SORT: &[(BarHit, f32, f32)] = &[(BarHit::SortDropdown, 0.0, SORT_BTN_WIDTH)];
-const SPLIT: &[(BarHit, f32, f32)] = &[(BarHit::Split, 0.0, BTN_SIZE)];
-const RESTORE: &[(BarHit, f32, f32)] = &[(BarHit::BinRestore, 0.0, BTN_SIZE)];
-const DELETE: &[(BarHit, f32, f32)] = &[(BarHit::BinDeletePermanent, 0.0, BTN_SIZE)];
-const EMPTY: &[(BarHit, f32, f32)] = &[(BarHit::BinEmpty, 0.0, BTN_SIZE)];
-const REFRESH: &[(BarHit, f32, f32)] = &[(BarHit::BinRefresh, 0.0, BTN_SIZE)];
+const ADD: &[(BarHit, f32, f32)] = &[(BarHit::AddPane, 0.0, 86.0)];
+const ARRANGE: &[(BarHit, f32, f32)] = &[(BarHit::Arrangement, 0.0, 100.0)];
 
-/// Width of one side after the first `folded` steps.
-fn side_width(side: &[Option<Group>], folded: u8) -> f32 {
+fn side_width(side: &[Option<Group>]) -> f32 {
     side.iter()
         .flatten()
-        .filter(|g| g.fold > folded)
         .fold(0.0, |w, g| w + g.width + if w > 0.0 { g.gap } else { 0.0 })
 }
 
+/// Keep the search field at its minimum throughout folding. Only the arrow can
+/// claim space from it below that threshold. Expansion never changes the bar.
+fn split_row([l, t, r, b]: [f32; 4], full: f32, expanded: bool) -> ([f32; 4], [f32; 4], f32) {
+    let available = r - l - 2. * PADDING_X;
+    if available < BTN_SIZE {
+        return ([l, t, l, b], [l, t, l, t], 0.);
+    }
+    let width = (available - full)
+        .clamp(SEARCH_MIN, SEARCH_MAX)
+        .min((available - BTN_SIZE).max(BTN_SIZE));
+    // Subtract widths before positioning. With fractional DIP origins the
+    // difference of the two final edges can be just below the exact fit.
+    let space = (available - width).max(0.);
+    let end = r - PADDING_X;
+    let viewport = [l, t, (r - (width + 2. * PADDING_X)).max(l), b];
+    let width = if expanded {
+        available.min(SEARCH_MAX)
+    } else {
+        width
+    };
+    let y = (t + b - BTN_SIZE) * 0.5;
+    (viewport, [end - width, y, end, y + BTN_SIZE], space)
+}
+
 pub struct BarLayout {
+    pub(crate) search: [f32; 4],
     pub viewport: [f32; 4],
     pub(crate) pill: Option<[f32; 4]>,
     /// Folded buttons, in toolbar order. Every button of the mode is either here or drawn.
@@ -320,86 +314,125 @@ impl BarLayout {
         Self::with_workspace(rect, mode, split, None)
     }
 
-    /// Too narrow for every button: whole groups fold behind the arrow in a fixed
-    /// order. Only the width and the kind of bar decide, never what is enabled, so
-    /// selecting a file does not move the buttons.
     pub fn with_workspace(
         rect: [f32; 4],
         mode: BarMode,
         split: bool,
         multi: Option<MultiToolbar>,
     ) -> Self {
-        let mut layout = Self {
-            viewport: rect,
-            pill: None,
-            overflow: Vec::new(),
-            buttons: [None; BarHit::ALL.len()],
-        };
-        let [left, top, right, bottom] = rect;
-        if right <= left || bottom <= top {
-            return layout;
-        }
+        Self::layout(rect, mode, split, multi, None)
+    }
+
+    pub(crate) fn for_row(
+        row: [f32; 4],
+        mode: BarMode,
+        split: bool,
+        multi: Option<MultiToolbar>,
+        expanded: bool,
+    ) -> Self {
+        Self::layout(row, mode, split, multi, Some(expanded))
+    }
+
+    fn layout(
+        rect: [f32; 4],
+        mode: BarMode,
+        split: bool,
+        multi: Option<MultiToolbar>,
+        search_expanded: Option<bool>,
+    ) -> Self {
+        use BarHit::*;
         let dropdowns = !split || multi.is_some();
         let views = if dropdowns { VIEWS } else { &VIEWS[..4] };
         let pill = 4.0 + BTN_SIZE * 4.0 + if dropdowns { DROP_BTN_WIDTH } else { 0.0 };
         let arrange = multi.is_some_and(|m| m.arrangement.is_some());
-        let (panes, panes_width) = if arrange {
-            (PANES, 192.0)
-        } else {
-            (&PANES[..1], 86.0)
-        };
-        const EDIT_WIDTH: f32 = 2.0 * STEP + BTN_SIZE;
-        let (left_side, right_side) = match mode {
+        let button = |gap, hits| Group::new(gap, BTN_SIZE, hits);
+        let (left_side, right_side): (&[_], &[_]) = match mode {
             BarMode::FolderOrHome => (
-                [
-                    Group::new(8, 0.0, pill, views),
-                    Group::new(6, 13.0, BTN_SIZE + 20.0, NEW),
-                    multi.and(Group::new(4, 6.0, panes_width, panes)),
+                &[
+                    Group::new(0.0, pill, views),
+                    Group::new(13.0, BTN_SIZE + 20.0, NEW),
+                    multi.and(Group::new(6.0, 86.0, ADD)),
+                    Group::new(6.0, 100.0, ARRANGE).filter(|_| arrange),
                 ],
-                [
-                    Group::new(3, 0.0, BTN_SIZE, PREVIEW).filter(|_| multi.is_none()),
-                    Group::new(1, GAP, EDIT_WIDTH, CLIPBOARD),
-                    Group::new(2, GAP, EDIT_WIDTH, EDIT),
-                    Group::new(7, GROUP_GAP, SORT_BTN_WIDTH, SORT).filter(|_| dropdowns),
-                    Group::new(5, GROUP_GAP, BTN_SIZE, SPLIT),
+                &[
+                    button(0., &[(Preview, 0., BTN_SIZE)]).filter(|_| multi.is_none()),
+                    button(GAP, &[(Cut, 0., BTN_SIZE)]),
+                    button(GAP, &[(Copy, 0., BTN_SIZE)]),
+                    button(GAP, &[(Paste, 0., BTN_SIZE)]),
+                    button(GAP, &[(Rename, 0., BTN_SIZE)]),
+                    button(GAP, &[(Delete, 0., BTN_SIZE)]),
+                    button(GAP, &[(Extract, 0., BTN_SIZE)]),
+                    Group::new(
+                        GROUP_GAP,
+                        SORT_BTN_WIDTH,
+                        &[(SortDropdown, 0., SORT_BTN_WIDTH)],
+                    )
+                    .filter(|_| dropdowns),
+                    button(GROUP_GAP, &[(Split, 0., BTN_SIZE)]),
                 ],
             ),
             BarMode::RecycleBin => (
-                [None, None, None],
-                [
-                    Group::new(4, 0.0, BTN_SIZE, RESTORE),
-                    Group::new(3, GAP, BTN_SIZE, DELETE),
-                    Group::new(2, GROUP_GAP, BTN_SIZE, EMPTY),
-                    Group::new(1, GROUP_GAP, BTN_SIZE, REFRESH),
-                    None,
+                &[],
+                &[
+                    button(0., &[(BinRestore, 0., BTN_SIZE)]),
+                    button(GAP, &[(BinDeletePermanent, 0., BTN_SIZE)]),
+                    button(GROUP_GAP, &[(BinEmpty, 0., BTN_SIZE)]),
+                    button(GROUP_GAP, &[(BinRefresh, 0., BTN_SIZE)]),
                 ],
             ),
         };
-        let width = |folded: u8| {
-            let left = side_width(&left_side, folded);
-            let mut right = side_width(&right_side, folded);
-            if folded > 0 {
-                right += BTN_SIZE + if right > 0.0 { GAP } else { 0.0 };
-            }
+        let required = |left: f32, right: f32| {
             let between = if left > 0.0 { GROUP_GAP + MIN_GAP } else { 0.0 };
             2.0 * PADDING_X + left + between + right
         };
-        const STEPS: u8 = 8;
-        let space = right - left;
-        let folded = (0..STEPS).find(|&n| width(n) <= space).unwrap_or(STEPS);
-        layout.overflow.extend(
-            left_side
-                .iter()
-                .chain(&right_side)
-                .flatten()
-                .filter(|g| g.fold <= folded)
-                .flat_map(|g| g.hits)
-                .map(|(hit, ..)| *hit),
-        );
+        let mut lhs = left_side;
+        let mut rhs = right_side;
+        let mut lw = side_width(lhs);
+        let mut rw = side_width(rhs);
+        let full = required(lw, rw);
+        let (viewport, search, space) = search_expanded
+            .map_or((rect, [0.; 4], rect[2] - rect[0]), |expanded| {
+                split_row(rect, full, expanded)
+            });
+        let mut layout = Self {
+            viewport,
+            search,
+            pill: None,
+            overflow: Vec::new(),
+            buttons: [None; BarHit::ALL.len()],
+        };
+        let [left, top, right, bottom] = viewport;
+        if bottom <= top {
+            return layout;
+        }
+        if space < full {
+            // Keep a prefix on each side. The remaining suffix is already in panel order.
+            while !rhs.is_empty() || !lhs.is_empty() {
+                if !rhs.is_empty() {
+                    rhs = &rhs[..rhs.len() - 1];
+                    rw = side_width(rhs);
+                } else {
+                    lhs = &lhs[..lhs.len() - 1];
+                    lw = side_width(lhs);
+                }
+                let arrow = BTN_SIZE + if rw > 0. { GAP } else { 0. };
+                if required(lw, rw + arrow) <= space {
+                    break;
+                }
+            }
+            layout.overflow.extend(
+                left_side[lhs.len()..]
+                    .iter()
+                    .chain(&right_side[rhs.len()..])
+                    .flatten()
+                    .flat_map(|g| g.hits)
+                    .map(|(hit, ..)| *hit),
+            );
+        }
         let top = (top + bottom) * 0.5 - BTN_SIZE * 0.5;
         let button = |x, w| [x, top, x + w, top + BTN_SIZE];
         let mut end = right - PADDING_X;
-        if folded > 0 {
+        if !layout.overflow.is_empty() {
             if space < BTN_SIZE {
                 return layout;
             }
@@ -410,7 +443,7 @@ impl BarLayout {
         }
         let mut place = |side: &[Option<Group>], start: f32| {
             let mut x = start;
-            for g in side.iter().flatten().filter(|g| g.fold > folded) {
+            for g in side.iter().flatten() {
                 if x > start {
                     x += g.gap;
                 }
@@ -423,8 +456,8 @@ impl BarLayout {
                 x += g.width;
             }
         };
-        place(&left_side, left + PADDING_X);
-        place(&right_side, end - side_width(&right_side, folded));
+        place(lhs, left + PADDING_X);
+        place(rhs, end - rw);
         layout
     }
 
@@ -433,7 +466,7 @@ impl BarLayout {
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<BarHit> {
-        if !contains(self.viewport, x, y) {
+        if !contains(self.viewport, x, y) || contains(self.search, x, y) {
             return None;
         }
         BarHit::ALL
